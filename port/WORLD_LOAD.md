@@ -49,13 +49,13 @@ percent, and then runs the step:
 | 4 | City build: sun node, lights to the root, `OctTreeAABB(city, 20)`, batch (VISIBILITY.md) | host `buildCity` |
 | 5 | For every part: descriptor, `AddFromDescriptor(false)` (Load), `delete[]`. Then `delete[] s_cityParts`, `SpawnPoint::CreateAllSpawnInstances`, camera far value 9000 | native Load; host for the rest |
 | 6 | Heightmap `constructScene` + `CreateNeighborTris` + drop, `LoadArrays("./nav_mesh_arrays.bin")`, `InitWorld`, five visibility arrays | host, host, native `initWorld`, host |
-| 7 | Sky box | host |
-| 8 | Sun glow billboard | host |
+| 7 | Sky box | host; OG-159 session: `RetailSkyBox` |
+| 8 | Sun glow billboard | host; OG-159 session: `retailCreateSunGlow` |
 | 9 | `new PlayerTest(s_world)`, `AddGameObjectOfType(s_type[player+40])`, WeaponManager init/setPlayer, minimap follow, `switchContext(0, false)` | host, native `addGameObjectOfType`, host |
 | 10 | For lists 0, 1, 2: category 5 `init()`, category 15 with `Item+88 == 3` minimap tracking, category 4 `addWeapon`; then `CleanNode(sceneNode)` | native traversal and `RetailNpc::init` (OG-145: Character::init, SetWeapon, setAnimation through `s_timelineController`); host for the rest |
-| 11 | `setGameLoaded(true)`, scripts (missions, `GameContinue`, `loadScript`), highlights, blood objects, Player script/camera mode | native flag; host |
-| 12 | Bullet manager, `TrailMgr` (4, 60, 0, 600, 25, 0.15), fog, orientation, WantedLevelManager | host |
-| 13 | Sound buffers, touch inputs `!isInCinematic`, `SetDrawAll(true)`, controls init/unlock, iPod playlist when > -2 | host with the original branches natively |
+| 11 | `setGameLoaded(true)`, scripts (missions, `GameContinue`, `loadScript`), highlights, blood objects, Player script/camera mode | native flag; host; OG-159 session: all but `GameContinue`, `s_playerTest` and `enterMode` |
+| 12 | Bullet manager, `TrailMgr` (4, 60, 0, 600, 25, 0.15), fog, orientation, WantedLevelManager | host; OG-159 session: all |
+| 13 | Sound buffers, touch inputs `!isInCinematic`, `SetDrawAll(true)`, controls init/unlock, iPod playlist when > -2 | host with the original branches natively; OG-159 session: all |
 
 With the 9 retail parts this is 3 + 18 + 10 load calls plus 3 counter
 updates: 34 updates, ending at 101 percent.
@@ -669,16 +669,18 @@ original callee it stands for.
   `followPlayerOnMinimap` (`MiniMap::setFollowedObject`), `switchPlayerContext0`
   (`PlayerTest::switchContext`, OG-158; the Player animation binding).
 * Step 10: `cleanNode` (`GS3DStuff::CleanNode`).
-* Step 11: `setScriptDebug`, `loadMissions` (`ScriptManager::loadMissions`),
-  `mainMenuGameContinue` (`MainMenu::GameContinue`), `loadHighlights`
-  (`LevelObject::loadHighlights`), `loadBloodObjects`
-  (`Character::loadBloodObjects`), `setScriptPlayer`.
-* Step 12: `setFog`, `setOrientation` (renderer), `wantedLevelManager`
-  (`WantedLevelManager::getInstance`).
-* Step 13: `allocSoundBuffers` (`SoundManager::allocBuffers`), `setDrawAll`,
-  `initControls` / `controlsLocked` / `unlockControls` (`CControlManager`),
-  `playlist` (`MenuManager::getPlaylist`), `initIPod` / `useIPodRadio` /
-  `setPlaylist` (`SoundManager`).
+* Steps 7, 8 and 11..13: **OG-159** `RetailSessionHost` (retail_session.h) owns
+  every method of these steps except the three below; see "Session host
+  (OG-159)". Still without a native owner (the session binds them to its
+  frontier host, unstubbed):
+  * `mainMenuGameContinue` (`Menus::MainMenu::GameContinue`: the MainMenu
+    +0x68 byte; no native MainMenu state);
+  * `setScriptPlayer` (`ScriptManager::s_playerTest = GS3DStuff::playerTest`:
+    a store of the OG-158 Player pointer into an unported ScriptManager
+    static);
+  * `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`:
+    `RetailCameraManager::enterMode` exists, but its `RetailCameraHost` is the
+    Player / scene binding that no world-load owner provides yet).
 * GSLoading: `clearTouchScreen` (`TouchScreenBase::clear`), `enterGame`
   (`switchState<GS3DStuff>`).
 * The new OG-156 owner hosts are not reached by the retail world load (no
@@ -834,3 +836,137 @@ bindAnimation) and the pooled Vehicle setup. It also covers the NULL
   compared by call and argument only.
 * `grabSceneNode` (Vehicle 0x310499, NPC 0x2fd949), which copies the parameter
   words into the object, is unported.
+
+## Session host (OG-159)
+
+`retail_session.h/.cpp` adds `RetailSessionHost`, a `RetailWorldLoadHost` that
+runs steps 7, 8 and 11..13 on the ported owners. Every other host method is
+bound to its `frontier` host (steps 0..6, 9 and 10, including OG-158's Player
+bindings, which the session does not reimplement). The callees inside the
+owned steps that belong to the renderer or to unported owners are the required
+`RetailSessionBoundary` methods. No host method is stubbed or throws.
+`retail_world_resources.h/.cpp` ports the two loaders that had no native owner.
+
+| Step | Original | Session owner |
+| ---: | --- | --- |
+| 7 | `setOption(16, false)`, `getTexture`, `CustomSkyBoxSceneNode` ctor 0x2f96e9, `skyBoxTexture`, `setOption(16, true)`, root `addChild`, `setRotation`, `drop` | `RetailSkyBox` (retail_sky); the scene statements are `attachSkyBox` |
+| 8 | `addBillboardSceneNode`, glow texture / type 13 / four flags, `setSize(2048)`, `normalize(sun) * 1000`, layer -1, visible, camera `addChild` | `retailCreateSunGlow`; `addSunGlowBillboard` / `attachSunGlow` |
+| 11 | `ScriptManager::debugOn = false` | the session's ScriptManager field |
+| 11 | `loadMissions` 0x33e91d: `new Race` 0x3387c9, `new Mission` 0x3360c1, `Mission::load` 0x335e61 | `RetailRace` (the ctor's words), `RetailMission::load(loadCityMissions)` |
+| 11 | `loadScript` 0x33ef8d: scripts, `+0x5c` = 0, per script the opcode-4 `setState(State2, AnyContext)` and `addScript`, `loadGame(!continuing)` | `RetailScriptExecution` over `loadCityScriptProgram`, its `unlock(id, -1, context)`; `loadGame` is a boundary call |
+| 11 | `LevelObject::loadHighlights` 0x316a85 | `retailLoadHighlights` (new): two `findOrCreatePool(name, 6, CGameFactory)`, the icon words |
+| 11 | `Character::loadBloodObjects` 0x2f18b5 | `retailLoadBloodObjects` (new): `b_isBloodOn`, two pools of minimum 8 into `s_bloodpuddle` / `s_bloodsplash` |
+| 12 | `new BulletTraceManager` 0x2f0d1d, root `addChild`, `drop` | `RetailBulletTraceManager`; its material and eight `./beretta_flash.bdae` impact scenes are `createBulletImpacts` |
+| 12 | `new TrailMgr` 0x348f95, `Init(4, 60, 0, 600, 25, 0.15)` | `RetailTrailManager` + OG-161's `retailLoadGs3dTrailManager`; each Trail's `CreateMeshSceneNode` is `createTrailMesh` |
+| 12 | `setFog(SColor(255, 255, 218, 160), true, w4 - 13000, w4 + 10000, 1e-5, false, false)`; `setOrientation3D(0)`, `setOrthoOrientation(0)` | `retailSessionFog(w4)` over `performanceProfileWord4()`; `applyFog`, `applyOrientation(0, 0)` |
+| 12 | `WantedLevelManager::getInstance` 0x2dba05 | `RetailWantedState`; the first `getInstance` (Item::Load at step 5 in retail) runs `construct`: `attach(22, 16, 19)` on the session's `RetailEventManager` |
+| 13 | `SoundManager::allocBuffers` 0x353051 | the loop over `RetailAudio`'s classified table; a preload (`mem_`) entry would be `decodePreloadSound` (none in retail) |
+| 13 | `isInCinematic` 0x33d04d, `setTouchScreenInputs` 0x331de5, `SetDrawAll` 0x2d3c95 | ScriptManager +0x10, `RetailCameraManager::setTouchScreenInputs`, Application +0x68 |
+| 13 | `CControlManager::init` / `isLocked` / `unlock` | `RetailControlManager` (constructed with the session: CControlManager's application-start ctor) |
+| 13 | `MenuManager::getPlaylist` 0x2e3ef1 | `Widgets::Volumes::s_playlist` (.data -2); `initIPod` / `useIPodRadio` / `setPlaylist` are the Android `bx lr` bodies |
+
+### Host methods that still have no owner
+
+* `mainMenuGameContinue` (`Menus::MainMenu::GameContinue`, the MainMenu +0x68
+  byte), `setScriptPlayer` (`ScriptManager::s_playerTest`) and
+  `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`: its
+  `RetailCameraHost` is a Player / scene binding nobody provides yet). The
+  session binds them to its frontier.
+* Boundary calls without a port: `ScriptManager::loadGame` (SaveGame,
+  `resetGame`: PlayerTest, WeaponManager, Shop, AchievementManager and the
+  Script reset loop), `GS3DStuff::s_phonePerformanceProfile` +4 (written by the
+  unported step-0 `loadPerformanceProfile`), `SoundManager::_getSoundData`, and
+  the renderer statements (textures, scene insertion, trail mesh nodes, bullet
+  impact scenes, fog, orientation) plus the WantedLevelManager's HUD / menu /
+  Player / achievement callees.
+
+### Original execution
+
+`port/build/reviews/OG-159/og159_world.py` is a separable mixin `OG159`
+(`install159()`), stacked as `World159(OG159, World158)` over the copied, unmodified
+OG-158 (`og158_world.py`), OG-156 (`og156_world.py` of `OG-156/stack`), OG-157,
+OG-155 and OG-145 layers. In addition to everything World158 runs, the whole of
+ScriptManager.cpp, Script.cpp, Mission.cpp, Race.cpp, AnimObject.cpp,
+EventManager.cpp, TrailMgr.cpp, Trail.cpp, WantedLevelManager.cpp,
+SoundManager.cpp, CControlManager.cpp, the three control handler files,
+CustomSkyBoxSceneNode.cpp and BulletTraceManager.cpp runs for real, plus
+`Character::loadBloodObjects`, `MenuManager::getPlaylist`,
+`MainMenu::GameContinue`, `CameraManager::setTouchScreenInputs`,
+`Application::SetDrawAll`, `vector3d::normalize`, the `SMaterial` ctor /
+copy / assignment / `setFlag`, and the `ISceneNode` ctor / `setMaterialTexture` /
+`setMaterialType` / `setMaterialFlag` / `setAutomaticCulling` on the sky and
+bullet nodes (recording endpoints on any other node). The calls GS3DStuff::load
+makes directly keep their OG-145 `call` landmarks (an entry hook writes the
+landmark, then the real body runs).
+
+Configured endpoint state (stated in the script, mirrored natively):
+
+* Application start: the real `EventManager` ctor (Application +0x38), the real
+  `CControlManager` ctor (+0x48) and the real `SoundManager::getInstance` over
+  the retail `Res.array` (FileManager endpoints, the OG-129 rule; the pool,
+  decoder and RadioStationController ctors are endpoints).
+* `__cxa_guard_acquire` / `release` / `__aeabi_atexit`, `memcpy`, `strcmp`,
+  `strncmp` and `strrchr` have their libc / ABI semantics.
+* `PlayerTest::GetPlayer` returns the real OG-158 Player (its ctor wrote the
+  +428 context word that `Script::setState` reads).
+* `MenuManager::getState("MainMenu")` returns a MainMenu whose `GameContinue`
+  byte is 0 (a New Game load).
+* `ScriptManager::loadGame`, `Trail::CreateMeshSceneNode`,
+  `SoundManager::_getSoundData` and `CColladaDatabase::constructScene(path,
+  bool, factory)` are recording endpoints (their arguments are `x159` lines).
+* The step-4 sun node's `getPosition` returns the retail `santa_monica.bdae`
+  `sun_dummy-node` translation (bits c789fc80 c7ad9fe6 45e0e400); the native
+  test decodes the same node and checks the bits.
+
+What the original then does differs from the OG-145 configuration in two
+places: `CControlManager::isLocked` is 0 after its ctor, so `unlock` is not
+called, and `s_playlist` is its .data -2, so the iPod branch is not taken.
+
+### Comparison
+
+`tests/retail_world_load.cpp` built with `RETAIL_WORLD_LOAD_SESSION` is
+`retail_session_test` (CTest `retail_session`, `retail_session_assets`). Its rig
+loads through a decorator that writes each GS3DStuff::load landmark and calls
+the session, whose frontier is the existing test host. After the boot and
+after steps 7, 8 and 11..13 both sides write the same state lines: the boot
+EventManager / CControlManager / SoundManager words; the sky box, indices,
+band colors, material, texture fields and 46 vertices; the glow arguments;
+the Mission fields and its 66 records; the Race words; the 106 scripts (state,
+context, mission id, index and every loaded opcode); the highlight pools and
+icons; the blood pools; the 4 trails and the trail manager; the
+BulletTraceManager vertices; the WantedLevelManager words; the ScriptManager,
+Application, camera and playlist words; the control manager; the sound table;
+and, after `EventManager::refresh` (the original's own), the seven listener
+groups (7, 8, 13, 0 for the on-foot handler; 22, 16, 19 for the wanted level).
+
+Projection additions: the colour word of sky vertices 44 and 45 is not
+compared (the ctor writes vertices 0..43; `S3DVertex()` leaves those `SColor`s
+uninitialized). The native script framing (`loadCityScriptProgram`) also
+validates `ScriptChapterStartup.array`, a read the original loadScript does not
+make; it is written as one `nativeread` line, counted and excluded.
+
+Results: the combined original run (`og159_original.trace`) takes 34 updates
+and writes 50,888 lines. The native session run matches the projection on all
+**30,950 lines** (digest `0x8a37d611ccf50899`; tail 41 landmarks,
+`0x1df4533a668806d7`, `tests/retail_session_original.inc`), in Release and Debug.
+That is OG-158's 30,666 lines with steps 7, 8 and 11..13 now compared as state
+(+289 state and argument lines, +2 ResStreams, -7 landmarks of the `unlock` and
+iPod calls the original does not make). `retail_world_load_assets` still checks
+OG-158's digest with the test host. Ten negative controls
+(`negatives.py`: OG-158's seven carried to the same line, plus one sky band
+colour, one script opcode and one EventManager group id) each fail at their line.
+
+### Limitations (OG-159)
+
+* The sun billboard inside the sky ctor and the glow billboard are recording
+  objects in the oracle; their state is compared by argument only (SKY.md has
+  the OG-132 billboard comparison). The glow's four `setMaterialFlag` calls are
+  compared as landmarks, not by argument.
+* `loadGame` / `resetGame`, the SoundManager pools, the trail mesh nodes and
+  the bullet impact scenes are endpoints on both sides.
+* The WantedLevelManager receiver rejects events (their producers carrying the
+  EvPlayer / EvNPC fields are not ported); none is raised during the load.
+* The session's `RetailControlManager` needs the Win32 `TouchScreenBase`, so
+  `retail_session.cpp` is compiled into the session test, not a library; no
+  production caller constructs the session yet (vulkan.cpp / city_view are not
+  changed).

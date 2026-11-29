@@ -1,0 +1,241 @@
+#pragma once
+
+// OG-159: the application session host. RetailSessionHost is a RetailWorldLoadHost whose
+// GS3DStuff::load steps 7, 8 and 11..13 run on the ported owners:
+//
+//   step 7   CustomSkyBoxSceneNode (RetailSkyBox, retail_sky)
+//   step 8   the sun glow billboard (retailCreateSunGlow)
+//   step 11  ScriptManager::debugOn, loadMissions (Race, Mission, Mission::load), loadScript (the
+//            Script VM over the loaded program and its opcode-4 setState loop),
+//            LevelObject::loadHighlights and Character::loadBloodObjects (retail_world_resources)
+//   step 12  BulletTraceManager (RetailBulletTraceManager), TrailMgr ctor + Init(4, 60, 0, 600, 25, 0.15) (RetailTrailManager), the fog and the
+//            orientation the driver receives, WantedLevelManager::getInstance (RetailWantedState,
+//            constructed on its first getInstance)
+//   step 13  SoundManager::allocBuffers over RetailAudio's classified table, ScriptManager::
+//            isInCinematic, CameraManager::setTouchScreenInputs (RetailCameraManager),
+//            Application::SetDrawAll, CControlManager init / isLocked / unlock
+//            (RetailControlManager over the session's RetailEventManager), MenuManager::
+//            getPlaylist (Widgets::Volumes::s_playlist) and the SoundManager iPod bodies.
+//
+// Every other RetailWorldLoadHost method is bound to `frontier`, the host of steps 0..6, 9 and
+// 10 and of the step-11/12 callees that have no native owner (WORLD_LOAD.md "OG-159" lists
+// them). The callees inside the owned steps that are renderer or still unported are the
+// required RetailSessionBoundary methods. Nothing here is a default or a stub.
+
+#include "retail_audio.h"
+#include "retail_camera.h"
+#include "retail_controls.h"
+#include "retail_events.h"
+#include "retail_mission.h"
+#include "retail_mission_lifecycle.h"
+#include "retail_script_vm.h"
+#include "retail_sky.h"
+#include "retail_trail.h"
+#include "retail_weapon_effects.h"
+#include "retail_wanted.h"
+#include "retail_world_load.h"
+#include "retail_world_resources.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+// The values GS3DStuff::load step 12 passes to IVideoDriver::setFog (vt+0xe8):
+// setFog(SColor(255, 255, 218, 160), EFT_FOG_LINEAR (1), profile+4 - 13000, profile+4 + 10000,
+// 1e-5f, false, false).
+struct RetailSessionFog {
+    std::uint32_t color = 0;
+    std::uint8_t fogType = 0;
+    float start = 0, end = 0, density = 0;
+    bool pixelFog = false, rangeFog = false;
+};
+RetailSessionFog retailSessionFog(std::int32_t performanceProfileWord4);
+
+// Race::Race 0x3387c9: the ScriptManager +0x44 object loadMissions creates (+4..+0x24).
+struct RetailRace {
+    std::int32_t unknown4 = 0, unknown8 = 0, unknown12 = -1, unknown16 = 0, unknown20 = 0, unknown24 = 0,
+                 unknown28 = 0, unknown32 = 0, unknown36 = 0;
+};
+
+// Callees inside the owned steps that belong to the renderer / scene graph or to owners that are
+// not ported. Required; each names its original call.
+class RetailSessionBoundary {
+  public:
+    virtual ~RetailSessionBoundary() = default;
+    // ---- steps 7 / 8
+    virtual std::uint64_t texture(const char *path) = 0;        // driver->getTexture(path) (vt+0x54)
+    virtual RetailBillboardPoint sunPosition() = 0;              // step-4 sunNode->getPosition() (vt+0xb0)
+    // The scene statements around the sky ctor: getMaterial(0) texture -> skyBoxTexture,
+    // setOption(16, true), root addChild, setRotation(quaternion::set(-pi/2, 0, 0)), drop.
+    virtual void attachSkyBox(RetailSkyBox &) = 0;
+    // smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, white, white) (vt+0x58).
+    virtual void addSunGlowBillboard() = 0;
+    // The glow node's material calls, setSize, the sun node's getPosition / normalize,
+    // setPosition, setRenderingLayer, setVisible and the active camera's addChild, with the
+    // values retailCreateSunGlow computed.
+    virtual void attachSunGlow(const RetailSunGlow &) = 0;
+    // ---- step 11
+    // ScriptManager::loadGame(bool) 0x33ef25 (PlayerTest, SaveGame, ScriptManager::resetGame:
+    // WeaponManager, Shop, AchievementManager, the Script reset loop).
+    virtual void loadGame(bool newGame) = 0;
+    virtual std::int32_t playerContext() = 0;                   // PlayerTest::GetPlayer() +428
+    // ---- step 12
+    virtual void createTrailMesh(const RetailTrail &) = 0;             // Trail::CreateMeshSceneNode 0x348cfd
+    virtual std::int32_t performanceProfileWord4() = 0;          // GS3DStuff::s_phonePerformanceProfile +4
+    virtual void applyFog(const RetailSessionFog &) = 0;         // driver->setFog (vt+0xe8)
+    virtual void applyOrientation(std::int32_t orientation3D, std::int32_t ortho) = 0; // vt+0x1a4, vt+0x19c
+    // ---- WantedLevelManager callees outside WantedLevelManager.cpp and the EventManager /
+    // ScriptManager the session owns (meter, tutorial menu, PlayerTest, achievements, printf).
+    virtual RetailWantedHost &wantedWorld() = 0;
+    // ---- step 13
+    virtual void decodePreloadSound(int id) = 0;                 // SoundManager::_getSoundData 0x352f4d
+    // ---- step 12: BulletTraceManager
+    // The ctor's material and its eight impact scenes: CColladaDatabase::constructScene(
+    // "./beretta_flash.bdae", true, CGameFactory), setVisible(false), root addChild.
+    virtual void createBulletImpacts() = 0;
+    virtual RetailBulletTraceHost &bulletTraceHost() = 0;       // the impact scenes, lrand48, render
+    virtual void attachBulletManager(RetailBulletTraceManager &) = 0; // root addChild(manager), drop
+};
+
+// Owners the session borrows: they outlive it.
+struct RetailSessionOwners {
+    FileSystemBase &files;               // ResStream
+    RetailScenePoolManager &pools;       // SceneNodeManager
+    RetailScenePoolFactory &gameFactory; // CGameFactory::getInstance
+    RetailCharacterGlobals &character;   // Character::b_isBloodOn / s_bloodpuddle
+    RetailCharacterCombatGlobals &combat; // Character::s_bloodsplash
+    RetailAudio &audio;                  // SoundManager (constructed at application start)
+    RetailCameraManager &camera;         // CameraManager
+    RetailControlHost &controlHost;      // CControlManager's world callees
+    RetailWorldLoadHost &frontier;       // every RetailWorldLoadHost method the session does not own
+    RetailSessionBoundary &boundary;
+};
+
+class RetailSessionHost final : public RetailWorldLoadHost {
+  public:
+    // Application start: the EventManager, then CControlManager::CControlManager (handlers + init).
+    explicit RetailSessionHost(const RetailSessionOwners &);
+    ~RetailSessionHost() override;
+    RetailSessionHost(const RetailSessionHost &) = delete;
+    RetailSessionHost &operator=(const RetailSessionHost &) = delete;
+
+    // ---- frontier (steps 0..6, 9, 10)
+    void loadPerformanceProfile(const char *path) override { o.frontier.loadPerformanceProfile(path); }
+    void addMaterialRenderer() override { o.frontier.addMaterialRenderer(); }
+    void setDriverOption(std::int32_t option, bool value) override { o.frontier.setDriverOption(option, value); }
+    std::uint32_t realTime() override { return o.frontier.realTime(); }
+    void setTargetFrameRate(std::int32_t value) override { o.frontier.setTargetFrameRate(value); }
+    void loadCityVisual(const RetailWorldDescriptor &d) override { o.frontier.loadCityVisual(d); }
+    void buildCity() override { o.frontier.buildCity(); }
+    void createAllSpawnInstances(RetailGameObjectManager &m) override { o.frontier.createAllSpawnInstances(m); }
+    void setCameraFarValue(float value) override { o.frontier.setCameraFarValue(value); }
+    void createNeighborTris(const char *path) override { o.frontier.createNeighborTris(path); }
+    void loadArrays(const char *path) override { o.frontier.loadArrays(path); }
+    b2ContactListener &contactListener() override { return o.frontier.contactListener(); }
+    b2ContactFilter &contactFilter() override { return o.frontier.contactFilter(); }
+    void allocateVisibilityArrays() override { o.frontier.allocateVisibilityArrays(); }
+    std::uint8_t createPlayer(b2World &world) override { return o.frontier.createPlayer(world); }
+    void initWeaponManager() override { o.frontier.initWeaponManager(); }
+    void setWeaponManagerPlayer() override { o.frontier.setWeaponManagerPlayer(); }
+    bool hasMinimap() override { return o.frontier.hasMinimap(); }
+    void followPlayerOnMinimap() override { o.frontier.followPlayerOnMinimap(); }
+    void switchPlayerContext0() override { o.frontier.switchPlayerContext0(); }
+    std::int32_t itemValue88(RetailLevelObject &x) override { return o.frontier.itemValue88(x); }
+    void registerForMapTracking(RetailLevelObject &x, bool f) override { o.frontier.registerForMapTracking(x, f); }
+    void addWeapon(RetailLevelObject &x) override { o.frontier.addWeapon(x); }
+    void cleanNode(RetailActorScene *scene) override { o.frontier.cleanNode(scene); }
+    // Step-11/12 callees without a native owner (WORLD_LOAD.md "OG-159").
+    bool mainMenuGameContinue() override { return o.frontier.mainMenuGameContinue(); }
+    void setScriptPlayer() override { o.frontier.setScriptPlayer(); }
+    void cameraEnterPlayerMode() override { o.frontier.cameraEnterPlayerMode(); }
+
+    // ---- owned: step 7 / 8
+    void createSkyBox(const char *texturePath) override;
+    void createSunGlow(const char *texturePath) override;
+    // ---- owned: step 11
+    void setScriptDebug(bool value) override { debugOn = value; } // ScriptManager::debugOn
+    void loadMissions(const char *path) override;                  // 0x33e91d
+    void loadScript(const char *path, bool continuing) override;   // 0x33ef8d
+    void loadHighlights(const char *path) override;                // 0x316a85
+    void loadBloodObjects(const char *puddle, const char *particle) override; // 0x2f18b5
+    // ---- owned: step 12
+    void createBulletManager() override; // new BulletTraceManager 0x2f0d1d -> GS3DStuff::s_bulletManager
+    void createTrailManager() override;  // TrailMgr ctor 0x348f95, Init 0x349189
+    void setFog() override;
+    void setOrientation() override;
+    void wantedLevelManager() override { wantedInstance(); } // WantedLevelManager::getInstance
+    // ---- owned: step 13
+    void allocSoundBuffers() override;                     // SoundManager::allocBuffers 0x353051
+    bool inCinematic() override;                           // ScriptManager::isInCinematic 0x33d04d
+    void setCameraTouchScreenInputs(bool value) override { o.camera.setTouchScreenInputs(value); }
+    void setDrawAll(bool value) override { drawAll = value; } // Application::SetDrawAll 0x2d3c95 (+0x68)
+    void initControls() override { controls->init(); }          // CControlManager::init 0x32d201
+    bool controlsLocked() override { return controls->isLocked(); } // 0x32d1e9
+    void unlockControls() override { controls->unlock(); }      // 0x32d445
+    std::int32_t playlist() override { return volumesPlaylist; } // MenuManager::getPlaylist 0x2e3ef1
+    void initIPod() override {}                 // SoundManager::initIPod 0x352815 is `bx lr` (Android)
+    void useIPodRadio() override {}             // SoundManager::useIPodRadio 0x352801 is `bx lr`
+    void setPlaylist(std::int32_t) override {}  // SoundManager::setPlaylist 0x35283d is `bx lr`
+
+    // WantedLevelManager::getInstance 0x2dba05: the first call runs the ctor 0x342b09 (attach
+    // EvPlayer 22, EvNPC 16, EvNPCVehicle 19 on the session's EventManager). Item::Load (step 5)
+    // reaches it first in the retail world load.
+    RetailWantedLevelManager &wantedInstance();
+
+    // ---- state views
+    RetailEventManager &events() { return eventManager; }
+    RetailControlManager &controlManager() { return *controls; }
+    RetailEventReceiver &wantedReceiver();
+    const std::optional<RetailSkyBox> &skyBox() const { return sky; }
+    const RetailSkyTextureState &skyTextureState() const { return skyTexture; }
+    std::uint64_t skyBoxTexture() const { return skyBoxTextureValue; } // GS3DStuff::skyBoxTexture
+    const std::optional<RetailSunGlow> &sunGlow() const { return glow; }
+    bool scriptDebug() const { return debugOn; }
+    const std::optional<RetailRace> &race() const { return raceObject; }
+    const RetailMission *mission() const { return missionObject.get(); }
+    const RetailMissionTextState &missionText() const { return text; }
+    const RetailScriptExecution *scripts() const { return scriptExecution.get(); }
+    std::int32_t scriptUnknown92() const { return unknown92; } // ScriptManager +0x5c
+    std::int32_t cinematicState() const { return cinematic; } // ScriptManager +0x10
+    const RetailLevelObjectHighlights &highlights() const { return highlightTables; }
+    // GS3DStuff::s_TrailMgr (GS3DStuff::GetTrailMgr: the vehicles' RetailVehicleHost::trailManager).
+    RetailTrailManager *trailManager() { return trails.get(); }
+    const RetailTrailManager *trailManager() const { return trails.get(); }
+    const RetailBulletTraceManager *bulletManager() const { return bullets.get(); }
+    const std::optional<RetailSessionFog> &fog() const { return fogValue; }
+    const RetailWantedState &wanted() const { return wantedState; }
+    bool wantedConstructed() const { return wantedBuilt; }
+    bool drawAllNodes() const { return drawAll; }
+    std::int32_t volumes() const { return volumesPlaylist; }
+
+  private:
+    struct WantedHost;
+    struct WantedReceiver;
+    RetailSessionOwners o;
+    RetailEventManager eventManager;              // Application+0x38
+    std::unique_ptr<RetailControlManager> controls; // Application+0x48
+    // ScriptManager (ctor 0x33cfb9 values).
+    bool debugOn = true;                          // ScriptManager::debugOn (.data 1)
+    std::int32_t cinematic = 0;                   // +0x10
+    std::int32_t unknown92 = 0;                   // +0x5c
+    std::optional<RetailRace> raceObject;         // +0x44
+    RetailMissionTextState text;
+    std::unique_ptr<RetailMission> missionObject; // +0x3c
+    std::unique_ptr<RetailScriptExecution> scriptExecution; // +0 scripts / +4 count / +8 loaded
+    RetailLevelObjectHighlights highlightTables;
+    // GS3DStuff statics.
+    std::optional<RetailSkyBox> sky;
+    RetailSkyTextureState skyTexture;
+    std::uint64_t skyBoxTextureValue = 0;
+    std::optional<RetailSunGlow> glow;
+    std::unique_ptr<RetailTrailManager> trails;
+    std::unique_ptr<RetailBulletTraceManager> bullets;
+    std::optional<RetailSessionFog> fogValue;
+    bool drawAll = false;                         // Application +0x68
+    std::int32_t volumesPlaylist = -2;            // Widgets::Volumes::s_playlist (.data -2)
+    RetailWantedState wantedState;
+    bool wantedBuilt = false;
+    std::unique_ptr<WantedHost> wantedHost;
+    std::unique_ptr<WantedReceiver> receiver;
+};

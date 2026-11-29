@@ -1058,3 +1058,24 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_player_object COMMAND retail_player_object_test)
 endif()
+
+# OG-159 session host (GS3DStuff::load steps 7, 8 and 11..13 on their ported owners) and the
+# step-11 resource loaders (LevelObject::loadHighlights, Character::loadBloodObjects). The session
+# composes RetailControlManager, which only gangstar-wch and the control test build (it needs
+# the Win32 TouchScreenBase), so the session test compiles it the same way.
+target_sources(opengangstar_physics PRIVATE retail_world_resources.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_session_test tests/retail_world_load.cpp retail_session.cpp retail_controls.cpp
+        win32_touch.cpp "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
+    target_compile_features(retail_session_test PRIVATE cxx_std_17)
+    target_compile_definitions(retail_session_test PRIVATE RETAIL_WORLD_LOAD_SESSION WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_include_directories(retail_session_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
+    target_link_libraries(retail_session_test PRIVATE opengangstar_physics opengangstar_assets user32 xinput9_1_0)
+    if(MSVC)
+        target_compile_options(retail_session_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_session COMMAND retail_session_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_session_assets COMMAND retail_session_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
