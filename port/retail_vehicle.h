@@ -6,6 +6,7 @@
 #include "retail_level_object.h"
 #include "retail_physics.h"
 #include "retail_skin_bounds.h"
+#include "retail_trail.h"
 
 #include <array>
 #include <cstdint>
@@ -89,6 +90,7 @@ enum class RetailVehicleNode : std::uint8_t {
     repairLight,    // repairLightNode (+896)
     repairMaterial, // repairMaterialNode (+416)
     skin,           // skinnedMesh (+324)
+    siren,          // pooledNode884 (cop_lights.bdae pool node, grabSceneNode)
 };
 
 // ITimelineController startTime / endTime of a node's first animator.
@@ -179,7 +181,6 @@ class RetailVehicleHost {
     virtual void setLightMounts(RetailVehicle &, const RetailVehiclePoint &rear, const RetailVehiclePoint &front) = 0;
     virtual void selectLights(RetailVehicle &, std::int32_t direction) = 0; // unknown132 == 3 (reverse) / 1 (forward)
     virtual void lightsOff(RetailVehicle &) = 0;
-    virtual void stopTrails(RetailVehicle &) = 0;        // every present wheel trail unknown76 = true
     virtual void siren(RetailVehicle &, bool on) = 0;    // pooledNode884 siren lights (unknown240 == 3)
     // Load0x30ff41 non-pooled scene block and tail effects.
     // Before the physics lookups: repair visual record, door animators, door/
@@ -201,6 +202,9 @@ class RetailVehicleHost {
     // CRootSceneNode(node)+0x28 record +8 of a CarFactory scene: its
     // CCarMorphingMesh repairVisualState (ACTOR_DEFORMATION.md). The scene's
     // CarFactory composition is owned by the factory that constructed it.
+    // OG-161: grabSceneNode stores this word as the vehicle's +908
+    // repairVisualState, the RetailDeformationMesh that bindDamageMorph names,
+    // so a non-NULL result must be that CarFactory morph.
     virtual void *rootRecord(RetailActorScene &) = 0;
     // The existing native ISceneNode/GS3DStuff operations over a pooled scene:
     // RetailActorAnimationHost(scene, graph, animation globals), whose
@@ -272,7 +276,6 @@ class RetailVehicleHost {
     virtual void recordDamage(std::int32_t) = 0;            // AchievementManager 0x345881
     virtual void recordDestroyedVehicle(RetailVehicle &) = 0; // AchievementManager 0x345ae5
     virtual bool blockingCommandsSkipped() = 0;             // ScriptManager::areBlockingCommandsSkipped
-    virtual void freeTrails(RetailVehicle &) = 0;           // TrailMgr::FreeTrail on every present wheel trail
     virtual void drawExplosion(const RetailVehiclePoint &position, const RetailVehiclePoint &size) = 0; // 0x32f6dd
     virtual void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float radius, std::int32_t) = 0; // 0x32f769
     // notifyHitNPCofDespawn0x30a311: every GOM category-5 Character's
@@ -287,10 +290,10 @@ class RetailVehicleHost {
     virtual void destroyCarSounds(RetailVehicle &) = 0;     // delete carSounds / carSoundParameters
     virtual void dropExplosionAnimator(RetailVehicle &) = 0; // explosionAnimator->drop()
     virtual void removeShadow(RetailVehicle &) = 0;         // root->removeChild(enabledSceneNode)
-    // startDriving0x311149 tail: EvVehicleDeactivated, TrailMgr::SetSegmentWidth
-    // and carSoundMode = 1 / carSoundTrigger = true (RetailVehicleSoundFeed::startDriving).
+    // startDriving0x311149 tail: EvVehicleDeactivated and carSoundMode = 1 /
+    // carSoundTrigger = true (RetailVehicleSoundFeed::startDriving). Its
+    // TrailMgr::SetSegmentWidth is native over trailManager() (OG-161).
     virtual void vehicleDeactivated(RetailVehicle &) = 0;
-    virtual void setTrailSegmentWidth(float) = 0;
     virtual void startCarSounds(RetailVehicle &) = 0;
 
     // ---- OG-142: step / _processAIFlags / CheckDestination / siren callees.
@@ -298,10 +301,6 @@ class RetailVehicleHost {
     // (step: the shadow node enabledSceneNode +672, which the original dereferences).
     virtual void setNodePosition(RetailVehicle &, RetailVehicleNode, const RetailVehiclePoint &) = 0;
     virtual void setNodeRotation(RetailVehicle &, RetailVehicleNode, const RetailSceneQuaternion &) = 0;
-    // UpdateCarTireTrails0x309601 per active wheel: wheelTrails[wheel] =
-    // TrailMgr::AllocTrail() when absent (skip the wheel when that is NULL), then
-    // SetColor(alpha) and Trail::Update0x348ba5(position, (0,0,1), false).
-    virtual void updateTireTrail(RetailVehicle &, std::size_t wheel, std::uint8_t alpha, const RetailVehiclePoint &) = 0;
     virtual void stopSoundChannel(std::int32_t id, std::int32_t channel, std::int32_t fadeMs) = 0; // SoundManager::stop
     virtual void setSoundSourcePosition(std::int32_t id, std::int32_t channel, const RetailVehiclePoint &) = 0; // 0x35294d
     virtual bool canSeeLevelObject(RetailVehicle &, RetailLevelObject &target, RetailVehiclePoint &point) = 0; // 0x317381
@@ -309,6 +308,56 @@ class RetailVehicleHost {
     virtual std::int32_t randomizerRand() = 0;              // irr::os::Randomizer::rand0x1e07ed
     virtual const RetailLevelObject *playerUnknown312() = 0; // PlayerTest+312 (isDrivenByPlayer)
     virtual bool playerUnknown372() = 0;                    // PlayerTest+372 word != 0
+
+    // ---- OG-161: tire trails and Vehicle::grabSceneNode0x310499.
+    // GS3DStuff::GetTrailMgr0x2daced: the GS3DStuff-owned s_TrailMgr that
+    // GS3DStuff::load creates (retailLoadGs3dTrailManager) and GS3DStuff::update
+    // advances once per frame (RetailTrailManager::update, after the vehicles).
+    // UpdateCarTireTrails, the UpdatePhysic stop, stopDriving / ~Vehicle
+    // FreeTrail and startDriving SetSegmentWidth are native over it.
+    virtual RetailTrailManager &trailManager() = 0;
+    // ITimelineController::setLoop (vt+0x40) of the node's first animator
+    // timeline (the grab's repair glass / light loop reset).
+    virtual void setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool loop) = 0;
+    // mount->addChild(child) (ISceneNode vt+0x6c) of a grabbed pool scene under
+    // a node of this vehicle's pooled scene (the smoke dummy and the
+    // dummy_light_01/02 / cop_lights mounts). RetailActorGraph keeps pooled
+    // roots under the global root only (setParent rejects any other parent), so
+    // this cross-scene edge is the host's. A NULL child is the original no-op
+    // and is never passed.
+    virtual void addPooledChild(RetailVehicle &, RetailActorSceneNode &mount, RetailActorScene &child) = 0;
+};
+
+// Vehicle::grabSceneNode0x310499 copies of the 19 pool parameter words that
+// Vehicle::setupSceneNode0x309a4d stored, and the light / smoke / siren nodes
+// it grabs from their own pools. Every identity is the actual pool-owned
+// object; dropSceneNode0x309f0d clears them (the pool ids and the light
+// offsets survive). A production host answers hasNode / setVisible /
+// setMaterialType / setMaterialFlag / timeline for repairGlass, repairLight,
+// repairMaterial, shadow and siren of a pooled vehicle from these identities.
+struct RetailVehiclePooledScene {
+    void *repairVisualState = nullptr;                   // +908 word 0 (also the damage morph)
+    void *leftDoorAnimator = nullptr, *rightDoorAnimator = nullptr; // words 1 / 2
+    RetailActorSceneNode *leftDoor = nullptr, *rightDoor = nullptr; // +316 / +320 words 3 / 4
+    RetailActorSceneNode *skin = nullptr;                // +324 word 5
+    RetailActorSceneNode *interior = nullptr;            // +328 word 6
+    const void *repairTexture = nullptr, *damageTexture = nullptr; // +408 / +412 words 7 / 8
+    RetailActorSceneNode *repairMaterial = nullptr;      // +416 word 9
+    RetailActorSceneNode *shadow = nullptr;              // +672 word 10 (enabledSceneNode)
+    std::array<RetailActorSceneNode *, 4> wheels{};      // +676 words 11..14
+    RetailActorSceneNode *exterior = nullptr;            // +692 word 15
+    RetailActorSceneNode *smokeDummy = nullptr;          // +820 word 16
+    RetailActorSceneNode *lightMountRear = nullptr;      // +848 dummy_light_01-node
+    RetailActorSceneNode *lightMountFront = nullptr;     // +852 dummy_light_02-node
+    RetailActorSceneNode *sirenMount = nullptr;          // +888 cop_lights-node
+    RetailVehiclePoint lightOffsetRear{}, lightOffsetFront{}; // +856 / +868
+    // Pool ids (Vehicle(int) -1; written by grab only, never cleared).
+    int smokePool = -1, firePool = -1;                   // +812 / +892 words 17 / 18
+    int lightPool0 = -1, lightPool1 = -1, sirenPool = -1; // +824 / +828 / +880
+    RetailActorScene *repairGlass = nullptr;             // +816 grab(smokePool)
+    RetailActorScene *repairLight = nullptr;             // +896 grab(firePool)
+    std::array<RetailActorScene *, 4> lights{};          // +832..+844 grab(light pools)
+    RetailActorScene *siren = nullptr;                   // +884 grab(sirenPool)
 };
 
 // Original Box2D user data: Box2DUserInfo{owner, skin node, heights, flags} is
@@ -345,8 +394,8 @@ class RetailVehicle : public RetailLevelObject {
     // OG-136: Vehicle::WarmUp0x30a1c9 (LevelObject::WarmUp, then
     // SceneNodeManager::manage(s_nodePoolID[type], this, 19) when pooled) and
     // the pool setup slot 0x08 it reaches. OG-157: Vehicle::setupSceneNode
-    // 0x309a4d is native. It fills the node's 19 parameter words, which the
-    // unported grabSceneNode0x310499 copies into the vehicle:
+    // 0x309a4d is native. It fills the node's 19 parameter words, which
+    // grabSceneNode0x310499 (OG-161) copies into the vehicle:
     //  0 the root record (host rootRecord), 1/2 the left/right door animators
     //  (RetailActorSceneAnimator*, retained by the scene root's animator list),
     //  3/4 door dummies, 5 skin, 6 interior, 7/8 car_texture / damage textures
@@ -356,6 +405,17 @@ class RetailVehicle : public RetailLevelObject {
     //  pool ids (minimum 5, CGameFactory) stored as integers.
     void warmUp() override;
     void setupSceneNode(int poolID, RetailActorScene &, int count, void **parameters) override;
+    // OG-161: Vehicle::grabSceneNode0x310499 (LevelObject::grabSceneNode(19),
+    // the word copies, the smoke/fire/light/siren pool grabs and their host
+    // scene operations, CreateBody when enabled, then enableSkinning(false),
+    // enableBackfaceCulling(true), toggleInterior(false)) and
+    // Vehicle::dropSceneNode0x309f0d (shadow hide, LevelObject::dropSceneNode,
+    // the word clears, the seven pool drops).
+    RetailActorScene *grabSceneNode(std::int32_t id, void ***params) override;
+    void dropSceneNode() override;
+    const RetailVehiclePooledScene &pooledScene() const { return pooled; }
+    // UpdateCarTireTrails' wheelTrails (+796..+808), allocated from trailManager().
+    const std::array<RetailTrail *, 4> &tireTrails() const { return wheelTrails; }
     virtual void stop();                      // Vehicle::Stop0x309ead
 
     // ---- OG-109 vehicle state machine.
@@ -504,6 +564,7 @@ class RetailVehicle : public RetailLevelObject {
     float damageWeight(std::size_t target) const;
     void createWheels();
     void updateCarTireTrails(std::uint8_t alpha); // UpdateCarTireTrails0x309601 (first argument unused)
+    void freeTireTrails();                        // TrailMgr::FreeTrail loop (stopDriving / ~Vehicle)
     void setYaw(float radians);                 // _setYaw0x30a054
     void pursuitDestination();                  // _processAIFlags' shared aiTarget destination block
     bool isDrivenByPlayer();                    // file-local isDrivenByPlayer (Vehicle.cpp)
@@ -568,4 +629,7 @@ class RetailVehicle : public RetailLevelObject {
     std::unique_ptr<RetailCarSounds> carSounds;                  // +428
     RetailVehicleSoundFeed sounds;                               // +432..+488
     std::optional<std::int32_t> soundMaximumRpm;                 // soundMaximumRpm, written by Init*Sounds only
+    // OG-161.
+    std::array<RetailTrail *, 4> wheelTrails{};                  // +796..+808 (Vehicle(int) NULL)
+    RetailVehiclePooledScene pooled;
 };

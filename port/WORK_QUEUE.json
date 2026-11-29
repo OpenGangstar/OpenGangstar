@@ -6289,7 +6289,13 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-161/OG-161-full.patch (base d9f70f3)",
+        "review": "Orchestrator 2026-11-30: accepted out-of-scope retail_actor_animation pointer-held clock/flags + rebind (required for NPC grab) and 8-line tests/retail_world_load.cpp VehicleHost update; clean apply; root Release+Debug 113/113, 0 warnings/errors; retail_vehicle --assets and world-load trace (og157) pass; smoke exit0.",
+        "evidence": "Trails re-captured from original TrailMgr in vehicle harness: OG-108 986837 words, OG-109/142 1427384 (+542 teardown), AI subset 826765; grab/drop: vehicles 18 states (396 call + 5739 state words), NPCs 14 states (559 words), 6 rebinds.",
+        "limitations": "RetailCharacter keeps binding/shadow after NPC drop (original zeroes) -- OG-164; CreateBody grab branch and missing dummy_light_02 variant not exercised; light mounts/_resetLights/node ops/addPooledChild host calls; no production trail manager/GS3DStuff owner."
+      }
     },
     {
       "id": "OG-162",
@@ -6321,6 +6327,25 @@
       "blockers": [],
       "baseline": null,
       "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-164",
+      "description": "RetailCharacter detachAnimation/shadow clear on NPC dropSceneNode so hasAnimationBinding/shadowNode zero like the original after drop.",
+      "resources": [
+        "port/retail_character.*",
+        "port/retail_npc.*"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-161",
+        "OG-158"
+      ],
+      "blockers": [
+        "retail_character.* held by OG-158."
+      ],
+      "baseline": null,
+      "status": "BLOCKED"
     }
   ],
   "orchestrator_resources": [

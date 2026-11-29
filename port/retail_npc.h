@@ -26,9 +26,11 @@ class RetailNpc;
 // OG-157: the AnimationInfo that NPC::setupSceneNode0x2fd8bd binds into a
 // pooled scene's parameter words 0..3 (bindAnimation over that node). The
 // existing RetailActorAnimationBinding requires a live clock and flags word;
-// the original AnimationInfo has none, so the record carries its own (the
-// unported NPC::grabSceneNode0x2fd949 copies the words into the grabbing NPC
-// and must rebind its own clock). Parameter word 0 holds this record's
+// the original AnimationInfo has none, so the record carries its own.
+// NPC::grabSceneNode0x2fd949 (OG-161) copies the words into the grabbing NPC
+// and rebinds the binding to that NPC's clock and movement flags (the
+// original's per-NPC AnimationInfo +164); NPC::dropSceneNode0x2fdbc5 returns
+// it to this record's dormant clock and flags. Parameter word 0 holds this record's
 // binding in place of the animator pointer: the animator itself is retained
 // by the scene's bound list exactly as the original's dropped local reference.
 struct RetailNpcPooledAnimation {
@@ -148,9 +150,13 @@ class RetailNpc : public RetailCharacter {
     // see RetailNpcPooledAnimation), root, skin mesh, shadow, l_h_weapon-node,
     // r_h_weapon-node}.
     void setupSceneNode(int, RetailActorScene &, int, void **) override;
+    // 0x00 0x2fd949 (OG-161): LevelObject::grabSceneNode(6, &words), then the
+    // AnimationInfo (word 0, rebound to this NPC's clock/flags), skin mesh,
+    // shadow (setVisible(true)) and the two hand nodes.
+    RetailActorScene *grabSceneNode(std::int32_t, void ***) override;
+    // 0x04 0x2fdbc5 (OG-161): LevelObject::dropSceneNode, then the word clears.
+    void dropSceneNode() override;
     // Unported NPC overrides reject instead of silently running the base.
-    RetailActorScene *grabSceneNode(std::int32_t, void ***) override; // 0x00 0x2fd949
-    void dropSceneNode() override;                                    // 0x04 0x2fdbc5
     void onDespawn() override;                                        // 0x1c 0x2fee69
     void disable() override;                                          // 0x78 0x2fec29
     Point getPosition() override;                                     // 0x30 0x2fd70d
@@ -223,6 +229,9 @@ class RetailNpc : public RetailCharacter {
     std::optional<std::int32_t> weaponTypeValue() const { return weaponType; }
     const void *leftHandNode() const { return leftHand; }
     const void *rightHandNode() const { return rightHand; }
+    RetailActorSceneNode *skinMeshNode() const { return skinMesh; } // Character+172
+    // OG-161: the pooled AnimationInfo the current grab bound (NULL otherwise).
+    const RetailNpcPooledAnimation *grabbedAnimation() const { return pooledAnimation; }
     float searchRadiusSquaredValue() const { return searchRadiusSquared; }
     // OG-113 AI controller reads: GuardController runs to NPC+360 and
     // restores NPC+372 read as a quaternion (+372..+384, W = searchRadiusScale).
@@ -253,6 +262,8 @@ class RetailNpc : public RetailCharacter {
     // and the scene operations it borrows (binding destroyed first).
     std::unique_ptr<RetailActorAnimationSceneHost> animationSceneHost;
     std::unique_ptr<RetailActorAnimationBinding> ownAnimation;
+    // OG-161: the pool node's AnimationInfo record that grabSceneNode rebound.
+    RetailNpcPooledAnimation *pooledAnimation = nullptr;
     // Character fields that only derived owners use (Character(int)0x2f3231
     // stores 0 for each).
     float shadowBaseHeight = 0;                     // Character+160

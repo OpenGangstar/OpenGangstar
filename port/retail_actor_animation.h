@@ -94,12 +94,21 @@ class RetailActorAnimationBinding {
     std::size_t rootSourceNode() const { return rootNode; }
     const CityScene& sourceModel() const { return model; }
     const RetailActorAnimationCatalog& clips() const { return catalog; }
+    // OG-161: NPC::grabSceneNode0x2fd949 copies a pooled node's AnimationInfo
+    // words into the grabbing NPC (+164), whose own clock and movement flags
+    // then drive the bound animator. The scene operations are not repeated.
+    void rebind(RetailAnimationClock& liveClock, std::uint32_t& movementFlags) {
+        clock = &liveClock;
+        flags = &movementFlags;
+    }
+    const RetailAnimationClock& boundClock() const { return *clock; }
+    const std::uint32_t& boundFlags() const { return *flags; }
 
   private:
     const RetailActorAnimationCatalog& catalog;
     const CityScene& model;
-    RetailAnimationClock& clock;
-    std::uint32_t& flags;
+    RetailAnimationClock* clock;
+    std::uint32_t* flags;
     std::vector<CityAnimationClip> boundClips;
     const void* actor = nullptr;
     const void* root = nullptr;

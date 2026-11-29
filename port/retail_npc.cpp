@@ -42,6 +42,10 @@ RetailNpc::~RetailNpc() {
         npcOwners.host.removeAndDestroy(*weapon);
     weapon = nullptr;
     RetailNpc::clean(); // Original D2 calls NPC::clean directly.
+    // Native lifetime only (OG-161): a binding this NPC grabbed must not keep
+    // referencing the clock that dies with it (the pool record outlives NPCs).
+    if (pooledAnimation)
+        pooledAnimation->binding->rebind(pooledAnimation->clock, pooledAnimation->flags);
 }
 
 std::int32_t RetailNpc::requireCategory428() {
@@ -193,8 +197,54 @@ void RetailNpc::setupSceneNode(int poolID, RetailActorScene &scene, int count, v
     parameters[5] = const_cast<void *>(ops.findNodeByUID("r_h_weapon-node"));
     npcOwners.globals.pooledAnimations.push_back(std::move(record));
 }
-RetailActorScene *RetailNpc::grabSceneNode(std::int32_t, void ***) { unported("NPC::grabSceneNode0x2fd949"); }
-void RetailNpc::dropSceneNode() { unported("NPC::dropSceneNode0x2fdbc5"); }
+// NPC::grabSceneNode0x2fd949 (OG-161). The original dereferences the words
+// (NULL when the base returned an existing scene or there is no pool) and the
+// shadow (setVisible), which reject here.
+RetailActorScene *RetailNpc::grabSceneNode(std::int32_t, void ***) {
+    void **parameters = nullptr;
+    auto *node = RetailLevelObject::grabSceneNode(6, &parameters);
+    if (!parameters)
+        throw std::runtime_error("NPC::grabSceneNode without pool parameters (original NULL dereference).");
+    // unknown164Pointer = words[0], unknown168Pointer = words[1]: the pool
+    // node's AnimationInfo, which now animates through THIS NPC's clock/flags.
+    RetailNpcPooledAnimation *record = nullptr;
+    for (const auto &candidate : npcOwners.globals.pooledAnimations)
+        if (candidate->binding.get() == parameters[0])
+            record = candidate.get();
+    if (!record)
+        throw std::logic_error("NPC::grabSceneNode word 0 is not a pooled NPC AnimationInfo.");
+    auto &binding = *record->binding;
+    if (binding.rootInstance() != parameters[1])
+        throw std::logic_error("NPC::grabSceneNode word 1 is not the AnimationInfo root.");
+    binding.rebind(movementState().animation, movementState().movementFlags);
+    pooledAnimation = record;
+    skinMesh = static_cast<RetailActorSceneNode *>(parameters[2]);
+    auto *shadow = static_cast<RetailActorSceneNode *>(parameters[3]);
+    if (!shadow) // shadowNode->setVisible(true) at 0x2fd97a.
+        throw std::runtime_error("NPC::grabSceneNode without a shadow (original NULL dereference).");
+    attachAnimation(binding, *shadow);
+    shadow->setVisible(true);
+    leftHand = parameters[4];
+    rightHand = parameters[5];
+    return node;
+}
+
+// NPC::dropSceneNode0x2fdbc5 (OG-161): LevelObject::dropSceneNode, then
+// unknown164/168, skinMesh, shadowNode, rightHand and leftHand = 0. Native
+// adaptation: the binding returns to its record's dormant clock/flags, so a
+// pool node released by this NPC never drives this NPC's clock. Character's
+// own AnimationInfo/shadow record has no clearing producer (RetailCharacter
+// attachAnimation only), so hasAnimationBinding() keeps the last binding.
+void RetailNpc::dropSceneNode() {
+    RetailLevelObject::dropSceneNode();
+    if (pooledAnimation) {
+        pooledAnimation->binding->rebind(pooledAnimation->clock, pooledAnimation->flags);
+        pooledAnimation = nullptr;
+    }
+    skinMesh = nullptr;
+    rightHand = nullptr;
+    leftHand = nullptr;
+}
 void RetailNpc::onDespawn() { unported("NPC::OnDespawn0x2fee69"); }
 void RetailNpc::disable() { unported("NPC::disable0x2fec29"); }
 

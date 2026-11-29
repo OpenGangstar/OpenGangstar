@@ -53,10 +53,13 @@ Vehicle (`RetailVehicleHost`, retail_vehicle.* owner):
 
 * `GS3DStuff::load`: one `RetailTrailManager` with `init(4, 60, 0, 600, 25.f, 0.15f)`;
   `GS3DStuff::update`: `manager.update()` once per frame (after the vehicles step).
-* Status (OG-160): there is no production `RetailVehicleHost` yet (only test fakes implement it),
-  so no trail is bound or drawn. The owner of the production vehicle host (OG-157) binds the
-  items below; city side, a trail is drawn like a `CityVehicleEffect` (own vertex range sized for
-  `RetailTrail` capacity, `CitySurface` with `cull = false`) except that it is indexed.
+* Status (OG-161): the vehicle side is native. `RetailVehicle` owns wheelTrails (`tireTrails()`) and
+  runs the four items below itself over `RetailVehicleHost::trailManager()` (GS3DStuff::GetTrailMgr).
+  `retailLoadGs3dTrailManager` is the GS3DStuff::load init. There is still no production
+  `RetailVehicleHost` or GS3DStuff owner, so the manager is not created, updated or drawn in the
+  city. Its owner creates it, calls `update()` after the vehicles each frame, and draws a trail
+  like a `CityVehicleEffect` (own vertex range sized for `RetailTrail` capacity, `CitySurface` with
+  `cull = false`), except that it is indexed.
 * `updateTireTrail(vehicle, wheel, alpha, p)`: `auto*& t = trails[wheel]; if (!t) t = manager.allocTrail();
   if (!t) return; t->setColor(0, 0, 0, alpha); t->update(p, {0, 0, 1}, false);`
 * `stopTrails`: `t->stop()` on every present wheel trail. `freeTrails` (and `stopDriving` 0x3091c2):
@@ -141,3 +144,8 @@ oracle); the behavioural change is the integer time argument.
   animates that material color is not established (it only matters for `p_fire_00`, whose
   AnimOffset/AnimLength are 0).
 * Trails are not drawn yet: the vehicle host must bind them (above).
+
+OG-161: the OG-108/OG-109/OG-142 vehicle fixture now runs the original `TrailMgr` (Init, AllocTrail,
+Trail::Update, the +0x4c stop, FreeTrail, SetSegmentWidth, Update) inside the original vehicle
+harness, and every frame compares all four trails (used byte, 13 state words, FNV-1a32 of the
+point/vertex words) plus the wheelTrails indices (VEHICLE.md, "OG-161").

@@ -72,3 +72,9 @@ private:
     std::vector<std::unique_ptr<RetailTrail>> pool;
     std::vector<uint8_t> inUse;
 };
+
+// OG-161: GS3DStuff::load 0x2dfb15 `s_TrailMgr = new TrailMgr; s_TrailMgr->Init(4, 60, 0, 600,
+// 25.0f, 0.15f)`. GS3DStuff::update 0x2e078d then calls `s_TrailMgr->Update()` once per frame
+// (RetailTrailManager::update, after the vehicles step); the vehicle reaches the manager through
+// RetailVehicleHost::trailManager (GS3DStuff::GetTrailMgr).
+void retailLoadGs3dTrailManager(RetailTrailManager&);

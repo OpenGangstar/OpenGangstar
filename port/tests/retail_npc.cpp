@@ -30,6 +30,9 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <functional>
+
+#include "retail_npc_grab_original.inc" // OG-161
 
 namespace {
 struct OriginalCase {
@@ -6108,8 +6111,12 @@ struct Timer final : RetailScenePoolTimer {
 
 struct Factory final : RetailLevelObjectFactory {
     std::shared_ptr<const RetailActorSceneSource> source = sourceFixture();
-    std::shared_ptr<RetailActorScene> constructScene(const std::string &) override {
-        return std::make_shared<RetailActorScene>(source);
+    // OG-161 grab fixture: construction order per pool name.
+    std::vector<std::pair<std::string, RetailActorScene *>> made;
+    std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override {
+        auto scene = std::make_shared<RetailActorScene>(source);
+        made.emplace_back(name, scene.get());
+        return scene;
     }
     std::shared_ptr<RetailActorScene> constructNode(const std::string &, const std::string &) override {
         return std::make_shared<RetailActorScene>(source);
@@ -6420,6 +6427,8 @@ struct NpcHost final : RetailNpcHost {
     void die(RetailNpc &, bool animate) override { l.log("v:die(" + std::to_string(animate) + ")"); }
     void initPhysic(RetailNpc &) override { l.log("initPhysic"); }
     std::unique_ptr<RetailActorAnimationSceneHost> animationScene(RetailNpc &, RetailActorScene &scene) override;
+    // OG-161 grab fixture: the pooled scenes' own operations (unset elsewhere).
+    std::function<std::unique_ptr<RetailActorAnimationSceneHost>(RetailActorScene &)> grabScene;
     // NPC::setupSceneNode reached from the real SceneNodeManager::manage;
     // recorded as state by TestNpc (the oracle captures manage itself).
     std::vector<std::string> setups;
@@ -6516,6 +6525,8 @@ struct World {
 };
 
 std::unique_ptr<RetailActorAnimationSceneHost> NpcHost::animationScene(RetailNpc &, RetailActorScene &scene) {
+    if (grabScene)
+        return grabScene(scene);
     return std::make_unique<LoadScene>(l, scene, w.loadShadowScene->root(), &leftHand, &rightHand, !inSetup);
 }
 
@@ -7216,8 +7227,191 @@ void constructorDefaults() {
     require(rejected([&] { c->setPlayerHitByCar(); }), "PlayerTest byte 384 is Player-only");
     require(rejected([&] { c->RetailNpc::disable(); }) && rejected([&] { c->RetailNpc::onDespawn(); }) &&
                 rejected([&] { c->RetailNpc::grabSceneNode(0, nullptr); }),
-            "unported NPC overrides reject instead of running the base");
+            "unported NPC overrides reject; a grab without pool words rejects (original NULL dereference)");
 }
+
+// ---- OG-161: NPC::grabSceneNode / dropSceneNode over the real scene pool,
+// replayed against port/build/reviews/OG-161/h/og161_grab.py (original
+// NPC/LevelObject grab/drop and the whole original SceneNodeManager).
+namespace npcgrab {
+// og161_grab.py code(): scene (name index 6 + 1) << 8 | construction index;
+// UID nodes sceneCode << 8 | (UID index + 1) (shadow-node 4, Bip01-node 14,
+// l/r_h_weapon-node 15/16); setup tokens sceneCode << 8 | (0x20 + word).
+constexpr std::uint32_t poolName = 6;
+const char *const model = "./char_grab.bdae";
+
+struct Labels {
+    std::map<const void *, std::uint32_t> codes;
+    std::uint32_t operator()(const void *p) const {
+        if (!p)
+            return 0;
+        const auto found = codes.find(p);
+        require(found != codes.end(), "unlabelled NPC grab identity");
+        return found->second;
+    }
+};
+
+// RetailActorAnimationHost-shaped operations of one pooled NPC scene: the
+// binding's Bip01-node / shadow-node / FindAMesh identities and the hands.
+struct Ops final : RetailActorAnimationSceneHost {
+    RetailActorScene &scene;
+    RetailActorSceneNode &shadow;
+    std::array<int, 3> nodes{}; // Bip01-node, l_h_weapon-node, r_h_weapon-node identities
+    CityScene sourceScene;
+    Ops(RetailActorScene &s, RetailActorSceneNode &sh, Labels &labels, std::uint32_t code) : scene(s), shadow(sh) {
+        CityNode n{};
+        n.name = "Bip01-node";
+        n.parent = -1;
+        sourceScene.nodes.push_back(n);
+        n.name = "shadow-node";
+        sourceScene.nodes.push_back(n);
+        labels.codes[&nodes[0]] = code << 8 | 15u;
+        labels.codes[&nodes[1]] = code << 8 | 16u;
+        labels.codes[&nodes[2]] = code << 8 | 17u;
+        labels.codes[&shadow] = code << 8 | 5u;
+        labels.codes[&scene.root()] = code << 8 | 0x22u; // FindAMesh (parameter word 2)
+    }
+    const CityScene &sourceModel() const override { return sourceScene; }
+    const void *actorInstance() const override { return &scene.root(); }
+    void constructAnimator(std::string_view) override {}
+    bool hasSharedTimeline() const override { return true; }
+    void retainAnimatorTimeline(const std::array<std::int32_t, 7> &) override {}
+    void clearAnimatorTimeline() override {}
+    void bindAnimatorToActor() override {}
+    void releaseAnimatorReference() override {}
+    const void *findNodeByUID(std::string_view uid) override {
+        if (uid == "Bip01-node")
+            return &nodes[0];
+        if (uid == "shadow-node")
+            return &shadow;
+        if (uid == "l_h_weapon-node")
+            return &nodes[1];
+        if (uid == "r_h_weapon-node")
+            return &nodes[2];
+        return nullptr;
+    }
+    void setFirstChildRenderingLayer(const void *, std::int32_t) override {}
+    void setColor(const void *, std::uint32_t, std::uint32_t) override {}
+    void setMaterialFlag(const void *, std::uint32_t, bool) override {}
+    void registerShadow(const void *) override {}
+    const void *findMesh() override { return &scene.root(); }
+};
+
+struct Replay {
+    std::size_t steps = 0, stateWords = 0, rebinds = 0;
+};
+
+Replay run() {
+    World w{Config("")};
+    w.useAnimationGlobals();
+    Labels labels;
+    std::vector<std::shared_ptr<RetailActorScene>> shadows;
+    std::map<std::string, std::uint32_t> constructed;
+    w.npcHost.grabScene = [&](RetailActorScene &scene) -> std::unique_ptr<RetailActorAnimationSceneHost> {
+        std::uint32_t k = 0;
+        for (const auto &[name, made] : w.factory.made)
+            if (name == model) {
+                if (made == &scene)
+                    break;
+                ++k;
+            }
+        const std::uint32_t code = (poolName + 1) << 8 | k;
+        labels.codes[&scene] = code;
+        shadows.push_back(std::make_shared<RetailActorScene>(w.factory.source));
+        return std::make_unique<Ops>(scene, shadows.back()->root(), labels, code);
+    };
+    std::vector<std::shared_ptr<TestNpc>> npcs;
+    w.tables.category[typeSelf] = -1; // First Load of the metatype fills category/minimum.
+    for (int i = 0; i < 3; ++i) {
+        auto npc = w.make<TestNpc>("self");
+        RetailNpcRecord record;
+        record.basic.objectType = 5;
+        record.basic.name = "Obj";
+        record.basic.model = model;
+        record.basic.objectFields = {0x202, 1, 0, -1}; // pooled, not enabled
+        record.basic.poolSize = 2;
+        record.basic.position = {0, 0, 0};
+        record.basic.rotation = {0, 0, 0};
+        record.basic.scale = {1, 1, 1};
+        npc->load(record, w.factory); // findOrCreatePool(model, 2, CGameFactory)
+        npc->warmUp();                // manage(pool, this, 6)
+        npcs.push_back(npc);
+    }
+    const auto bindingLabels = [&] {
+        for (const auto &record : w.npcGlobals.pooledAnimations) {
+            const auto *ops = static_cast<const Ops *>(record->scene.get());
+            labels.codes[record->binding.get()] = labels(&ops->scene) << 8 | 0x20u;
+        }
+    };
+    const auto pool = [&]() -> const RetailScenePoolManager::Pool & {
+        for (std::size_t i = 0; i < w.pools.poolCount(); ++i)
+            if (w.pools.pool(i).name() == model)
+                return w.pools.pool(i);
+        throw std::logic_error("NPC grab pool");
+    };
+    // og161_grab.py npcState(): scene, AnimationInfo +164 / +168, skinMesh +172,
+    // shadowNode +176 and its visibility, hands +324 / +328, scene visibility.
+    // RetailCharacter keeps its AnimationInfo/shadow record after a drop (no
+    // clearing producer), so +164/+168/+176 are this NPC's grab record.
+    const auto state = [&] {
+        const auto &p = pool();
+        std::vector<std::uint32_t> words{1u, poolName, std::uint32_t(p.minimum()), std::uint32_t(p.used()),
+                                         std::uint32_t(p.size())};
+        for (std::size_t k = 0; k < p.size(); ++k)
+            words.insert(words.end(), {p.node(k).free() ? 1u : 0u, labels(&p.node(k).scene()),
+                                       p.node(k).parameters() ? 1u : 0u});
+        for (const auto &npc : npcs) {
+            const auto *grabbed = npc->grabbedAnimation();
+            const RetailActorSceneNode *shadow = grabbed ? npc->shadowNode() : nullptr;
+            words.insert(words.end(),
+                         {labels(npc->sceneNode()), labels(grabbed ? grabbed->binding.get() : nullptr),
+                          labels(grabbed ? grabbed->binding->rootInstance() : nullptr), labels(npc->skinMeshNode()),
+                          labels(shadow), shadow && shadow->locallyVisible() ? 1u : 0u, labels(npc->leftHandNode()),
+                          labels(npc->rightHandNode()),
+                          npc->sceneNode() && npc->sceneNode()->root().locallyVisible() ? 1u : 0u});
+        }
+        return words;
+    };
+    bindingLabels();
+    Replay out;
+    const std::uint32_t *f = originalNpcGrab;
+    const std::uint32_t count = *f++;
+    for (std::uint32_t step = 0; step < count; ++step) {
+        const std::uint32_t op = *f++, index = *f++;
+        auto &npc = *npcs.at(index);
+        if (op == 3) {
+            npc.grabSceneNode(0, nullptr);
+            bindingLabels(); // an exhausted pool set up a new node
+            const auto *grabbed = npc.grabbedAnimation();
+            require(grabbed && &grabbed->binding->boundClock() == &npc.movementState().animation &&
+                        &grabbed->binding->boundFlags() == &npc.movementState().movementFlags &&
+                        npc.hasAnimationBinding() && npc.shadowNode() == grabbed->binding->shadowInstance(),
+                    "NPC grab rebinds the pooled AnimationInfo to the grabbing NPC");
+            ++out.rebinds;
+        } else if (op == 4) {
+            const auto *before = npc.grabbedAnimation();
+            npc.dropSceneNode();
+            require(!npc.grabbedAnimation() &&
+                        (!before || &before->binding->boundClock() == &before->clock),
+                    "NPC drop returns the AnimationInfo to its dormant clock");
+        }
+        const std::uint32_t logCount = *f++;
+        require(logCount == 0, "NPC grab/drop logs no vehicle-host call");
+        const auto words = state();
+        const std::uint32_t stateCount = *f++;
+        require(words.size() == stateCount && std::equal(words.begin(), words.end(), f),
+                "NPC grab/drop state differs from original: step " + std::to_string(step));
+        f += stateCount;
+        ++out.steps;
+        out.stateWords += stateCount;
+    }
+    require(f == std::end(originalNpcGrab), "whole NPC grab fixture consumed");
+    // Checked native domain: a grab with the scene present gets no pool words.
+    npcs[0]->grabSceneNode(0, nullptr);
+    require(rejected([&] { npcs[0]->grabSceneNode(0, nullptr); }), "NPC grab with a scene present rejects");
+    return out;
+}
+} // namespace npcgrab
 
 void checkedDomains() {
     {
@@ -7369,6 +7563,12 @@ int main(int argc, char **argv) {
         replayOriginal();
         constructorDefaults();
         checkedDomains();
+        {
+            const auto grabbed = npcgrab::run();
+            std::cout << "retail_npc: NPC grabSceneNode/dropSceneNode matched original execution: " << grabbed.steps
+                      << " steps, " << grabbed.stateWords << " state words, " << grabbed.rebinds
+                      << " AnimationInfo rebinds\n";
+        }
         if (argc == 3 && std::string(argv[1]) == "--assets")
             replayLoads(argv[2]);
     } catch (const std::exception &e) {

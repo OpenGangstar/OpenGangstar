@@ -95,12 +95,11 @@ using Log = std::vector<std::uint32_t>;
 // other entry is an original call the harness records at the same point.
 Log observable(const Log &log) {
     static const std::map<std::uint32_t, std::size_t> sizes{{1, 7}, {2, 7}, {3, 5}, {4, 3}, {5, 1}, {6, 1}, {7, 2}, {8, 2},
-                                                           {9, 2}, {10, 2}, {11, 2}, {12, 1}, {13, 1}, {14, 1}, {15, 1}, {16, 3},
-                                                           {82, 6}};
+                                                           {9, 2}, {10, 2}, {11, 2}, {12, 1}, {13, 1}, {14, 1}, {15, 1}, {16, 3}};
     Log out;
     for (std::size_t i = 0; i < log.size();) {
         const auto n = sizes.at(log[i]);
-        if (log[i] <= 12 || log[i] == 82)
+        if (log[i] <= 12)
             out.insert(out.end(), log.begin() + i, log.begin() + i + n);
         i += n;
     }
@@ -146,7 +145,7 @@ struct Attributes final : RetailVehiclePhysicAttributes {
 using Node = RetailVehicleNode;
 std::uint32_t nodeId(Node n) { return static_cast<std::uint32_t>(n); }
 
-struct Host final : RetailVehicleHost {
+struct Host : RetailVehicleHost {
     const Terrain &terrain;
     Log &log;
     const RetailLevelObject *playerIdentity = nullptr;
@@ -159,7 +158,11 @@ struct Host final : RetailVehicleHost {
     std::int32_t playing = -1, channel = 3;
     std::uint32_t rand = 1234567, time = 1000;
     std::int32_t carMode = 0;
-    std::array<bool, 4> trails{true, true, true, true};
+    // OG-161: GS3DStuff::load's s_TrailMgr (the original TrailMgr::Init values);
+    // the harness advances it once per frame after Vehicle::step.
+    RetailTrailManager trailMgr;
+    // OG-161 grab fixtures: the addPooledChild observer (unbound elsewhere).
+    std::function<void(RetailActorSceneNode &, RetailActorScene &)> pooledChild;
     RetailPhysicsOwnerState *playerHit = nullptr;
     std::vector<RetailPhysicsOwnerState *> characters;
     // OG-142 configuration (og109_vehicle.py setup142 / Run endpoints).
@@ -170,7 +173,7 @@ struct Host final : RetailVehicleHost {
     bool sirenVisible = false;
     std::uint32_t visible = 0, irand = 777;
     float targetSpeed = 0;
-    Host(const Terrain &t, Log &l) : terrain(t), log(l) {}
+    Host(const Terrain &t, Log &l) : terrain(t), log(l) { retailLoadGs3dTrailManager(trailMgr); }
     void put(std::initializer_list<std::uint32_t> words) { log.insert(log.end(), words); }
     std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &) override {
         require(count == 5, "Vehicle PhysicAttributes has five slots");
@@ -196,12 +199,6 @@ struct Host final : RetailVehicleHost {
     }
     void selectLights(RetailVehicle &, std::int32_t) override { throw std::logic_error("no light mounts"); }
     void lightsOff(RetailVehicle &) override { throw std::logic_error("no light mounts"); }
-    // The original writes unknown76 of every present trail; the harness
-    // observes the first trail's write.
-    void stopTrails(RetailVehicle &) override {
-        if (trails[0])
-            log.push_back(12);
-    }
     // og109_vehicle.py's siren lights node (id 7, timeline 30..600) under the
     // original UpdatePhysic tail: switched on while invisible, off every frame.
     void siren(RetailVehicle &, bool on) override {
@@ -375,13 +372,6 @@ struct Host final : RetailVehicleHost {
         log.push_back(61);
         return false;
     }
-    void freeTrails(RetailVehicle &) override {
-        for (std::uint32_t i = 0; i < 4; ++i)
-            if (trails[i]) {
-                put({62u, i});
-                trails[i] = false;
-            }
-    }
     void drawExplosion(const RetailVehiclePoint &p, const RetailVehiclePoint &size) override {
         put({65u, bits(p[0]), bits(p[1]), bits(p[2]), bits(size[0]), bits(size[1]), bits(size[2])});
     }
@@ -406,7 +396,6 @@ struct Host final : RetailVehicleHost {
         if (aiEvents)
             aiEvents->raise(RetailAiEvent(21, 0, &v)); // EvVehicleDeactivated{vehicle +8}
     }
-    void setTrailSegmentWidth(float w) override { put({80u, bits(w)}); }
     void startCarSounds(RetailVehicle &) override { carMode = 1; }
     // ---- OG-142 callees.
     void setNodePosition(RetailVehicle &, Node n, const RetailVehiclePoint &p) override {
@@ -418,11 +407,6 @@ struct Host final : RetailVehicleHost {
         require(n == Node::shadow, "step rotates only the shadow host node");
         present(n);
         shadowRotation = q;
-    }
-    void updateTireTrail(RetailVehicle &, std::size_t wheel, std::uint8_t alpha, const RetailVehiclePoint &p) override {
-        if (!trails.at(wheel))
-            throw std::logic_error("TrailMgr::AllocTrail is not part of the fixtures");
-        put({82u, std::uint32_t(wheel), alpha, bits(p[0]), bits(p[1]), bits(p[2])});
     }
     void stopSoundChannel(std::int32_t id, std::int32_t channel, std::int32_t fade) override {
         put({81u, std::uint32_t(id), std::uint32_t(channel), std::uint32_t(fade)});
@@ -445,7 +429,40 @@ struct Host final : RetailVehicleHost {
     }
     const RetailLevelObject *playerUnknown312() override { return nullptr; }
     bool playerUnknown372() override { return false; }
+    // ---- OG-161 callees.
+    RetailTrailManager &trailManager() override { return trailMgr; }
+    void setTimelineLoop(RetailVehicle &, Node n, bool loop) override {
+        present(n);
+        put({89u, nodeId(n), std::uint32_t(loop)});
+    }
+    void addPooledChild(RetailVehicle &, RetailActorSceneNode &mount, RetailActorScene &child) override {
+        if (!pooledChild)
+            throw std::logic_error("ISceneNode::addChild of a pooled light is not part of this fixture");
+        pooledChild(mount, child);
+    }
 };
+
+// OG-161: og161_trails.py words(): per manager trail its used byte, the 13
+// state words and FNV-1a32 of every point and vertex word, then (with a
+// vehicle) its wheelTrails[4] as manager indices (0xffffffff when NULL).
+std::vector<std::uint32_t> trailWords(const RetailTrailManager &manager, const RetailVehicle *v) {
+    std::vector<std::uint32_t> out;
+    for (std::size_t i = 0; i < manager.size(); ++i) {
+        const auto words = manager.trail(i).stateWords();
+        out.push_back(manager.used(i) ? 1u : 0u);
+        out.insert(out.end(), words.begin(), words.begin() + 13);
+        std::uint32_t h = 0x811c9dc5u;
+        for (std::size_t k = 13; k < words.size(); ++k) {
+            h ^= words[k];
+            h *= 0x01000193u;
+        }
+        out.push_back(h);
+    }
+    if (v)
+        for (const auto *t : v->tireTrails())
+            out.push_back(t ? manager.index(t) : 0xffffffffu);
+    return out;
+}
 
 // ContactListener / ContactFilter as PhysicAttributes::InitWorld installs them
 // (the original harness world has both). Only the vehicle's own record and the
@@ -878,11 +895,16 @@ Outcome run(const OriginalScenario &s, bool trace) {
         update.advance(17, vehicles);
         require(state.completedSteps == 1, "one fixed physics step per scripted frame");
         v.step(); // GS3DStuff::update calls step after the fixed physics loop
+        rig.host.trailMgr.update(); // OG-161: GS3DStuff::update's s_TrailMgr->Update()
         Hash h;
         std::vector<std::uint32_t> dump;
         for (b2Body *b : {v.body(), v.frontWheelBody(), v.rearWheelBody()})
             addBody(h, trace ? &dump : nullptr, *b);
         for (auto w : vehicleWords(v, rig.host)) {
+            h.add(w);
+            dump.push_back(w);
+        }
+        for (auto w : trailWords(rig.host.trailMgr, &v)) {
             h.add(w);
             dump.push_back(w);
         }
@@ -1271,6 +1293,7 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
         update.advance(17, vehicles);
         require(state.completedSteps == 1, "one fixed physics step per scripted frame");
         v.step(); // OG-142: GS3DStuff::update calls step after the fixed physics loop
+        host.trailMgr.update(); // OG-161: s_TrailMgr->Update() after the vehicles
         Hash h;
         std::vector<std::uint32_t> dump;
         for (b2Body *b : {v.body(), v.frontWheelBody(), v.rearWheelBody()})
@@ -1284,6 +1307,10 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
             dump.push_back(w);
         }
         for (auto w : words142(v, paths, playerObject.get(), manager, host.attributes->info84)) {
+            h.add(w);
+            dump.push_back(w);
+        }
+        for (auto w : trailWords(host.trailMgr, &v)) {
             h.add(w);
             dump.push_back(w);
         }
@@ -1317,6 +1344,9 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
     rig->vehicle.reset();
     rig->physics.goodbye.log = nullptr;
     host.aiEvents = nullptr;
+    // OG-161: the TrailMgr after ~Vehicle's FreeTrail loop.
+    const auto trailsAfter = trailWords(host.trailMgr, nullptr);
+    rig->log.insert(rig->log.end(), trailsAfter.begin(), trailsAfter.end());
     out.teardown = rig->log;
     if (trace) {
         std::printf("teardown");
@@ -1413,6 +1443,334 @@ std::size_t mathRows() {
     return words;
 }
 
+// ---- OG-161: Vehicle::grabSceneNode / dropSceneNode over the real scene pool,
+// replayed against port/build/reviews/OG-161/h/og161_grab.py (original
+// Vehicle/LevelObject grab/drop and the whole original SceneNodeManager).
+#include "retail_vehicle_grab_original.inc"
+
+namespace grab {
+const char *const poolNames[] = {"./car_grab.bdae",   "./p_smoke_00.bdae", "./p_fire_00.bdae",
+                                 "car_light_00.bdae", "car_light_01.bdae", "cop_lights.bdae"};
+const char *const uids[] = {"dummy_door_front_left-node", "dummy_door_front_right-node", "car_body-mesh-morpher-skin",
+                            "interior-node", "shadow-node", "wheel_front_left-node", "wheel_front_right-node",
+                            "wheel_back_left-node", "wheel_back_right-node", "car_body-node", "dummy_p_smoke_00-node",
+                            "dummy_light_01-node", "dummy_light_02-node", "cop_lights-node"};
+// Car scene variants by construction index % 4 (og161_grab.py MISSING).
+const char *missing(std::uint32_t variant) {
+    switch (variant) {
+    case 1: return "cop_lights-node";
+    case 2: return "dummy_p_smoke_00-node";
+    case 3: return "dummy_light_02-node";
+    default: return "";
+    }
+}
+
+std::shared_ptr<const RetailActorSceneSource> source(std::size_t pool, std::uint32_t variant) {
+    auto result = std::make_shared<RetailActorSceneSource>();
+    auto &m = result->model;
+    m.path = poolNames[pool];
+    if (pool == 0) {
+        m.materialCatalog = {{"material", CityMaterial{}}};
+        CityMesh mesh;
+        mesh.name = "shadow-geometry";
+        mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+        mesh.buffers.push_back({"symbol", {0, 1, 2}});
+        mesh.rawBoundsCm = RetailSkinBoundingBox{{{-1, -2, -3}, {1, 2, 3}}};
+        m.meshes.push_back(mesh);
+    }
+    auto node = [](const std::string &name, std::int32_t parent, const RetailVehiclePoint &t) {
+        CityNode n{};
+        n.name = name;
+        n.parent = parent;
+        n.translation = t;
+        n.rotation = {0, 0, 0, 1};
+        n.scale = {1, 1, 1};
+        return n;
+    };
+    if (pool != 0) {
+        m.nodes.push_back(node(std::string(poolNames[pool]) + "-root", -1, {0, 0, 0}));
+    } else {
+        m.nodes.push_back(node("car_body-node", -1, {0, 0, 0}));
+        for (const char *uid : uids) {
+            const std::string name = uid;
+            if (name == "car_body-node" || name == missing(variant))
+                continue;
+            RetailVehiclePoint t{0, 0, 0};
+            if (name == "dummy_light_01-node")
+                t = {12.5f, -210.0f, 61.25f};
+            if (name == "dummy_light_02-node")
+                t = {-12.5f, 190.0f, 58.0f};
+            CityNode n = node(name, 0, t);
+            if (name == "shadow-node") {
+                // An ordinary geometry instance: registerShadow needs its genuine first mesh child.
+                n.geometry.push_back({"", "shadow-geometry", {{"", "material", 0}}});
+                n.instances.push_back({3, 0, "", "shadow-geometry", false});
+            }
+            m.nodes.push_back(n);
+        }
+    }
+    m.visualScenes.push_back({"visual", "visual", 0, m.nodes.size()});
+    return result;
+}
+
+// og161_grab.py code(): scene (name index + 1) << 8 | construction index; its
+// node sceneCode << 8 | (UID index + 1); setup tokens sceneCode << 8 | (0x20 + word).
+struct Labels {
+    std::map<const void *, std::uint32_t> codes;
+    std::uint32_t operator()(const void *p) const {
+        if (!p)
+            return 0;
+        const auto found = codes.find(p);
+        require(found != codes.end(), "unlabelled grab identity");
+        return found->second;
+    }
+};
+
+struct Factory final : RetailLevelObjectFactory {
+    Labels &labels;
+    std::map<std::string, std::uint32_t> constructed;
+    std::vector<std::pair<std::uint32_t, RetailActorScene *>> scenes; // code, scene (pools 1..5)
+    std::vector<std::unique_ptr<DamageMorph>> morphs;
+    explicit Factory(Labels &l) : labels(l) {}
+    std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override {
+        const auto pool = std::size_t(std::find_if(std::begin(poolNames), std::end(poolNames),
+                                                   [&](const char *n) { return name == n; }) -
+                                      std::begin(poolNames));
+        require(pool < std::size(poolNames), "unexpected pool scene " + name);
+        const std::uint32_t k = constructed[name]++;
+        auto scene = std::make_shared<RetailActorScene>(source(pool, k % 4));
+        const std::uint32_t code = std::uint32_t(pool + 1) << 8 | k;
+        labels.codes[scene.get()] = code;
+        if (pool == 0) {
+            for (const auto &n : scene->nodes())
+                for (std::size_t u = 0; u < std::size(uids); ++u)
+                    if (n->uid() == uids[u])
+                        labels.codes[n.get()] = code << 8 | std::uint32_t(u + 1);
+        } else {
+            scenes.emplace_back(code, scene.get());
+        }
+        return scene;
+    }
+    std::shared_ptr<RetailActorScene> constructNode(const std::string &, const std::string &) override {
+        throw std::logic_error("constructNode not used by the grab fixture");
+    }
+};
+
+// RetailActorAnimationHost-shaped operations over the pooled car scene (the
+// OG-157 setup's UID lookups are the scene's actual nodes).
+struct Ops final : RetailActorAnimationSceneHost {
+    RetailActorScene &scene;
+    CityScene model;
+    explicit Ops(RetailActorScene &s) : scene(s) {}
+    const CityScene &sourceModel() const override { return model; }
+    const void *actorInstance() const override { return &scene.root(); }
+    void constructAnimator(std::string_view) override { throw std::logic_error("not a Character binding"); }
+    bool hasSharedTimeline() const override { return true; }
+    void retainAnimatorTimeline(const std::array<std::int32_t, 7> &) override {}
+    void clearAnimatorTimeline() override {}
+    void bindAnimatorToActor() override {}
+    void releaseAnimatorReference() override {}
+    const void *findNodeByUID(std::string_view uid) override { return scene.root().findUid(std::string(uid)); }
+    void setFirstChildRenderingLayer(const void *, std::int32_t) override {}
+    void setColor(const void *, std::uint32_t, std::uint32_t) override {}
+    void setMaterialFlag(const void *, std::uint32_t, bool) override {}
+    void registerShadow(const void *) override {}
+    const void *findMesh() override { return nullptr; }
+};
+
+struct GrabHost final : Host {
+    Labels &labels;
+    Factory &factory;
+    RetailActorScene *current = nullptr;
+    int doorAnimators = 0;
+    int textureTokens[2]{};
+    std::map<const RetailActorScene *, std::uint32_t> parents; // pooled scene -> mount code
+    GrabHost(const Terrain &t, Log &l, Labels &labs, Factory &f) : Host(t, l), labels(labs), factory(f) {
+        loadBoundaries = false;
+        nodes = (1u << nodeId(Node::shadow)) | (1u << nodeId(Node::repairGlass)) | (1u << nodeId(Node::repairLight)) |
+                (1u << nodeId(Node::siren));
+        labels.codes[&textureTokens[0]] = 0x10000001u;
+        labels.codes[&textureTokens[1]] = 0x10000002u;
+        pooledChild = [this](RetailActorSceneNode &mount, RetailActorScene &child) {
+            put({93u, labels(&mount), labels(&child)});
+            parents[&child] = labels(&mount);
+        };
+    }
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
+        if (resource == "./anim_car_explode.bdae")
+            return Host::constructAnimator(resource);
+        require(current && doorAnimators < 2, "door animators belong to a car setup");
+        auto animator = std::make_shared<Animator>();
+        labels.codes[animator.get()] = labels(current) << 8 | std::uint32_t(0x21 + doorAnimators++);
+        return animator;
+    }
+    const void *texture(const std::string &name) override {
+        if (name == "./car_texture.tga")
+            return &textureTokens[0];
+        require(name == "./car_texture_damage.tga", "car texture");
+        return &textureTokens[1];
+    }
+    void *rootRecord(RetailActorScene &scene) override {
+        factory.morphs.push_back(std::make_unique<DamageMorph>());
+        auto *morph = factory.morphs.back()->morph;
+        labels.codes[morph] = labels(&scene) << 8 | 0x20u;
+        return morph;
+    }
+    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &, RetailActorScene &scene) override {
+        current = &scene;
+        doorAnimators = 0;
+        return std::make_unique<Ops>(scene);
+    }
+    RetailScenePoolFactory &gameFactory() override { return factory; }
+};
+
+struct GrabRig {
+    Log log;
+    Terrain terrain;
+    Labels labels;
+    Factory factory{labels};
+    GrabHost host{terrain, log, labels, factory};
+    PhysicsWorld physics;
+    RetailActorGraph graph;
+    Timer timer;
+    RetailScenePoolManager pools{graph, timer};
+    RetailLevelObjectTables tables;
+    CityMetatypeCatalog metatypes;
+    Targets targets;
+    Lifetime lifetime;
+    RetailGameObjectManagerLists gom{lifetime};
+    RetailLevelObjectWorld level{tables, metatypes, gom, pools, graph, targets, targets};
+    std::vector<std::shared_ptr<RetailVehicle>> vehicles;
+    GrabRig() {
+        tables.setup();
+        physics.contacts.host = &host;
+    }
+    ~GrabRig() { vehicles.clear(); }
+};
+
+// og161_grab.py poolState(): pools in creation order; minimum, used, size and
+// per node {free, scene code, parameters present}.
+std::vector<std::uint32_t> poolState(const GrabRig &rig) {
+    std::vector<std::uint32_t> w{std::uint32_t(rig.pools.poolCount())};
+    for (std::size_t i = 0; i < rig.pools.poolCount(); ++i) {
+        const auto &p = rig.pools.pool(i);
+        const auto name = std::find_if(std::begin(poolNames), std::end(poolNames),
+                                       [&](const char *n) { return p.name() == n; });
+        w.insert(w.end(), {std::uint32_t(name - std::begin(poolNames)), std::uint32_t(p.minimum()),
+                           std::uint32_t(p.used()), std::uint32_t(p.size())});
+        for (std::size_t k = 0; k < p.size(); ++k)
+            w.insert(w.end(), {p.node(k).free() ? 1u : 0u, rig.labels(&p.node(k).scene()),
+                               p.node(k).parameters() ? 1u : 0u});
+    }
+    return w;
+}
+
+std::vector<std::uint32_t> vehicleState(const GrabRig &rig, const RetailVehicle &v) {
+    const auto &p = v.pooledScene();
+    const auto &c = rig.labels;
+    std::vector<std::uint32_t> w{c(v.sceneNode())};
+    for (const void *id : {static_cast<const void *>(p.repairVisualState), static_cast<const void *>(p.leftDoorAnimator),
+                           static_cast<const void *>(p.rightDoorAnimator), static_cast<const void *>(p.leftDoor),
+                           static_cast<const void *>(p.rightDoor), static_cast<const void *>(p.skin),
+                           static_cast<const void *>(p.interior), p.repairTexture, p.damageTexture,
+                           static_cast<const void *>(p.repairMaterial), static_cast<const void *>(p.shadow),
+                           static_cast<const void *>(p.wheels[0]), static_cast<const void *>(p.wheels[1]),
+                           static_cast<const void *>(p.wheels[2]), static_cast<const void *>(p.wheels[3]),
+                           static_cast<const void *>(p.exterior), static_cast<const void *>(p.smokeDummy),
+                           static_cast<const void *>(p.lightMountRear), static_cast<const void *>(p.lightMountFront),
+                           static_cast<const void *>(p.sirenMount)})
+        w.push_back(c(id));
+    for (const auto &point : {p.lightOffsetRear, p.lightOffsetFront})
+        for (float f : point)
+            w.push_back(bits(f));
+    for (int id : {p.smokePool, p.firePool, p.lightPool0, p.lightPool1, p.sirenPool})
+        w.push_back(std::uint32_t(id));
+    for (const RetailActorScene *s : {p.repairGlass, p.repairLight, p.lights[0], p.lights[1], p.lights[2], p.lights[3],
+                                      p.siren})
+        w.push_back(c(s));
+    w.push_back(v.body() ? 1u : 0u);
+    w.push_back(v.sceneNode() && v.sceneNode()->root().locallyVisible() ? 1u : 0u);
+    return w;
+}
+
+std::vector<std::uint32_t> parents(const GrabRig &rig) {
+    auto scenes = rig.factory.scenes;
+    std::sort(scenes.begin(), scenes.end());
+    std::vector<std::uint32_t> w;
+    for (const auto &[code, scene] : scenes) {
+        const auto found = rig.host.parents.find(scene);
+        w.insert(w.end(), {code, found == rig.host.parents.end() ? 0u : found->second});
+    }
+    return w;
+}
+
+struct Replay {
+    std::size_t steps = 0, logWords = 0, stateWords = 0;
+};
+
+Replay vehicles() {
+    GrabRig rig;
+    const OriginalScenario &s = originalScenarios[0];
+    constexpr std::int32_t car = 7;
+    rig.metatypes.records.resize(car + 1);
+    rig.metatypes.records[car].type = 3;
+    rig.metatypes.records[car].name = "CarGrab";
+    rig.metatypes.records[car].sourceNameLength = 7;
+    auto definition = definitionOf(s);
+    definition.name = "CarGrab";
+    definition.model = poolNames[0];
+    definition.objectFields[0] = 0x202; // pooled, not enabled (no CreateBody)
+    definition.poolSize = 2;
+    definition.textFields[132] = "./door_left.bdae";
+    definition.textFields[172] = "./door_right.bdae";
+    for (int i = 0; i < 3; ++i) {
+        rig.vehicles.push_back(std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host));
+        auto &v = *rig.vehicles.back();
+        v.load(definition, 3, rig.factory); // findOrCreatePool(model, 2, CCarFactory)
+        v.warmUp();                          // manage(pool, this, 19)
+    }
+    const auto state = [&] {
+        auto w = poolState(rig);
+        for (const auto &v : rig.vehicles) {
+            const auto words = vehicleState(rig, *v);
+            w.insert(w.end(), words.begin(), words.end());
+        }
+        const auto p = parents(rig);
+        w.insert(w.end(), p.begin(), p.end());
+        return w;
+    };
+    Replay out;
+    const std::uint32_t *f = originalVehicleGrab;
+    const std::uint32_t count = *f++;
+    for (std::uint32_t step = 0; step < count; ++step) {
+        const std::uint32_t op = *f++, index = *f++;
+        rig.log.clear();
+        if (op == 1)
+            rig.vehicles.at(index)->grabSceneNode(0, nullptr);
+        else if (op == 2)
+            rig.vehicles.at(index)->dropSceneNode();
+        const std::uint32_t logCount = *f++;
+        require(rig.log.size() == logCount && std::equal(rig.log.begin(), rig.log.end(), f),
+                "Vehicle grab/drop calls differ from original: step " + std::to_string(step));
+        f += logCount;
+        const auto words = state();
+        const std::uint32_t stateCount = *f++;
+        require(words.size() == stateCount && std::equal(words.begin(), words.end(), f),
+                "Vehicle grab/drop state differs from original: step " + std::to_string(step));
+        f += stateCount;
+        ++out.steps;
+        out.logWords += logCount;
+        out.stateWords += stateCount;
+    }
+    require(f == std::end(originalVehicleGrab), "whole vehicle grab fixture consumed");
+    // Checked native domain: a second grab with the scene present gets no pool
+    // words from the base (the original dereferences NULL) and rejects.
+    rig.vehicles[0]->grabSceneNode(0, nullptr);
+    rejects([&] { rig.vehicles[0]->grabSceneNode(0, nullptr); }, "grab with a scene present rejects");
+    return out;
+}
+} // namespace grab
+
 void contracts() {
     // Required owners reject absent producers rather than inventing physics.
     const OriginalScenario &s = originalScenarios[0];
@@ -1502,6 +1860,10 @@ int main(int argc, char **argv) {
         std::cout << "Vehicle state machine matched original execution: " << std::size(originalScenarios109)
                   << " scenarios, " << frames109 << " frames, " << words109 << " compared words, " << teardown109
                   << " teardown words.\n";
+        const auto grabbed = grab::vehicles();
+        std::cout << "Vehicle grabSceneNode/dropSceneNode matched original execution: " << grabbed.steps
+                  << " grab/drop steps, " << grabbed.logWords << " call words, " << grabbed.stateWords
+                  << " state words.\n";
         std::cout << "AI driving (step, CheckDestination, _processAIFlags, AIManager controllers) matched original "
                      "execution: "
                   << scenarios142 << " of those scenarios, " << frames142 << " frames, " << words142

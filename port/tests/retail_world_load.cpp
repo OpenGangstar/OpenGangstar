@@ -489,7 +489,6 @@ struct VehicleHost final : RetailVehicleHost {
     void setLightMounts(RetailVehicle &, const RetailVehiclePoint &rear, const RetailVehiclePoint &front) override { unreached("RetailVehicleHost::setLightMounts"); }
     void selectLights(RetailVehicle &, std::int32_t direction) override { unreached("RetailVehicleHost::selectLights"); }
     void lightsOff(RetailVehicle &) override { unreached("RetailVehicleHost::lightsOff"); }
-    void stopTrails(RetailVehicle &) override { unreached("RetailVehicleHost::stopTrails"); }
     void siren(RetailVehicle &, bool on) override { unreached("RetailVehicleHost::siren"); }
     void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) override { unreached("RetailVehicleHost::loadScene"); }
     void finishLoadScene(RetailVehicle &, RetailActorScene &) override { unreached("RetailVehicleHost::finishLoadScene"); }
@@ -531,7 +530,6 @@ struct VehicleHost final : RetailVehicleHost {
     void raiseVehicleEvent(RetailVehicle &, std::int32_t) override { unreached("RetailVehicleHost::raiseVehicleEvent"); }
     void setNodePosition(RetailVehicle &, RetailVehicleNode, const RetailVehiclePoint &) override { unreached("RetailVehicleHost::setNodePosition"); }
     void setNodeRotation(RetailVehicle &, RetailVehicleNode, const RetailSceneQuaternion &) override { unreached("RetailVehicleHost::setNodeRotation"); }
-    void updateTireTrail(RetailVehicle &, std::size_t, std::uint8_t, const RetailVehiclePoint &) override { unreached("RetailVehicleHost::updateTireTrail"); }
     void stopSoundChannel(std::int32_t, std::int32_t, std::int32_t) override { TEARDOWN("RetailVehicleHost::stopSoundChannel"); }
     void setSoundSourcePosition(std::int32_t, std::int32_t, const RetailVehiclePoint &) override { unreached("RetailVehicleHost::setSoundSourcePosition"); }
     bool canSeeLevelObject(RetailVehicle &, RetailLevelObject &, RetailVehiclePoint &) override { unreached("RetailVehicleHost::canSeeLevelObject"); }
@@ -539,6 +537,10 @@ struct VehicleHost final : RetailVehicleHost {
     std::int32_t randomizerRand() override { unreached("RetailVehicleHost::randomizerRand"); }
     const RetailLevelObject *playerUnknown312() override { unreached("RetailVehicleHost::playerUnknown312"); }
     bool playerUnknown372() override { unreached("RetailVehicleHost::playerUnknown372"); }
+    // OG-161: the trail loops are native (no wheel trail is ever allocated here).
+    RetailTrailManager &trailManager() override { unreached("RetailVehicleHost::trailManager"); }
+    void setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool) override { unreached("RetailVehicleHost::setTimelineLoop"); }
+    void addPooledChild(RetailVehicle &, RetailActorSceneNode &, RetailActorScene &) override { unreached("RetailVehicleHost::addPooledChild"); }
     std::uint32_t realTime() override { unreached("RetailVehicleHost::realTime"); }
     void killPlayer() override { unreached("RetailVehicleHost::killPlayer"); }
     void vehicleDestroyed(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::vehicleDestroyed"); }
@@ -548,7 +550,6 @@ struct VehicleHost final : RetailVehicleHost {
     void recordDamage(std::int32_t) override { unreached("RetailVehicleHost::recordDamage"); }
     void recordDestroyedVehicle(RetailVehicle &) override { unreached("RetailVehicleHost::recordDestroyedVehicle"); }
     bool blockingCommandsSkipped() override { unreached("RetailVehicleHost::blockingCommandsSkipped"); }
-    void freeTrails(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::freeTrails"); }
     void drawExplosion(const RetailVehiclePoint &position, const RetailVehiclePoint &size) override { unreached("RetailVehicleHost::drawExplosion"); }
     void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float radius, std::int32_t) override { unreached("RetailVehicleHost::applyExplosionDamage"); }
     std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override { unreached("RetailVehicleHost::characterLastHitVehicles"); }
@@ -560,7 +561,6 @@ struct VehicleHost final : RetailVehicleHost {
     void dropExplosionAnimator(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::dropExplosionAnimator"); }
     void removeShadow(RetailVehicle &) override { unreached("RetailVehicleHost::removeShadow"); }
     void vehicleDeactivated(RetailVehicle &) override { unreached("RetailVehicleHost::vehicleDeactivated"); }
-    void setTrailSegmentWidth(float) override { unreached("RetailVehicleHost::setTrailSegmentWidth"); }
     void startCarSounds(RetailVehicle &) override { unreached("RetailVehicleHost::startCarSounds"); }
 };
 

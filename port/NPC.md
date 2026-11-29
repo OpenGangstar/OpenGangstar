@@ -193,7 +193,7 @@ host math / configured endpoints, as in OG-111.
   loads `this->vtable` at 0x273024), GetPosition in a vehicle without one, createWeapon NULL.
 * Weak vehicle/target fields distinguish a known NULL; an expired identity throws.
 * `CheckDestination` reads the position once for the steering actor (see projection rules).
-* Unported NPC overrides (`grabSceneNode` 0x2fd949, `dropSceneNode` 0x2fdbc5, `OnDespawn` 0x2fee69,
+* Unported NPC overrides (`grabSceneNode` 0x2fd949 and `dropSceneNode` 0x2fdbc5 until OG-161, `OnDespawn` 0x2fee69,
   `disable` 0x2fec29) reject instead of silently running the Character/LevelObject base.
 
 ## Not ported (remaining boundaries)
@@ -202,7 +202,7 @@ host math / configured endpoints, as in OG-111.
   OG-113 (AI.md). `attackTarget()` 0x2ff5d1, `acquireTarget`, `equipWeapon`, `freeze`, `flee`,
   `_arrest` and `die` are ported by OG-143 (COMBAT.md, `RetailNpcCombatBinding`). `isHostileTo` and
   `notifyTargeted` (the +312 targetingCharacter producer) remain unported.
-* NPC lifecycle: `OnDespawn`, `disable`, `grabSceneNode`/`dropSceneNode` (`setupSceneNode` is OG-157),
+* NPC lifecycle: `OnDespawn`, `disable` (`setupSceneNode` is OG-157, `grabSceneNode`/`dropSceneNode` OG-161),
   `debug`; Character vehicle transitions, `updateAnimation`, `updatePosition`, `initPhysic`.
   `switchAnimation`, `isTargetInRange` and `goToCombatIdle` are OG-143 ports bound through
   `RetailAiBoundNpcHost`.
@@ -234,7 +234,7 @@ host math / configured endpoints, as in OG-111.
   original AnimationInfo does not have. The record therefore carries its own,
   and word 0 holds the record's binding instead of the animator pointer. The
   animator is retained by the scene's bound list, as the original's dropped
-  local reference is. The unported `NPC::grabSceneNode` 0x2fd949 must rebind the
+  local reference is. `NPC::grabSceneNode` 0x2fd949 (OG-161) rebinds the
   grabbing NPC's clock.
 
   A count below 6 or a NULL array throws (the original writes 6 words). In the
@@ -253,3 +253,45 @@ host math / configured endpoints, as in OG-111.
   6), so the fixture skips the setup for that scaffolding grab.
 
 World-load evidence: WORLD_LOAD.md, "OG-157".
+
+# NPC grabSceneNode / dropSceneNode (OG-161)
+
+* **`NPC::grabSceneNode` 0x2fd949.**
+  1. `LevelObject::grabSceneNode(6, &words)`. The original dereferences
+     NULL words, so a grab that the base returned without pooling (scene
+     present, no pool) throws. A NULL shadow throws for the same reason.
+  2. Word 0 is the pool node's `RetailNpcPooledAnimation` binding, and word 1
+     must be its root. The binding is rebound
+     (`RetailActorAnimationBinding::rebind`) to this NPC's own clock and
+     movement flags (`movementState().animation/.movementFlags`). This is
+     the original's per-NPC AnimationInfo +164/+168, which the grab fills
+     from the words. No scene operation is repeated.
+  3. The binding and shadow (word 3) are recorded with `attachAnimation`,
+     the skin mesh +172 is word 2, and then `shadow->setVisible(true)`.
+  4. The hands +324/+328 are words 4/5.
+  `grabbedAnimation()` exposes the record.
+* **`NPC::dropSceneNode` 0x2fdbc5.** `LevelObject::dropSceneNode`, then the
+  skin mesh and hands are cleared. Native adaptation: the binding returns to
+  its record's dormant clock and flags, so a released pool node never drives
+  this NPC. `~RetailNpc` does the same (the records outlive NPCs).
+* **Character record limitation.** The original also zeroes +164/+168/+176.
+  `RetailCharacter` (OG-158) has no clearing producer (only
+  `attachAnimation`), so `hasAnimationBinding()` and `shadowNode()` keep the
+  last grab's binding and shadow after a drop. The NPC's own grab record
+  (`grabbedAnimation()`) is NULL. A `detachAnimation` boundary in
+  retail_character.* would close this.
+* **Binding change.** `RetailActorAnimationBinding` now holds its clock and
+  flags by pointer and has `rebind` / `boundClock` / `boundFlags`. Its
+  select/advance behaviour is unchanged.
+* **Evidence.**
+  * `port/build/reviews/OG-161/h/og161_grab.py` runs the original
+    `NPC::grabSceneNode`, `NPC::dropSceneNode`, `LevelObject::grab/drop`
+    and the whole original SceneNodeManager. Three NPCs of one metatype
+    share a 2-node pool, and `NPC::setupSceneNode` is the OG-157 word-layout
+    endpoint.
+  * `retail_npc_test` (`retail_npc_grab_original.inc`) replays the 13 steps
+    with the real native setup: 14 states, 559 compared words (pool
+    minimum/used/nodes, scene, AnimationInfo, root, skin, shadow and its
+    visibility, hands, root visibility).
+  * Native-only checks: every grab rebinds to the grabbing NPC (6 grabs);
+    every drop returns the binding; a grab with a scene present rejects.

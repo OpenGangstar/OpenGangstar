@@ -334,7 +334,7 @@ step dereferences, is now present in all four). Counts: see OG-142 below.
 | Original (retail Thumb address) | Native |
 | --- | --- |
 | `Vehicle::step` 0x30c035 (4,372 B), `_setYaw` 0x30a054, `vector3d::rotateXYBy` 0x254f81, `quaternion::operator=(CMatrix4)` 0x1c8db1 | `step()`, private `setYaw`, file-local `rotateXYBy` / `quaternionFromMatrix` |
-| `UpdateCarTireTrails(int, int)` 0x309601 | private `updateCarTireTrails` (active rear wheels; the trail itself is `RetailVehicleHost::updateTireTrail`) |
+| `UpdateCarTireTrails(int, int)` 0x309601 | private `updateCarTireTrails` (active rear wheels; since OG-161 the trail is the native `RetailTrailManager` through `trailManager()`) |
 | `Vehicle::CheckDestination` 0x309429 | `checkDestination()` over the OG-017 `retailCanGoToPoint` (three-output overload 0x317fb5) |
 | `Vehicle::_processAIFlags` 0x312081 (3,220 B), file-local `isDrivenByPlayer` | `processAIFlags()`, private `pursuitDestination` / `isDrivenByPlayer` |
 | `wait` 0x307ed5, `freeze` 0x307f05, `flee` 0x3093c5, `driveToLocation` 0x3093f1, `clearOnAlert` 0x3108d5 | same names |
@@ -357,7 +357,7 @@ identity for that record. The Box2DUserInfo owner category is the live
 LevelObject category table entry (3 for a Car), not `getSpawnType`.
 
 Callees that stay host calls: `setNodePosition`/`setNodeRotation` (the shadow
-node +672), `updateTireTrail`, `stopSoundChannel` (SoundManager::stop with a
+node +672), `updateTireTrail` (native since OG-161), `stopSoundChannel` (SoundManager::stop with a
 channel), `setSoundSourcePosition` 0x35294d, `canSeeLevelObject` 0x317381,
 `objectSpeed` (the AI target's GetSpeed vt+0x58), `randomizerRand`
 (`irr::os::Randomizer::rand` 0x1e07ed), `playerUnknown312`/`playerUnknown372`
@@ -444,7 +444,7 @@ Results (bit-exact, no tolerance), `retail_vehicle_test` Release and Debug:
   `isDrivenByPlayer` true path, switchState(11) driver exit, CopVehicleController
   event 23 (spawnNPCInVehicle), a `canGoToPoint` obstruction (no owned
   obstacles in the world, so adjusted == destination every frame) and
-  `TrailMgr::AllocTrail`.
+  `TrailMgr::AllocTrail` (reached since OG-161, see below).
 * `Randomizer::rand` and `lrand48` are deterministic host stand-ins on both
   sides; the Irrlicht/bionic generators are not modelled.
 
@@ -534,3 +534,140 @@ CarSoundParameters ctors and dtor. Its `SceneNodeManager::manage` endpoint calls
 the owner's real vtable slot 0x08 once per not-yet-managed pool node. Soft-float
 and libm imports are host IEEE operations. The comparison is in WORLD_LOAD.md
 ("OG-157").
+
+# Vehicle grabSceneNode / dropSceneNode and tire trails (OG-161)
+
+| Original (retail Thumb address) | Native |
+| --- | --- |
+| `Vehicle::grabSceneNode` 0x310499 | `grabSceneNode` override; the copied words are `pooledScene()` (`RetailVehiclePooledScene`) |
+| `Vehicle::dropSceneNode` 0x309f0d | `dropSceneNode` override |
+| `UpdateCarTireTrails` 0x309601 trail body, the UpdatePhysic stop, `stopDriving` 0x309189 / `~Vehicle` 0x311499 FreeTrail loops, `startDriving` 0x311149 SetSegmentWidth | native over `RetailTrailManager` (`trailManager()`, GS3DStuff::GetTrailMgr 0x2daced); `tireTrails()` is wheelTrails +796..+808 |
+
+## grabSceneNode
+
+1. `LevelObject::grabSceneNode(19, &params)`. When the base returns without a
+   grab (scene present, no pool), `params` stays NULL. The original then
+   dereferences it, so the native port throws.
+2. Words 0..15 become the vehicle's repairVisualState +908 (also the damage
+   morph that `bindDamageMorph` names), door animators +760/+764, doors
+   +316/+320, skin +324, interior +328, textures +408/+412, repair material
+   +416, shadow +672, wheels +676..+688 and exterior +692. Skin, wheels and
+   exterior are also bound for the physics core (`bindSceneNodes`).
+3. When word 16 (the smoke dummy) is present:
+   * pools 17/18 are stored (+812/+892);
+   * `findOrCreatePool("car_light_00.bdae" / "car_light_01.bdae" / "cop_lights.bdae", 8, CGameFactory)`
+     gives +824/+828/+880;
+   * seven owner-less grabs give glass (smoke pool) +816, light (fire pool)
+     +896, lights[0..3] +832..+844 (two from each light pool) and siren +884;
+   * then, in order: SetMaterialFlag(glass, 2, false), SetMaterialType(glass,
+     25), SetMaterialType(light, 13), `_resetLights`, SetMaterialFlag(siren,
+     2, false), and setVisible(false) on glass, light and siren;
+   * glass and light first-animator `getTimelineCtrl` are read, and
+     `setLoop(false)` runs when non-NULL;
+   * +820 = word 16. The scene root's `getSceneNodeFromUID` gives
+     dummy_light_01 +848, dummy_light_02 +852 and cop_lights +888, and the
+     two light offsets +856/+868 come from their positions;
+   * `addChild`: glass and light under +820; the four lights under +848/+852
+     only when both are present; siren under +888 when present.
+4. `CreateBody` when flags bit 0 is set. Then enableSkinning(false),
+   enableBackfaceCulling(true) and toggleInterior(false).
+
+## dropSceneNode
+
+1. Shadow setVisible(false) when present.
+2. The non-virtual `LevelObject::dropSceneNode`.
+3. Words 0..15, +820, +848, +852, +672 and +888 are cleared, which also
+   unbinds the damage morph and physics nodes.
+4. The seven pool drops, then glass, light, lights and siren are cleared.
+
+The pool ids and the light offsets survive a drop. A second drop without a
+scene still clears the words and drops NULL identities. Both are original
+false returns.
+
+## Host boundary
+
+* The pool work is the existing `RetailScenePoolManager` (`world().pools`).
+* The UID lookups and positions are native `RetailActorSceneNode::findUid` /
+  `position` on the vehicle scene root.
+* The scene operations on the grabbed nodes are the existing host methods,
+  with the new `RetailVehicleNode::siren` (pooledNode884): `setMaterialFlag`,
+  `setMaterialType`, `resetLights`, `setVisible` and `timeline`.
+* New host methods:
+  * `setTimelineLoop` (ITimelineController::setLoop);
+  * `addPooledChild` (mount `addChild`). `RetailActorGraph::setParent`
+    accepts only the global root, so a pooled root under a node of another
+    scene stays the host's edge;
+  * `trailManager`.
+* Removed host methods: `updateTireTrail`, `stopTrails`, `freeTrails` and
+  `setTrailSegmentWidth`.
+* A production host answers `hasNode` / `setVisible` / `timeline` and the
+  other node operations of a pooled vehicle from `pooledScene()`.
+* `rootRecord` must return the scene's CarFactory `RetailDeformationMesh`.
+
+## Tire trails
+
+The native code follows PARTICLES.md:
+
+* `updateCarTireTrails`: AllocTrail when absent (skip on NULL),
+  `setColor(0, 0, 0, alpha)`, `update(p, {0, 0, 1}, false)`.
+* UpdatePhysic: `stop()` on every present trail.
+* `freeTireTrails` (stopDriving with the Player driver, `~Vehicle`):
+  `freeTrail` and NULL.
+* `startDriving`: `setSegmentWidth(float(tireWidth))`.
+
+`retailLoadGs3dTrailManager` is GS3DStuff::load's `Init(4, 60, 0, 600, 25,
+0.15)`. GS3DStuff::update's per-frame `RetailTrailManager::update` (after the
+vehicles) belongs to the unported GS3DStuff owner.
+
+## Evidence (OG-161)
+
+`port/build/reviews/OG-161/` (ignored):
+
+* `h/og161_trails.py` puts the original GS3DStuff trail owner into the
+  OG-108/OG-109/OG-142 harness (`h/`, otherwise the OG-142 copy). It runs
+  `new TrailMgr` plus the real `TrailMgr::Init`, and the original Vehicle
+  code reaches the real `AllocTrail`, `Trail::Update`, `FreeTrail` and
+  `SetSegmentWidth`. The harness calls the real `TrailMgr::Update` after
+  `Vehicle::step`.
+* The four fake trail objects, the Trail::Update / FreeTrail /
+  SetSegmentWidth endpoints and log codes 12/62/80/82 are gone.
+* Every frame hash now includes each manager trail's used byte, its 13 state
+  words, the FNV-1a32 of its point and vertex words, and the vehicle's
+  wheelTrails indices. The OG-109 teardown appends the manager after
+  `~Vehicle`.
+* Both sides were re-captured from the original (`trail_gen.sh`). The
+  unmodified OG-142 harness first regenerated the old fixture byte for byte
+  (`base_gen.sh`).
+* `retail_vehicle_test` results:
+  * OG-108 physics: 6 scenarios, 3,600 frames, 986,837 compared words;
+  * OG-109/OG-142 state machine: 7 scenarios, 3,780 frames, 1,427,384
+    compared words and 542 teardown words (three AI scenarios: 2,180
+    frames, 826,765 words).
+  * The drive-player and ai-scripted scenarios allocate, draw and free two
+    trails. The wreck and drive scenarios change the segment width.
+* `h/og161_grab.py` runs the original `Vehicle::grabSceneNode`,
+  `Vehicle::dropSceneNode`, `LevelObject::grab/dropSceneNode`, the
+  `Vehicle(int)` ctor and the whole original SceneNodeManager (getInstance,
+  findOrCreatePool, extend, manage, grab, drop, the CRC map and STLport
+  containers, `CCustomFileSystem::getAbsolutePath`).
+  * The owner setups are OG-157 word-layout endpoints.
+  * Three vehicles of one metatype share a 2-node car pool. Scene variants:
+    all mounts, no cop_lights, no smoke dummy.
+  * 17 grab/drop steps include pool exhaustion (construct + setup), node
+    reuse, the light-pool swap order and a drop without a scene.
+* `retail_vehicle_test` replays these steps with the real native setup
+  (`retail_vehicle_grab_original.inc`, 18 steps, 396 call words, 5,739 state
+  words): every host call, the pool state (minimum, used, per-node free /
+  scene / parameters), every grabbed word, the light offsets, the pool ids,
+  the pooled scenes' parents and the root visibility.
+
+## OG-161 limitations
+
+* Not exercised: the `CreateBody` branch of grab (fixture vehicles have
+  flags bit 0 clear) and variant 3 (no dummy_light_02, lights not
+  attached).
+* `_resetLights`, the light-mount host methods (`hasLightMounts`,
+  `lightMountOffsets`, ...) and the explosion/siren node operations stay
+  host calls.
+* No production `RetailVehicleHost` or GS3DStuff owner exists, so trails are
+  still not drawn (PARTICLES.md).

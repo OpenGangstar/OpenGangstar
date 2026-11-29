@@ -185,7 +185,18 @@ RetailVehicle::~RetailVehicle() {
     explosionAnimator.reset(); // explosionAnimator->drop(): loadExplosion's construction reference
     if (!hasSceneNodePool() && host.hasNode(*this, RetailVehicleNode::shadow))
         host.removeShadow(*this);
-    host.freeTrails(*this);
+    freeTireTrails(); // 0x31153c: TrailMgr::FreeTrail on every present wheel trail
+}
+
+// The stopDriving0x309189 / ~Vehicle0x311499 loop: for every present
+// wheelTrails[i], GS3DStuff::GetTrailMgr()->FreeTrail(t) and wheelTrails[i] = 0
+// (the released trail keeps fading in the manager).
+void RetailVehicle::freeTireTrails() {
+    for (auto &trail : wheelTrails)
+        if (trail) {
+            host.trailManager().freeTrail(trail);
+            trail = nullptr;
+        }
 }
 
 RetailVehiclePhysicAttributes &RetailVehicle::attributes() {
@@ -431,6 +442,129 @@ void RetailVehicle::setupSceneNode(int poolID, RetailActorScene &scene, int coun
         parameters[17] = parameterId(world().pools.findOrCreatePool("./p_smoke_00.bdae", 5, &host.gameFactory()));
         parameters[18] = parameterId(world().pools.findOrCreatePool("./p_fire_00.bdae", 5, &host.gameFactory()));
     }
+}
+
+// Vehicle::grabSceneNode0x310499 (OG-161). LevelObject::grabSceneNode(19,
+// &params) first; the original then dereferences params (NULL when the base
+// returned the existing scene or there is no pool), which rejects here.
+RetailActorScene *RetailVehicle::grabSceneNode(std::int32_t, void ***) {
+    using Node = RetailVehicleNode;
+    void **params = nullptr;
+    auto *result = RetailLevelObject::grabSceneNode(19, &params);
+    // Application::GetInstance() (result unused).
+    if (!params)
+        throw std::runtime_error("Vehicle::grabSceneNode without pool parameters (original NULL dereference).");
+    const auto node = [&](int k) { return static_cast<RetailActorSceneNode *>(params[k]); };
+    pooled.repairVisualState = params[0];
+    damageMorph = static_cast<RetailDeformationMesh *>(params[0]); // the same +908 field
+    pooled.leftDoorAnimator = params[1];
+    pooled.rightDoorAnimator = params[2];
+    pooled.leftDoor = node(3);
+    pooled.rightDoor = node(4);
+    pooled.skin = node(5);
+    pooled.interior = node(6);
+    pooled.repairTexture = params[7];
+    pooled.damageTexture = params[8];
+    pooled.repairMaterial = node(9);
+    pooled.shadow = node(10);
+    pooled.wheels = {node(11), node(12), node(13), node(14)};
+    pooled.exterior = node(15);
+    bindSceneNodes(pooled.skin, pooled.wheels, pooled.exterior);
+    if (params[16]) {
+        auto &pools = world().pools;
+        pooled.smokePool = static_cast<int>(reinterpret_cast<std::intptr_t>(params[17]));
+        pooled.firePool = static_cast<int>(reinterpret_cast<std::intptr_t>(params[18]));
+        pooled.lightPool0 = pools.findOrCreatePool("car_light_00.bdae", 8, &host.gameFactory());
+        pooled.lightPool1 = pools.findOrCreatePool("car_light_01.bdae", 8, &host.gameFactory());
+        pooled.sirenPool = pools.findOrCreatePool("cop_lights.bdae", 8, &host.gameFactory());
+        pooled.repairGlass = pools.grab(pooled.smokePool, nullptr, 0, nullptr);
+        pooled.repairLight = pools.grab(pooled.firePool, nullptr, 0, nullptr);
+        pooled.lights[0] = pools.grab(pooled.lightPool0, nullptr, 0, nullptr);
+        pooled.lights[1] = pools.grab(pooled.lightPool0, nullptr, 0, nullptr);
+        pooled.lights[2] = pools.grab(pooled.lightPool1, nullptr, 0, nullptr);
+        pooled.lights[3] = pools.grab(pooled.lightPool1, nullptr, 0, nullptr);
+        pooled.siren = pools.grab(pooled.sirenPool, nullptr, 0, nullptr);
+        host.setMaterialFlag(*this, Node::repairGlass, 2, false); // GS3DStuff::SetMaterialFlag
+        host.setMaterialType(*this, Node::repairGlass, 25);       // GS3DStuff::SetMaterialType
+        host.setMaterialType(*this, Node::repairLight, 13);
+        host.resetLights(*this);                                  // _resetLights0x30805d
+        host.setMaterialFlag(*this, Node::siren, 2, false);
+        host.setVisible(*this, Node::repairGlass, false);
+        host.setVisible(*this, Node::repairLight, false);
+        host.setVisible(*this, Node::siren, false);
+        // (*getAnimators().begin())->getTimelineCtrl(); setLoop(false) when non-NULL.
+        if (host.timeline(*this, Node::repairGlass))
+            host.setTimelineLoop(*this, Node::repairGlass, false);
+        if (host.timeline(*this, Node::repairLight))
+            host.setTimelineLoop(*this, Node::repairLight, false);
+        pooled.smokeDummy = node(16);
+        auto &root = sceneNode()->root(); // sceneNode->getSceneNodeFromUID
+        pooled.lightMountRear = root.findUid("dummy_light_01-node");
+        pooled.lightMountFront = root.findUid("dummy_light_02-node");
+        pooled.sirenMount = root.findUid("cop_lights-node");
+        if (pooled.lightMountRear)
+            pooled.lightOffsetRear = pooled.lightMountRear->position();
+        if (pooled.lightMountFront)
+            pooled.lightOffsetFront = pooled.lightMountFront->position();
+        // ISceneNode::addChild ignores a NULL child.
+        const auto attach = [&](RetailActorSceneNode &mount, RetailActorScene *child) {
+            if (child)
+                host.addPooledChild(*this, mount, *child);
+        };
+        attach(*pooled.smokeDummy, pooled.repairGlass);
+        attach(*pooled.smokeDummy, pooled.repairLight);
+        if (pooled.lightMountRear && pooled.lightMountFront) {
+            attach(*pooled.lightMountRear, pooled.lights[0]);
+            attach(*pooled.lightMountFront, pooled.lights[1]);
+            attach(*pooled.lightMountRear, pooled.lights[2]);
+            attach(*pooled.lightMountFront, pooled.lights[3]);
+        }
+        if (pooled.sirenMount)
+            attach(*pooled.sirenMount, pooled.siren);
+    }
+    if (flags() & 1u)
+        createBody();
+    host.enableSkinning(*this, false);
+    host.enableBackfaceCulling(*this, true);
+    host.toggleInterior(*this, false);
+    return result;
+}
+
+// Vehicle::dropSceneNode0x309f0d (OG-161).
+void RetailVehicle::dropSceneNode() {
+    if (pooled.shadow)
+        host.setVisible(*this, RetailVehicleNode::shadow, false);
+    RetailLevelObject::dropSceneNode(); // non-virtual base call
+    const auto smokePool = pooled.smokePool, firePool = pooled.firePool;
+    const auto lightPool0 = pooled.lightPool0, lightPool1 = pooled.lightPool1, sirenPool = pooled.sirenPool;
+    const auto glass = pooled.repairGlass, light = pooled.repairLight, siren = pooled.siren;
+    const auto lights = pooled.lights;
+    const auto offsets = std::array<RetailVehiclePoint, 2>{pooled.lightOffsetRear, pooled.lightOffsetFront};
+    // The word clears (+908 .. +888), keeping the pool ids and light offsets.
+    pooled = RetailVehiclePooledScene{};
+    pooled.lightOffsetRear = offsets[0];
+    pooled.lightOffsetFront = offsets[1];
+    pooled.smokePool = smokePool;
+    pooled.firePool = firePool;
+    pooled.lightPool0 = lightPool0;
+    pooled.lightPool1 = lightPool1;
+    pooled.sirenPool = sirenPool;
+    pooled.repairGlass = glass;
+    pooled.repairLight = light;
+    pooled.lights = lights;
+    pooled.siren = siren;
+    damageMorph = nullptr;
+    bindSceneNodes(nullptr, {}, nullptr);
+    auto &pools = world().pools;
+    pools.drop(smokePool, glass);
+    pools.drop(firePool, light);
+    pools.drop(lightPool0, lights[0]);
+    pools.drop(lightPool0, lights[1]);
+    pools.drop(lightPool1, lights[2]);
+    pools.drop(lightPool1, lights[3]);
+    pools.drop(sirenPool, siren);
+    pooled.repairGlass = pooled.repairLight = pooled.siren = nullptr;
+    pooled.lights = {};
 }
 
 void RetailVehicle::setPosition(const std::array<float, 3> &position) {
@@ -937,8 +1071,12 @@ void RetailVehicle::updatePhysic(float elapsed) {
     }
     if (!(flags344 & 2) && host.hasLightMounts(*this))
         host.lightsOff(*this);
-    if ((!(flags344 & 2) && skidAmount <= 0) || !contact[3] || !contact[2])
-        host.stopTrails(*this);
+    if ((!(flags344 & 2) && skidAmount <= 0) || !contact[3] || !contact[2]) {
+        // Trail+0x4c = true on every present wheel trail, wheels 0..3 in order.
+        for (auto *trail : wheelTrails)
+            if (trail)
+                trail->stop();
+    }
     if (unknown240 == 3)
         host.siren(*this, (flags344 & 0x8000000) != 0);
 }
@@ -1240,14 +1378,14 @@ void RetailVehicle::startDriving() {
     flags344 |= 0x10u;
     unknown511 = 0;
     skidAmount = 0.0f;
-    host.setTrailSegmentWidth(static_cast<float>(tune.tireWidth));
+    host.trailManager().setSegmentWidth(static_cast<float>(tune.tireWidth)); // TrailMgr::SetSegmentWidth
     host.startCarSounds(*this);
 }
 
 void RetailVehicle::stopDriving() {
     cleanupSounds();
     if (driver == host.player())
-        host.freeTrails(*this);
+        freeTireTrails();
     driver = nullptr; // setDriver(0)
     flags344 &= ~0x10u;
     setFlags(flags() | 4u); // unknown4 |= 4
@@ -1774,10 +1912,22 @@ void RetailVehicle::updateCarTireTrails(std::uint8_t alpha) {
     const bool active2 = contact[3] && braking;
     const bool active3 = contact[2] && braking;
     // The rear trails use the crossed wheel positions (2 <- wheel 3, 3 <- wheel 2).
+    // Per active wheel: AllocTrail when absent (skip the wheel when that is
+    // NULL), the inlined SetColor (bytes +0x40..+0x42 = 0, +0x43 = alpha), then
+    // Trail::Update0x348ba5(position, (0, 0, 1), false).
+    const auto draw = [&](std::size_t wheel, const RetailVehiclePoint &position) {
+        auto *&trail = wheelTrails[wheel];
+        if (!trail)
+            trail = host.trailManager().allocTrail();
+        if (!trail)
+            return;
+        trail->setColor(0, 0, 0, alpha);
+        trail->update(position, {0.0f, 0.0f, 1.0f}, false);
+    };
     if (active2)
-        host.updateTireTrail(*this, 2, alpha, wheelPosition[3]);
+        draw(2, wheelPosition[3]);
     if (active3)
-        host.updateTireTrail(*this, 3, alpha, wheelPosition[2]);
+        draw(3, wheelPosition[2]);
 }
 
 void RetailVehicle::step() {

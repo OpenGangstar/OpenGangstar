@@ -276,3 +276,8 @@ uint32_t RetailTrailManager::index(const RetailTrail* trail) const
         if (pool[i].get() == trail) return static_cast<uint32_t>(i);
     return 0xffffffffu;
 }
+
+void retailLoadGs3dTrailManager(RetailTrailManager& manager)
+{
+    manager.init(4, 60, 0, 600, 25.0f, 0.15f);
+}

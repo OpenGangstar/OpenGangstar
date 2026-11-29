@@ -35,7 +35,7 @@ RetailActorAnimationCatalog loadRetailActorAnimationCatalog(FileSystemBase& reso
 
 RetailActorAnimationBinding::RetailActorAnimationBinding(const RetailActorAnimationCatalog& catalog,
     RetailActorAnimationSceneHost& scene, RetailAnimationClock& clock, uint32_t& flags, std::string_view rootUID)
-    : catalog(catalog), model(scene.sourceModel()), clock(clock), flags(flags), boundClips(catalog.clips()) {
+    : catalog(catalog), model(scene.sourceModel()), clock(&clock), flags(&flags), boundClips(catalog.clips()) {
     actor = scene.actorInstance();
     if (!actor || rootUID.empty() || rootUID.find('\0') != std::string_view::npos)
         throw std::invalid_argument("Actual actor instance and exact animation root UID are required.");
@@ -106,11 +106,11 @@ struct CatalogIntervals final : RetailActorAnimationIntervals {
 }
 RetailAnimationSelection RetailActorAnimationBinding::select(const RetailAnimationRequest& request,
     bool cinematic, RetailActorAnimationWeaponHost& weapon) {
-    return selectRetailActorAnimation(clock, flags, request, cinematic, weapon, CatalogIntervals(catalog));
+    return selectRetailActorAnimation(*clock, *flags, request, cinematic, weapon, CatalogIntervals(catalog));
 }
 RetailAnimationStep RetailActorAnimationBinding::advance(float elapsed,
     const std::array<float, 16>& matrix, bool body, std::optional<std::array<float, 2>> direction,
     RetailAnimationInterpolation interpolation, RetailAnimationPoseEvaluator* pose) {
-    return advanceRetailAnimation(clock, elapsed, clock.animation == -1 ? nullptr : &rootChannel(clock.animation),
+    return advanceRetailAnimation(*clock, elapsed, clock->animation == -1 ? nullptr : &rootChannel(clock->animation),
                                   matrix, body, direction, interpolation, pose);
 }
