@@ -462,7 +462,8 @@ read:
 | `objects` | `CityRender::scriptObjects`, built once from `loadCityAssets` and `loadCityMetatypeCatalog` where the render is created |
 | `occupiedVehicle` (unless a site binds its own) | `playback.vehicle->occupied`, with `opening.actors[*opening.vehicleActor].name` |
 | `objectPosition` | "Player": `playback.player->position` on foot. The current vehicle: `playback.vehicle->position`. Fight actors: `playback.locoOpponents[name].pose.position`. Cooper: `CityRender::locoCooper->position`. Anything else: nullopt |
-| `playerCarState` | 0 with no vehicle or on foot; 5 seated; nullopt during `CityVehiclePose::doorAction` (the original's entry and exit sub-states are not modeled) |
+| `playerCar` / `playerCarHost` (OG-140) | `CityRender::scriptPlayerCar`, the one PlayerTest's +372 state machine (`retail_player.h`), fed each frame by `feedCityPlayerDoorAnimation` from `CityVehiclePose::doorAction`; `CityPlayerCarHost` answers its callees (below). Bound when the native player car clips exist (`opening.vehicleCharacterClips`) |
+| `playerCarState` (only without those clips) | 0 with no door animation (on foot, or seated: the entry's case 5 stores 0); nullopt during `doorAction` |
 | `vehicleExploding` | `CityVehiclePose::exploded` (set where `Vehicle::explode` runs) for the current vehicle |
 | `stopObject` | Player: `vehicle->speed = 0` when seated and `player->walking = false`. Current vehicle: `speed = 0`. Fight actors: `pose.walking = false` |
 | `missionText` | `CityRender::scriptMissionText`, the one Mission's message/objective state shared by every script execution |
@@ -547,12 +548,12 @@ Every original reader (from the matched sources and functions.tsv):
 
 | Function | Address | Reads | Native port |
 |---|---|---|---|
-| PlayerTest::initDriving | 0x00301911 | +312, +368 | not ported |
-| PlayerTest::startDriving | 0x00303ab9 | +312 | not ported |
-| PlayerTest::switchAnim | 0x00303bb9 | +312 | not ported |
-| PlayerTest::updateCarInteraction | 0x0030406d | +312 | not ported |
-| PlayerTest::Update | 0x00304ec9 | +312, +368 | not ported |
-| PlayerTest::onTargetReached (justStoleCar) | 0x003017b1 | +368 | not ported |
+| PlayerTest::initDriving | 0x00301911 | +312, +368 | `RetailPlayer::initDriving` (OG-140) |
+| PlayerTest::startDriving | 0x00303ab9 | +312 | `RetailPlayer::startDriving` (OG-140) |
+| PlayerTest::switchAnim | 0x00303bb9 | +312 | `RetailPlayer::switchAnim`, car cases (OG-140) |
+| PlayerTest::updateCarInteraction | 0x0030406d | +312 | `RetailPlayer::updateCarInteraction` (OG-140) |
+| PlayerTest::Update | 0x00304ec9 | +312, +368 | the +372 dispatch only (`RetailPlayer::update`); the +368 moveTo block is not ported |
+| PlayerTest::onTargetReached (justStoleCar) | 0x003017b1 | +368 | `RetailPlayer::onTargetReached` (OG-140) |
 | CopVehicleController::onEvent | 0x00341a3d | +312, +368 | not ported |
 | GS3DStuff::forceDespawn | 0x002db721 | +312, +368 | not ported (OG-118 ports visibility only) |
 | GS3DStuff::checkForDespawn | 0x002dd0c1 | +312, +368 | not ported |
@@ -563,10 +564,114 @@ Every original reader (from the matched sources and functions.tsv):
 | Vehicle::_processAIFlags (inline isDrivenByPlayer) | see Vehicle.cpp:4725 | +312, +368 | not ported |
 
 The other writers are the PlayerTest ctor 0x00303701, initMoveTo 0x00300dc1,
-onTargetCancelled 0x00301569 and the Vehicle teardown functions above. No
-native reader exists yet. The native vehicle entry in city_view computes the
-nearest car on each interact, so no native path consumes a stored +312/+368.
-When those functions are ported, they must read `RetailPlayerScriptState`.
+onTargetCancelled 0x00301569 and the Vehicle teardown functions above. The
+OG-140 `RetailPlayer` reads and stores +312/+368 through
+`RetailPlayerScriptState` (its `script` pointer); the other readers above are
+still not ported.
+
+### PlayerTest +372 car state (OG-140)
+
+`retail_player.h/.cpp` port the PlayerTest car interaction (PlayerTest.cpp,
+all `matched`): `updateCarInteraction` 0x30406d (every +372 case),
+`switchAnim` 0x303bb9 (the car-animation cases 1..33; the combat/idle cases
+stay with the native Character), `stopDriving` 0x304701,
+`finishedStopDriving` 0x301df9, `initDriving` 0x301911, `startDriving`
+0x303ab9, `onTargetReached` 0x3017b1, `getCarAnimName` 0x301101, the +372
+dispatch of `PlayerTest::Update` (PlayerTest.cpp:1913), the
+`ScriptManager::moveObject` vehicle branch, and the pure Vehicle accessors
+they reach (`isLowVehicle` = enter anim is `car_enter_car_low`, and the
+seated/throw/thrown/eject animation ids 0x308f1d..0x309013). Every world call
+is a `RetailPlayerHost` method named after its original callee.
+
++372 values (only 7 = `MovingOut` has an original name):
+
+| +372 | Stored by | Handled by |
+|---|---|---|
+| 0 | case 5, finishedStopDriving, teleportTo, Respawn, WaitCheckpoint tail | Update calls finishedStopDriving while vehicleVisibleInCinematic is false |
+| 1 | onTargetReached (the walk to the door ended) | case 1: lock, removeCollisions, immobilize; door open -> 3, else car_open_door (22 left/23 right) -> 2 |
+| 2 | case 1 | switchAnim 22/23 at its end: driver -> 12, else 3 |
+| 3 | case 1, switchAnim 22/23/26/28, case 12 right door | case 3: car_enter_car_low/hi (11/12 low, 9/10 hi) -> 4 |
+| 4 | case 3 | switchAnim 9..12: close the door, car_close_door_from_inside (3/4 low, 1/2 hi); switchAnim 1..4: -> 5 (seated anim 24 hi/25 low), or with flag 0x80000 eject the driver -> 13 |
+| 5 | switchAnim 1..4, ScriptManager::moveObject | case 5: CControlManager::enterCar (-> startDriving), unlock, flags240 \|= 0x400 -> 0 |
+| 6 | stopDriving(6) (exit press, ActorGetOut) | case 6: immobilize, nearest door, openDoorFromInside, car_exit_low/hi (15/16 low, 13/14 hi) -> 8 |
+| 7 | stopDriving(7) (MovingOut), switchAnim 13..16 | case 7: finishedStopDriving |
+| 8 | case 6 | case 8: -> 7 once anims 13..16 are not current |
+| 9..11 | stopDriving(6) above speed 18; case 9; case 10/switchAnim 7/8 | jump out (anim 7), wait, finishedStopDriving |
+| 12, 13 | switchAnim 22/23 with a driver; case 12 left door | throw the driver out (no case for 13: switchAnim 26/28 -> 3) |
+| 14..16 | Character.cpp:2510 stopDriving(14); case 14; case 15/switchAnim 30..33 | the player is thrown out (anim 32), wait, finishedStopDriving with camera mode 0 |
+
+Evidence: `port/tests/retail_player.cpp` runs 160 cases generated by
+`port/build/reviews/OG-140/tools/og140_cases.py`, which executes each original
+ARM function from libsanangeles.so under unicorn (`og140_oracle.py`: only the
+function under test and the pure Vehicle accessors execute; every other callee
+is a recording endpoint; a read or write below 0x1000 is a null dereference).
+The native port reproduces every case's call sequence and resulting
++372/+312/+368/+324/vehicle/flags240/+376/+377/+356/Character +256/animation
+speed. Six cases dereference NULL in the original: switchAnim 22/23 (inline
+`getDriver`, +312 + 0x2b8) and 1..4 (`getSeatedAnimation` -> `isLowVehicle`
+reads +312 + 0x11c) with +312 = 0. The port throws `RetailPlayerNullDereference`
+there.
+
+WaitCheckpoint's tail (Script.cpp:1503) now stores into the state machine:
++372 < 5 stores 0, == 5 does nothing, > 5 calls `stopDriving(MovingOut, true)`.
+ActorGetOut's `playerStopDriving` and `playerFinishedStopDriving` reach it too.
+
+**Checkpoint completion during a door animation.** The tail clears +312 and
+stores +372 = 0 in an entry state (2 or 4). In `GS3DStuff::update` 0x2e078d the
+next frame runs `PlayerTest::Update` (updateCarInteraction, then updateAnim ->
+switchAnim) and then `checkVehicleProximity` 0x2dc715, which runs only while
++372 == 0 and stores the nearest car into +312 again (GS3DStuff.cpp:2641,
+2955). switchAnim tests +312 and the animation, not +372, so the open-door,
+enter and close-door animations continue and the entry ends seated. Exit
+states (6, 8) call stopDriving(7): +372 = 7, finishedStopDriving on the next
+update, and a second finishedStopDriving when the exit animation ends. The one
+case the original does not survive: the open-door (or close-door) animation
+ending in the frame right after the tail, before checkVehicleProximity ran; the
+retail process faults (the oracle's NULLDEREF), and the port reports
+`RetailPlayerNullDereference` (tested).
+
+**Production feed.** `RetailPlayerDoorFeed` turns the native door animation
+into the original transitions, one `GS3DStuff::update` frame per call, in the
+original order (the +372 dispatch, switchAnim at a phase end, the press, then
+checkVehicleProximity). `observeCityDoorAnimation` (vulkan.cpp) maps the
+production fields:
+
+| Production (`CityVehiclePose`, `vehicleCharacterFrame`) | Feed phase | Original state |
+|---|---|---|
+| `doorAction`, not exiting, `elapsedMs < open.durationMs` | opening | anim 22/23, +372 2 |
+| then `< open + enter.durationMs` | entering | anim 9..12, +372 4 |
+| then until `doorAction` ends | closing | anim 1..4, +372 4 |
+| `doorAction->exiting` | exiting | anim 13..16, +372 8 |
+| no `doorAction`, `occupied` | seated | +372 0, flags240 0x400 |
+| no `doorAction`, not occupied | onFoot | +372 0 |
+| `doorAction->side` 0 / 1 | +324 left / right door | `dummy_door_front_left-node` is side 0 |
+| player within 350 cm (xy) and 180 cm (z) of the car, not exploded | +312 proximity | CityPlayback::drive's entry test |
+
+The press starts the entry with initDriving(true); the native animation starts
+at the door, so `PlayerTest::moveTo` 0x302361 (the walk) is not run and
+onTargetReached follows at once. The vehicle's enter/exit/close anim names are
+the Car text fields the native clips were loaded from (the clip names without
+`_left`/`_right`). `CityPlayerCarHost` answers the callees: `enterCar` runs
+`startDriving`; ambient sounds go to `RetailAudio::play`/`stop`;
+`immobilize`/`mobilize` keep +1006 and stop the car; `openDoorFromInside` of an
+occupied car sets `CityPlayback::scriptedVehicleExit` (an exit that PlayerTest
+started); `isCurrentAnimation` reads the animation the state machine set. The
+remaining callees (camera, controls, collisions, pose, mesh, HUD, events,
+GS3DStuff::s_vehicle, setVehicle bookkeeping) have their effect in the native
+door animation and change nothing. `lrand48`, `GetMetatype` (a car with a
+driver) and `GetSpeed` of a moving car throw unbound: the production cars carry
+no driver, and the native speed units are not Vehicle::GetSpeed's.
+
+Limitations: the production player has no Character weapon or +212 context, so
+`getSpecificAnimation(165)` answers 165; the vehicle entry/door animation
+scales (+308/+312) are not loaded natively (they set only animation speeds the
+native clips do not read); a cutscene skip is not visible to the host
+(`areBlockingCommandsSkipped` answers false); `ScriptManager::moveObject`'s
++372 = 5 store is ported (`RetailPlayer::moveIntoVehicle`) but the adapter's
+`moveObject` does not call it, because the production placement seats the
+player without the door animation the state machine would then expect. When
+the native car is removed while a door animation was fed, the fields return
+to PlayerTest::teleportTo's end state (no original transition does this).
 
 ### Unbound host methods
 
@@ -577,20 +682,32 @@ checkpoint completion no longer reaches any of them. These remain reachable in
 gameplay:
 
 - **WaitEscape (101).** `ISceneNode::isVisible` (LevelObject +20) and its
-  minimap marker.
-- **WaitKilled on a vehicle.** `Vehicle +901` (explosion finished).
+  minimap marker. OG-140 checked both: no production object has a scene-node
+  visibility (`retail_visibility` is not used by vulkan.cpp/city_view), and the
+  production minimap draws one marker chosen from the fixed
+  `CityRender::MinimapTarget` routes, with no per-object registration that
+  `displayOnMinimap(object)` could reach. Both stay unbound.
+- **WaitKilled on a production vehicle.** `Vehicle +901` (explosion finished).
+  OG-140 binds `RetailTravelHooks::vehicleExplosionFinished` for a genuine
+  `RetailVehicle` (its `state().explosionFinished`, set by `postExplosion`
+  0x30a2ad). The production cars are `CityVehiclePose`, not `RetailVehicle`
+  instances, so vulkan.cpp leaves the hook unset and the read throws
+  `unbound host: Vehicle +901 explosion finished (<name> is not a RetailVehicle)`.
 - **Dialog (56) when not skipped.** `MenuManager::getTextId`, the layout and
   the dialog arrow.
-- **The door-animation sub-state of PlayerTest +372.** `playerCarState` is
-  nullopt during `doorAction`, so the checkpoint tail's car-state store or
-  `playerStopDriving(7)` throws if a checkpoint completes mid-animation.
+- **ActorGetIn (38) for the player.** `PlayerTest::initDriving(false)` stores
+  +368 for `PlayerTest::moveTo` 0x302361 (the walk to the door), which is not
+  ported.
+
+The door-animation sub-states of PlayerTest +372 are no longer unbound (OG-140,
+below).
 
 Never backed: LevelObject isPhotographed, setAnimationSpeedMultiplier and the
 setters outside fused commands; Character startTurn, vehicle entry/exit, follow,
 health and SetTarget outside 29; NPC weapon, path queries, loop, faction outside
 29/44/45, category and chase; Vehicle flags, AI, speeds, paths, driveTo,
 startDriving and health; Path::getSize; Shop::trigger; PlayerTest
-addPhotoTarget, initDriving, finishedStopDriving, switchContext and
+addPhotoTarget, initDriving (ActorGetIn), switchContext and
 getAmbientSound; AIManager outside fused commands; CameraManager modes other
 than 0, 2 and 3; MenuManager text other than the Dialog clear and the arrows;
 Application::GetScreenDimensions; CHudManager switchWeapon, showSpyGauge and

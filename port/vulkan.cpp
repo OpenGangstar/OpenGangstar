@@ -19,6 +19,7 @@
 #include "filesystem.h"
 #include "retail_constants.h"
 #include "retail_events.h"
+#include "retail_player.h"
 #include "retail_script_vm.h"
 #include "IFileStream.h"
 
@@ -834,6 +835,11 @@ struct CityRender {
     // by every script execution (the original singletons).
     RetailMissionTextState scriptMissionText;
     RetailPlayerScriptState scriptPlayer;
+    // OG-140: the one PlayerTest's car-interaction state (+372), fed by the native door animation.
+    RetailPlayer scriptPlayerCar;
+    RetailPlayerDoorFeed scriptPlayerDoorFeed;
+    std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
+    bool scriptPlayerCinematic = false; // ScriptManager::isInCinematic as the frame loop knows it
     std::optional<RetailScriptExecution> nextMissionScript;
     std::optional<RetailScriptExecution> hummerRouteScript;
     bool hummerTutorialVisible = false;
@@ -2883,6 +2889,211 @@ void completeOpeningMission(CityRender& city, size_t mission, const CityMissionT
     }
 }
 
+// OG-140: the production answers to the PlayerTest car-interaction callees. The native door
+// animation (CityPlayback::drive, CityVehiclePose::doorAction) already plays the clips, door
+// sounds, camera transitions and seating these callees perform in the original, so their
+// presentation calls change nothing here; each method names the production field it reads or
+// writes, or the native owner of its effect (SCRIPT_VM.md, "PlayerTest +372").
+class CityPlayerCarHost final : public RetailPlayerHost {
+public:
+    explicit CityPlayerCarHost(CityRender& owner) : city(owner) {}
+
+    RetailPlayerVehicleFields vehicleFields(const std::string& vehicle) override
+    {
+        const auto& clips = characterClips();
+        RetailPlayerVehicleFields fields;
+        // getEnterAnim/getExitAnim/getCloseDoorAnim: the Car text fields the native clips were
+        // loaded from (city_assets bindVehiclePlayer: "<name>_left"/"<name>_right").
+        fields.enterAnim = sideless(clips[0].enter.name);
+        fields.exitAnim = sideless(clips[0].exit.name);
+        fields.closeDoorAnim = sideless(clips[0].close.name);
+        // isDoorClosed/isDoorOpened: the door is open once its car_open_door clip has played,
+        // until the close-door clip ends (CityVehiclePose::doorAction).
+        if (const auto& car = city.playback.vehicle; car && car->doorAction && !car->doorAction->exiting &&
+                                                     car->doorAction->elapsedMs >= clips[car->doorAction->side].open.durationMs)
+            (car->doorAction->side == 0 ? fields.leftDoorClosed : fields.rightDoorClosed) = false;
+        // The production cars carry no driver Character (Vehicle +0x2b8 stays NULL).
+        // entry/doorAnimationScale (+308/+312) are not loaded natively; the native clips play at
+        // their authored rate, so these values never reach a production animation.
+        fields.immobilized = immobilized.count(vehicle) != 0;
+        return fields;
+    }
+    bool isInCinematic() override { return city.scriptPlayerCinematic; }
+    // ScriptManager::skipCutscene acts only in a cinematic; a cutscene skip in the script that
+    // reaches stopDriving is not visible to this host (it only selects resetCollisions or the
+    // deferred Character +256 reset, which the native player collision does not read).
+    bool areBlockingCommandsSkipped() override { return false; }
+    void playerDrives(const std::optional<std::string>&) override {} // no native RetailScriptManager vehicle-name banner
+    void lockControls() override {}   // CityPlayback::drive ignores input while doorAction plays
+    void unlockControls() override {}
+    void enterCar(bool) override
+    {
+        // CControlManager::enterCar calls PlayerTest::startDriving; its HUD/camera switch is the
+        // camera transition drive() started at the press.
+        city.scriptPlayerCar.startDriving(*this);
+    }
+    void exitCar(bool) override {}               // the 0.3 s camera transition drive() starts
+    void switchHudWeapon() override {}           // the native HUD shows no weapon while driving
+    void cameraFollowPlayer() override {}        // followCamera after the door animation
+    void cameraGoBehind(const std::string&) override {}
+    void cameraGoToSide(bool) override {}
+    void setTouchScreenInputs(bool) override {}
+    void raisePlayerEvent(int32_t) override {}   // no native EvPlayer receiver exists
+    void playSound(int32_t sound, bool loop) override
+    {
+        // SoundManager::playEx with +140 set is RetailAudio::play (AUDIO.md).
+        if (!city.audio || sound < 0) return;
+        try {
+            city.audio->play(static_cast<unsigned>(sound), loop);
+        } catch (const std::runtime_error& error) {
+            std::cerr << error.what() << '\n';
+        }
+    }
+    void stopSound(int32_t sound) override
+    {
+        if (!city.audio || sound < 0) return;
+        city.audio->playScriptCue({0, static_cast<uint32_t>(sound), CityAudioAction::stop});
+    }
+    void setDoorVehicle(const std::string&) override {} // GS3DStuff::s_vehicle -> initializeDriver: no NPC driver
+    bool switchCombatAnimation() override { return false; } // drive() blocks punches during doorAction
+    bool isCurrentAnimation(int32_t id) override { return city.scriptPlayerCar.currentAnimation == id; }
+    // getSpecificAnimation's request 165 (idle): the native player has no Character weapon or
+    // +212 model context; the id is only compared with the door animation ids, which it never is.
+    int32_t specificAnimation(int32_t id) override { return id; }
+    void setAnimation(const std::optional<std::string>& actor, int32_t id, float, bool, bool, bool) override
+    {
+        if (!actor) city.scriptPlayerCar.currentAnimation = id; // the clip the door animation plays
+    }
+    void setAnim(int32_t id, bool, bool, bool, float) override { city.scriptPlayerCar.currentAnimation = id; }
+    void removeCollisions() override {}  // the player pose follows the door animation
+    void resetCollisions() override {}
+    void positionInVehicle(bool) override {}
+    void moveToDoor(const std::string&, RetailPlayerDoor) override {} // vehicleCharacterTransform places the player
+    void syncBodyToPosition() override {}
+    void faceAwayFromVehicleRight(const std::string&) override {}
+    void alignRotationToSceneUp() override {}
+    void rotateSceneToVehicle(const std::string&) override {}
+    void copyVehiclePhysicInfo(const std::string&) override {}
+    void setTarget(bool) override {}     // the native lock target is cleared by the fight sites
+    int32_t ambientSound() override { return 101; } // PlayerTest::getAmbientSound: context 0 (every script site passes 0)
+    void showWeapon(bool) override {}
+    bool weaponUsableFromVehicle() override { return true; } // switchHudWeapon above changes nothing natively
+    void hideMesh() override {}          // vehicleCharacterFrame draws the seated player
+    void showMesh() override {}
+    void justStoleCar(const std::optional<std::string>&) override {} // named mission cars record no theft
+    void setVehicle(const std::optional<std::string>&) override {}   // GOM spawn-type bookkeeping: no native GOM
+    uint32_t lrand48() override { throw RetailScriptError("unbound host: lrand48 (PlayerTest car interaction with a driver)"); }
+    int32_t metatype(const std::string& object) override
+    {
+        throw RetailScriptError("unbound host: LevelObject::GetMetatype 0x00316a51 (" + object + ")");
+    }
+    void immobilize(const std::string& vehicle) override
+    {
+        // Vehicle::immobilize 0x30a231: +1006 = true unless blocking commands are skipped; Stop().
+        immobilized.insert(vehicle);
+        if (city.playback.vehicle) city.playback.vehicle->speed = 0;
+    }
+    void mobilize(const std::string& vehicle) override
+    {
+        // Vehicle::mobilize 0x30a3e5: +1006 = areBlockingCommandsSkipped(); Stop().
+        immobilized.erase(vehicle);
+        if (city.playback.vehicle) city.playback.vehicle->speed = 0;
+    }
+    void openDoor(const std::string&, bool) override {} // the car_open_door door clip
+    void openDoorFromInside(const std::string&, bool) override
+    {
+        // An exit PlayerTest started itself (a script's ActorGetOut): the native exit animation
+        // runs from CityPlayback::scriptedVehicleExit.
+        if (city.playback.vehicle && city.playback.vehicle->occupied && !city.playback.vehicle->doorAction)
+            city.playback.scriptedVehicleExit = true;
+    }
+    void closeDoor(const std::string&, bool) override {} // the car_close_door door clip
+    RetailPlayerDoor nearestDoor(const std::string&) override
+    {
+        if (!city.playback.vehicle) throw RetailScriptError("unbound host: Vehicle::getNearestDoorDummy (no native car)");
+        const auto& car = *city.playback.vehicle;
+        const auto side = car.doorAction ? car.doorAction->side : car.entrySide;
+        return side == 0 ? RetailPlayerDoor::left : RetailPlayerDoor::right;
+    }
+    void setDriverToPlayer(const std::string&) override {} // CityVehiclePose::occupied
+    void vehicleStartDriving(const std::string&) override {}
+    void vehicleStopDriving(const std::string&) override {}
+    float vehicleSpeed(const std::string& vehicle) override
+    {
+        // The native exit stops the car first (drive(): speed = 0). Other speeds are in the
+        // native playback's units, not Vehicle::GetSpeed's.
+        if (city.playback.vehicle && city.playback.vehicle->speed == 0) return 0;
+        throw RetailScriptError("unbound host: Vehicle::GetSpeed (" + vehicle + " moving, native units)");
+    }
+
+private:
+    CityRender& city;
+    std::set<std::string> immobilized;
+
+    const std::array<CityVehicleCharacterClips, 2>& characterClips() const
+    {
+        if (!city.opening.vehicleCharacterClips)
+            throw RetailScriptError("unbound host: Vehicle car animation names (no native player car clips)");
+        return *city.opening.vehicleCharacterClips;
+    }
+    static std::string sideless(const std::string& clip)
+    {
+        for (const std::string_view suffix : {"_left", "_right"})
+            if (clip.size() > suffix.size() && clip.compare(clip.size() - suffix.size(), suffix.size(), suffix) == 0)
+                return clip.substr(0, clip.size() - suffix.size());
+        throw RetailScriptError("unbound host: Vehicle car animation name of clip " + clip);
+    }
+};
+
+// OG-140: the production door animation as RetailPlayerDoorFeed observes it. The phases are the
+// clips vehicleCharacterFrame (city_view.cpp) plays from CityVehiclePose::doorAction:
+//   elapsedMs < open.durationMs                    -> opening  (PlayerTest anim 22/23, +372 2)
+//   then < open + enter.durationMs                 -> entering (anims 9..12, +372 4)
+//   then until doorAction ends                     -> closing  (anims 1..4, +372 4)
+//   doorAction->exiting                            -> exiting  (anims 13..16, +372 8)
+//   no doorAction: occupied -> seated, else onFoot
+// doorAction->side 0 is the left door (dummy_door_front_left-node). The proximity is the native
+// entry test CityPlayback::drive applies to the press (within 350 cm horizontally, 180 cm
+// vertically, car not exploded): GS3DStuff::checkVehicleProximity's choice of +312.
+RetailPlayerDoorObservation observeCityDoorAnimation(const CityRender& city)
+{
+    RetailPlayerDoorObservation seen;
+    const auto& playback = city.playback;
+    if (!playback.vehicle || !city.opening.vehicleActor) return seen;
+    const auto& car = *playback.vehicle;
+    seen.vehicle = city.opening.actors.at(*city.opening.vehicleActor).name;
+    const auto side = car.doorAction ? car.doorAction->side : car.entrySide;
+    seen.door = side == 0 ? RetailPlayerDoor::left : RetailPlayerDoor::right;
+    using Phase = RetailPlayerDoorPhase;
+    if (car.doorAction) {
+        const auto& clips = (*city.opening.vehicleCharacterClips)[car.doorAction->side];
+        const auto ms = car.doorAction->elapsedMs;
+        seen.phase = car.doorAction->exiting ? Phase::exiting
+                     : ms < clips.open.durationMs ? Phase::opening
+                     : ms - clips.open.durationMs < clips.enter.durationMs ? Phase::entering
+                                                                           : Phase::closing;
+    } else {
+        seen.phase = car.occupied ? Phase::seated : Phase::onFoot;
+    }
+    if (playback.player && !car.exploded) {
+        const auto& p = playback.player->position;
+        seen.vehicleInProximity = std::hypot(p[0] - car.position[0], p[1] - car.position[1]) <= 350 &&
+                                  std::abs(p[2] - car.position[2]) <= 180;
+    }
+    return seen;
+}
+
+// OG-140: one PlayerTest frame of the car interaction, after CityPlayback::drive advanced the
+// door animation (the original's PlayerTest::Update precedes ScriptManager::update).
+void feedCityPlayerDoorAnimation(CityRender& city, bool cinematic)
+{
+    if (!city.opening.vehicleCharacterClips) return; // the state machine is not bound (bindRetailScriptWorld)
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    city.scriptPlayerCar.script = &city.scriptPlayer;
+    city.scriptPlayerCinematic = cinematic;
+    city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
+}
+
 // OG-115: the live playback state the Script VM's world calls read. Each binding is the same
 // CityPlayback/CityRender field the retired interpreter's predicates used.
 void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
@@ -2913,13 +3124,24 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
             return city.locoCooper->position;
         return std::nullopt;
     };
-    travel.playerCarState = [&playback]() -> std::optional<int32_t> {
-        // PlayerTest +372: 0 on foot, 5 driving; the door animations are the original's entry and
-        // exit sub-states, which the playback does not model.
-        if (!playback.vehicle) return 0;
-        if (playback.vehicle->doorAction) return std::nullopt;
-        return playback.vehicle->occupied ? 5 : 0;
-    };
+    // OG-140: PlayerTest +372 is the native PlayerTest state machine (retail_player.h), which
+    // feedCityPlayerDoorAnimation drives from the door animation; WaitCheckpoint's store and
+    // stopDriving/finishedStopDriving reach it. It needs the native player car clips.
+    if (city.opening.vehicleCharacterClips) {
+        if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+        city.scriptPlayerCar.script = &city.scriptPlayer;
+        travel.playerCar = &city.scriptPlayerCar;
+        travel.playerCarHost = city.scriptPlayerCarHost.get();
+    } else {
+        travel.playerCarState = [&playback]() -> std::optional<int32_t> {
+            // Without the player car clips there is no door animation to feed. On foot and seated
+            // +372 is 0 (the entry ends with case 5 storing 0); the door sub-states stay unknown.
+            if (!playback.vehicle || !playback.vehicle->doorAction) return 0;
+            return std::nullopt;
+        };
+    }
+    // Vehicle +901 stays unbound: the production cars are CityVehiclePose, not RetailVehicle
+    // instances (travel.vehicleExplosionFinished is set only for a genuine RetailVehicle).
     travel.vehicleExploding = [&playback, vehicleName](std::string_view name) {
         // Vehicle +421 is set by Vehicle::explode; CityVehiclePose::exploded is that call.
         if (playback.vehicle && name == vehicleName()) return playback.vehicle->exploded;
@@ -5767,6 +5989,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
                                      interact && !enterShop && !scriptedArrival)
                     : CityDoorSounds{};
+                // OG-140: the door animation drive() advanced feeds PlayerTest +372.
+                feedCityPlayerDoorAnimation(*cityRender, cinematic);
                 playback.pursuePayphoneTarget(cityRender->opening, cityRender->terrain, delta);
                 if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
                     cityRender->vanProtectionScript || cityRender->script20RetreatScript)

@@ -71,6 +71,9 @@ struct RetailPlayerScriptState {
     std::optional<std::string> moveToTarget;  // PlayerTest +368 (unknown368)
 };
 
+struct RetailPlayer;
+class RetailPlayerHost;
+
 struct RetailTravelHooks {
     std::function<void(std::string_view, bool)> setActive;
     std::function<std::string_view()> occupiedVehicle;
@@ -80,9 +83,16 @@ struct RetailTravelHooks {
     // LevelObject::GetPosition of an object the native playback moves (player, vehicles, NPCs);
     // nullopt for an object the playback does not simulate.
     std::function<std::optional<std::array<float, 3>>(std::string_view)> objectPosition;
-    // PlayerTest +372 car state: 0 on foot, 5 seated; nullopt during a door transition, whose
-    // original sub-state the native playback does not model.
+    // PlayerTest +372 car state without a native PlayerTest: 0 on foot, 5 seated; nullopt during a
+    // door transition. Unused when `playerCar` is set.
     std::function<std::optional<int32_t>()> playerCarState;
+    // OG-140: the one PlayerTest's car-interaction state machine (retail_player.h) and the host of
+    // its callees. When set, +372 reads/stores, stopDriving and finishedStopDriving reach it.
+    RetailPlayer* playerCar = nullptr;
+    RetailPlayerHost* playerCarHost = nullptr;
+    // OG-140: Vehicle +901 (explosion finished, set by RetailVehicle::postExplosion 0x30a2ad) of a
+    // genuine RetailVehicle; nullopt when the named vehicle is not a RetailVehicle instance.
+    std::function<std::optional<bool>(std::string_view)> vehicleExplosionFinished;
     std::function<void(std::string_view)> stopObject;  // LevelObject::Stop / PlayerTest::Stop 0x301a3d
     std::function<bool(std::string_view)> shopTriggered; // Shop::triggered 0x305ccd
     RetailMissionTextState* missionText = nullptr;  // the one Mission's message/objective state

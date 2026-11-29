@@ -18,9 +18,9 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-140",
+      "assignment": "OG-117",
       "status": "IN_PROGRESS",
-      "baseline": "ad6a8b8"
+      "baseline": "a53ca2f"
     },
     {
       "slot": 2,
@@ -5054,8 +5054,8 @@
         "OG-112"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "a53ca2f",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5725,7 +5725,13 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-140/OG-140-full.patch (regenerated with --full-index from worker worktree; base ad6a8b8)",
+        "review": "Orchestrator 2026-11-29: original patch lacked 3-way blobs; regenerated; CMake conflict resolved; root Release+Debug 76/76, 0 warnings/errors; city_collision with retail data pass; smoke exit0, output identical to OG-123 baseline.",
+        "evidence": "160 executed original PlayerTest car-interaction cases incl 6 null-deref cases; door feed sequence test; end-to-end checkpoint completion during open/enter/close/exit/seated.",
+        "limitations": "WaitEscape scene visibility/minimap marker unbound; Vehicle +901 unbound for CityVehiclePose production cars; ActorGetIn(38) player path needs PlayerTest::moveTo 0x302361; production host lrand48/GetMetatype/GetSpeed-moving unbound; one-frame original null-deref reproduced as RetailPlayerNullDereference throw; production car-entry mapping not exercised by smoke; several host calls are commented no-effect because existing door animation already performs them."
+      }
     },
     {
       "id": "OG-141",

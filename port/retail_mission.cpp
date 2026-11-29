@@ -1,4 +1,5 @@
 #include "retail_mission.h"
+#include "retail_player.h"
 #include "retail_save.h"
 #include "retail_script_vm.h"
 
@@ -413,7 +414,15 @@ public:
     {
         return need(t().vehicleExploding, "Vehicle +421 exploding")(name(vehicle));
     }
-    bool vehicleExplosionFinished(Object) override { unbound("Vehicle +901 explosion finished"); }
+    bool vehicleExplosionFinished(Object vehicle) override
+    {
+        // Vehicle +901: RetailVehicle's explosionFinished (postExplosion 0x30a2ad). A vehicle that
+        // is not a RetailVehicle instance has no such field natively.
+        const auto& target = name(vehicle);
+        if (t().vehicleExplosionFinished)
+            if (const auto finished = t().vehicleExplosionFinished(target)) return *finished;
+        unbound(("Vehicle +901 explosion finished (" + target + " is not a RetailVehicle)").c_str());
+    }
     uint8_t vehicleEventFlags(Object) override { unbound("Vehicle +511 event flags"); }
     void setVehicleEventFlags(Object, uint8_t) override { unbound("Vehicle +511 event flags store"); }
     std::array<bool, 4> vehicleWheelContacts(Object) override { unbound("Vehicle +506 wheel contacts"); }
@@ -510,18 +519,35 @@ public:
     }
     int32_t playerCarState() override
     {
+        // PlayerTest +372 of the native PlayerTest state machine (retail_player.h).
+        if (t().playerCar) return t().playerCar->carState;
         const auto state = need(t().playerCarState, "PlayerTest +372 car state")();
         if (!state) unbound("PlayerTest +372 car state (door transition)");
         return *state;
     }
     void setPlayerCarState(int32_t state) override
     {
-        // Accepted only when the native car state already has that value.
+        // The WaitCheckpoint tail's store (Script.cpp:1503).
+        if (t().playerCar) {
+            t().playerCar->carState = state;
+            return;
+        }
+        // Without a native PlayerTest: accepted only when the car state already has that value.
         if (playerCarState() != state) unbound("PlayerTest +372 car state store");
     }
-    void playerInitDriving(bool) override { unbound("PlayerTest::initDriving 0x00301911"); }
-    void playerStopDriving(int32_t, bool) override { unbound("PlayerTest::stopDriving 0x00304701"); }
-    void playerFinishedStopDriving() override { unbound("PlayerTest::finishedStopDriving 0x00301df9"); }
+    // ActorGetIn's initDriving(false) stores +368 for PlayerTest::moveTo 0x00302361 (the walk to the
+    // door), which no native path runs; the call stays unbound until that walk is ported.
+    void playerInitDriving(bool) override { unbound("PlayerTest::initDriving 0x00301911 (PlayerTest::moveTo not ported)"); }
+    void playerStopDriving(int32_t state, bool left) override
+    {
+        if (!t().playerCar || !t().playerCarHost) unbound("PlayerTest::stopDriving 0x00304701");
+        t().playerCar->stopDriving(*t().playerCarHost, state, left);
+    }
+    void playerFinishedStopDriving() override
+    {
+        if (!t().playerCar || !t().playerCarHost) unbound("PlayerTest::finishedStopDriving 0x00301df9");
+        t().playerCar->finishedStopDriving(*t().playerCarHost);
+    }
     void playerSwitchContext(int32_t, bool) override { unbound("PlayerTest::switchContext 0x00301a75"); }
     int32_t playerAmbientSound() override { unbound("PlayerTest::getAmbientSound 0x00300e0d"); }
 

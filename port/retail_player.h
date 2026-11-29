@@ -1,0 +1,210 @@
+#pragma once
+
+#include "retail_mission.h"
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+// PlayerTest car interaction (src/game/ai/PlayerTest.cpp, every function `matched`): the +372
+// car state machine and the functions that move it. The evidence and the state table are in
+// SCRIPT_VM.md ("PlayerTest +372 car state (OG-140)").
+//
+// +372 (unknown372) values. Only MovingOut = 7 has an original name
+// (playertest::PlayerCarState::ePlayerCarState); the others are described by the code that
+// stores or handles them.
+namespace RetailPlayerCarState {
+constexpr int32_t none = 0;          // on foot, or seated (flags240 0x400 tells which)
+constexpr int32_t atDoor = 1;        // onTargetReached 0x3017b1: the walk to the door finished
+constexpr int32_t openingDoor = 2;   // car_open_door (anim 22 left / 23 right) is playing
+constexpr int32_t enter = 3;         // start car_enter_car_low/hi
+constexpr int32_t entering = 4;      // car_enter_car (9..12), then car_close_door_from_inside (1..4)
+constexpr int32_t entered = 5;       // close-door anim finished; next update calls enterCar
+constexpr int32_t exitDoor = 6;      // stopDriving(6): open the door from inside and play car_exit
+constexpr int32_t movingOut = 7;     // MovingOut: next update calls finishedStopDriving
+constexpr int32_t exiting = 8;       // car_exit_low/hi (13..16) is playing
+constexpr int32_t jumpOut = 9;       // stopDriving(6) above 18 speed: jump out (anim 7)
+constexpr int32_t jumpingOut = 10;   // anim 7/8 is playing
+constexpr int32_t jumpedOut = 11;    // next update calls finishedStopDriving
+constexpr int32_t pullDriver = 12;   // open-door anim finished with a driver in the car
+constexpr int32_t throwingDriver = 13; // the throw/eject animations are playing
+constexpr int32_t thrownOut = 14;    // Character.cpp:2510 stopDriving(14): the player is thrown out
+constexpr int32_t beingThrown = 15;  // anim 30..33 is playing
+constexpr int32_t thrownDone = 16;   // next update calls finishedStopDriving (camera mode 0)
+}
+
+// PlayerTest +324 (unknown324): the door dummy node, the Vehicle's leftDoor (+316) or rightDoor (+320).
+enum class RetailPlayerDoor { none, left, right };
+
+// Vehicle fields that the pure accessors read (Vehicle.cpp, matched): getEnterAnim +0x11c,
+// getExitAnim +0x120, getCloseDoorAnim +0x124, isDoorClosed/isDoorOpened +0x3ea/+0x3eb, the driver
+// +0x2b8 (setDriver 0x308e49), entryAnimationScale +308, doorAnimationScale +312, immobilized +1006.
+struct RetailPlayerVehicleFields {
+    std::string enterAnim, exitAnim, closeDoorAnim;
+    bool leftDoorClosed = true, rightDoorClosed = true;
+    std::optional<std::string> driver;
+    float entryAnimationScale = 1.f, doorAnimationScale = 1.f;
+    bool immobilized = false;
+};
+
+// Vehicle::isLowVehicle 0x308ef1 (enterAnim == "car_enter_car_low") and the per-type animation
+// accessors 0x308f1d..0x309013.
+bool retailVehicleIsLow(const RetailPlayerVehicleFields& vehicle);
+int32_t retailVehicleSeatedAnimation(const RetailPlayerVehicleFields& vehicle);
+int32_t retailVehicleLeftThrowAnimation(const RetailPlayerVehicleFields& vehicle);
+int32_t retailVehicleLeftThrownAnimation(const RetailPlayerVehicleFields& vehicle);
+int32_t retailVehicleLeftEjectAnimation(const RetailPlayerVehicleFields& vehicle);
+// PlayerTest::getCarAnimName 0x301101.
+int32_t retailPlayerCarAnimation(std::string_view name, bool left);
+
+// The original reaches a null pointer: the retail process faults (SIGSEGV). Native code never
+// continues past such a point; the caller receives this error with the faulting callee.
+struct RetailPlayerNullDereference : std::logic_error {
+    using std::logic_error::logic_error;
+};
+
+// Every world callee of the ported functions, named after the original. A method that the
+// original reaches through several calls lists them in order.
+class RetailPlayerHost {
+public:
+    virtual ~RetailPlayerHost() = default;
+    virtual RetailPlayerVehicleFields vehicleFields(const std::string& vehicle) = 0; // field reads, no call
+
+    virtual bool isInCinematic() = 0;                          // ScriptManager::isInCinematic 0x33d04d
+    virtual bool areBlockingCommandsSkipped() = 0;             // ScriptManager::areBlockingCommandsSkipped
+    virtual void playerDrives(const std::optional<std::string>& vehicle) = 0; // ScriptManager::playerDrives 0x33d141
+    virtual void lockControls() = 0;                           // CControlManager::lock 0x32d1bd
+    virtual void unlockControls() = 0;                         // CControlManager::unlock 0x32d445
+    virtual void enterCar(bool changeCamera) = 0;              // CControlManager::enterCar (calls startDriving)
+    virtual void exitCar(bool restoreCamera) = 0;              // CControlManager::exitCar
+    virtual void switchHudWeapon() = 0;                        // CHudManager::switchWeapon 0x323d19
+    virtual void cameraFollowPlayer() = 0;                     // CameraManager::enterMode(0, player, 0, 1)
+    virtual void cameraGoBehind(const std::string& vehicle) = 0; // CameraManager::goBehind
+    virtual void cameraGoToSide(bool left) = 0;                // CameraManager::goToSide
+    virtual void setTouchScreenInputs(bool enabled) = 0;       // CameraManager::setTouchScreenInputs
+    virtual void raisePlayerEvent(int32_t id) = 0;             // EventManager::raise(EvPlayer(id)) 0x35494d
+    virtual void playSound(int32_t sound, bool loop) = 0;      // SoundManager +140 = 1, playEx, +140 = 0
+    virtual void stopSound(int32_t sound) = 0;                 // SoundManager::stop(sound, -1, 0)
+    virtual void setDoorVehicle(const std::string& vehicle) = 0; // GS3DStuff::s_vehicle store
+
+    virtual bool switchCombatAnimation() = 0;                  // Character::switchCombatAnimation 0x2f517d
+    virtual bool isCurrentAnimation(int32_t id) = 0;           // Character::isCurrentAnimation
+    virtual int32_t specificAnimation(int32_t id) = 0;         // Character::getSpecificAnimation
+    // Character::setAnimation (virtual) on the player (actor empty) or on another Character.
+    virtual void setAnimation(const std::optional<std::string>& actor, int32_t id, float speed, bool loop,
+                              bool force, bool mirror) = 0;
+    virtual void setAnim(int32_t id, bool loop, bool force, bool mirror, float speed) = 0; // PlayerTest::setAnim 0x3018d1
+    virtual void removeCollisions() = 0;                       // Character::removeCollisions
+    virtual void resetCollisions() = 0;                        // Character::resetCollisions
+    virtual void positionInVehicle(bool left) = 0;             // Character::positionInVehicle
+    // ISceneNode::getAbsolutePosition(door), Character::SetPosition.
+    virtual void moveToDoor(const std::string& vehicle, RetailPlayerDoor door) = 0;
+    // LevelObject::GetPosition twice, b2Body::SetXForm(position / 100, 0).
+    virtual void syncBodyToPosition() = 0;
+    // LevelObject::GetRight(vehicle): Character::facing = -right.
+    virtual void faceAwayFromVehicleRight(const std::string& vehicle) = 0;
+    // ISceneNode::getAbsoluteTransformation, rotationFromTo(up, node Z), LevelObject::GetRotation,
+    // LevelObject::SetRotation(rotation * current).
+    virtual void alignRotationToSceneUp() = 0;
+    // LevelObject::GetRotation(vehicle), ISceneNode::setRotation(vehicle rotation * (0, 0, pi/2)).
+    virtual void rotateSceneToVehicle(const std::string& vehicle) = 0;
+    virtual void copyVehiclePhysicInfo(const std::string& vehicle) = 0; // PhysicAttributes::SetPhysicInfo
+    virtual void setTarget(bool changeCamera) = 0;             // PlayerTest::_SetTarget(0, changeCamera)
+    virtual int32_t ambientSound() = 0;                        // PlayerTest::getAmbientSound 0x300e0d
+    virtual void showWeapon(bool visible) = 0;                 // PlayerTest::getWeapon, Weapon::show/hide
+    // PlayerTest::getWeapon, Weapon::getWeaponType, WeaponManager::isWeaponUsableFromVehicle.
+    virtual bool weaponUsableFromVehicle() = 0;
+    virtual void hideMesh() = 0;                               // PlayerTest::hideMesh 0x300d85
+    virtual void showMesh() = 0;                               // PlayerTest::showMesh 0x301595
+    virtual void justStoleCar(const std::optional<std::string>& vehicle) = 0; // PlayerTest::justStoleCar 0x301759
+    // PlayerTest::setVehicle 0x301f01 after its Character::setVehicle store (the native field).
+    virtual void setVehicle(const std::optional<std::string>& vehicle) = 0;
+    virtual uint32_t lrand48() = 0;
+    virtual int32_t metatype(const std::string& object) = 0;   // LevelObject::GetMetatype 0x316a51
+
+    virtual void immobilize(const std::string& vehicle) = 0;   // Vehicle::immobilize 0x30a231
+    virtual void mobilize(const std::string& vehicle) = 0;     // Vehicle::mobilize 0x30a3e5
+    virtual void openDoor(const std::string& vehicle, bool left) = 0;           // 0x313a7d
+    virtual void openDoorFromInside(const std::string& vehicle, bool left) = 0; // 0x3139f9
+    virtual void closeDoor(const std::string& vehicle, bool left) = 0;          // 0x30a58d
+    // LevelObject::GetPosition, Vehicle::getNearestDoorDummy 0x30b22d.
+    virtual RetailPlayerDoor nearestDoor(const std::string& vehicle) = 0;
+    virtual void setDriverToPlayer(const std::string& vehicle) = 0; // Vehicle::setDriver(player)
+    virtual void vehicleStartDriving(const std::string& vehicle) = 0; // Vehicle::startDriving 0x311149
+    virtual void vehicleStopDriving(const std::string& vehicle) = 0;  // Vehicle::stopDriving
+    virtual float vehicleSpeed(const std::string& vehicle) = 0;       // Vehicle::GetSpeed
+};
+
+// The PlayerTest fields these functions read and store. +312 and +368 are the Script VM's
+// RetailPlayerScriptState (the WaitCheckpoint tail stores both), referenced by `script`.
+struct RetailPlayer {
+    static constexpr uint32_t inVehicleFlag = 0x400u, moveToTargetFlag = 0x1000u, flag200 = 0x200u,
+                              driverEjectFlag = 0x80000u;
+    RetailPlayerScriptState* script = nullptr; // +312 nearVehicle, +368 moveToTarget
+    int32_t carState = RetailPlayerCarState::none; // +372
+    RetailPlayerDoor door = RetailPlayerDoor::none; // +324
+    std::optional<std::string> vehicle;      // Character::vehicle (Character +0xbc)
+    uint32_t flags240 = 0;                   // Character movement flags
+    int32_t currentAnimation = -1;           // Character +0x7c
+    int32_t nextAnimation = -1;              // Character +0xf4
+    float animationSpeed = 1.f;              // Character +0x90
+    bool vehicleVisibleInCinematic = true;   // +376
+    bool unknown377 = false;                 // +377 (initDriving's argument)
+    bool combatMode = false;                 // +356
+    bool unknown260 = false;                 // Character +256 (collisions to reset after the exit)
+
+    // PlayerTest::Update 0x304ec9 (PlayerTest.cpp:1913): the car-interaction dispatch.
+    void update(RetailPlayerHost& host);
+    void updateCarInteraction(RetailPlayerHost& host);   // 0x30406d
+    void switchAnim(RetailPlayerHost& host);             // 0x303bb9
+    void stopDriving(RetailPlayerHost& host, int32_t state, bool left); // 0x304701
+    void finishedStopDriving(RetailPlayerHost& host);    // 0x301df9
+    void initDriving(RetailPlayerHost& host, bool value);  // 0x301911
+    void startDriving(RetailPlayerHost& host);           // 0x303ab9
+    void onTargetReached(RetailPlayerHost& host);        // 0x3017b1
+    // ScriptManager::moveObject 0x33f0f9 vehicle branch (ScriptManager.cpp:1888-1895).
+    void moveIntoVehicle(RetailPlayerHost& host, const std::string& vehicle);
+
+    std::optional<std::string>& nearVehicle() { return scriptState().nearVehicle; }
+    std::optional<std::string>& moveToTarget() { return scriptState().moveToTarget; }
+
+private:
+    RetailPlayerScriptState& scriptState();
+    const std::string& require(const std::optional<std::string>& object, const char* callee) const;
+};
+
+// A native car-door animation, observed once per frame, feeding the original transitions.
+// The native animation plays these clips in order; each phase is one original animation:
+//   opening  = car_open_door_<side>          (PlayerTest anim 22 left / 23 right, +372 = 2)
+//   entering = car_enter_car_<low|hi>_<side> (anims 9..12, +372 = 4)
+//   closing  = car_close_door_from_inside_*  (anims 1..4, +372 = 4)
+//   exiting  = car_exit_<low|hi>_<side>      (anims 13..16, +372 = 8)
+enum class RetailPlayerDoorPhase { onFoot, opening, entering, closing, seated, exiting };
+
+struct RetailPlayerDoorObservation {
+    RetailPlayerDoorPhase phase = RetailPlayerDoorPhase::onFoot;
+    std::optional<std::string> vehicle;              // the car the animation uses
+    RetailPlayerDoor door = RetailPlayerDoor::none;  // the door the animation uses
+    // GS3DStuff::checkVehicleProximity 0x2dc715: `vehicle` is the nearest car in range with a
+    // clear door (and the player is not near a shop).
+    bool vehicleInProximity = false;
+};
+
+// One GS3DStuff::update 0x2e078d frame, in its order (GS3DStuff.cpp:2614-2644):
+//   PlayerTest::Update: the +372 dispatch (update), then updateAnim -> switchAnim when an
+//   animation ends (a phase change), then CControlManager::update input (initDriving on the
+//   enter press, CDrivingControlHandler's stopDriving(6) on the exit press);
+//   then checkVehicleProximity (+312) when +372 == 0 and the player is not in a vehicle.
+// The native animation starts at the door, so PlayerTest::moveTo 0x302361 (the walk to the
+// door) is not run: the enter press is followed by onTargetReached at once. When one frame
+// spans several phases, each phase change is one further frame with its own update.
+class RetailPlayerDoorFeed {
+public:
+    void frame(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerDoorObservation& observed);
+    RetailPlayerDoorPhase phase() const { return fed; }
+
+private:
+    void step(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerDoorObservation& observed);
+    RetailPlayerDoorPhase fed = RetailPlayerDoorPhase::onFoot;
+};
