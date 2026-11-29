@@ -334,6 +334,14 @@ struct CityMetatypeCatalog {
 // Empty standalone catalogs are valid. Uses the existing bounded DataStream
 // reader, retains every payload and ignores outer trailing data like original.
 CityMetatypeCatalog loadCityMetatypeCatalog(FileSystemBase&);
+// Original Structs::GameObjectBasic::Read0x3150f1 field set: type, name,
+// objectFields {flags, list, unknown16, highlight}, sceneName(model), nodeName,
+// poolSize, position, rotation (degrees) and scale (percent * 0.01f).
+using CityGameObjectBasic = CitySpawnMetatype;
+// Decodes that common prefix of one retained catalogue payload through the same
+// bounded reader and readBasicObject used by spawn binding; the typed tail is
+// left unread. Invalid type -1 slots reject.
+CityGameObjectBasic readCityGameObjectBasic(const CityMetatypeRecord&);
 
 struct CityAssets {
     std::vector<CityDistrict> districts;

@@ -137,8 +137,14 @@ RetailSceneQuaternion retailSceneNormalizeQuaternion(RetailSceneQuaternion q) {
     return retailAnimationNormalizeQuaternion(q);
 }
 RetailSceneQuaternion retailSceneYawQuaternion(float angle) {
-    // Original Euler set(0,0,angle), double trig/products then float normalize.
-    const double sx = std::sin(0.), cx = std::cos(0.), sy = std::sin(0.), cy = std::cos(0.);
+    // Original Euler set(0,0,angle); sin(0)/cos(0) are exact, as before.
+    return retailSceneEulerQuaternion(0.f, 0.f, angle);
+}
+
+RetailSceneQuaternion retailSceneEulerQuaternion(float x, float y, float angle) {
+    // Original Euler set(x,y,z), double trig/products then float normalize.
+    const double sx = std::sin(double(x) * .5), cx = std::cos(double(x) * .5);
+    const double sy = std::sin(double(y) * .5), cy = std::cos(double(y) * .5);
     const double sz = std::sin(double(angle) * .5), cz = std::cos(double(angle) * .5);
     const double cycz = cy * cz, sycz = sy * cz, cysz = cy * sz, sysz = sy * sz;
     RetailSceneQuaternion q{float(sx * cycz - cx * sysz), float(cx * sycz + sx * cysz),

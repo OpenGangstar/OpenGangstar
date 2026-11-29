@@ -65,6 +65,10 @@ void RetailGameObjectList::add(Entity& object, bool) {
 }
 RetailGameObjectList::Entity* RetailGameObjectList::remove(Entity& object) {
     requireUsable();
+    if (!object.hook.linked && object.hook.list == this && !object.hook.previous && !object.hook.next) {
+        object.hook = {}; // Executed original: only objectList is cleared.
+        return nullptr;
+    }
     if (!object.hook.linked || object.hook.list != this) throw std::runtime_error("Object is not a member of this list.");
     auto* next = object.hook.next;
     if (object.hook.previous) object.hook.previous->hook.next = object.hook.next;
@@ -75,12 +79,18 @@ RetailGameObjectList::Entity* RetailGameObjectList::remove(Entity& object) {
     return next;
 }
 RetailGameObjectList::Entity* RetailGameObjectList::removeAndDestroy(Entity& object) {
+    requireUsable(); lifetime.preflightDestroy(object); // Before the unlink.
     auto* next = remove(object);
     lifetime.destroy(object);
     return next;
 }
+void RetailGameObjectList::preflightAll() const {
+    requireUsable();
+    for (auto* object = head; object; object = object->hook.next) lifetime.preflightDestroy(*object);
+}
 void RetailGameObjectList::clear() {
-    requireUsable(); clearing = true;
+    preflightAll(); // Every entity before the first destruction.
+    clearing = true;
     auto* object = head;
     while (object) {
         auto* next = object->hook.next;
@@ -192,12 +202,14 @@ std::int32_t RetailGameObjectManagerLists::typeCount(std::int32_t category) cons
 }
 RetailGameObjectManagerLists::Entity* RetailGameObjectManagerLists::removeAndDestroy(Entity* object) {
     requireUsable(); if (!object) return nullptr;
+    lifetime.preflightDestroy(*object); // Before the category decrement.
     removeGameObjectOfType(object->levelCategory());
     if (!object->objectList()) throw std::runtime_error("Object has no current list after category decrement.");
     return object->objectList()->removeAndDestroy(*object);
 }
 void RetailGameObjectManagerLists::clearLists() {
-    requireUsable(); list0.clear(); list2.clear(); list1.clear();
+    requireUsable(); list0.preflightAll(); list2.preflightAll(); list1.preflightAll();
+    list0.clear(); list2.clear(); list1.clear();
 }
 RetailGameObjectManagerLists::Entity* RetailGameObjectManagerLists::createFromMetatype(std::int32_t type) {
     requireUsable(); return lifetime.createFromMetatype(type);

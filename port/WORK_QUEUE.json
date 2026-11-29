@@ -20,28 +20,28 @@
       "slot": 1,
       "agent": "claude-worker-1",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-106",
+      "assignment": "OG-108",
       "status": "IN_PROGRESS",
       "baseline": "ed0857b+wch-source-cache",
-      "last_assignment": "OG-103"
+      "last_assignment": "OG-106"
     },
     {
       "slot": 2,
       "agent": "claude-worker-2",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-107",
+      "assignment": "OG-134",
       "status": "IN_PROGRESS",
-      "baseline": "28c4ab3",
-      "last_assignment": "OG-099"
+      "baseline": "807e3cd",
+      "last_assignment": "OG-107"
     },
     {
       "slot": 3,
       "agent": "claude-worker-3",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-133",
+      "assignment": "OG-129",
       "status": "IN_PROGRESS",
-      "baseline": "c9a47c0",
-      "last_assignment": "OG-104"
+      "baseline": "807e3cd",
+      "last_assignment": "OG-133"
     },
     {
       "slot": 4,
@@ -4683,11 +4683,17 @@
       ],
       "blockers": [],
       "baseline": "dff3040",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Tests replay every og099_lifecycle.json case order/writes against native",
         "x64 Release+Debug, full CTest"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-106/OG-106.patch",
+        "review": "Orchestrator 2026-11-29: list remove/preflight diff reviewed against og106_blocker results; CMake conflict resolved; root Release+Debug 59/59, 0 warnings; retail_game_object_list_test --dump and Vulkan opening smoke pass.",
+        "blocker_resolution": "Executed: preselected-unlinked Remove clears prev/next/objectList and returns NULL; NULL objectList faults at 0x314f1a; linked re-Load into other list corrupts both lists (native rejects before mutation).",
+        "limitations": "Derived overrides/destructor order unverified; highlight icon>=0, Collada construction, PhysicAttributes, real Lock/Player owners, metatype factory/WarmUp dispatch are required host interfaces; no production caller yet; CHARACTER_TARGET.md lacks refersTo note."
+      }
     },
     {
       "id": "OG-107",
@@ -4750,8 +4756,8 @@
         "OG-106"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "pending",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5346,8 +5352,8 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "807e3cd",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5496,8 +5502,8 @@
         "OG-107"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "807e3cd",
+      "status": "IN_PROGRESS",
       "validation": [
         "Original/native bbox comparison all 21 vehicles",
         "x64 R+D CTest"

@@ -1600,6 +1600,16 @@ CityMetatypeCatalog loadCityMetatypeCatalog(FileSystemBase& assets)
     return result;
 }
 
+CityGameObjectBasic readCityGameObjectBasic(const CityMetatypeRecord& source)
+{
+    CityDataReader record("metatypes.gmap", source.encoded);
+    CityGameObjectBasic basic{};
+    basic.objectType = record.signedInteger();
+    if (basic.objectType == -1) throw std::runtime_error("Invalid retail metatype slot has no GameObjectBasic.");
+    readBasicObject(record, basic);
+    return basic;
+}
+
 int32_t CityMetatypeCatalog::find(std::string_view query) const
 {
     if (records.size() > 256 || query.find('\0') != std::string_view::npos)

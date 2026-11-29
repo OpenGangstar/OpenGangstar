@@ -47,6 +47,10 @@ private:
 class RetailGameObjectLifetime {
 public:
     virtual ~RetailGameObjectLifetime() = default;
+    // Throws to reject destroying this entity (active target lease or another
+    // strong owner). Every destroy path calls it BEFORE its first list/count
+    // mutation; Clear/clearLists preflight every entity before destroying any.
+    virtual void preflightDestroy(RetailGameObjectListEntity&) = 0;
     virtual void destroy(RetailGameObjectListEntity&) noexcept = 0;
     virtual RetailGameObjectListEntity* createFromMetatype(std::int32_t) = 0;
 };
@@ -67,6 +71,9 @@ public:
     Entity* first() const;
     void add(Entity&, bool flag);
     void insertAfter(Entity&, Entity& previous);
+    // Original Remove0x314b29 on a Load-preselected, never-linked entity of this
+    // list (OG-106 executed) writes no list/neighbour link, clears objectList
+    // and returns NULL. Any other non-member still rejects.
     Entity* remove(Entity&);
     Entity* removeAndDestroy(Entity&);
     void clear();
@@ -83,6 +90,8 @@ public:
                                RetailGameObjectManagerLists&) const;
 private:
     friend class RetailGameObjectListEntity;
+    friend class RetailGameObjectManagerLists;
+    void preflightAll() const;
     void requireUsable() const;
     void requireFresh(const Entity&) const;
     RetailGameObjectLifetime& lifetime;

@@ -20,6 +20,10 @@ std::shared_ptr<RetailTargetEntity> RetailCharacterTarget::entity() const {
   return lease;
 }
 
+bool RetailCharacterTarget::refersTo(const RetailTargetEntity &value) const {
+  return hasIdentity && borrowed.lock().get() == &value;
+}
+
 std::shared_ptr<RetailActorTargetPosition>
 RetailCharacterTarget::currentTarget() {
   return entity();

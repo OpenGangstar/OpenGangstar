@@ -1,10 +1,11 @@
-# Canonical LevelObject lifecycle (OG-099 research and API proposal)
+# Canonical LevelObject lifecycle (OG-099 research, OG-106 implementation)
 
-Status: research plus proposed API only. **No product code exists for this
-proposal and no implementation scope has been approved.** Every behavior below
-marked *executed* was observed by running the original retail ARM functions
-under the reference-only unicorn harness. Behavior marked *unverified* was not
-executed and must not be implemented from this document alone.
+Status: **implemented** (OG-106) in `retail_level_object.h/.cpp` with
+`tests/retail_level_object.cpp`. The boundaries are listed under "Native
+implementation" and "Remaining boundaries" below. Behavior marked *executed*
+was observed by running the original retail ARM functions under the
+reference-only unicorn harness. Behavior marked *unverified* was not executed
+and is not implemented from this document alone.
 
 Evidence (ignored, reproducible, not native runtime dependencies):
 `port/build/reviews/OG-099/` contains `og099_oracle.py` (harness),
@@ -144,8 +145,8 @@ is:
    delete[] sceneName.
 
 The data record itself is never written. A Load with nonempty sceneName over a
-prior scene overwrites the scene pointer without releasing it. That comes from
-the disassembly (`0x31721a`/`0x317224`) and is *not executed*.
+prior scene overwrites the scene pointer without releasing it (`0x31721a`).
+OG-106 executed this: the prior node gets no setVisible, remove or drop.
 
 **Destructor D2 `0x3172e5`** (D0 `0x317241` is the same plus operator delete):
 1. Stores the base vptr.
@@ -170,141 +171,181 @@ false and the highlight field keeps its stale pointer.
 **OnDespawn `0x31780d`** clears bit0. **OnSpawn `0x317819`** sets bits
 0x81. Each is a single word read-modify-write.
 
-## Proposed native API (no product code yet)
+## Native implementation (OG-106)
 
-One physical object. `RetailLevelObject` is the canonical base of every game
-entity. It implements **both** existing interfaces on the same object:
-`RetailTargetEntity` (`retail_character_target.h`) and
-`RetailGameObjectListEntity` (`retail_game_object_list.h`). It owns the list
-hook, flags4, scene/highlight/physics ownership and name. A canonical Character
-derives from it and owns its single `RetailCharacterTarget` bound to `*this`.
-The original Character's LevelObject base begins at offset 0 of Character, and
-Player places Character at wrapper+4. There is no proxy, snapshot, registry or
-second alive flag.
-
-```cpp
-// Sketch only. Names are proposals.
-struct RetailLevelObjectTables {            // ONE world-owned instance, borrowed
-  std::array<std::int32_t, 256> category;   // s_type, -1 = unset
-  std::array<std::uint8_t, 256> poolId;     // s_nodePoolID, 255 = none
-  std::array<std::uint8_t, 256> minimum;    // s_nodePoolMinimumSize
-  void setup();                             // exact original reset
-};
-class RetailLevelObject : public RetailTargetEntity, public RetailGameObjectListEntity {
-public:
-  explicit RetailLevelObject(RetailLevelObjectWorld&); // ctor values above only
-  virtual RetailSceneNode* grabSceneNode(std::int32_t id, void*** params); // slot 0
-  virtual void dropSceneNode();                                            // slot 4
-  virtual void setupSceneNode(std::int32_t, RetailSceneNode&, std::int32_t, void**); // slot 8, pool callback
-  virtual void warmUp(); virtual void onSpawn(); virtual void onDespawn();
-  virtual void setSpawnType(std::int32_t); virtual std::int32_t getSpawnType();
-  virtual void setPosition(const Vec3&); virtual void setRotationEuler(const Vec3&);
-  virtual void clearPhotographed();
-  void update(std::int32_t) override;       // slot 0x6c leaf only
-  virtual void enable(); virtual void disable();
-  void load(RetailGameObjectBasic&&, RetailColladaFactory&); // takes owned strings
-  std::int32_t metatype() override;         // GetMetatype cache rule
-  void setName(std::string_view) override;  // no cache invalidation
-  const char* name() const override;        // NULL allowed
-  std::int32_t levelCategory() override { return getSpawnType(); }
-  bool enabled() const { return flags4 & 1; }
-protected:
-  // Exact base destructor effects, invoked synchronously by destroy (below).
-  void releaseBaseResources() noexcept;
-private:
-  RetailLevelObjectWorld& world;  // tables, catalogue, pools, GOM lists, Player/Lock hosts
-  std::uint32_t flags4 = 0; std::optional<std::uint8_t> metatypeCache; // 255 == nullopt
-  std::int32_t listSelector = -1, highlightIcon = -1; std::optional<std::uint8_t> highlightPool;
-  RetailSceneNodeRef scene, highlight; std::unique_ptr<RetailPhysicAttributes> physics;
-  std::optional<std::string> ownedName;
-};
-```
-
-* Metatype resolution must call the existing `CityMetatypeCatalog::find`
-  (`METATYPES.md`), with no second table. `GameObjectBasic` comes from the
-  existing bounded decoder over catalogue payloads (`OBJECT_FACTORY_COVERAGE.md`),
-  with no second raw parser. The factory wrapper overwrites the metatype cache
-  only after Load and WarmUp return, as already recorded.
-* `levelCategory()` is the live loaded category (base `s_type[metatype]`,
-  overridable through getSpawnType). It is never the raw factory tag.
-* `RetailLevelObjectWorld` borrows the genuine owners:
-  `RetailGameObjectManagerLists` (add/remove/getObjectList/type counts, already
-  ported), the OG-100 scene pool (`retail_scene_pool.*`, in progress), the
-  collada scene construction/root graph, and the Player/Lock target hosts. All
-  are required and have no defaults.
-
-Lifecycle mapping:
+`retail_level_object.h/.cpp` implement `RetailLevelObjectTables` and
+`RetailLevelObject`. One physical object implements `RetailTargetEntity`,
+`RetailGameObjectListEntity` and `RetailScenePoolOwner` (pool callback slot 8),
+and derives from `std::enable_shared_from_this`. It owns the single list hook,
+flags4, the scene and highlight identities, the construction reference of a
+non-pooled scene, physics and the name. There is no proxy, snapshot, registry,
+second table or alive flag. A canonical Character will derive from it and own
+its one `RetailCharacterTarget` bound to `*this`.
 
 | Original | Native |
 | --- | --- |
-| ctor `0x3167a5` | `RetailLevelObject(world)`; leave unwritten bytes unmodelled |
-| setup `0x3167e1` | `RetailLevelObjectTables::setup()`, once per world, before any Load |
-| SetName / GetMetatype | `setName` / `metatype()` |
-| Load `0x316fed` | `load` (steps 1..6 above, same virtual call order) then factory WarmUp |
-| Update / grab / drop | `update` / `grabSceneNode` / `dropSceneNode` |
-| enable / disable | same names, with the exact orders above |
-| OnSpawn / OnDespawn | same names |
-| D2 / D0 | the teardown steps run by `RetailGameObjectLifetime::destroy` |
+| ctor `0x3167a5` | `RetailLevelObject(world)`; the ignored int has no parameter. Bytes 37..39 and 49+ stay unmodelled |
+| s_type / s_nodePoolID / s_nodePoolMinimumSize | one world-owned `RetailLevelObjectTables` (default = retail `.data` image) |
+| setup `0x3167e1` | `RetailLevelObjectTables::setup()`, once per world before any Load |
+| SetName / GetMetatype | `setName` (rejects embedded NUL) / `metatype()` via `CityMetatypeCatalog::find` |
+| Load `0x316fed` | `load(CityGameObjectBasic, RetailLevelObjectFactory&)`; the record comes from `readCityGameObjectBasic`, which runs the existing bounded `readBasicObject` over a catalogue payload |
+| grab / drop / Update | `grabSceneNode` / `dropSceneNode` / `update`, through `RetailScenePoolManager` |
+| showHighlight(-1) | `showHighlight(icon < 0)`; `icon >= 0` rejects as not ported |
+| enable / disable | same names, exact executed order, using `RetailGameObjectManagerLists` |
+| OnSpawn / OnDespawn | `onSpawn` / `onDespawn` |
+| GetPosition / isDead | `getPosition` (scene translation) / `isDead` (base returns true) |
+| WarmUp, setupSceneNode, setSpawnType, clearPhotographed | virtual, with the original empty bodies |
+| D2 / D0 | `~RetailLevelObject`, run synchronously when the manager releases its one owner |
 
-Disable's Player clearing calls `RetailCharacterTarget::setRaw(nullptr)` on the
-Player's common target. It is not `setRetailPlayerTarget`. It then performs the
-fresh Lock read/clear through `RetailPlayerTargetLock`.
+`levelCategory()` is `getSpawnType()`, which is `s_type[metatype]` unless a
+derived class overrides it. The metatype cache is the original byte, and 255
+means unresolved. A lookup miss (-1) stores 255, as the original does.
 
-## Destruction ownership policy
+### Bound owners and required interfaces
 
-1. **Preflight before list mutation.** The manager's destroy paths
-   (`removeAndDestroy`, respawn, `clearLists`) must reject an entity with an
-   active serial target lease or any strong owner other than the manager. They
-   check this *before* the category decrement, the list unlink or the clear pass
-   starts, and `clear` must preflight every entity first. A rejection throws a
-   checked error. Teardown is never deferred.
-2. **Synchronous teardown at `destroy(entity) noexcept`.** Derived teardown runs
-   first, then the base effects in the exact D2 order: scene-manager lookup,
-   highlight return, pooled `dropSceneNode` (including the original repeated
-   highlight return) or non-pooled remove+drop, name release, physics
-   destruction. Then the manager's unique ownership is released, so physical
-   reclamation happens at that call. Destroy never unlinks: the lists already
-   unlink in removeAndDestroy, and `clear` keeps the entity linked, as the
-   original does.
-3. **No automatic target clearing.** The original destructor clears no Player
-   or Lock target, so native destroy must not either. Clearing happens only at
-   real producer points such as disable. A weak target that outlives its entity
-   becomes expired-nonnull and throws on resolution (`CHARACTER_TARGET.md`),
-   exposing a missing original lifecycle transition.
-4. **Checked adaptations, not silent repairs:** a NULL pool grab becomes a
-   checked error (the original faults). A double return to the pool must be a
-   defined `false` from the OG-100 pool, which matches the modeled original
-   result. Load's leaked previous name/scene should be released natively
-   (memory only) and documented as an adaptation. That needs approval.
+`RetailLevelObjectWorld` borrows the genuine owners. All are required, with no
+defaults, and all must outlive every object:
 
-## Scene-pool integration (caller order only)
+* Tables, catalogue, GOM lists, the OG-103 scene pool and the global
+  `RetailActorGraph` (the Application device scene manager and its root).
+  Scene-node operations use the real `RetailActorSceneNode` (setPosition,
+  setRotation, setScale, updateAbsolutePosition, setVisible),
+  `setRetailActorMaterialFlag`, `setRetailActorColor` and
+  `retailSceneEulerQuaternion`. The last is the existing Euler set `0x2185c9`,
+  generalized from yaw.
+* `RetailLevelObjectTargetHost`: `player()` resolves the Player's single
+  common `RetailCharacterTarget` on each call (GetPlayer). Disable compares it
+  through `RetailCharacterTarget::refersTo` and clears it through `setRaw`.
+  `lock()` resolves the Lock owner on each call, and `RetailLevelObjectLock`
+  adds the fresh Lock+4 identity read to `RetailPlayerTargetLock`.
+* `RetailLevelObjectFactory` (CColladaDatabase): `constructScene`, the same
+  boundary the pool uses, and `constructNode`. Load stores a NULL construction
+  as "no scene", which is the original executed branch.
+* `RetailLevelObjectHighlightHost::removeChild(main, highlight)`. The native
+  graph owns only global-root children, so the nested highlight edge belongs to
+  the unported showHighlight(icon >= 0) producer.
+* `RetailLevelObjectPhysics`: the owned PhysicAttributes, whose genuine
+  destructor is `~PhysicAttributes`. Producers hand over physics with
+  protected `adoptPhysics`, and record a grabbed highlight with
+  `attachHighlight`. These record a result. They create nothing.
 
-* Load(flag 0x200, nonempty scene, empty node) calls
-  `findOrCreatePool(sceneName, tables.minimum[type], factory)` on every such
-  Load and writes `poolId[type]`. The minimum comes from the first Load of that
-  type only.
-* `grab(pool, owner=this, id, params)` comes from enable (no scene), Update
-  (bit1 set, no scene) or direct grabSceneNode calls. The pool calls
-  `owner.setupSceneNode` only for newly constructed scenes (OG-100).
-* `drop` comes from dropSceneNode: from Update (bit1 clear), disable (after
-  hiding), the destructor, and highlight returns. The scene field is cleared
-  only on a true result. The caller hides the node first; the pool's drop does
-  not hide or detach.
+### Settled blocker: GOM Remove on a preselected, unlinked object (executed)
 
-## Open questions and blockers
+`og106_blocker.py` executes the real `GameObjectManager::Remove` (GOM vtable
+slot 8 = `0x314f15`, which dispatches `GameObjectList` vtable slot 0xc),
+`GameObjectList::Remove 0x314b29`, `GOM::Add`, `GameObjectList::Add` and
+`InsertAfter`, `getObjectList` and the type-count methods. It runs them with
+the real LevelObject enable, disable and Load on an in-memory GOM that has three
+real embedded lists. Results are in `og106_blocker.json`:
 
-* Derived overrides (Character/NPC/Vehicle and others) of slots 0, 4, 0x20,
+* enable or disable of a Load-preselected object that was never linked runs.
+  Remove writes no list endpoint and no neighbour. It writes only the object's
+  previous, next and objectList (all to 0) and returns NULL, even when the
+  preselected list holds other entities. Add then links the object into list0
+  (enable) or list2 (disable). Direct GOM Remove behaves the same way.
+* With objectList NULL (constructed, never loaded), enable and disable fault
+  at `0x314f1a`, the NULL list vtable read. This happens after their flag
+  writes, and after GetPlayer in disable.
+* Re-Loading a linked object overwrites objectList with the selected list,
+  even a different list, while the object stays physically linked elsewhere.
+  The later Remove would then corrupt both lists.
+* A Load with a nonempty sceneName over a prior scene overwrites the pointer.
+  The prior node gets no setVisible, remove or drop (now executed).
+
+Native behaviour matches. `RetailGameObjectList::remove` accepts an unlinked
+entity whose preselected list is this list, clears the hook and returns
+nullptr. A NULL list still throws (checked) at the original faulting point,
+after the same flag writes. A Load that would reselect a different list for a
+linked object throws before any mutation (checked). A same-list re-Load is
+allowed.
+
+### Destruction
+
+1. Every manager destroy path calls the new required
+   `RetailGameObjectLifetime::preflightDestroy` before its first mutation:
+   manager `removeAndDestroy` (before the category decrement), list
+   `removeAndDestroy` (before the unlink), and list `clear` and `clearLists`
+   (every entity in every list before the first destruction).
+   `RetailLevelObject::preflightDestroy` throws unless the manager's
+   `shared_ptr` is the only strong owner. An active serial target lease or any
+   other owner is rejected.
+2. `destroy(entity) noexcept` releases that sole owner, so C++ destruction runs
+   at that call. Derived destructors run first, then the base runs the exact D2
+   order. The scene-manager lookup has no native effect. Then come the highlight
+   return (field kept); pooled direct `dropSceneNode`, which repeats the
+   highlight return, or the non-pooled root `removeChild` plus release of the
+   construction reference; the name; and physics. Destroy never unlinks, makes
+   no GOM call or count change, and clears no Player or Lock target. A weak
+   target that outlives its entity throws on resolution.
+3. When a pooled drop returns false (for example, a constructed scene while
+   the type has a pool), the original graph edge stays. The hidden scene stays
+   in the root and only the native construction reference is released.
+
+### Deviations (each checked or memory-only)
+
+* **NULL pool grab** throws a checked error. The original faults at
+  `0x316c70`. The OG-103 pool returns NULL only for an invalid pool id.
+* **Double pool return** (the highlight return repeated by D2, or a wrong
+  scene) is the OG-103 pool's defined `false`, which matches the modelled
+  original. The field stays set.
+* **Re-Load leaks are released natively (memory only).** The previous name is
+  freed. An overwritten construction reference is dropped, but the prior
+  scene keeps its original graph edge and visibility. An overwritten
+  pool-owned scene stays used in its pool, as in the original.
+* Checked domains, all at the original faulting or corrupting point: NULL
+  objectList in enable or disable; a linked re-Load into another list; a
+  metatype lookup without a name; GetPosition without a scene; a host with no
+  Player; a pool id >= 255; showHighlight(icon >= 0) (not ported); an invalid
+  manager category in the type counts.
+* A pool-owned scene reached by the non-pooled D2 path happens only when tables
+  `setup()` runs after a grab, which is outside the per-level order. Native
+  reproduces only `remove()`, never a drop of the pool's reference.
+
+### Verification
+
+`tests/retail_level_object.cpp` replays all 63 OG-099 cases. The generated
+table comes from `port/build/reviews/OG-106/og106_lifecycle.py`. That script
+re-executes the unchanged OG-099 cases, asserts their timelines are identical to
+`og099_lifecycle.json`, and records labeled field identities. For each case:
+
+* The ordered native calls must equal the projection of the original timeline.
+  The projection covers virtual self-calls, scene construction, GetPlayer,
+  Lock lookup and Lock `setTarget`, the highlight `removeChild` and
+  `~PhysicAttributes`. A captured `findOrCreatePool` becomes the real pool's
+  `extend(min)` constructions.
+* Every field the original call changed must have the labeled after-value, and
+  every other field must stay unchanged.
+
+Effects owned by real native components are checked by their resulting state:
+node TRS, visibility, materials, colors, graph order, pool used/free state,
+list membership and counts. The executed Euler conversion is compared exactly.
+
+* Where the probe configured a false SNM drop, the native false is genuine (a
+  non-pooled scene or an unused highlight).
+* GetMetatype's `0x1234` endpoint becomes catalogue index 52.
+* The category value 42 (out of the 17-entry count array) is replaced by 4.
+* Player and Lock *after* values are native real effects, because the probe
+  captured those setters.
+* D2 and D0 field changes die with the object. Their calls, the
+  derived-before-base order and the external pool and graph effects are
+  checked instead.
+
+Separate tests cover the blocker scenarios, lease rejection on all three
+destroy paths with no mutation, the missing automatic target clearing,
+`readCityGameObjectBasic` over an encoded payload, re-Load release, the GOM
+`update` dispatch and the checked domains.
+
+## Remaining boundaries
+
+* Derived overrides (Character, NPC, Vehicle and others) of slots 0, 4, 0x20,
   0x24, 0x40, 0x44 and 0x64, and derived destructor order, are *unverified*.
-  Only the base LevelObject vtable was executed.
-* `GameObjectManager::Remove` (GOM slot 8) on an object that is only
-  preselected and not linked is *unverified*. The native manager and list
-  `remove` throw on an unlinked or listless entity. Whether original enable or
-  disable can run before insertion must be settled before integration.
-* Real `SNM` grab/drop/findOrCreatePool, `Lock::setTarget`,
-  `IReferenceCounted::drop`, collada construction, GS3DStuff and
-  `PhysicAttributes` teardown were captured endpoints, not executed. The
-  highlight double-return outcome uses a *modeled* drop.
+  Only the base vtable was executed.
+* Not ported: showHighlight(icon >= 0), the nested highlight attach,
+  `CColladaDatabase` construction, `PhysicAttributes` construction and
+  teardown, the Lock and Player owners, and the original metatype factory
+  (`createFromMetatype`, WarmUp dispatch, the byte-36 overwrite after WarmUp).
+  These remain required host implementations.
 * The producer of bytes 37..39 and 49+ (including byte 50) is unknown.
   `GameObjectBasic+0x10` is unread by base Load.
-* The original leaks on re-Load (name always; scene when sceneName is
-  nonempty, from disassembly only). The native adaptation needs approval.
+* No production caller constructs LevelObjects yet. Integration into the world
+  loader and spawn system is separate work.

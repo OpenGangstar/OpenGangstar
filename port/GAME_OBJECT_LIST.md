@@ -21,6 +21,15 @@ There is no automatic detach/reparent workaround. Plain remove clears all hook
 links and returns the previously captured next. Removing an entity does not
 destroy/refilter its body or alter category counts.
 
+OG-106 executed original `GameObjectList::Remove`0x314b29 on a Load-preselected,
+never-linked entity: it writes no endpoint or neighbour, clears objectList and
+returns NULL. Native `remove` therefore accepts exactly that entity of this
+list, clears the hook and returns nullptr. Removal with no list or from another
+list still rejects. Every destroy path (manager and list `removeAndDestroy`,
+`clear`, `clearLists`) first calls the required
+`RetailGameObjectLifetime::preflightDestroy`. Clear paths preflight every
+entity of every affected list before the first destruction (`LEVEL_OBJECT.md`).
+
 ## Iteration and context
 
 Original UpdateGameObjects0x314c29 captures next BEFORE update. Self-removal

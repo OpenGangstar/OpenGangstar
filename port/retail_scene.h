@@ -27,6 +27,9 @@ std::array<std::array<float, 3>, 2> retailSceneTransformBoxEx(
 // These are explicit actor/jump operations, never implicit raw SNode normalization.
 RetailSceneQuaternion retailSceneNormalizeQuaternion(RetailSceneQuaternion);
 RetailSceneQuaternion retailSceneYawQuaternion(float angleRadians);
+// The same original Euler set(x,y,z)0x2185c9 with all three angles (radians);
+// yaw is its (0,0,z) case.
+RetailSceneQuaternion retailSceneEulerQuaternion(float x, float y, float z);
 // Shared original vector normalize0x20a2d1, float fromAngleAxis0x27b345
 // and rotationFromTo0x2f03a1. Keep the raw/signed-zero arithmetic and zero
 // vector behavior; fromAngleAxis deliberately differs from Euler yaw above.

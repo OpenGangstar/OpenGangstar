@@ -1,0 +1,180 @@
+#pragma once
+
+#include "city_assets.h"
+#include "retail_character_target.h"
+#include "retail_game_object_list.h"
+#include "retail_scene.h"
+#include "retail_scene_pool.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+class RetailActorGraph;
+class RetailActorScene;
+
+// Original LevelObject::s_type / s_nodePoolID / s_nodePoolMinimumSize. ONE
+// world-owned instance borrowed by every LevelObject; no per-object copy.
+// Default construction is the retail .data image (only [0] initialized);
+// setup0x3167e1 is the exact reset every level load requires first.
+struct RetailLevelObjectTables {
+    static constexpr std::uint8_t noPool = 255;
+    std::array<std::int32_t, 256> category{}; // s_type, -1 = unset.
+    std::array<std::uint8_t, 256> poolId{};   // s_nodePoolID, 255 = none.
+    std::array<std::uint8_t, 256> minimum{};  // s_nodePoolMinimumSize.
+    RetailLevelObjectTables();
+    void setup();
+};
+
+// Original CColladaDatabase scene construction with the Load factory. The pool
+// path reuses the inherited constructScene0x297ddc boundary (which the pool
+// requires to be nonnull). Load itself stores whatever construction returns:
+// NULL is the original "no scene" outcome, never a fabricated scene.
+class RetailLevelObjectFactory : public RetailScenePoolFactory {
+  public:
+    // Original CColladaDatabase::constructNode(scene, node, factory)0x2971c9.
+    // Returns the sole construction reference, or null exactly where the
+    // original returns NULL.
+    virtual std::shared_ptr<RetailActorScene> constructNode(const std::string &scene,
+                                                            const std::string &node) = 0;
+};
+
+// Original main ISceneNode::removeChild(highlight) vtable+0x70. The native
+// RetailActorGraph only owns global-root children, so the nested highlight
+// edge (created by the unported showHighlight(icon >= 0)) is a required host.
+class RetailLevelObjectHighlightHost {
+  public:
+    virtual ~RetailLevelObjectHighlightHost() = default;
+    virtual void removeChild(RetailActorScene &main, RetailActorScene &highlight) = 0;
+};
+
+// The genuine Lock owner: the same object the Player rich target host returns,
+// plus the fresh Lock+4 identity read that disable performs.
+class RetailLevelObjectLock : public RetailPlayerTargetLock {
+  public:
+    virtual bool targets(const RetailTargetEntity &) = 0;
+};
+
+// Each call resolves the genuine current owner, as the original getters do.
+class RetailLevelObjectTargetHost {
+  public:
+    virtual ~RetailLevelObjectTargetHost() = default;
+    // PlayerTest::GetPlayer0x300dc9 -> the Player's ONE common Character
+    // target (Player+264). Original dereferences without a NULL check, so a
+    // host without a Player must throw, not return a substitute.
+    virtual RetailCharacterTarget &player() = 0;
+    virtual RetailLevelObjectLock &lock() = 0; // Lock::getInstance0x2fd1cd.
+};
+
+// Original owned PhysicAttributes*. Its genuine implementation's destructor is
+// ~PhysicAttributes0x321325 (body/fixture teardown); no default is provided.
+class RetailLevelObjectPhysics {
+  public:
+    virtual ~RetailLevelObjectPhysics() = default;
+};
+
+// Borrowed genuine owners; all required, all outlive every LevelObject.
+struct RetailLevelObjectWorld {
+    RetailLevelObjectTables &tables;
+    const CityMetatypeCatalog &metatypes;
+    RetailGameObjectManagerLists &gom;
+    RetailScenePoolManager &pools;
+    RetailActorGraph &graph; // Application device scene manager / root.
+    RetailLevelObjectTargetHost &targets;
+    RetailLevelObjectHighlightHost &highlights;
+};
+
+// The canonical base of every game entity: ONE physical object that is both
+// the target entity and the intrusive list entity (and the pool owner). It
+// must be owned by exactly one std::shared_ptr held by its manager lifetime;
+// target fields stay weak. C++ destruction IS original D2 (see destructor).
+class RetailLevelObject : public RetailTargetEntity,
+                          public RetailGameObjectListEntity,
+                          public RetailScenePoolOwner,
+                          public std::enable_shared_from_this<RetailLevelObject> {
+  public:
+    static constexpr std::uint8_t unresolvedMetatype = 255;
+
+    explicit RetailLevelObject(RetailLevelObjectWorld &); // ctor0x3167a5
+    // Original D2 0x3172e5, run synchronously when the manager releases its
+    // unique ownership (derived destructors first): highlight return, pooled
+    // dropSceneNode (repeating the highlight return) or remove+drop, name,
+    // physics. Never unlinks, never clears Player/Lock targets, no GOM call.
+    ~RetailLevelObject() override;
+
+    // Vtable slots 0 / 4 / 8.
+    virtual RetailActorScene *grabSceneNode(std::int32_t id, void ***params);
+    virtual void dropSceneNode();
+    void setupSceneNode(int poolID, RetailActorScene &, int parameterCount,
+                        void **parameters) override; // Original empty body.
+    virtual void warmUp();                            // 0x14, original empty.
+    virtual void onSpawn();                           // 0x18
+    virtual void onDespawn();                         // 0x1c
+    virtual void setSpawnType(std::int32_t);          // 0x20, original empty.
+    virtual std::int32_t getSpawnType();              // 0x24, s_type[metatype]
+    virtual void setPosition(const std::array<float, 3> &);         // 0x40
+    virtual void setRotationEuler(const std::array<float, 3> &deg); // 0x44
+    virtual void setRotation(const RetailSceneQuaternion &);        // 0x48
+    virtual void clearPhotographed();                 // 0x64, original empty.
+    virtual void enable();                            // 0x74
+    virtual void disable();                           // 0x78
+    // Original showHighlight0x316d09. Only icon < 0 (the return path) is ported;
+    // icon >= 0 needs the unported icon timeline and rejects.
+    void showHighlight(std::int32_t icon);
+
+    // Load0x316fed with the GameObjectBasic decoded by readCityGameObjectBasic.
+    // Takes ownership of its strings. Factory WarmUp is the caller's next step.
+    void load(CityGameObjectBasic data, RetailLevelObjectFactory &factory);
+
+    // RetailTargetEntity / RetailGameObjectListEntity.
+    RetailActorHeadingPoint getPosition() override; // GetPosition0x31684d
+    std::int32_t levelCategory() override { return getSpawnType(); }
+    void update(std::int32_t elapsed) override;     // Update0x316cc1
+    const char *name() const override { return ownedName ? ownedName->c_str() : nullptr; }
+    void setName(std::string_view) override;        // SetName0x316941
+    std::int32_t metatype() override;               // GetMetatype0x316a51
+    bool isDead() override { return true; }         // Base 0x2f74f5 returns 1.
+
+    // Rejects (throws) unless the manager's shared_ptr is the only strong
+    // owner: an active serial target lease or other owner blocks destruction.
+    void preflightDestroy() const;
+
+    std::uint32_t flags() const { return flags4; }
+    bool enabled() const { return flags4 & 1; }
+    RetailActorScene *sceneNode() const { return scene; }
+    RetailActorScene *highlightNode() const { return highlight; }
+    std::uint8_t highlightPool() const { return highlightPoolId; }
+    std::uint8_t cachedMetatype() const { return metatypeByte; }
+    std::int32_t listSelector() const { return selector; }
+    std::int32_t highlightIcon() const { return icon; }
+    RetailLevelObjectPhysics *physics() const { return physicAttributes.get(); }
+
+  protected:
+    RetailLevelObjectWorld &world() const { return owners; }
+    // Producer boundaries for unported derived/highlight code. They record the
+    // genuine result of the producer's own work; they create nothing.
+    void adoptPhysics(std::unique_ptr<RetailLevelObjectPhysics>);
+    // Record half of showHighlight(icon >= 0): the caller already grabbed
+    // `node` from pool `pool` and attached it under the main scene.
+    void attachHighlight(std::uint8_t pool, RetailActorScene &node);
+
+  private:
+    std::uint8_t poolId() const { return owners.tables.poolId[metatypeByte]; }
+    void releaseConstructedScene() noexcept;
+    void replaceScene(std::shared_ptr<RetailActorScene>);
+
+    RetailLevelObjectWorld &owners;
+    std::uint32_t flags4 = 0;
+    RetailActorScene *scene = nullptr;     // Current scene identity (+16).
+    // Construction reference when `scene` came from Load construction, not a pool.
+    std::shared_ptr<RetailActorScene> constructed;
+    RetailActorScene *highlight = nullptr; // Pool-owned highlight (+20).
+    std::unique_ptr<RetailLevelObjectPhysics> physicAttributes;
+    std::optional<std::string> ownedName;
+    std::uint8_t metatypeByte = unresolvedMetatype; // +36, 255 = unresolved.
+    std::int32_t selector = -1, icon = -1;
+    std::uint8_t highlightPoolId = RetailLevelObjectTables::noPool;
+};

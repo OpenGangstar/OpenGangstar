@@ -43,6 +43,9 @@ struct Owner final : RetailGameObjectLifetime {
     bool createNull = false;
     ~Owner() override { objects.clear(); } // Destructors still use the live event sink.
     Object& make(int id) { objects.push_back(std::make_unique<Object>(*this, id)); return *objects.back(); }
+    // Uniquely owned test objects cannot carry target leases; OG-106 tests the
+    // rejecting preflight with canonical shared-owned LevelObjects.
+    void preflightDestroy(Entity&) override {}
     void destroy(Entity& entity) noexcept override {
         auto& object = static_cast<Object&>(entity);
         events.push_back("destroy:" + std::to_string(object.id) + ":" + std::to_string(object.linked()));

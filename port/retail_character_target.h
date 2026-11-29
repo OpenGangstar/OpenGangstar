@@ -25,6 +25,10 @@ public:
   std::shared_ptr<RetailActorTargetPosition> currentTarget() override;
   RetailTargetEntity &owner() const { return source; }
   bool knownNull() const { return !hasIdentity; }
+  // Original raw identity comparison (LevelObject::disable reads Player+264 and
+  // compares it with this, no dereference). An expired weak identity cannot
+  // designate a live entity, so it compares false instead of throwing.
+  bool refersTo(const RetailTargetEntity &) const;
 
 private:
   RetailTargetEntity &source;
