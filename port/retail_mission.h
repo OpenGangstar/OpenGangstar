@@ -17,6 +17,7 @@
 
 enum class RetailScriptState { locked, frozen, active, waitingForChild };
 class RetailMissionConditions;
+class RetailFactions;
 class RetailDriveWellVehicle;
 struct SaveBlock;
 
@@ -111,6 +112,13 @@ struct RetailTravelHooks {
     // of Script opcode 72 (RetailDriveWellVehicleOf<RetailVehicle>); null when the named vehicle is not
     // a RetailVehicle instance. The object must outlive the Mission condition slot that reads it.
     std::function<RetailDriveWellVehicle*(std::string_view)> driveWellVehicle;
+    // OG-181: Factions::s_factions, the ONE application RetailFactions (production: CityRender's).
+    // The Script VM's Factions::setFactionAsEnemy 0x002fbfcd (ActorAttack 29 on the Player,
+    // 0x0033c8e0) writes it; unset, that call is unbound (SCRIPT_VM.md "Factions (OG-181)").
+    RetailFactions* factions = nullptr;
+    // NPC +424 of the named NPC (NPC::Load's record word 88, rewritten by AttackAsGood 44 = 1 and
+    // AttackAsBad 45 = 2); unset, every NPC +424 read is unbound.
+    std::function<int32_t(std::string_view)> npcFaction;
 };
 
 enum class RetailCinematicPhase {

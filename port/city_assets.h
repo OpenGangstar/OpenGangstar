@@ -561,6 +561,7 @@ struct CityActor {
     std::optional<CityAnimationClip> pursuitWalk;
     std::optional<CityAnimationClip> fightIdle;
     std::optional<int32_t> npcHealth;
+    std::optional<int32_t> npcFaction; // OG-181: NPC +424 (NPC::Load record offset 88)
     std::optional<CityWeaponMetatype> scriptedRangedWeapon;
     std::optional<CityAnimationClip> scriptedAim;
     std::optional<std::array<CityAnimationClip, 2>> handPunches;

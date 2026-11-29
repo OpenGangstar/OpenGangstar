@@ -902,7 +902,7 @@ bool retailCharacterShoot(CCtx c, float speed, bool pressed) {
                     const std::int32_t hitFaction = c.host.objectFaction(hit);
                     if (c.self.combatFaction() != 0 && hitFaction == c.self.combatFaction())
                         blocked = true;
-                } else if (c.self.combatCategory() == 8 && c.host.isFactionFriendly(c.host.objectFaction(hit))) {
+                } else if (c.self.combatCategory() == 8 && c.host.factions().isFactionFriendly(c.host.objectFaction(hit))) {
                     blocked = true;
                 }
             }

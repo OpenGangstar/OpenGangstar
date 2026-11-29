@@ -13,6 +13,7 @@
 #include "retail_actor_heading.h"
 #include "retail_actor_physics.h"
 #include "retail_character_reload.h"
+#include "retail_factions.h"
 #include "retail_level_object.h"
 #include "retail_random_position.h"
 
@@ -462,7 +463,10 @@ class RetailCharacterCombatHost {
     virtual std::int32_t playerUnknown372() = 0;               // PlayerTest+372
     virtual std::uint32_t playerFlags240() = 0;                // PlayerTest+240
     virtual void playerClearHitByCar() = 0;                    // lastHitVehicle = 0; unknown384[0] = 0
-    virtual bool isFactionFriendly(std::int32_t faction) = 0;  // Factions::isFactionFriendly0x2fc009
+    // Factions::s_factions: the ONE application RetailFactions (the table RetailPlayerWorld::factions
+    // borrows, initialised by the PlayerTest ctor). shoot's Factions::isFactionFriendly0x2fc009 call
+    // (0x2f5ce0) reads it; a host returns that table, never a relation of its own (OG-181).
+    virtual const RetailFactions &factions() = 0;
     virtual RetailCombatPoint cameraPosition() = 0;            // CameraManager::getPosition0x331ff1
     virtual RetailCombatPoint cameraLookAt() = 0;              // CameraManager::getLookAt0x332001
     virtual void hitWarning(std::int32_t index) = 0;           // CHudManager component168 timers[index] = 255

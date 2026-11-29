@@ -200,8 +200,9 @@ host math / configured endpoints, as in OG-111.
 
 * AI: `_detect`, `attackTarget(LevelObject*)`, `triggerCombatSFX` and `clearOnAlert` are ported by
   OG-113 (AI.md). `attackTarget()` 0x2ff5d1, `acquireTarget`, `equipWeapon`, `freeze`, `flee`,
-  `_arrest` and `die` are ported by OG-143 (COMBAT.md, `RetailNpcCombatBinding`). `isHostileTo` and
-  `notifyTargeted` (the +312 targetingCharacter producer) remain unported.
+  `_arrest` and `die` are ported by OG-143 (COMBAT.md, `RetailNpcCombatBinding`). `isHostileTo`
+  0x2fe0e9 is `retailNpcIsHostileTo` over the one `RetailFactions` (OG-181, COMBAT.md; its callers
+  are unported). `notifyTargeted` (the +312 targetingCharacter producer) remains unported.
 * NPC lifecycle: `OnDespawn`, `disable` (`setupSceneNode` is OG-157, `grabSceneNode`/`dropSceneNode` OG-161),
   `debug`; Character vehicle transitions, `updateAnimation`, `updatePosition`, `initPhysic`.
   `switchAnimation`, `isTargetInRange` and `goToCombatIdle` are OG-143 ports bound through

@@ -373,6 +373,8 @@ struct CityFightOpponent {
     double shotCooldownMs = 0;
     bool disablePending = false;
     bool disabled = false;
+    // OG-181: NPC +424 (the actor's NPC::Load faction word; AttackAsGood/Bad store 1 / 2).
+    std::optional<int32_t> faction;
 };
 
 struct CityRace {
@@ -474,6 +476,9 @@ struct CityPlayback {
                                      const std::array<float, 3>& position);
     void spawnFightOpponent(const CityOpening& opening, const CityTerrain& terrain,
                             const CityCinematicPlacement& placement, bool attacking);
+    // OG-181: NPC +424 of a named NPC: a spawned fight opponent's live word (AttackAsGood/Bad
+    // rewrite it), else the actor's NPC::Load word; nullopt for an object without one.
+    std::optional<int32_t> npcFaction(const CityOpening& opening, std::string_view name) const;
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
                           double deltaMs, bool pressed, bool lockPressed);
     void updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);

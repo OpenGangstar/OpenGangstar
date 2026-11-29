@@ -3502,6 +3502,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
         const CityVehicleDefinition* vehicle = nullptr;
         std::vector<std::array<float, 3>> waypoints;
         std::optional<int32_t> npcHealth;
+        std::optional<int32_t> npcFaction; // OG-181: NPC +424 (record offset 88)
         std::optional<int32_t> npcWeaponType;
         std::array<uint16_t, 2> transformationTriangle{}; // types 6 / 10 / 13: Transformation::Load
     };
@@ -3545,7 +3546,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 }
                 if (type == 5) {
                     // NPC::Load copies the seventh NPC field into current and maximum health.
-                    record.skip(6 * 4);
+                    // OG-181: the fifth (record offset 88, unknown72[4]) is the NPC +424 faction word.
+                    record.skip(4 * 4);
+                    object.npcFaction = record.signedInteger();
+                    record.skip(4);
                     object.npcHealth = record.signedInteger();
                     record.skip(3 * 4);
                     object.npcWeaponType = record.signedInteger();
@@ -5733,6 +5737,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     auto& actor = opening.actors.back();
                     actor.payphoneOnly = true;
                     actor.npcHealth = definition.npcHealth;
+                    actor.npcFaction = definition.npcFaction; // OG-181
                     bindVehicle(actor, definition);
                     if (!definition.vehicle) {
                         actor.skins = readActorSkins(actor.model);
@@ -5788,7 +5793,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 const auto prepareFightActor = [&](std::string_view name) {
                     const auto actor = findCinematicActor(name);
                     if (actor == opening.actors.end()) throw std::runtime_error("Missing retail fight actor.");
-                    actor->npcHealth = findObject(actor->name).npcHealth;
+                    const auto fightDefinition = findObject(actor->name);
+                    actor->npcHealth = fightDefinition.npcHealth;
+                    actor->npcFaction = fightDefinition.npcFaction; // OG-181
                     if (!actor->npcHealth || *actor->npcHealth <= 0)
                         throw std::runtime_error("Invalid retail fight actor health.");
                     actor->fightIdle = readClip(library, &actor->model, "move_idle");

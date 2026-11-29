@@ -1255,3 +1255,26 @@ void RetailNpcCombatBinding::npcCharacterDie(bool v) { npc.RetailCharacter::die(
 void RetailNpcCombatBinding::npcSetDestination(const RetailCombatPoint &p, std::int32_t l) { npc.setDestination(p, l); }
 void RetailNpcCombatBinding::npcCharacterRunToLocation(const RetailCombatPoint &p) { npc.characterRunToLocation(p); }
 void RetailNpcCombatBinding::npcTurnToward(const RetailCombatPoint &p) { npc.turnToward(p); }
+
+// ---------------------------------------------------------------- isHostileTo (OG-181)
+// NPC::isHostileTo(LevelObject*) 0x2fe0e9 (0x2fe0e8..0x2fe15e), branch for branch.
+bool retailNpcIsHostileTo(const RetailNpcHostility &npc, const RetailNpcHostilityTarget &target,
+                          const RetailLevelObject *playerObject, const RetailFactions &factions) {
+    if (!(npc.flags356 & 0x40u)) // 0x2fe0f8 lsls #25 / bpl
+        return false;
+    if (npc.target260 == target.object) // 0x2fe102
+        return true;
+    if (playerObject == target.object) // 0x2fe110: GetPlayer() (+4; NULL stays NULL)
+        return factions.isFactionEnemy(requireWord(npc.faction424, "faction (+424)")); // 0x2fe14e
+    if (!target.object) // 0x2fe11a ldrb [target, #0x24]
+        throw RetailCombatError("NPC::isHostileTo reads the objectType of a NULL target (original NULL deref).");
+    if (target.category != 5) // 0x2fe120
+        return false;
+    const std::int32_t mine = requireWord(npc.faction424, "faction (+424)");     // 0x2fe128
+    const std::int32_t theirs = requireWord(target.faction424, "faction (+424)"); // 0x2fe12a
+    if (mine == 2)
+        return theirs == 1; // 0x2fe138
+    if (mine == 1)
+        return theirs == 2; // 0x2fe154
+    return false;
+}

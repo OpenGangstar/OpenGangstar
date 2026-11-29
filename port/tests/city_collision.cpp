@@ -4,6 +4,7 @@
 #include "filesystem.h"
 #include "retail_animation.h"
 #include "retail_events.h"
+#include "retail_factions.h"
 #include "retail_material.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
@@ -867,7 +868,13 @@ void verifyWaitForLock()
                 "ActorAttack dispatched before the marker cleared or reversed its actors.");
         ++attacks;
     };
-    const auto step = [&] { scripts.execute(0, 16, 0, noDispatch, [] {}, [&] { ++saves; }, false, nullptr, {}, &mission); };
+    // OG-181: ActorAttack on the Player writes Factions::s_factions with Loco_00's +424 word.
+    RetailFactions factions;
+    factions.init();
+    RetailTravelHooks travel;
+    travel.factions = &factions;
+    travel.npcFaction = [](std::string_view) { return 2; };
+    const auto step = [&] { scripts.execute(0, 16, 0, noDispatch, [] {}, [&] { ++saves; }, false, &travel, {}, &mission); };
     scripts.unlock(0, 0, 0);
     step();
     require(marked && saves == 0 && attacks == 0, "WaitForLock did not mark and wait for the actor.");
@@ -881,6 +888,56 @@ void verifyWaitForLock()
     killed = true;
     step();
     require(!marked && saves == 2 && attacks == 2, "WaitForLock did not release after the actor died.");
+}
+
+// OG-181: ActorAttack 29 (0x0033b186) of an NPC on the Player reads the NPC +424 word
+// (0x0033c8da `movs r3, #0xd4; lsls r3, r3, #1; ldr r0, [r5, r3]`) and calls
+// Factions::setFactionAsEnemy 0x002fbfcd (0x0033c8e0) on the ONE application table; on another
+// target it leaves the table alone. Without the table or the word the call is unbound.
+void verifyActorAttackFactions()
+{
+    RetailMissionHooks mission;
+    unsigned attacks = 0, reads = 0;
+    mission.actorAttack = [&](const CityActorAttack&) { ++attacks; };
+    const auto run = [&](const char* target, RetailTravelHooks& travel) {
+        RetailScriptExecution scripts({{{29, scriptArgs({scriptText("Loco_00"), scriptText(target)})}}});
+        scripts.unlock(0, 0, 0);
+        scripts.execute(0, 16, 0, noDispatch, [] {}, [] {}, false, &travel, {}, &mission);
+    };
+    RetailFactions factions;
+    factions.init();
+    RetailTravelHooks travel;
+    travel.factions = &factions;
+    travel.npcFaction = [&](std::string_view npc) {
+        require(npc == "Loco_00", "ActorAttack read the faction of the wrong NPC.");
+        ++reads;
+        return 4;
+    };
+    run("Player", travel);
+    require(attacks == 1 && reads == 1 &&
+                (factions.relations() == std::array<std::int32_t, 6>{0, 1, 2, 0, 2, 0}),
+            "ActorAttack on the Player did not make the attacker's faction an enemy.");
+    run("Loco_01", travel);
+    require(attacks == 2 && reads == 1 &&
+                (factions.relations() == std::array<std::int32_t, 6>{0, 1, 2, 0, 2, 0}),
+            "ActorAttack on a non-Player target touched Factions::s_factions.");
+    travel.npcFaction = [](std::string_view) { return 6; };
+    bool outside = false;
+    try {
+        run("Player", travel);
+    } catch (const std::out_of_range&) {
+        outside = true;
+    }
+    require(outside, "setFactionAsEnemy accepted an NPC +424 word outside s_factions[0..5].");
+    travel.npcFaction = nullptr;
+    require(unboundMessage([&] { run("Player", travel); }).rfind("unbound host: NPC +424 faction", 0) == 0,
+            "ActorAttack on the Player ran without the NPC +424 word.");
+    travel.npcFaction = [](std::string_view) { return 3; };
+    travel.factions = nullptr;
+    require(unboundMessage([&] { run("Player", travel); }).rfind("unbound host: Factions::setFactionAsEnemy", 0) == 0,
+            "ActorAttack on the Player dropped the Factions::setFactionAsEnemy write.");
+    require(attacks == 2 && (factions.relations() == std::array<std::int32_t, 6>{0, 1, 2, 0, 2, 0}),
+            "A failed ActorAttack attacked or changed Factions::s_factions.");
 }
 
 void verifyWaitKilled()
@@ -2262,6 +2319,71 @@ void poseRetailDoor(const std::filesystem::path& root)
     require(opening.vehicleSeated && opening.vehicleSeated->name == "car_seated_idle_low",
             "Retail Lincoln did not select the low seated clip.");
     auto geometry = prepareCityView(city, opening);
+    {
+        // OG-181: the production-bound ActorAttack 29 on the Player. Every retail fight actor carries
+        // its type-5 record's NPC +424 word (offset 88); a spawned opponent keeps it, AttackAsGood/Bad
+        // rewrite it, and ActorAttack makes that faction an enemy in Factions::s_factions.
+        // The independent decode: GameObjectManager::Load's frames over each district's level objects,
+        // Structs::NPC::Read 0x3153a5 (GameObjectBasic, then the 11 words +72..+112) and NPC::Load's
+        // +424 = word +88 (unknown72[4]) of every type-5 record, through the canonical CityDataStream.
+        std::map<std::string, int32_t, std::less<>> recordFactions;
+        for (const auto& district : city.districts) {
+            CityDataStream stream(district.objectsPath, district.objects);
+            const auto count = stream.readInt();
+            for (int32_t i = 0; i < count; ++i) {
+                const auto size = stream.readInt();
+                const auto end = static_cast<int64_t>(stream.tell()) + size;
+                if (stream.peek4() == 5) {
+                    const auto basic = stream.readGameObjectBasic();
+                    std::array<int32_t, 11> words{};
+                    for (auto& word : words) word = stream.readInt();
+                    recordFactions.emplace(basic.name, words[4]);
+                }
+                stream.seek(end);
+            }
+        }
+        size_t fighters = 0;
+        for (const auto& actor : opening.actors)
+            if (actor.npcHealth) {
+                const auto record = recordFactions.find(actor.name);
+                require(record != recordFactions.end() && actor.npcFaction == record->second,
+                        "A retail NPC actor's faction is not its record's NPC::Load +424 word.");
+                ++fighters;
+            }
+        const auto fighter = std::find_if(opening.actors.begin(), opening.actors.end(),
+                                          [](const CityActor& actor) { return actor.payphoneOnly && actor.npcHealth; });
+        require(fighters > 0 && fighter != opening.actors.end(), "No retail fight actor to spawn.");
+        CityPlayback playback;
+        playback.spawnFightOpponent(opening, geometry.terrain,
+                                    CityCinematicPlacement{0, fighter->name, fighter->position, fighter->rotationDegrees, true},
+                                    true);
+        const auto parsed = *fighter->npcFaction;
+        require(playback.locoOpponents.at(fighter->name).faction == parsed && playback.npcFaction(opening, fighter->name) == parsed,
+                "A spawned fight opponent did not keep its parsed NPC +424 word.");
+        RetailFactions factions;
+        factions.init();
+        RetailTravelHooks travel;
+        travel.factions = &factions;
+        travel.npcFaction = [&](std::string_view name) { return *playback.npcFaction(opening, name); };
+        RetailMissionHooks mission;
+        mission.actorAttack = [](const CityActorAttack&) {};
+        const auto attack = [&] {
+            RetailScriptExecution scripts({{{29, scriptArgs({scriptText(fighter->name), scriptText("Player")})}}});
+            scripts.unlock(0, 0, 0);
+            scripts.execute(0, 16, 0, noDispatch, [] {}, [] {}, false, &travel, {}, &mission);
+        };
+        attack();
+        require(factions.isFactionEnemy(parsed), "Production ActorAttack did not make the parsed faction an enemy.");
+        auto expected = std::array<std::int32_t, 6>{0, 1, 2, 0, 0, 0};
+        expected[static_cast<size_t>(parsed)] = RetailFactions::enemy;
+        require(factions.relations() == expected, "Production ActorAttack wrote another faction.");
+        playback.locoOpponents.at(fighter->name).faction = 1; // AttackAsGood's +424 store
+        attack();
+        expected[1] = RetailFactions::enemy;
+        require(factions.relations() == expected, "ActorAttack did not read the opponent's rewritten +424 word.");
+        std::cout << "Factions: " << fighters << " retail NPC actors carry +424; " << fighter->name << " faction "
+                  << parsed << ".\n";
+    }
     size_t animatedMarkers = 0;
     const auto verifyMarker = [&](const CityCheckpoint& marker, const std::vector<CityCheckpointMesh>& meshes) {
         if (!marker.animation) return;
@@ -4750,6 +4872,7 @@ int wmain(int argc, wchar_t** argv)
         verifyStopObject();
         verifyWaitKilled();
         verifyWaitForLock();
+        verifyActorAttackFactions();
         verifyScriptWait();
         verifyScriptCheckpoints();
         verifyScriptEscape();

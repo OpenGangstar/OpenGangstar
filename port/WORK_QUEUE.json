@@ -6692,8 +6692,10 @@
         "OG-170"
       ],
       "blockers": [],
-      "baseline": "0f9d3d7",
-      "status": "NEEDS_REVISION"
+      "baseline": "6f473e5",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-181/ (og181_oracle.py, review/unicorn_check.py, review/rev2/). 7 original Factions callers verified; isHostileTo 20,736 cases matched (unicorn cross-check 0 mismatches); production CityRender::factions with init at world load, checkpoint restore and death respawn; NPC +424 parsed from type-5 records (20 retail actors match); opcode 29 writes the table at all 22 script sites; unbound throws. 130/130 Release+Debug, smoke exit 0.",
+      "follow_ups": "Move Factions::init into restoreOpeningCheckpoint (the opening-smoke self-test path at vulkan.cpp ~11204 skips it); production has no busted path; shoot/isHostileTo/getDistanceFromAttackableTarget not in the production frame loop."
     },
     {
       "id": "OG-182",

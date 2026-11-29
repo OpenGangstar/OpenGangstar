@@ -11,6 +11,7 @@
 #include "retail_actor_scene_draw.h"
 #include "retail_audio.h"
 #include "retail_batch_grid.h"
+#include "retail_factions.h"
 #include "retail_material_renderer.h"
 #include "retail_visibility.h"
 #include "retail_sprite.h"
@@ -929,6 +930,9 @@ struct CityRender {
     // Host callees without a production backend, by original callee (MISSIONS.md lists them).
     std::map<std::string, uint32_t, std::less<>> missionUnboundCalls;
     RetailPlayerScriptState scriptPlayer;
+    // OG-181: Factions::s_factions, the ONE production table (the Script VM's setFactionAsEnemy
+    // and its NPC +424 reads bind it at every script site, bindRetailScriptWorld).
+    RetailFactions factions;
     // OG-140: the one PlayerTest's car-interaction state (+372), fed by the native door animation.
     RetailPlayer scriptPlayerCar;
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
@@ -4115,6 +4119,13 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     travel.objects = city.scriptObjects ? &*city.scriptObjects : nullptr;
     travel.missionText = &city.scriptMissionText;
     travel.player = &city.scriptPlayer;
+    // OG-181: Factions::s_factions and the NPC +424 word (a spawned fight opponent's live word, else
+    // the actor's NPC::Load word); an NPC without one is unbound.
+    travel.factions = &city.factions;
+    travel.npcFaction = [&city](std::string_view name) -> int32_t {
+        if (const auto faction = city.playback.npcFaction(city.opening, name)) return *faction;
+        throw std::logic_error("unbound host: NPC +424 faction of " + std::string(name));
+    };
     const auto vehicleName = [&city]() -> std::string_view {
         return city.opening.vehicleActor ? std::string_view(city.opening.actors.at(*city.opening.vehicleActor).name)
                                          : std::string_view{};
@@ -6681,6 +6692,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->revive.reset();
                             cityRender->revive.emplace(*cityRender->reviveHost, cityRender->scriptMissionText, false);
                         }
+                        // GSFailure::update's PlayerTest::Respawn (0x2e226a): Factions::init (0x304ba0).
+                        cityRender->factions.init();
                         cityRender->playerDeathFailure = false;
                     }
                     cityRender->missionManager.resume();
@@ -7829,6 +7842,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     fight.setFightSide = [&](std::string_view name, bool friendly) {
                         auto& opponent = getOpponent(name);
                         opponent.side = friendly ? CityFightOpponent::Side::friendly : CityFightOpponent::Side::hostile;
+                        opponent.faction = friendly ? 1 : 2; // AttackAsGood/Bad's NPC +424 store (0x33acbc / 0x33ac90)
                         const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                         opponent.scriptedMelee = !cityRender->script36SecondFight ||
                             !route.script36Reinforcements.npcWeapons.count(std::string(name));
@@ -8642,6 +8656,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto size = info.imageExtent;
                     auto geometry = prepareCityView(city, opening);
                     auto render = std::make_unique<CityRender>(vk);
+                    render->factions.init(); // the world load's PlayerTest ctor: Factions::init (0x3039e6)
                     render->opening = opening;
                     try {
                         render->achievements.emplace(readRetailAchievements(*assets));
@@ -8890,7 +8905,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     render->checkpointMeshes = std::move(geometry.checkpointMeshes);
                     render->vertices = std::move(geometry.vertices);
                     render->terrain = std::move(geometry.terrain);
-                    if (checkpoint) restoreOpeningCheckpoint(*render, *checkpoint);
+                    if (checkpoint) {
+                        restoreOpeningCheckpoint(*render, *checkpoint);
+                        // SaveGame::LoadAndApply's PlayerTest::Respawn (0x3447ee): Factions::init (0x304ba0).
+                        render->factions.init();
+                    }
                     cityRender = std::move(render);
                     size_t scenes = 0;
                     size_t triangles = 0;

@@ -181,6 +181,20 @@ Mutation checks failed the replay: changing attackTarget's `weaponType != 0` re-
   `GameObjectManager::RemoveAndDestroy` 0x315f05 returns at once for NULL.
 * The rocket's PhysicsBodyData is the host's `RetailPhysicsBodyData`. `~RetailRocket` clears
   the user data and destroys the real body. The original deletes the record first.
+* OG-181: shoot's `Factions::isFactionFriendly` (0x2f5ce0, over the hit NPC's +424) reads the
+  ONE application `RetailFactions` through `RetailCharacterCombatHost::factions()`. Earlier the
+  host answered the relation itself. The OG-143 replay host holds the oracle's `W_friendly` bits
+  in that table: friendly where a bit is set, neutral elsewhere, and no bit above faction 5.
+* OG-181: `NPC::isHostileTo` 0x2fe0e9 is `retailNpcIsHostileTo` (retail_npc.h) over
+  `RetailFactions::isFactionEnemy` (0x2fe14e). `retail_combat` replays 20,736 cases of the
+  original Thumb code (`port/build/reviews/OG-181/og181_oracle.py` decodes the ELF bytes, with the
+  real GetPlayer and isFactionEnemy). Those cases cover the flags, the +260 target, the Player
+  identity, a NULL GetPlayer, the s_type category, both +424 words and two s_factions tables. A
+  NULL target past the identity checks throws (an original NULL objectType read). Its callers
+  (GameObjectManager::getDistanceFromAttackableTarget 0x315fa8 / 0x316056, which also reads
+  isFactionFriendly 0x316098 and isFactionEnemy 0x3160c4 directly, PlayerTest::getAttackableTarget
+  0x3033a2 and Vehicle::shoot 0x310a18 / 0x310d28) are unported. `attackableTarget` stays a
+  `RetailNpcCombatHost` method.
 
 ## Not ported (remaining boundaries)
 

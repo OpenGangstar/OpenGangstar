@@ -16,6 +16,7 @@
 
 #include "retail_combat_original.inc"
 #include "retail_weapon_effects_original.inc"
+#include "retail_factions_original.inc"
 
 namespace {
 using Words = std::vector<std::uint32_t>;
@@ -324,7 +325,22 @@ struct Fake final : RetailNpcCombat, RetailNpcCombatHost {
     std::int32_t playerUnknown372() override { return S(c.world[W_p372]); }
     std::uint32_t playerFlags240() override { return c.world[W_pflags240]; }
     void playerClearHitByCar() override { log({PCLEARHIT}); }
-    bool isFactionFriendly(std::int32_t f) override { return (c.world[W_friendly] >> (f & 31)) & 1u; }
+    // OG-143's oracle ran Character::shoot with Factions::isFactionFriendly0x2fc009 answering the
+    // W_friendly bitmask (bit f = faction f friendly). OG-181: the native shoot reads the ONE
+    // RetailFactions table, holding exactly those relations (friendly where the bit is set,
+    // neutral elsewhere); a bit above faction 5 has no s_factions slot.
+    RetailFactions factionTable;
+    const RetailFactions &factions() override {
+        if (c.world[W_friendly] >> 6)
+            throw std::runtime_error("W_friendly names a faction outside Factions::s_factions[0..5]");
+        for (std::int32_t f = 0; f < 6; ++f) {
+            if ((c.world[W_friendly] >> f) & 1u)
+                factionTable.setFactionAsFriendly(f);
+            else
+                factionTable.setFactionAsNeutral(f);
+        }
+        return factionTable;
+    }
     RetailCombatPoint cameraPosition() override { return {F(c.world[W_camx]), F(c.world[W_camy]), F(c.world[W_camz])}; }
     RetailCombatPoint cameraLookAt() override { return {F(c.world[W_lookx]), F(c.world[W_looky]), F(c.world[W_lookz])}; }
     void hitWarning(std::int32_t i) override { log({HITWARN, static_cast<std::uint32_t>(i)}); }
@@ -873,10 +889,66 @@ void nativeChecks() {
     std::printf("native checks: domains and the production Box2D query\n");
 }
 
+// OG-181: NPC::isHostileTo 0x2fe0e9 replayed against the ORIGINAL ARM code
+// (port/build/reviews/OG-181/og181_oracle.py: every flags / identity / category / faction /
+// Factions::s_factions combination, with the real GetPlayer and Factions::isFactionEnemy).
+void replayHostility() {
+    const RetailLevelObject *ids[4] = {nullptr, reinterpret_cast<const RetailLevelObject *>(std::uintptr_t(0x1000)),
+                                       reinterpret_cast<const RetailLevelObject *>(std::uintptr_t(0x2000)),
+                                       reinterpret_cast<const RetailLevelObject *>(std::uintptr_t(0x3000))};
+    std::size_t cases = 0, enemyReads = 0;
+    for (const auto &row : kHostileCases) {
+        // `table` holds the oracle's relations; `flipped` swaps enemy and not-enemy in every slot.
+        // Only Factions::isFactionEnemy reads the table, so the native result differs between the
+        // two exactly when the native code reached that call.
+        RetailFactions table, flipped;
+        for (std::int32_t f = 0; f < 6; ++f) {
+            const int relation = kHostileTables[row[7]][f];
+            if (relation == RetailFactions::friendly)
+                table.setFactionAsFriendly(f);
+            else if (relation == RetailFactions::enemy)
+                table.setFactionAsEnemy(f);
+            if (relation == RetailFactions::enemy)
+                flipped.setFactionAsNeutral(f);
+            else
+                flipped.setFactionAsEnemy(f);
+        }
+        RetailNpcHostility npc;
+        npc.flags356 = static_cast<std::uint32_t>(row[0]);
+        npc.target260 = ids[row[1]];
+        npc.faction424 = static_cast<std::int32_t>(row[5]);
+        RetailNpcHostilityTarget target;
+        target.object = ids[row[2]];
+        target.category = static_cast<std::int32_t>(row[4]);
+        target.faction424 = static_cast<std::int32_t>(row[6]);
+        const RetailLevelObject *player = row[3] ? ids[3] : nullptr;
+        const auto run = [&](const RetailFactions &factions) -> long long {
+            try {
+                return retailNpcIsHostileTo(npc, target, player, factions) ? 1 : 0;
+            } catch (const RetailCombatError &) {
+                return -1;
+            }
+        };
+        const long long got = run(table);
+        const bool enemyRead = got != run(flipped); // the native Factions::isFactionEnemy call
+        if (got != row[8] || enemyRead != (row[9] != 0)) {
+            fail("isHostileTo case " + std::to_string(cases) + ": native " + std::to_string(got) + ", original " +
+                 std::to_string(row[8]) + (enemyRead ? " (read)" : ""));
+        }
+        enemyReads += enemyRead;
+        ++cases;
+    }
+    if (cases != 20736 || enemyReads != 2160)
+        fail("isHostileTo oracle size " + std::to_string(cases) + " / " + std::to_string(enemyReads));
+    std::printf("retail_combat: isHostileTo %zu original cases (%zu Factions::isFactionEnemy reads)\n", cases,
+                enemyReads);
+}
+
 int main() {
     replayCombat();
     replayEffects();
     nativeChecks();
+    replayHostility();
     if (failures) {
         std::printf("%d failures\n", failures);
         return 1;

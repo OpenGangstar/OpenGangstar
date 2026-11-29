@@ -1115,7 +1115,10 @@ endif()
 
 # OG-158 canonical Player (PlayerTest ctor, Update, move, updateAnim, UpdateSceneNode, switchContext).
 # OG-170: Factions (retail_factions.cpp), the static table the PlayerTest ctor initializes.
-target_sources(opengangstar_physics PRIVATE retail_player_object.cpp retail_factions.cpp)
+# OG-181: it lives in opengangstar_assets, beside its Script VM consumer (retail_mission.cpp,
+# setFactionAsEnemy); opengangstar_physics links assets PUBLIC, so its consumers keep it.
+target_sources(opengangstar_physics PRIVATE retail_player_object.cpp)
+target_sources(opengangstar_assets PRIVATE retail_factions.cpp)
 if(MSVC)
     set_source_files_properties(retail_player_object.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
 endif()

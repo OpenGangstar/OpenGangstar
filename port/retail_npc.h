@@ -393,6 +393,28 @@ void retailNpcFleeDefault(RetailNpcCombatContext);                   // 0x2feb49
 void retailNpcDie(RetailNpcCombatContext, bool flag);                // 0x2ff01d
 bool retailNpcAttackCurrentTarget(RetailNpcCombatContext);           // 0x2ff5d1
 
+// NPC::isHostileTo(LevelObject*) 0x2fe0e9 (OG-181), the NPC's read of the faction relations:
+//   !(+356 & 0x40)                           -> false
+//   target == Character +260                  -> true
+//   target == PlayerTest::GetPlayer() (+4)    -> Factions::isFactionEnemy(+424) (0x2fe14e)
+//   s_type[target objectType] != 5            -> false
+//   +424 == 2 -> target +424 == 1; +424 == 1 -> target +424 == 2; otherwise false.
+// GetPlayer() NULL compares as a NULL identity (the original's `player ? player + 4 : 0`).
+// Its original callers (GameObjectManager::getDistanceFromAttackableTarget 0x315fa8 / 0x316056,
+// PlayerTest::getAttackableTarget 0x3033a2, Vehicle::shoot 0x310a18 / 0x310d28) are unported.
+struct RetailNpcHostility {
+    std::uint32_t flags356 = 0;                     // NPC +356
+    const RetailLevelObject *target260 = nullptr;   // Character +260
+    std::optional<std::int32_t> faction424;         // NPC +424 (read only when reached)
+};
+struct RetailNpcHostilityTarget {
+    const RetailLevelObject *object = nullptr;      // the LevelObject asked about
+    std::int32_t category = 0;                      // LevelObject::s_type[objectType] (+0x24 byte)
+    std::optional<std::int32_t> faction424;         // its NPC +424 (read only for category 5)
+};
+bool retailNpcIsHostileTo(const RetailNpcHostility &npc, const RetailNpcHostilityTarget &target,
+                          const RetailLevelObject *playerObject, const RetailFactions &factions); // 0x2fe0e9
+
 // Owners of NPC combat state that the canonical RetailNpc does not hold. Each
 // is the named original; none has a default.
 class RetailNpcCombatBindingHost {

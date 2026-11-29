@@ -2561,12 +2561,22 @@ void CityPlayback::spawnFightOpponent(const CityOpening& opening, const CityTerr
         throw std::logic_error("Missing retail fight actor definition.");
     CityFightOpponent opponent{CityPlayerPose{placement.position, placement.rotationDegrees[2]}};
     opponent.health = *actor->npcHealth;
+    opponent.faction = actor->npcFaction; // OG-181: NPC::Load's +424
     opponent.attacking = attacking;
     if (const auto ground = terrain.groundContact(opponent.pose.position)) {
         opponent.pose.position[2] = ground->height;
         opponent.pose.groundTriangle = ground->triangle;
     }
     locoOpponents.insert_or_assign(placement.actor, std::move(opponent));
+}
+
+std::optional<int32_t> CityPlayback::npcFaction(const CityOpening& opening, std::string_view name) const
+{
+    if (const auto opponent = locoOpponents.find(name); opponent != locoOpponents.end() && opponent->second.faction)
+        return opponent->second.faction;
+    for (const auto& actor : opening.actors)
+        if (actor.name == name && actor.npcFaction) return actor.npcFaction;
+    return std::nullopt;
 }
 
 void CityPlayback::updateLocoFight(const CityOpening& opening, const CityTerrain& terrain, double deltaMs)

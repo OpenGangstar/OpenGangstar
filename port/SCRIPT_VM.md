@@ -439,7 +439,8 @@ These existing native systems could back the host methods:
 | sound | retail_audio (`RetailAudio`), retail_radio, vorbis_audio |
 | wanted level | `RetailWantedState` (retail_mission) |
 | mission and conditions | `RetailMissionConditions` / `RetailBeQuick` / `RetailStayWithin` / ... (retail_mission) |
-| race, shops, items, Lock, factions | not ported |
+| race, shops, items, Lock | not ported |
+| factions | `RetailFactions` (retail_factions, OG-170) through `RetailTravelHooks::factions` / `npcFaction` (OG-181, "Factions (OG-181)") |
 | achievements | retail_achievements (`RetailAchievementState`) |
 | save | retail_save (`SaveBlock`, `RetailSavedState`) |
 | `lrand48` | retail_random48 (`RetailRandom48`) |
@@ -905,7 +906,7 @@ addPhotoTarget, initDriving (ActorGetIn), switchContext and
 getAmbientSound; AIManager outside fused commands; CameraManager modes other
 than 0, 2 and 3; MenuManager text other than the Dialog clear and the arrows;
 Application::GetScreenDimensions; CHudManager switchWeapon, showSpyGauge and
-show; WeaponManager::unlockWeapon; Item; Factions outside 29; lrand48;
+show; WeaponManager::unlockWeapon; Item; Factions outside 29 ("Factions (OG-181)"); lrand48;
 EvNPCDespawn; SoundManager fades and loops; WantedLevelManager stores; Race
 (state is idle 0); Mission::update outside state 0, missionIdle and missionFail
 unless the OG-119 Mission is bound (`RetailMissionHooks::mission`, which no
@@ -943,6 +944,52 @@ With retail data, `city_collision` also runs the startup on the VM, script 17
 up to MissionStart, and the script 18 Hummer route. In the Hummer route the
 blocking tutorial pauses the ScriptManager after its tick, and arrival completes
 the checkpoint.
+
+## Factions (OG-181)
+
+The only Script call into `Factions` is ActorAttack 29 (0x0033b186). When an NPC attacks the
+Player, `movs r3, #0xd4; lsls r3, r3, #1; ldr r0, [r5, r3]` (0x0033c8da..0x0033c8de) loads the
+attacker's NPC +424 word. That word feeds `Factions::setFactionAsEnemy` 0x002fbfcd (`bl` at
+0x0033c8e0). The VM keeps that call as `RetailScriptHost::setFactionAsEnemy(npcFaction(actor))`.
+The mission adapter binds both callees through `RetailTravelHooks`, inside the fused ActorAttack
+too:
+
+* `RetailTravelHooks::factions` is the ONE application `RetailFactions`. `setFactionAsEnemy`
+  writes it; unset, the call is "unbound host: Factions::setFactionAsEnemy 0x002fbfcd". An NPC
+  +424 word outside 0..5 throws `std::out_of_range`; the original's write there is undefined.
+* `RetailTravelHooks::npcFaction` is the named NPC's +424 word, read whenever it is bound and
+  independent of the table. Unset, every read is "unbound host: NPC +424 faction".
+* AttackAsBad 45 / AttackAsGood 44 store 2 / 1 into NPC +424 (`str r2, [r0, r3]` at 0x0033ac94 /
+  0x0033acc0 after `movs r2, #2` / `#1`). The production `setFightSide` hook stores the same word
+  into the opponent.
+
+Production binding (vulkan.cpp): `CityRender::factions` is the table. `Factions::init` runs at
+these points:
+
+* when the world load creates the CityRender (the PlayerTest ctor's 0x3039e6);
+* after `restoreOpeningCheckpoint` (SaveGame::LoadAndApply 0x3447ee -> PlayerTest::Respawn
+  0x304ba0);
+* in the death-failure acknowledgement, after the Revive (GSFailure::update 0x2e226a ->
+  PlayerTest::Respawn). The busted path that also reaches Respawn does not exist in production
+  (vulkan.cpp, "PlayerTest +424 (busted)").
+
+`bindRetailScriptWorld` binds `factions` and `npcFaction` at every script site.
+`CityPlayback::npcFaction` answers a spawned `CityFightOpponent`'s live `faction` (copied at
+spawn, rewritten by `setFightSide`) or else the `CityActor::npcFaction` that city_assets parses
+from the type-5 record (`NPC::Load` unknown72[4], record offset 88). An NPC without the word
+throws.
+
+No production code reads the relation yet: shoot, isHostileTo and getDistanceFromAttackableTarget
+are not in the production frame loop.
+
+Native checks are in `city_collision`:
+
+* `verifyActorAttackFactions`: the write, a non-Player target, out of range, an unbound word and
+  an unbound table.
+* `verifyWaitForLock`: ActorAttack bound to a table.
+* The retail-data block: every retail NPC actor carries a parsed 0..5 word. A spawned opponent's
+  ActorAttack on the Player makes exactly that faction an enemy, and after an AttackAsGood store it
+  makes faction 1 an enemy.
 
 ## EventManager (OG-115)
 

@@ -1,4 +1,5 @@
 #include "retail_mission.h"
+#include "retail_factions.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_player.h"
 #include "retail_save.h"
@@ -334,10 +335,11 @@ public:
         if (fusedOpcode()) return;
         unbound("NPC +356 flags store");
     }
-    int32_t npcFaction(Object) override
+    int32_t npcFaction(Object npc) override
     {
-        if (opcode() == 29) return 0;
-        unbound("NPC +424 faction");
+        // OG-181: the NPC's own +424 word, inside fused commands too (ActorAttack 29 passes it to
+        // Factions::setFactionAsEnemy, opcode 46 tests it for 1 / 2).
+        return need(t().npcFaction, "NPC +424 faction")(name(npc));
     }
     void setNpcFaction(Object npc, int32_t faction) override
     {
@@ -659,10 +661,12 @@ public:
     }
     void placeItem(int32_t, const RetailScriptVec3&) override { unbound("Item::place 0x002fc5d1"); }
     void removeAllPlacedItems() override { unbound("Item::removeAllPlacedItems 0x002fc425"); }
-    void setFactionAsEnemy(int32_t) override
+    void setFactionAsEnemy(int32_t faction) override
     {
-        if (opcode() == 29) return;
-        unbound("Factions::setFactionAsEnemy 0x002fbfcd");
+        // OG-181: Factions::setFactionAsEnemy on the ONE application table (an index outside 0..5
+        // throws, see retail_factions.h).
+        if (!t().factions) unbound("Factions::setFactionAsEnemy 0x002fbfcd");
+        t().factions->setFactionAsEnemy(faction);
     }
     void recordEndChapter() override
     {
