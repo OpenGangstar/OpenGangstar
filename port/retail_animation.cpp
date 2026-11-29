@@ -28,6 +28,8 @@ int32_t clipLength(const RetailAnimationClock& clock)
 size_t components(CityAnimationTransform transform)
 {
     switch (transform) {
+    case CityAnimationTransform::translationX:
+    case CityAnimationTransform::translationY:
     case CityAnimationTransform::translationZ:
     case CityAnimationTransform::visibility: return 1;
     case CityAnimationTransform::translation:
@@ -271,6 +273,9 @@ void applyRetailAnimationChannel(RetailAnimationPoseTransform& pose, const CityA
     case CityAnimationTransform::scale: pose.scale = {value[0], value[1], value[2]}; break;
     case CityAnimationTransform::visibility:
         throw std::logic_error("A clipped channel never carries a CVisibility track.");
+    case CityAnimationTransform::translationX:
+    case CityAnimationTransform::translationY:
+        throw std::logic_error("A clipped channel never carries a CPositionX / CPositionY track.");
     }
 }
 

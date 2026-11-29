@@ -35,6 +35,9 @@ public:
     void setScale(float value) { scale = value; }
     float getScale() const { return scale; }
     std::int32_t timeMs() const { return currentTime; }
+    // CTimelineController +0x10, the range start that callers pass to jumpTo (Weapon::drawMuzzleFlash,
+    // BulletTraceManager::OnAnimate 0x2f0800: `ldr r1, [r4, #0x10]`). An unconfigured range is the unwritten word.
+    std::int32_t startTime() const { requireRange(); return start; }
     std::int32_t currentClipIndex() const { return selectedClip; }
     std::int32_t clipCount() const;
     std::int32_t clipIndex(std::string_view exactName) const;

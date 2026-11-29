@@ -107,7 +107,7 @@ class RetailSessionBoundary {
     virtual void decodePreloadSound(int id) = 0;                 // SoundManager::_getSoundData 0x352f4d
     // ---- step 12: BulletTraceManager
     // The ctor's material and its eight impact scenes: CColladaDatabase::constructScene(
-    // "./beretta_flash.bdae", true, CGameFactory), setVisible(false), root addChild.
+    // "./beretta_flash.bdae", true, &DefaultFactory), setVisible(false), root addChild.
     virtual void createBulletImpacts() = 0;
     virtual RetailBulletTraceHost &bulletTraceHost() = 0;       // the impact scenes, lrand48, render
     virtual void attachBulletManager(RetailBulletTraceManager &) = 0; // root addChild(manager), drop

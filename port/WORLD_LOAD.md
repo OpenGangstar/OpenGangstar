@@ -1584,3 +1584,94 @@ sun / sky statements) let the load continue. Result:
 
 The world-load and session oracles (`retail_world_load_assets`, `retail_session_assets`) are
 unchanged: neither uses RetailWorldSession.
+
+## Production session boundary (OG-191, cluster K02)
+
+`world_host_boundary.h/.cpp` (library `opengangstar_session`) adds `RetailWorldSessionBoundary`, the
+production `RetailSessionBoundary` and the BulletTraceManager's `RetailBulletTraceHost`.
+RetailWorldSession builds it before its RetailSessionHost and passes it as `RetailSessionOwners::boundary`.
+
+Composition in world_session.*:
+
+* `RetailWorldSessionOwners::boundary` is gone. In its place are the application video-driver state
+  `driver` (`RetailVideoDriverState`) and the boundary's other-cluster callees: `scriptGameWorld`
+  (K28), `missionHost` (K30) and `wantedWorld` (K32).
+* The session member is `boundaryHost`, declared after the loading host and before the session host,
+  so it outlives the session host. The accessor is `RetailWorldSession::boundary()`.
+
+The boundary borrows the files, the driver state, the application camera and lrand48 stream, the
+session's `RetailActorGraph` and `RetailColladaAnimatorDatabase`, the step-3 `CityAssets` slot, the
+`GS3DStuff::playerTest` slot and the PlayerTest +428 context word.
+
+### The K02 bindings
+
+| Method | Native owner (original) |
+| --- | --- |
+| `texture` | `RetailVideoDriverTextures::getTexture`: CNullDriver::getTexture 0x2bf629, then CTextureManager::getTexture 0x2b8665. The name is getAbsolutePath, as retailOpenPath natively. findTexture of that name. If no file opens, NULL, nothing added and nothing cached. Otherwise loadTextureFromFile (native readTexture) and addTexture. The identity is the index + 1. A stream the native decoder rejects throws. |
+| `sunPosition` | step 4's `city->getSceneNodeFromUID("sun_dummy-node")->getPosition()`: a depth-first search of the decoded city parts in loadCityPart order, then the SNode translation. NULL throws: the sky ctor dereferences it. |
+| `attachSkyBox` | a root child with `retailSkyBoxRelative()` (setRotation(quaternion::set(-pi/2, 0, 0))). |
+| `addSunGlowBillboard`, `attachSunGlow` | addBillboardSceneNode(NULL, ...) makes a root child. The active camera's addChild then moves it under the camera. The values are the session's `RetailSunGlow`. |
+| `playerContext` | PlayerTest::GetPlayer 0x300dc9 reads `PlayerTest::s_player` (.bss 0x4b80e8, set by the ctor). The method returns +428, the session's context word, and throws before step 9. The retail Player's word is -1 after the ctor. |
+| `createTrailMesh` | `retailTrailCreateMeshSceneNode`: Trail::CreateMeshSceneNode 0x348cfd. It makes a root child named "TrailMesh" with material type 25 and flags 256 off, 128 on, 16 off, 2 off. EAC_OFF; setVisible(false) is the trail's own state. Texture: getTexture("./trail.tga"). |
+| `applyFog` | `RetailVideoDriverFog::setFog`: CCommonGLDriver::setFog 0x2c54d1, which runs CNullDriver::setFog 0x2bf7a5 (fields +0x104..+0x116). The GL calls follow. Linear: GL_LINEAR, start, end. Otherwise GL_EXP and density. Then the GL_FOG_HINT (pixel fog: NICEST, else FASTEST) and GL_FOG_COLOR, bytes 0..3 of the SColor times 0x3b808081. |
+| `applyOrientation` | `RetailVideoDriverOrientation`: setOrientation3D 0x2c4625 (vt+0x1a4, +0x4c0) and setOrthoOrientation 0x2c460d (vt+0x19c, +0x4bc). Both are plain stores. |
+| `scriptGameWorld`, `missionHost`, `wantedWorld` | the constructor dependencies (K28, K30, K32). |
+| `decodePreloadSound` | blocker: SoundManager::_getSoundData 0x352f4d needs CSoundDataPool / CSoundDecoderMSWAV (unported). No retail Res.array entry has 0x100000, so allocBuffers never calls it (AUDIO.md). |
+| `createBulletImpacts` | BulletTraceManager() 0x2f0f89. Its material `retailBulletTraceMaterial`: flags 2 / 256 off, type 13, flags 512 / 1024 off. Then eight `constructScene("./beretta_flash.bdae", true, &DefaultFactory)` 0x297e45 scenes. The GOT slot 0x4b4988 is DefaultFactory 0x4b6460, not CGameFactory. constructScene(bool) 0x297d8d adds constructAnimator() const to the scene root. Each scene gets setVisible(false) and goes to `RetailActorGraph::attachActor`. |
+| `bulletTraceHost` | `BulletHost`. lrand48 is the application `RetailRandom48`. The impact statements go to the scene root nodes. impactRestartTimeline (0x2f07de) takes the first animator's timeline: setLoop(false), jumpTo(+0x10 startTime), then the callback `retailWepaonAnimCallback` (WepaonAnimCallback 0x330301: setVisible(false)) with the root as data. The list has no empty test; an empty list throws. The camera is CameraManager's node; it is parentless, so its absolute translation is its position. setMaterial / setTransform / drawVertexPrimitiveList become a `RetailBulletTraceDraw` for the renderer (`takeBulletTraceDraws`). |
+| `attachBulletManager` | a root child. |
+
+### Ported for K02
+
+* **CPositionX / CPositionY.** `./beretta_flash.bdae`'s one animation animates
+  `beretta_flash-node` translation X (SChannel property 2). Before OG-191 the library reader threw
+  "Unsupported full animation track". constructAnimation 0x297495 cases 2 / 3 are
+  animation_track::CPositionX / CPositionY (vtables 0x497600 / 0x4977b0). Their slots match
+  CPositionZ's except getKeyBasedValue (0x2922d5 / 0x292319) and the Ex interpolation
+  (0x28f54d / 0x28f5b9: v0 + t * (v1 - v0)), and those write lane +0 / +4 instead of +8. The changes:
+  * `CityAnimationTransform::translationX / translationY` (city_assets.h), library tracks only;
+  * `readCityAnimationLibrary`;
+  * `components` / `applyRetailAnimationChannel` (retail_animation.cpp);
+  * `RetailColladaAnimator` onBind / applyAt (retail_collada_animator.cpp).
+* **`RetailTimeline::startTime()`.** It reads CTimelineController +0x10 for the restart.
+
+### Evidence
+
+* **Without assets** (`world_host_boundary`): setFog against its execution under Unicorn. The cases
+  are retailSessionFog(0 / 20000 / -5000), an exp fog and a mixed one
+  (`tests/world_host_boundary_oracle.inc`, generator `port/build/reviews/OG-191/fog_oracle.py`).
+  Also checked: the texture-manager contract (cache, NULL, rejection), the
+  depth-first sun search, the root / camera child statements, the trail nodes, the orientation
+  stores, the bullet material and the blockers. The retail fog colour SColor(255, 255, 218, 160)
+  reaches GL as (0.627, 0.855, 1, 1): GL reads byte 0 as red.
+* **With assets** (`world_host_boundary_assets`):
+  * backgroundTex.tga is 512x512, and sun_dummy-node is at (-70649, -88895.8, 7196.5);
+  * ./trail.tga loads;
+  * the eight beretta_flash scenes have 4 nodes and 1 animator each;
+  * a BulletTraceManager frame ends with WepaonAnimCallback hiding impact 0 when its timeline ends.
+* **`retail_world_session_assets`.** GSLoading still stops in step 5, at the strict K22
+  `RetailSpawnPointHost::releaseName` (OG-231). Called directly on the partial world, these K02 steps complete on the production
+  boundary:
+  * steps 7 / 8 (sky over backgroundTex.tga / add-sun.tga, glow over add-glow.tga);
+  * step 12 (bullet manager with 8 impacts, 4 trail meshes, fog, orientation);
+  * a bullet frame;
+  * step 13's allocBuffers.
+
+  Step 11's loadScript runs on the boundary's playerContext and stops at its K28 dependency
+  `RetailScriptGameWorld::playerSetAnimation`.
+
+OG-151: vulkan.cpp `CityRender::sky` / `skyTextureState` / `sunGlow` / `sunAnchor` (prepareCitySky,
+updateCitySky) duplicate the session's `RetailSkyBox` / `RetailSunGlow` and this boundary's nodes.
+The renderer should read the following and delete its own copies:
+
+* `RetailSessionHost::skyBox()` / `sunGlow()`;
+* `RetailWorldSessionBoundary::skyBoxNode()` / `sunGlowNode()` / `trailMeshes()` / `bulletImpacts()` /
+  `takeBulletTraceDraws()`;
+* the driver state's textures (`RetailVideoDriverTextures::texture(identity)` gives the name and
+  decoded image) and fog.
+
+`RetailVideoDriverTextures` is the session's model of the one CTextureManager. vulkan.cpp
+`CityRender::textures` (filled through city_assets `loadCityBresTexture`, the
+updateExternalResources path) is a second, uncached texture path over the same files, and it maps a
+decode failure to getTexture's NULL where `RetailVideoDriverTextures` throws. OG-151 merges the two
+into the driver's texture manager.

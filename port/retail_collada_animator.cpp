@@ -102,6 +102,8 @@ void RetailColladaAnimator::forceBind() {
             continue; // setTarget(i, NULL): source-order NULL slot.
         switch (track.transform) {
         case CityAnimationTransform::translation:
+        case CityAnimationTransform::translationX: // OG-191: CPositionX / CPositionY bind as CPositionZ
+        case CityAnimationTransform::translationY:
         case CityAnimationTransform::translationZ: slot.vector = &slot.node->animationPosition(retained); break;
         case CityAnimationTransform::rotation: slot.quaternion = &slot.node->animationRotation(retained); break;
         case CityAnimationTransform::scale: slot.vector = &slot.node->animationScale(retained); break;
@@ -168,6 +170,8 @@ void RetailColladaAnimator::applyAt(std::int32_t at) {
         switch (track.transform) {
         case CityAnimationTransform::translation:
         case CityAnimationTransform::scale: *slot.vector = {value[0], value[1], value[2]}; break;
+        case CityAnimationTransform::translationX: (*slot.vector)[0] = value[0]; break; // 0x2922d5 lane +0
+        case CityAnimationTransform::translationY: (*slot.vector)[1] = value[0]; break; // 0x292319 lane +4
         case CityAnimationTransform::translationZ: (*slot.vector)[2] = value[0]; break;
         case CityAnimationTransform::rotation: *slot.quaternion = value; break;
         case CityAnimationTransform::visibility: break; // handled above

@@ -18,6 +18,7 @@
 #include "world_session_strict_hosts.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <exception>
@@ -299,22 +300,6 @@ struct RigPlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Ret
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override { RIG("K03", "RetailPlayerTargetLock::setTarget"); }
 };
 
-// The session rig's Boundary step-7 answers: texture identities, the step-4 sun node's position
-// (santa_monica.bdae sun_dummy-node, as the rig reads it) and the sky box's scene statements.
-struct RigBoundary final : StrictSessionBoundary {
-    std::uint64_t next = 0x100;
-    RetailBillboardPoint sun{};
-    std::uint64_t texture(const char *) override {
-        RIG("K02", "RetailSessionBoundary::texture");
-        return next++;
-    }
-    RetailBillboardPoint sunPosition() override {
-        RIG("K02", "RetailSessionBoundary::sunPosition");
-        return sun;
-    }
-    void attachSkyBox(RetailSkyBox &) override { RIG("K02", "RetailSessionBoundary::attachSkyBox"); }
-};
-
 struct Hosts {
     StrictLevelObjectTargetHost targets;
     StrictLevelObjectHighlightHost highlights;
@@ -331,7 +316,10 @@ struct Hosts {
     StrictContactHost contact;
     RigPlayerHost player;
     StrictControlHost control;
-    RigBoundary boundary;
+    // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
+    StrictScriptGameWorld scriptGameWorld; // K28
+    StrictMissionHost missionHost;         // K30
+    StrictWantedHost wantedWorld;          // K32
     RigMenuHost menuHost;
 };
 
@@ -353,6 +341,7 @@ struct Application {
     RetailIrrlichtRandomizer randomizer;
     RetailRandom48 random;
     RetailVideoDriverOptions driverOptions; // the video driver's option word (CNullDriver ctor 0x12)
+    RetailVideoDriverState driver{files};   // the video driver's textures, fog, orientation (K02)
     std::int32_t targetFrameRate = -1;      // Application +0x58 (unset until step 1)
     explicit Application(const std::filesystem::path &directory)
         : files(directory), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
@@ -360,11 +349,6 @@ struct Application {
         retailCreateMaterialRenderers(materialRenderers);
         require(retailRenderHandlerMaterialRenderer(materialRenderers, gameSwfRenderer) == 27,
                 "The GameSWF renderer is not id 27");
-        const auto scene = loadCityScene(files, "santa_monica.bdae");
-        for (const auto &node : scene.nodes)
-            if (node.name == retailSunNodeUid)
-                for (std::size_t i = 0; i < 3; ++i)
-                    hosts.boundary.sun[i] = node.translation[i];
     }
     RetailWorldSessionOwners owners() {
         return RetailWorldSessionOwners{files,
@@ -401,7 +385,10 @@ struct Application {
                                         },
                                         hosts.player,
                                         hosts.control,
-                                        hosts.boundary};
+                                        driver,
+                                        hosts.scriptGameWorld,
+                                        hosts.missionHost,
+                                        hosts.wantedWorld};
     }
 };
 
@@ -539,12 +526,98 @@ void retail(const std::filesystem::path &directory) {
     require(direct("createSkyBox (step 7)", [&] { session->host().createSkyBox("./backgroundTex.tga"); }) &&
                 session->host().skyBox() && session->driverOptions().options() == 0x92,
             "Step 7: the driver option word is 0x92 after the sky box");
+    // K02 (OG-191): step 7 on the production boundary: the sky texture from the driver's texture
+    // manager, the step-4 sun node from the decoded city parts, the root child.
+    auto &boundary = session->boundary();
+    const auto &textures = app->driver.textures;
+    {
+        const auto *sky = boundary.skyBoxNode() ? boundary.skyBoxNode()->sky : nullptr;
+        const auto *skyTexture = textures.texture(session->host().skyBoxTexture());
+        const auto *sunTexture = sky ? textures.texture(sky->sun().material().textures[0]) : nullptr;
+        const auto *sun = boundary.sunNode();
+        std::cout << "K02 step 7: sky texture " << (skyTexture ? skyTexture->name : std::string("NULL")) << ' '
+                  << (skyTexture ? skyTexture->image.width : 0) << 'x' << (skyTexture ? skyTexture->image.height : 0)
+                  << ", sky-box sun texture " << (sunTexture ? sunTexture->name : std::string("NULL")) << ", sun node "
+                  << (sun ? sun->name : std::string("none")) << " at (" << (sun ? sun->translation[0] : 0.f) << ", "
+                  << (sun ? sun->translation[1] : 0.f) << ", " << (sun ? sun->translation[2] : 0.f) << ")\n";
+        require(sky == &*session->host().skyBox() && skyTexture && skyTexture->name == "backgroundTex.tga" &&
+                    sunTexture && sunTexture->name == "add-sun.tga" && sun && sun->translation[0] == -70649.f &&
+                    std::abs(sun->translation[1] + 88895.8f) < 0.05f && std::abs(sun->translation[2] - 7196.5f) < 0.05f,
+                "K02 step 7: the sky box over getTexture(./backgroundTex.tga) and the city's sun_dummy-node");
+        require(boundary.skyBoxNode()->relative == retailSkyBoxRelative() && boundary.rootChildren().size() == 1 &&
+                    boundary.rootChildren()[0].first == RetailSessionRootChild::skyBox,
+                "K02 step 7: root addChild, setRotation(quaternion::set(-pi/2, 0, 0))");
+    }
+    // Step 8.
+    require(direct("createSunGlow (step 8)", [&] { session->host().createSunGlow("./add-glow.tga"); }) &&
+                boundary.sunGlowNode().created && boundary.sunGlowNode().cameraChild &&
+                boundary.sunGlowNode().glow == &*session->host().sunGlow() &&
+                textures.texture(session->host().sunGlow()->billboard.material().textures[0]) &&
+                textures.texture(session->host().sunGlow()->billboard.material().textures[0])->name == "add-glow.tga" &&
+                boundary.rootChildren().size() == 1,
+            "K02 step 8: the sun glow billboard over add-glow.tga, the active camera's child");
     require(f.hasMinimap(), "Step 9: CHudManager +0x88 is the application MiniMap");
     // Step 9: the real PlayerTest(b2World*) (OG-158) with the rig's StepNineHost answers.
     std::uint8_t playerType = 0;
     require(direct("createPlayer", [&] { playerType = f.createPlayer(session->physics().world()); }) &&
                 session->player() && playerType == 254 && session->tables().category[254] == 8,
             "Step 9: PlayerTest objectType 254, s_type[254] = 8");
+    // K02 (OG-191) over the Player: PlayerTest::GetPlayer() +428, then step 12 on the production boundary.
+    std::cout << "K02: PlayerTest::GetPlayer() +428 = " << boundary.playerContext() << '\n';
+    require(boundary.playerContext() == session->playerContext(),
+            "K02: PlayerTest::GetPlayer() +428 is the session's context word");
+    const bool bullets = direct("createBulletManager (step 12)", [&] { session->host().createBulletManager(); });
+    std::cout << "K02 step 12: " << boundary.bulletImpacts().size() << " beretta_flash impact scenes, "
+              << app->driver.textures.size() << " driver textures\n";
+    require(direct("createTrailManager (step 12)", [&] { session->host().createTrailManager(); }) &&
+                boundary.trailMeshes().size() == 4 && boundary.trailMeshes()[0].name == "TrailMesh" &&
+                boundary.trailMeshes()[0].material.type == 25 &&
+                boundary.trailMeshes()[0].trail == &session->host().trailManager()->trail(0),
+            "K02 step 12: Trail::CreateMeshSceneNode for each of TrailMgr::Init(4, ...)'s trails");
+    require(direct("setFog (step 12)", [&] { session->host().setFog(); }) && app->driver.fog.set &&
+                app->driver.fog.linear && app->driver.fog.glMode == RetailVideoDriverFog::glLinear &&
+                app->driver.fog.color == 0xffffdaa0u && app->driver.fog.start == session->host().fog()->start,
+            "K02 step 12: CCommonGLDriver::setFog over retailSessionFog");
+    std::cout << "K02 step 12: fog linear " << app->driver.fog.glStart << ".." << app->driver.fog.glEnd << " GL color ("
+              << app->driver.fog.glColor[0] << ", " << app->driver.fog.glColor[1] << ", " << app->driver.fog.glColor[2]
+              << ", " << app->driver.fog.glColor[3] << ")\n";
+    require(direct("setOrientation (step 12)", [&] { session->host().setOrientation(); }) &&
+                app->driver.orientation.orientation3D == 0 && app->driver.orientation.ortho == 0,
+            "K02 step 12: setOrientation3D(0), setOrthoOrientation(0)");
+    // Step 11's boundary callees: loadScript's opcode-4 setState reads playerContext; its
+    // loadGame(!continuing) reaches the K28 script game world (the boundary's dependency).
+    direct("loadMissions (step 11)", [&] { session->host().loadMissions("Missions.gmap"); });
+    {
+        const auto before = log.entries.size();
+        require(!direct("loadScript (step 11)", [&] { session->host().loadScript("allscripts.gmap", false); }) &&
+                    log.entries.size() > before && log.entries.back().cluster == "K28",
+                "K02 step 11: loadScript runs on the boundary's playerContext and stops at its K28 dependency");
+    }
+    // Step 13: SoundManager::allocBuffers decodes no retail sound (no 0x100000 entry).
+    require(direct("allocSoundBuffers (step 13)", [&] { session->host().allocSoundBuffers(); }),
+            "K02 step 13: allocBuffers reaches no decodePreloadSound on the retail data");
+    if (bullets) {
+        // A frame of the BulletTraceManager over the boundary's host: PlayBulletTrace's lrand48, the
+        // OnAnimate impact statements, render's recorded draw.
+        auto &manager = const_cast<RetailBulletTraceManager &>(*boundary.bulletManager());
+        require(&manager == session->host().bulletManager() && boundary.bulletImpacts().size() == 8 &&
+                    !boundary.bulletImpacts()[0]->root().visible(),
+                "K02 step 12: BulletTraceManager's eight hidden impact scenes, the root child");
+        manager.playBulletTrace({0, 0, 0}, {0, 1000, 0}, false, {0, 0, 1});
+        manager.render();
+        const auto draws = boundary.takeBulletTraceDraws();
+        require(draws.size() == 1 && draws[0].vertexCount == 3 && draws[0].primitiveCount == 1 &&
+                    draws[0].material.type == 13,
+                "K02 frame: BulletTraceManager::render's recorded draw");
+        for (int frame = 0; frame < 8 && manager.active(); ++frame)
+            require(direct("BulletTraceManager::onAnimate", [&] { manager.onAnimate(); }),
+                    "K02 frame: BulletTraceManager::OnAnimate over the impact scenes");
+        require(manager.active() == 0 && boundary.bulletImpacts()[0]->root().visible(),
+                "K02 frame: OnAnimate shows impact 0 at the trace's end");
+        std::cout << "K02 frame: impact 0 at (" << boundary.bulletImpacts()[0]->root().position()[0] << ", "
+                  << boundary.bulletImpacts()[0]->root().position()[1] << ", "
+                  << boundary.bulletImpacts()[0]->root().position()[2] << ")\n";
+    }
     const auto stopsAt = [&](const char *name, const char *cluster, const char *method, auto body) {
         const auto before = log.entries.size();
         require(!direct(name, body) && log.entries.size() > before && log.entries.back().cluster == cluster &&

@@ -342,9 +342,12 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         o.kindHost, o.weaponHost, explosion, o.explosionHost, o.rocketHost, &materialTypeTable});
     frontierHost = std::make_unique<Frontier>(*this);
     loadingHostObject = std::make_unique<Loading>(*this);
+    boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{
+        o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,
+        o.scriptGameWorld, o.missionHost, o.wantedWorld});
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, o.controlHost, *frontierHost,
-        o.boundary, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
+        *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
     worldLoader = std::make_unique<RetailWorldLoader>(RetailWorldLoadOwners{
         o.files, levelTables, *scenePools, actorGraph, o.targets, o.highlights, *cGameFactory, *canonicalCreators,
         physicsWorld, *sessionHost});

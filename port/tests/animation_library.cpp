@@ -43,7 +43,8 @@ struct Fixture {
         for (size_t i = 0; i < transforms.size(); ++i) {
             const auto a = table + uint32_t(i * 36), src = allocate(36), sampler = allocate(20), channel = allocate(16);
             const auto time = allocate(domain.size() * 4);
-            const uint32_t width = transforms[i] == 4 || transforms[i] == 20 ? 1 : transforms[i] == 5 ? 4 : 3;
+            const uint32_t width = transforms[i] == 2 || transforms[i] == 3 || transforms[i] == 4 || transforms[i] == 20
+                                       ? 1 : transforms[i] == 5 ? 4 : 3;
             const auto value = allocate(domain.size() * width * 4);
             animations.push_back(a); samplers.push_back(sampler); channels.push_back(channel);
             sources.push_back(src); times.push_back(time); values.push_back(value);
@@ -121,8 +122,17 @@ void synthetic()
     rejects([](auto& x) { x.word(x.animations[0] + 12, 2); }, "Unsupported multiple samplers rejected");
     rejects([](auto& x) { x.word(x.animations[0] + 20, 0); }, "Absent channel rejected");
     rejects([](auto& x) { x.word(x.animations[0] + 28, 1); }, "Nested source animation not silently flattened");
-    // OG-169: property 2 builds an animation_track class that is not ported.
-    rejects([](auto& x) { x.word(x.channels[0] + 8, 2); }, "Unsupported full-library property not silently omitted");
+    // OG-169: property 9 (constructAnimation case 0x297af0) builds an animation_track class that is
+    // not ported. OG-191: properties 2 / 3 are CPositionX / CPositionY, one float lane.
+    rejects([](auto& x) { x.word(x.channels[0] + 8, 9); }, "Unsupported full-library property not silently omitted");
+    {
+        Fixture h; h.tracks({2, 3}, {0, 10});
+        const auto lanes = readCityAnimationLibrary(h.scene);
+        require(lanes.tracks.size() == 2 && lanes.tracks[0].transform == CityAnimationTransform::translationX &&
+                lanes.tracks[1].transform == CityAnimationTransform::translationY &&
+                lanes.tracks[0].keys[1].value[0] == 11.f && lanes.tracks[0].keys[1].value[1] == 0,
+                "CPositionX / CPositionY decode one float lane");
+    }
     rejects([](auto& x) { x.word(x.scene.rootOffset + 24, 4); }, "Non-NULL events track rejected");
     rejects([](auto& x) {
         const auto image = x.allocate(20); x.word(x.scene.rootOffset + 52, 1); x.word(x.scene.rootOffset + 56, image);

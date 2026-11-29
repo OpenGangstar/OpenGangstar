@@ -10,8 +10,9 @@ d = json.load(open(port + '/host_inventory.json'))
 ifs = ['RetailLevelObjectTargetHost', 'RetailLevelObjectHighlightHost', 'RetailVehicleHost', 'RetailCharacterHost',
        'RetailNpcHost', 'RetailWeaponReloadSound', 'RetailLevelObjectKindsHost', 'RetailWeaponHost',
        'RetailWeaponManagerHost', 'RetailExplosionHost', 'RetailRocketObjectHost', 'RetailSpawnPointHost',
-       'RetailContactHost', 'RetailPlayerObjectHost', 'RetailControlHost', 'RetailSessionBoundary', 'RetailMenuHost',
-       'RetailMediaBackend']
+       'RetailContactHost', 'RetailPlayerObjectHost', 'RetailControlHost', 'RetailMenuHost', 'RetailMediaBackend',
+       # OG-191: the session builds the K02 boundary; its other-cluster callees are borrowed.
+       'RetailScriptGameWorld', 'RetailMissionHost', 'RetailWantedHost']
 bases = {'RetailPlayerObjectHost': ['RetailPlayerHost']}
 by = {}
 for m in d['methods']:

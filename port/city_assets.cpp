@@ -1982,6 +1982,14 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
             channel.transform = CityAnimationTransform::visibility; // CVisibility, one float lane
             channel.components = 1;
         }
+        // OG-191: constructAnimation cases 2 / 3 (0x297540 / 0x2974b8): CPositionX / CPositionY, one
+        // float lane. Their getKeyBasedValue (0x2922d5 / 0x292319) and CPositionXEx / CPositionYEx
+        // interpolation (0x28f54d / 0x28f5b9: v0 + t * (v1 - v0)) differ from CPositionZ only in the
+        // vector3d lane they write (+0 / +4 instead of +8); every other vtable slot is shared.
+        if (property == 2 || property == 3) {
+            channel.transform = property == 2 ? CityAnimationTransform::translationX : CityAnimationTransform::translationY;
+            channel.components = 1;
+        }
         if (!channel.transform)
             throw std::runtime_error("Unsupported full animation track in " + scene.path);
         const auto samples = readAnimationSamples(bres, animation, channel.components);

@@ -24,21 +24,19 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-191 review",
+      "assignment": "OG-237",
       "status": "IN_PROGRESS",
-      "baseline": "362604e"
+      "baseline": "6ddcc88"
     },
     {
       "slot": 3,
-      "assignment": "OG-190 (K04)",
-      "status": "IN_PROGRESS",
-      "baseline": "dece44d"
+      "assignment": null,
+      "status": "FREE"
     },
     {
       "slot": 4,
-      "assignment": "OG-201 (K22)",
-      "status": "IN_PROGRESS",
-      "baseline": "d57c63b+OG-231"
+      "assignment": null,
+      "status": "FREE"
     }
   ],
   "unavailable_worker": null,
@@ -6856,7 +6854,7 @@
       ],
       "blockers": [],
       "baseline": "dece44d",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K04"
     },
     {
@@ -6872,9 +6870,11 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "e5edbc9",
-      "status": "REVIEW",
-      "cluster": "K02"
+      "baseline": "6ddcc88",
+      "status": "DONE",
+      "cluster": "K02",
+      "evidence": "port/build/reviews/OG-191/ (fog_oracle.py, review/). RetailWorldSessionBoundary: 24 of 25 K02 methods native (getTexture 0x2b8665, setFog 0x2c54d1 oracle, orientation, trail 0x348cfd, bullet impacts on DefaultFactory GOT 0x4b4988, WepaonAnimCallback 0x330301; CPositionX/Y tracks); decodePreloadSound explicit blocker (CSoundDataPool/CSoundDecoderMSWAV unported, unreached by retail). Original GL fog colour (0.627, 0.855, 1, 1). 144/144 Release+Debug, smoke exit 0.",
+      "follow_ups": "Production Vulkan has no fog -> OG-237; RetailVideoDriverTextures is a second texture path beside vulkan.cpp CityRender::textures (OG-151); K28/K30/K32 dependencies (scriptGameWorld, missionHost, wantedWorld) supplied by those clusters."
     },
     {
       "id": "OG-192",
@@ -7043,7 +7043,7 @@
       ],
       "blockers": [],
       "baseline": "d57c63b+OG-231",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K22"
     },
     {
@@ -7638,6 +7638,22 @@
       "blockers": [],
       "baseline": "pending",
       "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-237",
+      "description": "Vulkan fog: production draws no fog. Port GS3DStuff::load step-12 fog (linear 5000..28000, GL colour (0.627, 0.855, 1, 1), FASTEST hint) and per-material EMF_FOG_ENABLE into the city/actor/particle pipelines.",
+      "resources": [
+        "port/vulkan.cpp (fog)",
+        "port/shaders/*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-191"
+      ],
+      "blockers": [],
+      "baseline": "6ddcc88",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

@@ -40,7 +40,8 @@
 //     OG-231): a bound PForce or a light throws when animated / drawn, not at construction.
 //   * CCommonGLDriver::setOption(0x80, false)'s GL branch (not reached by the load).
 //
-// The owners of other clusters (the world hosts, the session boundary, the control host) and the
+// The session boundary (K02, OG-191) is the session's RetailWorldSessionBoundary (world_host_boundary.h).
+// The owners of other clusters (the world hosts, the boundary's K28 / K30 / K32 callees, the control host) and the
 // application owners (audio, camera, menus, HUD minimap, touch screen, random streams, the material
 // renderers) are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
@@ -61,6 +62,7 @@
 #include "retail_session.h"
 #include "retail_visibility.h"
 #include "retail_world_load.h"
+#include "world_host_boundary.h"
 
 #include <chrono>
 #include <cstdint>
@@ -175,7 +177,11 @@ struct RetailWorldSessionOwners {
     RetailContactFilter::JumpShapeHandler jumpShape;
     RetailPlayerObjectHost &playerHost;         // K04 facade (its createPhysicAttributes uses terrain())
     RetailControlHost &controlHost;             // K25 facade
-    RetailSessionBoundary &boundary;            // K02
+    // K02 (OG-191): the session builds its RetailWorldSessionBoundary over these.
+    RetailVideoDriverState &driver;             // the video driver's textures, fog and orientation
+    RetailScriptGameWorld &scriptGameWorld;     // K28
+    RetailMissionHost &missionHost;             // K30
+    RetailWantedHost &wantedWorld;              // K32
 };
 
 class RetailWorldSession {
@@ -195,6 +201,7 @@ class RetailWorldSession {
     RetailWorldLoader &loader() { return *worldLoader; }
     const RetailLoadingState &loading() const { return loadingState; }
     RetailSessionHost &host() { return *sessionHost; }
+    RetailWorldSessionBoundary &boundary() { return *boundaryHost; } // K02 (OG-191)
     RetailWorldLoadHost &frontier();
     RetailLoadingHost &loadingHost();
     RetailActorGraph &graph() { return actorGraph; }
@@ -295,6 +302,7 @@ class RetailWorldSession {
     // ---- the session host and its frontier, the loader (7)
     std::unique_ptr<Frontier> frontierHost;
     std::unique_ptr<Loading> loadingHostObject;
+    std::unique_ptr<RetailWorldSessionBoundary> boundaryHost; // K02 (OG-191): outlives the session host
     std::unique_ptr<RetailSessionHost> sessionHost;
     std::unique_ptr<RetailWorldLoader> worldLoader;
     RetailLoadingState loadingState;

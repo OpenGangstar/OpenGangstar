@@ -1266,6 +1266,26 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-191 (cluster K02, HOST_INVENTORY.md): RetailWorldSessionBoundary (world_host_boundary.h), the
+# production RetailSessionBoundary / RetailBulletTraceHost the session composes, and the video
+# driver's textures, fog and orientation; the fog against original execution
+# (tests/world_host_boundary_oracle.inc, WORLD_LOAD.md "OG-191").
+target_sources(opengangstar_session PRIVATE world_host_boundary.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_boundary.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_boundary_test tests/world_host_boundary.cpp)
+    target_link_libraries(world_host_boundary_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_boundary_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_boundary COMMAND world_host_boundary_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_boundary_assets COMMAND world_host_boundary_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-188 (HOST_INVENTORY.md K13): RetailWorldAchievements, the AchievementManager callees of the
 # world hosts over RetailAchievementState, against original execution (world_host_achievements_oracle.inc).
 target_sources(opengangstar_physics PRIVATE world_host_achievements.cpp)

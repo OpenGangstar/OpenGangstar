@@ -9,13 +9,15 @@
 #include "retail_level_object.h"
 #include "retail_level_object_kinds.h"
 #include "retail_menu.h"
+#include "retail_mission_lifecycle.h"
 #include "retail_npc.h"
 #include "retail_player.h"
 #include "retail_player_object.h"
 #include "retail_rocket_object.h"
-#include "retail_session.h"
+#include "retail_script_vm.h"
 #include "retail_spawn_point.h"
 #include "retail_vehicle.h"
+#include "retail_wanted.h"
 #include "retail_weapon.h"
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
@@ -492,25 +494,6 @@ struct StrictControlHost : RetailControlHost {
     void debugKey(RetailControlHandlerKind handler, int32_t key, bool pressed) override { retailWorldSessionReach("K44", "RetailControlHost::debugKey"); }
 };
 
-struct StrictSessionBoundary : RetailSessionBoundary {
-    std::uint64_t texture(const char *path) override { retailWorldSessionReach("K02", "RetailSessionBoundary::texture"); }
-    RetailBillboardPoint sunPosition() override { retailWorldSessionReach("K02", "RetailSessionBoundary::sunPosition"); }
-    void attachSkyBox(RetailSkyBox &) override { retailWorldSessionReach("K02", "RetailSessionBoundary::attachSkyBox"); }
-    void addSunGlowBillboard() override { retailWorldSessionReach("K02", "RetailSessionBoundary::addSunGlowBillboard"); }
-    void attachSunGlow(const RetailSunGlow &) override { retailWorldSessionReach("K02", "RetailSessionBoundary::attachSunGlow"); }
-    RetailScriptGameWorld &scriptGameWorld() override { retailWorldSessionReach("K02", "RetailSessionBoundary::scriptGameWorld"); }
-    RetailMissionHost &missionHost() override { retailWorldSessionReach("K02", "RetailSessionBoundary::missionHost"); }
-    std::int32_t playerContext() override { retailWorldSessionReach("K02", "RetailSessionBoundary::playerContext"); }
-    void createTrailMesh(const RetailTrail &) override { retailWorldSessionReach("K02", "RetailSessionBoundary::createTrailMesh"); }
-    void applyFog(const RetailSessionFog &) override { retailWorldSessionReach("K02", "RetailSessionBoundary::applyFog"); }
-    void applyOrientation(std::int32_t orientation3D, std::int32_t ortho) override { retailWorldSessionReach("K02", "RetailSessionBoundary::applyOrientation"); }
-    RetailWantedHost &wantedWorld() override { retailWorldSessionReach("K02", "RetailSessionBoundary::wantedWorld"); }
-    void decodePreloadSound(int id) override { retailWorldSessionReach("K02", "RetailSessionBoundary::decodePreloadSound"); }
-    void createBulletImpacts() override { retailWorldSessionReach("K02", "RetailSessionBoundary::createBulletImpacts"); }
-    RetailBulletTraceHost &bulletTraceHost() override { retailWorldSessionReach("K02", "RetailSessionBoundary::bulletTraceHost"); }
-    void attachBulletManager(RetailBulletTraceManager &) override { retailWorldSessionReach("K02", "RetailSessionBoundary::attachBulletManager"); }
-};
-
 struct StrictMenuHost : RetailMenuHost {
     int32_t depth() override { retailWorldSessionReach("K42", "RetailMenuHost::depth"); }
     double timeStamp() override { retailWorldSessionReach("K42", "RetailMenuHost::timeStamp"); }
@@ -556,4 +539,76 @@ struct StrictMediaBackend : RetailMediaBackend {
     bool playing(unsigned id) const override { retailWorldSessionReach("native", "RetailMediaBackend::playing"); }
     float volume(unsigned id) const override { retailWorldSessionReach("native", "RetailMediaBackend::volume"); }
     void pump() override { retailWorldSessionReach("native", "RetailMediaBackend::pump"); }
+};
+
+struct StrictScriptGameWorld : RetailScriptGameWorld {
+    RetailScriptObject firstGameObject() override { retailWorldSessionReach("K28", "RetailScriptGameWorld::firstGameObject"); }
+    RetailScriptObject nextGameObject(RetailScriptObject object) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::nextGameObject"); }
+    int32_t objectCategory(RetailScriptObject object) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::objectCategory"); }
+    void displayOnMinimap(RetailScriptObject object, bool visible, bool flag) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::displayOnMinimap"); }
+    void setSceneNodeVisible(RetailScriptObject object, bool visible) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::setSceneNodeVisible"); }
+    void shopLock(RetailScriptObject shop) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::shopLock"); }
+    int32_t playerMaxHealth() override { retailWorldSessionReach("K28", "RetailScriptGameWorld::playerMaxHealth"); }
+    void setPlayerHealth(int32_t health) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::setPlayerHealth"); }
+    void setPlayerCash(int32_t cash) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::setPlayerCash"); }
+    void playerSwitchWeapon(bool unarmed) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::playerSwitchWeapon"); }
+    void setPlayerActiveContextArmor(int32_t value) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::setPlayerActiveContextArmor"); }
+    void setFlag(RetailSaveFlag flag, bool value) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::setFlag"); }
+    void lockAllWeapons() override { retailWorldSessionReach("K28", "RetailScriptGameWorld::lockAllWeapons"); }
+    void resetNumMissionStat() override { retailWorldSessionReach("K28", "RetailScriptGameWorld::resetNumMissionStat"); }
+    void playerSetAnimation(const char* name, int32_t speed, bool a, bool b, bool c) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::playerSetAnimation"); }
+    bool loadAndApplySave(RetailSaveTarget& target) override { retailWorldSessionReach("K28", "RetailScriptGameWorld::loadAndApplySave"); }
+    RetailSaveTarget& saveWorld() override { retailWorldSessionReach("K28", "RetailScriptGameWorld::saveWorld"); }
+};
+
+struct StrictMissionHost : RetailMissionHost {
+    void clearInCutscene() override { retailWorldSessionReach("K30", "RetailMissionHost::clearInCutscene"); }
+    void sampleAndSave() override { retailWorldSessionReach("K30", "RetailMissionHost::sampleAndSave"); }
+    void setText(int32_t slot, int32_t textId) override { retailWorldSessionReach("K30", "RetailMissionHost::setText"); }
+    void setTouchScreenInputs(bool enabled) override { retailWorldSessionReach("K30", "RetailMissionHost::setTouchScreenInputs"); }
+    void loadIntroSprite(const std::string& name) override { retailWorldSessionReach("K30", "RetailMissionHost::loadIntroSprite"); }
+    void setIntroAnimation(int32_t animation) override { retailWorldSessionReach("K30", "RetailMissionHost::setIntroAnimation"); }
+    void restartIntroAnimation() override { retailWorldSessionReach("K30", "RetailMissionHost::restartIntroAnimation"); }
+    int32_t introAnimation() override { retailWorldSessionReach("K30", "RetailMissionHost::introAnimation"); }
+    bool introAnimationOver() override { retailWorldSessionReach("K30", "RetailMissionHost::introAnimationOver"); }
+    void updateIntroAnimation(int32_t elapsed) override { retailWorldSessionReach("K30", "RetailMissionHost::updateIntroAnimation"); }
+    void drawIntroAnimation() override { retailWorldSessionReach("K30", "RetailMissionHost::drawIntroAnimation"); }
+    void soundStop(int32_t sound) override { retailWorldSessionReach("K30", "RetailMissionHost::soundStop"); }
+    void playPriorityAudio(int32_t sound) override { retailWorldSessionReach("K30", "RetailMissionHost::playPriorityAudio"); }
+    void playSound(int32_t sound, bool loop) override { retailWorldSessionReach("K30", "RetailMissionHost::playSound"); }
+    bool hudVisible() override { retailWorldSessionReach("K30", "RetailMissionHost::hudVisible"); }
+    void hideHud() override { retailWorldSessionReach("K30", "RetailMissionHost::hideHud"); }
+    void showHud() override { retailWorldSessionReach("K30", "RetailMissionHost::showHud"); }
+    void resetWantedLevel() override { retailWorldSessionReach("K30", "RetailMissionHost::resetWantedLevel"); }
+    bool screenPressed() override { retailWorldSessionReach("K30", "RetailMissionHost::screenPressed"); }
+    bool blockingCommandsSkipped() override { retailWorldSessionReach("K30", "RetailMissionHost::blockingCommandsSkipped"); }
+    bool inCinematic() override { retailWorldSessionReach("K30", "RetailMissionHost::inCinematic"); }
+    void unloadAllSounds() override { retailWorldSessionReach("K30", "RetailMissionHost::unloadAllSounds"); }
+    void clearPhotoTargets() override { retailWorldSessionReach("K30", "RetailMissionHost::clearPhotoTargets"); }
+    void addCash(int32_t amount, int32_t durationMs) override { retailWorldSessionReach("K30", "RetailMissionHost::addCash"); }
+    void recordMissionCash(int32_t amount) override { retailWorldSessionReach("K30", "RetailMissionHost::recordMissionCash"); }
+    void recordMissionEnded() override { retailWorldSessionReach("K30", "RetailMissionHost::recordMissionEnded"); }
+    int32_t ambientSound() override { retailWorldSessionReach("K30", "RetailMissionHost::ambientSound"); }
+    bool evaluateCondition(int32_t index, int32_t elapsed) override { retailWorldSessionReach("K30", "RetailMissionHost::evaluateCondition"); }
+    int32_t conditionCause(int32_t index) override { retailWorldSessionReach("K30", "RetailMissionHost::conditionCause"); }
+    void drawCondition(int32_t index) override { retailWorldSessionReach("K30", "RetailMissionHost::drawCondition"); }
+    void deleteCondition(int32_t index) override { retailWorldSessionReach("K30", "RetailMissionHost::deleteCondition"); }
+    std::array<int32_t, 2> screenDimensions() override { retailWorldSessionReach("K30", "RetailMissionHost::screenDimensions"); }
+    void drawRectangle(uint8_t alpha, int32_t width, int32_t height) override { retailWorldSessionReach("K30", "RetailMissionHost::drawRectangle"); }
+};
+
+struct StrictWantedHost : RetailWantedHost {
+    void raise(int32_t eventId) override { retailWorldSessionReach("K32", "RetailWantedHost::raise"); }
+    void attach(int32_t eventId) override { retailWorldSessionReach("K32", "RetailWantedHost::attach"); }
+    void detach(int32_t eventId) override { retailWorldSessionReach("K32", "RetailWantedHost::detach"); }
+    void meterSetWantedLevel(uint32_t level) override { retailWorldSessionReach("K32", "RetailWantedHost::meterSetWantedLevel"); }
+    void meterResetTimer() override { retailWorldSessionReach("K32", "RetailWantedHost::meterResetTimer"); }
+    void meterSetTimer(uint32_t timer) override { retailWorldSessionReach("K32", "RetailWantedHost::meterSetTimer"); }
+    bool inCinematic() override { retailWorldSessionReach("K32", "RetailWantedHost::inCinematic"); }
+    bool scriptTutorialsArmed() override { retailWorldSessionReach("K32", "RetailWantedHost::scriptTutorialsArmed"); }
+    void showWantedTutorial(int32_t titleId, int32_t textId) override { retailWorldSessionReach("K32", "RetailWantedHost::showWantedTutorial"); }
+    int32_t playerContextWord() override { retailWorldSessionReach("K32", "RetailWantedHost::playerContextWord"); }
+    void recordWantedLevel(int32_t level) override { retailWorldSessionReach("K32", "RetailWantedHost::recordWantedLevel"); }
+    void recordBadgesEscaped(int32_t count) override { retailWorldSessionReach("K32", "RetailWantedHost::recordBadgesEscaped"); }
+    void copCountMessage(int32_t kind, int32_t count) override { retailWorldSessionReach("K32", "RetailWantedHost::copCountMessage"); }
 };

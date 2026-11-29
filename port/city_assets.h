@@ -449,7 +449,9 @@ struct CityAnimationKey {
 
 // OG-169: `visibility` is the full-library CVisibility track (SChannel property 20,
 // one float lane; key value >= 1.0f shows the node). Clipped channels never carry it.
-enum class CityAnimationTransform { translation, translationZ, rotation, scale, visibility };
+// translationX / translationY (OG-191): CPositionX / CPositionY (SChannel property 2 / 3), library
+// tracks only (readCityAnimationLibrary); clip readers never produce them.
+enum class CityAnimationTransform { translation, translationZ, rotation, scale, visibility, translationX, translationY };
 
 struct CityAnimationChannel {
     std::optional<size_t> node;

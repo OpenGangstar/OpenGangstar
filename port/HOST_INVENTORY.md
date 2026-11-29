@@ -289,7 +289,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | A (world load) | K11 | HUD manager callees (CHudManager, WantedMeter, gauges, weapon HUD) across world hosts | 12 | 0 | 0 | 7 | K01 | port/world_host_hud.h, port/world_host_hud.cpp |
 | A (world load) | K13 | AchievementManager and PlayerTest stats callees across world hosts | 10 | 0 | 0 | 10 | K01 | port/world_host_achievements.h, port/world_host_achievements.cpp |
 | A (world load) | K04 | Player context switch (step 9 switchContext) and Player construction | 17 | 16 | 0 | 5 | K01, K03 | port/world_host_player.h, port/world_host_player_context.cpp |
-| A (world load) | K02 | Session boundary: sky / glow / trail / fog / bullet renderer statements | 25 | 14 | 0 | 1 | K01 | port/world_session_boundary.h, port/world_session_boundary.cpp |
+| A (world load) | K02 | Session boundary: sky / glow / trail / fog / bullet renderer statements | 25 | 14 | 0 | 1 | K01 | port/world_host_boundary.h, port/world_host_boundary.cpp (OG-191: production) |
 | A (world load) | K28 | Script game world (ScriptManager::loadGame / resetGame callees) and script game manager | 23 | 11 | 0 | 3 | K04, K13 | port/world_host_script_game.cpp |
 | A (world load) | K08 | Vehicle scene, material and timeline operations (load + teardown) | 29 | 7 | 10 | 8 | K01 | port/world_host_vehicle.h, port/world_host_vehicle_scene.cpp |
 | A (world load) | K17 | NPC / Character host (NpcHost, AiBoundNpcHost, CharacterHost, NPC path) | 40 | 4 | 4 | 10 | K01 | port/world_host_npc.h, port/world_host_npc.cpp |
@@ -521,20 +521,20 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | `RetailScriptGameWorld::lockAllWeapons` | K28 | none | rig implements it for the load (no unreached marker) | `WeaponManager::lockAllWeapons` 0x3319a1 |
 | `RetailScriptGameWorld::resetNumMissionStat` | K28 | none | rig implements it for the load (no unreached marker) | `AchievementManager::resetNumMissionSt` 0x344ff1; `AchievementManager::resetNumMissionStat` 0x344ff1 |
 | `RetailScriptGameWorld::playerSetAnimation` | K28 | none | rig implements it for the load (no unreached marker) | `PlayerTest::GetPlayer` 0x300dc9 |
-| `RetailSessionBoundary::texture` | K02 | none | rig implements it for the load (no unreached marker) | ---- steps 7 / 8 driver->getTexture(path) (vt+0x54) |
-| `RetailSessionBoundary::sunPosition` | K02 | none | rig implements it for the load (no unreached marker) | step-4 sunNode->getPosition() (vt+0xb0) |
-| `RetailSessionBoundary::attachSkyBox` | K02 | none | rig implements it for the load (no unreached marker) | The scene statements around the sky ctor: getMaterial(0) tex |
-| `RetailSessionBoundary::addSunGlowBillboard` | K02 | none | rig implements it for the load (no unreached marker) | smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, whit |
-| `RetailSessionBoundary::attachSunGlow` | K02 | none | rig implements it for the load (no unreached marker) | The glow node's material calls, setSize, the sun node's getP |
-| `RetailSessionBoundary::scriptGameWorld` | K02 | none | rig implements it for the load (no unreached marker) | `ScriptManager::loadGame` 0x33ef25; `ScriptManager::resetGame` 0x33ed95 |
-| `RetailSessionBoundary::missionHost` | K02 | none | rig implements it for the load (no unreached marker) | `ScriptManager::missionIdle` 0x33d2e1; `Mission::idle` 0x3365a5 |
-| `RetailSessionBoundary::createTrailMesh` | K02 | none | rig implements it for the load (no unreached marker) | `Trail::CreateMeshSceneNode` 0x348cfd |
-| `RetailSessionBoundary::applyFog` | K02 | none | rig implements it for the load (no unreached marker) | driver->setFog (vt+0xe8) |
-| `RetailSessionBoundary::applyOrientation` | K02 | none | rig implements it for the load (no unreached marker) | vt+0x1a4, vt+0x19c |
-| `RetailSessionBoundary::wantedWorld` | K02 | none | rig implements it for the load (no unreached marker) | ---- WantedLevelManager callees outside WantedLevelManager.c |
-| `RetailSessionBoundary::createBulletImpacts` | K02 | none | rig implements it for the load (no unreached marker) | `CColladaDatabase::constructScene` |
-| `RetailSessionBoundary::bulletTraceHost` | K02 | none | rig implements it for the load (no unreached marker) | the impact scenes, lrand48, render |
-| `RetailSessionBoundary::attachBulletManager` | K02 | none | rig implements it for the load (no unreached marker) | root addChild(manager), drop |
+| `RetailSessionBoundary::texture` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | ---- steps 7 / 8 driver->getTexture(path) (vt+0x54) |
+| `RetailSessionBoundary::sunPosition` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | step-4 sunNode->getPosition() (vt+0xb0) |
+| `RetailSessionBoundary::attachSkyBox` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | The scene statements around the sky ctor: getMaterial(0) tex |
+| `RetailSessionBoundary::addSunGlowBillboard` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, whit |
+| `RetailSessionBoundary::attachSunGlow` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | The glow node's material calls, setSize, the sun node's getP |
+| `RetailSessionBoundary::scriptGameWorld` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | `ScriptManager::loadGame` 0x33ef25; `ScriptManager::resetGame` 0x33ed95 |
+| `RetailSessionBoundary::missionHost` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | `ScriptManager::missionIdle` 0x33d2e1; `Mission::idle` 0x3365a5 |
+| `RetailSessionBoundary::createTrailMesh` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | `Trail::CreateMeshSceneNode` 0x348cfd |
+| `RetailSessionBoundary::applyFog` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | driver->setFog (vt+0xe8) |
+| `RetailSessionBoundary::applyOrientation` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | vt+0x1a4, vt+0x19c |
+| `RetailSessionBoundary::wantedWorld` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | ---- WantedLevelManager callees outside WantedLevelManager.c |
+| `RetailSessionBoundary::createBulletImpacts` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | `CColladaDatabase::constructScene` |
+| `RetailSessionBoundary::bulletTraceHost` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | the impact scenes, lrand48, render |
+| `RetailSessionBoundary::attachBulletManager` | K02 | production (OG-191) | RetailWorldSessionBoundary (world_host_boundary.h) | root addChild(manager), drop |
 | `RetailVehicleHost::constructAnimator` | K08 | none | rig records an original endpoint line | `Vehicle::loadExplosion` 0x309045; `Vehicle::setupSceneNode` 0x309a4d; `CColladaDatabase::constructAnimator` 0x298069 |
 | `RetailVehicleHost::animatorTimeline` | K08 | none | rig records an original endpoint line | ISceneNodeAnimator vt+0x44 getTimelineCtrl of an animator fr |
 | `RetailVehicleHost::texture` | K08 | none | rig records an original endpoint line | Application device IVideoDriver vt+0x54 getTexture(name) (te |
@@ -669,36 +669,54 @@ which `RetailActorScene` has no node for.
 
 ### K02 Session boundary: sky / glow / trail / fog / bullet renderer statements (25 methods; load 14, teardown 0)
 
-Files: `port/world_session_boundary.h`, `port/world_session_boundary.cpp`. Depends on: K01.
+Files: `port/world_host_boundary.h`, `port/world_host_boundary.cpp`. Depends on: K01.
 RetailSessionBoundary + RetailBulletTraceHost. Replaces vulkan.cpp CityRender::sky / sunGlow (duplicates).
+
+**OG-191 status.** `RetailWorldSessionBoundary` (world_host_boundary.h) is the production boundary;
+RetailWorldSession builds it and hands it to RetailSessionHost (WORLD_LOAD.md "Production session
+boundary (OG-191, cluster K02)"). The Prod impl column names each method's native owner.
+
+* **Other clusters.** `scriptGameWorld`, `missionHost` and `wantedWorld` return constructor
+  dependencies: K28 `RetailScriptGameWorld`, K30 `RetailMissionHost`, K32 `RetailWantedHost`
+  (`RetailWorldSessionOwners`).
+* **Blocker.** `decodePreloadSound` throws. SoundManager::_getSoundData 0x352f4d needs
+  CSoundDataPool / CSoundDecoderMSWAV, which are not ported. The retail data never reaches it:
+  no Res.array entry has 0x100000.
+* **Correction.** BulletTraceManager() 0x2f0f89 builds its impacts with DefaultFactory, not
+  CGameFactory. Its GOT slot 0x4b4988 holds CColladaDatabase::DefaultFactory 0x4b6460.
+  The retail_session.h comment said CGameFactory (corrected).
+* **Phase.** `playerContext` is listed as frame, but step 11 reaches it during the load (loadScript's
+  opcode-4 setState).
+* **Ported for this cluster.** CPositionX / CPositionY library tracks: `./beretta_flash.bdae`
+  animates the X translation.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailSessionBoundary::texture` (retail_session.h:77) | load | ---- steps 7 / 8 driver->getTexture(path) (vt+0x54) | (virtual vt+0x54) | no callee named | - | real 1 |
-| `RetailSessionBoundary::sunPosition` (retail_session.h:78) | load | step-4 sunNode->getPosition() (vt+0xb0) | (virtual vt+0xb0) | no callee named | - | real 1 |
-| `RetailSessionBoundary::attachSkyBox` (retail_session.h:81) | load | The scene statements around the sky ctor: getMaterial(0) tex | ? | no callee named | - | real 1 |
-| `RetailSessionBoundary::addSunGlowBillboard` (retail_session.h:83) | load | smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, whit | (virtual vt+0x58) | no callee named | - | real 1 |
-| `RetailSessionBoundary::attachSunGlow` (retail_session.h:87) | load | The glow node's material calls, setSize, the sun node's getP | ? | no callee named | - | real 1 |
-| `RetailSessionBoundary::scriptGameWorld` (retail_session.h:93) | load | `ScriptManager::loadGame` 0x33ef25; `ScriptManager::resetGame` 0x33ed95 | ScriptManager | cited: retail_script_vm.cpp:1640 ?; retail_script_vm.h:432 ? | - | real 1 |
-| `RetailSessionBoundary::missionHost` (retail_session.h:96) | load | `ScriptManager::missionIdle` 0x33d2e1; `Mission::idle` 0x3365a5 | ScriptManager | cited: retail_session.cpp:81 missionIdle; retail_mission_lifecycle.h:4 ? | - | real 1 |
-| `RetailSessionBoundary::playerContext` (retail_session.h:97) | frame | `PlayerTest::GetPlayer` 0x300dc9 | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | - | frontier 1 |
-| `RetailSessionBoundary::createTrailMesh` (retail_session.h:99) | load | `Trail::CreateMeshSceneNode` 0x348cfd | GS3DStuff | cited: retail_trail.h:25 RetailTrail::init | - | real 1 |
-| `RetailSessionBoundary::applyFog` (retail_session.h:100) | load | driver->setFog (vt+0xe8) | (virtual vt+0xe8) | no callee named | - | real 1 |
-| `RetailSessionBoundary::applyOrientation` (retail_session.h:101) | load | vt+0x1a4, vt+0x19c | (virtual vt+0x1a4) | no callee named | - | real 1 |
-| `RetailSessionBoundary::wantedWorld` (retail_session.h:104) | load | ---- WantedLevelManager callees outside WantedLevelManager.c | WantedLevelManager | no callee named (class port: retail_wanted.h RetailWantedLevelManager (session RetailWantedState)) | - | real 1 |
-| `RetailSessionBoundary::decodePreloadSound` (retail_session.h:106) | frame | `SoundManager::_getSoundData` 0x352f4d | SoundManager | callee not cited natively (class port: retail_audio.h RetailAudio) | - | real 1 |
-| `RetailSessionBoundary::createBulletImpacts` (retail_session.h:110) | load | `CColladaDatabase::constructScene` | ISceneNode | cited: retail_scene_pool.h:148 Pool::?; retail_visibility.cpp:699 construct | - | real 1 |
-| `RetailSessionBoundary::bulletTraceHost` (retail_session.h:111) | load | the impact scenes, lrand48, render | GS3DStuff | no callee named (class port: retail_world_load.h / retail_actor_scene.h (partial: no texture-layer filtering, culling)) | - | real 1 |
-| `RetailSessionBoundary::attachBulletManager` (retail_session.h:112) | load | root addChild(manager), drop | GS3DStuff | no callee named (class port: retail_world_load.h / retail_actor_scene.h (partial: no texture-layer filtering, culling)) | - | real 1 |
-| `RetailBulletTraceHost::traceRand48` (retail_weapon_effects.h:183) | frame | lrand48 | ? | no callee named | - | mixed 1; notReached 1 |
-| `RetailBulletTraceHost::impactSetVisible` (retail_weapon_effects.h:185) | frame | Impact node i ("./beretta_flash.bdae" scenes the ctor builds | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailBulletTraceHost::impactSetPosition` (retail_weapon_effects.h:186) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailBulletTraceHost::impactSetRotation` (retail_weapon_effects.h:187) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailBulletTraceHost::impactUpdateAbsolutePosition` (retail_weapon_effects.h:188) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailBulletTraceHost::impactRestartTimeline` (retail_weapon_effects.h:191) | frame | First animator's getTimelineCtrl(); when present: setLoop(fa | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailBulletTraceHost::cameraAbsolutePosition` (retail_weapon_effects.h:195) | frame | render: active camera absolute position, setMaterial(materia | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailBulletTraceHost::setMaterialAndIdentity` (retail_weapon_effects.h:196) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailBulletTraceHost::drawTriangles` (retail_weapon_effects.h:197) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
+| `RetailSessionBoundary::texture` (retail_session.h:77) | load | ---- steps 7 / 8 driver->getTexture(path) (vt+0x54) | (virtual vt+0x54) | no callee named | RetailWorldSessionBoundary -> RetailVideoDriverTextures::getTexture (CTextureManager::getTexture 0x2b8665) | real 1 |
+| `RetailSessionBoundary::sunPosition` (retail_session.h:78) | load | step-4 sunNode->getPosition() (vt+0xb0) | (virtual vt+0xb0) | no callee named | RetailWorldSessionBoundary::sunPosition (getSceneNodeFromUID over the session CityAssets) | real 1 |
+| `RetailSessionBoundary::attachSkyBox` (retail_session.h:81) | load | The scene statements around the sky ctor: getMaterial(0) tex | ? | no callee named | RetailWorldSessionBoundary::attachSkyBox (root child + retailSkyBoxRelative) | real 1 |
+| `RetailSessionBoundary::addSunGlowBillboard` (retail_session.h:83) | load | smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, whit | (virtual vt+0x58) | no callee named | RetailWorldSessionBoundary::addSunGlowBillboard (root child) | real 1 |
+| `RetailSessionBoundary::attachSunGlow` (retail_session.h:87) | load | The glow node's material calls, setSize, the sun node's getP | ? | no callee named | RetailWorldSessionBoundary::attachSunGlow (camera child) | real 1 |
+| `RetailSessionBoundary::scriptGameWorld` (retail_session.h:93) | load | `ScriptManager::loadGame` 0x33ef25; `ScriptManager::resetGame` 0x33ed95 | ScriptManager | cited: retail_script_vm.cpp:1640 ?; retail_script_vm.h:432 ? | RetailWorldSessionBoundary: K28 RetailScriptGameWorld dependency | real 1 |
+| `RetailSessionBoundary::missionHost` (retail_session.h:96) | load | `ScriptManager::missionIdle` 0x33d2e1; `Mission::idle` 0x3365a5 | ScriptManager | cited: retail_session.cpp:81 missionIdle; retail_mission_lifecycle.h:4 ? | RetailWorldSessionBoundary: K30 RetailMissionHost dependency | real 1 |
+| `RetailSessionBoundary::playerContext` (retail_session.h:97) | frame | `PlayerTest::GetPlayer` 0x300dc9 | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | RetailWorldSessionBoundary::playerContext (session PlayerTest +428, after step 9) | frontier 1 |
+| `RetailSessionBoundary::createTrailMesh` (retail_session.h:99) | load | `Trail::CreateMeshSceneNode` 0x348cfd | GS3DStuff | cited: retail_trail.h:25 RetailTrail::init | retailTrailCreateMeshSceneNode (Trail::CreateMeshSceneNode 0x348cfd) | real 1 |
+| `RetailSessionBoundary::applyFog` (retail_session.h:100) | load | driver->setFog (vt+0xe8) | (virtual vt+0xe8) | no callee named | RetailVideoDriverFog::setFog (CCommonGLDriver::setFog 0x2c54d1, unicorn oracle) | real 1 |
+| `RetailSessionBoundary::applyOrientation` (retail_session.h:101) | load | vt+0x1a4, vt+0x19c | (virtual vt+0x1a4) | no callee named | RetailVideoDriverOrientation (0x2c4625 / 0x2c460d) | real 1 |
+| `RetailSessionBoundary::wantedWorld` (retail_session.h:104) | load | ---- WantedLevelManager callees outside WantedLevelManager.c | WantedLevelManager | no callee named (class port: retail_wanted.h RetailWantedLevelManager (session RetailWantedState)) | RetailWorldSessionBoundary: K32 RetailWantedHost dependency | real 1 |
+| `RetailSessionBoundary::decodePreloadSound` (retail_session.h:106) | frame | `SoundManager::_getSoundData` 0x352f4d | SoundManager | callee not cited natively (class port: retail_audio.h RetailAudio) | RetailWorldSessionBoundary: blocker (CSoundDataPool / CSoundDecoderMSWAV unported; no retail preload entry) | real 1 |
+| `RetailSessionBoundary::createBulletImpacts` (retail_session.h:110) | load | `CColladaDatabase::constructScene` | ISceneNode | cited: retail_scene_pool.h:148 Pool::?; retail_visibility.cpp:699 construct | RetailWorldSessionBoundary::createBulletImpacts (0x2f0f89 material, DefaultFactory scenes + animator) | real 1 |
+| `RetailSessionBoundary::bulletTraceHost` (retail_session.h:111) | load | the impact scenes, lrand48, render | GS3DStuff | no callee named (class port: retail_world_load.h / retail_actor_scene.h (partial: no texture-layer filtering, culling)) | RetailWorldSessionBoundary::BulletHost | real 1 |
+| `RetailSessionBoundary::attachBulletManager` (retail_session.h:112) | load | root addChild(manager), drop | GS3DStuff | no callee named (class port: retail_world_load.h / retail_actor_scene.h (partial: no texture-layer filtering, culling)) | RetailWorldSessionBoundary::attachBulletManager (root child) | real 1 |
+| `RetailBulletTraceHost::traceRand48` (retail_weapon_effects.h:183) | frame | lrand48 | ? | no callee named | BulletHost -> application RetailRandom48::lrand48 | mixed 1; notReached 1 |
+| `RetailBulletTraceHost::impactSetVisible` (retail_weapon_effects.h:185) | frame | Impact node i ("./beretta_flash.bdae" scenes the ctor builds | ? | no callee named | BulletHost -> impact RetailActorSceneNode::setVisible | notReached 1; recorded 1 |
+| `RetailBulletTraceHost::impactSetPosition` (retail_weapon_effects.h:186) | frame | (no comment) | ? | no callee named | BulletHost -> impact RetailActorSceneNode::setPosition | notReached 1; recorded 1 |
+| `RetailBulletTraceHost::impactSetRotation` (retail_weapon_effects.h:187) | frame | (no comment) | ? | no callee named | BulletHost -> impact RetailActorSceneNode::setRotation | notReached 1; recorded 1 |
+| `RetailBulletTraceHost::impactUpdateAbsolutePosition` (retail_weapon_effects.h:188) | frame | (no comment) | ? | no callee named | BulletHost -> impact updateAbsolutePosition | notReached 1; recorded 1 |
+| `RetailBulletTraceHost::impactRestartTimeline` (retail_weapon_effects.h:191) | frame | First animator's getTimelineCtrl(); when present: setLoop(fa | ? | no callee named | BulletHost -> RetailTimeline setLoop / jumpTo(startTime) / retailWepaonAnimCallback | notReached 1; recorded 1 |
+| `RetailBulletTraceHost::cameraAbsolutePosition` (retail_weapon_effects.h:195) | frame | render: active camera absolute position, setMaterial(materia | ? | no callee named | BulletHost -> RetailCameraManager::node.position | notReached 1; recorded 1 |
+| `RetailBulletTraceHost::setMaterialAndIdentity` (retail_weapon_effects.h:196) | frame | (no comment) | ? | no callee named | BulletHost -> RetailBulletTraceDraw (recorded driver state) | notReached 1; recorded 1 |
+| `RetailBulletTraceHost::drawTriangles` (retail_weapon_effects.h:197) | frame | (no comment) | ? | no callee named | BulletHost -> RetailBulletTraceDraw (recorded draw, takeBulletTraceDraws) | notReached 1; recorded 1 |
 
 ### K03 Lock and targeting (Lock singleton, LevelObject target / highlight hosts) (13 methods; load 4, teardown 0)
 

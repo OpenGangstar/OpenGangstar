@@ -1,0 +1,273 @@
+#pragma once
+
+// OG-191 (cluster K02, HOST_INVENTORY.md): the production RetailSessionBoundary and the
+// BulletTraceManager's RetailBulletTraceHost. RetailWorldSession owns one RetailWorldSessionBoundary
+// and hands it to its RetailSessionHost. Every method runs on a native owner, ported from the
+// original (WORLD_LOAD.md "Production session boundary (OG-191, cluster K02)"):
+//
+//   texture                CTextureManager::getTexture 0x2b8665 (CNullDriver::getTexture 0x2bf629
+//                          forwards to it) on the application's RetailVideoDriverTextures
+//   sunPosition            step 4's city->getSceneNodeFromUID("sun_dummy-node")->getPosition()
+//                          over the session's decoded city parts
+//   attachSkyBox           root addChild, setRotation(quaternion::set(-pi/2, 0, 0)), drop
+//   addSunGlowBillboard    smgr->addBillboardSceneNode(NULL, ...) (a root child)
+//   attachSunGlow          the active camera's addChild (the glow leaves the root)
+//   createTrailMesh        Trail::CreateMeshSceneNode 0x348cfd's scene-node statements
+//   applyFog               CCommonGLDriver::setFog 0x2c54d1 (CNullDriver::setFog 0x2bf7a5, then the GL
+//                          fog calls) on the application's RetailVideoDriverFog
+//   applyOrientation       CCommonGLDriver::setOrientation3D 0x2c4625 / setOrthoOrientation 0x2c460d
+//   playerContext          PlayerTest::GetPlayer 0x300dc9 (PlayerTest::s_player) +428: the session's
+//                          context word, only once step 9 built the Player
+//   createBulletImpacts    BulletTraceManager() 0x2f0f89: the SMaterial and the eight
+//                          CColladaDatabase::constructScene("./beretta_flash.bdae", true, &DefaultFactory)
+//                          0x297e45 scenes (with constructScene(bool) 0x297d8d's animator), setVisible(false),
+//                          root addChild
+//   bulletTraceHost        the impact scenes, lrand48, render (the driver calls are recorded for the
+//                          renderer: RetailBulletTraceDraw)
+//   attachBulletManager    root addChild(manager), drop
+//
+// The other clusters' callees are constructor dependencies (RetailWorldSessionOwners):
+//   scriptGameWorld  K28 RetailScriptGameWorld (ScriptManager::loadGame / resetGame callees)
+//   missionHost      K30 RetailMissionHost (Mission::idle callees)
+//   wantedWorld      K32 RetailWantedHost (WantedLevelManager's meter / tutorial / achievement callees)
+//
+// decodePreloadSound (SoundManager::_getSoundData 0x352f4d) throws: its CSoundDataPool / CSoundDecoderMSWAV
+// owners are not ported, and the retail Res.array has no 0x100000 (mem_) entry, so allocBuffers never
+// calls it (AUDIO.md).
+//
+// OG-151: vulkan.cpp CityRender::sky / skyTextureState / sunGlow / sunAnchor duplicate the state this
+// boundary and RetailSessionHost own; the renderer reads skyBoxNode(), sunGlowNode(), trailMeshes(),
+// the driver state and takeBulletTraceDraws() instead.
+
+#include "city_assets.h"
+#include "retail_actor_graph.h"
+#include "retail_billboard.h"
+#include "retail_camera.h"
+#include "retail_collada_animator.h"
+#include "retail_mission_lifecycle.h"
+#include "retail_random48.h"
+#include "retail_scene.h"
+#include "retail_script_vm.h"
+#include "retail_session.h"
+#include "retail_sky.h"
+#include "retail_trail.h"
+#include "retail_wanted.h"
+#include "retail_weapon_effects.h"
+#include "texture.h"
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+class FileSystemBase;
+class RetailPlayerObject;
+
+// ---------------------------------------------------------------- the video driver's textures
+// CTextureManager (CNullDriver +8). getTexture(name) 0x2b8665: fileSystem->getAbsolutePath(name)
+// (vt+0x20), findTexture 0x2b852d of that name; when absent, createAndOpenFile (vt+0); no file logs
+// "Could not open file of texture" and returns NULL; otherwise loadTextureFromFile(file, name, false)
+// (vt+0, 0x2b7d31), the file's drop, and addTexture 0x2b8279 + drop of a loaded texture. Natively the
+// name is the one the resource file system opens (retailOpenPath: one leading "./" removed), the
+// texture is the decoded readTexture Image, and its identity (the ITexture pointer) is its index + 1.
+// A stream readTexture rejects throws (the native decoder names what it does not port), never NULL.
+// Application lifetime (the video driver); the session borrows it.
+class RetailVideoDriverTextures {
+  public:
+    explicit RetailVideoDriverTextures(FileSystemBase &files) : files(files) {}
+    RetailVideoDriverTextures(const RetailVideoDriverTextures &) = delete;
+    RetailVideoDriverTextures &operator=(const RetailVideoDriverTextures &) = delete;
+
+    std::uint64_t getTexture(const char *path); // 0 = NULL
+    struct Texture {
+        std::string name; // the absolute (opened) name findTexture compares
+        Image image;
+    };
+    // NULL for 0 or an identity this driver never returned.
+    const Texture *texture(std::uint64_t identity) const;
+    std::size_t size() const { return loaded.size(); }
+
+  private:
+    FileSystemBase &files;
+    std::vector<std::unique_ptr<Texture>> loaded;
+    std::map<std::string, std::uint64_t> byName;
+};
+
+// ---------------------------------------------------------------- the video driver's fog
+// CCommonGLDriver::setFog 0x2c54d1. First CNullDriver::setFog 0x2bf7a5 stores the arguments (FogColor
+// +0x110, FogType +0x114 (bool: linear), FogStart +0x104, FogEnd +0x108, FogDensity +0x10c, PixelFog
+// +0x115, RangeFog +0x116). Then the GL calls: linear: glFogf(GL_FOG_MODE, GL_LINEAR), glFogf(
+// GL_FOG_START, start), glFogf(GL_FOG_END, end); otherwise glFogf(GL_FOG_MODE, GL_EXP), glFogf(
+// GL_FOG_DENSITY, density); glHint(GL_FOG_HINT, pixelFog ? GL_NICEST : GL_FASTEST); glFogfv(
+// GL_FOG_COLOR, {byte0, byte1, byte2, byte3} * (1 / 255.f)) of the SColor word (GL reads byte 0 as red,
+// SKY.md). rangeFog reaches no GL call. The GL values the call does not set keep the GL context's
+// state (initially the OpenGL ES 1.1 defaults: GL_EXP, start 0, end 1, density 1, GL_DONT_CARE, 0000).
+struct RetailVideoDriverFog {
+    static constexpr std::uint32_t glExp = 0x800, glLinear = 0x2601;
+    static constexpr std::uint32_t glDontCare = 0x1100, glFastest = 0x1101, glNicest = 0x1102;
+    // ---- CNullDriver fields
+    std::uint32_t color = 0xffffffffu; // CNullDriver ctor fields are not read by the port: set() writes all
+    bool linear = false;
+    float start = 0, end = 0, density = 0;
+    bool pixelFog = false, rangeFog = false;
+    bool set = false; // setFog ran at least once
+    // ---- GL fog state after the calls
+    std::uint32_t glMode = glExp;
+    float glStart = 0, glEnd = 1, glDensity = 1;
+    std::uint32_t glHint = glDontCare;
+    std::array<float, 4> glColor{0, 0, 0, 0};
+
+    void setFog(std::uint32_t color, bool linear, float start, float end, float density, bool pixelFog,
+                bool rangeFog);
+};
+
+// CCommonGLDriver +0x4c0 (setOrientation3D 0x2c4625, vt+0x1a4) and +0x4bc (setOrthoOrientation
+// 0x2c460d, vt+0x19c): plain stores. The values before the first store are not traced (neither
+// CCommonGLDriver ctor writes them); they stay unset here.
+struct RetailVideoDriverOrientation {
+    std::optional<std::int32_t> orientation3D, ortho;
+};
+
+// The application's video-driver state the session boundary uses (RetailVideoDriverOptions, the
+// option word, is K01's and separate).
+struct RetailVideoDriverState {
+    explicit RetailVideoDriverState(FileSystemBase &files) : textures(files) {}
+    RetailVideoDriverTextures textures;
+    RetailVideoDriverFog fog;
+    RetailVideoDriverOrientation orientation;
+};
+
+// ---------------------------------------------------------------- scene nodes the boundary owns
+// Trail::CreateMeshSceneNode 0x348cfd's node: new CMeshBuffer (the trail's 2N vertices and its index
+// pattern, both RetailTrail's), new SMesh + addMeshBuffer, smgr->addMeshSceneNode(mesh, NULL, -1,
+// (0,0,0), (0,0,0), (1,1,1)) (a root child: vt+0x94 getRootSceneNode, vt+0x6c addChild), setName(
+// "TrailMesh"), setMaterialType(25), setMaterialFlag(256, false), (128, true), (16, false), (2, false),
+// setAutomaticCulling(EAC_OFF), setVisible(false), setMaterialTexture(0, getTexture("./trail.tga")).
+// The node's visibility is RetailTrail::visible() (Trail's own setVisible calls).
+struct RetailTrailMeshNode {
+    const RetailTrail *trail = nullptr;
+    std::string name;
+    RetailBillboardMaterial material; // the mesh node's one material
+    std::uint32_t automaticCulling = 0; // setAutomaticCulling(EAC_OFF) (0x348e80)
+};
+inline constexpr const char *retailTrailTexturePath = "./trail.tga";
+// The node statements over the texture `trailTexture` (the getTexture result, 0 = NULL).
+RetailTrailMeshNode retailTrailCreateMeshSceneNode(const RetailTrail &, std::uint64_t trailTexture);
+
+// BulletTraceManager() 0x2f0f89's SMaterial (+0x2ec): setFlag(2, false), setFlag(256, false),
+// setType(13) (0x2f1068: a changed type dirties +0x344 bit 0), setFlag(512, false), setFlag(1024, false).
+RetailBillboardMaterial retailBulletTraceMaterial();
+inline constexpr const char *retailBulletImpactPath = "./beretta_flash.bdae";
+inline constexpr std::size_t retailBulletImpactCount = 8;
+
+// WepaonAnimCallback 0x330301 (callbackData = the scene node): setVisible(false).
+void retailWepaonAnimCallback(RetailTimeline &, void *node);
+
+// BulletTraceManager::render 0x2f09c5's driver calls, recorded for the renderer: setMaterial(
+// material), setTransform(ETS_WORLD, identity), drawVertexPrimitiveList(vertices, indices, 0,
+// vertexCount, primitiveCount, EVT_STANDARD, EPT_TRIANGLES, EIT_16BIT, 0).
+struct RetailBulletTraceDraw {
+    RetailBillboardMaterial material;
+    RetailSceneMatrix world = retailSceneIdentity;
+    std::array<RetailBulletTraceVertex, 24> vertices{};
+    std::array<std::uint16_t, 24> indices{};
+    std::uint32_t vertexCount = 0, primitiveCount = 0;
+};
+
+// The scene-manager root's children the boundary adds (actor scenes go to RetailActorGraph).
+enum class RetailSessionRootChild : std::uint8_t { skyBox, sunGlowBillboard, trailMesh, bulletManager };
+
+// ---------------------------------------------------------------- the boundary
+struct RetailWorldSessionBoundaryOwners {
+    FileSystemBase &files;               // CResFileManager (the impact scenes)
+    RetailVideoDriverState &driver;      // the application video driver
+    RetailCameraManager &camera;         // the active camera (CameraManager +0x8 node)
+    RetailRandom48 &random;              // lrand48
+    RetailActorGraph &graph;             // the scene manager root
+    RetailColladaAnimatorDatabase &animators; // constructAnimator() const of the DefaultFactory database
+    const std::unique_ptr<CityAssets> &city;  // GS3DStuff::city (steps 3 / 4)
+    const std::shared_ptr<RetailPlayerObject> &playerTest; // PlayerTest::s_player (step 9)
+    std::int32_t &playerContext;         // PlayerTest +428
+    // ---- other clusters
+    RetailScriptGameWorld &scriptGameWorld; // K28
+    RetailMissionHost &missionHost;         // K30
+    RetailWantedHost &wantedWorld;          // K32
+};
+
+class RetailWorldSessionBoundary final : public RetailSessionBoundary {
+  public:
+    explicit RetailWorldSessionBoundary(const RetailWorldSessionBoundaryOwners &);
+    ~RetailWorldSessionBoundary() override;
+    RetailWorldSessionBoundary(const RetailWorldSessionBoundary &) = delete;
+    RetailWorldSessionBoundary &operator=(const RetailWorldSessionBoundary &) = delete;
+
+    // ---- steps 7 / 8
+    std::uint64_t texture(const char *path) override { return o.driver.textures.getTexture(path); }
+    RetailBillboardPoint sunPosition() override;
+    void attachSkyBox(RetailSkyBox &) override;
+    void addSunGlowBillboard() override;
+    void attachSunGlow(const RetailSunGlow &) override;
+    // ---- step 11
+    RetailScriptGameWorld &scriptGameWorld() override { return o.scriptGameWorld; }
+    RetailMissionHost &missionHost() override { return o.missionHost; }
+    std::int32_t playerContext() override;
+    // ---- step 12
+    void createTrailMesh(const RetailTrail &) override;
+    void applyFog(const RetailSessionFog &) override;
+    void applyOrientation(std::int32_t orientation3D, std::int32_t ortho) override;
+    RetailWantedHost &wantedWorld() override { return o.wantedWorld; }
+    // ---- step 13
+    void decodePreloadSound(int id) override;
+    // ---- step 12: BulletTraceManager
+    void createBulletImpacts() override;
+    RetailBulletTraceHost &bulletTraceHost() override;
+    void attachBulletManager(RetailBulletTraceManager &) override;
+
+    // ---- state views (OG-151's renderer)
+    struct SkyBoxNode {
+        const RetailSkyBox *sky = nullptr;
+        RetailSceneMatrix relative = retailSceneIdentity; // after setRotation; the root is the identity
+    };
+    struct SunGlowNode {
+        bool created = false;       // addBillboardSceneNode ran
+        const RetailSunGlow *glow = nullptr; // attachSunGlow's values
+        bool cameraChild = false;   // the active camera's addChild ran
+    };
+    const std::optional<SkyBoxNode> &skyBoxNode() const { return sky; }
+    const SunGlowNode &sunGlowNode() const { return glow; }
+    const std::vector<RetailTrailMeshNode> &trailMeshes() const { return trails; }
+    const RetailBulletTraceManager *bulletManager() const { return bullets; }
+    const RetailBillboardMaterial *bulletMaterial() const { return material ? &*material : nullptr; }
+    const std::vector<std::shared_ptr<RetailActorScene>> &bulletImpacts() const { return impacts; }
+    // The root children in addChild order (a reparented or removed child is gone); the index is
+    // into trailMeshes() for trailMesh and 0 otherwise.
+    const std::vector<std::pair<RetailSessionRootChild, std::size_t>> &rootChildren() const { return root; }
+    // The render calls recorded since the last take (BulletTraceManager::render runs once per frame
+    // in which it is registered).
+    std::vector<RetailBulletTraceDraw> takeBulletTraceDraws();
+    const std::vector<RetailBulletTraceDraw> &bulletTraceDraws() const { return draws; }
+    const RetailVideoDriverState &driver() const { return o.driver; }
+    // The step-4 sun node the city search found (NULL before the first sunPosition).
+    const CityNode *sunNode() const { return sun; }
+
+  private:
+    struct BulletHost;
+    RetailActorScene &impact(std::size_t i);
+    RetailWorldSessionBoundaryOwners o;
+    std::optional<SkyBoxNode> sky;
+    SunGlowNode glow;
+    const CityNode *sun = nullptr;
+    std::vector<RetailTrailMeshNode> trails;
+    std::optional<RetailBillboardMaterial> material;
+    std::vector<std::shared_ptr<RetailActorScene>> impacts;
+    std::vector<std::shared_ptr<RetailColladaAnimator>> impactAnimators; // each scene's first animator (or NULL)
+    std::shared_ptr<RetailActorLoadedResource> impactResource;           // one CResFileManager load
+    RetailBulletTraceManager *bullets = nullptr;
+    std::vector<std::pair<RetailSessionRootChild, std::size_t>> root;
+    std::vector<RetailBulletTraceDraw> draws;
+    std::optional<RetailBillboardMaterial> pendingMaterial; // the driver's current material (setMaterial)
+    std::unique_ptr<BulletHost> bulletHost;
+};
