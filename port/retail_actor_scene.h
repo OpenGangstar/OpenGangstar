@@ -20,6 +20,14 @@ class RetailMorphState;
 struct RetailSkinningOutput;
 struct RetailActorGraphState;
 
+// Original skin-node class built by the composing factory's createSkinNode.
+// DefaultFactory 0x29d4a5 builds CSkinnedMeshSceneNode; CCarFactory 0x309359
+// builds CustomSkinnedMeshSceneNode, which overrides only the two box getters.
+enum class RetailActorSkinNodeVariant : std::uint8_t {
+  colladaSkinned,
+  carCustomSkinned,
+};
+
 // Ordinary frame dispatch and target-retention are separate original lists.
 // onUnbind must invalidate this node's target references before they can die.
 // Callbacks may write TRS/visibility/options. Erasing animator lists during
@@ -148,10 +156,17 @@ public:
   // All supported writes preserve false; no raw matrix/hint setter exists.
   // This is a constructor/update invariant, never numeric matrix equality.
   bool absoluteIdentityHint() const { return false; }
+  // CarFactory skin nodes (0x307b01) return the skin's immediate source mesh
+  // box (ordinary raw box, or the morph's entries[0] box), never the lazy
+  // palette box, and leave the skin dirty flag untouched.
   const RetailSkinBoundingBox &boundingBox();
   // Original skin-node getter aliases its mesh box. Ordinary/container getters
   // use the distinct cached-absolute transformBoxEx and dirty0x200 contract.
+  // CarFactory skin nodes (0x307fc5) copy their local box into this node's
+  // transformed storage and transform it by the current cached absolute
+  // matrix on every call, without consulting or clearing flag0x200.
   const RetailSkinBoundingBox &transformedBoundingBox();
+  RetailActorSkinNodeVariant skinNodeVariant() const { return skinVariant; }
   // Original CSceneNode helper, including its literal return/merge behavior.
   // Calls current child getters; does not update absolute transforms.
   bool computeBoundingBox(RetailSkinBoundingBox &) const;
@@ -216,6 +231,10 @@ private:
   RetailSkinBoundingBox emptyNodeBox{{{-1, -1, -1}, {1, 1, 1}}}, transformedBox{};
   bool effectiveVisible = true, localVisible = true, inheritedVisible = true;
   bool dispatching = false, detaching = false;
+  RetailActorSkinNodeVariant skinVariant = RetailActorSkinNodeVariant::colladaSkinned;
+  // A Default skin-node getter result was already observable; this Scene can
+  // no longer be presented as having been built by CarFactory.
+  bool defaultSkinBoundsObserved = false;
   std::list<std::shared_ptr<RetailActorSceneAnimator>> animators,
       boundAnimators;
 };
@@ -240,6 +259,8 @@ public:
   bool isDeformationSource(const RetailActorSceneMesh&) const;
   // Separate CRootSceneNode+480 finalizer cache, not the root's public cube.
   const RetailSkinBoundingBox &postLoadBoundingBox() const { return postLoadBox; }
+  // Recorded by the CarFactory composition; every skin node uses it.
+  RetailActorSkinNodeVariant skinNodeVariant() const { return skinVariant; }
   const std::vector<std::unique_ptr<RetailActorSceneNode>> &nodes() const {
     return liveNodes;
   }
@@ -263,6 +284,9 @@ private:
   RetailActorSceneMesh &morphMesh(std::size_t controllerIndex);
   RetailActorSceneMesh &skinMesh(const std::string &);
   void construct();
+  // Root finalizer aggregation skips skin nodes, so only getters differ.
+  void requireUnobservedSkinNodes() const;
+  void useCarSkinNodes() noexcept;
   void bindMaterials(RetailActorSceneNode &, const CityGeometryRef &, uint32_t instanceKind);
   std::shared_ptr<const RetailActorSceneSource> decoded;
   std::shared_ptr<RetailActorLoadedResource> loaded;
@@ -271,5 +295,6 @@ private:
   std::vector<std::unique_ptr<RetailActorSceneMesh>> liveMeshes;
   std::vector<std::shared_ptr<RetailActorMaterial>> materials;
   RetailSkinBoundingBox postLoadBox{{{-1, -1, -1}, {1, 1, 1}}};
+  RetailActorSkinNodeVariant skinVariant = RetailActorSkinNodeVariant::colladaSkinned;
   RetailActorSceneNode *rootNode = nullptr;
 };

@@ -168,10 +168,29 @@ implemented, so a CarFactory composition rejects any node property naming it.
 of every vehicle). It overrides only getBoundingBox 0x307b01, which returns the
 skin's immediate source mesh box instead of the skin's lazy palette box, and
 getTransformedBoundingBox 0x307fc5, which copies that box to node+212 and
-transforms it by the absolute matrix (0x243cad). Those node getters live in
-`RetailActorSceneNode` (retail_actor_scene.*) and still have the Default
-CSkinnedMeshSceneNode behavior; CarFactory node bounds are not implemented by
-this composition and require a Scene-level factory/skin-node variant there.
+transforms it by the absolute matrix (0x243cad). A successful CarFactory
+composition records `RetailActorSkinNodeVariant::carCustomSkinned` on the
+Scene and each skin node (`RetailActorScene::useCarSkinNodes`); DefaultFactory
+Scenes keep `colladaSkinned`. The getters themselves live in
+`RetailActorSceneNode`; see ACTOR_SCENE.md. The variant is recorded only after
+the pipeline is constructed, stays after release (the original node class
+never changes), and the composition is rejected if a Default skin-node getter
+result was already observed on that Scene. The root finalizer is unaffected
+because CSceneNode aggregation skips skin-tag children.
+
+Independent original execution of the actual Custom getters through their
+vtable slots 48/52 on all 21 CarFactory scenes (both skin nodes each: 21
+through the CCarMorphingMesh, 21 direct) covers seven phases: constructed,
+stale skin position, skin update, root scale/rotation/update, the skin's own
+lazy palette getter 0x2b23b9, stale ancestor positions and root update. Each
+snapshot calls getBoundingBox once and getTransformedBoundingBox twice and
+compares returned box identity (terminal ordinary box, node storage),
+flags before/between/after, skin dirty and cached skin box, local,
+transformed, repeat and storage box bits and the absolute matrix: 294
+snapshots and 14,994 state/float words match bit for bit in Release and
+Debug. Reproduction: `port/build/reviews/OG-134/` (`OG-134-skin-bounds.py`,
+`OG-134-compare.py`), native `retail_car_factory_test --assets` `carbounds`
+lines.
 
 Independent original execution constructs each vehicle through the database
 with its factory pointer set to the real singleton, finalizes it, then runs
@@ -196,8 +215,8 @@ animator attachment is inferred from a library's presence. Existing actual
 bound-Pose transfer safeguards remain active.
 
 Default and CarFactory loaded software process composition are implemented
-here. The Vehicle damage arithmetic/controller, CarFactory node bounds,
-CGameFactory, general attached animator update, hardware
+here, including CarFactory skin-node bounds. The Vehicle damage
+arithmetic/controller, the CustomBillboardSceneNode, CGameFactory, general attached animator update, hardware
 batch deformation, GPU upload/draw and outer vehicle/actor scheduling are
 separate integration work. The caller must supply the genuine loaded handle
 and use the existing graph/pose/material owners; this module does not fabricate

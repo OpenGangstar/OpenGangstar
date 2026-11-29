@@ -102,6 +102,14 @@ void RetailActorSceneMesh::computeBoundingBox() {
   cachedBox = computeRetailSkinBounds(live, sourceSkin->jointBoundsCm);
 }
 const RetailSkinBoundingBox &RetailActorSceneNode::boundingBox() {
+  if (runtimeType == retailSceneSkinnedMeshType) {
+    if (skinVariant == RetailActorSkinNodeVariant::carCustomSkinned)
+      // CustomSkinnedMeshSceneNode 0x307b01: node+332 skin -> skin+108 source
+      // -> virtual getBoundingBox. An ordinary source returns its own box;
+      // a morph (0x2a557d) forwards to entries[0]. Skin dirty is not read.
+      return runtimeMesh->baseMesh().boundingBox();
+    defaultSkinBoundsObserved = true;
+  }
   if (runtimeMesh)
     return runtimeMesh->boundingBox();
   if (runtimeType == 0x72656164 || runtimeType == 0x6e656164)
@@ -111,8 +119,17 @@ const RetailSkinBoundingBox &RetailActorSceneNode::boundingBox() {
         "Unsupported original actor node local bounding-box type.");
 }
 const RetailSkinBoundingBox &RetailActorSceneNode::transformedBoundingBox() {
-  if (runtimeType == retailSceneSkinnedMeshType)
+  if (runtimeType == retailSceneSkinnedMeshType) {
+    if (skinVariant == RetailActorSkinNodeVariant::carCustomSkinned) {
+      // CustomSkinnedMeshSceneNode 0x307fc5: virtual local box, copied into
+      // node+212, then transformBoxEx 0x243cad in place by the cached
+      // absolute matrix (node+36). No flag0x200 test/clear, no update.
+      transformedBox = boundingBox();
+      transformedBox = retailSceneTransformBoxEx(cachedAbsolute, transformedBox);
+      return transformedBox;
+    }
     return boundingBox();
+  }
   if (flags & 0x200) {
     transformedBox = retailSceneTransformBoxEx(cachedAbsolute, boundingBox());
     flags &= ~0x200u;
@@ -519,6 +536,19 @@ void RetailActorScene::bindMaterials(RetailActorSceneNode &node,
   }
 }
 
+void RetailActorScene::requireUnobservedSkinNodes() const {
+  // The original class is fixed at createSkinNode. A Default getter result
+  // that was already observable cannot be reinterpreted as CarFactory output.
+  for (const auto &node : liveNodes)
+    if (node->runtimeType == retailSceneSkinnedMeshType && node->defaultSkinBoundsObserved)
+      throw std::logic_error("Scene skin-node bounds were already observed as DefaultFactory nodes.");
+}
+void RetailActorScene::useCarSkinNodes() noexcept {
+  for (const auto &node : liveNodes)
+    if (node->runtimeType == retailSceneSkinnedMeshType)
+      node->skinVariant = RetailActorSkinNodeVariant::carCustomSkinned;
+  skinVariant = RetailActorSkinNodeVariant::carCustomSkinned;
+}
 RetailActorScene::RetailActorScene(
     std::shared_ptr<const RetailActorSceneSource> source)
     : decoded(std::move(source)) {

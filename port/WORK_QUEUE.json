@@ -29,10 +29,10 @@
       "slot": 2,
       "agent": "claude-worker-2",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-134",
+      "assignment": "OG-116",
       "status": "IN_PROGRESS",
-      "baseline": "807e3cd",
-      "last_assignment": "OG-107"
+      "baseline": "da7e0f0",
+      "last_assignment": "OG-134"
     },
     {
       "slot": 3,
@@ -4756,7 +4756,7 @@
         "OG-106"
       ],
       "blockers": [],
-      "baseline": "pending",
+      "baseline": "da7e0f0",
       "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
@@ -4986,8 +4986,8 @@
         "OG-106"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "da7e0f0",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5503,11 +5503,17 @@
       ],
       "blockers": [],
       "baseline": "807e3cd",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Original/native bbox comparison all 21 vehicles",
         "x64 R+D CTest"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-134/OG-134.patch",
+        "review": "Orchestrator 2026-11-29: 0x307b01 (node+332 skin, skin+0x6c source, vcall +0xc) and 0x307fc5 (+0xd4 storage) re-checked; root Release+Debug 59/59, 0 warnings; car factory --assets 21 vehicles and deformation tests pass.",
+        "comparison": "42 skin nodes, 294 snapshots, 14994 words exact both configs; OG-107 compare still exact.",
+        "limitations": "CustomBillboardSceneNode still rejected (no retail use)."
+      }
     }
   ],
   "orchestrator_resources": [

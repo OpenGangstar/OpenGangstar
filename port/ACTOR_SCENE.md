@@ -241,5 +241,34 @@ host composition remain separate work. The existing clock/catalogue/verified
 pose components compose through real live references and original body/frame
 ordering; this owner does not duplicate them or claim a complete scene host.
 
+## CarFactory skin-node variant
+
+The composing factory's createSkinNode fixes each skin node's class. Default
+0x29d4a5 builds CSkinnedMeshSceneNode; CCarFactory 0x309359 builds
+CustomSkinnedMeshSceneNode, which overrides only two getters. The Scene and
+every skin node carry `RetailActorSkinNodeVariant`; it starts
+`colladaSkinned` and becomes `carCustomSkinned` only when
+`RetailActorDeformationPipeline::create(scene, carFactory)` succeeds as the
+Scene's first composition. It is permanent. The composition is rejected,
+recording nothing, if a Default skin-node getter result was already observed.
+
+- `boundingBox()` (0x307b01) reads node+332 skin, skin+108 immediate source,
+  and calls its getBoundingBox. An ordinary source returns its +0x2c box; the
+  morph's 0x2a557d forwards to entries[0]. Natively this returns the same
+  terminal ordinary resource box reference. It never calls the skin's lazy
+  palette getter, so the shared skin dirty flag and cached skin box stay
+  unchanged.
+- `transformedBoundingBox()` (0x307fc5) calls that virtual local getter,
+  copies the box into the node's transformed storage (node+212), then calls
+  transformBoxEx 0x243cad in place with the cached absolute matrix (node+36).
+  The Ex routine copies its input before writing, so the in-place call is the
+  ordinary Ex result. Unlike 0x272b05 it neither tests nor clears flag0x200 and
+  recomputes on every call, so overwritten storage is replaced. Like 0x272b05
+  it never updates relative/absolute transforms, so stale TRS stays visible.
+
+Original execution of these getters on all 42 skin nodes of the 21 CarFactory
+vehicles matches native bit for bit; see ACTOR_DEFORMATION.md. Default scenes,
+including both Players, keep the mesh-aliasing CSkinnedMeshSceneNode getters.
+
 Release/Debug builds, full CTest and retail audit results are recorded in the
 submission report. No manual gameplay or mission progression was used.

@@ -116,6 +116,114 @@ void contracts() {
   require(Pipeline::create(flagged)->factory() == RetailColladaFactory::defaultFactory,"Default factory has no billboard override");
 }
 
+RetailActorSceneNode& skinNode(RetailActorScene& scene, const RetailActorSceneMesh& mesh) {
+  for (const auto& node : scene.nodes())
+    if (node->type() == retailSceneSkinnedMeshType && node->mesh() == &mesh) return *node;
+  throw std::runtime_error("Actual skin node is missing.");
+}
+// CustomSkinnedMeshSceneNode getters 0x307b01/0x307fc5 versus Default
+// CSkinnedMeshSceneNode on the same fixture.
+void skinNodeContracts() {
+  auto source = fixture();
+  using Box = RetailSkinBoundingBox;
+  auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+  auto& skin = bodySkin(*scene); auto& node = skinNode(*scene,skin);
+  auto& ordinary = skin.baseMesh().baseMesh();
+  require(scene->skinNodeVariant() == RetailActorSkinNodeVariant::colladaSkinned &&
+          node.skinNodeVariant() == RetailActorSkinNodeVariant::colladaSkinned,"Scene starts with Default skin nodes");
+  auto pipeline = Pipeline::create(scene,car);
+  require(scene->skinNodeVariant() == RetailActorSkinNodeVariant::carCustomSkinned &&
+          node.skinNodeVariant() == RetailActorSkinNodeVariant::carCustomSkinned,"CarFactory records CustomSkinnedMeshSceneNode");
+  const Box raw{{{-1,-2,-3},{4,5,6}}};
+  const auto flags = node.transformFlags();
+  require(skin.skinCacheDirty() && &node.boundingBox() == &ordinary.cachedBoundingBox() && node.boundingBox() == raw &&
+          skin.skinCacheDirty(),"Car local box is the morph entries[0] box; lazy palette box untouched");
+  const auto* storage = &node.transformedBoundingBox();
+  require(*storage == raw && storage != &node.boundingBox() && &node.transformedBoundingBox() == storage &&
+          node.transformFlags() == flags && skin.skinCacheDirty(),"Car transformed box is node storage; no flag/dirty change");
+  node.setPosition({10,20,30});
+  require(node.transformedBoundingBox() == raw,"Stale cached absolute is used without update");
+  node.updateAbsolutePosition(false);
+  const Box moved{{{9,18,27},{14,25,36}}};
+  require(node.transformFlags() & 0x200,"Update sets 0x200");
+  require(node.transformedBoundingBox() == moved && (node.transformFlags() & 0x200),"Every call transforms; 0x200 neither read nor cleared");
+  const_cast<Box&>(*storage) = raw;
+  require(node.transformedBoundingBox() == moved,"Storage is recomputed on every call");
+  const auto dynamic = skin.boundingBox();
+  require(!skin.skinCacheDirty() && dynamic != raw && node.boundingBox() == raw &&
+          node.transformedBoundingBox() == moved,"Lazy palette box never reaches the car node getters");
+  pipeline.reset();
+  require(node.skinNodeVariant() == RetailActorSkinNodeVariant::carCustomSkinned &&
+          node.transformedBoundingBox() == moved,"Original node class survives composition release");
+  // DefaultFactory: unchanged skin-node aliasing of the lazy mesh box.
+  auto plain = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+  auto plainPipeline = Pipeline::create(plain);
+  auto& plainSkin = bodySkin(*plain); auto& plainNode = skinNode(*plain,plainSkin);
+  require(plain->skinNodeVariant() == RetailActorSkinNodeVariant::colladaSkinned &&
+          &plainNode.boundingBox() == &plainSkin.boundingBox() && &plainNode.transformedBoundingBox() == &plainSkin.boundingBox() &&
+          !plainSkin.skinCacheDirty(),"Default skin node keeps lazy palette getter");
+  // A Default getter result already observed cannot become CarFactory output.
+  auto observed = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+  skinNode(*observed,bodySkin(*observed)).transformedBoundingBox();
+  rejects([&]{Pipeline::create(observed,car);});
+  require(observed->skinNodeVariant() == RetailActorSkinNodeVariant::colladaSkinned &&
+          Pipeline::create(observed)->factory() == RetailColladaFactory::defaultFactory,"Rejected car composition records nothing");
+}
+
+void boxWords(const RetailSkinBoundingBox& box) {
+  std::cout << "[[" << bits(box[0][0]) << ',' << bits(box[0][1]) << ',' << bits(box[0][2]) << "],["
+            << bits(box[1][0]) << ',' << bits(box[1][1]) << ',' << bits(box[1][2]) << "]]";
+}
+// Same phase script as port/build/reviews/OG-134/OG-134-skin-bounds.py.
+void carSkinBounds(const std::shared_ptr<RetailActorLoadedResource>& loadedTemplate, const std::string& name) {
+  auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(loadedTemplate->source()));
+  auto pipeline = Pipeline::create(scene,car);
+  std::vector<RetailActorSceneNode*> nodes;
+  for (const auto& node : scene->nodes()) if (node->type() == retailSceneSkinnedMeshType) nodes.push_back(node.get());
+  require(nodes.size() == 2,"Every vehicle has two CustomSkinnedMeshSceneNodes");
+  bool comma = false;
+  std::cout << "carbounds {\"model\":" << std::quoted(name) << ",\"phases\":[";
+  const auto record = [&](const char* phase) {
+    for (std::size_t index = 0; index < nodes.size(); ++index) {
+      auto& node = *nodes[index]; auto& skin = *node.mesh();
+      const bool morph = bool(skin.baseMesh().morphRuntime());
+      const auto& terminal = morph ? skin.baseMesh().baseMesh() : skin.baseMesh();
+      const auto before = node.transformFlags(); const bool dirtyBefore = skin.skinCacheDirty();
+      const auto skinBefore = skin.cachedBoundingBox();
+      const auto& local = node.boundingBox(); const auto localBox = local;
+      const auto& first = node.transformedBoundingBox(); const auto firstBox = first; const auto middle = node.transformFlags();
+      const auto& second = node.transformedBoundingBox(); const auto secondBox = second;
+      std::cout << (comma ? "," : "") << "{\"phase\":" << std::quoted(phase) << ",\"node\":" << index
+                << ",\"uid\":" << std::quoted(node.uid()) << ",\"source\":\"" << (morph ? "morph" : "ordinary") << '"'
+                << ",\"localIsTerminalBox\":" << (&local == &terminal.cachedBoundingBox())
+                << ",\"transformedIsNodeStorage\":" << (&first == &second && &first != &local)
+                << ",\"flagsBefore\":" << before << ",\"flagsBetween\":" << middle << ",\"flagsAfter\":" << node.transformFlags()
+                << ",\"dirtyBefore\":" << dirtyBefore << ",\"dirtyAfter\":" << skin.skinCacheDirty()
+                << ",\"skinBoxUnchanged\":" << (skinBefore == skin.cachedBoundingBox()) << ",\"skinBox\":";
+      boxWords(skin.cachedBoundingBox());
+      std::cout << ",\"local\":"; boxWords(localBox);
+      std::cout << ",\"transformed\":"; boxWords(firstBox);
+      std::cout << ",\"repeat\":"; boxWords(secondBox);
+      std::cout << ",\"storage\":"; boxWords(second);
+      std::cout << ",\"absolute\":[";
+      for (std::size_t i = 0; i < 16; ++i) std::cout << (i ? "," : "") << bits(node.absolute()[i]);
+      std::cout << "]}";
+      comma = true;
+    }
+  };
+  record("constructed");
+  nodes[0]->setPosition({100,200,300}); record("skin-position-stale");
+  nodes[0]->updateAbsolutePosition(false); record("skin-update");
+  auto& root = scene->root();
+  root.setScale({-2,.75f,1.5f}); root.setRotation({.2f,.3f,.4f,.5f});
+  root.updateAbsolutePosition(true); record("root-scale-rotation-update");
+  for (auto* node : nodes) node->mesh()->boundingBox(); // Actual lazy palette box getter.
+  record("skin-lazy-palette-box");
+  root.setPosition({-31,11,17}); nodes[1]->parent()->setPosition({.5f,-.25f,3}); record("ancestors-stale");
+  root.updateAbsolutePosition(true); record("root-update");
+  std::cout << "]}\n";
+}
+
 void streamWords(const RetailDeformationView& view, bool normal) {
   const auto data = view.streams(); const auto& stream = normal ? data.currentNormals : data.currentPositions;
   std::cout << '[';
@@ -246,6 +354,7 @@ void actualAssets(const std::filesystem::path& directory) {
     std::cout << "]}\n";
     pipeline.reset();
     carPhases(loaded,model.substr(model.find_last_of('/') + 1));
+    carSkinBounds(loaded,model.substr(model.find_last_of('/') + 1));
   }
   require(models.size() == 21,"All supplied CarFactory vehicle models accounted for");
 }
@@ -253,6 +362,7 @@ void actualAssets(const std::filesystem::path& directory) {
 int main(int argc, char** argv) {
   try {
     contracts();
+    skinNodeContracts();
     if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
     std::cout << "CarFactory deformation composition checks passed.\n"; return 0;
   } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

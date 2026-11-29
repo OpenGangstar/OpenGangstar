@@ -51,9 +51,14 @@ RetailActorDeformationPipeline::create(std::shared_ptr<RetailActorScene> scene,
     for (const auto& node : scene->source().model.nodes)
       if (namesBillboard(node.userProperties))
         throw std::invalid_argument("CarFactory billboard node construction is not implemented.");
+    scene->requireUnobservedSkinNodes();
   }
   auto result = std::shared_ptr<RetailActorDeformationPipeline>(
       new RetailActorDeformationPipeline(scene, factory));
+  // CCarFactory::createSkinNode 0x309359 builds CustomSkinnedMeshSceneNode
+  // for every skin node. Recorded only once the composition exists; it stays
+  // after release because the original node class never changes.
+  if (factory == RetailColladaFactory::carFactory) scene->useCarSkinNodes();
   scene->activeDeformation = result;
   return result;
 }
