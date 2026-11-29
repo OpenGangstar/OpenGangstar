@@ -147,8 +147,8 @@ void sampleAndSave() override { save.sampleAndSave(); }   // result ignored, as 
 ```
 
 `source` is the production `RetailSaveSource`. For each method it reads the
-player, script, achievement and flag state. Until combat has an owner, it
-also reads weapons and ammo through its own host. `RetailAchievementState`
+player, script, achievement and flag state. Weapons, ammo and the weapon
+limit come from `RetailWeaponSaveSource` (OG-153, see below). `RetailAchievementState`
 supplies `stat`/`statCount` and `completed`/`achievementCount`. The write
 goes to `<save dir>/Gangstar2.sav`, which is the original's
 `GetDefaultFilename`. It replaces any imported retail save there, as the
@@ -248,3 +248,27 @@ test.
 - **Volumes.** Preference volumes whose `100.0f * v` is outside the int32
   range are refused. The original's `__aeabi_f2iz` result there is not
   reproduced.
+
+## Weapon blocks 2, 3 and 13 (OG-153)
+
+`RetailWeaponSaveSource` / `RetailWeaponSaveTarget` (retail_weapon_manager.h) implement the
+weapon methods of `RetailSaveSource` / `RetailSaveTarget` as `final` over the native
+`RetailWeaponManager`, so `SampleAndSave` can be bound by deriving from them:
+
+| Block | SampleAndSave reads | LoadAndApply calls |
+|-------|---------------------|--------------------|
+| 3 Ammo | `getAmmo(type, context)` (1 for a nonpositive count when ammo is unlimited) | `setAmmo(type, count, context)` (unlimited keeps a higher count; type 6 never written) |
+| 2 Weapon | `getWeaponInList(id, context)`: `isLocked`, `getClip`, `getClipSize` | `getWeaponInList`, `setClip`, `setClipSize`, `unlock` when saved unlocked |
+| 13 Int | `getWeaponLimitedTo(-1)` (the current context) | `limitToWeapon(value, -1)` |
+
+LoadAndApply first calls `lockAllWeapons` (weapons 1..9 locked with their achievement record,
+the context's ammo zeroed, the remembered weapon cleared, the selector hidden). The manager must be
+initialized. The deriving target's `switchContext` must store the Player context word that the
+manager borrows, because block 13 follows block 12. Nothing is bound in vulkan.cpp.
+
+Evidence: `port/build/reviews/OG-153/og153_save.py` runs the original SaveGame text of the
+OG-127 harness with the weapon callees made real (WeaponManager.cpp text and the Weapon
+getters, setters, lock and unlock over an original manager and twenty Weapon objects). There are
+120 sampled states (byte digests) and 222 loads of those files onto other states (the weapon,
+ammo, index and context state plus the ordered recordWeapon/toggleWeaponSelector calls). All 342
+match `retail_weapon_manager_test` (family 3).

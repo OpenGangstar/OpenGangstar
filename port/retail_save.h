@@ -113,8 +113,8 @@ struct RetailSaveWeaponState {
     int32_t clipSize = 0; // Weapon::getClipSize 0x33035d
 };
 
-// Everything SaveGame::SampleAndSave 0x344821 reads, in its order of first use. Weapons and ammo
-// belong to the combat code, which has no native WeaponManager yet: the host supplies them.
+// Everything SaveGame::SampleAndSave 0x344821 reads, in its order of first use. Weapons, ammo and the limit
+// are RetailWeaponSaveSource's (retail_weapon_manager.h) over the native RetailWeaponManager.
 class RetailSaveSource {
 public:
     virtual ~RetailSaveSource() = default;

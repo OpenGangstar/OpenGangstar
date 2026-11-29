@@ -36,7 +36,7 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-153",
+      "assignment": "OG-158",
       "status": "IN_PROGRESS",
       "baseline": "948a7f3"
     }
@@ -6139,7 +6139,13 @@
       ],
       "blockers": [],
       "baseline": "948a7f3",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-153/OG-153-full.patch (base 948a7f3)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (158/158); root Release+Debug 108/108; orchestrator fixed one new C4805 bool/int comparison in tests/retail_weapon_manager.cpp:1134 (explicit int32 casts) restoring 0 warnings; smoke exit0.",
+        "evidence": "7811 matched + 908 refusals vs unicorn: Weapon functions 6165, Weapon::Load 876, inventory sequences 398 (6820 ops), save blocks 2/3/13 342, retail creation 30; 3 mutations -> 194 failures.",
+        "limitations": "Weapon flag word +0x58 starts 0 (original uninitialized); NULL/OOB/div-zero throw RetailWeaponError; test-only setters; scene/sound/HUD/Rocket::launch/PlayBulletTrace host-bound; not wired in production; busted keepWeaponsCost/richAsCroesus available but unbound."
+      }
     },
     {
       "id": "OG-155",
@@ -6196,11 +6202,9 @@
         "OG-140",
         "OG-153"
       ],
-      "blockers": [
-        "OG-153 WeaponManager in progress."
-      ],
-      "baseline": null,
-      "status": "BLOCKED"
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-159",

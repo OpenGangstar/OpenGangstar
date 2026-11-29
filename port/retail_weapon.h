@@ -28,6 +28,8 @@ public:
   void setAmmo(std::int32_t type, std::int32_t count,
                std::int32_t context = anyContext);
   bool unlimited() const { return unlimitedPolicy; }
+  // The borrowed Player context word (PlayerTest+0x1ac) every context = -1 lookup reads.
+  std::int32_t playerContextWord() const { return playerContext; }
   void setUnlimited(bool value) { unlimitedPolicy = value; }
   // The sole actual store for later original producer/restore composition.
   // Exposing it does not implement those producers or save restoration.

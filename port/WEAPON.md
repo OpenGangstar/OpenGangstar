@@ -96,8 +96,114 @@ shootProjectile, reloadRocket, the scene nodes, flags4 and the metatype required
 effects that firing produces (Rocket flight and explosion, Explosion::applyExplosionDamage,
 BulletTraceManager) are ported in `retail_weapon_effects.h/.cpp`; see COMBAT.md.
 
-This is not a full Weapon/manager, firing or actor host. Projectile ownership
-and `reloadRocket` object creation, shooting/readiness, lock/achievement/HUD
-effects, scene attachment, sound playback composition and inventory/save
-restoration remain separate genuine implementation dependencies. No manual
-gameplay or mission progression is used for validation.
+OG-153 (below) adds the Weapon game object and the complete WeaponManager over these two stores.
+Projectile ownership beyond the Rocket handle, scene attachment, sound playback and the
+production bindings remain host interfaces. No manual gameplay or mission progression is used for
+validation.
+
+## Weapon game object and WeaponManager (OG-153)
+
+`retail_weapon_manager.h/.cpp` ports the rest of Weapon.cpp and all of WeaponManager.cpp, plus
+the PlayerTest weapon/cash accessors and `CHudManager::switchWeapon()` / `switchWeapon(int)`.
+The scalar record and the clip are still the `RetailWeapon` above, and the reserve ammunition and
+unlimited policy are still `RetailWeaponAmmo`. There is no second copy of either.
+
+| Original | Native |
+| --- | --- |
+| `Weapon(int)` 0x330549, `Load` 0x330665, `loadWeaponFlash` 0x3305c9, `~Weapon` 0x3304f1 | `RetailWeaponState` (ctor, `load`, `release`), `RetailWeaponObject` |
+| `show`/`hide`/`lock`/`unlock`/`reloadRocket`/`drawMuzzleFlash`/`isReady`/`playDrySound`/`playReloadSound`/`playShootSound`/`reload` | `RetailWeaponState` members of the same names |
+| `shoot` 0x331021, `shootProjectile` 0x330fc5, `shootProjectileFromCar` 0x330e49, `shootFromCar` 0x330f49, `snipe` 0x330efd, `photo` 0x330ecd | same |
+| WarmUp | the Weapon vtable keeps `LevelObject::WarmUp` 0x3167dd (empty), so `RetailWeaponObject` inherits it |
+| WeaponManager ctor 0x331285, `init` 0x3312cd, `clean` 0x3311e9, `createWeapon` 0x33172d, `addWeapon`, `unlockWeapon`, `getAmmo`/`setAmmo`, `getWeaponInList`, `getCurrentWeapon`, `limitToWeapon`/`getWeaponLimitedTo`, `lockAllWeapons`/`unlockAllWeapons`, `setWeapon`/`setLHWeapon`/`setRHWeapon`, `swapWeapon()`/`(int)`, `nextWeapon`, `isWeaponUsable`(`FromVehicle`), `getKeepWeaponsWhenBustedCost` 0x331a09 | `RetailWeaponManager` |
+| `CHudManager::switchWeapon()` 0x3238ad / `(int)` 0x323d19 | `retailHudSwitchWeapon` |
+| `PlayerTest::richAsCroesus` 0x300ddd, `isRichAsCroesus` 0x300de5, `setCash` 0x300ded, `lockSwitchWeapon`/`unlockSwitchWeapon`, `switchWeapon(bool)` 0x3016b5 | `RetailPlayerWeaponState` and the `retailPlayer*` functions |
+
+Every other callee is a required interface with its original address and no default:
+`RetailWeaponHost` (timer, sound, achievements, HUD selector, `Rocket::launch`, `PlayBulletTrace`,
+the scene-node and timeline calls, Collada construction), `RetailWeaponObjects`
+(`CreateGameObjectFromMetatype`, `AddGameObjectOfType`, `delete`), `RetailWeaponManagerHost`
+(PlayerTest flags240, vehicle, context armor, the player scene nodes), `RetailWeaponHud`
+(`AnimatedButton::setWeaponAnim`, `Ammo::setWeapon`) and `RetailPlayerWeaponHost`.
+`RetailWeaponGameObjects` is the production `RetailWeaponObjects` over the canonical
+`RetailGameObjectManager`, and `retailCreateWeaponObject` is the `RetailGameObjectFactory::createWeapon`
+body: `new Weapon(4)`, then `Weapon::Load`. `RetailWeaponObject::combat()` is the OG-143
+`RetailCombatWeaponBinding`, and its `RetailWeaponCombatHost` calls are bound to the ported
+`isReady`, `shoot`, `shootProjectile` and `reloadRocket`.
+
+Rules taken from the disassembly:
+
+* createWeapon and init map types 0..9 to metatypes 50, 8, 41, 0, 128, 155, 42, 123, 130, 11.
+  init does not hide the weapons or count them by type. createWeapon of a type outside 0..9 makes
+  no object and then dereferences NULL in `AddGameObjectOfType`.
+* `isWeaponUsableFromVehicle` is true for types 1..6 and false for 0, 7, 8 and 9. A type outside
+  0..9 (unsigned) returns the manager pointer in r0, which callers read as true.
+* `nextWeapon`: a limit below 10 (unsigned) wins and remembers the current weapon. Otherwise the
+  remembered weapon is used when it is present, unlocked and usable. Otherwise the list is walked
+  `(current + 1) % 10`, and `count` usable weapons are taken in at most 10 failed steps.
+* `getKeepWeaponsWhenBustedCost` walks `MenuManager::s_WeaponShopData` (8 records of 20 bytes:
+  the price, then category in the low halfword and index in the high halfword). An unlocked
+  category-163 weapon costs `price*10*q/100`, where q is 2 for the pistol or Uzi when its pair
+  (2 or 6) is unlocked too. The vest (category 73, index 1) costs `price*10*armor/20000` for
+  positive armor of the current context. The products wrap and the divisions truncate.
+  `retailWeaponShopData` is the retail table, read from the library's .data.
+* `Weapon::Load` keeps flag bits 1 and 3. It loads the muzzle flash only when the weapon has a
+  scene, builds the second gun only for a double weapon, and stops both scenes' timelines at their
+  end. It ends with `delete[] LevelObject+28`, so `RetailWeaponObject::name()` is NULL after Load.
+* `isReady` divides `1000 / frequency` signed and compares the elapsed time unsigned. With an empty
+  clip it plays the dry sound when the dry period has passed. `shoot` alternates the two guns of a
+  type-2 weapon with flag bit 1, and type 6 fires both. Every shot then stamps the time and plays
+  its sound. Types 3, 5 and 6 alternate their shot sound with flag bit 3.
+
+## Native adaptations (checked)
+
+* An original NULL dereference, an index outside a 10-entry list, a context outside 0..1 or -1, and
+  `__aeabi_idiv` by zero throw `RetailWeaponError`. Every such refusal that the oracle generated is
+  replayed and must also throw natively.
+* `Weapon(int)` leaves flag word +0x58 unwritten (heap bytes), and Load sets only bits 0 and 2. The
+  port starts the word at 0, so the first type-2 shot uses the first gun and the first type-3/5/6
+  shot sound is the "set" one. The oracle covers both values of bits 1 and 3.
+* Never-written timeline fields (+0x68, +0x74) are `nullopt`. `drawMuzzleFlash` with a muzzle and
+  no timeline written throws.
+* `RetailWeaponState::reload` uses the canonical `RetailWeaponAmmo`. The original reaches the
+  manager's arrays, which are NULL before `init`. The manager's own `getAmmo`/`setAmmo` refuse
+  before init.
+* `RetailWeaponManager::createWeapon` is a member (the original is static over `s_gom`).
+
+## Evidence (OG-153)
+
+The oracle scripts are in `port/build/reviews/OG-153/` (`og153_oracle.py`, `og153_save.py`,
+`og153_gen.py`, `og153_gen_save.py`, with copies of the OG-114 and OG-127 bases). They run the
+original text listed above under unicorn. Every other callee is a recording endpoint, and any other
+PC or NULL-page access fails the case. `tests/retail_weapon_manager_original.inc` holds only the
+int32 case inputs and FNV-1a 64 digests of the token trace and the final state.
+`retail_weapon_manager_test` replays every case natively with the same endpoints.
+
+| Family | Original code executed | Matched | Refusals matched |
+| --- | --- | ---: | ---: |
+| 0 Weapon functions | isReady (frequencies, signed/unsigned time, dry sound), shoot, shootFromCar, snipe, shootProjectile, shootProjectileFromCar, reloadRocket, the three sounds, lock/unlock/show/hide and the predicates, photo, ~Weapon, over types -1..10, flag bits, clips and node sets | 6,165 | 703 |
+| 1 Weapon::Load (after a real Weapon(4)) | scene/no scene, flags4, flash dummy, NULL flash, animator lists with and without a controller, double and two-handed, the second gun and its flash | 876 | 24 |
+| 2 Sequences | init, createWeapon, getAmmo/setAmmo, unlockWeapon, lockAll/unlockAll, limits, nextWeapon, swapWeapon, setLH/RH, isWeaponUsable(FromVehicle), getKeepWeaponsWhenBustedCost, addWeapon, clean; CHudManager::switchWeapon both; PlayerTest switchWeapon/lock/unlock/richAsCroesus/isRichAsCroesus/setCash; reload and shoot accounting with time advancing (6,820 operations, state compared after each) | 398 | 181 |
+| 3 SaveGame blocks 2/3/13 | SampleAndSave and LoadAndApply with the real WeaponManager | 342 | 0 |
+| 4 Retail creation (`--assets`) | the 10 retail weapon records (metatypes 50, 8, 41, 0, 128, 155, 42, 123, 130, 11) through Weapon::Load and createWeapon, in 3 scene configurations, against the native GameObjectManager over the retail catalogue | 30 | 0 |
+| **Total** | | **7,811** | **908** |
+
+A refusal is an original NULL dereference (for example `shoot` of a weapon without a muzzle flash,
+or `unlockAllWeapons` over a NULL entry) or `__aeabi_idiv` by zero. The native replay must throw
+for each of them.
+
+Mutation checks failed the replay: the vest divisor 20000 -> 2000, reload sound 257 -> 256 and the `nextWeapon` step `% 10` -> `% 9` together gave 194 failures.
+
+## Save binding (blocks 2, 3, 13)
+
+`RetailWeaponSaveSource` and `RetailWeaponSaveTarget` implement the weapon methods of
+`RetailSaveSource` / `RetailSaveTarget` as `final` over a `RetailWeaponManager`. The deriving
+production class supplies the rest:
+
+* Source: `ammo(type, context)` = `getAmmo`, `weapon(id, context)` = `getWeaponInList` then
+  `isLocked`/`getClip`/`getClipSize`, `weaponLimit()` = `getWeaponLimitedTo(-1)`.
+* Target: `lockAllWeapons`, `restoreWeapon` (`getWeaponInList(id, context)`, `setClip`,
+  `setClipSize`, then `unlock` when the block is unlocked), `setAmmo(type, count, context)` and
+  `limitToWeapon(id)` = `limitToWeapon(id, -1)`.
+* The manager must be initialized before a sample or a load. The target's `switchContext` must
+  store the Player context word that the manager's `RetailWeaponAmmo` borrows, because block 13
+  resolves context -1 after block 12. Nothing is bound in vulkan.cpp yet.
