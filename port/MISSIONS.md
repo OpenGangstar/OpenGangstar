@@ -60,6 +60,19 @@ callee. There are no default implementations.
   the per-condition test `update()` applies, without `update()`'s
   clear-on-failure. `missionClearConditions` runs `Mission::clearConditions`,
   whose in-order deletes clear the list.
+- **DriveWell slot kind (OG-166)**: `RetailMissionCondition` has a sixth kind,
+  `RetailDriveWellSlot` (retail_mission.h). It holds the OG-120 port
+  `RetailMissionConditionDriveWell` (retail_side_mission.h, SIDE_MISSIONS.md);
+  nothing of it is reimplemented. Script opcode 72 constructs it on the
+  player's vehicle and registers it through `retailMissionRegisterCondition`
+  with cause -1 (its vtable 0x4ace60 keeps `IMissionCondition::cause` 0x336a6d).
+  The slot's `evaluate` is `MissionConditionDriveWell::evaluate` 0x336e11, its
+  `delete` (`RetailMissionConditions::destroy`, run by
+  `RetailMissionConditionSlots::remove` and by `clear`) is the destructor
+  0x337311, and its `draw` 0x336dc1 is empty. While the spy gauge is shown the
+  slot presents `Gauge::setPercentage`'s value as `spyGauge`, which is
+  `CityRender::spyGauge`. SIDE_MISSIONS.md "Production binding" lists every
+  host method's owner.
 - **Checkpoint::Load**: `retailCheckpointLoad(record)` takes the
   `RetailCheckpointRecord` that the OG-116 `Structs::Checkpoint::Read` 0x315585
   reader produced (`RetailGameObjectManager::loadGameObject`). It is a template
@@ -359,6 +372,14 @@ pieces are in `retail_mission_production.h/.cpp`, which
     - the 20 route resets (`clearCityMissionConditions`).
   - Both helpers throw `RetailMissionError` if the Mission count and the list
     ever disagree. No production site edits the list directly.
+  - OG-166: the Script VM's opcode 72 (DriveWell) registers a
+    `RetailDriveWellSlot` through the same helper. It needs
+    `RetailTravelHooks::driveWellVehicle` (the genuine RetailVehicle) and
+    `RetailMissionHooks::wanted`. No production site binds the first yet,
+    because the production cars are `CityVehiclePose`, not RetailVehicle
+    instances. Opcode 72 is then reported as `unbound host:
+    MissionConditionDriveWell(Vehicle*) 0x00337151 ...`, not as a
+    RetailMissionError.
   - `bindMissionLifecycle` binds `mission`, `missionHost` and `conditions`
     together. The six Script VM sites that bound only `conditions` now bind
     the Mission as well:

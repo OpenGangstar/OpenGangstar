@@ -1,6 +1,7 @@
 #pragma once
 
 #include "city_assets.h"
+#include "retail_side_mission.h"
 #include "retail_wanted.h"
 
 #include <array>
@@ -16,6 +17,7 @@
 
 enum class RetailScriptState { locked, frozen, active, waitingForChild };
 class RetailMissionConditions;
+class RetailDriveWellVehicle;
 struct SaveBlock;
 
 struct RetailEscapePositions {
@@ -102,6 +104,10 @@ struct RetailTravelHooks {
     RetailMissionTextState* missionText = nullptr;  // the one Mission's message/objective state
     RetailPlayerScriptState* player = nullptr;      // the one PlayerTest's +312/+368
     std::function<bool(std::string_view)> vehicleExploding; // Vehicle +421 (set by Vehicle::explode 0x3130a1)
+    // OG-166: the genuine Vehicle object behind a script vehicle name, for the MissionConditionDriveWell
+    // of Script opcode 72 (RetailDriveWellVehicleOf<RetailVehicle>); null when the named vehicle is not
+    // a RetailVehicle instance. The object must outlive the Mission condition slot that reads it.
+    std::function<RetailDriveWellVehicle*(std::string_view)> driveWellVehicle;
 };
 
 enum class RetailCinematicPhase {
@@ -230,6 +236,9 @@ struct RetailMissionHooks {
     // run the ported Mission; startMission/finishMission/showObjective then only present it.
     RetailMission* mission = nullptr;
     RetailMissionHost* missionHost = nullptr;
+    // OG-166: where a MissionConditionDriveWell registered in this call prints evaluate's penalty log
+    // (printf of retailDriveWellLog); empty prints to stdout. The slot keeps a copy.
+    std::function<void(int32_t kind, double value)> driveWellLog;
     // OG-121: the one wanted-level owner. When set, the Script VM's WantedLevelManager calls
     // (+8 load/store, _processWantedLevel, store/reset/lock/unlock/restore) reach its manager and
     // `wantedLevel` is not used.
@@ -435,6 +444,82 @@ struct RetailStayBetween {
     std::optional<float> gauge(const std::array<float, 3>& position, const std::array<float, 3>& target) const;
 };
 
+// ---- OG-166: MissionConditionDriveWell as a Mission condition slot kind (SIDE_MISSIONS.md) ----
+
+// The Vehicle state MissionConditionDriveWell (ctor 0x337151, evaluate 0x336e11) reads and stores on
+// the Vehicle* the ctor received (Script opcode 72: PlayerTest::getVehicle). Its owner is the ported
+// Vehicle, RetailVehicle (retail_vehicle.h); RetailDriveWellVehicleOf adapts one.
+class RetailDriveWellVehicle {
+public:
+    virtual ~RetailDriveWellVehicle() = default;
+    virtual int32_t health() = 0;                    // Vehicle::getHealth (vt+0x50) 0x307b69: the health field
+    virtual uint8_t flags511() = 0;                  // Vehicle +511 (bit 2: a pedestrian was run over)
+    virtual void setFlags511(uint8_t value) = 0;     // Vehicle +511 store (evaluate clears bit 2)
+    virtual float speedKmh() = 0;                    // Vehicle::GetSpeed (vt+0x58) 0x307ba5
+    virtual std::array<bool, 4> wheelContacts() = 0; // Vehicle +506..+509
+    virtual float skid() = 0;                        // Vehicle +648
+};
+
+// RetailDriveWellVehicle over a RetailVehicle (a template so this header does not pull in the physics
+// library). Each read is the RetailVehicle field the original offset names:
+//   health        RetailVehicle::tuning().health (the `health` field Vehicle::getHealth 0x307b69 loads)
+//   flags511      RetailVehicle::stopFlags() (unknown511; bit 2 is set by a type-5/8 contact, 0x31385c)
+//   speedKmh      RetailVehicle::getSpeedKmh() (GetSpeed 0x307ba5)
+//   wheelContacts RetailVehicle::wheelContacts() (unknown506..509)
+//   skid          RetailVehicle::skid() (skidAmount)
+// RetailVehicle has no +511 store, so setFlags511 stays explicit: it throws "unbound host".
+template <class Vehicle> class RetailDriveWellVehicleOf final : public RetailDriveWellVehicle {
+public:
+    explicit RetailDriveWellVehicleOf(Vehicle& vehicle) : car(vehicle) {}
+    int32_t health() override { return car.tuning().health; }
+    uint8_t flags511() override { return car.stopFlags(); }
+    void setFlags511(uint8_t) override
+    {
+        throw std::logic_error("unbound host: Vehicle +511 store (RetailVehicle exposes no unknown511 store)");
+    }
+    float speedKmh() override { return car.getSpeedKmh(); }
+    std::array<bool, 4> wheelContacts() override { return car.wheelContacts(); }
+    float skid() override { return car.skid(); }
+
+private:
+    Vehicle& car;
+};
+
+struct RetailMissionConditionUpdate;
+
+// One MissionConditionDriveWell object of Mission +0xc4: the ported RetailMissionConditionDriveWell
+// (retail_side_mission.h) with its RetailDriveWellHost bound to
+//   - the Vehicle the ctor received (RetailDriveWellVehicle),
+//   - WantedLevelManager +8 = RetailWantedState::level() (read only),
+//   - the CHudManager spy gauge as this slot presents it: showSpyGauge 0x323841 is `hud().shown`,
+//     useDriveWellBGInSpyGauge 0x323831 / useSpyBGInSpyGauge 0x323811 are `hud().driveWellBackground`
+//     (SpyGauge::fillFrame), Gauge::setPercentage 0x327f91 is `hud().percentage`; evaluate presents the
+//     percentage as RetailMissionConditionUpdate::spyGauge while the gauge is shown,
+//   - printf of evaluate's penalty log (retailDriveWellLog) to stdout, or to `log` when set.
+// Copies share the one condition object, as the Mission's pointer does.
+class RetailDriveWellSlot {
+public:
+    using Log = std::function<void(int32_t kind, double value)>;
+    struct Hud {
+        bool shown = false;               // CHudManager::showSpyGauge (both HUDs' spy gauge visibility)
+        bool driveWellBackground = false; // SpyGauge::fillFrame == driveWellFrame (else spyFrame)
+        std::optional<float> percentage;  // the last Gauge::setPercentage argument
+    };
+    // new MissionConditionDriveWell(vehicle) 0x337151.
+    RetailDriveWellSlot(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, Log log = {});
+    // IMissionCondition::evaluate (vt+8) = MissionConditionDriveWell::evaluate 0x336e11.
+    bool evaluate(int32_t elapsedMs, RetailMissionConditionUpdate& presentation);
+    // delete (vt+4) = ~MissionConditionDriveWell 0x337311 (0x337359). Runs once; later calls do nothing.
+    void destroy();
+    bool destroyed() const;
+    const Hud& hud() const;
+    RetailMissionConditionDriveWell::Fields fields() const;
+
+private:
+    struct State;
+    std::shared_ptr<State> state;
+};
+
 struct RetailMissionTargetState {
     std::array<float, 3> position;
     bool dead = false;
@@ -443,7 +528,8 @@ struct RetailMissionTargetState {
 };
 
 using RetailMissionCondition = std::variant<RetailBeQuick, RetailPhotographQuickly,
-                                            RetailStayWithin, RetailStayBetween, RetailProtectionTarget>;
+                                            RetailStayWithin, RetailStayBetween, RetailProtectionTarget,
+                                            RetailDriveWellSlot>;
 
 struct RetailMissionConditionUpdate {
     std::optional<int32_t> failureCause;
@@ -460,7 +546,7 @@ public:
     bool add(RetailMissionCondition condition, std::string target = {}, int32_t failureCause = -1);
     bool add(const CityMissionConditionCommand& command);
     bool apply(const CityScriptCommand& command);
-    void clear() { conditions.clear(); }
+    void clear();
     void targetRemoved(std::string_view name);
     RetailMissionConditionUpdate update(int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
         const RetailMissionTargetLookup& findTarget);
@@ -473,6 +559,11 @@ public:
     bool evaluate(size_t slot, int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
                   const RetailMissionTargetLookup& findTarget, RetailMissionConditionUpdate& presentation);
     int32_t cause(size_t slot) const; // IMissionCondition::cause (vt+0x10): the registered failure cause
+    // delete conditions[slot] (vt+4): the condition's destructor (OG-166: ~MissionConditionDriveWell
+    // hides the spy gauge); the entry stays until the list is cleared. clear() destroys every entry first.
+    void destroy(size_t slot);
+    // OG-166: the DriveWell object of a slot, or null for another kind.
+    const RetailDriveWellSlot* driveWell(size_t slot) const;
 
 private:
     struct Entry {

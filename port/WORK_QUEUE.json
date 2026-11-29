@@ -18,9 +18,9 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-166",
+      "assignment": "OG-167",
       "status": "IN_PROGRESS",
-      "baseline": "068cf2a+OG-120"
+      "baseline": "d3ba13b"
     },
     {
       "slot": 2,
@@ -6417,8 +6417,10 @@
         "OG-120"
       ],
       "blockers": [],
-      "baseline": "068cf2a+OG-120",
-      "status": "IN_PROGRESS"
+      "baseline": "d3ba13b",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-166/ (tools/og166_oracle.py, og166_cases.py; review/). Oracle: 3 cases, 74 steps, 197 original tokens; independent review ACCEPT (ctor 0x337151, evaluate 0x336e11, dtor 0x337311, cause 0x336a6d, registerCondition 0x335c4d, missionRegisterCondition 0x33e869). 118/118 Release+Debug, smoke exit 0 unchanged.",
+      "follow_ups": "Production opcode 72 throws unbound host MissionConditionDriveWell(Vehicle*) 0x00337151 until driveWellVehicle is bound (needs production RetailVehicle, OG-151/OG-172); RetailVehicle needs a +511 store first (OG-175)."
     },
     {
       "id": "OG-165",
@@ -6451,8 +6453,8 @@
       "complexity": "medium",
       "dependencies": [],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "d3ba13b",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-168",
@@ -6563,6 +6565,23 @@
       "blockers": [],
       "baseline": "798096c",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-175",
+      "description": "RetailVehicle +511 store (DriveWell flag mask 2) and production driveWellVehicle binding once production cars are RetailVehicle; per MISSIONS.md DriveWell host table.",
+      "resources": [
+        "port/retail_vehicle.*",
+        "port/retail_mission.h (DriveWell adapter)"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-166",
+        "OG-151"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [

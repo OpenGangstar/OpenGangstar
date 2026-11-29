@@ -7,15 +7,22 @@
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_script_vm.h"
+#include "retail_vehicle.h"
 #include "filesystem.h"
 #include "IFileStream.h"
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+// OG-166: RetailDriveWellSlot's Vehicle adapter compiles over the genuine RetailVehicle accessors.
+template class RetailDriveWellVehicleOf<RetailVehicle>;
+
+#include "retail_mission_drivewell_cases.h"
 
 namespace {
 void require(bool value, const std::string& message)
@@ -404,6 +411,342 @@ private:
     RetailAnimObject& animation;
 };
 
+// ---- OG-166: Script opcode 72 DriveWell in the Mission condition slots ----
+
+using Token = std::vector<int64_t>;
+using Tokens = std::vector<Token>;
+
+int64_t floatBits(float value)
+{
+    int32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+float bitsFloat(int64_t value)
+{
+    const auto bits = static_cast<int32_t>(value);
+    float result = 0;
+    std::memcpy(&result, &bits, sizeof result);
+    return result;
+}
+std::string show(const Tokens& tokens)
+{
+    std::string out;
+    for (const auto& token : tokens) {
+        out += "[";
+        for (size_t i = 0; i < token.size(); ++i) out += (i ? "," : "") + std::to_string(token[i]);
+        out += "]";
+    }
+    return out;
+}
+
+// The Vehicle the oracle's vehicle double models (id 200): getHealth (vt+0x50) and GetSpeed (vt+0x58)
+// are calls (tokens 50/51); +511, +506..509 and +648 are field reads.
+class DriveWellCar final : public RetailDriveWellVehicle {
+public:
+    explicit DriveWellCar(Tokens& stream) : tokens(stream) {}
+    int32_t healthValue = 0;
+    uint8_t flags = 0;
+    float speed = 0, skidAmount = 0;
+    std::array<bool, 4> contacts{};
+    int32_t health() override
+    {
+        tokens.push_back({50, 200});
+        return healthValue;
+    }
+    uint8_t flags511() override { return flags; }
+    void setFlags511(uint8_t value) override { flags = value; }
+    float speedKmh() override
+    {
+        tokens.push_back({51, 200});
+        return speed;
+    }
+    std::array<bool, 4> wheelContacts() override { return contacts; }
+    float skid() override { return skidAmount; }
+
+private:
+    Tokens& tokens;
+};
+
+// The Mission host of the oracle (codes 17, 21, 22, 31, 35); the condition calls are the slots.
+class DriveWellMissionHost final : public RetailMissionHost {
+public:
+    DriveWellMissionHost(RetailMissionConditionSlots& slots, Tokens& stream) : slots(slots), tokens(stream) {}
+    void clearInCutscene() override { tokens.push_back({35}); }
+    void sampleAndSave() override {}
+    void setText(int32_t, int32_t) override {}
+    void setTouchScreenInputs(bool) override {}
+    void loadIntroSprite(const std::string&) override {}
+    void setIntroAnimation(int32_t) override {}
+    void restartIntroAnimation() override {}
+    int32_t introAnimation() override { return -1; }
+    bool introAnimationOver() override { return true; }
+    void updateIntroAnimation(int32_t) override {}
+    void drawIntroAnimation() override {}
+    void soundStop(int32_t) override {}
+    void playPriorityAudio(int32_t) override {}
+    void playSound(int32_t, bool) override {}
+    bool hudVisible() override { return false; }
+    void hideHud() override {}
+    void showHud() override {}
+    void resetWantedLevel() override { tokens.push_back({17}); }
+    bool screenPressed() override { return false; }
+    bool blockingCommandsSkipped() override { return false; }
+    bool inCinematic() override { return false; }
+    void unloadAllSounds() override { tokens.push_back({21}); }
+    void clearPhotoTargets() override { tokens.push_back({22}); }
+    void addCash(int32_t, int32_t) override { throw std::logic_error("addCash"); }
+    void recordMissionCash(int32_t) override { throw std::logic_error("recordMissionCash"); }
+    void recordMissionEnded() override { throw std::logic_error("recordMissionEnded"); }
+    int32_t ambientSound() override { return 101; }
+    bool evaluateCondition(int32_t index, int32_t elapsed) override { return slots.evaluate(index, elapsed); }
+    int32_t conditionCause(int32_t index) override { return slots.cause(index); }
+    void drawCondition(int32_t index) override { slots.draw(index); }
+    void deleteCondition(int32_t index) override { slots.remove(index); }
+    std::array<int32_t, 2> screenDimensions() override
+    {
+        tokens.push_back({31});
+        return {480, 320};
+    }
+    void drawRectangle(uint8_t, int32_t, int32_t) override {}
+
+private:
+    RetailMissionConditionSlots& slots;
+    Tokens& tokens;
+};
+
+// One production Script VM site with the Mission bound: RetailMissionHooks::mission/missionHost/
+// conditions/wanted and RetailTravelHooks::occupiedVehicle/driveWellVehicle.
+struct DriveWellSite {
+    static constexpr const char* carName = "aCar_DriveWell";
+    Tokens tokens;
+    DriveWellCar car{tokens};
+    RetailWantedState wanted;
+    RetailMissionConditions conditions;
+    RetailMissionConditionSlots slots{conditions};
+    DriveWellMissionHost host{slots, tokens};
+    RetailMissionTextState textState;
+    RetailMission mission{textState};
+    RetailMissionHooks hooks;
+    RetailTravelHooks travel;
+    bool driveWellVehicleBound = true;
+
+    DriveWellSite()
+    {
+        mission.load(records);
+        require(mission.start(host, 0, 0), "Mission::start rejected the test record");
+        for (int i = 0; i < 200 && mission.getState() != 4; ++i) mission.update(host, 100);
+        require(mission.getState() == 4, "the DriveWell mission did not reach state 4");
+        tokens.clear();
+        hooks.mission = &mission;
+        hooks.missionHost = &host;
+        hooks.conditions = &conditions;
+        hooks.wanted = &wanted;
+        hooks.menuDepth = [] { return 0; };
+        hooks.driveWellLog = [this](int32_t kind, double value) {
+            tokens.push_back({52, kind, floatBits(static_cast<float>(value))});
+        };
+        travel.missionText = &textState;
+        travel.occupiedVehicle = [] { return std::string_view(carName); };
+        travel.driveWellVehicle = [this](std::string_view name) -> RetailDriveWellVehicle* {
+            return driveWellVehicleBound && name == carName ? &car : nullptr;
+        };
+        slots.setFrame({false, {0, 0, 0}, [](std::string_view) { return std::optional<RetailMissionTargetState>{}; }});
+    }
+    void run(const CityScriptCommand& command)
+    {
+        const auto ignore = [](const CityScriptCommand&, int32_t) -> bool { throw std::logic_error("dispatch"); };
+        RetailScriptExecution script(CityScriptProgram{{command}});
+        script.reset(0, false, 0u);
+        script.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, {}, &hooks);
+    }
+};
+
+// The original's spy gauge (one CHudManager) after the HUD tokens of a step.
+struct OriginalGauge {
+    bool shown = false, driveWellBackground = false;
+    std::optional<int64_t> percentageBits;
+    void apply(const Token& token)
+    {
+        if (token[0] == 53) shown = token.at(1) != 0;
+        if (token[0] == 54) driveWellBackground = true;
+        if (token[0] == 55) driveWellBackground = false;
+        if (token[0] == 56) percentageBits = token.at(1);
+    }
+};
+
+// The og166_oracle.py scenarios replayed on production: opcode 72 through RetailScriptExecution with
+// the Mission bound, Mission::update/draw over RetailMissionConditionSlots, and MissionClearConditions
+// (opcode 68). Each step's call stream (vehicle, printf, Mission callees), the spy gauge, Mission
+// state/count/cause/failures, the first DriveWell object's fields and Vehicle +511 match the original.
+void testDriveWellMission()
+{
+    size_t steps = 0, tokenCount = 0;
+    for (const auto& c : driveWellMissionCases()) {
+        DriveWellSite site;
+        site.wanted.manager().level = static_cast<int32_t>(c.config.at(0)); // WantedLevelManager +8
+        std::optional<RetailDriveWellSlot> first; // Mission +0xc4[0]; copies share the object
+        OriginalGauge gauge;
+        size_t o = 0, e = 0, f = 0;
+        const int64_t width = c.fields.at(f++);
+        while (o < c.ops.size()) {
+            const int64_t length = c.ops[o++];
+            const std::vector<int64_t> op(c.ops.begin() + static_cast<ptrdiff_t>(o),
+                                          c.ops.begin() + static_cast<ptrdiff_t>(o + static_cast<size_t>(length)));
+            o += static_cast<size_t>(length);
+            site.tokens.clear();
+            bool drew = false;
+            switch (op[0]) {
+            case 3:
+                site.car.healthValue = static_cast<int32_t>(op[1]);
+                site.car.flags = static_cast<uint8_t>(op[2]);
+                site.car.speed = bitsFloat(op[3]);
+                for (int i = 0; i < 4; ++i) site.car.contacts[i] = ((op[4] >> i) & 1) != 0;
+                site.car.skidAmount = bitsFloat(op[5]);
+                break;
+            case 4: site.wanted.manager().level = static_cast<int32_t>(op[1]); break;
+            case 10:
+                site.run({72, {}});
+                if (!first && site.conditions.size()) first = *site.conditions.driveWell(0);
+                break;
+            case 11: site.mission.update(site.host, static_cast<int32_t>(op[1])); break;
+            case 12:
+                site.slots.beginDraw();
+                site.mission.draw(site.host);
+                drew = true;
+                break;
+            case 13: site.run({68, {}}); break;
+            default: throw std::runtime_error("unknown DriveWell mission op");
+            }
+            const std::string where = std::string(c.name) + " step " + std::to_string(steps);
+            Tokens expected, calls;
+            const int64_t count = c.events.at(e++);
+            for (int64_t i = 0; i < count; ++i) {
+                const int64_t size = c.events.at(e++);
+                Token token(c.events.begin() + static_cast<ptrdiff_t>(e),
+                            c.events.begin() + static_cast<ptrdiff_t>(e + static_cast<size_t>(size)));
+                e += static_cast<size_t>(size);
+                if (token[0] >= 53 && token[0] <= 56) gauge.apply(token);
+                else calls.push_back(token);
+                expected.push_back(std::move(token));
+            }
+            tokenCount += expected.size();
+            require(site.tokens == calls, where + " calls\n  native   " + show(site.tokens) + "\n  original " + show(calls));
+            // The spy gauge: every live DriveWell slot (and the first object, also after its delete) shows
+            // what the original's one CHudManager shows.
+            std::vector<const RetailDriveWellSlot*> shown;
+            for (size_t i = 0; i < site.conditions.size(); ++i) shown.push_back(site.conditions.driveWell(i));
+            if (first) shown.push_back(&*first);
+            for (const auto* slot : shown) {
+                require(slot != nullptr, where + " a slot is not a DriveWell");
+                const auto& hud = slot->hud();
+                const auto bits = hud.percentage ? std::optional<int64_t>(floatBits(*hud.percentage)) : std::nullopt;
+                require(hud.shown == gauge.shown && hud.driveWellBackground == gauge.driveWellBackground &&
+                            bits == gauge.percentageBits,
+                        where + " spy gauge differs from the original CHudManager");
+            }
+            if (drew) {
+                const auto presented = site.slots.drawn().spyGauge;
+                const auto bits = presented ? std::optional<int64_t>(floatBits(*presented)) : std::nullopt;
+                require(bits == (gauge.shown ? gauge.percentageBits : std::nullopt),
+                        where + " Mission::draw did not present the shown spy gauge");
+            }
+            std::vector<int64_t> actual{site.mission.getState(), site.mission.registeredConditions(),
+                                        site.mission.failureCause(), site.mission.failureCount()};
+            require(static_cast<size_t>(site.mission.registeredConditions()) == site.conditions.size(),
+                    where + " Mission count and list differ");
+            if (first) {
+                const auto d = first->fields();
+                actual.insert(actual.end(), {d.vehicleHealth, d.wantedLevel, floatBits(d.remainingScore),
+                                             floatBits(d.speedPenalty), floatBits(d.jumpPenalty),
+                                             floatBits(d.driftPenalty), floatBits(d.wantedOvertimePenalty)});
+            } else {
+                actual.insert(actual.end(), 7, 0);
+            }
+            actual.push_back(site.car.flags);
+            const std::vector<int64_t> want(c.fields.begin() + static_cast<ptrdiff_t>(f),
+                                            c.fields.begin() + static_cast<ptrdiff_t>(f + static_cast<size_t>(width)));
+            f += static_cast<size_t>(width);
+            require(actual == want, where + " fields\n  native   " + show({actual}) + "\n  original " + show({want}));
+            ++steps;
+        }
+        require(e == c.events.size() && f == c.fields.size(), std::string(c.name) + " fixture tail");
+    }
+    std::cout << "retail_mission_production: " << driveWellMissionCases().size() << " opcode-72 DriveWell Mission cases, "
+              << steps << " steps, " << tokenCount << " original tokens matched\n";
+}
+
+// Opcode 72 needs the genuine Vehicle and the wanted owner: without them it is explicitly unbound,
+// never a fabricated condition, and neither the Mission nor the list takes a slot.
+void testDriveWellUnbound()
+{
+    for (int variant = 0; variant < 3; ++variant) {
+        DriveWellSite site;
+        if (variant == 0) site.travel.driveWellVehicle = {};
+        if (variant == 1) site.driveWellVehicleBound = false;
+        if (variant == 2) site.hooks.wanted = nullptr;
+        bool threw = false;
+        try {
+            site.run({72, {}});
+        } catch (const RetailScriptError& error) {
+            threw = std::string(error.what()).find("unbound host: ") == 0;
+        }
+        require(threw && site.mission.registeredConditions() == 0 && site.conditions.size() == 0,
+                "opcode 72 without its production owner was not reported unbound (variant " + std::to_string(variant) + ")");
+    }
+    // On foot (PlayerTest::getVehicle null) opcode 72 constructs nothing.
+    DriveWellSite site;
+    site.travel.occupiedVehicle = [] { return std::string_view{}; };
+    site.run({72, {}});
+    require(site.tokens.empty() && site.conditions.size() == 0 && site.mission.registeredConditions() == 0,
+            "opcode 72 on foot registered a condition");
+    // Without a Mission (no lifecycle) the condition list still takes the object (the pre-OG-147 path).
+    DriveWellSite listOnly;
+    listOnly.hooks.mission = nullptr;
+    listOnly.hooks.missionHost = nullptr;
+    listOnly.car.healthValue = 100;
+    listOnly.run({72, {}});
+    require(listOnly.conditions.size() == 1 && listOnly.conditions.driveWell(0) &&
+                listOnly.conditions.driveWell(0)->hud().shown && listOnly.conditions.cause(0) == -1,
+            "opcode 72 without a Mission did not reach the condition list");
+    listOnly.conditions.clear();
+    std::cout << "retail_mission_production: opcode 72 without a RetailVehicle or wanted owner is unbound\n";
+}
+
+// With the retail assets: the three opcode-72 commands of the retail scripts decode and each one
+// registers a DriveWell slot through the Mission.
+void testDriveWellAssets(const std::string& path)
+{
+    ResourceFileSystem files(path.c_str());
+    const auto program = loadCityScriptProgram(files);
+    RetailScriptDecodeReport report;
+    const auto scripts = decodeRetailScriptProgram(program, &report);
+    require(report.opcodeCounts.count(72) && report.opcodeCounts.at(72) == 3, "the retail scripts do not hold 3 opcode-72 commands");
+    size_t registered = 0;
+    std::string where;
+    for (size_t s = 0; s < scripts.size(); ++s) {
+        for (const auto& command : scripts[s]) {
+            if (command.opcode != 72) continue;
+            const auto& raw = program.at(s).at(command.sourceIndex);
+            require(raw.opcode == 72, "decoded opcode 72 is not its record");
+            DriveWellSite site;
+            site.car.healthValue = 100;
+            site.run(raw);
+            const auto* slot = site.conditions.size() == 1 ? site.conditions.driveWell(0) : nullptr;
+            require(slot && site.mission.registeredConditions() == 1 && slot->hud().shown &&
+                        slot->hud().driveWellBackground && slot->fields().vehicleHealth == 100 &&
+                        site.slots.cause(0) == -1 && site.tokens == Tokens{{50, 200}},
+                    "retail opcode-72 command of script " + std::to_string(s) + " did not register a DriveWell slot");
+            require(site.slots.evaluate(0, 16), "a fresh DriveWell slot failed");
+            where += " " + std::to_string(s) + "/" + std::to_string(command.sourceIndex);
+            ++registered;
+        }
+    }
+    require(registered == 3, "registered " + std::to_string(registered) + " retail opcode-72 commands");
+    std::cout << "retail_mission_production: retail opcode-72 commands (script/record)" << where
+              << " register MissionConditionDriveWell through Mission\n";
+}
+
 // With the retail assets: every Missions.gmap intro animation runs through RetailMissionIntro over
 // the sprite production loads (AFrames stay inside the animation and it ends), and CHudManager's
 // Reward(huds.bsprite, 13) plays MISSION_END, shows the cash and counts 3000 ms down.
@@ -471,8 +814,13 @@ int main(int argc, char** argv)
         testConditionOwnership();
         testClock();
         testManager();
+        testDriveWellMission();
+        testDriveWellUnbound();
         for (int i = 1; i + 1 < argc; ++i)
-            if (std::string(argv[i]) == "--assets") testAssets(argv[i + 1]);
+            if (std::string(argv[i]) == "--assets") {
+                testAssets(argv[i + 1]);
+                testDriveWellAssets(argv[i + 1]);
+            }
     } catch (const std::exception& error) {
         std::cerr << "retail_mission_production: " << error.what() << '\n';
         return 1;

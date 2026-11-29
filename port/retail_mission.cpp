@@ -839,9 +839,10 @@ public:
         e.fields.missionSkipFade = true;
         if (auto* mission = lifecycle()) mission->skipFadeOut();
     }
-    void missionRegisterCondition(const RetailScriptCondition&) override
+    void missionRegisterCondition(const RetailScriptCondition& condition) override
     {
         if (!m().conditions) unbound("ScriptManager::missionRegisterCondition 0x0033e869");
+        if (condition.kind == RetailScriptCondition::Kind::driveWell) return registerDriveWell(condition);
         if (auto* mission = lifecycle()) {
             // OG-147: ScriptManager::missionRegisterCondition 0x0033e869 -> Mission::registerCondition
             // 0x335c4d. A ninth condition is not stored (the original leaks the object), so it is
@@ -901,6 +902,27 @@ private:
     RetailScriptExecution& e;
     const RetailScriptExecution::Call& c;
     std::optional<uint32_t> lastPlayerFlags;
+
+    // OG-166: Script opcode 72 DriveWell 0x0033a76c: `new MissionConditionDriveWell(vehicle)` 0x00337151
+    // over the player's vehicle, then ScriptManager::missionRegisterCondition 0x0033e869 ->
+    // Mission::registerCondition 0x00335c4d. The ctor runs first (it reads the Vehicle health and
+    // WantedLevelManager +8 and shows the spy gauge); a ninth condition is dropped from the Mission and
+    // the list, like the other kinds (the original leaks that object without its destructor).
+    void registerDriveWell(const RetailScriptCondition& condition)
+    {
+        const std::string car = name(condition.target);
+        auto* vehicle = need(t().driveWellVehicle,
+                             "MissionConditionDriveWell(Vehicle*) 0x00337151 (RetailTravelHooks::driveWellVehicle)")(car);
+        if (!vehicle)
+            unbound(("MissionConditionDriveWell(Vehicle*) 0x00337151: " + car + " is not a RetailVehicle").c_str());
+        RetailDriveWellSlot slot(*vehicle, wanted("WantedLevelManager +8 (MissionConditionDriveWell ctor 0x00337151)"),
+                                 m().driveWellLog);
+        if (auto* mission = lifecycle()) {
+            retailMissionRegisterCondition(*mission, *m().conditions, std::move(slot), car, -1);
+            return;
+        }
+        m().conditions->add(std::move(slot), car, -1);
+    }
 
     const RetailMissionHooks& m() const { return c.mission ? *c.mission : noMissionHooks; }
     RetailWantedState& wanted(const char* callee) const
@@ -1391,6 +1413,80 @@ std::optional<float> RetailStayBetween::gauge(const std::array<float, 3>& positi
     return (distance - minimumCm) / (maximumCm - minimumCm);
 }
 
+// ---- OG-166: MissionConditionDriveWell slot ----
+
+// The RetailDriveWellHost of one MissionConditionDriveWell object (RetailDriveWellSlot in retail_mission.h
+// lists each binding).
+struct RetailDriveWellSlot::State final : RetailDriveWellHost {
+    State(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, Log log)
+        : car(vehicle), wantedState(wanted), sink(std::move(log)) {}
+    RetailDriveWellVehicle& car;
+    const RetailWantedState& wantedState;
+    Log sink;
+    Hud gauge;
+    std::optional<RetailMissionConditionDriveWell> condition;
+    bool deleted = false;
+
+    int32_t vehicleHealth() override { return car.health(); }
+    uint8_t vehicleFlags511() override { return car.flags511(); }
+    void setVehicleFlags511(uint8_t value) override { car.setFlags511(value); }
+    float vehicleSpeed() override { return car.speedKmh(); }
+    std::array<bool, 4> wheelContacts() override { return car.wheelContacts(); }
+    float skidAmount() override { return car.skid(); }
+    int32_t wantedLevel() override { return wantedState.level(); }
+    void showSpyGauge(bool show) override { gauge.shown = show; }
+    void useDriveWellBackground() override { gauge.driveWellBackground = true; }
+    void useSpyBackground() override { gauge.driveWellBackground = false; }
+    void setSpyGauge(float percentage) override { gauge.percentage = percentage; }
+    void log(int32_t kind, double value) override
+    {
+        if (kind < 0 || kind >= 7) throw std::logic_error("MissionConditionDriveWell log kind out of range.");
+        if (sink) return sink(kind, value);
+        std::printf(retailDriveWellLog[kind], value);
+    }
+};
+
+RetailDriveWellSlot::RetailDriveWellSlot(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, Log log)
+    : state(std::make_shared<State>(vehicle, wanted, std::move(log)))
+{
+    state->condition.emplace(*state);
+}
+
+bool RetailDriveWellSlot::evaluate(int32_t elapsedMs, RetailMissionConditionUpdate& presentation)
+{
+    if (state->deleted) throw std::logic_error("MissionConditionDriveWell::evaluate after its destructor.");
+    const bool passes = state->condition->evaluate(*state, elapsedMs);
+    presentation.spyGauge = state->gauge.shown ? state->gauge.percentage : std::nullopt;
+    return passes;
+}
+
+void RetailDriveWellSlot::destroy()
+{
+    if (state->deleted) return;
+    state->condition->destroy(*state);
+    state->deleted = true;
+}
+
+bool RetailDriveWellSlot::destroyed() const { return state->deleted; }
+const RetailDriveWellSlot::Hud& RetailDriveWellSlot::hud() const { return state->gauge; }
+RetailMissionConditionDriveWell::Fields RetailDriveWellSlot::fields() const { return state->condition->fields(); }
+
+void RetailMissionConditions::clear()
+{
+    for (size_t slot = 0; slot < conditions.size(); ++slot) destroy(slot);
+    conditions.clear();
+}
+
+void RetailMissionConditions::destroy(size_t slot)
+{
+    if (auto* drive = std::get_if<RetailDriveWellSlot>(&entry(slot).condition)) drive->destroy();
+}
+
+const RetailDriveWellSlot* RetailMissionConditions::driveWell(size_t slot) const
+{
+    return std::get_if<RetailDriveWellSlot>(&const_cast<RetailMissionConditions*>(this)->entry(slot).condition);
+}
+
 bool RetailMissionConditions::add(RetailMissionCondition condition, std::string target, int32_t failureCause)
 {
     constexpr size_t capacity = 8;
@@ -1441,6 +1537,8 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
                                             const RetailMissionTargetLookup& findTarget,
                                             RetailMissionConditionUpdate& result)
 {
+    // OG-166: DriveWell reads its own Vehicle and WantedLevelManager, not the frame's targets.
+    if (auto* drive = std::get_if<RetailDriveWellSlot>(&entry.condition)) return drive->evaluate(elapsedMs, result);
     if (auto* timer = std::get_if<RetailBeQuick>(&entry.condition)) {
         const auto state = timer->evaluate(elapsedMs, cinematic);
         result.timerMs = state.timerMs;
@@ -1527,6 +1625,7 @@ void RetailMissionConditionSlots::remove(int32_t slot)
     if (index != deleted)
         throw std::logic_error("Mission::clearConditions deletes its slots in order; slot " + std::to_string(slot) +
                                " was deleted out of order.");
+    list.destroy(index); // OG-166: the delete runs the condition's destructor at once
     if (++deleted == list.size()) {
         list.clear();
         last.clear();

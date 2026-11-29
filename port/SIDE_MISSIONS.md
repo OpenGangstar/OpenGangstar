@@ -217,6 +217,39 @@ address. Nothing in the existing components is reimplemented:
    - that two original null reads are refused: `GSSideMissionMenu::ctor` without a current
      mission, and `enableCheckpoints` on an empty array (a delivery with no shop).
 
+5. **OG-166: opcode 72 in the original Mission slots.**
+   `port/build/reviews/OG-166/tools/og166_oracle.py` extends the OG-120 oracle (a copy of it)
+   with the original code that owns the slots:
+   - `ScriptManager::missionRegisterCondition` 0x33e869 and `Mission::registerCondition` 0x335c4d;
+   - `Mission::update` 0x3365f1 (state 4 dispatches through the DriveWell vtable 0x4ace60) and
+     `Mission::fail` 0x335d8d;
+   - `Mission::draw` 0x33620d;
+   - `ScriptManager::missionClearConditions` 0x33e855 and `Mission::clearConditions` 0x335c65
+     (the deleting destructor 0x337311);
+   - `IMissionCondition::cause` 0x336a6d.
+
+   Each opcode-72 object is built the way opcode 72 builds it: operator new, then the ctor on
+   the player's vehicle. `og166_cases.py` writes `port/tests/retail_mission_drivewell_cases.h`:
+   - `missionDriveWell`: every penalty through Mission::update, draws, and the clear;
+   - `missionDriveWellFail`: the score drops below 0, cause -1, Mission::fail (state 6, with the
+     destructor inside the fail);
+   - `missionDriveWellCap`: nine opcode-72 commands, eight slots, the ninth dropped.
+
+   `testDriveWellMission` (tests/retail_mission_production.cpp) replays them on production code:
+   opcode 72 through `RetailScriptExecution` with `RetailMissionHooks::mission`/`missionHost`/
+   `conditions`/`wanted`, Mission::update/draw over `RetailMissionConditionSlots`, and opcode 68.
+   It compares, at every step:
+   - the call stream (vehicle reads, printf, Mission callees);
+   - the spy-gauge state of every live slot against the original CHudManager tokens;
+   - the presented gauge after Mission::draw;
+   - the Mission state, count, cause and failures;
+   - the first object's fields and Vehicle +511.
+
+   Result: 3 cases, 74 steps, 197 original tokens matched. Changing the registered cause to 5
+   fails the test. `retail_mission_production_assets` decodes the 3 retail opcode-72 commands and
+   registers each through the Mission. `testDriveWellUnbound` checks the unbound reports: no
+   vehicle hook, a vehicle that is not a RetailVehicle, and no wanted owner.
+
 ## Production binding
 
 **Retail never runs the side-mission manager.** In the whole of `libsanangeles.so` there is no
@@ -236,21 +269,40 @@ feature would call the following, in the in-game state:
 - the menu `ctor/update/dtor` from the StateMachine state.
 
 `MissionConditionDriveWell` is live in retail: Script opcode 72 has 3 commands in the retail
-scripts. Today `RetailMissionScriptHost::missionRegisterCondition` passes the raw opcode-72
-command on. `decodeCityMissionCondition` has no type 72, so `RetailMissionConditions::apply`
-refuses it. With a lifecycle Mission bound, `retailMissionRegisterCondition` throws
-`RetailMissionError` ("... not a mission condition"); without one, the call is reported unbound.
-The binding does the following:
+scripts (script 2 record 71, script 45 records 101 and 174). OG-166 binds it into the Mission
+condition slots. Before OG-166 the raw opcode-72 command reached `RetailMissionConditions::apply`,
+which has no type 72: with a lifecycle Mission bound that threw `RetailMissionError`, without one
+it was reported unbound.
 
-1. Construct `RetailMissionConditionDriveWell(host)` for the player's vehicle when opcode 72
-   runs, and take the next Mission slot through `RetailMission::registerCondition`.
-2. Route that slot's `RetailMissionHost::evaluateCondition`, `drawCondition` and
-   `deleteCondition` to `evaluate`, `draw` and `destroy`.
-3. Return `cause()` from `conditionCause`. DriveWell does not override it: its vtable
-   (0x4ace60) slot +0x10 is `IMissionCondition::cause` 0x336a6d, which returns -1.
+### OG-166: the DriveWell slot kind
 
-This needs a slot-kind dispatch in the `RetailMissionConditionSlots` owner, which was left
-unchanged here (see Limitations).
+`RetailDriveWellSlot` (retail_mission.h) is the sixth `RetailMissionCondition` kind. It holds the
+`RetailMissionConditionDriveWell` above and is its `RetailDriveWellHost`.
+
+1. `RetailMissionScriptHost::missionRegisterCondition` handles `Kind::driveWell` (opcode 72
+   0x33a76c, which runs only when `PlayerTest::getVehicle` is not null). It resolves the vehicle
+   through `RetailTravelHooks::driveWellVehicle` and constructs the slot. That is the ctor
+   0x337151: it reads the health and WantedLevelManager +8 and shows the gauge. It then
+   registers the slot through `retailMissionRegisterCondition`, which is
+   `ScriptManager::missionRegisterCondition` 0x33e869 -> `Mission::registerCondition` 0x335c4d.
+   A ninth object is constructed and then dropped from both the Mission and the list. The
+   original leaks it without running its destructor.
+2. Mission::update state 4 -> `evaluateCondition(i)` -> `RetailMissionConditionSlots::evaluate`
+   -> `RetailMissionConditions::evaluate` -> `RetailDriveWellSlot::evaluate`, which is
+   `evaluate` 0x336e11 (vt+8 of vtable 0x4ace60).
+3. `conditionCause` is -1: the registration stores cause -1, because vt+0x10 is
+   `IMissionCondition::cause` 0x336a6d.
+4. `deleteCondition(i)` -> `RetailMissionConditionSlots::remove` ->
+   `RetailMissionConditions::destroy`. This is the deleting destructor 0x337311 (which runs
+   0x337359's body): it hides the gauge and selects the spy background. It runs once.
+   `RetailMissionConditions::clear` also destroys every remaining entry, which covers
+   opcode 68 without a Mission and `update()`'s clear-on-failure.
+5. `drawCondition` reaches `MissionConditionDriveWell::draw` 0x336dc1, which is empty. The gauge
+   is drawn by the HUD: while `hud().shown`, the slot presents the last `Gauge::setPercentage`
+   value as `RetailMissionConditionUpdate::spyGauge`. Mission::draw's condition loop collects
+   it in `RetailMissionConditionSlots::drawn()`, and production draws that as
+   `CityRender::spyGauge` (`spyWidth * (1 - gauge)`, the same as `Gauge::setPercentage`'s
+   `fillRight`).
 
 `RetailSideMissionHost` maps onto existing components as follows.
 
@@ -308,30 +360,45 @@ unchanged here (see Limitations).
 | `record*SideMission` | AchievementManager |
 | `lrand48` | `RANDOM48.md` generator |
 
-`RetailDriveWellHost` maps onto these components:
+`RetailDriveWellHost` is bound by `RetailDriveWellSlot` (OG-166) as follows:
 
 | Host method | Binding |
 | --- | --- |
-| `vehicleHealth` | `RetailVehicle` health (`getHealth` vt+0x50) |
-| `vehicleFlags511` / `setVehicleFlags511` | `stopFlags()` (`unknown511`) |
-| `vehicleSpeed` | `getSpeedKmh()` (`GetSpeed` 0x307ba5) |
-| `wheelContacts` | `wheelContacts()` |
-| `skidAmount` | `skid()` |
-| `wantedLevel` | `RetailWantedState` level (WantedLevelManager +8) |
-| Spy-gauge methods | The HUD spy gauge |
-| `log` | stdout or the debug log |
+| `vehicleHealth` | `RetailDriveWellVehicle::health`. `RetailDriveWellVehicleOf<RetailVehicle>` reads `tuning().health`. `Vehicle::getHealth` 0x307b69 is a plain field load (`ldr r0, [r0, r3]`) |
+| `vehicleFlags511` | `RetailVehicle::stopFlags()` (`unknown511`; `RetailVehicle`'s collision sound path sets bit 2 on a type-5/8 contact above 10 km/h, 0x31385c) |
+| `setVehicleFlags511` | **Explicit.** `RetailVehicle` has no `unknown511` store, so the adapter throws `unbound host: Vehicle +511 store` |
+| `vehicleSpeed` | `RetailVehicle::getSpeedKmh()` (`GetSpeed` 0x307ba5) |
+| `wheelContacts` | `RetailVehicle::wheelContacts()` (`unknown506..509`) |
+| `skidAmount` | `RetailVehicle::skid()` (`skidAmount`) |
+| `wantedLevel` | `RetailMissionHooks::wanted`, read as `RetailWantedState::level()` (WantedLevelManager +8). It is only read; the wanted owner is unchanged |
+| `showSpyGauge` | `RetailDriveWellSlot::hud().shown`. While shown, the slot presents its gauge (`CityRender::spyGauge`) |
+| `setSpyGauge` | `hud().percentage`, presented as `RetailMissionConditionUpdate::spyGauge` |
+| `useDriveWellBackground` / `useSpyBackground` | `hud().driveWellBackground` (`SpyGauge::fillFrame`). **No production consumer:** `CityRender` draws one fixed spy-gauge fill frame |
+| `log` | `printf` of `retailDriveWellLog` to stdout, or `RetailMissionHooks::driveWellLog` when set |
 
 ## Limitations
 
 - In retail the side-mission manager has no caller. It is ported and proven against the
   original code, but not wired, matching retail. The production binding above is written but
   not instantiated.
-- DriveWell is not yet bound into the production condition slots. Opcode 72 still fails in
-  `ScriptManager::missionRegisterCondition`, either with RetailMissionError or as unbound.
-  Binding it needs a DriveWell slot kind in
-  the `RetailMissionConditionSlots` owner (retail_mission.*), with the player's vehicle and the
-  HUD gauge behind `RetailDriveWellHost`. That change was not made here. It is deliberately
-  outside the minimal-change rule for retail_mission.*, and no side-mission caller needs it.
+- OG-166: DriveWell is a condition slot kind, but no production site supplies its Vehicle owner
+  yet:
+  - `RetailTravelHooks::driveWellVehicle`: the production cars are `CityVehiclePose`, not
+    RetailVehicle instances. vulkan.cpp is outside the task.
+  - `RetailMissionHooks::wanted` is bound at every production Script VM site (OG-162:
+    `bindMissionLifecycle` sets it to `CityRender::wanted`).
+
+  Until a site binds `driveWellVehicle`, opcode 72 is reported as `unbound host:
+  MissionConditionDriveWell(Vehicle*) 0x00337151 ...` (a site without `wanted` reports
+  `unbound host: WantedLevelManager +8 ...`). It never becomes a RetailMissionError, and no slot
+  is taken.
+- `RetailDriveWellVehicleOf<RetailVehicle>` is compiled (an explicit instantiation in
+  tests/retail_mission_production.cpp), but no test constructs a RetailVehicle for it. The
+  oracle comparison uses a vehicle double with the oracle's values.
+- The +511 store and the spy-gauge background have no production owner (see the table above).
+- The spy gauge is per slot: a slot presents only its own gauge. In the original, one CHudManager
+  gauge is shared, so a DriveWell destructor would also hide a StayBetween gauge. The oracle
+  cases have one condition kind only.
 - `PhysicAttributes::GetRandomDestination`, `GameObjectManager::spawnNPC`,
   `ScriptManager::pause/resume`, the menu `Confirm` dialog and the CHudManager message boxes are
   unported callees. They stay required host methods.

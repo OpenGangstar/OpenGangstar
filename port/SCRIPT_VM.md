@@ -435,7 +435,7 @@ ctor (PlayerTest.cpp:2199).
 | missionUpdate, missionFail, missionIdle (OG-119) | the ported `RetailMission::update/fail/idle` when `mission`/`missionHost` are bound; otherwise as listed under "Unbound host methods" |
 | missionObjective, missionMessage, missionLastObjectiveText | the Mission message/objective port (`RetailMissionTextState`, below), plus the native `showObjective` presentation |
 | setPlayerPendingVehicle (+312), setPlayerCheckpointObject (+368) | `RetailPlayerScriptState` stores (below); ScriptManager::moveObject's own +312 store too |
-| missionClearConditions, missionRegisterCondition | `conditions` (`RetailMissionConditions::clear/apply`) |
+| missionClearConditions, missionRegisterCondition | `conditions` (`RetailMissionConditions::clear/apply`); opcode 72 DriveWell (OG-166) builds a `RetailDriveWellSlot` over `RetailTravelHooks::driveWellVehicle` (the player's RetailVehicle) and `RetailMissionHooks::wanted`, and is unbound without either |
 | missionUpdate | no effect while `missionState()` is 0 (Mission::update has no state-0 transition) |
 | menuDepth, menuStateDepth, menuPopTo, menuPopAll, menuPush (47) | `menuDepth`, `hideTutorial`, `showTutorial` |
 | pushBlockingTutorial (112) | `blockingTutorial`, plus the ScriptManager pause above |
@@ -842,6 +842,11 @@ the Mission:
   adds the condition to `conditions`. A ninth condition is added to neither.
 - `missionClearConditions` 0x33e855 runs `Mission::clearConditions`. Its
   deletes reach the list through `RetailMissionConditionSlots`.
+- OG-166: opcode 72 (DriveWell 0x33a76c) with a vehicle constructs
+  `RetailDriveWellSlot` (MissionConditionDriveWell ctor 0x337151) before the
+  registration, as the original does. The three retail opcode-72 commands are
+  script 2 record 71 and script 45 records 101 and 174
+  (`retail_mission_production_assets`).
 
 Production binds the Mission only at the VM sites that do not bind
 `conditions`. `CityPlayback::updateMission` still evaluates those lists itself.
