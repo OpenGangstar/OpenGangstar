@@ -46,9 +46,10 @@
       "slot": 4,
       "agent": "claude-worker-4",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-105",
-      "status": "IN_PROGRESS",
-      "baseline": "ed0857b+wch-source-cache"
+      "assignment": null,
+      "status": "AVAILABLE",
+      "baseline": "ed0857b+wch-source-cache",
+      "last_assignment": "OG-105"
     }
   ],
   "unavailable_worker": null,
@@ -4645,10 +4646,15 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "ed0857b+wch-source-cache",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Script reproducible from repository + local ELF; totals reconcile with symbol table"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-105/OG-105.patch",
+        "review": "Orchestrator 2026-11-29: regenerated on root twice, identical sha256; totals reconcile (17703 symbols, 2337954 bytes); output reflects OG-103 integration.",
+        "limitations": "Citation-heuristic evidence; curated rows parity unverified; 'unused Irrlicht formats' grouping not checked against retail data."
+      }
     },
     {
       "id": "OG-106",
@@ -4670,7 +4676,7 @@
         "OG-103"
       ],
       "blockers": [],
-      "baseline": "pending-commit",
+      "baseline": "dff3040",
       "status": "IN_PROGRESS",
       "validation": [
         "Tests replay every og099_lifecycle.json case order/writes against native",
@@ -4709,6 +4715,718 @@
         "Original/native comparison for every retail vehicle using CarFactory",
         "Existing 21-factory DefaultFactory comparison unchanged",
         "x64 Release+Debug, full CTest"
+      ]
+    },
+    {
+      "id": "OG-108",
+      "description": "Vehicle physics core",
+      "symbols": [
+        "Vehicle::Load 0x30ff41",
+        "CreateBody 0x30fac9",
+        "CreateWheels 0x30d149",
+        "UpdatePhysic 0x30d6c9",
+        "stepPhysic 0x3116dd"
+      ],
+      "resources": [
+        "port/retail_vehicle.h",
+        "port/retail_vehicle.cpp",
+        "port/tests/retail_vehicle.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-106"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-109",
+      "description": "Vehicle state and damage",
+      "symbols": [
+        "Vehicle::Update 0x313b01",
+        "collision 0x313385",
+        "explode 0x3130a1",
+        "ctor 0x30a955",
+        "notifyHitNPCofDespawn 0x30a311"
+      ],
+      "resources": [
+        "port/retail_vehicle.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-108"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-110",
+      "description": "PlayerTest outer update and car interaction (unblocks OG-040)",
+      "symbols": [
+        "PlayerTest::Update 0x304ec9",
+        "updateCarInteraction 0x30406d",
+        "initDriving 0x301911",
+        "updateAnim 0x303fe9"
+      ],
+      "resources": [
+        "port/retail_player.h",
+        "port/retail_player.cpp",
+        "port/retail_actor_controller.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-108",
+        "OG-111"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-111",
+      "description": "Remaining Character update/vehicle/damage/death",
+      "symbols": [
+        "Character::Update 0x2f405d",
+        "initInVehicle 0x2f48b1"
+      ],
+      "resources": [
+        "port/retail_character.h",
+        "port/retail_character.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-106"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-112",
+      "description": "NPC runtime",
+      "symbols": [
+        "NPC::Update 0x2ffe0d",
+        "UpdateCarPosIfUnderWheel 0x2fe785",
+        "Load 0x2fdcfd",
+        "init 0x2fdaad"
+      ],
+      "resources": [
+        "port/retail_npc.h",
+        "port/retail_npc.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-111"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-113",
+      "description": "AI controllers (AIManager, Cop, CopVehicle, Guard, Civ, VehicleController)",
+      "symbols": [
+        "AIManager::addAI 0x340455/0x340305",
+        "onEvent 0x340741",
+        "CopController::onEvent 0x341381",
+        "switchState 0x341139",
+        "CopVehicleController::onEvent 0x341a3d",
+        "GuardController 0x341f31/0x3420cd",
+        "Civ onEvent 0x340cd5/0x34084d",
+        "VehicleController::switchState 0x3426b5"
+      ],
+      "resources": [
+        "port/retail_ai.h",
+        "port/retail_ai.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-112",
+        "OG-115"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-114",
+      "description": "Script VM interpreter: all Script::executeCommand opcodes and control flow",
+      "symbols": [
+        "Script::executeCommand 0x339cb9",
+        "execute 0x33cf55",
+        "rewind 0x3399f1",
+        "nextCommand 0x33ce19"
+      ],
+      "resources": [
+        "port/retail_script_vm.h",
+        "port/retail_script_vm.cpp",
+        "port/tests/retail_script_vm.cpp",
+        "port/SCRIPT_VM.md"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-115",
+      "description": "ScriptManager and EventManager live binding",
+      "symbols": [
+        "ScriptManager::update 0x33f511",
+        "freezeRunningScripts 0x33e9c1",
+        "EventManager update 0x3549e1",
+        "raise 0x35494d",
+        "_attach 0x354665"
+      ],
+      "resources": [
+        "port/retail_mission.*",
+        "port/retail_events.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-114"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-116",
+      "description": "Game object loading (GameObjectManager Load/LoadGameObject/LoadSpawnPoints/CreateGameObjectFromMetatype)",
+      "symbols": [
+        "LoadGameObject 0x315675",
+        "Load 0x315d41",
+        "LoadSpawnPoints 0x315c61",
+        "CreateGameObjectFromMetatype 0x315969"
+      ],
+      "resources": [
+        "port/retail_game_object_list.*",
+        "port/retail_game_object_manager.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-106"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-117",
+      "description": "SpawnPoint",
+      "symbols": [
+        "Load 0x306b11",
+        "CreateAllSpawnInstances 0x3065e5",
+        "UpdateSpawnCenters 0x307101",
+        "canSpawn 0x307451"
+      ],
+      "resources": [
+        "port/retail_spawn_point.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-116",
+        "OG-112"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-118",
+      "description": "GS3DStuff visibility and streaming",
+      "symbols": [
+        "updateVisibility 0x2dd7e1",
+        "DrawBody 0x2dc959",
+        "AddRenderables 0x2dc20d"
+      ],
+      "resources": [
+        "port/retail_scene.*",
+        "port/vulkan.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-106"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-119",
+      "description": "Mission lifecycle, Checkpoint, Reward, Revive",
+      "symbols": [
+        "Mission load 0x335e61",
+        "start 0x3363d1",
+        "update 0x3365f1",
+        "end 0x336961",
+        "draw 0x33620d",
+        "Checkpoint Update 0x2f76f1",
+        "Load 0x2f7601",
+        "Reward::update 0x32addd",
+        "Revive::update 0x338c41"
+      ],
+      "resources": [
+        "port/retail_mission.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-115"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-120",
+      "description": "Side missions (Taxi, Ambulance, Delivery, DriveWell)",
+      "symbols": [
+        "SideMissionManager update 0x347bad",
+        "init 0x347b01",
+        "SideMission::update 0x347245",
+        "Taxi begin 0x34810d",
+        "pickUp 0x347f85",
+        "Ambulance begin 0x345fd5",
+        "Delivery begin 0x346655"
+      ],
+      "resources": [
+        "port/retail_side_mission.*"
+      ],
+      "priority": 3,
+      "complexity": "high",
+      "dependencies": [
+        "OG-119",
+        "OG-108",
+        "OG-112"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-121",
+      "description": "Full wanted level",
+      "symbols": [
+        "WantedLevelManager update 0x342fc9",
+        "onEvent 0x343141",
+        "_processWantedLevel 0x342e05"
+      ],
+      "resources": [
+        "port/retail_wanted.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-113"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-122",
+      "description": "Weapon effects (Rocket, Explosion, BulletTrace)",
+      "symbols": [
+        "Rocket launch 0x330015",
+        "Update 0x32fde9",
+        "explode 0x32fbd5",
+        "Explosion::applyExplosionDamage 0x32f769",
+        "BulletTraceManager 0x2f083d/0x2f09c5/0x2f064d"
+      ],
+      "resources": [
+        "port/retail_weapon.*",
+        "port/retail_weapon_effects.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-111"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-123",
+      "description": "HUD manager",
+      "symbols": [
+        "CHudManager ctor 0x324c85",
+        "update 0x324399",
+        "regDrawableComponents 0x323be9",
+        "CWalkingHud::show 0x3256dd",
+        "CDrivingHud::show 0x3230ad",
+        "TargetMarker::draw 0x32be75",
+        "HudElement::draw2d 0x3288a1",
+        "Ammo::draw2d 0x325f95"
+      ],
+      "resources": [
+        "port/retail_hud.*",
+        "port/retail_sprite.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-124",
+      "description": "MiniMap",
+      "symbols": [
+        "_calculateXYOffset 0x329901",
+        "draw2d 0x32a0f9",
+        "update 0x3294b9",
+        "registerForMapTracking 0x329679"
+      ],
+      "resources": [
+        "port/retail_minimap.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-125",
+      "description": "Controls (CControlManager, on-foot/driving/sniper handlers, analog stick, wheel widget)",
+      "symbols": [
+        "CControlManager update 0x32d72d",
+        "enterCar 0x32d38d",
+        "enterSniping 0x32d299",
+        "COnFootControlHandler 0x32ed5d/0x32e835",
+        "CDrivingControlHandler::onEvent 0x32da91",
+        "AnalogStick::processTouch 0x3268e1",
+        "Wheel::processTouch 0x32cfcd"
+      ],
+      "resources": [
+        "port/retail_controls.*",
+        "port/win32_touch.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-126",
+      "description": "Camera manager and cameras",
+      "symbols": [
+        "CameraManager update 0x332771",
+        "updateTransition 0x33257d",
+        "getClickedTarget 0x332cf5",
+        "FPSCamera::update 0x3344f5",
+        "LockCamera::update 0x334c25"
+      ],
+      "resources": [
+        "port/retail_camera.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-127",
+      "description": "Saves: SaveGame/Persistence",
+      "symbols": [
+        "SaveGame::LoadAndApply 0x34425d",
+        "SampleAndSave 0x344821",
+        "Persistence ReadBlock 0x343559",
+        "SeekBlock 0x34365d"
+      ],
+      "resources": [
+        "port/retail_save.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-116",
+        "OG-119",
+        "OG-122"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-128",
+      "description": "StringManager",
+      "symbols": [
+        "loadPackSheet 0x34b78d",
+        "loadStyles 0x34bd51",
+        "formatAmount 0x34b3c5"
+      ],
+      "resources": [
+        "port/retail_text.h",
+        "port/retail_text.cpp",
+        "port/tests/retail_text.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-129",
+      "description": "SoundManager and CarSounds (check MSADPCM decoder need)",
+      "symbols": [
+        "SoundManager ctor 0x353525",
+        "update 0x353175",
+        "_getReadySound 0x353095",
+        "endCutscene 0x352a55",
+        "CarSounds 0x35047d/0x34fdf5/0x34f785/0x34f555/0x34fbf9",
+        "CSoundDecoderMSADPCM::Decode 0x3514b9"
+      ],
+      "resources": [
+        "port/retail_audio.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-130",
+      "description": "In-game menus and RenderFX, Shop",
+      "symbols": [
+        "MenuManager update 0x2e4e7d",
+        "initMap 0x2e7165",
+        "updateMap 0x2e6fe1",
+        "updateMarkers 0x2e6949",
+        "RenderFX Load 0x3edde5",
+        "Update 0x3f0041",
+        "UpdateCursor 0x3ef511",
+        "UpdateInput 0x3efced",
+        "Shop 0x305e29/0x305f5d"
+      ],
+      "resources": [
+        "port/menu_runtime.*",
+        "port/menu_swf.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-131",
+      "description": "Gameloft GameSWF extensions absent from pinned fork",
+      "symbols": [
+        "filter_engine::run 0x3b06e5",
+        "html_reader",
+        "texture_cache",
+        "glyph_texture_cache",
+        "bitmap_glyph_provider",
+        "BufferedRenderer"
+      ],
+      "resources": [
+        "port/cmake/GameSWF.cmake",
+        "port/gameswf_ext.*"
+      ],
+      "priority": 3,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-132",
+      "description": "Sky and animated materials",
+      "symbols": [
+        "CustomSkyBoxSceneNode ctor 0x2f96e9",
+        "setSkyColor 0x2f84c9",
+        "render 0x2f9591",
+        "CColladaDatabase::constructAnimation 0x297495"
+      ],
+      "resources": [
+        "port/vulkan.cpp",
+        "port/retail_animation.*",
+        "port/city_assets.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "source": "OG-105 ledger proposal",
+      "validation": [
+        "Original-evidence tests (execution or disassembly-cited)",
+        "x64 Release+Debug, full CTest",
+        "No fabricated behavior; injected genuine endpoints documented"
       ]
     }
   ],
