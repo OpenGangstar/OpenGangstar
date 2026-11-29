@@ -1112,6 +1112,14 @@ struct StepNineHost final : RetailPlayerObjectHost {
     OG158_UNREACHED(void vehicleStartDriving(const std::string &))
     OG158_UNREACHED(void vehicleStopDriving(const std::string &))
     OG158_UNREACHED(float vehicleSpeed(const std::string &))
+    OG158_UNREACHED(void storeFacingFromFront())
+    OG158_UNREACHED(void setCameraOffset(const std::array<float, 3> &))
+    OG158_UNREACHED(void setSceneRotation(const std::array<float, 4> &))
+    OG158_UNREACHED(void setPosition(const std::array<float, 3> &))
+    std::array<float, 3> position() override { unreached("std::array<float, 3> position()"); }
+    OG158_UNREACHED(void clearDoorVehicle())
+    OG158_UNREACHED(void hudWalking())
+    OG158_UNREACHED(void initPhysicAttributes(std::uint16_t, std::uint16_t, const std::array<float, 3> &))
 #undef OG158_UNREACHED
 };
 // The WeaponManager the Player borrows (its init / setPlayer stay the step-9 landmarks).

@@ -131,6 +131,26 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
     void vehicleStartDriving(const std::string &v) override { h.vehicleStartDriving(v); }
     void vehicleStopDriving(const std::string &v) override { h.vehicleStopDriving(v); }
     float vehicleSpeed(const std::string &v) override { return h.vehicleSpeed(v); }
+    // ---- OG-179: teleportTo / ResetPlayerTest
+    void vehicleStop(const std::string &v) override { h.vehicleStop(v); }
+    void clearDoorVehicle() override { h.clearDoorVehicle(); }
+    void storeFacingFromFront() override {
+        // facing = GetFront() (LevelObject vt+0x3c GetFront 0x31782d on this Character).
+        const auto front = p.getFront();
+        p.facing = {front[0], front[1], front[2]};
+    }
+    void setCameraOffset(const std::array<float, 3> &offset) override { p.cameraOffset = offset; } // 0x2f1771
+    void hudWalking() override { h.hudWalking(); }
+    void setSceneRotation(const std::array<float, 4> &rotation) override { p.scene().root().setRotation(rotation); }
+    void setPosition(const std::array<float, 3> &position) override { p.setPosition(position); } // 0x2f2c61
+    std::array<float, 3> position() override {
+        const auto at = p.getPosition();
+        return {at[0], at[1], at[2]};
+    }
+    void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
+                              const std::array<float, 3> &position) override {
+        h.initPhysicAttributes(material, triangle, position);
+    }
 };
 
 // ---- the OG-018 direct controller's live reads, answered by this Character -------------------
@@ -302,6 +322,9 @@ void RetailPlayerObject::stopMoving(bool fast) {
 }
 void RetailPlayerObject::startDriving() { car.startDriving(*carHost); }
 void RetailPlayerObject::stopDriving(std::int32_t state, bool left) { car.stopDriving(*carHost, state, left); }
+void RetailPlayerObject::teleportTo(const RetailPlayerTeleportTarget &destination) {
+    car.teleportTo(*carHost, destination);
+}
 
 void RetailPlayerObject::onTargetCancelled() {
     stop();

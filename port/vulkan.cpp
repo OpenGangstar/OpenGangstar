@@ -510,6 +510,22 @@ struct CityFrameProbe {
     VkDeviceSize readbackSize = 0;
 };
 
+// OG-179: the MoveTo(Player) placements one cinematic run has executed. A script command runs once,
+// also while the run's clock stays on its time (a dialogue hold). A new run is another scene, or the
+// same scene with its clock restarted.
+struct CityTeleportRun {
+    const void* scene = nullptr;
+    double lastMs = 0;
+    std::set<const CityCinematicPlacement*> applied;
+    void frame(const void* run, double elapsedMs)
+    {
+        if (run != scene || elapsedMs < lastMs) applied.clear();
+        scene = run;
+        lastMs = elapsedMs;
+    }
+    bool first(const CityCinematicPlacement& cue) { return applied.insert(&cue).second; }
+};
+
 struct CityRender {
     explicit CityRender(Vulkan& context) : context(context) {}
     CityRender(const CityRender&) = delete;
@@ -900,6 +916,7 @@ struct CityRender {
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
     bool scriptPlayerCinematic = false; // ScriptManager::isInCinematic as the frame loop knows it
+    CityTeleportRun payphoneTeleports, missionTeleports; // OG-179
     std::optional<RetailScriptExecution> nextMissionScript;
     std::optional<RetailScriptExecution> hummerRouteScript;
     bool hummerTutorialVisible = false;
@@ -3820,7 +3837,9 @@ public:
         if (!city.audio || sound < 0) return;
         city.audio->playScriptCue({0, static_cast<uint32_t>(sound), CityAudioAction::stop});
     }
-    void setDoorVehicle(const std::string&) override {} // GS3DStuff::s_vehicle -> initializeDriver: no NPC driver
+    // GS3DStuff::s_vehicle (OG-179: held here as doorVehicle). Its reader, GS3DStuff::initializeDriver,
+    // is unported: the production cars carry no NPC driver.
+    void setDoorVehicle(const std::string& vehicle) override { doorVehicle = vehicle; }
     bool switchCombatAnimation() override { return false; } // drive() blocks punches during doorAction
     bool isCurrentAnimation(int32_t id) override { return city.scriptPlayerCar.currentAnimation == id; }
     // getSpecificAnimation's request 165 (idle): the native player has no Character weapon or
@@ -3828,9 +3847,9 @@ public:
     int32_t specificAnimation(int32_t id) override { return id; }
     void setAnimation(const std::optional<std::string>& actor, int32_t id, float, bool, bool, bool) override
     {
-        if (!actor) city.scriptPlayerCar.currentAnimation = id; // the clip the door animation plays
+        if (!actor) characterSetAnimation(id); // the clip the door animation plays
     }
-    void setAnim(int32_t id, bool, bool, bool, float) override { city.scriptPlayerCar.currentAnimation = id; }
+    void setAnim(int32_t id, bool, bool, bool, float) override { characterSetAnimation(id); }
     void removeCollisions() override {}  // the player pose follows the door animation
     void resetCollisions() override {}
     void positionInVehicle(bool) override {}
@@ -3891,7 +3910,19 @@ public:
     }
     void setDriverToPlayer(const std::string&) override {} // CityVehiclePose::occupied
     void vehicleStartDriving(const std::string&) override {}
-    void vehicleStopDriving(const std::string&) override {}
+    void vehicleStopDriving(const std::string&) override
+    {
+        // Vehicle::stopDriving: setDriver(0). On an animated exit the native exit animation leaves
+        // the seat (CityPlayback::drive, at the exit press or for scriptedVehicleExit). teleportTo
+        // (OG-179) has no exit animation: its stopDriving(MovingOut) leaves the seat here, with the
+        // native exit's gear and light reset.
+        auto& car = city.playback.vehicle;
+        if (!teleporting || !car || !car->occupied) return;
+        car->occupied = false;
+        car->gear = 1;
+        car->updateLights(false);
+        city.playback.scriptedVehicleExit = false;
+    }
     float vehicleSpeed(const std::string& vehicle) override
     {
         // The native exit stops the car first (drive(): speed = 0). Other speeds are in the
@@ -3899,10 +3930,64 @@ public:
         if (city.playback.vehicle && city.playback.vehicle->speed == 0) return 0;
         throw RetailScriptError("unbound host: Vehicle::GetSpeed (" + vehicle + " moving, native units)");
     }
+    // ---- OG-179: PlayerTest::teleportTo / ResetPlayerTest
+    void vehicleStop(const std::string& vehicle) override
+    {
+        // Vehicle::Stop 0x309ead zeroes the car's motion (the stopObject binding's Vehicle::Stop).
+        if (!city.playback.vehicle || !city.opening.vehicleActor ||
+            city.opening.actors.at(*city.opening.vehicleActor).name != vehicle)
+            throw RetailScriptError("unbound host: Vehicle::Stop 0x00309ead (" + vehicle + ", no native car)");
+        city.playback.vehicle->speed = 0;
+    }
+    void clearDoorVehicle() override { doorVehicle.reset(); } // GS3DStuff::s_vehicle = 0
+    // facing = GetFront() (Character +0x38): CityPlayback::playerFacing from the pose rotation.
+    void storeFacingFromFront() override { city.playback.storeTeleportedPlayerFacing(); }
+    void setCameraOffset(const std::array<float, 3>& offset) override { city.playback.playerCameraOffset = offset; }
+    void hudWalking() override
+    {
+        // CHudManager::walking: activeHud = initialHud, analog stick Mode2. The production HUD and
+        // stick have no separate active-HUD store: their layout is the walking one exactly while
+        // the native car is not occupied (touch->movement(occupied)). vehicleStopDriving has left
+        // the seat by now; a walking HUD with the player still seated has no production state.
+        if (city.playback.vehicle && city.playback.vehicle->occupied)
+            throw RetailScriptError("unbound host: CHudManager::walking 0x00323b01 with the native car occupied");
+    }
+    void setSceneRotation(const std::array<float, 4>& rotation) override
+    {
+        city.playback.setTeleportedPlayerRotation(rotation);
+    }
+    void setPosition(const std::array<float, 3>& position) override { city.playback.setTeleportedPlayerPosition(position); }
+    std::array<float, 3> position() override
+    {
+        if (!city.playback.player) throw RetailScriptError("unbound host: LevelObject::GetPosition (no native player)");
+        return city.playback.player->position;
+    }
+    void initPhysicAttributes(uint16_t material, uint16_t triangle, const std::array<float, 3>& position) override
+    {
+        city.playback.initTeleportedPlayerPhysics(city.terrain, material, triangle, position);
+    }
+
+    // Set by teleportCityPlayer for the duration of PlayerTest::teleportTo.
+    bool teleporting = false;
+    std::optional<std::string> doorVehicle; // GS3DStuff::s_vehicle
 
 private:
     CityRender& city;
     std::set<std::string> immobilized;
+
+    // Character::setAnimation 0x2f1d91 (Character.cpp:540) stores on the player: nothing while the
+    // animation is locked (movementFlags 0x800); -1 clears the current one; the same animation
+    // changes nothing; a new one stores nextAnimation = -1 and currentAnimation. The deferral of a
+    // non-interruptible running clip (Character.cpp:560-566: setNextAnimation outside a cinematic)
+    // is not modelled: the native door animation keeps no clip frame or loop state for it.
+    void characterSetAnimation(int32_t id)
+    {
+        auto& player = city.scriptPlayerCar;
+        if (player.flags240 & 0x800u) return;
+        if (id != -1 && id == player.currentAnimation) return;
+        if (id != -1) player.nextAnimation = -1;
+        player.currentAnimation = id;
+    }
 
     const std::array<CityVehicleCharacterClips, 2>& characterClips() const
     {
@@ -3966,6 +4051,42 @@ void feedCityPlayerDoorAnimation(CityRender& city, bool cinematic)
     city.scriptPlayerCar.script = &city.scriptPlayer;
     city.scriptPlayerCinematic = cinematic;
     city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
+}
+
+// OG-179: a MoveTo(Player) to a target that is not a vehicle (CityCinematicPlacement::playerTeleport):
+// ScriptManager::moveObject 0x33f0f9 -> PlayerTest::teleportTo 0x304895 on the native PlayerTest,
+// seated or on foot, through the door feed's teleport transition. `cinematic` is
+// ScriptManager::isInCinematic at the command. teleportTo stores +372 = 0, which ends the native
+// door animation that presents the +372 states. The playback pose follows from the host callees.
+void teleportCityPlayer(CityRender& city, const CityCinematicPlacement& cue, bool cinematic)
+{
+    if (!cue.playerTeleport) return;
+    if (!city.opening.vehicleCharacterClips)
+        throw RetailScriptError("unbound host: PlayerTest::teleportTo (no native PlayerTest without the player car clips)");
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    city.scriptPlayerCar.script = &city.scriptPlayer;
+    city.scriptPlayerCinematic = cinematic;
+    const auto destination = cityTeleportTarget(cue);
+    if (auto& car = city.playback.vehicle; car && car->doorAction) {
+        // An entry in progress (+372 1..5, flag 0x400 still clear): drive() occupies the car at the
+        // press, before PlayerTest seats the player; +372 = 0 abandons the entry.
+        if (!car->doorAction->exiting && !(city.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
+            car->occupied = false;
+        car->doorAction.reset();
+    }
+    auto& host = static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost); // the one production host
+    host.teleporting = true;
+    try {
+        city.scriptPlayerDoorFeed.teleport(city.scriptPlayerCar, host, destination);
+    } catch (...) {
+        host.teleporting = false;
+        throw;
+    }
+    host.teleporting = false;
+    // ScriptManager::moveObject 0x33f0f9 (ScriptManager.cpp:1902) after teleportTo:
+    // object->getPhysicAttributes()->Init(target->GetMatID(), target->GetTriID(), object->GetPosition()).
+    // (Its isEnabled early return: no scene enables or disables the Player, city_assets resolvePlacements.)
+    host.initPhysicAttributes(destination.material, destination.triangle, host.position());
 }
 
 // OG-115: the live playback state the Script VM's world calls read. Each binding is the same
@@ -4055,7 +4176,7 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
 // of them is preceded by an exit: their scripts issue StopObject(Player) (opcode 99, PlayerTest::Stop
 // 0x301a3c) or nothing, and the only exit is the scene's own MoveTo(Player) to a marker
 // (ScriptManager::moveObject -> PlayerTest::teleportTo, CityCinematicPlacement::playerTeleport),
-// applied by teleportSeatedPlayer at its time. ActorGetOut (39) occurs in none of these scripts.
+// applied by teleportCityPlayer at its time. ActorGetOut (39) occurs in none of these scripts.
 static bool cinematicStartsSeated(const CityPostFightScene::MissionCheckpoint& route, const CityMissionCinematic* scene)
 {
     for (const auto* seated : {&route.vanHandshake,         // script 31 115-: MoveTo(Marker_C2M9P02) at 125
@@ -6339,8 +6460,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // Script 33 runs MoveTo(Marker_Pedro_C3M1_01A, Player) (PlayerTest::teleportTo) right
                     // after MissionStart and before it enables aLincoln_00: a player who arrived seated
                     // leaves that car before the Lincoln replaces the production vehicle.
+                    cityRender->missionTeleports.frame(&next.script33Intro, 0);
                     for (const auto& cue : next.script33Intro.placements)
-                        if (cue.timeMs == 0) playback.teleportSeatedPlayer(cue, cityRender->terrain);
+                        if (cue.timeMs == 0 && cue.playerTeleport && cityRender->missionTeleports.first(cue))
+                            teleportCityPlayer(*cityRender, cue, false);
                     const auto& actor = bindMissionVehicle(*cityRender, "aLincoln_00",
                         cityRender->lincolnGeometry, cityRender->lincolnFootprint, next.lincolnSeated, next.lincolnClips);
                     const auto staged = cityStagedVehiclePose(next.script33Intro, actor.name, cityRender->terrain, 0);
@@ -6575,21 +6698,27 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // HideTutorial and the cinematic's own FadeOut, so the cinematic starts with the player
             // seated; its MoveTo(Marker_C2M0_CAR_P, Player) is the exit (PlayerTest::teleportTo).
             if (playback.payphoneReached && !(playback.vehicle && playback.vehicle->doorAction) &&
-                !cityRender->payphoneCinematic && !cityRender->payphoneGameplayMs)
+                !cityRender->payphoneCinematic && !cityRender->payphoneGameplayMs) {
                 cityRender->payphoneCinematic.emplace();
+                cityRender->payphoneTeleports = {};
+            }
             const bool cinematic = cityRender->payphoneCinematic.has_value();
             const auto payphoneBefore = cinematic ? cityRender->payphoneCinematic->elapsedMs() : 0.;
             const bool payphoneFinished = cinematic && cityRender->payphoneCinematic->advance(
                 *cityRender->opening.payphone, delta, pressed, playCue);
             if (cinematic) {
+                const auto elapsed = cityRender->payphoneCinematic->elapsedMs();
+                cityRender->payphoneTeleports.frame(&*cityRender->opening.payphone, elapsed);
                 for (const auto& cue : cityRender->opening.payphone->cinematicPlacements)
-                    if (payphoneBefore <= cue.timeMs && cityRender->payphoneCinematic->elapsedMs() >= cue.timeMs)
-                        playback.teleportSeatedPlayer(cue, cityRender->terrain);
+                    if (cue.playerTeleport && payphoneBefore <= cue.timeMs && elapsed >= cue.timeMs &&
+                        cityRender->payphoneTeleports.first(cue))
+                        teleportCityPlayer(*cityRender, cue, true); // script 17: 57 cinematic start, 63 MoveTo
             }
             if (payphoneFinished) {
                 const auto& route = *cityRender->opening.payphone;
                 if (const auto* placement = cityPayphonePlacement(route, "Player", route.cinematicDurationMs);
-                    placement && placement->visible) {
+                    placement && placement->visible && !placement->playerTeleport) {
+                    // OG-179: a final MoveTo(Player) placement was applied by teleportTo at its time.
                     playback.player = CityPlayerPose{placement->position, placement->rotationDegrees[2]};
                     if (const auto ground = cityRender->terrain.groundContact(placement->position)) {
                         playback.player->position[2] = ground->height;
@@ -6833,9 +6962,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // OG-176: a MoveTo(Player) to a marker is ScriptManager::moveObject -> PlayerTest::teleportTo,
                 // which ends a drive at once. It is the vehicle exit of every cinematic that has one
                 // (the delivery closing, the van handshake, El Toro, Cooper, Script 20/33/36 scenes).
+                cityRender->missionTeleports.frame(&scene, cinematicPlayback.elapsedMs());
                 for (const auto& cue : scene.placements)
-                    if (before <= cue.timeMs && cinematicPlayback.elapsedMs() >= cue.timeMs)
-                        playback.teleportSeatedPlayer(cue, cityRender->terrain);
+                    if (cue.playerTeleport && before <= cue.timeMs && cinematicPlayback.elapsedMs() >= cue.timeMs &&
+                        cityRender->missionTeleports.first(cue))
+                        teleportCityPlayer(*cityRender, cue, true);
                 if (playback.vehicle && cityRender->opening.vehicleActor) {
                     const auto& actor = cityRender->opening.actors[*cityRender->opening.vehicleActor];
                     for (const auto& cue : scene.placements) {
@@ -6860,8 +6991,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 const auto restoreAt = scene.followCameraMs.value_or(scene.durationMs);
                 if (before < restoreAt && cinematicPlayback.elapsedMs() >= restoreAt) {
+                    // OG-179: when the scene's last Player placement is a MoveTo(Player) teleport
+                    // with no later motion, PlayerTest::teleportTo already placed the player
+                    // (teleportCityPlayer): the playback pose is that canonical state.
+                    const CityCinematicPlacement* last = nullptr;
+                    for (const auto& cue : scene.placements)
+                        if (cue.actor == "Player" && cue.visible) last = &cue;
+                    const bool teleported = last && last->playerTeleport && !cityCinematicMotion(scene, "Player", restoreAt);
                     for (const auto& cue : scene.placements) {
-                        if (cue.actor != "Player" || !cue.visible) continue;
+                        if (teleported || cue.actor != "Player" || !cue.visible) continue;
                         const auto* motion = cityCinematicMotion(scene, cue.actor, restoreAt);
                         const auto position = motion ? cityCinematicTravelPosition(motion->travel, restoreAt) : cue.position;
                         playback.player = CityPlayerPose{position, cue.rotationDegrees[2]};

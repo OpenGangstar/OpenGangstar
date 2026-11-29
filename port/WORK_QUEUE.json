@@ -24,20 +24,21 @@
     },
     {
       "slot": 2,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-184",
+      "status": "IN_PROGRESS",
+      "baseline": "9e371f9"
     },
     {
       "slot": 3,
-      "assignment": "OG-172",
+      "assignment": "OG-172 review",
       "status": "IN_PROGRESS",
-      "baseline": "c2bad23"
+      "baseline": "9e371f9"
     },
     {
       "slot": 4,
-      "assignment": "OG-179 re-review",
+      "assignment": "OG-182",
       "status": "IN_PROGRESS",
-      "baseline": "0f9d3d7"
+      "baseline": "9e371f9"
     }
   ],
   "unavailable_worker": null,
@@ -6535,7 +6536,7 @@
       ],
       "blockers": [],
       "baseline": "c2bad23",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-173",
@@ -6655,8 +6656,10 @@
         "OG-176"
       ],
       "blockers": [],
-      "baseline": "c2bad23",
-      "status": "REVIEW"
+      "baseline": "9e371f9",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-179/ (tools/og179_oracle.py, review/, review/rev2/). PlayerTest::teleportTo 0x304895 matched in 30 unicorn cases (16 seated); marker GetMatID/GetTriID from the authored Structs::Marker +72/+76 (Transformation::Load clamp, one helper); ScriptManager::moveObject second PhysicAttributes::Init ported; cinematic MoveTo(Player) runs once per command through the canonical RetailPlayer door feed. 128/128 Release+Debug, smoke exit 0, Continue pursuit exit 0.",
+      "follow_ups": "No production run reaches the seated teleport; Vehicle::GetSpeed unbound for a moving car; post-teleport finishedStopDriving on the first gameplay frame after the scene; non-interruptible animation deferral not modelled; faceAwayFromVehicleRight does not update CityPlayback::playerFacing (no reader yet)."
     },
     {
       "id": "OG-180",
@@ -6705,8 +6708,8 @@
         "OG-171"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "9e371f9",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-183",
@@ -6725,6 +6728,34 @@
       "blockers": [],
       "baseline": "pending",
       "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-185",
+      "description": "Production city_view actor drawing defects found by OG-172: vehicle interior meshes drawn unskinned outside door animations (70.2 cm off on cop, lincoln, taxi; 0.13 cm on bmw, delivery, plymouth); car_limo wheel_front_right 8.42 cm off (not the X mirror of wheel_front_left); limo body index references to zero-weight vertices written finite where the original skinning leaves them non-finite. Fix in city_view until the RetailActorScene path replaces it, or switch those actors (OG-151).",
+      "resources": [
+        "port/city_view.* (actor skinning)"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-172"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-184",
+      "description": "Inventory of the gameplay host methods blocking production world load (OG-151): per-method interface, original callee, native owner, load vs frame, test-host coverage; clusters sized for one worker; minimum set for vulkan.cpp to construct RetailSessionHost.",
+      "resources": [
+        "port/build/reviews/OG-184/ (analysis only)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "9e371f9",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

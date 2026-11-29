@@ -456,6 +456,20 @@ struct PlayerHost final : RetailPlayerObjectHost {
     void vehicleStartDriving(const std::string &v) override { log("Vehicle::startDriving(" + v + ")"); }
     void vehicleStopDriving(const std::string &) override { notReached("drive"); }
     float vehicleSpeed(const std::string &) override { notReached("speed"); }
+    // OG-179: the teleportTo self calls the Player answers itself.
+    void storeFacingFromFront() override { notReached("self"); }
+    void setCameraOffset(const std::array<float, 3> &) override { notReached("self"); }
+    void setSceneRotation(const std::array<float, 4> &) override { notReached("self"); }
+    void setPosition(const std::array<float, 3> &) override { notReached("self"); }
+    std::array<float, 3> position() override { notReached("self"); }
+    // OG-179: the teleportTo callees the Player forwards.
+    void clearDoorVehicle() override { log("GS3DStuff::s_vehicle=0"); }
+    void hudWalking() override { log("CHudManager::walking"); }
+    void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
+                              const std::array<float, 3> &position) override {
+        log("PhysicAttributes::Init(" + std::to_string(material) + "," + std::to_string(triangle) + "," +
+            vecs(position) + ")");
+    }
 };
 
 struct Observer final : RetailPlayerObserver {
@@ -771,6 +785,40 @@ std::shared_ptr<const RetailActorSceneSource> pivotSource(bool pivotLeaf) {
     m.visualScenes.push_back({"visual", "visual", 0, 3});
     return result;
 }
+// OG-179: PlayerTest::teleportTo 0x304895 on foot over this Player (the call sequence is the
+// RetailPlayer original cases, tests/retail_player.cpp): ResetPlayerTest's facing and camera offset,
+// the scene rotation, SetPosition and the forwarded callees.
+void og179Checks() {
+    World w;
+    w.weapons.init();
+    auto player = std::make_shared<TestPlayer>(w.playerWorld, w.physicsWorld, w.lines);
+    w.player = player.get();
+    w.charHost.playerCharacter = player.get();
+    player->switchContext(0, false);
+    auto &root = player->sceneNode()->root();
+    root.setPosition({10.f, 20.f, 0.f});
+    root.setRotation({0.f, 0.f, 0.70710677f, 0.70710677f});
+    root.updateAbsolutePosition(false);
+    const auto front = player->getFront();
+    player->carState().carState = RetailPlayerCarState::entering;
+    w.lines.clear();
+    const RetailPlayerTeleportTarget target{{0.f, 0.f, 1.f, 0.f}, {120.f, -40.f, 5.f}, 3, 9};
+    player->teleportTo(target);
+    require(player->carState().carState == 0, "teleportTo stores +372 = 0");
+    require((player->facing == std::array<float, 3>{front[0], front[1], front[2]}),
+            "ResetPlayerTest stores facing = GetFront() (before the new rotation)");
+    require((player->cameraOffset == std::array<float, 3>{0.f, 1.f, 0.f}), "ResetPlayerTest camera offset");
+    require((root.rotation() == RetailSceneQuaternion{0.f, 0.f, 1.f, 0.f}), "sceneNode->setRotation(GetRotation())");
+    const auto at = player->getPosition();
+    require(at[0] == 120.f && at[1] == -40.f && at[2] == 5.f, "Character::SetPosition(GetPosition())");
+    const auto has = [&](const std::string &line) {
+        return std::find(w.lines.begin(), w.lines.end(), line) != w.lines.end();
+    };
+    require(has("GS3DStuff::s_vehicle=0") && has("CHudManager::walking") &&
+                has("PhysicAttributes::Init(3,9," + vecs(std::array<float, 3>{at[0], at[1], at[2]}) + ")"),
+            "teleportTo forwarded callees");
+}
+
 void og170Checks() {
     // ---- Factions
     RetailFactions factions;
@@ -869,6 +917,12 @@ int main(int argc, char **argv) {
         og170Checks();
     } catch (const std::exception &e) {
         std::cerr << "OG-170 check: " << e.what() << '\n';
+        ++failures;
+    }
+    try {
+        og179Checks();
+    } catch (const std::exception &e) {
+        std::cerr << "OG-179 check: " << e.what() << '\n';
         ++failures;
     }
     std::size_t index = 0, lineTotal = 0;

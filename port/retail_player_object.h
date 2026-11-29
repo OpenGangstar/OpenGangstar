@@ -99,7 +99,16 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     // Player itself and never reaches this host.
     virtual RetailPlayerTargetHost &targetWorld() = 0;
     virtual bool orientTowards(const RetailActorHeadingPoint &direction) = 0; // 0x302241
-    virtual void vehicleStop(const std::string &vehicle) = 0;    // Vehicle vt+0x70 Stop
+    void vehicleStop(const std::string &vehicle) override = 0;   // Vehicle vt+0x70 Stop (also teleportTo's)
+    // OG-179: the teleportTo / ResetPlayerTest callees the Player forwards (the inherited
+    // RetailPlayerHost methods; the Player answers facing, camera offset, scene rotation, SetPosition
+    // and GetPosition itself): GS3DStuff::s_vehicle = 0, CHudManager::walking 0x323b01 and
+    // PhysicAttributes::Init 0x3200f9 (unported: its PhysicInfo triangle state and
+    // UpdateEdgesCollisions are not RetailCharacterPhysics state).
+    void clearDoorVehicle() override = 0;
+    void hudWalking() override = 0;
+    void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
+                              const std::array<float, 3> &position) override = 0;
     // The Vehicle object of a name (and back): the Character +188 field for Character code.
     virtual std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &vehicle) = 0;
     virtual std::optional<std::string> vehicleName(const RetailCharacterVehicle *) = 0;
@@ -195,6 +204,8 @@ class RetailPlayerObject : public RetailCharacter {
     void startDriving();
     // PlayerTest::stopDriving 0x304701 (CDrivingControlHandler's exit press calls it).
     void stopDriving(std::int32_t state, bool left);
+    // PlayerTest::teleportTo 0x304895 (OG-179: RetailPlayer::teleportTo over this Player).
+    void teleportTo(const RetailPlayerTeleportTarget &destination);
 
     // ---- virtual slots
     virtual void stop();                               // PlayerTest::Stop 0x301a3d (vt+0x14)

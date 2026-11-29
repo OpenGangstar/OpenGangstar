@@ -3503,8 +3503,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
         std::vector<std::array<float, 3>> waypoints;
         std::optional<int32_t> npcHealth;
         std::optional<int32_t> npcWeaponType;
+        std::array<uint16_t, 2> transformationTriangle{}; // types 6 / 10 / 13: Transformation::Load
     };
-    const auto findObject = [&](const std::string& name) {
+    const auto findObject = [&](const std::string& name) -> PlacementObject {
         for (const auto& district : city.districts) {
             CityDataReader map(district.objectsPath, district.objects);
             const auto count = map.integer();
@@ -3530,8 +3531,14 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 for (auto& coordinate : object.position) coordinate = record.signedInteger();
                 for (auto& angle : object.rotation) angle = record.signedInteger();
                 for (auto& factor : object.scale) factor = record.signedInteger() * 0.01f;
+                if (type == 6 || type == 10 || type == 13) {
+                    // Structs::Marker +72 / +76 (Transformation::Load's materialID / triangleID).
+                    const auto unknown72 = record.signedInteger();
+                    const auto unknown76 = record.signedInteger();
+                    object.transformationTriangle = cityTransformationTriangle(unknown72, unknown76);
+                }
                 if (type == 6 || type == 13) {
-                    record.skip(16);  // Marker fields followed by the two checkpoint IDs.
+                    record.skip(8);   // The two checkpoint IDs after the Marker fields.
                     object.radius = record.signedInteger();
                     record.skip(1);
                     record.finish();
@@ -5372,6 +5379,13 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             opening.payphone->handDamage = fists->second.damage;
             const auto resolvePlacements = [&](const auto& commands, auto& placements) {
                 for (const auto& [timeMs, cue] : commands) {
+                    // OG-179: ScriptManager::moveObject 0x33f0f9 returns at once for an object that
+                    // is not enabled (LevelObject::isEnabled). The production player has no enable
+                    // state: no resolved scene enables or disables the Player (every Player cue is
+                    // a MoveTo), so its MoveTo always runs; a scene that does is unbound.
+                    if (cue.actor == "Player" && cue.action != CityScriptActorAction::moveTo)
+                        throw std::runtime_error("unbound: Enable/Disable(Player) in a cinematic (the Player's "
+                                                 "LevelObject::isEnabled, read by ScriptManager::moveObject)");
                     CityCinematicPlacement placement{timeMs, cue.actor, {}, {},
                         cue.action != CityScriptActorAction::disable};
                     if (placement.visible) {
@@ -5393,6 +5407,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                         // target is PlayerTest::teleportTo.
                         placement.playerTeleport = cue.actor == "Player" &&
                             cue.action == CityScriptActorAction::moveTo && marker.type != 3;
+                        if (marker.type != 3) {
+                            placement.targetMaterial = marker.transformationTriangle[0];
+                            placement.targetTriangle = marker.transformationTriangle[1];
+                        }
                     }
                     placements.push_back(std::move(placement));
                 }
@@ -6324,4 +6342,11 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     for (const auto& name : names)
         if (!shots.count(name)) throw std::runtime_error("Missing retail scene camera " + name);
     throw std::runtime_error("No retail scene cameras to resolve.");
+}
+
+std::array<uint16_t, 2> cityTransformationTriangle(int32_t unknown72, int32_t unknown76)
+{
+    std::array<uint16_t, 2> ids{static_cast<uint16_t>(unknown72), static_cast<uint16_t>(unknown76)};
+    if (ids[0] > 59999) ids = {0, 0};
+    return ids;
 }

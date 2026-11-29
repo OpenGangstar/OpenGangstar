@@ -597,7 +597,16 @@ struct CityCinematicPlacement {
     // 0x33f0f9 calls PlayerTest::teleportTo 0x304895, which ends a drive at once (stopDriving
     // MovingOut, Vehicle::Stop, exitCar, setVehicle(0)) and places the player on the target.
     bool playerTeleport = false;
+    // OG-179: the target Transformation's GetMatID (vt+0x28) / GetTriID (vt+0x2c), the ids
+    // Transformation::Load stored from its Structs::Marker (cityTransformationTriangle). Set for
+    // every Transformation target (marker type 10, checkpoints 6 / 13).
+    uint16_t targetMaterial = 0, targetTriangle = 0;
 };
+
+// Transformation::Load 0x30785d (Transformation.cpp:142-150): the u16 stores of Structs::Marker
+// +72 / +76 into materialID / triangleID; a materialID above 59999 (unsigned halfword compare with
+// 0xea5f) clears both. Returns {materialID, triangleID}.
+std::array<uint16_t, 2> cityTransformationTriangle(int32_t unknown72, int32_t unknown76);
 
 struct CityCinematicWalk {
     uint32_t startMs;

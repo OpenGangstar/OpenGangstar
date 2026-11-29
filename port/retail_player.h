@@ -2,6 +2,7 @@
 
 #include "retail_mission.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -57,6 +58,18 @@ int32_t retailVehicleLeftThrownAnimation(const RetailPlayerVehicleFields& vehicl
 int32_t retailVehicleLeftEjectAnimation(const RetailPlayerVehicleFields& vehicle);
 // PlayerTest::getCarAnimName 0x301101.
 int32_t retailPlayerCarAnimation(std::string_view name, bool left);
+
+// The LevelObject const* destination of PlayerTest::teleportTo 0x304895: the values its four virtual
+// reads return. For the script targets (Transformation: marker type 10, checkpoints 6 / 13):
+// GetRotation vt+0x34 0x307805 and GetPosition vt+0x30 0x30783d return its own rotation and position
+// fields; GetMatID vt+0x28 / GetTriID vt+0x2c (Transformation.cpp:74/79) the authored
+// Structs::Marker +72 / +76 ids Transformation::Load stored (both 0 above 59999). The reads have no
+// side effect.
+struct RetailPlayerTeleportTarget {
+    std::array<float, 4> rotation{0.f, 0.f, 0.f, 1.f}; // irr::core::quaternion X, Y, Z, W
+    std::array<float, 3> position{};
+    uint16_t material = 0, triangle = 0;
+};
 
 // The original reaches a null pointer: the retail process faults (SIGSEGV). Native code never
 // continues past such a point; the caller receives this error with the faulting callee.
@@ -134,6 +147,20 @@ public:
     virtual void vehicleStartDriving(const std::string& vehicle) = 0; // Vehicle::startDriving 0x311149
     virtual void vehicleStopDriving(const std::string& vehicle) = 0;  // Vehicle::stopDriving
     virtual float vehicleSpeed(const std::string& vehicle) = 0;       // Vehicle::GetSpeed
+
+    // ---- OG-179: the callees PlayerTest::teleportTo 0x304895 and ResetPlayerTest 0x3013bd add
+    virtual void vehicleStop(const std::string& vehicle) = 0;  // Vehicle vt+0x70 Vehicle::Stop 0x309ead
+    virtual void clearDoorVehicle() = 0;                       // GS3DStuff::s_vehicle = 0
+    // LevelObject::GetFront (vt+0x3c) of the player, stored into PlayerTest facing (Character +0x38).
+    virtual void storeFacingFromFront() = 0;
+    virtual void setCameraOffset(const std::array<float, 3>& offset) = 0; // Character::setCameraOffset 0x2f1771
+    virtual void hudWalking() = 0;                             // CHudManager::walking 0x323b01
+    // sceneNode (PlayerTest +0x14) vt+0xac ISceneNode::setRotation(quaternion).
+    virtual void setSceneRotation(const std::array<float, 4>& rotation) = 0;
+    virtual void setPosition(const std::array<float, 3>& position) = 0; // Character::SetPosition 0x2f2c61 (vt+0x40)
+    virtual std::array<float, 3> position() = 0;              // LevelObject::GetPosition (vt+0x30) of the player
+    // physicAttributes (PlayerTest +0x1c) PhysicAttributes::Init 0x3200f9(material, triangle, position).
+    virtual void initPhysicAttributes(uint16_t material, uint16_t triangle, const std::array<float, 3>& position) = 0;
 };
 
 // The Character words the car functions share with the rest of the Character (OG-158). A
@@ -205,6 +232,14 @@ public:
     void onTargetReached(RetailPlayerHost& host);        // 0x3017b1
     // ScriptManager::moveObject 0x33f0f9 vehicle branch (ScriptManager.cpp:1888-1895).
     void moveIntoVehicle(RetailPlayerHost& host, const std::string& vehicle);
+    // OG-179: PlayerTest::teleportTo 0x304895 (PlayerTest.cpp:1147), the ScriptManager::moveObject
+    // target that is not a vehicle; ResetPlayerTest 0x3013bd (PlayerTest.cpp:401);
+    // PlayerTest::getVehicle 0x301231 (both interfaces' getVehicle reach it); and
+    // Character::setNextAnimation(int, int, bool, bool, bool) 0x2f1f35 on these Character words.
+    void teleportTo(RetailPlayerHost& host, const RetailPlayerTeleportTarget& destination);
+    void resetPlayerTest(RetailPlayerHost& host);
+    std::optional<std::string> getVehicle(RetailPlayerHost& host) const;
+    void setNextAnimation(int32_t id);
 
     std::optional<std::string>& nearVehicle() { return scriptState().nearVehicle; }
     std::optional<std::string>& moveToTarget() { return scriptState().moveToTarget; }
@@ -242,6 +277,11 @@ struct RetailPlayerDoorObservation {
 class RetailPlayerDoorFeed {
 public:
     void frame(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerDoorObservation& observed);
+    // OG-179: a MoveTo(Player) to a target that is not a vehicle (ScriptManager::moveObject ->
+    // PlayerTest::teleportTo). The player leaves a car through teleportTo's own transition, not the
+    // exit-press one; the caller must also end the native door animation (teleportTo stores
+    // +372 = 0), so the next frame observes the player on foot.
+    void teleport(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerTeleportTarget& destination);
     RetailPlayerDoorPhase phase() const { return fed; }
 
 private:

@@ -24,12 +24,10 @@ void RetailTransformation::loadLevelObject(CityGameObjectBasic basic) {
 
 void RetailTransformation::load(RetailMarkerRecord record) {
     loadLevelObject(std::move(record.basic));
-    matID = static_cast<std::uint16_t>(record.unknown72);
-    triID = static_cast<std::uint16_t>(record.unknown76);
-    if (*matID > 59999) { // Unsigned halfword compare with 0xea5f.
-        matID = 0;
-        triID = 0;
-    }
+    // The u16 stores and the > 59999 clear (unsigned halfword compare with 0xea5f).
+    const auto ids = cityTransformationTriangle(record.unknown72, record.unknown76);
+    matID = ids[0];
+    triID = ids[1];
 }
 
 RetailActorScene *RetailTransformation::grabSceneNode(std::int32_t id, void ***params) {

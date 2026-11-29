@@ -212,9 +212,52 @@ The port follows this:
 
 - `CityCinematicPlacement::playerTeleport` marks a Player MoveTo whose target is
   not a vehicle (`resolvePlacements`, city_assets).
-- `CityPlayback::teleportSeatedPlayer` (city_view) applies it at the placement's
-  time, in both the payphone cinematic and the mission cinematics (vulkan). It
-  replaces the delivery closing's own copy of the same rule.
+- OG-179: `teleportCityPlayer` (vulkan) applies it at the placement's time, in the
+  payphone cinematic and the mission cinematics, through the native
+  `RetailPlayer::teleportTo` 0x304895 (PLAYER.md, original cases in
+  tests/retail_player.cpp), seated or on foot. It replaced OG-176's seated-only
+  `CityPlayback::teleportSeatedPlayer`. The door feed's `teleport` transition sets
+  the fed phase to on foot, so the next frame no longer runs the exit-press
+  transitions (stopDriving(6), switchAnim). The playback pose follows from the
+  production host's callees, the one native player state:
+  `Vehicle::stopDriving` (setDriver(0)) leaves the seat, `Vehicle::Stop` stops the car,
+  `setCameraOffset` writes `playerCameraOffset`, facing = GetFront writes
+  `playerFacing` (from the pose yaw), the scene rotation sets the pose yaw
+  (toEulerDegree Z), `SetPosition` places the pose, and `PhysicAttributes::Init`
+  takes the triangle and its height (`CityPlayback::setTeleportedPlayer*`,
+  `storeTeleportedPlayerFacing`, `initTeleportedPlayerPhysics`; a triangle the
+  production heightmap does not have throws). `GS3DStuff::s_vehicle` is the host's
+  `doorVehicle` (its reader `initializeDriver` is unported). `CHudManager::walking`
+  checks the production walking layout, which is the car not being occupied, and
+  throws if the car is still occupied.
+- The target is a Transformation (marker type 10, or a checkpoint 6 / 13). The
+  target reads are `cityTeleportTarget`: its rotation field (the authored degrees
+  through `Transformation::setRotationEuler`, `quaternion::set`), its position,
+  and GetMatID / GetTriID (Transformation.cpp:74/79). Those return the authored
+  `Structs::Marker` +72 / +76 that `Transformation::Load` stores (both 0 when the
+  material is above 59999). `findObject` (city_assets) reads them into
+  `CityCinematicPlacement::targetMaterial` / `targetTriangle` through
+  `cityTransformationTriangle`, which `RetailTransformation::load` also uses.
+- `ScriptManager::moveObject` (ScriptManager.cpp:1881-1903) follows teleportTo
+  with `getPhysicAttributes()->Init(GetMatID, GetTriID, GetPosition())`.
+  `teleportCityPlayer` makes that second Init through the same host callee. Its
+  `isEnabled` early return has no production Player state. No resolved scene
+  enables or disables the Player: every Player cue is a MoveTo. `resolvePlacements`
+  throws for a scene that does, so the test is never needed.
+- Each MoveTo(Player) placement runs once per cinematic run (`CityTeleportRun`),
+  also while a dialogue hold keeps the clock on its time. Script 33's MoveTo,
+  applied after the title before the scene starts, is not repeated by the scene.
+- `isInCinematic` at the command is true in the payphone cinematic and in the
+  mission cinematics. A cinematic start (15) precedes every such MoveTo:
+  - script 17: 57 -> 63;
+  - El Toro, script 30: 87 -> 89 and 122 -> 130;
+  - script 36: 6 -> 11; the arrival MoveTo 69 has no cinematic end (16) after
+    the start at 6; the closing goes 185 -> 223.
+
+  It is false for script 33, whose MoveTo 5 comes before its cinematic start 9.
+- The follow-camera commit and the payphone cinematic's end no longer place the
+  player when the scene's last Player placement is a teleport with no later
+  motion. teleportTo has already placed the player.
 - The scenes below start with the player still seated
   (`cinematicStartsSeated`, vulkan).
 - `stopSeatedPlayerBefore` binds the StopObject(Player) those scripts issue
@@ -249,11 +292,22 @@ Not audited in OG-176, still forced:
 Each needs the same per-scene check.
 
 Limitations:
-- `RetailPlayerDoorFeed` has no teleport transition. After a teleport it sees
-  seated, then on foot, and steps through its exit-press transitions (stopDriving(6),
-  then switchAnim) instead of teleportTo's. retail_player.* belongs to OG-170.
-- An on-foot MoveTo(Player) still only moves the rendered staging placement. The
-  pose is committed at the scene's follow-camera time, as before.
+- OG-179: the production frame loop feeds PlayerTest only on gameplay frames. The
+  `finishedStopDriving` that the original runs on the frame after a seated teleport
+  (+376 was cleared) runs on the first gameplay frame after the scene, with
+  `isInCinematic` false: `exitCar(true)` restores the follow camera and the
+  controls unlock then.
+- OG-179: `Vehicle::GetSpeed` stays unbound for a moving car (native units), so a
+  seated teleport of a car still moving throws. The El Toro MoveTo (script 30
+  86-89) has no StopObject(Player) before it in the table and is not exercised.
+- OG-179: the production player animation (`CityPlayerCarHost::characterSetAnimation`)
+  follows Character::setAnimation's lock (flags 0x800), the -1 clear and the
+  same-animation return. It does not model the deferral of a non-interruptible
+  running clip outside a cinematic (Character.cpp:560-566). The native door
+  animation keeps no clip frame or loop state for it.
+- OG-179: the self-test routes (smoke, Continue checkpoints) reach teleportTo only on
+  foot. The seated path is covered by the original cases and the door-feed test,
+  not by a production run.
 - The payphone cinematic waits for a door animation that is still running when
   the checkpoint is reached. The original continues the entry during the scene.
 - The single production vehicle means a car the player leaves by teleport stays

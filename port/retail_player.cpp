@@ -395,6 +395,65 @@ void RetailPlayer::moveIntoVehicle(RetailPlayerHost& host, const std::string& ta
     carState = RetailPlayerCarState::entered;
 }
 
+std::optional<std::string> RetailPlayer::getVehicle(RetailPlayerHost& host) const
+{
+    // PlayerTest::getVehicle 0x301231 (PlayerTest.cpp:249): no vehicle in a cinematic while it is
+    // hidden (+376 clear by stopDriving) unless blocking commands are skipped.
+    if (host.isInCinematic() && !vehicleVisibleInCinematic && !host.areBlockingCommandsSkipped())
+        return std::nullopt;
+    return vehicle;
+}
+
+void RetailPlayer::setNextAnimation(int32_t id)
+{
+    // Character::setNextAnimation(int, int, bool, bool, bool) 0x2f1f35 (Character.cpp:593).
+    if (!(flags240 & 0x800u)) nextAnimation = id;
+}
+
+void RetailPlayer::resetPlayerTest(RetailPlayerHost& host)
+{
+    // PlayerTest::ResetPlayerTest 0x3013bd (PlayerTest.cpp:401); its bool argument is unused.
+    host.storeFacingFromFront();
+    host.setCameraOffset({0.f, 1.f, 0.f});
+    host.setAnimation(std::nullopt, 165, 1.f, false, false, false);
+    host.resetCollisions();
+}
+
+void RetailPlayer::teleportTo(RetailPlayerHost& host, const RetailPlayerTeleportTarget& destination)
+{
+    // PlayerTest::teleportTo 0x304895 (PlayerTest.cpp:1147). Verified against original ARM execution
+    // (port/build/reviews/OG-179/tools/og179_oracle.py, the teleportCases table).
+    if ((flags240 & inVehicleFlag) && getVehicle(host)) {
+        stopDriving(host, RetailPlayerCarState::movingOut, true);
+        // SavePrimaryInterface::getVehicle twice: the test, then the Vehicle vt+0x70 Stop call.
+        if (getVehicle(host)) host.vehicleStop(require(getVehicle(host), "Vehicle::Stop (PlayerTest::getVehicle)"));
+        host.setAnimation(std::nullopt, 165, 1.f, false, false, false);
+        door = RetailPlayerDoor::none; // +324 = 0
+        host.exitCar(!host.isInCinematic());
+        host.showWeapon(true);
+        host.setVehicle(std::nullopt);
+        vehicle.reset();
+    }
+    carState = RetailPlayerCarState::none;
+    setNextAnimation(165);
+    host.clearDoorVehicle();
+    resetPlayerTest(host);
+    host.hudWalking();
+    host.setSceneRotation(destination.rotation);
+    host.setPosition(destination.position);
+    host.initPhysicAttributes(destination.material, destination.triangle, host.position());
+}
+
+void RetailPlayerDoorFeed::teleport(RetailPlayer& player, RetailPlayerHost& host,
+                                    const RetailPlayerTeleportTarget& destination)
+{
+    // teleportTo leaves +372 = 0 and, from a seat, flag 0x400 and the vehicle clear: the player is on
+    // foot. A vehicle it hid (+376 clear) is released by the next PlayerTest::Update
+    // (finishedStopDriving), which the next frame runs.
+    player.teleportTo(host, destination);
+    fed = RetailPlayerDoorPhase::onFoot;
+}
+
 void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerDoorObservation& observed)
 {
     using Phase = RetailPlayerDoorPhase;

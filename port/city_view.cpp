@@ -4,6 +4,8 @@
 #include "retail_billboard.h"
 #include "retail_material.h"
 #include "retail_random48.h"
+#include "retail_scene.h"
+#include "retail_vehicle.h"
 #include "retail_visibility.h"
 
 #include <algorithm>
@@ -2379,31 +2381,81 @@ void CityPlayback::advancePayphone(const CityOpening& opening, double deltaMs, R
             // Script 17 follows the payphone WaitCheckpoint with StopObject(Player) (opcode 99,
             // 0x33a280): PlayerTest::Stop 0x301a3c stops the player and the car and zeroes their
             // velocity. It is no exit: the player stays seated until the payphone cinematic's
-            // MoveTo(Marker_C2M0_CAR_P, Player) teleports them out (teleportSeatedPlayer).
+            // MoveTo(Marker_C2M0_CAR_P, Player) teleports them out (PlayerTest::teleportTo, teleportCityPlayer).
             if (vehicle && vehicle->occupied) vehicle->speed = 0;
             player->walking = false;
         }
     }
 }
 
-bool CityPlayback::teleportSeatedPlayer(const CityCinematicPlacement& target, const CityTerrain& terrain)
+RetailPlayerTeleportTarget cityTeleportTarget(const CityCinematicPlacement& target)
 {
-    if (!target.playerTeleport || !vehicle || !vehicle->occupied) return false;
-    // PlayerTest::teleportTo 0x304895: with flag 0x400 and a vehicle, stopDriving(MovingOut, true),
-    // Vehicle::Stop, exitCar and setVehicle(0); then +372 = 0 and the player stands on the target
-    // (SetPosition, sceneNode rotation, PhysicAttributes::Init on its material and triangle).
-    vehicle->occupied = false;
-    vehicle->doorAction.reset();
-    vehicle->speed = 0;
-    vehicle->gear = 1;
-    vehicle->updateLights(false);
-    scriptedVehicleExit = false;
-    player = CityPlayerPose{target.position, target.rotationDegrees[2]};
-    if (const auto ground = terrain.groundContact(target.position)) {
+    if (!target.playerTeleport)
+        throw std::logic_error("PlayerTest::teleportTo: " + target.actor + " placement is not a MoveTo(Player) teleport.");
+    // The target is a Transformation (marker type 10, or a checkpoint 6 / 13). Its reads:
+    RetailPlayerTeleportTarget destination;
+    // GetRotation 0x307805: its own rotation field, which Transformation::setRotationEuler 0x307981
+    // stored from the authored degrees during LevelObject::Load (quaternion::set(deg * 0.017453292f)).
+    constexpr float degrees = 0.017453292f;
+    const auto& euler = target.rotationDegrees;
+    destination.rotation = retailSceneEulerQuaternion(euler[0] * degrees, euler[1] * degrees, euler[2] * degrees);
+    destination.position = target.position; // GetPosition 0x30783d: its stored position
+    // GetMatID / GetTriID (Transformation.cpp:74/79): the authored Structs::Marker +72 / +76 that
+    // Transformation::Load stored (cityTransformationTriangle, city_assets findObject).
+    destination.material = target.targetMaterial;
+    destination.triangle = target.targetTriangle;
+    return destination;
+}
+
+void CityPlayback::storeTeleportedPlayerFacing()
+{
+    if (!player) throw std::logic_error("LevelObject::GetFront without a player pose");
+    // GetFront 0x31782d: the absolute transformation's second column, negated. The player node is a
+    // root node whose rotation is the pose yaw (quaternion::set(0, 0, yaw)).
+    CityNode node{};
+    node.rotation = retailSceneYawQuaternion(player->yaw * 0.017453292f);
+    node.scale = {1.f, 1.f, 1.f};
+    const auto m = retailSceneRelative(node, true);
+    playerFacing = {-m[4], -m[5], -m[6]};
+}
+
+void CityPlayback::setTeleportedPlayerRotation(const std::array<float, 4>& rotation)
+{
+    // sceneNode->setRotation(destination->GetRotation()): the pose yaw is the rotation's Z angle.
+    if (!player) player = CityPlayerPose{{0, 0, 0}, 0};
+    player->yaw = retailVehicleToEulerDegree(rotation)[2];
+}
+
+void CityPlayback::setTeleportedPlayerPosition(const std::array<float, 3>& position)
+{
+    // Character::SetPosition (sceneNode position, body SetXForm). The pose restarts standing: its
+    // clip clock and walk state belong to the idle animation ResetPlayerTest has just set (165).
+    if (!player) throw std::logic_error("Character::SetPosition before the player rotation");
+    *player = CityPlayerPose{position, player->yaw};
+}
+
+void CityPlayback::initTeleportedPlayerPhysics(const CityTerrain& terrain, uint16_t material, uint16_t triangle,
+                                               const std::array<float, 3>& position)
+{
+    // PhysicAttributes::Init(material, triangle, position): the player's height triangle becomes the
+    // target's. Init keeps the position; the pose height is the one the next
+    // PhysicAttributes::GetHeight gives on that triangle (CityPlayback has no separate height pass
+    // for a standing player).
+    if (!player) throw std::logic_error("PhysicAttributes::Init before Character::SetPosition");
+    std::optional<size_t> index;
+    for (size_t i = 0; i < terrain.groundNavigation.size(); ++i)
+        if (terrain.groundNavigation[i].buffer == material && terrain.groundNavigation[i].indexOffset == triangle) {
+            index = i;
+            break;
+        }
+    if (!index)
+        throw std::runtime_error("unbound: PhysicAttributes::Init (no heightmap triangle " + std::to_string(material) +
+                                 "/" + std::to_string(triangle) + ")");
+    player->groundTriangle = index;
+    if (const auto ground = terrain.groundContact(position, index)) {
         player->position[2] = ground->height;
         player->groundTriangle = ground->triangle;
     }
-    return true;
 }
 
 static void pursueMeleeTarget(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,

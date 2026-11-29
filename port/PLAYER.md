@@ -73,6 +73,20 @@ name, which is Character::clean's direct +188 store. A Vehicle object is resolve
   0x301a3d, setVehicle 0x301f01 with setLastUsedVehicle, getVehicle 0x301231, applyDamage
   0x30142d, walk/runToLocation, getWeapon, startDriving / stopDriving entry points, and the
   switchAnim combat/idle cases.
+* **teleportTo 0x304895 (OG-179)**: `RetailPlayerObject::teleportTo` runs the OG-140
+  `RetailPlayer::teleportTo` over this Player. From a seat (flag 0x400 and `getVehicle`):
+  `stopDriving(MovingOut, true)`, `getVehicle()->Stop()` (getVehicle answers null in a cinematic
+  once stopDriving has hidden the car, so the Stop is skipped there), `setAnimation(165)`,
+  +324 = 0, `exitCar(!isInCinematic)`, `Weapon::show`, `setVehicle(0)`. Then, also on foot:
+  +372 = 0, `setNextAnimation(165)` (Character 0x2f1f35, not while flags240 & 0x800),
+  `GS3DStuff::s_vehicle = 0`, **ResetPlayerTest 0x3013bd** (facing = GetFront, camera offset
+  (0,1,0), `setAnimation(165)`, `resetCollisions`), `CHudManager::walking`, the scene node
+  rotation and `SetPosition` from the target, and `PhysicAttributes::Init(GetMatID, GetTriID,
+  GetPosition())`. The Player answers facing, camera offset, scene rotation, SetPosition and
+  GetPosition itself; `s_vehicle`, the HUD and `PhysicAttributes::Init` are host methods. The
+  target is a `RetailPlayerTeleportTarget`: its four reads, which for a Transformation (the
+  script targets) are its rotation and position fields and its authored GetMatID / GetTriID. A car hidden by
+  the seated branch (+376 = 0) is released by the next Update (`finishedStopDriving`).
 
 ## Stores and readers (SCRIPT_VM.md, SAVES.md)
 
@@ -184,11 +198,24 @@ the kept-scene path, the same-context return and the save rule, and applyDamage'
 * Stop with a vehicle runs the Character Stop, `vehicleStop`, the body clear and `_SetTarget`;
   on foot it is the composed controller's identical Stop.
 
+### teleportTo (OG-179)
+
+`port/build/reviews/OG-179/tools/og179_oracle.py` executes the original teleportTo 0x304895 under
+unicorn on the OG-140 PlayerTest world, with the original stopDriving 0x304701, ResetPlayerTest
+0x3013bd, PlayerTest::getVehicle 0x301231 (and its non-virtual thunk), Character::setNextAnimation
+0x2f1f35 and Character::setCameraOffset 0x2f1771 running too. `og179_cases.py` writes 30 cases
+(on foot from several +372 states and flags 0x800 / 0x1000; seated in and out of a cinematic, with
+and without skipped blocking commands, moving and stopped, with the car hidden in a cinematic;
+other targets) into `port/tests/retail_player.cpp` (`teleportCases`). The projection drops the
+natively ported getVehicle / setNextAnimation entries (their callees and stores stay compared)
+and the target's own reads (the `RetailPlayerTeleportTarget` fields). The RetailPlayerObject
+binding is checked natively (`og179Checks`, tests/retail_player_object.cpp).
+
 ## Not ported (remaining boundaries)
 
 The host methods above, and: shoot / attack / photo / snipe / acquireTarget /
 getAttackableTarget / _SetTarget / toggleLock / orientTowards / moveTo / onObjectKilled /
-Respawn / teleportTo / debug / the destructor's context-node removal, Character::updateAnimation,
+Respawn / debug / the destructor's context-node removal, Character::updateAnimation,
 and the self operations OG-140 left to its host (positionInVehicle, moveToDoor,
 syncBodyToPosition, faceAwayFromVehicleRight, rotateSceneToVehicle, copyVehiclePhysicInfo).
 switchContext and the turn completion / scripted destination / locked target / +368 branches of

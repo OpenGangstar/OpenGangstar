@@ -5,6 +5,7 @@
 #include "retail_camera.h"
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
+#include "retail_player.h"
 
 #include <array>
 #include <cstddef>
@@ -397,6 +398,9 @@ struct CityPlayback {
     // OG-148: the player Character's camera offset (Character get/setCameraOffset vt+0xcc/+0xc8).
     // PlayerTest::ResetPlayerTest sets (0,1,0); FollowCamera init, resync and drag rewrite it.
     std::array<float, 3> playerCameraOffset{0, 1, 0};
+    // OG-179: PlayerTest facing (Character +0x38). ResetPlayerTest stores GetFront() into it
+    // (storeTeleportedPlayerFacing); no production reader yet (the pose yaw drives the walk).
+    std::array<float, 3> playerFacing{0, 0, 0};
     // Explosion::s_cameraShakeTimer (ms). drawExplosion sets 1000; CameraManager::update decays it.
     float cameraShakeTimer = 0;
     bool enteredVehicle = false;
@@ -456,11 +460,18 @@ struct CityPlayback {
                       std::array<float, 3> position, float yaw);
     void advancePayphone(const CityOpening& opening, double deltaMs, RetailMission& mission,
                          RetailMissionHost& missionHost);
-    // A cinematic MoveTo(Player) to a non-vehicle target (placement.playerTeleport) while the
-    // player drives: PlayerTest::teleportTo 0x304895 ends the drive without an exit animation and
-    // places the player on the target. Returns false (and changes nothing) unless the player is
-    // seated; an on-foot MoveTo is rendered through the cinematic staging placements.
-    bool teleportSeatedPlayer(const CityCinematicPlacement& target, const CityTerrain& terrain);
+    // OG-179: a cinematic MoveTo(Player) to a non-vehicle target (placement.playerTeleport) is
+    // PlayerTest::teleportTo 0x304895 on the one native PlayerTest (RetailPlayer, vulkan.cpp
+    // teleportCityPlayer), seated or on foot. These are its player callees on this playback's pose:
+    // sceneNode->setRotation (the pose yaw is the quaternion's toEulerDegree Z), Character::SetPosition
+    // and PhysicAttributes::Init (the ground triangle; see the definition).
+    void setTeleportedPlayerRotation(const std::array<float, 4>& rotation);
+    // facing = LevelObject::GetFront() 0x31782d of the player: minus the second column of its
+    // absolute transformation, here the pose yaw rotation.
+    void storeTeleportedPlayerFacing();
+    void setTeleportedPlayerPosition(const std::array<float, 3>& position);
+    void initTeleportedPlayerPhysics(const CityTerrain& terrain, uint16_t material, uint16_t triangle,
+                                     const std::array<float, 3>& position);
     void spawnFightOpponent(const CityOpening& opening, const CityTerrain& terrain,
                             const CityCinematicPlacement& placement, bool attacking);
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
@@ -628,6 +639,10 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
                     const CityPlayback& playback, CityVertex* vertices, std::optional<double> payphoneMs = {},
                     std::optional<double> missionMs = {}, const CityMissionCinematic* missionScene = nullptr,
                     const CityTerrain* terrain = nullptr);
+// OG-179: the reads PlayerTest::teleportTo makes of a MoveTo(Player) target Transformation
+// (RetailPlayerTeleportTarget): its rotation and position fields and its authored GetMatID /
+// GetTriID. Throws for a placement that is not a teleport.
+RetailPlayerTeleportTarget cityTeleportTarget(const CityCinematicPlacement& target);
 const CityCinematicPlacement* cityPayphonePlacement(const CityPayphoneRoute& route,
                                                   std::string_view actor, double elapsedMs);
 const CityMissionCinematic::Motion* cityCinematicMotion(const CityMissionCinematic& scene,

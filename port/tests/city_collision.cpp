@@ -3617,18 +3617,50 @@ void verifyDoorSounds()
     check(0, false, false, false);
     require(playback.vehicle->occupied && !playback.vehicle->doorAction,
             "A stopped car must keep the player seated until the cinematic's MoveTo.");
-    // The exit is the cinematic's MoveTo(marker, Player): PlayerTest::teleportTo, instantly.
+    // OG-179: the exit is the cinematic's MoveTo(marker, Player): PlayerTest::teleportTo on the
+    // native RetailPlayer (tests/retail_player.cpp), whose player callees reach these helpers.
     CityCinematicPlacement seat{500, "Player", {40, 300, 0}, {0, 0, 90}, true};
-    require(!playback.teleportSeatedPlayer(seat, terrain) && playback.vehicle->occupied,
-            "A placement that is not a Player teleport (a vehicle target) took the player out.");
+    seat.playerTeleport = false;
+    bool threw = false;
+    try {
+        (void)cityTeleportTarget(seat);
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw, "A placement that is not a Player teleport (a vehicle target) is no teleportTo target.");
     seat.playerTeleport = true;
-    playback.vehicle->speed = 300;
-    require(playback.teleportSeatedPlayer(seat, terrain) && !playback.vehicle->occupied &&
-            !playback.vehicle->doorAction && playback.vehicle->speed == 0 && !playback.scriptedVehicleExit &&
-            playback.player->position[0] == 40 && playback.player->position[1] == 300 && playback.player->yaw == 90,
-            "MoveTo(Player) did not teleport the seated player out without an exit animation.");
-    require(!playback.teleportSeatedPlayer(seat, terrain),
-            "MoveTo(Player) on foot must not act as a second vehicle exit.");
+    seat.targetMaterial = 2; // the Transformation's authored GetMatID / GetTriID
+    seat.targetTriangle = 3;
+    auto navigated = terrain;
+    navigated.groundNavigation = {{2, 0}, {2, 3}};
+    const auto target = cityTeleportTarget(seat);
+    require(target.material == 2 && target.triangle == 3 && target.position == seat.position &&
+            std::abs(target.rotation[2] - std::sin(0.785398163f)) < 1e-6f &&
+            std::abs(target.rotation[3] - std::cos(0.785398163f)) < 1e-6f,
+            "teleportTo target reads differ from the Transformation (euler rotation, authored ids).");
+    require(cityTransformationTriangle(1, 693) == std::array<uint16_t, 2>{1, 693} &&
+            cityTransformationTriangle(59999, 7) == std::array<uint16_t, 2>{59999, 7} &&
+            cityTransformationTriangle(60000, 7) == std::array<uint16_t, 2>{0, 0} &&
+            cityTransformationTriangle(0x10005, 0x10006) == std::array<uint16_t, 2>{5, 6},
+            "Transformation::Load u16 stores and the > 59999 clear.");
+    playback.setTeleportedPlayerRotation(target.rotation);
+    playback.storeTeleportedPlayerFacing();
+    // LevelObject::GetFront: minus the second column of the node matrix of quaternion::set(0, 0, 90 degrees).
+    require(std::abs(playback.playerFacing[0] + 1) < 1e-6f && std::abs(playback.playerFacing[1]) < 1e-6f,
+            "GetFront of a player rotated 90 degrees is (-1, 0, 0).");
+    playback.setTeleportedPlayerPosition(target.position);
+    playback.initTeleportedPlayerPhysics(navigated, target.material, target.triangle, target.position);
+    require(std::abs(playback.player->yaw - 90) < 1e-3f && playback.player->position[0] == 40 &&
+            playback.player->position[1] == 300 && playback.player->position[2] == 0 &&
+            playback.player->groundTriangle == size_t{1} && !playback.player->walking,
+            "teleportTo did not place the playback pose on the marker.");
+    threw = false;
+    try {
+        playback.initTeleportedPlayerPhysics(navigated, 9, 9, target.position);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    require(threw, "PhysicAttributes::Init on a triangle the heightmap does not have must throw.");
 }
 
 // OG-148: the production camera is the original CameraManager (retail_camera, CAMERA.md). These
