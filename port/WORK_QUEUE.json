@@ -5344,13 +5344,20 @@
       "dependencies": [],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-126/OG-126.patch (base f9e45fe)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (122/122); root Release+Debug 88/88, 0 warnings/errors; smoke exit0.",
+        "evidence": "694 update frames / 738 snapshots x 122 words + leaf vectors (48 AnimatableType, 40 FreeLook, 300 ray, 60 click-target) = 90836 words bit-exact vs unicorn.",
+        "production_deviations": "On-foot rigid orbit vs ground+180 target; drag rate deg vs rad (~57x slow), wrong pitch clamp, vehicle pitch, no offset writeback; vehicle km/h/alignment/sign differences; transitions blend live pose vs frozen start; no FollowCamera::init on return; shake rounding/rng/timer; fixed FOV/up; no lock/FPS/tap targeting; cinematic sampling vs interpolation; double-tap speed check.",
+        "limitations": "Host CRT trig; scripted object state; tap actions/screen ray/sniper HUD/GetHeight host calls; transition progress zeroed (original uninitialized)."
+      }
     },
     {
       "id": "OG-127",
@@ -5914,8 +5921,28 @@
         "OG-123"
       ],
       "blockers": [],
+      "baseline": "bb3c9f4",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-148",
+      "description": "Production camera integration: replace city_view/vulkan.cpp camera (cityCameraMatrix, vehicle follow, cinematic sampling, drag) with RetailCameraManager per CAMERA.md contract; fix the 10 documented deviations by using the ported camera; host Character camera offset writeback.",
+      "resources": [
+        "port/city_view.* (camera)",
+        "port/vulkan.cpp (camera code)",
+        "port/retail_camera.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-126",
+        "OG-144"
+      ],
+      "blockers": [
+        "city_view.* held by OG-144 until it merges."
+      ],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "BLOCKED"
     }
   ],
   "orchestrator_resources": [
