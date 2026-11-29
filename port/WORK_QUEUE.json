@@ -28,9 +28,10 @@
       "slot": 2,
       "agent": "claude-worker-2",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-099",
-      "status": "IN_PROGRESS",
-      "baseline": "ed0857b+wch-source-cache"
+      "assignment": null,
+      "status": "AVAILABLE",
+      "baseline": "ed0857b+wch-source-cache",
+      "last_assignment": "OG-099"
     },
     {
       "slot": 3,
@@ -4455,12 +4456,17 @@
       ],
       "assigned_agent": "/root/worker_1",
       "baseline": "ed0857b+wch-source-cache",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "reservations_active": false,
       "validation": [
         "Execute actual original constructor/load/lifecycle branches with explicit required endpoint captures; distinguish exact field writes from unknown constructor bytes and raw pointer offsets.",
         "Map same096target/097hook whole entity ownership, single flags/category/scene/physics/store state and genuine destruction effects; no proxy entity, second registry/table/cache or guessed gameplay."
-      ]
+      ],
+      "submission": {
+        "report": "port/LEVEL_OBJECT.md",
+        "evidence": "port/build/reviews/OG-099 (63 unicorn cases, 0 unexpected PC)",
+        "review": "Orchestrator 2026-11-29: ctor disassembly re-checked (13 stores); probe re-run in scratch reproduced identical JSON. API accepted with documented native safety deviations: checked NULL pool grab error, defined false on double pool return, native release of re-Load leaks."
+      }
     },
     {
       "id": "OG-100",
@@ -4636,6 +4642,35 @@
       "status": "IN_PROGRESS",
       "validation": [
         "Script reproducible from repository + local ELF; totals reconcile with symbol table"
+      ]
+    },
+    {
+      "id": "OG-106",
+      "description": "Implement canonical RetailLevelObject per port/LEVEL_OBJECT.md.",
+      "scope": "One physical object implementing RetailTargetEntity and RetailGameObjectListEntity; world-owned RetailLevelObjectTables; ctor/setup/SetName/GetMetatype/Load/enable/disable/Update/grab/drop/destructor/OnSpawn/OnDespawn in executed original order; existing metatype catalogue/decoder; scene pool from OG-103; destruction preflight. First settle open blocker: enable/disable on object with list preselected but not linked.",
+      "symbols": [
+        "LevelObject 0x3167a5..0x317830"
+      ],
+      "resources": [
+        "port/retail_level_object.h",
+        "port/retail_level_object.cpp",
+        "port/tests/retail_level_object.cpp",
+        "port/LEVEL_OBJECT.md"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-099",
+        "OG-103"
+      ],
+      "blockers": [
+        "Waits for OG-103 scene pool integration."
+      ],
+      "baseline": null,
+      "status": "BLOCKED",
+      "validation": [
+        "Tests replay every og099_lifecycle.json case order/writes against native",
+        "x64 Release+Debug, full CTest"
       ]
     }
   ],
