@@ -17,6 +17,8 @@
 #include "StateMachine.h"
 #include "filesystem.h"
 #include "retail_constants.h"
+#include "retail_events.h"
+#include "retail_script_vm.h"
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -812,6 +814,12 @@ struct CityRender {
     std::optional<CityPayphonePlayback> postFightCinematic;
     const CityMissionCinematic* activeMissionCinematic = nullptr;
     std::map<const CityMissionCinematic*, size_t> missionCaptionBases;
+    // OG-115: retail level records the Script VM reads (categories, metatypes, checkpoint data).
+    std::optional<RetailScriptObjectIndex> scriptObjects;
+    // OG-115: the one Mission's message/objective state and the one PlayerTest's +312/+368, shared
+    // by every script execution (the original singletons).
+    RetailMissionTextState scriptMissionText;
+    RetailPlayerScriptState scriptPlayer;
     std::optional<RetailScriptExecution> nextMissionScript;
     std::optional<RetailScriptExecution> hummerRouteScript;
     bool hummerTutorialVisible = false;
@@ -2838,6 +2846,68 @@ void completeOpeningMission(CityRender& city, size_t mission, const CityMissionT
     }
 }
 
+// OG-115: the live playback state the Script VM's world calls read. Each binding is the same
+// CityPlayback/CityRender field the retired interpreter's predicates used.
+void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
+{
+    auto& playback = city.playback;
+    travel.objects = city.scriptObjects ? &*city.scriptObjects : nullptr;
+    travel.missionText = &city.scriptMissionText;
+    travel.player = &city.scriptPlayer;
+    const auto vehicleName = [&city]() -> std::string_view {
+        return city.opening.vehicleActor ? std::string_view(city.opening.actors.at(*city.opening.vehicleActor).name)
+                                         : std::string_view{};
+    };
+    if (!travel.occupiedVehicle)
+        travel.occupiedVehicle = [&playback, vehicleName]() -> std::string_view {
+            return playback.vehicle && playback.vehicle->occupied ? vehicleName() : std::string_view{};
+        };
+    travel.objectPosition = [&city, &playback, vehicleName](std::string_view name)
+        -> std::optional<std::array<float, 3>> {
+        // PlayerTest position on foot (the VM reads the vehicle's position while driving).
+        if (name == "Player") {
+            if (playback.player && !(playback.vehicle && playback.vehicle->occupied)) return playback.player->position;
+            return std::nullopt;
+        }
+        if (playback.vehicle && name == vehicleName()) return playback.vehicle->position;
+        if (const auto opponent = playback.locoOpponents.find(name); opponent != playback.locoOpponents.end())
+            return opponent->second.pose.position;
+        if (city.locoCooper && city.cooperActor && name == city.opening.actors.at(*city.cooperActor).name)
+            return city.locoCooper->position;
+        return std::nullopt;
+    };
+    travel.playerCarState = [&playback]() -> std::optional<int32_t> {
+        // PlayerTest +372: 0 on foot, 5 driving; the door animations are the original's entry and
+        // exit sub-states, which the playback does not model.
+        if (!playback.vehicle) return 0;
+        if (playback.vehicle->doorAction) return std::nullopt;
+        return playback.vehicle->occupied ? 5 : 0;
+    };
+    travel.vehicleExploding = [&playback, vehicleName](std::string_view name) {
+        // Vehicle +421 is set by Vehicle::explode; CityVehiclePose::exploded is that call.
+        if (playback.vehicle && name == vehicleName()) return playback.vehicle->exploded;
+        throw RetailScriptError("unbound host: Vehicle +421 exploding (" + std::string(name) + ")");
+    };
+    travel.stopObject = [&playback, vehicleName](std::string_view name) {
+        // PlayerTest::Stop 0x301a3d stops the character and its vehicle; Vehicle::Stop and the
+        // NPC Character::Stop clear the speed / walk state the playback keeps.
+        if (name == "Player") {
+            if (playback.vehicle && playback.vehicle->occupied) playback.vehicle->speed = 0;
+            if (playback.player) playback.player->walking = false;
+            return;
+        }
+        if (playback.vehicle && name == vehicleName()) {
+            playback.vehicle->speed = 0;
+            return;
+        }
+        if (const auto opponent = playback.locoOpponents.find(name); opponent != playback.locoOpponents.end()) {
+            opponent->second.pose.walking = false;
+            return;
+        }
+        throw RetailScriptError("unbound host: LevelObject::Stop 0x00316839 (" + std::string(name) + ")");
+    };
+}
+
 void activateReturnToLc(CityRender& city)
 {
     const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
@@ -4847,8 +4917,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->payphoneLockMarker = marked ? cityRender->payphoneLockTarget : nullptr;
                     };
                     auto& script = *cityRender->payphoneLockScript;
+                    RetailTravelHooks scriptWorld;
+                    bindRetailScriptWorld(*cityRender, scriptWorld);
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
-                                   false, nullptr, {}, &mission);
+                                   false, &scriptWorld, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->payphoneLockScript.reset();
                         cityRender->activeMissionCinematic = &cityRender->opening.payphone->postFight;
@@ -5686,8 +5758,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.locoOpponents.at(std::string(name)).taggedForKill = false;
                     };
                     auto& script = *cityRender->vanProtectionScript;
+                    RetailTravelHooks scriptWorld;
+                    bindRetailScriptWorld(*cityRender, scriptWorld);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, nullptr, {}, &fight);
+                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &scriptWorld, playCue, &fight);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->vanProtectionScript.reset();
                         playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
@@ -5696,12 +5770,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 if (cityRender->script20RetreatScript && playback.player) {
                     RetailTravelHooks travel;
-                    travel.escapePositions = [&](std::string_view name) -> std::optional<RetailEscapePositions> {
-                        const auto& position = playback.vehicle && playback.vehicle->occupied
-                            ? playback.vehicle->position : playback.player->position;
-                        const auto& opponent = playback.locoOpponents.at(std::string(name));
-                        return RetailEscapePositions{position, opponent.pose.position};
-                    };
                     RetailMissionHooks mission;
                     mission.actorAttack = [&](const CityActorAttack& attack) {
                         playback.locoOpponents.at(attack.attacker).rangedTarget = attack.target;
@@ -5712,8 +5780,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         opponent.disablePending = !immediate;
                     };
                     auto& script = *cityRender->script20RetreatScript;
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, {}, &mission);
+                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->script20RetreatScript.reset();
                         playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
@@ -5724,15 +5793,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (cityRender->postBasketballEscapeScript && playback.player) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     RetailTravelHooks travel;
-                    travel.escapePositions = [&](std::string_view name) -> std::optional<RetailEscapePositions> {
-                        const auto& playerPosition = playback.vehicle && playback.vehicle->occupied
-                            ? playback.vehicle->position : playback.player->position;
-                        if (name == route.postBasketballEscapeMarker)
-                            return RetailEscapePositions{playerPosition, route.postBasketballEscapePosition};
-                        const auto enemy = playback.locoOpponents.find(name);
-                        if (enemy == playback.locoOpponents.end()) return std::nullopt;
-                        return RetailEscapePositions{playerPosition, enemy->second.pose.position};
-                    };
                     RetailMissionHooks mission;
                     mission.disableActor = [&](std::string_view name, bool immediate) {
                         auto& enemy = playback.locoOpponents.at(std::string(name));
@@ -5740,11 +5800,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         enemy.disablePending = !immediate;
                         enemy.taggedForKill = false;
                     };
+                    // NPC::attackTarget: the live opponent's ranged target, as at the other fight sites.
+                    mission.actorAttack = [&](const CityActorAttack& attack) {
+                        playback.locoOpponents.at(attack.attacker).rangedTarget = attack.target;
+                    };
                     auto& script = *cityRender->postBasketballEscapeScript;
-                    // The escape instructions can run before NPC weapon attacks are implemented.
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                                   [](const auto& command, int32_t) { return command.opcode == 29; },
-                                   [] {}, [] {}, false, &travel, {}, &mission);
+                                   [](const auto&, int32_t) { return false; },
+                                   [] {}, [] {}, false, &travel, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->postBasketballEscapeScript.reset();
                         cityRender->pendingHummerCinematic = &route.postBasketballBriefing;
@@ -5754,13 +5818,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto& scene = route.postLcFightIntro;
                     RetailTravelHooks travel;
-                    travel.escapePositions = [&](std::string_view name) -> std::optional<RetailEscapePositions> {
-                        const auto opponent = playback.locoOpponents.find(name);
-                        if (opponent == playback.locoOpponents.end()) return std::nullopt;
-                        const auto& position = playback.vehicle && playback.vehicle->occupied
-                            ? playback.vehicle->position : playback.player->position;
-                        return RetailEscapePositions{position, opponent->second.pose.position};
-                    };
                     RetailMissionHooks fight;
                     fight.actorAttack = [&](const CityActorAttack& attack) {
                         const auto placement = std::find_if(scene.placements.rbegin(), scene.placements.rend(),
@@ -5788,8 +5845,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     };
                     auto& script = *cityRender->postLcFightScript;
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
-                                   false, &travel, {}, &fight);
+                                   false, &travel, playCue, &fight);
                     if (script.state(0) == RetailScriptState::locked) cityRender->postLcFightScript.reset();
                 }
                 if (cityRender->locoGuardScript) {
@@ -5804,8 +5862,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.scriptedVehicleExit = true;
                     };
                     auto& script = *cityRender->locoGuardScript;
+                    RetailTravelHooks scriptWorld;
+                    bindRetailScriptWorld(*cityRender, scriptWorld);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, nullptr, {}, &guard);
+                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &scriptWorld, playCue, &guard);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->locoGuardScript.reset();
                         cityRender->locoCooperPending = true;
@@ -5858,19 +5918,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (active) cityRender->script19ReturnMarker = cityRender->payphoneGameplayMs.value_or(0);
                             else cityRender->script19ReturnMarker.reset();
                         };
-                        travel.reached = [&](const CityScriptCheckpoint& target) {
-                            if (!playback.player || !playback.playerHealth) return false;
-                            const auto& checkpoint = *cityRender->opening.payphone->postFight.nextCheckpoint->script19ReturnCheckpoint;
-                            const auto& position = playback.vehicle && playback.vehicle->occupied
-                                ? playback.vehicle->position : playback.player->position;
-                            return target.object == checkpoint.name &&
-                                std::hypot(position[0] - checkpoint.position[0], position[1] - checkpoint.position[1],
-                                           position[2] - checkpoint.position[2]) < checkpoint.radius;
-                        };
                     }
                     auto& script = *cityRender->taggedFightScript;
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, {}, &fight);
+                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue, &fight);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->taggedFightScript.reset();
                         if (cityRender->missionTitleIndex == 12) {
@@ -5925,8 +5977,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.scriptedVehicleExit = true;
                     };
                     auto& script = *cityRender->script36PickupScript;
+                    RetailTravelHooks scriptWorld;
+                    bindRetailScriptWorld(*cityRender, scriptWorld);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                        [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, nullptr, {}, &mission);
+                        [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &scriptWorld, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->script36PickupScript.reset();
                         cityRender->pendingHummerCinematic =
@@ -5939,10 +5993,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto& position = playback.vehicle && playback.vehicle->occupied
                         ? playback.vehicle->position : playback.player->position;
                     RetailTravelHooks travel;
-                    travel.escapePositions = [&](std::string_view name) -> std::optional<RetailEscapePositions> {
-                        if (name != route.cooperDriverPlacement->actor) return std::nullopt;
-                        return RetailEscapePositions{position, cooper.position};
-                    };
                     RetailMissionHooks escape;
                     escape.disableActor = [&](std::string_view name, bool) {
                         if (name == cityRender->opening.actors.at(*cityRender->cooperActor).name)
@@ -5957,8 +6007,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     };
                     auto& script = *cityRender->locoCooperScript;
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
-                                   false, &travel, {}, &escape);
+                                   false, &travel, playCue, &escape);
                     if (script.state(0) == RetailScriptState::locked) cityRender->locoCooperScript.reset();
                     else pursueCityVehicle(cooper, cityRender->terrain, position,
                                            route.locoCooperIntro.vehicleDrives.front().speedCmPerMs, delta);
@@ -5982,15 +6033,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->nextMissionMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else if (!cityRender->weaponShopUnlocked || postLc) cityRender->nextMissionMarker.reset();
                     };
-                    travel.reached = [&](const CityScriptCheckpoint& target) {
-                        const auto& checkpoint = currentCheckpoint();
-                        if (target.object != checkpoint.name || !playback.player || !playback.playerHealth)
-                            return false;
-                        if (cityRender->weaponShopUnlocked && !postLc) return enterShop;
-                        const auto& position = playback.vehicle && playback.vehicle->occupied
-                            ? playback.vehicle->position : playback.player->position;
-                        return std::hypot(position[0] - checkpoint.position[0], position[1] - checkpoint.position[1],
-                                          position[2] - checkpoint.position[2]) < checkpoint.radius;
+                    // Shop::triggered: the player's interact press at the weapon shop entrance.
+                    travel.shopTriggered = [&](std::string_view name) {
+                        return name == next.weaponShopEntrance && enterShop;
                     };
                     auto& script = *cityRender->nextMissionScript;
                     RetailMissionHooks shop;
@@ -6000,8 +6045,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     shop.setShopUnlocked = [&](std::string_view name, bool unlocked) {
                         if (name == next.weaponShopEntrance) cityRender->weaponShopUnlocked = unlocked;
                     };
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
-                                   false, &travel, {}, &shop);
+                                   false, &travel, playCue, &shop);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->nextMissionScript.reset();
                         if (cityRender->script32Unlocked) {
@@ -6120,17 +6166,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) marker = cityRender->payphoneGameplayMs.value_or(0);
                         else marker.reset();
                     };
-                    travel.reached = [&](const CityScriptCheckpoint& target) {
-                        if (!nowOccupied || !playback.playerHealth || target.vehicle !=
-                            cityRender->opening.actors.at(*cityRender->opening.vehicleActor).name) return false;
-                        const auto& position = playback.vehicle->position;
-                        return std::hypot(position[0] - checkpoint.position[0], position[1] - checkpoint.position[1],
-                                          position[2] - checkpoint.position[2]) < checkpoint.radius;
-                    };
                     auto& execution = cooperDrive ? cityRender->elToroDriveScript :
                         delivering ? cityRender->deliveryScript : cityRender->repairDriveScript;
                     auto& script = *execution;
-                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel);
+                    bindRetailScriptWorld(*cityRender, travel);
+                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         execution.reset();
                         if (cooperDrive) {
@@ -6156,13 +6196,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->elToroDestinationMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else cityRender->elToroDestinationMarker.reset();
                     };
-                    travel.reached = [&](const CityScriptCheckpoint&) {
-                        const auto& position = nowOccupied ? playback.vehicle->position : playback.player->position;
-                        return playback.playerHealth > 0 && std::hypot(position[0] - target.position[0],
-                            position[1] - target.position[1], position[2] - target.position[2]) < target.radius;
-                    };
                     auto& script = *cityRender->elToroDestinationScript;
-                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel);
+                    bindRetailScriptWorld(*cityRender, travel);
+                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->elToroDestinationScript.reset();
                         playback.scriptedVehicleExit = nowOccupied;
@@ -6178,16 +6214,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->postBasketballMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else cityRender->postBasketballMarker.reset();
                     };
-                    travel.reached = [&](const CityScriptCheckpoint&) {
-                        const auto& position = nowOccupied ? playback.vehicle->position : playback.player->position;
-                        if (playback.playerHealth <= 0 || std::hypot(position[0] - target.position[0],
-                            position[1] - target.position[1], position[2] - target.position[2]) >= target.radius)
-                            return false;
-                        if (nowOccupied) playback.scriptedVehicleExit = true;
-                        return !nowOccupied && !(playback.vehicle && playback.vehicle->doorAction);
-                    };
                     auto& script = *cityRender->postBasketballRouteScript;
-                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel);
+                    bindRetailScriptWorld(*cityRender, travel);
+                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->postBasketballRouteScript.reset();
                         stagePostBasketballVehicle(*cityRender);
@@ -6208,9 +6237,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         else cityRender->vanEnteredForEscape = true;
                     };
                     auto& script = *cityRender->vanPoliceEscapeScript;
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
                                    [](const auto&, int32_t) { return false; }, [] {}, [] {},
-                                   false, &travel, {}, &mission);
+                                   false, &travel, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->vanPoliceEscapeScript.reset();
                         playback.scriptedVehicleExit = nowOccupied;
@@ -6219,8 +6249,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 if (cityRender->vanPoliceWaitScript) {
                     auto& script = *cityRender->vanPoliceWaitScript;
+                    RetailTravelHooks scriptWorld;
+                    bindRetailScriptWorld(*cityRender, scriptWorld);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false);
+                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &scriptWorld, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->vanPoliceWaitScript.reset();
                         playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
@@ -6245,14 +6277,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const bool afterHandshake = cityRender->vanHandshakeScript.has_value();
                     auto& execution = afterHandshake ? cityRender->vanHandshakeScript :
                         reentry ? cityRender->vanReentryScript : cityRender->vanAcquisitionScript;
+                    // LevelObject::disable of the handshake actors (Disable, opcode 22).
+                    mission.placeActor = [&](const CityScriptActorPlacement& placement) {
+                        if (!afterHandshake || placement.action != CityScriptActorAction::disable)
+                            throw RetailScriptError("unbound host: ScriptManager::moveObject/LevelObject::enable "
+                                                    "outside the van handshake disable");
+                        playback.locoOpponents.at(placement.actor).disabled = true;
+                    };
                     auto& script = *execution;
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                                   [&](const CityScriptCommand& command, int32_t) {
-                                       if (!afterHandshake || command.opcode != 22) return false;
-                                       const auto placement = decodeCityScriptActorPlacement(command);
-                                       playback.locoOpponents.at(placement.actor).disabled = true;
-                                       return true;
-                                   }, [] {}, [] {}, false, &travel, {}, &mission);
+                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         execution.reset();
                         if (afterHandshake) {
@@ -6280,15 +6315,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->vanDriveMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else cityRender->vanDriveMarker.reset();
                     };
-                    travel.reached = [&](const CityScriptCheckpoint& target) {
-                        if (!nowOccupied || !playback.playerHealth || target.vehicle !=
-                            cityRender->opening.actors.at(*cityRender->opening.vehicleActor).name) return false;
-                        const auto& position = playback.vehicle->position;
-                        return std::hypot(position[0] - checkpoint.position[0], position[1] - checkpoint.position[1],
-                                          position[2] - checkpoint.position[2]) < checkpoint.radius;
-                    };
                     auto& script = *cityRender->vanDriveScript;
-                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel);
+                    bindRetailScriptWorld(*cityRender, travel);
+                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->vanDriveScript.reset();
                         const std::array arrivals{&route.vanArrival, &route.vanSecondArrival,
@@ -6313,18 +6342,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->missionCarDriveMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else cityRender->missionCarDriveMarker.reset();
                     };
-                    travel.reached = [&](const CityScriptCheckpoint& target) {
-                        if (!nowOccupied || target.vehicle != travel.occupiedVehicle() || !playback.playerHealth) return false;
-                        const auto& position = playback.vehicle->position;
-                        return std::hypot(position[0] - checkpoint.position[0], position[1] - checkpoint.position[1],
-                                          position[2] - checkpoint.position[2]) < checkpoint.radius;
-                    };
                     RetailMissionHooks mission;
                     mission.conditions = &playback.missionConditions;
                     mission.showObjective = [&](uint32_t) { cityRender->missionCarDriveObjectiveActive = true; };
                     auto& script = *cityRender->missionCarDriveScript;
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false,
-                                   &travel, {}, &mission);
+                                   &travel, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->missionCarDriveScript.reset();
                         cityRender->pendingHummerCinematic = script33 ? &route.script33RaceIntro :
@@ -6346,8 +6370,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     RetailMissionHooks mission;
                     mission.conditions = &playback.missionConditions;
                     auto& script = *cityRender->postBasketballVehicleScript;
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
-                                   false, &travel, {}, &mission);
+                                   false, &travel, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->postBasketballVehicleScript.reset();
                         playback.vehicle->speed = 0;
@@ -6364,13 +6389,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->basketballMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else cityRender->basketballMarker.reset();
                     };
-                    travel.reached = [&](const CityScriptCheckpoint&) {
-                        const auto& position = nowOccupied ? playback.vehicle->position : playback.player->position;
-                        return playback.playerHealth > 0 && std::hypot(position[0] - target.position[0],
-                            position[1] - target.position[1], position[2] - target.position[2]) < target.radius;
-                    };
                     auto& script = *cityRender->basketballRouteScript;
-                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel);
+                    bindRetailScriptWorld(*cityRender, travel);
+                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->basketballRouteScript.reset();
                         playback.scriptedVehicleExit = nowOccupied;
@@ -6395,16 +6416,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->postLcWalkMarker.reset();
                         }
                     };
-                    travel.reached = [&](const CityScriptCheckpoint&) {
-                        if (!playback.player || !playback.playerHealth || nowOccupied || !cityRender->postLcWalkMarker)
-                            return false;
-                        const auto& checkpoint = *checkpoints[cityRender->postLcWalkMarker->index];
-                        const auto& position = playback.player->position;
-                        return std::hypot(position[0] - checkpoint.position[0], position[1] - checkpoint.position[1],
-                                          position[2] - checkpoint.position[2]) < checkpoint.radius;
-                    };
                     auto& script = *cityRender->postLcWalkScript;
-                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel);
+                    bindRetailScriptWorld(*cityRender, travel);
+                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->postLcWalkScript.reset();
                         playback.missionConditions.clear();
@@ -6430,13 +6444,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->hummerRouteMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else cityRender->hummerRouteMarker.reset();
                     };
-                    travel.reached = [&](const CityScriptCheckpoint& target) {
-                        if (!nowOccupied || target.vehicle != vehicleName || target.object != checkpoint.name)
-                            return false;
-                        const auto& position = playback.vehicle->position;
-                        return std::hypot(position[0] - checkpoint.position[0], position[1] - checkpoint.position[1],
-                                          position[2] - checkpoint.position[2]) < checkpoint.radius;
-                    };
                     auto& script = *cityRender->hummerRouteScript;
                     RetailMissionHooks tutorials;
                     tutorials.conditions = &playback.missionConditions;
@@ -6446,8 +6453,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->hummerTutorialVisible = !dismissed;
                         return dismissed;
                     };
+                    bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
-                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, {}, &tutorials);
+                                   [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue, &tutorials);
                     if (nowOccupied && vehicleName == mission.targetVehicle)
                         playback.nextMissionVehicleAcquired = true;
                     if (script.state(0) == RetailScriptState::locked) {
@@ -6656,6 +6664,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         std::cerr << "Could not load retail achievements. " << error.what() << '\n';
                     }
                     render->startup.emplace(loadCityScriptProgram(*assets), opening.startupScript);
+                    render->scriptObjects.emplace(buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(*assets)));
                     render->retailFrameRate = retailFrameRate;
                     const bool hasRadio = opening.vehicleActor && opening.actors[*opening.vehicleActor].radioStation;
                     render->audio = std::make_unique<RetailAudio>(*assets);

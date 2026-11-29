@@ -3,8 +3,10 @@
 #include "city_assets.h"
 
 #include <array>
+#include <map>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,12 +24,70 @@ struct RetailEscapePositions {
 
 bool retailEscapeReached(const RetailEscapePositions& positions, float distanceCm);
 
+// Retail level-object facts the Script VM reads, decoded from the *_gameplay.gmap records by
+// buildRetailScriptObjectIndex (retail_events.h). Built once per loaded game.
+struct RetailScriptCheckpointFields {
+    int32_t radius = 0;          // Checkpoint +84 = record unknown88 (Checkpoint::Load 0x2f7601)
+    int32_t minimumWanted = 0;   // Checkpoint +88 = record unknown84
+    int32_t maximumWanted = 0;   // Checkpoint +92 = record unknown80
+    bool stopsPlayer = false;    // Checkpoint +96 = record unknown92
+};
+struct RetailScriptObjectRecord {
+    int32_t tag = -1;            // record type (GameObjectBasic::type)
+    int32_t metatype = -1;       // GetMetatypeFromName(name) 0x315a41
+    std::array<float, 3> position{}; // GameObjectBasic position (cm), as LevelObject::Load stores it
+    std::optional<RetailScriptCheckpointFields> checkpoint; // tags 6 and 13
+};
+struct RetailScriptObjectIndex {
+    std::map<std::string, RetailScriptObjectRecord, std::less<>> objects; // first record of each name
+    std::array<int32_t, 256> category{}; // LevelObject::s_type: first data.type per metatype (Load 0x316fed)
+    const RetailScriptObjectRecord* find(std::string_view name) const
+    {
+        const auto it = objects.find(name);
+        return it == objects.end() ? nullptr : &it->second;
+    }
+};
+
+// Mission message and objective text state (Mission.cpp, all `matched`): message 0x336345,
+// objective 0x3363bd, getLastObjectiveText 0x335c35. `hud` is the request Mission::message hands
+// to CHudManager::message172 (Message::setMessage(int, int, eText) 0x329189); drawing that box is
+// the HUD manager (OG-123), which reads this state.
+struct RetailMissionTextState {
+    int32_t currentMessage = -1;   // Mission::currentMessage (setTextToPrint)
+    int32_t unknown8 = 0;          // Mission message timers (3000 ms while a message shows)
+    int32_t unknown12 = 0;
+    int32_t lastObjectiveText = -1; // Mission::lastObjectiveText
+    struct HudMessage {
+        int32_t textId = -1;        // Message::unknown80; -1 hides the box
+        int32_t durationMs = 0;
+        int32_t slot = 9;           // MenuManager::eText 9
+    } hud;
+    uint32_t hudRequests = 0;       // Message::setMessage calls
+};
+
+// PlayerTest fields the Script VM stores (SCRIPT_VM.md lists every original reader).
+struct RetailPlayerScriptState {
+    std::optional<std::string> nearVehicle;   // PlayerTest +312 (unknown312)
+    std::optional<std::string> moveToTarget;  // PlayerTest +368 (unknown368)
+};
+
 struct RetailTravelHooks {
     std::function<void(std::string_view, bool)> setActive;
-    std::function<bool(const CityScriptCheckpoint&)> reached;
-    std::function<std::optional<RetailEscapePositions>(std::string_view)> escapePositions;
     std::function<std::string_view()> occupiedVehicle;
     std::function<void(std::string_view, bool)> trackVehicle;
+    // OG-115 world queries for the Script VM.
+    const RetailScriptObjectIndex* objects = nullptr;
+    // LevelObject::GetPosition of an object the native playback moves (player, vehicles, NPCs);
+    // nullopt for an object the playback does not simulate.
+    std::function<std::optional<std::array<float, 3>>(std::string_view)> objectPosition;
+    // PlayerTest +372 car state: 0 on foot, 5 seated; nullopt during a door transition, whose
+    // original sub-state the native playback does not model.
+    std::function<std::optional<int32_t>()> playerCarState;
+    std::function<void(std::string_view)> stopObject;  // LevelObject::Stop / PlayerTest::Stop 0x301a3d
+    std::function<bool(std::string_view)> shopTriggered; // Shop::triggered 0x305ccd
+    RetailMissionTextState* missionText = nullptr;  // the one Mission's message/objective state
+    RetailPlayerScriptState* player = nullptr;      // the one PlayerTest's +312/+368
+    std::function<bool(std::string_view)> vehicleExploding; // Vehicle +421 (set by Vehicle::explode 0x3130a1)
 };
 
 enum class RetailCinematicPhase {
@@ -103,17 +163,53 @@ struct RetailMissionHooks {
     std::function<void(std::string_view)> tagKillTarget;
     std::function<int32_t()> wantedLevel;
     std::function<RetailScriptObjectMotion(std::string_view)> objectMotion;
+    // MenuManager::getDepth 0x002e465d of the in-game menu stack. Scripts only push the
+    // Tutorial state there (other in-game menus pause the ScriptManager), so hideTutorial
+    // is the native MenuManager::popTo("Tutorial") when the depth is positive.
+    std::function<int32_t()> menuDepth;
+    // CControlManager::isLocked 0x0032d1e9 of the native input routing. CControlManager::lock/
+    // unlock calls are accepted only when the native state already matches.
+    std::function<bool()> controlsLocked;
+    // PlayerTest flags240 bit 0x8000 (scripted walk/run in progress). Cinematic end commands
+    // clear it; they are accepted only when it is already clear natively.
+    std::function<bool()> playerScriptedMovement;
 };
 
+class RetailScriptVm;
+class RetailScriptHost;
+
+// Original ScriptManager/Mission/CameraManager/SoundManager fields whose callee is a pure
+// store and that no other native system owns. RetailScriptExecution keeps them so the frame
+// loop can read them; they are never consulted to steer the VM.
+struct RetailScriptWorldFields {
+    bool missionSkipFade = false;       // Mission +skipFade (skipFadeOut 0x0033e82d / resumeFadeOut)
+    bool touchScreenInputs = true;      // CameraManager::touchScreenInputs (setTouchScreenInputs)
+    bool soundUnknown140 = false;       // SoundManager +140
+    bool cutsceneSkipped = false;       // ScriptManager::cutsceneSkipped (skipCutscene 0x0033d3f1)
+};
+
+// The mission script runtime. Every command is interpreted by RetailScriptVm (one
+// interpreter); this class adapts the per-call native hooks into RetailScriptHost
+// (RetailMissionScriptHost in retail_mission.cpp). A host method without a genuine native
+// backend throws RetailScriptError "unbound host: <original callee>" (SCRIPT_VM.md lists them).
 class RetailScriptExecution {
 public:
     explicit RetailScriptExecution(CityScriptProgram program);
-    RetailScriptState state(uint32_t id) const { return scripts.at(id).state; }
+    ~RetailScriptExecution();
+    RetailScriptExecution(RetailScriptExecution&&) noexcept;
+    RetailScriptExecution& operator=(RetailScriptExecution&&) noexcept;
+    RetailScriptState state(uint32_t id) const;
+    const RetailScriptVm& vm() const { return *machine; }
+    const RetailScriptWorldFields& worldFields() const { return fields; }
     void reset(int32_t playerContext, bool restoringSave, std::optional<uint32_t> startScript = {},
                const RetailTravelHooks* travel = nullptr);
     void unlock(uint32_t id, int32_t context, int32_t playerContext);
     void unlockFrozenScripts(int32_t playerContext);
     void restoreUnlocks(const std::vector<SaveBlock>& blocks, int32_t resetContext);
+    // ScriptManager::update 0x0033f511 script loop. `dispatch` is retained for source
+    // compatibility and is never called: the VM interprets every opcode. A true
+    // skipBlockingCommands is ScriptManager::skipCutscene 0x0033d3f1 (it acts only in a
+    // cinematic and stays in effect until the cinematic leaves through state 3 or 6).
     void tick(int32_t elapsedMs, int32_t playerContext,
               const std::function<bool(const CityScriptCommand&, int32_t)>& dispatch,
               const std::function<void()>& refreshEvents,
@@ -130,22 +226,101 @@ public:
                  const RetailMissionHooks* mission = nullptr);
 
 private:
-    struct Script {
-        RetailScriptState state = RetailScriptState::locked;
-        int32_t context = -1;
-        size_t next = 0;
-        std::optional<uint32_t> parent;
-        std::optional<int64_t> waitRemainingMs;
-        std::optional<CityScriptCheckpoint> checkpoint;
-        std::optional<std::string> trackedVehicle;
-        bool dialogueShown = false;
-        std::vector<std::string> killTargets;
+    friend class RetailMissionScriptHost;
+    struct Call {
+        int32_t playerContext = 0;
+        const RetailTravelHooks* travel = nullptr;
+        const RetailMissionHooks* mission = nullptr;
+        const std::function<void(const CityAudioCue&)>* playAudio = nullptr;
+        const std::function<void()>* refreshEvents = nullptr;
+        const std::function<void()>* saveGame = nullptr;
     };
-    static void releaseCheckpoint(Script& script, const RetailTravelHooks* travel);
-    void freezeRunningScripts(uint32_t except, int32_t playerContext, const RetailTravelHooks* travel);
+    template <class F> void withHost(const Call& call, F&& body);
+    void skipCutscene(RetailScriptHost& host);
+    void pollTaggedKills(const RetailMissionHooks* mission);
+    bool resumeBlockingTutorial(const RetailMissionHooks* mission);
+    void reportFade(const RetailMissionHooks* mission);
+
     CityScriptProgram program;
-    std::vector<Script> scripts;
-    std::array<std::optional<int64_t>, 2> fadeRemaining;
+    std::unique_ptr<RetailScriptVm> machine;
+    RetailScriptWorldFields fields;
+    // Native object names behind RetailScriptObject handles (handle = index + 1).
+    std::vector<std::string> objectNames;
+    std::vector<std::string> activeCheckpoints, trackedVehicles, taggedTargets;
+    std::optional<CityScriptTutorial> blockingTutorial; // GSBlockingTutorial pause
+    std::optional<std::string> pendingSceneCamera;
+    std::optional<int32_t> pendingTutorialTitle, pendingTutorialText;
+    int32_t reportedFade = -999;
+    std::optional<uint32_t> executing;
+    // (script, command index) of the fused command whose native hook already ran.
+    std::optional<std::pair<uint32_t, int32_t>> fusedCommand;
+};
+
+// World callees of ScriptManager::update 0x0033f511 outside the Script VM, in source order.
+// Every method names its original callee; there are no defaults.
+class RetailScriptManagerHost {
+public:
+    virtual ~RetailScriptManagerHost() = default;
+    virtual int32_t vehicleNameAnimation() = 0;          // vehicleNameAnimation->animation
+    virtual bool vehicleNameAnimationOver() = 0;         // AnimObject::IsAnimOver
+    virtual void updateVehicleNameAnimation(int32_t elapsed) = 0; // AnimObject::Update
+    virtual void setVehicleNameAnimation(int32_t animation) = 0;  // AnimObject::SetAnim(int)
+    virtual void setText(int32_t slot, int32_t textId) = 0;       // MenuManager::setText(eText, int, 0)
+    virtual int32_t textId(int32_t slot) = 0;                     // MenuManager::getTextId
+    virtual std::optional<int32_t> playerVehicleNameText() = 0;   // PlayerTest::getVehicle() +424, if any
+    virtual int32_t cinematicState() = 0;                         // ScriptManager +16
+    virtual void setInCutscene() = 0;                             // bIsInCutscene = true
+    virtual void updateSkipButton() = 0;                          // skipButton->update(0.0)
+    virtual bool skipButtonTouched() = 0;   // getTouchIDInitiatedInRegion(skip region) != -1
+    virtual void checkScreenPress() = 0;                          // ScriptManager::checkScreenPress 0x0033f4c9
+    virtual void setBarsAnimation(int32_t animation) = 0;         // cinematicBars->SetAnim(id, 0)
+    virtual int32_t barsAnimation() = 0;                          // cinematicBars->animation
+    virtual bool barsAnimationOver() = 0;                         // cinematicBars->IsAnimOver
+    virtual void updateBars(int32_t elapsed) = 0;                 // cinematicBars->Update
+    virtual void setManagerState(int32_t state) = 0;              // ScriptManager::setState 0x0033f1ed
+    virtual uint32_t playerFlags() = 0;                           // PlayerTest flags240
+    virtual bool playerUnknown424() = 0;                          // PlayerTest unknown424 byte
+    virtual int32_t missionState() = 0;                           // Mission::getState 0x00335c99
+    // s_failure handling: setState(0), popAll(false), Mission::idle, camera shake 0,
+    // setText(2,-1), hideDialogArrow, character SetAnim(-1), pushState<GSFailure>.
+    virtual void enterFailure() = 0;
+    virtual void missionUpdate(int32_t elapsed) = 0;              // Mission::update 0x003365f1
+    virtual bool hasNewCompletedAchievements() = 0;               // AchievementManager
+    virtual void showNextAchievement() = 0;  // pop, SetAchievement, widget 10 Show/UpdateLocalization, sound 217
+    virtual void hideAchievement() = 0;                           // widget 10 Hide(true)
+    virtual bool tutorialsEnabled() = 0;                          // ScriptManager +78
+    virtual int32_t menuDepth() = 0;                              // MenuManager::getDepth
+    virtual bool hudMessageDisplayed() = 0;                       // CHudManager::isAnyMessageDisplayed
+    virtual bool playerFlag383() = 0;                             // PlayerTest flag383
+    virtual bool hudWeaponVisible() = 0;                          // CHudManager::isWeaponVisible
+    // setTutorialIds(0x3074, 0x3075), push("Tutorial"), CHudManager::blink(6), flag383 = true.
+    virtual void showWeaponTutorial() = 0;
+    virtual int32_t introAnimation() = 0;                         // introAnimation->animation
+    virtual bool introAnimationOver() = 0;
+    virtual void updateIntroAnimation(int32_t elapsed) = 0;
+    virtual bool updateRevive(int32_t elapsed) = 0;   // revive && revive->update(); true deletes it
+};
+
+// ScriptManager::update 0x0033f511, pause 0x0033d105, resume 0x0033cffd and playerDrives
+// 0x0033d141. The script loop is RetailScriptVm::executeRunningScripts (the VM must be bound),
+// and the failure path calls RetailScriptVm::rewindRunningScripts.
+class RetailScriptManager {
+public:
+    void update(RetailScriptVm& vm, RetailScriptManagerHost& world, int32_t elapsed);
+    void pause(RetailScriptManagerHost& world);
+    void resume() { paused = false; }
+    // playerDrives(vehicle): vehicleIndex is the vehicle's catalog index, or -1.
+    void playerDrives(RetailScriptManagerHost& world, std::optional<int32_t> vehicleIndex, bool inCinematic);
+    bool isPaused() const { return paused; }
+    int32_t failure() const { return failureFlags; }
+    int32_t vehicleNameTimer() const { return nameTimer; }
+    int32_t achievementTimer() const { return unknown104; }
+
+private:
+    bool paused = false;
+    int32_t nameTimer = 0;   // vehicleNameTimer
+    int32_t unknown104 = 0;  // achievement widget timer
+    int32_t failureFlags = 0; // s_failure
 };
 
 struct RetailMissionConditionResult {

@@ -197,8 +197,10 @@ CityScriptActorMovement readActorMovement(CityDataReader& command, uint32_t opco
     switch (opcode) {
     case 25: action = Action::walkTo; break;
     case 26: action = Action::runTo; break;
-    case 34: action = Action::runPath; break;
-    case 35: action = Action::walkPath; break;
+    // Script::executeCommand case 34 is ActorWalkPath (clears NPC flags356 0x8000) and
+    // case 35 is ActorRunPath (sets it).
+    case 34: action = Action::walkPath; break;
+    case 35: action = Action::runPath; break;
     default: throw std::runtime_error("Expected a retail actor movement opcode.");
     }
     CityScriptActorMovement movement{action, command.string(), command.string()};

@@ -1,50 +1,15 @@
 #include "retail_mission.h"
 #include "retail_save.h"
+#include "retail_script_vm.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+#include <string>
 #include <stdexcept>
 #include <utility>
-
-namespace {
-uint32_t scriptWord(const CityScriptCommand& command)
-{
-    if (command.payload.size() != 4) throw std::runtime_error("Invalid retail script word payload.");
-    uint32_t value = 0;
-    for (const auto byte : command.payload) value = (value << 8) | byte;
-    return value;
-}
-
-int32_t signedScriptWord(const CityScriptCommand& command)
-{
-    const auto bits = scriptWord(command);
-    int32_t value;
-    std::memcpy(&value, &bits, sizeof value);
-    return value;
-}
-
-bool applyCinematicCommand(const CityScriptCommand& command, const RetailMissionHooks& mission, bool skip)
-{
-    if (!command.payload.empty()) throw std::runtime_error("Invalid retail cinematic command payload.");
-    using Phase = RetailCinematicPhase;
-    const bool startup = command.opcode >= 17;
-    const bool entering = command.opcode == 15 || command.opcode == 17;
-    const auto ready = startup ? Phase::startup : Phase::mission;
-    const auto current = mission.cinematicPhase();
-    if (entering) {
-        if (current == Phase::gameplay) {
-            const auto transition = startup ? Phase::enteringStartup : Phase::enteringMission;
-            mission.setCinematicPhase(skip ? ready : transition, skip);
-        }
-        return mission.cinematicPhase() == ready;
-    }
-    if (current == ready)
-        mission.setCinematicPhase(startup ? Phase::leavingStartup : Phase::leavingMission, skip);
-    return mission.cinematicPhase() == Phase::gameplay;
-}
-}
 
 bool RetailScriptObjectMotion::stopped() const
 {
@@ -106,62 +71,969 @@ bool RetailWantedState::update(double deltaMs)
     return false;
 }
 
-RetailScriptExecution::RetailScriptExecution(CityScriptProgram program)
-    : program(std::move(program)), scripts(this->program.size())
+namespace {
+using Object = RetailScriptObject;
+constexpr int32_t categoryVehicle = 3, categoryNpc = 5;
+constexpr int32_t dialogSlot = 2;
+
+[[noreturn]] void unbound(const char* callee)
+{
+    throw RetailScriptError(std::string("unbound host: ") + callee);
+}
+
+template <class Fn> const Fn& need(const Fn& hook, const char* callee)
+{
+    if (!hook) unbound(callee);
+    return hook;
+}
+
+RetailCinematicPhase cinematicPhaseOf(int32_t state)
+{
+    // ScriptManager::State0..State6 are, in order, the RetailCinematicPhase values.
+    if (state < 0 || state > 6) throw RetailScriptError("Invalid ScriptManager state " + std::to_string(state) + ".");
+    return static_cast<RetailCinematicPhase>(state);
+}
+
+const RetailMissionHooks noMissionHooks{};
+const RetailTravelHooks noTravelHooks{};
+}
+
+// RetailScriptHost over the native hooks of one RetailScriptExecution call. Each method
+// either reaches the native backend of the original callee, or throws "unbound host".
+// "Fused" commands (6, 7, 21, 25, 26, 29, 34, 35, 46) map one native hook onto the whole
+// command; their remaining world calls only feed values back into the same command, so the
+// adapter answers them neutrally and the hook runs once (SCRIPT_VM.md, Production binding).
+class RetailMissionScriptHost final : public RetailScriptHost {
+public:
+    RetailMissionScriptHost(RetailScriptExecution& owner, const RetailScriptExecution::Call& call)
+        : e(owner), c(call) {}
+
+    // ---- object lookup ----
+    Object player() override { return handle("Player"); }
+    Object gameObjectByName(const std::string& name, bool) override
+    {
+        // Objects are resolved by name in the native hooks, which reject unknown names.
+        return name.empty() ? 0 : handle(name);
+    }
+    std::vector<Object> gameObjects() override
+    {
+        if (opcode() != 46) unbound("GameObjectManager::GetFirst 0x00314ff5");
+        // Opcode 46 visits every faction 1/2 NPC with setNextAnimation(-1) and attackTarget(0):
+        // the native clearActorAttacks hook.
+        need(m().clearActorAttacks, "GameObjectManager::GetFirst 0x00314ff5 (opcode 46 clearActorAttacks)")();
+        return {};
+    }
+    int32_t objectCategory(Object object) override
+    {
+        if (opcode() == 21) return 0; // fused Enable
+        // LevelObject::s_type[getObjectType()]: PlayerTest sets objectType 254 and s_type[254] = 8
+        // (PlayerTest ctor, PlayerTest.cpp:2199); level objects take s_type from their record type.
+        if (object == player()) return 8;
+        if (const auto* found = record(object); found && found->metatype >= 0 && found->metatype < 256 &&
+                                                t().objects->category[found->metatype] != -1)
+            return t().objects->category[found->metatype];
+        return motion(object, "LevelObject::s_type (objectCategory)").category;
+    }
+    std::optional<std::string> objectName(Object object) override { return name(object); }
+
+    // ---- LevelObject ----
+    bool isEnabled(Object object) override
+    {
+        if (opcode() == 21) return false; // fused Enable: placeActor re-enables natively
+        if (contains(e.activeCheckpoints, name(object))) return true;
+        // The vehicle the native player occupies is enabled.
+        if (t().occupiedVehicle && object == occupiedVehicle()) return true;
+        unbound("LevelObject::isEnabled 0x0031683d");
+    }
+    void enable(Object object) override
+    {
+        const auto op = opcode();
+        if (op == 21) {
+            if (fuse()) need(m().placeActor, "LevelObject::enable 0x00316f55 (opcode 21 placeActor)")(
+                decodeCityScriptActorPlacement(raw()));
+            return;
+        }
+        if ((op == 64 || op == 105) && t().setActive) {
+            t().setActive(name(object), true);
+            if (!contains(e.activeCheckpoints, name(object))) e.activeCheckpoints.push_back(name(object));
+            return;
+        }
+        unbound("LevelObject::enable 0x00316f55");
+    }
+    void disable(Object object) override
+    {
+        const auto& target = name(object);
+        if (contains(e.activeCheckpoints, target)) {
+            need(t().setActive, "LevelObject::disable 0x00316e81 (checkpoint setActive)")(target, false);
+            erase(e.activeCheckpoints, target);
+            return;
+        }
+        if (opcode() == 22 && m().placeActor) {
+            m().placeActor(decodeCityScriptActorPlacement(raw()));
+            return;
+        }
+        if (m().disableActor) {
+            m().disableActor(target, true);
+            return;
+        }
+        if (m().placeActor) {
+            m().placeActor({CityScriptActorAction::disable, target, {}});
+            return;
+        }
+        unbound("LevelObject::disable 0x00316e81");
+    }
+    bool isDead(Object object) override { return need(m().actorKilled, "LevelObject::isDead 0x002f74f5")(name(object)); }
+    void showHighlight(Object object, int32_t id) override
+    {
+        const auto& target = name(object);
+        switch (opcode()) {
+        case 89: case 105: track(target, id != -1); return; // the vehicle "get in" highlight
+        case 108: need(m().markLockTarget, "LevelObject::showHighlight 0x00316d09 (markLockTarget)")(target, id != -1); return;
+        case 87:
+            if (id == -1) {
+                need(m().clearKilledTarget, "LevelObject::showHighlight 0x00316d09 (clearKilledTarget)")(target);
+                return;
+            }
+            // WaitKilled shows the same highlight 0 + minimap marker as WaitForLock (108).
+            need(m().markLockTarget, "LevelObject::showHighlight 0x00316d09 (markLockTarget)")(target, true);
+            return;
+        default:
+            if (id == -1 && contains(e.trackedVehicles, target)) {
+                track(target, false);
+                return;
+            }
+        }
+        unbound("LevelObject::showHighlight 0x00316d09");
+    }
+    bool isPhotographed(Object) override { unbound("LevelObject::isPhotographed 0x002f1441"); }
+    int32_t metatype(Object object) override
+    {
+        if (const auto* found = record(object); found && found->metatype >= 0) return found->metatype;
+        unbound("LevelObject::GetMetatype 0x00316a51");
+    }
+    void stop(Object object) override
+    {
+        if (t().stopObject) {
+            t().stopObject(name(object));
+            return;
+        }
+        // StopObject (99) is the native actorGetOut hook (scripted stop / vehicle exit).
+        if (opcode() == 99) {
+            need(m().actorGetOut, "LevelObject::Stop 0x00316839 (opcode 99 actorGetOut)")(name(object));
+            return;
+        }
+        unbound("LevelObject::Stop 0x00316839");
+    }
+    float speed(Object object) override { return motion(object, "LevelObject::GetSpeed 0x002f1431").speed; }
+    RetailScriptVec3 position(Object object) override
+    {
+        if (fusedOpcode()) return nan3();
+        // Objects the native playback moves report their live position.
+        if (t().objectPosition)
+            if (const auto live = t().objectPosition(name(object))) return {(*live)[0], (*live)[1], (*live)[2]};
+        // Static level objects (checkpoints, shops, markers, cameras, paths) keep the position
+        // LevelObject::Load gave them.
+        if (const auto* found = record(object)) {
+            switch (found->tag) {
+            case 6: case 7: case 10: case 13: case 14:
+                return {found->position[0], found->position[1], found->position[2]};
+            default: break;
+            }
+        }
+        unbound("LevelObject::GetPosition 0x0031684d");
+    }
+    RetailScriptQuaternion rotation(Object) override
+    {
+        if (opcode() == 21) return {};
+        unbound("LevelObject::GetRotation 0x00316899");
+    }
+    void setPosition(Object, const RetailScriptVec3&) override
+    {
+        if (opcode() == 21) return;
+        unbound("LevelObject::SetPosition 0x00316861");
+    }
+    void setRotation(Object, const RetailScriptQuaternion&) override
+    {
+        if (opcode() == 21) return;
+        unbound("LevelObject::SetRotation 0x00316881");
+    }
+    RetailScriptVec3 front(Object) override
+    {
+        if (fusedOpcode()) return nan3();
+        unbound("LevelObject::GetFront 0x0031782d");
+    }
+    uint16_t materialId(Object) override
+    {
+        if (opcode() == 21) return 0;
+        unbound("LevelObject::GetMatID 0x00316831");
+    }
+    uint16_t triangleId(Object) override
+    {
+        if (opcode() == 21) return 0;
+        unbound("LevelObject::GetTriID 0x00317825");
+    }
+    void initPhysics(Object, uint16_t, uint16_t, const RetailScriptVec3&) override
+    {
+        if (opcode() == 21) return;
+        unbound("PhysicAttributes::Init 0x003200f9");
+    }
+    bool sceneNodeVisible(Object) override { unbound("ISceneNode::isVisible (LevelObject +20)"); }
+    uint32_t objectFlags(Object) override
+    {
+        const auto op = opcode();
+        if (op == 21 || op == 23) return 0; // fused read-modify-write of bit 0x400
+        unbound("LevelObject +4 flags");
+    }
+    void setObjectFlags(Object object, uint32_t flags) override
+    {
+        if (opcode() == 23 && flags == 0x400u) {
+            // Release: the pending-disable bit, the native disableActor(name, false).
+            need(m().disableActor, "LevelObject +4 flags store (opcode 23 disableActor)")(name(object), false);
+            return;
+        }
+        unbound("LevelObject +4 flags store");
+    }
+    void setAnimation(Object, const std::string&, int32_t, bool, bool, bool) override
+    {
+        const auto op = opcode();
+        if (op == 6 || op == 7) {
+            if (fuse()) need(m().animateActor, "LevelObject::setAnimation 0x002f7505 (animateActor)")(
+                decodeCityScriptActorAnimation(raw()));
+            return;
+        }
+        unbound("LevelObject::setAnimation 0x002f7505");
+    }
+    void setNextAnimation(Object, const std::string&, int32_t, bool, bool, bool) override
+    {
+        if (opcode() == 7 && fusedCommandDone()) return;
+        unbound("LevelObject::setNextAnimation(const char*) 0x002f7509");
+    }
+    void setNextAnimationIndex(Object, int32_t, int32_t, bool, bool, bool) override
+    {
+        if (fusedOpcode()) return;
+        unbound("LevelObject::setNextAnimation(int) 0x002f750d");
+    }
+    void setAnimationSpeedMultiplier(Object, int32_t) override { unbound("LevelObject::setAnimationSpeedMultiplier 0x002f7501"); }
+
+    // ---- Character ----
+    Object vehicle(Object character) override
+    {
+        if (character == player()) return occupiedVehicle();
+        unbound("Character::getVehicle 0x002f1459");
+    }
+    uint32_t movementFlags(Object character) override { return motion(character, "Character +236").flags; }
+    void walkToLocation(Object, const RetailScriptVec3&) override { moveActor(25, "Character::walkToLocation 0x002f400d"); }
+    void runToLocation(Object, const RetailScriptVec3&) override { moveActor(26, "Character::runToLocation 0x002f3fa5"); }
+    void setTurnDirection(Object, const RetailScriptVec3&) override
+    {
+        if (fusedOpcode()) return;
+        unbound("Character::setTurnDirection 0x002f2119");
+    }
+    void startTurn(Object, float) override { unbound("Character::startTurn 0x002f1781"); }
+    void initInVehicle(Object, Object) override { unbound("Character::initInVehicle 0x002f48b1"); }
+    void goToVehicle(Object, Object, bool, bool, bool, bool) override { unbound("Character::goToVehicle 0x002f2ed9"); }
+    void getOutOfVehicle(Object, bool, bool) override { unbound("Character::getOutOfVehicle 0x002f4ead"); }
+    void setFollowTarget(Object, Object) override { unbound("Character +264 follow target"); }
+    void setHealth(Object, int32_t) override { unbound("Character +220 health"); }
+    void setTarget(Object, Object) override
+    {
+        if (opcode() == 29) return;
+        unbound("Character::SetTarget 0x002f147d");
+    }
+
+    // ---- NPC ----
+    uint32_t npcFlags(Object npc) override
+    {
+        if (fusedOpcode()) return 0;
+        return motion(npc, "NPC +356 flags").flags;
+    }
+    void setNpcFlags(Object, uint32_t) override
+    {
+        if (fusedOpcode()) return;
+        unbound("NPC +356 flags store");
+    }
+    int32_t npcFaction(Object) override
+    {
+        if (opcode() == 29) return 0;
+        unbound("NPC +424 faction");
+    }
+    void setNpcFaction(Object npc, int32_t faction) override
+    {
+        const auto op = opcode();
+        if ((op == 44 || op == 45) && (faction == 1 || faction == 2)) {
+            need(m().setFightSide, "NPC +424 faction store (setFightSide)")(name(npc), faction == 1);
+            return;
+        }
+        unbound("NPC +424 faction store");
+    }
+    uint32_t npcCategory(Object) override
+    {
+        if (opcode() == 21) return 0xffffffffu;
+        unbound("NPC +428 category");
+    }
+    void setNpcSearchOrigin(Object, const RetailScriptVec3&) override
+    {
+        if (opcode() == 21) return;
+        unbound("NPC +360 search origin");
+    }
+    void setNpcChaseVehicle(Object, Object) override { unbound("NPC +320 chase vehicle"); }
+    void npcSetWeapon(Object, int32_t) override { unbound("NPC::SetWeapon 0x002fda11"); }
+    void npcEquipWeapon(Object, bool, bool) override { unbound("NPC::equipWeapon 0x002fe269"); }
+    void npcSetPath(Object, Object) override
+    {
+        const auto op = opcode();
+        if (op == 34 || op == 35) {
+            if (fuse()) need(m().actorMove, "NPC::setPathToFollow 0x002fd539 (actorMove)")(
+                decodeCityScriptActorMovement(raw()));
+            return;
+        }
+        unbound("NPC::setPathToFollow 0x002fd539");
+    }
+    Object npcPath(Object) override { unbound("NPC::getPathToFollow 0x002fd4f9"); }
+    int32_t npcWaypoint(Object) override { unbound("NPC::getCurrentWaypoint 0x002fd509"); }
+    void npcLoopPath(Object, bool) override { unbound("NPC::loopPathToFollow 0x002fd511"); }
+    void npcTagForKill(Object npc, bool tag) override { tagForKill(npc, tag, "NPC::tagForKill 0x002fd661"); }
+    void npcAttackTarget(Object, Object) override
+    {
+        if (opcode() == 29) {
+            attack();
+            return;
+        }
+        unbound("NPC::attackTarget 0x002fe339");
+    }
+
+    // ---- Vehicle ----
+    uint32_t vehicleFlags(Object) override { unbound("Vehicle +344 flags"); }
+    void setVehicleFlags(Object, uint32_t) override { unbound("Vehicle +344 flags store"); }
+    void setVehicleAiTarget(Object, Object) override { unbound("Vehicle +140 AI target"); }
+    float vehicleCruiseSpeed(Object) override { unbound("Vehicle +188 cruise speed"); }
+    void setVehicleTargetSpeed(Object, float) override { unbound("Vehicle +776 target speed"); }
+    int32_t vehicleAiState(Object) override { unbound("Vehicle +240 AI state"); }
+    bool vehicleExploding(Object vehicle) override
+    {
+        return need(t().vehicleExploding, "Vehicle +421 exploding")(name(vehicle));
+    }
+    bool vehicleExplosionFinished(Object) override { unbound("Vehicle +901 explosion finished"); }
+    uint8_t vehicleEventFlags(Object) override { unbound("Vehicle +511 event flags"); }
+    void setVehicleEventFlags(Object, uint8_t) override { unbound("Vehicle +511 event flags store"); }
+    std::array<bool, 4> vehicleWheelContacts(Object) override { unbound("Vehicle +506 wheel contacts"); }
+    float vehicleSkid(Object) override { unbound("Vehicle +648 skid"); }
+    Object vehiclePath(Object) override { unbound("Vehicle::getPathToFollow 0x00307f29"); }
+    int32_t vehicleWaypoint(Object) override { unbound("Vehicle::getCurrentWaypoint 0x00307f39"); }
+    void vehicleSetPath(Object, Object) override { unbound("Vehicle::setPathToFollow 0x00307f69"); }
+    void vehicleLoopPath(Object, bool) override { unbound("Vehicle::loopPathToFollow 0x00307f41"); }
+    void vehicleTagForKill(Object vehicle, bool tag) override { tagForKill(vehicle, tag, "Vehicle::tagForKill 0x0030a8f5"); }
+    void vehicleSetSpeed(Object) override { unbound("Vehicle::setSpeed 0x0030bccd"); }
+    void vehicleDriveTo(Object, const RetailScriptVec3&, bool) override { unbound("Vehicle::driveTo 0x003093f1"); }
+    void vehicleExplode(Object vehicle) override
+    {
+        need(m().explodeVehicle, "Vehicle::explode 0x003130a1")(name(vehicle));
+    }
+    void vehicleStartDriving(Object) override { unbound("Vehicle::startDriving 0x00311149"); }
+    float vehicleHealth(Object) override { unbound("Vehicle::getHealth 0x00307b69"); }
+
+    // ---- Path / Checkpoint / Shop / Lock ----
+    int32_t pathSize(Object) override { unbound("Path::getSize 0x00300b11"); }
+    int32_t checkpointRadius(Object object) override { return checkpoint(object, "Checkpoint::getRadius").radius; }
+    int32_t checkpointMinimumWanted(Object object) override
+    {
+        return checkpoint(object, "Checkpoint +88 minimum wanted").minimumWanted;
+    }
+    int32_t checkpointMaximumWanted(Object object) override
+    {
+        return checkpoint(object, "Checkpoint +92 maximum wanted").maximumWanted;
+    }
+    bool checkpointStopsPlayer(Object object) override
+    {
+        return checkpoint(object, "Checkpoint +96 stops player").stopsPlayer;
+    }
+    void shopLock(Object shop) override { need(m().setShopUnlocked, "Shop::lock 0x00306341")(name(shop), false); }
+    void shopUnlock(Object shop) override { need(m().setShopUnlocked, "Shop::unlock 0x003060dd")(name(shop), true); }
+    void shopTrigger(Object, bool) override { unbound("Shop::trigger 0x00305e29"); }
+    bool shopTriggered(Object shop) override { return need(t().shopTriggered, "Shop::triggered 0x00305ccd")(name(shop)); }
+    Object lockTarget() override
+    {
+        // Opcode 108 only compares Lock::getInstance()->target with its source object.
+        if (opcode() == 108 && e.executing) {
+            const Object source = e.machine->source(*e.executing);
+            if (source && need(m().actorLocked, "Lock::getInstance 0x002fd1cd (actorLocked)")(name(source)))
+                return source;
+            return 0;
+        }
+        unbound("Lock::getInstance 0x002fd1cd");
+    }
+
+    // ---- PlayerTest ----
+    uint32_t playerFlags() override
+    {
+        uint32_t flags;
+        const auto op = opcode();
+        if (m().objectMotion) {
+            flags = motion(player(), "PlayerTest flags240").flags;
+        } else if ((op == 16 || op == 18) && m().playerScriptedMovement) {
+            // The cinematic end commands only clear bit 0x8000 of the value read here.
+            flags = m().playerScriptedMovement() ? 0x8000u : 0u;
+        } else if (op != 5 && t().occupiedVehicle) {
+            // Outside WaitForStop the VM tests only bit 0x400 (in a vehicle) and clears 0x1000
+            // (move-to-target, set only by PlayerTest's scripted moveTo, which no native path
+            // issues), so the native occupancy is the whole state it reads.
+            flags = t().occupiedVehicle().empty() ? 0u : 0x400u;
+        } else {
+            unbound("PlayerTest flags240");
+        }
+        lastPlayerFlags = flags;
+        return flags;
+    }
+    void setPlayerFlags(uint32_t flags) override
+    {
+        // Accepted only when the store leaves the native player state unchanged.
+        if (lastPlayerFlags && *lastPlayerFlags == flags) return;
+        unbound("PlayerTest flags240 store");
+    }
+    int32_t playerContext() override { return c.playerContext; }
+    void playerAddPhotoTarget(Object) override { unbound("PlayerTest::addPhotoTarget 0x00300f49"); }
+    void playerAttack(bool) override
+    {
+        if (opcode() == 29) {
+            attack();
+            return;
+        }
+        unbound("PlayerTest::attack 0x00305a1d");
+    }
+    void setPlayerPendingVehicle(Object vehicle) override
+    {
+        playerState("PlayerTest +312").nearVehicle = vehicle ? std::optional<std::string>(name(vehicle)) : std::nullopt;
+    }
+    void setPlayerCheckpointObject(Object object) override
+    {
+        playerState("PlayerTest +368").moveToTarget = object ? std::optional<std::string>(name(object)) : std::nullopt;
+    }
+    int32_t playerCarState() override
+    {
+        const auto state = need(t().playerCarState, "PlayerTest +372 car state")();
+        if (!state) unbound("PlayerTest +372 car state (door transition)");
+        return *state;
+    }
+    void setPlayerCarState(int32_t state) override
+    {
+        // Accepted only when the native car state already has that value.
+        if (playerCarState() != state) unbound("PlayerTest +372 car state store");
+    }
+    void playerInitDriving(bool) override { unbound("PlayerTest::initDriving 0x00301911"); }
+    void playerStopDriving(int32_t, bool) override { unbound("PlayerTest::stopDriving 0x00304701"); }
+    void playerFinishedStopDriving() override { unbound("PlayerTest::finishedStopDriving 0x00301df9"); }
+    void playerSwitchContext(int32_t, bool) override { unbound("PlayerTest::switchContext 0x00301a75"); }
+    int32_t playerAmbientSound() override { unbound("PlayerTest::getAmbientSound 0x00300e0d"); }
+
+    // ---- AI ----
+    void aiAddNpc(Object, int32_t) override
+    {
+        if (fusedOpcode()) return;
+        unbound("AIManager::addAI(NPC*) 0x00340455");
+    }
+    void aiAddVehicle(Object, int32_t) override
+    {
+        if (opcode() == 21) return;
+        unbound("AIManager::addAI(Vehicle*) 0x00340305");
+    }
+    void aiRemoveNpc(Object) override
+    {
+        if (fusedOpcode()) return;
+        unbound("AIManager::removeAI(NPC*) 0x003407e5");
+    }
+    void aiRemoveVehicle(Object) override { unbound("AIManager::removeAI(Vehicle*) 0x00340671"); }
+
+    // ---- Camera ----
+    void setSceneCamera(Object camera) override
+    {
+        e.pendingSceneCamera = camera ? std::optional<std::string>(name(camera)) : std::nullopt;
+    }
+    void cameraEnterMode(int32_t mode, Object, float seconds, int32_t) override
+    {
+        const auto& select = need(m().selectCamera, "CameraManager::enterMode 0x003322bd (selectCamera)");
+        CityScriptCamera camera{std::nullopt, static_cast<int32_t>(std::lround(seconds * 1000.0f))};
+        if (mode == 3) {
+            if (!e.pendingSceneCamera) unbound("CameraManager::enterMode 0x003322bd (scene mode without a camera)");
+            camera.scene = e.pendingSceneCamera;
+            if (opcode() == 12) {
+                // The original passes ms / 1000.0f; the native hook keeps the authored milliseconds.
+                const auto authored = decodeCityScriptCamera(raw());
+                camera.transitionMs = e.machine->areBlockingCommandsSkipped() ? 0 : authored.transitionMs;
+            }
+        } else if (mode != 0 && mode != 2) {
+            unbound("CameraManager::enterMode 0x003322bd");
+        }
+        select(camera);
+    }
+    void setTouchScreenInputs(bool enabled) override { e.fields.touchScreenInputs = enabled; }
+
+    // ---- Menu / HUD / text ----
+    void setTextId(int32_t slot, int32_t text, int32_t* layout) override
+    {
+        if (slot == dialogSlot && text == -1 && !layout) {
+            need(m().clearDialogue, "MenuManager::setText 0x002e564d (clearDialogue)")();
+            return;
+        }
+        unbound("MenuManager::setText(eText, int, int*) 0x002e564d");
+    }
+    void setTextString(int32_t, const std::string&) override { unbound("MenuManager::setText(eText, const char*, int*) 0x002e51fd"); }
+    int32_t textId(int32_t) override { unbound("MenuManager::getTextId 0x002e3f31"); }
+    void showDialogArrow() override { unbound("MenuManager::showDialogArrow 0x002e41cd"); }
+    void hideDialogArrow() override
+    {
+        if (opcode() == 56) return; // part of the clearDialogue reached through setText(-1)
+        unbound("MenuManager::hideDialogArrow 0x002e41a9");
+    }
+    int32_t dialogBottomLimit() override { unbound("MenuManager +416 dialog bottom limit"); }
+    void setTutorialIds(int32_t title, int32_t text) override
+    {
+        e.pendingTutorialTitle = title;
+        e.pendingTutorialText = text;
+    }
+    void menuPopTo(const std::string&, bool, bool) override
+    {
+        if (need(m().menuDepth, "MenuManager::popTo 0x002e6419 (menuDepth)")() > 0)
+            need(m().hideTutorial, "MenuManager::popTo 0x002e6419 (hideTutorial)")();
+    }
+    void menuPopAll(bool) override
+    {
+        if (need(m().menuDepth, "MenuManager::popAll 0x002e6461 (menuDepth)")() > 0)
+            need(m().hideTutorial, "MenuManager::popAll 0x002e6461 (hideTutorial)")();
+    }
+    void menuPush(const std::string&, bool) override
+    {
+        if (opcode() != 47) unbound("MenuManager::push 0x002e64bd");
+        const auto tutorial = decodeCityScriptTutorial(raw());
+        if (!e.pendingTutorialTitle || static_cast<uint32_t>(*e.pendingTutorialTitle) != tutorial.title ||
+            static_cast<uint32_t>(*e.pendingTutorialText) != tutorial.text)
+            throw RetailScriptError("ShowTutorial pushed without its MenuManager::setTutorialIds pair.");
+        need(m().showTutorial, "MenuManager::push 0x002e64bd (showTutorial)")(tutorial);
+    }
+    int32_t menuDepth() override { return need(m().menuDepth, "MenuManager::getDepth 0x002e465d")(); }
+    int32_t menuStateDepth(const std::string&) override
+    {
+        // Tutorial is the only in-game state a running script can find on the stack.
+        return need(m().menuDepth, "MenuState::GetDepth 0x002e7351 (menuDepth)")();
+    }
+    void pushBlockingTutorial() override
+    {
+        // GSBlockingTutorial pauses the ScriptManager until it is dismissed; the native
+        // blockingTutorial hook shows it and reports the dismissal.
+        if (opcode() != 112) unbound("StateMachine::pushState<GSBlockingTutorial> 0x003391f1");
+        const auto tutorial = decodeCityScriptTutorial(raw());
+        const auto& show = need(m().blockingTutorial, "StateMachine::pushState<GSBlockingTutorial> 0x003391f1");
+        if (!show(tutorial)) e.blockingTutorial = tutorial;
+    }
+    void screenDimensions(int32_t&, int32_t&) override { unbound("Application::GetScreenDimensions 0x002d483d"); }
+    void hudLimitToWeapon(int32_t weapon) override
+    {
+        need(m().limitHudWeapon, "CHudManager::limitToWeapon 0x00323cdd")(weapon);
+    }
+    void hudSwitchWeapon(int32_t) override { unbound("CHudManager::switchWeapon 0x00323d19"); }
+    void hudShowSpyGauge(bool) override { unbound("CHudManager::showSpyGauge 0x00323841"); }
+    void hudSetSpyGauge(float) override { unbound("Gauge::setPercentage 0x00327f91"); }
+    void hudBlink(int32_t element) override { need(m().blinkHud, "CHudManager::blink 0x00323705")(element); }
+    void hudShow() override { unbound("CHudManager::show 0x003235b1"); }
+    void setIntroAnimation(int32_t animation) override
+    {
+        need(m().selectCinematicAnimation, "AnimObject::SetAnim 0x003493d9 (introAnimation)")(animation);
+    }
+    void setDialogCharacterAnimation(int32_t animation) override
+    {
+        if (opcode() == 56 && animation == -1) return; // part of clearDialogue
+        unbound("AnimObject::SetAnim 0x003493d9 (cinematicCharacterAnimation)");
+    }
+
+    // ---- Weapons / items / factions / achievements / controls ----
+    int32_t unlockWeapon(int32_t) override { unbound("WeaponManager::unlockWeapon 0x00331665"); }
+    int32_t weaponLimitedTo(int32_t) override
+    {
+        return need(m().weaponManagerLimit, "WeaponManager::getWeaponLimitedTo 0x003311d1")();
+    }
+    void placeItem(int32_t, const RetailScriptVec3&) override { unbound("Item::place 0x002fc5d1"); }
+    void removeAllPlacedItems() override { unbound("Item::removeAllPlacedItems 0x002fc425"); }
+    void setFactionAsEnemy(int32_t) override
+    {
+        if (opcode() == 29) return;
+        unbound("Factions::setFactionAsEnemy 0x002fbfcd");
+    }
+    void recordEndChapter() override
+    {
+        need(m().recordChapterEnd, "AchievementManager::recordEndChapter 0x00345a21")();
+    }
+    void controlLock() override
+    {
+        if (!need(m().controlsLocked, "CControlManager::lock 0x0032d1bd (controlsLocked)")())
+            unbound("CControlManager::lock 0x0032d1bd");
+    }
+    void controlUnlock() override
+    {
+        if (need(m().controlsLocked, "CControlManager::unlock 0x0032d445 (controlsLocked)")())
+            unbound("CControlManager::unlock 0x0032d445");
+    }
+    uint32_t lrand48() override { unbound("lrand48"); }
+    void raiseNpcDespawn(Object) override { unbound("EventManager::raise(EvNPCDespawn) 0x0035494d"); }
+    void refreshEvents() override
+    {
+        e.fusedCommand.reset();
+        if (!c.refreshEvents || !*c.refreshEvents) unbound("EventManager::refresh 0x003548d9");
+        (*c.refreshEvents)();
+    }
+
+    // ---- Sound ----
+    void soundStop(int32_t sound, int32_t a, int32_t fadeMs) override
+    {
+        if (a != -1 || fadeMs != 0) unbound("SoundManager::stop 0x00353375 (fade)");
+        // PlayMusic (62) stops 25 and 14 before its priority loop; the native priority cue does both.
+        if (opcode() == 62 && (sound == 25 || sound == 14)) return;
+        audio("SoundManager::stop 0x00353375")({0, static_cast<uint32_t>(sound), CityAudioAction::stop});
+    }
+    void setSoundUnknown140(bool value) override { e.fields.soundUnknown140 = value; }
+    void soundPlayEx(int32_t sound, bool loop, float volume, int32_t fadeMs, bool flag, float pitch) override
+    {
+        if (!e.fields.soundUnknown140 || loop || volume != 1.0f || fadeMs != 0 || !flag || pitch != 1.0f)
+            unbound("SoundManager::playEx 0x00352b69");
+        audio("SoundManager::playEx 0x00352b69")({0, static_cast<uint32_t>(sound), CityAudioAction::playOnce});
+    }
+    void soundPlayPriority(int32_t sound, bool flag) override
+    {
+        if (!flag) unbound("SoundManager::playPriorityAudio 0x003537cd");
+        audio("SoundManager::playPriorityAudio 0x003537cd")(
+            {0, static_cast<uint32_t>(sound), CityAudioAction::playPriorityLoop});
+    }
+
+    // ---- Wanted level ----
+    int32_t wantedLevel() override { return need(m().wantedLevel, "WantedLevelManager +8")(); }
+    void setWantedLevel(int32_t) override { unbound("WantedLevelManager +8 store"); }
+    void processWantedLevel() override { unbound("WantedLevelManager::_processWantedLevel 0x00342e05"); }
+    void storeWantedLevel() override { unbound("WantedLevelManager::storeWantedLevel 0x00342a5d"); }
+    void resetWantedLevel() override { unbound("WantedLevelManager::resetWantedLevel 0x00342f7d"); }
+    void lockWantedLevel(int32_t) override { unbound("WantedLevelManager::lock 0x00342a71"); }
+    void unlockWantedLevel() override { unbound("WantedLevelManager::unlock 0x00342a81"); }
+    void restoreWantedLevel() override { unbound("WantedLevelManager::restoreWantedLevel 0x00342f4d"); }
+
+    // ---- Race ----
+    // No native Race exists and every callee that starts one (ready/go/addOpponent/
+    // setPlayerPath) is unbound, so Race::getState is always its idle state 0.
+    int32_t raceState() override { return 0; }
+    void raceReset() override { unbound("Race::reset 0x003386c9"); }
+    bool raceEvaluate() override { unbound("Race::evaluate 0x00338891"); }
+    bool racePlayerWinner() override { unbound("Race::isPlayerWinner 0x00338639"); }
+    void raceReady() override { unbound("Race::ready 0x00338651"); }
+    void raceGo() override { unbound("Race::go 0x00338659"); }
+    void raceSetPlayerPath(Object) override { unbound("Race::setPlayerPath 0x0033875d"); }
+    void raceAddOpponent(Object, Object, float) override { unbound("Race::addOpponent 0x003387f9"); }
+
+    // ---- Mission and ScriptManager world state ----
+    int32_t missionState() override { return need(m().missionState, "Mission::getState 0x00335c99")(); }
+    int32_t missionLastObjectiveText() override
+    {
+        return missionText("Mission::getLastObjectiveText 0x00335c35").lastObjectiveText;
+    }
+    void missionUpdate(int32_t) override
+    {
+        // Mission::update in state 0 changes no state outside Mission's own text field.
+        if (missionState() == 0) return;
+        unbound("Mission::update 0x003365f1");
+    }
+    void missionIdle() override { unbound("ScriptManager::missionIdle 0x0033d2e1"); }
+    void missionStart(int32_t id, int32_t duration) override
+    {
+        const auto& start = need(m().startMission, "ScriptManager::missionStart 0x0033e8e9");
+        // Mission::start 0x3363d1 resets lastObjectiveText for a valid mission; the native
+        // startMission hook owns the rest of the start.
+        if (t().missionText && id >= 0) t().missionText->lastObjectiveText = -1;
+        start(static_cast<uint32_t>(id), duration);
+    }
+    void missionObjective(int32_t text, bool silent) override
+    {
+        // ScriptManager::missionObjective 0x0033e8d5 -> Mission::objective 0x3363bd.
+        auto& state = missionText("Mission::objective 0x003363bd");
+        state.lastObjectiveText = text;
+        if (silent) return;
+        // The native objective presentation, then Mission::message(id).
+        need(m().showObjective, "ScriptManager::missionObjective 0x0033e8d5")(static_cast<uint32_t>(text));
+        missionMessage(text);
+    }
+    void missionMessage(int32_t id) override
+    {
+        // ScriptManager::message 0x0033e8c1 -> Mission::message 0x336345.
+        auto& state = missionText("Mission::message 0x00336345");
+        if (state.currentMessage != id) {
+            state.currentMessage = id;
+            // SoundManager +140 = true; playEx(224, 0, false, 1.0f, 0, true, 1.0f, 0); +140 = false.
+            if (id != -1)
+                audio("Mission::message 0x00336345 (SoundManager::playEx 224)")(
+                    {0, 224u, CityAudioAction::playOnce});
+        }
+        state.unknown12 = state.unknown8 = id != -1 ? 3000 : 0;
+        // CHudManager::message172->setMessage(currentMessage, unknown12, eText 9).
+        state.hud = {state.currentMessage, state.unknown12, 9};
+        ++state.hudRequests;
+    }
+    void missionOver() override { need(m().finishMission, "ScriptManager::missionOver 0x0033e889")(); }
+    void missionFail() override { unbound("ScriptManager::missionFail 0x0033e8ad"); }
+    void missionClearConditions() override
+    {
+        if (!m().conditions) unbound("ScriptManager::missionClearConditions 0x0033e855");
+        m().conditions->clear();
+    }
+    void missionResumeFadeOut() override { e.fields.missionSkipFade = false; }
+    void missionSkipFadeOut() override { e.fields.missionSkipFade = true; }
+    void missionRegisterCondition(const RetailScriptCondition&) override
+    {
+        if (!m().conditions || !m().conditions->apply(raw()))
+            unbound("ScriptManager::missionRegisterCondition 0x0033e869");
+    }
+    int32_t cinematicState() override
+    {
+        return static_cast<int32_t>(need(m().cinematicPhase, "ScriptManager +16 cinematicState")());
+    }
+    void setManagerState(int32_t state) override
+    {
+        const auto& set = need(m().setCinematicPhase, "ScriptManager::setState 0x0033f1ed");
+        const bool skipping = e.machine->areBlockingCommandsSkipped();
+        // ScriptManager::setState State3/State6: a skipped cutscene resumes blocking commands.
+        if ((state == 3 || state == 6) && e.fields.cutsceneSkipped) {
+            e.machine->resumeBlockingCommands();
+            e.fields.cutsceneSkipped = false;
+        }
+        set(cinematicPhaseOf(state), skipping);
+    }
+    bool tutorialsEnabled() override { return need(m().tutorialsEnabled, "ScriptManager +78 tutorials enabled")(); }
+    bool screenPressed() override { unbound("ScriptManager::checkScreenPress 0x0033f4c9"); }
+    void moveObject(Object object, Object target) override
+    {
+        need(m().placeActor, "ScriptManager::moveObject 0x0033f0f9 (placeActor)")(
+            {CityScriptActorAction::moveTo, name(object), name(target)});
+        // ScriptManager::moveObject seats the player in a vehicle target and stores it as +312
+        // (ScriptManager.cpp:1894); the placement itself is the native placeActor.
+        if (object == player() && t().player && objectCategory(target) == 3) t().player->nearVehicle = name(target);
+    }
+    void displayOnMinimap(Object object, bool visible, bool) override
+    {
+        const auto& target = name(object);
+        const auto op = opcode();
+        // The markers of these objects belong to the hook that enable/showHighlight reached.
+        if (contains(e.activeCheckpoints, target)) return;
+        if ((op == 89 || op == 105) && visible == contains(e.trackedVehicles, target)) return;
+        if (op == 87 && visible && m().markLockTarget) return;
+        if (op == 108 && m().markLockTarget) return;
+        if (op == 87 && !visible && m().clearKilledTarget) return;
+        // Hiding the marker of a checkpoint already disabled, or of a vehicle already untracked,
+        // in the same release (rewind, checkpoint skip/release).
+        if (!visible && (op == -1 || op == 64 || op == 105) && !contains(e.trackedVehicles, target)) return;
+        unbound("ScriptManager::displayOnMinimap 0x0033e975");
+    }
+    void saveGame() override
+    {
+        if (!c.saveGame || !*c.saveGame) unbound("ScriptManager::saveGame 0x0033e8fd");
+        (*c.saveGame)();
+    }
+
+private:
+    RetailScriptExecution& e;
+    const RetailScriptExecution::Call& c;
+    std::optional<uint32_t> lastPlayerFlags;
+
+    const RetailMissionHooks& m() const { return c.mission ? *c.mission : noMissionHooks; }
+    RetailMissionTextState& missionText(const char* callee) const
+    {
+        if (!t().missionText) unbound(callee);
+        return *t().missionText;
+    }
+    RetailPlayerScriptState& playerState(const char* callee) const
+    {
+        if (!t().player) unbound((std::string(callee) + " store").c_str());
+        return *t().player;
+    }
+    const RetailScriptObjectRecord* record(Object object) const
+    {
+        return t().objects ? t().objects->find(name(object)) : nullptr;
+    }
+    const RetailScriptCheckpointFields& checkpoint(Object object, const char* callee) const
+    {
+        const auto* found = record(object);
+        if (!found || !found->checkpoint) unbound(callee);
+        return *found->checkpoint;
+    }
+    const RetailTravelHooks& t() const { return c.travel ? *c.travel : noTravelHooks; }
+    static bool contains(const std::vector<std::string>& list, const std::string& value)
+    {
+        return std::find(list.begin(), list.end(), value) != list.end();
+    }
+    static void erase(std::vector<std::string>& list, const std::string& value)
+    {
+        list.erase(std::remove(list.begin(), list.end(), value), list.end());
+    }
+    static RetailScriptVec3 nan3()
+    {
+        const float n = std::numeric_limits<float>::quiet_NaN();
+        return {n, n, n};
+    }
+    Object handle(const std::string& objectName)
+    {
+        const auto it = std::find(e.objectNames.begin(), e.objectNames.end(), objectName);
+        if (it != e.objectNames.end()) return static_cast<Object>(it - e.objectNames.begin()) + 1;
+        e.objectNames.push_back(objectName);
+        return static_cast<Object>(e.objectNames.size());
+    }
+    const std::string& name(Object object) const
+    {
+        if (object == 0 || object > e.objectNames.size())
+            throw RetailScriptError("Script host received an unknown or null object.");
+        return e.objectNames[object - 1];
+    }
+    const RetailScriptCommand* command() const
+    {
+        return e.executing ? e.machine->peekCommand(*e.executing, 0) : nullptr;
+    }
+    int32_t opcode() const
+    {
+        const auto* current = command();
+        return current ? current->opcode : -1;
+    }
+    const CityScriptCommand& raw() const
+    {
+        const auto* current = command();
+        if (!current) throw RetailScriptError("Script host call outside a command needs its record.");
+        return e.program.at(*e.executing).at(current->sourceIndex);
+    }
+    bool fusedOpcode() const
+    {
+        switch (opcode()) {
+        case 21: case 25: case 26: case 29: case 34: case 35: case 46: return true;
+        default: return false;
+        }
+    }
+    bool fusedCommandDone() const
+    {
+        return e.executing && e.fusedCommand &&
+               *e.fusedCommand == std::pair<uint32_t, int32_t>{*e.executing, e.machine->commandIndex(*e.executing)};
+    }
+    bool fuse()
+    {
+        if (fusedCommandDone()) return false;
+        e.fusedCommand = std::pair<uint32_t, int32_t>{*e.executing, e.machine->commandIndex(*e.executing)};
+        return true;
+    }
+    RetailScriptObjectMotion motion(Object object, const char* callee)
+    {
+        return need(m().objectMotion, callee)(name(object));
+    }
+    Object occupiedVehicle()
+    {
+        const auto vehicleName = need(t().occupiedVehicle, "Character::getVehicle 0x002f1459 (occupiedVehicle)")();
+        return vehicleName.empty() ? 0 : handle(std::string(vehicleName));
+    }
+    void track(const std::string& target, bool on)
+    {
+        const bool tracked = contains(e.trackedVehicles, target);
+        if (on == tracked) return;
+        need(t().trackVehicle, "LevelObject::showHighlight 0x00316d09 (trackVehicle)")(target, on);
+        if (on) e.trackedVehicles.push_back(target);
+        else erase(e.trackedVehicles, target);
+    }
+    void moveActor(int32_t expected, const char* callee)
+    {
+        if (opcode() != expected) unbound(callee);
+        if (fuse()) need(m().actorMove, callee)(decodeCityScriptActorMovement(raw()));
+    }
+    void attack()
+    {
+        if (fuse()) need(m().actorAttack, "NPC::attackTarget 0x002fe339 (actorAttack)")(decodeCityActorAttack(raw()));
+    }
+    void tagForKill(Object object, bool tag, const char* callee)
+    {
+        const auto& target = name(object);
+        // NPC/Vehicle::tagForKill set or clear one flag bit; the count lives in the VM.
+        if (tag) {
+            need(m().tagKillTarget, callee)(target);
+            if (!contains(e.taggedTargets, target)) e.taggedTargets.push_back(target);
+        } else {
+            need(m().clearKilledTarget, callee)(target);
+            erase(e.taggedTargets, target);
+        }
+    }
+    const std::function<void(const CityAudioCue&)>& audio(const char* callee) const
+    {
+        if (!c.playAudio || !*c.playAudio) unbound(callee);
+        return *c.playAudio;
+    }
+};
+
+RetailScriptExecution::RetailScriptExecution(CityScriptProgram source)
+    : program(std::move(source)), machine(std::make_unique<RetailScriptVm>(decodeRetailScriptProgram(program)))
 {
 }
 
-void RetailScriptExecution::releaseCheckpoint(Script& script, const RetailTravelHooks* travel)
+RetailScriptExecution::~RetailScriptExecution() = default;
+RetailScriptExecution::RetailScriptExecution(RetailScriptExecution&&) noexcept = default;
+RetailScriptExecution& RetailScriptExecution::operator=(RetailScriptExecution&&) noexcept = default;
+
+RetailScriptState RetailScriptExecution::state(uint32_t id) const
 {
-    if (!script.checkpoint) return;
-    if (!travel || !travel->setActive) throw std::logic_error("Active script checkpoint requires a world binding.");
-    travel->setActive(script.checkpoint->object, false);
-    script.checkpoint.reset();
+    if (id >= machine->scriptCount()) throw std::out_of_range("Invalid retail script index.");
+    return static_cast<RetailScriptState>(machine->state(id));
 }
 
-void RetailScriptExecution::freezeRunningScripts(uint32_t except, int32_t playerContext, const RetailTravelHooks* travel)
+template <class F> void RetailScriptExecution::withHost(const Call& call, F&& body)
 {
-    for (uint32_t id = 0; id < scripts.size(); ++id) {
-        auto& script = scripts[id];
-        if (id == except || script.state != RetailScriptState::active || script.context != playerContext) continue;
-        releaseCheckpoint(script, travel);
-        script.state = RetailScriptState::frozen;
+    RetailMissionScriptHost host(*this, call);
+    machine->bind(&host);
+    struct Unbind {
+        RetailScriptExecution& owner;
+        ~Unbind()
+        {
+            owner.machine->bind(nullptr);
+            owner.executing.reset();
+            owner.fusedCommand.reset();
+        }
+    } guard{*this};
+    try {
+        body(static_cast<RetailScriptHost&>(host));
+    } catch (const RetailScriptError& error) {
+        // Name the command that reached the host method.
+        std::string where;
+        if (executing) {
+            where = " [script " + std::to_string(*executing);
+            if (const auto* command = machine->peekCommand(*executing, 0))
+                where += " opcode " + std::to_string(command->opcode) + " record " + std::to_string(command->sourceIndex);
+            where += "]";
+        }
+        if (where.empty() || std::string_view(error.what()).find(" [script ") != std::string_view::npos) throw;
+        throw RetailScriptError(error.what() + where);
     }
 }
 
 void RetailScriptExecution::reset(int32_t playerContext, bool restoringSave,
                                   std::optional<uint32_t> startScript, const RetailTravelHooks* travel)
 {
-    if (startScript && *startScript >= scripts.size()) throw std::out_of_range("Invalid startup script index.");
-    fadeRemaining = {};
-    for (uint32_t id = 0; id < scripts.size(); ++id) {
-        auto& script = scripts[id];
-        releaseCheckpoint(script, travel);
-        if (script.trackedVehicle) {
-            if (!travel || !travel->trackVehicle) throw std::logic_error("Tracked vehicle requires a world binding.");
-            travel->trackVehicle(*script.trackedVehicle, false);
-        }
-        script = {};
-        const auto& commands = program[id];
-        // ScriptManager::resetGame activates opcode-4 roots only on an ordinary new game.
-        if (startScript == id || (!startScript && !restoringSave && !commands.empty() && commands.front().opcode == 4))
-            unlock(id, -1, playerContext);
-    }
+    if (startScript && *startScript >= machine->scriptCount()) throw std::out_of_range("Invalid startup script index.");
+    Call call;
+    call.playerContext = playerContext;
+    call.travel = travel;
+    // ScriptManager::resetGame 0x0033ed95: opcode-4 roots start only on an ordinary new game.
+    withHost(call, [&](RetailScriptHost&) {
+        machine->resetScripts(restoringSave, startScript ? static_cast<int32_t>(*startScript) : -1);
+    });
+    taggedTargets.clear();
+    blockingTutorial.reset();
 }
 
 void RetailScriptExecution::unlock(uint32_t id, int32_t context, int32_t playerContext)
 {
-    auto& script = scripts.at(id);
-    script.context = context == -1 ? playerContext : context;
-    script.state = script.context == playerContext ? RetailScriptState::active : RetailScriptState::frozen;
+    if (id >= machine->scriptCount()) throw std::out_of_range("Invalid retail script index.");
+    Call call;
+    call.playerContext = playerContext;
+    withHost(call, [&](RetailScriptHost&) { machine->setState(id, RetailScriptVm::State::running, context); });
 }
 
 void RetailScriptExecution::unlockFrozenScripts(int32_t playerContext)
 {
-    for (auto& script : scripts) {
-        if (script.state == RetailScriptState::frozen && script.context == playerContext)
-            script.state = RetailScriptState::active;
-    }
+    Call call;
+    call.playerContext = playerContext;
+    withHost(call, [&](RetailScriptHost&) { machine->unlockFrozenScripts(); });
 }
 
 void RetailScriptExecution::restoreUnlocks(const std::vector<SaveBlock>& blocks, int32_t resetContext)
@@ -173,232 +1045,215 @@ void RetailScriptExecution::restoreUnlocks(const std::vector<SaveBlock>& blocks,
         if (block.id != 0 && block.id != 15) continue;
         const auto record = block.id == 0 ? SavePair{std::get<int32_t>(block.value), -1}
                                          : std::get<SavePair>(block.value);
-        if (record.first >= 0 && static_cast<size_t>(record.first) < scripts.size())
+        if (record.first >= 0 && static_cast<size_t>(record.first) < machine->scriptCount())
             unlock(static_cast<uint32_t>(record.first), record.second, context);
     }
 }
 
+void RetailScriptExecution::skipCutscene(RetailScriptHost& host)
+{
+    // ScriptManager::skipCutscene 0x0033d3f1 (hideSkipButton is the native skip button's).
+    if (fields.cutsceneSkipped || !machine->isInCinematic()) return;
+    machine->skipBlockingCommands();
+    fields.cutsceneSkipped = true;
+    host.missionUpdate(0);
+}
+
+bool RetailScriptExecution::resumeBlockingTutorial(const RetailMissionHooks* mission)
+{
+    // ScriptManager::pause 0x0033d105 while GSBlockingTutorial is on top; resume 0x0033cffd
+    // when the player dismisses it.
+    if (!blockingTutorial) return true;
+    if (!mission || !mission->blockingTutorial) unbound("GSBlockingTutorial (blockingTutorial)");
+    if (!mission->blockingTutorial(*blockingTutorial)) return false;
+    blockingTutorial.reset();
+    return true;
+}
+
+void RetailScriptExecution::pollTaggedKills(const RetailMissionHooks* mission)
+{
+    // NPC::die (NPC.cpp:676) / Vehicle (Vehicle.cpp:4132): a dead object with the tag bit
+    // runs tagForKill(false) and ScriptManager::taggedKilled 0x0033cfed once. The native death
+    // state is actorKilled.
+    if (taggedTargets.empty()) return;
+    if (!mission || !mission->actorKilled || !mission->clearKilledTarget)
+        unbound("ScriptManager::taggedKilled 0x0033cfed (actorKilled/clearKilledTarget)");
+    for (auto it = taggedTargets.begin(); it != taggedTargets.end();) {
+        if (!mission->actorKilled(*it)) {
+            ++it;
+            continue;
+        }
+        mission->clearKilledTarget(*it);
+        it = taggedTargets.erase(it);
+        machine->taggedKilled();
+    }
+}
+
+void RetailScriptExecution::reportFade(const RetailMissionHooks* mission)
+{
+    // ScriptManager::draw draws s_fadeIntensity clamped to 0..255; -999 draws nothing.
+    const auto intensity = machine->manager().fadeIntensity;
+    if (intensity == reportedFade) return;
+    if (!mission || !mission->setFadeOpacity) unbound("ScriptManager::drawFade 0x0033d2f5 (setFadeOpacity)");
+    reportedFade = intensity;
+    mission->setFadeOpacity(static_cast<uint8_t>(intensity == -999 ? 0 : std::clamp(intensity, 0, 255)));
+}
+
 void RetailScriptExecution::tick(int32_t elapsedMs, int32_t playerContext,
-    const std::function<bool(const CityScriptCommand&, int32_t)>& dispatch,
+    const std::function<bool(const CityScriptCommand&, int32_t)>&,
     const std::function<void()>& refreshEvents, const std::function<void()>& saveGame, bool skipBlockingCommands,
     const RetailTravelHooks* travel, const std::function<void(const CityAudioCue&)>& playAudio,
     const RetailMissionHooks* mission)
 {
-    // ScriptManager::update checks the live state at each index, including changes made earlier in this tick.
-    for (uint32_t id = 0; id < scripts.size(); ++id)
-        execute(id, elapsedMs, playerContext, dispatch, refreshEvents, saveGame,
-                skipBlockingCommands, travel, playAudio, mission);
+    const Call call{playerContext, travel, mission, &playAudio, &refreshEvents, &saveGame};
+    withHost(call, [&](RetailScriptHost& host) {
+        if (!resumeBlockingTutorial(mission)) return;
+        pollTaggedKills(mission);
+        if (skipBlockingCommands) skipCutscene(host);
+        // ScriptManager::update checks the live state at each index, including changes made earlier in this tick.
+        for (uint32_t id = 0; id < machine->scriptCount(); ++id) {
+            if (machine->state(id) != RetailScriptVm::State::running) continue;
+            executing = id;
+            fusedCommand.reset();
+            machine->execute(id, elapsedMs);
+            executing.reset();
+        }
+        reportFade(mission);
+    });
 }
 
 void RetailScriptExecution::execute(uint32_t id, int32_t elapsedMs, int32_t playerContext,
-    const std::function<bool(const CityScriptCommand&, int32_t)>& dispatch,
+    const std::function<bool(const CityScriptCommand&, int32_t)>&,
     const std::function<void()>& refreshEvents, const std::function<void()>& saveGame, bool skipBlockingCommands,
     const RetailTravelHooks* travel, const std::function<void(const CityAudioCue&)>& playAudio,
     const RetailMissionHooks* mission)
 {
-    auto& script = scripts.at(id);
-    if (script.state != RetailScriptState::active) return;
-    const auto& commands = program.at(id);
-    while (script.state == RetailScriptState::active && script.next < commands.size()) {
-        const auto& command = commands[script.next];
-        if (command.opcode >= 1 && command.opcode <= 3) {
-            const auto target = scriptWord(command);
-            auto& linked = scripts.at(target);
-            if (command.opcode == 1) {
-                for (auto ancestor = std::optional<uint32_t>(id); ancestor; ancestor = scripts[*ancestor].parent)
-                    if (*ancestor == target) throw std::runtime_error("Recursive retail script call.");
-                if (linked.parent) throw std::runtime_error("Retail subscript already has a parent.");
-                linked.parent = id;
-                script.state = RetailScriptState::waitingForChild;
-            }
-            if (command.opcode == 2) {
-                releaseCheckpoint(linked, travel);
-                linked.state = RetailScriptState::locked;
-            } else {
-                unlock(target, -1, playerContext);
-            }
-        } else if (command.opcode == 4) {
-            if (!command.payload.empty()) throw std::runtime_error("Invalid startup marker payload.");
-        } else if (command.opcode == 5 && mission && mission->objectMotion) {
-            const auto target = decodeCityStopObject(command);
-            const auto motion = mission->objectMotion(target);
-            if (!motion.stopped() && !skipBlockingCommands) break;
-        } else if (command.opcode == 57) {
-            const auto duration = signedScriptWord(command);
-            // Retail Wait consumes the current tick on entry and advances only below zero.
-            const auto remaining = script.waitRemainingMs.value_or(duration) - std::max(0, elapsedMs);
-            if (!skipBlockingCommands && remaining >= 0) {
-                script.waitRemainingMs = remaining;
-                break;
-            }
-            script.waitRemainingMs.reset();
-        } else if (travel && travel->setActive && travel->reached &&
-                   (command.opcode == 64 || command.opcode == 105)) {
-            if (!skipBlockingCommands && !script.checkpoint) {
-                auto checkpoint = decodeCityScriptCheckpoint(command);
-                travel->setActive(checkpoint.object, true);
-                script.checkpoint = std::move(checkpoint);
-            }
-            if (!skipBlockingCommands && !travel->reached(*script.checkpoint)) break;
-            releaseCheckpoint(script, travel);
-        } else if (playAudio && command.opcode >= 60 && command.opcode <= 63) {
-            const auto cue = decodeCityScriptAudio(command);
-            if (!skipBlockingCommands || cue.action == CityAudioAction::stop) playAudio(cue);
-        } else if (command.opcode == 101 && travel && travel->escapePositions) {
-            const auto escape = decodeCityWaitEscape(command);
-            if (!skipBlockingCommands) {
-                const auto positions = travel->escapePositions(escape.target);
-                if (!positions || !retailEscapeReached(*positions, static_cast<float>(escape.distanceCm))) break;
-            }
-        } else if (command.opcode == 89 && travel && travel->occupiedVehicle && travel->trackVehicle) {
-            const auto target = decodeCityWaitStolen(command);
-            if (!skipBlockingCommands && travel->occupiedVehicle() != target) {
-                if (!script.trackedVehicle) {
-                    travel->trackVehicle(target, true);
-                    script.trackedVehicle = target;
-                }
-                break;
-            }
-            if (script.trackedVehicle) {
-                travel->trackVehicle(*script.trackedVehicle, false);
-                script.trackedVehicle.reset();
-            }
-        } else if (command.opcode == 90 && mission && mission->wantedLevel) {
-            const auto target = signedScriptWord(command);
-            if (!skipBlockingCommands && mission->wantedLevel() != target) break;
-        } else if (command.opcode == 66 && mission && mission->showObjective) {
-            mission->showObjective(decodeCityMissionObjective(command));
-        } else if (command.opcode == 65 && mission && mission->missionState && mission->startMission) {
-            const auto missionId = scriptWord(command);
-            const auto state = mission->missionState();
-            if (state == 0) {
-                mission->startMission(missionId, skipBlockingCommands ? 0 : -1);
-                freezeRunningScripts(id, playerContext, travel);
-            }
-            // MissionStart blocks during the title sequence. State 3 or 4 permits script progress.
-            if (state != 3 && state != 4 && !skipBlockingCommands) break;
-        } else if (command.opcode == 67 && mission && mission->finishMission) {
-            if (!command.payload.empty()) throw std::runtime_error("Invalid MissionOver payload.");
-            mission->finishMission();
-            unlockFrozenScripts(playerContext);
-        } else if (command.opcode >= 15 && command.opcode <= 18 && mission &&
-                   mission->cinematicPhase && mission->setCinematicPhase) {
-            if (!applyCinematicCommand(command, *mission, skipBlockingCommands)) break;
-        } else if ((command.opcode == 12 || command.opcode == 13) && mission && mission->selectCamera) {
-            auto camera = decodeCityScriptCamera(command);
-            if (skipBlockingCommands && camera.scene) camera.transitionMs = 0;
-            mission->selectCamera(camera);
-        } else if ((command.opcode == 41 || command.opcode == 42) && mission && mission->setFadeOpacity) {
-            const auto fade = decodeCityScriptFade(command);
-            auto& remaining = fadeRemaining[fade.fadeIn ? 0 : 1];
-            if (!fade.durationMs || skipBlockingCommands || (remaining && *remaining <= 0)) {
-                remaining.reset();
-                mission->setFadeOpacity(fade.fadeIn ? 0 : 255);
-            } else {
-                // Retail initializes the duration and opacity on entry and starts counting on the next tick.
-                if (remaining) *remaining -= std::max(0, elapsedMs);
-                else remaining = fade.durationMs;
-                const auto alpha = std::clamp<int64_t>(*remaining * 255 / fade.durationMs, 0, 255);
-                mission->setFadeOpacity(static_cast<uint8_t>(fade.fadeIn ? alpha : 255 - alpha));
-                break;
-            }
-        } else if (command.opcode == 43 && mission && mission->selectCinematicAnimation) {
-            mission->selectCinematicAnimation(signedScriptWord(command));
-        } else if ((command.opcode == 21 || command.opcode == 22 || command.opcode == 24) &&
-                   mission && mission->placeActor) {
-            mission->placeActor(decodeCityScriptActorPlacement(command));
-        } else if ((command.opcode == 25 || command.opcode == 26 || command.opcode == 34 || command.opcode == 35) &&
-                   mission && ((skipBlockingCommands && (command.opcode == 25 || command.opcode == 26))
-                       ? bool(mission->placeActor) : bool(mission->actorMove))) {
-            const auto movement = decodeCityScriptActorMovement(command);
-            if (skipBlockingCommands && (command.opcode == 25 || command.opcode == 26))
-                mission->placeActor({CityScriptActorAction::moveTo, movement.actor, movement.target});
-            else mission->actorMove(movement);
-        } else if ((command.opcode == 6 || command.opcode == 7) && mission && mission->animateActor) {
-            mission->animateActor(decodeCityScriptActorAnimation(command));
-        } else if (command.opcode == 56 && mission && mission->showDialogue &&
-                   mission->dialogueComplete && mission->clearDialogue) {
-            if (!skipBlockingCommands) {
-                if (!script.dialogueShown) {
-                    mission->showDialogue(decodeCityScriptDialogue(command));
-                    script.dialogueShown = true;
-                    break;
-                }
-                if (!mission->dialogueComplete()) break;
-            }
-            mission->clearDialogue();
-            script.dialogueShown = false;
-        } else if (command.opcode == 80 && mission && mission->limitHudWeapon) {
-            mission->limitHudWeapon(signedScriptWord(command));
-        } else if (command.opcode == 81 && mission && mission->limitHudWeapon && mission->weaponManagerLimit) {
-            if (!command.payload.empty()) throw std::runtime_error("Invalid weapon HUD unlock payload.");
-            if (mission->weaponManagerLimit() != -1) mission->limitHudWeapon(-1);
-        } else if (command.opcode == 47 && mission && mission->tutorialsEnabled && mission->showTutorial) {
-            const auto tutorial = decodeCityScriptTutorial(command);
-            if (mission->tutorialsEnabled()) mission->showTutorial(tutorial);
-        } else if (command.opcode == 48 && mission && mission->hideTutorial) {
-            if (!command.payload.empty()) throw std::runtime_error("Invalid retail HideTutorial payload.");
-            mission->hideTutorial();
-        } else if (command.opcode == 112 && mission && mission->tutorialsEnabled && mission->blockingTutorial) {
-            const auto tutorial = decodeCityScriptTutorial(command);
-            if (mission->tutorialsEnabled() && !skipBlockingCommands && !mission->blockingTutorial(tutorial)) break;
-        } else if ((command.opcode == 76 || command.opcode == 77) && mission && mission->setShopUnlocked) {
-            mission->setShopUnlocked(decodeCityShopLock(command), command.opcode == 77);
-        } else if (command.opcode == 23 && mission && mission->disableActor) {
-            // Retail sets the pending-disable bit in normal playback and calls disable on skip.
-            mission->disableActor(decodeCityDeferredDisable(command), skipBlockingCommands);
-        } else if (command.opcode == 29 && mission && mission->actorAttack) {
-            mission->actorAttack(decodeCityActorAttack(command));
-        } else if ((command.opcode == 44 || command.opcode == 45) && mission && mission->setFightSide) {
-            mission->setFightSide(decodeCityFightSideActor(command), command.opcode == 44);
-        } else if (command.opcode == 46 && mission && mission->clearActorAttacks) {
-            if (!command.payload.empty()) throw std::runtime_error("Invalid retail clear actor attacks payload.");
-            mission->clearActorAttacks();
-        } else if (command.opcode == 85 && mission && mission->tagKillTarget) {
-            auto target = decodeCityKillTarget(command);
-            if (std::find(script.killTargets.begin(), script.killTargets.end(), target) == script.killTargets.end()) {
-                mission->tagKillTarget(target);
-                script.killTargets.push_back(std::move(target));
-            }
-        } else if (command.opcode == 91 && mission && mission->actorKilled && mission->clearKilledTarget) {
-            if (!command.payload.empty()) throw std::runtime_error("Invalid retail wait for kill targets payload.");
-            if (!skipBlockingCommands && std::any_of(script.killTargets.begin(), script.killTargets.end(),
-                    [&](const auto& target) { return !mission->actorKilled(target); })) break;
-            for (const auto& target : script.killTargets) mission->clearKilledTarget(target);
-            script.killTargets.clear();
-        } else if (command.opcode == 87 && mission && mission->actorKilled && mission->clearKilledTarget) {
-            const auto target = decodeCityWaitKilled(command);
-            if (!skipBlockingCommands && !mission->actorKilled(target)) break;
-            mission->clearKilledTarget(target);
-        } else if (command.opcode == 108 && mission && mission->actorLocked &&
-                   mission->actorKilled && mission->markLockTarget) {
-            const auto target = decodeCityWaitForLock(command);
-            const bool waiting = !skipBlockingCommands && !mission->actorLocked(target) &&
-                                 !mission->actorKilled(target);
-            mission->markLockTarget(target, waiting);
-            if (waiting) break;
-        } else if (command.opcode == 99 && mission && mission->actorGetOut) {
-            mission->actorGetOut(decodeCityActorGetOut(command));
-        } else if (command.opcode == 106 && mission && mission->explodeVehicle) {
-            mission->explodeVehicle(decodeCityExplodeVehicle(command));
-        } else if (command.opcode == 111 && mission && mission->tutorialsEnabled && mission->blinkHud) {
-            const auto target = signedScriptWord(command);
-            if (mission->tutorialsEnabled()) mission->blinkHud(target);
-        } else if (command.opcode == 113 && mission && mission->recordChapterEnd) {
-            if (!command.payload.empty()) throw std::runtime_error("Invalid retail chapter-end payload.");
-            mission->recordChapterEnd();
-        } else if (!(mission && mission->conditions && mission->conditions->apply(command)) &&
-                   !dispatch(command, elapsedMs)) {
-            break;
+    if (id >= machine->scriptCount()) throw std::out_of_range("Invalid retail script index.");
+    const Call call{playerContext, travel, mission, &playAudio, &refreshEvents, &saveGame};
+    withHost(call, [&](RetailScriptHost& host) {
+        if (!resumeBlockingTutorial(mission)) return;
+        pollTaggedKills(mission);
+        if (skipBlockingCommands) skipCutscene(host);
+        if (machine->state(id) == RetailScriptVm::State::running) {
+            executing = id;
+            fusedCommand.reset();
+            machine->execute(id, elapsedMs);
+            executing.reset();
         }
-        ++script.next;
-        refreshEvents();
+        reportFade(mission);
+    });
+}
+
+namespace {
+bool cinematicActive(RetailScriptManagerHost& world)
+{
+    // ScriptManager::isInCinematic 0x0033d04d.
+    const auto state = world.cinematicState();
+    return state == 1 || state == 3 || state == 2 || state == 4 || state == 6 || state == 5;
+}
+}
+
+void RetailScriptManager::update(RetailScriptVm& vm, RetailScriptManagerHost& world, int32_t elapsed)
+{
+    if (paused) return;
+
+    if (world.vehicleNameAnimation() != -1) {
+        nameTimer -= elapsed;
+        if (!(nameTimer > 0 && !cinematicActive(world) && vm.manager().fadeIntensity <= 0)) {
+            world.setText(0, -1);
+            nameTimer = 0;
+            world.setVehicleNameAnimation(-1);
+        } else if (!world.vehicleNameAnimationOver()) {
+            world.updateVehicleNameAnimation(elapsed);
+        } else if (world.textId(0) == -1) {
+            if (const auto text = world.playerVehicleNameText()) world.setText(0, *text);
+        }
     }
-    if (script.state != RetailScriptState::active || script.next != commands.size()) return;
-    const auto parent = script.parent;
-    script = {};
-    if (parent) unlock(*parent, -1, playerContext);
-    else saveGame();
+
+    if (cinematicActive(world)) {
+        world.setInCutscene();
+        world.updateSkipButton();
+        if (!world.skipButtonTouched()) world.checkScreenPress();
+    }
+
+    // The cinematic bar animations chosen by Dialog live in the VM's ScriptManager fields.
+    const auto& fields = vm.manager();
+    switch (world.cinematicState()) {
+    case 1:
+        world.setBarsAnimation(fields.unknown88);
+        if (world.barsAnimationOver()) world.setManagerState(2);
+        break;
+    case 3:
+        world.setBarsAnimation(fields.unknown84);
+        if (world.barsAnimationOver()) world.setManagerState(0);
+        break;
+    case 4: world.setManagerState(5); break;
+    case 6: world.setManagerState(0); break;
+    case 2:
+        if (world.barsAnimation() != -1 && world.barsAnimation() != fields.unknown88)
+            world.setBarsAnimation(fields.unknown88);
+        break;
+    default: break;
+    }
+    if (!world.barsAnimationOver()) world.updateBars(elapsed);
+
+    if (!failureFlags) {
+        const auto flags = world.playerFlags();
+        if ((flags & 0x4000u) && !(flags & 0x2000u)) failureFlags |= 5;
+        else if (world.missionState() == 6) failureFlags |= 1;
+        else if (world.playerUnknown424()) failureFlags |= 2;
+        if (failureFlags) world.enterFailure();
+    } else {
+        vm.rewindRunningScripts();
+        failureFlags = 0;
+    }
+
+    if (!failureFlags) {
+        world.missionUpdate(elapsed);
+        vm.executeRunningScripts(elapsed);
+    }
+
+    if (world.hasNewCompletedAchievements() && !cinematicActive(world) && unknown104 <= 0) {
+        world.showNextAchievement();
+        unknown104 = 5000;
+    }
+    if (unknown104 > 0) {
+        unknown104 -= elapsed;
+        if (unknown104 <= 0 || cinematicActive(world)) {
+            unknown104 = 0;
+            world.hideAchievement();
+        }
+    }
+
+    if (world.tutorialsEnabled() && world.menuDepth() <= 0 && !cinematicActive(world) &&
+        (world.missionState() == 0 || world.missionState() == 4) && nameTimer <= 0 &&
+        !world.hudMessageDisplayed() && !world.playerFlag383() && world.hudWeaponVisible())
+        world.showWeaponTutorial();
+
+    if (world.introAnimation() != -1 && !world.introAnimationOver()) world.updateIntroAnimation(elapsed);
+    world.updateRevive(elapsed);
+}
+
+void RetailScriptManager::pause(RetailScriptManagerHost& world)
+{
+    paused = true;
+    if (unknown104) {
+        unknown104 = 0;
+        world.hideAchievement();
+    }
+}
+
+void RetailScriptManager::playerDrives(RetailScriptManagerHost& world, std::optional<int32_t> vehicleIndex,
+                                       bool inCinematic)
+{
+    if (!vehicleIndex || inCinematic) {
+        world.setVehicleNameAnimation(-1);
+        nameTimer = 0;
+        world.setText(0, -1);
+    } else if (*vehicleIndex != -1) {
+        world.setVehicleNameAnimation(25);
+        nameTimer = 3000;
+    }
 }
 
 RetailMissionConditionResult RetailBeQuick::evaluate(int32_t elapsedMs, bool cinematic)

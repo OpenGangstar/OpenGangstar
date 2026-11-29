@@ -651,3 +651,20 @@ if(BUILD_TESTING)
         add_test(NAME retail_visibility_assets COMMAND retail_visibility_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+
+# OG-115 native EventManager and mission script delegation.
+# retail_events.cpp builds the script object index over the OG-116 GameObjectManager (physics).
+target_sources(opengangstar_physics PRIVATE retail_events.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_events_test tests/retail_events.cpp)
+    target_link_libraries(retail_events_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_events_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_events COMMAND retail_events_test)
+    # city_collision's retail-data checks build the script object index (OG-115).
+    target_link_libraries(city_collision_test PRIVATE opengangstar_physics)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_events_assets COMMAND retail_events_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()

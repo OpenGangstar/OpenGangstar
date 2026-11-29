@@ -356,6 +356,11 @@ uint32_t CityStartupPlayback::beginMission(uint32_t script)
     host.setFadeOpacity = [&](uint8_t alpha) { opacity = alpha; };
     host.missionState = [] { return 0; };
     host.startMission = [&](uint32_t id, int32_t) { selected = id; };
+    // The Script VM (OG-115) reads these for FadeOut and MissionStart: the startup has left its
+    // cinematic, gameplay input is routed again, and no in-game menu is open.
+    host.cinematicPhase = [&] { return phase; };
+    host.controlsLocked = [] { return false; };
+    host.menuDepth = [] { return 0; };
     scripts.execute(script, 0, 0, [](const CityScriptCommand&, int32_t) { return false; },
                     [] {}, [] {}, false, nullptr, {}, &host);
     if (!selected) throw std::runtime_error("Retail opening did not request a mission title.");
@@ -391,9 +396,17 @@ bool CityStartupPlayback::advance(const CityOpening& opening, double deltaMs,
         if (animation > 1) throw std::runtime_error("Unsupported startup cinematic animation " + std::to_string(animation));
         barsVisible = animation >= 0;
     };
+    // The Script VM (OG-115) reads these: during the startup no mission runs, no in-game menu is
+    // open, player input is not routed, and the player stands on foot without scripted movement.
+    host.missionState = [] { return 0; };
+    host.menuDepth = [] { return 0; };
+    host.controlsLocked = [] { return true; };
+    host.playerScriptedMovement = [] { return false; };
+    RetailTravelHooks travel;
+    travel.occupiedVehicle = [] { return std::string_view{}; };
     scripts.execute(startupScript, elapsed, 0, [](const CityScriptCommand& command, int32_t) -> bool {
         throw std::runtime_error("Unsupported retail startup opcode " + std::to_string(command.opcode));
-    }, [] {}, [] {}, skip, nullptr, audio, &host);
+    }, [] {}, [] {}, skip, &travel, audio, &host);
     if (scripts.state(startupScript) != RetailScriptState::locked) return false;
     if (scripts.state(opening.nextScript) != RetailScriptState::active)
         throw std::runtime_error("Retail startup did not activate the opening mission script.");

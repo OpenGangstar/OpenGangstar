@@ -4790,13 +4790,14 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "NEEDS_REVISION",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "review_v1": "Orchestrator 2026-11-29: v1 exact (4 scenarios/1600 frames/414307 words; OG-108 replay unchanged; 64/64 R+D). Small revision: rebase onto 6824c46 and replace host.writeLevelObjectFlags with OG-111 RetailLevelObject::setFlags so flags()/applyDamage observe 0x800/bit4 writes; re-verify with absolute getPosition."
     },
     {
       "id": "OG-110",
@@ -4984,7 +4985,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -4993,7 +4994,14 @@
       ],
       "scope": "Bind RetailScriptVm into ScriptManager::update/EventManager; replace RetailScriptExecution's interpreter with delegation to RetailScriptVm (fixes Wait first-call off-by-one); fix production readActorMovement 34/35 swap (34 ActorWalkPath clears flags356 0x8000, 35 ActorRunPath sets) and doc; EventManager update/raise/_attach ported.",
       "review": "Orchestrator 2026-11-29: first submission regressed opening smoke (exit1 at hummerRouteScript WaitCheckpoint unbound objectCategory) and city_collision (62/63). Returned with direction: bind host to existing production state used by old interpreter; authorized city_collision.cpp script-check rewrite; no regression allowed.",
-      "decision": "2026-11-29 orchestrator: option A. vulkan.cpp edits authorized at script call sites/hook lambdas only (OG-118 owns draw-list region). Checkpoint metatype and +88/+92/+96 sourced from decoded retail level records via OG-116 readers; no assumed defaults. Fused bypass (B) and accepted regression (C) rejected."
+      "decision": "2026-11-29 orchestrator: option A. vulkan.cpp edits authorized at script call sites/hook lambdas only (OG-118 owns draw-list region). Checkpoint metatype and +88/+92/+96 sourced from decoded retail level records via OG-116 readers; no assumed defaults. Fused bypass (B) and accepted regression (C) rejected.",
+      "review_v2": "Orchestrator 2026-11-29: v2 smoke exit0 (54 baseline lines), 66/66 R+D reported; retail checkpoint fields sourced via OG-116 loadGameObject + Checkpoint::Load mapping. Not merged: ScriptManager::message(-1) and PlayerTest +312/+368 unbound make every normal-play checkpoint completion throw (regression vs current build). v3 requested: faithful stores for +312/+368 with reader list, ported Mission::message state + sound 224 via RetailAudio, presentation via existing HUD text path or reported gap (OG-123), end-to-end checkpoint completion test.",
+      "submission": {
+        "patch": "port/build/reviews/OG-115/OG-115.patch (v3, base 6824c46)",
+        "review": "Orchestrator 2026-11-29: applied excluding worker edit to WORK_QUEUE.json (orchestrator-owned; its OG-123 note carried over manually); root Release+Debug 69/69, 0 warnings; city_collision_test with retail data exit0; opening smoke exit0 and output identical to OG-118 baseline (diff empty).",
+        "result": "Single interpreter (RetailScriptVm); EventManager ported; Wait off-by-one and 34/35 swap fixed; checkpoint fields from retail records; Mission::message/objective state ported with sound 224; +312/+368 faithful stores.",
+        "limitations": "Message box not drawn (OG-123); WaitEscape scene/minimap, vehicle +901, played Dialog, door-animation car sub-state unbound; RetailScriptManager not driven in production."
+      }
     },
     {
       "id": "OG-116",
@@ -5237,7 +5245,8 @@
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "notes": "OG-115: Mission::message/objective state is ported (RetailMissionTextState::hud = message172 Message::setMessage(id, duration, eText 9) request, live in CityRender::scriptMissionText). Draw it: Message::setMessage(int,int,eText) 0x329189, Message::update 0x328f15, Message::draw2d 0x328ef9 and slot-9 MenuManager text."
     },
     {
       "id": "OG-124",
@@ -5658,7 +5667,7 @@
         "OG-115"
       ],
       "blockers": [
-        "Waits for OG-137 batch grid and OG-115 vulkan.cpp script-site edits to land."
+        "Waits for OG-137 batch grid."
       ],
       "baseline": null,
       "status": "BLOCKED",
@@ -5683,6 +5692,25 @@
       "complexity": "medium",
       "dependencies": [
         "OG-118"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-140",
+      "description": "Known defect: checkpoint completion during a car door animation throws (unbound PlayerTest +372 door sub-state); also vehicle +901 explosion-finished, WaitEscape scene-node visibility/minimap marker, played Dialog host methods.",
+      "scope": "Back PlayerTest +372 car-state sub-states from the genuine door/enter/exit state machine (PlayerTest updateCarInteraction 0x30406d / Character getIn/enter/getOut) or port that state machine; vehicle +901 from RetailVehicle explode/postExplosion state (OG-109); WaitEscape visibility via scene node and minimap marker registration; Dialog via MenuManager text when ported.",
+      "resources": [
+        "port/retail_mission.*",
+        "port/vulkan.cpp (script call sites)",
+        "port/retail_player.* (new)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-115",
+        "OG-109"
       ],
       "blockers": [],
       "baseline": null,

@@ -38,7 +38,8 @@ load-time delay estimates unsuitable for those paths.
 The implementation sequence is:
 
 1. Preserve original movement command decoding and ordered VM dispatch (OG-007).
-   Opcodes 25/26 are ActorWalkTo/ActorRunTo; 34/35 are ActorRunPath/ActorWalkPath.
+   Opcodes 25/26 are ActorWalkTo/ActorRunTo; 34/35 are ActorWalkPath/ActorRunPath
+   (Script.cpp case 34 clears NPC flags356 bit 0x8000, case 35 sets it).
    Only skipped destination commands relocate through ScriptManager::moveObject.
    Path commands still initialize the original NPC path/AI behavior on skip.
 2. Port actor movement and completion state with a world clock that advances while
