@@ -6109,12 +6109,13 @@
       ],
       "blockers": [
         "OG-172",
-        "~380 gameplay host methods listed in WORLD_LOAD.md"
+        "OG-186..OG-230 host clusters (1176 open host methods; port/HOST_INVENTORY.md)"
       ],
       "baseline": "068cf2a",
       "status": "BLOCKED",
       "evidence": "port/build/reviews/OG-151/native_world_load.trace (22909 lines; 6297 objects: SpawnPoint 3133, Transformation 1529, SceneCamera 950, Checkpoint 359, NPC 118, Item 92, Path 84, Vehicle 21, Shop 11).",
-      "partial_integration": "Session library opengangstar_session (retail_controls, win32_touch, TouchScreenBase, retail_session); session host mainMenuGameContinue and setScriptPlayer on native owners; WORLD_LOAD.md production blocker list. 117/117 Release+Debug, opening smoke exit 0."
+      "partial_integration": "Session library opengangstar_session (retail_controls, win32_touch, TouchScreenBase, retail_session); session host mainMenuGameContinue and setScriptPlayer on native owners; WORLD_LOAD.md production blocker list. 117/117 Release+Debug, opening smoke exit 0.",
+      "acceptance_decision": "Production acceptance requires every host method reachable by construction to be real (no throwing or stubbed host methods), per the port rules: all 534 methods needed to construct RetailSessionHost, not only the 87+15 reached during load."
     },
     {
       "id": "OG-152",
@@ -6756,7 +6757,772 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "9e371f9",
-      "status": "IN_PROGRESS"
+      "status": "DONE",
+      "evidence": "port/HOST_INVENTORY.md, port/host_inventory.json (scripts in port/build/reviews/OG-184/). 117 interfaces / 1590 pure virtuals; 71 host interfaces, 1176 open methods (1114 world, 62 front-end); 87 called during load + 15 at teardown; 534 must exist to construct RetailSessionHost. 45 clusters in 5 waves (OG-186..OG-230)."
+    },
+    {
+      "id": "OG-186",
+      "description": "Host cluster K01 (wave A): World-load frontier: steps 0-6, 9, 10 bindings and GSLoading. 27 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Bind-only for most: WORLD_LOAD.md \"Remaining host methods\" table A. Owns the production CGameFactory/CCarFactory (RetailLevelObjectFactory) and the RetailScenePoolTimer (device clock).",
+      "resources": [
+        "port/world_session.h",
+        "port/world_session.cpp (new RetailWorldSession: owners, RetailWorldLoadHost frontier, RetailLoadingHost)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K01"
+    },
+    {
+      "id": "OG-187",
+      "description": "Host cluster K03 (wave A): Lock and targeting (Lock singleton, LevelObject target / highlight hosts). 13 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Load-critical: PlayerTest ctor _SetTarget(0,false) reaches Lock::getInstance / setTarget at step 9.",
+      "resources": [
+        "port/retail_lock.h",
+        "port/retail_lock.cpp (new: Lock 0x2fd079 ctor billboard, getInstance, setTarget)",
+        "port/world_host_targets.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K03"
+    },
+    {
+      "id": "OG-188",
+      "description": "Host cluster K11 (wave A): HUD manager callees (CHudManager, WantedMeter, gauges, weapon HUD) across world hosts. 12 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Binds the native RetailHud (retail_hud.h); vulkan.cpp CityRender owns wantedMeter / hudMessage: consolidation.",
+      "resources": [
+        "port/world_host_hud.h",
+        "port/world_host_hud.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K11"
+    },
+    {
+      "id": "OG-189",
+      "description": "Host cluster K13 (wave A): AchievementManager and PlayerTest stats callees across world hosts. 10 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Binds RetailAchievementState; vulkan.cpp CityRender::achievements is the duplicate owner.",
+      "resources": [
+        "port/world_host_achievements.h",
+        "port/world_host_achievements.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K13"
+    },
+    {
+      "id": "OG-190",
+      "description": "Host cluster K04 (wave A): Player context switch (step 9 switchContext) and Player construction. 17 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Production switchPlayerContext0 runs the real RetailPlayerObject::switchContext; the rig does not.",
+      "resources": [
+        "port/world_host_player.h",
+        "port/world_host_player_context.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186",
+        "OG-187"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K04"
+    },
+    {
+      "id": "OG-191",
+      "description": "Host cluster K02 (wave A): Session boundary: sky / glow / trail / fog / bullet renderer statements. 25 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. RetailSessionBoundary + RetailBulletTraceHost. Replaces vulkan.cpp CityRender::sky / sunGlow (duplicates).",
+      "resources": [
+        "port/world_session_boundary.h",
+        "port/world_session_boundary.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K02"
+    },
+    {
+      "id": "OG-192",
+      "description": "Host cluster K28 (wave A): Script game world (ScriptManager::loadGame / resetGame callees) and script game manager. 23 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Load-reached by loadScript -> loadGame(!continuing) at step 11.",
+      "resources": [
+        "port/world_host_script_game.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-190",
+        "OG-189"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K28"
+    },
+    {
+      "id": "OG-193",
+      "description": "Host cluster K08 (wave A): Vehicle scene, material and timeline operations (load + teardown). 29 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. VehicleHost scene callees: texture/rootRecord/sceneOperations/gameFactory are the load-reached ones.",
+      "resources": [
+        "port/world_host_vehicle.h",
+        "port/world_host_vehicle_scene.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K08"
+    },
+    {
+      "id": "OG-194",
+      "description": "Host cluster K17 (wave A): NPC / Character host (NpcHost, AiBoundNpcHost, CharacterHost, NPC path). 40 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_npc.h",
+        "port/world_host_npc.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K17"
+    },
+    {
+      "id": "OG-195",
+      "description": "Host cluster K27 (wave A): Level-object kinds host (Item / Checkpoint / Shop / Path callees). 32 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Load-reached: wantedLevel, minimap, setupItemSceneNode.",
+      "resources": [
+        "port/world_host_kinds.h",
+        "port/world_host_kinds.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186",
+        "OG-188"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K27"
+    },
+    {
+      "id": "OG-196",
+      "description": "Host cluster K45 (wave B): Vehicle PhysicAttributes and the GS3DStuff vehicle step (RetailVehiclePhysicAttributes, RetailWorldVehicles). 16 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Heights / jump surfaces come from the native RetailHeightController (retail_height.h) and the jump tables.",
+      "resources": [
+        "port/world_host_vehicle_attributes.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K45"
+    },
+    {
+      "id": "OG-197",
+      "description": "Host cluster K09 (wave B): Vehicle physics, lights, damage, doors (Vehicle-owned callees + PhysicAttributes). 37 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_vehicle_physics.cpp",
+        "port/world_host_world_vehicles.cpp (RetailWorldVehicles over the GOM list)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-193"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K09"
+    },
+    {
+      "id": "OG-198",
+      "description": "Host cluster K10 (wave B): Vehicle player / mission / event callees (PlayerTest stats, ScriptManager, EventManager, Explosion). 16 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_vehicle_world.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-193",
+        "OG-189"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K10"
+    },
+    {
+      "id": "OG-199",
+      "description": "Host cluster K12 (wave B): SoundManager / CSound / CarSounds / radio callees across world hosts. 30 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Binds RetailAudio (retail_audio.h) owned by vulkan.cpp CityRender::audio: consolidation.",
+      "resources": [
+        "port/world_host_sound.h",
+        "port/world_host_sound.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K12"
+    },
+    {
+      "id": "OG-200",
+      "description": "Host cluster K23 (wave B): Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost). 33 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. city_view CityVisibilityHost is the duplicate implementation.",
+      "resources": [
+        "port/world_host_contacts.cpp",
+        "port/world_host_visibility.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K23"
+    },
+    {
+      "id": "OG-201",
+      "description": "Host cluster K22 (wave B): Spawn points (RetailSpawnPointHost, RetailSpawnPointActor). 18 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Replaces city_view CitySpawnScheduler.",
+      "resources": [
+        "port/world_host_spawn.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-194",
+        "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K22"
+    },
+    {
+      "id": "OG-202",
+      "description": "Host cluster K24 (wave B): Camera host: vehicle / FPS / touch / listener / shake callees. 16 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. RetailPlayerCameraHost throws these; city_view CityCameraHost answers them over the approximate playback.",
+      "resources": [
+        "port/world_host_camera.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-197",
+        "OG-199"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K24"
+    },
+    {
+      "id": "OG-203",
+      "description": "Host cluster K05 (wave C): Player object frame host (PlayerTest update callees, observer, shop, direct controller). 33 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_player_frame.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-190"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K05"
+    },
+    {
+      "id": "OG-204",
+      "description": "Host cluster K06 (wave C): Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side). 18 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. vulkan.cpp CityPlayerCarHost implements RetailPlayerHost over city_view playback: consolidation target.",
+      "resources": [
+        "port/world_host_player_vehicle.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-190",
+        "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K06"
+    },
+    {
+      "id": "OG-205",
+      "description": "Host cluster K07 (wave C): Player host: script / camera / animation / collision side (RetailPlayerHost rest). 30 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_player_script.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-190"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K07"
+    },
+    {
+      "id": "OG-206",
+      "description": "Host cluster K18 (wave C): Character combat host (RetailCharacterCombatHost). 32 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_npc_combat.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-194"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K18"
+    },
+    {
+      "id": "OG-207",
+      "description": "Host cluster K19 (wave C): NPC combat bindings (RetailNpcCombatHost, RetailNpcCombatBindingHost). 22 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_npc_combat_binding.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-206"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K19"
+    },
+    {
+      "id": "OG-208",
+      "description": "Host cluster K20 (wave C): NPC / combat vehicle seats (RetailNpcVehicle, RetailCharacterVehicle, RetailCombatSeatVehicle). 31 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_npc_vehicle.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-194",
+        "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K20"
+    },
+    {
+      "id": "OG-209",
+      "description": "Host cluster K21 (wave C): AI hosts (AiWorld, AiDetectHost, AiCombatSfxHost, AI binding hosts). 38 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_ai.h",
+        "port/world_host_ai.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-194"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K21"
+    },
+    {
+      "id": "OG-210",
+      "description": "Host cluster K14 (wave C): WeaponManager / Weapon object hosts. 30 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_weapon.h",
+        "port/world_host_weapon.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186",
+        "OG-188"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K14"
+    },
+    {
+      "id": "OG-211",
+      "description": "Host cluster K15 (wave C): Explosion host. 16 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_explosion.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-193",
+        "OG-187"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K15"
+    },
+    {
+      "id": "OG-212",
+      "description": "Host cluster K16 (wave C): Rocket projectile and Rocket level-object hosts. 30 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_rocket.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-210",
+        "OG-211"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K16"
+    },
+    {
+      "id": "OG-213",
+      "description": "Host cluster K25 (wave C): Control host A: on-foot / combat / weapon callees. 25 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_controls.h",
+        "port/world_host_controls_foot.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-190",
+        "OG-210"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K25"
+    },
+    {
+      "id": "OG-214",
+      "description": "Host cluster K26 (wave C): Control host B: driving / vehicle / radio callees. 14 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_controls_drive.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-213",
+        "OG-197",
+        "OG-188"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K26"
+    },
+    {
+      "id": "OG-215",
+      "description": "Host cluster K44 (wave C): Control host C: camera / HUD / menu / tutorial / sound callees. 22 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_controls_ui.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-213",
+        "OG-188",
+        "OG-199",
+        "OG-202"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K44"
+    },
+    {
+      "id": "OG-216",
+      "description": "Host cluster K29 (wave D): ScriptManager host (RetailScriptManagerHost). 35 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_script_manager.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-192"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K29"
+    },
+    {
+      "id": "OG-217",
+      "description": "Host cluster K30 (wave D): Mission host (Mission::idle / update callees). 33 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. vulkan.cpp CityMissionHost implements it over the city playback: consolidation target.",
+      "resources": [
+        "port/world_host_mission.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-192",
+        "OG-188"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K30"
+    },
+    {
+      "id": "OG-218",
+      "description": "Host cluster K31 (wave D): Revive / reward / mission manager hosts. 39 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targets.",
+      "resources": [
+        "port/world_host_mission_flow.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-217"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K31"
+    },
+    {
+      "id": "OG-219",
+      "description": "Host cluster K32 (wave D): Wanted level and drive-well condition hosts. 25 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. vulkan.cpp CityWantedHost and retail_mission.h NativeHost fallback: consolidation.",
+      "resources": [
+        "port/world_host_wanted.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-188",
+        "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K32"
+    },
+    {
+      "id": "OG-220",
+      "description": "Host cluster K33 (wave D): Script VM host S1: level objects, GOM, items, shops, paths. 31 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks bound in vulkan.cpp.",
+      "resources": [
+        "port/world_host_script_objects.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-192"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K33"
+    },
+    {
+      "id": "OG-221",
+      "description": "Host cluster K34 (wave D): Script VM host S2: vehicles. 22 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_script_vehicles.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-220",
+        "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K34"
+    },
+    {
+      "id": "OG-222",
+      "description": "Host cluster K35 (wave D): Script VM host S3: NPCs, characters, AI. 26 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_script_npcs.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-220",
+        "OG-194",
+        "OG-209"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K35"
+    },
+    {
+      "id": "OG-223",
+      "description": "Host cluster K36 (wave D): Script VM host S4: player, controls, camera. 19 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_script_player.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-220",
+        "OG-190"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K36"
+    },
+    {
+      "id": "OG-224",
+      "description": "Host cluster K37 (wave D): Script VM host S5: ScriptManager / mission / race / events / wanted. 27 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_script_flow.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-220",
+        "OG-216"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K37"
+    },
+    {
+      "id": "OG-225",
+      "description": "Host cluster K38 (wave D): Script VM host S6: menus, HUD, sound, tutorials. 23 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_script_ui.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-220",
+        "OG-188",
+        "OG-199"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K38"
+    },
+    {
+      "id": "OG-226",
+      "description": "Host cluster K39 (wave D): Side missions A: world callees (characters, NPCs, GOM, vehicles, checkpoints). 35 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_side_mission.h",
+        "port/world_host_side_mission_world.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-194",
+        "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K39"
+    },
+    {
+      "id": "OG-227",
+      "description": "Host cluster K40 (wave D): Side missions B: UI / achievements / script callees. 31 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_side_mission_ui.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-226",
+        "OG-188",
+        "OG-189"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K40"
+    },
+    {
+      "id": "OG-228",
+      "description": "Host cluster K41 (wave D): SaveGame source and preferences. 33 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. ",
+      "resources": [
+        "port/world_host_save.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-189",
+        "OG-210"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K41"
+    },
+    {
+      "id": "OG-229",
+      "description": "Host cluster K42 (wave E): Menu host (MenuManager over menu_runtime). 32 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Front-end: not reached by GS3DStuff::load or GS3DStuff::update.",
+      "resources": [
+        "port/menu_runtime.cpp (RetailMenuHost methods)"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K42"
+    },
+    {
+      "id": "OG-230",
+      "description": "Host cluster K43 (wave E): Menu map and RenderFX hosts. 30 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Front-end.",
+      "resources": [
+        "port/menu_runtime_map.cpp",
+        "port/menu_runtime_renderfx.cpp"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-229"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "cluster": "K43"
     }
   ],
   "orchestrator_resources": [
@@ -6789,5 +7555,52 @@
   },
   "integration_baseline": "42b2861",
   "build_source_note": "2026-11-29: games/gangstar-wch checkout is at 69988911 (1412 commits past superproject pin 08e4fc11; user change, preserved, not committed). Native build uses pinned sources exported by 'git -C games/gangstar-wch archive 08e4fc11 src/game' into ignored port/build/wch-pinned and -DWCH_SOURCE=<that>/src/game. Newer checkout is read-only research reference only. CMake now auto-exports the pinned src/game into <build>/wch-pinned when the checkout HEAD differs from the gitlink, so launcher Build on a fresh build dir works; verified fresh configure output identical to manual export, root Release+Debug 55/55.",
-  "baseline_verification_2026_11_29": "Root Release x64 build exit0, 55/55 CTest pass on pinned sources (port/build/reviews/OG-103-baseline)."
+  "baseline_verification_2026_11_29": "Root Release x64 build exit0, 55/55 CTest pass on pinned sources (port/build/reviews/OG-103-baseline).",
+  "host_cluster_map": {
+    "K01": "OG-186",
+    "K03": "OG-187",
+    "K11": "OG-188",
+    "K13": "OG-189",
+    "K04": "OG-190",
+    "K02": "OG-191",
+    "K28": "OG-192",
+    "K08": "OG-193",
+    "K17": "OG-194",
+    "K27": "OG-195",
+    "K45": "OG-196",
+    "K09": "OG-197",
+    "K10": "OG-198",
+    "K12": "OG-199",
+    "K23": "OG-200",
+    "K22": "OG-201",
+    "K24": "OG-202",
+    "K05": "OG-203",
+    "K06": "OG-204",
+    "K07": "OG-205",
+    "K18": "OG-206",
+    "K19": "OG-207",
+    "K20": "OG-208",
+    "K21": "OG-209",
+    "K14": "OG-210",
+    "K15": "OG-211",
+    "K16": "OG-212",
+    "K25": "OG-213",
+    "K26": "OG-214",
+    "K44": "OG-215",
+    "K29": "OG-216",
+    "K30": "OG-217",
+    "K31": "OG-218",
+    "K32": "OG-219",
+    "K33": "OG-220",
+    "K34": "OG-221",
+    "K35": "OG-222",
+    "K36": "OG-223",
+    "K37": "OG-224",
+    "K38": "OG-225",
+    "K39": "OG-226",
+    "K40": "OG-227",
+    "K41": "OG-228",
+    "K42": "OG-229",
+    "K43": "OG-230"
+  }
 }
