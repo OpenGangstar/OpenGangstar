@@ -263,20 +263,26 @@ void RetailAchievementState::recordCashSpent(int32_t amount)
 
 void RetailAchievementState::recordRepair(int32_t amount)
 {
+    // 0x345ac5: incrementStat(13, 1), then setMaxStat(19, amount).
     incrementStat(13, 1);
-    if (amount > stat(19)) setStat(19, amount);
+    setMaxStat(19, amount);
 }
 
+// AchievementManager::incrementStat 0x3459b1: ldr; adds; str (32-bit wrapping); updateStat(id).
+// updateStat (setStat's rule pass) always runs, even for an amount of 0 or a negative amount. The
+// original indexes s_stats unchecked; an ID outside the catalog throws std::out_of_range here.
 void RetailAchievementState::incrementStat(size_t id, int32_t amount)
 {
-    if (id >= stats.size() || amount <= 0) return;
-    const auto value = std::min<int64_t>(int64_t(stats[id]) + amount, std::numeric_limits<int32_t>::max());
-    if (value != stats[id]) setStat(id, static_cast<int32_t>(value));
+    const auto value = static_cast<uint32_t>(stats.at(id)) + static_cast<uint32_t>(amount);
+    int32_t stored;
+    std::memcpy(&stored, &value, sizeof stored);
+    setStat(id, stored);
 }
 
+// AchievementManager::setMaxStat 0x34582d: if (getValue() < value) { store; updateStat(id); }.
 void RetailAchievementState::setMaxStat(size_t id, int32_t value)
 {
-    if (id < stats.size() && value > stats[id]) setStat(id, value);
+    if (stats.at(id) < value) setStat(id, value);
 }
 
 void RetailAchievementState::recordJumpRamps(uint32_t mask)
@@ -286,6 +292,110 @@ void RetailAchievementState::recordJumpRamps(uint32_t mask)
     const auto previous = static_cast<uint32_t>(stats[jumpRampStat]);
     const auto merged = previous | mask;
     if (merged != previous) setStat(jumpRampStat, static_cast<int32_t>(merged));
+}
+
+// OG-188 ports. maskStat, like incrementStat, always runs updateStat (setStat's rule pass), even
+// when the stored value did not change.
+namespace {
+// Thumb LSLS Rd, Rs (updateMaskStat 0x3458e8, recordWeapon 0x345948, recordCarStolen 0x345a90):
+// the shift is the low byte of Rs, and a shift of 32 or more gives 0.
+uint32_t thumbBit(int32_t bit)
+{
+    const auto shift = static_cast<uint32_t>(bit) & 0xffu;
+    return shift < 32 ? 1u << shift : 0u;
+}
+
+int32_t signedWord(uint32_t value)
+{
+    int32_t stored;
+    std::memcpy(&stored, &value, sizeof stored);
+    return stored;
+}
+}
+
+void RetailAchievementState::maskStat(size_t id, int32_t bit)
+{
+    // updateMaskStat 0x3458d5: s_stats[id].value |= 1 << bit; updateStat(id).
+    setStat(id, signedWord(static_cast<uint32_t>(stats.at(id)) | thumbBit(bit)));
+}
+
+void RetailAchievementState::recordOnJump(int32_t bit) { maskStat(41, bit); }
+void RetailAchievementState::recordShopCarRental(int32_t bit) { maskStat(38, bit); }
+void RetailAchievementState::recordShopWeapon(int32_t bit) { maskStat(37, bit); }
+
+void RetailAchievementState::recordWeapon(int32_t type, bool locked)
+{
+    // 0x345935: locked (r2 != 0) clears the bit (bics), unlocked sets it (orrs); updateStat(28).
+    const auto value = static_cast<uint32_t>(stats.at(28));
+    setStat(28, signedWord(locked ? value & ~thumbBit(type) : value | thumbBit(type)));
+}
+
+void RetailAchievementState::recordWantedLevel(int32_t level) { setStat(26, level); }
+void RetailAchievementState::recordDeliverySideMission() { incrementStat(48, 1); }
+void RetailAchievementState::recordAmbulanceSideMission() { incrementStat(47, 1); }
+void RetailAchievementState::recordTaxiSideMission() { incrementStat(46, 1); }
+
+void RetailAchievementState::recordDrift(int32_t value)
+{
+    // 0x345a31: setMaxStat(15, value) (0x34582d: getValue() < value), then incrementStat(43, 1).
+    setMaxStat(15, value);
+    incrementStat(43, 1);
+}
+
+void RetailAchievementState::recordRanOverPed() { incrementStat(20, 1); }
+void RetailAchievementState::recordBadgesEscaped(int32_t count) { incrementStat(22, count); }
+void RetailAchievementState::recordNbArrests() { incrementStat(23, 1); }
+
+void RetailAchievementState::recordCarStolen(int32_t type)
+{
+    // 0x345a79: incrementStat(21, 1); s_stats[29].value |= 1 << type; updateStat(29).
+    incrementStat(21, 1);
+    maskStat(29, type);
+}
+
+void RetailAchievementState::recordDestroyedVehicle() { incrementStat(12, 1); }
+
+void RetailAchievementState::recordArmor(int32_t itemId)
+{
+    incrementStat(7, 1);
+    maskStat(40, itemId);
+}
+
+void RetailAchievementState::recordHealthPack(int32_t itemId)
+{
+    incrementStat(6, 1);
+    maskStat(39, itemId);
+}
+
+void RetailAchievementState::recordDroppedCash(int32_t amount)
+{
+    incrementStat(8, amount);
+    incrementStat(10, amount);
+}
+
+void RetailAchievementState::recordPlayerDeath() { incrementStat(5, 1); }
+
+void RetailAchievementState::recordNpcDeath(int32_t category, bool cop)
+{
+    // 0x345bb8: an unsigned compare (bls) against 6 selects the jump table at 0x433cac; 4 and
+    // anything above 6 (negative included) only count stat 1.
+    switch (static_cast<uint32_t>(category)) {
+    case 0: case 1: incrementStat(2, 1); break;
+    case 2: incrementStat(3, 1); break;
+    case 3: incrementStat(4, 1); break;
+    case 5: case 6: incrementStat(cop ? 4 : 3, 1); break;
+    default: break;
+    }
+    incrementStat(1, 1);
+}
+
+void RetailAchievementState::resetNumMissionStat()
+{
+    // 0x344ff1: plain stores, no updateStat; the completed queue keeps its entries.
+    stats.at(24) = 0;
+    stats.at(49) = 0;
+    for (size_t id = 0; id < 6; ++id) achievementComplete.at(id) = false;
+    updateProgress();
 }
 
 void RetailAchievementState::complete(size_t id)

@@ -53,6 +53,34 @@ public:
     void recordCashSpent(int32_t amount);
     void recordRepair(int32_t amount);
     void recordJumpRamps(uint32_t mask);
+    // OG-188: the AchievementManager counters this state lacked. Each one is the original body:
+    // incrementStat 0x3459b1 is a wrapping s_stats[id] += amount and updateMaskStat 0x3458d5 is
+    // s_stats[id] |= 1 << bit, both followed by updateStat(id) whatever the result. The stat IDs
+    // index the catalog unchecked in the original; here an ID outside it throws std::out_of_range.
+    void recordOnJump(int32_t bit);                // 0x345905: updateMaskStat(41, bit)
+    void recordShopCarRental(int32_t bit);         // 0x345915: updateMaskStat(38, bit)
+    void recordShopWeapon(int32_t bit);            // 0x345925: updateMaskStat(37, bit)
+    void recordWeapon(int32_t type, bool locked);  // 0x345935: stat 28 bit set (unlocked) or cleared
+    void recordWantedLevel(int32_t level);         // 0x345989: s_stats[26] = level; updateStat(26)
+    void recordDeliverySideMission();              // 0x3459f1: incrementStat(48, 1)
+    void recordAmbulanceSideMission();             // 0x345a01: incrementStat(47, 1)
+    void recordTaxiSideMission();                  // 0x345a11: incrementStat(46, 1)
+    void recordDrift(int32_t value);               // 0x345a31: setMaxStat(15), incrementStat(43, 1)
+    void recordRanOverPed();                       // 0x345a49: incrementStat(20, 1)
+    void recordBadgesEscaped(int32_t count);       // 0x345a59: incrementStat(22, count)
+    void recordNbArrests();                        // 0x345a69: incrementStat(23, 1)
+    void recordCarStolen(int32_t type);            // 0x345a79: incrementStat(21, 1), stat 29 |= 1 << type
+    void recordDestroyedVehicle();                 // 0x345ae5: incrementStat(12, 1) (the Vehicle is unread)
+    void recordArmor(int32_t itemId);              // 0x345b1d: incrementStat(7, 1), updateMaskStat(40, id)
+    void recordHealthPack(int32_t itemId);         // 0x345b41: incrementStat(6, 1), updateMaskStat(39, id)
+    void recordDroppedCash(int32_t amount);        // 0x345b85: incrementStat(8 and 10, amount)
+    // AchievementManager::recordDeath 0x345ba5, after its Character::isPlayer test: the player
+    // branch, and the NPC branch on the +428 category (cop is read for categories 5 and 6 only).
+    void recordPlayerDeath();
+    void recordNpcDeath(int32_t category, bool cop);
+    // 0x344ff1: stats 24 and 49 = 0 and achievements 0..5 uncompleted, without updateStat, then
+    // updateProgressStat. Rule latches and the completed-achievement queue are untouched.
+    void resetNumMissionStat();
     void complete(size_t id);
     int32_t stat(size_t id) const { return stats.at(id); }
     bool completed(size_t id) const { return achievementComplete.at(id); }
@@ -62,8 +90,9 @@ public:
 private:
     bool evaluateRule(size_t id);
     void updateProgress();
-    void incrementStat(size_t id, int32_t amount);
-    void setMaxStat(size_t id, int32_t value);
+    void incrementStat(size_t id, int32_t amount);  // AchievementManager::incrementStat 0x3459b1
+    void setMaxStat(size_t id, int32_t value);      // AchievementManager::setMaxStat 0x34582d
+    void maskStat(size_t id, int32_t bit);    // AchievementManager::updateMaskStat 0x3458d5
 
     RetailAchievements catalog;
     std::vector<std::vector<size_t>> statRules, ruleAchievements;

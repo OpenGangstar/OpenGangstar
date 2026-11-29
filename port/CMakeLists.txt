@@ -1236,3 +1236,19 @@ if(BUILD_TESTING)
         add_test(NAME retail_world_session_assets COMMAND retail_world_session_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+
+# OG-188 (HOST_INVENTORY.md K13): RetailWorldAchievements, the AchievementManager callees of the
+# world hosts over RetailAchievementState, against original execution (world_host_achievements_oracle.inc).
+target_sources(opengangstar_physics PRIVATE world_host_achievements.cpp)
+if(BUILD_TESTING)
+    add_executable(world_host_achievements_test tests/world_host_achievements.cpp)
+    target_link_libraries(world_host_achievements_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_achievements_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_achievements COMMAND world_host_achievements_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_achievements_assets COMMAND world_host_achievements_test
+                 --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()

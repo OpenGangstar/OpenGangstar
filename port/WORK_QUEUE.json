@@ -18,15 +18,14 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-187 (K03)",
+      "assignment": "OG-189 (K11)",
       "status": "IN_PROGRESS",
-      "baseline": "6f473e5"
+      "baseline": "a3b6efd"
     },
     {
       "slot": 2,
-      "assignment": "OG-188 rev2 (K13)",
-      "status": "IN_PROGRESS",
-      "baseline": "d1c06ee"
+      "assignment": null,
+      "status": "FREE"
     },
     {
       "slot": 3,
@@ -36,9 +35,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-231",
+      "assignment": "OG-231 review",
       "status": "IN_PROGRESS",
-      "baseline": "b2a5815"
+      "baseline": "a3b6efd"
     }
   ],
   "unavailable_worker": null,
@@ -6798,7 +6797,7 @@
       ],
       "blockers": [],
       "baseline": "6f473e5",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K03"
     },
     {
@@ -6814,9 +6813,11 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "6f473e5",
-      "status": "NEEDS_REVISION",
-      "cluster": "K11"
+      "baseline": "a3b6efd",
+      "status": "DONE",
+      "cluster": "K11",
+      "evidence": "port/build/reviews/OG-188/ (tools/og188_oracle.py, review/). 10 K13 host methods on RetailWorldAchievements; one incrementStat (0x3459b1 wrapping, always rule pass) and faithful setMaxStat 0x34582c; recordDeath/maskStat/resetNumMissionStat etc. matched under unicorn (201 steps, 3 catalogs). Stat-49 Continue failure traced to per-frame MissionOver in vulkan.cpp (OG-232). 136/136 Release+Debug, smoke exit 0.",
+      "follow_ups": "Facade forwarding (K04/K05, K08/K09, K14, K17, K27) pending; vulkan.cpp CityRender::achievements is the duplicate owner OG-151 deletes; game-loaded is a constructor flag."
     },
     {
       "id": "OG-189",
@@ -6831,8 +6832,8 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "a3b6efd",
+      "status": "IN_PROGRESS",
       "cluster": "K13"
     },
     {
@@ -7573,6 +7574,41 @@
       "complexity": "low",
       "dependencies": [
         "OG-188"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "DONE",
+      "evidence": "Closed by OG-188 rev2 (single incrementStat)."
+    },
+    {
+      "id": "OG-234",
+      "description": "RetailActorMaterial type setter modelling CColladaMeshSceneNode +0x155 dirty / +0x174 per-buffer pass cache (GS3DStuff::SetMaterialType 0x2dc0a5 -> ISceneNode::setMaterialType 0x2729b9 + notifyMaterialChanged 0x2a26c1); then delete RetailLock::types / materialType() and draw the lock billboard as type 14.",
+      "resources": [
+        "port/retail_actor_material.*",
+        "port/retail_actor_scene_draw.*",
+        "port/retail_lock.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-187"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-235",
+      "description": "Move the CColladaDatabase::constructScene(name, factory) 0x297ddc constructScene(true) animator tail (constructAnimator + addAnimator) into RetailGameBillboardFactory and RetailColladaSceneFactory (all 9 original callers run it); remove the per-caller copy in retail_lock.cpp and the double sfx_lock.bdae load.",
+      "resources": [
+        "port/retail_scene_pool.*",
+        "port/world_session.cpp (factory)",
+        "port/retail_lock.cpp"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-187"
       ],
       "blockers": [],
       "baseline": "pending",

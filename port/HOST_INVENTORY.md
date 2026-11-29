@@ -1013,18 +1013,69 @@ Binds RetailAudio (retail_audio.h) owned by vulkan.cpp CityRender::audio: consol
 Files: `port/world_host_achievements.h`, `port/world_host_achievements.cpp`. Depends on: K01.
 Binds RetailAchievementState; vulkan.cpp CityRender::achievements is the duplicate owner.
 
+**OG-188 status.** `RetailWorldAchievements` in world_host_achievements.h is the K13 facade part:
+it holds the body of each method below over one `RetailAchievementState`.
+
+* **Verified against the original.** Each body is the original callee, checked against the
+  original ARM code run under unicorn. The test is tests/world_host_achievements.cpp and the oracle
+  is port/build/reviews/OG-188/tools/og188_oracle.py.
+* **Forwarding still to do.** The interface facade owners (K04/K05, K08/K09, K14, K17, K27) still
+  have to forward their overrides to the part. The Prod impl column therefore names the part, not
+  a facade.
+* **Ported entry points.** RetailAchievementState gained the AchievementManager entry points it
+  lacked:
+  * the shop and jump masks: recordOnJump, recordShopCarRental, recordShopWeapon;
+  * weapons and wanted level: recordWeapon, recordWantedLevel;
+  * the three side-mission counters;
+  * recordDrift, recordRanOverPed, recordBadgesEscaped, recordNbArrests, recordCarStolen;
+  * recordDestroyedVehicle, recordArmor, recordHealthPack, recordDroppedCash;
+  * recordPlayerDeath / recordNpcDeath (together, recordDeath);
+  * resetNumMissionStat.
+
+  They, and every earlier counter, use the one original incrementStat 0x3459b1 (wrapping add,
+  rule pass always), setMaxStat 0x34582d and updateMaskStat 0x3458d5 bodies. A stat ID outside the
+  catalog throws std::out_of_range.
+
+**Duplicate owner.** production's `CityRender::achievements` (vulkan.cpp) differs from the
+original manager in these ways:
+
+* **A second, optional instance.** It sits beside menu_runtime's main-menu instance. When
+  readRetailAchievements fails it is absent, and every `if (city.achievements)` site drops the stat.
+  The original has one static manager for the menu and the game.
+* **A constructor flag for "game loaded".** `gameLoaded` is fixed at construction. The original
+  reads `GSLoading::isGameLoaded` at each addCompletedAchievement.
+* **Fed from playback summaries, not from the original call sites:**
+  * recordJumpRamps(mask), instead of recordOnJump(bit) at Vehicle::UpdatePhysic 0x30f58c;
+  * recordVehicleSpeed and recordDamage from per-frame maxima, instead of Vehicle::Update
+    0x3148ee, Vehicle::collision 0x31360e and PlayerTest::applyDamage 0x3014c6;
+  * recordKilometerDriven from a distance summary;
+  * recordChapterEnd at the Script 32 intro scene.
+* **Missing feeds.** It never receives recordDeath, recordRanOverPed, recordDestroyedVehicle,
+  recordWeapon or the shop masks.
+* **Repeated mission end.** `completeOpeningMission` calls Mission::end again on every frame of the
+  closing after the MissionOver time. Stat 49, and stats 8/9 through recordMissionCash, therefore
+  count once per frame instead of once per MissionOver. This is the OG-178 Script 19 "+3".
+
+To delete it, OG-151 does the following:
+
+1. The session (K01) owns the single state.
+2. The facades forward to `RetailWorldAchievements`.
+3. The mission host's recordMissionCash / recordMissionEnded and the wanted / badge hooks use
+   `state()`.
+4. The summary feeds and `CityRender::achievements` are deleted.
+
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailCharacterHost::recordDeath` (retail_character.h:77) | frame | `AchievementManager::recordDeath` 0x345ba5; `AchievementManager::recordDeath0x345ba5` | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 2; recorded 2 |
-| `RetailLevelObjectKindsHost::recordShopCarRental` (retail_level_object_kinds.h:87) | frame | `AchievementManager::recordShopCarRental` 0x345915 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 1; throw 1 |
-| `RetailLevelObjectKindsHost::recordShopWeapon` (retail_level_object_kinds.h:88) | frame | `AchievementManager::recordShopWeapon` 0x345925 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 1; throw 1 |
-| `RetailNpcHost::recordRanOverPed` (retail_npc.h:118) | frame | `AchievementManager::recordRanOverPed` 0x345a49 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 1; recorded 1 |
-| `RetailPlayerObjectHost::recordDamage` (retail_player_object.h:111) | frame | `AchievementManager::recordDamage` 0x345881 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 2 |
-| `RetailVehicleHost::recordOnJump` (retail_vehicle.h:175) | frame | `AchievementManager::recordOnJump` 0x345905; `AchievementManager::recordOnJump0x345905` | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 1; real 1 |
-| `RetailVehicleHost::recordVehicleSpeed` (retail_vehicle.h:275) | frame | `AchievementManager::recordVehicleSpeed` 0x3458c5 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 1; real 1 |
-| `RetailVehicleHost::recordDamage` (retail_vehicle.h:276) | frame | `AchievementManager::recordDamage` 0x345881 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 1; real 1 |
-| `RetailVehicleHost::recordDestroyedVehicle` (retail_vehicle.h:277) | frame | `AchievementManager::recordDestroyedVehicle` 0x345ae5 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | notReached 1; recorded 1 |
-| `RetailWeaponHost::recordWeapon` (retail_weapon_manager.h:45) | frame | `AchievementManager::recordWeapon` 0x345935 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | empty 1; notReached 2; recorded 1 |
+| `RetailCharacterHost::recordDeath` (retail_character.h:77) | frame | `AchievementManager::recordDeath` 0x345ba5; `AchievementManager::recordDeath0x345ba5` | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordDeath (RetailAchievementState::recordPlayerDeath / recordNpcDeath)`; facade forwarding pending | notReached 2; recorded 2 |
+| `RetailLevelObjectKindsHost::recordShopCarRental` (retail_level_object_kinds.h:87) | frame | `AchievementManager::recordShopCarRental` 0x345915 | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordShopCarRental (RetailAchievementState::recordShopCarRental)`; facade forwarding pending | notReached 1; throw 1 |
+| `RetailLevelObjectKindsHost::recordShopWeapon` (retail_level_object_kinds.h:88) | frame | `AchievementManager::recordShopWeapon` 0x345925 | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordShopWeapon (RetailAchievementState::recordShopWeapon)`; facade forwarding pending | notReached 1; throw 1 |
+| `RetailNpcHost::recordRanOverPed` (retail_npc.h:118) | frame | `AchievementManager::recordRanOverPed` 0x345a49 | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordRanOverPed (RetailAchievementState::recordRanOverPed)`; facade forwarding pending | notReached 1; recorded 1 |
+| `RetailPlayerObjectHost::recordDamage` (retail_player_object.h:111) | frame | `AchievementManager::recordDamage` 0x345881 | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordDamage (RetailAchievementState::recordDamage)`; facade forwarding pending | notReached 2 |
+| `RetailVehicleHost::recordOnJump` (retail_vehicle.h:175) | frame | `AchievementManager::recordOnJump` 0x345905; `AchievementManager::recordOnJump0x345905` | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordOnJump (RetailAchievementState::recordOnJump)`; facade forwarding pending | notReached 1; real 1 |
+| `RetailVehicleHost::recordVehicleSpeed` (retail_vehicle.h:275) | frame | `AchievementManager::recordVehicleSpeed` 0x3458c5 | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordVehicleSpeed (RetailAchievementState::recordVehicleSpeed)`; facade forwarding pending | notReached 1; real 1 |
+| `RetailVehicleHost::recordDamage` (retail_vehicle.h:276) | frame | `AchievementManager::recordDamage` 0x345881 | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordDamage (RetailAchievementState::recordDamage)`; facade forwarding pending | notReached 1; real 1 |
+| `RetailVehicleHost::recordDestroyedVehicle` (retail_vehicle.h:277) | frame | `AchievementManager::recordDestroyedVehicle` 0x345ae5 | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordDestroyedVehicle (RetailAchievementState::recordDestroyedVehicle)`; facade forwarding pending | notReached 1; recorded 1 |
+| `RetailWeaponHost::recordWeapon` (retail_weapon_manager.h:45) | frame | `AchievementManager::recordWeapon` 0x345935 | AchievementManager | ported: world_host_achievements.h RetailWorldAchievements; retail_achievements.h RetailAchievementState (OG-188) | part `RetailWorldAchievements::recordWeapon (RetailAchievementState::recordWeapon)`; facade forwarding pending | empty 1; notReached 2; recorded 1 |
 
 ### K14 WeaponManager / Weapon object hosts (30 methods; load 0, teardown 0)
 
