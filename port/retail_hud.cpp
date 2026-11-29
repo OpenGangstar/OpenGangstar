@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 uint32_t bits(float value)
@@ -371,6 +372,72 @@ void RetailHudWantedMeter::draw2d(const RetailSprite& sprite, int32_t level, Ret
     for (int32_t i = 0; i < level; ++i) stars[size_t(i)].draw(sprite, out);
 }
 
+// ---------------------------------------------------------------- AnimatedButton (OG-189)
+RetailHudAnimatedButton::RetailHudAnimatedButton(const RetailSprite& sprite, int32_t animationId, int32_t type)
+    : RetailHudElement(animationId, true), buttonType(type)
+{
+    animation.setAnim(animationId);
+    // GetFrameFromAFrame(animation, 0) -> GetFrame -> GetFModule(firstModule) -> GetModule: the part's
+    // x / y (ldrsh) and the module's width (ldrsh) / height (ldrh, sign-extended), i2f then fadd.
+    const auto& entry = spriteAnimation(sprite, animationId);
+    const auto& part = sprite.parts.at(spriteFrame(sprite, sprite.animationFrames.at(entry.first).frame).first);
+    const auto& module = sprite.modules.at(part.index);
+    const float x = float(part.x), y = float(part.y);
+    touchRegion = {x, y, x + float(int16_t(module.width)), y + float(int16_t(module.height))};
+}
+
+void RetailHudAnimatedButton::setWeaponAnim(int32_t weaponType)
+{
+    static constexpr std::array<int32_t, 10> animations{15, 16, 23, 18, 21, 17, 22, 19, 20, 24};
+    if (weaponType >= 0 && weaponType <= 9) animation.setAnim(animations[size_t(weaponType)]);
+}
+
+void RetailHudAnimatedButton::draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const
+{
+    if (!isVisible()) return;
+    const auto first = out.size();
+    animation.draw(sprite, out);
+    std::optional<std::array<uint32_t, 4>> tint;
+    if (flags & 32) tint = hudColor(0xa0, 255);
+    else if ((flags & 16) && (blinkTimer & 256)) tint = hudColor(0xff, 51);
+    if (!tint) return;
+    for (auto i = first; i < out.size(); ++i) {
+        out[i].tinted = true;
+        out[i].color = *tint;
+    }
+}
+
+// ---------------------------------------------------------------- HitWarning (OG-189)
+RetailHudHitWarning::RetailHudHitWarning(int32_t firstFrame)
+    : RetailHudElement(firstFrame, true), frames{firstFrame, firstFrame + 1, firstFrame + 2, firstFrame + 3}
+{
+}
+
+void RetailHudHitWarning::hit(int32_t index)
+{
+    if (index < 0 || index > 3) throw std::out_of_range("CHudManager component168 timers[index] past the four timers.");
+    timers[size_t(index)] = 255;
+}
+
+void RetailHudHitWarning::update(double elapsedMs)
+{
+    // 0x3fe051eb80000000 is (double)0.51f; __aeabi_d2iz truncates toward zero.
+    const auto amount = int32_t(elapsedMs * double(0.51f));
+    for (auto& timer : timers)
+        if (timer > 0) timer -= amount;
+}
+
+void RetailHudHitWarning::draw2d(RetailHudDrawList& out) const
+{
+    for (size_t i = 0; i < timers.size(); ++i) {
+        if (timers[i] <= 0) continue;
+        auto command = paint(frames[i], 0, 0);
+        command.tinted = true;
+        command.color = hudColor(uint32_t(timers[i]) & 255u, 255); // strb: the alpha is the low byte
+        out.push_back(command);
+    }
+}
+
 // ---------------------------------------------------------------- Message
 RetailHudMessage::RetailHudMessage(int32_t slot, int32_t message, int32_t fallback)
     : messageAnimation(message), defaultAnimation(fallback), textSlot(slot)
@@ -688,6 +755,12 @@ RetailHud::RetailHud(const RetailSprite& spriteTables)
     : health(spriteTables, 23, 24, 25), armor(spriteTables, 26, 27, 28), carBar(spriteTables, 112, 113, 114),
       ammo(38), message172(9, 12, 14), message176(10, -2, -3),
       wanted(spriteTables, retailHudComponent(hudWanted).args[0]),
+      weaponSelector(spriteTables, retailHudComponent(hudWeaponSelector).args[0],
+                     retailHudComponent(hudWeaponSelector).args[1]),
+      weaponSelectorExtra(spriteTables, retailHudComponent(hudWeaponSelectorExtra).args[0],
+                          retailHudComponent(hudWeaponSelectorExtra).args[1]),
+      radioButton(spriteTables, retailHudComponent(hudRadioButton).args[0], retailHudComponent(hudRadioButton).args[1]),
+      hitWarning(retailHudComponent(hudHitWarning).args[0]), retroEffectElement(0, true),
       targetMarkerState(std::make_unique<RetailTargetMarker>()), mapState(std::make_unique<RetailMapState>()),
       sprite(&spriteTables)
 {
@@ -708,17 +781,32 @@ RetailHud::~RetailHud() = default;
 RetailHud::RetailHud(RetailHud&&) noexcept = default;
 RetailHud& RetailHud::operator=(RetailHud&&) noexcept = default;
 
+RetailHudElement* RetailHud::element(uint16_t slot)
+{
+    return const_cast<RetailHudElement*>(std::as_const(*this).element(slot));
+}
+
+const RetailHudElement* RetailHud::element(uint16_t slot) const
+{
+    if (slot == hudHealth) return &health;
+    if (slot == hudArmor) return &armor;
+    if (slot == hudCarBar) return &carBar;
+    if (slot == hudAmmo) return &ammo;
+    if (slot == hudMinimap) return &minimapComponent->element;
+    if (slot == hudWanted) return &wanted;
+    if (slot == hudWeaponSelector) return &weaponSelector;
+    if (slot == hudWeaponSelectorExtra) return &weaponSelectorExtra;
+    if (slot == hudRadioButton) return &radioButton;
+    if (slot == hudHitWarning) return &hitWarning;
+    if (slot == hudRetroEffect) return &retroEffectElement;
+    if (slot / 4 < buttons.size() && buttons[slot / 4]) return &*buttons[slot / 4];
+    return nullptr;
+}
+
 void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
 {
     for (const auto slot : slots) {
-        RetailHudElement* element = nullptr;
-        if (slot == hudHealth) element = &health;
-        else if (slot == hudArmor) element = &armor;
-        else if (slot == hudCarBar) element = &carBar;
-        else if (slot == hudAmmo) element = &ammo;
-        else if (slot == hudMinimap) element = &minimapComponent->element;
-        else if (slot == hudWanted) element = &wanted;
-        else if (buttons[slot / 4]) element = &*buttons[slot / 4];
+        RetailHudElement* element = this->element(slot);
         if (visible) {
             // ArmorBar::show 0x327231 is empty; Radio::show is unported, so its state is not tracked.
             if (slot == hudArmor) continue;
@@ -748,10 +836,10 @@ void RetailHud::show(std::optional<int32_t> vehicleMetatype) { showActive(vehicl
 
 void RetailHud::hide()
 {
-    for (const auto slot : retailHudResetElements) {
-        if (slot == hudMinimap) minimapComponent->element.reset();
-        else if (buttons[slot / 4]) buttons[slot / 4]->reset();
-    }
+    // HudElement::reset 0x325e29 on every resetElement this port owns (AnalogStick, Wheel and
+    // SlideControl override it and stay unported).
+    for (const auto slot : retailHudResetElements)
+        if (auto* owned = element(slot)) owned->reset();
     hideActive();
 }
 
@@ -773,16 +861,75 @@ void RetailHud::driving(std::optional<int32_t> vehicleMetatype)
 
 bool RetailHud::componentVisible(uint16_t slot) const
 {
-    if (slot == hudHealth) return health.isVisible();
-    if (slot == hudArmor) return armor.isVisible();
-    if (slot == hudCarBar) return carBar.isVisible();
-    if (slot == hudAmmo) return ammo.isVisible();
-    if (slot == hudMinimap) return minimapComponent->element.isVisible();
-    if (slot == hudWanted) return wanted.isVisible();
     if (slot == hudMessage) return message172.isDisplayed();
     if (slot == hudMessage176) return message176.isDisplayed();
-    if (slot / 4 < buttons.size() && buttons[slot / 4]) return buttons[slot / 4]->isVisible();
+    if (const auto* owned = element(slot)) return owned->isVisible();
     return slot / 4 < externalVisible.size() && externalVisible[slot / 4];
+}
+
+// ---------------------------------------------------------------- OG-189 CHudManager entry points
+bool RetailHud::isNearShop() const
+{
+    return active == &walkingHud && buttons[hudEnterShop / 4]->isVisible();
+}
+
+void RetailHud::nearShop()
+{
+    if (active != &walkingHud) return;
+    if (walkingHud.visible) buttons[hudEnterShop / 4]->show();
+    walkingHud.flags |= 1u << 26;
+}
+
+void RetailHud::notNearShop()
+{
+    if (active != &walkingHud) return;
+    buttons[hudEnterShop / 4]->hide();
+    walkingHud.flags &= ~(1u << 26);
+}
+
+void RetailHud::nearCar()
+{
+    if (active != &walkingHud) return;
+    if (walkingHud.visible) buttons[hudEnterCar / 4]->show();
+    walkingHud.flags |= 1u << 5;
+}
+
+void RetailHud::notNearCar()
+{
+    if (active != &walkingHud) return;
+    buttons[hudEnterCar / 4]->hide();
+    walkingHud.flags &= ~(1u << 5);
+}
+
+void RetailHud::toggleWeaponSelector(bool show)
+{
+    for (auto* hud : {&walkingHud, &drivingHud}) {
+        if (show) {
+            hud->flags |= 1u << 8;
+            weaponSelector.show();
+            weaponSelectorExtra.show();
+            hud->flags |= 1u << 13;
+            ammo.show();
+        } else {
+            hud->flags &= ~(1u << 8);
+            weaponSelector.hide();
+            weaponSelectorExtra.hide();
+            hud->flags &= ~(1u << 13);
+            ammo.hide();
+        }
+    }
+}
+
+void RetailHud::showCash(bool show)
+{
+    if (show) active->flags |= 1u << 15;
+    else active->flags &= ~(1u << 15);
+}
+
+void RetailHud::retroEffect(bool enabled)
+{
+    if (enabled) retroEffectElement.show();
+    else retroEffectElement.hide();
 }
 
 void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
@@ -792,6 +939,7 @@ void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
     armor.updateArmor(frame.playerPresent ? frame.contextArmor : std::nullopt, drivingActive());
     if (frame.playerPresent && frame.inVehicle) carBar.updateCar(frame.vehicleHealth, frame.vehicleMaxHealth);
     wanted.update(*sprite, frame.wantedCopCount);
+    hitWarning.update(frame.elapsedMs); // HitWarning::update 0x3284e8 (after SpyGauge, unported)
     message172.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
     message176.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
 }
@@ -808,6 +956,9 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
         else if (slot == hudMinimap) {
             if (frame.minimap) minimapComponent->draw2d(*mapState, *targetMarkerState, *frame.minimap, out);
         }
+        else if (slot == hudWeaponSelector) weaponSelector.draw2d(*sprite, out);
+        else if (slot == hudWeaponSelectorExtra) weaponSelectorExtra.draw2d(*sprite, out);
+        else if (slot == hudHitWarning) hitWarning.draw2d(out);
         else if (slot == hudMessage) message172.draw2d(*sprite, out);
         else if (slot == hudMessage176) message176.draw2d(*sprite, out);
         else if (buttons[slot / 4]) buttons[slot / 4]->draw2d(out);

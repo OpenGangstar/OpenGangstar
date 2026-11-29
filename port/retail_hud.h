@@ -110,6 +110,8 @@ public:
     int32_t fillFrame, overlayFrame;
 };
 
+class RetailWeaponState; // retail_weapon_manager.h: the Weapon object Ammo +0x38 points to
+
 // Ammo (Ammo.cpp): reserve and clip counters at the top right.
 struct RetailHudWeaponAmmo {
     int32_t ammoType = -1; // Weapon::getAmmoType
@@ -126,7 +128,12 @@ public:
     std::array<int32_t, 10> reserveDigits{}; // +64, drawn at spacing -7
     std::array<int32_t, 10> clipDigits{};    // +104, drawn at spacing -4
     int32_t separatorFrame = 0;              // +144
+    // OG-189: Ammo::setWeapon 0x325ed5 is `str r1, [r0, #0x38]`. The pointer is identity only here;
+    // draw2d's Weapon / WeaponManager reads are its caller's (RetailWorldHud::ammoWeapon).
+    void setWeapon(RetailWeaponState* value) { weapon = value; }
+    RetailWeaponState* weapon = nullptr;     // +0x38
 };
+
 
 // TargetMarker (TargetMarker.cpp), the pause-map player arrow MiniMap initialises with frames 6/7.
 struct RetailTargetMarker {
@@ -149,6 +156,44 @@ struct RetailAnimObject {
     void update(const RetailSprite& sprite);                   // Update 0x349639 -> UpdateFrame 0x3495b1
     bool isAnimOver(const RetailSprite& sprite) const;         // IsAnimOver 0x349445
     void draw(const RetailSprite& sprite, RetailHudDrawList& out) const; // Draw 0x34950d
+};
+
+// OG-189 AnimatedButton (AnimatedButton.cpp): VirtualButton(sprite, animation, type, hand = true) with
+// an AnimObject at +0x3c. CHudManager builds three: weaponSelector +184 (15, -1),
+// weaponSelectorExtra +188 (0, 6) and radioButton +128 (42, 11).
+class RetailHudAnimatedButton : public RetailHudElement {
+public:
+    // AnimatedButton::AnimatedButton 0x3270f8: the AnimObject's SetAnim(animation), then the touch
+    // region of GetFrameFromAFrame(animation, 0)'s first part: (x, y, x + width, y + height).
+    RetailHudAnimatedButton(const RetailSprite& sprite, int32_t animation, int32_t buttonType);
+    void setAnim(int32_t id) { animation.setAnim(id); } // AnimatedButton::setAnim 0x327024
+    // AnimatedButton::setWeaponAnim 0x326fa0: weapon types 0..9 select animations
+    // 15, 16, 23, 18, 21, 17, 22, 19, 20, 24; any other type leaves the animation unchanged.
+    void setWeaponAnim(int32_t weaponType);
+    void grayOut(bool gray) { flags = gray ? flags | 32u : flags & ~32u; } // 0x326e40
+    // AnimatedButton::draw2d 0x327058: nothing while hidden; flag 32 tints 0xa0ffffff, else a
+    // blinking button (flag 16) with blinkTimer bit 8 tints 0xff33ffff; then AnimObject::Draw.
+    void draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const;
+
+    RetailAnimObject animation; // +0x3c
+    int32_t buttonType;         // VirtualButton EvVButton::ButtonType (+0x38)
+};
+
+// OG-189 HitWarning (HitWarning.cpp, 88 bytes): CHudManager +168 HitWarning(sprite, 116), the four
+// directional damage flashes. Character::shoot stores 255 into timers[index] (retail_character.cpp).
+class RetailHudHitWarning : public RetailHudElement {
+public:
+    explicit RetailHudHitWarning(int32_t firstFrame); // 0x3285e4: HudElement(sprite, first, hand true)
+    void hit(int32_t index);                          // timers[index] = 255 (0..3; the original has no bound)
+    // HitWarning::update(double) 0x3284e8: amount = (int)(elapsed * (double)0.51f); each positive
+    // timer decreases by amount.
+    void update(double elapsedMs);
+    // HitWarning::draw2d 0x328640: no visibility test; each positive timer paints frames[i] at (0, 0)
+    // tinted with alpha = the timer's low byte (r = g = b = 255).
+    void draw2d(RetailHudDrawList& out) const;
+
+    std::array<int32_t, 4> timers{}; // +0x38..+0x44
+    std::array<int32_t, 4> frames;   // +0x48..+0x54: first .. first + 3
 };
 
 // OG-121 WantedMeter (WantedMeter.cpp): CHudManager +164 WantedMeter(sprite, 1). Five star
@@ -292,8 +337,38 @@ public:
     void walking(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b01
     void driving(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b35
     bool drivingActive() const { return active == &drivingHud; }
+    // ---- OG-189: the CHudManager entry points the world hosts reach (HOST_INVENTORY.md K11). The
+    // sniper and camera IHud objects (CHudManager::sniping 0x323abd) are not modelled: the active
+    // IHud is the walking or the driving one.
+    bool isVisible() const { return active->visible; }        // CHudManager::isVisible 0x3235d4
+    uint32_t activeFlags() const { return active->flags; }     // the active IHud +8 flag word
+    uint32_t walkingFlags() const { return walkingHud.flags; } // CWalkingHud +8
+    uint32_t drivingFlags() const { return drivingHud.flags; } // CDrivingHud +8
+    // CHudManager::isNearShop 0x323a44 / nearShop 0x323a74 / notNearShop 0x323a5c, nearCar 0x323aa4 /
+    // notNearCar 0x323a8c: only while the walking HUD is active (IHud vt+0xc isWalkingHud), then
+    // CWalkingHud::isNearShop 0x325920 (enterShop +72 visible), nearShop 0x3258fc (show enterShop
+    // when the walking HUD is visible; flag bit 26), notNearShop 0x325934 (hide; clear bit 26),
+    // nearCar 0x3258c0 / notNearCar 0x3258e4 (enterCar +68, bit 5).
+    bool isNearShop() const;
+    void nearShop();
+    void notNearShop();
+    void nearCar();
+    void notNearCar();
+    // CHudManager::toggleWeaponSelector 0x3236e8: CWalkingHud 0x3259ac then CDrivingHud 0x322ffc,
+    // each: bit 8 and weaponSelector +184 / weaponSelectorExtra +188, then bit 13 and ammo +156,
+    // set and shown (or cleared and hidden) whatever that IHud's visibility.
+    void toggleWeaponSelector(bool show);
+    bool isWeaponVisible() const { return weaponSelector.isVisible(); } // 0x323634
+    // CHudManager::showCash 0x3237e0: the active IHud's bit 15 (CWalkingHud 0x32598c / CDrivingHud
+    // 0x322fdc). Only the flag word changes; Cash +160 follows at the next show().
+    void showCash(bool show);
+    // CHudManager::retroEffect 0x3235fc: RetroEffect +132 show (vt+0x10) or hide (vt+0xc), both
+    // HudElement's.
+    void retroEffect(bool enabled);
+    // CHudManager::toggleRadioCB 0x3237bc: radioButton +128 setAnim(enabled ? 43 : 42).
+    void toggleRadio(bool enabled) { radioButton.setAnim(enabled ? 43 : 42); }
     // The per-frame updatables this port covers: MiniMap, HealthBar, ArmorBar, CarBar, WantedMeter,
-    // message172 and message176, in regUpdatableComponents order.
+    // HitWarning, message172 and message176, in regUpdatableComponents order.
     void update(const Frame& frame, std::vector<RetailHudText>& texts);
     RetailHudDrawList draw(const Frame& frame) const; // Application's HUD pass over regDrawableComponents
     RetailHudMessage& message() { return message172; }
@@ -304,6 +379,17 @@ public:
     RetailHudAmmo ammo;
     RetailHudMessage message172, message176;
     RetailHudWantedMeter wanted; // CHudManager +164 (OG-121)
+    // OG-189: weaponSelector +184 AnimatedButton(15, -1) and weaponSelectorExtra +188
+    // AnimatedButton(0, 6), drawn natively. radioButton +128 AnimatedButton(42, 11) keeps its state
+    // (toggleRadioCB) but stays an external draw: it is a regUpdatableComponents entry whose
+    // AnimatedButton::update 0x327034 (VirtualButton::update 0x32c474's touch pass, then
+    // AnimObject::UpdateFrame) is not ported.
+    RetailHudAnimatedButton weaponSelector, weaponSelectorExtra, radioButton;
+    RetailHudHitWarning hitWarning; // CHudManager +168 HitWarning(sprite, 116)
+    // CHudManager +132 RetroEffect::RetroEffect 0x32aa98: HudElement(NULL, 0, hand true) with a
+    // SMaterial over "./effect.tga". Only the HudElement part is ported; its draw2d 0x32abe8 (video
+    // driver material and lrand48 draws) stays an external command.
+    RetailHudElement retroEffectElement;
     // CHudManager +136 MiniMap(sprite, 5, 6, 7, 22), the TargetMarker singleton it initialises and
     // draws, and the Map singleton it fills.
     RetailMiniMap& minimap() { return *minimapComponent; }
@@ -320,6 +406,8 @@ private:
         uint32_t flags;
         bool visible = false;
     };
+    RetailHudElement* element(uint16_t slot);
+    const RetailHudElement* element(uint16_t slot) const;
     void setVisible(const std::vector<uint16_t>& slots, bool visible);
     void showActive(std::optional<int32_t> vehicleMetatype);
     void hideActive();

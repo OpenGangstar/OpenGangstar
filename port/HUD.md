@@ -200,9 +200,10 @@ The fields are `timer`, `animationId`, `textId` (unknown80: -1 none, -2 string),
 HudElement, health, armor, the car bar, ammo and both Messages. Its flag-word HUD objects drive
 their visibility. `draw()` walks `retailHudDrawables`. Every component whose own `draw2d` is not
 ported becomes an `external` command in its slot: RetroEffect, Background, AnalogStick,
-Wheel, SlideControl, AnimatedButton, ToggleButton, Radio, Cash, SpyGauge, HitWarning and Reward. The original calls those components every frame and they test their own visibility. The
+Wheel, SlideControl, the radio-button AnimatedButton, ToggleButton, Radio, Cash, SpyGauge and Reward. The original calls those components every frame and they test their own visibility. The
 composite oracle covers a walking -> message -> driving (vehicle 300/1000, radio-button metatype 39)
--> walking session, and the port reproduces all 631 commands.
+-> walking session, and the port reproduced all 631 commands. Since OG-189 the weapon-selector
+AnimatedButtons and the HitWarning are ported (below), and the regenerated composite has 610 commands.
 
 OG-124 ports the MiniMap (MINIMAP.md). `RetailHud` owns it together with the TargetMarker and Map
 singletons. It runs first in both the update and the draw order, and its HudElement flags follow
@@ -221,6 +222,108 @@ over the real huds.bsprite, giving 8 cases, 464 frames and 956 PaintFrame comman
 (`tests/retail_wanted.cpp`). The composite session keeps the wanted level at 0, so the original meter
 draws nothing there. The composite test therefore drops the WantedMeter's old `external` entry as
 well. OG-162 binds the meter in production (below).
+
+## World-host HUD part (OG-189, cluster K11)
+
+`world_host_hud.h/.cpp` is the CHudManager part of the production world hosts (HOST_INVENTORY.md
+K11). `RetailWorldHud` binds the native `RetailHud` to three outside owners:
+
+- the `bIsInCutscene` byte (0x4b67b0) that `CHudManager::show` 0x3235b0 clears;
+- the Player read of `CDrivingHud::show` flag bit 4 (`RetailWorldHudPlayer`;
+  `RetailWorldHudSessionPlayer` reads the session's `GS3DStuff::playerTest`);
+- the control objects of the IHud transitions (`RetailWorldHudControls`;
+  `RetailWorldHudControlBinding` over retail_controls' `RetailAnalogStick` and
+  `RetailDrivingControlHandler`).
+
+It also borrows the WeaponManager (Application +0x50) for `switchWeapon` and `Ammo::draw2d`. It is
+the only `RetailWeaponHud` implementation. The facade owners of the other interfaces forward their
+K11 methods to it.
+
+### Ported CHudManager callees
+
+| Original | Port |
+| --- | --- |
+| `CHudManager::isVisible` 0x3235d4 | `RetailHud::isVisible` |
+| `CHudManager::isNearShop` 0x323a44, `nearShop` 0x323a74, `notNearShop` 0x323a5c, `nearCar` 0x323aa4, `notNearCar` 0x323a8c; `CWalkingHud::isNearShop` 0x325920, `nearShop` 0x3258fc, `notNearShop` 0x325934, `nearCar` 0x3258c0, `notNearCar` 0x3258e4 | `RetailHud::isNearShop` etc. They act only while the walking IHud is active (IHud vt+0xc). The enter buttons show only while the walking IHud is visible. Flag bits 26 and 5 are set either way. |
+| `CHudManager::toggleWeaponSelector` 0x3236e8; `CWalkingHud` 0x3259ac, `CDrivingHud` 0x322ffc | `RetailHud::toggleWeaponSelector`. Both IHud flag words change (bits 8 and 13). +184, +188 and +156 are shown or hidden whatever the IHud's visibility. |
+| `CHudManager::isWeaponVisible` 0x323634 | `RetailHud::isWeaponVisible` |
+| `CHudManager::showCash` 0x3237e0; `CWalkingHud` 0x32598c, `CDrivingHud` 0x322fdc | `RetailHud::showCash`. It changes only the active IHud's bit 15. Cash +160 follows at the next show. |
+| `CHudManager::retroEffect` 0x3235fc | `RetailHud::retroEffect`. RetroEffect +132 vt+0x10 / vt+0xc are `HudElement::show` / `hide` (vtable 0x4ac5b0). |
+| `CHudManager::toggleRadioCB` 0x3237bc | `RetailHud::toggleRadio`: radioButton `setAnim(43 / 42)` |
+| `CHudManager::switchWeapon()` 0x3238ac, `switchWeapon(int)` 0x323d18 | `RetailWorldHud::switchWeapon` over `retailHudSwitchWeapon` (OG-153) and the two `RetailWeaponHud` calls below |
+| `AnimatedButton::AnimatedButton` 0x3270f8, `setAnim` 0x327024, `setWeaponAnim` 0x326fa0, `grayOut` 0x326e40, `draw2d` 0x327058 | `RetailHudAnimatedButton` (+184, +188, +128) |
+| `Ammo::setWeapon` 0x325ed4 (`str r1, [r0, #0x38]`) | `RetailHudAmmo::setWeapon` / `weapon`; `RetailWorldHud::ammoWeapon` makes `Ammo::draw2d`'s reads |
+| `HitWarning::HitWarning` 0x3285e4, `update` 0x3284e8, `draw2d` 0x328640; Character::shoot's `timers[index] = 255` | `RetailHudHitWarning` (+168), `RetailWorldHud::hitWarning` |
+| `RetroEffect::RetroEffect` 0x32aa98 (the `HudElement(NULL, 0, true)` part) | `RetailHud::retroEffectElement` |
+| `CHudManager::show` 0x3235b0, `hide` 0x323d68, `walking` 0x323b00, `driving` 0x323b34 with `CDrivingHud::show` / `hide`'s bit 23 and `AnalogStick::switchMode` 0x326341 | `RetailWorldHud::show` / `hide` / `walking` / `driving` |
+
+Details of the ported components:
+
+- **AnimatedButton.** The constructor stores `VirtualButton(sprite, animation, type, hand true)` (flags 4) and an AnimObject on `animation`. The touch region comes from the first part of `GetFrameFromAFrame(animation, 0)`.
+  - `setWeaponAnim` maps weapon types 0..9 to animations 15, 16, 23, 18, 21, 17, 22, 19, 20, 24. Other types leave the animation unchanged (jump table at 0x422a28).
+  - `draw2d` draws nothing while the button is hidden. Flag 32 (`grayOut`) tints 0xa0ffffff. A blinking button with `blinkTimer & 256` tints 0xff33ffff, not HudElement's 0xbf33ffff. Unlike HudElement there is no half-alpha idle tint.
+  - weaponSelector +184 and weaponSelectorExtra +188 are not `regUpdatableComponents`, so their AnimObject never advances.
+- **HitWarning.** `update` subtracts `(int)(elapsed * (double)0.51f)` from each positive timer.
+  - `draw2d` has no visibility test. Each positive timer paints `116 + i` with alpha = the timer's low byte (`strb`), so a timer of 300 paints at alpha 44.
+  - Timers go negative and stay there until the next hit.
+  - `RetailHud::update` runs it after the WantedMeter (regUpdatableComponents order).
+- **The driving show's Player read.** `CDrivingHud::show` calls `PlayerTest::GetPlayer()` and `getVehicle` (vt+0x1c) only for flag bit 4. A NULL Player faults, so `RetailWorldHudSessionPlayer` throws `RetailPlayerNullDereference`.
+  - `RetailWorldHud` makes the read only when the driving show runs: `show()` with the driving IHud active, or `driving()` from a visible HUD. `CWalkingHud::show` reads nothing outside the HUD.
+- **Bit 23.** `CDrivingHud::show` stores `drivingHandler +16 = true`. `CDrivingHud::hide` calls `CDrivingControlHandler::disableAccelerometer`. `hide()`, `walking()` and `driving()` hide the driving IHud whatever its visibility, so the call happens even when it is not visible.
+
+### Evidence
+
+`port/build/reviews/OG-189/og189_oracle.py` reuses the OG-123 harness (`og123/og123_emu.py`,
+`og123/og123_oracle.py`). `og189_gen.py` writes `tests/world_host_hud_original.inc`:
+
+| Oracle | Original code executed | Cases |
+| --- | --- | --- |
+| `animated` | AnimatedButton ctor (+ VirtualButton ctor, AnimObject), setWeaponAnim, setAnim, grayOut, draw2d over the real huds.bsprite | 3 buttons, 51 steps, 714 draw2d calls (7 flag words x 2 blink timers) |
+| `hit` | HitWarning ctor, update, draw2d | 32 steps (hits, 0.5..1000 ms updates, raw timers 300 / -5 / 256 / 511, hidden) |
+| `retro` | RetroEffect ctor (material calls recorded) | flags 4, frame 0, empty region, `./effect.tga` |
+| `session` | the real CHudManager (ctor 0x324c85) with real CWalkingHud / CDrivingHud / VirtualButton / HudElement / Gauge / Ammo / Message / AnimatedButton / HitWarning / RetroEffect objects, driven through every entry point above | 86 steps, 22 frames, 538 draw commands |
+
+The session test compares, after every step:
+
+- the return value, the active IHud, both IHud flag words and visibility, and every component's visibility;
+- the element flags of +128 / +132 / +156 / +168 / +184 / +188 and the three AnimatedButton AnimObjects;
+- Ammo +0x38, the hit timers, `bIsInCutscene` and the control calls;
+- for frames, the full draw list.
+
+The MiniMap and WantedMeter stay endpoint objects there, as in the composite. With no followed object and level 0, their ported draw2d paints nothing.
+
+`og123_oracle.py composite` now runs with real AnimatedButton, HitWarning and RetroEffect objects (`og189_oracle.py composite`), and `og123_gen.py` regenerated `tests/retail_hud_original.inc`. Only the composite rows change. Those 21 frames now have 610 commands: +184 / +188 paint their AnimObject frames, and +168 paints nothing at timer 0. The radio button's draw2d stays a recorded endpoint (below).
+
+A mutation of the HitWarning factor (0.51f to 0.52f) fails `retail_world_host_hud_assets` at the
+first update.
+
+### Limitations
+
+- **radioButton +128 draw.** It keeps its AnimatedButton state (`toggleRadio`), but its draw stays `external`. It is a `regUpdatableComponents` entry, and `AnimatedButton::update` 0x327034 is unported: it is `VirtualButton::update` 0x32c474 (touch screen vt+0x38 / +0x3c, processTouch / processTouchRelease) followed by `AnimObject::UpdateFrame`.
+- **RetroEffect draw2d 0x32abe8.** This is MenuManager widget visibility, video driver material draws and `lrand48`. It stays `external`. Only RetroEffect's HudElement part is ported.
+- **The sniper and camera IHud objects.** `CHudManager::sniping` 0x323abd is not modelled. `RetailHud`'s active IHud is the walking or the driving one, so `showCash` never reaches CDrivingHud::showCash on a sniper HUD as the original can.
+- **AnalogStick / SlideControl `reset`** (CHudManager::hide over resetElements) and `Radio::show` stay with their owners. They are not RetailHud components.
+- **The WeaponManager.** `switchWeapon` and `ammoWeapon` throw until `bindWeaponManager`. The session builds the WeaponManager at step 9; the original builds it in Application::Init. The test drives `switchWeapon` through its two `RetailWeaponHud` calls. `retailHudSwitchWeapon`'s WeaponManager part is OG-153's (`tests/retail_weapon_manager.cpp`).
+
+### vulkan.cpp duplicate (for OG-151; vulkan.cpp is not edited here)
+
+`CityRender` owns standalone copies of `RetailHud` members, and production draws them itself:
+
+| CityRender | Owner after OG-151 |
+| --- | --- |
+| `wantedMeter` (`std::optional<RetailHudWantedMeter>`, shown at load, then show/hide from `hudVisible` every frame) | `RetailHud::wanted`. The walking / driving bit 14 shows it through `RetailWorldHud::show` / `hide`. `CityWantedHost::meter()` returns `hud().wanted`. |
+| `hudMessage` (`RetailHudMessage{9, 12, 14}`), `feedCityHudMessage`, the message part of `updateCityHud` | `RetailHud::message172`. The setMessage / clearMessage feed stays; `RetailHud::update` runs Message::update in regUpdatableComponents order. |
+| `retailMinimap`, `retailMap`, `retailTargetMarker` | `RetailHud::minimap()`, `map()`, `targetMarker()` (`RetailWorldSessionOwners::minimap` is `&hud.minimap()`) |
+| `hudVisible` (`CityMissionHost::hudVisible` / `hideHud` / `showHud`) | `RetailWorldHud::isVisible` / `hide` / `show` |
+| `scriptInCutscene` (cleared by `showHud`) | the `bIsInCutscene` reference `RetailWorldHud` borrows |
+| `hudSprite` | the sprite `RetailHud` is built over (`readRetailSprite("huds.bsprite")`, width > 800) |
+
+`updateCityHud` then becomes one `RetailHud::update` per retail HUD step with a `Frame` from the
+session's Player, WantedLevelManager and `RetailWorldHud::ammoWeapon`. `presentCity`'s per-component
+draws become one `RetailHud::draw`. The external slots stay the renderer's: cash, spy gauge,
+reward, RetroEffect, the radio button and the other unported components. The save state
+(`CityRender` snapshot of `hudMessage` / `hudVisible`) moves with them. Until OG-151 does this,
+production draws the CityRender copies and nothing constructs `RetailWorldHud`.
 
 ## Vulkan integration (vulkan.cpp, HUD code only)
 
@@ -314,7 +417,7 @@ approximation whose comparison is not exact:
   outside the animation table, so the port throws for negative animation ids. message176 is safe
   while nothing calls `setMessage` on it.
 - **External component `draw2d` methods are unported.** Cash and the other `external` components
-  above are this kind. `retail_sprite` keeps its current approximate users. The MiniMap is ported
+  above are this kind (OG-189 ported AnimatedButton +184 / +188 and HitWarning). `retail_sprite` keeps its current approximate users. The MiniMap is ported
   (OG-124, MINIMAP.md). VirtualButton press states (`processTouch` overrides) are not ported.
   OG-149 read the Cash and Revive code in the disassembly:
   - `Cash::update(double)` 0x327bbd (0x16 bytes) does no count-down. If `PlayerTest::GetPlayer()`

@@ -976,6 +976,52 @@ Binds the native RetailHud (retail_hud.h); vulkan.cpp CityRender owns wantedMete
 | `RetailPlayerWeaponHost::hudSwitchWeapon` (retail_weapon_manager.h:399) | frame | `CHudManager::switchWeapon` 0x3238ad | CHudManager | cited: retail_weapon_manager.h:8 ? | - | real 1 |
 | `RetailPlayerWeaponHost::hudSwitchWeapon` (retail_weapon_manager.h:400) | frame | `CHudManager::switchWeapon` 0x323d19 | CHudManager | cited: retail_weapon_manager.h:8 ? | - | real 1 |
 
+#### K11 status (OG-189)
+
+`port/world_host_hud.h/.cpp`: `RetailWorldHud`, the CHudManager part, over the native `RetailHud`
+(retail_hud.h). It borrows `bIsInCutscene`, the driving show's Player read
+(`RetailWorldHudSessionPlayer` over the session's Player), the AnalogStick / CDrivingControlHandler
+(`RetailWorldHudControlBinding`) and the WeaponManager (Application +0x50). retail_hud.* gained
+AnimatedButton, HitWarning, the RetroEffect HudElement, Ammo::setWeapon and the CHudManager / IHud
+entry points (HUD.md "World-host HUD part (OG-189)"). All 12 methods have a native implementation.
+The facade owners (K05, K07, K12, K14, K18) forward to it, and `RetailWeaponHud` is implemented by
+`RetailWorldHud` itself.
+
+| Method | Implementation (RetailWorldHud) |
+| --- | --- |
+| `RetailCharacterCombatHost::hitWarning` (retail_character.h:473) | `hitWarning(i)`: `RetailHudHitWarning::hit` (+168 timers[i] = 255; HitWarning update 0x3284e8 / draw2d 0x328640 ported) |
+| `RetailPlayerHost::switchHudWeapon` (retail_player.h:94) | `switchWeapon()`: `retailHudSwitchWeapon` over the bound WeaponManager. The original callee is CHudManager::switchWeapon() 0x3238ac (bl at PlayerTest::updateCarInteraction 0x304304); the header comment names 0x323d19. |
+| `RetailPlayerObjectHost::hudIsNearShop` / `hudNearShop` / `hudNotNearShop` (retail_player_object.h:79-81) | `isNearShop` / `nearShop` / `notNearShop` (0x323a44 / 0x323a74 / 0x323a5c over CWalkingHud 0x325920 / 0x3258fc / 0x325934) |
+| `RetailVehicleRadioHost::hudShow` (retail_radio.h:96) | `show()` (0x3235b0: bIsInCutscene = false, activeHud->show, the bit-4 Player read and bit-23 accelerometer store) |
+| `RetailWeaponHost::toggleWeaponSelector` (retail_weapon_manager.h:46) | `toggleWeaponSelector` (0x3236e8 over CWalkingHud 0x3259ac / CDrivingHud 0x322ffc) |
+| `RetailWeaponManagerHost::toggleWeaponSelector` (retail_weapon_manager.h:294) | the same |
+| `RetailWeaponHud::setWeaponAnim` (retail_weapon_manager.h:383) | `RetailHudAnimatedButton::setWeaponAnim` on +184 (0x326fa0) |
+| `RetailWeaponHud::setAmmoWeapon` (retail_weapon_manager.h:384) | `RetailHudAmmo::setWeapon` (0x325ed4, Ammo +0x38); `ammoWeapon()` makes Ammo::draw2d's reads |
+| `RetailPlayerWeaponHost::hudSwitchWeapon()` (retail_weapon_manager.h:399) | `switchWeapon()` (0x3238ac) |
+| `RetailPlayerWeaponHost::hudSwitchWeapon(int)` (retail_weapon_manager.h:400) | `switchWeapon(id)` (0x323d18) |
+
+The same object also implements the HUD callees listed under other clusters:
+
+- K04's `hudSwitchWeapon(int)` / `hudShowCash` / `retroEffect`. These are the step-9 `switchContext`
+  callees: `switchWeapon(id)`, `showCash` (0x3237e0) and `retroEffect` (0x3235fc).
+- `hudWalking` (K04 / K07 / K44): `walking` (0x323b00).
+- K30 / K40 `hudVisible` / `hideHud` / `showHud`: `isVisible` / `hide` / `show`.
+- K40 `toggleRadio`: `toggleRadio`, which is `toggleRadioCB` 0x3237bc.
+- K29 `hudWeaponVisible`: `isWeaponVisible`, which is 0x323634.
+
+Differences from host_inventory.json (re-derived from the current headers):
+
+- The method set is unchanged (12).
+- `hitWarning` moved from retail_character.h:468 to :473, and `switchHudWeapon` from retail_player.h:81 to :94.
+- The json's production implementations `CityPlayerCarHost:empty` (switchHudWeapon) and `NoVehicleHost:empty` (hudShow) are application stand-ins that OG-151 replaces with forwards to `RetailWorldHud`.
+
+Not wired into `RetailWorldSession`. K01 left no HUD composition point: the session borrows the
+HUD's MiniMap (`RetailWorldSessionOwners::minimap`, CHudManager +0x88), and the facade hosts are
+borrowed too. OG-151 builds the application `RetailHud` and `RetailWorldHud`, passes
+`&hud.minimap()` as that owner, binds `session.weaponManager()` after step 9, and deletes the
+vulkan.cpp duplicates (HUD.md "vulkan.cpp duplicate"). No K11 method is reached by
+`retail_world_session_assets` before its K01 stop in step 5.
+
 ### K12 SoundManager / CSound / CarSounds / radio callees across world hosts (30 methods; load 0, teardown 1)
 
 Files: `port/world_host_sound.h`, `port/world_host_sound.cpp`. Depends on: K01.

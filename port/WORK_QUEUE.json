@@ -18,15 +18,15 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-189 (K11)",
+      "assignment": "OG-192 (K28)",
       "status": "IN_PROGRESS",
-      "baseline": "a3b6efd"
+      "baseline": "362604e"
     },
     {
       "slot": 2,
-      "assignment": "OG-191 (K02)",
+      "assignment": "OG-191 review",
       "status": "IN_PROGRESS",
-      "baseline": "e5edbc9"
+      "baseline": "362604e"
     },
     {
       "slot": 3,
@@ -6835,9 +6835,11 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "a3b6efd",
-      "status": "IN_PROGRESS",
-      "cluster": "K11"
+      "baseline": "362604e",
+      "status": "DONE",
+      "cluster": "K11",
+      "evidence": "port/build/reviews/OG-189/ (og189_oracle.py, og123/ harness, review/). RetailWorldHud over RetailHud: 12 K11 methods plus K04/other HUD callees (switchWeapon 0x3238ac, nearShop 0x323a74, toggleWeaponSelector 0x3236e8, hide 0x323d68, showCash 0x3237e0, retroEffect 0x3235fc, walking/driving); AnimatedButton and HitWarning ported; 6609 checks vs original execution. Production frames unchanged. 142/142 Release+Debug, smoke exit 0.",
+      "follow_ups": "Radio button +128 and RetroEffect draw2d stay external draws (VirtualButton::update 0x327034, 0x32abe8 unported); sniper/camera HUDs not modelled; not wired into RetailWorldSession (no HUD composition point yet); CityRender HUD duplicates (wantedMeter, hudMessage, minimap/map/targetMarker, hudVisible, scriptInCutscene, hudSprite) for OG-151."
     },
     {
       "id": "OG-190",
@@ -6871,7 +6873,7 @@
       ],
       "blockers": [],
       "baseline": "e5edbc9",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K02"
     },
     {
@@ -6887,8 +6889,8 @@
         "OG-188"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "362604e",
+      "status": "IN_PROGRESS",
       "cluster": "K28"
     },
     {

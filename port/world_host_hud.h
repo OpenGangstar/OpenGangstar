@@ -1,0 +1,159 @@
+#pragma once
+
+// OG-189 (cluster K11, HOST_INVENTORY.md): the CHudManager part of the production world hosts. The
+// world hosts reach the HUD manager as Application::GetInstance()->GetHudManager() (Application
+// +0x4c). RetailWorldHud is that object for the world: it binds the native RetailHud (retail_hud.h,
+// OG-123/121/124 and OG-189), the bIsInCutscene word CHudManager::show clears, the Player read
+// CDrivingHud::show makes, and the WeaponManager (Application +0x50) CHudManager::switchWeapon reads.
+//
+// It is a part in the HOST_INVENTORY.md sense: the facade owners of the interfaces these methods
+// belong to forward to it. The K11 methods and their implementation here:
+//
+//   RetailCharacterCombatHost::hitWarning(i)      hitWarning(i)            (K18 facade)
+//   RetailPlayerHost::switchHudWeapon()           switchWeapon()           (K07 facade; the original
+//                                                 call is CHudManager::switchWeapon() 0x3238ac at
+//                                                 PlayerTest::updateCarInteraction 0x304304)
+//   RetailPlayerObjectHost::hudIsNearShop / hudNearShop / hudNotNearShop
+//                                                 isNearShop / nearShop / notNearShop (K05 facade)
+//   RetailVehicleRadioHost::hudShow               show()                   (K12 facade)
+//   RetailWeaponHost::toggleWeaponSelector        toggleWeaponSelector     (K14 facade)
+//   RetailWeaponManagerHost::toggleWeaponSelector toggleWeaponSelector     (K14 facade)
+//   RetailWeaponHud::setWeaponAnim / setAmmoWeapon  this class (RetailWeaponHud's only implementation)
+//   RetailPlayerWeaponHost::hudSwitchWeapon() / (int)  switchWeapon() / switchWeapon(int) (K14 facade)
+//
+// The other HUD callees the world hosts reach have their implementation here too: K04's
+// hudSwitchWeapon(int) / hudShowCash / retroEffect (PlayerTest::switchContext 0x301a75, reached by the
+// load at step 9), hudWalking (K04 / K07 / K44: CHudManager::walking 0x323b00), driving, hide /
+// isVisible (K30 / K40), toggleRadio (K40), isWeaponVisible (K29), nearCar / notNearCar.
+//
+// Application ownership (vulkan.cpp, OG-151): the application owns one RetailHud (CHudManager is
+// application-lifetime: Application::Init) and one RetailWorldHud over it. vulkan.cpp CityRender
+// keeps its own duplicates of RetailHud members until OG-151 replaces them (HUD.md "OG-189"):
+// CityRender::wantedMeter is RetailHud::wanted, hudMessage is RetailHud::message172, retailMinimap /
+// retailMap / retailTargetMarker are RetailHud::minimap() / map() / targetMarker(), hudVisible is
+// RetailHud::isVisible() (show / hide through RetailWorldHud), scriptInCutscene is the bIsInCutscene
+// word borrowed here.
+
+#include "retail_hud.h"
+#include "retail_weapon_manager.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+class RetailAnalogStick;
+class RetailDrivingControlHandler;
+class RetailPlayerHost;
+class RetailPlayerObject;
+
+// The two control objects the IHud transitions reach outside the HUD component table:
+//   * CHudManager +36 AnalogStick::switchMode 0x326341 (CHudManager::walking 0x323b00: Mode2,
+//     driving 0x323b34: Mode0), after the old IHud's hide and before the new one's show;
+//   * CControlManager +8 (CDrivingControlHandler) for CDrivingHud flag bit 23: CDrivingHud::show
+//     0x3230ad stores drivingHandler +16 = true, CDrivingHud::hide 0x323301 calls
+//     CDrivingControlHandler::disableAccelerometer 0x32d945.
+class RetailWorldHudControls {
+  public:
+    virtual ~RetailWorldHudControls() = default;
+    virtual void analogStickMode(std::int32_t mode) = 0; // 0 horizontal (driving), 2 both axes (walking)
+    virtual void enableAccelerometer() = 0;
+    virtual void disableAccelerometer() = 0;
+};
+
+// The production binding over the native retail_controls objects (retail_controls.h RetailAnalogStick and
+// RetailDrivingControlHandler).
+class RetailWorldHudControlBinding final : public RetailWorldHudControls {
+  public:
+    RetailWorldHudControlBinding(RetailAnalogStick &stick, RetailDrivingControlHandler &handler)
+        : stick(stick), handler(handler) {}
+    void analogStickMode(std::int32_t mode) override;
+    void enableAccelerometer() override;
+    void disableAccelerometer() override;
+
+  private:
+    RetailAnalogStick &stick;
+    RetailDrivingControlHandler &handler;
+};
+
+// The read CDrivingHud::show 0x3230ad makes for flag bit 4 (the radio button +128):
+// PlayerTest::GetPlayer() (0x300dc8), its vt+0x1c getVehicle and, for a vehicle, LevelObject::GetMetatype
+// 0x316a50. nullopt: no vehicle. With no Player the original dereferences NULL: implementations throw
+// RetailPlayerNullDereference (retail_player.h).
+class RetailWorldHudPlayer {
+  public:
+    virtual ~RetailWorldHudPlayer() = default;
+    virtual std::optional<std::int32_t> vehicleMetatype() = 0;
+};
+
+// The session's Player (GS3DStuff::playerTest, RetailWorldSession::player()): the Character vehicle
+// (+0xbc, the RetailPlayer name store RetailPlayerObject::getVehicle resolves) and its metatype through
+// RetailPlayerHost::metatype (LevelObject::GetMetatype 0x316a51).
+class RetailWorldHudSessionPlayer final : public RetailWorldHudPlayer {
+  public:
+    RetailWorldHudSessionPlayer(const std::shared_ptr<RetailPlayerObject> &player, RetailPlayerHost &host)
+        : player(player), host(host) {}
+    std::optional<std::int32_t> vehicleMetatype() override;
+
+  private:
+    const std::shared_ptr<RetailPlayerObject> &player;
+    RetailPlayerHost &host;
+};
+
+class RetailWorldHud final : public RetailWeaponHud {
+  public:
+    // `inCutscene` is the bIsInCutscene byte (0x4b67b0; vulkan.cpp CityRender::scriptInCutscene).
+    RetailWorldHud(RetailHud &hud, bool &inCutscene, RetailWorldHudPlayer &player, RetailWorldHudControls &controls);
+
+    // Application +0x50. The original creates it in Application::Init, before any HUD call; the
+    // native RetailWorldSession builds it at step 9 (world_session.h), so the application binds it
+    // then. switchWeapon before that throws (no WeaponManager exists to read).
+    void bindWeaponManager(RetailWeaponManager *manager) { weapons = manager; }
+
+    // ---- CHudManager
+    void show();                       // 0x3235b0: bIsInCutscene = false; activeHud->show()
+    void hide();                       // 0x323d68
+    void walking();                    // 0x323b00 (CHudManager::walking reshows through show())
+    void driving();                    // 0x323b34
+    bool isVisible() const { return retail.isVisible(); } // 0x3235d4
+    bool isNearShop() const { return retail.isNearShop(); } // 0x323a44
+    void nearShop() { retail.nearShop(); }                  // 0x323a74
+    void notNearShop() { retail.notNearShop(); }            // 0x323a5c
+    void nearCar() { retail.nearCar(); }                    // 0x323aa4
+    void notNearCar() { retail.notNearCar(); }              // 0x323a8c
+    void toggleWeaponSelector(bool show) { retail.toggleWeaponSelector(show); } // 0x3236e8
+    bool isWeaponVisible() const { return retail.isWeaponVisible(); }          // 0x323634
+    // CHudManager::switchWeapon() 0x3238ac / switchWeapon(int) 0x323d18: retailHudSwitchWeapon
+    // (retail_weapon_manager.h) over the bound WeaponManager and this RetailWeaponHud.
+    void switchWeapon();
+    void switchWeapon(std::int32_t id);
+    void showCash(bool show) { retail.showCash(show); }          // 0x3237e0
+    void retroEffect(bool enabled) { retail.retroEffect(enabled); } // 0x3235fc
+    void toggleRadio(bool enabled) { retail.toggleRadio(enabled); } // toggleRadioCB 0x3237bc
+    // Character::shoot's store into CHudManager component168 timers[index] (HitWarning +0x38).
+    void hitWarning(std::int32_t index) { retail.hitWarning.hit(index); }
+
+    // ---- RetailWeaponHud (the two calls CHudManager::switchWeapon makes)
+    void setWeaponAnim(std::int32_t type) override { retail.weaponSelector.setWeaponAnim(type); } // +184 0x326fa0
+    void setAmmoWeapon(RetailWeaponState *weapon) override { retail.ammo.setWeapon(weapon); }     // +156 0x325ed4
+
+    // Ammo::draw2d 0x325f95's reads of Ammo +0x38 for RetailHud::Frame::weapon: Weapon::getAmmoType
+    // 0x330359, WeaponManager::getAmmo(type, -1) 0x331409 and Weapon::getClip 0x330361. nullopt
+    // while Ammo +0x38 is NULL. Ammo::draw2d reads the reserve only for ammo types other than -1 and
+    // 6, so getAmmo runs only for those (WeaponManager unbound: throws).
+    std::optional<RetailHudWeaponAmmo> ammoWeapon() const;
+
+    RetailHud &hud() { return retail; }
+    const RetailHud &hud() const { return retail; }
+
+  private:
+    std::optional<std::int32_t> showVehicleMetatype();
+    void drivingShown();  // CDrivingHud::show's bit-23 store, after RetailHud::show / driving
+    void drivingHidden(); // CDrivingHud::hide's bit-23 call, for the driving HUD about to hide
+    RetailWeaponManager &manager() const;
+
+    RetailHud &retail;
+    bool &cutscene;
+    RetailWorldHudPlayer &player;
+    RetailWorldHudControls &controls;
+    RetailWeaponManager *weapons = nullptr;
+};

@@ -91,7 +91,7 @@ public:
     virtual void unlockControls() = 0;                         // CControlManager::unlock 0x32d445
     virtual void enterCar(bool changeCamera) = 0;              // CControlManager::enterCar (calls startDriving)
     virtual void exitCar(bool restoreCamera) = 0;              // CControlManager::exitCar
-    virtual void switchHudWeapon() = 0;                        // CHudManager::switchWeapon 0x323d19
+    virtual void switchHudWeapon() = 0;                        // CHudManager::switchWeapon() 0x3238ad
     virtual void cameraFollowPlayer() = 0;                     // CameraManager::enterMode(0, player, 0, 1)
     virtual void cameraGoBehind(const std::string& vehicle) = 0; // CameraManager::goBehind
     virtual void cameraGoToSide(bool left) = 0;                // CameraManager::goToSide
