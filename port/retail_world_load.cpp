@@ -128,7 +128,8 @@ RetailLevelObjectKindsWorld &RetailCanonicalGameObjectFactory::kindsWorld(Retail
         kindOwners.reset(new RetailLevelObjectKindsWorld{level, owners.gameFactory, owners.kindGlobals, owners.kindHost});
         kindsLevel = &level;
     } else if (kindsLevel != &level) {
-        throw std::logic_error("Canonical Item/Checkpoint/Shop/Path creators serve exactly one GameObjectManager world.");
+        throw std::logic_error("Canonical Item/Checkpoint/Shop/Path/Transformation/SceneCamera creators serve exactly one "
+                               "GameObjectManager world.");
     }
     return *kindOwners;
 }
@@ -160,6 +161,65 @@ std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createItem(
     auto object = std::make_shared<RetailItem>(kindsWorld(world));
     object->load(std::move(record));
     return object;
+}
+
+// OG-156: the five remaining creators.
+std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createWeapon(RetailLevelObjectWorld &world,
+                                                                                  RetailWeaponRecord record) {
+    if (!weaponObjects)
+        throw std::logic_error("Canonical Weapon creator before bindWeaponObjects (the manager's s_gom view).");
+    // Weapon::Load passes CGameFactory::getInstance to LevelObject::Load.
+    return retailCreateWeaponObject(world, std::move(record), owners.gameFactory, owners.weaponHost, *weaponObjects);
+}
+
+std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createSceneCamera(RetailLevelObjectWorld &world,
+                                                                                       RetailSceneCameraRecord record) {
+    auto object = std::make_shared<RetailSceneCameraObject>(kindsWorld(world));
+    object->load(std::move(record));
+    return object; // the upcast LevelObject base (original complete + 28)
+}
+
+std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createTransformation(RetailLevelObjectWorld &world,
+                                                                                          RetailMarkerRecord record) {
+    auto object = std::make_shared<RetailTransformation>(kindsWorld(world));
+    object->load(std::move(record));
+    return object;
+}
+
+RetailRocketObjectWorld &RetailCanonicalGameObjectFactory::rocketWorld(RetailLevelObjectWorld &level) {
+    if (!rocketOwners) {
+        rocketOwners.reset(new RetailRocketObjectWorld{level, owners.gameFactory, owners.physics, owners.explosion,
+                                                       owners.explosionHost, owners.rocketHost});
+        rocketLevel = &level;
+    } else if (rocketLevel != &level) {
+        throw std::logic_error("Canonical Rocket creator serves exactly one GameObjectManager world.");
+    }
+    return *rocketOwners;
+}
+
+std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createRocket(RetailLevelObjectWorld &world,
+                                                                                  RetailRocketRecord record) {
+    auto object = std::make_shared<RetailRocketObject>(rocketWorld(world));
+    object->load(std::move(record));
+    return object;
+}
+
+void RetailCanonicalGameObjectFactory::createSpawnPoint(RetailLevelObjectWorld &, RetailSpawnPointRecord record) {
+    if (!spawnSystem)
+        throw std::logic_error("Canonical SpawnPoint creator before bindSpawnPoints (SPAWN_POINT.md).");
+    spawnSystem->create(record); // new SpawnPoint(9) + Load; the system keeps it
+}
+
+void RetailCanonicalGameObjectFactory::bindSpawnPoints(RetailSpawnPointSystem &system) {
+    if (spawnSystem && spawnSystem != &system)
+        throw std::logic_error("Canonical SpawnPoint creator serves exactly one RetailSpawnPointSystem.");
+    spawnSystem = &system;
+}
+
+void RetailCanonicalGameObjectFactory::bindWeaponObjects(RetailWeaponObjects &objects) {
+    if (weaponObjects && weaponObjects != &objects)
+        throw std::logic_error("Canonical Weapon creator serves exactly one s_gom view.");
+    weaponObjects = &objects;
 }
 
 // ---------------------------------------------------------------- the driver

@@ -1030,3 +1030,9 @@ if(BUILD_TESTING)
         add_test(NAME retail_controls_assets COMMAND retail_controls_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+
+# OG-156 canonical Rocket LevelObject (the remaining world-load creators).
+target_sources(opengangstar_physics PRIVATE retail_rocket_object.cpp)
+if(MSVC)
+    set_source_files_properties(retail_rocket_object.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()

@@ -2,6 +2,7 @@
 
 #include "retail_actor_scene.h"
 #include "retail_minimap.h"
+#include "retail_vehicle.h" // retailVehicleRotate: quaternion::operator*(vector3d)0x251d99
 
 #include <cstdint>
 #include <functional>
@@ -48,13 +49,10 @@ void RetailTransformation::dropSceneNode() { RetailLevelObject::dropSceneNode();
 
 RetailActorHeadingPoint RetailTransformation::getPosition() { return position; }
 
-RetailActorHeadingPoint RetailTransformation::getRight() {
-    throw std::logic_error("Transformation::GetRight0x307809 (quaternion operator*) is not ported.");
-}
+// The literal vector words GetRight / GetFront store on the stack: -1.0f (0xbf800000) and +0.0f.
+RetailActorHeadingPoint RetailTransformation::getRight() { return retailVehicleRotate(rotation, {-1.f, 0.f, 0.f}); }
 
-RetailActorHeadingPoint RetailTransformation::getFront() {
-    throw std::logic_error("Transformation::GetFront0x30794d (quaternion operator*) is not ported.");
-}
+RetailActorHeadingPoint RetailTransformation::getFront() { return retailVehicleRotate(rotation, {0.f, -1.f, 0.f}); }
 
 void RetailTransformation::setPosition(const std::array<float, 3> &value) { position = value; }
 
@@ -64,6 +62,15 @@ void RetailTransformation::setRotationEuler(const std::array<float, 3> &degrees)
 }
 
 void RetailTransformation::setRotation(const RetailSceneQuaternion &value) { rotation = value; }
+
+// ================================================================ SceneCamera
+RetailSceneCameraObject::RetailSceneCameraObject(RetailLevelObjectKindsWorld &world) : RetailTransformation(world) {}
+
+void RetailSceneCameraObject::load(RetailSceneCameraRecord record) {
+    loadLevelObject(std::move(record.basic)); // LevelObject::Load(+28, CGameFactory::getInstance)
+    // OG-126 SceneCamera::Load: position = vt+0x30 GetPosition, lookAt = i2f of the three words.
+    camera = RetailSceneCamera::load(getPosition(), record.unknown88);
+}
 
 // ================================================================ Checkpoint
 // RetailCheckpointHost over one Checkpoint. RetailCheckpoint keeps its own copy of

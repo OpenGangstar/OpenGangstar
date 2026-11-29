@@ -351,7 +351,8 @@ components are composed, not copied:
 | Transformation::Load 0x30785d | `RetailTransformation::load(RetailMarkerRecord)` | `RetailLevelObject::load` with CGameFactory |
 | GetPosition 0x30783d, GetRotation 0x307805, SetPosition 0x30784d, SetRotation(euler) 0x307981, SetRotation(quat) 0x3077f1 | overrides of `getPosition`, `setPosition`, `setRotationEuler`, `setRotation`; `getRotation` | `retailSceneEulerQuaternion` (quaternion::set 0x2185c9) |
 | grabSceneNode 0x3078b1, dropSceneNode 0x3078a5 | overrides | `RetailLevelObject` grab / drop |
-| GetRight 0x307809, GetFront 0x30794d | throw (quaternion operator* not ported) | |
+| GetRight 0x307809, GetFront 0x30794d | overrides (OG-156): stored rotation times (-1, +0, +0) / (+0, -1, +0) | `retailVehicleRotate` (quaternion::operator*(vector3d) 0x251d99) |
+| SceneCamera ctor 0x334fa1, Load 0x334fe9, D2 0x334f71 (OG-156) | `RetailSceneCameraObject` (Camera part first, Transformation base = the original +28) | `RetailSceneCamera::load` (OG-126); `RetailLevelObject::load` with CGameFactory |
 | Checkpoint ctor 0x2f76bd, Load 0x2f7601 | `RetailCheckpointObject` | `retailCheckpointLoad` (OG-119) |
 | Checkpoint::Update 0x2f76f1, show 0x2f7809, hide 0x2f77b9, enable 0x2f7569 | `update`, virtual `show` / `hide`, `enable` | `RetailCheckpoint` (OG-119) through `RetailCheckpointBridge` |
 | Checkpoint::grabSceneNode 0x2f763d, SetPosition 0x2f7539 | overrides | host `loopCheckpointAnimation` |
@@ -430,13 +431,41 @@ default.
 * Shop::Update's repair branch and Shop::trigger are the OG-130 functions,
   verified there; this task does not run them again.
 
+### OG-156: Transformation and SceneCamera as their own kinds
+
+* `createTransformation` creates `RetailTransformation` itself (tag 10). Its
+  WarmUp is the empty `LevelObject::WarmUp` (vtable slot 0x14 = 0x3167dd).
+* `Transformation::GetRight` 0x307809 / `GetFront` 0x30794d are
+  `quaternion::operator*(vector3d)` 0x251d99 (GOT 0x4b1a44) of the stored
+  rotation (+0x40) and the stack constants `{0xbf800000, 0, 0}` /
+  `{0, 0xbf800000, 0}`, i.e. (-1, +0, +0) and (+0, -1, +0). They read no
+  scene (LevelObject::GetRight 0x317855 / GetFront 0x31782d negate the
+  cached absolute matrix columns instead). Native: `retailVehicleRotate`
+  (the VEHICLE.md transcription of 0x251d99).
+* `SceneCamera` (0x7c bytes): `Camera()` 0x331cd1 at +0 (vtable, position
+  +4, lookAt +0x10, all zero), `Transformation(7)` at +28 with SceneCamera's
+  secondary vtable (Transformation's slots, SceneCamera thunked
+  destructors, LevelObject::WarmUp), +0x70..+0x78 zero, then the empty
+  `SceneCamera::init(NULL, 0)`. `SceneCamera::Load` 0x334fe9 calls
+  `LevelObject::Load(+28, CGameFactory::getInstance)` (not
+  Transformation::Load, so +0x50 / +0x52 stay unwritten), then vt+0x30
+  `Transformation::GetPosition` for the Camera position and `i2f` of the
+  record words +0x58 / +0x5c / +0x60 for the look-at. Native:
+  `RetailSceneCameraObject` (the Camera part is the first base;
+  `RetailSceneCamera::load` from OG-126 is composed).
+* Verification: every retail Transformation (1,529) and SceneCamera (950)
+  is created by the real ctor and Load in the original world-load run, and
+  the real GetRight / GetFront run on all 3,025 Transformation-derived
+  objects; both are compared bit for bit (WORLD_LOAD.md, "OG-156").
+
 
 ## Remaining boundaries
 
 * Derived overrides (Character, NPC, Vehicle and others) of slots 0, 4, 0x20,
   0x24, 0x40, 0x44 and 0x64, and derived destructor order, are *unverified*
   except for the OG-155 kinds above (Transformation, Checkpoint, Shop, Item,
-  Path), whose vtables and destructors were executed.
+  Path), whose vtables and destructors were executed, and SceneCamera
+  (OG-156: vtable dumped, ctor / Load executed; its destructors are not run).
 * Derived `delete[] name; name = 0` (Item::Load) uses the new protected
   `releaseName()` (OG-155, the only change to `retail_level_object.*`).
 * Not ported: showHighlight(icon >= 0), the nested highlight attach,

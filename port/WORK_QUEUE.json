@@ -6196,8 +6196,14 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "NEEDS_REVISION",
-      "review_v1": "Orchestrator 2026-11-30: v1 accepted in substance (5 creators; 1529 Transformation, 950 SceneCamera, 3133 SpawnPoint ctor/Load real; 29104 lines); base 891d2ae predates OG-157 -- rebase onto 874b660 as World156(OG156, World157). Integration order for world-load harness: OG-156 -> OG-158 -> OG-159."
+      "status": "MERGED",
+      "review_v1": "Orchestrator 2026-11-30: v1 accepted in substance (5 creators; 1529 Transformation, 950 SceneCamera, 3133 SpawnPoint ctor/Load real; 29104 lines); base 891d2ae predates OG-157 -- rebase onto 874b660 as World156(OG156, World157). Integration order for world-load harness: OG-156 -> OG-158 -> OG-159.",
+      "submission": {
+        "patch": "port/build/reviews/OG-156/OG-156.patch (rev2, base 5e1d710)",
+        "review": "Orchestrator 2026-11-30: rebased as World156(OG156, World157); root Release+Debug 113/113, 0 warnings/errors; root rerun of retail_world_load_test vs stack/og156_original.trace: 30661 lines match both configs (digest 485628f018538c3d); smoke exit0.",
+        "evidence": "Real ctor/Load for 1529 Transformation, 950 SceneCamera, 3133 SpawnPoint; GetRight/GetFront on 3025 Transformation-derived objects; 19 spawn groups, Randomizer seed; 6 negative controls.",
+        "limitations": "createRocket/createWeapon not compared vs original (no retail objects); SceneCamera/Rocket destructors not executed; host libm in quaternion::set; remaining production host methods listed in WORLD_LOAD.md."
+      }
     },
     {
       "id": "OG-157",
@@ -6231,8 +6237,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "NEEDS_REVISION",
-      "review_v1": "Orchestrator 2026-11-30: v1 accepted in substance (17 multi-frame cases/67 frames/880 lines; step-9 real ctor 22914 projected lines; mutation fails 10/17); base cda858e predates OG-155/OG-157 world-load harness/fixture -- requested rebase onto 874b660 as a mixin over World157 with one combined trace and digest; investigate texture_resolution Debug flake."
+      "status": "AWAITING_REVIEW",
+      "review_v1": "Orchestrator 2026-11-30: v1 accepted in substance (17 multi-frame cases/67 frames/880 lines; step-9 real ctor 22914 projected lines; mutation fails 10/17); base cda858e predates OG-155/OG-157 world-load harness/fixture -- requested rebase onto 874b660 as a mixin over World157 with one combined trace and digest; investigate texture_resolution Debug flake.",
+      "review_v2": "Orchestrator 2026-11-30: rev2 on 874b660 as World158(OG158, World157): 24488 projected lines match (digest 0x3a7af1d4d5bf9bb3), 5 negative controls, 114/114 R+D. Held for integration order: restack on World156 after OG-156 lands (and on current main)."
     },
     {
       "id": "OG-159",
@@ -6326,7 +6333,8 @@
       "dependencies": [],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "root_cause": "Fixed shared %TEMP% dirs opengangstar_texture_resolution / opengangstar_texture_decode_failure with remove_all; parallel runs collide (197/300 failures with 3 concurrent instances). Found by OG-158 worker; forwarded to OG-154 worker."
     },
     {
       "id": "OG-164",

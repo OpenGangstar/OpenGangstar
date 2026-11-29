@@ -435,7 +435,10 @@ void synthetic() {
     require(path.pathRotation() == RetailSceneQuaternion{0, 0, 0, 1} && !path.waypoints() &&
                 rejected([&] { path.getSize(); }),
             "Path ctor: waypointCount unset until Load");
-    require(rejected([&] { cp.getRight(); }) && rejected([&] { cp.getFront(); }), "GetRight/GetFront not ported");
+    // OG-156: GetRight / GetFront are the stored rotation times (-1,0,0) / (0,-1,0) (bits are
+    // compared over every retail Transformation by retail_world_load_assets).
+    require(cp.getRight() == RetailActorHeadingPoint{-1, 0, 0} && cp.getFront() == RetailActorHeadingPoint{0, -1, 0},
+            "GetRight/GetFront of the identity rotation");
     require(rejected([&] { cp.grabSceneNode(0, nullptr); }), "Transformation::grabSceneNode without a scene");
 
     // ---- Transformation::Load: u16 stores, matID > 59999 clears both; Euler rotation stored, not applied.

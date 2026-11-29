@@ -4,9 +4,10 @@
 // native driver runs GSLoading::update over the retail data to completion
 // (steps 0..13, NPC::init on every NPC, OG-145) and the complete trace is
 // compared with the digest of the projected ORIGINAL ARM execution
-// (port/build/reviews/OG-157/og157_world.py, which extends OG-145 og145_world.py
-// with the real setupSceneNode / bindAnimation / loadExplosion / Init*Sounds); with
-// `--assets <dir> <og157_original.trace>` it is compared line by line, and
+// (port/build/reviews/OG-156/og156_world.py: the OG156 mixin over OG-157's
+// og157_world.py, which extends OG-145 og145_world.py with the real
+// setupSceneNode / bindAnimation / loadExplosion / Init*Sounds); with
+// `--assets <dir> <og156_original.trace>` it is compared line by line, and
 // `--dump <dir> <out>` writes the native trace.
 #include "retail_world_load.h"
 
@@ -370,25 +371,6 @@ struct Registry {
     }
 };
 
-// Captured derived object (OG-116): genuine base LevelObject, unported tail.
-class CapturedObject : public RetailLevelObject {
-  public:
-    CapturedObject(RetailLevelObjectWorld &w, Trace &t, int n, std::string k)
-        : RetailLevelObject(w), trace(t), ordinal(n), kind(std::move(k)) {}
-    void warmUp() override { trace.line("warm " + std::to_string(ordinal)); }
-    Trace &trace;
-    int ordinal;
-    std::string kind;
-};
-struct CameraPart {
-    virtual ~CameraPart() = default;
-    std::array<float, 7> camera{};
-};
-class CapturedSceneCamera final : public CameraPart, public CapturedObject {
-  public:
-    using CapturedObject::CapturedObject;
-};
-
 std::string basicTokens(const CityGameObjectBasic &b) {
     std::ostringstream out;
     out << b.objectType << ' ' << hex(b.name) << ' ' << hexWord(static_cast<std::uint32_t>(b.objectFields[0]))
@@ -723,6 +705,99 @@ struct KindsHost final : RetailLevelObjectKindsHost {
     void showItemBillboard(RetailItem &, RetailActorScene &) override { unreached("RetailLevelObjectKindsHost::showItemBillboard"); }
 };
 
+// OG-156: the Weapon, Rocket and SpawnPoint owners. No retail level file holds a Weapon or a
+// Rocket, and SpawnPoint::Load reaches none of its host; every method is unreached during
+// loading. The synthetic Rocket check configures the few that Rocket(int) / Rocket::Load reach.
+struct WeaponHost final : RetailWeaponHost {
+    std::uint32_t realTime() override { unreached("RetailWeaponHost::realTime"); }
+    void playSound(std::int32_t) override { unreached("RetailWeaponHost::playSound"); }
+    void recordWeapon(std::int32_t, bool) override { unreached("RetailWeaponHost::recordWeapon"); }
+    void toggleWeaponSelector(bool) override { unreached("RetailWeaponHost::toggleWeaponSelector"); }
+    void launchRocket(RetailLevelObject *, const RetailWeaponPoint &) override { unreached("RetailWeaponHost::launchRocket"); }
+    void playBulletTrace(const RetailWeaponPoint &, const RetailWeaponPoint &, bool, const RetailWeaponPoint &) override {
+        unreached("RetailWeaponHost::playBulletTrace");
+    }
+    RetailWeaponPoint muzzleOrigin(RetailWeaponNode) override { unreached("RetailWeaponHost::muzzleOrigin"); }
+    void setPhotoTaken() override { unreached("RetailWeaponHost::setPhotoTaken"); }
+    void setVisible(RetailWeaponNode, bool) override { unreached("RetailWeaponHost::setVisible"); }
+    void addChild(RetailWeaponNode, RetailWeaponNode) override { unreached("RetailWeaponHost::addChild"); }
+    void removeAll(RetailWeaponNode) override { unreached("RetailWeaponHost::removeAll"); }
+    void remove(RetailWeaponNode) override { unreached("RetailWeaponHost::remove"); }
+    void updateAbsolutePosition(RetailWeaponNode, bool) override { unreached("RetailWeaponHost::updateAbsolutePosition"); }
+    void drop(RetailWeaponNode) override { unreached("RetailWeaponHost::drop"); }
+    RetailWeaponNode sceneNodeFromUid(RetailWeaponNode, std::string_view) override { unreached("RetailWeaponHost::sceneNodeFromUid"); }
+    std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode) override { unreached("RetailWeaponHost::firstTimeline"); }
+    void setLoop(RetailWeaponTimeline, bool) override { unreached("RetailWeaponHost::setLoop"); }
+    void jumpToStart(RetailWeaponTimeline) override { unreached("RetailWeaponHost::jumpToStart"); }
+    void jumpToEnd(RetailWeaponTimeline) override { unreached("RetailWeaponHost::jumpToEnd"); }
+    void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode) override { unreached("RetailWeaponHost::setFlashCallback"); }
+    RetailWeaponNode constructFlash(const std::string &) override { unreached("RetailWeaponHost::constructFlash"); }
+    RetailWeaponNode constructSecondary(const std::string &) override { unreached("RetailWeaponHost::constructSecondary"); }
+    void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool) override { unreached("RetailWeaponHost::setMaterialFlag"); }
+    void addToRoot(RetailWeaponNode) override { unreached("RetailWeaponHost::addToRoot"); }
+};
+struct ExplosionHost final : RetailExplosionHost {
+    int loads = 0;
+    std::vector<RetailEffectObject> queryOwners(float, float, float, float) override { unreached("RetailExplosionHost::queryOwners"); }
+    RetailEffectPoint objectPosition(RetailEffectObject) override { unreached("RetailExplosionHost::objectPosition"); }
+    void objectApplyDamage(RetailEffectObject, std::int32_t, RetailEffectObject, bool) override { unreached("RetailExplosionHost::objectApplyDamage"); }
+    std::int32_t objectCategory(RetailEffectObject) override { unreached("RetailExplosionHost::objectCategory"); }
+    std::uint32_t objectFlags240(RetailEffectObject) override { unreached("RetailExplosionHost::objectFlags240"); }
+    std::int32_t objectHealth(RetailEffectObject) override { unreached("RetailExplosionHost::objectHealth"); }
+    std::uint32_t &objectFlags4(RetailEffectObject) override { unreached("RetailExplosionHost::objectFlags4"); }
+    void *objectSceneNode(RetailEffectObject) override { unreached("RetailExplosionHost::objectSceneNode"); }
+    void *objectShadowNode(RetailEffectObject) override { unreached("RetailExplosionHost::objectShadowNode"); }
+    bool objectIsPlayer(RetailEffectObject) override { unreached("RetailExplosionHost::objectIsPlayer"); }
+    RetailEffectObject lockTarget() override { unreached("RetailExplosionHost::lockTarget"); }
+    void lockClearTarget() override { unreached("RetailExplosionHost::lockClearTarget"); }
+    void setNodeVisible(void *, bool) override { unreached("RetailExplosionHost::setNodeVisible"); }
+    void loadExplosion(RetailExplosionGlobals &) override { ++loads; } // Rocket(int)'s Explosion::loadExplosion
+    void setNodePosition(void *, const RetailEffectPoint &) override { unreached("RetailExplosionHost::setNodePosition"); }
+    void updateNodeAbsolutePosition(void *, bool) override { unreached("RetailExplosionHost::updateNodeAbsolutePosition"); }
+    void setMaterialFlag(void *, std::uint32_t, bool) override { unreached("RetailExplosionHost::setMaterialFlag"); }
+    bool restartExplosionTimeline(void *) override { unreached("RetailExplosionHost::restartExplosionTimeline"); }
+};
+struct RocketPhysics final : RetailLevelObjectPhysics {};
+struct RocketHost final : RetailRocketObjectHost {
+    RetailCharacter *owner = nullptr; // PlayerTest::GetPlayer()+4 (NULL: no Player during loading)
+    int physicAttributes = 0;
+    RetailCharacter *rocketOwner() override { return owner; }
+    std::unique_ptr<RetailLevelObjectPhysics> createPhysicAttributes(RetailRocketObject &) override {
+        ++physicAttributes;
+        return std::make_unique<RocketPhysics>();
+    }
+    const void *weaponNodeFromUID(RetailWeapon &, const char *) override { unreached("RetailRocketObjectHost::weaponNodeFromUID"); }
+    void attachToWeaponNode(RetailRocketObject &, const void *) override { unreached("RetailRocketObjectHost::attachToWeaponNode"); }
+    void setPhysicInfoFromOwner(RetailRocketObject &, RetailCharacter &) override { unreached("RetailRocketObjectHost::setPhysicInfoFromOwner"); }
+    void reparentToRootKeepingTransform(RetailRocketObject &) override { unreached("RetailRocketObjectHost::reparentToRootKeepingTransform"); }
+    void setRotation(RetailRocketObject &, const RetailActorHeadingQuaternion &) override { unreached("RetailRocketObjectHost::setRotation"); }
+    void updateAbsolutePosition(RetailRocketObject &, bool) override { unreached("RetailRocketObjectHost::updateAbsolutePosition"); }
+    void setVisible(RetailRocketObject &, bool) override { unreached("RetailRocketObjectHost::setVisible"); }
+    std::int32_t physicsIndex(RetailRocketObject &) override { unreached("RetailRocketObjectHost::physicsIndex"); }
+    void setIsOnGround(RetailRocketObject &, std::int32_t, bool) override { unreached("RetailRocketObjectHost::setIsOnGround"); }
+    float groundHeight(RetailRocketObject &, const RetailEffectPoint &) override { unreached("RetailRocketObjectHost::groundHeight"); }
+    RetailPhysicsBodyData *rocketBodyData(RetailRocketObject &) override { unreached("RetailRocketObjectHost::rocketBodyData"); }
+    void ownerRocketLaunched(RetailCharacter &) override { unreached("RetailRocketObjectHost::ownerRocketLaunched"); }
+    void playSound(RetailRocketObject &, std::int32_t) override { unreached("RetailRocketObjectHost::playSound"); }
+};
+struct SpawnHost final : RetailSpawnPointHost {
+    RetailSpawnVector cameraPosition() override { unreached("RetailSpawnPointHost::cameraPosition"); }
+    RetailSpawnVector cameraTarget() override { unreached("RetailSpawnPointHost::cameraTarget"); }
+    RetailSpawnPointActor *playerVehicle() override { unreached("RetailSpawnPointHost::playerVehicle"); }
+    RetailSpawnPointActor &player() override { unreached("RetailSpawnPointHost::player"); }
+    std::int32_t playerWord428() override { unreached("RetailSpawnPointHost::playerWord428"); }
+    std::int32_t wantedCopLimit() override { unreached("RetailSpawnPointHost::wantedCopLimit"); }
+    void physicInit(RetailLevelObject &, std::uint16_t, std::uint16_t, const RetailSpawnVector &) override { unreached("RetailSpawnPointHost::physicInit"); }
+    float physicHeight(RetailLevelObject &, const RetailSpawnVector &) override { unreached("RetailSpawnPointHost::physicHeight"); }
+    void vehicleNodeRotation(RetailLevelObject &, const RetailSceneQuaternion &) override { unreached("RetailSpawnPointHost::vehicleNodeRotation"); }
+    void vehicleNodePosition(RetailLevelObject &, const RetailSpawnVector &) override { unreached("RetailSpawnPointHost::vehicleNodePosition"); }
+    void vehicleSetSpeed(RetailLevelObject &) override { unreached("RetailSpawnPointHost::vehicleSetSpeed"); }
+    void addVehicleAI(RetailLevelObject &) override { unreached("RetailSpawnPointHost::addVehicleAI"); }
+    void addNpcAI(RetailLevelObject &) override { unreached("RetailSpawnPointHost::addNpcAI"); }
+    void clean(RetailLevelObject &) override { unreached("RetailSpawnPointHost::clean"); }
+    void releaseName(RetailLevelObject &) override { unreached("RetailSpawnPointHost::releaseName"); }
+};
+
 struct Creators final : RetailCanonicalGameObjectFactory {
     Trace &trace;
     Registry &registry;
@@ -736,17 +811,6 @@ struct Creators final : RetailCanonicalGameObjectFactory {
         trace.line("create " + std::to_string(n) + " " + kind + " tag=" + std::to_string(tag));
         trace.line("data " + std::to_string(n) + " " + kind + " " + basicTokens(basic) + " |" + tail.out.str());
         return n;
-    }
-    template <class Object>
-    std::shared_ptr<RetailLevelObject> make(RetailLevelObjectWorld &world, const std::string &kind,
-                                            std::int32_t tag, CityGameObjectBasic basic, Tail &tail) {
-        const int n = begin(kind, tag, basic, tail);
-        auto object = std::make_shared<Object>(world, trace, n, kind);
-        registry.add(object.get(), kind);
-        trace.inPool = false;
-        object->load(std::move(basic), factory);
-        trace.inPool = false;
-        return object;
     }
     template <class Make> std::shared_ptr<RetailLevelObject> canonical(const std::string &kind, Make make) {
         const int n = registry.next;
@@ -817,11 +881,13 @@ struct Creators final : RetailCanonicalGameObjectFactory {
         begin("NPC", 5, r.basic, t);
         return canonical("NPC", [&] { return RetailCanonicalGameObjectFactory::createNpc(w, std::move(r)); });
     }
+    // OG-156: Weapon, SceneCamera, Transformation, Rocket and SpawnPoint are canonical too.
     std::shared_ptr<RetailLevelObject> createWeapon(RetailLevelObjectWorld &w, RetailWeaponRecord r) override {
         Tail t;
         t.i(r.ammoType).i(r.clipSize).i(r.cone).i(r.damage).i(r.dryShootFrequency).s(r.muzzleName).b(r.doubleWeapon)
             .b(r.twoHanded).i(r.range).i(r.shootFrequency).i(r.weaponType);
-        return make<CapturedObject>(w, "Weapon", 4, std::move(r.basic), t);
+        begin("Weapon", 4, r.basic, t);
+        return canonical("Weapon", [&] { return RetailCanonicalGameObjectFactory::createWeapon(w, std::move(r)); });
     }
     static void checkpointTail(Tail &t, const RetailCheckpointRecord &r) {
         t.i(r.marker.unknown72).i(r.marker.unknown76).i(r.unknown80).i(r.unknown84).i(r.unknown88).b(r.unknown92);
@@ -845,18 +911,23 @@ struct Creators final : RetailCanonicalGameObjectFactory {
         t.b(r.unknown72).f(r.unknown76).f(r.unknown80).f(r.unknown84);
         for (auto v : r.unknown88)
             t.i(v);
-        return make<CapturedSceneCamera>(w, "SceneCamera", 7, std::move(r.basic), t);
+        begin("SceneCamera", 7, r.basic, t);
+        return canonical("SceneCamera",
+                         [&] { return RetailCanonicalGameObjectFactory::createSceneCamera(w, std::move(r)); });
     }
     std::shared_ptr<RetailLevelObject> createTransformation(RetailLevelObjectWorld &w, RetailMarkerRecord r) override {
         Tail t;
         t.i(r.unknown72).i(r.unknown76);
-        return make<CapturedObject>(w, "Transformation", 10, std::move(r.basic), t);
+        begin("Transformation", 10, r.basic, t);
+        return canonical("Transformation",
+                         [&] { return RetailCanonicalGameObjectFactory::createTransformation(w, std::move(r)); });
     }
     std::shared_ptr<RetailLevelObject> createRocket(RetailLevelObjectWorld &w, RetailRocketRecord r) override {
         Tail t;
         for (auto v : r.unknown72)
             t.i(v);
-        return make<CapturedObject>(w, "Rocket", 12, std::move(r.basic), t);
+        begin("Rocket", 12, r.basic, t);
+        return canonical("Rocket", [&] { return RetailCanonicalGameObjectFactory::createRocket(w, std::move(r)); });
     }
     std::shared_ptr<RetailLevelObject> createPath(RetailLevelObjectWorld &w, RetailPathRecord r) override {
         Tail t;
@@ -872,7 +943,7 @@ struct Creators final : RetailCanonicalGameObjectFactory {
         begin("Item", 15, r.marker.basic, t);
         return canonical("Item", [&] { return RetailCanonicalGameObjectFactory::createItem(w, std::move(r)); });
     }
-    void createSpawnPoint(RetailLevelObjectWorld &, RetailSpawnPointRecord r) override {
+    void createSpawnPoint(RetailLevelObjectWorld &w, RetailSpawnPointRecord r) override {
         Tail t;
         t.i(r.unknown72).i(static_cast<std::int32_t>(r.values.size()));
         for (auto v : r.values)
@@ -881,6 +952,7 @@ struct Creators final : RetailCanonicalGameObjectFactory {
         begin("SpawnPoint", 9, r.basic, t);
         registry.add(nullptr, "SpawnPoint");
         spawnNames.push_back(r.basic.name);
+        RetailCanonicalGameObjectFactory::createSpawnPoint(w, std::move(r)); // RetailSpawnPointSystem::create
     }
 };
 
@@ -1152,16 +1224,42 @@ struct Rig {
     RetailNpcGlobals npcGlobals;
     RetailLevelObjectKindsGlobals kindGlobals;
     KindsHost kindHost{trace, registry}; // its MiniMap outlives the manager (~Shop deregisters)
+    WeaponHost weaponHost;
+    RetailExplosionGlobals explosion;
+    ExplosionHost explosionHost;
+    RocketHost rocketHost;
     Creators creators{RetailCanonicalCreatorOwners{physics.world(), vehicleHost, carFactory, gameFactory,
                                                    RetailNpcCreatorOwners{characterGlobals, characterHost, random,
                                                                           ammo, reloadSound, npcGlobals, npcHost},
-                                                   kindGlobals, kindHost},
+                                                   kindGlobals, kindHost, weaponHost, explosion, explosionHost,
+                                                   rocketHost},
                       trace, registry, gameFactory};
     LoadHost host{trace, registry};
     RetailWorldLoader loader{RetailWorldLoadOwners{files, tables, pools, graph, targets, targets, gameFactory,
                                                    creators, physics, host}};
     RetailLoadingState loading;
     std::unique_ptr<RetailActorAnimationGlobals> animation;
+    // OG-156: the owners over the manager, bound after GameObjectManager::Setup (step 2) and
+    // before LoadSpawnPoints (step 3). Declared after the loader: released before the manager.
+    RetailIrrlichtRandomizer randomizer; // the application's one irr::os::Randomizer
+    CityNavigation navigation;           // PhysicAttributes::s_neighborsWrongWay (not read by Load)
+    SpawnHost spawnHost;
+    std::unique_ptr<RetailSpawnPointSystem> spawnPoints;
+    std::unique_ptr<RetailWeaponGameObjects> weaponObjects;
+    void bindManagerOwners() {
+        if (spawnPoints || !loader.manager())
+            return;
+        spawnPoints = std::make_unique<RetailSpawnPointSystem>(*loader.manager(), spawnHost, randomizer, navigation);
+        weaponObjects = std::make_unique<RetailWeaponGameObjects>(*loader.manager());
+        creators.bindSpawnPoints(*spawnPoints);
+        creators.bindWeaponObjects(*weaponObjects);
+    }
+    // One GS3DStuff::load step, binding the manager owners once the manager exists.
+    std::int32_t load(std::int32_t step, std::int32_t &percent) {
+        const auto next = loader.load(step, percent);
+        bindManagerOwners();
+        return next;
+    }
     explicit Rig(FileSystemBase *disk) : files(trace, disk), animation(animationGlobals(disk)) {
         host.tables = &tables;
         host.files = &files;
@@ -1274,9 +1372,10 @@ struct Rig {
                 byId[retailMinimapObjectId(*registry.byOrdinal[n])] = static_cast<int>(n);
         for (std::size_t n = 0; n < registry.byOrdinal.size(); ++n) {
             auto *t = dynamic_cast<RetailTransformation *>(registry.byOrdinal[n]);
-            if (!t)
-                continue;
             const auto &kind = registry.kinds[n];
+            // The OG-155 kinds only; OG-156's Transformation / SceneCamera lines follow in newStates.
+            if (!t || kind == "Transformation" || kind == "SceneCamera")
+                continue;
             const auto position = t->getPosition();
             std::string line = "kind " + std::to_string(n) + " " + kind + " pos=" + floats(position.data(), 3) +
                                " rot=" + floats(t->getRotation().data(), 4);
@@ -1321,6 +1420,59 @@ struct Rig {
                    " shopRental=" + std::to_string(kindGlobals.numShopRental) +
                    " shopWeapon=" + std::to_string(kindGlobals.numShopWeapon));
     }
+    // OG-156: after the OG-155 lines, og156_world.py `newStates` (same order and format): the
+    // Transformation / SceneCamera states, GetRight / GetFront of every Transformation-derived
+    // object, every SpawnPoint in s_spawnPoints order, the spawn groups and the Randomizer seed.
+    void newStates() {
+        for (std::size_t n = 0; n < registry.byOrdinal.size(); ++n) {
+            const auto &kind = registry.kinds[n];
+            if (kind == "Transformation") {
+                auto &t = dynamic_cast<RetailTransformation &>(*registry.byOrdinal[n]);
+                const auto position = t.getPosition();
+                trace.line("kind " + std::to_string(n) + " " + kind + " pos=" + floats(position.data(), 3) +
+                           " rot=" + floats(t.getRotation().data(), 4) + " mat=" +
+                           std::to_string(t.materialID().value()) + " tri=" + std::to_string(t.triangleID().value()));
+            } else if (kind == "SceneCamera") {
+                auto &c = dynamic_cast<RetailSceneCameraObject &>(*registry.byOrdinal[n]);
+                const auto position = c.getPosition();
+                const auto &camera = c.sceneCamera();
+                trace.line("kind " + std::to_string(n) + " " + kind + " pos=" + floats(position.data(), 3) +
+                           " rot=" + floats(c.getRotation().data(), 4) + " camera=" + floats(camera.position.data(), 3) +
+                           " look=" + floats(camera.lookAt.data(), 3) + " u112=" + floats(c.unknown112().data(), 3));
+                require(!c.materialID() && !c.triangleID(), "SceneCamera::Load leaves +0x50 / +0x52 unset");
+            }
+        }
+        for (std::size_t n = 0; n < registry.byOrdinal.size(); ++n) {
+            auto *t = dynamic_cast<RetailTransformation *>(registry.byOrdinal[n]);
+            if (!t)
+                continue;
+            const auto right = t->getRight(), front = t->getFront();
+            trace.line("axes " + std::to_string(n) + " " + registry.kinds[n] + " right=" + floats(right.data(), 3) +
+                       " front=" + floats(front.data(), 3));
+        }
+        const auto &points = spawnPoints->spawnPointList();
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const auto &p = *points[i];
+            trace.line("spawn " + std::to_string(i) + " pos=" + floats(p.position().data(), 3) +
+                       " rot=" + floats(p.rotation().data(), 4) + " mat=" + std::to_string(p.materialId()) +
+                       " tri=" + std::to_string(p.triangleId()) + " timer=" + std::to_string(p.spawnTime()) +
+                       " group=" + std::to_string(int(p.spawnGroup())));
+        }
+        if (spawnPoints->tablesAllocated())
+            for (int g = 0; g < 256; ++g) {
+                const auto group = static_cast<std::uint8_t>(g);
+                const auto count = spawnPoints->metatypesCount(group);
+                if (!count)
+                    continue;
+                std::string metas;
+                for (auto m : spawnPoints->spawnMetatypes(group))
+                    metas += (metas.empty() ? "" : ",") + std::to_string(int(m));
+                trace.line("spawngroup " + std::to_string(g) + " count=" + std::to_string(int(count)) +
+                           " type=" + std::to_string(spawnPoints->spawnConstants(group)->type) + " metas=" + metas);
+            }
+        trace.line("spawnrandom points=" + std::to_string(points.size()) +
+                   " seed=" + std::to_string(randomizer.state()));
+    }
     // OG-145: after step 10, the type counts and every NPC's words that
     // NPC::init writes (og145_world.py `npcStates`, same order and format).
     void npcStates() {
@@ -1362,6 +1514,7 @@ struct Rig {
             bool switched = false;
             try {
                 switched = loading.update(loader, host);
+                bindManagerOwners();
             } catch (const std::exception &error) {
                 trace.line(std::string("stopped ") + error.what());
                 return error.what();
@@ -1374,6 +1527,7 @@ struct Rig {
                            hexWord(static_cast<std::uint32_t>(w.flags)));
                 finalState();
                 kindStates();
+                newStates();
             }
             if (step == 10)
                 npcStates();
@@ -1565,7 +1719,7 @@ void synthetic() {
         syntheticFiles(early.files, true);
         std::int32_t s = 0, p = 0;
         while (s < 9)
-            s = early.loader.load(s, p);
+            s = early.load(s, p);
         auto *unbound = dynamic_cast<RetailNpc *>(early.registry.byOrdinal[3]);
         require(unbound && early.animation->sharedTimeline(), "The step-5 bindAnimation retained the first timeline");
         early.animation->clearSharedTimeline();
@@ -1607,7 +1761,7 @@ void synthetic() {
         Rig spawn(nullptr);
         syntheticFiles(spawn.files, true);
         std::int32_t percent = 0;
-        spawn.loader.load(2, percent);
+        spawn.load(2, percent);
         auto &manager = *spawn.loader.manager();
         auto &item = manager.spawnGameObject(3);
         require(item.linked() && manager.lists().first(0) == &item && item.name() == nullptr &&
@@ -1637,6 +1791,85 @@ void synthetic() {
         ok.initWorld(l, f);
         require(ok.initialised() && ok.world().GetBodyCount() == 2 && rejected([&] { ok.initWorld(l, f); }),
                 "InitWorld once");
+    }
+    // ---- OG-156 creators over the completed synthetic world (no level file holds these kinds).
+    {
+        auto &world = rig.loader.manager()->world();
+        const auto record = [](std::int32_t type, const std::string &name) {
+            CityGameObjectBasic b{};
+            b.objectType = type;
+            b.name = name;
+            b.objectFields = {0, 2, 0, -1};
+            b.position = {10.f, 20.f, 30.f};
+            b.rotation = {0.f, 0.f, 90.f};
+            b.scale = {1.f, 1.f, 1.f};
+            return b;
+        };
+        // Transformation: Transformation::Load's ids; GetRight / GetFront rotate (-1,0,0) / (0,-1,0).
+        RetailMarkerRecord marker{record(10, "player"), 12, 34};
+        auto transformation = rig.creators.createTransformation(world, marker);
+        auto &t = dynamic_cast<RetailTransformation &>(*transformation);
+        const auto q = t.getRotation();
+        require(t.getPosition() == RetailActorHeadingPoint{10.f, 20.f, 30.f} && t.materialID() == 12 &&
+                    t.triangleID() == 34 && t.getRight() == retailVehicleRotate(q, {-1.f, 0.f, 0.f}) &&
+                    t.getFront() == retailVehicleRotate(q, {0.f, -1.f, 0.f}),
+                "createTransformation: Transformation::Load, GetRight / GetFront");
+        // SceneCamera: LevelObject::Load on the Transformation base, then the Camera part.
+        RetailSceneCameraRecord cameraRecord{record(7, "player"), true, 1.f, 2.f, 3.f, {100, -200, 300}};
+        auto camera = rig.creators.createSceneCamera(world, cameraRecord);
+        auto &c = dynamic_cast<RetailSceneCameraObject &>(*camera);
+        require(static_cast<RetailLevelObject *>(&c) == camera.get() && !c.materialID() && !c.triangleID() &&
+                    c.sceneCamera().position == RetailCameraVector{10.f, 20.f, 30.f} &&
+                    c.sceneCamera().lookAt == RetailCameraVector{100.f, -200.f, 300.f} &&
+                    c.unknown112() == std::array<float, 3>{0.f, 0.f, 0.f},
+                "createSceneCamera: the +28 base, SceneCamera::Load position and look-at");
+        // Rocket: Rocket(int) loadExplosion; Load without a Player owner is the NULL +60 dereference.
+        RetailRocketRecord rocketRecord{record(12, "player"), {1, 2, 3, 4, 5, 6}};
+        const auto explosions = rig.explosionHost.loads;
+        // (new PhysicAttributes precedes the owner's getWeapon, as in the original.)
+        require(rejected([&] { rig.creators.createRocket(world, rocketRecord); }) &&
+                    rig.explosionHost.loads == explosions + 1 && rig.rocketHost.physicAttributes == 1,
+                "createRocket without a Player rejects after Rocket(int) and new PhysicAttributes");
+        // With the NPC (Fists, getWeaponType 0) as owner: the weapon is dropped (type != 7).
+        auto *npc = dynamic_cast<RetailNpc *>(rig.registry.byOrdinal[3]);
+        rig.rocketHost.owner = npc;
+        auto rocket = rig.creators.createRocket(world, rocketRecord);
+        auto &r = dynamic_cast<RetailRocketObject &>(*rocket);
+        const auto &v = r.rocket().record();
+        require(r.owner() == npc && !r.weapon() && !r.name() && r.physics() && rig.rocketHost.physicAttributes == 2 &&
+                    v.explosionScale == 1 && v.damage == 2 && v.radius == 3 && v.bodyRadius == 4 &&
+                    v.launchDuration == 5 && v.speed == 6 && !r.rocket().launched(),
+                "createRocket: Rocket::Load value copy, PhysicAttributes, non-projectile weapon dropped");
+        // Weapon: retailCreateWeaponObject (Weapon::Load deletes the name).
+        RetailWeaponRecord weaponRecord;
+        weaponRecord.basic = record(4, "Fists");
+        weaponRecord.weaponType = 0;
+        weaponRecord.clipSize = 25;
+        auto weapon = rig.creators.createWeapon(world, weaponRecord);
+        auto *w = dynamic_cast<RetailWeaponObject *>(weapon.get());
+        require(w && !w->name() && w->state().weapon().weaponType() == 0 && w->state().weapon().clipSize() == 25,
+                "createWeapon: retailCreateWeaponObject");
+        // SpawnPoint: the bound system keeps every Load (the two synthetic points).
+        require(rig.spawnPoints && rig.creators.spawnPoints() == rig.spawnPoints.get() &&
+                    rig.spawnPoints->pointCount() == 2 && rig.spawnPoints->spawnPointList().size() == 2,
+                "createSpawnPoint forwards to the bound RetailSpawnPointSystem");
+        RetailSpawnPointSystem other(*rig.loader.manager(), rig.spawnHost, rig.randomizer, rig.navigation);
+        require(rejected([&] { rig.creators.bindSpawnPoints(other); }), "One RetailSpawnPointSystem per creator");
+    }
+    {
+        Rig unbound(nullptr);
+        syntheticFiles(unbound.files, false);
+        std::int32_t p = 0;
+        unbound.loader.load(0, p);
+        unbound.loader.load(1, p);
+        unbound.loader.load(2, p); // the manager exists, the owners are not bound
+        RetailSpawnPointRecord point;
+        point.basic.name = "spawn";
+        require(rejected([&] { unbound.creators.createSpawnPoint(unbound.loader.manager()->world(), point); }) &&
+                    rejected([&] {
+                        unbound.creators.createWeapon(unbound.loader.manager()->world(), RetailWeaponRecord{});
+                    }),
+                "SpawnPoint / Weapon creators before their binding reject");
     }
     // ---- loadCityDesc domains.
     require(rejected([] { readRetailCityDesc(Writer().i(-1).out); }), "Negative city part count");
@@ -1868,11 +2101,28 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
         require(expected.size() == actual.size(), "Trace lengths differ: original " + std::to_string(expected.size()) +
                                                       " native " + std::to_string(actual.size()));
         require(inits == npcInits && states == inits, "Every original NPC::init has its native counterpart");
-        require(kindObjects == 546 && kindStates == kindObjects,
-                "Every original Item/Checkpoint/Shop/Path (92 + 359 + 11 + 84) has its state line");
         // OG-157: every original setupSceneNode has its parameter words; every
         // original Vehicle::Load its CarSounds state.
         require(setups == params && sounds == 21, "Every original pool setup and Vehicle::Load tail is compared");
+        // kindStates counts every `kind` line: the 546 OG-155 kinds plus the OG-156 Transformation
+        // and SceneCamera lines.
+        std::map<std::string, std::size_t> created;
+        std::size_t axes = 0, spawns = 0;
+        for (const auto &[n, kind] : kinds)
+            ++created[kind];
+        for (const auto &line : original) {
+            axes += line.rfind("axes ", 0) == 0;
+            spawns += line.rfind("spawn ", 0) == 0;
+        }
+        const auto transforms = created["Transformation"], cameras = created["SceneCamera"];
+        require(kindObjects == 546 && kindStates == kindObjects + transforms + cameras,
+                "Every original Item/Checkpoint/Shop/Path (92 + 359 + 11 + 84), Transformation and SceneCamera "
+                "has its state line");
+        require(transforms == 1529 && cameras == 950 && created["SpawnPoint"] == 3133 && created["Rocket"] == 0 &&
+                    created["Weapon"] == 0,
+                "Retail creations: 1,529 Transformations, 950 SceneCameras, 3,133 SpawnPoints, no Rocket or Weapon");
+        require(axes == kindObjects + transforms + cameras && spawns == created["SpawnPoint"],
+                "Every Transformation-derived object has its GetRight/GetFront line and every SpawnPoint its state");
         const auto originalTail = tailLandmarks(withoutPrologue(original));
         require(originalTail == tail, "Steps 11..13 landmarks differ from the original");
         std::cout << original.size() << " original lines; " << expected.size()

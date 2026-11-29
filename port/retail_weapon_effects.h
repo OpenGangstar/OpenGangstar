@@ -135,6 +135,10 @@ class RetailRocket {
     RetailRocket(const RetailRocket &) = delete;
     RetailRocket &operator=(const RetailRocket &) = delete;
 
+    // OG-156: Rocket::Load0x32fb19's copy into +64..+84 when the RetailRocket is constructed
+    // by Rocket(int) before Load (RetailRocketObject), instead of with the values.
+    void load(const RetailRocketValues &record) { values = record; }
+
     void launch(RetailEffectPoint direction);   // 0x330015
     void update(std::int32_t elapsed);          // vt+0x6c 0x32fde9
     void explode(bool drawEffect);              // 0x32fbd5

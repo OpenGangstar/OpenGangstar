@@ -6,7 +6,8 @@
 // GS3DStuff::loadCityDesc0x2db62d, WorldDescriptor(const char*)0x322afd,
 // World::AddFromDescriptor0x3228dd, PhysicAttributes::InitWorld0x31a951), and
 // the canonical RetailGameObjectFactory creators (Vehicle, NPC; OG-155 Item,
-// Checkpoint, Shop, Path). Every
+// Checkpoint, Shop, Path; OG-156 Weapon, SceneCamera, Transformation, Rocket,
+// SpawnPoint: every creator is implemented). Every
 // unported callee is a required host method named after its original call;
 // there are no defaults. See WORLD_LOAD.md.
 
@@ -15,7 +16,10 @@
 #include "retail_game_object_manager.h"
 #include "retail_level_object_kinds.h"
 #include "retail_npc.h"
+#include "retail_rocket_object.h"
+#include "retail_spawn_point.h"
 #include "retail_vehicle.h"
+#include "retail_weapon_manager.h"
 
 #include <array>
 #include <cstdint>
@@ -95,11 +99,20 @@ struct RetailCanonicalCreatorOwners {
     // OG-155: the class statics and unported callees of Item / Checkpoint / Shop / Path.
     RetailLevelObjectKindsGlobals &kindGlobals;
     RetailLevelObjectKindsHost &kindHost;
+    // OG-156: the Weapon (WEAPON.md) and Rocket (COMBAT.md, retail_rocket_object.h) callees.
+    RetailWeaponHost &weaponHost;
+    RetailExplosionGlobals &explosion;     // Explosion::s_explosion / s_cameraShakeTimer
+    RetailExplosionHost &explosionHost;
+    RetailRocketObjectHost &rocketHost;
 };
 
-// The RetailGameObjectFactory creators that have canonical classes. The other
-// creators remain explicit required methods with NO default: a production
-// application derives this class and supplies each one when its kind is ported.
+// Every RetailGameObjectFactory creator, each over its canonical class (OG-156:
+// none is left to a derived class). Two owners exist only after
+// GameObjectManager::Setup (step 2) and are bound then, before step 3:
+// bindSpawnPoints (the RetailSpawnPointSystem over the manager; LoadSpawnPoints
+// runs at step 3) and bindWeaponObjects (RetailWeaponGameObjects over the manager;
+// a Weapon Load does not reach it, only its later createRocket / addWeapon calls).
+// A creator whose owner is unbound throws.
 class RetailCanonicalGameObjectFactory : public RetailGameObjectFactory {
   public:
     explicit RetailCanonicalGameObjectFactory(const RetailCanonicalCreatorOwners &);
@@ -123,16 +136,33 @@ class RetailCanonicalGameObjectFactory : public RetailGameObjectFactory {
     // new Item(15)0x2fc3e5; Item::Load0x2fc6bd.
     std::shared_ptr<RetailLevelObject> createItem(RetailLevelObjectWorld &, RetailItemRecord) override;
 
-    // Not yet ported (each listed, each required):
-    std::shared_ptr<RetailLevelObject> createWeapon(RetailLevelObjectWorld &, RetailWeaponRecord) override = 0;
-    std::shared_ptr<RetailLevelObject> createSceneCamera(RetailLevelObjectWorld &, RetailSceneCameraRecord) override = 0;
-    std::shared_ptr<RetailLevelObject> createTransformation(RetailLevelObjectWorld &, RetailMarkerRecord) override = 0;
-    std::shared_ptr<RetailLevelObject> createRocket(RetailLevelObjectWorld &, RetailRocketRecord) override = 0;
-    void createSpawnPoint(RetailLevelObjectWorld &, RetailSpawnPointRecord) override = 0;
+    // OG-156.
+    // new Weapon(4)0x330549; Weapon::Load0x330665 = retailCreateWeaponObject with CGameFactory.
+    std::shared_ptr<RetailLevelObject> createWeapon(RetailLevelObjectWorld &, RetailWeaponRecord) override;
+    // new SceneCamera(7)0x334fa1; SceneCamera::Load0x334fe9 (RetailSceneCameraObject over the
+    // kinds world). The returned pointer is the Transformation (+28) base.
+    std::shared_ptr<RetailLevelObject> createSceneCamera(RetailLevelObjectWorld &, RetailSceneCameraRecord) override;
+    // new Transformation(10)0x3079ed; Transformation::Load0x30785d (RetailTransformation).
+    std::shared_ptr<RetailLevelObject> createTransformation(RetailLevelObjectWorld &, RetailMarkerRecord) override;
+    // new Rocket(12)0x32fd91; Rocket::Load0x32fb19 (RetailRocketObject).
+    std::shared_ptr<RetailLevelObject> createRocket(RetailLevelObjectWorld &, RetailRocketRecord) override;
+    // new SpawnPoint(9)0x306df1; SpawnPoint::Load0x306b11 = RetailSpawnPointSystem::create
+    // (SPAWN_POINT.md "Integration contract"); nothing is returned to the GOM.
+    void createSpawnPoint(RetailLevelObjectWorld &, RetailSpawnPointRecord) override;
+
+    // Bound once, after step 2 (see the class comment). A second, different binding throws.
+    void bindSpawnPoints(RetailSpawnPointSystem &);
+    void bindWeaponObjects(RetailWeaponObjects &);
+    RetailSpawnPointSystem *spawnPoints() const { return spawnSystem; }
 
   private:
     RetailNpcWorld &npcWorld(RetailLevelObjectWorld &);
     RetailLevelObjectKindsWorld &kindsWorld(RetailLevelObjectWorld &);
+    RetailRocketObjectWorld &rocketWorld(RetailLevelObjectWorld &);
+    RetailSpawnPointSystem *spawnSystem = nullptr;
+    RetailWeaponObjects *weaponObjects = nullptr;
+    RetailLevelObjectWorld *rocketLevel = nullptr;
+    std::unique_ptr<RetailRocketObjectWorld> rocketOwners;
     RetailCanonicalCreatorOwners owners;
     RetailLevelObjectWorld *boundLevel = nullptr;
     std::unique_ptr<RetailCharacterWorld> characterWorld;

@@ -1,11 +1,13 @@
-# Original world-load driver (OG-136, OG-145)
+# Original world-load driver (OG-136, OG-145, OG-155, OG-156)
 
 Status: **implemented** in `retail_world_load.h/.cpp`, with
 `tests/retail_world_load.cpp`. The native driver runs the original
 `GSLoading::update` / `GS3DStuff::load` step machine. It is checked against
 original ARM execution of the same step machine over the retail data, and it
 completes every step 0..13 there, including NPC::init on the 118 pooled NPCs
-(OG-145).
+(OG-145). Since OG-156 every `RetailGameObjectFactory` creator is canonical:
+no retail object of any kind is created by a capture or a derived-class
+creator (see "Remaining host methods" for what production still binds).
 `city_view.cpp` and `vulkan.cpp` are **not** changed. See "Production
 integration task specification".
 
@@ -134,21 +136,40 @@ wrapper.
   is built on the first call and bound to the manager's world, like the NPC
   worlds. `RetailCanonicalCreatorOwners` gains `kindGlobals` and `kindHost`.
 
+* **OG-156** the five remaining creators. **No creator is left to a derived
+  class**; `RetailCanonicalGameObjectFactory` is complete:
+  * `createTransformation`: `RetailTransformation` (`Transformation(10)`
+    0x3079ed, `Transformation::Load` 0x30785d) over the kinds world. Its
+    `GetRight` 0x307809 / `GetFront` 0x30794d no longer throw: they are
+    `quaternion::operator*(vector3d)` 0x251d99 (`retailVehicleRotate`) of the
+    stored rotation and (-1, +0, +0) / (+0, -1, +0) (LEVEL_OBJECT.md,
+    "OG-156").
+  * `createSceneCamera`: `RetailSceneCameraObject` (`SceneCamera(7)`
+    0x334fa1, `SceneCamera::Load` 0x334fe9) over the kinds world. The Camera
+    part is the first base and the returned `shared_ptr<RetailLevelObject>` is
+    the upcast Transformation base, the original `complete + 28` that the GOM
+    adds and warms. Load composes the OG-126 `RetailSceneCamera::load`.
+  * `createRocket`: `RetailRocketObject` (`retail_rocket_object.h`; `Rocket(12)`
+    0x32fd91, `Rocket::Load` 0x32fb19), ONE LevelObject owning the OG-143
+    `RetailRocket`. Its unported callees are the required
+    `RetailRocketObjectHost`; `RetailCanonicalCreatorOwners` gains `explosion`,
+    `explosionHost` and `rocketHost`. Rocket(int) reads `PlayerTest::GetPlayer`,
+    so a Rocket loaded without a Player is the original NULL owner
+    dereference and throws.
+  * `createSpawnPoint`: `RetailSpawnPointSystem::create` (SPAWN_POINT.md,
+    "Integration contract"); nothing is returned to the GOM.
+  * `createWeapon`: `retailCreateWeaponObject` with CGameFactory and the new
+    owner `weaponHost` (WEAPON.md).
+
+  The spawn-point system and the Weapon's `RetailWeaponObjects`
+  (`RetailWeaponGameObjects`) are built over the manager, which exists only
+  after step 2. The caller binds them with `bindSpawnPoints` /
+  `bindWeaponObjects` after the update that ran step 2 and before the one that
+  runs step 3 (LoadSpawnPoints). An unbound creator throws; a second, different
+  binding throws.
+
 The base LevelObject (tag 0 and every unknown tag) stays the GOM's own
 `RetailLevelObject` path from OG-116.
-
-The following creators remain explicit pure virtual methods with **no
-default**:
-
-* `createWeapon` (Weapon 0x330549 / 0x330665)
-* `createSceneCamera` (0x334fa1 / 0x334fe9)
-* `createTransformation` (0x3079ed / 0x30785d; `RetailTransformation` exists as
-  the kinds' base, but the Transformation kind itself is not created here)
-* `createRocket` (0x32fd91 / 0x32fb19)
-* `createSpawnPoint` (0x306df1 / 0x306b11)
-
-OG-151 step 5 therefore still needs `createWeapon`, `createSceneCamera`,
-`createTransformation`, `createRocket` and `createSpawnPoint`.
 
 ## Changes outside this module (minimal)
 
@@ -174,6 +195,17 @@ OG-151 step 5 therefore still needs `createWeapon`, `createSceneCamera`,
   `delete[] name`). `retail_mission_lifecycle.*` and `retail_menu.*` are unchanged;
   `RetailCheckpoint`, `retailCheckpointLoad`, `retailShopUpdate` and
   `retailShopTrigger` are composed as they are.
+* OG-156:
+  * `retail_weapon_effects.h`: `RetailRocket::load(values)`, one inline store.
+    Rocket(int) constructs the RetailRocket (its `loadExplosion`) before
+    Rocket::Load copies the six words, so the values can no longer be a
+    constructor argument only.
+  * `retail_level_object_kinds.*`: `RetailTransformation::getRight` /
+    `getFront` and the new `RetailSceneCameraObject`.
+  * new `retail_rocket_object.*` (one appended CMake block).
+  * `retail_camera.*`, `retail_spawn_point.*` and `retail_weapon_manager.*` are
+    unchanged; `RetailSceneCamera::load`, `RetailSpawnPointSystem::create` and
+    `retailCreateWeaponObject` are composed as they are.
 
 ## Pooled NPC animation at step 10 (OG-145)
 
@@ -234,6 +266,60 @@ observes:
   instead of all 92.
 
 ## Evidence (original execution)
+
+**OG-156:** `port/build/reviews/OG-156/stack/og156_world.py` is a separable
+mixin `OG156` (installed by `install156()`) stacked on OG-157 as
+`World156(OG156, World157)`; `og157_world.py`, `og155_world.py`,
+`og145_world.py` and the rest are copied unchanged next to it. A later task
+stacks `WorldN(OGN, World156)`. The step-5 lines of the lower layers come
+first, then `newStates()`. On top of everything World157 runs, the full
+original world-load run executes for real:
+
+* the Transformation ctor 0x3079ed and `Transformation::Load` 0x30785d of
+  every retail Transformation (1,529);
+* the SceneCamera ctor 0x334fa1 (`Camera()` 0x331cd1, Transformation ctor at
+  +28, `SceneCamera::init`) and `SceneCamera::Load` 0x334fe9 of every retail
+  SceneCamera (950); the object is identified by its +28 base;
+* the SpawnPoint ctor 0x306df1 and `SpawnPoint::Load` 0x306b11 of every retail
+  SpawnPoint (3,133), with `resetSpawnTime`, `SetRotation` (the real
+  `quaternion::set`), `irr::os::Randomizer::rand` and `add`.
+  `CreateAllSpawnInstances` stays the step-5 recording endpoint;
+* after step 5, the real `Transformation::GetRight` 0x307809 / `GetFront`
+  0x30794d (`quaternion::operator*(vector3d)` 0x251d99) on all 3,025
+  Transformation-derived objects (1,529 Transformations, 950 SceneCameras,
+  359 Checkpoints, 11 Shops, 92 Items, 84 Paths); 1,764 of them have a
+  non-identity result.
+
+The retail level files hold no Rocket (tag 12) and no Weapon (tag 4): the
+harness counts 0 creations of each. Added endpoints: `__aeabi_idivmod`
+(integer semantics) and an allocating `operator new(MemHint)`; `__aeabi_fsub`
+only when no lower layer hooks it (World157 already does).
+
+After the OG-155 `statics` line the trace adds one `kind` line per
+Transformation (position, rotation, material / triangle ids) and SceneCamera
+(Transformation position / rotation, Camera position, look-at, +0x70 words),
+one `axes` line per Transformation-derived object, one `spawn` line per
+SpawnPoint in `s_spawnPoints` order (the og117 words: position, rotation,
+material, triangle, timer, group), the 19 `spawngroup` lines and the
+Randomizer seed. The `warm` lines of Transformation / SceneCamera disappear
+on both sides: their WarmUp is the empty `LevelObject::WarmUp`.
+
+The combined run (`stack/og156_original.trace`) wrote 48,846 lines (34
+updates, 101 percent; 65 real setups as in OG-157). The native driver, Release
+and Debug, matches the projection on **all 30,661 lines** (digest
+`0x485628f018538c3d`): OG-157's 24,483 plus the 6,178 OG-156 lines (2,479
+Transformation/SceneCamera `kind`, 3,025 `axes`, 3,133 `spawn`, 19
+`spawngroup`, one `spawnrandom`, minus the 2,479 former `warm` lines). The
+landmark calls (3,547), creations (6,297) and Add calls (3,164) are those of
+OG-155/157. `rand` is real Randomizer code, so the 3,133 timers and the final
+seed 1390335574 come from the original stream. The digest in
+`tests/retail_world_load_original.inc` is regenerated (numbers only).
+
+Six negative controls over the combined trace (`stack/negatives.py`) each
+fail at their edited line: one SpawnPoint timer +1 and one GetFront word
+changed by one ulp (OG-156), and OG-157's four edits (shadow
+`SetMaterialFlag`, CarSounds maximum, NPC shadow `@root`, Item `itemType`)
+applied to the same line of the combined trace.
 
 **OG-155:** `port/build/reviews/OG-155/og155_world.py` extends
 `og145_world.py` (copied unchanged with `og136_world.py`, `og116_gom.py` and
@@ -423,9 +509,11 @@ state. It holds the following, in declaration order (destroyed in reverse):
 5. the canonical NPC/Character owners (`RetailCharacterGlobals`, a
    `RetailCharacterHost`, the `RetailRandom48` stream, `RetailWeaponAmmo`,
    `RetailNpcGlobals`, a `RetailNpcHost`) and the vehicle host;
-6. a production subclass of `RetailCanonicalGameObjectFactory`. Until a kind
-   is ported, each remaining creator must be a real implementation or throw.
-   None may return a placeholder.
+6. a `RetailCanonicalGameObjectFactory` (OG-156: complete, no subclass needed)
+   with the Weapon / explosion / Rocket owners, and, bound after step 2, the
+   `RetailSpawnPointSystem` (with the application's one
+   `RetailIrrlichtRandomizer` and the world `CityNavigation`) and the
+   `RetailWeaponGameObjects` over the manager.
 7. `RetailWorldLoader` and `RetailLoadingState`.
 
 The manager is owned by the loader. Its objects borrow the catalogue that the
@@ -449,9 +537,10 @@ fatal load errors. Do not catch and skip them.
   VISIBILITY.md, over the descriptor's `scenePath`. The renderer keeps the
   CityAssets district scenes. `_low.bdae` (`unknown12`) is not loaded, as in
   the original.
-* Step 5 `createAllSpawnInstances`: the SpawnPoint registry (unported; today
-  `CitySpawnScheduler`) over `spawnGameObject` /
-  `createGameObjectFromMetatype`.
+* Step 5 `createAllSpawnInstances`: `createAllSpawnInstances()` of the
+  `RetailSpawnPointSystem` bound to the creators (OG-117, over
+  `createGameObjectFromMetatype`); it replaces `CitySpawnScheduler`. The test
+  host keeps it a landmark, like the oracle endpoint.
 * Step 6: `createNeighborTris` / `loadArrays` are the existing
   `RetailHeightController` / navigation (`city_assets` CityNavigation)
   construction. `contactListener` / `contactFilter` are the session's
@@ -499,6 +588,64 @@ session's `RetailActorAnimationGlobals`.
 * `retail_world_load_assets` stays green. A production host trace recorded
   in the same format matches the projection above.
 
+## Remaining host methods for production (OG-156; OG-151 / OG-159)
+
+No creator remains: every `RetailGameObjectFactory` method is implemented by
+`RetailCanonicalGameObjectFactory`. What a production world load still has to
+supply are host methods. They fall into two groups. Each name is the method of
+`RetailWorldLoadHost` / `RetailLoadingHost` (or of a creator-owner host) whose
+original callee it stands for.
+
+**A. The callee has a native port; production only binds it.**
+
+| Host method | Native component to call |
+| --- | --- |
+| `createAllSpawnInstances` (step 5) | `RetailSpawnPointSystem::createAllSpawnInstances` (OG-117), the system bound to the creators |
+| `setCameraFarValue` (5) | `RetailCameraNode::farValue` of the application `RetailCameraManager` (OG-126) |
+| `contactListener`, `contactFilter` (6) | `retail_contacts` listener / filter |
+| `createNeighborTris`, `loadArrays` (6) | `RetailHeightController` construction, `CityNavigation` (city_assets) |
+| `loadCityVisual` (3), `buildCity` (4) | `retailVisibilityCityWorld` / `RetailVisibilityOctTree` (VISIBILITY.md) |
+| `createSkyBox` (7), `createSunGlow` (8) | `retail_sky.h` sky box and `RetailSunGlow` (SKY.md) |
+| `initWeaponManager`, `setWeaponManagerPlayer` (9), `addWeapon` (10) | `RetailWeaponManager::init` / `setPlayer` / `addWeapon` (WEAPON.md) |
+| `hasMinimap`, `registerForMapTracking` (10) | the HUD's `RetailMiniMap` (`registerForMapTracking`) |
+| `itemValue88` (10) | `RetailItem::itemType()` of the canonical Item (OG-155) |
+| `loadScript` (11), `inCinematic` (13) | `RetailScriptVm` (`loadScript`, `isInCinematic`; SCRIPT_VM.md) |
+| `cameraEnterPlayerMode` (11), `setCameraTouchScreenInputs` (13) | `RetailCameraManager::enterMode(0, player, 0, 0)` / `setTouchScreenInputs` |
+| `createTrailManager` (12) | `RetailTrailManager::init(4, 60, 0, 600, 25, 0.15)` (retail_trail.h) |
+| `createBulletManager` (12) | `RetailBulletTraceManager` (OG-143 state; its scene node is the renderer's) |
+| `setLoadingText` (GSLoading) | the menu runtime's `MenuManager::setText(8, ...)` (retail_menu.h) |
+| Vehicle / NPC / kinds host methods reached by Load (since OG-157 the scene / animator / texture boundaries of the native setupSceneNode, bindAnimation, loadExplosion and Init*Sounds; NPC `createWeapon` / `weaponCategory`; kinds `wantedLevel`, `minimap`, `setupItemSceneNode`) | as specified in VEHICLE.md / NPC.md ("OG-157"), LEVEL_OBJECT.md and "Host bindings" above; `createWeapon(0)` is `RetailWeaponManager::createWeapon` |
+
+**B. The callee itself is not ported.**
+
+* Step 0: `loadPerformanceProfile` (`GS3DStuff::loadPerformanceProfile`),
+  `addMaterialRenderer` (renderer).
+* Step 1: `setDriverOption`, `realTime` (device timer), `setTargetFrameRate`
+  (Application +88).
+* Step 6: `allocateVisibilityArrays` (the five `newPointerArray` allocations).
+* Step 9: `createPlayer` (`PlayerTest(b2World*)`, OG-158),
+  `followPlayerOnMinimap` (`MiniMap::setFollowedObject`), `switchPlayerContext0`
+  (`PlayerTest::switchContext`, OG-158; the Player animation binding).
+* Step 10: `cleanNode` (`GS3DStuff::CleanNode`).
+* Step 11: `setScriptDebug`, `loadMissions` (`ScriptManager::loadMissions`),
+  `mainMenuGameContinue` (`MainMenu::GameContinue`), `loadHighlights`
+  (`LevelObject::loadHighlights`), `loadBloodObjects`
+  (`Character::loadBloodObjects`), `setScriptPlayer`.
+* Step 12: `setFog`, `setOrientation` (renderer), `wantedLevelManager`
+  (`WantedLevelManager::getInstance`).
+* Step 13: `allocSoundBuffers` (`SoundManager::allocBuffers`), `setDrawAll`,
+  `initControls` / `controlsLocked` / `unlockControls` (`CControlManager`),
+  `playlist` (`MenuManager::getPlaylist`), `initIPod` / `useIPodRadio` /
+  `setPlaylist` (`SoundManager`).
+* GSLoading: `clearTouchScreen` (`TouchScreenBase::clear`), `enterGame`
+  (`switchState<GS3DStuff>`).
+* The new OG-156 owner hosts are not reached by the retail world load (no
+  level file holds a Weapon or a Rocket, and SpawnPoint::Load calls no host):
+  `RetailRocketObjectHost` (`PlayerTest::GetPlayer`, `new PhysicAttributes`,
+  the gun-dummy attach, `SetPhysicInfo`, and the flight scene / physics /
+  sound callees), `RetailExplosionHost`, `RetailWeaponHost` and
+  `RetailSpawnPointHost`. They are needed once gameplay runs.
+
 ## Limitations (not claimed)
 
 * Unported callees are host methods. Their own behaviour (scene build, sky,
@@ -520,6 +667,15 @@ session's `RetailActorAnimationGlobals`.
   (lastHitVehicle) is a native weak pointer that is reset, not dumped.
 * No production caller constructs the loader yet (see the specification
   above).
+* OG-156: no retail level object is a Rocket or a Weapon, so `createRocket`
+  and `createWeapon` are not compared with original execution here. Weapon
+  Load is the WEAPON.md-verified `retailCreateWeaponObject`; `Rocket::Load`'s
+  owner / weapon / gun-dummy branch is ported from the disassembly and only
+  checked synthetically (no Player owner rejects; a non-projectile owner weapon
+  is dropped). SceneCamera destructors and the Rocket destructor path are not
+  executed. In SpawnPoint::Load the `quaternion::set` sin/cos and the float
+  helpers are the same IEEE / host-libm endpoints as in OG-117 / OG-155
+  (`Randomizer::rand` is real).
 * OG-155: `sin` / `cos` inside the original `quaternion::set` are host C
   library endpoints in the oracle, as in the native `retailSceneEulerQuaternion`;
   the Android libm results are not claimed. The wanted level at step 5 is a

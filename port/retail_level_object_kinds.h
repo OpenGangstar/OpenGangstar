@@ -1,7 +1,8 @@
 #pragma once
 
 // Canonical LevelObject kinds Item, Checkpoint, Shop and Path (OG-155), with
-// their common base Transformation (Transformation.cpp). Each class is ONE
+// their common base Transformation (Transformation.cpp), which OG-156 also
+// creates itself, and SceneCamera (SceneCamera.cpp, OG-156). Each class is ONE
 // object derived from RetailLevelObject; the verified components are composed,
 // not duplicated: RetailCheckpoint (Checkpoint::Update / show / hide / enable,
 // OG-119), retailShopUpdate / retailShopTrigger (OG-130), RetailNpcPath
@@ -16,6 +17,7 @@
 // rest in retail_level_object_kinds.cpp (retail_minimap.h). The menu's map state is
 // RetailMenuMapState, distinct from the minimap's RetailMapState.
 
+#include "retail_camera.h"
 #include "retail_game_object_manager.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_npc_path.h"
@@ -114,8 +116,8 @@ struct RetailLevelObjectKindsWorld {
 };
 
 // Transformation (Transformation.cpp; 84 bytes): the stored transform the kinds
-// use instead of the scene's. Not created by the factory here (createTransformation
-// stays a required creator).
+// use instead of the scene's. OG-156: createTransformation creates it directly
+// (new Transformation(10), then load).
 class RetailTransformation : public RetailLevelObject {
   public:
     // Transformation(int)0x3079ed: LevelObject ctor, then position (0,0,0) and the identity
@@ -133,7 +135,10 @@ class RetailTransformation : public RetailLevelObject {
     void dropSceneNode() override;                                            // 0x3078a5
     RetailActorHeadingPoint getPosition() override;                           // 0x30783d: stored position
     const RetailSceneQuaternion &getRotation() const { return rotation; }    // 0x307805
-    // GetRight0x307809 / GetFront0x30794d use the unported quaternion operator*; they throw.
+    // GetRight0x307809 / GetFront0x30794d (OG-156): the stored rotation times the constant
+    // vector (-1, +0, +0) / (+0, -1, +0) through quaternion::operator*(vector3d)0x251d99
+    // (retailVehicleRotate). Unlike LevelObject::GetRight0x317855 / GetFront0x31782d, the
+    // scene is not read.
     RetailActorHeadingPoint getRight() override;
     RetailActorHeadingPoint getFront() override;
     void setPosition(const std::array<float, 3> &) override;         // 0x30784d
@@ -278,6 +283,36 @@ class RetailPath final : public RetailTransformation {
     std::array<float, 3> pathPos{};                    // +0x54
     RetailSceneQuaternion pathRot{0.f, 0.f, 0.f, 1.f}; // +0x60
     std::optional<RetailNpcPath> points;               // +0x70 / +0x74
+};
+
+// SceneCamera (SceneCamera.cpp; 0x7c bytes, OG-156): Camera at +0 (vtable, +4 position,
+// +0x10 lookAt), Transformation(7) at +28 (the LevelObject base the GOM receives, the
+// original `complete + 28`), and three words at +0x70 that the ctor zeroes and nothing in
+// SceneCamera.cpp writes again. The Camera part is the first base, as in the original;
+// the shared_ptr<RetailLevelObject> the factory returns is the upcast Transformation base.
+struct RetailSceneCameraPart {
+    RetailSceneCamera camera; // Camera() 0x331cd1: position and lookAt zero.
+};
+class RetailSceneCameraObject final : public RetailSceneCameraPart, public RetailTransformation {
+  public:
+    // SceneCamera(int)0x334fa1: Camera(), Transformation(7) on +28, +0x70..+0x78 = 0, then
+    // SceneCamera::init(NULL, 0)0x334ee5 (an empty body).
+    explicit RetailSceneCameraObject(RetailLevelObjectKindsWorld &);
+    // ~SceneCamera D2 0x334f71: only ~Transformation (and the empty Camera part).
+    ~RetailSceneCameraObject() override = default;
+
+    // SceneCamera::Load(const Structs::SceneCamera&)0x334fe9: LevelObject::Load (NOT
+    // Transformation::Load: materialID / triangleID stay unset) on the +28 base with
+    // CGameFactory::getInstance, then the Camera part is RetailSceneCamera::load(vt+0x30
+    // GetPosition = the stored Transformation position, the record's +0x58..+0x60 words).
+    // The record's +0x48 byte and +0x4c..+0x54 floats are not read.
+    void load(RetailSceneCameraRecord);
+
+    const RetailSceneCamera &sceneCamera() const { return camera; }
+    const std::array<float, 3> &unknown112() const { return unknown112Value; } // +0x70
+
+  private:
+    std::array<float, 3> unknown112Value{}; // +0x70 / +0x74 / +0x78
 };
 
 // MiniMap object identity of a LevelObject (the original LevelObject*): its native address.
