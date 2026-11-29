@@ -3947,10 +3947,13 @@ public:
     }
     float vehicleSpeed(const std::string& vehicle) override
     {
-        // The native exit stops the car first (drive(): speed = 0). Other speeds are in the
-        // native playback's units, not Vehicle::GetSpeed's.
-        if (city.playback.vehicle && city.playback.vehicle->speed == 0) return 0;
-        throw RetailScriptError("unbound host: Vehicle::GetSpeed (" + vehicle + " moving, native units)");
+        // Vehicle::GetSpeed 0x307ba5 (vt+0x58) of the production car, in km/h (cityVehicleGetSpeed,
+        // the camera host's same call). PlayerTest::stopDriving compares it with 18.0f before it
+        // tests the state (0x3047f6 / 0x3047fa).
+        if (!city.playback.vehicle || !city.opening.vehicleActor ||
+            city.opening.actors.at(*city.opening.vehicleActor).name != vehicle)
+            throw RetailScriptError("unbound host: Vehicle::GetSpeed (" + vehicle + " is not the production car)");
+        return cityVehicleGetSpeed(*city.playback.vehicle);
     }
     // ---- OG-179: PlayerTest::teleportTo / ResetPlayerTest
     void vehicleStop(const std::string& vehicle) override
@@ -4201,41 +4204,28 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     };
 }
 
-// OG-176: mission cinematics that the retail scripts start with the player still seated. None
-// of them is preceded by an exit: their scripts issue StopObject(Player) (opcode 99, PlayerTest::Stop
-// 0x301a3c) or nothing, and the only exit is the scene's own MoveTo(Player) to a marker
-// (ScriptManager::moveObject -> PlayerTest::teleportTo, CityCinematicPlacement::playerTeleport),
-// applied by teleportCityPlayer at its time. ActorGetOut (39) occurs in none of these scripts.
-static bool cinematicStartsSeated(const CityPostFightScene::MissionCheckpoint& route, const CityMissionCinematic* scene)
+// OG-178: StopObject (opcode 99, Script.cpp case 99 -> LevelObject::Stop through vtable +0x70; for
+// the Player PlayerTest::Stop 0x301a3c) that a script issues around a mission cinematic, through the
+// one binding the script VM uses (bindRetailScriptWorld's travel.stopObject). The names are the
+// objects city_assets reads and checks at each site. It stops the car (and the player in it); it is
+// no exit.
+static void stopCityObject(CityRender& city, std::string_view name)
 {
-    for (const auto* seated : {&route.vanHandshake,         // script 31 115-: MoveTo(Marker_C2M9P02) at 125
-                               &route.script20Interlude,    // script 20 96-: StopObject(Player), no MoveTo
-                               &route.script20Retreat,      // script 20 147-: MoveTo(Marker_C2M11P03A) at 156
-                               &route.script20Closing,      // script 20 226-229: StopObject(Player), Dialog
-                               &route.script19SecondDebrief,// script 19 85-88: StopObject(Player), Dialog
-                               &route.script36Debrief,      // script 36 147-177: StopObject(Player), no MoveTo
-                               &route.script36Closing,      // script 36 222-: MoveTo(Marker_Pedro_C3M2_03)
-                               &route.elToroInterlude,      // script 30 86-: MoveTo(Marker_C2M8P02)
-                               &route.elToroDeparture,      // script 30 121-: MoveTo(Marker_C2M8P03)
-                               &route.basketballClosing,    // script 28 52-75: no StopObject, no MoveTo
-                               &route.cooperNextClosing,    // script 27 84-: StopObject, MoveTo(Marker_C2M5P02)
-                               &route.script36Arrival,      // script 36 65-69: StopObject, MoveTo(..._C3M2_02)
-                               &route.script36Intro,        // script 36 0-11: StopObject, MoveTo(..._C3M2_01A)
-                               &route.script33Intro})       // script 33 0-5: StopObject, MoveTo(..._C3M1_01A)
-        if (scene == seated) return true;
-    return false;
+    RetailTravelHooks travel;
+    bindRetailScriptWorld(city, travel);
+    travel.stopObject(name);
 }
 
-// StopObject(Player) at the start of those scenes: PlayerTest::Stop stops the car the player sits in
-// (travel.stopObject binds the same call for the script VM).
+// StopObject(Player) at the start of the tagged-fight and next-mission scenes whose scripts issue it
+// before the scene (script 20 96-97 / 226-227, script 19 85, script 36 147 / 1 / 66, script 27 89,
+// script 33 1).
 static void stopSeatedPlayerBefore(CityRender& city, const CityMissionCinematic* scene)
 {
     const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
     for (const auto* stopping : {&route.script20Interlude, &route.script20Closing, &route.script19SecondDebrief,
                                  &route.script36Debrief, &route.cooperNextClosing, &route.script36Arrival,
                                  &route.script36Intro, &route.script33Intro})
-        if (scene == stopping && city.playback.vehicle && city.playback.vehicle->occupied)
-            city.playback.vehicle->speed = 0;
+        if (scene == stopping) stopCityObject(city, "Player");
 }
 
 void activateReturnToLc(CityRender& city)
@@ -6628,11 +6618,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (cityRender->payphoneGameplayMs) *cityRender->payphoneGameplayMs += delta;
             if (cityRender->returnToLcFadeMs) {
                 const auto& mission = *cityRender->opening.payphone->postFight.nextCheckpoint;
-                const auto exitMs = double(mission.returnToLcFadeMs) + mission.returnToLcWaitMs;
+                // OG-178: script 18 151-161: WaitCheckpointCar, FadeOut 200, Wait, StopObject(aHummer_00)
+                // (no exit), MissionClearConditions, cinematic start, and MoveTo(Marker_c2m1LC, Player):
+                // the closing scene's teleport takes the player out (teleportCityPlayer).
+                const auto stopMs = double(mission.returnToLcFadeMs) + mission.returnToLcWaitMs;
                 const auto previousFade = *cityRender->returnToLcFadeMs;
                 *cityRender->returnToLcFadeMs += delta;
-                if (previousFade < exitMs && *cityRender->returnToLcFadeMs >= exitMs)
-                    playback.scriptedVehicleExit = true;
+                if (previousFade < stopMs && *cityRender->returnToLcFadeMs >= stopMs)
+                    stopCityObject(*cityRender, mission.targetVehicle);
             }
             if (cityRender->nextMissionFadeMs) {
                 *cityRender->nextMissionFadeMs += delta;
@@ -6898,45 +6891,52 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->pendingHummerCinematic == &pendingRoute->script33RaceIntro;
             const bool pendingScript32 = pendingRoute &&
                 cityRender->pendingHummerCinematic == &pendingRoute->script32Intro;
-            const bool fadeBeforeExit = pendingBriefing || pendingScript19Arrival || pendingScript19Interlude ||
+            // OG-178: these scenes open with a FadeOut (and script 19's Wait) the script runs before
+            // the cinematic. None of them leaves the car there:
+            // - script 29 93-95 (briefing): cinematic start, FadeOut 200, StopObject(Player);
+            // - script 19 30-33 (arrival): FadeOut 300, Wait 200, StopObject(Player), cinematic start;
+            // - script 19 61-63 (interlude): FadeOut 250, StopObject(Player), cinematic start;
+            // - script 20 31-33 (arrival): FadeOut 500, cinematic start, MoveTo(Marker_C2M11P01, Player);
+            // - script 32 2-3 (intro): FadeOut 500, MoveTo(Marker_Pedro_C3M0_01A, Player).
+            // The StopObject runs when the fade (and wait) ends; the MoveTo is the scene's teleport
+            // (teleportCityPlayer).
+            const bool fadeBeforeScene = pendingBriefing || pendingScript19Arrival || pendingScript19Interlude ||
                 pendingScript20Arrival || pendingScript32;
-            if (fadeBeforeExit && !playback.missionFailure) {
+            if (fadeBeforeScene && !playback.missionFailure) {
                 auto& fade = cityRender->hummerArrivalFadeMs;
-                fade = fade.value_or(0) + delta;
+                const auto previous = fade.value_or(0);
+                fade = previous + delta;
                 const auto wait = pendingScript19Arrival ? pendingRoute->script19ArrivalWaitMs : 0;
-                if (*fade >= double(hummerArrivalFadeDuration(*cityRender)) + wait &&
-                    playback.vehicle && playback.vehicle->occupied) {
-                    if (pendingScript20Arrival || pendingScript32) {
-                        // The script places the player outside the car while the screen is black.
-                        playback.vehicle->occupied = false;
-                        playback.vehicle->doorAction.reset();
-                    } else {
-                        playback.scriptedVehicleExit = true;
-                    }
-                }
+                const auto stopAt = double(hummerArrivalFadeDuration(*cityRender)) + wait;
+                if ((pendingBriefing || pendingScript19Arrival || pendingScript19Interlude) &&
+                    previous < stopAt && *fade >= stopAt)
+                    stopCityObject(*cityRender, "Player");
             }
-            const bool pendingVanClosing = cityRender->pendingHummerCinematic && cityRender->opening.payphone &&
-                cityRender->opening.payphone->postFight.nextCheckpoint &&
-                cityRender->pendingHummerCinematic == &cityRender->opening.payphone->postFight.nextCheckpoint->vanClosing;
+            const bool pendingVanClosing = pendingRoute && cityRender->pendingHummerCinematic == &pendingRoute->vanClosing;
             const bool pendingScript19Closing = pendingRoute &&
                 cityRender->pendingHummerCinematic == &pendingRoute->script19Closing;
-            // OG-174: script 31's van briefing (cinematic start, Dialog, cinematic end, CamDefault,
-            // MissionObjective) follows StopObject(aVan_00) (opcode 99, LevelObject::Stop through
-            // vtable +0x70 at 0x33a28c), which stops the van without an exit; the player stays seated.
-            const bool pendingVanBriefing = pendingRoute && cityRender->pendingHummerCinematic == &pendingRoute->vanBriefing;
-            const bool pendingSeated = pendingRoute && cinematicStartsSeated(*pendingRoute, cityRender->pendingHummerCinematic);
+            // OG-178: no retail script exits the car before a mission cinematic. ActorGetOut (39) of the
+            // Player occurs only in scripts 5, 53, 59, 62 and 64, which this route does not run; the
+            // StopObject (99) before a scene stops the car, and the only exit is the scene's own
+            // MoveTo(Player) to a marker (PlayerTest::teleportTo, teleportCityPlayer). Every pending
+            // scene therefore starts with the player where they are, seated or on foot; it waits only
+            // for an entry or exit animation the player started.
             if (cityRender->pendingHummerCinematic && !playback.missionFailure && !playback.scriptedVehicleExit &&
-                !(playback.vehicle && (playback.vehicle->doorAction ||
-                    (playback.vehicle->occupied && !pendingVanClosing && !pendingScript19Closing &&
-                     !pendingScript33Race && !pendingVanBriefing && !pendingSeated)))) {
+                !(playback.vehicle && playback.vehicle->doorAction)) {
                 bool fadeComplete = true;
                 if (const auto duration = hummerArrivalFadeDuration(*cityRender)) {
                     auto& fade = cityRender->hummerArrivalFadeMs;
                     if (!fade) fade = 0;
-                    else if (!fadeBeforeExit) *fade += delta;
+                    else if (!fadeBeforeScene) *fade += delta;
                     const auto wait = pendingScript19Arrival ? pendingRoute->script19ArrivalWaitMs : 0;
                     const auto closingWait = pendingScript19Closing ? pendingRoute->script19ClosingWaitMs : 0;
                     fadeComplete = *fade >= double(duration) + wait + closingWait;
+                }
+                if (const auto& lcFade = cityRender->returnToLcFadeMs) {
+                    // Script 18 152-156: FadeOut, Wait, StopObject(aHummer_00), MissionClearConditions,
+                    // cinematic start.
+                    const auto& mission = *cityRender->opening.payphone->postFight.nextCheckpoint;
+                    fadeComplete = fadeComplete && *lcFade >= double(mission.returnToLcFadeMs) + mission.returnToLcWaitMs;
                 }
                 if (fadeComplete) {
                     if (cityRender->returnToLcFadeMs) {
@@ -7531,8 +7531,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->elToroClosing) {
                         const auto& route = *handoff.nextCheckpoint;
                         completeOpeningMission(*cityRender, 7, *route.elToroTitle);
-                        playback.vehicle.reset();
-                        playback.postLcVehicleActive = false;
+                        // OG-178: script 30 188 Release(aCooper_00) (LevelObject flags |= 0x400) leaves
+                        // the car in the world. A player still seated (no Player MoveTo in 158-189)
+                        // keeps driving it; an empty Cooper leaves the single production vehicle.
+                        if (!playback.vehicle || !playback.vehicle->occupied) {
+                            playback.vehicle.reset();
+                            playback.postLcVehicleActive = false;
+                        }
                         cityRender->hummerRemovalPending = cityRender->hummerRemovalReady = false;
                         if (route.elToroUnlockedScript == windowsPostCooperDeliveryCheckpointScript) {
                             activatePostLcCheckpoint(*cityRender);
@@ -7907,7 +7912,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     &cityRender->opening.payphone->postFight.nextCheckpoint->script19SecondDebrief)
                                     cityRender->script19FightObjectiveActive = false;
                                 // OG-176: no exit here; the scene's own MoveTo(Player), if it has one, is
-                                // the exit (cinematicStartsSeated).
+                                // the exit (teleportCityPlayer).
                                 stopSeatedPlayerBefore(*cityRender, cityRender->pendingHummerCinematic);
                                 if (cityRender->pendingHummerCinematic ==
                                     &cityRender->opening.payphone->postFight.nextCheckpoint->script36Closing)
@@ -8013,7 +8018,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->script32Unlocked = false;
                             cityRender->pendingHummerCinematic = &next.script32Intro;
                             cityRender->hummerArrivalFadeMs = 0;
-                            if (playback.vehicle) playback.vehicle->speed = 0;
+                            // OG-178: script 32 1-3 (WaitCheckpoint, FadeOut, MoveTo(Player)) issues no
+                            // StopObject; the teleport leaves a seated player's car as it is.
                         } else if (playback.openingMissionsPaid[11]) {
                             // OG-176: script 36's entrances are WaitCheckpoint, StopObject(Player) and
                             // FadeOut; the exit is the scene's MoveTo(Marker_Pedro_C3M2_01A/_02, Player).
@@ -8173,7 +8179,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (script.state(0) == RetailScriptState::locked) {
                         execution.reset();
                         if (cooperDrive) {
-                            playback.scriptedVehicleExit = true;
+                            // OG-178: script 30 157-164: WaitCheckpointCar, StopObject(Player), FadeOut,
+                            // MissionClearConditions, cinematic start, MoveTo(Marker_c2m8_CarStopped,
+                            // aCooper_00). No Player MoveTo: the player stays in the Cooper.
+                            stopCityObject(*cityRender, "Player");
                             cityRender->pendingHummerCinematic = &route.elToroClosing;
                         } else if (delivering) {
                             clearCityMissionConditions(*cityRender);
@@ -8181,7 +8190,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->activeMissionCinematic = &route.deliveryClosing;
                             cityRender->postFightCinematic.emplace();
                         } else {
-                            playback.scriptedVehicleExit = true;
+                            // OG-178: script 29 103-114: WaitCheckpointCar, cinematic start,
+                            // StopObject(Player), no Player MoveTo: the player stays in the car.
+                            stopCityObject(*cityRender, "Player");
                             cityRender->pendingHummerCinematic = &route.repairArrival;
                         }
                     }
@@ -8200,7 +8211,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->elToroDestinationScript.reset();
-                        playback.scriptedVehicleExit = nowOccupied;
+                        // OG-178: script 30 21-26: WaitCheckpoint, StopObject(Player), cinematic start,
+                        // MoveTo(Marker_C2M8P01, Player): the scene's teleport.
+                        stopCityObject(*cityRender, "Player");
                         cityRender->pendingHummerCinematic = &route.elToroArrival;
                     }
                 }
@@ -8238,7 +8251,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                    false, &travel, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->vanPoliceEscapeScript.reset();
-                        playback.scriptedVehicleExit = nowOccupied;
+                        // OG-178: script 31 190-194: Wait 2000, cinematic start, StopObject(Player),
+                        // Dialog, cinematic end. No exit: the player stays in the van.
+                        stopCityObject(*cityRender, "Player");
                         cityRender->pendingHummerCinematic = &route.vanEscapeDebrief;
                     }
                 }
@@ -8249,8 +8264,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     script.execute(0, static_cast<int32_t>(std::clamp(delta, 0., 1000.)), 0,
                                    [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &scriptWorld, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
+                        // OG-178: script 31 171-183: Wait 6000, cinematic start, the police scene. No
+                        // Player command: the player stays where they are.
                         cityRender->vanPoliceWaitScript.reset();
-                        playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
                         cityRender->pendingHummerCinematic =
                             &cityRender->opening.payphone->postFight.nextCheckpoint->vanPoliceReveal;
                     }
@@ -8325,7 +8341,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->vanDriveScript.reset();
                         const std::array arrivals{&route.vanArrival, &route.vanSecondArrival,
                                                   &route.vanThirdArrival, &route.vanFourthArrival};
-                        playback.scriptedVehicleExit = true;
+                        // OG-178: script 31 27-35 / 75-82 / 158-164 / 196-205: WaitCheckpointCar,
+                        // StopObject(aVan_00), FadeOut, cinematic start, MoveTo(Marker_C2M9P01/P02/P03/P04,
+                        // Player): the scene's teleport takes the player out.
+                        stopCityObject(*cityRender, "aVan_00");
                         cityRender->pendingHummerCinematic = arrivals.at(cityRender->vanDriveLeg);
                     }
                 }
@@ -8353,7 +8372,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->pendingHummerCinematic = script33 ? &route.script33RaceIntro :
                             script20 ? &route.script20Arrival : &route.script19Arrival;
                         cityRender->hummerArrivalFadeMs = 0;
-                        playback.vehicle->speed = 0;
+                        // OG-178: only script 33 stops the car here (33:81 WaitCheckpointCar, 82
+                        // StopObject(aLincoln_00), read by city_assets as raceClearSeats). Script 19
+                        // stops the player after its fade and wait (19:32, the pending block); script
+                        // 20 issues no StopObject before its MoveTo(Player) teleport (20:30-33).
+                        if (script33) stopCityObject(*cityRender, "aLincoln_00");
                     }
                 }
                 if (cityRender->postBasketballVehicleScript) {
@@ -8389,7 +8412,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->basketballRouteScript.reset();
-                        playback.scriptedVehicleExit = nowOccupied;
+                        // OG-178: script 28 21-41: WaitCheckpoint, StopObject(Player), FadeOut, Wait,
+                        // cinematic start ... cinematic end. No Player MoveTo: no exit.
+                        stopCityObject(*cityRender, "Player");
                         cityRender->pendingHummerCinematic = &route.basketballArrival;
                     }
                 }
@@ -8454,18 +8479,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.nextMissionVehicleAcquired = true;
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->hummerRouteScript.reset();
+                        // OG-178: each drive ends with WaitCheckpointCar and StopObject(aHummer_00); none
+                        // exits the car. The exit, where there is one, is the scene's MoveTo(Player):
+                        // - script 27 21-43: cinematic start, MoveTo(Marker_C2M5P00, Player);
+                        // - script 25 46-77: CarDriveTo(aHummer_00), Disable(aHummer_00),
+                        //   MoveTo(Marker_C2M2p, Player);
+                        // - script 18 112-124 (weapon shop): MoveTo(Marker_C2M1p0, Player);
+                        // - script 18 81-111 (pier): no Player MoveTo and no cinematic end before the
+                        //   next drive, so the player stays in the Hummer;
+                        // - script 18 151-161 (LC): FadeOut and Wait first (returnToLcFadeMs).
                         if (cooperNextDrive) {
-                            playback.scriptedVehicleExit = true;
+                            stopCityObject(*cityRender, mission.targetVehicle);
                             cityRender->pendingHummerCinematic = &mission.cooperNextArrival;
                         } else if (cityRender->postLcIntroFinished) {
-                            playback.scriptedVehicleExit = true;
+                            stopCityObject(*cityRender, mission.targetVehicle);
                             cityRender->pendingHummerCinematic = &mission.postLcAmbush;
                         } else if (cityRender->returningToLc) {
                             cityRender->returnToLcFadeMs = 0;
                             cityRender->pendingHummerCinematic = &mission.lcClosingCinematic;
-                            playback.vehicle->speed = 0;
                         } else {
-                            playback.scriptedVehicleExit = true;
+                            stopCityObject(*cityRender, mission.targetVehicle);
                             cityRender->pendingHummerCinematic = cityRender->weaponShopDrive
                                 ? &mission.weaponShopCinematic : &mission.pierCinematic;
                         }
@@ -8534,8 +8567,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     playCue({0, 211, CityAudioAction::playOnce});
                 if (race.finished) {
                     if (race.rank == 1) {
-                        playback.scriptedVehicleExit = car && car->occupied;
-                        if (playback.vehicle) playback.vehicle->speed = 0;
+                        // OG-178: script 33 100-112: wait race end, StopObject(Player), MissionClearConditions,
+                        // StopObject(aPimpCar_00), FadeOut, Disable(aPimpCar_00), MoveTo(Marker_Pedro_C3M1_03,
+                        // Player), cinematic start: the closing scene's teleport takes the player out.
+                        stopCityObject(*cityRender, "Player");
                         clearCityMissionConditions(*cityRender);
                         cityRender->pendingHummerCinematic = &route.script33Closing;
                     } else {
@@ -9129,6 +9164,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 25 did not spawn the playable Hummer and route.");
                         playback.drive(render.opening, render.terrain, {}, 0, true);
                         update(0);
+                        // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
+                        // PlayerTest::startDriving seats them, at the end of the native entry animation.
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!playback.vehicle->occupied || !render.hummerRouteMarker)
                             throw std::runtime_error("Returning to the Hummer did not activate the script 25 checkpoint.");
                         auto& hummer = *playback.vehicle;
@@ -9139,11 +9177,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         hummer.groundTriangle = ground->triangle;
                         hummer.airborne = false;
                         update(0);
-                        if (render.hummerRouteScript || render.hummerRouteMarker || !playback.scriptedVehicleExit)
-                            throw std::runtime_error("Script 25 drive did not request the retail vehicle exit.");
+                        // OG-178: script 25 46-48: WaitCheckpointCar, StopObject(aHummer_00), FadeOut. The
+                        // Hummer stops with the player in it; the scene's MoveTo(Marker_C2M2p, Player) is
+                        // the exit.
+                        if (render.hummerRouteScript || render.hummerRouteMarker || playback.scriptedVehicleExit ||
+                            !hummer.occupied || hummer.speed != 0)
+                            throw std::runtime_error("Script 25 drive did not stop the Hummer at its checkpoint.");
                         for (int step = 0; step < 600 && !render.hummerArrivalFadeMs; ++step) update(16);
                         if (!render.hummerArrivalFadeMs || render.postFightCinematic)
-                            throw std::runtime_error("Script 25 exit did not start the arrival fade.");
+                            throw std::runtime_error("Script 25 checkpoint did not start the arrival fade.");
                         update(mission.postLcArrivalFadeMs);
                         if (render.activeMissionCinematic != &mission.postLcAmbush || !render.postFightCinematic)
                             throw std::runtime_error("Script 25 fade did not start the Loco cinematic.");
@@ -9332,6 +9374,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.player->position = playback.vehicle->position;
                         playback.drive(render.opening, render.terrain, {}, 0, true);
                         update(0);
+                        // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
+                        // PlayerTest::startDriving seats them, at the end of the native entry animation.
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!render.hummerRouteMarker)
                             throw std::runtime_error("Script 27 did not activate its drive checkpoint upon Hummer entry.");
                         auto& hummer = *playback.vehicle;
@@ -9342,11 +9387,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         hummer.groundTriangle = ground->triangle;
                         hummer.airborne = false;
                         update(0);
-                        if (render.hummerRouteScript || render.hummerRouteMarker || !playback.scriptedVehicleExit)
-                            throw std::runtime_error("Script 27 did not release the drive checkpoint and request exit.");
+                        // OG-178: script 27 21-23: WaitCheckpointCar, StopObject(aHummer_00), FadeOut; the
+                        // scene's MoveTo(Marker_C2M5P00, Player) is the exit.
+                        if (render.hummerRouteScript || render.hummerRouteMarker || playback.scriptedVehicleExit ||
+                            !hummer.occupied || hummer.speed != 0)
+                            throw std::runtime_error("Script 27 did not release the drive checkpoint and stop the Hummer.");
                         for (int step = 0; step < 600 && !render.hummerArrivalFadeMs; ++step) update(16);
                         if (!render.hummerArrivalFadeMs || render.postFightCinematic || playback.scriptedVehicleExit)
-                            throw std::runtime_error("Script 27 did not start fading after the Hummer exit.");
+                            throw std::runtime_error("Script 27 did not start fading at the checkpoint.");
                         update(route.cooperNextArrivalFadeMs);
                         if (render.activeMissionCinematic != &route.cooperNextArrival || !render.postFightCinematic)
                             throw std::runtime_error("Script 27 did not play the C2M501 arrival cinematic.");
@@ -9717,15 +9765,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 30 accepted the Cooper destination on foot.");
                         car.occupied = true;
                         update(0);
-                        if (render.elToroDriveMarker || render.elToroDriveScript || !playback.scriptedVehicleExit)
-                            throw std::runtime_error("Script 30 did not accept the Cooper at its destination.");
+                        // OG-178: script 30 157-158: WaitCheckpointCar, StopObject(Player). The Cooper stops
+                        // with the player in it; the finale (158-189) has no Player MoveTo.
+                        if (render.elToroDriveMarker || render.elToroDriveScript || playback.scriptedVehicleExit ||
+                            !car.occupied || car.speed != 0)
+                            throw std::runtime_error("Script 30 did not accept and stop the Cooper at its destination.");
                         const auto cashBeforeFinale = playback.playerCash;
                         for (int step = 0; step < 320 && !render.postFightCinematic; ++step) update(16);
                         if (render.activeMissionCinematic != &route.elToroClosing || !render.postFightCinematic ||
-                            (playback.vehicle && playback.vehicle->occupied) || route.elToroClosing.dialogue.size() != 6)
-                            throw std::runtime_error("Script 30 did not start the Cooper delivery finale.");
+                            !playback.vehicle || !playback.vehicle->occupied || route.elToroClosing.dialogue.size() != 6)
+                            throw std::runtime_error("Script 30 did not start the Cooper delivery finale with the player seated.");
                         for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
-                        if (render.postFightCinematic || playback.vehicle || !playback.openingMissionsPaid[7] ||
+                        // 188 Release(aCooper_00) leaves the car in the world; the seated player keeps it.
+                        if (render.postFightCinematic || !playback.vehicle || !playback.vehicle->occupied ||
+                            !playback.postLcVehicleActive || !playback.openingMissionsPaid[7] ||
                             playback.playerCash != cashBeforeFinale + route.elToroTitle->cashReward ||
                             render.missionRewardIndex != 7 || !render.missionRewardCash[7].descriptor ||
                             render.achievements->stat(49) != 8 || !render.nextMissionScript || !render.nextMissionMarker)
@@ -9795,16 +9848,20 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         van.groundTriangle = ground->triangle;
                         playback.player->position = van.position;
                         update(0);
-                        if (render.vanDriveMarker || render.vanDriveScript || !playback.scriptedVehicleExit)
+                        // OG-178: WaitCheckpointCar, then StopObject(aVan_00): the van stops, the player stays
+                        // seated, and the scene's MoveTo(Marker_C2M9P01, Player) teleports them out.
+                        if (render.vanDriveMarker || render.vanDriveScript || playback.scriptedVehicleExit ||
+                            !van.occupied || van.speed != 0 || render.pendingHummerCinematic != &route.vanArrival)
                             throw std::runtime_error("Script 31 did not accept the required van at its destination.");
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
                         if (render.activeMissionCinematic != &route.vanArrival || !render.postFightCinematic ||
-                            van.occupied || route.vanArrival.cameras.size() != 5 || route.vanArrival.motions.size() != 1)
-                            throw std::runtime_error("Script 31 did not start the authored van arrival.");
+                            !van.occupied || route.vanArrival.cameras.size() != 5 || route.vanArrival.motions.size() != 1)
+                            throw std::runtime_error("Script 31 did not start the authored van arrival with the player seated.");
                         for (int step = 0; step < 160 && render.postFightCinematic; ++step) update(250, true);
                         update(0);
-                        if (render.postFightCinematic || !render.vanReentryScript || van.occupied)
-                            throw std::runtime_error("Script 31 did not wait for reentry to the van.");
+                        if (render.postFightCinematic || !render.vanReentryScript || van.occupied ||
+                            (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
+                            throw std::runtime_error("Script 31 did not teleport the player out and wait for reentry to the van.");
                         playback.player->position = van.position;
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
@@ -9831,16 +9888,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         van.groundTriangle = secondGround->triangle;
                         update(0);
                         if (render.pendingHummerCinematic != &route.vanSecondArrival ||
-                            render.vanDriveMarker || !playback.scriptedVehicleExit)
+                            render.vanDriveMarker || playback.scriptedVehicleExit || !van.occupied || van.speed != 0)
                             throw std::runtime_error("Script 31 did not accept its second van checkpoint.");
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
+                        // The scene's MoveTo(Marker_C2M9P02, Player) is at its time 0: the first scene frame
+                        // teleports the player out.
                         if (render.activeMissionCinematic != &route.vanSecondArrival || !render.postFightCinematic ||
                             van.occupied || route.vanSecondArrival.cameras.size() != 2 ||
                             route.vanSecondArrival.motions.size() != 2 || route.vanProtectObjective.empty())
                             throw std::runtime_error("Script 31 did not start Juan's second van scene.");
                         for (int step = 0; step < 160 && render.postFightCinematic; ++step) update(250, true);
                         update(0);
-                        if (render.postFightCinematic || !render.vanProtectionScript ||
+                        if (render.postFightCinematic || !render.vanProtectionScript || van.occupied ||
                             render.opening.payphone->postFight.nextCheckpoint->vanProtectObjective.empty() || playback.locoOpponents.size() != 4)
                             throw std::runtime_error("Script 31 did not start the protection encounter.");
                         auto& first = playback.locoOpponents.at("Loco_00");
@@ -9902,14 +9961,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         van.groundTriangle = thirdGround->triangle;
                         update(0);
                         if (render.pendingHummerCinematic != &route.vanThirdArrival ||
-                            render.vanDriveMarker || !playback.scriptedVehicleExit)
+                            render.vanDriveMarker || playback.scriptedVehicleExit || !van.occupied || van.speed != 0)
                             throw std::runtime_error("Script 31 did not accept the third van checkpoint.");
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
+                        // MoveTo(Marker_C2M9P03, Player) at the scene's time 0.
                         if (render.activeMissionCinematic != &route.vanThirdArrival || !render.postFightCinematic || van.occupied)
                             throw std::runtime_error("Script 31 did not start the third van scene.");
                         for (int step = 0; step < 96 && render.postFightCinematic; ++step) update(250, true);
                         update(0);
-                        if (!render.vanPoliceWaitScript || render.opening.payphone->postFight.nextCheckpoint->vanPoliceWaitObjective.empty())
+                        if (!render.vanPoliceWaitScript || van.occupied ||
+                            render.opening.payphone->postFight.nextCheckpoint->vanPoliceWaitObjective.empty())
                             throw std::runtime_error("Script 31 did not activate its police wait.");
                         for (int step = 0; step < 6; ++step) update(1000);
                         if (!render.vanPoliceWaitScript || render.pendingHummerCinematic)
@@ -9961,14 +10022,28 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.vanPoliceEscapeScript || render.pendingHummerCinematic)
                             throw std::runtime_error("Script 31 skipped its two-second post-pursuit wait.");
                         update(1);
-                        if (render.pendingHummerCinematic != &route.vanEscapeDebrief || !playback.scriptedVehicleExit)
-                            throw std::runtime_error("Script 31 did not request the debrief and player exit.");
+                        // OG-178: script 31 191-194: cinematic start, StopObject(Player), Dialog, cinematic
+                        // end. The van stops and the player stays in it.
+                        if (render.pendingHummerCinematic != &route.vanEscapeDebrief || playback.scriptedVehicleExit ||
+                            !van.occupied || van.speed != 0)
+                            throw std::runtime_error("Script 31 did not queue the debrief with the van stopped.");
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
                         if (!render.postFightCinematic || render.activeMissionCinematic != &route.vanEscapeDebrief ||
-                            !render.postFightCinematic->activeDialogue() || van.occupied ||
+                            !render.postFightCinematic->activeDialogue() || !van.occupied ||
                             !render.missionCaptionBases.count(&route.vanEscapeDebrief))
-                            throw std::runtime_error("Script 31 did not present the post-pursuit dialogue on foot.");
+                            throw std::runtime_error("Script 31 did not present the post-pursuit dialogue in the van.");
                         update(16, true);
+                        update(0);
+                        // Seated, WaitCheckpointCar (196) shows the fourth checkpoint and tracks the van.
+                        if (!render.vanDriveScript || !render.vanDriveMarker || !playback.nextMissionVehicleAcquired ||
+                            render.vanDriveLeg != 3 || !van.occupied)
+                            throw std::runtime_error("Script 31 did not show the fourth checkpoint to the seated player.");
+                        // The player leaves the van by input (the exit press) to check the on-foot state.
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(0);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && (van.occupied || van.doorAction ||
+                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
                         update(0);
                         // OG-174: on foot, WaitCheckpointCar hides the checkpoint and highlights the van.
                         if (!render.vanDriveScript || render.vanDriveMarker || playback.nextMissionVehicleAcquired || render.vanDriveLeg != 3 ||
@@ -9988,11 +10063,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Could not reenter the van for the fourth checkpoint.");
                         van.position = fourth.position;
                         update(0);
-                        if (render.vanDriveScript || render.vanDriveMarker || !playback.scriptedVehicleExit ||
-                            render.pendingHummerCinematic != &route.vanFourthArrival)
-                            throw std::runtime_error("The fourth checkpoint did not queue the arrival with a forced exit.");
+                        if (render.vanDriveScript || render.vanDriveMarker || playback.scriptedVehicleExit ||
+                            !van.occupied || van.speed != 0 || render.pendingHummerCinematic != &route.vanFourthArrival)
+                            throw std::runtime_error("The fourth checkpoint did not queue the arrival with the van stopped.");
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
                         const auto& arrival = route.vanFourthArrival;
+                        // MoveTo(Marker_C2M9P04, Player) at the scene's time 0.
                         if (!render.postFightCinematic || render.activeMissionCinematic != &arrival || van.occupied ||
                             route.vanFourthArrivalFadeMs != 250 || arrival.dialogue.size() != 5 ||
                             arrival.motions.size() != 6 || arrival.cameras.size() != 5 ||
@@ -10001,7 +10077,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
                         update(0);
                         const auto staged = cityStagedVehiclePose(arrival, "aVan_00", render.terrain, arrival.durationMs);
-                        if (render.postFightCinematic || !render.vanReentryScript || render.opening.payphone->postFight.nextCheckpoint->vanFinalEntryObjective.empty() ||
+                        if (render.postFightCinematic || !render.vanReentryScript || van.occupied ||
+                            render.opening.payphone->postFight.nextCheckpoint->vanFinalEntryObjective.empty() ||
                             !staged || van.position != staged->position || playback.nextMissionVehicleAcquired)
                             throw std::runtime_error("The fourth arrival did not stage the final van reentry.");
                         playback.player->position = van.position;
@@ -10071,6 +10148,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
+                        // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
+                        // PlayerTest::startDriving seats them, at the end of the native entry animation.
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!car.occupied || !render.missionCarDriveMarker || !render.missionCarDriveObjectiveActive ||
                             render.opening.payphone->postFight.nextCheckpoint->script19DriveObjective.empty() || render.checkpointMeshes[26].empty())
                             throw std::runtime_error("Script 19 did not activate the first drive checkpoint.");
@@ -10091,11 +10171,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!car.occupied || playback.scriptedVehicleExit || render.postFightCinematic)
                             throw std::runtime_error("The Script 19 arrival skipped its 300 ms fade and 200 ms wait.");
                         update(1);
-                        if (car.occupied && !playback.scriptedVehicleExit)
-                            throw std::runtime_error("The Script 19 arrival did not request the player exit.");
-                        for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
+                        // OG-178: script 19 30-33: FadeOut 300, Wait 200, StopObject(Player), cinematic start.
+                        // No Player MoveTo in the scene: the player stays seated.
                         const auto& arrival = route.script19Arrival;
-                        if (!render.postFightCinematic || render.activeMissionCinematic != &arrival || car.occupied ||
+                        if (!car.occupied || car.speed != 0 || playback.scriptedVehicleExit ||
+                            render.activeMissionCinematic != &arrival)
+                            throw std::runtime_error("The Script 19 arrival did not stop the car and start with the player seated.");
+                        if (!render.postFightCinematic || render.activeMissionCinematic != &arrival || !car.occupied ||
                             arrival.cameras.size() != 3 || arrival.motions.size() != 2 ||
                             arrival.dialogue.size() != 1 || !render.missionCaptionBases.count(&arrival))
                             throw std::runtime_error("Script 19 did not stage the authored arrival cinematic.");
@@ -10104,6 +10186,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->script19FightObjective.empty() || !playback.locoOpponents.count("Loco_00") ||
                             !playback.locoOpponents.count("Loco_01"))
                             throw std::runtime_error("Script 19 did not return from the arrival to its two opponents.");
+                        // The arrival leaves the player seated (no Player MoveTo in script 19 33-53).
+                        if (!car.occupied) throw std::runtime_error("Script 19 arrival took the player out of the car.");
                         update(0);
                         auto& first = playback.locoOpponents.at("Loco_00");
                         auto& second = playback.locoOpponents.at("Loco_01");
@@ -10188,6 +10272,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& returnGate = *route.script19ReturnCheckpoint;
                         if (returnGate.name != "Checkpoint_C2M101")
                             throw std::runtime_error("Script 19 loaded the wrong return checkpoint.");
+                        // The player is still seated (no exit in script 19 33-104). They leave the car by
+                        // input (the exit press) and walk to the return checkpoint.
+                        if (!car.occupied) throw std::runtime_error("Script 19 fights took the player out of the car.");
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(0);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && (car.occupied || car.doorAction ||
+                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
+                        if (car.occupied || car.doorAction)
+                            throw std::runtime_error("Script 19 player could not leave the car for the return checkpoint.");
                         playback.player->position = returnGate.position;
                         update(0);
                         if (render.taggedFightScript || render.script19ReturnMarker ||
@@ -10245,6 +10339,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
+                        // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
+                        // PlayerTest::startDriving seats them, at the end of the native entry animation.
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!car.occupied || !render.missionCarDriveMarker || render.checkpointMeshes[28].empty())
                             throw std::runtime_error("Script 20 did not activate its first checkpoint after entry.");
                         const auto& target = *route.script20DriveCheckpoint;
@@ -10444,6 +10541,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
+                        // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
+                        // PlayerTest::startDriving seats them, at the end of the native entry animation.
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!car.occupied || !render.missionCarDriveMarker || !render.missionCarDriveObjectiveActive ||
                             render.checkpointMeshes[31].empty() || render.opening.payphone->postFight.nextCheckpoint->script33DriveObjective.empty() ||
                             route.script33DriveCheckpoint->name != "CheckpointDrive_C3M01_START")
@@ -10490,14 +10590,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!activeRace.finished || activeRace.rank != 1 || playback.missionFailure ||
                             render.pendingHummerCinematic != &route.script33Closing || playback.playerCash != cashBeforeWin)
                             throw std::runtime_error("Script 33 did not queue the closing after a first-place finish.");
+                        // OG-178: StopObject(Player) stops the Lincoln; the closing's MoveTo(Marker_Pedro_C3M1_03,
+                        // Player) after its FadeOut teleports the player out.
+                        if (playback.scriptedVehicleExit || !car.occupied || car.speed != 0)
+                            throw std::runtime_error("Script 33 did not stop the Lincoln with the player seated.");
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
                         const auto& closing = route.script33Closing;
-                        if (!render.postFightCinematic || render.activeMissionCinematic != &closing || car.occupied ||
+                        if (!render.postFightCinematic || render.activeMissionCinematic != &closing ||
                             closing.dialogue.size() != 1 || closing.cameras.size() != 1 ||
                             !render.missionCaptionBases.count(&closing))
                             throw std::runtime_error("Script 33 did not stage the retail closing dialogue.");
+                        // 33:105 Wait 400 and 106 FadeOut 500 precede the MoveTo (108): the player is seated
+                        // until the scene reaches it, and on foot from that frame.
+                        const auto closingTeleport = std::find_if(closing.placements.begin(), closing.placements.end(),
+                            [](const auto& cue) { return cue.playerTeleport; });
+                        if (closingTeleport == closing.placements.end() || closingTeleport->timeMs == 0 || !car.occupied)
+                            throw std::runtime_error("Script 33 closing did not start seated before its MoveTo(Player).");
+                        for (int step = 0; step < 400 && render.postFightCinematic &&
+                             render.postFightCinematic->elapsedMs() < closingTeleport->timeMs; ++step)
+                            update(16);
+                        if (car.occupied || (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
+                            throw std::runtime_error("Script 33 closing did not teleport the player out at its MoveTo(Player).");
                         for (int step = 0; step < 120 && render.postFightCinematic; ++step) update(250, true);
                         if (render.postFightCinematic || playback.script33Race || !playback.openingMissionsPaid[11] ||
+                            (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
                             render.missionRewardIndex != 11 || playback.playerCash != cashBeforeWin + route.script33Title->cashReward)
                             throw std::runtime_error("Script 33 did not pay the retail race reward.");
                         std::cout << "Verified Script 33's race outcomes, closing, payout, and parallel unlocks.\n" << std::flush;

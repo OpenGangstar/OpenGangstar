@@ -8,11 +8,13 @@
 // stopDriving 0x304701, ResetPlayerTest 0x3013bd, PlayerTest::getVehicle 0x301231,
 // Character::setNextAnimation 0x2f1f35 and Character::setCameraOffset 0x2f1771 it reaches
 // (port/build/reviews/OG-179/tools/og179_oracle.py and og179_cases.py).
+#include "city_view.h"
 #include "retail_player.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -1369,9 +1371,47 @@ void testVehicleExplosionFinished()
 }
 }
 
+// OG-178: the production Vehicle::GetSpeed binding (cityVehicleGetSpeed, the city host's
+// vehicleSpeed and the camera host's speed): CityVehiclePose::speed in cm/s to +976 / 1000 * 3600.
+// stopDriving reads it on every exit and teleport (0x3047f6) and jumps out above 18 km/h only for
+// state 6 (the exit door); a teleport (state 7, MovingOut) of a moving car does not jump out.
+void testProductionGetSpeed()
+{
+    CityVehiclePose car{{0, 0, 0}, 0};
+    car.speed = 1000;
+    require(std::abs(cityVehicleGetSpeed(car) - 36.f) < 1e-4f, "GetSpeed 1000 cm/s");
+    car.speed = -1000;
+    require(std::abs(cityVehicleGetSpeed(car) - 36.f) < 1e-4f, "GetSpeed reverse");
+    car.speed = 0;
+    require(cityVehicleGetSpeed(car) == 0, "GetSpeed stopped");
+    for (const float cmPerSecond : {0.f, 400.f, 499.f, 500.f, 501.f, 520.f, -600.f, 1500.f}) {
+        car.speed = cmPerSecond;
+        const auto kmh = cityVehicleGetSpeed(car);
+        std::ostringstream speed;
+        speed.precision(9);
+        speed << kmh;
+        for (const int32_t state : {RetailPlayerCarState::exitDoor, RetailPlayerCarState::movingOut}) {
+            RetailPlayerScriptState script;
+            RetailPlayer player;
+            player.script = &script;
+            player.vehicle = "car";
+            player.flags240 = RetailPlayer::inVehicleFlag;
+            RecordingHost host(parse("flags240=1024;skipped=0;vehicle=car;speed=" + speed.str()));
+            player.stopDriving(host, state, true);
+            const bool jumped = std::find(host.log.begin(), host.log.end(), "Vehicle::openDoorFromInside(car,1)") != host.log.end();
+            const bool expected = state == RetailPlayerCarState::exitDoor && kmh > 18.0f;
+            require(jumped == expected, "stopDriving jump-out at " + speed.str() + " km/h, state " + std::to_string(state));
+            require(player.carState == (expected ? RetailPlayerCarState::jumpOut : state),
+                    "stopDriving state at " + speed.str() + " km/h");
+        }
+    }
+    std::cout << "Checked the production Vehicle::GetSpeed binding against stopDriving's 18 km/h test.\n";
+}
+
 int main()
 {
     try {
+        testProductionGetSpeed();
         testOriginalCases();
         testTeleportCases();
         testDoorFeedTransitions();

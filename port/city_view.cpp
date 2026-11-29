@@ -2904,6 +2904,13 @@ void pursueCityVehicle(CityVehiclePose& vehicle, const CityTerrain& terrain,
     }
 }
 
+float cityVehicleGetSpeed(const CityVehiclePose& vehicle)
+{
+    // Vehicle::GetSpeed 0x307ba5: +976 (|velocity|, m/s) / 1000.0f (0x447a0000) * 3600.0f
+    // (0x45610000). CityVehiclePose::speed is cm/s.
+    return std::abs(vehicle.speed) / 100.f / 1000.0f * 3600.0f;
+}
+
 std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic& scene,
     std::string_view actor, const CityTerrain& terrain, double elapsedMs)
 {
@@ -3694,11 +3701,11 @@ public:
         if (std::abs(metres) <= 0.00001f) return 0;
         return metres > 0 ? 1 : 3;
     }
-    // Vehicle::GetSpeed 0x307ba5: speed (+976, |velocity| m/s) / 1000 * 3600.
+    // Vehicle::GetSpeed 0x307ba5 (cityVehicleGetSpeed).
     float speed(RetailCameraObject object) override
     {
         requireVehicle(object);
-        return std::abs(car().speed) / 100.f / 1000.0f * 3600.0f;
+        return cityVehicleGetSpeed(car());
     }
     // Vehicle +0x50/+0x44: _setYaw rotates (-1,0,0) and (0,-1,0) by the body yaw, which are
     // GetRight and GetFront of the unrolled heading (VEHICLE.md, retail_vehicle setYaw).

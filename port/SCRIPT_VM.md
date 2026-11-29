@@ -258,10 +258,17 @@ The port follows this:
 - The follow-camera commit and the payphone cinematic's end no longer place the
   player when the scene's last Player placement is a teleport with no later
   motion. teleportTo has already placed the player.
-- The scenes below start with the player still seated
-  (`cinematicStartsSeated`, vulkan).
-- `stopSeatedPlayerBefore` binds the StopObject(Player) those scripts issue
-  before their scene.
+- OG-178: every pending mission scene starts with the player where they are,
+  seated or on foot. It waits only for an entry or exit animation the player
+  started. OG-176's per-scene list (`cinematicStartsSeated`) is gone: after
+  OG-178 no forced exit precedes any scene, and ActorGetOut(Player) occurs in
+  none of the scripts the route runs (see the table below).
+- OG-178: every StopObject a site issues for its scene goes through
+  `stopCityObject` (vulkan), which calls the VM's own binding
+  (`bindRetailScriptWorld`'s `travel.stopObject`: PlayerTest::Stop for the
+  Player, Vehicle::Stop for the production car). `stopSeatedPlayerBefore` uses it
+  for the OG-176 scenes. The names at the sites are the objects city_assets reads
+  and checks there (it throws when the script names another object).
 
 Every site that forced the animated exit (`scriptedVehicleExit`), with its
 evidence:
@@ -282,14 +289,44 @@ evidence:
 | next mission locked, mission 11 paid -> `script36Intro` / `script36Arrival` | script 36: 0 WaitCheckpoint, 1 StopObject(Player), 2 FadeOut, 3 MissionStart, 10 FadeIn 500, 11 MoveTo(Marker_Pedro_C3M2_01A, Player); 65 WaitCheckpoint, 66 StopObject(Player), 68 FadeOut 500, 69 MoveTo(Marker_Pedro_C3M2_02, Player) | teleport | forced exit removed; Stop bound |
 | next mission locked, mission 10 paid -> `script33Intro` | script 33: 0 WaitCheckpoint, 1 StopObject(Player), 2 FadeOut 500, 3 MissionStart, 5 MoveTo(Marker_Pedro_C3M1_01A, Player), 8 Enable(aLincoln_00) | teleport after the title, before the Lincoln replaces the production car | forced exit removed; Stop bound |
 
-Not audited in OG-176, still forced:
-- the `fadeBeforeExit` exit after the arrival fades (vulkan, pending cinematic
-  block; it includes `script19Interlude`, whose script 19 commands 61-70 have no
-  Player MoveTo);
-- the van drive, van police, El Toro drive and Hummer route sites (`playback.scriptedVehicleExit = ...`
-  after the mission scripts at the later vulkan sites).
+OG-178 audited the remaining forced sites. Each row gives the retail commands
+(allscripts.gmap, `script:command`), what leaves the car in the original, and
+the change. "Stop" means the site now runs the script's StopObject through
+`stopCityObject` at the command's time; "teleport" means the scene's
+MoveTo(Player) to a marker (`CityCinematicPlacement::playerTeleport`,
+`teleportCityPlayer` -> `RetailPlayer::teleportTo`).
 
-Each needs the same per-scene check.
+| Site (vulkan) | Retail commands | Original exit | Change |
+|---|---|---|---|
+| pending block, `fadeBeforeExit` -> `postBasketballBriefing` | 29:92 WaitEscape, 93 cinematic start, 94 FadeOut 200, 95 StopObject(Player), 96 FadeIn, 101 cinematic end; no Player MoveTo | none | forced exit removed; Stop at the fade end |
+| pending block -> `script19Arrival` | 19:29 WaitCheckpointCar, 30 FadeOut 300, 31 Wait 200, 32 StopObject(Player), 33 cinematic start, 53 cinematic end; no Player MoveTo | none | forced exit removed; Stop at fade + wait |
+| pending block -> `script19Interlude` | 19:60 Wait 800, 61 FadeOut 250, 62 StopObject(Player), 63 cinematic start, 70 cinematic end; no Player MoveTo | none | forced exit removed; Stop at the fade end |
+| pending block -> `script20Arrival` | 20:30 WaitCheckpointCar, 31 FadeOut 500, 32 cinematic start, 33 MoveTo(Marker_C2M11P01, Player) | teleport | `occupied = false` removed; the scene's teleport |
+| pending block -> `script32Intro` | 32:1 WaitCheckpoint, 2 FadeOut 500, 3 MoveTo(Marker_Pedro_C3M0_01A, Player), 8 cinematic start | teleport | `occupied = false` removed; the scene's teleport (time 0) |
+| return to LC fade (`returnToLcFadeMs`) -> `lcClosingCinematic` | 18:151 WaitCheckpointCar, 152 FadeOut 200, 153 Wait, 154 StopObject(aHummer_00), 155 MissionClearConditions, 156 cinematic start, 159 MoveTo(Marker_Hummer_LC, aHummer_00), 161 MoveTo(Marker_c2m1LC, Player) | teleport | forced exit removed; Stop at fade + wait; the scene starts then (it waited for the exit before) |
+| Hummer route -> `pierCinematic` | 18:81 WaitCheckpointCar, 82 HideTutorial, 83 StopObject(aHummer_00), 84 FadeOut 400, 85 cinematic start, 103 CamDefault, 112 the next WaitCheckpointCar; no Player MoveTo and no cinematic end before 133 | none: the player drives on to the weapon shop seated | forced exit removed; Stop |
+| Hummer route -> `weaponShopCinematic` | 18:112 WaitCheckpointCar, 113 StopObject(aHummer_00), 114 FadeOut 500, 116 MoveTo(Marker_Hummer_gunshop, aHummer_00), 117 cinematic start, 124 MoveTo(Marker_C2M1p0, Player) | teleport | forced exit removed; Stop |
+| Hummer route -> `postLcAmbush` | 25:46 WaitCheckpointCar, 47 StopObject(aHummer_00), 48 FadeOut 300, 54 cinematic start, 71 CarDriveTo(aHummer_00), 75 Disable(aHummer_00), 77 MoveTo(Marker_C2M2p, Player) | teleport (after the Hummer drove off with the player in it) | forced exit removed; Stop |
+| Hummer route -> `cooperNextArrival` | 27:21 WaitCheckpointCar, 22 StopObject(aHummer_00), 23 FadeOut 300, 24 cinematic start, 27 MoveTo(CheckpointDrive_C2M501, aHummer_00), 43 MoveTo(Marker_C2M5P00, Player) | teleport | forced exit removed; Stop |
+| basketball route -> `basketballArrival` | 28:21 WaitCheckpoint, 22 StopObject(Player), 23 FadeOut 300, 24 Wait 300, 25 cinematic start, 41 cinematic end; no Player MoveTo | none | forced exit removed; Stop |
+| repair drive -> `repairArrival` | 29:103 WaitCheckpointCar, 104 cinematic start, 105 StopObject(Player), 106 FadeOut 250, 114 cinematic end; no Player MoveTo | none | forced exit removed; Stop |
+| El Toro destination -> `elToroArrival` | 30:21 WaitCheckpoint, 22 StopObject(Player), 23 cinematic start, 26 MoveTo(Marker_C2M8P01, Player) | teleport | forced exit removed; Stop |
+| El Toro drive -> `elToroClosing` | 30:157 WaitCheckpointCar, 158 StopObject(Player), 159 FadeOut 500, 160 MissionClearConditions, 161 cinematic start, 164 MoveTo(Marker_c2m8_CarStopped, aCooper_00), 188 Release(aCooper_00); no Player MoveTo | none: the player stays in the released Cooper | forced exit removed; Stop; a seated player keeps the Cooper at the scene end |
+| van drive (4 legs) -> `vanArrival` .. `vanFourthArrival` | 31:27/75/158/196 WaitCheckpointCar, 28/76/159/197 StopObject(aVan_00), 29/77/160/198 FadeOut, 31/78/161/199 cinematic start, 35/82/164/205 MoveTo(Marker_C2M9P01/P02/P03/P04, Player) | teleport | forced exit removed; Stop |
+| van police wait -> `vanPoliceReveal` | 31:170 MissionObjective, 171 Wait 6000, 172 cinematic start, 173-182 the police; no Player command | none | forced exit removed |
+| van police escape -> `vanEscapeDebrief` | 31:186 WaitStolen(aVan_00), 188 WaitWantedLevel 0, 190 Wait 2000, 191 cinematic start, 192 StopObject(Player), 193 Dialog, 194 cinematic end | none | forced exit removed; Stop |
+| Script 33 race won -> `script33Closing` | 33:100 wait race end, 102 StopObject(Player), 103 MissionClearConditions, 104 StopObject(aPimpCar_00), 106 FadeOut 500, 107 Disable(aPimpCar_00), 108 MoveTo(Marker_Pedro_C3M1_03, Player), 112 cinematic start | teleport | forced exit and the bare `speed = 0` replaced by Stop(Player); the scene's teleport |
+
+The remaining `scriptedVehicleExit` writer is `CityPlayerCarHost::openDoorFromInside`,
+the exit PlayerTest starts itself (an ActorGetOut, or a jump-out at speed); no
+script site sets it.
+
+The Continue self-tests follow the original: the van arrivals, Script 25's
+ambush and Script 33's closing check the player seated until the teleport, the
+debrief and Script 19's fights keep the player in the car, and the player
+leaves by the exit press where the test then walks (Script 31 after the
+debrief, Script 19 before its return checkpoint). Those runs reach the seated
+`teleportTo` path in production.
 
 Limitations:
 - OG-179: the production frame loop feeds PlayerTest only on gameplay frames. The
@@ -297,17 +334,38 @@ Limitations:
   (+376 was cleared) runs on the first gameplay frame after the scene, with
   `isInCinematic` false: `exitCar(true)` restores the follow camera and the
   controls unlock then.
-- OG-179: `Vehicle::GetSpeed` stays unbound for a moving car (native units), so a
-  seated teleport of a car still moving throws. The El Toro MoveTo (script 30
-  86-89) has no StopObject(Player) before it in the table and is not exercised.
+- OG-178: `Vehicle::GetSpeed` 0x307ba5 (vt+0x58: +976 / 1000.0f * 3600.0f, km/h) is
+  bound for the production car (`cityVehicleGetSpeed`, city_view, shared by the
+  city host's `vehicleSpeed` and the camera host's `speed`). PlayerTest::stopDriving
+  reads it at 0x3047f6 and compares it with 18.0f (`__aeabi_fcmpgt` at 0x3047fa)
+  before it tests the state, so every exit and teleport reads it; only state 6
+  (the exit door) jumps out above 18 km/h (`testProductionGetSpeed`,
+  tests/retail_player.cpp). Another vehicle name throws "unbound host". A seated
+  player whose car is still moving at a MoveTo(Player) (El Toro 30:86-89, the
+  Script 19 closing 19:105-112, script 20 20:30-33, script 32 32:1-3) is
+  teleported out; teleportTo's own Vehicle::Stop stops the car.
+- OG-178: the Script 19 / 20 / 33 drive site (`missionCarDriveScript`) no longer
+  zeroes the speed at the WaitCheckpointCar. Only script 33 stops there
+  (33:82 StopObject(aLincoln_00), through `stopCityObject`); script 19 stops at
+  19:32 after the fade and wait (the pending block); script 20 issues no
+  StopObject before its teleport. The script 32 walk checkpoint site dropped its
+  `speed = 0` the same way (32:1-3 has no StopObject).
+- Queued (pre-existing, not changed): `travel.stopObject("Player")` zeroes the
+  production car's speed and the walk. It omits PlayerTest::Stop's
+  `_SetTarget(0, false)` and its +0xb8 velocity zeroing, which have no production
+  state here.
+- OG-178: the script 18 (pier, weapon shop, LC), 28, 29 and 30 sites have no
+  production self-test run (the Script 30 fixture now expects the player seated in
+  the stopped Cooper through the finale and the kept Cooper after it): the Continue checkpoints 28-30 stop earlier (28: the
+  basketball marker; 29, 30: `WantedLevelManager +8` unbound), both before and
+  after OG-178, and the smoke test presents the script 18 scenes without the drive.
 - OG-179: the production player animation (`CityPlayerCarHost::characterSetAnimation`)
   follows Character::setAnimation's lock (flags 0x800), the -1 clear and the
   same-animation return. It does not model the deferral of a non-interruptible
   running clip outside a cinematic (Character.cpp:560-566). The native door
   animation keeps no clip frame or loop state for it.
-- OG-179: the self-test routes (smoke, Continue checkpoints) reach teleportTo only on
-  foot. The seated path is covered by the original cases and the door-feed test,
-  not by a production run.
+- OG-179: the self-test routes reached teleportTo only on foot. OG-178: the
+  Script 31, 25 and 33 Continue runs now reach the seated path (see above).
 - The payphone cinematic waits for a door animation that is still running when
   the checkpoint is reached. The original continues the entry during the scene.
 - The single production vehicle means a car the player leaves by teleport stays

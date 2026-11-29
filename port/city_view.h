@@ -764,6 +764,9 @@ void poseCityVehicle(const CityActor& actor, const CityVehiclePose& vehicle,
                      const std::vector<float>& wheelOffsets = {}, const std::vector<CityNodePlacement>& nodes = {});
 std::vector<float> cityVehicleWheelOffsets(const CityActor& actor, const CityVehiclePose& vehicle,
                                           const std::vector<CityWheelRange>& wheels, const CityTerrain& terrain);
+// Vehicle::GetSpeed 0x307ba5: +976 (|velocity|, m/s) / 1000 * 3600 (km/h). The production car's
+// speed is cm/s along its heading.
+float cityVehicleGetSpeed(const CityVehiclePose& vehicle);
 void updateCityVehicleSuspension(const CityActor& actor, CityVehiclePose& vehicle,
                                   const std::vector<CityWheelRange>& wheels, const CityTerrain& terrain,
                                   double deltaMs);

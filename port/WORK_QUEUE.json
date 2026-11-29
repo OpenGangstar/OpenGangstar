@@ -18,27 +18,27 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-181 rev2",
+      "assignment": "OG-187 (K03)",
       "status": "IN_PROGRESS",
-      "baseline": "f224f79"
+      "baseline": "6f473e5"
     },
     {
       "slot": 2,
-      "assignment": "OG-185",
+      "assignment": "OG-188 (K13)",
       "status": "IN_PROGRESS",
-      "baseline": "f224f79"
+      "baseline": "6f473e5"
     },
     {
       "slot": 3,
-      "assignment": "OG-186 (K01)",
+      "assignment": "OG-186 review",
       "status": "IN_PROGRESS",
-      "baseline": "f224f79"
+      "baseline": "b2a5815"
     },
     {
       "slot": 4,
-      "assignment": "OG-178",
+      "assignment": "OG-231",
       "status": "IN_PROGRESS",
-      "baseline": "09eaa38"
+      "baseline": "b2a5815"
     }
   ],
   "unavailable_worker": null,
@@ -6640,8 +6640,10 @@
         "OG-176"
       ],
       "blockers": [],
-      "baseline": "09eaa38",
-      "status": "IN_PROGRESS"
+      "baseline": "b2a5815",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-178/ (named.txt decode, rev2/, review/, review/rev2/). Every forced scriptedVehicleExit removed: retail scripts leave the car only through scene MoveTo(Player) teleports (ActorGetOut 39 only in scripts 5/53/59/62/64); StopObject sites through the bound travel.stopObject; Vehicle::GetSpeed 0x307ba5 bound via shared cityVehicleGetSpeed (18 km/h jump-out branch tested). Continue: cp31 and cp33 pass; cp19/20/25/27/32 fail later for reasons unrelated to occupancy. 130/130 Release+Debug, smoke exit 0.",
+      "follow_ups": "OG-180 stays open (stop-name lists hard-coded but loader-validated); travel.stopObject omits PlayerTest::Stop _SetTarget(0,false) and +0xb8 velocity zeroing; Continue failures: cp25 spyGauge hand-off, cp27 payout, cp20 pursuer escape, cp19 achievement stat 49 (+3 vs 1, OG-188 investigating), cp32 reward, cp29/30 WantedLevelManager +8."
     },
     {
       "id": "OG-179",
@@ -6669,7 +6671,7 @@
         "port/city_assets.* (cinematic loader)",
         "port/city_view.* (payphone)"
       ],
-      "priority": 2,
+      "priority": 3,
       "complexity": "medium",
       "dependencies": [
         "OG-176"
@@ -6774,7 +6776,7 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "f224f79",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K01"
     },
     {
@@ -6791,8 +6793,8 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "6f473e5",
+      "status": "IN_PROGRESS",
       "cluster": "K03"
     },
     {
@@ -6808,8 +6810,8 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "6f473e5",
+      "status": "IN_PROGRESS",
       "cluster": "K11"
     },
     {
@@ -7525,6 +7527,22 @@
       "baseline": "pending",
       "status": "AVAILABLE",
       "cluster": "K43"
+    },
+    {
+      "id": "OG-231",
+      "description": "RetailActorScene particle (collada::CParticleSystemSceneNode / SInstanceEmitter) and billboard SNode kinds via CGameFactory::createNode 0x2dbf59 / CCarFactory 0x30a6a1, reusing retail_particles / retail_billboard; current stop of the production world load (./p_smoke_00.bdae in Vehicle::setupSceneNode).",
+      "resources": [
+        "port/retail_actor_scene*.*",
+        "port/retail_actor_scene_draw.* (node registration)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-172"
+      ],
+      "blockers": [],
+      "baseline": "b2a5815",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [
