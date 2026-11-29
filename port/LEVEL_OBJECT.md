@@ -342,9 +342,11 @@ destroy paths with no mutation, the missing automatic target clearing,
   Only the base vtable was executed.
 * Not ported: showHighlight(icon >= 0), the nested highlight attach,
   `CColladaDatabase` construction, `PhysicAttributes` construction and
-  teardown, the Lock and Player owners, and the original metatype factory
-  (`createFromMetatype`, WarmUp dispatch, the byte-36 overwrite after WarmUp).
-  These remain required host implementations.
+  teardown, and the Lock and Player owners. These remain required host
+  implementations. The metatype factory (`createFromMetatype`, WarmUp
+  dispatch, the byte-36 overwrite after WarmUp) is now ported in
+  `RetailGameObjectManager` (OG-116, `GAME_OBJECT_MANAGER.md`); its derived
+  creators remain required factory implementations.
 * The producer of bytes 37..39 and 49+ (including byte 50) is unknown.
   `GameObjectBasic+0x10` is unread by base Load.
 * No production caller constructs LevelObjects yet. Integration into the world

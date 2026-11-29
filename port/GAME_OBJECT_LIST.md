@@ -2,7 +2,10 @@
 
 This component ports the original GameObjectList algorithms and the manager's
 three-list selection/count component. It does not implement the full manager,
-metatype factory, pools, object loader or global singleton. Every required entity
+pools or global singleton. The metatype factory and object loader
+(LoadGameObject, CreateGameObjectFromMetatype, Load and LoadSpawnPoints) are in
+`RetailGameObjectManager` (OG-116, `GAME_OBJECT_MANAGER.md`). That manager owns
+these lists and is their `RetailGameObjectLifetime`. Every required entity
 and factory operation is abstract; no default update/name/category/death/create
 or empty teardown adapter is supplied.
 

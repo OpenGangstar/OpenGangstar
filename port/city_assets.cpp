@@ -1610,6 +1610,58 @@ CityGameObjectBasic readCityGameObjectBasic(const CityMetatypeRecord& source)
     return basic;
 }
 
+CityDataStream::CityDataStream(std::string path, std::vector<unsigned char> bytes)
+    : path(std::move(path)), bytes(std::move(bytes)) {}
+
+int32_t CityDataStream::readInt()
+{
+    CityDataReader reader(path, bytes);
+    reader.skip(offset);
+    const auto value = reader.signedInteger();
+    offset = reader.position();
+    return value;
+}
+
+std::string CityDataStream::readString()
+{
+    CityDataReader reader(path, bytes);
+    reader.skip(offset);
+    auto value = reader.string();
+    offset = reader.position();
+    return value;
+}
+
+bool CityDataStream::readBoolean()
+{
+    if (offset >= bytes.size()) throw std::runtime_error("Truncated " + path);
+    return bytes[offset++] != 0;
+}
+
+int32_t CityDataStream::peek4() const
+{
+    CityDataReader reader(path, bytes);
+    reader.skip(offset);
+    return reader.signedInteger();
+}
+
+void CityDataStream::seek(int64_t absolute)
+{
+    if (absolute < 0 || static_cast<uint64_t>(absolute) > bytes.size())
+        throw std::runtime_error("Seek outside " + path);
+    offset = static_cast<size_t>(absolute);
+}
+
+CityGameObjectBasic CityDataStream::readGameObjectBasic()
+{
+    CityDataReader record(path, bytes);
+    record.skip(offset);
+    CityGameObjectBasic basic{};
+    basic.objectType = record.signedInteger();
+    readBasicObject(record, basic);
+    offset = record.position();
+    return basic;
+}
+
 int32_t CityMetatypeCatalog::find(std::string_view query) const
 {
     if (records.size() > 256 || query.find('\0') != std::string_view::npos)

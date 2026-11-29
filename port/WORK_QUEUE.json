@@ -29,10 +29,10 @@
       "slot": 2,
       "agent": "claude-worker-2",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-116",
+      "assignment": "OG-118",
       "status": "IN_PROGRESS",
       "baseline": "da7e0f0",
-      "last_assignment": "OG-134"
+      "last_assignment": "OG-116"
     },
     {
       "slot": 3,
@@ -5000,13 +5000,18 @@
       ],
       "blockers": [],
       "baseline": "da7e0f0",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-116/OG-116.patch",
+        "review": "Orchestrator 2026-11-29: CMake conflict resolved (77/77 if/endif); root Release+Debug 63/63, 0 warnings; root rerun of retail comparison: 33429 trace lines match (6490 creations, 12594 framed records, 3164 Add calls) both configs; smoke pass; LEVEL_OBJECT.md stale factory wording updated.",
+        "limitations": "Derived creators (Vehicle, NPC, Item, Weapon, SceneCamera, Rocket, SpawnPoint, Checkpoint, Shop...) and their Load tails/WarmUp/destructors unported; SpawnGameObject and world-descriptor loading driver unported; no production caller; invalid metatype slots 52/53/127 rejected unexecuted."
+      }
     },
     {
       "id": "OG-117",
@@ -5054,8 +5059,8 @@
         "OG-106"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "pending",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5563,6 +5568,31 @@
       "validation": [
         "Smoke test",
         "x64 R+D CTest"
+      ]
+    },
+    {
+      "id": "OG-136",
+      "description": "World loading driver and SpawnGameObject: construct GameObjectManager from world descriptors in production.",
+      "symbols": [
+        "SpawnGameObject",
+        "world descriptor load driver (GS3DStuff/World load)"
+      ],
+      "resources": [
+        "port/retail_game_object_manager.*",
+        "port/retail_world.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-116"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "validation": [
+        "Original execution comparison",
+        "x64 R+D CTest",
+        "smoke"
       ]
     }
   ],

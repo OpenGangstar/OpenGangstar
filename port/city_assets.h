@@ -343,6 +343,31 @@ using CityGameObjectBasic = CitySpawnMetatype;
 // left unread. Invalid type -1 slots reject.
 CityGameObjectBasic readCityGameObjectBasic(const CityMetatypeRecord&);
 
+// Original big-endian DataStream over ONE whole BufferStream/ResStream image
+// (a level object file or one catalogue payload), using the same bounded reader
+// and readBasicObject as every city decoder. Reads are not bounded by a record
+// frame, exactly like the original stream. Reading or seeking past the image
+// throws (checked) where the original performs a short read.
+class CityDataStream {
+public:
+    CityDataStream(std::string path, std::vector<unsigned char> bytes);
+    int32_t readInt();          // DataStream::ReadInt0x34e961
+    std::string readString();   // ReadAndAllocateString0x34e9a5 (city string rules)
+    bool readBoolean();         // ReadBoolean0x34e94d: one byte, nonzero = true
+    int32_t peek4() const;      // Peek4 0x34e9ed
+    size_t tell() const { return offset; }    // Tell 0x34e7f9
+    void seek(int64_t absolute);                // Seek(position, 0) 0x34e7e9
+    size_t size() const { return bytes.size(); }
+    const std::string& name() const { return path; }
+    // Structs::GameObjectBasic::Read0x3150f1 including the header type. Any
+    // signed type is accepted (the original basic fallback reads every tag).
+    CityGameObjectBasic readGameObjectBasic();
+private:
+    std::string path;
+    std::vector<unsigned char> bytes;
+    size_t offset = 0;
+};
+
 struct CityAssets {
     std::vector<CityDistrict> districts;
     std::map<std::string, CityScene> geometryLibraries;

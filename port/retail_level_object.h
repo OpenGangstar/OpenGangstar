@@ -162,6 +162,10 @@ class RetailLevelObject : public RetailTargetEntity,
     void attachHighlight(std::uint8_t pool, RetailActorScene &node);
 
   private:
+    // GameObjectManager::CreateGameObjectFromMetatype0x315969 stores the indexed
+    // metatype ID to byte36 only after LoadGameObject (including WarmUp) returns.
+    friend class RetailGameObjectManager;
+    void overwriteMetatype(std::uint8_t index) { metatypeByte = index; }
     std::uint8_t poolId() const { return owners.tables.poolId[metatypeByte]; }
     void releaseConstructedScene() noexcept;
     void replaceScene(std::shared_ptr<RetailActorScene>);
