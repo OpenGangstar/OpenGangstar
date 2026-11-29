@@ -3,3 +3,4 @@ __pycache__/
 /.launcher-settings.json
 /.launcher-settings-*/
 /port/build/
+/.claude/worktrees/

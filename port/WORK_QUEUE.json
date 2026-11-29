@@ -20,17 +20,18 @@
       "slot": 1,
       "agent": "claude-worker-1",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-103",
+      "assignment": "OG-106",
       "status": "IN_PROGRESS",
-      "baseline": "ed0857b+wch-source-cache"
+      "baseline": "ed0857b+wch-source-cache",
+      "last_assignment": "OG-103"
     },
     {
       "slot": 2,
       "agent": "claude-worker-2",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": null,
-      "status": "AVAILABLE",
-      "baseline": "ed0857b+wch-source-cache",
+      "assignment": "OG-107",
+      "status": "IN_PROGRESS",
+      "baseline": "28c4ab3",
       "last_assignment": "OG-099"
     },
     {
@@ -4587,13 +4588,18 @@
       ],
       "blockers": [],
       "baseline": "ed0857b+wch-source-cache",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Unit tests reproducing every OG-100 policy phase in port/build/reviews/OG-100/policy-results.json",
         "Documented extend adaptation test proving no live identity loss",
         "x64 Release+Debug build, full CTest"
       ],
-      "cmake": "Worker submits target/test wiring hunk; orchestrator integrates port/CMakeLists.txt"
+      "cmake": "Worker submits target/test wiring hunk; orchestrator integrates port/CMakeLists.txt",
+      "submission": {
+        "patch": "port/build/reviews/OG-103/OG-103.patch",
+        "review": "Orchestrator 2026-11-29: scope limited to reserved files + appended CMake block; extend/grab/drop/reclaim reviewed against OG-100 notes; root Release+Debug 56/56, 0 warnings.",
+        "limitations": "Collada database/default factory, device timer and LevelObject owners injected; no production caller yet; reclaimGarbage original caller unknown (explicit only)."
+      }
     },
     {
       "id": "OG-104",
@@ -4663,13 +4669,45 @@
         "OG-099",
         "OG-103"
       ],
-      "blockers": [
-        "Waits for OG-103 scene pool integration."
-      ],
-      "baseline": null,
-      "status": "BLOCKED",
+      "blockers": [],
+      "baseline": "pending-commit",
+      "status": "IN_PROGRESS",
       "validation": [
         "Tests replay every og099_lifecycle.json case order/writes against native",
+        "x64 Release+Debug, full CTest"
+      ]
+    },
+    {
+      "id": "OG-107",
+      "description": "Implement CCarFactory production path: createNode/createMorph/createSkinNode eager and damage-weight deformation for vehicles.",
+      "scope": "Recover CCarFactory overrides (createNode 0x30a6a1, createMorph 0x3092b5, createSkinNode 0x309359, getInstance 0x3081b5, dtors) versus verified DefaultFactory composition (OG-092). Compose with existing loaded resource/morph/skin owners and RetailMorphState; no second morph state, no per-actor bind-pose copies. Original-vs-native comparison on retail vehicle BRES in the style of retail_actor_deformation_test.",
+      "symbols": [
+        "CCarFactory::createNode 0x30a6a1",
+        "CCarFactory::createMorph 0x3092b5",
+        "CCarFactory::createSkinNode 0x309359",
+        "CCarFactory::getInstance 0x3081b5"
+      ],
+      "resources": [
+        "port/retail_actor_deformation.h",
+        "port/retail_actor_deformation.cpp",
+        "port/retail_deformation.h",
+        "port/retail_deformation.cpp",
+        "port/tests/retail_actor_deformation.cpp",
+        "port/tests/retail_car_factory.cpp",
+        "port/ACTOR_DEFORMATION.md"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-092",
+        "OG-083"
+      ],
+      "blockers": [],
+      "baseline": "28c4ab3",
+      "status": "IN_PROGRESS",
+      "validation": [
+        "Original/native comparison for every retail vehicle using CarFactory",
+        "Existing 21-factory DefaultFactory comparison unchanged",
         "x64 Release+Debug, full CTest"
       ]
     }
