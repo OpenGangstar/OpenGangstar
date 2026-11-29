@@ -5,7 +5,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <memory>
+#include <set>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
 constexpr size_t maxSaveBytes = 16 * 1024 * 1024;
@@ -125,115 +129,84 @@ void putWord(SaveBytes& bytes, uint32_t value)
     for (unsigned shift = 0; shift < 32; shift += 8) bytes.push_back(static_cast<uint8_t>(value >> shift));
 }
 
-SaveBytes encode(const SaveBlock& block)
+// The codec's checks before the shared block writer: the value must have the class the ID
+// decodes to, positions must be finite and strings must fit.
+void validate(const SaveBlock& block)
 {
-    SaveBytes bytes;
-    const auto put = [&](int32_t value) { putWord(bytes, static_cast<uint32_t>(value)); };
     switch (layout(block.id)) {
-    case Layout::integer:
-        put(std::get<int32_t>(block.value));
-        break;
-    case Layout::pair: {
-        const auto value = std::get<SavePair>(block.value);
-        put(value.first);
-        put(value.second);
-        break;
-    }
-    case Layout::ammo: {
-        const auto value = std::get<SaveAmmo>(block.value);
-        put(value.type);
-        put(value.context);
-        put(value.count);
-        break;
-    }
-    case Layout::weapon: {
-        const auto value = std::get<SaveWeapon>(block.value);
-        put(value.id);
-        put(value.clipSize);
-        put(value.clip);
-        put(value.context);
-        bytes.push_back(value.locked);
-        break;
-    }
+    case Layout::integer: (void)std::get<int32_t>(block.value); break;
+    case Layout::pair: (void)std::get<SavePair>(block.value); break;
+    case Layout::ammo: (void)std::get<SaveAmmo>(block.value); break;
+    case Layout::weapon: (void)std::get<SaveWeapon>(block.value); break;
     case Layout::position:
-        for (const auto value : std::get<SavePosition>(block.value)) {
+        for (const auto value : std::get<SavePosition>(block.value))
             if (!std::isfinite(value)) throw std::runtime_error("Invalid save position.");
-            uint32_t bits;
-            std::memcpy(&bits, &value, sizeof bits);
-            putWord(bytes, bits);
-        }
         break;
-    case Layout::text: {
-        const auto& text = std::get<std::string>(block.value);
-        if (text.size() > maxSaveBytes - 4) throw std::runtime_error("Save string is too large.");
-        putWord(bytes, static_cast<uint32_t>(text.size()));
-        bytes.insert(bytes.end(), text.begin(), text.end());
+    case Layout::text:
+        if (std::get<std::string>(block.value).size() > maxSaveBytes - 4)
+            throw std::runtime_error("Save string is too large.");
         break;
-    }
     case Layout::opaque:
-        return std::get<SaveBytes>(block.value);
+        if (std::get<SaveBytes>(block.value).size() > maxSaveBytes - 8)
+            throw std::runtime_error("Retail save exceeds the supported size.");
+        break;
     }
-    return bytes;
 }
+}
+
+void writeRetailBlock(SaveBytes& bytes, int32_t id, const SaveValue& value)
+{
+    const auto put = [&](int32_t word) { putWord(bytes, static_cast<uint32_t>(word)); };
+    const auto header = [&](size_t payload) {
+        put(id);
+        putWord(bytes, static_cast<uint32_t>(payload));
+    };
+    std::visit([&](const auto& field) {
+        using T = std::decay_t<decltype(field)>;
+        if constexpr (std::is_same_v<T, int32_t>) {
+            header(4);
+            put(field);
+        } else if constexpr (std::is_same_v<T, SavePair>) {
+            header(8);
+            put(field.first);
+            put(field.second);
+        } else if constexpr (std::is_same_v<T, SaveAmmo>) {
+            header(12);
+            put(field.type);
+            put(field.context);
+            put(field.count);
+        } else if constexpr (std::is_same_v<T, SaveWeapon>) {
+            header(17);
+            put(field.id);
+            put(field.clipSize);
+            put(field.clip);
+            put(field.context);
+            bytes.push_back(field.locked);
+        } else if constexpr (std::is_same_v<T, SavePosition>) {
+            // DataStream::WriteFloat stores the bits as they are.
+            header(12);
+            for (const auto component : field) {
+                uint32_t bits;
+                std::memcpy(&bits, &component, sizeof bits);
+                putWord(bytes, bits);
+            }
+        } else if constexpr (std::is_same_v<T, std::string>) {
+            header(4 + field.size());
+            putWord(bytes, static_cast<uint32_t>(field.size()));
+            bytes.insert(bytes.end(), field.begin(), field.end());
+        } else {
+            header(field.size());
+            bytes.insert(bytes.end(), field.begin(), field.end());
+        }
+    }, value);
 }
 
 RetailSavedState restoreRetailSavedState(const std::vector<SaveBlock>& blocks, int32_t resetContext)
 {
-    const auto checkContext = [](int32_t context) {
-        if (context < 0 || context > 1) throw std::runtime_error("Invalid save player context.");
-    };
-    checkContext(resetContext);
-    auto context = resetContext;
-    RetailSavedState state;
-    for (const auto& block : blocks) {
-        const auto integer = [&] { return std::get<int32_t>(block.value); };
-        const auto positive = [&] { return integer() > 0; };
-        switch (block.id) {
-        case 0: state.completedScripts.push_back({integer(), -1}); break;
-        case 1: state.cash = integer(); break;
-        case 2: {
-            auto weapon = std::get<SaveWeapon>(block.value);
-            const auto key = std::make_pair(weapon.context, weapon.id);
-            const auto previous = state.weapons.find(key);
-            if (previous != state.weapons.end() && !previous->second.locked) weapon.locked = 0;
-            state.weapons.insert_or_assign(key, weapon);
-            break;
-        }
-        case 3: {
-            const auto ammo = std::get<SaveAmmo>(block.value);
-            state.ammo[{ammo.context, ammo.type}] = ammo.count;
-            break;
-        }
-        case 4: state.position = std::get<SavePosition>(block.value); break;
-        case 6: state.callContactTutorial = positive(); break;
-        case 7: state.wantedTutorial = positive(); break;
-        case 8: {
-            const auto stat = std::get<SavePair>(block.value);
-            if (stat.first >= 0) state.statUpdates.push_back(stat);
-            break;
-        }
-        case 9: state.deathCutscene = positive(); break;
-        case 10: state.bustedCutscene = positive(); break;
-        case 11: state.failedMissionCutscene = positive(); break;
-        case 12:
-            context = integer();
-            checkContext(context);
-            state.context = context;
-            break;
-        case 13: state.weaponLimit = integer(); break;
-        case 14: state.playerFlag383 = true; break;
-        case 15: {
-            const auto script = std::get<SavePair>(block.value);
-            state.completedScripts.push_back({script.first, script.second});
-            break;
-        }
-        case 16: state.completedAchievements.push_back(integer()); break;
-        case 17: state.armor[context] = std::min<int32_t>(200, std::get<SavePair>(block.value).second); break;
-        case 18: state.cameraTutorial = positive(); break;
-        case 19: state.sniperTutorial = positive(); break;
-        }
-    }
-    return state;
+    // SaveGame::LoadAndApply's dispatch into the reset-then-restore state model.
+    RetailSavedStateTarget target(resetContext);
+    applyRetailSaveBlocks(blocks, target);
+    return std::move(target.state);
 }
 
 std::vector<SaveBlock> decodeRetailSave(const SaveBytes& bytes)
@@ -421,12 +394,9 @@ SaveBytes encodeRetailSave(const std::vector<SaveBlock>& blocks)
     if (blocks.empty()) throw std::runtime_error("A retail save must contain blocks.");
     SaveBytes bytes;
     for (const auto& block : blocks) {
-        const auto payload = encode(block);
-        if (bytes.size() > maxSaveBytes - 8 || payload.size() > maxSaveBytes - 8 - bytes.size())
-            throw std::runtime_error("Retail save exceeds the supported size.");
-        putWord(bytes, static_cast<uint32_t>(block.id));
-        putWord(bytes, static_cast<uint32_t>(payload.size()));
-        bytes.insert(bytes.end(), payload.begin(), payload.end());
+        validate(block);
+        writeRetailBlock(bytes, block.id, block.value);
+        if (bytes.size() > maxSaveBytes) throw std::runtime_error("Retail save exceeds the supported size.");
     }
     return bytes;
 }
@@ -476,4 +446,450 @@ std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileS
         unlocks.front().context != -1)))
         throw std::runtime_error("Unsupported Windows opening checkpoint.");
     return state;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Persistence.cpp
+
+std::optional<RetailBlockType> retailSaveBlockType(int32_t id)
+{
+    // The LoadAndApply jump table (-1..19); every other ID takes its default case.
+    switch (id) {
+    case 2: return RetailBlockType::weapon;
+    case 3: return RetailBlockType::ammo;
+    case 4: return RetailBlockType::position;
+    case 5: return RetailBlockType::text;
+    case 8: case 15: case 17: return RetailBlockType::pair;
+    default: return id >= -1 && id <= 19 ? std::optional{RetailBlockType::integer} : std::nullopt;
+    }
+}
+
+size_t RetailPersistenceReader::take(size_t count)
+{
+    // FileStream::Read: fread, which stops at the end of the file.
+    const auto available = offset < bytes.size() ? bytes.size() - offset : 0;
+    const auto taken = std::min(count, available);
+    offset += taken;
+    return taken;
+}
+
+uint32_t RetailPersistenceReader::readWord()
+{
+    // DataStream::ReadInt 0x34e961: a zeroed word, Read(4), little-endian file.
+    uint32_t value = 0;
+    const auto start = offset;
+    const auto taken = take(4);
+    for (size_t i = 0; i < taken; ++i) value |= uint32_t(bytes[start + i]) << (8 * i);
+    return value;
+}
+
+namespace {
+int32_t signedWord(uint32_t bits)
+{
+    int32_t value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+}
+
+bool RetailPersistenceReader::peekBlock(int32_t& id, int32_t& payloadSize)
+{
+    const auto start = offset;
+    id = signedWord(readWord());
+    payloadSize = signedWord(readWord());
+    const auto consumed = offset - start;
+    offset = start;
+    return consumed == 8;
+}
+
+bool RetailPersistenceReader::readBlock(RetailBlockType type, SaveValue& value, int32_t& id)
+{
+    const auto start = offset;
+    const auto integer = [&] { return signedWord(readWord()); };
+    id = integer();
+    integer();   // Block::payloadSize: read, never checked
+    int32_t size = 8;
+    switch (type) {
+    case RetailBlockType::integer:
+        value = integer();
+        size = 12;
+        break;
+    case RetailBlockType::pair: {
+        const auto first = integer();
+        value = SavePair{first, integer()};
+        size = 16;
+        break;
+    }
+    case RetailBlockType::ammo: {
+        SaveAmmo ammo;
+        ammo.type = integer();
+        ammo.context = integer();
+        ammo.count = integer();
+        value = ammo;
+        size = 20;
+        break;
+    }
+    case RetailBlockType::position: {
+        SavePosition position;
+        for (auto& component : position) {
+            // DataStream::ReadFloat keeps the bits (a short read leaves an unused value).
+            const auto bits = readWord();
+            std::memcpy(&component, &bits, sizeof bits);
+        }
+        value = position;
+        size = 20;
+        break;
+    }
+    case RetailBlockType::weapon: {
+        SaveWeapon weapon;
+        weapon.id = integer();
+        weapon.clipSize = integer();
+        weapon.clip = integer();
+        weapon.context = integer();
+        const auto at = offset;
+        weapon.locked = take(1) ? bytes[at] : 0;   // Stream::Read (a short read is never applied)
+        value = weapon;
+        size = 25;
+        break;
+    }
+    case RetailBlockType::text: {
+        // BlockString::Read 0x3434b1: length, then new char[length + 1] and Read(length) when
+        // length > 0; nothing more for a negative length.
+        const auto length = integer();
+        std::string text;
+        if (length >= stringLimit)
+            throw RetailSaveError("Unsupported retail save string length " + std::to_string(length) + '.');
+        if (length > 0) {
+            const auto at = offset;
+            const auto taken = take(static_cast<size_t>(length));
+            text.assign(reinterpret_cast<const char*>(bytes.data() + at), taken);
+        }
+        value = std::move(text);
+        size = static_cast<int32_t>(uint32_t(12) + static_cast<uint32_t>(length));
+        break;
+    }
+    }
+    return static_cast<int64_t>(offset - start) == size;
+}
+
+bool RetailPersistenceReader::seekBlock(int32_t id)
+{
+    std::set<size_t> visited;
+    int32_t found, payloadSize;
+    while (peekBlock(found, payloadSize)) {
+        if (found == id) return true;
+        // Seek(Block::Size() + payloadSize, SEEK_CUR).
+        const auto step = static_cast<int32_t>(uint32_t(8) + static_cast<uint32_t>(payloadSize));
+        const auto next = static_cast<int64_t>(offset) + step;
+        if (next < 0) throw RetailSaveError("Persistence::SeekBlock seeks before the start of the file.");
+        if (!visited.insert(offset).second)
+            throw RetailSaveError("Persistence::SeekBlock does not terminate on this file.");
+        offset = static_cast<size_t>(next);
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// SaveGame.cpp
+
+std::optional<SaveBytes> retailSampleAndSave(RetailSaveSource& source)
+{
+    if (!source.gameLoaded()) return std::nullopt;
+    SaveBytes file;
+    const auto put = [&](int32_t id, const SaveValue& value) { writeRetailBlock(file, id, value); };
+    const auto flag = [&](RetailSaveFlag which) {
+        put(static_cast<int32_t>(which), int32_t{source.flag(which)});
+    };
+    put(-1, int32_t{windowsOpeningCheckpointVersion});   // 0x30500
+    // Root scripts that have left state 0, with their context.
+    for (int32_t id = 0; id < source.scriptCount(); ++id)
+        if (const auto context = source.savedScript(id)) put(15, SavePair{id, *context});
+    put(1, source.cash());
+    for (int32_t context = 0; context < 2; ++context) {
+        for (int32_t type = 0; type < 7; ++type) put(3, SaveAmmo{type, context, source.ammo(type, context)});
+        for (int32_t id = 0; id < 10; ++id) {
+            const auto weapon = source.weapon(id, context);
+            put(2, SaveWeapon{id, weapon.clipSize, weapon.clip, context, uint8_t{weapon.locked}});
+        }
+        put(17, SavePair{context, source.contextArmor(context)});
+    }
+    put(4, source.position());
+    // GameObjectManager lists 0 and 1 go through SaveGame::SampleObject, which writes nothing.
+    flag(RetailSaveFlag::callContactTutorial);
+    flag(RetailSaveFlag::wantedTutorial);
+    const auto stats = source.statCount();
+    for (int32_t id = 0; id < stats; ++id) put(8, SavePair{id, source.stat(id)});
+    flag(RetailSaveFlag::deathCutscene);
+    flag(RetailSaveFlag::bustedCutscene);
+    flag(RetailSaveFlag::failedMissionCutscene);
+    put(12, source.context());
+    put(13, source.weaponLimit());
+    put(14, int32_t{source.playerFlag383()});
+    const auto achievements = source.achievementCount();
+    for (int32_t id = 0; id < achievements; ++id)
+        if (source.achievementCompleted(id)) put(16, id);
+    flag(RetailSaveFlag::cameraTutorial);
+    flag(RetailSaveFlag::sniperTutorial);
+    return file;
+}
+
+namespace {
+void applyLoadedBlock(int32_t id, const SaveValue& value, RetailSaveTarget& target)
+{
+    const auto integer = [&] { return std::get<int32_t>(value); };
+    const auto loaded = [&] { return target.gameLoaded(); };
+    switch (id) {
+    case -1: case 5: break;   // version and BlockString: read, not applied
+    case 0:
+        if (loaded() && target.findScript(integer())) target.completeScript(integer(), -1);
+        break;
+    case 1:
+        if (loaded()) target.setCash(integer());
+        break;
+    case 2:
+        if (loaded()) {
+            const auto weapon = std::get<SaveWeapon>(value);
+            target.restoreWeapon(weapon.id, weapon.context, weapon.clip, weapon.clipSize, !weapon.locked);
+        }
+        break;
+    case 3:
+        if (loaded()) {
+            const auto ammo = std::get<SaveAmmo>(value);
+            target.setAmmo(ammo.type, ammo.count, ammo.context);
+        }
+        break;
+    case 4:
+        if (loaded()) target.respawnAt(std::get<SavePosition>(value));
+        break;
+    case 6: case 7: case 9: case 10: case 11: case 18: case 19:
+        if (loaded()) target.setFlag(static_cast<RetailSaveFlag>(id), integer() > 0);
+        break;
+    case 8: {
+        // Applied in the menus too. The bound is a signed compare against s_statCount.
+        const auto stat = std::get<SavePair>(value);
+        if (stat.first >= target.statCount()) break;
+        if (stat.first < 0)
+            throw RetailSaveError("Retail save stat ID " + std::to_string(stat.first) + " precedes s_stats.");
+        target.setStat(stat.first, stat.second);
+        break;
+    }
+    case 12:
+        if (loaded()) target.switchContext(integer());
+        break;
+    case 13:
+        if (loaded()) target.limitToWeapon(integer());
+        break;
+    case 14:
+        if (loaded()) target.setPlayerFlag383();   // whatever value was saved
+        break;
+    case 15:
+        if (loaded()) {
+            const auto script = std::get<SavePair>(value);
+            if (target.findScript(script.first)) target.completeScript(script.first, script.second);
+        }
+        break;
+    case 16:
+        target.completeAchievement(integer());   // applied in the menus too
+        break;
+    case 17:
+        // The pair's context is ignored: the value goes to the player's current context.
+        if (loaded()) target.setActiveContextArmor(std::min<int32_t>(std::get<SavePair>(value).second, 200));
+        break;
+    }
+}
+
+void dropCompletedAchievementNotifications(RetailSaveTarget& target)
+{
+    while (target.hasNewCompletedAchievements()) target.popCompletedAchievement();
+}
+}
+
+bool retailLoadAndApply(const SaveBytes& file, RetailSaveTarget& target)
+{
+    if (file.empty()) return false;
+    if (target.gameLoaded()) {
+        target.resetGame();
+        target.lockAllWeapons();
+    }
+    RetailPersistenceReader reader(file);
+    bool result = true;
+    int32_t id, payloadSize;
+    while (result && reader.peekBlock(id, payloadSize)) {
+        const auto type = retailSaveBlockType(id);
+        if (!type)
+            throw RetailSaveError("SaveGame::LoadAndApply does not terminate on block ID " + std::to_string(id) + '.');
+        SaveValue value;
+        int32_t readId;
+        result = reader.readBlock(*type, value, readId);
+        if (result) applyLoadedBlock(id, value, target);
+    }
+    dropCompletedAchievementNotifications(target);
+    return result;
+}
+
+bool applyRetailSaveBlocks(const std::vector<SaveBlock>& blocks, RetailSaveTarget& target)
+{
+    if (target.gameLoaded()) {
+        target.resetGame();
+        target.lockAllWeapons();
+    }
+    for (const auto& block : blocks)
+        if (retailSaveBlockType(block.id)) applyLoadedBlock(block.id, block.value, target);
+    dropCompletedAchievementNotifications(target);
+    return true;
+}
+
+bool sampleAndSaveRetailGame(const ResourceFileSystem& files, RetailSaveSource& source, const char* filename)
+{
+    const auto file = retailSampleAndSave(source);
+    if (!file) return false;
+    files.replaceSaveFile(filename, *file);
+    return true;
+}
+
+bool loadAndApplyRetailGame(const ResourceFileSystem& files, RetailSaveTarget& target, const char* filename)
+{
+    const std::unique_ptr<IFileStream> stream(files.openSavedFile(filename));
+    if (!stream) return false;
+    SaveBytes file(static_cast<size_t>(stream->size()));
+    if (file.size() > maxSaveBytes) throw RetailSaveError("Retail save exceeds the supported size.");
+    stream->seek(0);
+    if (!file.empty() && stream->read(file.data(), file.size()) != file.size())
+        throw RetailSaveError("Could not read the retail save.");
+    return retailLoadAndApply(file, target);
+}
+
+RetailSavedStateTarget::RetailSavedStateTarget(int32_t resetContext) : context(resetContext)
+{
+    if (resetContext < 0 || resetContext > 1) throw std::runtime_error("Invalid save player context.");
+}
+
+void RetailSavedStateTarget::restoreWeapon(int32_t id, int32_t weaponContext, int32_t clip, int32_t clipSize,
+                                           bool unlock)
+{
+    // lockAllWeapons ran first, so a weapon unlocked by an earlier block stays unlocked.
+    const auto key = std::make_pair(weaponContext, id);
+    const auto previous = state.weapons.find(key);
+    const bool locked = !unlock && (previous == state.weapons.end() || previous->second.locked);
+    state.weapons.insert_or_assign(key, SaveWeapon{id, clipSize, clip, weaponContext, uint8_t{locked}});
+}
+
+void RetailSavedStateTarget::setFlag(RetailSaveFlag flag, bool value)
+{
+    switch (flag) {
+    case RetailSaveFlag::callContactTutorial: state.callContactTutorial = value; break;
+    case RetailSaveFlag::wantedTutorial: state.wantedTutorial = value; break;
+    case RetailSaveFlag::deathCutscene: state.deathCutscene = value; break;
+    case RetailSaveFlag::bustedCutscene: state.bustedCutscene = value; break;
+    case RetailSaveFlag::failedMissionCutscene: state.failedMissionCutscene = value; break;
+    case RetailSaveFlag::cameraTutorial: state.cameraTutorial = value; break;
+    case RetailSaveFlag::sniperTutorial: state.sniperTutorial = value; break;
+    }
+}
+
+int32_t RetailSavedStateTarget::statCount()
+{
+    // No catalog: every non-negative stat ID is recorded.
+    return std::numeric_limits<int32_t>::max();
+}
+
+void RetailSavedStateTarget::switchContext(int32_t value)
+{
+    if (value < 0 || value > 1) throw std::runtime_error("Invalid save player context.");
+    context = value;
+    state.context = value;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Preferences.cpp
+
+SaveBytes retailPreferencesSampleAndSave(RetailPreferencesSource& source)
+{
+    const auto percent = [](float volume) {
+        // (int)(100.0f * volume): __aeabi_fmul then __aeabi_f2iz (truncation).
+        const float scaled = 100.0f * volume;
+        if (!(scaled > -2147483648.0f && scaled < 2147483648.0f))
+            throw RetailSaveError("Retail preference volume is outside the int range.");
+        return static_cast<int32_t>(scaled);
+    };
+    SaveBytes file;
+    writeRetailBlock(file, -1, int32_t{windowsOpeningCheckpointVersion});
+    writeRetailBlock(file, 0, source.steeringMode());
+    writeRetailBlock(file, 1, source.throttleMode());
+    writeRetailBlock(file, 2, source.languagePack());
+    writeRetailBlock(file, 3, int32_t{source.scriptFlag4e()});
+    writeRetailBlock(file, 4, percent(source.effectsVolume()));
+    writeRetailBlock(file, 5, percent(source.musicVolume()));
+    writeRetailBlock(file, 6, source.orientation());
+    return file;
+}
+
+bool retailPreferencesLoadAndApply(const SaveBytes& file, RetailPreferencesTarget& target)
+{
+    if (file.empty()) return false;
+    RetailPersistenceReader reader(file);
+    const auto read = [&](int32_t& value) {
+        SaveValue block;
+        int32_t id;
+        const bool ok = reader.readBlock(RetailBlockType::integer, block, id);
+        value = std::get<int32_t>(block);
+        return ok;
+    };
+    // (float)((double)(float)percent * 0.01)
+    const auto volume = [](int32_t percent) {
+        return static_cast<float>(static_cast<double>(static_cast<float>(percent)) * 0.01);
+    };
+    const auto languagePack = [&](int32_t value) {
+        const auto pack = static_cast<uint32_t>(value);
+        target.loadPack(pack);
+        target.switchPack(pack);
+        target.enableAsianFont(value == 5);
+        target.preloadGlyphs(true);
+    };
+    bool result = true;
+    int32_t id, payloadSize, value;
+    while (result && reader.peekBlock(id, payloadSize)) {
+        switch (id) {
+        case -1: result = read(value); break;
+        case 0:
+            if ((result = read(value))) target.setSteeringMode(value);
+            break;
+        case 1:
+            if (read(value)) target.setThrottleMode(value);
+            // The throttle case falls into the language case, whatever its read returned.
+            [[fallthrough]];
+        case 2:
+            if ((result = read(value))) languagePack(value);
+            break;
+        case 3:
+            if ((result = read(value))) target.setScriptFlag4e(value != 0);
+            break;
+        case 4:
+            if ((result = read(value))) target.setSfxVolume(volume(value));
+            break;
+        case 5:
+            if ((result = read(value))) target.setMusicVolume(volume(value));
+            break;
+        case 6:
+            if ((result = read(value))) target.setOrientation(value);
+            break;
+        default:
+            throw RetailSaveError("Preferences::LoadAndApply does not terminate on block ID " + std::to_string(id) + '.');
+        }
+    }
+    return result;
+}
+
+int32_t retailPreferencesOrientation(const SaveBytes& file)
+{
+    if (file.empty()) return -1;
+    RetailPersistenceReader reader(file);
+    // Eight BlockInt reads whatever they return; the ID and value of a short read are zero-filled.
+    for (int i = 0; i < 8; ++i) {
+        SaveValue block;
+        int32_t id;
+        reader.readBlock(RetailBlockType::integer, block, id);
+        if (id == 6) return std::get<int32_t>(block);
+    }
+    return -1;
 }

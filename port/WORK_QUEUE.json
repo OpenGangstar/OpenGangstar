@@ -5386,13 +5386,19 @@
       ],
       "blockers": [],
       "baseline": "69c8d74",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-127/OG-127-full.patch (base 69c8d74)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (140/140); root Release+Debug 98/98, 0 warnings/errors; smoke exit0 in fresh temp save dir; user saves untouched. Fixtures digests/counts only.",
+        "evidence": "SampleAndSave 160 states, LoadAndApply 145+13 fixtures (incl shipped Gangstar2.sav), SeekBlock 725, Preferences 60+60+6, all matching unicorn; shipped save round-trips byte-identical.",
+        "limitations": "Original infinite loop on unknown block id, negative stat id, >=1MiB strings, invalid SeekBlock, out-of-range volumes throw RetailSaveError; FileStream modelled; production mission binding pending (OG-149); writing replaces Gangstar2.sav in the save dir as original."
+      }
     },
     {
       "id": "OG-128",

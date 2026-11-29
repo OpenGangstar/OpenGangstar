@@ -889,3 +889,18 @@ if(BUILD_TESTING)
         add_test(NAME retail_menu_assets COMMAND retail_menu_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+
+# OG-127 original SaveGame/Persistence/Preferences against original execution (digests in
+# tests/retail_save_oracle.inc), plus the shipped Gangstar2.sav through the existing save test.
+if(BUILD_TESTING)
+    add_executable(retail_save_original_test tests/retail_save_original.cpp)
+    target_link_libraries(retail_save_original_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_save_original_test PRIVATE /bigobj)
+    endif()
+    add_test(NAME retail_save_original COMMAND retail_save_original_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_save_original_assets COMMAND retail_save_original_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+        add_test(NAME retail_save_assets COMMAND retail_save_test "${OPENGANGSTAR_RETAIL_ASSETS}/Gangstar2.sav")
+    endif()
+endif()

@@ -140,19 +140,48 @@ void RetailAchievementState::reset()
     notifications.clear();
 }
 
+namespace {
+// SaveGame::LoadAndApply with GSLoading::isGameLoaded false: only the stat (8) and achievement
+// (16) blocks reach the AchievementManager.
+class AchievementRestoreTarget final : public RetailSaveTarget {
+public:
+    AchievementRestoreTarget(RetailAchievementState& state, size_t stats, size_t achievements)
+        : state(state), stats(stats), achievements(achievements) {}
+    bool gameLoaded() override { return false; }
+    void resetGame() override {}
+    void lockAllWeapons() override {}
+    bool findScript(int32_t) override { return false; }
+    void completeScript(int32_t, int32_t) override {}
+    void setCash(int32_t) override {}
+    void restoreWeapon(int32_t, int32_t, int32_t, int32_t, bool) override {}
+    void setAmmo(int32_t, int32_t, int32_t) override {}
+    void respawnAt(const SavePosition&) override {}
+    void setFlag(RetailSaveFlag, bool) override {}
+    int32_t statCount() override { return static_cast<int32_t>(std::min<size_t>(stats, std::numeric_limits<int32_t>::max())); }
+    void setStat(int32_t id, int32_t value) override { state.setStat(static_cast<size_t>(id), value); }
+    void completeAchievement(int32_t id) override
+    {
+        // The original indexes its achievement table unchecked; IDs outside it are ignored here.
+        if (id >= 0 && static_cast<size_t>(id) < achievements) state.complete(static_cast<size_t>(id));
+    }
+    void switchContext(int32_t) override {}
+    void limitToWeapon(int32_t) override {}
+    void setPlayerFlag383() override {}
+    void setActiveContextArmor(int32_t) override {}
+    bool hasNewCompletedAchievements() override { return !state.takeNotifications().empty(); }
+    void popCompletedAchievement() override {}
+
+private:
+    RetailAchievementState& state;
+    size_t stats, achievements;
+};
+}
+
 void RetailAchievementState::restore(const std::vector<SaveBlock>& blocks)
 {
     reset();
-    for (const auto& block : blocks) {
-        if (block.id == 8) {
-            const auto update = std::get<SavePair>(block.value);
-            if (update.first >= 0 && static_cast<size_t>(update.first) < stats.size())
-                setStat(update.first, update.second);
-        } else if (block.id == 16) {
-            const auto id = std::get<int32_t>(block.value);
-            if (id >= 0 && static_cast<size_t>(id) < achievementComplete.size()) complete(id);
-        }
-    }
+    AchievementRestoreTarget target(*this, stats.size(), achievementComplete.size());
+    applyRetailSaveBlocks(blocks, target);
     notifications.clear();
 }
 

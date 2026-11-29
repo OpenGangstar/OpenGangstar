@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -82,3 +83,218 @@ void writeRetailSave(const ResourceFileSystem& files, const RetailSavedState& st
                      int32_t version, int32_t resetContext);
 void writeWindowsOpeningCheckpoint(const ResourceFileSystem& files, const RetailSavedState& state);
 std::optional<RetailSavedState> readWindowsOpeningCheckpoint(const ResourceFileSystem& files);
+
+// ---------------------------------------------------------------------------------------------
+// Original SaveGame / Persistence / Preferences (OG-127). See SAVES.md.
+
+class RetailSaveError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// The tutorial and cutscene booleans, by the block ID that stores each one.
+enum class RetailSaveFlag : int32_t {
+    callContactTutorial = 6,    // Checkpoint::s_bTutoCallContact
+    wantedTutorial = 7,         // WantedLevelManager::s_bTutoWantedLevel
+    deathCutscene = 9,          // GSFailure::s_bCutsceneDie
+    bustedCutscene = 10,        // GSFailure::s_bCutsceneBusted
+    failedMissionCutscene = 11, // GSFailure::s_bCutsceneMissionFailed
+    cameraTutorial = 18,        // CControlManager::s_cameraTutorial
+    sniperTutorial = 19,        // CControlManager::s_sniperTutorial
+};
+inline constexpr std::array<RetailSaveFlag, 7> retailSaveFlags{
+    RetailSaveFlag::callContactTutorial, RetailSaveFlag::wantedTutorial, RetailSaveFlag::deathCutscene,
+    RetailSaveFlag::bustedCutscene, RetailSaveFlag::failedMissionCutscene, RetailSaveFlag::cameraTutorial,
+    RetailSaveFlag::sniperTutorial};
+
+struct RetailSaveWeaponState {
+    bool locked = true;   // Weapon::isLocked 0x330379
+    int32_t clip = 0;     // Weapon::getClip 0x330361
+    int32_t clipSize = 0; // Weapon::getClipSize 0x33035d
+};
+
+// Everything SaveGame::SampleAndSave 0x344821 reads, in its order of first use. Weapons and ammo
+// belong to the combat code, which has no native WeaponManager yet: the host supplies them.
+class RetailSaveSource {
+public:
+    virtual ~RetailSaveSource() = default;
+    virtual bool gameLoaded() = 0;                       // GSLoading::isGameLoaded 0x2e2b19
+    virtual int32_t scriptCount() = 0;                   // ScriptManager +0x08
+    // findScript(id) 0x33d021 is non-null, Script::getParent is null and getState != 0:
+    // the script's context (Script +0x38). Otherwise nullopt.
+    virtual std::optional<int32_t> savedScript(int32_t id) = 0;
+    virtual int32_t cash() = 0;                          // PlayerTest +0x1a4
+    virtual int32_t ammo(int32_t type, int32_t context) = 0; // WeaponManager::getAmmo 0x331409
+    // WeaponManager::getWeaponInList 0x3314d5, then isLocked, getClip and getClipSize.
+    virtual RetailSaveWeaponState weapon(int32_t id, int32_t context) = 0;
+    virtual int32_t contextArmor(int32_t context) = 0;   // PlayerTest +0x1fc[context]
+    virtual SavePosition position() = 0;                 // PlayerTest +4 vtable +0x30 (GetPosition)
+    virtual bool flag(RetailSaveFlag flag) = 0;
+    virtual int32_t statCount() = 0;                     // AchievementManager::s_statCount
+    virtual int32_t stat(int32_t id) = 0;                // s_stats[id].getValue 0x344d8d
+    virtual int32_t achievementCount() = 0;              // AchievementManager::s_achievementCount
+    virtual bool achievementCompleted(int32_t id) = 0;   // getAchievementFromID(id) +0x14 bit 1
+    virtual int32_t context() = 0;                       // PlayerTest +0x1ac
+    virtual int32_t weaponLimit() = 0;                   // WeaponManager::getWeaponLimitedTo(-1) 0x3311d1
+    virtual uint8_t playerFlag383() = 0;                 // PlayerTest +0x17f (byte)
+};
+
+// Everything SaveGame::LoadAndApply 0x34425d calls, in its order of first use.
+class RetailSaveTarget {
+public:
+    virtual ~RetailSaveTarget() = default;
+    virtual bool gameLoaded() = 0;                       // GSLoading::isGameLoaded 0x2e2b19
+    virtual void resetGame() = 0;                        // ScriptManager::resetGame(true, -1) 0x33ed95
+    virtual void lockAllWeapons() = 0;                   // WeaponManager::lockAllWeapons 0x3319a1
+    virtual bool findScript(int32_t id) = 0;             // ScriptManager::findScript 0x33d021 != null
+    virtual void completeScript(int32_t id, int32_t context) = 0; // Script::setState(2, context) 0x33922d
+    virtual void setCash(int32_t cash) = 0;              // PlayerTest::setCash 0x300ded
+    // getWeaponInList(id, context) 0x3314d5; setClip 0x330385; setClipSize 0x330381;
+    // unlock 0x330835 when the saved weapon is not locked.
+    virtual void restoreWeapon(int32_t id, int32_t context, int32_t clip, int32_t clipSize, bool unlock) = 0;
+    virtual void setAmmo(int32_t type, int32_t count, int32_t context) = 0; // WeaponManager::setAmmo 0x33161d
+    virtual void respawnAt(const SavePosition& position) = 0; // SetPosition (+4 vtable +0x40), Respawn 0x3049e5
+    virtual void setFlag(RetailSaveFlag flag, bool value) = 0;
+    virtual int32_t statCount() = 0;                     // AchievementManager::s_statCount
+    virtual void setStat(int32_t id, int32_t value) = 0; // s_stats[id].value = value; updateStat(id) 0x3457d9
+    virtual void completeAchievement(int32_t id) = 0;    // AchievementManager::completeAchievement 0x345255
+    virtual void switchContext(int32_t context) = 0;     // PlayerTest::switchContext(context, false) 0x301a75
+    virtual void limitToWeapon(int32_t id) = 0;          // WeaponManager::limitToWeapon(id, -1) 0x331495
+    virtual void setPlayerFlag383() = 0;                 // PlayerTest +0x17f = 1
+    virtual void setActiveContextArmor(int32_t value) = 0; // PlayerTest +0x1fc[+0x1ac] = value (clamped)
+    virtual bool hasNewCompletedAchievements() = 0;      // 0x34505d
+    virtual void popCompletedAchievement() = 0;          // 0x345c1d
+};
+
+// The Persistence/SaveGame block classes. The reader picks one from the block ID, never from the
+// payload size field.
+enum class RetailBlockType {
+    integer,  // Persistence::BlockInt (Size 12)
+    pair,     // Persistence::BlockIntPair (Size 16)
+    text,     // Persistence::BlockString (Size 12 + length)
+    position, // SaveGame::BlockV3D (Size 20)
+    ammo,     // SaveGame::BlockAmmo (Size 20)
+    weapon,   // SaveGame::BlockWeapon (Size 25)
+};
+// The class SaveGame::LoadAndApply reads for a block ID; nullopt outside -1..19.
+std::optional<RetailBlockType> retailSaveBlockType(int32_t id);
+
+// Persistence over an opened file image. The FileStream reads like fread (a short read at the end
+// of the file advances to the end) and Persistence compares the bytes consumed with Block::Size.
+class RetailPersistenceReader {
+public:
+    // BlockString lengths from this size on are refused: the original allocates length + 1
+    // bytes and stores text[length], which the port does not reproduce.
+    static constexpr int32_t stringLimit = 1 << 20;
+    explicit RetailPersistenceReader(const SaveBytes& bytes) : bytes(bytes) {}
+    size_t tell() const { return offset; }
+    // Persistence::PeekBlock 0x343309: reads a block header and seeks back.
+    bool peekBlock(int32_t& id, int32_t& payloadSize);
+    // Persistence::ReadBlock 0x343559. value and id receive what was read even when it fails
+    // (DataStream::ReadInt zero-fills a short read).
+    bool readBlock(RetailBlockType type, SaveValue& value, int32_t& id);
+    // Persistence::SeekBlock 0x34365d.
+    bool seekBlock(int32_t id);
+
+private:
+    uint32_t readWord();
+    size_t take(size_t count);
+    const SaveBytes& bytes;
+    size_t offset = 0;
+};
+
+// Persistence::WriteBlock 0x3434ed with the Block::Write of the value's block class: ID, then
+// Size() - 8, then the fields (BlockWeapon writes ID, clipSize, clip, context, locked).
+void writeRetailBlock(SaveBytes& file, int32_t id, const SaveValue& value);
+
+// SaveGame::SampleAndSave 0x344821: nullopt when no game is loaded (nothing is written).
+std::optional<SaveBytes> retailSampleAndSave(RetailSaveSource& source);
+// SaveGame::LoadAndApply 0x34425d over an opened file. Throws RetailSaveError where the original
+// does not terminate (a block ID outside -1..19) or writes before s_stats (a negative stat ID).
+bool retailLoadAndApply(const SaveBytes& file, RetailSaveTarget& target);
+// The same dispatch over already decoded blocks (restoreRetailSavedState and the achievement
+// restore). Blocks outside -1..19 are skipped here instead.
+bool applyRetailSaveBlocks(const std::vector<SaveBlock>& blocks, RetailSaveTarget& target);
+
+// SaveGame::GetDefaultFilename is <save path>Gangstar2.sav. These write and read it in the
+// ResourceFileSystem save directory, never in the retail data directory.
+bool sampleAndSaveRetailGame(const ResourceFileSystem& files, RetailSaveSource& source,
+                             const char* filename = retailSaveFilename);
+bool loadAndApplyRetailGame(const ResourceFileSystem& files, RetailSaveTarget& target,
+                            const char* filename = retailSaveFilename);
+
+// RetailSaveTarget into a RetailSavedState: the reset-then-restore model of restoreRetailSavedState.
+class RetailSavedStateTarget final : public RetailSaveTarget {
+public:
+    explicit RetailSavedStateTarget(int32_t resetContext);
+    RetailSavedState state;
+    bool gameLoaded() override { return true; }
+    void resetGame() override {}
+    void lockAllWeapons() override {}
+    bool findScript(int32_t) override { return true; }
+    void completeScript(int32_t id, int32_t context) override { state.completedScripts.push_back({id, context}); }
+    void setCash(int32_t cash) override { state.cash = cash; }
+    void restoreWeapon(int32_t id, int32_t context, int32_t clip, int32_t clipSize, bool unlock) override;
+    void setAmmo(int32_t type, int32_t count, int32_t context) override { state.ammo[{context, type}] = count; }
+    void respawnAt(const SavePosition& position) override { state.position = position; }
+    void setFlag(RetailSaveFlag flag, bool value) override;
+    int32_t statCount() override;
+    void setStat(int32_t id, int32_t value) override { state.statUpdates.push_back({id, value}); }
+    void completeAchievement(int32_t id) override { state.completedAchievements.push_back(id); }
+    void switchContext(int32_t context) override;
+    void limitToWeapon(int32_t id) override { state.weaponLimit = id; }
+    void setPlayerFlag383() override { state.playerFlag383 = true; }
+    void setActiveContextArmor(int32_t value) override { state.armor[context] = value; }
+    bool hasNewCompletedAchievements() override { return false; }
+    void popCompletedAchievement() override {}
+
+private:
+    int32_t context;
+};
+
+// Mission.cpp binding: RetailMissionHost::sampleAndSave is
+// "SaveGame game; game.SampleAndSave(SaveGame::GetDefaultFilename())".
+class RetailSaveGame {
+public:
+    RetailSaveGame(const ResourceFileSystem& files, RetailSaveSource& source) : files(files), source(source) {}
+    bool sampleAndSave() { return sampleAndSaveRetailGame(files, source); }
+
+private:
+    const ResourceFileSystem& files;
+    RetailSaveSource& source;
+};
+
+// Preferences.cpp (Gangstar2.preferences): SampleAndSave 0x3438e5, LoadAndApply 0x343a39,
+// GetOrientation 0x343835.
+class RetailPreferencesSource {
+public:
+    virtual ~RetailPreferencesSource() = default;
+    virtual int32_t steeringMode() = 0;   // CHudManager +0x18
+    virtual int32_t throttleMode() = 0;   // CHudManager +0x1c
+    virtual int32_t languagePack() = 0;   // StringManager +0x04
+    virtual uint8_t scriptFlag4e() = 0;   // ScriptManager +0x4e (byte)
+    virtual float effectsVolume() = 0;    // SoundManager +0x60
+    virtual float musicVolume() = 0;      // SoundManager +0x5c
+    virtual int32_t orientation() = 0;    // Menus::OptionGameSettings::GetOrientation 0x2e7355
+};
+
+class RetailPreferencesTarget {
+public:
+    virtual ~RetailPreferencesTarget() = default;
+    virtual void setSteeringMode(int32_t mode) = 0;  // CHudManager::setSteeringMode 0x2ebd29
+    virtual void setThrottleMode(int32_t mode) = 0;  // CHudManager::setThrottleMode 0x2ebc9d
+    virtual void loadPack(uint32_t pack) = 0;        // StringManager::loadPack 0x34bb9d
+    virtual void switchPack(uint32_t pack) = 0;      // StringManager::switchPack 0x34b315
+    virtual void enableAsianFont(bool enabled) = 0;  // MenuManager::enableAsianFont 0x2e3f61
+    virtual void preloadGlyphs(bool all) = 0;        // MenuManager::preloadGlyphs 0x2e5e4d
+    virtual void setScriptFlag4e(bool value) = 0;    // ScriptManager +0x4e
+    virtual void setSfxVolume(float volume) = 0;     // SoundManager::setSfxVolume 0x352bbd
+    virtual void setMusicVolume(float volume) = 0;   // SoundManager::setMusicVolume 0x352d29
+    virtual void setOrientation(int32_t value) = 0;  // Menus::OptionGameSettings::SetOrientation 0x2e7611
+};
+
+SaveBytes retailPreferencesSampleAndSave(RetailPreferencesSource& source);
+bool retailPreferencesLoadAndApply(const SaveBytes& file, RetailPreferencesTarget& target);
+// Preferences::GetOrientation over an opened file: -1 for an empty file or when none of its first
+// eight BlockInt reads has ID 6.
+int32_t retailPreferencesOrientation(const SaveBytes& file);
