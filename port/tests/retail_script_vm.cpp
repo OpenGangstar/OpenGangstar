@@ -1,0 +1,1304 @@
+// OG-114 Script VM tests. Expected sequences marked "oracle" were produced by
+// executing the original ARM Script::execute/nextCommand/executeCommand/setState
+// and ScriptManager::freezeRunningScripts/unlockFrozenScripts from the retail
+// libsanangeles.so under unicorn (see SCRIPT_VM.md, Evidence).
+#include "retail_script_vm.h"
+#include "filesystem.h"
+
+#include <cstring>
+#include <iostream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+void require(bool value, const std::string& message)
+{
+    if (!value) throw std::runtime_error(message);
+}
+
+using Object = RetailScriptObject;
+
+class RecordingHost final : public RetailScriptHost {
+public:
+    std::vector<std::string> log;
+    std::map<Object, std::string> labels;
+    Object playerObject = 1;
+    int32_t currentContext = 0, carState = 0, mission = 0, cinematic = 0, wanted = 0, lastObjective = -1;
+    uint32_t playerFlagsValue = 0;
+    bool pressed = false, autoCreate = false, zeroWorld = false;
+    int32_t defaultCategory = 0;
+    std::map<std::string, Object> names;
+    std::vector<Object> objectsInOrder;
+    std::map<Object, int32_t> categories, metatypes, factions, aiStates, pathSizes, waypoints, radii;
+    std::map<Object, uint32_t> moveFlags, npcFlagValues, levelFlags, vehicleFlagValues, npcCategories;
+    std::map<Object, float> speeds;
+    std::map<Object, RetailScriptVec3> positions;
+    std::map<Object, Object> vehicles, npcPaths;
+    std::map<Object, std::string> objectNames;
+    std::set<Object> enabled, dead, photographed, visible;
+    std::map<int32_t, int32_t> texts;
+
+    Object add(const std::string& name, int32_t category = 0)
+    {
+        const Object object = 100 + objectsInOrder.size();
+        names[name] = object;
+        labels[object] = name;
+        categories[object] = category;
+        objectsInOrder.push_back(object);
+        return object;
+    }
+    RecordingHost() { labels[playerObject] = "Player"; }
+    size_t count(const std::string& prefix) const
+    {
+        size_t n = 0;
+        for (const auto& entry : log) n += entry.rfind(prefix, 0) == 0;
+        return n;
+    }
+
+private:
+    template<class Map, class Key>
+    static typename Map::mapped_type value(const Map& map, const Key& key, typename Map::mapped_type fallback = {})
+    {
+        const auto it = map.find(key);
+        return it == map.end() ? fallback : it->second;
+    }
+    void put(std::ostringstream& out, Object v) const
+    {
+        const auto it = labels.find(v);
+        if (it != labels.end()) out << it->second; else out << v;
+    }
+    void put(std::ostringstream& out, int32_t v) const { out << v; }
+    void put(std::ostringstream& out, uint32_t v) const { out << v; }
+    void put(std::ostringstream& out, uint16_t v) const { out << v; }
+    void put(std::ostringstream& out, uint8_t v) const { out << static_cast<int>(v); }
+    void put(std::ostringstream& out, bool v) const { out << (v ? "true" : "false"); }
+    void put(std::ostringstream& out, float v) const { out << v; }
+    void put(std::ostringstream& out, const std::string& v) const { out << v; }
+    void put(std::ostringstream& out, int32_t* v) const { out << (v ? "ptr" : "null"); }
+    void put(std::ostringstream& out, const RetailScriptVec3& v) const { out << v.x << '/' << v.y << '/' << v.z; }
+    void put(std::ostringstream& out, const RetailScriptQuaternion&) const { out << "quat"; }
+    void put(std::ostringstream& out, const RetailScriptCondition& c) const
+    {
+        out << static_cast<int>(c.kind) << '/';
+        put(out, c.target);
+        out << '/' << c.first << '/' << c.second;
+    }
+    template<class... A> void record(const char* name, const A&... args)
+    {
+        std::ostringstream out;
+        out << name;
+        ((out << ' ', put(out, args)), ...);
+        log.push_back(out.str());
+    }
+
+public:
+    RetailScriptObject player() override
+    {
+        record("player");
+        return playerObject;
+    }
+    RetailScriptObject gameObjectByName(const std::string& name, bool respawnDead) override
+    {
+        record("gameObjectByName", name, respawnDead);
+        auto it = names.find(name); if (it == names.end() && autoCreate) return add(name, defaultCategory); return it == names.end() ? 0 : it->second;
+    }
+    std::vector<RetailScriptObject> gameObjects() override
+    {
+        record("gameObjects");
+        return objectsInOrder;
+    }
+    int32_t objectCategory(RetailScriptObject object) override
+    {
+        record("objectCategory", object);
+        return value(categories, object, defaultCategory);
+    }
+    std::optional<std::string> objectName(RetailScriptObject object) override
+    {
+        record("objectName", object);
+        auto it = objectNames.find(object); if (it == objectNames.end()) return std::nullopt; return it->second;
+    }
+    bool isEnabled(RetailScriptObject object) override
+    {
+        record("isEnabled", object);
+        return enabled.count(object) != 0;
+    }
+    void enable(RetailScriptObject object) override
+    {
+        record("enable", object);
+        if (!zeroWorld) enabled.insert(object);
+    }
+    void disable(RetailScriptObject object) override
+    {
+        record("disable", object);
+        if (!zeroWorld) enabled.erase(object);
+    }
+    bool isDead(RetailScriptObject object) override
+    {
+        record("isDead", object);
+        return dead.count(object) != 0;
+    }
+    void showHighlight(RetailScriptObject object, int32_t id) override
+    {
+        record("showHighlight", object, id);
+    }
+    bool isPhotographed(RetailScriptObject object) override
+    {
+        record("isPhotographed", object);
+        return photographed.count(object) != 0;
+    }
+    int32_t metatype(RetailScriptObject object) override
+    {
+        record("metatype", object);
+        return value(metatypes, object);
+    }
+    void stop(RetailScriptObject object) override
+    {
+        record("stop", object);
+    }
+    float speed(RetailScriptObject object) override
+    {
+        record("speed", object);
+        return value(speeds, object);
+    }
+    RetailScriptVec3 position(RetailScriptObject object) override
+    {
+        record("position", object);
+        return value(positions, object);
+    }
+    RetailScriptQuaternion rotation(RetailScriptObject object) override
+    {
+        record("rotation", object);
+        return {};
+    }
+    void setPosition(RetailScriptObject object, const RetailScriptVec3& value) override
+    {
+        record("setPosition", object, value);
+    }
+    void setRotation(RetailScriptObject object, const RetailScriptQuaternion& value) override
+    {
+        record("setRotation", object, value);
+    }
+    RetailScriptVec3 front(RetailScriptObject object) override
+    {
+        record("front", object);
+        return {};
+    }
+    uint16_t materialId(RetailScriptObject object) override
+    {
+        record("materialId", object);
+        return {};
+    }
+    uint16_t triangleId(RetailScriptObject object) override
+    {
+        record("triangleId", object);
+        return {};
+    }
+    void initPhysics(RetailScriptObject object, uint16_t material, uint16_t triangle, const RetailScriptVec3& position) override
+    {
+        record("initPhysics", object, material, triangle, position);
+    }
+    bool sceneNodeVisible(RetailScriptObject object) override
+    {
+        record("sceneNodeVisible", object);
+        return visible.count(object) != 0;
+    }
+    uint32_t objectFlags(RetailScriptObject object) override
+    {
+        record("objectFlags", object);
+        return value(levelFlags, object);
+    }
+    void setObjectFlags(RetailScriptObject object, uint32_t flags) override
+    {
+        record("setObjectFlags", object, flags);
+        levelFlags[object] = flags;
+    }
+    void setAnimation(RetailScriptObject object, const std::string& name, int32_t speed, bool a, bool b, bool c) override
+    {
+        record("setAnimation", object, name, speed, a, b, c);
+    }
+    void setNextAnimation(RetailScriptObject object, const std::string& name, int32_t speed, bool a, bool b, bool c) override
+    {
+        record("setNextAnimation", object, name, speed, a, b, c);
+    }
+    void setNextAnimationIndex(RetailScriptObject object, int32_t id, int32_t speed, bool a, bool b, bool c) override
+    {
+        record("setNextAnimationIndex", object, id, speed, a, b, c);
+    }
+    void setAnimationSpeedMultiplier(RetailScriptObject object, int32_t speed) override
+    {
+        record("setAnimationSpeedMultiplier", object, speed);
+    }
+    RetailScriptObject vehicle(RetailScriptObject character) override
+    {
+        record("vehicle", character);
+        return value(vehicles, character);
+    }
+    uint32_t movementFlags(RetailScriptObject character) override
+    {
+        record("movementFlags", character);
+        return character == playerObject ? playerFlagsValue : value(moveFlags, character);
+    }
+    void walkToLocation(RetailScriptObject character, const RetailScriptVec3& p) override
+    {
+        record("walkToLocation", character, p);
+    }
+    void runToLocation(RetailScriptObject character, const RetailScriptVec3& p) override
+    {
+        record("runToLocation", character, p);
+    }
+    void setTurnDirection(RetailScriptObject character, const RetailScriptVec3& d) override
+    {
+        record("setTurnDirection", character, d);
+    }
+    void startTurn(RetailScriptObject character, float speed) override
+    {
+        record("startTurn", character, speed);
+    }
+    void initInVehicle(RetailScriptObject character, RetailScriptObject vehicle) override
+    {
+        record("initInVehicle", character, vehicle);
+    }
+    void goToVehicle(RetailScriptObject character, RetailScriptObject vehicle, bool a, bool b, bool c, bool d) override
+    {
+        record("goToVehicle", character, vehicle, a, b, c, d);
+    }
+    void getOutOfVehicle(RetailScriptObject character, bool a, bool b) override
+    {
+        record("getOutOfVehicle", character, a, b);
+    }
+    void setFollowTarget(RetailScriptObject character, RetailScriptObject target) override
+    {
+        record("setFollowTarget", character, target);
+    }
+    void setHealth(RetailScriptObject character, int32_t health) override
+    {
+        record("setHealth", character, health);
+    }
+    void setTarget(RetailScriptObject character, RetailScriptObject target) override
+    {
+        record("setTarget", character, target);
+    }
+    uint32_t npcFlags(RetailScriptObject npc) override
+    {
+        record("npcFlags", npc);
+        return value(npcFlagValues, npc);
+    }
+    void setNpcFlags(RetailScriptObject npc, uint32_t flags) override
+    {
+        record("setNpcFlags", npc, flags);
+        npcFlagValues[npc] = flags;
+    }
+    int32_t npcFaction(RetailScriptObject npc) override
+    {
+        record("npcFaction", npc);
+        return value(factions, npc);
+    }
+    void setNpcFaction(RetailScriptObject npc, int32_t faction) override
+    {
+        record("setNpcFaction", npc, faction);
+        factions[npc] = faction;
+    }
+    uint32_t npcCategory(RetailScriptObject npc) override
+    {
+        record("npcCategory", npc);
+        return value(npcCategories, npc);
+    }
+    void setNpcSearchOrigin(RetailScriptObject npc, const RetailScriptVec3& p) override
+    {
+        record("setNpcSearchOrigin", npc, p);
+    }
+    void setNpcChaseVehicle(RetailScriptObject npc, RetailScriptObject vehicle) override
+    {
+        record("setNpcChaseVehicle", npc, vehicle);
+    }
+    void npcSetWeapon(RetailScriptObject npc, int32_t weapon) override
+    {
+        record("npcSetWeapon", npc, weapon);
+    }
+    void npcEquipWeapon(RetailScriptObject npc, bool a, bool b) override
+    {
+        record("npcEquipWeapon", npc, a, b);
+    }
+    void npcSetPath(RetailScriptObject npc, RetailScriptObject path) override
+    {
+        record("npcSetPath", npc, path);
+    }
+    RetailScriptObject npcPath(RetailScriptObject npc) override
+    {
+        record("npcPath", npc);
+        return value(npcPaths, npc);
+    }
+    int32_t npcWaypoint(RetailScriptObject npc) override
+    {
+        record("npcWaypoint", npc);
+        return value(waypoints, npc);
+    }
+    void npcLoopPath(RetailScriptObject npc, bool loop) override
+    {
+        record("npcLoopPath", npc, loop);
+    }
+    void npcTagForKill(RetailScriptObject npc, bool tag) override
+    {
+        record("npcTagForKill", npc, tag);
+    }
+    void npcAttackTarget(RetailScriptObject npc, RetailScriptObject target) override
+    {
+        record("npcAttackTarget", npc, target);
+    }
+    uint32_t vehicleFlags(RetailScriptObject vehicle) override
+    {
+        record("vehicleFlags", vehicle);
+        return value(vehicleFlagValues, vehicle);
+    }
+    void setVehicleFlags(RetailScriptObject vehicle, uint32_t flags) override
+    {
+        record("setVehicleFlags", vehicle, flags);
+        vehicleFlagValues[vehicle] = flags;
+    }
+    void setVehicleAiTarget(RetailScriptObject vehicle, RetailScriptObject target) override
+    {
+        record("setVehicleAiTarget", vehicle, target);
+    }
+    float vehicleCruiseSpeed(RetailScriptObject vehicle) override
+    {
+        record("vehicleCruiseSpeed", vehicle);
+        return {};
+    }
+    void setVehicleTargetSpeed(RetailScriptObject vehicle, float speed) override
+    {
+        record("setVehicleTargetSpeed", vehicle, speed);
+    }
+    int32_t vehicleAiState(RetailScriptObject vehicle) override
+    {
+        record("vehicleAiState", vehicle);
+        return value(aiStates, vehicle, zeroWorld ? 0 : -1);
+    }
+    bool vehicleExploding(RetailScriptObject vehicle) override
+    {
+        record("vehicleExploding", vehicle);
+        return {};
+    }
+    bool vehicleExplosionFinished(RetailScriptObject vehicle) override
+    {
+        record("vehicleExplosionFinished", vehicle);
+        return {};
+    }
+    uint8_t vehicleEventFlags(RetailScriptObject vehicle) override
+    {
+        record("vehicleEventFlags", vehicle);
+        return {};
+    }
+    void setVehicleEventFlags(RetailScriptObject vehicle, uint8_t flags) override
+    {
+        record("setVehicleEventFlags", vehicle, flags);
+    }
+    std::array<bool, 4> vehicleWheelContacts(RetailScriptObject vehicle) override
+    {
+        record("vehicleWheelContacts", vehicle);
+        return {};
+    }
+    float vehicleSkid(RetailScriptObject vehicle) override
+    {
+        record("vehicleSkid", vehicle);
+        return {};
+    }
+    RetailScriptObject vehiclePath(RetailScriptObject vehicle) override
+    {
+        record("vehiclePath", vehicle);
+        return {};
+    }
+    int32_t vehicleWaypoint(RetailScriptObject vehicle) override
+    {
+        record("vehicleWaypoint", vehicle);
+        return {};
+    }
+    void vehicleSetPath(RetailScriptObject vehicle, RetailScriptObject path) override
+    {
+        record("vehicleSetPath", vehicle, path);
+    }
+    void vehicleLoopPath(RetailScriptObject vehicle, bool loop) override
+    {
+        record("vehicleLoopPath", vehicle, loop);
+    }
+    void vehicleTagForKill(RetailScriptObject vehicle, bool tag) override
+    {
+        record("vehicleTagForKill", vehicle, tag);
+    }
+    void vehicleSetSpeed(RetailScriptObject vehicle) override
+    {
+        record("vehicleSetSpeed", vehicle);
+    }
+    void vehicleDriveTo(RetailScriptObject vehicle, const RetailScriptVec3& p, bool flag) override
+    {
+        record("vehicleDriveTo", vehicle, p, flag);
+    }
+    void vehicleExplode(RetailScriptObject vehicle) override
+    {
+        record("vehicleExplode", vehicle);
+    }
+    void vehicleStartDriving(RetailScriptObject vehicle) override
+    {
+        record("vehicleStartDriving", vehicle);
+    }
+    float vehicleHealth(RetailScriptObject vehicle) override
+    {
+        record("vehicleHealth", vehicle);
+        return {};
+    }
+    int32_t pathSize(RetailScriptObject path) override
+    {
+        record("pathSize", path);
+        return value(pathSizes, path);
+    }
+    int32_t checkpointRadius(RetailScriptObject checkpoint) override
+    {
+        record("checkpointRadius", checkpoint);
+        return value(radii, checkpoint);
+    }
+    int32_t checkpointMinimumWanted(RetailScriptObject checkpoint) override
+    {
+        record("checkpointMinimumWanted", checkpoint);
+        return zeroWorld ? 0 : -1;
+    }
+    int32_t checkpointMaximumWanted(RetailScriptObject checkpoint) override
+    {
+        record("checkpointMaximumWanted", checkpoint);
+        return zeroWorld ? 0 : -1;
+    }
+    bool checkpointStopsPlayer(RetailScriptObject checkpoint) override
+    {
+        record("checkpointStopsPlayer", checkpoint);
+        return {};
+    }
+    void shopLock(RetailScriptObject shop) override
+    {
+        record("shopLock", shop);
+    }
+    void shopUnlock(RetailScriptObject shop) override
+    {
+        record("shopUnlock", shop);
+    }
+    void shopTrigger(RetailScriptObject shop, bool value) override
+    {
+        record("shopTrigger", shop, value);
+    }
+    bool shopTriggered(RetailScriptObject shop) override
+    {
+        record("shopTriggered", shop);
+        return false;
+    }
+    RetailScriptObject lockTarget() override
+    {
+        record("lockTarget");
+        return {};
+    }
+    uint32_t playerFlags() override
+    {
+        record("playerFlags");
+        return playerFlagsValue;
+    }
+    void setPlayerFlags(uint32_t flags) override
+    {
+        record("setPlayerFlags", flags);
+        playerFlagsValue = flags;
+    }
+    int32_t playerContext() override
+    {
+        record("playerContext");
+        return currentContext;
+    }
+    void playerAddPhotoTarget(RetailScriptObject target) override
+    {
+        record("playerAddPhotoTarget", target);
+    }
+    void playerAttack(bool flag) override
+    {
+        record("playerAttack", flag);
+    }
+    void setPlayerPendingVehicle(RetailScriptObject vehicle) override
+    {
+        record("setPlayerPendingVehicle", vehicle);
+    }
+    void setPlayerCheckpointObject(RetailScriptObject object) override
+    {
+        record("setPlayerCheckpointObject", object);
+    }
+    int32_t playerCarState() override
+    {
+        record("playerCarState");
+        return carState;
+    }
+    void setPlayerCarState(int32_t state) override
+    {
+        record("setPlayerCarState", state);
+        carState = state;
+    }
+    void playerInitDriving(bool flag) override
+    {
+        record("playerInitDriving", flag);
+    }
+    void playerStopDriving(int32_t carState, bool instant) override
+    {
+        record("playerStopDriving", carState, instant);
+    }
+    void playerFinishedStopDriving() override
+    {
+        record("playerFinishedStopDriving");
+    }
+    void playerSwitchContext(int32_t context, bool flag) override
+    {
+        record("playerSwitchContext", context, flag);
+        currentContext = context;
+    }
+    int32_t playerAmbientSound() override
+    {
+        record("playerAmbientSound");
+        return {};
+    }
+    void aiAddNpc(RetailScriptObject npc, int32_t state) override
+    {
+        record("aiAddNpc", npc, state);
+    }
+    void aiAddVehicle(RetailScriptObject vehicle, int32_t state) override
+    {
+        record("aiAddVehicle", vehicle, state);
+    }
+    void aiRemoveNpc(RetailScriptObject npc) override
+    {
+        record("aiRemoveNpc", npc);
+    }
+    void aiRemoveVehicle(RetailScriptObject vehicle) override
+    {
+        record("aiRemoveVehicle", vehicle);
+    }
+    void setSceneCamera(RetailScriptObject camera) override
+    {
+        record("setSceneCamera", camera);
+    }
+    void cameraEnterMode(int32_t mode, RetailScriptObject target, float seconds, int32_t flag) override
+    {
+        record("cameraEnterMode", mode, target, seconds, flag);
+    }
+    void setTouchScreenInputs(bool enabled) override
+    {
+        record("setTouchScreenInputs", enabled);
+    }
+    void setTextId(int32_t slot, int32_t textId, int32_t* layout) override
+    {
+        record("setTextId", slot, textId, layout);
+        if (zeroWorld) return; texts[slot] = textId; if (layout) *layout = 200;
+    }
+    void setTextString(int32_t slot, const std::string& text) override
+    {
+        record("setTextString", slot, text);
+    }
+    int32_t textId(int32_t slot) override
+    {
+        record("textId", slot);
+        return value(texts, slot, zeroWorld ? 0 : -1);
+    }
+    void showDialogArrow() override
+    {
+        record("showDialogArrow");
+    }
+    void hideDialogArrow() override
+    {
+        record("hideDialogArrow");
+    }
+    int32_t dialogBottomLimit() override
+    {
+        record("dialogBottomLimit");
+        return {};
+    }
+    void setTutorialIds(int32_t title, int32_t text) override
+    {
+        record("setTutorialIds", title, text);
+    }
+    void menuPopTo(const std::string& state, bool a, bool b) override
+    {
+        record("menuPopTo", state, a, b);
+    }
+    void menuPopAll(bool flag) override
+    {
+        record("menuPopAll", flag);
+    }
+    void menuPush(const std::string& state, bool flag) override
+    {
+        record("menuPush", state, flag);
+    }
+    int32_t menuDepth() override
+    {
+        record("menuDepth");
+        return 0;
+    }
+    int32_t menuStateDepth(const std::string& state) override
+    {
+        record("menuStateDepth", state);
+        return 0;
+    }
+    void pushBlockingTutorial() override
+    {
+        record("pushBlockingTutorial");
+    }
+    void screenDimensions(int32_t& width, int32_t& height) override
+    {
+        record("screenDimensions", width, height);
+        if (!zeroWorld) { width = 480; height = 320; }
+    }
+    void hudLimitToWeapon(int32_t weapon) override
+    {
+        record("hudLimitToWeapon", weapon);
+    }
+    void hudSwitchWeapon(int32_t weapon) override
+    {
+        record("hudSwitchWeapon", weapon);
+    }
+    void hudShowSpyGauge(bool show) override
+    {
+        record("hudShowSpyGauge", show);
+    }
+    void hudSetSpyGauge(float fraction) override
+    {
+        record("hudSetSpyGauge", fraction);
+    }
+    void hudBlink(int32_t element) override
+    {
+        record("hudBlink", element);
+    }
+    void hudShow() override
+    {
+        record("hudShow");
+    }
+    void setIntroAnimation(int32_t animation) override
+    {
+        record("setIntroAnimation", animation);
+    }
+    void setDialogCharacterAnimation(int32_t animation) override
+    {
+        record("setDialogCharacterAnimation", animation);
+    }
+    int32_t unlockWeapon(int32_t weapon) override
+    {
+        record("unlockWeapon", weapon);
+        return zeroWorld ? 0 : weapon;
+    }
+    int32_t weaponLimitedTo(int32_t context) override
+    {
+        record("weaponLimitedTo", context);
+        return zeroWorld ? 0 : -1;
+    }
+    void placeItem(int32_t item, const RetailScriptVec3& p) override
+    {
+        record("placeItem", item, p);
+    }
+    void removeAllPlacedItems() override
+    {
+        record("removeAllPlacedItems");
+    }
+    void setFactionAsEnemy(int32_t faction) override
+    {
+        record("setFactionAsEnemy", faction);
+    }
+    void recordEndChapter() override
+    {
+        record("recordEndChapter");
+    }
+    void controlLock() override
+    {
+        record("controlLock");
+    }
+    void controlUnlock() override
+    {
+        record("controlUnlock");
+    }
+    uint32_t lrand48() override
+    {
+        record("lrand48");
+        return 0;
+    }
+    void raiseNpcDespawn(RetailScriptObject npc) override
+    {
+        record("raiseNpcDespawn", npc);
+    }
+    void refreshEvents() override
+    {
+        record("refreshEvents");
+    }
+    void soundStop(int32_t sound, int32_t a, int32_t fadeMs) override
+    {
+        record("soundStop", sound, a, fadeMs);
+    }
+    void setSoundUnknown140(bool value) override
+    {
+        record("setSoundUnknown140", value);
+    }
+    void soundPlayEx(int32_t sound, bool loop, float volume, int32_t fadeMs, bool flag, float pitch) override
+    {
+        record("soundPlayEx", sound, loop, volume, fadeMs, flag, pitch);
+    }
+    void soundPlayPriority(int32_t sound, bool flag) override
+    {
+        record("soundPlayPriority", sound, flag);
+    }
+    int32_t wantedLevel() override
+    {
+        record("wantedLevel");
+        return wanted;
+    }
+    void setWantedLevel(int32_t level) override
+    {
+        record("setWantedLevel", level);
+        wanted = level;
+    }
+    void processWantedLevel() override
+    {
+        record("processWantedLevel");
+    }
+    void storeWantedLevel() override
+    {
+        record("storeWantedLevel");
+    }
+    void resetWantedLevel() override
+    {
+        record("resetWantedLevel");
+    }
+    void lockWantedLevel(int32_t value) override
+    {
+        record("lockWantedLevel", value);
+    }
+    void unlockWantedLevel() override
+    {
+        record("unlockWantedLevel");
+    }
+    void restoreWantedLevel() override
+    {
+        record("restoreWantedLevel");
+    }
+    int32_t raceState() override
+    {
+        record("raceState");
+        return 0;
+    }
+    void raceReset() override
+    {
+        record("raceReset");
+    }
+    bool raceEvaluate() override
+    {
+        record("raceEvaluate");
+        return {};
+    }
+    bool racePlayerWinner() override
+    {
+        record("racePlayerWinner");
+        return {};
+    }
+    void raceReady() override
+    {
+        record("raceReady");
+    }
+    void raceGo() override
+    {
+        record("raceGo");
+    }
+    void raceSetPlayerPath(RetailScriptObject path) override
+    {
+        record("raceSetPlayerPath", path);
+    }
+    void raceAddOpponent(RetailScriptObject vehicle, RetailScriptObject path, float speed) override
+    {
+        record("raceAddOpponent", vehicle, path, speed);
+    }
+    int32_t missionState() override
+    {
+        record("missionState");
+        return mission;
+    }
+    int32_t missionLastObjectiveText() override
+    {
+        record("missionLastObjectiveText");
+        return lastObjective;
+    }
+    void missionUpdate(int32_t elapsed) override
+    {
+        record("missionUpdate", elapsed);
+    }
+    void missionIdle() override
+    {
+        record("missionIdle");
+    }
+    void missionStart(int32_t id, int32_t duration) override
+    {
+        record("missionStart", id, duration);
+    }
+    void missionObjective(int32_t textId, bool silent) override
+    {
+        record("missionObjective", textId, silent);
+        if (!zeroWorld) lastObjective = textId;
+    }
+    void missionMessage(int32_t textId) override
+    {
+        record("missionMessage", textId);
+    }
+    void missionOver() override
+    {
+        record("missionOver");
+    }
+    void missionFail() override
+    {
+        record("missionFail");
+    }
+    void missionClearConditions() override
+    {
+        record("missionClearConditions");
+    }
+    void missionResumeFadeOut() override
+    {
+        record("missionResumeFadeOut");
+    }
+    void missionSkipFadeOut() override
+    {
+        record("missionSkipFadeOut");
+    }
+    void missionRegisterCondition(const RetailScriptCondition& condition) override
+    {
+        record("missionRegisterCondition", condition);
+    }
+    int32_t cinematicState() override
+    {
+        record("cinematicState");
+        return cinematic;
+    }
+    void setManagerState(int32_t state) override
+    {
+        record("setManagerState", state);
+        if (!zeroWorld) cinematic = state;
+    }
+    bool tutorialsEnabled() override
+    {
+        record("tutorialsEnabled");
+        return true;
+    }
+    bool screenPressed() override
+    {
+        record("screenPressed");
+        return pressed;
+    }
+    void moveObject(RetailScriptObject object, RetailScriptObject target) override
+    {
+        record("moveObject", object, target);
+    }
+    void displayOnMinimap(RetailScriptObject object, bool visible, bool flag) override
+    {
+        record("displayOnMinimap", object, visible, flag);
+    }
+    void saveGame() override
+    {
+        record("saveGame");
+    }
+};
+
+RetailScriptCommand cmd(int32_t opcode, std::vector<std::string> strings = {}, std::vector<int32_t> ints = {})
+{
+    // Arguments follow the loadCommand Read order of the opcode schema.
+    const auto* info = findRetailScriptOpcode(opcode);
+    require(info != nullptr, "unknown test opcode");
+    RetailScriptCommand c;
+    c.opcode = opcode;
+    size_t s = 0, i = 0;
+    int argument = 1;
+    for (const char* kind = info->operands; *kind; ++kind, ++argument) {
+        if (*kind == 'S') c.strings[argument] = strings.at(s++);
+        else c.integers[argument] = ints.at(i++);
+    }
+    require(s == strings.size() && i == ints.size(), "test operand count");
+    return c;
+}
+
+using Program = std::vector<std::vector<RetailScriptCommand>>;
+using State = RetailScriptVm::State;
+
+struct Snap {
+    int32_t index, counter, state;
+};
+
+void expectSnap(const RetailScriptVm& vm, uint32_t id, const Snap& want, const std::string& where)
+{
+    const Snap got{vm.commandIndex(id), vm.counter(id), static_cast<int32_t>(vm.state(id))};
+    require(got.index == want.index && got.counter == want.counter && got.state == want.state,
+            where + ": got " + std::to_string(got.index) + "/" + std::to_string(got.counter) + "/" +
+                std::to_string(got.state) + " want " + std::to_string(want.index) + "/" +
+                std::to_string(want.counter) + "/" + std::to_string(want.state));
+}
+
+void testOpcodeTable()
+{
+    const auto& table = retailScriptOpcodes();
+    require(table.size() == 97, "loadCommand constructs 97 opcodes");
+    std::set<int32_t> seen;
+    for (const auto& info : table) {
+        require(seen.insert(info.opcode).second, "duplicate opcode");
+        require(info.branch >= 0x339cb9 && info.branch < 0x339cb9 + 0x315c, "branch outside executeCommand");
+    }
+    require(findRetailScriptOpcode(5)->branch == 0x33b6be, "opcode 5 branch 0x0033b6be (existing citation)");
+    require(findRetailScriptOpcode(64)->branch == findRetailScriptOpcode(105)->branch, "64/105 share a branch");
+    require(findRetailScriptOpcode(4)->branch == 0x339cda && findRetailScriptOpcode(9)->branch == 0x339cda,
+            "4 and 9 take the default branch");
+    for (int32_t op : {10, 11, 14, 19, 20, 27, 28, 30, 31, 40, 50, 51, 54, 58, 59, 75, 78, 92, 93, 94, 95})
+        require(findRetailScriptOpcode(op) == nullptr, "opcode without a loadCommand case");
+}
+
+void testUnboundHost()
+{
+    RetailScriptVm vm({{cmd(57, {}, {10})}});
+    bool threw = false;
+    try { vm.execute(0, 10); } catch (const RetailScriptError&) { threw = true; }
+    require(threw, "unbound host must be a checked error");
+}
+
+void testDecodeSchema()
+{
+    CityScriptProgram program(1);
+    // Opcode 24 MoveTo: two DataStream strings; opcode 10 has no loadCommand case.
+    std::vector<uint8_t> payload = {0, 0, 0, 2, 'A', 0, 0, 0, 0, 3, 'B', 'C', 0, 9, 9};
+    program[0].push_back({24, payload});
+    program[0].push_back({10, {}});
+    program[0].push_back({57, {0xff, 0xff, 0xff, 0xff}});
+    RetailScriptDecodeReport report;
+    const auto decoded = decodeRetailScriptProgram(program, &report);
+    require(report.records == 3 && report.commands == 2 && report.dropped == 1, "unknown opcode dropped");
+    require(report.trailingBytes == 2, "trailing bytes counted");
+    require(decoded[0][0].text(1) == "A" && decoded[0][0].text(2) == "BC", "string operands");
+    require(decoded[0][1].number(1) == -1 && decoded[0][1].sourceIndex == 2, "signed int operand and index");
+    program[0].push_back({57, {0, 0}});
+    bool threw = false;
+    try { decodeRetailScriptProgram(program); } catch (const RetailScriptError&) { threw = true; }
+    require(threw, "truncated payload must fail");
+}
+
+// Oracle: completion tick count of Wait(duration) with a fixed elapsed.
+void testWait()
+{
+    const struct { int32_t duration, elapsed, ticks; } cases[] = {
+        {400, 100, 6}, {0, 100, 2}, {400, 33, 14}, {1, 1, 3}, {0, 0, -1}};
+    for (const auto& c : cases) {
+        RecordingHost host;
+        RetailScriptVm vm({{cmd(57, {}, {c.duration}), cmd(57, {}, {99999})}});
+        vm.bind(&host);
+        vm.setState(0, State::running, RetailScriptVm::anyContext);
+        int32_t ticks = -1;
+        for (int t = 0; t < 40; ++t) {
+            vm.execute(0, c.elapsed);
+            if (vm.commandIndex(0) == 1) { ticks = t + 1; break; }
+        }
+        require(ticks == c.ticks, "Wait(" + std::to_string(c.duration) + ") with elapsed " +
+                std::to_string(c.elapsed) + " took " + std::to_string(ticks));
+    }
+}
+
+std::vector<RetailScriptCommand> script33Slice()
+{
+    return {cmd(25, {"Player", "Marker_Pedro_C3M1_02C"}), cmd(57, {}, {700}),
+            cmd(7, {"cut_gesture_comehere2", "move_idle", "Latisha_00"}), cmd(57, {}, {300}),
+            cmd(56, {}, {0, 3, 0x600f}), cmd(57, {}, {400}), cmd(5, {"Player"}),
+            cmd(24, {"Marker_Pedro_C3M1_02A", "Player"}), cmd(57, {}, {500})};
+}
+
+// Oracle: retail Script 33 commands 42-50 at 100 ms ticks. The player moves
+// (flags240 & 0xfe) until stopTick; the screen is pressed from tick 20.
+std::vector<Snap> runScript33(std::vector<RetailScriptCommand> commands, int stopTick, RecordingHost& host,
+                              std::vector<std::vector<std::string>>* logs = nullptr)
+{
+    host.add("Marker_Pedro_C3M1_02C");
+    host.add("Marker_Pedro_C3M1_02A");
+    host.add("Latisha_00");
+    host.enabled.insert(host.playerObject);
+    RetailScriptVm vm({std::move(commands)});
+    vm.bind(&host);
+    vm.setState(0, State::running, RetailScriptVm::anyContext);
+    host.playerFlagsValue = 2;
+    std::vector<Snap> result;
+    for (int t = 0; t < 40; ++t) {
+        if (t == stopTick) host.playerFlagsValue = 0;
+        host.pressed = t >= 20;
+        host.log.clear();
+        vm.execute(0, 100);
+        if (logs) logs->push_back(host.log);
+        result.push_back({vm.commandIndex(0), vm.counter(0), static_cast<int32_t>(vm.state(0))});
+        if (vm.state(0) == State::locked) break;
+    }
+    return result;
+}
+
+std::vector<Snap> expectedScript33(bool late)
+{
+    std::vector<Snap> e;
+    for (int t = 0; t <= 7; ++t) e.push_back({1, 700 - 100 * t, 2});
+    for (int c : {300, 200, 100, 0}) e.push_back({3, c, 2});
+    e.push_back({4, 0, 2});
+    for (int t = 13; t <= 19; ++t) e.push_back({4, -100, 2});
+    for (int c : {400, 300, 200, 100, 0}) e.push_back({5, c, 2});
+    if (late) for (int t = 25; t <= 29; ++t) e.push_back({6, -1, 2});
+    for (int c : {500, 400, 300, 200, 100, 0}) e.push_back({8, c, 2});
+    e.push_back({0, -1, 0});
+    return e;
+}
+
+void compare(const std::vector<Snap>& got, const std::vector<Snap>& want, const std::string& name)
+{
+    require(got.size() == want.size(), name + ": tick count " + std::to_string(got.size()));
+    for (size_t i = 0; i < got.size(); ++i)
+        require(got[i].index == want[i].index && got[i].counter == want[i].counter && got[i].state == want[i].state,
+                name + ": tick " + std::to_string(i) + " got " + std::to_string(got[i].index) + "/" +
+                    std::to_string(got[i].counter) + "/" + std::to_string(got[i].state));
+}
+
+void testScript33(const std::vector<RetailScriptCommand>& commands, const std::string& name)
+{
+    {
+        RecordingHost host;
+        std::vector<std::vector<std::string>> logs;
+        compare(runScript33(commands, 3, host, &logs), expectedScript33(false), name + " stopped early");
+        // Tick 0 (oracle order): GetFront, setTurnDirection, GetPosition, walkToLocation, refresh.
+        const std::vector<std::string> first = {"player", "gameObjectByName Marker_Pedro_C3M1_02C false",
+            "front Marker_Pedro_C3M1_02C", "setTurnDirection Player -0/-0/-0", "position Marker_Pedro_C3M1_02C",
+            "walkToLocation Player 0/0/0", "refreshEvents"};
+        require(logs[0].size() >= first.size(), name + ": tick 0 log");
+        for (size_t i = 0; i < first.size(); ++i)
+            require(logs[0][i] == first[i], name + ": tick 0 call " + std::to_string(i) + " " + logs[0][i]);
+        // Tick 25: Wait(400) ends, WaitForStop passes and MoveTo runs in the same tick (oracle:
+        // three refreshes, moveObject(Player, Marker_Pedro_C3M1_02A) after both GetPosition calls).
+        size_t refresh = 0, move = 0;
+        for (const auto& entry : logs[25]) {
+            refresh += entry == "refreshEvents";
+            move += entry == "moveObject Player Marker_Pedro_C3M1_02A";
+        }
+        require(refresh == 3 && move == 1, name + ": tick 25 same-timestamp order");
+        require(logs[31].back() == "saveGame", name + ": finalize saves");
+    }
+    {
+        RecordingHost host;
+        compare(runScript33(commands, 30, host), expectedScript33(true), name + " stopped late");
+    }
+}
+
+// Oracle: script 0 plays 2, script 2 plays 1. Parent links persist after
+// finalize, so the chain restarts; update order is script index order.
+void testChildren()
+{
+    RecordingHost host;
+    RetailScriptVm vm({{cmd(1, {}, {2}), cmd(57, {}, {0}), cmd(4)}, {cmd(57, {}, {100})},
+                       {cmd(57, {}, {0}), cmd(1, {}, {1})}});
+    vm.bind(&host);
+    vm.setState(0, State::running, RetailScriptVm::anyContext);
+    const Snap expected[8][3] = {
+        {{1, -1, 3}, {0, -1, 0}, {0, 0, 2}},  {{1, -1, 2}, {0, -1, 2}, {0, -1, 0}},
+        {{1, 0, 2}, {0, 100, 2}, {0, -1, 0}}, {{0, -1, 0}, {0, 0, 2}, {0, -1, 0}},
+        {{0, -1, 0}, {0, -1, 0}, {0, 0, 2}},  {{0, -1, 2}, {0, -1, 2}, {0, -1, 0}},
+        {{1, -1, 3}, {0, 100, 2}, {0, 0, 2}}, {{1, -1, 2}, {0, 0, 2}, {0, -1, 0}}};
+    const size_t saves[8] = {0, 0, 0, 1, 0, 0, 0, 0};
+    for (int t = 0; t < 8; ++t) {
+        host.log.clear();
+        vm.executeRunningScripts(100);
+        for (uint32_t id = 0; id < 3; ++id)
+            expectSnap(vm, id, expected[t][id], "children tick " + std::to_string(t) + " script " + std::to_string(id));
+        require(host.count("saveGame") == saves[t], "children saves tick " + std::to_string(t));
+    }
+    require(vm.parent(1) == 2u && vm.parent(2) == 0u, "parent links persist");
+}
+
+// Oracle: nextCommand(67) from index 0 skips two Waits with elapsed 0.
+void testReachCommand()
+{
+    RecordingHost host;
+    RetailScriptVm vm({{cmd(57, {}, {1000}), cmd(57, {}, {2000}), cmd(67), cmd(57, {}, {5})}});
+    vm.bind(&host);
+    vm.setState(0, State::running, RetailScriptVm::anyContext);
+    require(vm.nextCommand(0, 67), "nextCommand reached opcode 67");
+    expectSnap(vm, 0, {2, -1, 2}, "reach");
+    require(!vm.areBlockingCommandsSkipped() && vm.manager().commandCursor == 0, "cursor restored");
+    require(host.count("refreshEvents") == 2 && host.count("missionUpdate 0") == 1, "reach refresh/update");
+    require(host.log.back() == "missionUpdate 0", "resumeBlockingCommands updates the mission last");
+    // Checkpoints stop the skip while the mission state is 0.
+    RecordingHost h2;
+    RetailScriptVm vm2({{cmd(57, {}, {1000}), cmd(64, {"Checkpoint"}), cmd(67)}});
+    vm2.bind(&h2);
+    vm2.setState(0, State::running, RetailScriptVm::anyContext);
+    require(!vm2.nextCommand(0, 67), "checkpoint blocks reach");
+    expectSnap(vm2, 0, {1, -1, 2}, "reach checkpoint");
+}
+
+// Oracle: freezeRunningScripts(script 0, AnyContext) then unlockFrozenScripts.
+void testFreeze()
+{
+    RecordingHost host;
+    RetailScriptVm vm({{cmd(57, {}, {1000})}, {cmd(57, {}, {1000})}, {cmd(57, {}, {1000})}});
+    vm.bind(&host);
+    vm.setState(0, State::running, RetailScriptVm::anyContext);
+    vm.setState(1, State::running, RetailScriptVm::anyContext);
+    vm.setState(2, State::running, 1); // player context 0: frozen with context 1
+    require(vm.state(2) == State::frozen && vm.context(2) == 1, "context mismatch freezes");
+    vm.freezeRunningScripts(0u, RetailScriptVm::anyContext);
+    require(vm.state(0) == State::running && vm.state(1) == State::frozen && vm.state(2) == State::frozen, "freeze");
+    vm.unlockFrozenScripts();
+    require(vm.state(1) == State::running && vm.state(2) == State::frozen, "unlock same context only");
+}
+
+// Script::rewind 0x003399f1 reverts per-object actions of an interrupted script.
+void testRewindActions()
+{
+    RecordingHost host;
+    const Object npc = host.add("Npc", 5);
+    host.add("Marker");
+    const Object shop = host.add("Shop", 13);
+    host.npcCategories[npc] = 0xffffffffu;
+    RetailScriptVm vm({{cmd(21, {"Marker", "Npc"}), cmd(85, {"Npc"}), cmd(76, {"Shop"}), cmd(80, {}, {3}),
+                        cmd(57, {}, {1000})}});
+    vm.bind(&host);
+    vm.setState(0, State::running, RetailScriptVm::anyContext);
+    vm.execute(0, 10);
+    require(vm.commandIndex(0) == 4 && vm.manager().taggedCount == 1, "actions applied");
+    require(vm.objectActions(0).at(npc) == (1 | 32) && vm.objectActions(0).at(shop) == 8 &&
+            vm.objectActions(0).at(0) == 128, "action bits");
+    require(host.enabled.count(npc) == 1, "Enable enabled the NPC");
+    host.log.clear();
+    vm.rewindRunningScripts();
+    require(host.enabled.count(npc) == 0 && host.count("npcTagForKill Npc false") == 1 &&
+            host.count("shopUnlock Shop") == 1 && host.count("hudLimitToWeapon") == 0, "rewind reverts");
+    require(vm.commandIndex(0) == 0 && vm.objectActions(0).empty() && vm.manager().taggedCount == 0 &&
+            vm.state(0) == State::running, "rewind resets the script");
+    require(host.log.back() == "missionIdle", "rewindRunningScripts idles the mission");
+}
+
+// MissionStart freezes the other running scripts; MissionOver unlocks them.
+void testMissionFreeze()
+{
+    RecordingHost host;
+    RetailScriptVm vm({{cmd(65, {}, {7}), cmd(67)}, {cmd(57, {}, {1000})}});
+    vm.bind(&host);
+    require(vm.missionId(0) == 7, "addCommand records the mission id");
+    vm.setState(0, State::running, RetailScriptVm::anyContext);
+    vm.setState(1, State::running, RetailScriptVm::anyContext);
+    vm.executeRunningScripts(10);
+    require(host.count("missionStart 7 -1") == 1 && vm.state(1) == State::frozen && vm.commandIndex(0) == 0,
+            "MissionStart blocks and freezes");
+    host.mission = 3;
+    vm.executeRunningScripts(10);
+    require(vm.state(1) == State::running && host.count("missionOver") == 1 && vm.state(0) == State::locked,
+            "MissionOver unlocks frozen scripts");
+}
+
+void testRetailScripts(const char* root)
+{
+    ResourceFileSystem files(root);
+    const auto program = loadCityScriptProgram(files);
+    RetailScriptDecodeReport report;
+    const auto scripts = decodeRetailScriptProgram(program, &report);
+    require(report.commands == 12450 && !report.opcodeCounts.count(9) && !report.opcodeCounts.count(32) &&
+            !report.opcodeCounts.count(33) && !report.opcodeCounts.count(98), "retail opcode set");
+    require(report.scripts == 106 && report.dropped == 0 && report.trailingBytes == 0, "retail decode clean");
+    require(report.opcodeCounts.size() == 93 && report.commands == report.records,
+            "retail opcode coverage " + std::to_string(report.opcodeCounts.size()) + " " +
+                std::to_string(report.commands) + "/" + std::to_string(report.records));
+    std::cout << "retail scripts " << report.scripts << " commands " << report.commands << " opcodes "
+              << report.opcodeCounts.size() << " dropped " << report.dropped << '\n';
+    const auto& s33 = scripts.at(33);
+    require(s33.at(47).opcode == 57 && s33.at(47).number(1) == 400, "script 33 command 47 Wait(400)");
+    require(s33.at(48).opcode == 5 && s33.at(48).text(1) == "Player", "script 33 command 48 WaitForStop(Player)");
+    require(s33.at(49).opcode == 24 && s33.at(49).text(1) == "Marker_Pedro_C3M1_02A" &&
+            s33.at(49).text(2) == "Player", "script 33 command 49 MoveTo");
+    testScript33({s33.begin() + 42, s33.begin() + 51}, "retail script 33");
+    RetailScriptVm vm(scripts);
+    RecordingHost host;
+    vm.bind(&host);
+    require(vm.activateStartupScripts() >= 1, "startup script");
+}
+
+// Differential trace mode for the review oracle (og114_trace.py): one opcode in
+// a zero world, with or without skipped blocking commands, with the named
+// objects in one LevelObject::s_type category.
+void traceOne(std::ostream& out, const RetailScriptOpcodeInfo& info, int32_t category, bool skip)
+{
+    RecordingHost host;
+    host.autoCreate = true;
+    host.zeroWorld = true;
+    host.lastObjective = 0;
+    host.defaultCategory = category;
+    host.categories[host.playerObject] = -1; // LevelObject::s_type[0] in the retail image
+    std::vector<std::string> strings;
+    std::vector<int32_t> ints;
+    int argument = 1;
+    for (const char* kind = info.operands; *kind; ++kind, ++argument) {
+        if (*kind == 'S') strings.push_back("Obj" + std::to_string(argument));
+        else ints.push_back(argument == 1 ? 1000 : argument);
+    }
+    if (info.opcode >= 1 && info.opcode <= 3) ints = {1};
+    RetailScriptVm vm({{cmd(info.opcode, strings, ints), cmd(57, {}, {99999})}, {cmd(57, {}, {99999})}});
+    vm.bind(&host);
+    vm.setState(0, State::running, RetailScriptVm::anyContext);
+    if (skip) vm.skipBlockingCommands();
+    host.log.clear();
+    std::string error;
+    try { vm.execute(0, 100); } catch (const std::exception& e) { error = e.what(); }
+    out << info.opcode << '/' << skip;
+    if (category != -1) out << '/' << category;
+    out << ' ' << vm.commandIndex(0) << (error.empty() ? "" : " !");
+    for (const auto& entry : host.log) {
+        const auto name = entry.substr(0, entry.find(' '));
+        out << ' ' << name;
+        if (name == "gameObjectByName" || name == "position") // object operand
+            out << ':' << entry.substr(name.size() + 1, entry.find(' ', name.size() + 1) - name.size() - 1);
+    }
+    out << '\n';
+}
+
+void trace(std::ostream& out)
+{
+    for (const auto& info : retailScriptOpcodes())
+        for (int32_t category : {-1, 1, 3, 5, 13})
+            for (bool skip : {false, true}) traceOne(out, info, category, skip);
+}
+
+// The trace text matched the original-code oracle on all 970 cases
+// (SCRIPT_VM.md, Evidence); its FNV-1a digest locks it against regressions.
+void testTraceDigest()
+{
+    std::ostringstream out;
+    trace(out);
+    uint64_t hash = 0xcbf29ce484222325ull;
+    for (const unsigned char c : out.str()) hash = (hash ^ c) * 0x100000001b3ull;
+    require(hash == 13948938028991603ull, "opcode call-order trace changed (digest " + std::to_string(hash) +
+                                "); re-run the oracle comparison");
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try {
+        if (argc == 2 && std::string(argv[1]) == "--trace") {
+            trace(std::cout);
+            return 0;
+        }
+        testOpcodeTable();
+        testUnboundHost();
+        testDecodeSchema();
+        testWait();
+        testScript33(script33Slice(), "script 33 slice");
+        testChildren();
+        testReachCommand();
+        testFreeze();
+        testRewindActions();
+        testMissionFreeze();
+        testTraceDigest();
+        if (argc == 3 && std::string(argv[1]) == "--assets") testRetailScripts(argv[2]);
+        std::cout << "retail_script_vm ok\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
