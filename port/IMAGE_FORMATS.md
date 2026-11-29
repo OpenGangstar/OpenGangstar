@@ -324,3 +324,55 @@ signature-only format unrecognized. In the retail data, every `.tga` file is
 DDS (consumed in step 1), every `.bmp` is BMP and every `.png` is PNG, so this
 difference changes no retail decode. The audit still reports 98/98 images
 decoded and zero opened-image decode failures.
+
+### Renderer texture loads and decode failure (OG-133)
+
+`prepareCityTextures` in `vulkan.cpp` loads each city texture through
+`loadCityBresTexture` (`city_assets.h`). That function calls
+`openRetailBresImage` with the owning BRES path, so it follows the
+`CResFileManager::updateExternalResources` (`0x2adb90`) order: first
+`getFileDir(bres) + "/" + name`, then the bare name. The owning BRES comes from
+`cityImageOwners`, which `loadScene` fills from every decoded image table. The
+renderer's texture map is keyed by image name, so the first BRES that loaded the
+name is used. On the flat retail data, every owner directory is `.`.
+
+`CTextureManager::getTexture` (`0x2b8664`) returns null in two cases: when no file
+opens, and when a file opens but does not decode. The second case logs `"Could not
+load texture"` at ELL_ERROR (`0x2b8758`). `updateExternalResources` checks only
+for null, so a decode failure on the BRES-directory attempt still leads to the
+plain-name `getTexture` call (`0x2add2a`). If every attempt fails, the image record
+keeps a null texture. Material binding then reaches `CCommonGLDriver::setTexture`
+(`0x2c6df4`), whose null branch (`0x2c6ecc`) calls `glDisable` for that unit.
+Loading continues.
+
+The native code follows the same steps. `readTexture` exceptions are caught for
+each attempt. The renderer logs `Could not load texture <attempt>: <decoder
+message>` for each attempt that failed, followed by `City texture <name> did not
+decode. Stage disabled.` It uploads a neutral texel and sets the stage's
+`enabled = false`, the state that a missing file already produced. The
+missing-file log and behavior are unchanged.
+
+### SImage+12: animated CImageFileList (rejected)
+
+Both copies of the original image loop compare the whole SImage+12 word with
+zero: `updateExternalResources` uses `cmp r3, #0` at `0x2adc30`, and the
+`postLoadProcess` copy does the same at `0x2ae25a`. Any nonzero value, not only
+1, selects the frame-list branch. In that branch, SImage+16 points to a list, and
+`*(list+0xc)` points to a record holding a frame count (+4), a resolved-texture
+array (+0x14) and a name array (+0x20). Each name is resolved with the same
+two-attempt rule under the raised log level, and each texture is grabbed.
+`CColladaDatabase::constructAnimation` (`0x297a30`) wraps the list in
+`animation_track::CImageFileList` (constructor `0x28e87c`). The track's value is
+an `ITexture*` (`getValueSize` returns 4). `getBlendedValue` (`0x28e84c`) is empty,
+so frames do not blend. `getValue` (`0x28e948`) reduces the time modulo the last
+key (stored at track+8 by the constructor), searches the keys by bisection, and
+returns the texture of the last key that is not after that time.
+
+The native renderer has no per-frame texture track. `readMaterials` therefore
+calls `rejectCityImageFileList` for every image record while it reads the table.
+A nonzero word throws an error that includes the record, the value, the BRES
+and the evidence above. Before this change, only the value 1 was rejected, and
+only when a material referenced the record. All 730 retail records hold 0, so no
+retail scene is affected. `texture_resolution_test` checks the values 0, 1, 2,
+`0x80000000` and `0xffffffff`. `city_collision_test` checks rejection through
+the loader for 1 and 2.

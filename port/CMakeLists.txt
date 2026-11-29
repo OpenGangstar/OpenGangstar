@@ -553,3 +553,13 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME texture_resolution COMMAND texture_resolution_test)
 endif()
+
+# OG-107 CCarFactory production deformation composition.
+if(BUILD_TESTING)
+    add_executable(retail_car_factory_test tests/retail_car_factory.cpp)
+    target_link_libraries(retail_car_factory_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_car_factory_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_car_factory COMMAND retail_car_factory_test)
+endif()

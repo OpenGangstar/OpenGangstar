@@ -431,10 +431,14 @@ void verifyIndexedMaterialLoader()
     word(804, 3); reject(); word(804, 0);
     word(816, 3); reject(); word(816, 2);
     word(840, 0); reject(); word(840, 1);
-    word(900 + 12, 1); reject(); // External-library lookup needs a live root-scene host.
-    word(900 + 12, 2);
-    require(load().materials.at("first").texture == "tex0.tga", "Image external selector must compare exactly with1.");
+    // Original image loops compare SImage+12 with zero: any nonzero word is an
+    // animated CImageFileList, which is rejected explicitly (OG-133).
+    word(900 + 12, 1); reject();
+    word(900 + 12, 2); reject();
     word(900 + 12, 0);
+    require(load().materials.at("first").texture == "tex0.tga", "A zero SImage+12 record stopped loading.");
+    require(cityImageOwners("tex0.tga") == std::vector<std::string>{"materials.bdae"},
+            "Decoded image records did not register their owning BRES.");
     // Original prepareMaterial fixtures, independent literal outputs from ARM:
     // diffuse alpha truncates before late source/additive overrides; ambient,
     // emissive, specular and dirty88 remain genuine prepared state.

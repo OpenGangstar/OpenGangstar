@@ -80,6 +80,11 @@ public:
                    bool defer);
   static Ptr skin(Ptr source, std::shared_ptr<RetailActorScene> scene,
                   RetailActorSceneMesh &paletteOwner, bool defer);
+  // CCarFactory::createMorph 0x3092b5: the same genuine constructed morph,
+  // eagerly allocated (defer=false) as CCarMorphingMesh with its prepare gate
+  // byte88 initialized true. Arithmetic, state and target binding are shared.
+  static Ptr carMorph(Ptr source, std::shared_ptr<RetailActorScene> scene,
+                      RetailActorSceneMesh &morphOwner, std::vector<Ptr> targets);
 
   ~RetailDeformationMesh() = default;
   RetailDeformationMesh(const RetailDeformationMesh &) = delete;
@@ -113,6 +118,17 @@ public:
   // Retain the canonical state independently of process outputs. A supplied
   // state must have the exact same catalogue object and controller index.
   const std::shared_ptr<RetailMorphState>& morphRuntime() const;
+  // CCarMorphingMesh only. Byte88: onPrepare 0x309339 returns16 without base
+  // preparation while false; otherwise it delegates the base step and clears
+  // the gate whatever flags the base returned.
+  bool carMorph() const { return carGate.has_value(); }
+  bool carPreparationArmed() const;
+  // The literal compare/store/arm shared by Vehicle::collision 0x313385,
+  // explode 0x3130a1 and repair 0x30b9a5 on repairVisualState: when the new
+  // weight compares unequal (__aeabi_fcmpeq false, so NaN always stores and
+  // -0 never replaces +0) it stores the runtime target weight and sets byte88.
+  // Each caller's own add/clamp/zero arithmetic stays with the vehicle owner.
+  void storeCarDamageWeight(std::size_t target, float weight);
 
 private:
   struct Binding {
@@ -128,6 +144,7 @@ private:
   static Ptr bindMorph(Ptr source, std::shared_ptr<const CityScene> catalogue,
                        std::size_t controllerIndex, std::shared_ptr<RetailMorphState> runtime);
   void prepareProxies(bool defer);
+  std::uint32_t prepareBase(std::uint32_t step, std::size_t slot);
   void evaluate(std::size_t slot);
   void validateMorphTargets() const;
   std::uint32_t requestedStreams(std::size_t slot) const;
@@ -144,4 +161,5 @@ private:
       nullptr; // Retained by scene; sole dirty/cache/bbox/enabled owner.
   std::vector<Buffer> buffers;
   bool present = false, releaseSource = false;
+  std::optional<bool> carGate; // CCarMorphingMesh byte88; absent otherwise.
 };

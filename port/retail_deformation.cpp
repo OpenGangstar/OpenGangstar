@@ -114,6 +114,17 @@ RetailDeformationMesh::Ptr RetailDeformationMesh::morph(
   return result;
 }
 
+RetailDeformationMesh::Ptr RetailDeformationMesh::carMorph(
+    Ptr source, std::shared_ptr<RetailActorScene> scene,
+    RetailActorSceneMesh &owner, std::vector<Ptr> targets) {
+  // CColladaMorphingMesh C2 with defer=false allocates persistent output in
+  // its constructor (0x2a55a5); 0x3092b5 then stores byte88 = 1.
+  auto result = morph(std::move(source), std::move(scene), owner,
+                      std::move(targets), false);
+  result->carGate = true;
+  return result;
+}
+
 RetailDeformationMesh::Ptr
 RetailDeformationMesh::bindMorph(Ptr source,
                                  std::shared_ptr<const CityScene> catalogue,
@@ -304,6 +315,20 @@ std::uint32_t RetailDeformationMesh::prepare(std::uint32_t step,
     throw std::out_of_range("Missing original deformation buffer.");
   if (meshKind == Kind::source)
     return 16; // Literal original IColladaMesh::onPrepare,0x2b2e11.
+  if (carGate) {
+    // CCarMorphingMesh::onPrepareBufferForRendering 0x309339. A checked native
+    // kernel failure (no original counterpart) leaves the gate armed.
+    if (!*carGate)
+      return 16;
+    const auto flags = prepareBase(step, slot);
+    *carGate = false;
+    return flags;
+  }
+  return prepareBase(step, slot);
+}
+
+std::uint32_t RetailDeformationMesh::prepareBase(std::uint32_t step,
+                                                 std::size_t slot) {
   if (meshKind == Kind::skin) {
     const auto sourceFlags = underlying->prepare(step, slot);
     releaseSource = step == 1 && (sourceFlags & 4);
@@ -448,6 +473,24 @@ float RetailDeformationMesh::morphBaseWeight() const {
   if (!morphState)
     throw std::logic_error("Only an actual morph owner has a runtime base weight.");
   return morphState->baseWeight();
+}
+
+bool RetailDeformationMesh::carPreparationArmed() const {
+  if (!carGate)
+    throw std::logic_error("Only a CCarMorphingMesh owner has a prepare gate.");
+  return *carGate;
+}
+
+void RetailDeformationMesh::storeCarDamageWeight(std::size_t target, float weight) {
+  if (!carGate)
+    throw std::logic_error("Only a CCarMorphingMesh owner has vehicle damage weights.");
+  const auto &targets = morphState->controller().targets;
+  if (target >= targets.size())
+    throw std::out_of_range("Missing authored car morph damage target.");
+  if (weight != targets[target].weight) {
+    morphState->setWeight(target, weight);
+    *carGate = true;
+  }
 }
 
 const std::shared_ptr<RetailMorphState>& RetailDeformationMesh::morphRuntime() const {

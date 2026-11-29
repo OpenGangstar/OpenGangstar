@@ -1,5 +1,6 @@
 // Original BRES image path resolution and texture signature routing (OG-104).
 #include "IFileStream.h"
+#include "city_assets.h"
 #include "filesystem.h"
 #include "texture.h"
 
@@ -172,6 +173,103 @@ void checkSignatureRouting()
     word(wal, 52, 121);
     require(!rejection(wal).empty(), "A WAL texture decoded although the original registers no WAL loader.");
 }
+
+std::string bytesText(const std::vector<unsigned char>& bytes)
+{
+    return std::string(bytes.begin(), bytes.end());
+}
+
+std::string tga1x1()
+{
+    // Uncompressed true-color, 32 bpp, top-left origin, one BGRA texel.
+    std::vector<unsigned char> bytes(18 + 4);
+    bytes[2] = 2;
+    bytes[12] = 1;
+    bytes[14] = 1;
+    bytes[16] = 32;
+    bytes[17] = 0x28;
+    bytes[18] = 0x10; bytes[19] = 0x20; bytes[20] = 0x30; bytes[21] = 0x40;
+    return bytesText(bytes);
+}
+
+void checkDecodeFailureIn(const std::filesystem::path& root)
+{
+    ResourceFileSystem assets(root);
+    const auto neutral = [](const CityBresTexture& texture) {
+        return texture.image.width == 1 && texture.image.height == 1 &&
+               texture.image.bgra == std::vector<uint32_t>{0xffffffff} && texture.path.empty();
+    };
+    const auto good = loadCityBresTexture(assets, "models/house.bdae", "good.tga", true);
+    require(good.status == CityBresTextureStatus::loaded && good.stageEnabled() && good.path == "models/good.tga" &&
+            good.image.bgra == std::vector<uint32_t>{0x40302010} && good.errors[0].empty(),
+            "A decodable BRES-directory texture did not load.");
+
+    // getTexture logs "Could not load texture" (0x2b8758) and returns null; the stage is
+    // then disabled by setTexture(null) at 0x2c6ecc. Loading does not abort.
+    const auto corrupt = loadCityBresTexture(assets, "models/house.bdae", "corrupt.tga", true);
+    require(corrupt.status == CityBresTextureStatus::decodeFailed && !corrupt.stageEnabled() && neutral(corrupt) &&
+            corrupt.errors[0].find("Expected ATC") != std::string::npos && corrupt.errors[1].empty(),
+            "A corrupt texture was not reported as a decode failure with a disabled stage.");
+
+    // A null texture from the BRES-directory attempt, decode failure included, still
+    // reaches the plain-name driver->getTexture call (0x2add2a).
+    const auto fallback = loadCityBresTexture(assets, "models/house.bdae", "fallback.tga", true);
+    require(fallback.status == CityBresTextureStatus::loaded && fallback.path == "fallback.tga" &&
+            !fallback.errors[0].empty() && fallback.errors[1].empty(),
+            "A decode failure did not fall through to the plain-name attempt.");
+
+    // Root BRES: both attempts open the same corrupt file and both fail, one log each.
+    const auto rootCorrupt = loadCityBresTexture(assets, "santa_monica.bdae", "root_corrupt.tga", true);
+    require(rootCorrupt.status == CityBresTextureStatus::decodeFailed && neutral(rootCorrupt) &&
+            rootCorrupt.attempts[0] == "root_corrupt.tga" && !rootCorrupt.errors[0].empty() &&
+            !rootCorrupt.errors[1].empty(), "Root-level decode failure did not try both original attempts.");
+
+    // A truncated TGA is the other decoder rejection path.
+    const auto truncated = loadCityBresTexture(assets, "santa_monica.bdae", "truncated.tga", true);
+    require(truncated.status == CityBresTextureStatus::decodeFailed && neutral(truncated),
+            "A truncated texture was not reported as a decode failure.");
+
+    // Missing behavior is unchanged: no decode attempt, no decoder message.
+    const auto missing = loadCityBresTexture(assets, "firehydrant.bdae", "props_00.psd", true);
+    require(missing.status == CityBresTextureStatus::missing && neutral(missing) &&
+            missing.errors[0].empty() && missing.errors[1].empty(),
+            "A missing texture was not reported as missing.");
+}
+
+void checkDecodeFailure()
+{
+    const auto root = std::filesystem::temp_directory_path() / "opengangstar_texture_decode_failure";
+    std::filesystem::remove_all(root);
+    const auto corrupt = bytesText(ddsHeader("DDS ", "DXT1"));
+    writeFile(root / "models" / "good.tga", tga1x1());
+    writeFile(root / "models" / "corrupt.tga", corrupt);
+    writeFile(root / "models" / "fallback.tga", corrupt);
+    writeFile(root / "fallback.tga", tga1x1());
+    writeFile(root / "root_corrupt.tga", corrupt);
+    writeFile(root / "truncated.tga", tga1x1().substr(0, 19));
+    writeFile(root / "props_00.tga", tga1x1());
+    checkDecodeFailureIn(root);
+    std::filesystem::remove_all(root);
+}
+
+void checkImageFileListFlag()
+{
+    // Both original image loops (0x2adc30, 0x2ae25a) test SImage+12 with cmp #0, so
+    // every nonzero word, not only 1, selects the animated CImageFileList branch.
+    rejectCityImageFileList(0, 0, "zero.bdae");
+    for (const uint32_t flag : {1u, 2u, 0x80000000u, 0xffffffffu}) {
+        std::string message;
+        try {
+            rejectCityImageFileList(flag, 3, "anim.bdae");
+        } catch (const std::runtime_error& error) {
+            message = error.what();
+        }
+        require(message.find("CImageFileList") != std::string::npos &&
+                message.find("SImage+12 = " + std::to_string(flag)) != std::string::npos &&
+                message.find("anim.bdae") != std::string::npos && message.find("0x2adc30") != std::string::npos,
+                "Nonzero SImage+12 " + std::to_string(flag) + " was not rejected with evidence: " + message);
+    }
+}
 }
 
 int main()
@@ -181,7 +279,10 @@ try {
     checkBresImagePaths();
     checkOpenOrder();
     checkSignatureRouting();
-    std::cout << "Original texture path resolution and signature routing preserved.\n";
+    checkDecodeFailure();
+    checkImageFileListFlag();
+    std::cout << "Original texture path resolution, signature routing, decode-failure handling and "
+                 "SImage+12 rejection preserved.\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

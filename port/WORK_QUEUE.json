@@ -38,9 +38,9 @@
       "slot": 3,
       "agent": "claude-worker-3",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": null,
-      "status": "AVAILABLE",
-      "baseline": "ed0857b+wch-source-cache",
+      "assignment": "OG-133",
+      "status": "IN_PROGRESS",
+      "baseline": "c9a47c0",
       "last_assignment": "OG-104"
     },
     {
@@ -4716,12 +4716,18 @@
       ],
       "blockers": [],
       "baseline": "28c4ab3",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Original/native comparison for every retail vehicle using CarFactory",
         "Existing 21-factory DefaultFactory comparison unchanged",
         "x64 Release+Debug, full CTest"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-107/OG-107.patch",
+        "review": "Orchestrator 2026-11-29: onPrepare 0x309339 byte0x58 gate and createMorph strb re-checked in disassembly; combined with OG-133 root Release+Debug 58/58, 0 warnings, retail_actor_deformation_test with assets passes both configs; Vulkan opening smoke exit0.",
+        "comparison": "CarFactory 21 models x4 scenarios, 777 phases, 2970432 stream words, 2331 weight words exact; DefaultFactory 378 phases/742608 words unchanged.",
+        "limitations": "CustomSkinnedMeshSceneNode bounding getters (OG-134); Vehicle damage arithmetic owner; GPU deformation."
+      }
     },
     {
       "id": "OG-108",
@@ -5456,12 +5462,45 @@
         "OG-104"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "c9a47c0",
+      "status": "MERGED",
       "validation": [
         "Unit test with corrupt image file",
         "x64 Release+Debug full CTest",
         "Vulkan opening smoke test with fresh save dir"
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-133/OG-133.patch",
+        "review": "Orchestrator 2026-11-29: integrated with OG-107; tests/city_collision.cpp edit outside reservation accepted (asserted wrong +12 semantics). Smoke: only light_parking.tga missing (in 111 list). MISSING_ASSETS.md stale sections updated by orchestrator.",
+        "limitations": "CImageFileList rejected not implemented; owner registry keyed by name, process-wide."
+      }
+    },
+    {
+      "id": "OG-134",
+      "description": "CarFactory CustomSkinnedMeshSceneNode bounding box getters.",
+      "scope": "getBoundingBox returns immediate source mesh box instead of lazy palette box; getTransformedBoundingBox copies to node+212 and transforms by absolute matrix (0x243cad). Record skin-node variant on Scene from CarFactory composition; car scenes use it.",
+      "symbols": [
+        "CustomSkinnedMeshSceneNode bbox 0x307b01",
+        "0x307fc5",
+        "CCarFactory::createSkinNode 0x309359"
+      ],
+      "resources": [
+        "port/retail_actor_scene.h",
+        "port/retail_actor_scene.cpp",
+        "port/tests/retail_car_factory.cpp",
+        "port/ACTOR_SCENE.md"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-107"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "validation": [
+        "Original/native bbox comparison all 21 vehicles",
+        "x64 R+D CTest"
       ]
     }
   ],

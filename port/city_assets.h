@@ -2,6 +2,7 @@
 
 #include "retail_text.h"
 #include "retail_material.h"
+#include "texture.h"
 
 #include <array>
 #include <cstddef>
@@ -1056,6 +1057,37 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city,
                             RetailLanguage language = RetailLanguage::english);
 void validateBresContainer(FileSystemBase& assets, const std::string& path);
 CityScene loadCityScene(FileSystemBase& assets, const std::string& path);
+
+// SImage+12 (20-byte BRES image record). Both original copies of the image loop,
+// CResFileManager::updateExternalResources (0x2adb90) and postLoadProcess, compare
+// the full word with zero: nonzero selects the animated CImageFileList branch, not
+// a single texture. That frame-list track is not ported, so any nonzero word throws
+// with the recovered layout. All 730 retail records hold zero.
+void rejectCityImageFileList(uint32_t word12, uint32_t record, const std::string& bresPath);
+
+// One BRES image-record texture load as the original performs it: open
+// getFileDir(bres) + "/" + name, then name (openRetailBresImage), and decode.
+// CTextureManager::getTexture (0x2b8664) leaves the texture null when neither file
+// opens, or when the opened file does not decode ("Could not load texture",
+// ELL_ERROR, 0x2b8758). Either null result moves on to the plain-name attempt.
+// A null texture reaches CCommonGLDriver::setTexture (0x2c6df4), whose null branch
+// (0x2c6ecc) calls glDisable for that unit. Loading continues in both failure
+// cases; image then holds a neutral texel.
+enum class CityBresTextureStatus { missing, loaded, decodeFailed };
+struct CityBresTexture {
+    CityBresTextureStatus status = CityBresTextureStatus::missing;
+    Image image{1, 1, {0xffffffff}};
+    std::array<std::string, 2> attempts;
+    std::array<std::string, 2> errors; // Decoder message per attempt that opened but failed.
+    std::string path;                  // Attempt that decoded; empty otherwise.
+    bool stageEnabled() const { return status == CityBresTextureStatus::loaded; }
+};
+CityBresTexture loadCityBresTexture(FileSystemBase& assets, std::string_view bresPath,
+                                    std::string_view imageName, bool keepBitmapAlpha);
+
+// BRES paths whose decoded image table named imageName, in first-load order.
+// Lets renderer texture loads use the owning BRES directory.
+std::vector<std::string> cityImageOwners(const std::string& imageName);
 std::vector<CitySkin> loadCityActorSkins(const CityScene& model);
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city);
 CityAnimationClip readCityParticleClip(const CityScene& scene);

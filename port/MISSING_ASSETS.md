@@ -86,24 +86,27 @@ never reached.
   For each absent name it prints a stderr line `Original texture load failure:`
   with both fopen strings and the referencing BRES. The audit still exits 1. That
   exit records the data gap and is not hidden.
-- At runtime, `vulkan.cpp` opens the bare name. On this flat data that is the
-  same file the original opens. When the file is missing, `vulkan.cpp` logs
-  `Missing city texture <name>`, uploads a neutral texel and marks the stage
-  `enabled = false`. This matches the original disabled stage. Two differences
-  remain in files outside this task's scope (see Limitations).
+- At runtime (OG-133), `vulkan.cpp` loads each texture through
+  `loadCityBresTexture` (`city_assets.h`), which calls `openRetailBresImage` with
+  the first owning BRES path. A missing file logs `Missing city texture <name>`;
+  a file that opens but does not decode logs `Could not load texture <attempt>`
+  for each failed attempt, continues to the plain-name attempt like the
+  original, and ends with `City texture <name> did not decode. Stage disabled.`
+  Both cases upload a neutral texel and mark the stage `enabled = false`, the
+  native equivalent of the original `setTexture(null)` / `glDisable` path.
+- Image-record word +12: any nonzero value selects the original
+  `CImageFileList` branch (`cmp r3,#0` at `0x2adc30`, `0x2ae25a`). Native
+  `rejectCityImageFileList` rejects every nonzero value with that evidence while
+  reading the table. All 730 retail records hold 0.
 
 ## Limitations and follow-ups
 
-- `vulkan.cpp` uses `readTexture` without catching decode errors, so a file that
-  opens but is corrupt aborts loading. The original logs "Could not load texture"
-  and disables the stage. No retail file fails to decode. Production code should
-  call `openRetailBresImage` with the owning BRES path. It currently passes only
-  the bare name, which gives the same result only while all BRES are at the data
-  root.
-- `city_assets.cpp` treats image-record word +12 == 1 as an "external-library
-  binding". In both original copies, a nonzero +12 selects the
-  `CImageFileList` branch instead: +16 points to a list whose names (+0x20) are
-  each resolved with the same rule into +0x14. No retail record uses it.
+- `CImageFileList` animated image lists are rejected, not implemented: the
+  renderer has no per-frame texture track (see `IMAGE_FORMATS.md`). No retail
+  record uses one.
+- Owner lookup keys textures by image name, so if two BRES in different
+  directories referenced the same name, the first loaded owner would be used.
+  On the flat retail data every owner resolves to the same file.
 - Native file opens are case-insensitive. Android `fopen` uses exact strings,
   but the original FAT-formatted sdcard was case-insensitive. The audit reports
   zero case-only matches, so the retail data does not depend on either behavior.

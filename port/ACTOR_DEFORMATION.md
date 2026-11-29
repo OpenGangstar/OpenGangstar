@@ -4,8 +4,9 @@
 skin resource chain. `RetailActorDeformationPipeline::create(scene)` composes
 their existing software process owners in dependency order. This is the
 DefaultFactory deferred CPU path, independently checked with all 21 supplied
-nested vehicle resources and both Player scenes. It is not the separate
-CarFactory eager/damage path or a renderer/frame scheduler.
+nested vehicle resources and both Player scenes. The production vehicle
+CarFactory eager/damage-gate path is described separately below. Neither is
+a renderer/frame scheduler.
 
 ## Identity and canonical storage
 
@@ -107,6 +108,84 @@ target-order rejection, weak pipeline reuse/recreation, retained views and
 extracted shadow storage lifetime. Full Release/Debug builds and all 51 CTests
 pass at the submission baseline. No gameplay progression was used.
 
+## CarFactory production composition
+
+`RetailActorDeformationPipeline::create(scene, RetailColladaFactory::carFactory)`
+composes the factory that `Vehicle::Load` 0x30ff41 passes to
+`LevelObject::Load`: `CCarFactory::getInstance` 0x3081b5, a guarded static
+singleton with no state beyond its vtable (destructors 0x30b601/0x30b5b1 only
+restore vtables). Every serialized tag3 record is a Vehicle, so all 44 vehicle
+metatypes and 21 placed district vehicles select CarFactory; together they
+reference exactly the 21 supplied `car_*.bdae` body models. NPC, Weapon,
+Transformation, Rocket, SceneCamera, Item and generic LevelObject loads pass
+CGameFactory; vehicle lights, cop lights and smoke/fire pools also use
+CGameFactory, door animators use DefaultFactory. None of those are composed
+here. Only three CarFactory slots differ from CColladaFactory: createMorph,
+createNode and createSkinNode; createSkin 0x29d061 is inherited, so the skin
+process remains deferred and unchanged.
+
+`createMorph` 0x3092b5 builds `CCarMorphingMesh`: the base constructor with
+defer=false, so the persistent stream-mask output is allocated at
+construction and byte36 is set, then byte88 (`prepareBuffer`) is stored as
+one. Native `RetailDeformationMesh::carMorph` is the same verified constructed
+morph binding with that eager allocation plus the gate; it reuses the Scene's
+sole `RetailMorphState` and the existing kernel. `onPrepare` 0x309339 returns
+16 with no base call while byte88 is clear; otherwise it runs the base step
+and clears byte88 whatever flags it returned. Consequently registration step0
+reuses the exact persistent output and recomputes the morph (4), while a draw
+step1 hits the base type0-with-persistent branch (16) and consumes the gate
+without computing. A first draw before registration therefore consumes the
+initial gate and the skin reads persistent storage no kernel has written yet;
+that value is not claimed. The skin's step1 source obligation is never armed,
+so releasing the skin leaves the eager morph output present. Explicit
+transient release of the persistent morph output remains rejected.
+
+`Vehicle::grabSceneNode`/`setupSceneNode` take `repairVisualState` from the
+root record; original execution proves it is this same CCarMorphingMesh for
+all 21 vehicles. Its +60 entry array words +12/+20 are authored targets 1 and
+2 by position (names and order vary: cooper_green, fordvan, lincoln and taxi
+author a back-named mesh first; ford150, limo and viper use other mesh names),
+and +88 is the gate. `storeCarDamageWeight` implements only the store shared by
+collision 0x313385, explode 0x3130a1 and repair 0x30b9a5 (collision and repair
+windows executed; explode from matched source): an unequal `__aeabi_fcmpeq` result stores
+the runtime weight and arms byte88, so NaN always stores and -0 never replaces
++0. Each caller's add, `> 1` clamp or zero value, front/back dot selection,
+health and texture effects belong to the unported Vehicle owner and are not
+implemented here.
+
+CarFactory must be the Scene's first composition, it rejects a different
+active factory and, once released, the Scene rejects every later composition:
+the original builds eager state once per construction, so recreating it would
+be fabricated. The association slot holds a never-expiring released marker for
+that purpose; there is still no Scene/process ownership cycle.
+
+`createNode` 0x30a6a1 builds `CustomBillboardSceneNode` when the node property
+`billboard` parses as1, otherwise the same CSceneNode as DefaultFactory
+(executed node vtables match for every other node in all 21 vehicles). No
+retail vehicle contains any spelling of `billboard`; the billboard node is not
+implemented, so a CarFactory composition rejects any node property naming it.
+`createSkinNode` 0x309359 builds `CustomSkinnedMeshSceneNode` (both skin nodes
+of every vehicle). It overrides only getBoundingBox 0x307b01, which returns the
+skin's immediate source mesh box instead of the skin's lazy palette box, and
+getTransformedBoundingBox 0x307fc5, which copies that box to node+212 and
+transforms it by the absolute matrix (0x243cad). Those node getters live in
+`RetailActorSceneNode` (retail_actor_scene.*) and still have the Default
+CSkinnedMeshSceneNode behavior; CarFactory node bounds are not implemented by
+this composition and require a Scene-level factory/skin-node variant there.
+
+Independent original execution constructs each vehicle through the database
+with its factory pointer set to the real singleton, finalizes it, then runs
+real skin preparation 0x2b1195, toggle 0x2b1111, release 0x2b1099 and the
+literal collision (0x3134c0/0x31385c..0x3134f2) and repair (0x30ba30..0x30ba68)
+instruction windows on the constructed objects. Four scenarios per vehicle
+(registration/draw, draw-first, damage/clamp/unchanged/repair, disabled skin)
+compare 777 phases, 2,970,432 used stream component words and 2,331 runtime
+weight words bit for bit, plus skin/morph/target identities and order. Stream
+values are compared only after a kernel wrote them. Reproduction is under
+`port/build/reviews/OG-107/` (`OG-107-car-descriptors.py`, `OG-107-compare.py`);
+native `retail_car_factory_test --assets <extracted gangstar>` prints the
+matching dumps and enumerates the vehicle records with the existing decoders.
+
 ## Supported boundary
 
 The metadata-only Scene constructor retains its conservative morph and global
@@ -116,8 +195,9 @@ references, alternate selectors and genuinely resolved lights. No automatic
 animator attachment is inferred from a library's presence. Existing actual
 bound-Pose transfer safeguards remain active.
 
-Default loaded Scene and software process composition are implemented here.
-CarFactory damage/weight production, general attached animator update, hardware
+Default and CarFactory loaded software process composition are implemented
+here. The Vehicle damage arithmetic/controller, CarFactory node bounds,
+CGameFactory, general attached animator update, hardware
 batch deformation, GPU upload/draw and outer vehicle/actor scheduling are
 separate integration work. The caller must supply the genuine loaded handle
 and use the existing graph/pose/material owners; this module does not fabricate

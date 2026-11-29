@@ -3,12 +3,14 @@
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
+#include "texture.h"
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <queue>
 #include <set>
 #include <stdexcept>
@@ -746,6 +748,19 @@ std::string readFragment(const BresReader& bres, uint32_t offset)
     return url.substr(1);
 }
 
+std::mutex cityImageOwnerMutex;
+std::map<std::string, std::vector<std::string>> cityImageOwnerTable;
+
+void registerCityImageOwners(const CityScene& scene)
+{
+    const std::lock_guard lock(cityImageOwnerMutex);
+    for (const auto& image : scene.images) {
+        if (image.empty()) continue;
+        auto& owners = cityImageOwnerTable[image];
+        if (std::find(owners.begin(), owners.end(), scene.path) == owners.end()) owners.push_back(scene.path);
+    }
+}
+
 void readMaterials(const BresReader& bres, CityScene& scene)
 {
     const auto root = scene.rootOffset;
@@ -762,11 +777,10 @@ void readMaterials(const BresReader& bres, CityScene& scene)
     for (uint32_t i = 0; i < imageCount; ++i) {
         const auto uri = bres.word(imageTable + i * 20 + 8);
         scene.images.push_back(uri ? bres.string(uri) : std::string{});
+        rejectCityImageFileList(bres.word(imageTable + i * 20 + 12), i, scene.path);
     }
     const auto imageName = [&](uint32_t image) -> const std::string& {
         if (image >= imageCount) bres.fail();
-        if (bres.word(imageTable + image * 20 + 12) == 1)
-            throw std::runtime_error("Unsupported original external-library material image binding.");
         return scene.images[image];
     };
     struct Effect {
@@ -1325,6 +1339,7 @@ CityScene loadScene(FileSystemBase& assets, const std::string& path, bool includ
     readMaterials(bres, scene);
     readParticleEmitters(bres, scene);
     if (includeNodes) readVisualScenes(bres, scene, includeControllers, splines);
+    registerCityImageOwners(scene);
     return scene;
 }
 
@@ -1682,6 +1697,52 @@ bool cityMaterialTransparent(CityMaterialMode mode)
 CityScene loadCityScene(FileSystemBase& assets, const std::string& path)
 {
     return loadScene(assets, path, true, true);
+}
+
+void rejectCityImageFileList(uint32_t word12, uint32_t record, const std::string& bresPath)
+{
+    if (!word12) return;
+    throw std::runtime_error("Unsupported original animated CImageFileList image record " +
+        std::to_string(record) + " (SImage+12 = " + std::to_string(word12) + ") in " + bresPath +
+        ". CResFileManager::updateExternalResources (cmp #0 at 0x2adc30) and its postLoadProcess"
+        " copy (0x2ae25a) treat any nonzero SImage+12 as a frame list: SImage+16 -> list, *(list+0xc)"
+        " -> frame count (+4), resolved textures (+0x14) and names (+0x20), each name opened with"
+        " the BRES-directory then plain-name rule. CColladaDatabase::constructAnimation (0x297a30)"
+        " plays it through CImageFileList (0x28e87c), a stepped (getBlendedValue 0x28e84c is empty)"
+        " ITexture* track whose getValue (0x28e948) wraps time by the last key and selects the"
+        " last key not after it. The native renderer has no per-frame texture track.");
+}
+
+CityBresTexture loadCityBresTexture(FileSystemBase& assets, std::string_view bresPath,
+                                    std::string_view imageName, bool keepBitmapAlpha)
+{
+    CityBresTexture result;
+    auto opened = openRetailBresImage(assets, bresPath, imageName);
+    result.attempts = opened.attempts;
+    for (auto attempt = opened.attempt; opened.file;) {
+        try {
+            result.image = readTexture(*opened.file, keepBitmapAlpha);
+            result.status = CityBresTextureStatus::loaded;
+            result.path = result.attempts[attempt];
+            return result;
+        } catch (const std::exception& error) {
+            result.status = CityBresTextureStatus::decodeFailed;
+            result.errors[attempt] = error.what();
+        }
+        // getTexture returns null for a decode failure as for a missing file, so
+        // updateExternalResources still makes the plain-name call (0x2add2a).
+        if (++attempt == result.attempts.size()) break;
+        opened.file.reset(assets.openResource(result.attempts[attempt].c_str()));
+    }
+    result.image = Image{1, 1, {0xffffffff}};
+    return result;
+}
+
+std::vector<std::string> cityImageOwners(const std::string& imageName)
+{
+    const std::lock_guard lock(cityImageOwnerMutex);
+    const auto found = cityImageOwnerTable.find(imageName);
+    return found == cityImageOwnerTable.end() ? std::vector<std::string>{} : found->second;
 }
 
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city)

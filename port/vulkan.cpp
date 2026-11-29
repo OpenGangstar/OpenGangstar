@@ -1583,14 +1583,23 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         bool enabled = false;
         Image pixels{1, 1, {0xffffffff}};
         if (!path.empty()) {
-            const std::unique_ptr<IFileStream> file(assets.openResource(path.c_str()));
-            if (file) {
-                pixels = readTexture(*file, true);
-                enabled = true;
-            } else {
-                // The neutral texel lets the shader use the material's diffuse color.
+            // Original updateExternalResources 0x2adb90 order, from the owning BRES.
+            // The texture map is keyed by name, so the first decoded owner is used.
+            const auto owners = cityImageOwners(path);
+            auto loaded = loadCityBresTexture(assets, owners.empty() ? std::string_view{} : owners.front(), path, true);
+            pixels = std::move(loaded.image);
+            enabled = loaded.stageEnabled();
+            // The neutral texel lets the shader use the material's diffuse color, the
+            // disabled stage of original setTexture(null) at 0x2c6ecc.
+            // Original getTexture logs each decode failure at ELL_ERROR (0x2b8758).
+            for (size_t i = 0; i < loaded.errors.size(); ++i)
+                if (!loaded.errors[i].empty())
+                    std::cerr << "Could not load texture " << loaded.attempts[i] << ": " << loaded.errors[i] << '\n';
+            if (loaded.status == CityBresTextureStatus::missing) {
                 // The asset audit reports the unresolved texture separately.
                 std::cerr << "Missing city texture " << path << ". Using the material diffuse color.\n";
+            } else if (loaded.status == CityBresTextureStatus::decodeFailed) {
+                std::cerr << "City texture " << path << " did not decode. Stage disabled.\n";
             }
         }
         upload(texture, pixels, districtTextures.count(path) ? city.districtSampler : city.sampler);
