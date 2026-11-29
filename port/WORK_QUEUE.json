@@ -6196,7 +6196,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "NEEDS_REVISION",
+      "review_v1": "Orchestrator 2026-11-30: v1 accepted in substance (5 creators; 1529 Transformation, 950 SceneCamera, 3133 SpawnPoint ctor/Load real; 29104 lines); base 891d2ae predates OG-157 -- rebase onto 874b660 as World156(OG156, World157). Integration order for world-load harness: OG-156 -> OG-158 -> OG-159."
     },
     {
       "id": "OG-157",
@@ -6230,7 +6231,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "NEEDS_REVISION",
+      "review_v1": "Orchestrator 2026-11-30: v1 accepted in substance (17 multi-frame cases/67 frames/880 lines; step-9 real ctor 22914 projected lines; mutation fails 10/17); base cda858e predates OG-155/OG-157 world-load harness/fixture -- requested rebase onto 874b660 as a mixin over World157 with one combined trace and digest; investigate texture_resolution Debug flake."
     },
     {
       "id": "OG-159",
@@ -6302,6 +6304,20 @@
       "dependencies": [
         "OG-121"
       ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-163",
+      "description": "Flaky test: texture_resolution failed once in Debug in two separate worker runs (passed on rerun). Reproduce with repeated runs, find root cause (shared temp paths, timing, file locks), fix.",
+      "resources": [
+        "port/tests/texture_resolution.cpp",
+        "port/texture.*"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [],
       "blockers": [],
       "baseline": null,
       "status": "AVAILABLE"
