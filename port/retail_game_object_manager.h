@@ -37,6 +37,11 @@ struct RetailVehicleRecord { // Structs::Car (= Structs::Vehicle::Read0x315165)
     std::int32_t unknown176 = 0;
     std::array<float, 8> unknown180{};        // 180..208
     std::array<std::int32_t, 4> unknown212{}; // 212..224
+    // The record's own bytes (tag through offset 224) as the DataStream read
+    // them, for the existing Structs::Car decoder readCityVehicleDefinition
+    // that Vehicle::Load (RetailVehicle::load) consumes. Not a second parser:
+    // the fields above and this image come from the same reads (OG-136).
+    std::vector<unsigned char> encoded;
 };
 struct RetailWeaponRecord { // Structs::Weapon::Read0x315485
     CityGameObjectBasic basic;
@@ -167,6 +172,10 @@ class RetailGameObjectManager final : public RetailGameObjectLifetime {
     void load(const std::string &path, std::vector<unsigned char> bytes);
     // LoadSpawnPoints0x315c61: only SpawnPoint records go through LoadGameObject.
     void loadSpawnPoints(const std::string &path, std::vector<unsigned char> bytes);
+    // SpawnGameObject0x315a15 (OG-136): CreateGameObjectFromMetatype(index),
+    // Add(object, object->selector), then `delete[] name; name = 0`. The
+    // wrapper's checked domains apply (a SpawnPoint payload throws before Add).
+    RetailLevelObject &spawnGameObject(std::int32_t index);
 
     // RetailGameObjectLifetime.
     void preflightDestroy(RetailGameObjectListEntity &) override;

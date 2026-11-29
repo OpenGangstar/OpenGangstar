@@ -302,6 +302,17 @@ void RetailVehicle::load(const CityVehicleDefinition &car, std::int32_t objectTy
     }
 }
 
+// Vehicle::WarmUp0x30a1c9 (OG-136).
+void RetailVehicle::warmUp() {
+    RetailLevelObject::warmUp();
+    if (hasSceneNodePool())
+        world().pools.manage(world().tables.poolId[cachedMetatype()], this, 19);
+}
+
+void RetailVehicle::setupSceneNode(int poolID, RetailActorScene &scene, int count, void **parameters) {
+    host.setupSceneNode(*this, poolID, scene, count, parameters);
+}
+
 void RetailVehicle::setPosition(const std::array<float, 3> &position) {
     RetailLevelObject::setPosition(position);
     if (collisionBody) {

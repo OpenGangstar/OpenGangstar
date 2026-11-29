@@ -16,7 +16,8 @@ a required creator interface. See "Boundaries".
 | `Structs::*::Read` 0x3150b1..0x315674 | `Retail*Record` readers, over `CityDataStream` |
 | `DataStream` ReadInt, ReadAndAllocateString, ReadBoolean, Peek4, Tell, Seek | `CityDataStream` (in `city_assets`) |
 
-`SpawnGameObject` 0x315a15 is not part of this task and is not ported.
+`SpawnGameObject` 0x315a15 is ported by OG-136 as `spawnGameObject(index)`
+(WORLD_LOAD.md): the wrapper, `Add(object, selector)`, then the name delete.
 
 ## Composition
 
@@ -265,6 +266,9 @@ CTest runs the synthetic checks without retail data. They cover:
   and hide branches in the source.
 * Pool ids in the original probe are captured values (first-request order).
   Native ids come from the real OG-103 pool, and they agree.
-* `SpawnGameObject`, the World descriptor driver (`AddFromDescriptor`) and
-  per-level `LevelObject::setup` sequencing are not wired into the production
-  executable. No production caller constructs the manager yet.
+* OG-136 (WORLD_LOAD.md) adds `SpawnGameObject`, the GS3DStuff::load /
+  World::AddFromDescriptor driver with `LevelObject::setup` sequencing, and the
+  canonical Vehicle/NPC creators (`RetailCanonicalGameObjectFactory`). Tag-3
+  records now also carry their record image (`RetailVehicleRecord::encoded`)
+  for the existing Structs::Car decoder. The remaining creators stay required.
+  No production caller constructs the manager yet.

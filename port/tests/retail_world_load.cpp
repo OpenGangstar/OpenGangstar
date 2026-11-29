@@ -1,0 +1,1303 @@
+// OG-136 world-load driver. Synthetic checks always run: the GSLoading /
+// GS3DStuff::load step machine over in-memory files, SpawnGameObject,
+// InitWorld, the canonical Vehicle/NPC creators. With `--assets <dir>` the
+// native driver runs GSLoading::update over the retail data until its first
+// unported boundary and the projected trace is compared with the digest of the
+// ORIGINAL ARM execution (port/build/reviews/OG-136/og136_world.py); with
+// `--assets <dir> <og136_original.trace>` it is compared line by line, and
+// `--dump <dir> <out>` writes the native trace.
+#include "retail_world_load.h"
+
+#include "IFileStream.h"
+#include "filesystem.h"
+#include "retail_actor_graph.h"
+#include "retail_scene.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using Bytes = std::vector<unsigned char>;
+using Lines = std::vector<std::string>;
+
+void require(bool value, const std::string &message) {
+    if (!value)
+        throw std::runtime_error(message);
+}
+template <class F> bool rejected(F f) {
+    try {
+        f();
+    } catch (const std::exception &) {
+        return true;
+    }
+    return false;
+}
+[[noreturn]] void unreached(const char *what) {
+    throw std::logic_error(std::string("Host call not reached by the world-load fixtures: ") + what);
+}
+
+std::string hex(const std::string &value) {
+    static const char digits[] = "0123456789abcdef";
+    std::string out = "s:";
+    for (unsigned char c : value) {
+        out += digits[c >> 4];
+        out += digits[c & 15];
+    }
+    return out;
+}
+std::string hexName(const char *value) { return value ? hex(value) : "null"; }
+std::string bits(float value) {
+    std::uint32_t word;
+    std::memcpy(&word, &value, 4);
+    char text[16];
+    std::snprintf(text, sizeof text, "%08x", word);
+    return text;
+}
+std::string hexWord(std::uint32_t value) {
+    char text[16];
+    std::snprintf(text, sizeof text, "%x", value);
+    return text;
+}
+std::string stripDot(std::string name) { return name.rfind("./", 0) == 0 ? name.substr(2) : name; }
+
+// ------------------------------------------------------------------ trace
+struct Trace {
+    Lines lines;
+    std::int32_t step = -1; // GS3DStuff::load step being run, -1 outside.
+    int ctx = -1;           // Ordinal whose canonical ctor/Load is running.
+    bool inPool = false;
+    bool teardown = false; // set once the rig releases the manager (~Vehicle / ~NPC hosts)
+    void line(std::string s) { lines.push_back(std::move(s)); }
+    // A landmark of the ORIGINAL call sequence that this host call stands for.
+    void call(const std::string &s) { lines.push_back("call " + (step < 0 ? std::string("-") : std::to_string(step)) + " " + s); }
+    void ext(const std::string &s) { lines.push_back("ext " + std::to_string(ctx) + " " + s); }
+};
+
+// ------------------------------------------------------------------ files
+class MemoryStream final : public IFileStream {
+  public:
+    explicit MemoryStream(Bytes b) : data(std::move(b)) {}
+    unsigned long long size() const override { return data.size(); }
+    bool canRead() const override { return true; }
+    bool canWrite() const override { return false; }
+    unsigned long long read(unsigned char *out, unsigned long long n) override {
+        const auto count = std::min<unsigned long long>(n, data.size() - at);
+        std::memcpy(out, data.data() + at, static_cast<std::size_t>(count));
+        at += static_cast<std::size_t>(count);
+        return count;
+    }
+    unsigned long long write(const unsigned char *, unsigned long long) override { return 0; }
+    void seek(unsigned long long p) override { at = static_cast<std::size_t>(std::min<unsigned long long>(p, data.size())); }
+    unsigned long long tell() const override { return at; }
+
+  private:
+    Bytes data;
+    std::size_t at = 0;
+};
+
+// ResStream boundary: every opened resource is logged (name without "./").
+class Files final : public FileSystemBase {
+  public:
+    Files(Trace &t, FileSystemBase *disk) : trace(t), inner(disk) {}
+    std::map<std::string, Bytes> memory;
+    const char *getRootPath() const override { return ""; }
+    const char *getResourcesPath() const override { return ""; }
+    const char *getSaveFilesPath() const override { return ""; }
+    void closeFile(IFileStream *&file) override {
+        delete file;
+        file = nullptr;
+    }
+    IFileStream *openFile(const char *) override { unreached("FileSystemBase::openFile"); }
+    IFileStream *openSavefile(const char *) override { unreached("FileSystemBase::openSavefile"); }
+    IFileStream *openResource(const char *name) override {
+        const auto key = stripDot(name);
+        Bytes bytes;
+        if (const auto found = memory.find(key); found != memory.end()) {
+            bytes = found->second;
+        } else if (inner) {
+            const std::unique_ptr<IFileStream> file(inner->openResource(name));
+            if (!file)
+                return nullptr;
+            bytes.resize(static_cast<std::size_t>(file->size()));
+            file->read(bytes.data(), bytes.size());
+        } else {
+            return nullptr;
+        }
+        trace.line("resstream " + hex(key) + " " + std::to_string(bytes.size()));
+        return new MemoryStream(std::move(bytes));
+    }
+
+  private:
+    Trace &trace;
+    FileSystemBase *inner;
+};
+
+// ------------------------------------------------------------------ scenes
+std::shared_ptr<const RetailActorSceneSource> sourceFixture() {
+    auto result = std::make_shared<RetailActorSceneSource>();
+    auto &m = result->model;
+    m.path = "game-object.bdae";
+    CityMaterial value;
+    m.materialCatalog = {{"material", value}};
+    CityMesh mesh;
+    mesh.name = "body";
+    mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    mesh.buffers.push_back({"symbol", {0, 1, 2}});
+    mesh.rawBoundsCm = RetailSkinBoundingBox{{{-1, -1, -1}, {1, 1, 1}}};
+    m.meshes.push_back(mesh);
+    CityNode node{};
+    node.name = "body-node";
+    node.parent = -1;
+    node.rotation = {0, 0, 0, 1};
+    node.scale = {1, 1, 1};
+    node.geometry.push_back({"", "body", {{"", "", 0}}});
+    node.instances.push_back({3, 0, "", "body", false});
+    m.nodes.push_back(node);
+    m.visualScenes.push_back({"visual", "visual", 0, 1});
+    return result;
+}
+
+struct Timer final : RetailScenePoolTimer {
+    Trace &trace;
+    std::uint32_t now = 1000;
+    explicit Timer(Trace &t) : trace(t) {}
+    std::uint32_t getRealTime() override {
+        trace.inPool = true;
+        return now += 10;
+    }
+};
+
+// CGameFactory / CCarFactory construction boundary (both log like OG-116).
+struct Factory final : RetailLevelObjectFactory {
+    std::shared_ptr<const RetailActorSceneSource> source = sourceFixture();
+    Trace &trace;
+    explicit Factory(Trace &t) : trace(t) {}
+    std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override {
+        if (!trace.inPool)
+            trace.line("scene " + hex(name));
+        return std::make_shared<RetailActorScene>(source);
+    }
+    std::shared_ptr<RetailActorScene> constructNode(const std::string &scene, const std::string &node) override {
+        trace.line("node " + hex(scene) + " " + hex(node));
+        return std::make_shared<RetailActorScene>(source);
+    }
+};
+
+struct TargetHosts final : RetailLevelObjectTargetHost, RetailLevelObjectHighlightHost {
+    RetailCharacterTarget &player() override { unreached("PlayerTest::GetPlayer during loading"); }
+    RetailLevelObjectLock &lock() override { unreached("Lock::getInstance during loading"); }
+    void removeChild(RetailActorScene &, RetailActorScene &) override { unreached("highlight removeChild"); }
+};
+
+// ------------------------------------------------------------------ objects
+// Identity of every created object: ordinal and kind in creation order.
+struct Registry {
+    int next = 0;
+    std::vector<RetailLevelObject *> byOrdinal; // nullptr for SpawnPoints
+    std::vector<std::string> kinds;
+    std::map<const void *, int> ordinal;
+    int add(RetailLevelObject *object, const std::string &kind) {
+        const int n = next++;
+        byOrdinal.push_back(object);
+        kinds.push_back(kind);
+        if (object)
+            ordinal[object] = n;
+        return n;
+    }
+    int of(const void *object) const {
+        const auto found = ordinal.find(object);
+        if (found == ordinal.end())
+            throw std::logic_error("Unknown object identity.");
+        return found->second;
+    }
+};
+
+// Captured derived object (OG-116): genuine base LevelObject, unported tail.
+class CapturedObject : public RetailLevelObject {
+  public:
+    CapturedObject(RetailLevelObjectWorld &w, Trace &t, int n, std::string k)
+        : RetailLevelObject(w), trace(t), ordinal(n), kind(std::move(k)) {}
+    void warmUp() override { trace.line("warm " + std::to_string(ordinal)); }
+    Trace &trace;
+    int ordinal;
+    std::string kind;
+};
+struct CameraPart {
+    virtual ~CameraPart() = default;
+    std::array<float, 7> camera{};
+};
+class CapturedSceneCamera final : public CameraPart, public CapturedObject {
+  public:
+    using CapturedObject::CapturedObject;
+};
+
+std::string basicTokens(const CityGameObjectBasic &b) {
+    std::ostringstream out;
+    out << b.objectType << ' ' << hex(b.name) << ' ' << hexWord(static_cast<std::uint32_t>(b.objectFields[0]))
+        << ' ' << b.objectFields[1] << ' ' << b.objectFields[2] << ' ' << b.objectFields[3] << ' ' << hex(b.model)
+        << ' ' << hex(b.node) << ' ' << b.poolSize;
+    for (float v : b.position)
+        out << ' ' << bits(v);
+    for (float v : b.rotation)
+        out << ' ' << bits(v);
+    for (float v : b.scale)
+        out << ' ' << bits(v);
+    return out.str();
+}
+struct Tail {
+    std::ostringstream out;
+    Tail &i(std::int32_t v) {
+        out << ' ' << v;
+        return *this;
+    }
+    Tail &s(const std::string &v) {
+        out << ' ' << hex(v);
+        return *this;
+    }
+    Tail &f(float v) {
+        out << ' ' << bits(v);
+        return *this;
+    }
+    Tail &b(bool v) {
+        out << ' ' << (v ? 1 : 0);
+        return *this;
+    }
+};
+
+// ------------------------------------------------------------------ hosts
+// Teardown-only sinks: the manager's final release runs ~Vehicle / ~NPC, which
+// is outside the load proof; outside teardown these calls are unreached.
+#define TEARDOWN(name)     do {         if (!trace.teardown)             unreached(name);     } while (0)
+
+struct VehicleHost final : RetailVehicleHost {
+    Trace &trace;
+    Registry &registry;
+    VehicleHost(Trace &t, Registry &r) : trace(t), registry(r) {}
+    // Reached by Vehicle::Load (pooled) and Vehicle::WarmUp.
+    void loadExplosion(RetailVehicle &) override { trace.ext("_ZN7Vehicle13loadExplosionEPKc"); }
+    // `new CarSounds`, `new CarSoundParameters`, then Init4CylNa/V6na/V6Turbo/V8Z06Sounds by type.
+    void initSounds(RetailVehicle &, std::int32_t soundType, std::int32_t maximumSpeed) override {
+        static const char *init[] = {"_ZN7Vehicle16Init4CylNaSoundsEv", "_ZN7Vehicle14InitV6naSoundsEv",
+                                     "_ZN7Vehicle17InitV6TurboSoundsEv", "_ZN7Vehicle15InitV8Z06SoundsEv"};
+        lastSoundType = soundType;
+        lastSoundMaximum = maximumSpeed;
+        trace.ext("_ZN9CarSoundsC2Ev");
+        trace.ext("_ZN18CarSoundParametersC2Ev");
+        if (soundType >= 0 && soundType < 4)
+            trace.ext(init[soundType]);
+    }
+    std::int32_t lastSoundType = -1, lastSoundMaximum = 0;
+    void setupSceneNode(RetailVehicle &v, int poolID, RetailActorScene &, int count, void **) override {
+        trace.line("setup Vehicle " + std::to_string(registry.of(static_cast<RetailLevelObject *>(&v))) +
+                   " pool=" + std::to_string(poolID) + " count=" + std::to_string(count));
+    }
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &) override { unreached("RetailVehicleHost::createPhysicAttributes"); }
+    const RetailLevelObject *player() override {
+        TEARDOWN("RetailVehicleHost::player");
+        return nullptr;
+    }
+    RetailVehicle *playerVehicle() override { unreached("RetailVehicleHost::playerVehicle"); }
+    void driftFinished() override { unreached("RetailVehicleHost::driftFinished"); }
+    void jumpFinished() override { unreached("RetailVehicleHost::jumpFinished"); }
+    void addDistanceDriven(float) override { unreached("RetailVehicleHost::addDistanceDriven"); }
+    void addCurrentDriftDistance(float) override { unreached("RetailVehicleHost::addCurrentDriftDistance"); }
+    void addCurrentJumpDistance(float) override { unreached("RetailVehicleHost::addCurrentJumpDistance"); }
+    void recordOnJump(std::int32_t flags) override { unreached("RetailVehicleHost::recordOnJump"); }
+    bool hasLightMounts(RetailVehicle &) override { unreached("RetailVehicleHost::hasLightMounts"); }
+    float rearDamage(RetailVehicle &) override { unreached("RetailVehicleHost::rearDamage"); }
+    std::array<RetailVehiclePoint, 2> lightMountOffsets(RetailVehicle &) override { unreached("RetailVehicleHost::lightMountOffsets"); }
+    void setLightMounts(RetailVehicle &, const RetailVehiclePoint &rear, const RetailVehiclePoint &front) override { unreached("RetailVehicleHost::setLightMounts"); }
+    void selectLights(RetailVehicle &, std::int32_t direction) override { unreached("RetailVehicleHost::selectLights"); }
+    void lightsOff(RetailVehicle &) override { unreached("RetailVehicleHost::lightsOff"); }
+    void stopTrails(RetailVehicle &) override { unreached("RetailVehicleHost::stopTrails"); }
+    void siren(RetailVehicle &, bool on) override { unreached("RetailVehicleHost::siren"); }
+    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) override { unreached("RetailVehicleHost::loadScene"); }
+    void finishLoadScene(RetailVehicle &, RetailActorScene &) override { unreached("RetailVehicleHost::finishLoadScene"); }
+    bool hasNode(RetailVehicle &, RetailVehicleNode) override {
+        TEARDOWN("RetailVehicleHost::hasNode");
+        return false;
+    }
+    void setVisible(RetailVehicle &, RetailVehicleNode, bool) override { unreached("RetailVehicleHost::setVisible"); }
+    void setMaterialType(RetailVehicle &, RetailVehicleNode, std::int32_t type) override { unreached("RetailVehicleHost::setMaterialType"); }
+    void setMaterialFlag(RetailVehicle &, RetailVehicleNode, std::int32_t flag, bool) override { unreached("RetailVehicleHost::setMaterialFlag"); }
+    void setAlpha(RetailVehicle &, RetailVehicleNode, std::uint8_t alpha, std::int32_t color) override { unreached("RetailVehicleHost::setAlpha"); }
+    void setColor(RetailVehicle &, RetailVehicleNode, std::uint32_t argb, std::int32_t color) override { unreached("RetailVehicleHost::setColor"); }
+    void setMaterialFiltering(RetailVehicle &, RetailVehicleNode, bool, bool) override { unreached("RetailVehicleHost::setMaterialFiltering"); }
+    void setBodyTexture(RetailVehicle &, bool damaged) override { unreached("RetailVehicleHost::setBodyTexture"); }
+    void resetTransform(RetailVehicle &, RetailVehicleNode) override { unreached("RetailVehicleHost::resetTransform"); }
+    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode) override { unreached("RetailVehicleHost::timeline"); }
+    void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t time) override { unreached("RetailVehicleHost::jumpTimeline"); }
+    void setTimelineScale(RetailVehicle &, RetailVehicleNode, float scale) override { unreached("RetailVehicleHost::setTimelineScale"); }
+    bool hasExplosionTimeline(RetailVehicle &) override { unreached("RetailVehicleHost::hasExplosionTimeline"); }
+    void enableSkinning(RetailVehicle &, bool) override { unreached("RetailVehicleHost::enableSkinning"); }
+    void toggleInterior(RetailVehicle &, bool) override { unreached("RetailVehicleHost::toggleInterior"); }
+    void enableBackfaceCulling(RetailVehicle &, bool) override { unreached("RetailVehicleHost::enableBackfaceCulling"); }
+    void startExplosionAnimation(RetailVehicle &) override { unreached("RetailVehicleHost::startExplosionAnimation"); }
+    void removeExplosionAnimation(RetailVehicle &) override { unreached("RetailVehicleHost::removeExplosionAnimation"); }
+    void resetLights(RetailVehicle &) override { unreached("RetailVehicleHost::resetLights"); }
+    void setWheelsVisible(RetailVehicle &, bool) override { unreached("RetailVehicleHost::setWheelsVisible"); }
+    void setDoorSoundSuppression(RetailVehicle &, std::int32_t) override { unreached("RetailVehicleHost::setDoorSoundSuppression"); }
+    bool isDoorOpened(RetailVehicle &, bool left) override { unreached("RetailVehicleHost::isDoorOpened"); }
+    bool doorInTransition(RetailVehicle &, bool left) override { unreached("RetailVehicleHost::doorInTransition"); }
+    void closeDoor(RetailVehicle &, bool left) override { unreached("RetailVehicleHost::closeDoor"); }
+    bool isSoundPlaying(std::int32_t id) override { unreached("RetailVehicleHost::isSoundPlaying"); }
+    std::int32_t playSound(std::int32_t id, bool loop, bool flag) override { unreached("RetailVehicleHost::playSound"); }
+    void stopSound(std::int32_t id) override { TEARDOWN("RetailVehicleHost::stopSound"); }
+    std::int32_t lrand48() override { unreached("RetailVehicleHost::lrand48"); }
+    void saveAndStopRadio(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::saveAndStopRadio"); }
+    std::int32_t carSoundMode(RetailVehicle &) override { unreached("RetailVehicleHost::carSoundMode"); }
+    void stopCarSounds(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::stopCarSounds"); }
+    void updateCarSounds(RetailVehicle &, float enginePitchSpeed, std::uint32_t gear) override { TEARDOWN("RetailVehicleHost::updateCarSounds"); }
+    void stopSiren(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::stopSiren"); }
+    void checkDestination(RetailVehicle &) override { unreached("RetailVehicleHost::checkDestination"); }
+    void processAIFlags(RetailVehicle &) override { unreached("RetailVehicleHost::processAIFlags"); }
+    std::uint32_t realTime() override { unreached("RetailVehicleHost::realTime"); }
+    void killPlayer() override { unreached("RetailVehicleHost::killPlayer"); }
+    void vehicleDestroyed(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::vehicleDestroyed"); }
+    void targetDetectionEnded(RetailVehicle &) override { unreached("RetailVehicleHost::targetDetectionEnded"); }
+    void displayOnMinimap(RetailVehicle &, bool, bool) override { TEARDOWN("RetailVehicleHost::displayOnMinimap"); }
+    void taggedKilled() override { unreached("RetailVehicleHost::taggedKilled"); }
+    void recordVehicleSpeed(std::int32_t) override { unreached("RetailVehicleHost::recordVehicleSpeed"); }
+    void recordDamage(std::int32_t) override { unreached("RetailVehicleHost::recordDamage"); }
+    void recordDestroyedVehicle(RetailVehicle &) override { unreached("RetailVehicleHost::recordDestroyedVehicle"); }
+    bool blockingCommandsSkipped() override { unreached("RetailVehicleHost::blockingCommandsSkipped"); }
+    void freeTrails(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::freeTrails"); }
+    void drawExplosion(const RetailVehiclePoint &position, const RetailVehiclePoint &size) override { unreached("RetailVehicleHost::drawExplosion"); }
+    void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float radius, std::int32_t) override { unreached("RetailVehicleHost::applyExplosionDamage"); }
+    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override { unreached("RetailVehicleHost::characterLastHitVehicles"); }
+    RetailPhysicsOwnerState *&playerLastHitVehicle() override { unreached("RetailVehicleHost::playerLastHitVehicle"); }
+    const RetailVehicle *playerMoveTarget() override { unreached("RetailVehicleHost::playerMoveTarget"); }
+    void playerLeaveDestroyedVehicle() override { unreached("RetailVehicleHost::playerLeaveDestroyedVehicle"); }
+    void playerStopMovingTo() override { unreached("RetailVehicleHost::playerStopMovingTo"); }
+    void destroyCarSounds(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::destroyCarSounds"); }
+    void dropExplosionAnimator(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::dropExplosionAnimator"); }
+    void removeShadow(RetailVehicle &) override { unreached("RetailVehicleHost::removeShadow"); }
+    void vehicleDeactivated(RetailVehicle &) override { unreached("RetailVehicleHost::vehicleDeactivated"); }
+    void setTrailSegmentWidth(float) override { unreached("RetailVehicleHost::setTrailSegmentWidth"); }
+    void startCarSounds(RetailVehicle &) override { unreached("RetailVehicleHost::startCarSounds"); }
+};
+
+struct CharacterHost final : RetailCharacterHost {
+    RetailCharacter *player() override { unreached("RetailCharacterHost::player"); }
+    bool inCinematic() override { return false; }
+    void playSound(std::int32_t) override { unreached("RetailCharacterHost::playSound"); }
+    void activateLockBillboard() override { unreached("RetailCharacterHost::activateLockBillboard"); }
+    void recordDeath(RetailCharacter &) override { unreached("RetailCharacterHost::recordDeath"); }
+    void raiseNpcEvent(std::int32_t, RetailCharacter &) override { unreached("RetailCharacterHost::raiseNpcEvent"); }
+    void raisePlayerEvent(std::int32_t) override { unreached("RetailCharacterHost::raisePlayerEvent"); }
+    void showBloodPuddle(RetailCharacter &, const RetailActorHeadingPoint &) override { unreached("RetailCharacterHost::showBloodPuddle"); }
+    void reloadRocket(RetailWeapon &) override { unreached("RetailCharacterHost::reloadRocket"); }
+};
+
+struct NpcHost final : RetailNpcHost {
+    Trace &trace;
+    Registry &registry;
+    std::vector<std::unique_ptr<RetailWeapon>> weapons;
+    NpcHost(Trace &t, Registry &r) : trace(t), registry(r) {}
+    int n(RetailNpc &npc) const { return registry.of(static_cast<RetailLevelObject *>(&npc)); }
+    // Reached by NPC::Load's pool-255 tail and NPC::WarmUp.
+    void bindAnimation(RetailNpc &) override { trace.ext("_ZN9Character13bindAnimationEPKcP13AnimationInfoPN3irr5scene10ISceneNodeE"); }
+    const void *sceneNodeFromUID(RetailActorScene &, const char *uid) override {
+        trace.ext(std::string("_ZN3irr5scene10ISceneNode19getSceneNodeFromUIDEPKc ") + uid);
+        return uid;
+    }
+    void setColor(RetailActorScene &, std::uint32_t argb, std::int32_t type) override {
+        trace.ext("_ZN9GS3DStuff8SetColorEPN3irr5scene10ISceneNodeENS0_5video6SColorENS_10eColorTypeE " + hexWord(argb) +
+                  " " + std::to_string(type));
+    }
+    void setupSceneNode(RetailNpc &npc, int poolID, RetailActorScene &, int count, void **) override {
+        trace.line("setup NPC " + std::to_string(n(npc)) + " pool=" + std::to_string(poolID) +
+                   " count=" + std::to_string(count));
+    }
+    // Step 10 NPC::init: SetWeapon's first call is WeaponManager::createWeapon(0).
+    RetailWeapon *createWeapon(std::int32_t type) override {
+        trace.line("weapon " + std::to_string(type));
+        weapons.push_back(std::make_unique<RetailWeapon>(CityWeaponMetatype{}));
+        return weapons.back().get();
+    }
+    std::int32_t weaponCategory(RetailWeapon &) override { return 4; }
+    void removeAI(RetailNpc &) override { TEARDOWN("RetailNpcHost::removeAI"); }
+    void removeAndDestroy(RetailWeapon &) override { TEARDOWN("RetailNpcHost::removeAndDestroy"); }
+    void detect(RetailNpc &) override { unreached("RetailNpcHost::detect"); }
+    void attackTarget(RetailNpc &, const std::shared_ptr<RetailTargetEntity> &) override { unreached("RetailNpcHost::attackTarget"); }
+    bool attackCurrentTarget(RetailNpc &) override { unreached("RetailNpcHost::attackCurrentTarget"); }
+    void triggerCombatSFX(std::int32_t) override { unreached("RetailNpcHost::triggerCombatSFX"); }
+    bool isTargetInRange(RetailNpc &, float, float) override { unreached("RetailNpcHost::isTargetInRange"); }
+    bool updateAnimation(RetailNpc &, float) override { unreached("RetailNpcHost::updateAnimation"); }
+    void switchAnimation(RetailNpc &) override { unreached("RetailNpcHost::switchAnimation"); }
+    void goToCombatIdle(RetailNpc &) override { unreached("RetailNpcHost::goToCombatIdle"); }
+    void updateSceneNode(RetailNpc &) override { unreached("RetailNpcHost::updateSceneNode"); }
+    void enterVehicle(RetailNpc &, bool, bool, bool) override { unreached("RetailNpcHost::enterVehicle"); }
+    void getOutOfVehicle(RetailNpc &, bool, bool) override { unreached("RetailNpcHost::getOutOfVehicle"); }
+    void die(RetailNpc &, bool) override { unreached("RetailNpcHost::die"); }
+    void initPhysic(RetailNpc &) override { unreached("RetailNpcHost::initPhysic"); }
+    void setMaterialType(RetailActorScene &, std::int32_t) override { TEARDOWN("RetailNpcHost::setMaterialType"); }
+    void setAlpha(RetailActorScene &, std::uint8_t, std::int32_t) override { TEARDOWN("RetailNpcHost::setAlpha"); }
+    void forceDespawn(RetailNpc &) override { unreached("RetailNpcHost::forceDespawn"); }
+    void displayOnMinimap(RetailNpc &, bool, bool) override { unreached("RetailNpcHost::displayOnMinimap"); }
+    void taggedKilled() override { unreached("RetailNpcHost::taggedKilled"); }
+    void recordRanOverPed() override { unreached("RetailNpcHost::recordRanOverPed"); }
+    RetailNpcRandomPosition &randomPosition(RetailNpc &) override { unreached("RetailNpcHost::randomPosition"); }
+    float targetSpeed(RetailTargetEntity &) override { unreached("RetailNpcHost::targetSpeed"); }
+    bool targetVehicleHasDriver(RetailTargetEntity &) override { unreached("RetailNpcHost::targetVehicleHasDriver"); }
+};
+
+struct Random final : RetailRandomPositionSource {
+    std::int32_t lrand48() override { unreached("lrand48 during loading"); }
+};
+struct ReloadSound final : RetailWeaponReloadSound {
+    void playReloadSound(RetailWeapon &) override { unreached("reload sound during loading"); }
+};
+
+// The canonical Vehicle/NPC creators (decorated only to log their record and
+// identity) plus OG-116 captures for every kind that is not yet ported.
+struct Creators final : RetailCanonicalGameObjectFactory {
+    Trace &trace;
+    Registry &registry;
+    Factory &factory;
+    std::vector<std::string> spawnNames;
+    Creators(const RetailCanonicalCreatorOwners &o, Trace &t, Registry &r, Factory &f)
+        : RetailCanonicalGameObjectFactory(o), trace(t), registry(r), factory(f) {}
+
+    int begin(const std::string &kind, std::int32_t tag, const CityGameObjectBasic &basic, Tail &tail) {
+        const int n = registry.next;
+        trace.line("create " + std::to_string(n) + " " + kind + " tag=" + std::to_string(tag));
+        trace.line("data " + std::to_string(n) + " " + kind + " " + basicTokens(basic) + " |" + tail.out.str());
+        return n;
+    }
+    template <class Object>
+    std::shared_ptr<RetailLevelObject> make(RetailLevelObjectWorld &world, const std::string &kind,
+                                            std::int32_t tag, CityGameObjectBasic basic, Tail &tail) {
+        const int n = begin(kind, tag, basic, tail);
+        auto object = std::make_shared<Object>(world, trace, n, kind);
+        registry.add(object.get(), kind);
+        trace.inPool = false;
+        object->load(std::move(basic), factory);
+        trace.inPool = false;
+        return object;
+    }
+    template <class Make> std::shared_ptr<RetailLevelObject> canonical(const std::string &kind, Make make) {
+        const int n = registry.next;
+        registry.add(nullptr, kind); // reserve the ordinal (ctor order)
+        trace.ctx = n;
+        trace.inPool = false;
+        auto object = make();
+        trace.inPool = false;
+        trace.ctx = -1;
+        registry.byOrdinal[static_cast<std::size_t>(n)] = object.get();
+        registry.ordinal[object.get()] = n;
+        return object;
+    }
+    std::shared_ptr<RetailLevelObject> createVehicle(RetailLevelObjectWorld &w, RetailVehicleRecord r) override {
+        Tail t;
+        t.i(r.unknown72).i(r.unknown76).i(r.unknown80).s(r.unknown84).i(r.unknown88).i(r.unknown92).i(r.unknown96)
+            .i(r.unknown100).i(r.unknown104).s(r.unknown108).f(r.unknown112).s(r.unknown116).f(r.unknown120)
+            .i(r.unknown124).i(r.unknown128).s(r.unknown132);
+        for (auto v : r.unknown136)
+            t.i(v);
+        t.s(r.unknown172).i(r.unknown176);
+        for (auto v : r.unknown180)
+            t.f(v);
+        for (auto v : r.unknown212)
+            t.i(v);
+        begin("Vehicle", 3, r.basic, t);
+        return canonical("Vehicle", [&] { return RetailCanonicalGameObjectFactory::createVehicle(w, std::move(r)); });
+    }
+    std::shared_ptr<RetailLevelObject> createNpc(RetailLevelObjectWorld &w, RetailNpcRecord r) override {
+        Tail t;
+        for (auto v : r.unknown72)
+            t.i(v);
+        begin("NPC", 5, r.basic, t);
+        return canonical("NPC", [&] { return RetailCanonicalGameObjectFactory::createNpc(w, std::move(r)); });
+    }
+    std::shared_ptr<RetailLevelObject> createWeapon(RetailLevelObjectWorld &w, RetailWeaponRecord r) override {
+        Tail t;
+        t.i(r.ammoType).i(r.clipSize).i(r.cone).i(r.damage).i(r.dryShootFrequency).s(r.muzzleName).b(r.doubleWeapon)
+            .b(r.twoHanded).i(r.range).i(r.shootFrequency).i(r.weaponType);
+        return make<CapturedObject>(w, "Weapon", 4, std::move(r.basic), t);
+    }
+    static void checkpointTail(Tail &t, const RetailCheckpointRecord &r) {
+        t.i(r.marker.unknown72).i(r.marker.unknown76).i(r.unknown80).i(r.unknown84).i(r.unknown88).b(r.unknown92);
+    }
+    std::shared_ptr<RetailLevelObject> createCheckpoint(RetailLevelObjectWorld &w, RetailCheckpointRecord r) override {
+        Tail t;
+        checkpointTail(t, r);
+        return make<CapturedObject>(w, "Checkpoint", 6, std::move(r.marker.basic), t);
+    }
+    std::shared_ptr<RetailLevelObject> createShop(RetailLevelObjectWorld &w, RetailCheckpointRecord r) override {
+        Tail t;
+        checkpointTail(t, r);
+        return make<CapturedObject>(w, "Shop", 13, std::move(r.marker.basic), t);
+    }
+    std::shared_ptr<RetailLevelObject> createSceneCamera(RetailLevelObjectWorld &w, RetailSceneCameraRecord r) override {
+        Tail t;
+        t.b(r.unknown72).f(r.unknown76).f(r.unknown80).f(r.unknown84);
+        for (auto v : r.unknown88)
+            t.i(v);
+        return make<CapturedSceneCamera>(w, "SceneCamera", 7, std::move(r.basic), t);
+    }
+    std::shared_ptr<RetailLevelObject> createTransformation(RetailLevelObjectWorld &w, RetailMarkerRecord r) override {
+        Tail t;
+        t.i(r.unknown72).i(r.unknown76);
+        return make<CapturedObject>(w, "Transformation", 10, std::move(r.basic), t);
+    }
+    std::shared_ptr<RetailLevelObject> createRocket(RetailLevelObjectWorld &w, RetailRocketRecord r) override {
+        Tail t;
+        for (auto v : r.unknown72)
+            t.i(v);
+        return make<CapturedObject>(w, "Rocket", 12, std::move(r.basic), t);
+    }
+    std::shared_ptr<RetailLevelObject> createPath(RetailLevelObjectWorld &w, RetailPathRecord r) override {
+        Tail t;
+        t.i(static_cast<std::int32_t>(r.values.size()));
+        for (auto v : r.values)
+            t.i(v);
+        return make<CapturedObject>(w, "Path", 14, std::move(r.basic), t);
+    }
+    std::shared_ptr<RetailLevelObject> createItem(RetailLevelObjectWorld &w, RetailItemRecord r) override {
+        Tail t;
+        t.i(r.marker.unknown72).i(r.marker.unknown76).i(r.unknown80).i(r.unknown84).i(r.unknown88);
+        return make<CapturedObject>(w, "Item", 15, std::move(r.marker.basic), t);
+    }
+    void createSpawnPoint(RetailLevelObjectWorld &, RetailSpawnPointRecord r) override {
+        Tail t;
+        t.i(r.unknown72).i(static_cast<std::int32_t>(r.values.size()));
+        for (auto v : r.values)
+            t.i(v);
+        t.i(r.unknown84).i(r.unknown88);
+        begin("SpawnPoint", 9, r.basic, t);
+        registry.add(nullptr, "SpawnPoint");
+        spawnNames.push_back(r.basic.name);
+    }
+};
+
+// ------------------------------------------------------------------ world-load host
+// Each method emits the ORIGINAL landmark calls it stands for (the callees
+// that GS3DStuff::load / GSLoading::update make directly), in original order.
+struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
+    Trace &trace;
+    Registry &registry;
+    b2ContactListener listener;
+    b2ContactFilter filter;
+    std::int32_t item88 = 3;
+    LoadHost(Trace &t, Registry &r) : trace(t), registry(r) {}
+    void c(const std::string &s) { trace.call(s); }
+    // GSLoading::update
+    void setLoadingText(const std::string &text) override {
+        c("_ZN11MenuManager11getInstanceEv");
+        c("MenuManager::setText 8 '" + text + "'");
+    }
+    void clearTouchScreen() override {
+        c("_ZN11Application11GetInstanceEv");
+        c("_ZN15TouchScreenBase5clearEv");
+    }
+    void enterGame() override { trace.line("call - _ZN12StateMachine11switchStateI9GS3DStuffEEPT_v"); }
+    // step 0
+    void loadPerformanceProfile(const char *) override { c("_ZN9GS3DStuff22loadPerformanceProfileEPKc"); }
+    void addMaterialRenderer() override {
+        c("_ZN11Application11GetInstanceEv");
+        c("_ZN11Application19GetMaterialRendererEv");
+        c("driver.vt+0x150");
+    }
+    // step 1
+    void setDriverOption(std::int32_t, bool) override { c("driver.vt+0x1d4"); }
+    std::uint32_t realTime() override {
+        c("device.vt+0x38"); // getTimer
+        c("timer.vt+0x8");   // getRealTime
+        return 123456;
+    }
+    void setTargetFrameRate(std::int32_t) override {}
+    // step 3
+    void loadCityVisual(const RetailWorldDescriptor &d) override {
+        c("GS3DStuff::loadCityVisual " + hex(d.objectsPath) + " " + hex(d.scenePath));
+    }
+    // The step-4 calls in original order (the fake city has no light nodes,
+    // so the lights loop runs zero times in the oracle).
+    void buildCity() override {
+        for (const char *name :
+             {"_ZN3irr5scene10ISceneNode19getSceneNodeFromUIDEPKc",
+              "_ZN3irr5scene10ISceneNode21getSceneNodesFromTypeENS0_16ESCENE_NODE_TYPEERNS_4core5arrayIPS1_NS3_12irrAllocatorIS5_EEEE",
+              "_ZN11Application11GetInstanceEv", "device.vt+0x18", "driver.vt+0x54",
+              "_ZN9GS3DStuff24SetMaterialTypeConditionEPN3irr5scene10ISceneNodeENS0_5video15E_MATERIAL_TYPEEPNS4_8ITextureE",
+              "driver.vt+0x54",
+              "_ZN9GS3DStuff24SetMaterialTypeConditionEPN3irr5scene10ISceneNodeENS0_5video15E_MATERIAL_TYPEEPNS4_8ITextureE",
+              "_ZN11OctTreeAABBC1EPN3irr5scene10ISceneNodeEj", "_ZN9GS3DStuff13SetVisibilityEPN3irr5scene10ISceneNodeEb",
+              "_ZN19CCustomSceneManager12setBatchRootEPN3irr5scene10ISceneNodeE", "smgr.vt+0xd0",
+              "_ZN3irr5scene13CSceneManager15collectAllNodesEv", "smgr.vt+0xcc",
+              "_ZN19CCustomSceneManager12compileBatchEv", "_ZN19CCustomSceneManager15toggleCullBatchEv",
+              "_ZN19CCustomSceneManager21getRenderableNodeListEv"})
+            c(name);
+    }
+    void createAllSpawnInstances(RetailGameObjectManager &) override { c("_ZN10SpawnPoint23CreateAllSpawnInstancesEv"); }
+    void setCameraFarValue(float) override {
+        c("_ZN13CameraManager11getInstanceEv");
+        c("_ZN13CameraManager11getInstanceEv");
+        c("_ZNK13CameraManager9getCameraEv");
+        c("camera.vt+0x144"); // setFarValue
+    }
+    void createNeighborTris(const char *path) override {
+        c("constructScene " + hex(path));
+        c("_ZN16PhysicAttributes18CreateNeighborTrisEPN3irr5scene10ISceneNodeEi");
+        c("_ZNK3irr17IReferenceCounted4dropEv");
+    }
+    void loadArrays(const char *) override { c("_ZN16PhysicAttributes10LoadArraysEPc"); }
+    b2ContactListener &contactListener() override { return listener; }
+    b2ContactFilter &contactFilter() override { return filter; }
+    void allocateVisibilityArrays() override {}
+    void createSkyBox(const char *) override {
+        const std::string sky = "ctor:_ZN21CustomSkyBoxSceneNodeC1EPN3irr5video8ITextureEPNS0_5scene10ISceneNodeEi";
+        for (const std::string &name :
+             {std::string("driver.vt+0x1d4"), std::string("driver.vt+0x54"),
+              std::string("_ZN21CustomSkyBoxSceneNodeC1EPN3irr5video8ITextureEPNS0_5scene10ISceneNodeEi"),
+              sky + ".vt+0x94", std::string("driver.vt+0x1d4"), std::string("smgr.vt+0x94"), std::string("root.vt+0x6c"),
+              sky + ".vt+0xac", std::string("_ZNK3irr17IReferenceCounted4dropEv")})
+            c(name);
+    }
+    // addBillboardSceneNode (smgr vt+0x58) is the "smgr.vt+0x58()" object;
+    // the sun node is the step-4 getSceneNodeFromUID result ("uidNode").
+    void createSunGlow(const char *) override {
+        for (const char *name : {"smgr.vt+0x58", "driver.vt+0x54",
+                                 "_ZN3irr5scene10ISceneNode18setMaterialTextureEjPNS_5video8ITextureE",
+                                 "_ZN3irr5scene10ISceneNode15setMaterialTypeENS_5video15E_MATERIAL_TYPEE",
+                                 "_ZN3irr5scene10ISceneNode15setMaterialFlagENS_5video15E_MATERIAL_FLAGEb",
+                                 "_ZN3irr5scene10ISceneNode15setMaterialFlagENS_5video15E_MATERIAL_FLAGEb",
+                                 "_ZN3irr5scene10ISceneNode15setMaterialFlagENS_5video15E_MATERIAL_FLAGEb",
+                                 "_ZN3irr5scene10ISceneNode15setMaterialFlagENS_5video15E_MATERIAL_FLAGEb",
+                                 "smgr.vt+0x58().vt+0x0", "uidNode.vt+0xb0", "_ZN3irr4core8vector3dIfE9normalizeEv",
+                                 "smgr.vt+0x58().vt+0xb4", "smgr.vt+0x58().vt+0xec", "smgr.vt+0x58().vt+0x50",
+                                 "smgr.vt+0xac", "smgr.vt+0xac().vt+0x6c"})
+            c(name);
+    }
+    // Fake PlayerTest(b2World*) (PlayerTest.cpp): its two effects step 9 reads,
+    // objectType = 254 (+40) and LevelObject::s_type[254] = 8.
+    RetailLevelObjectTables *tables = nullptr;
+    std::uint8_t createPlayer(b2World &) override {
+        c("_ZN10PlayerTestC2EP7b2World");
+        tables->category[254] = 8;
+        return 254;
+    }
+    void initWeaponManager() override { c("_ZN13WeaponManager4initEv"); }
+    void setWeaponManagerPlayer() override { c("_ZN13WeaponManager9setPlayerEP9Character"); }
+    bool hasMinimap() override { return true; }
+    void followPlayerOnMinimap() override {}
+    void switchPlayerContext0() override { c("_ZN10PlayerTest13switchContextENS_8eContextEb"); }
+    std::int32_t itemValue88(RetailLevelObject &) override { return item88; }
+    void registerForMapTracking(RetailLevelObject &o, bool flag) override {
+        c("MiniMap::registerForMapTracking " + std::to_string(registry.of(&o)) + " " + (flag ? "1" : "0"));
+    }
+    void addWeapon(RetailLevelObject &) override { c("_ZN13WeaponManager9addWeaponEP6Weapon"); }
+    void cleanNode(RetailActorScene *scene) override { c(std::string("GS3DStuff::CleanNode ") + (scene ? "scene" : "null")); }
+    void setScriptDebug(bool) override { c("_ZN13ScriptManager11getInstanceEv"); }
+    void loadMissions(const char *) override { c("_ZN13ScriptManager12loadMissionsEPKc"); }
+    bool mainMenuGameContinue() override {
+        c("_ZN11MenuManager11getInstanceEv");
+        c("_ZNK11MenuManager8getStateEPKc");
+        c("_ZNK5Menus8MainMenu12GameContinueEv");
+        return false;
+    }
+    void loadScript(const char *, bool) override { c("_ZN13ScriptManager10loadScriptEPKcb"); }
+    // LevelObject::loadHighlights0x316a85 lies in the oracle's real LevelObject.cpp
+    // region, so it leaves no landmark (its own reads and pools are not compared).
+    void loadHighlights(const char *) override {}
+    void loadBloodObjects(const char *, const char *) override { c("_ZN9Character16loadBloodObjectsEPKcS1_"); }
+    void setScriptPlayer() override {}
+    void cameraEnterPlayerMode() override {
+        c("_ZN13CameraManager11getInstanceEv");
+        c("_ZN13CameraManager9enterModeEiP11LevelObjectfi");
+    }
+    void createBulletManager() override {
+        c("_ZN18BulletTraceManagerC1Ev");
+        c("smgr.vt+0x94");
+        c("root.vt+0x6c");
+        c("_ZNK3irr17IReferenceCounted4dropEv");
+    }
+    void createTrailManager() override {
+        c("_ZN8TrailMgrC2Ev");
+        c("_ZN8TrailMgr4InitEiiiiff");
+    }
+    void setFog() override { c("driver.vt+0xe8"); }
+    void setOrientation() override {
+        c("driver.vt+0x1a4");
+        c("driver.vt+0x19c");
+    }
+    void wantedLevelManager() override { c("_ZN18WantedLevelManager11getInstanceEv"); }
+    void allocSoundBuffers() override {
+        c("_ZN12SoundManager11getInstanceEv");
+        c("_ZN12SoundManager12allocBuffersEv");
+    }
+    bool inCinematic() override {
+        c("_ZN13CameraManager11getInstanceEv");
+        c("_ZN13ScriptManager11getInstanceEv");
+        c("_ZNK13ScriptManager13isInCinematicEv");
+        return false;
+    }
+    void setCameraTouchScreenInputs(bool) override { c("_ZN13CameraManager20setTouchScreenInputsEb"); }
+    void setDrawAll(bool) override { c("_ZN11Application10SetDrawAllEb"); }
+    void initControls() override {
+        c("_ZN11Application11GetInstanceEv");
+        c("_ZN15CControlManager4initEv");
+    }
+    bool controlsLocked() override {
+        c("_ZNK15CControlManager8isLockedEv");
+        return true;
+    }
+    void unlockControls() override { c("_ZN15CControlManager6unlockEv"); }
+    std::int32_t playlist() override {
+        c("_ZN11MenuManager11getInstanceEv");
+        c("_ZNK11MenuManager11getPlaylistEv");
+        return 3;
+    }
+    void initIPod() override {
+        c("_ZN12SoundManager11getInstanceEv");
+        c("_ZN12SoundManager8initIPodEv");
+    }
+    void useIPodRadio() override {
+        c("_ZN12SoundManager11getInstanceEv");
+        c("_ZN12SoundManager12useIPodRadioEv");
+    }
+    void setPlaylist(std::int32_t) override {
+        c("_ZN12SoundManager11getInstanceEv");
+        c("_ZN12SoundManager11setPlaylistEi");
+    }
+};
+
+// ------------------------------------------------------------------ rig
+struct Rig {
+    Trace trace;
+    Registry registry;
+    Files files;
+    RetailActorGraph graph;
+    Timer timer{trace};
+    RetailScenePoolManager pools{graph, timer};
+    RetailLevelObjectTables tables;
+    Factory gameFactory{trace}, carFactory{trace};
+    TargetHosts targets;
+    RetailPhysicAttributesWorld physics;
+    VehicleHost vehicleHost{trace, registry};
+    CharacterHost characterHost;
+    NpcHost npcHost{trace, registry};
+    Random random;
+    ReloadSound reloadSound;
+    std::int32_t playerContext = 0;
+    RetailWeaponAmmo ammo{playerContext};
+    RetailCharacterGlobals characterGlobals;
+    RetailNpcGlobals npcGlobals;
+    Creators creators{RetailCanonicalCreatorOwners{physics.world(), vehicleHost, carFactory, gameFactory,
+                                                   RetailNpcCreatorOwners{characterGlobals, characterHost, random,
+                                                                          ammo, reloadSound, npcGlobals, npcHost}},
+                      trace, registry, gameFactory};
+    LoadHost host{trace, registry};
+    RetailWorldLoader loader{RetailWorldLoadOwners{files, tables, pools, graph, targets, targets, gameFactory,
+                                                   creators, physics, host}};
+    RetailLoadingState loading;
+    explicit Rig(FileSystemBase *disk) : files(trace, disk) { host.tables = &tables; }
+    ~Rig() { trace.teardown = true; }
+    Rig(const Rig &) = delete;
+    Rig &operator=(const Rig &) = delete;
+
+    std::string objectLine(int n) {
+        auto *object = registry.byOrdinal[static_cast<std::size_t>(n)];
+        return "object " + std::to_string(n) + " " + registry.kinds[static_cast<std::size_t>(n)] +
+               " name=" + hexName(object->name()) + " flags=" + hexWord(object->flags()) +
+               " sel=" + std::to_string(object->listSelector()) + " meta=" + std::to_string(object->cachedMetatype());
+    }
+    void finalState() {
+        auto &gom = *loader.manager();
+        for (std::size_t n = 0; n < registry.byOrdinal.size(); ++n)
+            if (registry.byOrdinal[n])
+                trace.line(objectLine(static_cast<int>(n)));
+        for (int sel = 0; sel < 3; ++sel) {
+            std::string line = "list" + std::to_string(sel);
+            for (auto *e = gom.lists().first(sel); e; e = e->next())
+                line += " " + std::to_string(registry.of(dynamic_cast<RetailLevelObject *>(e)));
+            trace.line(line);
+        }
+        std::string counts = "counts";
+        for (int i = 0; i < 17; ++i)
+            counts += " " + std::to_string(gom.lists().typeCount(i));
+        trace.line(counts);
+        for (int i = 0; i < 256; ++i) {
+            const auto cat = tables.category[static_cast<std::size_t>(i)];
+            const auto p = tables.poolId[static_cast<std::size_t>(i)];
+            const auto m = tables.minimum[static_cast<std::size_t>(i)];
+            if (cat != -1 || p != 255 || m != 0)
+                trace.line("table " + std::to_string(i) + " cat=" + std::to_string(cat) + " pool=" + std::to_string(p) +
+                           " min=" + std::to_string(m));
+        }
+        for (std::size_t i = 0; i < pools.poolCount(); ++i)
+            trace.line("poolsummary " + std::to_string(i) + " " + hex(pools.pool(i).name()) +
+                       " min=" + std::to_string(pools.pool(i).minimum()));
+    }
+    // The GSLoading::update loop; returns the exception that stopped it, if any.
+    std::string run(int maxUpdates = 100) {
+        for (int updates = 0; updates < maxUpdates; ++updates) {
+            const auto step = loading.step();
+            trace.step = step <= 13 ? step : -1;
+            trace.line("update " + std::to_string(updates) + " step=" + std::to_string(step) +
+                       " percent=" + std::to_string(loading.percent()));
+            bool switched = false;
+            try {
+                switched = loading.update(loader, host);
+            } catch (const std::exception &error) {
+                trace.line(std::string("stopped ") + error.what());
+                return error.what();
+            }
+            if (step == 5) {
+                trace.line("after-load");
+                const auto &w = loader.world();
+                trace.line("world " + hexWord(static_cast<std::uint32_t>(w.unknown8)) + " " +
+                           hexWord(static_cast<std::uint32_t>(w.unknown12)) + " " +
+                           hexWord(static_cast<std::uint32_t>(w.flags)));
+                finalState();
+            }
+            if (step == 9) {
+                std::string line = "after-player";
+                for (int i = 0; i < 17; ++i)
+                    line += " " + std::to_string(loader.manager()->lists().typeCount(i));
+                trace.line(line);
+            }
+            if (switched) {
+                trace.line("done updates=" + std::to_string(updates + 1) + " step=" + std::to_string(loading.step()) +
+                           " percent=" + std::to_string(loading.percent()));
+                return {};
+            }
+        }
+        throw std::runtime_error("GSLoading never switched state.");
+    }
+};
+
+// ------------------------------------------------------------------ synthetic data
+struct Writer {
+    Bytes out;
+    Writer &i(std::int32_t v) {
+        for (int s = 24; s >= 0; s -= 8)
+            out.push_back(static_cast<unsigned char>(static_cast<std::uint32_t>(v) >> s));
+        return *this;
+    }
+    Writer &s(const std::string &v) {
+        i(static_cast<std::int32_t>(v.size()));
+        out.insert(out.end(), v.begin(), v.end());
+        return *this;
+    }
+    Writer &b(bool v) {
+        out.push_back(v ? 1 : 0);
+        return *this;
+    }
+    Writer &raw(const Bytes &b) {
+        out.insert(out.end(), b.begin(), b.end());
+        return *this;
+    }
+    Writer &basic(std::int32_t tag, const std::string &name, std::uint32_t flags, std::int32_t list,
+                  const std::string &scene = "", const std::string &node = "", std::int32_t pool = 0) {
+        i(tag).s(name).i(static_cast<std::int32_t>(flags)).i(list).i(0x77).i(-1).s(scene).s(node).i(pool);
+        for (int k = 0; k < 9; ++k)
+            i(k < 6 ? 10 * k : 100);
+        return *this;
+    }
+};
+// Structs::Car tail: offsets 72..224, strings at 84/108/116/132/172.
+Bytes carTail() {
+    Writer w;
+    for (std::uint32_t offset = 72; offset <= 224; offset += 4) {
+        if (offset == 84 || offset == 108 || offset == 116 || offset == 132 || offset == 172)
+            w.s("anim" + std::to_string(offset));
+        else
+            w.i(static_cast<std::int32_t>(offset == 176 ? 2 : offset * 3 + 1));
+    }
+    return w.out;
+}
+Bytes frames(const std::vector<Bytes> &records) {
+    Writer file;
+    file.i(static_cast<std::int32_t>(records.size()));
+    for (const auto &r : records)
+        file.i(static_cast<std::int32_t>(r.size())).raw(r);
+    return file.out;
+}
+Bytes catalogue(const std::vector<Bytes> &records) { return frames(records); }
+
+void syntheticFiles(Files &files, bool withNpc) {
+    // metatypes.gmap: 0 Car (pooled), 1 npc (pool 255 with a scene), 2 player, 3 Item, 4 spawn.
+    files.memory["metatypes.gmap"] = catalogue({
+        Writer().basic(3, "Car", 0x200, 0, "car.bdae", "", 2).raw(carTail()).out,
+        Writer().basic(5, "npc", 0x200, 0, "n.bdae", "npc-node", 0).i(1).i(2).i(3).i(4).i(5).i(6).i(70).i(8).i(9)
+            .i(10).i(11).out,
+        Writer().basic(0, "player", 0, 0).out,
+        Writer().basic(15, "Item", 0, 0, "item.bdae", "", 1).i(0).i(0).i(0).i(0).i(0).out,
+        Writer().basic(9, "spawn", 0, 0).i(1).i(2).i(7).i(8).i(11).i(0).out,
+    });
+    files.memory["cityparts.array"] = Writer().i(2).s("./a.array").s("./b.array").out;
+    files.memory["a.array"] = Writer().i(1).s("a_gameplay.gmap").s("./a.bdae").s("./a_low.bdae").i(50).s("").out;
+    files.memory["b.array"] = Writer().i(4).s("b_gameplay.gmap").s("./b.bdae").s("").i(50).s("").out;
+    std::vector<Bytes> a{
+        Writer().basic(3, "Car_01", 0x246, 0, "car.bdae", "", 2).raw(carTail()).out, // bit1, selector 0
+        Writer().basic(9, "spawn_a", 0, 0).i(0).i(1).i(4).i(16).i(0).out,
+    };
+    if (withNpc) // bit1, selector 1
+        a.push_back(Writer().basic(5, "npc_01", 0x242, 1, "n.bdae", "npc-node").i(1).i(2).i(3).i(4).i(5).i(6).i(70)
+                        .i(8).i(9).i(10).i(11).out);
+    files.memory["a_gameplay.gmap"] = frames(a);
+    files.memory["b_gameplay.gmap"] = frames({
+        Writer().basic(15, "Item_01", 0, 0, "item.bdae", "", 1).i(0).i(0).i(0).i(0).i(0).out, // list 2
+        Writer().basic(9, "spawn_b", 0, 0).i(2).i(0).i(5).i(6).out,
+    });
+}
+
+void synthetic() {
+    // ---- the complete driver over in-memory files, with an NPC
+    Rig rig(nullptr);
+    syntheticFiles(rig.files, true);
+    const auto stop = rig.run();
+    // NPC::init (step 10) reaches Character::setAnimation without a
+    // bindAnimation binding (the OG-111 boundary): the driver stops there.
+    require(stop.find("bindAnimation") != std::string::npos, "Step 10 stops at the NPC animation binding: " + stop);
+    const auto &t = rig.trace.lines;
+    const auto has = [&](const std::string &line) { return std::find(t.begin(), t.end(), line) != t.end(); };
+    const auto index = [&](const std::string &line) {
+        const auto found = std::find(t.begin(), t.end(), line);
+        require(found != t.end(), "Missing trace line: " + line);
+        return static_cast<std::size_t>(found - t.begin());
+    };
+    // Percent text precedes each load and accumulates LoadingPercents (step 3 x4).
+    require(has("call 0 MenuManager::setText 8 '0%'") && has("call 1 MenuManager::setText 8 '1%'") &&
+                has("call 2 MenuManager::setText 8 '2%'") && has("call 3 MenuManager::setText 8 '4%'"),
+            "Loading percent text");
+    // Step 3: both visuals (pass 0), then both LoadSpawnPoints (pass 1): 4 calls.
+    const auto v0 = index("call 3 GS3DStuff::loadCityVisual " + hex("a_gameplay.gmap") + " " + hex("./a.bdae"));
+    const auto v1 = index("call 3 GS3DStuff::loadCityVisual " + hex("b_gameplay.gmap") + " " + hex("./b.bdae"));
+    const auto s0 = index("create 0 SpawnPoint tag=9");
+    require(v0 < v1 && v1 < s0 && has("update 7 step=4 percent=20"), "Step 3 pass order and count");
+    require(rig.creators.spawnNames == std::vector<std::string>{"spawn_a", "spawn_b"}, "LoadSpawnPoints over parts");
+    require(rig.loader.world().flags == 5 && rig.loader.world().unknown8 == 1, "World flags OR and unknown8");
+    // Step 5 Load: SpawnPoints skipped, Vehicle/NPC canonical, Item captured.
+    auto &gom = *rig.loader.manager();
+    auto *car = dynamic_cast<RetailVehicle *>(rig.registry.byOrdinal[2]);
+    auto *npc = dynamic_cast<RetailNpc *>(rig.registry.byOrdinal[3]);
+    require(car && npc && rig.registry.kinds[4] == "Item", "Canonical Vehicle and NPC, captured Item");
+    require(car->cachedMetatype() == 0 && npc->cachedMetatype() == 1, "LevelObject::Load metatype lookups");
+    require(has("ext 2 _ZN7Vehicle13loadExplosionEPKc") && has("ext 2 _ZN9CarSoundsC2Ev") &&
+                has("ext 2 _ZN7Vehicle17InitV6TurboSoundsEv") && rig.vehicleHost.lastSoundType == 2 &&
+                rig.vehicleHost.lastSoundMaximum == 481,
+            "Vehicle::Load pooled tail (loadExplosion; sounds type/max from offsets 176/160)");
+    require(has("setup Vehicle 2 pool=0 count=19"), "Vehicle::WarmUp manages its pool (19)");
+    require(has("ext 3 _ZN3irr5scene10ISceneNode19getSceneNodeFromUIDEPKc l_h_weapon-node") &&
+                has("ext 3 _ZN9GS3DStuff8SetColorEPN3irr5scene10ISceneNodeENS0_5video6SColorENS_10eColorTypeE ff3f3f3f 3"),
+            "NPC::Load pool-255 tail");
+    require(npc->getMaxHealth() == 70 && npc->getHealth() == 70, "NPC::Load health from word 96");
+    require(gom.lists().first(0) == car && gom.lists().first(1) == npc &&
+                gom.lists().first(2) == rig.registry.byOrdinal[4],
+            "Load placement by flags bit1 and selector");
+    require(has("call 5 _ZN10SpawnPoint23CreateAllSpawnInstancesEv") && rig.physics.initialised() &&
+                rig.physics.world().GetBodyCount() == 2,
+            "Step 5 spawn instances; step 6 InitWorld ground body");
+    require(rig.loader.playerMetatype() == 254 && has("call 9 _ZN10PlayerTestC2EP7b2World") &&
+                gom.lists().typeCount(8) == 1,
+            "Step 9 AddGameObjectOfType(s_type[PlayerTest byte 40])");
+    require(rig.loader.cityParts().empty() && rejected([&] {
+                std::int32_t p = 0;
+                rig.loader.load(3, p);
+            }),
+            "Step 5 deletes s_cityParts");
+    // Step 10: list 0 (pooled Vehicle: CleanNode(NULL)) precedes list 1 (NPC init).
+    require(index("call 10 GS3DStuff::CleanNode null") < index("weapon 0"), "Step 10 list order");
+    require(rejected([&] {
+                std::int32_t p = 0;
+                rig.loader.load(14, p);
+            }),
+            "Step outside 0..13");
+
+    // ---- without an NPC the driver completes: steps 10..13, then 14 -> 17.
+    {
+        Rig full(nullptr);
+        syntheticFiles(full.files, false);
+        require(full.run().empty(), "Complete GSLoading run without NPCs");
+        const auto &u = full.trace.lines;
+        const auto at = [&](const std::string &line) { return std::find(u.begin(), u.end(), line) != u.end(); };
+        require(at("done updates=20 step=17 percent=45") && full.loader.gameLoaded(),
+                "GSLoading: 17 load calls (step 3 four times), 3 counter updates, switch at 17, 45%");
+        require(at("call 10 MiniMap::registerForMapTracking 3 0") && at("call 13 _ZN15CControlManager6unlockEv") &&
+                    at("call 13 _ZN12SoundManager11setPlaylistEi"),
+                "Steps 10 and 13 branches");
+        require(full.loader.lastTime() == 123456, "Step 1 GS3DStuff::lastTime");
+    }
+    // ---- SpawnGameObject: Add to its own selector, name deleted.
+    {
+        Rig spawn(nullptr);
+        syntheticFiles(spawn.files, true);
+        std::int32_t percent = 0;
+        spawn.loader.load(2, percent);
+        auto &manager = *spawn.loader.manager();
+        auto &item = manager.spawnGameObject(3);
+        require(item.linked() && manager.lists().first(0) == &item && item.name() == nullptr &&
+                    item.cachedMetatype() == 3,
+                "SpawnGameObject: wrapper, Add(selector), name cleared");
+        auto &vehicle = manager.spawnGameObject(0);
+        require(dynamic_cast<RetailVehicle *>(&vehicle) && vehicle.linked() && !vehicle.name() &&
+                    item.next() == &vehicle,
+                "SpawnGameObject of a canonical Vehicle metatype");
+        require(rejected([&] { manager.spawnGameObject(4); }) && spawn.creators.spawnNames.size() == 1,
+                "SpawnGameObject of a SpawnPoint payload rejects after its side effect");
+        require(rejected([&] {
+                    std::int32_t p = 0;
+                    spawn.loader.load(2, p);
+                }),
+                "GameObjectManager::Setup twice rejects");
+    }
+    // ---- InitWorld: a body before InitWorld rejects (original NULL s_world).
+    {
+        RetailPhysicAttributesWorld early;
+        b2BodyDef def;
+        early.world().CreateBody(&def);
+        b2ContactListener l;
+        b2ContactFilter f;
+        require(rejected([&] { early.initWorld(l, f); }), "Body before InitWorld");
+        RetailPhysicAttributesWorld ok;
+        ok.initWorld(l, f);
+        require(ok.initialised() && ok.world().GetBodyCount() == 2 && rejected([&] { ok.initWorld(l, f); }),
+                "InitWorld once");
+    }
+    // ---- loadCityDesc domains.
+    require(rejected([] { readRetailCityDesc(Writer().i(-1).out); }), "Negative city part count");
+    require(readRetailCityDesc(Writer().i(1).s("./x.array").i(0).out) == std::vector<std::string>{"./x.array"},
+            "loadCityDesc ignores trailing bytes");
+    std::cout << "Synthetic world-load checks passed\n";
+}
+
+// ------------------------------------------------------------------ retail comparison
+Lines nativeTrace(const std::filesystem::path &directory, std::string &stop) {
+    ResourceFileSystem disk(directory);
+    Rig rig(&disk);
+    // Configured exactly as og136_world.py: PlayerTest (254, s_type 8), Item+88 = 3.
+    stop = rig.run();
+    return rig.trace.lines;
+}
+
+// Original callees that are ported natively, so no host call stands for them.
+bool ported(const std::string &line) {
+    for (const char *name : {" _ZN16SceneNodeManager11getInstanceEv", " _ZN16SceneNodeManager5setupEv",
+                             " _ZN9GSLoading13setGameLoadedEb", " _ZN16PhysicAttributes9InitWorldEv"})
+        if (line.size() > std::strlen(name) && line.compare(line.size() - std::strlen(name), std::strlen(name), name) == 0)
+            return true;
+    return false;
+}
+
+// Landmarks of steps 11..13 and the GSLoading switch (data independent).
+Lines tailLandmarks(const Lines &lines) {
+    Lines out;
+    for (const auto &line : lines) {
+        const bool late = line.rfind("call 11 ", 0) == 0 || line.rfind("call 12 ", 0) == 0 ||
+                          line.rfind("call 13 ", 0) == 0 ||
+                          line == "call - _ZN12StateMachine11switchStateI9GS3DStuffEEPT_v";
+        if (late && line.find("MenuManager::setText") == std::string::npos && !ported(line))
+            out.push_back(line);
+    }
+    return out;
+}
+
+struct Digest {
+    std::size_t prefixLines;
+    std::uint64_t prefix;
+    std::size_t tailLines;
+    std::uint64_t tail;
+};
+#include "retail_world_load_original.inc"
+
+// Projection of the original trace to what the native boundary observes. Each
+// rule is documented in WORLD_LOAD.md ("Comparison projection").
+// The GS3DStuff::load prologue (Application::GetInstance, getVideoDriver,
+// getSceneManager) follows each percent text: the loader's borrowed owners.
+Lines withoutPrologue(const Lines &original) {
+    Lines out;
+    int prologue = 0;
+    for (const auto &line : original) {
+        if (line.rfind("call ", 0) == 0 && line.find(" MenuManager::setText 8 ") != std::string::npos)
+            prologue = 3;
+        else if (line.rfind("call ", 0) == 0 && prologue > 0) {
+            --prologue;
+            continue;
+        }
+        out.push_back(line);
+    }
+    return out;
+}
+
+Lines project(const Lines &original, const std::map<int, std::string> &kinds) {
+    Lines out;
+    bool inLoad = false;
+    int prologue = 0;
+    for (const auto &line : original) {
+        if (line.rfind("update ", 0) == 0) {
+            prologue = 0;
+            inLoad = false;
+        }
+        if (line.rfind("call ", 0) == 0 && line.find(" MenuManager::setText 8 ") != std::string::npos)
+            inLoad = true, prologue = 3;
+        else if (line.rfind("call ", 0) == 0 && prologue > 0) {
+            // GS3DStuff::load prologue: Application::GetInstance, getVideoDriver,
+            // getSceneManager (the loader's borrowed owners).
+            --prologue;
+            continue;
+        }
+        (void)inLoad;
+        if (line.rfind("call ", 0) == 0 && ported(line))
+            continue;
+        if (line.rfind("init ", 0) == 0) {
+            // The first NPC::init: the native NPC's SetWeapon reaches
+            // WeaponManager::createWeapon(0); native stops right after it.
+            out.push_back("weapon 0");
+            break;
+        }
+        if (line.rfind("add ", 0) == 0 || line.rfind("base-", 0) == 0 || line.rfind("pool ", 0) == 0 ||
+            line.rfind("rec ", 0) == 0 || line.rfind("manage ", 0) == 0 || line.rfind("deep ", 0) == 0)
+            continue;
+        if (line.rfind("ext ", 0) == 0) {
+            // Inside the real Vehicle/NPC ctor and Load: callees ported natively
+            // (Character / Vehicle virtuals, soft-float helpers) and owner lookups
+            // (singletons, CCarFactory) have no host call.
+            const auto name = line.substr(line.find(' ', 4) + 1);
+            if (name.rfind("_ZN9Character", 0) == 0 || name.rfind("_ZN7Vehicle12setSpawnType", 0) == 0 ||
+                name.rfind("_ZN7Vehicle11SetPosition", 0) == 0 || name.find("@plt") != std::string::npos ||
+                name.rfind("_ZN11CCarFactory11getInstance", 0) == 0 ||
+                name.rfind("_ZN11Application11GetInstance", 0) == 0 ||
+                name.rfind("_ZN16SceneNodeManager11getInstance", 0) == 0)
+                continue;
+        }
+        if (line.rfind("warm ", 0) == 0) {
+            const int n = std::stoi(line.substr(5));
+            const auto found = kinds.find(n);
+            if (found != kinds.end() && (found->second == "Vehicle" || found->second == "NPC"))
+                continue; // Canonical WarmUp is observed through its pool setup calls.
+        }
+        if (line.rfind("resstream s:", 0) == 0) {
+            // ResStream names: the native file system receives them without "./".
+            const auto space = line.find(' ', 12);
+            const auto hexName = line.substr(12, space - 12);
+            std::string name;
+            for (std::size_t i = 0; i + 1 < hexName.size(); i += 2)
+                name += static_cast<char>(std::stoi(hexName.substr(i, 2), nullptr, 16));
+            out.push_back("resstream " + hex(stripDot(name)) + line.substr(space));
+            continue;
+        }
+        if (line.rfind("world ", 0) == 0) {
+            // World words +0 (vtable, not constructed by the harness) and +4 dropped.
+            std::istringstream in(line.substr(6));
+            std::vector<std::string> w{std::istream_iterator<std::string>(in), {}};
+            out.push_back("world " + w[2] + " " + w[3] + " " + w[4]);
+            continue;
+        }
+        out.push_back(line);
+    }
+    return out;
+}
+
+std::uint64_t fnv(const Lines &lines) {
+    std::uint64_t h = 1469598103934665603ull;
+    for (const auto &line : lines) {
+        for (unsigned char c : line) {
+            h ^= c;
+            h *= 1099511628211ull;
+        }
+        h ^= '\n';
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+void retail(const std::filesystem::path &directory, const std::filesystem::path *tracePath) {
+    std::string stop;
+    const auto actual = nativeTrace(directory, stop);
+    // The native driver stops at the first NPC::init (OG-111 animation binding).
+    require(!actual.empty() && actual.back().rfind("stopped ", 0) == 0 &&
+                stop.find("bindAnimation") != std::string::npos,
+            "Native retail world load stops only at the NPC animation-binding boundary: " + stop);
+    const Lines prefix(actual.begin(), actual.end() - 1);
+    // Steps 11..13 and the GSLoading tail: the complete synthetic run.
+    Rig full(nullptr);
+    syntheticFiles(full.files, false);
+    require(full.run().empty(), "Synthetic complete run");
+    const auto tail = tailLandmarks(full.trace.lines);
+    if (tracePath) {
+        std::ifstream input(*tracePath);
+        require(bool(input), "Original trace input");
+        Lines original;
+        for (std::string line; std::getline(input, line);)
+            if (!line.empty())
+                original.push_back(line);
+        std::map<int, std::string> kinds;
+        std::size_t creates = 0, canonical = 0, adds = 0, landmarks = 0;
+        for (const auto &line : original) {
+            if (line.rfind("create ", 0) == 0) {
+                std::istringstream in(line.substr(7));
+                int n;
+                std::string kind;
+                in >> n >> kind;
+                kinds[n] = kind;
+                ++creates;
+                canonical += kind == "Vehicle" || kind == "NPC";
+            }
+            adds += line.rfind("add ", 0) == 0;
+            landmarks += line.rfind("call ", 0) == 0;
+        }
+        const auto expected = project(original, kinds);
+        for (std::size_t i = 0; i < std::min(expected.size(), prefix.size()); ++i)
+            if (expected[i] != prefix[i])
+                throw std::runtime_error("Trace line " + std::to_string(i) + " differs:\n original: " + expected[i] +
+                                         "\n native:   " + prefix[i]);
+        require(expected.size() == prefix.size(), "Trace lengths differ: original " + std::to_string(expected.size()) +
+                                                      " native " + std::to_string(prefix.size()));
+        const auto originalTail = tailLandmarks(withoutPrologue(original));
+        for (std::size_t i = 0; i < std::min(originalTail.size(), tail.size()); ++i)
+            if (originalTail[i] != tail[i])
+                throw std::runtime_error("Step 11..13 landmark " + std::to_string(i) + " differs:\n original: " +
+                                         originalTail[i] + "\n native:   " + tail[i]);
+        require(originalTail == tail, "Steps 11..13 landmark count differs from the original");
+        require(std::find(original.begin(), original.end(), "done updates=34 step=17 percent=101") != original.end(),
+                "Original GSLoading completion line");
+        std::cout << expected.size() << " projected lines match the original up to the first NPC::init (" << creates
+                  << " creations, " << canonical << " real Vehicle/NPC, " << adds << " original Add calls, "
+                  << landmarks << " original landmark calls); " << tail.size()
+                  << " step 11..13 landmarks match\n";
+        std::printf("digest prefix=%zu:%016llx tail=%zu:%016llx\n", expected.size(),
+                    static_cast<unsigned long long>(fnv(expected)), originalTail.size(),
+                    static_cast<unsigned long long>(fnv(originalTail)));
+    } else {
+        require(prefix.size() == originalDigest.prefixLines && fnv(prefix) == originalDigest.prefix,
+                "Native retail world-load trace differs from the original digest (" + std::to_string(prefix.size()) +
+                    " lines)");
+        require(tail.size() == originalDigest.tailLines && fnv(tail) == originalDigest.tail,
+                "Steps 11..13 differ from the original digest");
+        std::cout << prefix.size() << " native lines match the original world-load digest; " << tail.size()
+                  << " step 11..13 landmarks match\n";
+    }
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        synthetic();
+        if (argc >= 3 && std::string(argv[1]) == "--assets") {
+            const std::filesystem::path trace = argc >= 4 ? argv[3] : "";
+            retail(argv[2], argc >= 4 ? &trace : nullptr);
+        } else if (argc == 4 && std::string(argv[1]) == "--dump") {
+            std::string stop;
+            const auto lines = nativeTrace(argv[2], stop);
+            std::ofstream out(argv[3]);
+            for (const auto &line : lines)
+                out << line << '\n';
+            std::cout << lines.size() << " native trace lines written\n";
+        }
+        std::cout << "World-load checks passed\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

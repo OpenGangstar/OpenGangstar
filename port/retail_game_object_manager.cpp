@@ -40,7 +40,33 @@ RetailCheckpointRecord readCheckpoint(CityDataStream &stream) { // Structs::Chec
     return record;
 }
 
+// The bytes [begin, end) of the stream image, copied through the stream's own
+// big-endian word reads (the final partial word through an overlapping read),
+// then the cursor is restored. CityDataStream exposes no raw byte accessor.
+std::vector<unsigned char> image(CityDataStream &stream, std::size_t begin, std::size_t end) {
+    const auto restore = stream.tell();
+    std::vector<unsigned char> out;
+    out.reserve(end - begin);
+    const auto put = [&](std::int32_t word, unsigned from) {
+        const auto bits = static_cast<std::uint32_t>(word);
+        for (unsigned k = from; k < 4; ++k)
+            out.push_back(static_cast<unsigned char>(bits >> (24 - 8 * k)));
+    };
+    std::size_t at = begin;
+    for (; at + 4 <= end; at += 4) {
+        stream.seek(static_cast<std::int64_t>(at));
+        put(stream.readInt(), 0);
+    }
+    if (at != end) { // end - begin >= 4: the tag word was read.
+        stream.seek(static_cast<std::int64_t>(end - 4));
+        put(stream.readInt(), static_cast<unsigned>(4 - (end - at)));
+    }
+    stream.seek(static_cast<std::int64_t>(restore));
+    return out;
+}
+
 RetailVehicleRecord readVehicle(CityDataStream &stream) { // Structs::Vehicle::Read0x315165
+    const auto begin = stream.tell();
     RetailVehicleRecord r;
     r.basic = stream.readGameObjectBasic();
     r.unknown72 = stream.readInt();
@@ -67,6 +93,7 @@ RetailVehicleRecord readVehicle(CityDataStream &stream) { // Structs::Vehicle::R
         value = fixed(stream);
     for (auto &value : r.unknown212)
         value = stream.readInt();
+    r.encoded = image(stream, begin, stream.tell());
     return r;
 }
 
@@ -219,6 +246,13 @@ RetailLevelObject &RetailGameObjectManager::createGameObjectFromMetatype(std::in
         throw std::runtime_error("Metatype payload created a SpawnPoint (original NULL+36 store).");
     object->overwriteMetatype(static_cast<std::uint8_t>(index)); // strb after WarmUp.
     return *object;
+}
+
+RetailLevelObject &RetailGameObjectManager::spawnGameObject(std::int32_t index) {
+    auto &object = createGameObjectFromMetatype(index);
+    gom.add(object, object.listSelector()); // Add(object, object->unknown40)
+    object.ownedName.reset();               // delete[] object->unknown28; = 0
+    return object;
 }
 
 void RetailGameObjectManager::frames(CityDataStream &stream, bool spawnPoints) {

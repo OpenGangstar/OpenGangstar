@@ -323,6 +323,9 @@ struct Host final : RetailVehicleHost {
     void vehicleDeactivated(RetailVehicle &) override { log.push_back(79); }
     void setTrailSegmentWidth(float w) override { put({80u, bits(w)}); }
     void startCarSounds(RetailVehicle &) override { carMode = 1; }
+    void setupSceneNode(RetailVehicle &, int, RetailActorScene &, int, void **) override {
+        throw std::logic_error("Vehicle::setupSceneNode is not reached by the vehicle fixtures.");
+    }
 };
 
 // ---- LevelObject world (genuine owners, test-owned player/lock/highlight).

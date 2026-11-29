@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-136",
+      "assignment": "OG-119",
       "status": "IN_PROGRESS",
-      "baseline": "d5f2953"
+      "baseline": "1d08a5c"
     }
   ],
   "unavailable_worker": null,
@@ -5133,8 +5133,8 @@
         "OG-115"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "1d08a5c",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5637,12 +5637,18 @@
       ],
       "blockers": [],
       "baseline": "d5f2953",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Original execution comparison",
         "x64 R+D CTest",
         "smoke"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-136/OG-136.patch (base d5f2953)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (113/113); root Release+Debug 83/83, 0 warnings/errors; vehicle --assets pass (warmUp/setupSceneNode additions); smoke unchanged.",
+        "evidence": "19551 projected lines match original through first NPC::init (6297 creations incl 21 real Vehicles/118 NPCs, 3164 Add calls, 3587 driver landmarks); steps 11..13 48 landmarks on synthetic data.",
+        "limitations": "Retail load stops at step 10: RetailCharacter::setAnimation requires bindAnimation, original uses global timeline controller for pooled NPCs (OG-145); Box2D world constructed before step 5 (native adaptation); unported callees compared by order only; no production caller; Vehicle::setupSceneNode 0x309a4d host-bound."
+      }
     },
     {
       "id": "OG-137",
@@ -5835,6 +5841,26 @@
       "blockers": [],
       "baseline": "12b68b6",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-145",
+      "description": "Character animation boundary for pooled NPCs: original global timeline controller path in Character::setAnimation/bindAnimation so world load step 10 (NPC::init) completes on retail data; then production integration of RetailLoadingState per WORLD_LOAD.md.",
+      "resources": [
+        "port/retail_character.*",
+        "port/retail_actor_animation*.*",
+        "port/retail_npc.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-136",
+        "OG-143"
+      ],
+      "blockers": [
+        "retail_character.*/retail_npc.* reserved by OG-143 until it merges."
+      ],
+      "baseline": null,
+      "status": "BLOCKED"
     }
   ],
   "orchestrator_resources": [

@@ -242,6 +242,9 @@ class RetailVehicleHost {
     virtual void vehicleDeactivated(RetailVehicle &) = 0;
     virtual void setTrailSegmentWidth(float) = 0;
     virtual void startCarSounds(RetailVehicle &) = 0;
+    // OG-136: Vehicle::setupSceneNode0x309a4d (pool node setup reached by
+    // SceneNodeManager::manage from Vehicle::WarmUp); unported, no default.
+    virtual void setupSceneNode(RetailVehicle &, int poolID, RetailActorScene &, int count, void **parameters) = 0;
 };
 
 // Original Box2D user data: Box2DUserInfo{owner, skin node, heights, flags} is
@@ -273,6 +276,11 @@ class RetailVehicle : public RetailLevelObject {
     std::int32_t getSpawnType() override { return spawnType; }
     void setSpawnType(std::int32_t value) override { spawnType = value; }
     bool isDead() override { return health <= 0; }
+    // OG-136: Vehicle::WarmUp0x30a1c9 (LevelObject::WarmUp, then
+    // SceneNodeManager::manage(s_nodePoolID[type], this, 19) when pooled) and
+    // the pool setup slot 0x08 it reaches (host, Vehicle::setupSceneNode0x309a4d).
+    void warmUp() override;
+    void setupSceneNode(int poolID, RetailActorScene &, int count, void **parameters) override;
     virtual void stop();                      // Vehicle::Stop0x309ead
 
     // ---- OG-109 vehicle state machine.
