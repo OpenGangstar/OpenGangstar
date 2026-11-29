@@ -135,6 +135,7 @@ The `clean` rule means that disable and OnDespawn also wipe LevelObject bits 1, 
   * `setPlayerHitByCar` (PlayerTest byte 384)
 * Producers:
   * `attachAnimation` records the result of bindAnimation 0x2f23fd. It checks that the binding's shadow node is the node it is given.
+  * `detachAnimation` (OG-164) records the stores of 0 to AnimationInfo +164/+168 and shadowNode +176 in `NPC::dropSceneNode` 0x2fdbc5 (NPC.md). It does not destroy the binding. Only `RetailNpc::dropSceneNode` calls it. The Player and `~NPC` do not, and their original code has no such stores. `animationBinding()` reads +164.
   * `adoptCharacterPhysics` records the result of initPhysic 0x2f4465.
   * `recordBloodPuddle` records the puddle.
   * `setFollowTarget` takes the Script VM Follow/StopFollow writes to +264.

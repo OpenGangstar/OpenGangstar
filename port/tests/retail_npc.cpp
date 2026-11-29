@@ -7351,8 +7351,7 @@ Replay run() {
     };
     // og161_grab.py npcState(): scene, AnimationInfo +164 / +168, skinMesh +172,
     // shadowNode +176 and its visibility, hands +324 / +328, scene visibility.
-    // RetailCharacter keeps its AnimationInfo/shadow record after a drop (no
-    // clearing producer), so +164/+168/+176 are this NPC's grab record.
+    // +164/+168/+176 are the Character's own words (OG-164 detachAnimation).
     const auto state = [&] {
         const auto &p = pool();
         std::vector<std::uint32_t> words{1u, poolName, std::uint32_t(p.minimum()), std::uint32_t(p.used()),
@@ -7361,11 +7360,11 @@ Replay run() {
             words.insert(words.end(), {p.node(k).free() ? 1u : 0u, labels(&p.node(k).scene()),
                                        p.node(k).parameters() ? 1u : 0u});
         for (const auto &npc : npcs) {
-            const auto *grabbed = npc->grabbedAnimation();
-            const RetailActorSceneNode *shadow = grabbed ? npc->shadowNode() : nullptr;
+            const auto *binding = npc->animationBinding();
+            const RetailActorSceneNode *shadow = npc->shadowNode();
             words.insert(words.end(),
-                         {labels(npc->sceneNode()), labels(grabbed ? grabbed->binding.get() : nullptr),
-                          labels(grabbed ? grabbed->binding->rootInstance() : nullptr), labels(npc->skinMeshNode()),
+                         {labels(npc->sceneNode()), labels(binding),
+                          labels(binding ? binding->rootInstance() : nullptr), labels(npc->skinMeshNode()),
                           labels(shadow), shadow && shadow->locallyVisible() ? 1u : 0u, labels(npc->leftHandNode()),
                           labels(npc->rightHandNode()),
                           npc->sceneNode() && npc->sceneNode()->root().locallyVisible() ? 1u : 0u});
@@ -7391,7 +7390,7 @@ Replay run() {
         } else if (op == 4) {
             const auto *before = npc.grabbedAnimation();
             npc.dropSceneNode();
-            require(!npc.grabbedAnimation() &&
+            require(!npc.grabbedAnimation() && !npc.hasAnimationBinding() && !npc.shadowNode() &&
                         (!before || &before->binding->boundClock() == &before->clock),
                     "NPC drop returns the AnimationInfo to its dormant clock");
         }

@@ -7,6 +7,14 @@ endif()
 if(MSVC AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
     message(FATAL_ERROR "The native port requires the AMD64 toolchain. Use -A x64.")
 endif()
+# OG-154: Debug executables link without the incremental linker. CMake's Debug default
+# (/INCREMENTAL) patches the previous image through its .ilk, and the transient
+# LNK1163 "invalid selection for COMDAT section" seen on the first Debug link after
+# integrating source changes succeeded on the next full link of the same objects.
+# Release already links with /INCREMENTAL:NO; compile flags are unchanged.
+if(MSVC)
+    add_link_options("$<$<CONFIG:Debug>:/INCREMENTAL:NO>")
+endif()
 
 find_path(VULKAN_HEADERS vulkan/vulkan.h HINTS "$ENV{VULKAN_SDK}/Include" REQUIRED)
 find_program(GLSLC NAMES glslc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)

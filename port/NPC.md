@@ -270,16 +270,22 @@ World-load evidence: WORLD_LOAD.md, "OG-157".
      the skin mesh +172 is word 2, and then `shadow->setVisible(true)`.
   4. The hands +324/+328 are words 4/5.
   `grabbedAnimation()` exposes the record.
-* **`NPC::dropSceneNode` 0x2fdbc5.** `LevelObject::dropSceneNode`, then the
-  skin mesh and hands are cleared. Native adaptation: the binding returns to
+* **`NPC::dropSceneNode` 0x2fdbc5.** `LevelObject::dropSceneNode`, then
+  stores of 0 to +164, +168, +172, +176, +328 and +324. Natively,
+  `RetailCharacter::detachAnimation` (OG-164) zeroes the Character's
+  AnimationInfo (+164, whose root is +168) and shadowNode (+176)
+  unconditionally, then the skin mesh and hands are cleared. After a drop,
+  `hasAnimationBinding()`, `animationBinding()` and `shadowNode()` read
+  NULL, as the original's words do. Native adaptation: the binding returns to
   its record's dormant clock and flags, so a released pool node never drives
   this NPC. `~RetailNpc` does the same (the records outlive NPCs).
-* **Character record limitation.** The original also zeroes +164/+168/+176.
-  `RetailCharacter` (OG-158) has no clearing producer (only
-  `attachAnimation`), so `hasAnimationBinding()` and `shadowNode()` keep the
-  last grab's binding and shadow after a drop. The NPC's own grab record
-  (`grabbedAnimation()`) is NULL. A `detachAnimation` boundary in
-  retail_character.* would close this.
+* **`~NPC` does not clear the Character words (OG-164).** NPC D2 0x2fdb78
+  runs `NPC::clean` and `~Character`. Inside it, `~LevelObject` calls
+  `LevelObject::dropSceneNode` directly (0x317330), never
+  `NPC::dropSceneNode`, so +164/+176 are not zeroed. `~RetailNpc` therefore
+  does not call `detachAnimation`. The pool-255 `~Character` shadow removal
+  still sees +176 unless an earlier `NPC::dropSceneNode` zeroed it, as in the
+  original.
 * **Binding change.** `RetailActorAnimationBinding` now holds its clock and
   flags by pointer and has `rebind` / `boundClock` / `boundFlags`. Its
   select/advance behaviour is unchanged.
@@ -292,6 +298,11 @@ World-load evidence: WORLD_LOAD.md, "OG-157".
   * `retail_npc_test` (`retail_npc_grab_original.inc`) replays the 13 steps
     with the real native setup: 14 states, 559 compared words (pool
     minimum/used/nodes, scene, AnimationInfo, root, skin, shadow and its
-    visibility, hands, root visibility).
+    visibility, hands, root visibility). Since OG-164, AnimationInfo, root and
+    shadow are read from the Character itself (`animationBinding()`,
+    `shadowNode()`), not from the NPC's grab record. Without the clear, step 3
+    (the first drop) differs from the original. OG-164 reran a copy of the
+    oracle (`port/build/reviews/OG-164/h`), and it regenerates both grab
+    fixtures byte for byte.
   * Native-only checks: every grab rebinds to the grabbing NPC (6 grabs);
     every drop returns the binding; a grab with a scene present rejects.

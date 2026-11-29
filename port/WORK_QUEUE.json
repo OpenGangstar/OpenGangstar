@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-164",
+      "assignment": "OG-162",
       "status": "IN_PROGRESS",
-      "baseline": "948a7f3"
+      "baseline": "3afb561"
     }
   ],
   "unavailable_worker": null,
@@ -5964,7 +5964,8 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "NEEDS_REVISION",
+      "review_v1": "Orchestrator 2026-11-30: routing accepted; reverted from root because slot 2/9/11 text renders in GDI system font instead of the retail face the old captions used (also affects OG-150 slot 9). Revision requested: render fields with the original font per newmenu.swf/TextStyles evidence."
     },
     {
       "id": "OG-147",
@@ -6133,7 +6134,13 @@
       "dependencies": [],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-154/OG-154-full.patch (base 9d74951)",
+        "review": "Orchestrator 2026-11-30: first patch failed to apply (line endings), regenerated from worktree; root Release+Debug 114/114; generated Debug vcxproj LinkIncremental=false.",
+        "OG-163": "Root cause fixed: texture_resolution used fixed shared %TEMP% dirs; per-process ScratchDirectory (PID+clock+attempt, exclusive create). 188/300 parallel failures before, 0/600 + 0/360 after.",
+        "OG-154": "LNK1163 not reproducible in extensive attempts (incl. 25-commit history replay, killed builds, corrupt objects -> other errors); mitigated with Debug /INCREMENTAL:NO (Release already non-incremental). Hazard noted: concurrent builds of one tree collide (C1041)."
+      }
     },
     {
       "id": "OG-153",
@@ -6324,8 +6331,8 @@
         "OG-121"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE"
+      "baseline": "3afb561",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-163",
@@ -6339,8 +6346,14 @@
       "dependencies": [],
       "blockers": [],
       "baseline": null,
-      "status": "IN_PROGRESS",
-      "root_cause": "Fixed shared %TEMP% dirs opengangstar_texture_resolution / opengangstar_texture_decode_failure with remove_all; parallel runs collide (197/300 failures with 3 concurrent instances). Found by OG-158 worker; forwarded to OG-154 worker."
+      "status": "MERGED",
+      "root_cause": "Fixed shared %TEMP% dirs opengangstar_texture_resolution / opengangstar_texture_decode_failure with remove_all; parallel runs collide (197/300 failures with 3 concurrent instances). Found by OG-158 worker; forwarded to OG-154 worker.",
+      "submission": {
+        "patch": "port/build/reviews/OG-154/OG-154-full.patch (base 9d74951)",
+        "review": "Orchestrator 2026-11-30: first patch failed to apply (line endings), regenerated from worktree; root Release+Debug 114/114; generated Debug vcxproj LinkIncremental=false.",
+        "OG-163": "Root cause fixed: texture_resolution used fixed shared %TEMP% dirs; per-process ScratchDirectory (PID+clock+attempt, exclusive create). 188/300 parallel failures before, 0/600 + 0/360 after.",
+        "OG-154": "LNK1163 not reproducible in extensive attempts (incl. 25-commit history replay, killed builds, corrupt objects -> other errors); mitigated with Debug /INCREMENTAL:NO (Release already non-incremental). Hazard noted: concurrent builds of one tree collide (C1041)."
+      }
     },
     {
       "id": "OG-164",
@@ -6357,7 +6370,12 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-164/OG-164.patch (base 3afb561)",
+        "review": "Orchestrator 2026-11-30: root Release+Debug 114/114; world-load og158 trace 30666 lines match both configs; smoke exit0.",
+        "evidence": "NPC::dropSceneNode 0x2fdbc5 zeroes +164/+168/+172/+176/+328/+324 unconditionally; ~NPC goes through LevelObject::dropSceneNode (no clear); grab/drop replay 14 steps/559 words; 619 NPC + 80 loads; 17 Player cases; negative controls."
+      }
     }
   ],
   "orchestrator_resources": [

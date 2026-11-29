@@ -44,6 +44,9 @@ RetailNpc::~RetailNpc() {
     RetailNpc::clean(); // Original D2 calls NPC::clean directly.
     // Native lifetime only (OG-161): a binding this NPC grabbed must not keep
     // referencing the clock that dies with it (the pool record outlives NPCs).
+    // No Character clear here (OG-164): NPC D2 0x2fdb78 runs clean and
+    // ~Character, whose ~LevelObject calls LevelObject::dropSceneNode directly
+    // (0x317330), never NPC::dropSceneNode, so +164/+176 are not zeroed.
     if (pooledAnimation)
         pooledAnimation->binding->rebind(pooledAnimation->clock, pooledAnimation->flags);
 }
@@ -230,17 +233,18 @@ RetailActorScene *RetailNpc::grabSceneNode(std::int32_t, void ***) {
 }
 
 // NPC::dropSceneNode0x2fdbc5 (OG-161): LevelObject::dropSceneNode, then
-// unknown164/168, skinMesh, shadowNode, rightHand and leftHand = 0. Native
-// adaptation: the binding returns to its record's dormant clock/flags, so a
-// pool node released by this NPC never drives this NPC's clock. Character's
-// own AnimationInfo/shadow record has no clearing producer (RetailCharacter
-// attachAnimation only), so hasAnimationBinding() keeps the last binding.
+// unknown164/168, skinMesh, shadowNode, rightHand and leftHand = 0 (OG-164:
+// +164/+168/+176 through Character::detachAnimation, unconditionally as the
+// original stores). Native adaptation: the binding returns to its record's
+// dormant clock/flags, so a pool node released by this NPC never drives this
+// NPC's clock.
 void RetailNpc::dropSceneNode() {
     RetailLevelObject::dropSceneNode();
     if (pooledAnimation) {
         pooledAnimation->binding->rebind(pooledAnimation->clock, pooledAnimation->flags);
         pooledAnimation = nullptr;
     }
+    detachAnimation();
     skinMesh = nullptr;
     rightHand = nullptr;
     leftHand = nullptr;

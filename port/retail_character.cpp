@@ -115,6 +115,11 @@ void RetailCharacter::attachAnimation(RetailActorAnimationBinding &binding, Reta
     shadow = &node;
 }
 
+void RetailCharacter::detachAnimation() {
+    animation = nullptr;
+    shadow = nullptr;
+}
+
 void RetailCharacter::adoptCharacterPhysics(std::unique_ptr<RetailCharacterPhysics> value) {
     adoptPhysics(std::move(value));
 }

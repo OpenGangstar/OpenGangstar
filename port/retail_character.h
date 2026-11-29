@@ -192,11 +192,15 @@ class RetailCharacter : public RetailLevelObject {
     // 0x2f2135 over the existing three-output retailCanGoToPoint (STEERING.md).
     void checkDestination();
     bool hasAnimationBinding() const { return animation != nullptr; } // AnimationInfo +164 bound
+    const RetailActorAnimationBinding *animationBinding() const { return animation; } // +164 (root +168)
 
     // ---- Producer boundaries (record a genuine producer's result; create nothing).
     // bindAnimation0x2f23fd result: the existing binding constructed over THIS
     // Character's movementState().animation/movementFlags, and its shadow.
     void attachAnimation(RetailActorAnimationBinding &, RetailActorSceneNode &shadow);
+    // NPC::dropSceneNode0x2fdbc5 stores of 0 to AnimationInfo +164/+168 and
+    // shadowNode +176 (the binding is not destroyed; its owner keeps it).
+    void detachAnimation();
     // initPhysic0x2f4465 result: PhysicAttributes plus the initialized body.
     void adoptCharacterPhysics(std::unique_ptr<RetailCharacterPhysics>);
     void recordBloodPuddle(RetailActorScene *puddle) { bloodPuddle = puddle; }

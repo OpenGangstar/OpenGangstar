@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,14 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 
 namespace {
 class MemoryStream final : public IFileStream {
@@ -90,6 +99,35 @@ void checkBresImagePaths()
     require(absolute[0] == "/t.tga" && absolute[1] == "t.tga", "Root-separator directory changed.");
 }
 
+// A fixture directory owned by this process. A fixed %TEMP% name was shared by every
+// concurrent run (Release and Debug CTest, other worktrees), which deleted and rewrote
+// each other's fixtures (OG-163). create_directory is exclusive, so a name that already
+// exists is never reused; cleanup ignores errors so it cannot mask the test result.
+struct ScratchDirectory {
+    std::filesystem::path path;
+    explicit ScratchDirectory(const char* name)
+    {
+        const auto base = std::filesystem::temp_directory_path();
+        const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        for (unsigned attempt = 0; attempt < 100; ++attempt) {
+            auto candidate = base / (std::string(name) + '-' + std::to_string(GetCurrentProcessId()) + '-' + stamp +
+                                     '-' + std::to_string(attempt));
+            if (std::filesystem::create_directory(candidate)) {
+                path = std::move(candidate);
+                return;
+            }
+        }
+        throw std::runtime_error(std::string("Could not create a fixture directory for ") + name);
+    }
+    ~ScratchDirectory()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+    ScratchDirectory(const ScratchDirectory&) = delete;
+    ScratchDirectory& operator=(const ScratchDirectory&) = delete;
+};
+
 void writeFile(const std::filesystem::path& path, const std::string& contents)
 {
     std::filesystem::create_directories(path.parent_path());
@@ -119,13 +157,12 @@ void checkOpenOrderIn(const std::filesystem::path& root)
 
 void checkOpenOrder()
 {
-    const auto root = std::filesystem::temp_directory_path() / "opengangstar_texture_resolution";
-    std::filesystem::remove_all(root);
+    const ScratchDirectory scratch("opengangstar_texture_resolution");
+    const auto& root = scratch.path;
     writeFile(root / "props_00.tga", "root tga");
     writeFile(root / "shared.tga", "root");
     writeFile(root / "models" / "shared.tga", "nested");
     checkOpenOrderIn(root); // Opened streams close before the fixture is removed.
-    std::filesystem::remove_all(root);
 }
 
 std::vector<unsigned char> ddsHeader(const char* magic, const char* fourcc)
@@ -238,8 +275,8 @@ void checkDecodeFailureIn(const std::filesystem::path& root)
 
 void checkDecodeFailure()
 {
-    const auto root = std::filesystem::temp_directory_path() / "opengangstar_texture_decode_failure";
-    std::filesystem::remove_all(root);
+    const ScratchDirectory scratch("opengangstar_texture_decode_failure");
+    const auto& root = scratch.path;
     const auto corrupt = bytesText(ddsHeader("DDS ", "DXT1"));
     writeFile(root / "models" / "good.tga", tga1x1());
     writeFile(root / "models" / "corrupt.tga", corrupt);
@@ -248,8 +285,7 @@ void checkDecodeFailure()
     writeFile(root / "root_corrupt.tga", corrupt);
     writeFile(root / "truncated.tga", tga1x1().substr(0, 19));
     writeFile(root / "props_00.tga", tga1x1());
-    checkDecodeFailureIn(root);
-    std::filesystem::remove_all(root);
+    checkDecodeFailureIn(root); // Opened streams close before the fixture is removed.
 }
 
 void checkImageFileListFlag()
