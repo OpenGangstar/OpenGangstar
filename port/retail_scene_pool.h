@@ -6,8 +6,11 @@
 #include <string>
 #include <vector>
 
+class FileSystemBase;
 class RetailActorGraph;
+class RetailActorLoadedResource;
 class RetailActorScene;
+class RetailCustomBillboard;
 
 // Original ITimer::getRealTime, reached through device vtable+0x38 then timer
 // vtable+0x8 by drop0x3219cd, reclaimGarbage0x3218d9, Pool::extend0x3225bd and
@@ -135,3 +138,51 @@ class RetailScenePoolManager {
     int countdown;
     int interval;
 };
+
+// ---- OG-169: the Item glow pools (WORLD_LOAD.md "OG-169").
+
+// Item.cpp's CGameBillboardFactory (s_billboardFactory, derived directly from
+// CColladaFactory): only createScene 0x2fc25d is overridden, returning
+// `new CustomBillboardSceneNode(database, 0)` as the scene root; every other
+// node is the DefaultFactory one. constructScene is
+// CColladaDatabase::constructScene(name, factory) 0x297ddc: one CResFileManager
+// load per name (the shared RetailActorLoadedResource), one fresh scene per call.
+// The CustomBillboardSceneNode ctor zeroes its game fields and runs setParent(NULL),
+// which hides the root (BILLBOARD.md); `billboard(scene)` is that game state.
+// The billboard's OnAnimate (camera-facing rotation) is the existing
+// RetailCustomBillboard::onAnimate and runs only when its owner animates it.
+class RetailGameBillboardFactory final : public RetailScenePoolFactory {
+  public:
+    explicit RetailGameBillboardFactory(FileSystemBase &);
+    ~RetailGameBillboardFactory() override;
+    RetailGameBillboardFactory(const RetailGameBillboardFactory &) = delete;
+    RetailGameBillboardFactory &operator=(const RetailGameBillboardFactory &) = delete;
+    std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override;
+    // The CustomBillboardSceneNode state of a live scene this factory built.
+    RetailCustomBillboard &billboard(const RetailActorScene &);
+
+  private:
+    struct Built {
+        std::weak_ptr<RetailActorScene> scene;
+        std::unique_ptr<RetailCustomBillboard> state;
+    };
+    FileSystemBase &files;
+    std::map<std::string, std::shared_ptr<RetailActorLoadedResource>> loaded;
+    std::map<const RetailActorScene *, Built> built;
+};
+
+// Item::setupSceneNode 0x2fc2e5 after the empty LevelObject::setupSceneNode:
+//   parameters[0] = node->getSceneNodeFromUID("collectible_glow_dummy-node");
+//   if found: parameters[1] = findOrCreatePool("./collectible_glow.bdae",
+//             s_nodePoolMinimumSize[type] * 2, &s_billboardFactory);
+//   else:     parameters[0] = node->getSceneNodeFromUID("badge_glow_dummy-node");
+//             parameters[1] = findOrCreatePool("./badge_glow.bdae",
+//             s_nodePoolMinimumSize[type], &s_billboardFactory).
+// The badge branch stores its lookup even when it is NULL. Word 1 is the pool id
+// as an integer (Item::grabSceneNode reads it back as the billboard pool). The
+// original writes both words whatever `count` is, so fewer than two throws.
+// `poolMinimum` is s_nodePoolMinimumSize[object byte +0x24] (0x2fc312), i.e.
+// RetailLevelObjectTables::minimum[item.cachedMetatype()]; RetailGameBillboardFactory
+// is the s_billboardFactory a RetailLevelObjectKindsHost::setupItemSceneNode passes.
+void retailItemSetupSceneNode(RetailActorScene &node, std::uint8_t poolMinimum, RetailScenePoolManager &pools,
+                              RetailScenePoolFactory &billboardFactory, int count, void **parameters);

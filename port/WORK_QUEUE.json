@@ -30,14 +30,14 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-169 rev2 re-review",
-      "status": "IN_PROGRESS",
-      "baseline": "2cf777d"
+      "assignment": null,
+      "status": "FREE"
     },
     {
       "slot": 4,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-171",
+      "status": "IN_PROGRESS",
+      "baseline": "30973b9"
     }
   ],
   "unavailable_worker": null,
@@ -6481,9 +6481,10 @@
         "OG-103"
       ],
       "blockers": [],
-      "baseline": "b194c96",
-      "status": "NEEDS_REVISION",
-      "review": "Faithful and oracle-matched (2062 lines, 0xca45a7078b267d75) but duplicates RetailActorPose CSceneNodeAnimator core and the city_assets SAnimation reader; revising onto ccadbe2."
+      "baseline": "30973b9",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-169/ (review/, review2/). Unicorn oracle 2062/2062 lines, digest 0xca45a7078b267d75; OG-087 legacy pose dumps byte-identical after consolidation (one CSceneNodeAnimator core, one SAnimation reader). NULL-class set checked against jump table 0x40eed8. 120/120 Release+Debug, smoke exit 0 unchanged.",
+      "follow_ups": "CResFileManager wrapper of 0x298069 not executed in the oracle; Item::setupSceneNode checked against disassembly only; production host must register CarFactory compositions with RetailVehicleSceneBindings (OG-151)."
     },
     {
       "id": "OG-170",
@@ -6516,8 +6517,8 @@
         "OG-127"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "30973b9",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-172",

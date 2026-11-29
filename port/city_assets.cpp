@@ -1898,14 +1898,42 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
 {
     const BresReader bres(scene);
     const auto root = scene.rootOffset;
-    bres.checkSpan(root, 1, 36);
+    bres.checkSpan(root, 1, 60);
     CityAnimationLibrary library{scene.path, bres.word(root + 12), {}};
+    // constructAnimator() const 0x297c51: SImage records with +12 == 1 become
+    // CImageFileList tracks; the events track (+24) goes to setEventsTrack 0x294049.
+    const auto imageCount = bres.word(root + 52), images = bres.word(root + 56);
+    bres.checkSpan(images, imageCount, 20);
+    for (uint32_t i = 0; i < imageCount; ++i)
+        if (bres.word(images + i * 20 + 12) == 1)
+            throw std::runtime_error("Unsupported animated CImageFileList track (SImage " + std::to_string(i) +
+                                     ") in " + scene.path);
+    if (bres.word(root + 24))
+        throw std::runtime_error("Unsupported non-NULL SEventsTrack (setEventsTrack 0x294049) in " + scene.path);
     const auto count = bres.word(root + 16), animations = bres.word(root + 20);
+    library.animationCount = count;
     bres.checkSpan(animations, count, 36);
     library.tracks.reserve(count);
+    // constructAnimation 0x297495 cases returning NULL (0x2974a8).
+    const auto nullClass = [](uint32_t property) {
+        if (property > 261) return true;
+        switch (property) {
+        case 0: case 6: case 7: case 8: case 17: case 18: case 19: case 27: return true;
+        default: return property >= 62 && property <= 256;
+        }
+    };
     for (uint32_t i = 0; i < count; ++i) {
         const auto animation = animations + i * 36;
-        const auto channel = readAnimationChannel(bres, animation);
+        // The class is chosen from SAnimation+0x18 -> SChannel+8 before anything else.
+        const auto channelRecord = bres.word(animation + 24);
+        bres.checkSpan(channelRecord, 1, 16);
+        const auto property = bres.word(channelRecord + 8);
+        if (nullClass(property)) continue;
+        auto channel = readAnimationChannel(bres, animation);
+        if (property == 20) {
+            channel.transform = CityAnimationTransform::visibility; // CVisibility, one float lane
+            channel.components = 1;
+        }
         if (!channel.transform)
             throw std::runtime_error("Unsupported full animation track in " + scene.path);
         const auto samples = readAnimationSamples(bres, animation, channel.components);
@@ -1923,6 +1951,16 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
             track.keys.push_back(key);
         }
         library.tracks.push_back(std::move(track));
+    }
+    // SLibraryAnimationClips: 12-byte records {name, start, end}.
+    const auto clipCount = bres.word(root + 28), clipTable = bres.word(root + 32);
+    bres.checkSpan(clipTable, clipCount, 12);
+    library.clips.reserve(clipCount);
+    for (uint32_t i = 0; i < clipCount; ++i) {
+        const auto record = clipTable + i * 12;
+        const auto start = signedBresWord(bres, record + 4), end = signedBresWord(bres, record + 8);
+        library.clips.push_back(CityAnimationClip{bres.string(bres.word(record)),
+            static_cast<uint32_t>(int64_t(end) - start), {}, CityAnimationSource{i, start, end}});
     }
     return library;
 }

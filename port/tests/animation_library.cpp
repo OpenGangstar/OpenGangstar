@@ -19,7 +19,7 @@ struct Fixture {
     std::vector<uint32_t> animations, samplers, channels, sources, times, values;
     Fixture() {
         scene.path = "synthetic animation library";
-        scene.rootOffset = allocate(36);
+        scene.rootOffset = allocate(60); // through the SImage table words +52/+56
         word(scene.rootOffset + 12, 5);
     }
     uint32_t allocate(size_t size) {
@@ -43,7 +43,7 @@ struct Fixture {
         for (size_t i = 0; i < transforms.size(); ++i) {
             const auto a = table + uint32_t(i * 36), src = allocate(36), sampler = allocate(20), channel = allocate(16);
             const auto time = allocate(domain.size() * 4);
-            const uint32_t width = transforms[i] == 4 ? 1 : transforms[i] == 5 ? 4 : 3;
+            const uint32_t width = transforms[i] == 4 || transforms[i] == 20 ? 1 : transforms[i] == 5 ? 4 : 3;
             const auto value = allocate(domain.size() * width * 4);
             animations.push_back(a); samplers.push_back(sampler); channels.push_back(channel);
             sources.push_back(src); times.push_back(time); values.push_back(value);
@@ -99,11 +99,35 @@ void synthetic()
             "No UID deduplication, transform reinterpretation or selector normalization");
     require(library.tracks[1].keys[0].value[1] == 0 && library.tracks[0].keys[0].value[3] == 0,
             "Unused native value lanes are initialized");
+    {
+        // OG-169: constructAnimation 0x297495 maps properties 0/6/27/999 to NULL, which
+        // constructAnimator skips; 20 is CVisibility (one float lane). Clips are kept.
+        Fixture g; g.tracks({999, 1, 0, 20, 6, 27}, {0, 10});
+        const auto clip = g.allocate(24);
+        g.word(g.scene.rootOffset + 28, 2); g.word(g.scene.rootOffset + 32, clip);
+        g.word(clip, g.string("first")); g.word(clip + 4, uint32_t(-33)); g.word(clip + 8, 0);
+        g.word(clip + 12, g.string("second")); g.word(clip + 16, 5); g.word(clip + 20, 9);
+        const auto skipped = readCityAnimationLibrary(g.scene);
+        require(skipped.animationCount == 6 && skipped.tracks.size() == 2 && skipped.tracks[0].sourceIndex == 1 &&
+                skipped.tracks[1].sourceIndex == 3 &&
+                skipped.tracks[1].transform == CityAnimationTransform::visibility &&
+                skipped.tracks[1].keys.size() == 2 && skipped.tracks[1].keys[1].value[0] == 11.f,
+                "NULL-class records skipped with source indices kept; CVisibility decoded");
+        require(skipped.clips.size() == 2 && skipped.clips[0].name == "first" && skipped.clips[0].source->startMs == -33 &&
+                skipped.clips[1].source->index == 1 && skipped.clips[1].source->endMs == 9,
+                "SLibraryAnimationClips records in source order");
+    }
     rejects([](auto& x) { x.scene.bytes.resize(12); }, "Truncated root rejected");
     rejects([](auto& x) { x.word(x.animations[0] + 12, 2); }, "Unsupported multiple samplers rejected");
     rejects([](auto& x) { x.word(x.animations[0] + 20, 0); }, "Absent channel rejected");
     rejects([](auto& x) { x.word(x.animations[0] + 28, 1); }, "Nested source animation not silently flattened");
-    rejects([](auto& x) { x.word(x.channels[0] + 8, 999); }, "Unsupported full-library property not silently omitted");
+    // OG-169: property 2 builds an animation_track class that is not ported.
+    rejects([](auto& x) { x.word(x.channels[0] + 8, 2); }, "Unsupported full-library property not silently omitted");
+    rejects([](auto& x) { x.word(x.scene.rootOffset + 24, 4); }, "Non-NULL events track rejected");
+    rejects([](auto& x) {
+        const auto image = x.allocate(20); x.word(x.scene.rootOffset + 52, 1); x.word(x.scene.rootOffset + 56, image);
+        x.word(image + 12, 1);
+    }, "Animated CImageFileList image track rejected");
     rejects([](auto& x) { x.word(x.samplers[0] + 4, 3); }, "Input source index checked");
     rejects([](auto& x) { x.word(x.samplers[0] + 8, 3); }, "Output source index checked");
     rejects([](auto& x) { x.word(x.sources[0] + 24, 6); }, "Signed-time source type checked");

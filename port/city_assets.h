@@ -426,7 +426,9 @@ struct CityAnimationKey {
     std::array<float, 4> value;
 };
 
-enum class CityAnimationTransform { translation, translationZ, rotation, scale };
+// OG-169: `visibility` is the full-library CVisibility track (SChannel property 20,
+// one float lane; key value >= 1.0f shows the node). Clipped channels never carry it.
+enum class CityAnimationTransform { translation, translationZ, rotation, scale, visibility };
 
 struct CityAnimationChannel {
     std::optional<size_t> node;
@@ -470,6 +472,13 @@ struct CityAnimationLibrary {
     // select shared key-index scratch; this is not an interpolation selector.
     uint32_t commonCacheMetadata;
     std::vector<CityAnimationLibraryTrack> tracks;
+    // OG-169: root+16 SAnimation count, including the records whose class
+    // constructAnimation 0x297495 maps to NULL (those have no track above).
+    uint32_t animationCount = 0;
+    // OG-169: root+28/+32 SLibraryAnimationClips in source order (name, the signed
+    // source range; no channels). The CSceneNodeAnimator ctor attaches them to its
+    // CTimelineController.
+    std::vector<CityAnimationClip> clips;
 };
 
 // OG-132: original Collada material color tracks. CColladaDatabase::constructAnimation
@@ -1165,6 +1174,16 @@ CityAnimationClip readCityParticleClip(const CityScene& scene);
 // Exact source-order/index catalogue. Names retain source case and duplicates;
 // legacy script-name lookup remains separate and case-insensitive.
 std::vector<CityAnimationClip> loadCityAnimationCatalog(FileSystemBase& assets, const std::string& path);
+// The SCollada animation library that CColladaDatabase::constructAnimator() const
+// 0x297c51 reads (OG-169): every SAnimation in source order through the class of
+// constructAnimation 0x297495 (jump table 0x40eed8). Properties 1/4/5/10 are the
+// transform classes, 20 is CVisibility; the NULL cases (0, 6..8, 17..19, 27,
+// 62..256, above 261) are skipped as the original skips them; every other class
+// is rejected. Also rejects a non-NULL events track (root+24, setEventsTrack /
+// event dispatch unported) and an animated CImageFileList image (SImage+12 == 1).
+// Non-finite key values are rejected: the original copies them unchecked, but
+// every native sampler (validateLibraryTrack, slerp) rejects them; the retail
+// data has none.
 CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene);
 CityAnimationLibrary loadCityAnimationLibrary(FileSystemBase& assets, const std::string& path);
 std::vector<CityAnimationClip> loadCityDoorClips(FileSystemBase& assets, const std::string& path);

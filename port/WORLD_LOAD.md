@@ -833,7 +833,9 @@ bindAnimation) and the pooled Vehicle setup. It also covers the NULL
   here.
 * `constructAnimator` (the Collada animator database), `getTimelineCtrl`,
   `getTexture` and the root record stay host methods on both sides. They are
-  compared by call and argument only.
+  compared by call and argument only. Since OG-169, `constructAnimator`,
+  `getTimelineCtrl` and the root record have native owners for a production host
+  (see "OG-169"); the rig keeps its recording host.
 * `grabSceneNode` (Vehicle 0x310499, NPC 0x2fd949), which copies the parameter
   words into the object, is unported.
 
@@ -1008,9 +1010,9 @@ values on both sides of the comparison. In production they would need real behav
 | ---: | --- | --- | --- |
 | 0 | `loadPerformanceProfile` | `GS3DStuff::loadPerformanceProfile` 0x2db549 (228 B: ResStream / DataStream `ReadInt` / `Skip` over `PhonePerformanceProfiles.gmap`, one virtual and one PLT call) | no decoder or profile selection. Its +4 word is `performanceProfileWord4`, which sets the step-12 fog start and end; the test uses the .bss 0 because the function is unported on both sides. |
 | 0 | `addMaterialRenderer` | `Application::GetMaterialRenderer`, `CNullDriver::addMaterialRenderer` 0x2c28cd | the Vulkan renderer has no material-renderer registry (MATERIAL_MODES.md) |
-| 5 | `RetailVehicleHost::constructAnimator` / `animatorTimeline` | `CColladaDatabase::constructAnimator` 0x298069 (`./anim_car_explode.bdae`, `Vehicle::loadExplosion`), animator vt+0x44 | the Collada animator database. All 21 retail vehicles reach it. |
-| 5 | `RetailVehicleHost::rootRecord` | the CRootSceneNode record (node - 100 + 0x28) | no native record object |
-| 5 | `RetailLevelObjectKindsHost::setupItemSceneNode` | the Item pool `setupSceneNode` (item model, `badge_glow.bdae` with CGameBillboardFactory) | no native body |
+| 5 | `RetailVehicleHost::constructAnimator` / `animatorTimeline` | `CColladaDatabase::constructAnimator` 0x298069 (`./anim_car_explode.bdae`, `Vehicle::loadExplosion`), animator vt+0x44 | **ported (OG-169)**: `RetailVehicleSceneBindings::constructAnimator` / `animatorTimeline` over `RetailColladaAnimatorDatabase`; see "OG-169" below |
+| 5 | `RetailVehicleHost::rootRecord` | the CRootSceneNode record (node - 100 + 0x28) | **ported (OG-169)**: `RetailVehicleSceneBindings::rootRecord` (`retailRootSceneNodeRecord`); the CarFactory factory registers its composition |
+| 5 | `RetailLevelObjectKindsHost::setupItemSceneNode` | the Item pool `setupSceneNode` (item model, `badge_glow.bdae` with CGameBillboardFactory) | **ported (OG-169)**: `retailItemSetupSceneNode` with `RetailGameBillboardFactory` |
 | 9 | `RetailPlayerObjectHost::setTarget`, `initFactions` (reached by the real PlayerTest ctor) | `PlayerTest::_SetTarget` 0x301261 (248 B), `Factions::init` 0x2fbf78 (36 B) | unported |
 | 9 | `switchPlayerContext0` | `PlayerTest::switchContext`: `constructContextScene`, `bindContextAnimation`, `prepareContextScene` (material / colour / culling / `GS3DStuff::CleanNode`), `bindBodyUserData` (Box2DUserInfo) | CleanNode and the body user data are unported. The session rig runs only the timeline statements of the binding, over a fixture actor. |
 | 10 | `cleanNode` | `GS3DStuff::CleanNode` 0x2dc2cd (96 B, recursive over `getChildren`, with one virtual and one PLT call per child) | unported |
@@ -1036,3 +1038,190 @@ decoding, `CitySpawnScheduler` and the approximate actor / vehicle playback stay
 canonical object replaces them in production. Each row of the table is a porting task with its
 own original-execution evidence. After those tasks, the production host can bind it as WORLD_LOAD.md
 "Host bindings" specifies.
+
+## Collada animator, root record and Item glow setup (OG-169)
+
+`retail_collada_animator.h/.cpp` and two additions to `retail_scene_pool.h/.cpp` port the three
+step-5 rows of the table above. A production world host binds them as follows; no method is
+stubbed and nothing throws for the retail data.
+
+| Host method | Original | Native owner |
+| --- | --- | --- |
+| `RetailVehicleHost::constructAnimator` | `CColladaDatabase::constructAnimator(name, &DefaultFactory)` 0x298069 | `RetailVehicleSceneBindings::constructAnimator` -> `RetailColladaAnimatorDatabase::constructAnimator` |
+| `RetailVehicleHost::animatorTimeline` | animator vt+0x44 `getTimelineCtrl` | `RetailVehicleSceneBindings::animatorTimeline` (`retailColladaAnimatorTimeline`) |
+| `RetailVehicleHost::rootRecord` | `*(IRootSceneNode +0x28)` +8 | `RetailVehicleSceneBindings::rootRecord` (`retailRootSceneNodeRecord`) |
+| `RetailLevelObjectKindsHost::setupItemSceneNode` | `Item::setupSceneNode` 0x2fc2e5 | `retailItemSetupSceneNode(scene, tables.minimum[item.cachedMetatype()], pools, billboards, count, parameters)` with one `RetailGameBillboardFactory` |
+
+### What is ported
+
+* **One CSceneNodeAnimator core, one reader (revision 2).** `RetailColladaAnimator` is the only
+  native `irr::collada::CSceneNodeAnimator`. Both users run on it: the DefaultFactory explode and
+  door animators use `RetailColladaAnimator::create`, and Character's `./anim_ingame.bdae` plain
+  animator is `RetailActorPose`, now derived from it. `RetailActorPose` keeps only Character's
+  composition: the weak scene owner and its lifetime checks, the `Bip01-node` root motion,
+  `evaluate`, and `apply`, which is the detached `time % length` path Character uses after it
+  clears the timeline. Its tracks, length, bind, unbind and apply loop are the shared ones. Both
+  animators consume the one `readCityAnimationLibrary` (city_assets.cpp), which now carries the
+  whole library that `constructAnimator() const` reads:
+  * every SAnimation, through the class that `constructAnimation` 0x297495 picks from the SChannel
+    property (jump table 0x40eed8): 1 CPosition, 4 PositionZ, 5 CQuaternion, 10 scale (the
+    existing classes) and 20 `CVisibility` (new `CityAnimationTransform::visibility`, one float
+    lane);
+  * the NULL cases (0, 6..8, 17..19, 27, 62..256 and above 261) are skipped, as the original
+    skips them. `animationCount` keeps root+16, and the track source indices stay;
+  * every other class is rejected;
+  * the clip records (root+28/+32);
+  * a rejection of a non-NULL events track (root+24) and of an animated frame-list image
+    (SImage+12 == 1).
+
+  The clipped readers (`readAnimationChannel` users) are unchanged and never see `visibility`.
+  `animation_library_test` changes in three places:
+  * its root fixture grows to 60 bytes, so the image words +52/+56 are inside it;
+  * its "unsupported property" rejection uses property 2, because the 999 it used before is an
+    original NULL class and is now skipped;
+  * it adds NULL-skip, visibility, clip, events and image checks.
+
+  Non-finite keys are rejected in one place, `BresReader::scalar`, as before, and
+  `validateLibraryTrack` rejects them too. The original copies key words unchecked, so this is a
+  native domain limit, not original behaviour; the retail data has none.
+* **0x298069.** `CResFileManager::load(name, false, NULL)`. A missing file gives NULL, and so does
+  the function. `RetailColladaAnimatorDatabase` stands for the process-wide CResFileManager cache:
+  it is one application-scoped owner that decodes each name once. `library(name)` hands the same
+  immutable library to other users, for example `RetailActorAnimationGlobals(catalog,
+  database.library("./anim_ingame.bdae"))`. `RetailActorLoadedResource` is the per-model geometry
+  load, not a name-keyed cache, so it does not hold the libraries. `RetailVehicleSceneBindings`
+  borrows the database.
+
+  The function then runs `constructAnimator() const` 0x297c51 on a temporary `{resource,
+  factory}` database. The file manager's byte +0x18 is saved, cleared and restored around the
+  call; it has no native counterpart. `constructAnimator() const` returns NULL when the root has no
+  SAnimation (+16), no frame-list image and no events track (+24).
+* **Construction.** `CColladaFactory::createAnimator` 0x29d395 builds the `CSceneNodeAnimator`
+  (ctor 0x2af7c9). The ctor sets weight 1, mode 0 and byte +0x34 = (root+12 != 0). It creates a
+  fresh `CTimelineController` with the library clips (`create`; Character attaches its own) and
+  calls `setClip(0)`. `addAnimationTrack` 0x2af67d then runs per track. It float-compares the
+  range start +0x38 against the minimum first key. Against the last key, the literal compare at
+  0x2af6fa also keeps the smaller value (+0x3c). The length +0x14 is the maximum of
+  `float(last) - float(first)`. Its tail calls `getTimelineCtrl()->setRange(+0x38, +0x3c)`
+  (vt+0x44, vt+0x50). The native core makes that call whenever a timeline is attached. On a
+  clip-backed `RetailTimeline`, setRange ignores its arguments and jumps to the clip start, so the
+  state equals the one after `setClip(0)`.
+* **Binding.** `onBind` 0x2b3bc1 and `forceBind` 0x2b3615 bind the targets with masks:
+  * position and PositionZ get the local position with mask 4;
+  * the quaternion gets the rotation with mask 2;
+  * scale gets mask 1;
+  * a visibility slot targets the node itself. It only retains the animator in the node's bound
+    list (vt+0x88) and sets no mask.
+
+  `onUnbind` is `forceUnbind` 0x2b3441: it matches target UIDs and leaves the root field
+  unchanged. The root's vt+0xd4 call at the start of `forceBind` is a side-effect-free getter whose
+  result is overwritten at 0x2b3636.
+* **Apply.** `animateNode` 0x2af0a1 calls `applyAnimationValues` 0x2af335. When a timeline is
+  attached, `updateTime` 0x2b3300 updates it (the events track is NULL) and the time is the
+  timeline's integer time (+4). Without a timeline the time is the unsigned input modulo the
+  length. Each bound slot then runs `applyValue(time, target, scratch, mode != 1)`:
+  * a weight other than exactly 1 runs a key search only, because its `applyKeyBasedValue` slots
+    0x28d6a5 / 0x28d6ad are empty;
+  * `CVisibility` (0x296129 / 0x296141, `CVisibilityEx` 0x290a28 / 0x290a74) calls
+    `setVisible(key[k] >= 1.0f)` for the selected key k, whether or not it interpolates.
+* **The CRootSceneNode record.** IRootSceneNode +0x28 is the head of the root's morph list, which
+  `constructMorph` 0x293f15 appends to and `getMorphingMesh` 0x2b341d walks. Record +8 is the first
+  constructed morph. Native morph meshes are created in the same order (each skin's source morph),
+  so the record is the composition's process of the scene's first morph mesh. For the 21
+  CarFactory vehicles that is the `CCarMorphingMesh` (ACTOR_DEFORMATION.md). An empty list is the
+  original NULL dereference and throws.
+* **Item glow.** `Item::setupSceneNode` 0x2fc2e5 (disassembly and the matching decompilation):
+  * it looks up `collectible_glow_dummy-node` and stores the result;
+  * when that is found, it calls `findOrCreatePool("./collectible_glow.bdae",
+    s_nodePoolMinimumSize[byte +0x24] * 2, &s_billboardFactory)`;
+  * otherwise it looks up and stores `badge_glow_dummy-node` (even when that is NULL) and calls
+    `findOrCreatePool("./badge_glow.bdae", minimum, &s_billboardFactory)`;
+  * word 1 is the pool id.
+
+  `RetailGameBillboardFactory` is `CGameBillboardFactory`. Only its `createScene` 0x2fc25d is
+  overridden, and it builds a `CustomBillboardSceneNode(db, 0)` root. The native factory loads the
+  resource once per name and builds a fresh scene per call. The billboard ctor's `setParent(NULL)`
+  hides the root; `billboard(scene)` is the `RetailCustomBillboard` state.
+
+### Original execution
+
+`port/build/reviews/OG-169/og169_animator.py` loads each of the five retail DefaultFactory animator
+files into the OG-080 unicorn database probe. The files are `anim_car_explode.bdae` and the four
+`anim_cardoors_*.bdae`. The probe runs the actual animation section of
+`CResFileManager::postLoadProcess` (0x2ae0a9..0x2ae1e2, as OG-087). It then executes, as original
+ARM code, everything from `constructAnimator() const` through bind and apply:
+
+* `constructAnimator() const` with `createAnimator`, the `CSceneNodeAnimator` and
+  `CTimelineController` ctors, `constructAnimation` and `addAnimationTrack`;
+* `ISceneNode::addAnimator` (vt+0x7c, onBind / forceBind) on a synthetic SceneProbe root that
+  carries every target UID of the five files (14 nodes);
+* `animateNode` over a fixed profile.
+
+The profile is:
+
+1. eight timeline-driven frames;
+2. `setClip(min(4, last))` 0x2b29c1 plus `setLoop(true)`, then five frames;
+3. mode 1 for two frames;
+4. weight 0.5 for one frame;
+5. a library-less controller (ctor 0x2b2a5d, `setRange(0, 5000)`, `jumpTo(1700)`, attached with
+   `setTimelineCtrl` 0x288249) for three frames. Only these frames reach the 1666 ms visibility
+   keys;
+6. `setTimelineCtrl(NULL)`, then six detached frames, including 0xffffffff.
+
+After each step the trace records the animator words, the track classes and source indices, the
+timeline getters and every clip, the bound targets, the scratch words and every node's position,
+rotation, scale, mask and visible byte. The visible byte is checked to be the one `setVisible`
+(vt+0x50) writes. `fmodf` is the host C library.
+
+`retail_collada_animator_test --assets <dir> --dump <file>` builds the same scene natively and
+writes the same lines. `og169_compare.py` reports that all **2,062 lines** match (digest
+`0xca45a7078b267d75`, `tests/retail_collada_animator_original.inc`, numbers only). CTest
+`retail_collada_animator_assets` replays the digest. Five negative controls
+(`og169_negatives.py`: a visibility byte, a track class, the length, a bound target and a scratch
+word) each fail at their line.
+
+Revision 2 (the shared core and reader) reproduces the same 2,062 lines and digest. The OG-087
+legacy native dumps over the OG-080 reference assets are byte-identical to the logs OG-087
+recorded: `retail_actor_pose_test` 48,761 lines, `retail_actor_graph_test` 47 and
+`retail_actor_animation_test` 857 (`og169_legacy_pose.py`, Release and Debug). Those were the
+dumps OG-087 matched against original execution.
+
+The same asset run also covers the following:
+
+* **Vehicles.** For all 21 CarFactory vehicle models it checks that `RetailVehicleSceneBindings::
+  rootRecord` is the composition's body morph process (`Kind::morph`) and rejects a scene that has
+  not been registered. It binds the explosion animator, which resolves 18/18 targets on 20 models
+  and 17/18 on `car_plymouth_flames`, and the four door animators to the real vehicle scene, then
+  advances the explosion timeline.
+* **The DefaultFactory scene without a morph.** `badge_glow` rejects the root record.
+* **Item glow.** It runs `retailItemSetupSceneNode` on the 11 retail models that carry a glow
+  dummy (byte scan). That is 10 collectible items and `badge.bdae`, run through the real
+  `RetailScenePoolManager` and `RetailGameBillboardFactory`. The check ends with every billboard
+  scene's root hidden and without a parent.
+
+The synthetic run checks the following:
+
+* construction words and rejections (empty clip library, no bindings, a foreign animator's
+  timeline);
+* the masks and visibility retain, the same-root no-op and `forceUnbind`;
+* interpolated, stepped, weighted and detached apply, the common-cache scratch and the
+  zero-length division;
+* a missing file gives NULL;
+* both Item branches, pool growth and the count check.
+
+### Limitations (OG-169)
+
+* The static wrapper 0x298069 itself (CResFileManager load / cache and the +0x18 byte) is not
+  executed in the oracle. The probe supplies the loaded resource, as OG-087 did.
+* Track classes other than those listed above (1, 4, 5, 10, 20), a non-NULL events track and
+  animated frame-list images are rejected; none occurs in the retail animator libraries. An empty clip library (ctor `setRange` with unwritten +0x38/+0x3c) and a
+  binding-less animator (unwritten +0x58) are rejected.
+* The Item path is checked natively and against the disassembly; the original
+  `Item::setupSceneNode` is not executed under unicorn. The billboard scene's construction is
+  the native `RetailActorScene` over the loaded resource; the `CustomBillboardSceneNode`
+  OnAnimate / render remain the existing `RetailCustomBillboard` port and run only when an owner
+  animates the billboard.
+* The world-load comparison rigs (`retail_world_load_test`, `retail_session_test`) are unchanged:
+  their og157/og159 oracles record these callees as endpoints, so the rigs keep their recording
+  hosts. No production RetailVehicleHost / RetailLevelObjectKindsHost exists yet; the rows above
+  are the bindings it uses.

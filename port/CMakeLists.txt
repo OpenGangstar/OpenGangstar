@@ -550,6 +550,20 @@ if(BUILD_TESTING)
     add_test(NAME retail_scene_pool COMMAND retail_scene_pool_test)
 endif()
 
+# OG-169 CColladaDatabase::constructAnimator 0x298069, CRootSceneNode record, Item glow pools.
+target_sources(opengangstar_physics PRIVATE retail_collada_animator.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_collada_animator_test tests/retail_collada_animator.cpp)
+    target_link_libraries(retail_collada_animator_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_collada_animator_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_collada_animator COMMAND retail_collada_animator_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_collada_animator_assets COMMAND retail_collada_animator_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-104 original BRES image path resolution.
 if(BUILD_TESTING)
     add_executable(texture_resolution_test tests/texture_resolution.cpp)

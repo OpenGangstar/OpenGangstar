@@ -1,9 +1,13 @@
 #include "retail_scene_pool.h"
 
 #include "retail_actor_graph.h"
+#include "retail_actor_resource.h"
+#include "retail_billboard.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
@@ -360,4 +364,51 @@ std::string RetailScenePoolManager::report() const {
                  averageUsage, totalIdle);
     out += "+-- SceneNodeManager Report - END ----------------------------------------------\n\n";
     return out;
+}
+
+// ---- OG-169: CGameBillboardFactory and Item::setupSceneNode 0x2fc2e5.
+
+RetailGameBillboardFactory::RetailGameBillboardFactory(FileSystemBase &resources) : files(resources) {}
+RetailGameBillboardFactory::~RetailGameBillboardFactory() = default;
+
+std::shared_ptr<RetailActorScene> RetailGameBillboardFactory::constructScene(const std::string &name) {
+    if (name.find('\0') != std::string::npos)
+        throw std::invalid_argument("Embedded NUL in a billboard scene name.");
+    // One CResFileManager load per name; every construction is a fresh scene.
+    auto &resource = loaded[name];
+    if (!resource)
+        resource = RetailActorLoadedResource::load(files, name);
+    auto scene = std::make_shared<RetailActorScene>(resource);
+    for (auto it = built.begin(); it != built.end();)
+        it = it->second.scene.expired() ? built.erase(it) : std::next(it);
+    // createScene 0x2fc25d: CustomBillboardSceneNode(database, 0). Its ctor zeroes
+    // the game fields and calls setParent(NULL), which hides the root node.
+    auto state = std::make_unique<RetailCustomBillboard>();
+    state->setParent(0);
+    scene->root().setVisible(false);
+    built[scene.get()] = Built{scene, std::move(state)};
+    return scene;
+}
+
+RetailCustomBillboard &RetailGameBillboardFactory::billboard(const RetailActorScene &scene) {
+    const auto found = built.find(&scene);
+    if (found == built.end() || found->second.scene.expired())
+        throw std::invalid_argument("Scene is not a live CGameBillboardFactory construction.");
+    return *found->second.state;
+}
+
+void retailItemSetupSceneNode(RetailActorScene &node, std::uint8_t poolMinimum, RetailScenePoolManager &pools,
+                              RetailScenePoolFactory &billboardFactory, int count, void **parameters) {
+    if (!parameters || count < 2)
+        throw std::invalid_argument("Item::setupSceneNode writes two parameter words (original unchecked).");
+    auto *glow = node.root().findUid("collectible_glow_dummy-node");
+    int pool;
+    if (glow) {
+        pool = pools.findOrCreatePool("./collectible_glow.bdae", int(poolMinimum) * 2, &billboardFactory);
+    } else {
+        glow = node.root().findUid("badge_glow_dummy-node");
+        pool = pools.findOrCreatePool("./badge_glow.bdae", int(poolMinimum), &billboardFactory);
+    }
+    parameters[0] = glow;
+    parameters[1] = reinterpret_cast<void *>(static_cast<std::intptr_t>(pool));
 }

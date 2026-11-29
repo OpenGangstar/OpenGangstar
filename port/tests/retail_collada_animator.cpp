@@ -1,0 +1,570 @@
+// OG-169: CColladaDatabase::constructAnimator 0x298069 (RetailColladaAnimator /
+// RetailColladaAnimatorDatabase), the CRootSceneNode record and the Item glow
+// pool setup (retailItemSetupSceneNode / RetailGameBillboardFactory).
+//
+//   retail_collada_animator_test                       synthetic checks
+//   retail_collada_animator_test --assets <dir> [--dump <file>]
+//       also replays the original-execution profile of
+//       port/build/reviews/OG-169/og169_animator.py over the five retail
+//       DefaultFactory animator files and compares its FNV-1a digest with
+//       retail_collada_animator_original.inc, and checks the root record of
+//       the 21 CarFactory vehicle models and the Item glow pools.
+#include "retail_collada_animator.h"
+
+#include "filesystem.h"
+#include "retail_actor_deformation.h"
+#include "retail_actor_graph.h"
+#include "retail_actor_resource.h"
+#include "retail_billboard.h"
+#include "retail_scene_pool.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+#include "retail_collada_animator_original.inc"
+
+void require(bool value, const std::string &message) {
+    if (!value)
+        throw std::runtime_error(message);
+}
+template <class F> void rejects(F &&f, const std::string &message) {
+    try {
+        f();
+    } catch (const std::exception &) {
+        return;
+    }
+    throw std::runtime_error("Expected rejection: " + message);
+}
+std::uint32_t bits(float value) {
+    std::uint32_t out;
+    std::memcpy(&out, &value, 4);
+    return out;
+}
+std::string hex8(std::uint32_t value) {
+    char text[16];
+    std::snprintf(text, sizeof text, "%08x", value);
+    return text;
+}
+
+// ------------------------------------------------------------ synthetic scene
+const std::vector<std::string> uids = {
+    "root-node", "wheel_front_right-node", "wheel_front_right-node1", "wheel_front_left-node",
+    "wheel_front_left-node1", "wheel_back_left-node", "wheel_back_left-node1", "wheel_back_right-node",
+    "wheel_back_right-node1", "left_door_front-node", "left_door_front01-node", "left_door_back-node",
+    "right_door_front-node", "right_door_back-node"};
+
+// The og169_animator.py SceneProbe model: one visual scene, root-node, the four
+// wheels (each with its -node1 child) and five doors below it.
+std::shared_ptr<RetailActorScene> probeScene() {
+    auto source = std::make_shared<RetailActorSceneSource>();
+    source->model.path = "./probe.bdae";
+    auto add = [&](const std::string &uid, std::int32_t parent, std::array<float, 3> t) {
+        CityNode node{};
+        node.name = uid;
+        node.jointName = uid;
+        node.displayName = "display-" + uid;
+        node.parent = parent;
+        node.translation = t;
+        node.rotation = {0, 0, 0, 1};
+        node.scale = {1, 1, 1};
+        source->model.nodes.push_back(node);
+        return static_cast<std::int32_t>(source->model.nodes.size() - 1);
+    };
+    const auto root = add("root-node", -1, {10, 20, 30});
+    const char *wheels[] = {"wheel_front_right", "wheel_front_left", "wheel_back_left", "wheel_back_right"};
+    for (int i = 0; i < 4; ++i) {
+        const float f = float(i);
+        const auto wheel = add(std::string(wheels[i]) + "-node", root, {1 + f, 2 + f, 3 + f});
+        add(std::string(wheels[i]) + "-node1", wheel, {0.5f, 0.25f, -0.5f});
+    }
+    const char *doors[] = {"left_door_front-node", "left_door_front01-node", "left_door_back-node",
+                           "right_door_front-node", "right_door_back-node"};
+    for (int i = 0; i < 5; ++i) {
+        const float f = float(i);
+        add(doors[i], root, {-1 - f, 4 + f, 0.75f});
+    }
+    source->model.visualScenes.push_back({"visual", "visual", 0, source->model.nodes.size()});
+    return std::make_shared<RetailActorScene>(source);
+}
+
+// ------------------------------------------------------------ profile trace
+struct Trace {
+    std::ostringstream out;
+    std::size_t lines = 0;
+    void line(const std::string &text) {
+        out << text << '\n';
+        ++lines;
+    }
+};
+std::uint64_t fnv1a(const std::string &text) {
+    std::uint64_t value = 0xcbf29ce484222325ull;
+    for (const unsigned char c : text) {
+        value ^= c;
+        value *= 0x100000001b3ull;
+    }
+    return value;
+}
+
+// The constructAnimation class of each property the retail animator files use.
+std::string className(CityAnimationTransform c) {
+    switch (c) {
+    case CityAnimationTransform::translation: return "9CPositionE";
+    case CityAnimationTransform::rotation: return "11CQuaternionE";
+    case CityAnimationTransform::visibility: return "11CVisibilityE";
+    case CityAnimationTransform::translationZ:
+    case CityAnimationTransform::scale: break;
+    }
+    throw std::runtime_error("track class outside the retail DefaultFactory animators");
+}
+
+struct Profile {
+    Trace &trace;
+    std::string prefix;
+    RetailColladaAnimator &animator;
+    RetailActorScene &scene;
+    const RetailTimeline *libraryless = nullptr;
+    int step = 0;
+
+    void line(const std::string &text) { trace.line(prefix + text); }
+    std::string timeline() const {
+        const auto &t = animator.timeline();
+        if (!t)
+            return "timeline null";
+        std::ostringstream s;
+        if (t.get() == libraryless) {
+            s << "timeline time=" << t->timeMs() << " clips=0 loop=" << (t->getLoop() ? 1 : 0)
+              << " scale=" << hex8(bits(t->getScale()));
+            return s.str();
+        }
+        s << "timeline time=" << t->timeMs() << " clips=" << t->clipCount() << " current=" << t->currentClipIndex()
+          << " start=" << t->currentClipStart() << " end=" << t->currentClipEnd()
+          << " length=" << t->currentClipLength() << " loop=" << (t->getLoop() ? 1 : 0)
+          << " scale=" << hex8(bits(t->getScale()));
+        return s.str();
+    }
+    void state(const std::string &tag) {
+        std::ostringstream s;
+        s << tag << ' ' << timeline() << " scratch=";
+        for (std::size_t i = 0; i < animator.bindingCount(); ++i)
+            s << (i ? "," : "") << animator.keyIndex(i);
+        line(s.str());
+        for (const auto &uid : uids) {
+            const auto *node = scene.root().findUid(uid);
+            require(node, "probe node " + uid);
+            std::ostringstream n;
+            n << tag << " node " << uid << " pos=";
+            for (int i = 0; i < 3; ++i)
+                n << (i ? "," : "") << hex8(bits(node->position()[i]));
+            n << " rot=";
+            for (int i = 0; i < 4; ++i)
+                n << (i ? "," : "") << hex8(bits(node->rotation()[i]));
+            n << " scale=";
+            for (int i = 0; i < 3; ++i)
+                n << (i ? "," : "") << hex8(bits(node->scale()[i]));
+            n << " flags=" << std::hex << (node->transformFlags() & 7) << std::dec
+              << " visible=" << (node->locallyVisible() ? 1 : 0);
+            line(n.str());
+        }
+    }
+    void animate(std::uint32_t t) {
+        animator.animateNode(scene.root(), t);
+        state("a" + std::to_string(step++) + " t=" + std::to_string(t));
+    }
+};
+
+void profile(Trace &trace, RetailColladaAnimatorDatabase &database, const std::string &file) {
+    auto animator = database.constructAnimator("./" + file);
+    require(animator != nullptr, "constructAnimator ./" + file);
+    auto scene = probeScene();
+    Profile p{trace, file + " ", *animator, *scene};
+    std::ostringstream head;
+    head << "animator length=" << animator->periodMs() << " mode=" << static_cast<std::uint32_t>(animator->getMode())
+         << " weight=" << hex8(bits(animator->getWeight())) << " cache=" << (animator->commonCache() ? 1 : 0)
+         << " bindings=" << animator->bindingCount() << " events=0";
+    p.line(head.str());
+    for (std::size_t i = 0; i < animator->bindingCount(); ++i) {
+        const auto &track = animator->source().tracks[i];
+        p.line("track " + std::to_string(i) + " class=" + className(track.transform) +
+               " source=" + std::to_string(track.sourceIndex));
+    }
+    p.line(p.timeline());
+    const auto &tl = *animator->timeline();
+    for (std::int32_t i = 0; i < tl.clipCount(); ++i)
+        p.line("clip " + std::to_string(i) + " " + tl.clipName(i) + " " + std::to_string(tl.clipStart(i)) + " " +
+               std::to_string(tl.clipEnd(i)));
+    scene->root().addAnimator(animator); // ISceneNode::addAnimator -> onBind -> forceBind
+    std::string bound = "bound";
+    for (std::size_t i = 0; i < animator->bindingCount(); ++i) {
+        const auto *node = animator->target(i);
+        bound += ' ';
+        if (!node) {
+            bound += "null";
+            continue;
+        }
+        switch (animator->source().tracks[i].transform) {
+        case CityAnimationTransform::translation:
+        case CityAnimationTransform::translationZ: bound += node->uid() + ":position"; break;
+        case CityAnimationTransform::rotation: bound += node->uid() + ":rotation"; break;
+        case CityAnimationTransform::scale: bound += node->uid() + ":scale"; break;
+        case CityAnimationTransform::visibility: bound += node->uid() + ":node"; break;
+        }
+    }
+    p.line(bound);
+    p.state("bind");
+    for (std::uint32_t t : {1000u, 1100u, 1500u, 1999u, 2298u, 2299u, 2400u, 5000u})
+        p.animate(t);
+    const auto clip = std::min(4, animator->timeline()->clipCount() - 1);
+    animator->timeline()->setClip(clip);
+    animator->timeline()->setLoop(true);
+    p.line("setClip " + std::to_string(clip) + " loop " + p.timeline());
+    for (std::uint32_t t : {5100u, 5333u, 5700u, 6400u, 9000u})
+        p.animate(t);
+    animator->setMode(1);
+    p.animate(9100);
+    p.animate(9250);
+    animator->setMode(0);
+    animator->setWeight(0.5f);
+    p.animate(9300);
+    animator->setWeight(1.0f);
+    auto ranged = std::make_shared<RetailTimeline>();
+    ranged->setRange(0, 5000);
+    ranged->jumpTo(1700);
+    p.libraryless = ranged.get();
+    animator->setTimeline(ranged);
+    p.line("ranged " + p.timeline());
+    for (std::uint32_t t : {9400u, 9400u, 9500u})
+        p.animate(t);
+    animator->setTimeline({});
+    p.line("detached " + p.timeline());
+    const auto length = animator->periodMs();
+    for (std::uint32_t t : {0u, 1u, length / 2, length, length + 7, 0xffffffffu})
+        p.animate(t);
+}
+
+// ------------------------------------------------------------ synthetic checks
+CityAnimationLibraryTrack keys(std::uint32_t index, std::string target, CityAnimationTransform transform,
+                               std::vector<CityAnimationLibraryKey> list, std::uint32_t selector = 1) {
+    return {index, "source", std::move(target), transform, selector, 0, 1, std::move(list)};
+}
+std::shared_ptr<CityAnimationLibrary> syntheticSource(std::uint32_t cache) {
+    auto source = std::make_shared<CityAnimationLibrary>();
+    source->path = "./synthetic.bdae";
+    source->commonCacheMetadata = cache;
+    source->animationCount = 4; // record 2 is a NULL class the reader skipped
+    source->tracks = {
+        keys(0, "root-node", CityAnimationTransform::translation, {{0, {0, 0, 0, 0}}, {100, {10, 20, 30, 0}}}),
+        keys(1, "missing-node", CityAnimationTransform::rotation, {{0, {0, 0, 0, 1}}, {50, {0, 0, 1, 0}}}),
+        keys(3, "wheel_front_right-node1", CityAnimationTransform::visibility,
+             {{0, {1, 0, 0, 0}}, {40, {0.999f, 0, 0, 0}}, {80, {1, 0, 0, 0}}})};
+    source->clips.push_back({"first", 100, {}, CityAnimationSource{0, 0, 100}});
+    source->clips.push_back({"second", 30, {}, CityAnimationSource{1, 50, 80}});
+    return source;
+}
+
+void synthetic() {
+    // Construction: timeline with clip 0, float-converted length, mode/weight.
+    auto animator = RetailColladaAnimator::create(syntheticSource(0));
+    require(animator->periodMs() == 100 && animator->getMode() == 0 && animator->getWeight() == 1.f &&
+                !animator->commonCache() && animator->bindingCount() == 3,
+            "constructed animator words");
+    require(animator->timeline() && animator->timeline()->currentClipIndex() == 0 &&
+                animator->timeline()->currentClipEnd() == 100 && animator->timeline()->timeMs() == 0,
+            "ctor attaches a fresh timeline with clip 0");
+    // addAnimationTrack 0x2af67d: start = minimum first key, end = the literal
+    // smaller-last compare (100, 50, 80 -> 50), then setRange on the clip-backed
+    // timeline jumps to the clip start.
+    require(animator->rangeStartMs() == 0 && animator->rangeEndMs() == 50, "addAnimationTrack range words");
+    require(retailColladaAnimatorTimeline(*animator) == animator->timeline().get(), "getTimelineCtrl identity");
+    auto other = RetailColladaAnimator::create(syntheticSource(0));
+    require(other->timeline() != animator->timeline(), "each construction owns its timeline");
+    struct Foreign final : RetailActorSceneAnimator {
+        void onBind(RetailActorSceneNode &) override {}
+        void onUnbind(RetailActorSceneNode &) noexcept override {}
+        void animateNode(RetailActorSceneNode &, std::uint32_t) override {}
+    } foreign;
+    rejects([&] { retailColladaAnimatorTimeline(foreign); }, "timeline of a foreign animator");
+    {
+        auto empty = syntheticSource(0);
+        empty->clips.clear();
+        rejects([&] { RetailColladaAnimator::create(empty); }, "empty clip library");
+        auto none = syntheticSource(0);
+        none->tracks.clear();
+        rejects([&] { RetailColladaAnimator::create(none); }, "no bindings");
+    }
+
+    // Binding: masks, missing slot, visibility retains without a mask, same root no-op.
+    auto scene = probeScene();
+    auto &root = scene->root();
+    root.addAnimator(animator);
+    auto *rootNode = root.findUid("root-node");
+    auto *wheel = root.findUid("wheel_front_right-node1");
+    require(animator->boundRoot() == &root && animator->target(0) == rootNode && !animator->target(1) &&
+                animator->target(2) == wheel,
+            "forceBind resolves source target UIDs");
+    require((rootNode->transformFlags() & 7) == 4 && (wheel->transformFlags() & 7) == 0 &&
+                rootNode->boundAnimatorCount() == 1 && wheel->boundAnimatorCount() == 1 && root.animatorCount() == 1,
+            "position mask 4, visibility retain only");
+    animator->onBind(root);
+    require(rootNode->boundAnimatorCount() == 1, "same-root bind is a no-op");
+
+    // Timeline-driven apply: first update anchors (time stays 0).
+    animator->animateNode(root, 1000);
+    require(rootNode->position() == std::array<float, 3>{0, 0, 0} && wheel->locallyVisible(), "anchor frame");
+    animator->animateNode(root, 1060); // timeline time ~60: interpolated position, visibility key 1 (< 1)
+    const auto at = animator->timeline()->timeMs();
+    require(at > 50 && at < 70 && rootNode->position()[0] > 5 && rootNode->position()[0] < 7 &&
+                !wheel->locallyVisible() && animator->keyIndex(0) == 0 && animator->keyIndex(2) == 1,
+            "interpolated position and CVisibility key value >= 1");
+    animator->setMode(1);
+    animator->animateNode(root, 1095); // time ~95, step: key 0 position, visibility key 2
+    require(rootNode->position() == std::array<float, 3>{0, 0, 0} && wheel->locallyVisible(), "mode 1 steps");
+    animator->setMode(0);
+    animator->setWeight(0.25f);
+    animator->setTimeline({});
+    rootNode->setVisible(true);
+    wheel->setVisible(false);
+    animator->animateNode(root, 250); // detached: 250 % 100 = 50; weighted apply writes nothing
+    require(rootNode->position() == std::array<float, 3>{0, 0, 0} && !wheel->locallyVisible() &&
+                animator->keyIndex(2) == 1,
+            "weighted apply only searches");
+    animator->setWeight(1);
+    animator->animateNode(root, 0xffffffffu); // 4294967295 % 100 = 95
+    require(std::abs(rootNode->position()[0] - 9.5f) < 1e-5f && wheel->locallyVisible() &&
+                animator->keyIndex(2) == 2,
+            "detached unsigned modulo");
+
+    // Common cache: every slot uses binding 0's scratch.
+    auto shared = RetailColladaAnimator::create(syntheticSource(5));
+    auto sharedScene = probeScene();
+    sharedScene->root().addAnimator(shared);
+    shared->setTimeline({});
+    shared->animateNode(sharedScene->root(), 45);
+    require(shared->commonCache() && shared->keyIndex(0) == 1 && shared->keyIndex(2) == 0,
+            "common cache writes the first scratch");
+
+    // onUnbind clears matching target UIDs and keeps the root.
+    animator->onUnbind(*wheel);
+    require(!animator->target(2) && animator->target(0) == rootNode && animator->boundRoot() == &root,
+            "forceUnbind by UID");
+    // A zero-length detached animator is the original division by zero.
+    auto flat = syntheticSource(0);
+    for (auto &track : flat->tracks)
+        track.keys.resize(1);
+    auto zero = RetailColladaAnimator::create(flat);
+    require(zero->periodMs() == 0, "zero length");
+    zero->setTimeline({});
+    rejects([&] { zero->animateNode(root, 1); }, "detached zero length");
+
+    // Database: a missing resource is NULL (CResFileManager::load NULL).
+    const auto directory = std::filesystem::temp_directory_path() /
+                           ("og169-empty-" + std::to_string(reinterpret_cast<std::uintptr_t>(&flat)));
+    std::filesystem::create_directories(directory);
+    {
+        ResourceFileSystem files(directory);
+        RetailColladaAnimatorDatabase database(files);
+        require(database.constructAnimator("./anim_car_explode.bdae") == nullptr, "missing file is NULL");
+        rejects([&] { database.constructAnimator(std::string("a\0b", 3)); }, "embedded NUL");
+    }
+    std::filesystem::remove_all(directory);
+
+    // Item::setupSceneNode over the real pool manager and a recording factory.
+    struct Clock final : RetailScenePoolTimer {
+        std::uint32_t getRealTime() override { return 7; }
+    } clock;
+    struct Factory final : RetailScenePoolFactory {
+        std::vector<std::string> names;
+        std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override {
+            names.push_back(name);
+            return probeScene();
+        }
+    } billboards;
+    RetailActorGraph graph;
+    RetailScenePoolManager pools(graph, clock);
+    auto badge = probeScene(); // no glow dummy: badge branch with a NULL lookup
+    void *parameters[2] = {reinterpret_cast<void *>(1), nullptr};
+    retailItemSetupSceneNode(*badge, 3, pools, billboards, 2, parameters);
+    require(parameters[0] == nullptr && reinterpret_cast<std::intptr_t>(parameters[1]) == 0 &&
+                pools.poolCount() == 1 && pools.pool(0).name() == "./badge_glow.bdae" && pools.pool(0).size() == 3 &&
+                pools.pool(0).factory() == &billboards && billboards.names.size() == 3,
+            "badge glow pool of the minimum");
+    auto collectibleSource = std::make_shared<RetailActorSceneSource>();
+    collectibleSource->model.path = "./collectible_item.bdae";
+    CityNode glow{};
+    glow.name = "collectible_glow_dummy-node";
+    glow.parent = -1;
+    glow.rotation = {0, 0, 0, 1};
+    glow.scale = {1, 1, 1};
+    collectibleSource->model.nodes.push_back(glow);
+    collectibleSource->model.visualScenes.push_back({"visual", "visual", 0, 1});
+    auto collectible = std::make_shared<RetailActorScene>(collectibleSource);
+    retailItemSetupSceneNode(*collectible, 3, pools, billboards, 2, parameters);
+    require(parameters[0] == collectible->root().findUid("collectible_glow_dummy-node") && parameters[0] &&
+                reinterpret_cast<std::intptr_t>(parameters[1]) == 1 && pools.pool(1).name() == "./collectible_glow.bdae" &&
+                pools.pool(1).size() == 6,
+            "collectible glow pool of twice the minimum");
+    retailItemSetupSceneNode(*badge, 4, pools, billboards, 2, parameters);
+    require(reinterpret_cast<std::intptr_t>(parameters[1]) == 0 && pools.pool(0).size() == 4,
+            "an existing pool grows to the larger minimum");
+    rejects([&] { retailItemSetupSceneNode(*badge, 3, pools, billboards, 1, parameters); }, "count below two");
+    std::cout << "synthetic Collada animator, root record and Item glow checks passed\n";
+}
+
+// ------------------------------------------------------------ retail assets
+void assets(const std::filesystem::path &directory, const std::string &dumpPath) {
+    ResourceFileSystem files(directory);
+    RetailColladaAnimatorDatabase database(files);
+    Trace trace;
+    for (const char *file : {"anim_car_explode.bdae", "anim_cardoors_hi_left.bdae", "anim_cardoors_hi_right.bdae",
+                             "anim_cardoors_low_left.bdae", "anim_cardoors_low_right.bdae"})
+        profile(trace, database, file);
+    const auto text = trace.out.str();
+    if (!dumpPath.empty()) {
+        std::ofstream out(dumpPath, std::ios::binary);
+        out << text;
+        require(bool(out), "write dump " + dumpPath);
+    }
+    const auto digest = fnv1a(text);
+    std::cout << "original profile: " << trace.lines << " lines, digest 0x" << std::hex << digest << std::dec << '\n';
+    require(trace.lines == og169OriginalLines && digest == og169OriginalDigest,
+            "native profile differs from the original-execution trace (og169_animator.py)");
+
+    // The resource cache: one decoded library per name, fresh animators.
+    auto first = database.constructAnimator("./anim_car_explode.bdae");
+    auto second = database.constructAnimator("./anim_car_explode.bdae");
+    require(first && second && first != second && &first->source() == &second->source() &&
+                first->timeline() != second->timeline(),
+            "CResFileManager cache shares the library, not the animator");
+    require(database.constructAnimator("./anim_car_missing.bdae") == nullptr, "missing retail resource is NULL");
+
+    // CRootSceneNode record of every CarFactory vehicle model; the explosion and
+    // door animators bound to the real vehicle scene.
+    std::set<std::string> models;
+    for (const auto &vehicle : loadCityVehicleMetatypes(files))
+        models.insert(vehicle.model);
+    const auto city = loadCityAssets(files);
+    for (const auto &district : city.districts)
+        for (const auto &vehicle : district.vehicles)
+            models.insert(vehicle.model);
+    require(models.size() == 21, "21 CarFactory vehicle models");
+    RetailVehicleSceneBindings bindings(database); // what a production RetailVehicleHost forwards to
+    for (const auto &model : models) {
+        auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(files, model));
+        rejects([&] { bindings.rootRecord(*scene); }, "root record before the composition registers");
+        auto pipeline = RetailActorDeformationPipeline::create(scene, RetailColladaFactory::carFactory);
+        bindings.registerComposition(pipeline);
+        const RetailActorSceneMesh *morph = nullptr;
+        for (const auto &mesh : scene->meshes())
+            if (mesh->skin() && mesh->baseMesh().morphRuntime())
+                morph = &mesh->baseMesh();
+        require(morph != nullptr, model + " body morph");
+        require(&retailRootSceneNodeRecord(*pipeline) == &pipeline->process(*morph) &&
+                    bindings.rootRecord(*scene) == &pipeline->process(*morph) &&
+                    pipeline->process(*morph).kind() == RetailDeformationMesh::Kind::morph,
+                model + " root record is the CCarMorphingMesh");
+        auto constructed = bindings.constructAnimator("./anim_car_explode.bdae");
+        auto explosion = std::dynamic_pointer_cast<RetailColladaAnimator>(constructed);
+        require(explosion && bindings.animatorTimeline(*constructed) == explosion->timeline().get() &&
+                    bindings.animatorTimeline(*constructed),
+                model + " explosion animator and timeline");
+        scene->root().addAnimator(explosion);
+        std::size_t resolved = 0;
+        for (std::size_t i = 0; i < explosion->bindingCount(); ++i)
+            resolved += explosion->target(i) ? 1 : 0;
+        std::cout << "vehicle " << model << " explode targets " << resolved << "/" << explosion->bindingCount();
+        for (const char *door : {"./anim_cardoors_hi_left.bdae", "./anim_cardoors_hi_right.bdae",
+                                 "./anim_cardoors_low_left.bdae", "./anim_cardoors_low_right.bdae"}) {
+            auto animator = database.constructAnimator(door);
+            scene->root().addAnimator(animator);
+            std::size_t doorTargets = 0;
+            for (std::size_t i = 0; i < animator->bindingCount(); ++i)
+                doorTargets += animator->target(i) ? 1 : 0;
+            std::cout << ' ' << doorTargets << '/' << animator->bindingCount();
+        }
+        std::cout << '\n';
+        explosion->animateNode(scene->root(), 1000);
+        explosion->animateNode(scene->root(), 1700);
+        const auto advanced = explosion->timeline()->timeMs();
+        require(advanced >= 699 && advanced <= 700, model + " explosion timeline advances");
+    }
+    {
+        // A DefaultFactory scene without a morph has an empty morph list.
+        auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(files, "./badge_glow.bdae"));
+        auto pipeline = RetailActorDeformationPipeline::create(scene);
+        rejects([&] { retailRootSceneNodeRecord(*pipeline); }, "empty morph list");
+    }
+
+    // Item glow: every retail model carrying a glow dummy, through the real
+    // pool manager and CGameBillboardFactory.
+    struct Clock final : RetailScenePoolTimer {
+        std::uint32_t getRealTime() override { return 0; }
+    } clock;
+    RetailActorGraph graph;
+    RetailScenePoolManager pools(graph, clock);
+    RetailGameBillboardFactory billboards(files);
+    std::map<std::string, std::string> glowModels;
+    for (const auto &entry : std::filesystem::directory_iterator(directory)) {
+        if (entry.path().extension() != ".bdae")
+            continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        for (const char *dummy : {"collectible_glow_dummy-node", "badge_glow_dummy-node"})
+            if (bytes.find(std::string(dummy) + '\0') != std::string::npos)
+                glowModels[entry.path().filename().string()] = dummy;
+    }
+    require(!glowModels.empty(), "retail models with an Item glow dummy");
+    for (const auto &[model, dummy] : glowModels) {
+        auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(files, "./" + model));
+        void *parameters[2] = {};
+        retailItemSetupSceneNode(*scene, 2, pools, billboards, 2, parameters);
+        const bool collectible = scene->root().findUid("collectible_glow_dummy-node") != nullptr;
+        const auto pool = static_cast<std::size_t>(reinterpret_cast<std::intptr_t>(parameters[1]));
+        require(parameters[0] == scene->root().findUid(dummy) && parameters[0] &&
+                    pools.pool(pool).name() == (collectible ? "./collectible_glow.bdae" : "./badge_glow.bdae") &&
+                    pools.pool(pool).size() == (collectible ? 4u : 2u),
+                model + " Item glow setup");
+        std::cout << "item " << model << ' ' << dummy << " pool " << pools.pool(pool).name() << '\n';
+    }
+    for (std::size_t i = 0; i < pools.poolCount(); ++i)
+        for (std::size_t n = 0; n < pools.pool(i).size(); ++n) {
+            auto &scene = pools.pool(i).node(n).scene();
+            require(!scene.root().locallyVisible() && !billboards.billboard(scene).visible() &&
+                        billboards.billboard(scene).parent() == 0,
+                    "CustomBillboardSceneNode root starts hidden without a parent");
+        }
+    std::cout << glowModels.size() << " Item glow models, " << pools.poolCount() << " billboard pools\n";
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        std::string assetsDir, dump;
+        for (int i = 1; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "--assets" && i + 1 < argc)
+                assetsDir = argv[++i];
+            else if (arg == "--dump" && i + 1 < argc)
+                dump = argv[++i];
+            else
+                throw std::invalid_argument("usage: retail_collada_animator_test [--assets <dir> [--dump <file>]]");
+        }
+        synthetic();
+        if (!assetsDir.empty())
+            assets(assetsDir, dump);
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "retail_collada_animator_test: " << error.what() << '\n';
+        return 1;
+    }
+}

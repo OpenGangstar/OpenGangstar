@@ -53,12 +53,32 @@ its strict increasing-key check. The new signed-key type changes no existing
 channel aggregate layout or sampler/clock API.
 
 The complete reader's bounded domain is one sampler/channel per top-level
-animation, no nested animation records, signed-time source type4, float-value
-source type6 and properties1/4/5/10. It validates spans, source indices, component
-counts and finite values through the existing checked reader. Empty tracks,
-decreasing times and unsupported property/record shapes fail explicitly instead
-of silently removing source records. Equal times are retained; this data seam
-does not claim that an existing native clipped sampler handles duplicates.
+animation, no nested animation records, signed-time source type4 and float-value
+source type6. It validates spans, source indices and component counts through the
+existing checked reader. Empty tracks, decreasing times and unsupported record
+shapes fail explicitly. Equal times are retained; this data seam does not claim
+that an existing native clipped sampler handles duplicates.
+
+Since OG-169 the reader follows the original class choice of
+CColladaDatabase::constructAnimation 0x297495 (jump table 0x40eed8), which
+constructAnimator() const 0x297c51 applies to every SAnimation:
+
+- Properties 1/4/5/10 are the transform tracks above.
+- Property 20 is CVisibility (`CityAnimationTransform::visibility`, one float
+  lane; apply shows the node when the selected key is >= 1.0f).
+- The properties whose case returns NULL (0, 6..8, 17..19, 27, 62..256 and above
+  261) are skipped, as the original skips them. `animationCount` keeps the
+  root+16 count, and each track keeps its source index.
+- Every other property builds an animation_track class that is not ported and
+  is rejected.
+- A non-NULL events track (root+24; setEventsTrack 0x294049) and an animated
+  CImageFileList image (SImage+12 == 1) are rejected.
+- The clip records (root+28/+32) are retained as `clips`.
+- Non-finite key values are rejected by `BresReader::scalar`. The original copies
+  key words unchecked, so this is a native domain limit, not original behaviour;
+  the retail data has none.
+
+The clipped readers are unchanged and never see visibility.
 
 ## Original validation
 
