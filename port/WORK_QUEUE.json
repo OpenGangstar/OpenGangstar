@@ -18,9 +18,9 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-117",
+      "assignment": "OG-144",
       "status": "IN_PROGRESS",
-      "baseline": "a53ca2f"
+      "baseline": "12b68b6"
     },
     {
       "slot": 2,
@@ -5061,13 +5061,20 @@
       ],
       "blockers": [],
       "baseline": "a53ca2f",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-117/OG-117.patch (base a53ca2f)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (110/110); root Release+Debug 81/81 incl retail_spawn_point_assets, 0 warnings/errors; smoke exit0, only timing lines differ.",
+        "correction": "SpawnPoint uses irr::os::Randomizer::rand 0x1e07ed (Park-Miller, seed 0x0f0f0f0f), ported as RetailIrrlichtRandomizer; not random48.",
+        "evidence": "Load 3133 points/19 groups, pool 51 instances, 6 scenarios x 7 frames/2403 Update calls (35 spawns/35 despawns, car and cop caps) identical to unicorn traces.",
+        "limitations": "Pool objects are RetailLevelObject stand-ins; Vehicle::OnSpawn 0x30bbbd/clean 0x310dcd and RetailNpc::onDespawn unported; LevelObject name-clear hook; PhysicAttributes Init/GetHeight, Vehicle::setSpeed, AIManager::addAI, GOM despawn/checkForDespawn, SpawnPoint::spawn(int) 0x3069f9 host-bound; RadioPlayback::random forks the shared Randomizer stream; not wired in production (contract in SPAWN_POINT.md for OG-136)."
+      }
     },
     {
       "id": "OG-118",
@@ -5826,8 +5833,8 @@
         "OG-138"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE"
+      "baseline": "12b68b6",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [
