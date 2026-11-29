@@ -934,6 +934,20 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-171 ScriptManager::resetGame 0x33ed95 / loadGame 0x33ef25 against original execution (digests in
+# tests/retail_script_game_original.inc); the assets run reads the shipped Gangstar2.sav.
+if(BUILD_TESTING)
+    add_executable(retail_script_game_test tests/retail_script_game.cpp)
+    target_link_libraries(retail_script_game_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_script_game_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_script_game COMMAND retail_script_game_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_script_game_assets COMMAND retail_script_game_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-131 Gameloft GameSWF extensions (gameswf_ext.cpp is built into gameswf_core by cmake/GameSWF.cmake).
 if(MSVC)
     set_source_files_properties(gameswf_ext.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")

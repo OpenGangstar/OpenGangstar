@@ -14,7 +14,8 @@
 `rewindRunningScripts` 0x0033ec05 and `reachRunningCommand` 0x0033d271. The
 script loop of `update` 0x0033f511 is `executeRunningScripts`, and the script
 loops of `loadScript` 0x0033ef8d and `resetGame` 0x0033ed95 are
-`activateStartupScripts` and `resetScripts`. Every function listed is
+`activateStartupScripts` and `resetScripts` (OG-171: the whole of `resetGame` and `loadGame`
+0x0033ef25 is ported, see "resetGame and loadGame"). Every function listed is
 `matched` in `games/gangstar-wch/config/functions.tsv`, so the decompiled
 `src/game/scripting/Script.cpp` and `ScriptManager.cpp` compile to the retail
 bytes. The port follows those sources statement by statement.
@@ -981,3 +982,48 @@ the Mission:
 
 Production binds the Mission only at the VM sites that do not bind
 `conditions`. `CityPlayback::updateMission` still evaluates those lists itself.
+
+## resetGame and loadGame (OG-171)
+
+`ScriptManager::resetGame(bool, int)` 0x0033ed95 (400 B) and `ScriptManager::loadGame(bool)`
+0x0033ef25 (100 B) are ported in `retail_script_vm.h/.cpp` from the disassembly
+(`resetGame` has no body in the decompiled `ScriptManager.cpp`; the GOT words were resolved
+through the ELF dynamic relocations and symbols):
+
+- `retailScriptManagerResetGame(manager, world, unknown92, skipAutomaticScripts, scriptId)`:
+  `missionIdle`; the GOM list 0 walk (`GetFirst(s_gom, 0)`, `+0xc` next read after the calls):
+  `LevelObject::s_type[+0x24]` 6 gives `displayOnMinimap(o, false, true)` and the `+0x10` scene
+  node's vt+0x50 `setVisible(false)`, 13 gives `Shop::lock`; PlayerTest `+0xe0 =
+  (+4)->getMaxHealth()` (vt+0x4c), `setCash(0)`, `switchWeapon(true)`, `+0x1fc[+0x1ac] = 0`;
+  `WantedLevelManager::getInstance()->+8 = 0`, `_processWantedLevel`;
+  `s_bTutoWantedLevel = 0`; `Application +0x50 -> lockAllWeapons`; `s_bCutsceneDie`,
+  `s_bCutsceneBusted`, `s_bCutsceneMissionFailed = 0`; `AchievementManager::resetNumMissionStat`;
+  `Checkpoint::s_bTutoCallContact`, `CControlManager::s_cameraTutorial`, `s_sniperTutorial = 0`;
+  `+0x5c = 0`; the Script loop.
+- The Script loop (0x0033ee7a..0x0033eef2) is one template, `retailResetGameScriptLoop`:
+  for `i < +8` (re-read every iteration) `findScript(i)`, skip NULL; `rewind`; `setState(0, -1)`;
+  `i == scriptId` gives `setState(2, -1)` (not counted); otherwise, unless `skipAutomaticScripts`,
+  a first opcode 4 with `scriptId == -1` gives `setState(2, -1)` and `++(+0x5c)`. A NULL
+  `peekCommand(0)` is dereferenced by the original; the port throws. `RetailScriptVm::resetScripts`
+  (the VM's own scripts, never NULL) now runs this template, so there is one loop.
+- `retailScriptManagerLoadGame(manager, world, unknown92, reset)`: `(PlayerTest +4)->
+  setAnimation("move_idle", 1, false, false, false)` (vt+0x8c); `SaveGame` ctor / dtor (the
+  Persistence base only); `reset || !LoadAndApply(GetDefaultFilename())` gives
+  `resetGame(false, -1)`. LoadAndApply is the existing `retailLoadAndApply`; its
+  `resetGame(true, -1)`, `findScript` and `Script::setState(2, -1)` go to the same ScriptManager
+  (an internal `RetailSaveTarget` adapter), every other callee to `world.saveWorld()`.
+
+Interfaces: `RetailScriptGameManager` (the application's ScriptManager, Mission and
+WantedLevelManager: `missionIdle`, `setWantedLevel`, `processWantedLevel`, `resetScripts`,
+`findScript`, `completeScript`) and `RetailScriptGameWorld` (every other callee, in call order).
+No defaults.
+
+Evidence: `port/build/reviews/OG-171/og171_oracle.py` (stacked on the unmodified OG-127
+`og127_oracle.py`) runs the original `resetGame`, `loadGame` and, under `loadGame(false)`, the
+original `SaveGame::LoadAndApply` (and through it the original `resetGame(true, -1)`) under
+unicorn over 26 configurations: loadGame(true) in both player contexts, loadGame(false) over the
+shipped `Gangstar2.sav` (game loaded and not loaded, and with five appended script blocks), over an
+empty and over an invalid file, the empty Script table, and resetGame for both flags with ids -1,
+0, 2, 3 (a NULL script), 7, 8, 50 and -5, plus NULL `peekCommand(0)` scripts under the skip flag.
+`tests/retail_script_game.cpp` (CTest `retail_script_game`, `retail_script_game_assets`) replays
+each through the port and matches every token digest (`tests/retail_script_game_original.inc`).

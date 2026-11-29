@@ -86,9 +86,14 @@ class RetailSessionBoundary {
     // values retailCreateSunGlow computed.
     virtual void attachSunGlow(const RetailSunGlow &) = 0;
     // ---- step 11
-    // ScriptManager::loadGame(bool) 0x33ef25 (PlayerTest, SaveGame, ScriptManager::resetGame:
-    // WeaponManager, Shop, AchievementManager, the Script reset loop).
-    virtual void loadGame(bool newGame) = 0;
+    // OG-171: ScriptManager::loadGame 0x33ef25 / resetGame 0x33ed95 run in the session
+    // (retailScriptManagerLoadGame over its ScriptManager, Mission and WantedLevelManager). Their
+    // callees outside those owners: the GOM list, minimap, scene nodes, Shop, PlayerTest, the
+    // tutorial / cutscene statics, WeaponManager, AchievementManager and the SaveGame file.
+    virtual RetailScriptGameWorld &scriptGameWorld() = 0;
+    // ScriptManager::missionIdle 0x33d2e1 -> Mission::idle 0x3365a5: its MenuManager / CHudManager
+    // / condition callees.
+    virtual RetailMissionHost &missionHost() = 0;
     virtual std::int32_t playerContext() = 0;                   // PlayerTest::GetPlayer() +428
     // ---- step 12
     virtual void createTrailMesh(const RetailTrail &) = 0;             // Trail::CreateMeshSceneNode 0x348cfd
@@ -236,6 +241,11 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // reaches it first in the retail world load.
     RetailWantedLevelManager &wantedInstance();
 
+    // OG-171: ScriptManager::loadGame(reset) 0x33ef25 and ScriptManager::resetGame(bool, int)
+    // 0x33ed95 on the session's ScriptManager (loadScript calls loadGame(!continuing)).
+    void loadGame(bool reset);
+    void resetGame(bool skipAutomaticScripts, std::int32_t scriptId);
+
     // ---- state views
     RetailEventManager &events() { return eventManager; }
     RetailControlManager &controlManager() { return *controls; }
@@ -268,6 +278,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
   private:
     struct WantedHost;
     struct WantedReceiver;
+    struct ScriptGame; // OG-171: the RetailScriptGameManager over the fields below
     RetailSessionOwners o;
     RetailEventManager eventManager;              // Application+0x38
     std::unique_ptr<RetailControlManager> controls; // Application+0x48
@@ -297,4 +308,5 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::unique_ptr<WantedHost> wantedHost;
     std::unique_ptr<WantedReceiver> receiver;
     std::unique_ptr<RetailPlayerCameraHost> playerCamera; // OG-173, over o.camera / o.playerTest
+    std::unique_ptr<ScriptGame> scriptGame;
 };

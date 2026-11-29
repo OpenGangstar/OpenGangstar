@@ -329,22 +329,16 @@ int32_t RetailScriptVm::activateStartupScripts()
 
 int32_t RetailScriptVm::resetScripts(bool skipAutomaticScripts, int32_t scriptId)
 {
-    int32_t count = 0;
-    for (uint32_t id = 0; id < scripts.size(); ++id) {
-        rewind(id);
-        setState(id, State::locked, anyContext);
-        if (static_cast<int32_t>(id) == scriptId) {
-            setState(id, State::running, anyContext);
-        } else if (!skipAutomaticScripts) {
-            const auto* first = peekCommand(id, 0);
-            if (!first) throw RetailScriptError("Empty script " + std::to_string(id) + " (peekCommand(0) is null).");
-            if (first->opcode == 4 && scriptId == -1) {
-                setState(id, State::running, anyContext);
-                ++count;
-            }
-        }
-    }
-    return count;
+    // The loaded scripts are never NULL: findScript(id) is non-null for every id < +8.
+    struct Table {
+        RetailScriptVm& vm;
+        int32_t count() const { return static_cast<int32_t>(vm.scripts.size()); }
+        bool find(int32_t id) const { return id >= 0 && id < count(); }
+        void rewind(int32_t id) { vm.rewind(static_cast<uint32_t>(id)); }
+        void setState(int32_t id, State state, int32_t context) { vm.setState(static_cast<uint32_t>(id), state, context); }
+        const RetailScriptCommand* peekCommand(int32_t id) const { return vm.peekCommand(static_cast<uint32_t>(id), 0); }
+    } table{*this};
+    return retailResetGameScriptLoop(table, skipAutomaticScripts, scriptId);
 }
 
 void RetailScriptVm::executeRunningScripts(int32_t elapsed)
@@ -1640,4 +1634,93 @@ bool RetailScriptVm::executeCommand(uint32_t id, const RetailScriptCommand& comm
     default:
         return true;
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// ScriptManager::resetGame 0x0033ed95 / ScriptManager::loadGame 0x0033ef25 (OG-171)
+
+namespace {
+// SaveGame::LoadAndApply's callees as reached from loadGame: ScriptManager::getInstance()->
+// resetGame(true, -1), findScript and Script::setState go to this ScriptManager; every other
+// callee is the world's.
+class ScriptManagerSaveTarget final : public RetailSaveTarget {
+public:
+    ScriptManagerSaveTarget(RetailScriptGameManager& manager, RetailScriptGameWorld& world, int32_t& unknown92)
+        : manager(manager), world(world), unknown92(unknown92), save(world.saveWorld()) {}
+    bool gameLoaded() override { return save.gameLoaded(); }
+    void resetGame() override { retailScriptManagerResetGame(manager, world, unknown92, true, -1); }
+    void lockAllWeapons() override { save.lockAllWeapons(); }
+    bool findScript(int32_t id) override { return manager.findScript(id); }
+    void completeScript(int32_t id, int32_t context) override { manager.completeScript(id, context); }
+    void setCash(int32_t cash) override { save.setCash(cash); }
+    void restoreWeapon(int32_t id, int32_t context, int32_t clip, int32_t clipSize, bool unlock) override
+    {
+        save.restoreWeapon(id, context, clip, clipSize, unlock);
+    }
+    void setAmmo(int32_t type, int32_t count, int32_t context) override { save.setAmmo(type, count, context); }
+    void respawnAt(const SavePosition& position) override { save.respawnAt(position); }
+    void setFlag(RetailSaveFlag flag, bool value) override { save.setFlag(flag, value); }
+    int32_t statCount() override { return save.statCount(); }
+    void setStat(int32_t id, int32_t value) override { save.setStat(id, value); }
+    void completeAchievement(int32_t id) override { save.completeAchievement(id); }
+    void switchContext(int32_t context) override { save.switchContext(context); }
+    void limitToWeapon(int32_t id) override { save.limitToWeapon(id); }
+    void setPlayerFlag383() override { save.setPlayerFlag383(); }
+    void setActiveContextArmor(int32_t value) override { save.setActiveContextArmor(value); }
+    bool hasNewCompletedAchievements() override { return save.hasNewCompletedAchievements(); }
+    void popCompletedAchievement() override { save.popCompletedAchievement(); }
+
+private:
+    RetailScriptGameManager& manager;
+    RetailScriptGameWorld& world;
+    int32_t& unknown92;
+    RetailSaveTarget& save;
+};
+} // namespace
+
+void retailScriptManagerResetGame(RetailScriptGameManager& manager, RetailScriptGameWorld& world,
+                                  int32_t& unknown92, bool skipAutomaticScripts, int32_t scriptId)
+{
+    manager.missionIdle();
+    // GOM list 0: category 6 leaves the minimap and hides its scene node; category 13 (Shop) locks.
+    for (auto object = world.firstGameObject(); object; object = world.nextGameObject(object)) {
+        const int32_t category = world.objectCategory(object);
+        if (category == 6) {
+            world.displayOnMinimap(object, false, true);
+            world.setSceneNodeVisible(object, false);
+        } else if (category == 13) {
+            world.shopLock(object);
+        }
+    }
+    world.setPlayerHealth(world.playerMaxHealth());
+    world.setPlayerCash(0);
+    world.playerSwitchWeapon(true);
+    world.setPlayerActiveContextArmor(0);
+    manager.setWantedLevel(0);
+    manager.processWantedLevel();
+    world.setFlag(RetailSaveFlag::wantedTutorial, false);
+    world.lockAllWeapons();
+    world.setFlag(RetailSaveFlag::deathCutscene, false);
+    world.setFlag(RetailSaveFlag::bustedCutscene, false);
+    world.setFlag(RetailSaveFlag::failedMissionCutscene, false);
+    world.resetNumMissionStat();
+    world.setFlag(RetailSaveFlag::callContactTutorial, false);
+    world.setFlag(RetailSaveFlag::cameraTutorial, false);
+    world.setFlag(RetailSaveFlag::sniperTutorial, false);
+    unknown92 = 0;
+    unknown92 = manager.resetScripts(skipAutomaticScripts, scriptId);
+}
+
+void retailScriptManagerLoadGame(RetailScriptGameManager& manager, RetailScriptGameWorld& world,
+                                 int32_t& unknown92, bool reset)
+{
+    world.playerSetAnimation("move_idle", 1, false, false, false);
+    // SaveGame game: SaveGame::SaveGame 0x00343ff1 / ~SaveGame 0x00343fd1 only construct and
+    // destroy the Persistence base (no stream is set until LoadAndApply opens the file).
+    if (reset) {
+        retailScriptManagerResetGame(manager, world, unknown92, false, -1);
+        return;
+    }
+    ScriptManagerSaveTarget target(manager, world, unknown92);
+    if (!world.loadAndApplySave(target)) retailScriptManagerResetGame(manager, world, unknown92, false, -1);
 }

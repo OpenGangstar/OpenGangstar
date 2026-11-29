@@ -8,6 +8,7 @@
 // holds the opcode table and the evidence.
 
 #include "city_assets.h"
+#include "retail_save.h"
 
 #include <array>
 #include <cstdint>
@@ -425,3 +426,91 @@ private:
     ManagerState m;
     DriveBad driveBad;
 };
+
+// ---------------------------------------------------------------------------------------------
+// OG-171: ScriptManager::resetGame(bool, int) 0x0033ed95 and ScriptManager::loadGame(bool)
+// 0x0033ef25 (SCRIPT_VM.md "resetGame and loadGame").
+
+// The Script loop of resetGame (0x0033ee7a..0x0033eef2) over any script table. `Scripts` provides
+// int32_t count() (ScriptManager +8, re-read every iteration), bool find(int32_t) (findScript
+// 0x0033d021 != NULL), rewind(int32_t) (Script::rewind 0x003399f1), setState(int32_t,
+// RetailScriptVm::State, int32_t context) (Script::setState 0x0033922d) and
+// const RetailScriptCommand* peekCommand(int32_t) (Script::peekCommand(0) 0x003390e5).
+// Returns the value the loop leaves in ScriptManager +0x5c (zeroed first, then one increment per
+// automatic script started).
+template <class Scripts> int32_t retailResetGameScriptLoop(Scripts& scripts, bool skipAutomaticScripts,
+                                                           int32_t scriptId)
+{
+    int32_t unknown92 = 0;
+    for (int32_t id = 0; id < scripts.count(); ++id) {
+        if (!scripts.find(id)) continue;
+        scripts.rewind(id);
+        scripts.setState(id, RetailScriptVm::State::locked, RetailScriptVm::anyContext);
+        if (id == scriptId) {
+            scripts.setState(id, RetailScriptVm::State::running, RetailScriptVm::anyContext);
+            continue;
+        }
+        if (skipAutomaticScripts) continue;
+        const RetailScriptCommand* first = scripts.peekCommand(id);
+        // `ldr r3, [r0]` on the peekCommand(0) result: the original dereferences NULL.
+        if (!first) throw RetailScriptError("Empty script " + std::to_string(id) + " (peekCommand(0) is null).");
+        if (first->opcode != 4 || scriptId != -1) continue;
+        scripts.setState(id, RetailScriptVm::State::running, RetailScriptVm::anyContext);
+        ++unknown92;
+    }
+    return unknown92;
+}
+
+// The ScriptManager / WantedLevelManager singletons resetGame and loadGame reach (the
+// application's own ScriptManager): Script.cpp, Mission.cpp and WantedLevelManager.cpp.
+class RetailScriptGameManager {
+public:
+    virtual ~RetailScriptGameManager() = default;
+    virtual void missionIdle() = 0;              // ScriptManager::missionIdle 0x0033d2e1 (Mission::idle if +0x3c)
+    virtual void setWantedLevel(int32_t level) = 0; // WantedLevelManager::getInstance() 0x002dba05, +8 store
+    virtual void processWantedLevel() = 0;       // WantedLevelManager::_processWantedLevel 0x00342e05
+    // The Script loop (retailResetGameScriptLoop over the manager's scripts). Returns +0x5c.
+    virtual int32_t resetScripts(bool skipAutomaticScripts, int32_t scriptId) = 0;
+    virtual bool findScript(int32_t id) = 0;     // ScriptManager::findScript 0x0033d021 != NULL
+    virtual void completeScript(int32_t id, int32_t context) = 0; // Script::setState(2, context) 0x0033922d
+};
+
+// Every other callee of resetGame and loadGame, in call order. Required; no defaults.
+class RetailScriptGameWorld {
+public:
+    virtual ~RetailScriptGameWorld() = default;
+    // ---- resetGame
+    // GameObjectManager::GetFirst(s_gom, 0) 0x00314ff5, then LevelObject +0xc (next), read after
+    // the object's calls. Zero ends the list.
+    virtual RetailScriptObject firstGameObject() = 0;
+    virtual RetailScriptObject nextGameObject(RetailScriptObject object) = 0;
+    virtual int32_t objectCategory(RetailScriptObject object) = 0; // LevelObject::s_type[+0x24 byte]
+    virtual void displayOnMinimap(RetailScriptObject object, bool visible, bool flag) = 0; // 0x0033e975
+    virtual void setSceneNodeVisible(RetailScriptObject object, bool visible) = 0; // LevelObject +0x10, vt+0x50
+    virtual void shopLock(RetailScriptObject shop) = 0;               // Shop::lock 0x00306341
+    virtual int32_t playerMaxHealth() = 0;                            // (PlayerTest +4) vt+0x4c (getMaxHealth)
+    virtual void setPlayerHealth(int32_t health) = 0;                 // PlayerTest +0xe0 store
+    virtual void setPlayerCash(int32_t cash) = 0;                     // PlayerTest::setCash 0x00300ded
+    virtual void playerSwitchWeapon(bool unarmed) = 0;                // PlayerTest::switchWeapon(bool) 0x003016b5
+    virtual void setPlayerActiveContextArmor(int32_t value) = 0;      // PlayerTest +0x1fc[+0x1ac] raw store
+    virtual void setFlag(RetailSaveFlag flag, bool value) = 0;        // the seven tutorial / cutscene statics
+    virtual void lockAllWeapons() = 0;                                // Application +0x50, WeaponManager 0x003319a1
+    virtual void resetNumMissionStat() = 0;                           // AchievementManager::resetNumMissionStat 0x00344ff1
+    // ---- loadGame
+    // (PlayerTest::GetPlayer() +4) vt+0x8c: setAnimation(const char*, int, bool, bool, bool).
+    virtual void playerSetAnimation(const char* name, int32_t speed, bool a, bool b, bool c) = 0;
+    // SaveGame::LoadAndApply(SaveGame::GetDefaultFilename()) 0x0034425d over `target`
+    // (production: loadAndApplyRetailGame over the save directory).
+    virtual bool loadAndApplySave(RetailSaveTarget& target) = 0;
+    // LoadAndApply's callees outside ScriptManager (all of RetailSaveTarget except resetGame,
+    // findScript and completeScript, which are never called on it).
+    virtual RetailSaveTarget& saveWorld() = 0;
+};
+
+// ScriptManager::resetGame(skipAutomaticScripts, scriptId) 0x0033ed95; `unknown92` is +0x5c.
+void retailScriptManagerResetGame(RetailScriptGameManager& manager, RetailScriptGameWorld& world,
+                                  int32_t& unknown92, bool skipAutomaticScripts, int32_t scriptId);
+// ScriptManager::loadGame(reset) 0x0033ef25. LoadAndApply's resetGame(true, -1) runs
+// retailScriptManagerResetGame on the same manager.
+void retailScriptManagerLoadGame(RetailScriptGameManager& manager, RetailScriptGameWorld& world,
+                                 int32_t& unknown92, bool reset);

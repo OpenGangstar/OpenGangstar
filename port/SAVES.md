@@ -65,7 +65,8 @@ the end of the file advances to the end and fails.
 
 Except for 8 and 16, LoadAndApply applies a block only when a game is
 loaded. When a game is loaded it first calls `ScriptManager::resetGame(true, -1)`
-and `WeaponManager::lockAllWeapons`. After the blocks it pops every new completed
+(ported in OG-171, SCRIPT_VM.md "resetGame and loadGame": `ScriptManager::loadGame` runs
+`retailLoadAndApply` with that call routed to the ported resetGame) and `WeaponManager::lockAllWeapons`. After the blocks it pops every new completed
 achievement, so restoring achievements shows no notifications. An empty file
 returns false and applies nothing.
 

@@ -1630,7 +1630,95 @@ struct Boundary final : RetailSessionBoundary {
         c("smgr.vt+0xac");
         c("smgr.vt+0xac().vt+0x6c");
     }
-    void loadGame(bool newGame) override { x("loadGame " + std::to_string(int(newGame))); }
+    // OG-171: ScriptManager::loadGame / resetGame run in the session. og171_world.py runs the
+    // original bodies; their callees outside the allowed code are its recording endpoints
+    // (`deep` lines, not compared: "Comparison projection") and return 0. The rig mirrors that:
+    // the GOM list 0 and its categories are the loaded objects', the PlayerTest +0xe0 and
+    // +0x1fc[+0x1ac] stores are the real Player's, and the endpoints record nothing.
+    struct ScriptWorld final : RetailScriptGameWorld {
+        LoadHost &f;
+        explicit ScriptWorld(LoadHost &frontier) : f(frontier) {}
+        static RetailScriptObject handle(RetailGameObjectListEntity *e) {
+            return reinterpret_cast<RetailScriptObject>(e);
+        }
+        static RetailLevelObject &object(RetailScriptObject o) {
+            auto *level = dynamic_cast<RetailLevelObject *>(reinterpret_cast<RetailGameObjectListEntity *>(o));
+            require(level != nullptr, "GOM list 0 entry that is not a LevelObject");
+            return *level;
+        }
+        RetailScriptObject firstGameObject() override { return handle(f.loader->manager()->lists().first(0)); }
+        RetailScriptObject nextGameObject(RetailScriptObject o) override {
+            return handle(reinterpret_cast<RetailGameObjectListEntity *>(o)->next());
+        }
+        std::int32_t objectCategory(RetailScriptObject o) override {
+            return f.tables->category[object(o).cachedMetatype()];
+        }
+        // The retail list 0 holds no category 6 or 13 object at step 11 (og171: no such call).
+        void displayOnMinimap(RetailScriptObject, bool, bool) override { unreached("resetGame displayOnMinimap"); }
+        void setSceneNodeVisible(RetailScriptObject, bool) override { unreached("resetGame setVisible"); }
+        void shopLock(RetailScriptObject) override { unreached("resetGame Shop::lock"); }
+        std::int32_t playerMaxHealth() override { return 0; } // Character::getMaxHealth endpoint (0)
+        void setPlayerHealth(std::int32_t health) override { f.player->setHealth(health); }
+        void setPlayerCash(std::int32_t) override {}             // PlayerTest::setCash endpoint
+        void playerSwitchWeapon(bool) override {}               // PlayerTest::switchWeapon endpoint
+        // `str 0, [player + 0x1fc + 4 * (+0x1ac)]`. PlayerTest::switchContext is a step-9 endpoint
+        // in the oracle, so the context word is still the ctor's -1 here and the store lands on
+        // +0x1f8 (the weaponSwitchLocked word). A real switchContext(Context0) would make it +0x1fc.
+        void setPlayerActiveContextArmor(std::int32_t value) override {
+            const auto context = f.player->context();
+            if (context == 0 || context == 1)
+                f.player->contextArmor[static_cast<std::size_t>(context)] = value;
+            else if (context == -1)
+                f.player->weaponState().weaponSwitchLocked = (value & 0xff) != 0;
+            else
+                unreached("resetGame armor store outside the PlayerTest words");
+        }
+        void setFlag(RetailSaveFlag, bool) override {}          // the statics (no state line)
+        void lockAllWeapons() override {}                       // WeaponManager::lockAllWeapons endpoint
+        void resetNumMissionStat() override {}                  // AchievementManager endpoint
+        void playerSetAnimation(const char *, std::int32_t, bool, bool, bool) override {} // Character::setAnimation endpoint
+        bool loadAndApplySave(RetailSaveTarget &) override { unreached("SaveGame::LoadAndApply (New Game load)"); }
+        RetailSaveTarget &saveWorld() override { unreached("SaveGame world (New Game load)"); }
+    } scriptWorld{frontier};
+    RetailScriptGameWorld &scriptGameWorld() override { return scriptWorld; }
+    // Mission::idle's MenuManager::setText(10/9, -1) endpoints (deep lines); no condition is
+    // registered at step 11.
+    struct MissionWorld final : RetailMissionHost {
+        void clearInCutscene() override { unreached("Mission clearInCutscene"); }
+        void sampleAndSave() override { unreached("Mission sampleAndSave"); }
+        void setText(std::int32_t, std::int32_t) override {}
+        void setTouchScreenInputs(bool) override { unreached("Mission setTouchScreenInputs"); }
+        void loadIntroSprite(const std::string &) override { unreached("Mission loadIntroSprite"); }
+        void setIntroAnimation(std::int32_t) override { unreached("Mission setIntroAnimation"); }
+        void restartIntroAnimation() override { unreached("Mission restartIntroAnimation"); }
+        std::int32_t introAnimation() override { unreached("Mission introAnimation"); }
+        bool introAnimationOver() override { unreached("Mission introAnimationOver"); }
+        void updateIntroAnimation(std::int32_t) override { unreached("Mission updateIntroAnimation"); }
+        void drawIntroAnimation() override { unreached("Mission drawIntroAnimation"); }
+        void soundStop(std::int32_t) override { unreached("Mission soundStop"); }
+        void playPriorityAudio(std::int32_t) override { unreached("Mission playPriorityAudio"); }
+        void playSound(std::int32_t, bool) override { unreached("Mission playSound"); }
+        bool hudVisible() override { unreached("Mission hudVisible"); }
+        void hideHud() override { unreached("Mission hideHud"); }
+        void showHud() override { unreached("Mission showHud"); }
+        void resetWantedLevel() override { unreached("Mission resetWantedLevel"); }
+        bool screenPressed() override { unreached("Mission screenPressed"); }
+        bool blockingCommandsSkipped() override { unreached("Mission blockingCommandsSkipped"); }
+        bool inCinematic() override { unreached("Mission inCinematic"); }
+        void unloadAllSounds() override { unreached("Mission unloadAllSounds"); }
+        void clearPhotoTargets() override { unreached("Mission clearPhotoTargets"); }
+        void addCash(std::int32_t, std::int32_t) override { unreached("Mission addCash"); }
+        void recordMissionCash(std::int32_t) override { unreached("Mission recordMissionCash"); }
+        void recordMissionEnded() override { unreached("Mission recordMissionEnded"); }
+        std::int32_t ambientSound() override { unreached("Mission ambientSound"); }
+        bool evaluateCondition(std::int32_t, std::int32_t) override { unreached("Mission evaluateCondition"); }
+        std::int32_t conditionCause(std::int32_t) override { unreached("Mission conditionCause"); }
+        void drawCondition(std::int32_t) override { unreached("Mission drawCondition"); }
+        void deleteCondition(std::int32_t) override { unreached("Mission deleteCondition"); }
+        std::array<std::int32_t, 2> screenDimensions() override { unreached("Mission screenDimensions"); }
+        void drawRectangle(std::uint8_t, std::int32_t, std::int32_t) override { unreached("Mission drawRectangle"); }
+    } missionWorld;
+    RetailMissionHost &missionHost() override { return missionWorld; }
     // PlayerTest::GetPlayer() +428: the step-9 Player's context word (OG-158 RetailPlayerObject).
     std::int32_t playerContext() override {
         require(frontier.player != nullptr, "Script::setState before the step-9 Player");

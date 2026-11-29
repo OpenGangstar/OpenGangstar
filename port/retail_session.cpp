@@ -67,9 +67,72 @@ struct RetailSessionHost::WantedHost final : RetailWantedHost {
     void copCountMessage(std::int32_t kind, std::int32_t count) override { world().copCountMessage(kind, count); }
 };
 
+// ---------------------------------------------------------------- OG-171: ScriptManager game reset
+// The ScriptManager, Mission and WantedLevelManager that ScriptManager::resetGame 0x33ed95 and
+// loadGame 0x33ef25 reach are the session's own.
+struct RetailSessionHost::ScriptGame final : RetailScriptGameManager {
+    RetailSessionHost &s;
+    explicit ScriptGame(RetailSessionHost &session) : s(session) {}
+    RetailScriptExecution &scripts() {
+        if (!s.scriptExecution)
+            throw std::logic_error("ScriptManager::resetGame before loadScript (no Script table).");
+        return *s.scriptExecution;
+    }
+    // ScriptManager::missionIdle 0x33d2e1: `if (+0x3c) Mission::idle()`.
+    void missionIdle() override {
+        if (s.missionObject)
+            s.missionObject->idle(s.o.boundary.missionHost());
+    }
+    void setWantedLevel(std::int32_t level) override { s.wantedInstance().level = level; }
+    void processWantedLevel() override { s.wantedInstance().processWantedLevel(*s.wantedHost); }
+    std::int32_t resetScripts(bool skipAutomaticScripts, std::int32_t scriptId) override {
+        auto &execution = scripts();
+        const auto &vm = execution.vm();
+        const auto count = static_cast<std::int32_t>(vm.scriptCount());
+        // resetGame's two callers (loadGame, SaveGame::LoadAndApply) pass -1. Another id only
+        // matches inside 0..count; outside that range no RetailScriptExecution::reset is ported.
+        if (scriptId != -1 && (scriptId < 0 || scriptId >= count))
+            throw std::out_of_range("ScriptManager::resetGame: script id " + std::to_string(scriptId) +
+                                    " outside the loaded scripts is not reached by any caller.");
+        // RetailScriptExecution::reset runs RetailScriptVm::resetScripts (retailResetGameScriptLoop)
+        // with Script::setState reading PlayerTest::GetPlayer() +428.
+        execution.reset(s.o.boundary.playerContext(), skipAutomaticScripts,
+                        scriptId == -1 ? std::nullopt : std::optional<std::uint32_t>(scriptId));
+        // reset does not return the loop's +0x5c increments: one per opcode-4 script, taken only
+        // when !skipAutomaticScripts and scriptId == -1 (the reads are the loop's peekCommand(0)).
+        std::int32_t unknown92 = 0;
+        if (!skipAutomaticScripts && scriptId == -1)
+            for (std::uint32_t id = 0; id < vm.scriptCount(); ++id)
+                if (vm.peekCommand(id, 0)->opcode == 4)
+                    ++unknown92;
+        return unknown92;
+    }
+    // ScriptManager::findScript 0x33d021: `+8 > id ? scripts[id] : NULL`; the loaded scripts are
+    // non-null. A negative id reads before the array in the original.
+    bool findScript(std::int32_t id) override {
+        if (id < 0)
+            throw std::out_of_range("ScriptManager::findScript(" + std::to_string(id) +
+                                    "): the original reads before the Script array.");
+        return id < static_cast<std::int32_t>(scripts().vm().scriptCount());
+    }
+    void completeScript(std::int32_t id, std::int32_t context) override {
+        scripts().unlock(static_cast<std::uint32_t>(id), context, s.o.boundary.playerContext());
+    }
+};
+
+void RetailSessionHost::loadGame(bool reset) {
+    retailScriptManagerLoadGame(*scriptGame, o.boundary.scriptGameWorld(), unknown92, reset);
+}
+
+void RetailSessionHost::resetGame(bool skipAutomaticScripts, std::int32_t scriptId) {
+    retailScriptManagerResetGame(*scriptGame, o.boundary.scriptGameWorld(), unknown92, skipAutomaticScripts,
+                                 scriptId);
+}
+
 RetailSessionHost::RetailSessionHost(const RetailSessionOwners &owners)
     : o(owners), wantedHost(std::make_unique<WantedHost>(*this)), receiver(std::make_unique<WantedReceiver>()),
-      playerCamera(std::make_unique<RetailPlayerCameraHost>(o.camera, o.playerTest)) {
+      playerCamera(std::make_unique<RetailPlayerCameraHost>(o.camera, o.playerTest)),
+      scriptGame(std::make_unique<ScriptGame>(*this)) {
     // Application start: CControlManager::CControlManager 0x32d235 (handlers, init).
     controls = std::make_unique<RetailControlManager>(o.controlHost, eventManager);
     wantedState.bindHost(wantedHost.get());
@@ -141,7 +204,7 @@ void RetailSessionHost::loadScript(const char *path, bool continuing) {
             scriptExecution->unlock(id, RetailScriptVm::anyContext, o.boundary.playerContext());
         }
     }
-    o.boundary.loadGame(!continuing);
+    loadGame(!continuing); // ScriptManager::loadGame 0x33ef25 (OG-171)
 }
 
 void RetailSessionHost::loadHighlights(const char *path) {

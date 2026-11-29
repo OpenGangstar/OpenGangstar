@@ -24,9 +24,8 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-179 rev2",
-      "status": "IN_PROGRESS",
-      "baseline": "0f9d3d7"
+      "assignment": null,
+      "status": "FREE"
     },
     {
       "slot": 3,
@@ -36,9 +35,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-171 review",
+      "assignment": "OG-179 re-review",
       "status": "IN_PROGRESS",
-      "baseline": "c2bad23"
+      "baseline": "0f9d3d7"
     }
   ],
   "unavailable_worker": null,
@@ -6108,7 +6107,6 @@
         "OG-153"
       ],
       "blockers": [
-        "OG-171",
         "OG-172",
         "~380 gameplay host methods listed in WORLD_LOAD.md"
       ],
@@ -6518,8 +6516,10 @@
         "OG-127"
       ],
       "blockers": [],
-      "baseline": "30973b9",
-      "status": "REVIEW"
+      "baseline": "15e809d",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-171/ (og171_oracle.py, stack170/, review/got.py, disasm.txt). resetGame 0x33ed95 (GOT-resolved callees) and loadGame 0x33ef25 matched under unicorn (26 configs incl. shipped Gangstar2.sav); one Script reset loop; LoadAndApply reused. Session oracle from the combined OG-167+OG-170+OG-171 stack: 30,953 lines 0xa2adbb3fece2fdd0, tail unchanged; negatives fail. 128/128 Release+Debug, smoke exit 0, Continue pursuit exit 0.",
+      "follow_ups": "-> OG-182 (RetailScriptExecution::reset should return the +0x5c count; remove the session recount and duplicated range check). -> OG-183 (Continue path readWindowsOpeningCheckpoint/restoreRetailSavedState is a second LoadAndApply driver with a no-op resetGame and always-true findScript; consolidate onto retailScriptManagerLoadGame when production constructs the session). Production setPlayerActiveContextArmor must reject contexts outside 0..1."
     },
     {
       "id": "OG-172",
@@ -6656,7 +6656,7 @@
       ],
       "blockers": [],
       "baseline": "c2bad23",
-      "status": "NEEDS_REVISION"
+      "status": "REVIEW"
     },
     {
       "id": "OG-180",
@@ -6691,6 +6691,40 @@
       "blockers": [],
       "baseline": "0f9d3d7",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-182",
+      "description": "RetailScriptExecution::reset (retail_mission.cpp ~1105) returns the +0x5c started-script count from machine->resetScripts; delete the session recount (retail_session.cpp ~88-110) and its duplicated out_of_range check.",
+      "resources": [
+        "port/retail_mission.* (reset)",
+        "port/retail_session.cpp (loadScript)"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "dependencies": [
+        "OG-171"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-183",
+      "description": "Consolidate the Continue path (vulkan.cpp ~8405, menu_runtime.cpp ~485: readWindowsOpeningCheckpoint -> restoreRetailSavedState -> applyRetailSaveBlocks with a RetailSavedStateTarget whose resetGame is a no-op and findScript always true) onto retailScriptManagerLoadGame once production constructs RetailSessionHost.",
+      "resources": [
+        "port/vulkan.cpp (Continue)",
+        "port/menu_runtime.cpp",
+        "port/retail_save.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-151",
+        "OG-171"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [

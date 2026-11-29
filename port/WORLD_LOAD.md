@@ -960,9 +960,9 @@ owned steps that belong to the renderer or to unported owners are the required
   (`Menus::MainMenu::GameContinue`, the MainMenu +0x68 byte, now
   `RetailMainMenuState`) and `setScriptPlayer` (`ScriptManager::s_playerTest`)
   into the session.
-* Boundary calls without a port: `ScriptManager::loadGame` (SaveGame,
-  `resetGame`: PlayerTest, WeaponManager, Shop, AchievementManager and the
-  Script reset loop), `SoundManager::_getSoundData`, and
+* Boundary calls without a port: (OG-171: `ScriptManager::loadGame` and `resetGame` are
+  ported and run in the session; their world callees are `RetailSessionBoundary::scriptGameWorld`
+  and `missionHost`), `SoundManager::_getSoundData`, and
   the renderer statements (textures, scene insertion, trail mesh nodes, bullet
   impact scenes, fog, orientation) plus the WantedLevelManager's HUD / menu /
   Player / achievement callees.
@@ -1049,7 +1049,7 @@ colour, one script opcode and one EventManager group id) each fail at their line
   objects in the oracle; their state is compared by argument only (SKY.md has
   the OG-132 billboard comparison). The glow's four `setMaterialFlag` calls are
   compared as landmarks, not by argument.
-* `loadGame` / `resetGame`, the SoundManager pools, the trail mesh nodes and
+* `loadGame` / `resetGame` (until OG-171, below), the SoundManager pools, the trail mesh nodes and
   the bullet impact scenes are endpoints on both sides.
 * The WantedLevelManager receiver rejects events (their producers carrying the
   EvPlayer / EvNPC fields are not ported); none is raised during the load.
@@ -1171,7 +1171,7 @@ values on both sides of the comparison. In production they would need real behav
 | 5 | `RetailLevelObjectKindsHost::setupItemSceneNode` | the Item pool `setupSceneNode` (item model, `badge_glow.bdae` with CGameBillboardFactory) | **ported (OG-169)**: `retailItemSetupSceneNode` with `RetailGameBillboardFactory` |
 | 9 | `RetailPlayerObjectHost::targetWorld` (reached by the real PlayerTest ctor's `_SetTarget(0, false)`) | `CameraManager::getInstance` 0x332539 (mode +0x10), `Lock::getInstance` 0x2fd1cd / `Lock::setTarget` 0x2fd205 (the Lock billboard's `CustomBillboardSceneNode::setParent`) | OG-170 ported `_SetTarget` and `Factions::init` (section "OG-170"). The production host must return the application `RetailCameraManager` (its `mode`) and a Lock owner; no native Lock (its ctor 0x2fd079 builds the lock billboard) exists. |
 | 9 | `switchPlayerContext0` | `PlayerTest::switchContext`: `constructContextScene`, `bindContextAnimation`, `setContextMaterialFiltering` (`GS3DStuff::SetMaterialFiltering` 0x2dc4a9), `setContextCulling` (`GS3DStuff::SetCulling` 0x2dc079), `bindBodyUserData` (Box2DUserInfo) | OG-170 runs the rest of the new scene's preparation natively (SetMaterialFlag x3, SetColor x4, CleanNode). Texture-layer filtering and automatic culling are renderer state that `RetailActorScene` does not model; the body user data needs a `RetailActorPhysics` metadata rebind. The session rig runs only the timeline statements of the binding, over a fixture actor. |
-| 11 | `RetailSessionBoundary::loadGame` | `ScriptManager::loadGame` 0x33ef25: `PlayerTest::GetPlayer`, `SaveGame` ctor / `GetDefaultFilename` / `LoadAndApply`, `ScriptManager::resetGame` 0x33ed95 (400 B: PlayerTest, WeaponManager, Shop, AchievementManager, the Script reset loop) | unported |
+| 11 | `RetailSessionBoundary::scriptGameWorld` / `missionHost` | `ScriptManager::loadGame` 0x33ef25 and `resetGame` 0x33ed95 are ported (OG-171, `RetailSessionHost::loadGame`). Their remaining callees: the GOM list 0 / minimap / scene-node / `Shop::lock` calls, PlayerTest `setAnimation` / `getMaxHealth` / `setCash` / `switchWeapon` / health and armor words, the seven tutorial / cutscene statics, `WeaponManager::lockAllWeapons`, `AchievementManager::resetNumMissionStat`, the `Gangstar2.sav` file and `LoadAndApply`'s world callees, and `Mission::idle`'s MenuManager / HUD callees | no production `RetailScriptGameWorld` / `RetailMissionHost` (their PlayerTest, WeaponManager and AchievementManager owners have no production binding) |
 | 11 | `cameraEnterPlayerMode` | `CameraManager::enterMode(0, player, 0, 0)` 0x3322bd | **ported (OG-173)**: `RetailSessionHost::cameraEnterPlayerMode` is `RetailPlayerCameraHost::enterPlayerMode` (retail_player_camera.h) on the application `RetailCameraManager`: `GetPosition` / `GetFront` of the Player's context scene, `SetPhysicInfo` + `GetHeight` on the FollowCamera's own PhysicAttributes (`RetailFollowCameraPhysics`, bound from the Player's height context on the first call), `setCameraOffset` into `RetailPlayerObject::cameraOffset`. It needs the step-9 context scene (row above). The vehicle, FPS, touch, sound-listener, lrand48 and camera-shake callees of `CameraManager::update` have no owner in this host (they throw); see CAMERA.md "OG-173". |
 
 The production side also has missing structure, which is not fabrication but follows the
@@ -1380,3 +1380,54 @@ The synthetic run checks the following:
   their og157/og159 oracles record these callees as endpoints, so the rigs keep their recording
   hosts. No production RetailVehicleHost / RetailLevelObjectKindsHost exists yet; the rows above
   are the bindings it uses.
+
+## ScriptManager::loadGame / resetGame in the session (OG-171)
+
+`RetailSessionHost::loadScript` now ends with the session's own `loadGame(!continuing)`:
+`retailScriptManagerLoadGame` (SCRIPT_VM.md "resetGame and loadGame") over a
+`RetailScriptGameManager` made of the session's ScriptManager (`RetailScriptExecution::reset`
+runs the Script loop, `findScript` is `id < +8`, `completeScript` is `unlock(id, context)`, +0x5c
+is `scriptUnknown92`), its Mission (`ScriptManager::missionIdle`: `Mission::idle` over
+`boundary.missionHost()` when +0x3c is set) and its WantedLevelManager (`getInstance()->+8`,
+`_processWantedLevel` over the session's wanted host). `RetailSessionHost::resetGame(flag, id)`
+is public for other callers (only id -1, the value both original callers pass, or an id inside
+the loaded scripts is accepted). `RetailSessionBoundary::loadGame(bool)` is gone; its
+replacements `scriptGameWorld()` and `missionHost()` are required.
+
+`RetailScriptExecution::reset` does not return the loop's +0x5c count, so the session counts the
+loop's increments from the same `peekCommand(0)` reads (one per opcode-4 script, only when the
+skip flag is false and the id is -1).
+
+Original execution: `port/build/reviews/OG-171/stack170/og171_world.py` is `Session171(OG171,
+Session170)` over the copied, unmodified combined OG-170 stack (OG-167 and OG-170 mixins over
+OG-159). It only removes OG-159's `loadGame` entry endpoint, so the original `loadGame(true)` (the configured New Game) and `resetGame(false, -1)`
+run; everything they reach outside the allowed code is an existing recording endpoint returning 0
+(no new configuration). The run takes 34 updates and writes 51,012 lines (OG-170's session trace: 50,892): +121
+`deep` lines (`Character::setAnimation`, the `SaveGame` ctor / dtor, `Mission::idle`'s two
+`MenuManager::setText` and `Message::clearMessage`, `getMaxHealth`, `setCash`, `switchWeapon`,
+`lockAllWeapons`, `resetNumMissionStat`, and one `MenuManager::getInstance` per Script of the
+loop), and the `x159 11 loadGame 1` observation is no longer written. The retail list 0 holds no
+category 6 or 13 object at step 11. No state line changes: after `resetGame(false, -1)` the 106
+scripts, +0x5c and the WantedLevelManager words equal what loadScript left.
+
+The native session matches the projection on all **30,953 lines** (digest
+`0xa2adbb3fece2fdd0`; the 41 tail landmarks keep `0x1df4533a668806d7`), in Release and Debug:
+OG-170's 30,954 lines less the `x159` line (`deep` lines are projected out).
+`tests/retail_session_original.inc` is regenerated from `og171_session.trace`. The test-host world
+variant of the same stack (`og170_world.py world`, World170 over World158, which never runs
+ScriptManager code) was rerun from the copy: byte-identical to OG-170's trace, 30,668 lines
+`0x07e706bddac8cef9`, so `retail_world_load_original.inc` is unchanged. Negative controls: the
+og171 trace with the `x159 11 loadGame 1` line put back, with script 0's state after step 11
+changed, and with +0x5c (`u92`) changed, each fail at that line (`OG-171/negatives_session.log`); six single native mutations of
+resetGame / loadGame each fail `retail_script_game` (`OG-171/negatives_script_game.log`). The rig's
+`ScriptWorld` walks the real native GOM list 0 and its categories and stores PlayerTest +0xe0 and
++0x1fc[context] on the real Player (the original stores); the endpoints record nothing. In this
+configuration the step-9 `PlayerTest::switchContext` is an endpoint, so the context word is still the
+ctor's -1 and resetGame's armor store lands on +0x1f8 (the `weaponSwitchLocked` word); the rig does
+the same. With a real `switchContext(Context0)` it is +0x1fc[0]. A production
+`RetailScriptGameWorld::setPlayerActiveContextArmor` must keep that indexing.
+
+Limitations: a Continue load (`loadGame(false)`, `SaveGame::LoadAndApply` over a save) is not
+part of the world-load comparison (the og159 configuration is a New Game);
+`tests/retail_script_game.cpp` covers it against the original over the shipped save. vulkan.cpp
+still does not construct the session, so production has no `RetailScriptGameWorld`.

@@ -2336,7 +2336,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0033dca9 | 36 | `Structs::ActorWalkPath::Read(DataStream&)` | implemented | `WORK_QUEUE.json:OG-007(MERGED)` |
 | 0x0033dce9 | 36 | `Structs::ActorRunTo::Read(DataStream&)` | implemented | `WORK_QUEUE.json:OG-007(MERGED)` |
 | 0x0033dd0d | 36 | `Structs::ActorRunPath::Read(DataStream&)` | implemented | `WORK_QUEUE.json:OG-007(MERGED)` |
-| 0x0033ed95 | 400 | `ScriptManager::resetGame(bool, int)` | partial | `retail_mission.cpp` |
+| 0x0033ed95 | 400 | `ScriptManager::resetGame(bool, int)` | implemented | `retail_script_vm.cpp` (OG-171; loadGame 0x0033ef25 too) |
 | 0x0033f0f9 | 244 | `ScriptManager::moveObject(LevelObject*, LevelObject*)` | partial | `ACTOR_MOVEMENT.md`, `CINEMATIC_SCHEDULER.md` |
 | 0x0033f511 | 1220 | `ScriptManager::update(int)` | implemented | `ACTOR_MOVEMENT.md`, `retail_mission.cpp` |
 | 0x003438e5 | 336 | `Preferences::SampleAndSave(char const*)` | partial | `retail_save.cpp` |
