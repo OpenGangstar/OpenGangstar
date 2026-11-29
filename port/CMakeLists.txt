@@ -1146,6 +1146,25 @@ if(BUILD_TESTING)
     add_test(NAME retail_player_camera COMMAND retail_player_camera_test)
 endif()
 
+# OG-187 Lock.cpp (Lock::Lock 0x2fd079 with its sfx_lock.bdae billboard, getInstance, setTarget,
+# clean) and the K03 lock / targeting hosts (LOCK.md), against original ARM execution
+# (tests/retail_lock_original.inc, port/build/og187/og187_lock.py).
+target_sources(opengangstar_physics PRIVATE retail_lock.cpp world_host_targets.cpp)
+if(MSVC)
+    set_source_files_properties(retail_lock.cpp world_host_targets.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_lock_test tests/retail_lock.cpp)
+    target_link_libraries(retail_lock_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_lock_test PRIVATE /fp:strict /we4302 /we4311 /we4312 /bigobj)
+    endif()
+    add_test(NAME retail_lock COMMAND retail_lock_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_lock_assets COMMAND retail_lock_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-159 session host (GS3DStuff::load steps 7, 8 and 11..13 on their ported owners) and the
 # step-11 resource loaders (LevelObject::loadHighlights, Character::loadBloodObjects). The session
 # composes RetailControlManager (the Win32 TouchScreenBase), so it is part of opengangstar_session

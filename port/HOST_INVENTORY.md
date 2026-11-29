@@ -213,6 +213,9 @@ State that the session or a host owner also creates:
   are what `RetailScriptHost` reaches in production (K33..K38).
 * **Camera.** city_view `CityRender::manager` (`RetailCameraManager`) duplicates the application
   `RetailSessionOwners::camera`.
+* **Lock / target lock.** vulkan.cpp `CityRender::payphoneLockTarget` / `payphoneLockMarker` /
+  `payphoneTargetLocked`, city_view `CityPlayback::locoLockTarget` and `CityCameraWorld::lockTargetBase`
+  / `lockTargets` duplicate the K03 `RetailLockInstance` (Lock +4 target and its billboard; LOCK.md).
 * **World load.** city_view `CitySpawnScheduler` and its `b2World`, and the `CityDistrict::objects`
   decoding, duplicate steps 3..6 (K01, K22).
 
@@ -701,22 +704,25 @@ RetailSessionBoundary + RetailBulletTraceHost. Replaces vulkan.cpp CityRender::s
 
 Files: `port/retail_lock.h`, `port/retail_lock.cpp (new: Lock 0x2fd079 ctor billboard, getInstance, setTarget)`, `port/world_host_targets.cpp`. Depends on: K01.
 Load-critical: PlayerTest ctor _SetTarget(0,false) reaches Lock::getInstance / setTarget at step 9.
+OG-187 status: all 13 methods have a production implementation over the native Lock (`retail_lock.h`:
+Lock::Lock 0x2fd079, getInstance 0x2fd1cd, setTarget 0x2fd205, clean 0x2fd055) and the hosts of
+`world_host_targets.h`. See LOCK.md (original-execution oracle `port/build/og187/og187_lock.py`).
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailPlayerTargetCamera::mode` (retail_character_target.h:46) | load | (no comment) | ? | no callee named | - | real 3 |
-| `RetailPlayerTargetCamera::enterMode` (retail_character_target.h:47) | frame | (no comment) | ? | no callee named | - | notReached 1; real 1; recorded 1 |
-| `RetailPlayerTargetLock::setTarget` (retail_character_target.h:53) | load | (no comment) | ? | no callee named | - | empty 1; real 4; recorded 3; throw 1 |
-| `RetailPlayerTargetHost::notifyNpcTargeted` (retail_character_target.h:58) | frame | (no comment) | ? | no callee named | - | notReached 1; real 1; recorded 1 |
-| `RetailPlayerTargetHost::camera` (retail_character_target.h:61) | load | Each call resolves the genuine current singleton/owner, with | ? | no callee named | - | real 1; recorded 2 |
-| `RetailPlayerTargetHost::combatIdle` (retail_character_target.h:62) | frame | (no comment) | ? | no callee named | - | notReached 1; real 1; recorded 1 |
-| `RetailPlayerTargetHost::lock` (retail_character_target.h:63) | load | (no comment) | ? | no callee named | - | real 1; recorded 2 |
-| `RetailLevelObjectHighlightHost::removeChild` (retail_level_object.h:51) | frame | (no comment) | ? | no callee named | IndexCreators:throw | empty 3; notReached 1; real 2; throw 4 |
-| `RetailLevelObjectLock::targets` (retail_level_object.h:58) | frame | (no comment) | ? | no callee named | - | real 6 |
-| `RetailLevelObjectTargetHost::player` (retail_level_object.h:68) | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::GetPlayer0x300dc9` | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | IndexCreators:throw | mixed 2; notReached 1; real 3; throw 4 |
-| `RetailLevelObjectTargetHost::lock` (retail_level_object.h:69) | frame | `Lock::getInstance` 0x2fd1cd; `Lock::getInstance0x2fd1cd` | Lock | callee not cited natively (class port: none (Lock 0x2fd079 not ported)) | IndexCreators:throw | notReached 1; real 6; throw 3 |
-| `RetailExplosionHost::lockTarget` (retail_weapon_effects.h:55) | frame | `Lock::getInstance` 0x2fd1cd | Lock | callee not cited natively (class port: none (Lock 0x2fd079 not ported)) | - | notReached 1; real 1 |
-| `RetailExplosionHost::lockClearTarget` (retail_weapon_effects.h:56) | frame | `Lock::setTarget` 0x2fd205 | Lock | callee not cited natively (class port: none (Lock 0x2fd079 not ported)) | - | notReached 1; recorded 1 |
+| `RetailPlayerTargetCamera::mode` (retail_character_target.h:46) | load | `CameraManager` +0x10 (`RetailCameraManager::mode`) | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldTargetCamera:real (OG-187) | real 3 |
+| `RetailPlayerTargetCamera::enterMode` (retail_character_target.h:47) | frame | `CameraManager::enterMode` 0x3322bd | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldTargetCamera:real (OG-187) | notReached 1; real 1; recorded 1 |
+| `RetailPlayerTargetLock::setTarget` (retail_character_target.h:53) | load | `Lock::getInstance` 0x2fd1cd; `Lock::setTarget` 0x2fd205 | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailLockInstance:real (OG-187) | empty 1; real 4; recorded 3; throw 1 |
+| `RetailPlayerTargetHost::notifyNpcTargeted` (retail_character_target.h:58) | frame | `NPC::notifyTargeted` 0x2fedad | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldPlayerTargets:real (OG-187, retailNpcNotifyTargeted) | notReached 1; real 1; recorded 1 |
+| `RetailPlayerTargetHost::camera` (retail_character_target.h:61) | load | `CameraManager::getInstance` 0x332539 | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldPlayerTargets:real (OG-187) | real 1; recorded 2 |
+| `RetailPlayerTargetHost::combatIdle` (retail_character_target.h:62) | frame | `Character::goToCombatIdle` 0x2f2581 | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldPlayerTargets:real (OG-187; the Player combat view is a K05 RetailPlayerCombatSource) | notReached 1; real 1; recorded 1 |
+| `RetailPlayerTargetHost::lock` (retail_character_target.h:63) | load | `Lock::getInstance` 0x2fd1cd | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldPlayerTargets:real (OG-187) | real 1; recorded 2 |
+| `RetailLevelObjectHighlightHost::removeChild` (retail_level_object.h:51) | frame | `ISceneNode::removeChild` 0x2731f5 | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldLevelObjectTargets:real (OG-187; a nested edge throws, none exists natively) | empty 3; notReached 1; real 2; throw 4 |
+| `RetailLevelObjectLock::targets` (retail_level_object.h:58) | frame | `Lock::getInstance` 0x2fd1cd (+4 compare) | ? | native: retail_lock.h / world_host_targets.h (OG-187) | RetailLockInstance:real (OG-187) | real 6 |
+| `RetailLevelObjectTargetHost::player` (retail_level_object.h:68) | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::GetPlayer0x300dc9` | PlayerTest | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldLevelObjectTargets:real (OG-187, RetailCharacterHost::player) | mixed 2; notReached 1; real 3; throw 4 |
+| `RetailLevelObjectTargetHost::lock` (retail_level_object.h:69) | frame | `Lock::getInstance` 0x2fd1cd; `Lock::getInstance0x2fd1cd` | Lock | native: retail_lock.h / world_host_targets.h (OG-187) | RetailWorldLevelObjectTargets:real (OG-187) | notReached 1; real 6; throw 3 |
+| `RetailExplosionHost::lockTarget` (retail_weapon_effects.h:55) | frame | `Lock::getInstance` 0x2fd1cd | Lock | native: retail_lock.h / world_host_targets.h (OG-187) | RetailLockExplosionTargets:real (OG-187; the K15 facade forwards) | notReached 1; real 1 |
+| `RetailExplosionHost::lockClearTarget` (retail_weapon_effects.h:56) | frame | `Lock::setTarget` 0x2fd205 | Lock | native: retail_lock.h / world_host_targets.h (OG-187) | RetailLockExplosionTargets:real (OG-187; the K15 facade forwards) | notReached 1; recorded 1 |
 
 ### K04 Player context switch (step 9 switchContext) and Player construction (17 methods; load 16, teardown 0)
 

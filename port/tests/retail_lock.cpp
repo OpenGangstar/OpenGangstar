@@ -1,0 +1,462 @@
+// OG-187: Lock.cpp (retail_lock.h) and the K03 lock / targeting hosts (world_host_targets.h).
+//
+//   retail_lock_test                    synthetic checks (NPC::notifyTargeted against the
+//                                       original-execution trace, host contracts)
+//   retail_lock_test --assets <dir>     also builds the real Lock over ./sfx_lock.bdae and replays
+//                                       the original-execution trace of
+//                                       port/build/og187/og187_lock.py (Lock::Lock 0x2fd079,
+//                                       getInstance 0x2fd1cd, setTarget 0x2fd205, clean 0x2fd055)
+//                                       stored in retail_lock_original.inc.
+#include "retail_lock.h"
+#include "world_host_targets.h"
+
+#include "filesystem.h"
+#include "retail_actor_graph.h"
+#include "retail_actor_material.h"
+#include "retail_actor_resource.h"
+#include "retail_actor_scene.h"
+#include "retail_ai.h"
+#include "retail_billboard.h"
+#include "retail_collada_animator.h"
+#include "retail_events.h"
+#include "retail_timeline.h"
+#include "retail_weapon_manager.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+#include "retail_lock_original.inc"
+
+void require(bool value, const std::string &message) {
+    if (!value)
+        throw std::runtime_error(message);
+}
+
+template <class F> bool rejects(F &&f) {
+    try {
+        f();
+    } catch (const std::exception &) {
+        return true;
+    }
+    return false;
+}
+
+std::vector<std::string> original(const std::string &prefix) {
+    std::vector<std::string> out;
+    for (const char *line : og187OriginalTrace)
+        if (std::string(line).rfind(prefix, 0) == 0)
+            out.emplace_back(line);
+    return out;
+}
+bool isCall(const std::string &line) { return line.find(": ") != std::string::npos; }
+
+// ---- owners a LevelObject world needs (test-owned, no behaviour of their own)
+struct Lifetime final : RetailGameObjectLifetime {
+    void preflightDestroy(RetailGameObjectListEntity &) override {}
+    void destroy(RetailGameObjectListEntity &) noexcept override { std::terminate(); }
+    RetailGameObjectListEntity *createFromMetatype(std::int32_t) override {
+        throw std::logic_error("no metatype factory in this test");
+    }
+};
+struct Clock final : RetailScenePoolTimer {
+    std::uint32_t value = 0;
+    std::uint32_t getRealTime() override { return value; }
+};
+struct NoCharacters final : RetailCharacterHost {
+    RetailCharacter *player() override { return nullptr; }
+    bool inCinematic() override { throw std::logic_error("unused"); }
+    void playSound(std::int32_t) override { throw std::logic_error("unused"); }
+    void activateLockBillboard() override { throw std::logic_error("unused"); }
+    void recordDeath(RetailCharacter &) override { throw std::logic_error("unused"); }
+    void raiseNpcEvent(std::int32_t, RetailCharacter &) override { throw std::logic_error("unused"); }
+    void raisePlayerEvent(std::int32_t) override { throw std::logic_error("unused"); }
+    void showBloodPuddle(RetailCharacter &, const RetailActorHeadingPoint &) override { throw std::logic_error("unused"); }
+    void reloadRocket(RetailWeapon &) override { throw std::logic_error("unused"); }
+};
+
+class TestObject final : public RetailLevelObject {
+  public:
+    TestObject(RetailLevelObjectWorld &world, std::uint8_t metatype, std::shared_ptr<RetailActorScene> scene)
+        : RetailLevelObject(world) {
+        storeObjectType(metatype);
+        if (scene)
+            storeSceneNode(std::move(scene));
+    }
+};
+
+// A Weapon whose Load scalar copy is the only state notifyTargeted reads (type +0x34).
+struct WeaponSelf final : RetailWeaponSelf {
+    RetailWeaponNode sceneNode() override { return nullptr; }
+    std::uint32_t flags4() override { return 0; }
+    RetailLevelObject *levelObject() override { return nullptr; }
+};
+#define UNUSED_WEAPON_HOST(sig) sig override { throw std::logic_error("unused weapon host call"); }
+struct WeaponHost final : RetailWeaponHost {
+    UNUSED_WEAPON_HOST(std::uint32_t realTime())
+    UNUSED_WEAPON_HOST(void playSound(std::int32_t))
+    UNUSED_WEAPON_HOST(void recordWeapon(std::int32_t, bool))
+    UNUSED_WEAPON_HOST(void toggleWeaponSelector(bool))
+    UNUSED_WEAPON_HOST(void launchRocket(RetailLevelObject *, const RetailWeaponPoint &))
+    UNUSED_WEAPON_HOST(void playBulletTrace(const RetailWeaponPoint &, const RetailWeaponPoint &, bool,
+                                            const RetailWeaponPoint &))
+    UNUSED_WEAPON_HOST(RetailWeaponPoint muzzleOrigin(RetailWeaponNode))
+    UNUSED_WEAPON_HOST(void setPhotoTaken())
+    UNUSED_WEAPON_HOST(void setVisible(RetailWeaponNode, bool))
+    UNUSED_WEAPON_HOST(void addChild(RetailWeaponNode, RetailWeaponNode))
+    UNUSED_WEAPON_HOST(void removeAll(RetailWeaponNode))
+    UNUSED_WEAPON_HOST(void remove(RetailWeaponNode))
+    UNUSED_WEAPON_HOST(void updateAbsolutePosition(RetailWeaponNode, bool))
+    UNUSED_WEAPON_HOST(void drop(RetailWeaponNode))
+    UNUSED_WEAPON_HOST(RetailWeaponNode sceneNodeFromUid(RetailWeaponNode, std::string_view))
+    UNUSED_WEAPON_HOST(std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode))
+    UNUSED_WEAPON_HOST(void setLoop(RetailWeaponTimeline, bool))
+    UNUSED_WEAPON_HOST(void jumpToStart(RetailWeaponTimeline))
+    UNUSED_WEAPON_HOST(void jumpToEnd(RetailWeaponTimeline))
+    UNUSED_WEAPON_HOST(void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode))
+    UNUSED_WEAPON_HOST(RetailWeaponNode constructFlash(const std::string &))
+    UNUSED_WEAPON_HOST(RetailWeaponNode constructSecondary(const std::string &))
+    UNUSED_WEAPON_HOST(void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool))
+    UNUSED_WEAPON_HOST(void addToRoot(RetailWeaponNode))
+};
+struct WeaponObjects final : RetailWeaponObjects {
+    UNUSED_WEAPON_HOST(RetailWeaponState *createWeapon(std::int32_t))
+    UNUSED_WEAPON_HOST(RetailLevelObject *createRocket())
+    UNUSED_WEAPON_HOST(void addGameObjectOfType(RetailLevelObject *))
+    UNUSED_WEAPON_HOST(void destroyWeapon(RetailWeaponState &))
+};
+#undef UNUSED_WEAPON_HOST
+
+struct EvNpcLog final : RetailEventReceiver {
+    std::vector<std::string> lines;
+    std::map<const RetailLevelObject *, std::string> names;
+    void onEvent(const RetailEvent &event, RetailEventManager &) override {
+        const auto *npc = dynamic_cast<const RetailAiEvent *>(&event);
+        require(npc != nullptr, "EvNPC is a RetailAiEvent");
+        lines.push_back("raise EventManager vt=EvNPC id=" + std::to_string(event.eventId()) +
+                        " value=" + std::to_string(npc->value()) + " npc=" + names.at(npc->subject()));
+    }
+};
+
+struct World {
+    Clock clock;
+    RetailActorGraph graph;
+    RetailScenePoolManager pools{graph, clock};
+    RetailLevelObjectTables tables;
+    CityMetatypeCatalog metatypes;
+    Lifetime lifetime;
+    RetailGameObjectManagerLists gom{lifetime};
+    NoCharacters characters;
+    std::unique_ptr<RetailLockInstance> locks;
+    std::unique_ptr<RetailWorldLevelObjectTargets> targets;
+    std::unique_ptr<RetailLevelObjectWorld> level;
+    World() { tables.setup(); }
+    void bind(const RetailLockWorld &lockWorld) {
+        locks = std::make_unique<RetailLockInstance>(lockWorld);
+        targets = std::make_unique<RetailWorldLevelObjectTargets>(characters, *locks);
+        level = std::make_unique<RetailLevelObjectWorld>(
+            RetailLevelObjectWorld{tables, metatypes, gom, pools, graph, *targets, *targets});
+    }
+};
+
+// ---- NPC::notifyTargeted against the original execution
+void notifyTargeted() {
+    World world;
+    ResourceFileSystem files(std::filesystem::temp_directory_path()); // nothing is read
+    RetailColladaAnimatorDatabase animators(files);
+    world.bind({files, animators, world.graph, world.clock, world.tables});
+    auto npc = std::make_shared<TestObject>(*world.level, 1, nullptr);
+    auto player = std::make_shared<TestObject>(*world.level, 2, nullptr);
+    RetailEventManager events;
+    EvNpcLog log;
+    log.names[npc.get()] = "targetNpc";
+    events.attach(16, &log);
+    events.refresh();
+    WeaponSelf self;
+    WeaponHost host;
+    WeaponObjects objects;
+    std::vector<std::string> native;
+    for (int targeted = 0; targeted < 2; ++targeted)
+        for (int type = 0; type < 10; ++type) {
+            RetailWeaponState weapon(self, host, objects);
+            CityWeaponMetatype record{};
+            record.weaponType = type;
+            weapon.loadScalars(record);
+            RetailLevelObject *field = nullptr;
+            const std::string tag =
+                "notifyTargeted(" + std::to_string(targeted) + ") weaponType=" + std::to_string(type);
+            native.push_back(tag + ": getCurrentWeapon WeaponManager");
+            retailNpcNotifyTargeted(*npc, targeted != 0, player.get(), &weapon, events,
+                                    [&](RetailLevelObject *value) {
+                                        require(log.lines.empty(), "NPC +312 is stored before the raise");
+                                        field = value;
+                                    });
+            for (auto &line : log.lines)
+                native.push_back(tag + ": " + line);
+            log.lines.clear();
+            native.push_back(tag + ": ~EvNPC");
+            native.push_back(tag + " npc+312=" + (field == player.get() ? "playerCharacter" : field ? "?" : "0"));
+        }
+    const auto expected = original("notifyTargeted(");
+    require(native == expected, "NPC::notifyTargeted differs from the original execution");
+    // The untargeted branch never dereferences the weapon; the targeted one does.
+    retailNpcNotifyTargeted(*npc, false, player.get(), nullptr, events, [](RetailLevelObject *) {
+        throw std::logic_error("untargeted stores nothing");
+    });
+    require(log.lines.size() == 1 && log.lines[0].find("value=4") != std::string::npos, "untargeted NULL weapon");
+    require(rejects([&] { retailNpcNotifyTargeted(*npc, true, player.get(), nullptr, events, [](RetailLevelObject *) {}); }),
+            "targeted NULL weapon is the original NULL dereference");
+    std::cout << "NPC::notifyTargeted: " << expected.size() << " original lines equal\n";
+
+    // Host contracts that need no resources.
+    require(rejects([&] { world.targets->player(); }), "GetPlayer() NULL is dereferenced (throws)");
+    require(world.locks->current() == nullptr, "s_lock starts NULL");
+}
+
+// ---- the real Lock over ./sfx_lock.bdae
+struct Names {
+    std::map<const void *, std::string> map;
+    std::string operator()(const void *p) const {
+        if (!p)
+            return "0";
+        const auto found = map.find(p);
+        return found == map.end() ? "unknown" : found->second;
+    }
+};
+
+std::string fmt(float v) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof buffer, "%g", static_cast<double>(v));
+    return buffer;
+}
+
+std::string state(const std::string &tag, RetailLockInstance &locks, const Names &names) {
+    auto *lock = locks.current();
+    if (!lock)
+        return tag + " s_lock=0";
+    auto &billboard = lock->billboard();
+    auto &root = lock->billboardScene().root();
+    require(root.locallyVisible() == billboard.visible(), "billboard node visibility follows setParent");
+    require(billboard.parent() == reinterpret_cast<std::uintptr_t>(lock->parentNode()), "parent identity");
+    char time[16];
+    std::snprintf(time, sizeof time, "0x%x", lock->time());
+    const auto &scale = root.scale();
+    return tag + " time=" + time + " target=" + names(lock->target()) + " billboard=" +
+           names(&lock->billboardScene()) + " parent=" + names(lock->parentNode()) +
+           " active=" + std::to_string(billboard.active() ? 1 : 0) + " offsetZ=" + std::to_string(billboard.offsetZ()) +
+           " visible=" + std::to_string(billboard.visible() ? 1 : 0) + " scale=" + fmt(scale[0]) + "," +
+           fmt(scale[1]) + "," + fmt(scale[2]);
+}
+
+// The ctor's original call list, and the native effect of each statement on the real billboard.
+void constructed(const std::string &tag, RetailLock &lock, World &world, const Names &names) {
+    const std::string b = names(&lock.billboardScene());
+    std::vector<std::string> expected{
+        "new 12", "getVideoDriver", "getSceneManager", "constructScene ./sfx_lock.bdae factory=CGameBillboardFactory",
+        "setLength " + b + " 1000", "setChildrenMaterialType " + b + " " + b + ".node 14",
+        "setChildrenMaterialFlag " + b + " " + b + ".node 0x80 0", "setChildrenMaterialFlag " + b + " " + b + ".node 0x100 0",
+        "setChildrenMaterialFlag " + b + " " + b + ".node 0x200 0", "setChildrenMaterialFlag " + b + " " + b + ".node 0x2 0",
+        "getRootSceneNode", "root.addChild " + b + ".node", "drop " + b + ".refcounted", "getTimer", "getRealTime",
+        "~CGameBillboardFactory stack"};
+    std::vector<std::string> trace;
+    for (const auto &line : original(tag + ": "))
+        trace.push_back(line.substr(tag.size() + 2));
+    require(trace == expected, tag + " original call list");
+
+    auto &scene = lock.billboardScene();
+    auto &root = scene.root();
+    // constructScene(true): the resource's animator is on the root, with its fresh timeline.
+    require(lock.animator() && root.animatorCount() == 1 && lock.animator()->timeline(),
+            "sfx_lock.bdae constructScene(true) attaches its CSceneNodeAnimator");
+    // setLength(1000): the first animator's timeline gives the length; setLoop(+0x1fd = false).
+    const auto &timeline = *lock.animator()->timeline();
+    require(lock.billboard().length() == static_cast<std::uint32_t>(timeline.currentClipLength()) &&
+                !timeline.getLoop() && !lock.billboard().loops(),
+            "setLength takes the timeline clip length");
+    // setChildrenMaterialType(14) / setChildrenMaterialFlag(0x80, 0x100, 0x200, 0x2, false).
+    std::size_t materials = 0;
+    std::vector<const RetailActorSceneNode *> stack{&root};
+    while (!stack.empty()) {
+        const auto *node = stack.back();
+        stack.pop_back();
+        for (std::size_t i = 0; i < node->materialCount(); ++i, ++materials) {
+            const auto &material = *node->materialOwner(i);
+            require(lock.materialType(material) == 14, "material type 14");
+            if (tag == "getInstance#1")
+                std::cout << "material " << material.uid() << " decoded type "
+                          << static_cast<std::uint32_t>(material.current().mode) << " -> 14, dirty 0x" << std::hex
+                          << material.state().dirtyFlags << std::dec << std::endl;
+            require(static_cast<std::uint32_t>(material.current().mode) == 14 || (material.state().dirtyFlags & 1),
+                    "a changed type dirties mask 1");
+            require((material.state().flags & (0x80u | 0x100u | 0x200u | 0x2u)) == 0, "material flags cleared");
+        }
+        for (const auto *child : node->children())
+            stack.push_back(child);
+    }
+    require(materials > 0, "sfx_lock.bdae has materials");
+    // root->addChild then drop: the scene root edge is the only owner.
+    const auto &children = world.graph.root().children();
+    require(std::find(children.begin(), children.end(), &root) != children.end() && root.parent() == &world.graph.root(),
+            "billboard under the scene root");
+    require(world.graph.retain(root).actorScene() == &scene, "graph retains the billboard scene");
+    std::cout << tag << ": billboard length " << lock.billboard().length() << ", " << materials << " materials\n";
+}
+
+void assets(const std::filesystem::path &directory) {
+    ResourceFileSystem files(directory);
+    RetailColladaAnimatorDatabase animators(files);
+    World world;
+    world.bind({files, animators, world.graph, world.clock, world.tables});
+    auto &locks = *world.locks;
+    Names names;
+
+    auto targetScene = [&](const std::string &name) {
+        auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(files, "./badge_glow.bdae"));
+        names.map[&scene->root()] = name;
+        return scene;
+    };
+    auto object = [&](const std::string &name, std::uint8_t metatype, std::int32_t category,
+                      std::shared_ptr<RetailActorScene> scene) {
+        world.tables.category[metatype] = category;
+        auto o = std::make_shared<TestObject>(*world.level, metatype, std::move(scene));
+        names.map[o.get()] = name;
+        return o;
+    };
+    auto vehicle = object("vehicle", 10, 3, targetScene("vehicleScene"));
+    auto npc = object("npc", 11, 5, targetScene("npcScene"));
+    auto item = object("item", 12, 9, targetScene("itemScene"));
+    auto sceneless = object("sceneless", 13, 5, nullptr);
+
+    std::vector<std::string> native;
+    auto record = [&](const std::string &tag) { native.push_back(state(tag, locks, names)); };
+
+    world.clock.value = 0x12345678;
+    auto &first = locks.getInstance();
+    names.map[&first.billboardScene()] = "billboard0";
+    record("getInstance#1");
+    constructed("getInstance#1", first, world, names);
+    native.push_back(std::string("getInstance#2 same=") + (&locks.getInstance() == &first ? "1" : "0"));
+
+    const std::vector<std::pair<std::string, RetailLevelObject *>> steps{
+        {"setTarget(0)", nullptr},          {"setTarget(vehicle)", vehicle.get()}, {"setTarget(vehicle)", vehicle.get()},
+        {"setTarget(npc)", npc.get()},       {"setTarget(item)", item.get()},       {"setTarget(npc)", npc.get()},
+        {"setTarget(sceneless)", sceneless.get()}, {"setTarget(0)", nullptr},       {"setTarget(0)", nullptr},
+        {"setTarget(vehicle)", vehicle.get()}};
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        locks.getInstance().setTarget(steps[i].second);
+        record(std::to_string(i) + " " + steps[i].first);
+    }
+    auto *firstScene = &first.billboardScene().root();
+    locks.clean();
+    record("clean");
+    require(std::find(world.graph.root().children().begin(), world.graph.root().children().end(), firstScene) !=
+                world.graph.root().children().end(),
+            "Lock::clean leaves the billboard under the scene root");
+    world.clock.value = 0xfffffff0;
+    auto &second = locks.getInstance();
+    names.map[&second.billboardScene()] = "billboard1";
+    record("getInstance#3");
+    constructed("getInstance#3", second, world, names);
+    // RetailPlayerTargetLock / RetailLevelObjectLock entry points (getInstance()->setTarget / target ==).
+    locks.setTarget(npc);
+    record("after-clean setTarget(npc)");
+    require(locks.targets(*npc) && !locks.targets(*vehicle) && world.targets->lock().targets(*npc),
+            "Lock::getInstance()->target == object");
+
+    std::vector<std::string> expected;
+    for (const char *line : og187OriginalTrace) {
+        const std::string text(line);
+        if (!isCall(text) && text.rfind("notifyTargeted(", 0) != 0)
+            expected.push_back(text);
+    }
+    if (native != expected) {
+        for (std::size_t i = 0; i < std::max(native.size(), expected.size()); ++i)
+            std::cerr << (i < native.size() ? native[i] : "-") << "\n  vs " << (i < expected.size() ? expected[i] : "-")
+                      << '\n';
+        throw std::runtime_error("native Lock differs from the original execution");
+    }
+    std::cout << "Lock: " << expected.size() << " original state lines equal\n";
+
+    // RetailExplosionHost's Lock rows.
+    RetailLockExplosionTargets explosion(locks);
+    require(explosion.lockTarget() == npc.get(), "lockTarget is Lock +4");
+    explosion.lockClearTarget();
+    require(explosion.lockTarget() == nullptr && !second.billboard().visible() && second.parentNode() == nullptr,
+            "lockClearTarget is setTarget(0)");
+
+    // The PlayerTest ctor's _SetTarget(0, false) (world-load step 9) over the production host:
+    // camera mode read, no NPC notification, Lock::getInstance constructs, setTarget(NULL).
+    struct Camera final : RetailPlayerTargetCamera {
+        int modeReads = 0;
+        std::int32_t mode() override { return ++modeReads, 0; }
+        void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {
+            throw std::logic_error("_SetTarget(0, false) with mode 0 enters no camera mode");
+        }
+    } camera;
+    struct Combat final : RetailPlayerCombatSource {
+        RetailCharacterCombatContext playerCombat(RetailTargetEntity &) override {
+            throw std::logic_error("_SetTarget(0) never goes to combat idle");
+        }
+    } combat;
+    WeaponHost weaponHost;
+    WeaponObjects weaponObjects;
+    std::int32_t context = -1;
+    RetailWeaponAmmo ammo(context);
+    struct ManagerHost final : RetailWeaponManagerHost {
+        void toggleWeaponSelector(bool) override { throw std::logic_error("unused"); }
+        std::uint32_t playerFlags240() override { throw std::logic_error("unused"); }
+        bool playerVehicle() override { throw std::logic_error("unused"); }
+        std::int32_t playerContextArmor(std::int32_t) override { throw std::logic_error("unused"); }
+        RetailWeaponNode playerSceneNode() override { throw std::logic_error("unused"); }
+        RetailWeaponNode characterSceneNode(const void *) override { throw std::logic_error("unused"); }
+    } managerHost;
+    RetailWeaponManager weapons(ammo, weaponObjects, weaponHost, managerHost);
+    RetailEventManager events;
+    RetailWorldPlayerTargets playerTargets(events, weapons, camera, combat, locks);
+    locks.clean();
+    auto playerEntity = object("player", 254, 5, nullptr);
+    RetailCharacterTarget common(*playerEntity);
+    RetailPlayerTargetBytes bytes{0, 0, 0};
+    std::uint32_t flags240 = 0;
+    world.clock.value = 7;
+    setRetailPlayerTarget(common, nullptr, false, flags240, bytes, playerTargets);
+    require(camera.modeReads == 1 && locks.current() && locks.current()->time() == 7 &&
+                locks.current()->knownNull() && !locks.current()->billboard().visible() &&
+                bytes.byte353 == 0 && bytes.byte354 == 0,
+            "PlayerTest ctor _SetTarget(0, false) constructs the Lock and clears its target");
+    require(&playerTargets.lock() == &locks && &playerTargets.camera() == &camera, "host getters");
+    require(rejects([&] { playerTargets.notifyNpcTargeted(*npc, true, *playerEntity); }),
+            "notifyNpcTargeted requires a native NPC");
+    require(rejects([&] { world.targets->removeChild(*vehicle->sceneNode(), locks.current()->billboardScene()); }) == false,
+            "removeChild of a non-child is the original no-op false");
+    std::cout << "step-9 _SetTarget(0, false) over RetailWorldPlayerTargets: Lock constructed" << std::endl;
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        std::string directory;
+        for (int i = 1; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "--assets" && i + 1 < argc)
+                directory = argv[++i];
+            else
+                throw std::invalid_argument("usage: retail_lock_test [--assets <dir>]");
+        }
+        notifyTargeted();
+        if (!directory.empty())
+            assets(directory);
+        std::cout << "retail_lock_test passed\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "retail_lock_test failed: " << error.what() << '\n';
+        return 1;
+    }
+}

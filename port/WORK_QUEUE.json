@@ -24,14 +24,15 @@
     },
     {
       "slot": 2,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-191 (K02)",
+      "status": "IN_PROGRESS",
+      "baseline": "e5edbc9"
     },
     {
       "slot": 3,
-      "assignment": "OG-232",
+      "assignment": "OG-232 review",
       "status": "IN_PROGRESS",
-      "baseline": "d1c06ee"
+      "baseline": "e5edbc9"
     },
     {
       "slot": 4,
@@ -6796,31 +6797,14 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "6f473e5",
-      "status": "REVIEW",
-      "cluster": "K03"
+      "baseline": "e5edbc9",
+      "status": "DONE",
+      "cluster": "K03",
+      "evidence": "port/build/reviews/OG-187/ (og187_lock.py oracle, review/ lock.dis, billboard.dis, construct.dis). Lock ctor 0x2fd079, getInstance 0x2fd1cd, clean 0x2fd055, setTarget 0x2fd205 with setParent 0x2f79e5, NPC::notifyTargeted 0x2fedad verified against disassembly and original execution; 13 K03 host methods in world_host_targets.*. Review findings were documentation only (production lock duplicates named as OG-151 targets; factory animator tail gap), added at integration by the orchestrator. 138/138 Release+Debug, smoke exit 0.",
+      "follow_ups": "OG-234 material type setter (lock billboard type 14); OG-235 factory animator tail; combatIdle needs a K05 RetailPlayerCombatSource; enterMode maps only the Player; Lock::render 0x2fd291 and billboard OnAnimate parent follow unported."
     },
     {
       "id": "OG-188",
-      "description": "Host cluster K11 (wave A): HUD manager callees (CHudManager, WantedMeter, gauges, weapon HUD) across world hosts. 12 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Binds the native RetailHud (retail_hud.h); vulkan.cpp CityRender owns wantedMeter / hudMessage: consolidation.",
-      "resources": [
-        "port/world_host_hud.h",
-        "port/world_host_hud.cpp"
-      ],
-      "priority": 1,
-      "complexity": "high",
-      "dependencies": [
-        "OG-186"
-      ],
-      "blockers": [],
-      "baseline": "a3b6efd",
-      "status": "DONE",
-      "cluster": "K11",
-      "evidence": "port/build/reviews/OG-188/ (tools/og188_oracle.py, review/). 10 K13 host methods on RetailWorldAchievements; one incrementStat (0x3459b1 wrapping, always rule pass) and faithful setMaxStat 0x34582c; recordDeath/maskStat/resetNumMissionStat etc. matched under unicorn (201 steps, 3 catalogs). Stat-49 Continue failure traced to per-frame MissionOver in vulkan.cpp (OG-232). 136/136 Release+Debug, smoke exit 0.",
-      "follow_ups": "Facade forwarding (K04/K05, K08/K09, K14, K17, K27) pending; vulkan.cpp CityRender::achievements is the duplicate owner OG-151 deletes; game-loaded is a constructor flag."
-    },
-    {
-      "id": "OG-189",
       "description": "Host cluster K13 (wave A): AchievementManager and PlayerTest stats callees across world hosts. 10 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Binds RetailAchievementState; vulkan.cpp CityRender::achievements is the duplicate owner.",
       "resources": [
         "port/world_host_achievements.h",
@@ -6833,8 +6817,27 @@
       ],
       "blockers": [],
       "baseline": "a3b6efd",
+      "status": "DONE",
+      "cluster": "K13",
+      "evidence": "port/build/reviews/OG-188/ (tools/og188_oracle.py, review/). 10 K13 host methods on RetailWorldAchievements; one incrementStat (0x3459b1 wrapping, always rule pass) and faithful setMaxStat 0x34582c; recordDeath/maskStat/resetNumMissionStat etc. matched under unicorn (201 steps, 3 catalogs). Stat-49 Continue failure traced to per-frame MissionOver in vulkan.cpp (OG-232). 136/136 Release+Debug, smoke exit 0.",
+      "follow_ups": "Facade forwarding (K04/K05, K08/K09, K14, K17, K27) pending; vulkan.cpp CityRender::achievements is the duplicate owner OG-151 deletes; game-loaded is a constructor flag."
+    },
+    {
+      "id": "OG-189",
+      "description": "Host cluster K11 (wave A): HUD manager callees (CHudManager, WantedMeter, gauges, weapon HUD) across world hosts. 12 methods; full list in port/HOST_INVENTORY.md / host_inventory.json. Binds the native RetailHud (retail_hud.h); vulkan.cpp CityRender owns wantedMeter / hudMessage: consolidation.",
+      "resources": [
+        "port/world_host_hud.h",
+        "port/world_host_hud.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-186"
+      ],
+      "blockers": [],
+      "baseline": "a3b6efd",
       "status": "IN_PROGRESS",
-      "cluster": "K13"
+      "cluster": "K11"
     },
     {
       "id": "OG-190",
@@ -6867,8 +6870,8 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "e5edbc9",
+      "status": "IN_PROGRESS",
       "cluster": "K02"
     },
     {
@@ -6881,7 +6884,7 @@
       "complexity": "high",
       "dependencies": [
         "OG-190",
-        "OG-189"
+        "OG-188"
       ],
       "blockers": [],
       "baseline": "pending",
@@ -6933,7 +6936,7 @@
       "complexity": "high",
       "dependencies": [
         "OG-186",
-        "OG-188"
+        "OG-189"
       ],
       "blockers": [],
       "baseline": "pending",
@@ -6983,7 +6986,7 @@
       "complexity": "high",
       "dependencies": [
         "OG-193",
-        "OG-189"
+        "OG-188"
       ],
       "blockers": [],
       "baseline": "pending",
@@ -7184,7 +7187,7 @@
       "complexity": "high",
       "dependencies": [
         "OG-186",
-        "OG-188"
+        "OG-189"
       ],
       "blockers": [],
       "baseline": "pending",
@@ -7254,7 +7257,7 @@
       "dependencies": [
         "OG-213",
         "OG-197",
-        "OG-188"
+        "OG-189"
       ],
       "blockers": [],
       "baseline": "pending",
@@ -7271,7 +7274,7 @@
       "complexity": "high",
       "dependencies": [
         "OG-213",
-        "OG-188",
+        "OG-189",
         "OG-199",
         "OG-202"
       ],
@@ -7306,7 +7309,7 @@
       "complexity": "high",
       "dependencies": [
         "OG-192",
-        "OG-188"
+        "OG-189"
       ],
       "blockers": [],
       "baseline": "pending",
@@ -7338,7 +7341,7 @@
       "priority": 2,
       "complexity": "high",
       "dependencies": [
-        "OG-188",
+        "OG-189",
         "OG-197"
       ],
       "blockers": [],
@@ -7441,7 +7444,7 @@
       "complexity": "high",
       "dependencies": [
         "OG-220",
-        "OG-188",
+        "OG-189",
         "OG-199"
       ],
       "blockers": [],
@@ -7477,8 +7480,8 @@
       "complexity": "high",
       "dependencies": [
         "OG-226",
-        "OG-188",
-        "OG-189"
+        "OG-189",
+        "OG-188"
       ],
       "blockers": [],
       "baseline": "pending",
@@ -7494,7 +7497,7 @@
       "priority": 2,
       "complexity": "high",
       "dependencies": [
-        "OG-189",
+        "OG-188",
         "OG-210"
       ],
       "blockers": [],
@@ -7562,7 +7565,7 @@
       ],
       "blockers": [],
       "baseline": "d1c06ee",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-233",
@@ -7573,7 +7576,7 @@
       "priority": 2,
       "complexity": "low",
       "dependencies": [
-        "OG-188"
+        "OG-189"
       ],
       "blockers": [],
       "baseline": "pending",
@@ -7649,8 +7652,8 @@
   "host_cluster_map": {
     "K01": "OG-186",
     "K03": "OG-187",
-    "K11": "OG-188",
-    "K13": "OG-189",
+    "K11": "OG-189",
+    "K13": "OG-188",
     "K04": "OG-190",
     "K02": "OG-191",
     "K28": "OG-192",
@@ -7692,5 +7695,6 @@
     "K41": "OG-228",
     "K42": "OG-229",
     "K43": "OG-230"
-  }
+  },
+  "id_note": "OG-188 = cluster K13 (achievements), OG-189 = cluster K11 (HUD): swapped from the initial OG-184 allocation to match the dispatched work."
 }
