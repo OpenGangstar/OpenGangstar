@@ -5802,7 +5802,13 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-142/OG-142.patch (base 835f6b4)",
+        "review": "Orchestrator 2026-11-30: retail_vehicle.h and tests/retail_vehicle.cpp additive conflicts with OG-136 resolved (both kept); first build failed 5 errors in tests/retail_world_load.cpp VehicleHost (removed checkDestination/processAIFlags/stopSiren/targetDetectionEnded hooks, missing 11 new ones) -- orchestrator integration fix: removed stale overrides, added new hooks as unreached (stopSoundChannel TEARDOWN). Root Release+Debug 83/83, 0 warnings/errors; smoke unchanged.",
+        "evidence": "OG-108 with real step 6 scenarios/3600 frames/765913 words; OG-109+OG-142 7 scenarios/3780 frames/1190028 words (+162 teardown); AI-driven 3 scenarios/2180 frames/689177 words; 44 retail Load records; all bit-exact, re-captured both sides.",
+        "limitations": "canSeeLevelObject, GetNextRandomPos, setDriver, setSpeed (+780 writer), playHorn, trails, shadow node, SoundManager host calls; reverse/impact steering 0x80000, 0x400000 pursuit, events 24/25, isDrivenByPlayer true path, state 11, cop event 23, canGoToPoint obstruction, AllocTrail not reached; Randomizer/lrand48 deterministic stand-ins; no production caller."
+      }
     },
     {
       "id": "OG-143",

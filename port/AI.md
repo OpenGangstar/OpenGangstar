@@ -162,6 +162,34 @@ resulting drive points are compared instead. Event objects are read at the
 original offsets; EvPlayer is 12 bytes, so GuardController's unconditional EvNPC
 reads of an EvPlayer see no npc (the harness event has a zero +12 word).
 
+## Vehicle binding (OG-142)
+
+`RetailAiVehicleBinding` (retail_ai.h) is the `RetailAiVehicle` the vehicle
+controllers drive, over a canonical `RetailVehicle`:
+
+| `RetailAiVehicle` | `RetailVehicle` (original) |
+| --- | --- |
+| `object`, `position` | the vehicle as LevelObject, `getPosition` (vt+0x30) |
+| `kind240`, `flags344` | `kind240()`, the live `aiFlags()` word (+240 / +344) |
+| `aiTarget` / `setAiTarget` | +140 (`aiTarget`/`setAiTarget`) |
+| `unknown188`, `unknown780Value`, `setAiSpeed` | +188 (max speed), +780, +776 |
+| `pathToFollow`, `setCurrentWaypoint`, `isLoopingOnPathToFollow` | 0x307f29, 0x307f31, 0x307f85 |
+| `wait`, `freeze`, `flee`, `driveToLocation`, `clearOnAlert`, `stopSiren` | 0x307ed5, 0x307f05, 0x3093c5, 0x3093f1, 0x3108d5, 0x308171 |
+
+`RetailAiVehicleBindingHost` keeps `driver` (+696 as the NPC),
+`Vehicle::setDriver` 0x308e49 and `GetNextRandomPos` 0x31cf75 required. The
+vehicle raises `EvNPCVehicle(type, this)` through
+`RetailVehicleHost::raiseVehicleEvent`; a host bound to the AI forwards it as
+`RetailAiEvent(19, type, vehicle)` to the same `RetailAiEvents`, so the
+controllers' synchronous transitions change the vehicle in the middle of
+`_processAIFlags`, exactly as `EventManager::raise` does.
+
+Evidence: `retail_vehicle_test` (VEHICLE.md, OG-142) runs `AIManager::addAI`,
+`VehicleController` and `CopVehicleController` of this port over the binding
+against the original AIManager/controller/EventManager/Vehicle code executed
+together under unicorn (civ path following and freeze, civ flee with sensor
+braking, cop pursuit with siren, target loss, wait and resume).
+
 ## Native adaptations (checked)
 
 * Original NULL dereferences throw: GetPlayer NULL where the original reads
@@ -180,13 +208,9 @@ reads of an EvPlayer see no npc (the harness event has a zero +12 word).
 * `acosf` / `sqrt` run on the host CRT on both sides; the _detect cases keep the
   cone angle away from the 1.5 rad threshold, so bionic ulp behaviour is not
   established here.
-* `Vehicle::_processAIFlags` 0x312081 (3,220 B) and `Vehicle::CheckDestination`
-  0x309429 remain `RetailVehicleHost` requirements: they read Vehicle fields
-  `RetailVehicle` does not model yet (destination, adjustedDestination,
-  aiTarget +140, waitDuration, driveToLocationFlag, sensor contacts,
-  PhysicInfo +84). For the same reason there is no `RetailAiVehicle` binding
-  over `RetailVehicle`: `Vehicle::wait`/`freeze`/`flee`/`driveToLocation`/
-  `clearOnAlert`/`stopSiren` and fields +140/+188/+780 are interface calls.
+* `RetailAiVehicleBinding` (OG-142, below) binds `RetailAiVehicle` to the
+  canonical `RetailVehicle`; `Vehicle::setDriver` 0x308e49, the driver as NPC
+  (+696) and `GetNextRandomPos` 0x31cf75 remain binding-host calls.
 * SWAT and gang-member tables exist but no controller constructs them in
   retail (`addAI` has no such arm).
 * No production world constructs `RetailAiManager` yet; the Script VM's

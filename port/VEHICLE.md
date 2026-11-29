@@ -1,4 +1,4 @@
-# Native Vehicle physics core (OG-108) and state machine (OG-109)
+# Native Vehicle physics core (OG-108), state machine (OG-109) and AI driving (OG-142)
 
 Status: **implemented and validated against original execution** in
 `retail_vehicle.h/.cpp` with `tests/retail_vehicle.cpp` and the generated
@@ -37,10 +37,13 @@ through `RetailVehicleControls` with `applyControls` before
 controller-owned `flags344` bits (1 accelerate, 2 brake/handbrake, 4 turning,
 8, 0x20 stopped, 0x800 simple AI drive, 0x10000000 race-chase limit) and the
 stop-drag bit (unknown511 bit0). Other `flags344` bits are preserved.
-`RetailVehicleMotion` carries `Vehicle::step`'s velocity history (+116/+104)
-and the yaw basis (+68). With OG-109, `update(int)` derives drive force,
-coasting, speed and direction itself (below); `applyControls` remains for the
-OG-108 physics-only replay and for step's own outputs.
+With OG-109, `update(int)` derives drive force, coasting, speed and direction
+itself (below); `applyControls` remains only for the OG-108 physics-only
+replay. Since OG-142 `Vehicle::step` is ported (`step()`, called after the
+fixed physics loop as GS3DStuff::update does): it produces the velocity
+history (+116/+104), the yaw basis (+68/+80) and the `flags344 &= ~15` / turn
+reset that UpdatePhysic and Update read. `RetailVehicleMotion` is its read-only
+view; no caller writes it.
 
 The world pass uses the existing `RetailWorldUpdate`: `updatePhysics` maps to
 `updatePhysic(1/60)`, the shared native Box2D 2.0.1 `Step(1/60, 10)` runs, and
@@ -118,7 +121,9 @@ The world pass uses the existing `RetailWorldUpdate`: `updatePhysics` maps to
   coasting. Each frame compares 3 x 17 body words, 80 vehicle/scene words and
   the ordered call log (terrain queries with their arguments, drift/jump/
   distance statistics, trail stops): 3,600 frames and 622,081 compared words,
-  all identical. Observed during the runs: skid start/end, `driftFinished`,
+  all identical (OG-108 numbers; since OG-142 each frame also runs `step` and
+  compares its 38 pose/history words and the Trail::Update calls: 765,913
+  words, re-captured). Observed during the runs: skid start/end, `driftFinished`,
   `jumpFinished`, airborne/landing transitions, the `GetHeightFrom` fallback
   and the player distance statistics.
 * **Math**: 49 rows of the original `toEulerDegree`, quaternion product and
@@ -140,13 +145,15 @@ while later updates are parent x relative, which changes signed zeros.
   the light branch itself (light mounts present, flags bit2) was not executed.
 * Not reached by the scripted runs: `recordOnJump` (no jump surface entered
   as the Player's vehicle), `Stop()` from stop-drag (velocity never fell below
-  the threshold), the siren path (kind 3 vehicles were excluded) and the
+  the threshold), the siren path (kind 3 vehicles were excluded here; the
+  OG-142 `cop-pursuit` reaches the siren-lights host tail) and the
   non-pooled Load scene block of the original (the harness runs Load on the
   pooled path and applies the non-pooled physics effects: Euler from
   `toEulerDegree` and `CreateBody`).
 * The OG-108 control script feeds controller fields directly (the OG-108
-  physics-only replay); OG-109 replays add `Update`'s derivation. Velocity
-  history from `step` stays zero in the OG-108 runs.
+  physics-only replay); OG-109 replays add `Update`'s derivation. Since
+  OG-142 both run the real `step` after `stepPhysic`, so the velocity history
+  is genuine in every replay (all fixtures re-captured from the original).
 * No production caller constructs vehicles yet.
 * Retail Box2D bodies whose residual parity rows are unresolved in
   BOX2D_PARITY.md (Island::Solve, polygon constructor, ComputeOBB) were
@@ -249,8 +256,8 @@ switch the mode through `startCarSounds`/`stopCarSounds`
 
 Unported callees are required `RetailVehicleHost` methods with no defaults:
 scene nodes and GS3DStuff helpers (`RetailVehicleNode`), timelines, explosion
-animation, doors, SoundManager/`lrand48`, CarSounds mode, siren,
-`CheckDestination` and `_processAIFlags` (NPC/AI), `getRealTime`, Player
+animation, doors, SoundManager/`lrand48`, CarSounds mode, siren lights,
+`getRealTime`, Player
 health/release, events, ScriptManager, achievements, trails, Explosion, the
 GOM/Player `lastHitVehicle` slots. The LevelObject flags4 writes (Update fade
 0x800, stopDriving/startDriving bit 4) go to the real word through the
@@ -301,22 +308,16 @@ weights and the morph gate, LevelObject flags) and the ordered host-call log:
 
 Every scenario ends with `notifyHitNPCofDespawn` (four GOM objects plus the
 Player) and `~Vehicle`; the teardown logs (92 words) compare in order.
-`retail_vehicle_test` (Release and Debug) matched all of it bit-exactly
-(1,600 frames, 414,307 compared words with the morph gate consumed each frame;
-the OG-108 replay is unchanged: 3,600 frames, 622,081 words).
-
-Step stand-in: `Vehicle::step` 0x30c035 is not ported. Both sides feed its
-outputs that Update reads explicitly: the velocity history (+116/+104) from the
-body velocity, a scripted basisY (+68) and step's `flags344 &= ~15` / turn
-reset, through `setMotion`/`applyControls`.
+`retail_vehicle_test` (Release and Debug) matches all of it bit-exactly. The
+OG-109 step stand-in (scripted basisY, body velocity copied into the history)
+is gone: since OG-142 both sides run the real `step`, and these four
+scenarios were re-captured from the original with it (the shadow node, which
+step dereferences, is now present in all four). Counts: see OG-142 below.
 
 ## OG-109 limitations
 
-* `Vehicle::step` 0x30c035 (suspension/exterior/shadow pose and the basis yaw)
-  is not ported; see the stand-in above.
-* `_processAIFlags`, `CheckDestination`, doors, lights, siren, timelines,
-  sounds and scene materials are host calls; their own behaviour is not
-  ported or claimed.
+* Doors, lights, siren lights, timelines, sounds and scene materials are host
+  calls; their own behaviour is not ported or claimed.
 * Not reached: the explosion fade (vehicles loaded from metatypes are named,
   and the fade runs only for unnamed ones), the `tagForKill`ed finished branch
   (`tagForKill(true)` needs `showHighlight(icon >= 0)`, unported), the
@@ -327,3 +328,122 @@ reset, through `setMotion`/`applyControls`.
 * `LevelObject::showHighlight(-1)` is the OG-106 native and is not logged;
   `lrand48` is a deterministic host stand-in on both sides (bionic's state is
   not modelled).
+
+# Vehicle AI driving (OG-142)
+
+| Original (retail Thumb address) | Native |
+| --- | --- |
+| `Vehicle::step` 0x30c035 (4,372 B), `_setYaw` 0x30a054, `vector3d::rotateXYBy` 0x254f81, `quaternion::operator=(CMatrix4)` 0x1c8db1 | `step()`, private `setYaw`, file-local `rotateXYBy` / `quaternionFromMatrix` |
+| `UpdateCarTireTrails(int, int)` 0x309601 | private `updateCarTireTrails` (active rear wheels; the trail itself is `RetailVehicleHost::updateTireTrail`) |
+| `Vehicle::CheckDestination` 0x309429 | `checkDestination()` over the OG-017 `retailCanGoToPoint` (three-output overload 0x317fb5) |
+| `Vehicle::_processAIFlags` 0x312081 (3,220 B), file-local `isDrivenByPlayer` | `processAIFlags()`, private `pursuitDestination` / `isDrivenByPlayer` |
+| `wait` 0x307ed5, `freeze` 0x307f05, `flee` 0x3093c5, `driveToLocation` 0x3093f1, `clearOnAlert` 0x3108d5 | same names |
+| `playSiren` 0x312021, `stopSiren` 0x308171 | `playSiren`, `stopSiren` (no longer host calls) |
+| `getPathToFollow`/`setCurrentWaypoint`/`getCurrentWaypoint`/`loopPathToFollow`/`setPathToFollow`/`isLoopingOnPathToFollow` 0x307f29..0x307f85 | same names |
+
+Fields now modelled: destination +248, adjusted destination +260, reachable
++272, driveToLocation flag +273, aiTarget +140, waitDuration +404 (waitElapsed
++400 existed), sirenChannel +384, pathToFollow +300 / currentWaypoint +304,
++780 (written only by the unported `setSpeed` 0x30bccd), basisX/basisY and the
+velocity history (`RetailVehicleMotion`), the exterior node +692
+(car_body-node, bound with the skin and wheels), PhysicInfo +84 of slot 0
+(`RetailVehiclePhysicAttributes::infoFlag84`/`setInfoFlag84`) and the
+ContactListener record: `contactState()` is the live
+`RetailContactVehicleState` (sensorContactCount +784, horn byte +792, the
+flags344 word itself, driver identity +696, rocket word +924 = the death
+timer), so the existing `RetailContactListener` sensor Add/Remove counts are
+what `_processAIFlags` reads. `setDriver` now takes the driver's physics owner
+identity for that record. The Box2DUserInfo owner category is the live
+LevelObject category table entry (3 for a Car), not `getSpawnType`.
+
+Callees that stay host calls: `setNodePosition`/`setNodeRotation` (the shadow
+node +672), `updateTireTrail`, `stopSoundChannel` (SoundManager::stop with a
+channel), `setSoundSourcePosition` 0x35294d, `canSeeLevelObject` 0x317381,
+`objectSpeed` (the AI target's GetSpeed vt+0x58), `randomizerRand`
+(`irr::os::Randomizer::rand` 0x1e07ed), `playerUnknown312`/`playerUnknown372`
+(PlayerTest fields of `isDrivenByPlayer`) and `raiseVehicleEvent`
+(`EvNPCVehicle(type, this)`; synchronous, the AI may change the vehicle during
+the raise). The removed host calls: `checkDestination`, `processAIFlags`,
+`stopSiren`, `targetDetectionEnded` (now `raiseVehicleEvent(19)`), and
+`setMotion`.
+
+`RetailAiVehicleBinding` (AI.md, OG-142) drives a `RetailVehicle` from the
+OG-113 controllers.
+
+## OG-142 evidence
+
+`port/build/reviews/OG-142/h/` (ignored, reproducible; copies of the OG-108/
+OG-109 harness): `og108_vehicle.py` now also runs the original `Vehicle::step`
+(with `_setYaw`, `UpdateCarTireTrails`, `isDead` and the Irrlicht helpers)
+after `stepPhysic` every frame and records the exterior/shadow/wheel poses;
+`og109_vehicle.py` additionally runs, unmodified, `CheckDestination` with the
+original `LevelObject::canGoToPoint` over the retail Box2D world,
+`_processAIFlags`, `wait`/`freeze`/`flee`/`driveToLocation`/`clearOnAlert`/
+`playSiren`/`stopSiren`, the path accessors, `Path::getSize`/`getWaypoint`, the
+whole AI text (AIManager.cpp .. VehicleController.cpp, as OG-113) and
+EventManager.cpp: the original `AIManager::addAI` builds the controller and
+`EventManager::raise` dispatches the vehicle's `EvNPCVehicle` events to it.
+The original `ContactListener`/`ContactFilter` installed by `InitWorld` count
+the sensor contacts. Logged endpoints: `canSeeLevelObject` (scripted
+visibility), `GetNextRandomPos` (scripted points), `Randomizer::rand`
+(deterministic stand-in on both sides), `SoundManager::setSourcePos`/`stop`,
+`Trail::Update`, WantedLevelManager+8 and the Player LevelObject's GetSpeed
+(its GetPosition is the original over a harness scene node). `gen_inc.py` /
+`gen109.py` regenerate `tests/retail_vehicle_original.inc` (numbers only).
+
+Native side (`retail_vehicle_test`): the same scenarios through
+`RetailVehicle` with the OG-113 `RetailAiManager`/controllers over
+`RetailAiVehicleBinding`, the canonical `RetailEventManager`, the shared
+`RetailContactListener` and live `RetailContactFilter` on the vehicle's world,
+and `RetailNpcPath` for the path. Three AI scenarios, each frame comparing the
+OG-108/OG-109 words, the step words (basis, velocity history, exterior,
+shadow and wheel poses), 23+ OG-142 words (destination, adjusted destination,
+reachable/driveToLocation bytes, waitDuration, siren channel, waypoint, path
+and target identities, +776, +780, sensor count, PhysicInfo +84, each
+controller's kind/state/path/waypoint/pursuit level) and the ordered host log:
+
+* `civ-path` (Taxi, `VehicleController` with `civ_vehicle`, 720 frames):
+  driveToLocation through a three-point path, destination reached (event 1)
+  three times, then scripted `GetNextRandomPos`, PhysicInfo +84 braking toward
+  the destination, external EvNPCVehicle(10) -> freeze, then the frozen
+  `Stop` + EvNPCVehicle(23) every frame.
+* `civ-flee-sensor` (BMW, 560 frames): random destination, external
+  EvNPCVehicle(9) -> flee, an ownerless static box enters the sensor (two
+  ContactListener Adds), sensor braking stops the AI car, the box is destroyed
+  (two Removes) and the car drives on.
+* `cop-pursuit` (CopCar, kind 3, `CopVehicleController` with `cop_vehicle`,
+  900 frames): wanted level 1 -> pursue the Player (aiTarget, 0x2000 and the
+  lrand48 side bit), target detected (18) -> state 8 (+188 speed, 0x1000),
+  `playSiren`, `setSourcePos` and the UpdatePhysic siren-lights tail, pursuit
+  destinations with `Randomizer::rand` offsets around a moving target, target
+  lost (`cleanupTargetDetection`, 19) -> state 10 `driveToLocation(player,
+  true)`, reached (1) -> state 2 `wait(5)`, 5000 ms of `Stop`, wait finished
+  (5) -> state 1, `stopSiren` (stop(241, channel, 1000)) and +780 speed.
+
+Results (bit-exact, no tolerance), `retail_vehicle_test` Release and Debug:
+
+* OG-108 physics replay, now with the real `step`: 6 scenarios, 3,600 frames,
+  765,913 compared words (44 retail Load records with `--assets`, 49
+  quaternion/Euler rows).
+* OG-109 + OG-142 state machine: 7 scenarios, 3,780 frames, 1,190,028
+  compared words, 162 teardown words; of these the three AI-driven scenarios
+  are 2,180 frames and 689,177 words.
+
+## OG-142 limitations
+
+* Not ported, host calls: `canSeeLevelObject` 0x317381 (line-of-sight
+  query), `GetNextRandomPos` 0x31cf75, `Vehicle::setDriver` 0x308e49,
+  `setSpeed` 0x30bccd (the only +780 writer), `playHorn` (a sensor contact with
+  the Player or the Player's vehicle calls it; the fixtures avoid it), the
+  trail objects, the shadow node and SoundManager.
+* The harness skin node's `getTransformedBoundingBox` returns its raw box; the
+  only consumer is the ContactFilter against the fixture obstacle, whose
+  +-100000 cm interval overlaps any finite box.
+* Not reached: `_processAIFlags`' 0x80000 reverse/impact steering, the 0x400000
+  pursuit, the target-close events 24/25 (targets stay fast), the
+  `isDrivenByPlayer` true path, switchState(11) driver exit, CopVehicleController
+  event 23 (spawnNPCInVehicle), a `canGoToPoint` obstruction (no owned
+  obstacles in the world, so adjusted == destination every frame) and
+  `TrailMgr::AllocTrail`.
+* `Randomizer::rand` and `lrand48` are deterministic host stand-ins on both
+  sides; the Irrlicht/bionic generators are not modelled.

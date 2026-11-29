@@ -1,5 +1,6 @@
 #pragma once
 
+#include "retail_contacts.h"
 #include "retail_level_object.h"
 #include "retail_physics.h"
 #include "retail_skin_bounds.h"
@@ -12,6 +13,7 @@
 
 class RetailActorSceneNode;
 class RetailDeformationMesh;
+class RetailNpcPath;
 class RetailVehicle;
 
 using RetailVehiclePoint = std::array<float, 3>;
@@ -29,7 +31,7 @@ RetailVehiclePoint retailVehicleRotate(const RetailSceneQuaternion &, const Reta
 // them before GS3DStuff's physics pass. Deriving driveForce/coasting/speed from
 // accelerate/brake amounts and the gear profile is RetailVehicle::update's job
 // (OG-109); this structure does not compute or default them. It remains the
-// physics-only input and carries Vehicle::step's flag/turn reset.
+// physics-only replay input (OG-108); step() (OG-142) produces the flag/turn reset.
 struct RetailVehicleControls {
     float driveForce = 0;     // +392: Update's throttle (positive) / brake or reverse (negative) force.
     bool coasting = false;    // +389: Update sets it when neither throttle nor brake is held.
@@ -46,13 +48,31 @@ struct RetailVehicleControls {
     static constexpr std::uint32_t flagMask = 0x1u | 0x2u | 0x4u | 0x8u | 0x20u | 0x800u | 0x10000000u;
 };
 
-// Original Vehicle::step0x30c035 outputs read by UpdatePhysic and Update
-// (step itself is not ported): current/previous body velocity (+116/+104) and
-// the yaw basis (+68) that step's _setYaw rotates.
+// Vehicle::step0x30c035 outputs read by UpdatePhysic and Update: current/
+// previous body velocity (+116/+104) and the yaw basis (+68/+80) that step's
+// _setYaw0x30a054 rotates. Produced only by step (read-only).
 struct RetailVehicleMotion {
     RetailVehiclePoint velocity{};         // unknown116/120/124
     RetailVehiclePoint previousVelocity{}; // init104/108/112
     RetailVehiclePoint basisY{};           // basisY (+68), Update's heading drag input
+    RetailVehiclePoint basisX{};           // basisX (+80), step's lateral load input
+};
+
+// Original AI-driving fields (Vehicle(int) leaves destination, adjusted
+// destination, the reachable/driveToLocation bytes, sirenChannel, basisX/Y and
+// +780 unwritten; native starts them at zero). Read-only view.
+struct RetailVehicleAiState {
+    RetailVehiclePoint destination{};         // +248 (flee / driveToLocation / pursuit)
+    RetailVehiclePoint adjustedDestination{}; // +260 (CheckDestination)
+    bool destinationReachable = false;        // +272
+    bool driveToLocationFlag = false;         // +273
+    std::int32_t waitElapsed = 0, waitDuration = 0; // +400 / +404
+    std::int32_t sirenChannel = 0;            // +384 (playSiren)
+    std::int32_t currentWaypoint = 0;         // +304
+    const RetailNpcPath *pathToFollow = nullptr; // +300
+    RetailLevelObject *aiTarget = nullptr;    // +140
+    float unknown780 = 0;                     // +780 (written by the unported setSpeed0x30bccd)
+    std::int32_t sensorContactCount = 0;      // +784 (ContactListener)
 };
 
 // Scene nodes the vehicle state machine passes to GS3DStuff helpers and
@@ -124,6 +144,9 @@ class RetailVehiclePhysicAttributes : public RetailLevelObjectPhysics {
     virtual std::int32_t jumpFlags() = 0;
     virtual void setIsOnGround(std::size_t slot, bool) = 0;        // SetIsOnGround0x319889
     virtual std::int32_t index() = 0;                              // getIndex (collision group - 1)
+    // PhysicInfo +84 byte of a slot (_processAIFlags reads and clears slot 0).
+    virtual bool infoFlag84(std::size_t slot) = 0;
+    virtual void setInfoFlag84(std::size_t slot, bool) = 0;
 };
 
 // Genuine owners the vehicle core calls but does not implement. Every method is
@@ -208,14 +231,13 @@ class RetailVehicleHost {
     // Vehicle::UpdateCarSounds0x30822d inputs: the engine pitch speed and gear
     // this vehicle produced (RetailVehicleSoundFeed::update).
     virtual void updateCarSounds(RetailVehicle &, float enginePitchSpeed, std::uint32_t gear) = 0;
-    virtual void stopSiren(RetailVehicle &) = 0;            // Vehicle::stopSiren0x308171
     // Unported game systems.
-    virtual void checkDestination(RetailVehicle &) = 0;     // Vehicle::CheckDestination0x309429 (AI path)
-    virtual void processAIFlags(RetailVehicle &) = 0;       // Vehicle::_processAIFlags0x312081 (NPC driver AI)
     virtual std::uint32_t realTime() = 0;                   // device->getTimer()->getRealTime()
     virtual void killPlayer() = 0;                          // PlayerTest::GetPlayer()->health = 0
     virtual void vehicleDestroyed(RetailVehicle &) = 0;     // EventManager::raise(EvVehicleDestroyed(this))
-    virtual void targetDetectionEnded(RetailVehicle &) = 0; // EventManager::raise(EvNPCVehicle(19, this))
+    // EventManager::raise(EvNPCVehicle(type, this)) (event 19, type +8, vehicle +12):
+    // synchronous dispatch to the AI controllers, which may change this vehicle.
+    virtual void raiseVehicleEvent(RetailVehicle &, std::int32_t type) = 0;
     virtual void displayOnMinimap(RetailVehicle &, bool, bool) = 0; // ScriptManager::displayOnMinimap0x33e975
     virtual void taggedKilled() = 0;                        // ScriptManager::taggedKilled0x33cfed
     virtual void recordVehicleSpeed(std::int32_t) = 0;      // AchievementManager 0x3458c5
@@ -245,6 +267,23 @@ class RetailVehicleHost {
     // OG-136: Vehicle::setupSceneNode0x309a4d (pool node setup reached by
     // SceneNodeManager::manage from Vehicle::WarmUp); unported, no default.
     virtual void setupSceneNode(RetailVehicle &, int poolID, RetailActorScene &, int count, void **parameters) = 0;
+
+    // ---- OG-142: step / _processAIFlags / CheckDestination / siren callees.
+    // ISceneNode::setPosition (vt+0xb4) / setRotation (vt+0xac) of a host node
+    // (step: the shadow node enabledSceneNode +672, which the original dereferences).
+    virtual void setNodePosition(RetailVehicle &, RetailVehicleNode, const RetailVehiclePoint &) = 0;
+    virtual void setNodeRotation(RetailVehicle &, RetailVehicleNode, const RetailSceneQuaternion &) = 0;
+    // UpdateCarTireTrails0x309601 per active wheel: wheelTrails[wheel] =
+    // TrailMgr::AllocTrail() when absent (skip the wheel when that is NULL), then
+    // SetColor(alpha) and Trail::Update0x348ba5(position, (0,0,1), false).
+    virtual void updateTireTrail(RetailVehicle &, std::size_t wheel, std::uint8_t alpha, const RetailVehiclePoint &) = 0;
+    virtual void stopSoundChannel(std::int32_t id, std::int32_t channel, std::int32_t fadeMs) = 0; // SoundManager::stop
+    virtual void setSoundSourcePosition(std::int32_t id, std::int32_t channel, const RetailVehiclePoint &) = 0; // 0x35294d
+    virtual bool canSeeLevelObject(RetailVehicle &, RetailLevelObject &target, RetailVehiclePoint &point) = 0; // 0x317381
+    virtual float objectSpeed(RetailLevelObject &) = 0;      // LevelObject vt+0x58 GetSpeed of the AI target
+    virtual std::int32_t randomizerRand() = 0;              // irr::os::Randomizer::rand0x1e07ed
+    virtual const RetailLevelObject *playerUnknown312() = 0; // PlayerTest+312 (isDrivenByPlayer)
+    virtual bool playerUnknown372() = 0;                    // PlayerTest+372 word != 0
 };
 
 // Original Box2D user data: Box2DUserInfo{owner, skin node, heights, flags} is
@@ -264,11 +303,13 @@ class RetailVehicle : public RetailLevelObject {
     void createBody();                        // CreateBody0x30fac9 (calls CreateWheels)
     void updatePhysic(float elapsed);         // UpdatePhysic0x30d6c9
     void stepPhysic();                        // stepPhysic0x3116dd
+    // OG-108 physics-only replay input (controller-owned fields before UpdatePhysic).
     void applyControls(const RetailVehicleControls &);
-    void setMotion(const RetailVehicleMotion &);
     // Scene identities the original Load binds by UID (non-pooled) or the pool
-    // setupSceneNode binds; the physics core needs the skin and wheel nodes.
-    void bindSceneNodes(RetailActorSceneNode *skin, const std::array<RetailActorSceneNode *, 4> &wheels);
+    // setupSceneNode binds: the skin, the four wheels and the exterior body
+    // node (car_body-node, +692) that step poses.
+    void bindSceneNodes(RetailActorSceneNode *skin, const std::array<RetailActorSceneNode *, 4> &wheels,
+                        RetailActorSceneNode *exterior);
 
     // Overrides with original Vehicle behavior.
     void setPosition(const std::array<float, 3> &) override; // Vehicle::SetPosition0x30bc4d
@@ -302,6 +343,38 @@ class RetailVehicle : public RetailLevelObject {
     void startDriving();                      // startDriving0x311149
     void stopDriving();                       // stopDriving0x309189
     std::int32_t getVelDirec();               // getVelDirec0x311cdd
+
+    // ---- OG-142: AI driving and the post-physics pose.
+    // step0x30c035 (GS3DStuff::update calls it after the fixed physics loop):
+    // tire trails, the flags344 &= ~15 / turn reset, velocity history, yaw basis,
+    // suspension load transfer, exterior/wheel/shadow node poses.
+    void step();
+    void checkDestination();                  // CheckDestination0x309429 (canGoToPoint0x317fb5)
+    void processAIFlags();                    // _processAIFlags0x312081
+    void wait(std::int32_t seconds);          // wait0x307ed5
+    void freeze();                            // freeze0x307f05
+    void flee(const RetailVehiclePoint &);    // flee0x3093c5
+    void driveToLocation(const RetailVehiclePoint &, bool); // driveToLocation0x3093f1
+    void clearOnAlert();                      // clearOnAlert0x3108d5
+    void playSiren();                         // playSiren0x312021
+    void stopSiren();                         // stopSiren0x308171
+    void setPathToFollow(const RetailNpcPath *); // setPathToFollow0x307f69
+    const RetailNpcPath *pathToFollow() const { return path; } // getPathToFollow0x307f29
+    void setCurrentWaypoint(std::int32_t value) { currentWaypoint = value; } // 0x307f31
+    std::int32_t getCurrentWaypoint() const { return currentWaypoint; }     // 0x307f39
+    void loopPathToFollow(bool);              // loopPathToFollow0x307f41
+    bool isLoopingOnPathToFollow() const { return (flags344 & 0x04000000u) != 0; } // 0x307f85
+    RetailLevelObject *aiTarget() const { return target140; } // +140
+    void setAiTarget(RetailLevelObject *value) { target140 = value; }
+    void setAiSpeed(float value) { unknown776 = value; } // +776
+    float unknown188() const { return tune.maxSpeed; }  // +188
+    float unknown780() const { return value780; }       // +780
+    std::int32_t kind240() const { return unknown240; }
+    std::uint32_t &aiFlags() { return flags344; }        // +344 as the AI controllers write it
+    // The live ContactListener record (sensor count +784, horn byte +792,
+    // flags344, driver +696, rocket word +924); the listener's host returns it.
+    RetailContactVehicleState &contactState() { return contactRecord; }
+    RetailVehicleAiState aiState() const;
     // Original CCarMorphingMesh repairVisualState: the damage weights are its
     // entry words +12 (front) and +20 (rear), native morph targets 0 and 1.
     void bindDamageMorph(RetailDeformationMesh *morph) { damageMorph = morph; }
@@ -360,8 +433,13 @@ class RetailVehicle : public RetailLevelObject {
         std::int32_t driverMetatype = -1, driverBehavior = -1;
     };
     const Tuning &tuning() const { return tune; }
-    // Original setDriver identity (Character); compared with the host player.
-    void setDriver(const RetailLevelObject *value) { driver = value; }
+    // Original setDriver identity (Character) compared with the host player, and
+    // the same Character's physics owner identity (the contact record's +696).
+    void setDriver(const RetailLevelObject *value, RetailPhysicsOwnerState *identity) {
+        driver = value;
+        contactRecord.driver = identity;
+    }
+    const RetailLevelObject *driverObject() const { return driver; }
     void setHealth(std::int32_t value) { health = value; }
 
   private:
@@ -377,6 +455,10 @@ class RetailVehicle : public RetailLevelObject {
     void timelineStart(RetailVehicleNode);
     float damageWeight(std::size_t target) const;
     void createWheels();
+    void updateCarTireTrails(std::uint8_t alpha); // UpdateCarTireTrails0x309601 (first argument unused)
+    void setYaw(float radians);                 // _setYaw0x30a054
+    void pursuitDestination();                  // _processAIFlags' shared aiTarget destination block
+    bool isDrivenByPlayer();                    // file-local isDrivenByPlayer (Vehicle.cpp)
     void resetBodyPosition();
     void resetPreviousPos();
     RetailVehiclePhysicAttributes &attributes();
@@ -392,6 +474,7 @@ class RetailVehicle : public RetailLevelObject {
     // Scene identities (borrowed from the LevelObject scene).
     RetailActorSceneNode *skinnedMesh = nullptr;
     std::array<RetailActorSceneNode *, 4> wheelNodes{};
+    RetailActorSceneNode *exterior = nullptr; // +692 car_body-node
     // Physics.
     b2Body *collisionBody = nullptr, *leftCollisionBody = nullptr, *rightCollisionBody = nullptr;
     b2Joint *wheelJoint = nullptr, *rearWheelJoint = nullptr;
@@ -408,7 +491,11 @@ class RetailVehicle : public RetailLevelObject {
     float turnAmount = 0;
     bool turnLeft = true, coasting = false, init388 = false, unknown505 = false;
     std::uint8_t unknown511 = 0;
-    std::uint32_t flags344 = 8388608;
+    // ContactListener record: sensorContactCount +784, turnSoundPlaying +792,
+    // flags344 (Vehicle(int) 8388608), driver identity, rocket word +924.
+    RetailContactVehicleState contactRecord{0, false, 8388608u, nullptr, 0};
+    std::uint32_t &flags344 = contactRecord.flags344;
+    std::int32_t &deathTimer = contactRecord.rocketContactWord924;
     std::int32_t spawnType = -1, unknown132 = 0, unknown240 = -1;
     RetailVehicleMotion motion{};
     std::array<RetailVehiclePoint, 4> wheelPosition{}, wheelOffset{};
@@ -420,4 +507,11 @@ class RetailVehicle : public RetailLevelObject {
     // OG-109 state (Vehicle(int) defaults; see RetailVehicleState).
     RetailVehicleState vehicleState;
     RetailDeformationMesh *damageMorph = nullptr;
+    // OG-142 AI fields (see RetailVehicleAiState).
+    RetailVehiclePoint destination{}, adjustedDestination{};
+    bool destinationReachable = false, driveToLocationFlag = false;
+    std::int32_t waitDuration = 0, sirenChannel = 0, currentWaypoint = 0;
+    const RetailNpcPath *path = nullptr;
+    RetailLevelObject *target140 = nullptr;
+    float value780 = 0;
 };

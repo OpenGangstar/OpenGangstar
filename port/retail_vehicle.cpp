@@ -4,6 +4,7 @@
 #include "retail_actor_scene.h"
 #include "retail_deformation.h"
 #include "retail_scene.h"
+#include "retail_steering.h"
 
 #include <cmath>
 #include <cstring>
@@ -140,7 +141,7 @@ RetailVehicle::~RetailVehicle() {
     // ~Vehicle0x311499 order. Then ~LevelObject (D2) runs with the
     // PhysicAttributes slot already empty, as the original nulls +24.
     cleanupSounds();
-    host.stopSiren(*this);
+    stopSiren();
     if (flags344 & 0x10000u) {
         showHighlight(-1);
         host.displayOnMinimap(*this, false, true);
@@ -216,11 +217,11 @@ void RetailVehicle::applyControls(const RetailVehicleControls &c) {
     unknown511 = static_cast<std::uint8_t>((unknown511 & ~1u) | (c.stopDrag ? 1u : 0u));
 }
 
-void RetailVehicle::setMotion(const RetailVehicleMotion &value) { motion = value; }
-
-void RetailVehicle::bindSceneNodes(RetailActorSceneNode *skin, const std::array<RetailActorSceneNode *, 4> &wheels) {
+void RetailVehicle::bindSceneNodes(RetailActorSceneNode *skin, const std::array<RetailActorSceneNode *, 4> &wheels,
+                                   RetailActorSceneNode *body) {
     skinnedMesh = skin;
     wheelNodes = wheels;
+    exterior = body;
 }
 
 void RetailVehicle::load(const CityMetatypeRecord &record, RetailLevelObjectFactory &carFactory) {
@@ -283,7 +284,8 @@ void RetailVehicle::load(const CityVehicleDefinition &car, std::int32_t objectTy
         // Original getSceneNodeFromUID lookups used by the physics core.
         bindSceneNodes(root.findUid("car_body-mesh-morpher-skin"),
                        {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
-                        root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")});
+                        root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")},
+                       root.findUid("car_body-node"));
         if (enabled())
             createBody();
         host.finishLoadScene(*this, *scene);
@@ -383,6 +385,9 @@ void RetailVehicle::stop() {
 void RetailVehicle::createBody() {
     if (!skinnedMesh)
         throw std::logic_error("Vehicle CreateBody requires its skinned mesh node.");
+    // Box2DUserInfo owner identity: the live LevelObject::s_type classification
+    // the ContactListener / ContactFilter / canGoToPoint read (3 for a Car).
+    const std::int32_t levelCategory = world().tables.category[cachedMetatype()];
     b2BodyDef definition; // VehicleBodyDefView: the 2.0.1 defaults, both dampings zero.
     definition.linearDamping = 0.0f;
     definition.angularDamping = 0.0f;
@@ -441,7 +446,7 @@ void RetailVehicle::createBody() {
     mass.mass = static_cast<float>(tune.mass) / 3.0f;
     collisionBody->SetMass(&mass);
 
-    ownerState = RetailPhysicsOwnerState{getSpawnType(), 0.0f, 0.0f, 0};
+    ownerState = RetailPhysicsOwnerState{levelCategory, 0.0f, 0.0f, 0};
     bodyData = std::make_unique<RetailPhysicsBodyData>();
     bodyData->owner = &ownerState;
     bodyData->heightsCm = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -939,6 +944,7 @@ RetailVehicleState RetailVehicle::state() const {
     s.direction = unknown132;
     s.health = health;
     s.maxHealth = maxHealth;
+    s.deathTimer = deathTimer;
     return s;
 }
 
@@ -1093,7 +1099,7 @@ void RetailVehicle::cleanupSounds() {
 void RetailVehicle::cleanupTargetDetection() {
     if (flags344 & (1u << 14)) {
         flags344 &= ~(1u << 14);
-        host.targetDetectionEnded(*this);
+        host.raiseVehicleEvent(*this, 19);
     }
 }
 
@@ -1187,9 +1193,9 @@ void RetailVehicle::update(std::int32_t elapsed) {
             physic.materialType(2) != materialDeathWater && physic.materialType(3) != materialDeathWater &&
             physic.materialType(4) != materialDeathWater) {
             if (host.hasNode(*this, Node::repairLight) && isDead()) {
-                st.deathTimer += elapsed;
-                if (st.deathTimer > 4999) {
-                    st.deathTimer = 0;
+                deathTimer += elapsed;
+                if (deathTimer > 4999) {
+                    deathTimer = 0;
                     auto &lock = world().targets.lock();
                     if (lock.targets(*this))
                         lock.setTarget(nullptr);
@@ -1232,7 +1238,7 @@ void RetailVehicle::update(std::int32_t elapsed) {
             stopDriving();
             stop();
             host.vehicleDestroyed(*this);
-            host.stopSiren(*this);
+            stopSiren();
             cleanupTargetDetection();
             st.explosionFlag = 1;
             host.recordDestroyedVehicle(*this);
@@ -1250,7 +1256,7 @@ void RetailVehicle::update(std::int32_t elapsed) {
         }
         return;
     }
-    host.checkDestination(*this);
+    checkDestination();
     (void)getPosition(); // The original GetPosition result is unused.
     unknown132 = getVelDirec();
     const std::uint32_t time = host.realTime();
@@ -1269,7 +1275,7 @@ void RetailVehicle::update(std::int32_t elapsed) {
         if ((flags344 & 32u) && time - static_cast<std::uint32_t>(st.stopTime) > 199u)
             flags344 &= ~96u;
     }
-    host.processAIFlags(*this);
+    processAIFlags();
     st.waitElapsed += elapsed;
     const auto controls = st.scriptedControls;
     if (controls[0] > 0)
@@ -1499,7 +1505,7 @@ void RetailVehicle::explode() {
     stopDriving();
     stop();
     host.vehicleDestroyed(*this);
-    host.stopSiren(*this);
+    stopSiren();
     cleanupTargetDetection();
     st.explosionFlag = 1;
     showHighlight(-1);
@@ -1558,4 +1564,459 @@ void RetailVehicle::notifyHitNPCofDespawn() {
     RetailPhysicsOwnerState *&player = host.playerLastHitVehicle();
     if (player == &ownerState)
         player = nullptr;
+}
+
+// ============================================================================
+// OG-142: Vehicle::step, CheckDestination, _processAIFlags and the AI
+// commands. Literal ports of the matched original functions; the remaining
+// unported callees are host calls at their original call points.
+
+namespace {
+// vector3d<float>::rotateXYBy0x254f81: double degrees times the double
+// DEGTORAD64 (0x3f91df46a2529d39), float cos/sin results, float products.
+void rotateXYBy(Point &v, double degrees, const Point &center) {
+    degrees *= 0.017453292519943295;
+    const float cs = static_cast<float>(std::cos(degrees));
+    const float sn = static_cast<float>(std::sin(degrees));
+    const float x = v[0] - center[0];
+    const float y = v[1] - center[1];
+    const float rx = x * cs - sn * y;
+    const float ry = sn * x + cs * y;
+    v = {rx + center[0], ry + center[1], v[2]};
+}
+// quaternion::operator=(CMatrix4<float>)0x1c8db1, then quaternion::normalize.
+RetailSceneQuaternion quaternionFromMatrix(const RetailSceneMatrix &m) {
+    RetailSceneQuaternion q;
+    const float diagonal = (m[0] + m[5]) + m[10];
+    if (diagonal > 0.0f) {
+        float scale = std::sqrt(diagonal + 1.0f);
+        q[3] = scale * 0.5f;
+        scale = 0.5f / scale;
+        q[0] = (m[9] - m[6]) * scale;
+        q[1] = (m[2] - m[8]) * scale;
+        q[2] = (m[4] - m[1]) * scale;
+    } else if (m[0] > m[5] && m[0] > m[10]) {
+        float scale = std::sqrt(((m[0] + 1.0f) - m[5]) - m[10]);
+        q[0] = scale * 0.5f;
+        scale = 0.5f / scale;
+        q[1] = (m[1] + m[4]) * scale;
+        q[2] = (m[8] + m[2]) * scale;
+        q[3] = (m[9] - m[6]) * scale;
+    } else if (m[5] > m[10]) {
+        float scale = std::sqrt(((m[5] + 1.0f) - m[0]) - m[10]);
+        q[1] = scale * 0.5f;
+        scale = 0.5f / scale;
+        q[0] = (m[1] + m[4]) * scale;
+        q[2] = (m[6] + m[9]) * scale;
+        q[3] = (m[2] - m[8]) * scale;
+    } else {
+        float scale = std::sqrt(((m[10] + 1.0f) - m[0]) - m[5]);
+        q[2] = scale * 0.5f;
+        scale = 0.5f / scale;
+        q[0] = (m[2] + m[8]) * scale;
+        q[1] = (m[6] + m[9]) * scale;
+        q[3] = (m[4] - m[1]) * scale;
+    }
+    return retailSceneNormalizeQuaternion(q);
+}
+Point negateOriginal(const Point &a) { return {-a[0], -a[1], -a[2]}; }
+// The cross product step writes out (normal of its forward/side pair).
+Point stepNormal(const Point &f, const Point &s) {
+    return {-f[1] * s[2] + f[2] * s[1], -f[2] * s[0] + s[2] * f[0], s[1] * -f[0] + f[1] * s[0]};
+}
+} // namespace
+
+RetailVehicleAiState RetailVehicle::aiState() const {
+    RetailVehicleAiState s;
+    s.destination = destination;
+    s.adjustedDestination = adjustedDestination;
+    s.destinationReachable = destinationReachable;
+    s.driveToLocationFlag = driveToLocationFlag;
+    s.waitElapsed = vehicleState.waitElapsed;
+    s.waitDuration = waitDuration;
+    s.sirenChannel = sirenChannel;
+    s.currentWaypoint = currentWaypoint;
+    s.pathToFollow = path;
+    s.aiTarget = target140;
+    s.unknown780 = value780;
+    s.sensorContactCount = contactRecord.sensorContactCount;
+    return s;
+}
+
+void RetailVehicle::setYaw(float radians) {
+    motion.basisY = {0.0f, -1.0f, 0.0f};
+    motion.basisX = {-1.0f, 0.0f, 0.0f};
+    const double degrees = static_cast<double>(radians * -57.2957763671875f);
+    rotateXYBy(motion.basisY, degrees, {0.0f, 0.0f, 0.0f});
+    rotateXYBy(motion.basisX, degrees, {0.0f, 0.0f, 0.0f});
+}
+
+void RetailVehicle::updateCarTireTrails(std::uint8_t alpha) {
+    const bool braking = skidAmount > 0.0f || ((flags344 & 2u) && unknown132 == 1);
+    const bool active2 = contact[3] && braking;
+    const bool active3 = contact[2] && braking;
+    // The rear trails use the crossed wheel positions (2 <- wheel 3, 3 <- wheel 2).
+    if (active2)
+        host.updateTireTrail(*this, 2, alpha, wheelPosition[3]);
+    if (active3)
+        host.updateTireTrail(*this, 3, alpha, wheelPosition[2]);
+}
+
+void RetailVehicle::step() {
+    if (!enabled())
+        return;
+    if (!(flags344 & 0x800u))
+        updateCarTireTrails(192);
+    const float previousZ = motion.velocity[2];
+    flags344 &= ~15u;
+    turnLeft = false;
+    turnAmount = 0.0f;
+    motion.previousVelocity = {motion.velocity[0], motion.velocity[1], previousZ};
+    const b2Vec2 velocity = collisionBody->GetLinearVelocity();
+    motion.velocity[0] = velocity.x;
+    motion.velocity[1] = velocity.y;
+    rotationZ = collisionBody->GetAngle() * -57.2957763671875f;
+    setYaw(rotationZ * 0.01745329238474369f);
+    const Point delta = subOriginal(motion.velocity, motion.previousVelocity);
+    const float m = static_cast<float>(tune.mass);
+    const float weight = m * 1600.0f * 9.800000190734863f;
+    const float damping = dotOriginal(delta, motion.basisY) * m * 5000.0f;
+    const float front = (weight - damping) * 0.5f;
+    const float rear = (weight + damping) * 0.5f;
+    const float lateral = dotOriginal(delta, motion.basisX) * m * 5000.0f / (m * 9.800000190734863f * 2560000.0f);
+    const float left = lateral + 0.0003124999930150807f;
+    const float stiffness = tune.lowerTravel + tune.upperTravel;
+    const float right = 0.0003124999930150807f - lateral;
+    const float n1 = right * front / -9.800000190734863f + spring[1].mass;
+    const float d1 = stiffness * n1 / m / 3.0f;
+    const float n2 = rear * right / -9.800000190734863f + spring[2].mass;
+    const float d2 = stiffness * n2 / m / 3.0f;
+    const float n3 = rear * left / -9.800000190734863f + spring[3].mass;
+    const float d3 = stiffness * n3 / m / 3.0f;
+    const float n0 = left * front / -9.800000190734863f + spring[0].mass;
+    spring[0].offset += n0 * stiffness / m / 3.0f;
+    spring[1].offset += d1;
+    spring[2].offset += d2;
+    spring[3].offset += d3;
+    for (auto &k : spring)
+        k.offset = clampOriginal(k.offset, -tune.lowerTravel, tune.upperTravel);
+    const auto &wp = wheelPosition;
+    // Column 2 of the scene's cached absolute matrix (getAbsoluteTransformation).
+    const auto up = [this] {
+        const auto &a = absolute();
+        return Point{a[8], a[9], a[10]};
+    };
+    // ((up * s + wheel) + wheel) + up * s, then * 0.5, as the vector operators chain.
+    const auto pair = [&](std::size_t a, const Point &first, const Point &second, std::size_t b) {
+        return scaleOriginal(
+            addOriginal(addOriginal(addOriginal(scaleOriginal(up(), spring[a].offset), first), second),
+                        scaleOriginal(up(), spring[b].offset)),
+            0.5f);
+    };
+    Point forward = subOriginal(pair(0, wp[0], wp[1], 1), pair(2, wp[3], wp[2], 3));
+    forward = retailSceneNormalizeVector(forward);
+    Point side = subOriginal(pair(1, wp[1], wp[3], 2), pair(0, wp[0], wp[2], 3));
+    side = retailSceneNormalizeVector(side);
+    Point flatForward = subOriginal(scaleOriginal(addOriginal(wp[1], wp[0]), 0.5f),
+                                    scaleOriginal(addOriginal(wp[3], wp[2]), 0.5f));
+    Point flatSide = subOriginal(scaleOriginal(addOriginal(wp[1], wp[3]), 0.5f),
+                                 scaleOriginal(addOriginal(wp[0], wp[2]), 0.5f));
+    flatForward = retailSceneNormalizeVector(flatForward);
+    flatSide = retailSceneNormalizeVector(flatSide);
+    Point normal = retailSceneNormalizeVector(stepNormal(flatForward, flatSide));
+    euler[0] = -std::acos(clampOriginal(dotOriginal(forward, flatForward), -1.0f, 1.0f));
+    euler[1] = std::acos(clampOriginal(dotOriginal(side, flatSide), -1.0f, 1.0f));
+    if (dotOriginal(normal, forward) < 0.0f)
+        euler[0] = -euler[0];
+    if (dotOriginal(normal, side) < 0.0f)
+        euler[1] = -euler[1];
+    if (!exterior)
+        throw std::logic_error("Vehicle step requires its exterior node (car_body-node).");
+    if (!isDead()) {
+        exterior->setPosition(
+            {0.0f, 0.0f, (((spring[0].offset + spring[1].offset) + spring[2].offset) + spring[3].offset) * 0.25f});
+        exterior->setRotation(retailSceneEulerQuaternion(-euler[0], -euler[1], 0.0f));
+    } else {
+        exterior->setPosition({0.0f, 0.0f, 0.0f});
+        exterior->setRotation(retailSceneEulerQuaternion(0.0f, 0.0f, 0.0f));
+    }
+    for (std::size_t i = 0; i < 4; ++i)
+        wheelNodes[i]->setPosition(
+            addOriginal(wheelOffset[i], {0.0f, 0.0f, suspensionNow[i] + static_cast<float>(tune.tireLength)}));
+    Point objectPosition = getPosition();
+    objectPosition[2] = init652 + 3.0f;
+    host.setNodePosition(*this, RetailVehicleNode::shadow, objectPosition);
+    // The original also builds a ground quaternion (rotationFromTo of the slot-0
+    // normal, or a half turn) and a yaw quaternion here; neither is used.
+    auto &physic = attributes();
+    const Point normal0 = physic.normal(0);
+    if (dotOriginal(normal0, {0.0f, 0.0f, 1.0f}) > -1.0f)
+        (void)retailSceneRotationFromTo(physic.normal(0), {0.0f, 0.0f, 1.0f});
+    const Point ground1{wp[1][0], wp[1][1], wheelGroundHeights[1]};
+    const Point ground0{wp[0][0], wp[0][1], wheelGroundHeights[0]};
+    const Point ground3{wp[3][0], wp[3][1], wheelGroundHeights[3]};
+    const Point ground2{wp[2][0], wp[2][1], wheelGroundHeights[2]};
+    flatForward = addOriginal(scaleOriginal(negateOriginal(addOriginal(ground1, ground0)), 0.5f),
+                              scaleOriginal(addOriginal(ground3, ground2), 0.5f));
+    flatSide = addOriginal(scaleOriginal(negateOriginal(addOriginal(ground1, ground3)), 0.5f),
+                           scaleOriginal(addOriginal(ground0, ground2), 0.5f));
+    flatForward = retailSceneNormalizeVector(flatForward);
+    flatSide = retailSceneNormalizeVector(flatSide);
+    normal = retailSceneNormalizeVector(stepNormal(flatForward, flatSide));
+    RetailSceneMatrix orientation{};
+    orientation[0] = flatSide[0];
+    orientation[1] = flatSide[1];
+    orientation[2] = flatSide[2];
+    orientation[4] = flatForward[0];
+    orientation[5] = flatForward[1];
+    orientation[6] = flatForward[2];
+    orientation[8] = normal[0];
+    orientation[9] = normal[1];
+    orientation[10] = normal[2];
+    orientation[15] = 1.0f;
+    host.setNodeRotation(*this, RetailVehicleNode::shadow, quaternionFromMatrix(orientation));
+    wheelGroundHeights = {0.0f, 0.0f, 0.0f, 0.0f};
+}
+
+void RetailVehicle::checkDestination() {
+    // LevelObject::canGoToPoint0x317fb5 reads this vehicle's GetPosition, its
+    // Box2DUserInfo owner identity and its PhysicAttributes index; both outputs
+    // start at zero (vector3d default construction).
+    const Point position = getPosition();
+    ownerState.positionZCm = position[2];
+    const RetailSteeringActor actor{ownerState, b2Vec2(position[0], position[1]), attributes().index()};
+    RetailSteeringPoint hit{0.0f, 0.0f, 0.0f}, adjusted{0.0f, 0.0f, 0.0f};
+    if (retailCanGoToPoint(physicsWorld, actor, {destination[0], destination[1], destination[2]}, hit, adjusted)) {
+        destinationReachable = true;
+        adjustedDestination = destination;
+    } else {
+        destinationReachable = false;
+        adjustedDestination = {adjusted.x, adjusted.y, adjusted.z};
+    }
+}
+
+void RetailVehicle::wait(std::int32_t seconds) {
+    waitDuration = seconds * 1000;
+    vehicleState.waitElapsed = 0;
+    flags344 = (flags344 & ~0x680u) | 0x900u;
+}
+
+void RetailVehicle::freeze() { flags344 = (flags344 & ~0x700u) | 0x880u; }
+
+void RetailVehicle::flee(const Point &point) {
+    destination = point;
+    flags344 = (flags344 & ~0x580u) | 0xa00u;
+}
+
+void RetailVehicle::driveToLocation(const Point &point, bool flag) {
+    destination = point;
+    driveToLocationFlag = flag;
+    flags344 = (flags344 & ~0x380u) | 0xc00u;
+}
+
+void RetailVehicle::clearOnAlert() {
+    stopSiren();
+    cleanupTargetDetection();
+    target140 = nullptr;
+    flags344 &= ~0x47000u;
+}
+
+void RetailVehicle::playSiren() {
+    const std::int32_t channel = host.playSound(241, true, false);
+    sirenChannel = channel;
+    if (channel >= 0)
+        flags344 |= 1u << 27;
+}
+
+void RetailVehicle::stopSiren() {
+    if (flags344 & (1u << 27)) {
+        host.stopSoundChannel(241, sirenChannel, 1000);
+        flags344 &= ~(1u << 27);
+    }
+}
+
+void RetailVehicle::loopPathToFollow(bool loop) {
+    if (loop)
+        flags344 |= 0x04000000u;
+    else
+        flags344 &= ~0x04000000u;
+}
+
+void RetailVehicle::setPathToFollow(const RetailNpcPath *value) {
+    currentWaypoint = 0;
+    path = value;
+    loopPathToFollow(false);
+}
+
+bool RetailVehicle::isDrivenByPlayer() {
+    const RetailLevelObject *car = host.playerUnknown312();
+    if (!car)
+        car = host.playerMoveTarget();
+    if (car != this)
+        return false;
+    return host.playerUnknown372();
+}
+
+void RetailVehicle::pursuitDestination() {
+    if (flags344 & 0x100000u) {
+        const Point target = target140->getPosition();
+        const Point front = getFront();
+        float resultX, productY;
+        if ((host.randomizerRand() & 1) == 0) {
+            resultX = target[0] + front[1] * 200.0f;
+            productY = front[0] * 200.0f;
+        } else {
+            resultX = target[0] + front[1] * -200.0f;
+            productY = front[0] * -200.0f;
+        }
+        destination = {resultX, productY + target[1], target[2]};
+    } else if (flags344 & 0x200000u) {
+        const Point target = target140->getPosition();
+        destination = addOriginal(target, scaleOriginal(getFront(), 300.0f));
+    } else {
+        destination = target140->getPosition();
+    }
+}
+
+void RetailVehicle::processAIFlags() {
+    if (!(flags344 & 0x800u))
+        return;
+    // Every raise dispatches synchronously to the AI controllers, which may
+    // change flags344, the AI target or the destination: all reads are live.
+    if (flags344 & 0x08000000u)
+        host.setSoundSourcePosition(241, sirenChannel, getPosition());
+    if (flags344 & 0x80u) {
+        if (unknown132 == 1) {
+            brake(1.0f);
+        } else {
+            stop();
+            host.raiseVehicleEvent(*this, 23);
+        }
+        return;
+    }
+    if ((flags344 & 0x2000u) && target140) {
+        const Point offset = subOriginal(target140->getPosition(), getPosition());
+        const float distanceSQ = dotOriginal(offset, offset);
+        Point visible{0.0f, 0.0f, 0.0f};
+        if (distanceSQ < 9000000.0f && host.canSeeLevelObject(*this, *target140, visible)) {
+            if (!(flags344 & 0x4000u)) {
+                flags344 |= 0x4000u;
+                host.raiseVehicleEvent(*this, 18);
+                if (unknown240 == 3 && !(flags344 & 0x08000000u) && !isDrivenByPlayer())
+                    playSiren();
+            }
+            pursuitDestination();
+            if (distanceSQ < 2250000.0f && !(flags344 & 0x40000u) && host.objectSpeed(*target140) < 10.0f) {
+                flags344 |= 0x40000u;
+                host.raiseVehicleEvent(*this, 24);
+            } else if (flags344 & 0x40000u) {
+                flags344 &= ~0x40000u;
+                host.raiseVehicleEvent(*this, 25);
+            }
+        } else if (flags344 & 0x4000u) {
+            cleanupTargetDetection();
+            if (flags344 & 0x40000u) {
+                flags344 &= ~0x40000u;
+                host.raiseVehicleEvent(*this, 25);
+            }
+        }
+    }
+    Point direction{0.0f, 0.0f, 0.0f};
+    if (target140 && !target140->sceneNode())
+        target140 = nullptr;
+    auto &st = vehicleState;
+    if ((((flags344 & 0x5000u) == 0x5000u) || (flags344 & 0x400000u)) && target140) {
+        if (flags344 & 0x400000u)
+            pursuitDestination();
+        if (flags344 & 0x80000u) {
+            flags344 |= 8u;
+            st.brakeAmount = 1.0f;
+        } else {
+            accelerate(1.0f);
+        }
+        direction = subOriginal(destination, getPosition());
+        (void)lengthOriginal(direction);
+        if (dotOriginal(direction, direction) < 2250000.0f && host.objectSpeed(*target140) < 30.0f)
+            host.raiseVehicleEvent(*this, 24);
+    } else if (flags344 & 0x100u) {
+        stop();
+        if (static_cast<std::uint32_t>(st.waitElapsed) >= static_cast<std::uint32_t>(waitDuration)) {
+            flags344 &= ~0x100u;
+            host.raiseVehicleEvent(*this, 5);
+        }
+    } else {
+        direction = subOriginal(destination, getPosition());
+        const float distance = lengthOriginal(direction);
+        const auto cruise = [&] {
+            if (flags344 & 0x400u)
+                accelerate(0.5f);
+            else if (flags344 & 0x200u)
+                accelerate(1.0f);
+        };
+        if (attributes().infoFlag84(0) && unknown240 == 0) {
+            if (speed > 0.0f) {
+                if (distance < 500.0f) {
+                    host.raiseVehicleEvent(*this, 1);
+                    path = nullptr;
+                    brake(1.0f);
+                } else if (distance < 1000.0f) {
+                    brake((distance - 600.0f) / -400.0f + 1.0f);
+                } else {
+                    cruise();
+                }
+            } else {
+                cruise();
+                if (distance < 500.0f) {
+                    host.raiseVehicleEvent(*this, 1);
+                    path = nullptr;
+                    brake(1.0f);
+                }
+                attributes().setInfoFlag84(0, false);
+            }
+        } else if (!(flags344 & 0x80000u)) {
+            if (flags344 & 0x1000u)
+                accelerate(1.0f);
+            else
+                cruise();
+            if (distance < 500.0f) {
+                host.raiseVehicleEvent(*this, 1);
+                if (driveToLocationFlag) {
+                    path = nullptr;
+                    brake(1.0f);
+                }
+            }
+        }
+        if (contactRecord.sensorContactCount && !(flags344 & 0x1000u) && !(flags344 & 0x10000000u)) {
+            brake(1.0f);
+        } else if (flags344 & 0x80000u) {
+            flags344 |= 8u;
+            st.brakeAmount = 1.0f;
+        }
+    }
+    Point steering = direction;
+    rotateXYBy(steering, 90.0, {0.0f, 0.0f, 0.0f});
+    const float side = dotOriginal(steering, getFront());
+    const Point adjusted = adjustedDestination;
+    const Point displacement = subOriginal(adjusted, getPosition());
+    const float cosine = dotOriginal(displacement, negateOriginal(getFront())) /
+                         (lengthOriginal(displacement) * -lengthOriginal(getFront()));
+    float angle = std::acos(clampOriginal(cosine, -1.0f, 1.0f));
+    if (static_cast<double>(dotOriginal(displacement, displacement)) < 0.1)
+        angle = 0.0f;
+    if (flags344 & 0x80000u) {
+        if (side > 0.0f)
+            turn(false, 1.0f);
+        else
+            turn(true, 1.0f);
+        const Point f = getFront();
+        const auto &impact = st.impactFront;
+        if (((impact[0] * f[0] + impact[1] * f[1]) + impact[2] * f[2]) < 0.0f || angle < 0.2f)
+            flags344 &= ~0x80000u;
+    } else if (!(flags344 & 2u)) {
+        const float amount = angle > 1.5707963705062866f ? 1.0f : angle / 1.5707963705062866f;
+        if (side < 0.0f)
+            turn(false, amount);
+        else
+            turn(true, amount);
+    }
 }

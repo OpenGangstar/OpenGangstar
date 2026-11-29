@@ -357,13 +357,21 @@ struct VehicleHost final : RetailVehicleHost {
     std::int32_t carSoundMode(RetailVehicle &) override { unreached("RetailVehicleHost::carSoundMode"); }
     void stopCarSounds(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::stopCarSounds"); }
     void updateCarSounds(RetailVehicle &, float enginePitchSpeed, std::uint32_t gear) override { TEARDOWN("RetailVehicleHost::updateCarSounds"); }
-    void stopSiren(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::stopSiren"); }
-    void checkDestination(RetailVehicle &) override { unreached("RetailVehicleHost::checkDestination"); }
-    void processAIFlags(RetailVehicle &) override { unreached("RetailVehicleHost::processAIFlags"); }
+    // OG-142 host surface (step / _processAIFlags / siren callees); not reached by world load.
+    void raiseVehicleEvent(RetailVehicle &, std::int32_t) override { unreached("RetailVehicleHost::raiseVehicleEvent"); }
+    void setNodePosition(RetailVehicle &, RetailVehicleNode, const RetailVehiclePoint &) override { unreached("RetailVehicleHost::setNodePosition"); }
+    void setNodeRotation(RetailVehicle &, RetailVehicleNode, const RetailSceneQuaternion &) override { unreached("RetailVehicleHost::setNodeRotation"); }
+    void updateTireTrail(RetailVehicle &, std::size_t, std::uint8_t, const RetailVehiclePoint &) override { unreached("RetailVehicleHost::updateTireTrail"); }
+    void stopSoundChannel(std::int32_t, std::int32_t, std::int32_t) override { TEARDOWN("RetailVehicleHost::stopSoundChannel"); }
+    void setSoundSourcePosition(std::int32_t, std::int32_t, const RetailVehiclePoint &) override { unreached("RetailVehicleHost::setSoundSourcePosition"); }
+    bool canSeeLevelObject(RetailVehicle &, RetailLevelObject &, RetailVehiclePoint &) override { unreached("RetailVehicleHost::canSeeLevelObject"); }
+    float objectSpeed(RetailLevelObject &) override { unreached("RetailVehicleHost::objectSpeed"); }
+    std::int32_t randomizerRand() override { unreached("RetailVehicleHost::randomizerRand"); }
+    const RetailLevelObject *playerUnknown312() override { unreached("RetailVehicleHost::playerUnknown312"); }
+    bool playerUnknown372() override { unreached("RetailVehicleHost::playerUnknown372"); }
     std::uint32_t realTime() override { unreached("RetailVehicleHost::realTime"); }
     void killPlayer() override { unreached("RetailVehicleHost::killPlayer"); }
     void vehicleDestroyed(RetailVehicle &) override { TEARDOWN("RetailVehicleHost::vehicleDestroyed"); }
-    void targetDetectionEnded(RetailVehicle &) override { unreached("RetailVehicleHost::targetDetectionEnded"); }
     void displayOnMinimap(RetailVehicle &, bool, bool) override { TEARDOWN("RetailVehicleHost::displayOnMinimap"); }
     void taggedKilled() override { unreached("RetailVehicleHost::taggedKilled"); }
     void recordVehicleSpeed(std::int32_t) override { unreached("RetailVehicleHost::recordVehicleSpeed"); }

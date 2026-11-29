@@ -149,6 +149,53 @@ class RetailAiVehicle {
     virtual void stopSiren() = 0;                          // Vehicle::stopSiren0x308171
 };
 
+// ---- OG-142: binding of the canonical RetailVehicle (OG-108/109/142) as the
+// vehicle controllers drive it. wait, freeze, flee, driveToLocation,
+// clearOnAlert, stopSiren, the path accessors and the +140/+188/+240/+344/
+// +776/+780 fields are the vehicle's own ported state. The unported callees
+// stay required.
+class RetailVehicle;
+class RetailAiVehicleBindingHost {
+  public:
+    virtual ~RetailAiVehicleBindingHost() = default;
+    // Vehicle+696 (the driver Character) as the controllers' NPC; NULL when none.
+    virtual RetailAiNpc *driverNpc(RetailVehicle &) = 0;
+    virtual void setDriver(RetailVehicle &, RetailAiNpc *) = 0; // Vehicle::setDriver0x308e49
+    // getPhysicAttributes()(+24)->GetNextRandomPos0x31cf75(a, b, position).
+    virtual RetailAiPoint nextRandomPos(RetailVehicle &, std::int32_t, std::int32_t, const RetailAiPoint &) = 0;
+};
+
+class RetailAiVehicleBinding final : public RetailAiVehicle {
+  public:
+    RetailAiVehicleBinding(RetailVehicle &, RetailAiVehicleBindingHost &);
+    RetailVehicle &vehicleObject() const { return vehicle; }
+    RetailAiObject object() override;
+    std::int32_t kind240() override;
+    std::uint32_t &flags344() override;
+    RetailAiObject aiTarget() override;
+    void setAiTarget(RetailAiObject) override;
+    float unknown188() override;
+    float unknown780Value() override;
+    void setAiSpeed(float) override;
+    RetailAiNpc *driver() override;
+    void setDriver(RetailAiNpc *) override;
+    RetailAiPoint position() override;
+    RetailAiPoint nextRandomPos(std::int32_t a, std::int32_t b, const RetailAiPoint &) override;
+    const RetailNpcPath *pathToFollow() override;
+    void setCurrentWaypoint(std::int32_t) override;
+    bool isLoopingOnPathToFollow() override;
+    void wait(std::int32_t) override;
+    void freeze() override;
+    void driveToLocation(const RetailAiPoint &, bool) override;
+    void flee(const RetailAiPoint &) override;
+    void clearOnAlert() override;
+    void stopSiren() override;
+
+  private:
+    RetailVehicle &vehicle;
+    RetailAiVehicleBindingHost &host;
+};
+
 // ---- Owners outside the AI units, resolved at each original call site.
 class RetailAiWorld {
   public:

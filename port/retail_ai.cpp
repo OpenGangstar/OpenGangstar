@@ -1,6 +1,7 @@
 // Native port of the retail AI controllers (OG-113). See retail_ai.h and AI.md.
 #include "retail_ai.h"
 
+#include "retail_vehicle.h"
 #include "retail_weapon.h"
 
 #include <cmath>
@@ -1066,3 +1067,34 @@ void RetailAiBoundNpcHost::attackTarget(RetailNpc &npc, const std::shared_ptr<Re
 void RetailAiBoundNpcHost::triggerCombatSFX(std::int32_t type) { retailNpcTriggerCombatSFX(aiGlobals, sfx, type); }
 
 void RetailAiBoundNpcHost::removeAI(RetailNpc &npc) { aiManager.removeAI(aiBinding(npc)); }
+
+// ---------------------------------------------------------------- OG-142 vehicle binding
+RetailAiVehicleBinding::RetailAiVehicleBinding(RetailVehicle &value, RetailAiVehicleBindingHost &owner)
+    : vehicle(value), host(owner)
+{
+}
+
+RetailAiObject RetailAiVehicleBinding::object() { return &vehicle; }
+std::int32_t RetailAiVehicleBinding::kind240() { return vehicle.kind240(); }
+std::uint32_t &RetailAiVehicleBinding::flags344() { return vehicle.aiFlags(); }
+RetailAiObject RetailAiVehicleBinding::aiTarget() { return vehicle.aiTarget(); }
+void RetailAiVehicleBinding::setAiTarget(RetailAiObject target) { vehicle.setAiTarget(target); }
+float RetailAiVehicleBinding::unknown188() { return vehicle.unknown188(); }
+float RetailAiVehicleBinding::unknown780Value() { return vehicle.unknown780(); }
+void RetailAiVehicleBinding::setAiSpeed(float value) { vehicle.setAiSpeed(value); }
+RetailAiNpc *RetailAiVehicleBinding::driver() { return host.driverNpc(vehicle); }
+void RetailAiVehicleBinding::setDriver(RetailAiNpc *npc) { host.setDriver(vehicle, npc); }
+RetailAiPoint RetailAiVehicleBinding::position() { return vehicle.getPosition(); } // vt+0x30 LevelObject::GetPosition
+RetailAiPoint RetailAiVehicleBinding::nextRandomPos(std::int32_t a, std::int32_t b, const RetailAiPoint &from)
+{
+    return host.nextRandomPos(vehicle, a, b, from);
+}
+const RetailNpcPath *RetailAiVehicleBinding::pathToFollow() { return vehicle.pathToFollow(); }
+void RetailAiVehicleBinding::setCurrentWaypoint(std::int32_t value) { vehicle.setCurrentWaypoint(value); }
+bool RetailAiVehicleBinding::isLoopingOnPathToFollow() { return vehicle.isLoopingOnPathToFollow(); }
+void RetailAiVehicleBinding::wait(std::int32_t seconds) { vehicle.wait(seconds); }
+void RetailAiVehicleBinding::freeze() { vehicle.freeze(); }
+void RetailAiVehicleBinding::driveToLocation(const RetailAiPoint &point, bool flag) { vehicle.driveToLocation(point, flag); }
+void RetailAiVehicleBinding::flee(const RetailAiPoint &point) { vehicle.flee(point); }
+void RetailAiVehicleBinding::clearOnAlert() { vehicle.clearOnAlert(); }
+void RetailAiVehicleBinding::stopSiren() { vehicle.stopSiren(); }
