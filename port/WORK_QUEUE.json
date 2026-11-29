@@ -24,13 +24,15 @@
     },
     {
       "slot": 2,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-165 review",
+      "status": "IN_PROGRESS",
+      "baseline": "b194c96"
     },
     {
       "slot": 3,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-169",
+      "status": "IN_PROGRESS",
+      "baseline": "b194c96"
     },
     {
       "slot": 4,
@@ -6355,7 +6357,8 @@
       ],
       "blockers": [],
       "baseline": "3afb561",
-      "status": "IN_PROGRESS"
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-162/ (pursuit self-test logs, integ/). Integrated over b194c96: 117/117 Release+Debug, smoke exit 0; smoke gains the expected unbound EventManager::attach 0x354a01 x3 line. Exposed Continue-path van regression -> OG-174."
     },
     {
       "id": "OG-163",

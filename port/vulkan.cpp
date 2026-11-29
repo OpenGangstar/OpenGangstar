@@ -502,6 +502,8 @@ struct CityRender {
     CityRender& operator=(const CityRender&) = delete;
     ~CityRender()
     {
+        // OG-162: the world unload's WantedLevelManager::clean 0x342ad5 (detach 22/16/19).
+        if (wantedHost) wanted.manager().clean(*wantedHost);
         auto& vk = context;
         VK_CALL(vkDeviceWaitIdle)(vk.device);
         if (probe.timestamps) VK_CALL(vkDestroyQueryPool)(vk.device, probe.timestamps, nullptr);
@@ -647,7 +649,13 @@ struct CityRender {
     std::vector<CitySpawnMesh> spawnMeshes;
     std::vector<std::optional<SpawnPose>> spawnPoses;
     RetailWantedState wanted;
-    RetailWantedBlink wantedBlink;
+    // OG-162: the production RetailWantedHost of `wanted` (CityWantedHost) and CHudManager +164
+    // WantedMeter(huds.bsprite, 1) (retail_hud.h), whose STAR_01..05 / EMPTY frames are drawn with
+    // the wantedStars textures.
+    std::unique_ptr<RetailWantedHost> wantedHost;
+    std::optional<RetailHudWantedMeter> wantedMeter;
+    std::array<int32_t, 5> wantedStarFrames{-1, -1, -1, -1, -1};
+    int32_t wantedEmptyFrame = -1;
     bool vanEnteredForEscape = false, vanEscapeCleared = false;
     double vanProtectionMs = 0;
     std::optional<RetailScriptExecution> vanAcquisitionScript, vanDriveScript, vanReentryScript;
@@ -1735,6 +1743,27 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         if (!file) throw std::runtime_error("Missing retail HUD sprite.");
         city.hudSprite = readRetailSprite(*file);
         const auto& sprite = *city.hudSprite;
+        // OG-162: CHudManager +164 WantedMeter(sprite, 1), shown with the walking HUD at world
+        // entry. Its stars paint the STAR_0n frames (wantedStars) and, blinking, the EMPTY frame.
+        city.wantedMeter.emplace(sprite, retailHudComponent(hudWanted).args[0]);
+        city.wantedMeter->show();
+        const auto frameNamed = [&](const std::string& name) {
+            const auto found = std::find_if(sprite.frames.begin(), sprite.frames.end(),
+                                            [&](const RetailSpriteFrame& frame) { return frame.name == name; });
+            if (found == sprite.frames.end()) throw std::runtime_error("Missing retail HUD frame " + name + ".");
+            return static_cast<int32_t>(found - sprite.frames.begin());
+        };
+        for (size_t i = 0; i < city.wantedStarFrames.size(); ++i)
+            city.wantedStarFrames[i] = frameNamed("STAR_0" + std::to_string(i + 1));
+        city.wantedEmptyFrame = frameNamed("EMPTY");
+        {
+            // EMPTY paints one 1x1 module; it is drawn as nothing only while that module is clear.
+            Image empty{8, 8, std::vector<uint32_t>(64)};
+            paintRetailSpriteDraws(sprite, loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true),
+                                   composeRetailSpriteFrame(sprite, static_cast<size_t>(city.wantedEmptyFrame)), empty);
+            if (std::any_of(empty.bgra.begin(), empty.bgra.end(), [](uint32_t pixel) { return pixel >> 24; }))
+                throw std::runtime_error("The retail EMPTY HUD frame paints visible pixels.");
+        }
         const auto& message = sprite.animations.at(size_t(city.hudMessage.messageAnimation));
         const auto& closing = sprite.animations.at(size_t(city.hudMessage.defaultAnimation));
         if (message.name != "OBJECTIVE" || closing.name != "OBJECTIVE_END")
@@ -2933,6 +2962,82 @@ bool cityInCinematic(const CityRender& city)
     return city.startup.has_value() || city.payphoneCinematic.has_value() || city.postFightCinematic.has_value();
 }
 
+// OG-162: the WantedLevelManager callees (RetailWantedHost) over the production state. A callee
+// without a production backend is counted in CityRender::missionUnboundCalls (WANTED.md,
+// "Production binding").
+class CityWantedHost final : public RetailWantedHost {
+public:
+    explicit CityWantedHost(CityRender& owner) : city(owner) {}
+
+    // EventManager::raise 0x35494d / attach 0x354a01 / detach: production has no EventManager.
+    // Nothing receives EvWantedLevelChanged/EvWantedEscaped; the native cops read
+    // WantedLevelManager +8 (city.wanted.level()) directly in updateCitySpawns.
+    void raise(int32_t eventId) override
+    {
+        unbound(eventId == retailWantedEvLevelChanged ? "EventManager::raise 0x35494d (EvWantedLevelChanged 23)"
+                                                      : "EventManager::raise 0x35494d (EvWantedEscaped 24)");
+    }
+    void attach(int32_t) override { unbound("EventManager::attach 0x354a01 (WantedLevelManager 22/16/19)"); }
+    void detach(int32_t) override { unbound("EventManager::detach (WantedLevelManager 22/16/19)"); }
+    // CHudManager +164 WantedMeter: CityRender::wantedMeter.
+    void meterSetWantedLevel(uint32_t level) override { meter().setWantedLevel(level); }
+    void meterResetTimer() override { meter().resetTimer(); }
+    void meterSetTimer(uint32_t timer) override { meter().timer = timer; }
+    // ScriptManager::isInCinematic 0x33d04d: cityInCinematic, as CityMissionHost::inCinematic.
+    bool inCinematic() override { return cityInCinematic(city); }
+    // ScriptManager +78: ScriptManager::ScriptManager stores true and the recovered source has no
+    // other writer; the production RetailMissionHooks::tutorialsEnabled sites answer the same.
+    bool scriptTutorialsArmed() override { return true; }
+    // MenuManager::setTutorialIds 0x2e3e8d and pushState<GSBlockingTutorial>: production has no
+    // in-game MenuManager tutorial state.
+    void showWantedTutorial(int32_t, int32_t) override
+    {
+        unbound("MenuManager::setTutorialIds 0x2e3e8d (0x3080, 0x3081) + pushState<GSBlockingTutorial>");
+    }
+    // PlayerTest +428 (+0x1ac, the context): production has no PlayerTest/RetailPlayerObject. Its
+    // one context is 0: saveOpeningCheckpoint stores save.context = 0 and every production Script
+    // VM execute passes playerContext 0.
+    int32_t playerContextWord() override { return 0; }
+    // AchievementManager::recordWantedLevel 0x345989: s_stats[26] = value; updateStat(26).
+    void recordWantedLevel(int32_t level) override
+    {
+        if (city.achievements) city.achievements->setStat(26, level);
+    }
+    // AchievementManager::recordBadgesEscaped 0x345a59: incrementStat(22, count), which is
+    // s_stats[22] += count; updateStat(22).
+    void recordBadgesEscaped(int32_t count) override
+    {
+        if (city.achievements)
+            city.achievements->setStat(22, static_cast<int32_t>(static_cast<uint32_t>(city.achievements->stat(22)) +
+                                                                static_cast<uint32_t>(count)));
+    }
+    // The original printf of each cop count change, to the console.
+    void copCountMessage(int32_t kind, int32_t count) override
+    {
+        static constexpr std::array<const char*, 4> messages{
+            " cops: +1 foot cop\n", " cops: -1 foot cop\n", " cops: +1 cop car\n", " cops: -1 cop car\n"};
+        std::cout << count << messages.at(static_cast<size_t>(kind)) << std::flush;
+    }
+
+private:
+    RetailHudWantedMeter& meter()
+    {
+        if (!city.wantedMeter) throw std::logic_error("WantedLevelManager reached CHudManager +164 before the HUD was loaded.");
+        return *city.wantedMeter;
+    }
+    void unbound(const char* callee) { ++city.missionUnboundCalls[callee]; }
+    CityRender& city;
+};
+
+// OG-162: the WantedLevelManager singleton's first use at world load (WORLD_LOAD.md step 12): bind
+// the production host to CityRender::wanted, then the constructor's attach(22/16/19).
+void bindCityWanted(CityRender& city)
+{
+    city.wantedHost = std::make_unique<CityWantedHost>(city);
+    city.wanted.bindHost(city.wantedHost.get());
+    city.wanted.manager().construct(*city.wantedHost);
+}
+
 void cityMissionAudio(CityRender& city, const std::function<void(RetailAudio&)>& call)
 {
     if (!city.audio) return;
@@ -3004,9 +3109,9 @@ public:
         city.scriptInCutscene = false;
         city.hudVisible = true;
     }
-    // WantedLevelManager::resetWantedLevel 0x342f7d: level (+8) 0, which RetailWantedState::setLevel(0)
-    // stores with its phase inactive.
-    void resetWantedLevel() override { city.wanted.setLevel(0); }
+    // WantedLevelManager::resetWantedLevel 0x342f7d (OG-162): +76 and +8/+16/+20 cleared,
+    // WantedMeter::resetTimer and setWantedLevel(0), _processWantedLevel, then +12 = 0.
+    void resetWantedLevel() override { city.wanted.resetWantedLevel(); }
     // ScriptManager::checkScreenPress 0x33f4c9: isRegionPressed(whole screen), then touch->clear():
     // the production press of this frame, taken by the first game update that asks.
     bool screenPressed() override { return std::exchange(city.missionScreenPressed, false); }
@@ -3237,6 +3342,8 @@ void bindMissionLifecycle(CityRender& city, RetailMissionHooks& hooks)
     hooks.mission = &city.mission;
     hooks.missionHost = city.missionHost.get();
     hooks.conditions = &city.playback.missionConditions;
+    // OG-162: the Script VM's WantedLevelManager calls reach the one manager at every site.
+    hooks.wanted = &city.wanted;
 }
 
 // OG-149: the route's MissionClearConditions and the production resets that delete the running
@@ -3310,7 +3417,16 @@ void updateCityHud(CityRender& city, double deltaMs)
     const double step = 1000.0 / city.retailFrameRate;
     city.hudMessageStepMs += std::clamp(deltaMs, 0., 250.);
     std::vector<RetailHudText> texts;
+    // OG-162: CHudManager::show/hide (CityRender::hudVisible) show and hide the +164 WantedMeter
+    // with the active IHud (CWalkingHud and CDrivingHud both include it, flag bit 14).
+    if (city.wantedMeter) {
+        if (city.hudVisible) city.wantedMeter->show();
+        else city.wantedMeter->hide();
+    }
     for (; city.hudMessageStepMs >= step; city.hudMessageStepMs -= step) {
+        // OG-162: CHudManager::update runs WantedMeter::update(double) 0x32c851 before message172
+        // (regUpdatableComponents order); it reads WantedLevelManager +72.
+        if (city.wantedMeter) city.wantedMeter->update(*city.hudSprite, city.wanted.manager().copCount);
         // Message::update clears the message while ScriptManager::isInCinematic.
         city.hudMessage.update(*city.hudSprite, step, cityInCinematic(city), texts);
         if (city.rewardHost) city.reward.update(*city.rewardHost, step);
@@ -3657,7 +3773,9 @@ public:
     }
     void cameraGoToSide(bool left) override { cityCameraGoToSide(city.camera, cityCameraScene(city), left); }
     void setTouchScreenInputs(bool enabled) override { city.camera.manager.setTouchScreenInputs(enabled); }
-    void raisePlayerEvent(int32_t) override {}   // no native EvPlayer receiver exists
+    // EventManager::raise(EvPlayer(id)) 0x35494d. OG-162: its one production receiver is the
+    // WantedLevelManager (attached to 22), whose onEvent 0x343141 reads the +8 state.
+    void raisePlayerEvent(int32_t id) override { city.wanted.onEvent({retailWantedEvPlayer, id, 0}); }
     void playSound(int32_t sound, bool loop) override
     {
         // SoundManager::playEx with +140 set is RetailAudio::play (AUDIO.md).
@@ -4386,6 +4504,9 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
             if (policeContact(slot, origin)) ++pursuers;
             return true;
         });
+    // OG-162: the native cops' EvNPC 16 (category 3) 18/19 events reach onEvent (setPursuers), then
+    // WantedLevelManager::update once per GS3DStuff frame: presentCity calls this after
+    // CameraManager::update (stepCityCamera) and before updateVisibility, the GS3DStuff order.
     city.wanted.setPursuers(pursuers);
     city.wanted.update(elapsedMs);
 }
@@ -5734,10 +5855,23 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         drawStatusGauge(lifeGauge, city.playback.playerHealth, CityPlayback::playerMaxHealth, city.healthBlink.hideFill);
         if (city.playback.playerArmor > 0 && !(vehicle && vehicle->occupied))
             drawStatusGauge(armorGauge, city.playback.playerArmor, CityPlayback::playerMaxArmor, false);
-        if (city.wantedBlink.visible())
-            for (size_t i = 0; i < static_cast<size_t>(city.wanted.level()); ++i)
+        // OG-162: WantedMeter::draw2d 0x32c7fd over WantedLevelManager +8: one PaintFrame per star
+        // AnimObject, each a STAR_0n frame (its wantedStars texture) or the empty blink frame.
+        if (city.wantedMeter) {
+            RetailHudDrawList stars;
+            city.wantedMeter->draw2d(*city.hudSprite, city.wanted.level(), stars);
+            for (const auto& command : stars) {
+                if (command.op != RetailHudCommand::Op::paintFrame || command.x || command.y || command.flags)
+                    throw std::logic_error("WantedMeter issued an unexpected HUD command.");
+                if (command.frame == city.wantedEmptyFrame) continue;
+                const auto star = std::find(city.wantedStarFrames.begin(), city.wantedStarFrames.end(), command.frame);
+                if (star == city.wantedStarFrames.end())
+                    throw std::logic_error("WantedMeter painted a frame outside STAR_01..05.");
+                const auto i = static_cast<size_t>(star - city.wantedStarFrames.begin());
                 if (city.wantedStars[i].descriptor)
                     overlay(city.wantedStars[i].descriptor, screen, city.wantedStarVertices[i], 6);
+            }
+        }
         if (city.spyGauge && city.spyWidth) {
             for (size_t i = 0; i < city.spyLayers.size() - 1; ++i)
                 overlay(city.spyLayers[i].descriptor, screen, city.spyVertices[i], 6);
@@ -6282,7 +6416,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->vanDriveLeg = 0;
                         cityRender->vanPoliceWaitScript.reset();
                         cityRender->vanPoliceEscapeScript.reset();
-                        cityRender->wanted = {};
+                        {
+                            // OG-162: the native retry reset keeps the production host binding and
+                            // the static WantedLevelManager::s_bTutoWantedLevel.
+                            const bool tutorialShown = cityRender->wanted.manager().tutorialShown;
+                            cityRender->wanted = {};
+                            cityRender->wanted.bindHost(cityRender->wantedHost.get());
+                            cityRender->wanted.manager().tutorialShown = tutorialShown;
+                        }
                         cityRender->vanReentryScript.reset();
                         cityRender->vanProtectionScript.reset();
                         cityRender->vanHandshakeScript.reset();
@@ -6754,8 +6895,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->vanAcquisitionScript.emplace(std::move(program)).unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanPoliceReveal) {
                         const auto& route = *handoff.nextCheckpoint;
+                        // OG-162: _processWantedLevel's recordWantedLevel stores achievement stat 26.
                         cityRender->wanted.setLevel(*route.vanPoliceWantedLevel);
-                        if (cityRender->achievements) cityRender->achievements->setStat(26, cityRender->wanted.level());
                         cityRender->vanEnteredForEscape = cityRender->vanEscapeCleared = false;
                         playback.nextMissionVehicleAcquired = false;
                         CityScriptProgram program(1);
@@ -7755,7 +7896,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
                     RetailMissionHooks mission;
                     bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
-                    mission.wantedLevel = [&] { return cityRender->wanted.level(); };
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     mission.showObjective = [&](uint32_t id) {
                         if (id == route.vanEscapeClearedObjectiveId) cityRender->vanEscapeCleared = true;
@@ -8145,7 +8285,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             }
             if (cityRender->payphoneGameplayMs && !cityRender->postFightCinematic) {
                 cityRender->healthBlink.update(playback.playerHealth, delta);
-                cityRender->wantedBlink.update(cityRender->wanted.beingPursued());
             }
             updateCityHud(*cityRender, delta);
             presentCity(*cityRender, info.imageExtent, nullptr, static_cast<uint32_t>(std::clamp(delta, 0., 250.)));
@@ -8194,6 +8333,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } catch (const std::runtime_error& error) {
                         std::cerr << "Could not load retail achievements. " << error.what() << '\n';
                     }
+                    bindCityWanted(*render);
                     render->startup.emplace(loadCityScriptProgram(*assets), opening.startupScript);
                     render->scriptObjects.emplace(buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(*assets)));
                     render->retailFrameRate = retailFrameRate;
@@ -8328,7 +8468,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     std::optional<RetailStatusHud> statusHud;
                     if (opening.payphone) {
                         statusHud = loadRetailStatusHud(*assets);
-                        render->wantedBlink = statusHud->wantedBlink;
                         for (size_t i = 0; i < statusHud->gauges.size(); ++i) {
                             const auto& source = statusHud->gauges[i];
                             auto& gauge = render->statusGauges[i];

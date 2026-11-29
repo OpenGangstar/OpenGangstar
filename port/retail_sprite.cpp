@@ -174,6 +174,7 @@ RetailStatusHud loadRetailStatusHud(FileSystemBase& assets)
     constexpr std::array spyNames{"SPY_GAUGE_BG", "SPY_GAUGE", "SPY_GAUGE_ICON", "SPY_GAUGE_INDICATOR"};
     for (size_t i = 0; i < spyNames.size(); ++i) loadGaugeLayer(spyNames[i], hud.spyLayers[i]);
     constexpr std::array starNames{"STAR_01", "STAR_02", "STAR_03", "STAR_04", "STAR_05"};
+    std::array<uint16_t, 2> starDurations{};
     for (size_t i = 0; i < starNames.size(); ++i) {
         loadGaugeLayer(starNames[i], hud.wantedStars[i]);
         // WantedMeter uses the next five animations when no police are in pursuit.
@@ -188,8 +189,8 @@ RetailStatusHud loadRetailStatusHud(FileSystemBase& assets)
             durations[j] = uint16_t(step.parameters[0]) | (uint16_t(step.parameters[1]) << 8);
             if (!durations[j]) throw std::runtime_error("Empty retail wanted star animation duration.");
         }
-        if (i == 0) hud.wantedBlink.frameDurations = durations;
-        else if (hud.wantedBlink.frameDurations != durations)
+        if (i == 0) starDurations = durations;
+        else if (starDurations != durations)
             throw std::runtime_error("Retail wanted star animations have different timings.");
     }
     // The default CHudManager cash widget uses LITTLEY digits and separators.
@@ -209,13 +210,6 @@ RetailStatusHud loadRetailStatusHud(FileSystemBase& assets)
         paintRetailSpriteDraws(sprite, atlas, composeRetailSpriteFrame(sprite, frameIndex), glyph);
     }
     return hud;
-}
-
-void RetailWantedBlink::update(bool beingPursued)
-{
-    const auto duration = 2u * (frameDurations[0] + frameDurations[1]);
-    // AnimObject advances by half a sprite frame per HUD update and restarts on animation changes.
-    halfFrame = beingPursued || !duration ? 0 : (halfFrame + 1) % duration;
 }
 
 std::string formatRetailCash(int32_t amount, RetailLanguage language)

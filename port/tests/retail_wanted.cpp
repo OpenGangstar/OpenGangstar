@@ -182,6 +182,53 @@ void wantedStateScripts()
     require(replayed >= 4, "too few RetailWantedState replays");
 }
 
+// OG-162: the production binding path. A RetailWantedState bound to an external host (bindHost)
+// replays every original script through its own entry points (onEvent, update, resetWantedLevel,
+// setLevel) and issues the original callee sequence to that host, never to `native`.
+void boundStateScripts()
+{
+    for (size_t si = 0; si < originalWantedScripts.size(); ++si) {
+        RetailWantedState state;
+        RecordingHost h;
+        state.bindHost(&h);
+        auto& m = state.manager();
+        const auto& steps = originalWantedScripts[si];
+        for (size_t i = 0; i < steps.size(); ++i) {
+            const auto& s = steps[i];
+            h.calls.clear();
+            switch (s.op) {
+            case ctor: m = {}; m.construct(state.host()); break;
+            case player: state.onEvent({retailWantedEvPlayer, s.a, 0}); break;
+            case npc: state.onEvent({retailWantedEvNpc, s.a, s.b}); break;
+            case vehicle: state.onEvent({retailWantedEvNpcVehicle, s.a, 0}); break;
+            case other: state.onEvent({s.a, s.b, 0}); break;
+            case update: state.update(double(s.a)); break;
+            case store: m.storeWantedLevel(); break;
+            case lockOp: m.lock(s.a); break;
+            case unlockOp: m.unlock(); break;
+            case restore: m.restoreWantedLevel(state.host()); break;
+            case reset: state.resetWantedLevel(); break;
+            case clean: m.clean(state.host()); break;
+            case set: state.setLevel(s.a); break;
+            case process: m.processWantedLevel(state.host()); break;
+            case raw: m.level = s.a; break;
+            case context: h.contextWord = s.a; break;
+            case tuto: m.tutorialShown = s.a != 0; break;
+            case cinematic: h.cinematicState = s.a != 0; break;
+            case armed: h.armedState = s.a != 0; break;
+            default: throw std::runtime_error("unknown op");
+            }
+            const auto w = "bound state " + where(si, i);
+            require(h.calls == s.calls, w + ": callee sequence differs");
+            require(state.level() == s.fields[0] && m.copCount == s.tail[0] && int32_t(h.meterLevel) == s.tail[6] &&
+                        int32_t(h.meterTimer) == s.tail[7],
+                    w + ": level, cops or WantedMeter differ");
+            require(state.native.raised.empty(), w + ": the native host was called");
+            ++checks;
+        }
+    }
+}
+
 void meterCases(const RetailSprite& sprite)
 {
     for (size_t ci = 0; ci < originalMeterCases.size(); ++ci) {
@@ -260,6 +307,7 @@ int wmain(int argc, wchar_t** argv)
     try {
         managerScripts();
         wantedStateScripts();
+        boundStateScripts();
         std::cout << "Original WantedLevelManager checks passed (" << checks << ").\n";
         std::filesystem::path assets;
         for (int i = 1; i + 1 < argc; ++i)

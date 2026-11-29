@@ -220,7 +220,7 @@ blinking stars). draw2d paints `stars[0..level)`. The original ctor/update/draw2
 over the real huds.bsprite, giving 8 cases, 464 frames and 956 PaintFrame commands
 (`tests/retail_wanted.cpp`). The composite session keeps the wanted level at 0, so the original meter
 draws nothing there. The composite test therefore drops the WantedMeter's old `external` entry as
-well.
+well. OG-162 binds the meter in production (below).
 
 ## Vulkan integration (vulkan.cpp, HUD code only)
 
@@ -268,6 +268,16 @@ well.
   the dialogArrow visible. After
   message172's clear it checks that slot 9 holds no message text: in that fixture slot 9 shows
   the active route objective.
+
+- **WantedMeter (OG-162).** `CityRender::wantedMeter` is the +164 `WantedMeter(huds, 1)`, built
+  with the huds sprite and shown with the walking HUD. `CityRender::hudVisible` (CHudManager
+  show/hide) shows and hides it. `WantedMeter::update` runs in the same retail HUD update loop as
+  Message, before it (regUpdatableComponents order), with WantedLevelManager +72. `presentCity`
+  draws `WantedMeter::draw2d(level)` where the stars were drawn before. Each command must be an
+  unflipped PaintFrame at (0, 0) of a STAR_01..05 frame (29..33), which is drawn as that star's
+  existing texture and placement, or of EMPTY (59), the blink frame. The load checks that EMPTY's
+  one 1x1 module paints no visible pixel, so EMPTY is drawn as nothing. `RetailWantedBlink` is
+  deleted; WANTED.md has the binding.
 
 Not replaced: the status gauges, the cash and the tutorial captions. Each of those is an
 approximation whose comparison is not exact:

@@ -122,6 +122,8 @@ public:
     // WantedLevelManager::update; true when the decay dropped the level.
     bool update(double deltaMs);
     void resetWantedLevel() { manager_.resetWantedLevel(host()); } // 0x342f7d
+    // OG-162: an EventManager delivery of EvPlayer (22), EvNPC (16) or EvNPCVehicle (19).
+    void onEvent(const RetailWantedEvent& event) { manager_.onEvent(event, host()); } // 0x343141
     int32_t level() const { return manager_.level; }
     bool beingPursued() const { return manager_.copCount > 0; }
     bool escaping() const { return manager_.blinking; }

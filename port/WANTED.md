@@ -76,6 +76,7 @@ data only. These scripts are scratch files and never a runtime dependency.
 | --- | --- | --- |
 | Manager scripts | 25 scripts, 834 steps: every EvPlayer state 0..9, the crime, assault and mixed ladders, context clear, foot/car cop counts, foreign categories and ids, pursuit-held decay, full decay from 5 at 1000 ms and 333 ms frames, decay at 0 (-1 clamp), crimes during decay, store/reset/lock/restore/unlock/clean, locked decay, out-of-range raw levels, the tutorial gate | `managerScripts`: each step's callee sequence (raise 23/24, attach/detach, tutorial, records, printf), fields +8..+79 (doubles bit-exact), s_bTuto, the meter level/timer and `copLimit()` |
 | RetailWantedState replay | the 5 scripts made only of level stores, updates and category-3 EvNPC 18/19 (561 steps) | `wantedStateScripts`: raised ids, level, pursuit, blink phase, meter, drop result |
+| Bound RetailWantedState (OG-162) | all 25 scripts (834 steps) through `bindHost`, `onEvent`, `update`, `resetWantedLevel` and `setLevel` | `boundStateScripts`: each step's callee sequence reaches the bound host, never `native`; level, +72 and the meter match |
 | WantedMeter | 8 cases (hidden/visible x +72 = 0, 1, 3, -1), 464 update+draw frames at levels 0..5 | `meterCases` (assets): ctor flags, frame, touch-region bits, star AnimObjects, star animation and frame bits after each update, 956 PaintFrame commands |
 | HUD slot | walking show/hide, the +164 drawable | `hudIntegration` (assets) |
 
@@ -108,8 +109,8 @@ the original +8 on all 834 steps.
 - **Script VM.** Set `RetailMissionHooks::wanted = &city.wanted`. With it set, opcodes 90 and 96..98,
   the race store/reset/lock and the unlock/restore paths reach the manager.
 - **Mission.** `RetailMissionHost::resetWantedLevel` should call `city.wanted.resetWantedLevel()`
-  (0x342f7d). vulkan.cpp currently calls `setLevel(0)`, which is opcode 96 and leaves +76/+77/+78
-  set.
+  (0x342f7d). Before OG-162, vulkan.cpp called `setLevel(0)`. That is opcode 96, and it left
+  +76/+77/+78 set.
 - **AI.** `RetailAiWorld::wantedLevel()` is `manager().level`, and `processWantedLevel()` is
   `manager().processWantedLevel(host())`.
 - **SpawnPoint.** `RetailSpawnPointHost::wantedCopLimit()` is `manager().copLimit()`.
@@ -118,7 +119,41 @@ the original +8 on all 834 steps.
 - **Minimap, Item, Revive.** Read `manager().level`; it is the `WantedLevelManager+8` of their
   documents.
 
-None of this is wired into vulkan.cpp by OG-121.
+OG-121 wired none of this into vulkan.cpp. OG-162 binds it (below).
+
+### OG-162: what vulkan.cpp binds
+
+`bindCityWanted` runs when the world's `CityRender` is created (the singleton's first use). It
+binds `CityWantedHost` to `CityRender::wanted` and calls `construct`. `~CityRender` calls
+`clean`. Each host method and the production state behind it:
+
+| Callee | Production binding |
+| --- | --- |
+| `raise(23/24)`, `attach`, `detach` | **Unbound.** Production has no EventManager. Each call is counted in `CityRender::missionUnboundCalls`. Nothing receives 23/24: the native cops read `wanted.level()` directly. |
+| `meterSetWantedLevel`, `meterResetTimer`, `meterSetTimer` | `CityRender::wantedMeter`, the +164 `RetailHudWantedMeter` (HUD.md). |
+| `inCinematic` | `cityInCinematic(city)`, the ScriptManager::isInCinematic that `CityMissionHost::inCinematic` also answers. |
+| `scriptTutorialsArmed` | `true`. ScriptManager +78: `ScriptManager::ScriptManager` (ScriptManager.cpp:35) stores true, and the recovered source has no other writer. The production `RetailMissionHooks::tutorialsEnabled` sites answer the same. |
+| `showWantedTutorial` | **Unbound.** Production has no in-game MenuManager tutorial state (setTutorialIds, GSBlockingTutorial). The call is counted. `s_bTutoWantedLevel` is still set, as the original does before the call. |
+| `playerContextWord` | `0`. Production has no PlayerTest or RetailPlayerObject. Its one context is 0: `saveOpeningCheckpoint` stores `save.context = 0` (PlayerTest +0x1ac = +428), and every production Script VM `execute` passes playerContext 0. |
+| `recordWantedLevel` | `RetailAchievementState::setStat(26, level)` (AchievementManager::recordWantedLevel: `s_stats[26] = value; updateStat(26)`). |
+| `recordBadgesEscaped` | `setStat(22, stat(22) + count)` (incrementStat(22, count): `s_stats[22] += count; updateStat(22)`). |
+| `copCountMessage` | The original printf text on stdout, for example `1 cops: +1 foot cop`. |
+
+- **Events in.** EvPlayer (22): `CityPlayerCarHost::raisePlayerEvent` (RetailPlayer's
+  EventManager::raise(EvPlayer) for states 8, 9 and 10) now calls `RetailWantedState::onEvent`.
+  EvNPC (16, category 3) 18/19: `setPursuers`, the native cops' adapter, as before. EvNPCVehicle (19)
+  has no production source: native cop cars are counted as category-3 EvNPC.
+- **Update.** `updateCitySpawns` delivers the cop events, then calls `update(elapsedMs)`. `presentCity`
+  runs it after `stepCityCamera` (CameraManager::update) and before `updateVisibility`, the
+  GS3DStuff order. It runs only on the gameplay frames where the spawns update, as before (not in a
+  cinematic, a failure or the payphone reveal).
+- **Script VM.** `bindMissionLifecycle` sets `RetailMissionHooks::wanted` at every site that has
+  mission hooks. The van-escape site's `wantedLevel` lambda is removed.
+- **Mission.** `CityMissionHost::resetWantedLevel` calls `wanted.resetWantedLevel()` (0x342f7d).
+- **Script 31 police reveal.** `setLevel(2)` (opcode 96) now records stat 26 through the host.
+  The explicit `setStat(26)` after it is removed.
+- **Failure retry.** The native route reset (`wanted = {}`) rebinds the host and keeps
+  `s_bTutoWantedLevel`, which is a static in the original.
 
 ## Native adaptations (checked)
 
@@ -133,7 +168,19 @@ None of this is wired into vulkan.cpp by OG-121.
 
 ## Limitations
 
-- vulkan.cpp is not changed. Its HUD still draws its approximate stars from
-  `RetailWantedBlink`. Its reset uses `setLevel(0)`, and its pursuit uses `setPursuers`.
-- The `%i cops` printf output is reported through `copCountMessage`; nothing prints it.
+- The pursuit still uses `setPursuers`, because the native cops raise no EvNPC/EvNPCVehicle
+  events of their own.
+- Script VM executions that pass no `RetailMissionHooks` (the travel-only sites) still have no
+  WantedLevelManager. A wanted read there is the existing unbound error.
+- `NativeHost` remains for tests and for a `RetailWantedState` that has no bound host.
 - ORIGINAL_COVERAGE.md is generated and was not regenerated here.
+- **Script 31 Continue smoke (OG-162).** With an OpenGangstar.sav at script 31, the Continue branch
+  of the opening smoke test now gets past the El Toro WaitCheckpoint wanted read. It then stops at
+  the first van entry, in code outside this task:
+  1. `CameraManager::goBehind` is unbound (`CityPlayerCarHost::cameraGoBehind`).
+  2. With that skipped in a scratch build, `travel.stopObject` takes opcode 99 before the site's
+     `actorGetOut`.
+  3. The van drive site has no `trackVehicle` and no mission hooks.
+
+  The wanted part of the self-test (reveal level 2, 70 ticks of police contact, 130 ticks away)
+  passed in a scratch build that runs only that part (OG-162 review notes).
