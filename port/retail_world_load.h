@@ -104,6 +104,9 @@ struct RetailCanonicalCreatorOwners {
     RetailExplosionGlobals &explosion;     // Explosion::s_explosion / s_cameraShakeTimer
     RetailExplosionHost &explosionHost;
     RetailRocketObjectHost &rocketHost;
+    // OG-186: PhysicAttributes::MATERIAL_TYPE_* the vehicles read (the world session's table, which
+    // LoadArrays fills at step 6). Defaults to the .data image.
+    const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
 };
 
 // Every RetailGameObjectFactory creator, each over its canonical class (OG-156:

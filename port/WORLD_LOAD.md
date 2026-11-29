@@ -1446,3 +1446,141 @@ Limitations: a Continue load (`loadGame(false)`, `SaveGame::LoadAndApply` over a
 part of the world-load comparison (the og159 configuration is a New Game);
 `tests/retail_script_game.cpp` covers it against the original over the shipped save. vulkan.cpp
 still does not construct the session, so production has no `RetailScriptGameWorld`.
+
+## Production world session (OG-186, cluster K01)
+
+`world_session.h/.cpp` (library `opengangstar_session`) adds `RetailWorldSession`, the
+application-level session of "Production integration task specification" above. It is not yet
+constructed by vulkan.cpp (OG-151 does that). The session owns, in declaration order:
+
+1. the `RetailActorGraph`, the `RetailScenePoolManager` over `RetailDeviceTimer` (the device clock),
+   the `RetailLevelObjectTables`, and the `RetailActorAnimationGlobals` (anim_ingame), which
+   `RetailCharacterGlobals::animation` points at;
+2. the Player's physics identity, `RetailContactListener` (over the K23 `RetailContactHost`),
+   `RetailContactFilter` (live lookup of the Player's owner) and `RetailPhysicAttributesWorld`;
+3. the class statics (Character, combat, NPC, kinds, explosion, Player, Factions), the PlayerTest
+   +428 context word, `RetailWeaponAmmo` and the PhysicAttributes MATERIAL_TYPE_* table
+   (`RetailPhysicMaterialTypes`, retail_physic_material_types.h);
+4. `RetailColladaAnimatorDatabase`, `RetailVehicleSceneBindings` and the production CGameFactory /
+   CCarFactory (`RetailColladaSceneFactory`), then `RetailCanonicalGameObjectFactory`;
+5. the step-3/4 city (`CityAssets`, visibility world, batch stream and grid, OctTreeAABB, the step-6
+   visibility pass) and the step-6 heightmap, navigation and `RetailHeightTerrain`;
+6. the frontier host, the RetailLoadingHost, `RetailSessionHost` (OG-159) with that frontier, the
+   `RetailWorldLoader` and `RetailLoadingState`;
+7. after step 2, `RetailSpawnPointSystem` and `RetailWeaponGameObjects` over the manager (bound to the
+   creators before step 3); at step 9 `RetailWeaponManager`, the Player's `RetailCharacterWorld` /
+   `RetailPlayerWorld` and `GS3DStuff::playerTest` (released first); the MiniMap +0x44 followed
+   object (`minimapFollowed()`: `RetailMiniMap` takes it as an update argument and has no field).
+
+`RetailWorldSession::update()` is one GSLoading::update. The application owners (audio, camera,
+MainMenu state, material renderers, MenuManager, touch screen, HUD minimap, the irr Randomizer, the
+lrand48 stream, the video driver's option word `RetailVideoDriverOptions` and the Application +0x58
+target frame rate) and the other clusters' hosts are borrowed through `RetailWorldSessionOwners`.
+
+Lifetime deviations: WeaponManager is application-lifetime in the original (Application::Init
+0x2d5676 creates it at Application +0x50; there is no getInstance). `RetailWeaponManager` borrows its
+`RetailWeaponObjects` (the step-2 manager's `RetailWeaponGameObjects`), so the session builds it at
+step 9 and it lives as long as the world. `RetailDeviceTimer` counts from its own steady_clock epoch,
+whereas os::Timer::getRealTime 0x1e0910 is gettimeofday wall-clock milliseconds as a u32: only
+differences of the values are comparable.
+
+OG-151 consolidation targets (parallel owners of the same state in the application): city_view.cpp
+`CityStaticBatches` (`retailBatchCityStream(city, world, windowWidth)`, city_view.cpp:3400) is the
+step-4 build; city_view.cpp:3965 `world.manager.node.farValue = 9000.0f` is step 5's
+`setCameraFarValue`; vulkan.cpp:831 `batchClock` is a second steady_clock next to `RetailDeviceTimer`.
+
+### The K01 bindings
+
+| Step | Host method | Native owner |
+| ---: | --- | --- |
+| 1, 7 | `setDriverOption` | the application `RetailVideoDriverOptions::setOption` (also step 7's setOption(16, false) and setOption(16, true) at 0x2e001e, which RetailSessionHost::createSkyBox sends through the frontier; the word is 0x92 after step 7), ported from CCommonGLDriver::setOption 0x2c5a51 and CNullDriver::setOption 0x2bf775 (value: a nonzero low nibble clears bits 0..3, then `|= option`; otherwise `&= ~option`). The CNullDriver ctor 0x2c19a5 stores 0x12 at +0x100 (0x2c1a86); the CCommonGLDriver ctors do not touch it. The GL branch for `(option & 0x80) && !value` (vt+0x1d8, +0x544) throws; the load passes (128, true), (16, false), (16, true). |
+| 1 | `realTime` | `RetailDeviceTimer::getRealTime` (the scene pools' clock: steady_clock ms since the timer's epoch, u32) |
+| 1 | `setTargetFrameRate` | the application's Application +0x58 word |
+| 3 | `loadCityVisual` | the next part of `loadCityAssets` (city_assets: cityparts.array, each WorldDescriptor, its scene and xref libraries); the descriptor's flags / objects / scene / additional path must be that part's |
+| 4 | `buildCity` | `retailVisibilityCityWorld`, `retailBatchCityStream(city, world, windowWidth)` + `RetailBatchGrid`, `RetailVisibilityOctTree(roots, 20)` |
+| 5 | `createAllSpawnInstances` | `RetailSpawnPointSystem::createAllSpawnInstances` 0x3065e5 |
+| 5 | `setCameraFarValue` | `RetailCameraManager::node.farValue` of the application camera |
+| 6 | `createNeighborTris` | `loadCityScene` of `santa_monica_heightmap.bdae`; its one mesh is the global heightmap |
+| 6 | `loadArrays` | `loadCityNavigation` (city_assets' `nav_mesh_arrays.bin` reader, exposed by OG-186), the session's MATERIAL_TYPE_* table (all eight words), `RetailHeightTerrain(mesh, navigation)` |
+| 6 | `contactListener`, `contactFilter` | the session's `RetailContactListener` / `RetailContactFilter` |
+| 6 | `allocateVisibilityArrays` | `RetailVisibilityPass` (its five arrays) over the step-4 tree |
+| 9 | `createPlayer` | `RetailWeaponManager` (Application +0x50 in the original; see the lifetime deviations), then `retailWorldLoadCreatePlayer` (OG-158) |
+| 9 | `initWeaponManager`, `setWeaponManagerPlayer` | `RetailWeaponManager::init` 0x3312cd / `setPlayer` 0x331141 |
+| 9 | `hasMinimap`, `followPlayerOnMinimap` | the application `RetailMiniMap` (CHudManager +0x88); 0x2e026e..0x2e0276: `minimap->followedObject (+0x44) = player`, held in `RetailWorldSession::followed` |
+| 9 | `switchPlayerContext0` | `RetailPlayerObject::switchContext(0, false)` 0x301a75 |
+| 10 | `itemValue88`, `registerForMapTracking`, `addWeapon` | `RetailItem::itemType`; `RetailMiniMap::registerForMapTracking` 0x329679 (icon = LevelObject +44); `RetailWeaponManager::addWeapon` 0x3315c5 |
+| GSLoading | `setLoadingText` | the application `RetailMenuManager::setText(8, text, NULL)` 0x2e51fd |
+| GSLoading | `clearTouchScreen` | the application `TouchScreenBase::clear` 0x34c399 |
+| - | `RetailScenePoolTimer::getRealTime` | `RetailDeviceTimer` |
+| - | CGameFactory / CCarFactory `constructScene` | `RetailColladaSceneFactory`: one `RetailActorLoadedResource` per name, a fresh `RetailActorScene` per call; CCarFactory adds the scene's CarFactory `RetailActorDeformationPipeline`, registered with `RetailVehicleSceneBindings` (the returned reference shares the composition's ownership) |
+
+The frontier's session-owned methods (steps 0, 7, 8, CleanNode, 11..13) forward to RetailSessionHost,
+which never calls them through the frontier.
+
+Native details found while binding:
+
+* LoadArrays 0x319ed5 freads the eight material words into the MATERIAL_TYPE_* statics (GOT
+  0x16e4 ROAD, 0x970 SIDEWALK, 0x21a8 PARK, 0x118c BUILDING_BASE, 0x3bc4 INTERSECTION, 0x2058 CLIFF,
+  0x1380 WATER, 0x1cdc DEATH_WATER). The retail `nav_mesh_arrays.bin` gives road 1, sidewalk 0, park
+  5, building 2, intersection 4, cliff 3, water 6, deathWater 7; the .data / .bss image is 0..7. Every
+  consumer reads the statics at its call site. The former native constants (Character / NPC /
+  Player buffer words, `RetailVehiclePhysicAttributes::materialCliff` / `materialWater`, the
+  vehicle's `materialDeathWater`, `RetailSideMission::sidewalk`) are replaced by ONE runtime table,
+  `RetailPhysicMaterialTypes` (retail_physic_material_types.h), owned by the session and filled by
+  `loadArrays`. Character, NPC and Player globals and every canonical Vehicle (through
+  `RetailCanonicalCreatorOwners::materialTypes`) are bound to it by the session; the application's
+  `RetailSideMissionManager::bindMaterialTypes` is OG-151's to call. An unbound consumer (the existing
+  fixtures, all of which run before LoadArrays) reads the immutable .data image.
+  `retail_random_position.cpp` already reads `CityNavigation::materialBuffers[1]` (the file word).
+* GSLoading::update passes its sprintf stack buffer (0x2e2c44) to MenuManager::setText, which keeps
+  it as texts[8]; the session keeps the text alive until the next update.
+* `loadCityAssets` also decodes each part's `_low.bdae`, which the original never loads; nothing
+  reads it.
+
+### Blockers (they throw, naming the original)
+
+* `RetailLoadingHost::enterGame`: StateMachine::switchState<GS3DStuff> 0x2e2be9 = `new GS3DStuff`
+  (0x2dc6d9) and StateMachine::_switchState 0x2d6649, which runs GSLoading::dtor 0x2e2c99
+  (MenuManager::setText(7, -1) / setText(8, NULL), a static byte = 1, TouchScreenBase clear /
+  enable) and GS3DStuff::ctor 0x2dbef9 (SoundManager::playEx of PlayerTest::getAmbientSound, K12;
+  CHudManager::show, K11; TouchScreenBase::clear). The application state machine is OG-151's.
+* `RetailLevelObjectFactory::constructNode`: CColladaDatabase::constructNode 0x2971c9 constructs the
+  scene of one SNode subtree; `RetailActorScene` only constructs whole scenes.
+* CGameFactory / CCarFactory `constructScene` of a scene with an SInstanceEmitter (a
+  collada::CParticleSystemSceneNode, PARTICLES.md) or a `billboard` SNode (CustomBillboardSceneNode,
+  CGameFactory::createNode 0x2dbf59 / CCarFactory::createNode 0x30a6a1): `RetailActorScene` has no
+  such node, so the native `RetailParticleSystem` / `RetailCustomBillboard` have no scene-node owner.
+* The ContactFilter's jump-surface branch calls the borrowed SetCurrentJumpShape 0x31ccf1 handler;
+  no production actor owns a `RetailJumpController` yet (not reached during the load).
+
+### Evidence (`retail_world_session`, `retail_world_session_assets`)
+
+`tests/world_session.cpp`. Without assets: the driver option word against the disassembly above, the
+device clock, the factory contract and the blockers. With assets, `RetailWorldSession` is built over
+the retail data with test-only hosts for every other cluster: `tests/world_session_strict_hosts.h`
+(generated by `port/tools/gen_world_session_strict_hosts.py` from the interface headers and host_inventory.json)
+records every reach and throws, and a few rig answers (the values tests/retail_world_load.cpp gives:
+the menu finds no txtLoading field, the vehicle / NPC scene operations over the session's own
+factories, Fists for NPC::init, the Player's StepNineHost answers, the Boundary's step-7 texture /
+sun / sky statements) let the load continue. Result:
+
+* GSLoading runs 22 updates: steps 0..4 complete (9 city parts, 4,903 OctTreeAABB roots, 2,193
+  tree nodes, 715 compiled batches; driver options 0x92, Application +0x58 = 100), at 81 percent.
+* The first other-cluster method reached is K42 `RetailMenuHost::findText` (GSLoading's
+  MenuManager::setText, before step 0); then, in step 5, K27 `setupItemSceneNode` / `wantedLevel`,
+  K17 `animationScene`, K08 `constructAnimator`, `animatorTimeline`, `carSoundCallbacks`,
+  `sceneOperations`, `rootRecord`, `texture`, `gameFactory`.
+* The load stops in step 5 at the CGameFactory particle-scene blocker: `./p_smoke_00.bdae` (SNode
+  `IrrPCloud01-node`), the first vehicle's smoke pool in Vehicle::setupSceneNode.
+* Called directly afterwards on the partly loaded world: `setCameraFarValue`, `createNeighborTris`,
+  `loadArrays` (MATERIAL_TYPE_* = 1 0 5 2 4 3 6 7), `contactListener` / `contactFilter`,
+  `allocateVisibilityArrays` complete; step 7 (`RetailSessionHost::createSkyBox`) completes and
+  leaves the driver option word at 0x92;
+  `createPlayer` (the real PlayerTest) completes; `initWeaponManager` stops at K13
+  `RetailWeaponHost::recordWeapon`; `setWeaponManagerPlayer` and `followPlayerOnMinimap` complete;
+  `switchPlayerContext0` stops at K04 `RetailPlayerObjectHost::freezeRunningScripts`; step 10 over the
+  loaded objects reads 91 Items and registers the 52 of itemType 3 on the MiniMap; `enterGame` throws
+  its blocker.
+
+The world-load and session oracles (`retail_world_load_assets`, `retail_session_assets`) are
+unchanged: neither uses RetailWorldSession.

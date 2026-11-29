@@ -6812,8 +6812,11 @@ struct Rig {
         // Material slot: native slot 0 selects navigation buffer 0; the
         // original compares the configured buffer with the .data constants.
         const auto material = cfg.num("material", 3);
-        w.globals.deathWaterBuffer = material == 7 ? 0 : 7;
-        w.npcGlobals.cliffBuffer = material == 5 ? 0 : 5;
+        static RetailPhysicMaterialTypes materialTypes;
+        materialTypes = RetailPhysicMaterialTypes{};
+        materialTypes.value[7] = material == 7 ? 0 : 7;
+        materialTypes.value[5] = material == 5 ? 0 : 5;
+        w.globals.materialTypes = w.npcGlobals.materialTypes = &materialTypes;
         // Fields.
         c.setFlags4(std::uint32_t(cfg.num("flags4", 3)));
         auto &m = c.movementState();

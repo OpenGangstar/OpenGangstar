@@ -338,7 +338,7 @@ void RetailCharacter::hide() {
 void RetailCharacter::update(std::int32_t elapsed) {
     RetailLevelObject::update(elapsed);
     // PhysicAttributes+8 -> PhysicInfo[0] buffer id (uint16) vs the int constant.
-    if (std::int32_t(requirePhysics().selectedBuffer()) == owners.globals.deathWaterBuffer)
+    if (std::int32_t(requirePhysics().selectedBuffer()) == owners.globals.materialTypes->deathWater())
         currentHealth = 0;
     if (!(movement.movementFlags & 0x4000) && !(movement.movementFlags & 0x2000) && currentHealth <= 0)
         die(true);

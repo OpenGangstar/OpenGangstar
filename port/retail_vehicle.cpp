@@ -888,7 +888,7 @@ void RetailVehicle::updatePhysic(float elapsed) {
         (void)retailSceneNormalizeVector(scaleOriginal(addOriginal(addOriginal(addOriginal(n1, n2), n3), n4), 0.25f));
     }
     const auto waterDrag = [&](float &maximum) {
-        if (physic.materialType(0) == RetailVehiclePhysicAttributes::materialWater) {
+        if (physic.materialType(0) == materialTypes->water()) {
             if (speed > 5) {
                 drag = right.GetLinearVelocity();
                 const float square = drag.x * drag.x + drag.y * drag.y;
@@ -960,7 +960,7 @@ void RetailVehicle::updatePhysic(float elapsed) {
     // Cliff impulses; slots 3 and 4 write the rear body from the FRONT body's
     // velocity, as the original does.
     for (std::size_t slot = 1; slot <= 4; ++slot) {
-        if (physic.materialType(slot) != RetailVehiclePhysicAttributes::materialCliff || !contact[slot - 1])
+        if (physic.materialType(slot) != materialTypes->cliff() || !contact[slot - 1])
             continue;
         const Point n = physic.normal(slot);
         const b2Vec2 u = left.GetLinearVelocity();
@@ -1187,7 +1187,6 @@ float lengthOriginal(const Point &v) {
 constexpr std::int32_t smallImpactSounds[3] = {117, 109, 108};
 constexpr std::int32_t mediumImpactSounds[3] = {115, 118, 102};
 constexpr std::int32_t hardImpactSounds[3] = {112, 105, 121};
-constexpr std::uint16_t materialDeathWater = 7; // PhysicAttributes::MATERIAL_TYPE_DEATH_WATER
 constexpr std::uint32_t white = 0xffffffffu;
 constexpr std::uint32_t burned = 0xff231919u; // SColor(255, 35, 25, 25)
 } // namespace
@@ -1445,6 +1444,7 @@ void RetailVehicle::update(std::int32_t elapsed) {
     }
     if (!finished) {
         auto &physic = attributes();
+        const auto materialDeathWater = materialTypes->deathWater(); // MATERIAL_TYPE_DEATH_WATER
         if (physic.materialType(0) != materialDeathWater && physic.materialType(1) != materialDeathWater &&
             physic.materialType(2) != materialDeathWater && physic.materialType(3) != materialDeathWater &&
             physic.materialType(4) != materialDeathWater) {

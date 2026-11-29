@@ -21,8 +21,9 @@
 class RetailNpc;
 
 // PhysicAttributes::MATERIAL_TYPE_CLIFF (.data 5, read through GOT+0x2058 at
-// 0x2fff56). Like MATERIAL_TYPE_DEATH_WATER it is a navigation buffer id that
-// LoadArrays may rewrite. ONE application-owned instance shared by every NPC.
+// 0x2fff56): a navigation buffer id that LoadArrays rewrites (the world session's
+// runtime table, retail_physic_material_types.h). ONE application-owned instance
+// shared by every NPC.
 // OG-157: the AnimationInfo that NPC::setupSceneNode0x2fd8bd binds into a
 // pooled scene's parameter words 0..3 (bindAnimation over that node). The
 // existing RetailActorAnimationBinding requires a live clock and flags word;
@@ -41,7 +42,7 @@ struct RetailNpcPooledAnimation {
 };
 
 struct RetailNpcGlobals {
-    std::int32_t cliffBuffer = 5;
+    const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults(); // MATERIAL_TYPE_CLIFF
     // Every pooled AnimationInfo bound by NPC::setupSceneNode (one per pool node).
     std::vector<std::unique_ptr<RetailNpcPooledAnimation>> pooledAnimations;
 };

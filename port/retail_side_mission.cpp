@@ -295,8 +295,8 @@ void RetailTaxiSideMission::begin(RetailSideMissionHost& host, Vector position, 
     float minDistance, maxDistance;
     uint16_t surface = 0;
     getRange(minDistance, maxDistance, level, 300, 400, 600, 700);
-    checkpoint = addCheckpoint(host, 27, position, minDistance, maxDistance, sidewalk, surface);
-    addNPC(host, -1, -1, host.position(checkpoint), sidewalk, surface);
+    checkpoint = addCheckpoint(host, 27, position, minDistance, maxDistance, sidewalk(), surface);
+    addNPC(host, -1, -1, host.position(checkpoint), sidewalk(), surface);
     host.setAnimation(passenger, 181, 1.0f, true, false, false);
 
     const int32_t pickupTime = calculateTime(position, host.position(checkpoint), difficulty == 1 ? 150 : 80, difficulty);
@@ -321,7 +321,7 @@ bool RetailTaxiSideMission::pickUp(RetailSideMissionHost& host, Vector position,
         float minimum, maximum;
         getRange(minimum, maximum, difficulty, 300, 400, 600, 700);
         uint16_t surface = 0;
-        checkpoint = addCheckpoint(host, 23, position, minimum, maximum, sidewalk, surface);
+        checkpoint = addCheckpoint(host, 23, position, minimum, maximum, sidewalk(), surface);
         const int32_t bonusTime = calculateTime(position, host.position(checkpoint), 80, difficulty);
         const float bonusMoney = calculateMoney(position, host.position(checkpoint), 100, difficulty);
         time += bonusTime;
@@ -368,8 +368,8 @@ void RetailAmbulanceSideMission::begin(RetailSideMissionHost& host, Vector posit
     float minDistance, maxDistance;
     uint16_t surface = 0;
     getRange(minDistance, maxDistance, level, 300, 400, 600, 700);
-    checkpoint = addCheckpoint(host, 27, position, minDistance, maxDistance, sidewalk, surface);
-    addNPC(host, -1, -1, host.position(checkpoint), sidewalk, surface);
+    checkpoint = addCheckpoint(host, 27, position, minDistance, maxDistance, sidewalk(), surface);
+    addNPC(host, -1, -1, host.position(checkpoint), sidewalk(), surface);
     host.setAnimation(passenger, 163, 1.0f, true, false, false);
 
     const int32_t pickupTime = calculateTime(position, host.position(checkpoint), difficulty == 1 ? 150 : 80, difficulty);
@@ -439,7 +439,7 @@ bool RetailDeliverySideMission::pickUp(RetailSideMissionHost& host, Vector posit
     float minimum, maximum;
     getRange(minimum, maximum, difficulty, 300, 400, 600, 700);
     uint16_t surface = 0;
-    dropOffCheckpoint = addCheckpoint(host, 23, position, minimum, maximum, sidewalk, surface);
+    dropOffCheckpoint = addCheckpoint(host, 23, position, minimum, maximum, sidewalk(), surface);
     const int32_t dropOffTime = calculateTime(position, host.position(dropOffCheckpoint), 65, difficulty);
     const float dropOffMoney = calculateMoney(position, host.position(dropOffCheckpoint), 50, difficulty);
     time += dropOffTime;
@@ -547,6 +547,7 @@ void RetailSideMissionManager::init(RetailSideMissionHost& host)
     ambulanceMission = std::make_unique<RetailAmbulanceSideMission>(host);
     deliveryMission = std::make_unique<RetailDeliverySideMission>(host);
     taxiMission = std::make_unique<RetailTaxiSideMission>();
+    bindMaterialTypes(*materialTypes);
     current = nullptr;
     step = 0;
 }
@@ -712,4 +713,13 @@ bool RetailMissionConditionDriveWell::evaluate(RetailDriveWellHost& host, int32_
 
     host.setSpyGauge((1000.0f - remainingScore) / 1000.0f);
     return remainingScore >= 0.0f;
+}
+
+void RetailSideMissionManager::bindMaterialTypes(const RetailPhysicMaterialTypes &table)
+{
+    materialTypes = &table;
+    for (RetailSideMission* mission : {static_cast<RetailSideMission*>(ambulanceMission.get()),
+                                       static_cast<RetailSideMission*>(deliveryMission.get()),
+                                       static_cast<RetailSideMission*>(taxiMission.get())})
+        if (mission) mission->materialTypes = &table;
 }

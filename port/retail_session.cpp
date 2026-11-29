@@ -150,7 +150,8 @@ void RetailSessionHost::createSkyBox(const char *texturePath) {
     const auto sunTexture = o.boundary.texture(retailSkyBoxSunTexturePath);
     sky.emplace(texture, skyTexture, sunTexture, o.boundary.sunPosition());
     skyBoxTextureValue = sky->material().textures[0]; // getMaterial(0).TextureLayer[0].Texture
-    o.boundary.attachSkyBox(*sky); // setOption(16, true), root addChild, setRotation, drop
+    o.frontier.setDriverOption(16, true);              // 0x2e001e, the same driver option word
+    o.boundary.attachSkyBox(*sky); // root addChild, setRotation, drop
 }
 
 // ---------------------------------------------------------------- step 8: the sun glow

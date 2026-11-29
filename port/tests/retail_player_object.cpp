@@ -648,9 +648,12 @@ Lines replay(const OriginalPlayerCase &oc) {
     // Materials: the native slot 0 buffer is 0 (initialized triangle 0); the constants equal it when
     // the original constant equals the configured PhysicInfo buffer.
     const auto selected = std::int32_t(player->characterPhysics()->selectedBuffer());
-    w.playerGlobals.waterBuffer = q[pWater] == q[pMaterial] ? selected : selected + 6;
-    w.playerGlobals.cliffBuffer = 5 == q[pMaterial] ? selected : selected + 5;
-    w.globals.deathWaterBuffer = 7 == q[pMaterial] ? selected : selected + 7;
+    static RetailPhysicMaterialTypes materialTypes;
+    materialTypes = RetailPhysicMaterialTypes{};
+    materialTypes.value[6] = q[pWater] == q[pMaterial] ? selected : selected + 6;
+    materialTypes.value[5] = 5 == q[pMaterial] ? selected : selected + 5;
+    materialTypes.value[7] = 7 == q[pMaterial] ? selected : selected + 7;
+    w.playerGlobals.materialTypes = w.globals.materialTypes = &materialTypes;
     // The current weapon (index 0 of context 0).
     auto *weapon = w.weapons.getCurrentWeapon();
     CityWeaponMetatype record{"weapon", 0, q[pClip], 0, 0, 0, "", (q[pWeaponFlags] & 1) != 0,

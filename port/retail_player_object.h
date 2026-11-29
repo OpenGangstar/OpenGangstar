@@ -37,8 +37,8 @@ class RetailActorAnimationBinding;
 // MATERIAL_TYPE_WATER 0x4b5968 = 6; MATERIAL_TYPE_DEATH_WATER is RetailCharacterGlobals). LoadArrays
 // reads all three from the navigation file. ONE application-owned instance.
 struct RetailPlayerGlobals {
-    std::int32_t cliffBuffer = 5;
-    std::int32_t waterBuffer = 6;
+    // MATERIAL_TYPE_CLIFF / _WATER: the world session's runtime table (retail_physic_material_types.h).
+    const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
 };
 
 // The animator AnimationInfo (+164..+176) switchContext keeps per context (contextAnimations[]):

@@ -1812,6 +1812,11 @@ CityScene loadCityScene(FileSystemBase& assets, const std::string& path)
     return loadScene(assets, path, true, true);
 }
 
+CityNavigation loadCityNavigation(FileSystemBase& assets, const CityMesh& heightMesh)
+{
+    return loadNavigation(assets, heightMesh);
+}
+
 void rejectCityImageFileList(uint32_t word12, uint32_t record, const std::string& bresPath)
 {
     if (!word12) return;

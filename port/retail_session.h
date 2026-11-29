@@ -76,8 +76,9 @@ class RetailSessionBoundary {
     // ---- steps 7 / 8
     virtual std::uint64_t texture(const char *path) = 0;        // driver->getTexture(path) (vt+0x54)
     virtual RetailBillboardPoint sunPosition() = 0;              // step-4 sunNode->getPosition() (vt+0xb0)
-    // The scene statements around the sky ctor: getMaterial(0) texture -> skyBoxTexture,
-    // setOption(16, true), root addChild, setRotation(quaternion::set(-pi/2, 0, 0)), drop.
+    // The scene statements after the sky ctor, skyBoxTexture and setOption(16, true) (the latter
+    // goes to the frontier's driver option word, OG-186): root addChild,
+    // setRotation(quaternion::set(-pi/2, 0, 0)), drop.
     virtual void attachSkyBox(RetailSkyBox &) = 0;
     // smgr->addBillboardSceneNode(0, (10, 10), (0, 0, 0), -1, white, white) (vt+0x58).
     virtual void addSunGlowBillboard() = 0;

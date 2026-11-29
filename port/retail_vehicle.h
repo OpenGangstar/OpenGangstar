@@ -4,6 +4,7 @@
 #include "retail_audio.h"
 #include "retail_contacts.h"
 #include "retail_level_object.h"
+#include "retail_physic_material_types.h"
 #include "retail_physics.h"
 #include "retail_skin_bounds.h"
 #include "retail_trail.h"
@@ -137,9 +138,6 @@ struct RetailVehicleState {
 // live read at the original call site; implementations must not snapshot.
 class RetailVehiclePhysicAttributes : public RetailLevelObjectPhysics {
   public:
-    // PhysicAttributes::MATERIAL_TYPE_CLIFF / _WATER retail .data values.
-    static constexpr std::uint16_t materialCliff = 5;
-    static constexpr std::uint16_t materialWater = 6;
     virtual std::uint16_t materialType(std::size_t slot) = 0;  // info[slot].unknown0
     virtual bool hasHeightmap(std::size_t slot) = 0;            // info[slot].heightmap != NULL
     virtual RetailVehiclePoint normal(std::size_t slot) = 0;    // info[slot].vector48
@@ -368,6 +366,9 @@ class RetailVehicle : public RetailLevelObject {
     // Original Vehicle(int)0x30a955 defaults. World must outlive the vehicle.
     RetailVehicle(RetailLevelObjectWorld &, b2World &, RetailVehicleHost &);
     ~RetailVehicle() override;
+    // PhysicAttributes::MATERIAL_TYPE_CLIFF / _WATER / _DEATH_WATER, read at each call site: the
+    // world session's runtime table (LoadArrays fills it). Unbound: the .data image.
+    void bindMaterialTypes(const RetailPhysicMaterialTypes &table) { materialTypes = &table; }
 
     // Vehicle::Load0x30ff41 with Structs::Car decoded by readCityVehicleDefinition
     // (the existing metatype decoder) and CCarFactory.
@@ -549,6 +550,7 @@ class RetailVehicle : public RetailLevelObject {
     std::optional<std::int32_t> soundMaximumRpmValue() const { return soundMaximumRpm; }
 
   private:
+    const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
     void loadExplosion(const char *name);       // loadExplosion0x309045
     void initSounds(std::int32_t type);         // Init4CylNa/V6na/V6Turbo/V8Z06Sounds
     class CollisionReads;

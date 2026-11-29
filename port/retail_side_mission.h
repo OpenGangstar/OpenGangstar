@@ -8,6 +8,7 @@
 // compared with the original ARM execution (tests/retail_side_mission.cpp). Every callee outside
 // these files is a host method that names its original callee; there are no defaults.
 
+#include "retail_physic_material_types.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -189,7 +190,10 @@ protected:
     static bool isInCheckpointRange(RetailSideMissionHost& host, const RetailSideMissionVector& position,
                                     RetailSideMissionObject checkpoint);                         // 0x346d3d
 
-    static constexpr uint16_t sidewalk = 1; // PhysicAttributes::MATERIAL_TYPE_SIDEWALK
+    // PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970), read at each call: the world session's
+    // runtime table, which LoadArrays fills. Unbound: the .data image (1).
+    const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
+    uint16_t sidewalk() const { return static_cast<uint16_t>(materialTypes->sidewalk()); }
 
     int32_t difficulty = 1;
     RetailSideMissionObject passenger = 0;
@@ -295,6 +299,8 @@ public:
     bool isInSideMission() const;                           // 0x347815
     bool isMissionAvailable(RetailSideMissionHost& host) const; // 0x347925
 
+    // The world session's MATERIAL_TYPE_* table for the missions init creates (and any existing ones).
+    void bindMaterialTypes(const RetailPhysicMaterialTypes &table);
     RetailSideMission* currentMission() const { return current; } // s_currentMission
     int32_t currentStep() const { return step; }                    // s_step
     int32_t nextMissionTimer() const { return nextTimer; }          // s_nextMissionTimer
@@ -309,6 +315,7 @@ private:
     std::unique_ptr<RetailDeliverySideMission> deliveryMission;   // s_deliverySideMission
     std::unique_ptr<RetailTaxiSideMission> taxiMission;           // s_taxiSideMission
     RetailSideMission* current = nullptr;
+    const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
     int32_t step = 0;
     int32_t nextTimer = 0;
 };

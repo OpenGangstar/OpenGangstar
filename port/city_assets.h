@@ -1151,6 +1151,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city,
                             RetailLanguage language = RetailLanguage::english);
 void validateBresContainer(FileSystemBase& assets, const std::string& path);
 CityScene loadCityScene(FileSystemBase& assets, const std::string& path);
+// PhysicAttributes::LoadArrays 0x319ed5 over "nav_mesh_arrays.bin" (the loader the opening's
+// navigation uses), checked against the world heightmap mesh.
+CityNavigation loadCityNavigation(FileSystemBase& assets, const CityMesh& heightMesh);
 
 // SImage+12 (20-byte BRES image record). Both original copies of the image loop,
 // CResFileManager::updateExternalResources (0x2adb90) and postLoadProcess, compare

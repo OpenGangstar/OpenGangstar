@@ -133,6 +133,7 @@ std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createVehic
     image.encoded = std::move(record.encoded);
     const auto car = readCityVehicleDefinition(image);
     auto vehicle = std::make_shared<RetailVehicle>(world, owners.physics, owners.vehicleHost);
+    vehicle->bindMaterialTypes(*owners.materialTypes);
     vehicle->load(car, record.basic.objectType, owners.carFactory);
     return vehicle;
 }

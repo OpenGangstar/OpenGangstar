@@ -1,0 +1,393 @@
+#include "world_session.h"
+
+#include "retail_actor_deformation.h"
+#include "retail_actor_resource.h"
+#include "retail_collada_animator.h"
+#include "retail_level_object_kinds.h"
+#include "retail_weapon_manager.h"
+
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace {
+// The original passes "./<name>"; the native asset readers open "<name>" (as retail_session.cpp).
+std::string withoutDot(const std::string &path) { return path.rfind("./", 0) == 0 ? path.substr(2) : path; }
+std::string withoutDot(const char *path) {
+    if (!path)
+        throw std::invalid_argument("NULL resource path.");
+    return withoutDot(std::string(path));
+}
+
+// CGameFactory::createNode 0x2dbf59 / CCarFactory::createNode 0x30a6a1: GS3DStuff::getProperty
+// (SNode +0x48, "billboard") then atoi == 1 selects CustomBillboardSceneNode.
+bool billboardNode(const CityNode &node) {
+    const auto value = retailVisibilityProperty(node.userProperties, "billboard");
+    return value && std::atoi(value->c_str()) == 1;
+}
+} // namespace
+
+// ---------------------------------------------------------------- device clock
+std::uint32_t RetailDeviceTimer::getRealTime() {
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - epoch);
+    return static_cast<std::uint32_t>(static_cast<std::uint64_t>(elapsed.count()));
+}
+
+// ---------------------------------------------------------------- video driver options
+void RetailVideoDriverOptions::setOption(std::uint32_t option, bool value) {
+    // CNullDriver::setOption 0x2bf775.
+    if (value) {
+        if (option & 0xfu)
+            word &= ~0xfu; // 0x2bf798: bics options, #0xf
+        word |= option;
+    } else {
+        word &= ~option;
+    }
+    // CCommonGLDriver::setOption 0x2c5a51: `if ((option & 0x80) && !value)` vt+0x1d8, then
+    // `if (+0x544) options |= 0x80`.
+    if ((option & 0x80u) && !value)
+        throw std::logic_error("CCommonGLDriver::setOption(0x80, false) 0x2c5a6c: the driver's vt+0x1d8 call and "
+                               "its +0x544 test are GL renderer state with no native owner.");
+}
+
+// ---------------------------------------------------------------- CGameFactory / CCarFactory
+RetailColladaSceneFactory::RetailColladaSceneFactory(FileSystemBase &resources, Kind kind,
+                                                     RetailVehicleSceneBindings *carBindings)
+    : files(resources), factoryKind(kind), bindings(carBindings) {
+    if (kind == Kind::carFactory && !bindings)
+        throw std::invalid_argument("CCarFactory registers its compositions with the vehicle scene bindings.");
+}
+
+RetailColladaSceneFactory::~RetailColladaSceneFactory() = default;
+
+std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructScene(const std::string &name) {
+    if (name.empty() || name.find('\0') != std::string::npos)
+        throw std::invalid_argument("CColladaDatabase::constructScene of an empty or embedded-NUL name.");
+    // One CResFileManager load per name.
+    auto &resource = loaded[name];
+    if (!resource)
+        resource = RetailActorLoadedResource::load(files, name);
+    for (const auto &node : resource->source()->model.nodes) {
+        // SInstanceEmitter (instance kind 9): collada::CParticleSystemSceneNode (PARTICLES.md). The
+        // native RetailParticleSystem has no node inside a RetailActorScene.
+        if (!node.particleEmitters.empty())
+            throw std::logic_error("CColladaDatabase::constructScene(\"" + name + "\"): the SInstanceEmitter of SNode '" +
+                                   node.name + "' is a collada::CParticleSystemSceneNode, which an actor scene has "
+                                               "no native node for.");
+        if (billboardNode(node))
+            throw std::logic_error(std::string(factoryKind == Kind::carFactory ? "CCarFactory::createNode 0x30a6a1"
+                                                                               : "CGameFactory::createNode 0x2dbf59") +
+                                   ": the billboard SNode '" + node.name + "' of " + name +
+                                   " is a CustomBillboardSceneNode, which an actor scene has no native node for.");
+    }
+    std::shared_ptr<RetailActorScene> scene;
+    try {
+        scene = std::make_shared<RetailActorScene>(resource);
+    } catch (const std::exception &e) {
+        throw std::runtime_error("CColladaDatabase::constructScene(\"" + name + "\"): " + e.what());
+    }
+    for (auto it = built.begin(); it != built.end();)
+        it = it->second.expired() ? built.erase(it) : std::next(it);
+    if (factoryKind == Kind::gameFactory) {
+        built[scene.get()] = scene;
+        return scene;
+    }
+    // CCarFactory: the scene's CarFactory composition (createSkinNode 0x309359, createMorph
+    // 0x3092b5). The returned reference shares the composition's ownership of the scene.
+    auto composition = RetailActorDeformationPipeline::create(scene, RetailColladaFactory::carFactory);
+    bindings->registerComposition(composition);
+    auto *raw = scene.get();
+    scene.reset();
+    std::shared_ptr<RetailActorScene> owned(composition, raw);
+    built[raw] = owned;
+    return owned;
+}
+
+std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructNode(const std::string &scene,
+                                                                          const std::string &node) {
+    throw std::logic_error("CColladaDatabase::constructNode(\"" + scene + "\", \"" + node +
+                           "\", factory) 0x2971c9: the construction of one SNode subtree has no native owner "
+                           "(RetailActorScene constructs whole scenes).");
+}
+
+std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::owner(const RetailActorScene &scene) const {
+    const auto found = built.find(&scene);
+    return found == built.end() ? nullptr : found->second.lock();
+}
+
+// ---------------------------------------------------------------- the frontier host
+// The RetailWorldLoadHost RetailSessionHost forwards steps 0..6, 9 and 10 to (retail_session.h).
+// The methods RetailSessionHost owns itself are never called through the frontier by the session;
+// they forward to the session host (the same world), so the frontier is a complete host.
+struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
+    RetailWorldSession &s;
+    explicit Frontier(RetailWorldSession &session) : s(session) {}
+    RetailSessionHost &session() { return *s.sessionHost; }
+
+    // ---- session-owned (steps 0, 7, 8, 10 CleanNode, 11..13)
+    void loadPerformanceProfile(const char *path) override { session().loadPerformanceProfile(path); }
+    void addMaterialRenderer() override { session().addMaterialRenderer(); }
+    void createSkyBox(const char *path) override { session().createSkyBox(path); }
+    void createSunGlow(const char *path) override { session().createSunGlow(path); }
+    void cleanNode(RetailActorScene *scene) override { session().cleanNode(scene); }
+    void setScriptDebug(bool value) override { session().setScriptDebug(value); }
+    void loadMissions(const char *path) override { session().loadMissions(path); }
+    bool mainMenuGameContinue() override { return session().mainMenuGameContinue(); }
+    void loadScript(const char *path, bool continuing) override { session().loadScript(path, continuing); }
+    void loadHighlights(const char *path) override { session().loadHighlights(path); }
+    void loadBloodObjects(const char *a, const char *b) override { session().loadBloodObjects(a, b); }
+    void setScriptPlayer() override { session().setScriptPlayer(); }
+    void cameraEnterPlayerMode() override { session().cameraEnterPlayerMode(); }
+    void createBulletManager() override { session().createBulletManager(); }
+    void createTrailManager() override { session().createTrailManager(); }
+    void setFog() override { session().setFog(); }
+    void setOrientation() override { session().setOrientation(); }
+    void wantedLevelManager() override { session().wantedLevelManager(); }
+    void allocSoundBuffers() override { session().allocSoundBuffers(); }
+    bool inCinematic() override { return session().inCinematic(); }
+    void setCameraTouchScreenInputs(bool value) override { session().setCameraTouchScreenInputs(value); }
+    void setDrawAll(bool value) override { session().setDrawAll(value); }
+    void initControls() override { session().initControls(); }
+    bool controlsLocked() override { return session().controlsLocked(); }
+    void unlockControls() override { session().unlockControls(); }
+    std::int32_t playlist() override { return session().playlist(); }
+    void initIPod() override { session().initIPod(); }
+    void useIPodRadio() override { session().useIPodRadio(); }
+    void setPlaylist(std::int32_t value) override { session().setPlaylist(value); }
+
+    // ---- K01: step 1
+    void setDriverOption(std::int32_t option, bool value) override {
+        s.o.driverOptions.setOption(static_cast<std::uint32_t>(option), value);
+    }
+    std::uint32_t realTime() override { return s.deviceTimer.getRealTime(); }
+    void setTargetFrameRate(std::int32_t value) override { s.o.targetFrameRate = value; } // Application +0x58
+
+    // ---- K01: step 3, GS3DStuff::loadCityVisual 0x2df2e5 = loadCityPart 0x2df1f5(descriptor, city).
+    // The parts are decoded by the native city loader (city_assets loadCityAssets: the same
+    // cityparts.array order, each WorldDescriptor, its scene and xref libraries); each call takes
+    // the next part and requires the driver's descriptor to be that part's.
+    void loadCityVisual(const RetailWorldDescriptor &d) override {
+        if (!s.cityAssets)
+            s.cityAssets = std::make_unique<CityAssets>(loadCityAssets(s.o.files));
+        const auto &districts = s.cityAssets->districts;
+        if (s.visualPartCount >= districts.size())
+            throw std::logic_error("GS3DStuff::loadCityVisual called for more parts than cityparts.array lists.");
+        const auto &part = districts[s.visualPartCount];
+        if (static_cast<std::uint32_t>(d.flags) != part.flags || withoutDot(d.objectsPath) != withoutDot(part.objectsPath) ||
+            withoutDot(d.scenePath) != withoutDot(part.scene.path) || withoutDot(d.unknown20) != withoutDot(part.additionalPath))
+            throw std::runtime_error("GS3DStuff::loadCityVisual: descriptor " + d.objectsPath +
+                                     " is not city part " + std::to_string(s.visualPartCount) + " of the decoded city.");
+        ++s.visualPartCount;
+    }
+
+    // ---- K01: step 4, the city build (VISIBILITY.md, BATCH_GRID.md): the sun node, lights to the
+    // root, SetMaterialTypeCondition x2, OctTreeAABB(city, 20), SetVisibility, setBatchRoot,
+    // collectAllNodes, compileBatch, toggleCullBatch.
+    void buildCity() override {
+        if (!s.cityAssets || s.visualPartCount != s.cityAssets->districts.size())
+            throw std::logic_error("GS3DStuff::load step 4 before every city part's loadCityVisual.");
+        if (s.visibility)
+            throw std::logic_error("GS3DStuff::load step 4 ran twice.");
+        s.visibility = std::make_unique<RetailVisibilityWorld>(retailVisibilityCityWorld(*s.cityAssets));
+        s.batches = std::make_unique<RetailBatchCityStream>(
+            retailBatchCityStream(*s.cityAssets, *s.visibility, s.o.windowWidth));
+        s.grid = std::make_unique<RetailBatchGrid>(s.batches->draws);
+        s.tree = std::make_unique<RetailVisibilityOctTree>(s.visibility->roots.roots, 20);
+    }
+
+    // ---- K01: step 5
+    void createAllSpawnInstances(RetailGameObjectManager &manager) override {
+        if (!s.spawnSystem || &manager != s.worldLoader->manager())
+            throw std::logic_error("SpawnPoint::CreateAllSpawnInstances before the manager's spawn system is bound.");
+        s.spawnSystem->createAllSpawnInstances(); // 0x3065e5
+    }
+    // CameraManager::getInstance 0x332539 (twice), getCamera 0x331dd5 ()->setFarValue (vt+0x144).
+    void setCameraFarValue(float value) override { s.o.camera.node.farValue = value; }
+
+    // ---- K01: step 6
+    // constructScene(path, DefaultFactory), PhysicAttributes::CreateNeighborTris 0x31cc69(node, 0):
+    // the first recognized mesh node is the global heightmap (HEIGHT_INITIALIZATION.md); drop.
+    void createNeighborTris(const char *path) override {
+        if (s.heightmap)
+            throw std::logic_error("PhysicAttributes::CreateNeighborTris ran twice.");
+        auto scene = std::make_unique<CityScene>(loadCityScene(s.o.files, withoutDot(path)));
+        if (scene->meshes.size() != 1)
+            throw std::runtime_error("The world heightmap " + scene->path + " must hold exactly one mesh.");
+        s.heightmap = std::move(scene);
+    }
+    // PhysicAttributes::LoadArrays 0x319ed5: the eight neighbor lanes, the triangle flags, the
+    // MATERIAL_TYPE_* buffer ids, the cliff maps and the overlaps; then the shared terrain context.
+    void loadArrays(const char *path) override {
+        if (!s.heightmap)
+            throw std::logic_error("PhysicAttributes::LoadArrays before CreateNeighborTris (no heightmap).");
+        if (s.heightTerrain)
+            throw std::logic_error("PhysicAttributes::LoadArrays ran twice.");
+        if (withoutDot(path) != "nav_mesh_arrays.bin")
+            throw std::invalid_argument("PhysicAttributes::LoadArrays: the native reader opens nav_mesh_arrays.bin.");
+        const auto &mesh = s.heightmap->meshes.front();
+        s.worldNavigation = loadCityNavigation(s.o.files, mesh);
+        // The eight freads into MATERIAL_TYPE_ROAD .. DEATH_WATER (retail_physic_material_types.h).
+        const auto &material = s.worldNavigation.materialBuffers;
+        for (std::size_t i = 0; i < material.size(); ++i)
+            s.materialTypeTable.value[i] = static_cast<std::int32_t>(material[i]);
+        s.heightTerrain = std::make_unique<RetailHeightTerrain>(mesh, s.worldNavigation);
+    }
+    // InitWorld 0x31a951's `new ContactListener` / `new ContactFilter`.
+    b2ContactListener &contactListener() override { return *s.listener; }
+    b2ContactFilter &contactFilter() override { return *s.filter; }
+    // Last/Visible collision, scene-node and spawn-point arrays (newPointerArray x5): the arrays of
+    // the updateVisibility pass over the step-4 tree.
+    void allocateVisibilityArrays() override {
+        if (!s.tree)
+            throw std::logic_error("GS3DStuff::load step 6 visibility arrays before the step-4 OctTreeAABB.");
+        if (s.pass)
+            throw std::logic_error("GS3DStuff::load step 6 visibility arrays allocated twice.");
+        s.pass = std::make_unique<RetailVisibilityPass>(*s.tree);
+    }
+
+    // ---- K01: step 9
+    // new PlayerTest(s_world) 0x303701 (retailWorldLoadCreatePlayer, OG-158). The Player borrows the
+    // WeaponManager (Application +0x50 in the original, created by Application::Init 0x2d5676; see
+    // the `weapons` member for the native lifetime).
+    std::uint8_t createPlayer(b2World &world) override {
+        if (&world != &s.physicsWorld.world())
+            throw std::logic_error("PlayerTest(b2World*) with a world other than PhysicAttributes::s_world.");
+        if (s.playerTest)
+            throw std::logic_error("GS3DStuff::load step 9 ran twice (the original leaks the first Player).");
+        if (!s.weaponGameObjects || !s.heightTerrain)
+            throw std::logic_error("PlayerTest before the manager owners (step 2) or the terrain (step 6).");
+        s.weapons = std::make_unique<RetailWeaponManager>(s.weaponAmmo, *s.weaponGameObjects, s.o.weaponHost,
+                                                          s.o.weaponManagerHost);
+        s.playerCharacterWorld.reset(new RetailCharacterWorld{s.worldLoader->manager()->world(), s.character,
+                                                              s.o.characterHost, s.o.random, s.weaponAmmo,
+                                                              s.o.reloadSound});
+        s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, s.o.playerHost, *s.weapons,
+                                                  s.contextWord, s.playerPhysicsOwner, s.factionTable});
+        const auto type = retailWorldLoadCreatePlayer(s.playerTest, *s.playerWorld, world);
+        if (s.levelTables.category[type] != s.playerPhysicsOwner.levelCategory)
+            throw std::logic_error("The Player's physics identity is not its LevelObject::s_type category.");
+        return type;
+    }
+    void initWeaponManager() override { weapons().init(); }                         // 0x3312cd
+    void setWeaponManagerPlayer() override {                                        // 0x331141
+        weapons().setPlayer(static_cast<const RetailCharacter *>(&player()));
+    }
+    bool hasMinimap() override { return s.o.minimap != nullptr; } // CHudManager +0x88 != NULL
+    // 0x2e026e..0x2e0276: `if (hud->minimap) minimap->followedObject (+0x44) = player`.
+    void followPlayerOnMinimap() override {
+        if (!s.o.minimap)
+            throw std::logic_error("MiniMap followed-object store without a MiniMap (the caller tests it).");
+        s.followed = &player();
+    }
+    void switchPlayerContext0() override { player().switchContext(0, false); } // 0x301a75
+
+    // ---- K01: step 10
+    std::int32_t itemValue88(RetailLevelObject &object) override {
+        auto *item = dynamic_cast<RetailItem *>(&object);
+        if (!item)
+            throw std::logic_error("Category 15 object that is not an Item (Item +88).");
+        return item->itemType();
+    }
+    // MiniMap::registerForMapTracking 0x329679(object, flag): icon = LevelObject +44.
+    void registerForMapTracking(RetailLevelObject &object, bool animate) override {
+        if (!s.o.minimap)
+            throw std::logic_error("MiniMap::registerForMapTracking without a MiniMap (the caller tests it).");
+        s.o.minimap->registerForMapTracking(retailMinimapObjectId(object), object.highlightIcon(), animate);
+    }
+    // WeaponManager::addWeapon 0x3315c5 of the category-4 Weapon.
+    void addWeapon(RetailLevelObject &object) override {
+        auto *weapon = dynamic_cast<RetailWeaponObject *>(&object);
+        if (!weapon)
+            throw std::logic_error("Category 4 object that is not a Weapon (WeaponManager::addWeapon).");
+        weapons().addWeapon(&weapon->state());
+    }
+
+    RetailWeaponManager &weapons() {
+        if (!s.weapons)
+            throw std::logic_error("WeaponManager call before step 9 built it.");
+        return *s.weapons;
+    }
+    RetailPlayerObject &player() {
+        if (!s.playerTest)
+            throw std::logic_error("GS3DStuff::playerTest before step 9 (original NULL).");
+        return *s.playerTest;
+    }
+};
+
+// ---------------------------------------------------------------- GSLoading::update callees
+struct RetailWorldSession::Loading final : RetailLoadingHost {
+    RetailWorldSession &s;
+    explicit Loading(RetailWorldSession &session) : s(session) {}
+    // MenuManager::getInstance 0x2e4895, setText(8, text, NULL) 0x2e51fd. The original passes its
+    // sprintf stack buffer (0x2e2c44), which MenuManager keeps as texts[8]; natively the text lives
+    // in the session until the next update replaces it.
+    void setLoadingText(const std::string &text) override {
+        s.loadingTextBuffer = text;
+        s.o.menu.setText(8, s.loadingTextBuffer.c_str(), nullptr);
+    }
+    // Application::GetInstance()->touchScreen (+0x2c), TouchScreenBase::clear 0x34c399.
+    void clearTouchScreen() override { s.o.touchScreen.clear(); }
+    void enterGame() override {
+        throw std::logic_error("StateMachine::switchState<GS3DStuff> 0x2e2be9: the application state machine "
+                               "(_switchState 0x2d6649: GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9, "
+                               "GS3DStuff::ctor 0x2dbef9) has no native owner.");
+    }
+};
+
+// ---------------------------------------------------------------- the session
+RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) : o(owners) {
+    scenePools = std::make_unique<RetailScenePoolManager>(actorGraph, deviceTimer);
+    // Character's anim_ingame catalogue and full library (WORLD_LOAD.md "Ownership" 2).
+    animationGlobals = std::make_unique<RetailActorAnimationGlobals>(o.files);
+    character.animation = animationGlobals.get(); // s_timelineController stays NULL until step 9
+    character.materialTypes = npc.materialTypes = playerStatics.materialTypes = &materialTypeTable;
+    listener = std::make_unique<RetailContactListener>(o.contactHost);
+    filter = std::make_unique<RetailContactFilter>(
+        [this]() -> const RetailPhysicsOwnerState * { return playerTest ? &playerPhysicsOwner : nullptr; },
+        o.jumpShape);
+    animators = std::make_unique<RetailColladaAnimatorDatabase>(o.files);
+    vehicleBindings = std::make_unique<RetailVehicleSceneBindings>(*animators);
+    cGameFactory = std::make_unique<RetailColladaSceneFactory>(o.files, RetailColladaSceneFactory::Kind::gameFactory);
+    cCarFactory = std::make_unique<RetailColladaSceneFactory>(o.files, RetailColladaSceneFactory::Kind::carFactory,
+                                                              vehicleBindings.get());
+    canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
+        physicsWorld.world(), o.vehicleHost, *cCarFactory, *cGameFactory,
+        RetailNpcCreatorOwners{character, o.characterHost, o.random, weaponAmmo, o.reloadSound, npc, o.npcHost}, kinds,
+        o.kindHost, o.weaponHost, explosion, o.explosionHost, o.rocketHost, &materialTypeTable});
+    frontierHost = std::make_unique<Frontier>(*this);
+    loadingHostObject = std::make_unique<Loading>(*this);
+    sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
+        o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, o.controlHost, *frontierHost,
+        o.boundary, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
+    worldLoader = std::make_unique<RetailWorldLoader>(RetailWorldLoadOwners{
+        o.files, levelTables, *scenePools, actorGraph, o.targets, o.highlights, *cGameFactory, *canonicalCreators,
+        physicsWorld, *sessionHost});
+}
+
+RetailWorldSession::~RetailWorldSession() {
+    // The Player borrows the manager's level world and the step-9 owners. The members then go in
+    // reverse order: the manager owners, the loader (its manager), the session host (whose
+    // destructor releases the FollowCamera attributes in this world's terrain), the terrain.
+    playerTest.reset();
+}
+
+RetailWorldLoadHost &RetailWorldSession::frontier() { return *frontierHost; }
+RetailLoadingHost &RetailWorldSession::loadingHost() { return *loadingHostObject; }
+
+void RetailWorldSession::bindManagerOwners() {
+    if (spawnSystem || !worldLoader->manager())
+        return;
+    // After GameObjectManager::Setup (step 2), before LoadSpawnPoints (step 3).
+    auto &manager = *worldLoader->manager();
+    spawnSystem = std::make_unique<RetailSpawnPointSystem>(manager, o.spawnHost, o.randomizer, worldNavigation);
+    weaponGameObjects = std::make_unique<RetailWeaponGameObjects>(manager);
+    canonicalCreators->bindSpawnPoints(*spawnSystem);
+    canonicalCreators->bindWeaponObjects(*weaponGameObjects);
+}
+
+bool RetailWorldSession::update() {
+    const bool switched = loadingState.update(*worldLoader, *loadingHostObject);
+    bindManagerOwners();
+    return switched;
+}

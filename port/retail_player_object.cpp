@@ -436,7 +436,7 @@ void RetailPlayerObject::updateAnim(float elapsed) {
         if (host.updateAnimation(elapsed))
             car.switchAnim(*carHost);
     }
-    if (materialBuffer() == owners.globals.cliffBuffer) {
+    if (materialBuffer() == owners.globals.materialTypes->cliff()) {
         const auto &normal = characterPhysics()->actor().heightController().state(0).normal; // PhysicInfo +48
         const float pushX = normal[0], pushY = normal[1];
         auto &b = body();
@@ -455,7 +455,7 @@ void RetailPlayerObject::move(float direction, float magnitude) {
     unknown357 = false;
     const float multiplier = static_cast<float>(m.animation.speedMultiplier);
     const float walkLimit = multiplier * 0.5f;
-    if (materialBuffer() == owners.globals.waterBuffer)
+    if (materialBuffer() == owners.globals.materialTypes->water())
         magnitude = clamp(magnitude, 0.f, walkLimit);
     if (magnitude <= walkLimit) {
         const float low = multiplier * 0.3f, high = multiplier * 2.5f;
@@ -719,7 +719,7 @@ void RetailPlayerObject::update() {
     } else {
         m.adjustedDestinationCm = m.destinationCm;
     }
-    if (materialBuffer() == owners.character.globals.deathWaterBuffer)
+    if (materialBuffer() == owners.character.globals.materialTypes->deathWater())
         setHealth(0);
     const auto has = [&](std::uint32_t mask) { return (m.movementFlags & mask) == mask; };
     bool checkWanted = false;

@@ -1611,7 +1611,8 @@ struct Boundary final : RetailSessionBoundary {
     RetailBillboardPoint sunPosition() override { return sun; }
     void attachSkyBox(RetailSkyBox &) override {
         // getMaterial(0) (the skyBoxTexture read) is the real CustomSkyBoxSceneNode method: no landmark.
-        for (const char *name : {"driver.vt+0x1d4", "smgr.vt+0x94", "root.vt+0x6c",
+        // OG-186: setOption(16, true) (driver.vt+0x1d4) is the frontier's setDriverOption landmark.
+        for (const char *name : {"smgr.vt+0x94", "root.vt+0x6c",
                                  "_ZN3irr5scene10ISceneNode11setRotationERKNS_4core10quaternionE",
                                  "_ZNK3irr17IReferenceCounted4dropEv"})
             c(name);

@@ -622,6 +622,48 @@ Bind-only for most: WORLD_LOAD.md "Remaining host methods" table A. Owns the pro
 | `RetailLoadingHost::clearTouchScreen` (retail_world_load.h:331) | load | `Application::GetTouchScreen` | Application | callee not cited natively (class port: none (application statics)) | - | real 1 |
 | `RetailLoadingHost::enterGame` (retail_world_load.h:332) | load | `StateMachine::switchState` | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | - | recorded 1 |
 
+#### K01 status (OG-186)
+
+`port/world_session.h/.cpp`: `RetailWorldSession` owns the graph, the scene pools with the device clock,
+the tables, the anim_ingame globals, `RetailPhysicAttributesWorld` with its listener / filter, the
+class statics, CGameFactory / CCarFactory, the canonical creators, the step-3/4/6 city, build and
+terrain objects, the step-9 Player world, `RetailSessionHost` with this frontier, the loader and the
+GSLoading state (WORLD_LOAD.md "Production world session (OG-186)"). 24 of the 27 methods run on a
+native owner; 2 are reported blockers that throw (`constructNode`, `enterGame`); `createSkyBox` is
+RetailSessionHost's own (its frontier call is `setDriverOption`).
+
+| Method | Production owner (RetailWorldSession) |
+| --- | --- |
+| `RetailLevelObjectFactory::constructNode` | **blocker**: `RetailColladaSceneFactory::constructNode` throws (CColladaDatabase::constructNode 0x2971c9 builds one SNode subtree; RetailActorScene constructs whole scenes). Not reached by the retail load before its stop. |
+| `RetailScenePoolTimer::getRealTime` | `RetailDeviceTimer` (steady_clock ms since its epoch, u32) |
+| `setDriverOption` | the application `RetailVideoDriverOptions::setOption` (steps 1 and 7; 0x92 after step 7), ported: CCommonGLDriver::setOption 0x2c5a51 / CNullDriver::setOption 0x2bf775, ctor value 0x12 (0x2c1a86) |
+| `realTime` | `RetailDeviceTimer` (the scene pools' clock) |
+| `setTargetFrameRate` | the application's Application +0x58 word (borrowed) |
+| `loadCityVisual` | the next part of `loadCityAssets` (descriptor checked against the decoded part) |
+| `buildCity` | `retailVisibilityCityWorld`, `retailBatchCityStream` + `RetailBatchGrid`, `RetailVisibilityOctTree(roots, 20)` |
+| `createAllSpawnInstances` | `RetailSpawnPointSystem::createAllSpawnInstances` (bound after step 2) |
+| `setCameraFarValue` | `RetailCameraManager::node.farValue` (application camera) |
+| `createNeighborTris` | `loadCityScene` of the heightmap (the one mesh) |
+| `loadArrays` | `loadCityNavigation` (city_assets, newly exposed), the session's `RetailPhysicMaterialTypes` (all eight MATERIAL_TYPE_* words, read by Character, NPC, Player, Vehicle, side missions), `RetailHeightTerrain` |
+| `contactListener` | `RetailContactListener` over the K23 `RetailContactHost` |
+| `contactFilter` | `RetailContactFilter` (live lookup of the Player's owner; SetCurrentJumpShape handler borrowed) |
+| `allocateVisibilityArrays` | `RetailVisibilityPass` over the step-4 tree |
+| `createSkyBox` | RetailSessionHost (frontier part: `setDriverOption(16, ...)`) |
+| `createPlayer` | `retailWorldLoadCreatePlayer` over the session's `RetailPlayerWorld` (+ `RetailWeaponManager`, built at step 9: a documented lifetime deviation from Application +0x50) |
+| `initWeaponManager` / `setWeaponManagerPlayer` / `addWeapon` | `RetailWeaponManager::init` / `setPlayer` / `addWeapon` |
+| `hasMinimap` / `followPlayerOnMinimap` / `registerForMapTracking` | the application `RetailMiniMap` (CHudManager +0x88); MiniMap +0x44 (0x2e026e..0x2e0276) held in `RetailWorldSession::followed`; `RetailMiniMap::registerForMapTracking` |
+| `switchPlayerContext0` | `RetailPlayerObject::switchContext(0, false)` |
+| `itemValue88` | `RetailItem::itemType` |
+| `RetailLoadingHost::setLoadingText` | the application `RetailMenuManager::setText(8, text, NULL)` |
+| `RetailLoadingHost::clearTouchScreen` | the application `TouchScreenBase::clear` |
+| `RetailLoadingHost::enterGame` | **blocker**: throws (StateMachine::switchState<GS3DStuff> 0x2e2be9: GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9, GS3DStuff::ctor 0x2dbef9; the application state machine has no native owner) |
+
+Retail run (`retail_world_session_assets`): steps 0..4 complete, the first other-cluster method is
+K42 `RetailMenuHost::findText` (GSLoading's `MenuManager::setText`, before step 0), and the load stops
+in step 5 at a K01 blocker of the production CGameFactory: `./p_smoke_00.bdae` (the first vehicle's
+smoke pool, Vehicle::setupSceneNode) is an SInstanceEmitter scene (collada::CParticleSystemSceneNode),
+which `RetailActorScene` has no node for.
+
 ### K02 Session boundary: sky / glow / trail / fog / bullet renderer statements (25 methods; load 14, teardown 0)
 
 Files: `port/world_session_boundary.h`, `port/world_session_boundary.cpp`. Depends on: K01.

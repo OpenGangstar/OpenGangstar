@@ -1216,3 +1216,23 @@ if(BUILD_TESTING)
         add_test(NAME city_actor_canonical_assets COMMAND city_actor_canonical_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+
+# OG-186 (cluster K01, HOST_INVENTORY.md): the production RetailWorldSession (world_session.h): the
+# session's owners, its RetailWorldLoadHost frontier (steps 0..6, 9, 10), its RetailLoadingHost, the
+# production CGameFactory / CCarFactory and the device clock. retail_world_session_assets constructs it
+# over the retail data and runs GSLoading (WORLD_LOAD.md "OG-186").
+target_sources(opengangstar_session PRIVATE world_session.cpp)
+if(MSVC)
+    set_source_files_properties(world_session.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_world_session_test tests/world_session.cpp)
+    target_link_libraries(retail_world_session_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_world_session_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_world_session COMMAND retail_world_session_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_world_session_assets COMMAND retail_world_session_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()

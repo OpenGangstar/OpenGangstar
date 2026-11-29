@@ -659,7 +659,7 @@ void RetailNpc::update(std::int32_t elapsed) {
         return;
     }
     auto &physics = *characterPhysics(); // Character::update already required it.
-    if (std::int32_t(physics.selectedBuffer()) == npcOwners.globals.cliffBuffer) {
+    if (std::int32_t(physics.selectedBuffer()) == npcOwners.globals.materialTypes->cliff()) {
         auto &body = requireBody();
         const auto &normal = physics.actor().heightController().state(0).normal; // PhysicInfo+48
         const auto velocity = body.GetLinearVelocity();

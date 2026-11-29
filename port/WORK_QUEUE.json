@@ -24,15 +24,15 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-188 (K13)",
+      "assignment": "OG-188 rev2 (K13)",
       "status": "IN_PROGRESS",
-      "baseline": "6f473e5"
+      "baseline": "d1c06ee"
     },
     {
       "slot": 3,
-      "assignment": "OG-186 review",
+      "assignment": "OG-232",
       "status": "IN_PROGRESS",
-      "baseline": "b2a5815"
+      "baseline": "d1c06ee"
     },
     {
       "slot": 4,
@@ -6777,9 +6777,11 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": "f224f79",
-      "status": "REVIEW",
-      "cluster": "K01"
+      "baseline": "d1c06ee",
+      "status": "DONE",
+      "cluster": "K01",
+      "evidence": "port/build/reviews/OG-186/ (review/, review/rev2/). Production RetailWorldSession (port/world_session.*) binds every K01 method to native owners (driver options 0x2c5a51/0x2bf775 ported; one runtime MATERIAL_TYPE table from LoadArrays 0x319ed5, retail 1 0 5 2 4 3 6 7, read by vehicle/side mission/NPC/Player/Character). World load over retail assets: steps 0..4 complete, step 7 word 0x92; stops in step 5 at ./p_smoke_00.bdae (OG-231). Session oracle unchanged. 134/134 Release+Debug, smoke exit 0.",
+      "follow_ups": "Blockers: enterGame state machine (OG-151), CColladaDatabase::constructNode 0x2971c9, particle/billboard scenes (OG-231), ContactFilter jump shape (needs a production RetailJumpController). WeaponManager per-session (original Application +0x50). OG-151 must call RetailSideMissionManager::bindMaterialTypes and delete the parallel owners (city_view retailBatchCityStream, farValue 9000, vulkan.cpp batchClock)."
     },
     {
       "id": "OG-187",
@@ -6813,7 +6815,7 @@
       ],
       "blockers": [],
       "baseline": "6f473e5",
-      "status": "IN_PROGRESS",
+      "status": "NEEDS_REVISION",
       "cluster": "K11"
     },
     {
@@ -7545,6 +7547,36 @@
       "blockers": [],
       "baseline": "b2a5815",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-232",
+      "description": "Production MissionOver sites fire completeOpeningMission every frame (vulkan.cpp script19Closing from script19MissionOverMs, and the script 32/33/36, basketball, handoff sites): the original MissionOver (case 67, 0x33a876) runs once and returns 1, so Mission::end / recordMissionEnded 0x3459dd / recordMissionCash and the HUD reward fire once. Fire each site once per scene playback. Fixes the cp19 stat 49 +3 Continue failure (OG-188 evidence).",
+      "resources": [
+        "port/vulkan.cpp (mission completion sites)"
+      ],
+      "priority": 1,
+      "complexity": "low",
+      "dependencies": [
+        "OG-178"
+      ],
+      "blockers": [],
+      "baseline": "d1c06ee",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-233",
+      "description": "RetailAchievementState::incrementStat (skips <=0, saturates, ignores out-of-range) duplicates the original incrementStat 0x3459b1 that OG-188 ported as addStat (wrapping, always rule pass); setMaxStat silently ignores out-of-range ids. Consolidate onto the original semantics for recordMissionCash, recordMissionEnded, recordCashSpent, recordRepair, recordKilometerDriven, recordChapterEnd.",
+      "resources": [
+        "port/retail_achievements.*"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-188"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [

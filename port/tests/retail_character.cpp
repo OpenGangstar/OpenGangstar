@@ -1620,7 +1620,10 @@ struct Rig {
         c.adoptCharacterPhysics(std::move(physics));
         // Death water: native slot 0 has no triangle (buffer 65535); the original
         // case compares material vs constant, which this preserves.
-        w.globals.deathWaterBuffer = cfg.num("material", 3) == cfg.num("deathWater", 7) ? 65535 : 7;
+        static RetailPhysicMaterialTypes materialTypes;
+        materialTypes = RetailPhysicMaterialTypes{};
+        materialTypes.value[7] = cfg.num("material", 3) == cfg.num("deathWater", 7) ? 65535 : 7;
+        w.globals.materialTypes = &materialTypes;
         w.globals.bloodOn = cfg.num("bloodOn", 1) != 0;
         w.globals.bloodPuddlePool = std::int32_t(cfg.num("bloodPool", 4));
         // Fields.

@@ -15,6 +15,7 @@
 #include "retail_character_reload.h"
 #include "retail_factions.h"
 #include "retail_level_object.h"
+#include "retail_physic_material_types.h"
 #include "retail_random_position.h"
 
 #include <array>
@@ -32,9 +33,9 @@ struct RetailCharacterGlobals {
     bool bloodOn = true;                // Character::b_isBloodOn (.data 1)
     std::int32_t bloodPuddlePool = -1;  // Character::s_bloodpuddle (.data -1);
                                         // loadBloodObjects0x2f18b5 sets it (unported).
-    // PhysicAttributes::MATERIAL_TYPE_DEATH_WATER (.data 7). LoadArrays reads it
-    // from the navigation file: CityNavigation::materialBuffers[deathWater].
-    std::int32_t deathWaterBuffer = 7;
+    // PhysicAttributes::MATERIAL_TYPE_* (DEATH_WATER here), read at the call site: the world
+    // session's runtime table, which LoadArrays fills (retail_physic_material_types.h).
+    const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
     // Owner of Character::s_timelineController (.bss 0x4b7db4, NULL until the
     // first bindAnimation0x2f23fd retains its animator's timeline; in the
     // world load that is the Player's switchContext at step 9). setAnimation
