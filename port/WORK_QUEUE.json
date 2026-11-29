@@ -29,10 +29,10 @@
       "slot": 2,
       "agent": "claude-worker-2",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-118",
+      "assignment": "OG-137",
       "status": "IN_PROGRESS",
       "baseline": "da7e0f0",
-      "last_assignment": "OG-116"
+      "last_assignment": "OG-118"
     },
     {
       "slot": 3,
@@ -5075,13 +5075,20 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-118/OG-118.patch",
+        "review": "Orchestrator 2026-11-29: setLowResCity 0x2d6d95 bare bx lr re-checked; CMake conflict resolved (85/85); root Release+Debug 67/67 incl retail_visibility_assets, 0 warnings; smoke pass.",
+        "findings": "Original has no runtime district streaming (all parts built at load), static city via batch grid (compileBatch/CBatchGridSceneNode), _low.bdae never loaded, LOD switching dead (AddXRef keeps level 0), per-frame octree query drives Box2D body create/destroy, SpawnPoint::Update and billboard/renderables.",
+        "comparison": "37 cameras/7 districts frustum 1110 words exact; octree 4903 roots/2193 nodes; 37 sequential passes identical; 4 dynamic passes.",
+        "limitations": "Root list reconstruction not compared to original scene construction; 801 billboard roots assumed -1..1 bounds; production not integrated (OG-137/OG-138)."
+      }
     },
     {
       "id": "OG-119",
@@ -5609,6 +5616,77 @@
         "x64 R+D CTest",
         "smoke"
       ]
+    },
+    {
+      "id": "OG-137",
+      "description": "Batch-grid static city rendering: compileBatch / CBatchGridSceneNode ported and drawn through Vulkan.",
+      "symbols": [
+        "compileBatch",
+        "CBatchGridSceneNode (render/OnRegisterSceneNode/cell selection)"
+      ],
+      "resources": [
+        "port/retail_batch_grid.h",
+        "port/retail_batch_grid.cpp",
+        "port/tests/retail_batch_grid.cpp",
+        "port/BATCH_GRID.md"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-118"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "IN_PROGRESS",
+      "validation": [
+        "Original execution comparison of batch construction and per-camera cell/draw selection on retail districts",
+        "x64 R+D CTest"
+      ]
+    },
+    {
+      "id": "OG-138",
+      "description": "Production visibility integration in vulkan.cpp/city_view: draw list, body create/destroy and SpawnPoint updates from RetailVisibilityPass; remove non-original low-detail distant pass and lodmax/alternate-LOD culling; expose camera FOV/near/far 9000.",
+      "resources": [
+        "port/vulkan.cpp",
+        "port/city_view.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-118",
+        "OG-137",
+        "OG-115"
+      ],
+      "blockers": [
+        "Waits for OG-137 batch grid and OG-115 vulkan.cpp script-site edits to land."
+      ],
+      "baseline": null,
+      "status": "BLOCKED",
+      "validation": [
+        "Smoke test",
+        "x64 R+D CTest",
+        "Draw-list digest vs original for opening camera"
+      ]
+    },
+    {
+      "id": "OG-139",
+      "description": "CustomBillboardSceneNode / billboard node bounding box and render semantics (801 library billboard roots; CarFactory billboard property).",
+      "symbols": [
+        "CustomBillboardSceneNode (CCarFactory::createNode 0x30a6a1 branch)",
+        "billboard node getBoundingBox"
+      ],
+      "resources": [
+        "port/retail_actor_scene.*",
+        "port/retail_visibility.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-118"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [

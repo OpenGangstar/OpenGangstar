@@ -1,0 +1,273 @@
+#pragma once
+
+// OG-118: renderer-independent port of the original GS3DStuff visibility pass.
+//   GS3DStuff::updateVisibility(unsigned)                 0x2dd7e1
+//   GS3DStuff::AddRenderables(node, array&, type)          0x2dc20d
+//   OctTreeAABB::OctTreeAABB / OctTreeAABBNode ctor        0x2df995 / 0x2df655
+//   OctTreeAABB::calculatePolys / getPolysIter             0x2dd5a9 / 0x2dd33d
+//   OctTreeAABB::BuildRootNodes / BuildSpawnPointNodes     0x2dbbc9 / 0x2db7a5
+//   CCameraSceneNode::OnRegisterSceneNode/recalculate*     0x256fbd / 0x25696d / 0x256e3d
+//   SViewFrustum::setFrom / recalculateBoundingBox         0x256ca5 / 0x256a79
+// See VISIBILITY.md for the evidence, the original-execution comparison and the
+// parts of the world graph that remain a documented reconstruction.
+
+#include "retail_scene.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+using RetailVisibilityVector = std::array<float, 3>;
+
+// irr::core::aabbox3d<float>: MinEdge then MaxEdge.
+struct RetailVisibilityBox {
+    RetailVisibilityVector minimum{-1.f, -1.f, -1.f};
+    RetailVisibilityVector maximum{1.f, 1.f, 1.f};
+    bool operator==(const RetailVisibilityBox& other) const {
+        return minimum == other.minimum && maximum == other.maximum;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Camera view area (Irrlicht CCameraSceneNode as built by CameraManager).
+// Inputs are the camera node fields; outputs are the SViewFrustum the visibility
+// pass reads through getViewFrustum(). Matrices are Irrlicht column-major M[16].
+struct RetailVisibilityCamera {
+    RetailVisibilityVector position{};         // getAbsolutePosition()
+    RetailVisibilityVector target{0, 0, 100};  // node+0x150
+    RetailVisibilityVector up{0, 0, 1};        // node+0x15c, CameraManager sets (0,0,1)
+    float fovRadians = 50.f * (3.14159265358979323846f / 180.f); // CameraManager(50,8000,50deg)
+    float aspect = 1.5f;                       // device dependent: host supplies the real one
+    float nearValue = 50.f;
+    float farValue = 9000.f;                   // GS3DStuff::load step 5 setFarValue(9000)
+};
+
+struct RetailVisibilityFrustum {
+    RetailVisibilityVector cameraPosition{};
+    // VF_FAR, VF_NEAR, VF_LEFT, VF_RIGHT, VF_BOTTOM, VF_TOP: normal xyz, D.
+    std::array<std::array<float, 4>, 6> planes{};
+    RetailVisibilityBox boundingBox;
+    RetailSceneMatrix view{}, projection{}, viewProjection{};
+};
+
+// recalculateProjectionMatrix (perspective branch) then OnRegisterSceneNode's
+// up-vector adjustment, lookAt, ETS_VIEW product, setFrom and bounding box.
+RetailVisibilityFrustum retailVisibilityFrustum(const RetailVisibilityCamera&);
+// Individual original leaves, exposed for the original-execution comparison.
+RetailSceneMatrix retailVisibilityPerspective(float fov, float aspect, float zNear, float zFar);
+RetailSceneMatrix retailVisibilityLookAt(const RetailVisibilityVector& position,
+                                         const RetailVisibilityVector& target,
+                                         const RetailVisibilityVector& up);
+RetailSceneMatrix retailVisibilityRowProduct(const RetailSceneMatrix& a, const RetailSceneMatrix& b);
+RetailVisibilityFrustum retailVisibilityFrustumFrom(const RetailVisibilityVector& cameraPosition,
+                                                    const RetailSceneMatrix& viewProjection);
+
+// ---------------------------------------------------------------------------
+// OctTreeAABB. A root is the original 36-byte RootNode: an optional scene node,
+// an optional CollisionBodyDef and an optional SpawnPoint plus its box. Identities
+// are host indices; -1 is the original NULL.
+struct RetailVisibilityRoot {
+    std::int32_t sceneNode = -1;
+    std::int32_t collision = -1;
+    std::int32_t spawn = -1;
+    RetailVisibilityBox bounds;
+};
+
+// One getPolysIter result set, in original push order. Spawn points and scene
+// nodes are NOT de-duplicated (a root stored in several leaves repeats);
+// collisions are de-duplicated through CollisionBodyDef::inQueryResults.
+struct RetailVisibilityQuery {
+    std::vector<std::int32_t> collisions, spawns, sceneNodes;
+};
+
+class RetailVisibilityOctTree {
+  public:
+    // OctTreeAABB(node, 20): `limit` is the leaf root count (load step 4 passes 20).
+    RetailVisibilityOctTree(std::vector<RetailVisibilityRoot> roots, unsigned limit = 20);
+    ~RetailVisibilityOctTree();
+    RetailVisibilityOctTree(const RetailVisibilityOctTree&) = delete;
+    RetailVisibilityOctTree& operator=(const RetailVisibilityOctTree&) = delete;
+
+    // calculatePolys: clears inQueryResults only for the collisions currently held
+    // in `inOut` (the previous result), empties the three lists and queries `box`.
+    void calculatePolys(const RetailVisibilityBox& box, RetailVisibilityQuery& inOut);
+
+    const std::vector<RetailVisibilityRoot>& roots() const { return rootList; }
+    int nodeCount() const { return createdNodes; }   // OctTreeAABB::nodeId after construction
+    unsigned maximumDepth() const { return deepest; }
+    bool empty() const { return !root; }
+    const RetailVisibilityBox& bounds() const;
+
+    // Flattened tree for comparison: preorder; each node's depth, bounds, root
+    // indices (leaves) and child slot mask.
+    struct NodeView {
+        unsigned depth;
+        RetailVisibilityBox bounds;
+        std::vector<std::uint32_t> roots;
+        bool leaf;
+        std::uint8_t childMask;
+    };
+    std::vector<NodeView> flatten() const;
+
+  private:
+    struct Node;
+    std::vector<RetailVisibilityRoot> rootList;
+    std::vector<std::uint8_t> inQueryResults;
+    std::vector<std::unique_ptr<Node>> storage;
+    Node* root = nullptr;
+    int createdNodes = 0;
+    unsigned deepest = 0;
+    Node* build(int parentDepth, std::vector<std::uint32_t> incoming, unsigned limit,
+                const RetailVisibilityBox& bounds);
+};
+
+// irrlicht helpers used by the tree, exposed for comparison.
+std::array<RetailVisibilityVector, 8> retailVisibilityEdges(const RetailVisibilityBox&);
+void retailVisibilityAddInternalBox(RetailVisibilityBox& box, const RetailVisibilityBox& other);
+bool retailVisibilityEquals(const RetailVisibilityVector& a, const RetailVisibilityVector& b, float tolerance);
+
+// ---------------------------------------------------------------------------
+// GS3DStuff::updateVisibility. The host owns the scene graph (visibility flags,
+// node types, child order), the Box2D bodies and the SpawnPoint instances; this
+// pass owns the five original arrays and the CollisionBodyDef active flags.
+inline constexpr std::uint32_t retailVisibilityAnyType = 0x5f796e61;      // ESNT_ANY 'any_'
+inline constexpr std::uint32_t retailVisibilityMeshType = 0x6d656164;     // 'daem'
+inline constexpr std::uint32_t retailVisibilitySkinType = 0x73656164;     // 'daes'
+inline constexpr std::uint32_t retailVisibilityLodType = 0x6e646f6c;      // 'lodn'
+inline constexpr std::uint32_t retailVisibilitySkyBoxType = 0x5f796b73;   // 'sky_'
+inline constexpr std::uint32_t retailVisibilityUnknownType = 0x6e6b6e75;  // 'unkn'
+
+// Renderable list entry. A null entry is retained: the original pushes
+// (sunGlow ? sunGlow+4 : NULL) unconditionally.
+using RetailVisibilityEntry = std::optional<std::uint32_t>;
+
+// One LevelObject of GameObjectManager list 0 (GetFirst(0)) in list order.
+// `category` is LevelObject::s_type[getObjectType()]. Absent nodes are NULL.
+struct RetailVisibilityObject {
+    std::int32_t category = 0;
+    std::optional<std::uint32_t> sceneNode;      // +16
+    std::optional<std::uint32_t> shadowNode;     // +20
+    std::optional<std::uint32_t> itemBillboard;  // +84   (category 15)
+    std::optional<std::uint32_t> vehicleNode;    // +176  (category 5)
+    std::optional<std::uint32_t> characterNode;  // +672  (category 3)
+    std::optional<std::uint32_t> characterNode816, characterNode896;
+    // weapons[k] and weapons[k]->node (+68): NULL weapon or NULL node both skip.
+    std::array<std::optional<std::uint32_t>, 4> weaponNodes{};
+};
+
+// Remaining scene participants read after the static and spawn phases.
+struct RetailVisibilityDynamic {
+    std::optional<std::uint32_t> explosion;      // Explosion::s_explosion
+    std::optional<std::uint32_t> bloodSplash;    // Character::m_bloodSplash
+    std::vector<RetailVisibilityObject> objects;
+    std::optional<std::uint32_t> sunGlow;        // pushed even when absent (NULL)
+    std::optional<std::uint32_t> skyBox;
+    std::optional<std::uint32_t> bulletManager;  // must exist: impacts are read through it
+    std::optional<std::uint32_t> playerNode20, playerNode180; // PlayerTest+20 / +180
+    std::optional<std::uint32_t> lockBillboard;  // Lock::getInstance()->billboard
+    std::optional<std::uint32_t> explosionNode;  // Explosion::getExplosionNode()
+    std::array<std::optional<std::uint32_t>, 8> impacts{};
+    std::vector<std::uint32_t> lights;           // GS3DStuff::lightsNodes, pushed as-is
+};
+
+class RetailVisibilityHost {
+  public:
+    virtual ~RetailVisibilityHost() = default;
+    virtual std::uint32_t type(std::uint32_t node) const = 0;
+    virtual bool visible(std::uint32_t node) const = 0;
+    virtual void setVisible(std::uint32_t node, bool) = 0;
+    // Current ordered child list (re-read on every visit, as the original does).
+    virtual std::vector<std::uint32_t> children(std::uint32_t node) const = 0;
+    virtual void updateSpawnPoint(std::int32_t spawn, std::uint32_t elapsedMs) = 0;
+    // b2World::DestroyBody for every body / CreateBody+CreateShape per definition.
+    virtual void destroyCollisionBodies(std::int32_t collision) = 0;
+    virtual void createCollisionBodies(std::int32_t collision) = 0;
+    // Read after spawn updates and body destruction (SpawnPoint::Update may spawn).
+    virtual RetailVisibilityDynamic dynamicScene() = 0;
+};
+
+// Observable effects of one pass, in original order, for comparison and hosts.
+struct RetailVisibilityFrame {
+    std::vector<RetailVisibilityEntry> renderables; // CCustomSceneManager renderable list
+    RetailVisibilityQuery query;                     // VisibleNodes/SpawnPoint/SceneNodes
+    std::vector<std::uint32_t> hidden;               // LastVisibleSceneNodes set invisible
+    std::vector<std::int32_t> destroyed, created;    // collision activation changes
+};
+
+void retailVisibilityAddRenderables(RetailVisibilityHost&, std::optional<std::uint32_t> node,
+                                    std::vector<RetailVisibilityEntry>& list, std::uint32_t type);
+
+class RetailVisibilityPass {
+  public:
+    explicit RetailVisibilityPass(RetailVisibilityOctTree&);
+    // `box` is the camera's getViewFrustum()->boundingBox. Returns this pass's
+    // renderable list and streaming decisions; the arrays persist for the next pass.
+    const RetailVisibilityFrame& update(RetailVisibilityHost&, const RetailVisibilityBox& box,
+                                        std::uint32_t elapsedMs);
+    bool active(std::int32_t collision) const;
+    const RetailVisibilityFrame& frame() const { return current; }
+
+  private:
+    RetailVisibilityOctTree& tree;
+    RetailVisibilityQuery visible;
+    std::vector<std::int32_t> lastNodes;
+    std::vector<std::uint32_t> lastSceneNodes;
+    std::vector<std::uint8_t> activeFlags;
+    RetailVisibilityFrame current;
+};
+
+// ---------------------------------------------------------------------------
+// BuildRootNodes over a host graph (original preorder). Billboard-property nodes
+// become scene-node roots and are not descended; mesh/skin/lod nodes become
+// collision-only roots (sceneNode stays NULL) and are descended.
+struct RetailVisibilityGraphNode {
+    std::uint32_t type = 0;
+    std::vector<std::uint32_t> children;
+    bool billboardProperty = false;        // getProperty("billboard") && atoi == 1
+    std::int32_t collision = -1;           // getGameData() CollisionBodyDef
+    RetailVisibilityBox transformedBounds; // getTransformedBoundingBox()
+};
+// Appends BuildRootNodes(root) then the spawn-point roots (SpawnPoint list order,
+// MinEdge = MaxEdge = position). Also reports nodes the original hides/reparents.
+struct RetailVisibilityRootBuild {
+    std::vector<RetailVisibilityRoot> roots;
+    std::vector<std::uint32_t> hiddenNodes;     // setVisible(false)
+    std::vector<std::uint32_t> billboardNodes;  // moved under the scene root
+};
+RetailVisibilityRootBuild retailVisibilityBuildRoots(const std::vector<RetailVisibilityGraphNode>&,
+                                                     std::uint32_t cityRoot,
+                                                     const std::vector<RetailVisibilityVector>& spawnPositions);
+// CountRenderableNodes: mesh/skin/lod count, not descending below a LOD node.
+int retailVisibilityCountRenderable(const std::vector<RetailVisibilityGraphNode>&, std::uint32_t node);
+
+// GS3DStuff::getProperty 0x2db741: strstr(name) (so "lod" also matches
+// "lodmax"), value from the next '=' to the next ';' (else '\n', else end).
+std::optional<std::string> retailVisibilityProperty(const std::string& properties, const char* name);
+
+// ---------------------------------------------------------------------------
+// Reconstruction of the loaded city graph that BuildRootNodes walks: load steps
+// 3 (loadCityPart: DefaultFactory scene, AddXRef with CGameFactory libraries,
+// parseSceneNodeForLOD, CreateStaticBodies marker removal) and 4 (lights moved
+// to the scene root before the tree is built). This is NOT an original
+// execution: VISIBILITY.md lists every rule, its source address and the parts
+// whose node class is not established (reported in `assumptions`).
+struct RetailVisibilityWorld {
+    std::vector<RetailVisibilityGraphNode> graph; // exported reachable city nodes
+    std::uint32_t cityRoot = 0;
+    std::vector<std::string> uids;                // per graph node (mesh name / SNode UID)
+    std::vector<RetailVisibilityVector> spawnPositions; // SpawnPoint::s_spawnPoints order
+    std::vector<std::uint32_t> lights;            // getSceneNodesFromType(ESNT_LIGHT) order
+    RetailVisibilityRootBuild roots;
+    int collisionOwners = 0;                      // CollisionBodyDef instances
+    int removedMarkers = 0, hiddenMarkers = 0;    // CreateStaticBodies Plane/Jump nodes
+    int lodGroups = 0, replacedXRefs = 0;
+    // Counts of nodes whose bounds/flags rest on a documented, unproven rule.
+    struct Assumptions {
+        int billboardNodeBounds = 0;   // CustomBillboardSceneNode box taken as container cube
+        int staleBoundsRisk = 0;       // owner box cached before its final parent was attached
+    } assumptions;
+};
+RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets&);
