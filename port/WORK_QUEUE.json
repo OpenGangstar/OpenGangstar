@@ -18,9 +18,9 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-181",
+      "assignment": "OG-181 review",
       "status": "IN_PROGRESS",
-      "baseline": "0f9d3d7"
+      "baseline": "95cc2f5"
     },
     {
       "slot": 2,
@@ -30,9 +30,9 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-172 review",
+      "assignment": "OG-172 rev2",
       "status": "IN_PROGRESS",
-      "baseline": "9e371f9"
+      "baseline": "95cc2f5"
     },
     {
       "slot": 4,
@@ -6524,19 +6524,18 @@
     },
     {
       "id": "OG-172",
-      "description": "Vulkan renderer path for RetailActorScene (canonical NPC/vehicle drawing) replacing city_view actor decoding.",
+      "description": "Vulkan renderer path for RetailActorScene (canonical NPC/vehicle/player drawing): retailActorSceneDrawList over the original registration/render contract, fed through the existing city material pipelines; equivalence with city_view proven for 2 players + 21 vehicles. Switching production actors (and removing city_view actor decoding) happens with OG-151.",
       "resources": [
         "port/vulkan.cpp (actor draw)",
         "port/city_view.*"
       ],
       "priority": 1,
       "complexity": "high",
-      "dependencies": [
-        "OG-151"
-      ],
+      "dependencies": [],
       "blockers": [],
       "baseline": "c2bad23",
-      "status": "REVIEW"
+      "status": "NEEDS_REVISION",
+      "review": "Minor revision: registration walks the collectAllNodes list (skips emty/dmmy/daen/smgr), docs wrongly cite 0x272871; pass cache +0x174/+0x155; zero-weight NaN test exactness. Rebasing onto 95cc2f5."
     },
     {
       "id": "OG-173",
@@ -6693,7 +6692,7 @@
       ],
       "blockers": [],
       "baseline": "0f9d3d7",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-182",
@@ -6732,18 +6731,19 @@
     },
     {
       "id": "OG-185",
-      "description": "Production city_view actor drawing defects found by OG-172: vehicle interior meshes drawn unskinned outside door animations (70.2 cm off on cop, lincoln, taxi; 0.13 cm on bmw, delivery, plymouth); car_limo wheel_front_right 8.42 cm off (not the X mirror of wheel_front_left); limo body index references to zero-weight vertices written finite where the original skinning leaves them non-finite. Fix in city_view until the RetailActorScene path replaces it, or switch those actors (OG-151).",
+      "description": "Production city_view actor drawing defects found by OG-172: vehicle interior meshes drawn unskinned outside door animations (70.2 cm off on cop, lincoln, taxi; 0.13 cm on bmw, delivery, plymouth); car_limo wheel_front_right 8.42 cm off (not the X mirror of wheel_front_left); limo body index references to zero-weight vertices written finite where the original skinning leaves them non-finite. Fix in city_view until the RetailActorScene path replaces it, or switch those actors (OG-151). Root cause of the wheel: city_view nodeTransform (city_view.cpp:150-165) applies the Hamilton rotation sense to non-skeleton nodes where Irrlicht uses the opposite; likely also affects the +-90 degree dummy_door_* nodes used for doorPosition (city_view.cpp:764).",
       "resources": [
         "port/city_view.* (actor skinning)"
       ],
-      "priority": 2,
+      "priority": 1,
       "complexity": "medium",
       "dependencies": [
         "OG-172"
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "AVAILABLE",
+      "note": "Dispatched then stopped immediately (would have been a fifth concurrent worker); next free slot."
     },
     {
       "id": "OG-184",
