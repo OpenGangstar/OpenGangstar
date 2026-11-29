@@ -24,9 +24,9 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-165 review",
+      "assignment": "OG-170",
       "status": "IN_PROGRESS",
-      "baseline": "b194c96"
+      "baseline": "798096c"
     },
     {
       "slot": 3,
@@ -36,8 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-174",
+      "status": "IN_PROGRESS",
+      "baseline": "798096c"
     }
   ],
   "unavailable_worker": null,
@@ -6435,8 +6436,10 @@
         "OG-117"
       ],
       "blockers": [],
-      "baseline": "3420f26",
-      "status": "REVIEW"
+      "baseline": "798096c",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-165/ (oracle, review/). Independent review matched Randomizer 0x1e07ec/0x1e0840, selectRandom* 0x352068/0x3520c0/0x3522b0, _getRadioTrack 0x352e60, SoundManager::update radio branch 0x353260, Vehicle::onCameraEnter 0x30a378. Rebased: NullMedia mediaPlaying override, SPAWN_POINT.md shared-instance note. 118/118 Release+Debug, smoke exit 0 unchanged.",
+      "follow_ups": "vulkan.cpp still uses the RadioPlayback adapter and calls radio->stop() before priority loops (AUDIO.md Production binding); production SpawnPoint must borrow retailApplicationRandomizer() (OG-151)."
     },
     {
       "id": "OG-167",
@@ -6477,8 +6480,8 @@
         "OG-103"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "b194c96",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-170",
@@ -6494,8 +6497,8 @@
         "OG-158"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "798096c",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-171",
@@ -6558,8 +6561,8 @@
         "OG-162"
       ],
       "blockers": [],
-      "baseline": "OG-162",
-      "status": "AVAILABLE"
+      "baseline": "798096c",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

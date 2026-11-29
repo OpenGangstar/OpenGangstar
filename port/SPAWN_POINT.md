@@ -46,9 +46,9 @@ stores. Original execution from that seed gives 632802407, 1669591634,
 1237959964, 1548764745 and 139693087. The synthetic test checks these values.
 
 There must be one instance per application, shared by every Randomizer
-consumer. `RadioPlayback::random` (retail_radio.cpp) keeps its own copy of the
-same recurrence, which forks the stream. Integration should make the radio
-borrow the shared instance.
+consumer. The single implementation is `retail_randomizer.h`. The radio draws
+from `retailApplicationRandomizer()` (retail_radio.cpp), the same instance the
+production SpawnPoint system must borrow once it is constructed (OG-151).
 
 ## Statics and ownership
 

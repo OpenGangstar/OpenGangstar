@@ -1,5 +1,6 @@
 #include "retail_radio.h"
 #include "retail_audio.h"
+#include "retail_randomizer.h"
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
@@ -72,26 +73,39 @@ private:
     unsigned long long limit = 0;
 };
 
-uint32_t takeTrack(const std::vector<uint32_t>& original, std::vector<uint32_t>& queue,
-                   const std::function<uint32_t()>& random)
+// The shared remove-at-index tail of the three select functions: the pick is
+// rand() % remaining (__aeabi_idivmod, C remainder), then the later entries
+// shift down by one and the capacity keeps the stale last word.
+uint32_t take(std::vector<uint32_t>& queue, int32_t& remaining, const std::vector<uint32_t>& source,
+              RetailIrrlichtRandomizer& random)
 {
-    if (queue.empty()) queue = original;
-    const auto index = random() % queue.size();
-    const auto id = queue[index];
-    queue.erase(queue.begin() + index);
-    return id;
+    if (!remaining) {
+        // Refill from the station/ad list; the count comes from that list.
+        for (size_t i = 0; i < source.size(); ++i) queue[i] = source[i];
+        remaining = static_cast<int32_t>(source.size());
+    }
+    int32_t index = random.rand() % remaining;
+    const auto picked = queue[static_cast<size_t>(index)];
+    --remaining;
+    for (; index < remaining; ++index) queue[static_cast<size_t>(index)] = queue[static_cast<size_t>(index) + 1];
+    return picked;
 }
 }
 
 RadioCatalog loadRetailRadio(FileSystemBase& assets)
 {
+    // RadioStationController::RadioStationController 0x352335: "./RadioStation.gmap"
+    // (count, then per station a size-prefixed Structs::RadioStation: jingles,
+    // songs, one more word) and "./RadioAds.array" (count, ids), big endian.
     RadioReader stations(assets, "RadioStation.gmap");
     const auto count = stations.word();
     if (!count || count > 256) stations.fail();
     RadioCatalog catalog;
     for (uint32_t i = 0; i < count; ++i) {
         const auto outer = stations.startRecord();
-        catalog.stations.push_back({stations.tracks(), stations.tracks(), stations.word()});
+        auto jingles = stations.tracks();
+        auto songs = stations.tracks();
+        catalog.stations.push_back({std::move(jingles), std::move(songs), stations.word()});
         stations.finishRecord(outer);
     }
     stations.finish();
@@ -101,104 +115,147 @@ RadioCatalog loadRetailRadio(FileSystemBase& assets)
     return catalog;
 }
 
-RadioSelector::RadioSelector(RadioCatalog catalog) : catalog(std::move(catalog)),
-    stations(this->catalog.stations.size())
+RetailRadioStationController::RetailRadioStationController(RadioCatalog catalog, RetailIrrlichtRandomizer& randomizer)
+    : source(std::move(catalog)), random(randomizer)
 {
-    if (stations.empty() || this->catalog.ads.empty())
+    if (source.stations.empty() || source.ads.empty())
         throw std::runtime_error("Radio catalog has no stations or advertisements.");
-    for (const auto& station : this->catalog.stations)
+    for (const auto& station : source.stations) {
         if (station.songs.empty() || station.jingles.empty())
             throw std::runtime_error("Radio station has no songs or jingles.");
+        queues.push_back({station.songs, static_cast<int32_t>(station.songs.size()), station.jingles,
+                          static_cast<int32_t>(station.jingles.size())});
+    }
+    available = source.ads;
+    remainingAds = static_cast<int32_t>(source.ads.size());
 }
 
-RadioTrack RadioSelector::next(size_t station, const std::function<uint32_t()>& random)
+uint32_t RetailRadioStationController::selectRandomAd()
 {
-    using Kind = RadioTrackKind;
-    const auto& source = catalog.stations.at(station);
-    auto& queue = stations[station];
-    const auto refill = [&] {
-        frequency = {Kind::song, Kind::song, Kind::song, Kind::advertisement, Kind::jingle, Kind::jingle};
-    };
+    return take(available, remainingAds, source.ads, random);
+}
 
-    if (frequency.empty()) refill();
-    auto index = random() % frequency.size();
-    auto kind = frequency[index];
-    if (kind == Kind::jingle) {
-        // Match SoundManager::_getRadioTrack's handling of consecutive jingles.
-        if (previousJingle) {
-            if (frequency.size() == 1) {
-                refill();
-                index = random() % frequency.size();
-                kind = frequency[index];
+uint32_t RetailRadioStationController::selectRandomSong(int32_t station)
+{
+    auto& queue = queues.at(static_cast<size_t>(station));
+    return take(queue.songs, queue.songsRemaining, source.stations[static_cast<size_t>(station)].songs, random);
+}
+
+uint32_t RetailRadioStationController::selectRandomJingle(int32_t station)
+{
+    auto& queue = queues.at(static_cast<size_t>(station));
+    return take(queue.jingles, queue.jinglesRemaining, source.stations[static_cast<size_t>(station)].jingles, random);
+}
+
+void RetailRadioSchedule::resetFrequencies()
+{
+    // 0x3528ad: three song slots (0), one advertisement (1), two jingles (2).
+    size_t index = 0;
+    for (int32_t type = 0; type < 3; ++type)
+        for (int32_t i = 0; i < playFrequencies[type]; ++i) frequencies[index++] = type;
+    remaining = frequencyCount();
+}
+
+uint32_t RetailRadioSchedule::nextTrack(int32_t station, RetailRadioStationController& radio)
+{
+    // 0x352e61.
+    if (!remaining) resetFrequencies();
+    int32_t index = radio.randomizer().rand() % remaining;
+    int32_t type = frequencies[static_cast<size_t>(index)];
+    if (type == 2) {
+        if (jingleBefore) {
+            // No two jingles in a row: the last slot redraws from a full table,
+            // and a jingle draw takes the next slot (wrapping) instead.
+            if (remaining == 1) {
+                resetFrequencies();
+                index = radio.randomizer().rand() % remaining;
+                type = frequencies[static_cast<size_t>(index)];
             }
-            if (kind == Kind::jingle) {
-                index = (index + 1) % frequency.size();
-                kind = frequency[index];
+            if (type == 2) {
+                if (++index >= remaining) index = 0;
+                type = frequencies[static_cast<size_t>(index)];
             }
-            previousJingle = false;
+            jingleBefore = false;
         } else {
-            previousJingle = true;
+            jingleBefore = true;
         }
     }
-    frequency.erase(frequency.begin() + index);
-    switch (kind) {
-    case Kind::song: return {takeTrack(source.songs, queue.songs, random), kind};
-    case Kind::advertisement: return {takeTrack(catalog.ads, ads, random), kind};
-    case Kind::jingle: return {takeTrack(source.jingles, queue.jingles, random), kind};
+    --remaining;
+    for (; index < remaining; ++index) frequencies[static_cast<size_t>(index)] = frequencies[static_cast<size_t>(index) + 1];
+    switch (type) {
+    case 0: return radio.selectRandomSong(station);
+    case 1: return radio.selectRandomAd();
+    default: return radio.selectRandomJingle(station);
     }
-    throw std::logic_error("Invalid radio track kind.");
 }
 
-RadioPlayback::RadioPlayback(RetailAudio& audio, RadioCatalog catalog, float gain)
-    : audio(audio), stationCount(catalog.stations.size()), selector(std::move(catalog)), gain(gain)
+void RetailVehicleRadio::onCameraEnter(RetailAudio& audio, RetailVehicleRadioHost& host)
 {
+    // 0x30a379: nothing unless the radio is enabled (flags344 bit 23).
+    if (!enabled) return;
+    if (!started) {
+        audio.playRadio(defaultStation);
+        started = true;
+    } else {
+        audio.playRadio(savedStation);
+    }
+    host.hudHide();
+    if (!host.inCinematic()) host.hudShow();
 }
 
-RadioPlayback::~RadioPlayback()
+void RetailVehicleRadio::cleanupSounds(RetailAudio& audio, RetailVehicleRadioHost& host, bool playerDriving)
 {
-    stop();
+    // 0x3090e9.
+    if (playerDriving) {
+        savedStation = audio.radioStationIndex();
+        audio.stopRadio();
+        audio.stop(123);
+        audio.stop(106);
+        carSoundMode = 2;
+        host.updateCarSounds();
+    }
+    if (sound119Playing) {
+        audio.stop(119);
+        sound119Playing = false;
+    }
 }
 
-uint32_t RadioPlayback::random()
-{
-    // Irrlicht's retail Randomizer::rand and reset constants.
-    seed = 40692 * (seed % 52774) - 3791 * (seed / 52774);
-    if (seed < 0) seed += 2147483399;
-    return static_cast<uint32_t>(seed);
+namespace {
+struct NoVehicleHost final : RetailVehicleRadioHost {
+    void hudHide() override {}
+    void hudShow() override {}
+    bool inCinematic() override { return false; }
+    void updateCarSounds() override {}
+};
+NoVehicleHost noVehicleHost;
 }
 
-void RadioPlayback::play(uint32_t id)
+RadioPlayback::RadioPlayback(RetailAudio& audio, RadioCatalog catalog) : audio(audio)
 {
-    if (track) audio.stop(*track);
-    track.reset();
-    audio.play(id, false, gain);
-    track = id;
+    audio.attachRadio(std::move(catalog), retailApplicationRandomizer());
 }
 
 void RadioPlayback::start(size_t defaultStation)
 {
-    if (defaultStation >= stationCount) throw std::runtime_error("Invalid default vehicle radio station.");
-    if (!station) station = defaultStation;
-    active = true;
-    update();
+    if (defaultStation >= static_cast<size_t>(audio.getNumRadioStations()))
+        throw std::runtime_error("Invalid default vehicle radio station.");
+    vehicle.enabled = true;
+    vehicle.defaultStation = static_cast<int32_t>(defaultStation);
+    vehicle.onCameraEnter(audio, noVehicleHost);
 }
 
 void RadioPlayback::stop()
 {
-    active = false;
-    if (track) audio.stop(*track);
-    track.reset();
+    vehicle.cleanupSounds(audio, noVehicleHost, true);
 }
 
 void RadioPlayback::change(int direction)
 {
-    if (!active || !direction) return;
-    station = (*station + (direction < 0 ? stationCount - 1 : 1)) % stationCount;
-    play(124);  // SoundManager::changeRadioStation uses the retail tuning cue.
+    if (direction > 0) audio.nextRadioStation();
+    else if (direction < 0) audio.lastRadioStation();
 }
 
 void RadioPlayback::update()
 {
-    if (!active || (track && audio.playing(*track))) return;
-    play(selector.next(*station, [this] { return random(); }).soundId);
+    audio.update(0.0);
 }

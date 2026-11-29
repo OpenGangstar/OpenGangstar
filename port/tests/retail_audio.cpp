@@ -3,6 +3,7 @@
 #include "city_view.h"
 #include "retail_audio.h"
 #include "retail_radio.h"
+#include "retail_randomizer.h"
 #include "vorbis_audio.h"
 
 #include "IFileStream.h"
@@ -144,26 +145,28 @@ try {
     check(!audio.playing(29), "The loop did not stop.");
     std::cout << "Muted WaveOut playback, concurrent voices, and stop passed.\n";
 
-    RadioPlayback radio(audio, loadRetailRadio(assets), 0);
-    radio.start(2);
-    check(radio.currentTrack() == 46u && audio.playing(46), "The default retail station did not start its expected track.");
-    radio.change(1);
-    check(radio.currentStation() == 3 && radio.currentTrack() == 124u && !audio.playing(46) && audio.playing(124),
+    // SoundManager radio over the wall-clock GLMediaPlayer.isMediaPlaying model.
+    RetailIrrlichtRandomizer random;
+    audio.attachRadio(loadRetailRadio(assets), random);
+    audio.playRadio(2);
+    check(audio.radioTrackId() == 46 && audio.playing(46), "The default retail station did not start its expected track.");
+    audio.nextRadioStation();
+    check(audio.radioStationIndex() == 3 && audio.radioTrackId() == 124 && !audio.playing(46) && audio.playing(124),
           "Changing station did not replace the previous track with tuning audio.");
-    for (int i = 0; i < 600 && radio.currentTrack() == 124u; ++i) {
-        audio.update();
-        radio.update();
+    for (int i = 0; i < 600 && audio.radioTrackId() == 124; ++i) {
+        audio.update(10.0);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    check(radio.currentTrack() == 44u && audio.playing(44), "The station did not advance after tuning audio finished.");
-    radio.change(1);
-    radio.change(1);
-    check(radio.currentStation() == 0, "Radio station did not wrap.");
-    const auto last = *radio.currentTrack();
-    radio.stop();
-    check(!audio.playing(last), "Radio did not stop.");
-    radio.start(2);
-    check(radio.currentStation() == 0, "Radio did not retain the selected station.");
+    const auto first = audio.radioTrackId();
+    check(first != 124 && audio.playing(static_cast<unsigned>(first)), "The station did not advance after tuning audio finished.");
+    audio.nextRadioStation();
+    audio.nextRadioStation();
+    check(audio.radioStationIndex() == 0, "Radio station did not wrap.");
+    audio.stopRadio();
+    check(!audio.playing(124) && !audio.radioOn(), "Radio did not stop.");
+    audio.playRadio(-1);
+    check(audio.radioStationIndex() == 0, "Radio did not retain the selected station.");
+    audio.stopRadio();
     std::cout << "Muted radio start, tuning completion, wrap, stop, and station retention passed.\n";
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

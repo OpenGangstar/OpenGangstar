@@ -136,6 +136,7 @@ struct Recorder final : RetailMediaBackend {
     }
     void stopAll() override { log->push_back({"stopAll"}); volumes.clear(); }
     void setPitch(unsigned id, float pitch) override { log->push_back({"pitch", static_cast<int>(id), 0, bits(pitch)}); }
+    bool mediaPlaying(int) const override { return false; }
     bool playing(unsigned id) const override { return volumes.count(id) != 0; }
     float volume(unsigned id) const override { return volumes.count(id) ? volumes.at(id) : 0.f; }
     void pump() override {}
@@ -249,6 +250,7 @@ struct SlotRecorder final : RetailSoundSlotHost {
         // oracle record; the port logs the retail value recorded for plain slots.
         log.push_back({"destroy", 0, 0, 0, 0, 0, label(sound)});
     }
+    void resume(uint32_t sound) override { log.push_back({"resume", 0, 0, 0, 0, 0, label(sound)}); }
     uint32_t staticSound(int) override { log.push_back({"staticSound"}); return staticHandle; }
     uint32_t streamingSound(int) override { log.push_back({"streamingSound"}); return streamingHandle; }
     void releaseStatic(uint32_t sound) override { log.push_back({"releaseStatic", 0, 0, 0, 0, 0, label(sound)}); }

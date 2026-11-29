@@ -1439,6 +1439,7 @@ struct NullMedia final : RetailMediaBackend {
     void stopBig(unsigned) override { unreached("GLMediaPlayer::stopSoundBig"); }
     void stopAll() override { unreached("GLMediaPlayer::stopAllBig"); }
     void setPitch(unsigned, float) override { unreached("media pitch"); }
+    bool mediaPlaying(int) const override { return false; }
     bool playing(unsigned) const override { return false; }
     float volume(unsigned) const override { return 0; }
     void pump() override {}

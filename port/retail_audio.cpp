@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <deque>
 #include <stdexcept>
@@ -129,18 +130,37 @@ int RetailSoundSlots::readySound(int id, RetailSoundSlotHost& host)
 
 void RetailSoundSlots::update(int elapsedMs, RetailSoundSlotHost& host)
 {
-    // Slot pass of SoundManager::update 0x353175: update every CSound, then
-    // release the finished ones (status 4) by the entry's pool type.
+    for (size_t id = 0; id < rows.size(); ++id) updateRow(static_cast<int>(id), elapsedMs, host);
+}
+
+void RetailSoundSlots::updateRow(int id, int elapsedMs, RetailSoundSlotHost& host)
+{
+    // Slot pass of SoundManager::update 0x353175 for one sound index: update
+    // every CSound, then release the finished ones (status 4) by the entry's
+    // pool type.
+    for (auto& sound : rows.at(id)) {
+        if (!sound.handle) continue;
+        host.update(sound.handle, elapsedMs);
+        if (sound.status != 4) continue;
+        const auto type = types[id];
+        if (type & RetailSoundType::streaming) host.releaseStreaming(sound.handle);
+        else if (type & RetailSoundType::memory) host.releaseStatic(sound.handle);
+        else host.destroy(sound.handle);
+        sound = {};
+    }
+}
+
+void RetailSoundSlots::resumeAll(RetailSoundSlotHost& host, int radioTrack, bool musicDisabled)
+{
+    // SoundManager::resumeAllSounds 0x352dc9: every populated slot except the
+    // radio track's; music with music disabled gets Stop(0) (vtable +0x0c),
+    // otherwise a paused (status 1) sound gets Resume (vtable +0x14).
     for (size_t id = 0; id < rows.size(); ++id) {
-        for (auto& sound : rows[id]) {
+        if (static_cast<int>(id) == radioTrack) continue;
+        for (const auto& sound : rows[id]) {
             if (!sound.handle) continue;
-            host.update(sound.handle, elapsedMs);
-            if (sound.status != 4) continue;
-            const auto type = types[id];
-            if (type & RetailSoundType::streaming) host.releaseStreaming(sound.handle);
-            else if (type & RetailSoundType::memory) host.releaseStatic(sound.handle);
-            else host.destroy(sound.handle);
-            sound = {};
+            if ((types[id] & RetailSoundType::music) && musicDisabled) host.stop(sound.handle, 0);
+            else if (sound.status == 1) host.resume(sound.handle);
         }
     }
 }
@@ -758,6 +778,8 @@ struct Voice {
         if (!file) throw std::runtime_error("Missing audio resource " + retailSoundPath(id));
         decoder = std::make_unique<VorbisStream>(*file);
         if (!decoder->frameCount()) return;
+        // MediaPlayer.getDuration in milliseconds.
+        durationMs = static_cast<long long>(decoder->frameCount() * 1000 / decoder->sampleRate());
         WAVEFORMATEX format{};
         format.wFormatTag = WAVE_FORMAT_PCM;
         format.nChannels = static_cast<WORD>(decoder->channels());
@@ -854,6 +876,7 @@ struct Voice {
 
     std::unique_ptr<IFileStream> file;
     std::unique_ptr<VorbisStream> decoder;
+    long long durationMs = 0;
     bool loop;
     float gain;
     float pitch = 1;
@@ -881,19 +904,37 @@ public:
         if (voice != voices.end() && !voice->second->ended) {
             voice->second->gain = supportedGain(volume);
             voice->second->loop = loop;
+            stamp(id, *voice->second);
             return;
         }
         if (voice != voices.end()) voices.erase(voice);
         auto created = std::make_unique<Voice>(assets, id, loop, volume);
-        if (created->pump()) voices.emplace(id, std::move(created));
+        if (created->pump()) {
+            stamp(id, *created);
+            voices.emplace(id, std::move(created));
+        }
     }
     void setVolumeBig(unsigned id, float volume) override
     {
         const auto voice = voices.find(id);
         if (voice != voices.end()) voice->second->gain = supportedGain(volume);
     }
-    void stopBig(unsigned id) override { voices.erase(id); }
-    void stopAll() override { voices.clear(); }
+    void stopBig(unsigned id) override
+    {
+        // A live player resets durationPlay; a completed one was already released.
+        if (voices.erase(id)) clock[id].duration = -1;
+    }
+    void stopAll() override
+    {
+        for (const auto& voice : voices) clock[voice.first].duration = -1;
+        voices.clear();
+    }
+    bool mediaPlaying(int id) const override
+    {
+        const auto entry = clock.find(id < 0 ? ~0u : static_cast<unsigned>(id));
+        if (id < 0 || entry == clock.end()) return false;  // durationPlay starts at -1
+        return now() - entry->second.begin < entry->second.duration;
+    }
     void setPitch(unsigned id, float pitch) override
     {
         const auto voice = voices.find(id);
@@ -919,8 +960,24 @@ public:
     }
 
 private:
+    struct Clock {
+        long long begin = -1;     // beginPlay
+        long long duration = -1;  // durationPlay
+    };
+    static long long now()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    void stamp(unsigned id, const Voice& voice)
+    {
+        auto& entry = clock[id];
+        if (entry.duration == -1) entry.duration = voice.durationMs;
+        entry.begin = now();
+    }
     FileSystemBase& assets;
     std::map<unsigned, std::unique_ptr<Voice>> voices;
+    std::map<unsigned, Clock> clock;
 };
 }
 
@@ -973,6 +1030,7 @@ struct RetailAudio::SlotHost final : RetailSoundSlotHost {
     void setVolume(uint32_t, float) override { unreachable(); }
     void update(uint32_t, int) override { unreachable(); }
     void destroy(uint32_t) override { unreachable(); }
+    void resume(uint32_t) override { unreachable(); }
     uint32_t staticSound(int) override { unreachable(); }
     uint32_t streamingSound(int) override { unreachable(); }
     void releaseStatic(uint32_t) override { unreachable(); }
@@ -1044,15 +1102,16 @@ void RetailAudio::setBusVolumes(float effects, float music)
 
 void RetailAudio::beginCutscene()
 {
-    // 0x3533b9. SoundManager::radioTrack stays -1 because the station player
-    // (RadioPlayback) is separate, so stop(radioTrack) reaches
-    // GLMediaPlayer.stopSoundBig(-1), which ignores negative ids.
+    // 0x3533b9: the radio track is stopped before and after the mute pass; the
+    // radio flag stays set, so the next update picks a new track.
+    stopRadioTrack();
     cutsceneFlag = true;  // bIsInCutscene; endCutscene never clears it
     ++soundsPlaying;
     if (!(flags & 16)) {
         flags |= 16;
         slots.muteForCutscene(*slotHost);
     }
+    stopRadioTrack();
 }
 
 void RetailAudio::endCutscene()
@@ -1061,7 +1120,7 @@ void RetailAudio::endCutscene()
     if (!(flags & 16)) return;
     if (--soundsPlaying != 0) return;
     flags &= ~0x50u;
-    slots.restoreAfterCutscene(*slotHost, -1, flags & 1, flags & 256, playbackVolume, effectsPlaybackVolume);
+    slots.restoreAfterCutscene(*slotHost, radioTrack, flags & 1, flags & 256, playbackVolume, effectsPlaybackVolume);
 }
 
 void RetailAudio::playPriority(unsigned id, bool loop)
@@ -1134,13 +1193,109 @@ void RetailAudio::update()
 
 void RetailAudio::update(double elapsedMs)
 {
-    // SoundManager::update 0x353175 converts elapsed with __aeabi_d2iz.
+    // SoundManager::update 0x353175 converts elapsed with __aeabi_d2iz. For each
+    // sound index, a finished radio track (radio on, not paused) replaces that
+    // index's slot pass with the next pick, played through playEx at volume 1.
     if (flags & 2) {
         if (!std::isfinite(elapsedMs) || std::abs(elapsedMs) >= 2147483648.0)
             throw std::invalid_argument("Invalid sound update interval.");
-        slots.update(static_cast<int>(elapsedMs), *slotHost);
+        const int elapsed = static_cast<int>(elapsedMs);
+        for (int id = 0; id < static_cast<int>(slots.size()); ++id) {
+            if ((flags & 1) && !media->mediaPlaying(radioTrack) && !(flags & 128)) {
+                radioTrack = static_cast<int32_t>(schedule.nextTrack(radioStation, radioController()));
+                play(static_cast<unsigned>(radioTrack), false, 1.0f);
+            } else {
+                slots.updateRow(id, elapsed, *slotHost);
+            }
+        }
     }
     update();
+}
+
+void RetailAudio::pauseAllSounds()
+{
+    // 0x353349.
+    if (!(flags & 2)) return;
+    flags |= 128;
+    media->stopAll();
+}
+
+void RetailAudio::resumeAllSounds()
+{
+    // 0x352dc9; resumeLowFpsMusic has no player on Android. Both tails of the
+    // flag-64 test clear bit 64.
+    if (!(flags & 2)) return;
+    flags &= ~128u;
+    slots.resumeAll(*slotHost, radioTrack, (flags & 256) != 0);
+    flags &= ~64u;
+}
+
+void RetailAudio::attachRadio(RadioCatalog catalog, RetailIrrlichtRandomizer& random)
+{
+    radio = std::make_unique<RetailRadioStationController>(std::move(catalog), random);
+}
+
+RetailRadioStationController& RetailAudio::radioController()
+{
+    if (!radio) throw std::logic_error("The radio catalog is not attached to the SoundManager.");
+    return *radio;
+}
+
+int32_t RetailAudio::getNumRadioStations() const
+{
+    return radio ? radio->stationCount() : 0;
+}
+
+void RetailAudio::stopRadioTrack()
+{
+    // stop(radioTrack, ...) 0x353375 -> nativeStopSoundBig; stopSoundBig ignores negative ids.
+    if ((flags & 2) && radioTrack >= 0) media->stopBig(static_cast<unsigned>(radioTrack));
+}
+
+void RetailAudio::playRadio(int32_t station)
+{
+    // 0x352f21: nativePlaySoundBig(track, playbackVolume, false) directly (no
+    // flag-2 gate and no bus scaling), then the radio flag.
+    if (flags & 1) return;
+    if (station != -1) radioStation = station;
+    radioTrack = static_cast<int32_t>(schedule.nextTrack(radioStation, radioController()));
+    media->playBig(static_cast<unsigned>(radioTrack), playbackVolume, false);
+    flags |= 1;
+}
+
+void RetailAudio::stopRadio()
+{
+    // 0x353389.
+    if (!(flags & 1)) return;
+    stopRadioTrack();
+    flags &= ~1u;
+}
+
+void RetailAudio::changeRadioStation(int32_t station)
+{
+    // 0x3539dd: the tuning cue becomes the radio track; the station's first
+    // pick follows when the cue ends (update).
+    if (!(flags & 1)) return;
+    stopRadioTrack();
+    radioTrack = 124;
+    play(124, false, 1.0f);
+    radioStation = station;
+}
+
+void RetailAudio::lastRadioStation()
+{
+    // 0x353a35.
+    if (!(flags & 1)) return;
+    const int32_t station = radioStation - 1;
+    changeRadioStation(station < 0 ? getNumRadioStations() - 1 : station);
+}
+
+void RetailAudio::nextRadioStation()
+{
+    // 0x353a55.
+    if (!(flags & 1)) return;
+    const int32_t station = radioStation + 1;
+    changeRadioStation(station >= getNumRadioStations() ? 0 : station);
 }
 
 bool RetailAudio::playing(unsigned id) const

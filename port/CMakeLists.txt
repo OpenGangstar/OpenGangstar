@@ -1098,3 +1098,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_side_mission COMMAND retail_side_mission_test)
 endif()
+
+# OG-165 SoundManager radio: the retail radio data must match the catalog the original constructor read.
+if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+    add_test(NAME retail_radio_assets COMMAND retail_radio_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+endif()

@@ -122,9 +122,11 @@ algorithms are still ported and tested against an explicit host
   input.
 * `GLMediaPlayer` has no priority or voice stealing. Each id has its own player.
 
-`radioTrack` stays -1 in the port because the station player is the separate
-`RadioPlayback` (`retail_radio.*`). `stop(-1)` is a Java no-op, so the port does
-not call it.
+`radioTrack` is the SoundManager's own word (see [Radio](#radio-og-165)). Before
+the first `playRadio` it is the constructor's -1, and `stop(-1)` is a Java
+no-op, so the port does not call it. Once a track has played, `beginCutscene`
+stops it before and after the mute pass. The radio flag stays set, so the next
+`update` picks a new track even during the cutscene.
 
 ### 3D attenuation
 
@@ -241,6 +243,233 @@ current city driver calls. Running edges map to `startDriving` and
 `_cleanupSounds`. The given RPM goes through the same load derivation
 (`updateRpm`). The throttle `load` argument is not a retail input and is ignored.
 
+## Radio (OG-165)
+
+The port has one radio implementation. It follows the original classes:
+
+| Original | Address | Port |
+|---|---|---|
+| `RadioStationController::RadioStationController` | 0x352335 | `loadRetailRadio` + `RetailRadioStationController` |
+| `selectRandomAd` / `selectRandomSong` / `selectRandomJingle` | 0x352069 / 0x3522b1 / 0x3520c1 | `RetailRadioStationController` |
+| `s_playFreqs` {3, 1, 2}, `_resetFrequencies`, `_getRadioTrack` | 0x3528ad, 0x352e61 | `RetailRadioSchedule` |
+| `playRadio`, `stopRadio`, `changeRadioStation` | 0x352f21, 0x353389, 0x3539dd | `RetailAudio` |
+| `lastRadioStation`, `nextRadioStation`, `getNumRadioStations` | 0x353a35, 0x353a55, 0x35349d | `RetailAudio` |
+| radio branch of `update` | 0x353175 | `RetailAudio::update(double)` |
+| `pauseAllSounds`, `resumeAllSounds` | 0x353349, 0x352dc9 | `RetailAudio`, `RetailSoundSlots::resumeAll` |
+| iPod and playlist calls | 0x352801..0x35283d | `RetailAudio` (Android stubs) |
+| `Vehicle::onCameraEnter`, `Vehicle::_cleanupSounds` | 0x30a379, 0x3090e9 | `RetailVehicleRadio` |
+
+`retail_radio.*` holds the controller, the scheduler and the Vehicle radio
+fields. `RetailAudio` owns the SoundManager words: `radioTrack` (+48),
+`radioStation` (+52) and the flags (+56: 1 radio on, 2 init, 16 cutscene,
+32 iPod radio, 64, 128 paused, 256 music disabled). The previous
+`RadioSelector`, the old `RadioPlayback` player and its private seed are deleted.
+`RadioPlayback` now only adapts the existing `vulkan.cpp` call sites to these
+calls (see the binding below).
+
+### Data and selection
+
+* The constructor reads `./RadioStation.gmap` and `./RadioAds.array` big endian.
+  `RadioStation.gmap` holds a count, then for each station a size, a
+  `Structs::RadioStation` (jingles, songs, one unused word) and a seek over any
+  mismatch. `RadioAds.array` holds a count and the ids. The retail data has
+  5 stations and 11 advertisements:
+  * station 0: jingles 10 1, songs 37 20 14 16 48;
+  * station 1: jingles 31 51, songs 0 11 28 49;
+  * station 2: jingles 46 52, songs 25 9 22 50;
+  * station 3: jingles 47 29, songs 44 27 33 6 5;
+  * station 4: jingles 40 8, songs 7 45 3 39;
+  * advertisements: 24 42 21 12 35 13 34 18 38 32 41.
+
+  Every id is an `m_` music sound (type 0x440002).
+* Each select function refills its queue from the source list when nothing
+  remains. It then takes `rand() % remaining`, shifts the later entries down
+  and decrements the count. The stale last word stays in the array, and the
+  port keeps it too.
+* `_getRadioTrack` draws a type from the 6-slot frequency table
+  (3 songs = 0, 1 advertisement = 1, 2 jingles = 2) and refills the table when it
+  is empty. Jingles never play twice in a row:
+  * if the previous pick was a jingle, a last slot triggers a refill and a new
+    draw;
+  * a jingle draw then takes the next slot (wrapping around) instead.
+
+  `previousJingle` is set by a jingle and cleared only by the jingle path, so it
+  survives intervening songs and advertisements. Songs and jingles use the
+  current station's queue, and advertisements use the shared queue.
+
+### Randomizer stream
+
+The five radio draws are `bl 0x1e07ec` at 0x35208e (ad), 0x352100 (jingle),
+0x3522f0 (song), and 0x352e70 / 0x352f08 (`_getRadioTrack`). 0x1e07ec is
+`irr::os::Randomizer::rand`. It loads the seed through GOT 0x4b4338, which
+points to 0x4b4ddc, the same `.data` word `SpawnPoint` uses (SPAWN_POINT.md).
+The radio therefore **borrows the shared stream**:
+
+* `RetailAudio::attachRadio(catalog, RetailIrrlichtRandomizer&)` takes the
+  application's instance.
+* `RetailIrrlichtRandomizer` moved into the header-only `retail_randomizer.h`,
+  so the assets library uses it without SpawnPoint's Box2D include chain.
+* `retailApplicationRandomizer()` is the process instance for callers that have
+  no context object yet.
+
+The oracle executes the real `rand` and checks the seed after every operation.
+
+### Playback rules
+
+* `playRadio(station)`:
+  * does nothing when the radio is on;
+  * otherwise stores the station unless it is -1, picks a track and calls
+    `nativePlaySoundBig(track, playbackVolume, false)` directly (no flag-2
+    gate, no bus scaling);
+  * then sets flag 1.
+* `stopRadio` stops the track when the radio is on (`stop` is gated on flag 2)
+  and clears flag 1.
+* `changeRadioStation(s)` works only when the radio is on. It stops the track,
+  makes the tuning cue 124 (`sfx_car_radio_tune`) the radio track with
+  `playEx(124, 1.0)` (effects bus) and stores `s`. The station's first track
+  starts when the cue ends. `last`/`next` wrap over `getNumRadioStations`.
+* `update`: for each of the 274 sound indices, while
+  `(flags & 1) && !nativeIsMediaPlaying(radioTrack) && !(flags & 128)`, that
+  index's slot pass is replaced by a pick and `playEx(track, 1.0)` (music bus).
+  The media query runs once per index whenever the radio is on, which is
+  274 per frame.
+* `pauseAllSounds` (flag 2 only) sets flag 128 and stops every player. Updates
+  then pick nothing. `resumeAllSounds` clears 128 and resumes populated
+  non-radio slots: music with music disabled gets Stop(0), and paused sounds get
+  vtable +0x14. Both tails clear flag 64. The next update starts a new track.
+* iPod (Android build):
+  * `canUseIPod` and `iPodIsInitialized` return 0;
+  * `getPlaylistCount`, `getCurPlaylist` and `getPlaylistIndexFromString`
+    return -1;
+  * `initIPod`, `cleanupIPod`, `useIPodRadio`, `setPlaylist` and
+    `getPlaylistName` do nothing;
+  * `useBuiltInRadio` clears flag 32.
+
+  Nothing sets flag 32, so `Radio::show` always shows the station.
+* Vehicle:
+  * `onCameraEnter` does nothing unless flags344 bit 23 is set.
+  * The first entry calls `playRadio(defaultStation +0x128)` and sets bit 24.
+    Later entries call `playRadio(savedStation +0xc4)`.
+  * It then calls `hud->hide()`, and `show()` unless a cinematic runs.
+  * `_cleanupSounds` for the player's car saves `radioStation`, calls
+    `stopRadio`, stops 123 and 106, sets `carSoundMode = 2` and runs
+    `UpdateCarSounds`.
+  * With byte +0x319 set it stops 119 (`sfx_car_fire`; the recovered source
+    calls the byte skidSoundPlaying) and clears it.
+* `GLMediaPlayer.isMediaPlaying(i)` is
+  `0 <= i < total && now - beginPlay[i] < durationPlay[i]`, with both arrays
+  starting at -1:
+  * `playSoundBig` stamps `beginPlay` on every start, including a restart of a
+    live player, and loads `durationPlay = getDuration()` when it is -1;
+  * `stopSoundBig` of a live player sets `durationPlay = -1`;
+  * `onCompletion` releases the player, so a later stop keeps the duration.
+
+  `WaveOutMediaBackend::mediaPlaying` implements this with `steady_clock`
+  milliseconds and `frames * 1000 / rate`.
+
+### Evidence
+
+`port/build/reviews/OG-165/og165_oracle.py` uses `og165_base.py`, the OG-129
+harness copied with its paths rewritten. It executes the code listed above:
+
+* the real RadioStationController constructor over the retail files;
+* the real Randomizer from seed 0x0f0f0f0f;
+* the SoundManager constructor and the radio, cutscene, pause and iPod calls;
+* `Vehicle::onCameraEnter` and `_cleanupSounds` on a vehicle record.
+
+The scripted sequence covers:
+
+* world-load step 13 with `getPlaylist() = 3`, plus the iPod queries;
+* the first vehicle entry (default station 2) and 16 track ends;
+* driving button 9 (next station with the tuning cue), and next/next wrap 4 to 0;
+* a radio-swipe `last` wrap 0 to 4, and a direct change;
+* pause and resume, and a cutscene during the radio;
+* an exit with byte +0x319 set;
+* no-ops while the radio is off;
+* a second entry during a cinematic (saved station, the HUD stays hidden);
+* 70 more track ends with station changes;
+* driving button 8 off and on, an exit, a disabled radio entry, and the final
+  `useBuiltInRadio`.
+
+It writes `tests/retail_radio_original.inc` (numbers only). The fixture holds
+the catalog, the 274 sound types, the constructor frequency table, and for each
+of the 300 operations:
+
+* the return value;
+* the GLMediaPlayer and Vehicle calls (167 in total);
+* the `isMediaPlaying` call count (36,168 in total);
+* the Randomizer draw count (236 in total);
+* 71 state words: radioTrack, radioStation, flags, the frequency table, the
+  previous-jingle flag, the seed, every ad and station queue with its stale
+  words, and the Vehicle radio fields.
+
+It also covers 5 `resumeAllSounds` slot passes. `retail_radio` (CTest) replays
+everything on the port and matches all of it. `retail_radio_assets` loads the
+retail files to the same catalog. The manual `retail_audio_test <data>` runs the
+radio on WaveOut with the wall-clock media model, including tuning-cue
+completion.
+
+### Production binding (not integrated; `vulkan.cpp` is out of scope)
+
+At startup, right after `RetailAudio audio(assets)` (the SoundManager
+constructor):
+
+```cpp
+audio.attachRadio(loadRetailRadio(assets), applicationRandomizer);  // the instance SpawnPoint also borrows
+```
+
+World-load step 13 binds the `RetailWorldLoadHost` methods:
+
+* `allocSoundBuffers()`: nothing (no `mem_` sounds);
+* `playlist()` returns `MenuManager::getPlaylist()` 0x2e3ef1, which is not
+  ported here. The iPod calls run only when it is > -2;
+* `initIPod()` calls `audio.initIPod()`;
+* `useIPodRadio()` calls `audio.useIPodRadio()`;
+* `setPlaylist(n)` calls `audio.setPlaylist(n)`.
+
+All three are Android no-ops, but the calls keep the original order.
+
+Driving controls (`RetailControlHost`):
+
+* `playRadio(s)` calls `audio.playRadio(s)` (button 8 passes -1);
+* `stopRadio()` calls `audio.stopRadio()`;
+* `nextRadioStation()` calls `audio.nextRadioStation()` (button 9, pressed);
+* `pauseAllSounds()` calls `audio.pauseAllSounds()` (button 7).
+
+`vehicleRadioOn` and `setVehicleRadioOn` read and write
+`RetailVehicleRadio::enabled` of the player's vehicle. The radio HUD swipe
+calls `last/nextRadioStation`. The original's resume callers, `GSInGameMenu`
+and `Application` (GSInGameMenu.cpp:189 and Application.cpp:728 in the
+decompilation), call `audio.resumeAllSounds()`.
+
+The vehicle owns a `RetailVehicleRadio`. Initialize it from the vehicle data:
+`enabled` (flags344 bit 23) and `defaultStation`. Then:
+
+* on the camera entering the player's car, call
+  `vehicle.radio.onCameraEnter(audio, host)`, where the host is the HUD
+  hide/show and `ScriptManager::isInCinematic`;
+* on `_cleanupSounds`, call
+  `vehicle.radio.cleanupSounds(audio, host, driver == player)`, where
+  `host.updateCarSounds()` runs `RetailVehicleSoundFeed::stopDriving` and its
+  update.
+
+Every frame, call `audio.update(elapsedMs)` once instead of the pump-only
+`update()`. This is SoundManager::update: the slot pass, the radio pick and the
+voice pump. The radio advances only through this call.
+
+Today `vulkan.cpp` keeps its `RadioPlayback` calls:
+
+* `RadioPlayback(audio, catalog)` attaches the radio over
+  `retailApplicationRandomizer()`;
+* `start(station)` is `onCameraEnter` with that default;
+* `stop()` is `_cleanupSounds`;
+* `change(±1)` is `next`/`lastRadioStation`;
+* `update()` is `audio.update(0.0)`.
+
+The integration should replace these calls with the binding above. It should
+also drop the `radio->stop()` before a priority loop: `beginCutscene` already
+stops the radio track, and the original keeps flag 1 set.
+
 ## Evidence and tests
 
 * `port/build/reviews/OG-129/og129_oracle.py` (unicorn, reference only) executes
@@ -268,12 +497,9 @@ current city driver calls. Running edges map to `startDriving` and
 
 ## Limitations
 
-* Radio scheduling inside `SoundManager` (`_getRadioTrack`, `playRadio`,
-  `changeRadioStation` and the radio branch of `update`) remains in
-  `retail_radio.*`. That module is outside this task, so `radioTrack` is -1 here.
-* `GLMediaPlayer.isMediaPlaying` measures time with a wall-clock duration
-  (`now - beginPlay < getDuration()`). It only drives that radio branch and is
-  not modelled. `RetailAudio::playing` reports whether a voice is alive.
+* `GLMediaPlayer.isMediaPlaying` is modelled by `WaveOutMediaBackend::mediaPlaying`
+  (see [Radio](#radio-og-165)). `RetailAudio::playing` still reports whether a
+  voice is alive.
 * Pitch: Android has none. `RetailAudio::play(..., pitch)` and `setPitch` are a
   port-only WaveOut capability. No SoundManager or CarSounds path uses them.
 * The ringer-mode check in `playSoundBig` (silent or vibrate means no sound)

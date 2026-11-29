@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "retail_radio.h"
+
 class FileSystemBase;
 struct CityAudioCue;
 
@@ -49,6 +51,7 @@ public:
     virtual void setVolume(uint32_t sound, float volume) = 0;    // CSound vtable +0x20
     virtual void update(uint32_t sound, int elapsedMs) = 0;      // CSound vtable +0x1c
     virtual void destroy(uint32_t sound) = 0;                    // CSound vtable +0x04
+    virtual void resume(uint32_t sound) = 0;                     // CSound vtable +0x14 (Resume)
     virtual uint32_t staticSound(int id) = 0;                    // CStaticSoundsPool::GetStaticSound
     virtual uint32_t streamingSound(int id) = 0;                 // _getSoundData + GetStreamingSound, 0 on failure
     virtual void releaseStatic(uint32_t sound) = 0;              // CStaticSoundsPool::ReleaseStaticSound
@@ -69,6 +72,8 @@ public:
 
     int readySound(int id, RetailSoundSlotHost& host);                      // 0x353095
     void update(int elapsedMs, RetailSoundSlotHost& host);                  // slot pass of 0x353175
+    void updateRow(int id, int elapsedMs, RetailSoundSlotHost& host);       // one sound index of that pass
+    void resumeAll(RetailSoundSlotHost& host, int radioTrack, bool musicDisabled);  // slot pass of 0x352dc9
     void muteForCutscene(RetailSoundSlotHost& host) const;                  // slot pass of 0x3533b9
     void restoreAfterCutscene(RetailSoundSlotHost& host, int radioTrack, bool radioOn, bool musicDisabled,
                               float musicVolume, float effectsVolume) const; // slot pass of 0x352a55
@@ -310,6 +315,12 @@ public:
     virtual void stopBig(unsigned id) = 0;                           // nativeStopSoundBig
     virtual void stopAll() = 0;                                      // nativeStopAllSounds
     virtual void setPitch(unsigned id, float pitch) = 0;             // port-only
+    // nativeIsMediaPlaying -> GLMediaPlayer.isMediaPlaying: 0 <= id < total and
+    // now - beginPlay[id] < durationPlay[id]. playSoundBig stamps beginPlay on
+    // every start and durationPlay (getDuration) when it is -1; stopSoundBig of a
+    // live player resets durationPlay to -1. A completed player is released, so
+    // a later stop keeps the duration.
+    virtual bool mediaPlaying(int id) const = 0;
     virtual bool playing(unsigned id) const = 0;
     virtual float volume(unsigned id) const = 0;
     virtual void pump() = 0;
@@ -351,8 +362,42 @@ public:
     bool playing(unsigned id) const;
     // Pumps the WaveOut voices.
     void update();
-    // SoundManager::update 0x353175 slot pass plus voice pumping.
+    // SoundManager::update 0x353175 (slot pass and radio branch) plus voice pumping.
     void update(double elapsedMs);
+    // SoundManager::pauseAllSounds 0x353349 (in-game menu) and resumeAllSounds 0x352dc9.
+    void pauseAllSounds();
+    void resumeAllSounds();
+
+    // ---- radio (retail_radio.h). The SoundManager constructor builds the
+    // RadioStationController member; attachRadio is that step, borrowing the
+    // application's irr::os::Randomizer.
+    void attachRadio(RadioCatalog catalog, RetailIrrlichtRandomizer& random);
+    void playRadio(int32_t station);           // 0x352f21 (-1 keeps radioStation)
+    void stopRadio();                          // 0x353389
+    void changeRadioStation(int32_t station);  // 0x3539dd: stop, tuning cue 124
+    void lastRadioStation();                   // 0x353a35
+    void nextRadioStation();                   // 0x353a55
+    int32_t getNumRadioStations() const;       // 0x35349d
+    int32_t radioTrackId() const { return radioTrack; }          // SoundManager +48
+    int32_t radioStationIndex() const { return radioStation; }   // SoundManager +52
+    bool radioOn() const { return (flags & 1) != 0; }
+    uint32_t managerFlags() const { return flags; }               // SoundManager +56
+    const RetailRadioStationController* radioStations() const { return radio.get(); }
+    const RetailRadioSchedule& radioSchedule() const { return schedule; }
+    // iPod (Android build): 0x352801..0x35283d. Only useBuiltInRadio has an
+    // effect (clears flag 32, the "iPod radio" bit Radio::show tests); nothing
+    // on Android sets that bit.
+    void useIPodRadio() {}
+    void useBuiltInRadio() { flags &= ~32u; }
+    bool canUseIPod() const { return false; }
+    void initIPod() {}
+    void cleanupIPod() {}
+    bool iPodIsInitialized() const { return false; }
+    int32_t getPlaylistCount() const { return -1; }
+    void getPlaylistName(int32_t, char*) const {}
+    int32_t getPlaylistIndexFromString(const char*) const { return -1; }
+    int32_t getCurPlaylist() const { return -1; }
+    void setPlaylist(int32_t) {}
 
     uint32_t soundType(unsigned id) const { return slots.type(static_cast<int>(id)); }
     float musicVolume() const { return playbackVolume; }
@@ -390,4 +435,10 @@ private:
     std::unique_ptr<RetailCarSounds> carSounds;
     RetailVehicleSoundFeed v6Feed;
     bool v6Running = false;
+    RetailRadioStationController& radioController();
+    void stopRadioTrack();  // stop(radioTrack); GLMediaPlayer ignores the constructor's -1
+    int32_t radioTrack = -1;
+    int32_t radioStation = 0;
+    RetailRadioSchedule schedule;
+    std::unique_ptr<RetailRadioStationController> radio;
 };

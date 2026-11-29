@@ -14,6 +14,7 @@
 #include "city_assets.h"
 #include "retail_game_object_manager.h"
 #include "retail_level_object.h"
+#include "retail_randomizer.h"
 #include "retail_scene.h"
 
 #include <array>
@@ -21,24 +22,7 @@
 #include <memory>
 #include <vector>
 
-// irr::os::Randomizer: the Irrlicht Park-Miller stream (rand 0x1e07ed), NOT the
-// libc lrand48 stream (RetailRandom48). SpawnPoint only calls Randomizer::rand.
-// One instance belongs to the application context; every Randomizer consumer
-// borrows it. The seed word is .data 0x4b4ddc = 0x0f0f0f0f, which is also the
-// value reset 0x1e0841 stores.
-class RetailIrrlichtRandomizer {
-  public:
-    static constexpr std::int32_t initialSeed = 0x0f0f0f0f;
-    RetailIrrlichtRandomizer() = default;
-    RetailIrrlichtRandomizer(const RetailIrrlichtRandomizer &) = delete;
-    RetailIrrlichtRandomizer &operator=(const RetailIrrlichtRandomizer &) = delete;
-    std::int32_t rand();                       // 0x1e07ed
-    void reset() { seed = initialSeed; }       // 0x1e0841
-    std::int32_t state() const { return seed; }
-
-  private:
-    std::int32_t seed = initialSeed;
-};
+// irr::os::Randomizer (RetailIrrlichtRandomizer) lives in retail_randomizer.h.
 
 // Original SpawnPoint::SpawnConstants (.data). Field names keep the recovered
 // offsets; the comments state how SpawnPoint.cpp reads each one.

@@ -40,18 +40,6 @@ Vec project(const Vec &position, const Vec &direction, float distance) {
 }
 } // namespace
 
-// ---------------------------------------------------------------- Randomizer
-std::int32_t RetailIrrlichtRandomizer::rand() {
-    // seed = 40692 * (seed % 52774) - 3791 * (seed / 52774); negative + 0x7fffff07.
-    // __aeabi_idivmod / __aeabi_idiv are C truncating division, as here.
-    const std::int64_t remainder = seed % 52774, quotient = seed / 52774;
-    std::int64_t next = 40692 * remainder - 3791 * quotient;
-    if (next < 0)
-        next += 2147483399;
-    seed = static_cast<std::int32_t>(next);
-    return seed;
-}
-
 // ---------------------------------------------------------------- SpawnPoint
 RetailSpawnPoint::RetailSpawnPoint(RetailSpawnPointSystem &owner) : system(owner) {}
 
