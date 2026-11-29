@@ -38,10 +38,10 @@
       "slot": 3,
       "agent": "claude-worker-3",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-129",
+      "assignment": "OG-111",
       "status": "IN_PROGRESS",
       "baseline": "807e3cd",
-      "last_assignment": "OG-133"
+      "last_assignment": "OG-129"
     },
     {
       "slot": 4,
@@ -4840,8 +4840,8 @@
         "OG-106"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "pending",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5366,13 +5366,20 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "807e3cd",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-129/OG-129.patch",
+        "review": "Orchestrator 2026-11-29: V6 startup id movs r3,#0xb0 at 0x308b3a re-checked (176); generated oracle data contains resource identifiers and numeric oracle results only, no audio content; CMake merge (restored OG-114 outer endif) balanced 75/75; root Release+Debug 62/62, 0 warnings; retail_audio_test on extracted data and opening smoke pass.",
+        "finding": "Android build stubs CSound OpenAL backend; SoundManager forwards to Java GLMediaPlayer: no cutscene mute in practice, no pitch, no 3D attenuation, isSoundPlaying always false. Native follows that observable behavior.",
+        "inventory": "274 Res.array entries: 249 Ogg Vorbis mono 22050Hz, 25 empty; 6 Ogg in APK res/raw; no WAV/ADPCM. MS-ADPCM decoder unreachable, not ported.",
+        "limitations": "Radio scheduling stays in retail_radio (radio track -1); Java wall-clock playing check and silent ringer not modelled; production vulkan.cpp still uses updateV6Engine adapter (OG-135)."
+      }
     },
     {
       "id": "OG-130",
@@ -5527,6 +5534,36 @@
         "comparison": "42 skin nodes, 294 snapshots, 14994 words exact both configs; OG-107 compare still exact.",
         "limitations": "CustomBillboardSceneNode still rejected (no retail use)."
       }
+    },
+    {
+      "id": "OG-135",
+      "description": "Production audio integration in the frame loop.",
+      "scope": "vulkan.cpp: call RetailAudio::update(delta); replace updateV6Engine with initCarSounds + RetailVehicleSoundFeed::update(enginePitchSpeed, gear, maxSpeed) from the genuine Vehicle (OG-108/109); endCutscene from failure-screen/map-menu events when ported. SoundManager radio track coupling with retail_radio.",
+      "symbols": [
+        "Vehicle::UpdateCarSounds 0x30822d",
+        "SoundManager::update 0x353175"
+      ],
+      "resources": [
+        "port/vulkan.cpp",
+        "port/retail_radio.*",
+        "port/retail_audio.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-129",
+        "OG-108",
+        "OG-109"
+      ],
+      "blockers": [
+        "Needs genuine Vehicle engine pitch/gear producer."
+      ],
+      "baseline": null,
+      "status": "BLOCKED",
+      "validation": [
+        "Smoke test",
+        "x64 R+D CTest"
+      ]
     }
   ],
   "orchestrator_resources": [

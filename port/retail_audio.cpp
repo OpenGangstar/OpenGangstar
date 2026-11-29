@@ -58,24 +58,684 @@ std::vector<std::string> readRetailSoundIndex(FileSystemBase& assets)
     return names;
 }
 
+uint32_t retailSoundEntryType(std::string_view name)
+{
+    // SoundManager::SoundManager 0x353525: prefix "mem_" (strncmp 4) or "m_"
+    // (strncmp 2), then strrchr(name, '_') compared with "_swav" and "_wav".
+    uint32_t type = RetailSoundType::effect;
+    if (name.compare(0, 4, "mem_") == 0) type = RetailSoundType::memoryPrefix;
+    else if (name.compare(0, 2, "m_") == 0) type = RetailSoundType::musicPrefix;
+    const auto underscore = name.rfind('_');
+    if (underscore == std::string_view::npos)
+        throw std::runtime_error("Retail sound name has no '_' suffix: SoundManager would dereference null.");
+    const auto suffix = name.substr(underscore);
+    if (suffix == "_swav") type |= RetailSoundType::swav;
+    else if (suffix == "_wav") type |= RetailSoundType::wav;
+    return type;
+}
+
+bool retailRestrictedSfx(int id)
+{
+    // SoundManager::isRestrictedSfx 0x352979.
+    constexpr std::array ids{
+        103, 106, 111, 119, 123, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168,
+        169, 170, 171, 172, 173, 174, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186,
+        187, 188, 189, 190, 191, 192, 193, 194, 195, 197, 198, 199, 202, 203, 205, 206, 208,
+        209, 241};
+    return std::binary_search(ids.begin(), ids.end(), id);
+}
+
+// ---------------------------------------------------------------- slots
+
+RetailSoundSlots::RetailSoundSlots(std::vector<uint32_t> values)
+    : types(std::move(values)), channels(types.size(), -1), rows(types.size())
+{
+}
+
+int RetailSoundSlots::readySound(int id, RetailSoundSlotHost& host)
+{
+    // SoundManager::_getReadySound 0x353095: three round-robin attempts from
+    // the entry's last channel for an empty slot or one whose CSound+9 is set.
+    auto& channel = channels.at(id);
+    auto& row = rows.at(id);
+    int attempts = 3;
+    for (;;) {
+        if (++channel > 3) channel = 0;
+        const auto& candidate = row[channel];
+        if (!candidate.handle || candidate.ready) break;
+        if (!--attempts) return -1;
+    }
+    auto& ready = row[channel];
+    if (ready.handle) {
+        host.stop(ready.handle, 0);
+        if (types[id] & RetailSoundType::streaming) return channel;
+        if (types[id] & RetailSoundType::memory) return channel;
+        host.destroy(ready.handle);
+        ready = {};
+    }
+    const auto type = types[id];
+    RetailSoundSlot sound;
+    if (type & RetailSoundType::memory) {
+        sound.handle = host.staticSound(id);
+        sound.kind = RetailSoundSlot::Kind::staticSound;
+    } else if (type & RetailSoundType::streaming) {
+        sound.handle = host.streamingSound(id);
+        if (!sound.handle) return -1;
+        sound.kind = RetailSoundSlot::Kind::streamingSound;
+    }
+    ready = sound;
+    return channel;
+}
+
+void RetailSoundSlots::update(int elapsedMs, RetailSoundSlotHost& host)
+{
+    // Slot pass of SoundManager::update 0x353175: update every CSound, then
+    // release the finished ones (status 4) by the entry's pool type.
+    for (size_t id = 0; id < rows.size(); ++id) {
+        for (auto& sound : rows[id]) {
+            if (!sound.handle) continue;
+            host.update(sound.handle, elapsedMs);
+            if (sound.status != 4) continue;
+            const auto type = types[id];
+            if (type & RetailSoundType::streaming) host.releaseStreaming(sound.handle);
+            else if (type & RetailSoundType::memory) host.releaseStatic(sound.handle);
+            else host.destroy(sound.handle);
+            sound = {};
+        }
+    }
+}
+
+void RetailSoundSlots::muteForCutscene(RetailSoundSlotHost& host) const
+{
+    // SoundManager::beginCutscene 0x3533b9: nativeSetVolumeBig(id, 0) once per
+    // populated channel of music and restricted effects.
+    for (size_t id = 0; id < rows.size(); ++id) {
+        if (!(types[id] & RetailSoundType::music) && !retailRestrictedSfx(static_cast<int>(id))) continue;
+        for (const auto& sound : rows[id])
+            if (sound.handle) host.playerVolume(static_cast<int>(id), 0);
+    }
+}
+
+void RetailSoundSlots::restoreAfterCutscene(RetailSoundSlotHost& host, int radioTrack, bool radioOn,
+                                            bool musicDisabled, float musicVolume, float effectsVolume) const
+{
+    // SoundManager::endCutscene 0x352a55 once the cutscene depth reaches zero.
+    for (size_t id = 0; id < rows.size(); ++id) {
+        const auto& row = rows[id];
+        if ((types[id] & RetailSoundType::music) && !musicDisabled) {
+            if (static_cast<int>(id) == radioTrack) {
+                const int channel = channels[id];
+                if (!radioOn && channel >= 0) {
+                    if (row[channel].handle) host.stop(row[channel].handle, 0);
+                } else if (channel != -1) {
+                    if (row[channel].handle) host.setVolume(row[channel].handle, musicVolume);
+                }
+            } else {
+                for (const auto& sound : row)
+                    if (sound.handle) host.setVolume(sound.handle, musicVolume);
+            }
+        } else if (retailRestrictedSfx(static_cast<int>(id))) {
+            for (const auto& sound : row)
+                if (sound.handle) host.setVolume(sound.handle, effectsVolume);
+        }
+    }
+}
+
+bool RetailSoundSlots::playing(int id, int channel) const
+{
+    // 0x352c71: status 0 or 1 counts as playing.
+    const auto& sound = rows.at(id).at(channel);
+    return sound.handle && (sound.status == 0 || sound.status == 1);
+}
+
+bool RetailSoundSlots::playing(int id) const
+{
+    for (int channel = 0; channel < 4; ++channel)
+        if (rows.at(id)[channel].handle && static_cast<unsigned>(rows.at(id)[channel].status) <= 1) return true;
+    return false;
+}
+
+int RetailSoundSlots::allocated() const
+{
+    int count = 0;
+    for (const auto& row : rows)
+        for (const auto& sound : row) count += sound.handle != 0;
+    return count;
+}
+
+int RetailSoundSlots::active() const
+{
+    int count = 0;
+    for (const auto& row : rows)
+        for (const auto& sound : row) count += sound.handle && sound.status != 4;
+    return count;
+}
+
+// ---------------------------------------------------------------- CarSounds
+
+namespace {
+constexpr float pi = 3.14159265358979323846f;
+
+std::vector<CarSoundSample> samples(std::initializer_list<CarSoundSample> values) { return values; }
+}
+
+CarSoundSettings retailEngineSoundSettings(RetailEngineSound engine, uint32_t gear)
+{
+    // Executed Vehicle::Init*Sounds results (OG-129 oracle); all four share
+    // initial load 0, gears (-1, 1), gains 100, RPM filter 0.1 and no rumble,
+    // clutch or turbo.
+    CarSoundSettings s;
+    s.initialRpm = 1000;
+    s.initialLoad = 0;
+    s.initialGear = gear;
+    s.neutralGear = static_cast<uint32_t>(-1);
+    s.firstGear = 1;
+    s.onEngineGain = 100;
+    s.offEngineGain = 100;
+    s.startupEnabled = true;
+    s.startupGain = 100;
+    s.filterRpm = true;
+    s.filterFrequency = 0.1f;
+    switch (engine) {
+    case RetailEngineSound::fourCylinderNa:  // 0x308bb1
+        s.maximumRpm = 4000;
+        s.onEngine = samples({{158, 2000, 0, 2803}, {161, 3000, 2183, 4135}, {164, 4500, 3486, 5700},
+                              {162, 6500, 4960, 6985}, {160, 8018, 6428, 7817}, {159, 8725, 7657, 4000}});
+        s.offEngine = samples({{167, 1000, 0, 1908}, {165, 3000, 1309, 3456}, {168, 4500, 2966, 4269},
+                               {163, 6500, 3847, 5859}, {157, 8000, 5119, 7755}, {159, 8725, 7321, 4000}});
+        s.startupSound = 166;
+        break;
+    case RetailEngineSound::v6Na:  // 0x308999
+        s.maximumRpm = 5000;
+        s.onEngine = samples({{179, 1070, 0, 2226}, {178, 2000, 1566, 3352}, {172, 3000, 2777, 4813},
+                              {171, 4500, 4080, 5000}});
+        s.offEngine = samples({{180, 900, 0, 1633}, {170, 2400, 1144, 2954}, {181, 3000, 2385, 4116},
+                               {169, 4500, 3407, 5000}});
+        s.startupSound = 176;
+        break;
+    case RetailEngineSound::v6Turbo:  // 0x308701
+        s.maximumRpm = 5000;
+        s.onEngine = samples({{192, 2000, 0, 2662}, {185, 3000, 2060, 3787}, {193, 3944, 3132, 4981},
+                              {184, 5000, 4311, 6703}, {189, 6500, 5775, 7343}, {182, 6580, 7153, 5000}});
+        s.offEngine = samples({{190, 800, 0, 1600}, {187, 1455, 852, 2600}, {183, 3000, 2000, 4400},
+                               {191, 5000, 3400, 6172}, {186, 6500, 5363, 7276}, {182, 6580, 7026, 5000}});
+        s.startupSound = 188;
+        break;
+    case RetailEngineSound::v8Z06:  // 0x30840d
+        s.maximumRpm = 5000;
+        s.onEngine = samples({{194, 1500, 0, 2264}, {206, 2314, 1686, 3263}, {198, 3360, 2684, 4321},
+                              {204, 5168, 3701, 5248}, {195, 5868, 4845, 6233}, {205, 6208, 5770, 7200},
+                              {200, 6210, 7000, 5000}});
+        s.offEngine = samples({{197, 780, 0, 1759}, {196, 3000, 1266, 3119}, {199, 3876, 2471, 4031},
+                               {203, 4644, 3627, 4991}, {209, 5376, 4575, 6073}, {207, 6024, 5541, 7095},
+                               {200, 6210, 6795, 5000}});
+        s.startupSound = 202;
+        break;
+    default:
+        throw std::invalid_argument("Unknown retail engine sound selector.");
+    }
+    return s;
+}
+
+const std::vector<float>& RetailCarSounds::fadeGains()
+{
+    // SoundFade::InitFadeGains 0x350381 with s_nbFadeFrames = 4.
+    static const std::vector<float> gains = [] {
+        int frames = crossFadeFrames + 2;
+        const float step = pi / static_cast<float>(frames - 1);
+        std::vector<float> values(frames);
+        float angle = -pi * 0.5f;
+        for (int i = 0; i < frames; ++i) {
+            values[i] = static_cast<float>((std::sin(static_cast<double>(angle)) + 1.0) * 0.5);
+            angle += step;
+        }
+        return values;
+    }();
+    return gains;
+}
+
+void RetailCarSounds::startFade(Fade& fade, int state)
+{
+    if (fade.remaining) return;
+    fade.state = state;
+    if (state == 1) {
+        fade.gain = fadeGains()[1];
+        fade.remaining = crossFadeFrames;
+    } else if (state == 2) {
+        fade.remaining = crossFadeFrames;
+        fade.gain = fadeGains()[crossFadeFrames];
+    }
+}
+
+void RetailCarSounds::updateFade(Fade& fade)
+{
+    if (--fade.remaining >= 0) {
+        if (fade.state == 1) fade.gain = fadeGains()[crossFadeFrames - fade.remaining + 1];
+        else if (fade.state == 2) fade.gain = fadeGains()[fade.remaining];
+    } else {
+        fade.remaining = 0;
+        fade.state = 0;
+    }
+}
+
+int RetailCarSounds::filterRpmValue(int value)
+{
+    const float input = static_cast<float>(value) * rpmInputCoefficient;
+    const float feedback = rpmFeedbackCoefficient * filteredRpm;
+    filteredRpm = input - feedback;
+    return static_cast<int>(filteredRpm);
+}
+
+float RetailCarSounds::interpolateLinear(int minimum, int maximum, int value, float lower, float upper)
+{
+    const float slope = (upper - lower) / static_cast<float>(maximum - minimum);
+    const float offset = static_cast<float>(value - minimum) * slope;
+    return offset + lower;
+}
+
+float RetailCarSounds::interpolateFlatEnded(int begin, int end, int value, float from, float to)
+{
+    if (to != from) {
+        const float difference = to - from;
+        const float ratio = static_cast<float>(value - begin) / static_cast<float>(end - begin);
+        const float angle = ratio * pi;
+        const float weight = static_cast<float>((1.0 - std::cos(static_cast<double>(angle))) * 0.5);
+        const float step = difference * weight;
+        from += step;
+    }
+    return from;
+}
+
+void RetailCarSounds::setRpmFilterCoefficients(float frequency)
+{
+    const float angle = frequency * pi;
+    const float factor = static_cast<float>(2.0 - std::cos(static_cast<double>(angle)));
+    const float square = factor * factor - 1.0f;
+    rpmFeedbackCoefficient = static_cast<float>(std::sqrt(static_cast<double>(square)) - factor);
+    rpmInputCoefficient = rpmFeedbackCoefficient + 1.0f;
+    filteredRpm = 0.0f;
+}
+
+void RetailCarSounds::init(const CarSoundSettings& s)
+{
+    maximumRpm = s.maximumRpm;
+    rpm = s.initialRpm;
+    load = s.initialLoad;
+    previousLoad = 1 - load;
+    rpmMargin = 20;
+    neutralGear = s.neutralGear;
+    firstGear = s.firstGear;
+    previousGear = soundGear = s.initialGear;
+    clutchTriggered = false;
+    filterRpm = s.filterRpm;
+    filterFrequency = s.filterFrequency;
+    if (filterRpm) setRpmFilterCoefficients(filterFrequency);
+    const auto bank = [](Bank& b, const std::vector<CarSoundSample>& values, float gain) {
+        b.samples = values;
+        b.channels.assign(values.size(), -1);
+        b.gain = gain;
+        b.fade = {};
+        b.active = 0;
+    };
+    bank(on, s.onEngine, s.onEngineGain);
+    bank(off, s.offEngine, s.offEngineGain);
+
+    rumbleEnabled = s.rumbleEnabled;
+    if (rumbleEnabled) {
+        rumbleOffThrottleOnly = s.rumbleOffThrottleOnly;
+        rumbleVariablePitch = s.rumbleVariablePitch;
+        rumbleSoundId = s.rumbleSoundId;
+        rumbleChannel = -1;
+        rumbleVolume = s.rumbleVolume;
+        rumbleReferenceRpm = s.rumbleReferenceRpm;
+        rumbleRampEndRpm = s.rumbleRampEndRpm;
+        rumbleMinimumRpm = s.rumbleMinimumRpm;
+        rumbleMaximumRpm = s.rumbleMaximumRpm;
+    }
+    startupEnabled = s.startupEnabled;
+    if (startupEnabled) {
+        startupTriggered = false;
+        startupSound = s.startupSound;
+        startupChannel = -1;
+        startupGain = s.startupGain;
+    }
+    clutchEnabled = s.clutchEnabled;
+    if (clutchEnabled) {
+        clutchSoundId = s.clutchSoundId;
+        clutchChannel = -1;
+        clutchVolume = s.clutchVolume;
+    }
+    turboEnabled = s.turboEnabled;
+    if (turboEnabled) {
+        useRpmCopyB = s.useRpmCopyB;
+        if (useRpmCopyB) {
+            turboRpm = s.turboInitialRpm;
+            turboMaximumRpm = s.turboMaximumRpm;
+            turboMinimumRpm = s.turboMinimumRpm;
+            turboReferenceRpm = s.turboReferenceRpm;
+            secondaryTurboMaximumRpm = s.secondaryTurboMaximumRpm;
+            secondaryTurboMinimumRpm = s.secondaryTurboMinimumRpm;
+        } else {
+            turboRpm = rpm;
+            turboReferenceRpm = static_cast<int>(static_cast<float>(maximumRpm) * 0.3f);
+            turboMaximumRpm = static_cast<int>(static_cast<float>(maximumRpm) * 0.6f);
+            turboMinimumRpm = static_cast<int>(static_cast<float>(maximumRpm) * 0.08f);
+            secondaryTurboMaximumRpm = maximumRpm;
+            secondaryTurboMinimumRpm = 0;
+        }
+        turboSoundId = s.turboSoundId;
+        turboChannel = -1;
+        turboPitchMix = 1.0f - s.turboBasePitch;
+        turboGain = s.turboGain;
+        secondaryTurboSoundId = s.secondaryTurboSoundId;
+        secondaryTurboChannel = -1;
+        secondaryTurboGain = s.secondaryTurboGain;
+        auxiliaryTurboIds = s.auxiliaryTurboIds;
+        const int count = static_cast<int>(auxiliaryTurboIds.size());
+        if (!count) throw std::invalid_argument("CarSounds turbo needs at least one auxiliary sound.");
+        auxiliaryTurboChannels.assign(count, -1);
+        auxiliaryTurboThresholds.assign(count + 1, 0);
+        useRpmCopyA = s.useRpmCopyA;
+        if (useRpmCopyA) {
+            if (s.auxiliaryTurboThresholds.size() != auxiliaryTurboThresholds.size())
+                throw std::invalid_argument("CarSounds turbo thresholds need one more entry than sounds.");
+            secondaryTurboRpm = s.secondaryTurboInitialRpm;
+            auxiliaryTurboThresholds = s.auxiliaryTurboThresholds;
+        } else {
+            secondaryTurboRpm = rpm;
+            auxiliaryTurboThresholds[0] = 0;
+            auxiliaryTurboThresholds[count] = maximumRpm;
+            const int step = static_cast<int>(static_cast<float>(maximumRpm) / static_cast<float>(count));
+            for (int i = count - 1; i != 0; --i)
+                auxiliaryTurboThresholds[i] = auxiliaryTurboThresholds[i + 1] - step;
+        }
+        auxiliaryTurboGain = s.auxiliaryTurboGain;
+    }
+    engineSoundsEnabled = true;
+}
+
+void RetailCarSounds::stopAllSounds()
+{
+    if (engineSoundsEnabled) {
+        for (auto* bank : {&on, &off})
+            for (size_t i = 0; i < bank->samples.size(); ++i)
+                if (bank->channels[i] >= 0) {
+                    callbacks->stop(bank->samples[i].id, bank->channels[i]);
+                    bank->channels[i] = -1;
+                }
+    }
+    if (startupEnabled && startupChannel >= 0) {
+        callbacks->stop(startupSound, startupChannel);
+        startupChannel = -1;
+    }
+    if (rumbleEnabled && rumbleChannel >= 0) {
+        callbacks->stop(rumbleSoundId, rumbleChannel);
+        rumbleChannel = -1;
+    }
+    if (clutchEnabled && clutchChannel >= 0) {
+        callbacks->stop(clutchSoundId, clutchChannel);
+        clutchChannel = -1;
+    }
+    if (turboEnabled) {
+        if (turboChannel >= 0) {
+            callbacks->stop(turboSoundId, turboChannel);
+            turboChannel = -1;
+        }
+        if (secondaryTurboChannel >= 0) {
+            callbacks->stop(secondaryTurboSoundId, secondaryTurboChannel);
+            secondaryTurboChannel = -1;
+        }
+        for (size_t i = 0; i < auxiliaryTurboIds.size(); ++i)
+            if (auxiliaryTurboChannels[i] >= 0) {
+                callbacks->stop(auxiliaryTurboIds[i], auxiliaryTurboChannels[i]);
+                auxiliaryTurboChannels[i] = -1;
+            }
+    }
+}
+
+void RetailCarSounds::updateEngineBank(Bank& bank)
+{
+    // CarSounds::UpdateOffEngineSounds 0x34f555 and UpdateOnEngineSounds
+    // 0x34f785 are the same routine over their own bank.
+    const int state = bank.fade.state;
+    const int remaining = bank.fade.remaining;
+    const int count = static_cast<int>(bank.samples.size());
+    if (state == 2 && remaining == 0) {
+        for (int i = 0; i < count; ++i) {
+            callbacks->stop(bank.samples[i].id, bank.channels[i]);
+            bank.channels[i] = -1;
+            bank.active = 0;
+        }
+    } else if (state == 1 && remaining == crossFadeFrames) {
+        bank.active = 1;
+    }
+    if (bank.active != 1) return;
+
+    float gain = bank.gain * masterVolume;
+    if (state != 0) gain = gain * bank.fade.gain;
+    int previousUpper = 0;
+    for (int i = 0; i < count; ++i) {
+        const auto& sample = bank.samples[i];
+        const int channel = bank.channels[i];
+        const int lower = sample.lowerRpm;
+        const int upper = sample.upperRpm;
+        const int nextLower = i < count - 1 ? bank.samples[i + 1].lowerRpm : maximumRpm;
+        const int minimum = lower - rpmMargin;
+        const int maximum = upper + rpmMargin;
+        const bool playing = callbacks->isSoundPlaying(sample.id, channel);
+        if (playing && (rpm < minimum || rpm > maximum)) {
+            callbacks->stop(sample.id, channel);
+            bank.channels[i] = -1;
+        } else if (playing || (rpm >= lower && rpm <= upper)) {
+            const float pitch = static_cast<float>(rpm) / static_cast<float>(sample.referenceRpm);
+            float volume;
+            if (rpm < lower) volume = 0.0f;
+            else if (rpm < previousUpper) volume = interpolateLinear(lower, previousUpper, rpm, 0.0f, gain);
+            else if (rpm < nextLower) volume = gain;
+            else if (rpm < upper) volume = interpolateLinear(nextLower, upper, rpm, gain, 0.0f);
+            else volume = 0.0f;
+            if (!playing) {
+                bank.channels[i] = callbacks->play(sample.id, true, volume, pitch);
+            } else {
+                callbacks->setVolume(sample.id, channel, volume);
+                callbacks->setPitch(sample.id, channel, pitch);
+            }
+        }
+        previousUpper = upper;
+    }
+}
+
+void RetailCarSounds::updateRumble()
+{
+    // CarSounds::UpdateRumbleSound 0x34f9a5.
+    if ((rumbleOffThrottleOnly && load > 0) || rpm <= rumbleMinimumRpm || rpm >= rumbleMaximumRpm) {
+        callbacks->stop(rumbleSoundId, rumbleChannel);
+        rumbleChannel = -1;
+        return;
+    }
+    const float fullVolume = masterVolume * rumbleVolume;
+    const float volume = rpm <= rumbleRampEndRpm
+        ? interpolateLinear(rumbleMinimumRpm, rumbleRampEndRpm, rpm, 0.0f, fullVolume) : fullVolume;
+    float pitch = 1.0f;
+    if (rumbleVariablePitch) pitch = static_cast<float>(rpm) / static_cast<float>(rumbleReferenceRpm);
+    if (!callbacks->isSoundPlaying(rumbleSoundId, rumbleChannel)) {
+        rumbleChannel = callbacks->play(rumbleSoundId, true, volume, pitch);
+    } else {
+        callbacks->setVolume(rumbleSoundId, rumbleChannel, volume);
+        callbacks->setPitch(rumbleSoundId, rumbleChannel, pitch);
+    }
+}
+
+void RetailCarSounds::updateStartup()
+{
+    // CarSounds::UpdateStartupSound 0x34fa8d.
+    if (!callbacks->isSoundPlaying(startupSound, startupChannel))
+        startupChannel = callbacks->play(startupSound, false, masterVolume * startupGain, 1.0f);
+}
+
+void RetailCarSounds::updateClutch()
+{
+    // CarSounds::UpdateClutchSound 0x34f515.
+    if (clutchTriggered) clutchChannel = callbacks->play(clutchSoundId, false, masterVolume * clutchVolume, 1.0f);
+}
+
+void RetailCarSounds::updateTurbo()
+{
+    // CarSounds::UpdateTurboSounds 0x34fbf9.
+    const float primaryGain = masterVolume * turboGain;
+    float volume;
+    if (turboRpm > turboMaximumRpm) volume = primaryGain;
+    else if (turboRpm > turboMinimumRpm)
+        volume = interpolateFlatEnded(turboMinimumRpm, turboMaximumRpm, turboRpm, 0.0f, primaryGain);
+    else volume = 0.0f;
+    const float ratio = static_cast<float>(turboRpm) / static_cast<float>(turboReferenceRpm);
+    const float pitchOffset = (1.0f - ratio) * turboPitchMix;
+    const float pitch = ratio + pitchOffset;
+    if (!callbacks->isSoundPlaying(turboSoundId, turboChannel)) {
+        turboChannel = callbacks->play(turboSoundId, true, volume, pitch);
+    } else {
+        callbacks->setVolume(turboSoundId, turboChannel, volume);
+        callbacks->setPitch(turboSoundId, turboChannel, pitch);
+    }
+
+    const float secondaryGain = masterVolume * secondaryTurboGain;
+    if (turboRpm > secondaryTurboMaximumRpm) volume = secondaryGain;
+    else if (turboRpm > secondaryTurboMinimumRpm)
+        volume = interpolateFlatEnded(secondaryTurboMinimumRpm, secondaryTurboMaximumRpm, turboRpm, 0.0f, secondaryGain);
+    else volume = 0.0f;
+    if (!callbacks->isSoundPlaying(secondaryTurboSoundId, secondaryTurboChannel))
+        secondaryTurboChannel = callbacks->play(secondaryTurboSoundId, true, volume, 1.0f);
+    else
+        callbacks->setVolume(secondaryTurboSoundId, secondaryTurboChannel, volume);
+
+    if (clutchTriggered || (load == 0 && previousLoad != 0)) {
+        const int count = static_cast<int>(auxiliaryTurboIds.size());
+        const auto& thresholds = auxiliaryTurboThresholds;
+        int index = 1;
+        // Retail reads thresholds[count + 1] when the RPM is above every
+        // threshold; the value is discarded because the range test fails.
+        int threshold = thresholds[index];
+        while (threshold < secondaryTurboRpm && index <= count) {
+            ++index;
+            threshold = index <= count ? thresholds[index] : threshold;
+        }
+        if (secondaryTurboRpm > thresholds[0] && secondaryTurboRpm < thresholds[count]) {
+            const int id = auxiliaryTurboIds[index - 1];
+            if (!callbacks->isSoundPlaying(id, auxiliaryTurboChannels[index - 1]))
+                auxiliaryTurboChannels[index - 1] = callbacks->play(id, false, masterVolume * auxiliaryTurboGain, 1.0f);
+        }
+    }
+}
+
+void RetailCarSounds::update(const CarSoundParameters& p)
+{
+    // CarSounds::Update 0x34fdf5.
+    if (!engineSoundsEnabled) throw std::logic_error("CarSounds::Update before CarSounds::Init.");
+    soundMode = p.mode;
+    if (soundMode == 1) {
+        masterVolume = p.scale;
+        clutchTriggered = false;
+        soundGear = p.gear;
+        if (soundGear != previousGear && soundGear != neutralGear && soundGear != firstGear &&
+            previousGear != neutralGear && previousGear != firstGear)
+            clutchTriggered = true;
+        rpm = p.rpm;
+        if (rpm < 0) rpm = 0;
+        else if (rpm > maximumRpm) rpm = maximumRpm;
+        if (filterRpm) rpm = filterRpmValue(rpm);
+        turboRpm = useRpmCopyB ? p.rpmCopyB : rpm;
+        secondaryTurboRpm = useRpmCopyA ? p.rpmCopyA : rpm;
+        load = p.load;
+        const int offState = off.fade.state;
+        const int onState = on.fade.state;
+        if (previousLoad == 0 && load > 0) {
+            if (offState == 0) startFade(off.fade, 2);
+            if (onState == 0) startFade(on.fade, 1);
+        } else if (previousLoad > 0 && load == 0) {
+            if (offState == 0) startFade(off.fade, 1);
+            if (onState == 0) startFade(on.fade, 2);
+        } else {
+            updateFade(off.fade);
+            updateFade(on.fade);
+        }
+        updateEngineBank(off);
+        updateEngineBank(on);
+        if (rumbleEnabled) updateRumble();
+        startupTriggered = p.trigger;
+        if (startupEnabled && startupTriggered) updateStartup();
+        if (clutchEnabled) updateClutch();
+        turboRpm = p.rpmCopyB;
+        if (turboEnabled) updateTurbo();
+        previousLoad = load;
+        previousGear = p.gear;
+    } else if (soundMode == 2) {
+        stopAllSounds();
+        soundMode = 0;
+    }
+}
+
+// ---------------------------------------------------------------- vehicle feed
+
+void RetailVehicleSoundFeed::configure(RetailEngineSound engine, uint32_t gear, float maximumSpeed)
+{
+    // Vehicle::Init*Sounds vehicle-side writes, executed in the OG-129 oracle.
+    soundMinimumRpm = 1000;
+    soundRpmRange = (engine == RetailEngineSound::fourCylinderNa ? 4000 : 5000) - soundMinimumRpm;
+    previousRpm = soundMinimumRpm;
+    previousLoad = 0;
+    previousGear = static_cast<float>(gear);
+    soundMaximumSpeed = maximumSpeed;
+    mode = 0;
+    trigger = false;
+    loadCountdown = 0;
+}
+
+void RetailVehicleSoundFeed::update(float enginePitchSpeed, uint32_t gear, RetailCarSounds& sounds)
+{
+    const float ratio = enginePitchSpeed / soundMaximumSpeed;
+    updateRpm(static_cast<int>(ratio * static_cast<float>(soundRpmRange)) + soundMinimumRpm, gear, sounds);
+}
+
+void RetailVehicleSoundFeed::updateRpm(int rpm, uint32_t gear, RetailCarSounds& sounds)
+{
+    // Vehicle::UpdateCarSounds 0x30822d.
+    parameters.mode = mode;
+    if (mode == 1) {
+        parameters.rpm = rpm;
+        parameters.trigger = trigger;
+        parameters.gear = gear;
+        if (loadCountdown) {
+            parameters.load = previousLoad;
+        } else {
+            if (previousGear == static_cast<float>(gear) && previousRpm <= parameters.rpm && parameters.rpm != 0)
+                parameters.load = previousRpm < parameters.rpm ? mode : previousLoad;
+            else
+                parameters.load = 0;
+            if (previousLoad != parameters.load) loadCountdown = loadDuration;
+        }
+        if (--loadCountdown < 0) loadCountdown = 0;
+        parameters.scale = 1.0f;
+        parameters.rpmCopyB = parameters.rpm;
+        parameters.rpmCopyA = parameters.rpm;
+        sounds.update(parameters);
+        previousGear = static_cast<float>(gear);
+        previousRpm = parameters.rpm;
+        previousLoad = parameters.load;
+        if (trigger) trigger = false;
+    } else if (mode == 2) {
+        sounds.update(parameters);
+        mode = 0;
+    }
+}
+
+// ---------------------------------------------------------------- playback
+
 namespace {
 
 float supportedPitch(float pitch)
 {
     if (!std::isfinite(pitch) || pitch <= 0) throw std::invalid_argument("Invalid game audio pitch.");
     return std::clamp(pitch, 0.25f, 4.f);
-}
-
-bool restrictedEffect(unsigned id)
-{
-    // SoundManager::isRestrictedSfx selects these IDs for cutscene muting.
-    constexpr std::array ids{
-        103u, 106u, 111u, 119u, 123u, 157u, 158u, 159u, 160u, 161u, 162u, 163u,
-        164u, 165u, 166u, 167u, 168u, 169u, 170u, 171u, 172u, 173u, 174u, 176u,
-        177u, 178u, 179u, 180u, 181u, 182u, 183u, 184u, 185u, 186u, 187u, 188u,
-        189u, 190u, 191u, 192u, 193u, 194u, 195u, 197u, 198u, 199u, 202u, 203u,
-        205u, 206u, 208u, 209u, 241u};
-    return std::binary_search(ids.begin(), ids.end(), id);
 }
 
 float supportedGain(float gain)
@@ -85,15 +745,15 @@ float supportedGain(float gain)
 }
 }
 
-struct RetailAudio::Voice {
+namespace {
+struct Voice {
     struct Buffer {
         std::vector<int16_t> samples;
         WAVEHDR header{};
     };
 
-    Voice(FileSystemBase& assets, unsigned id, bool loop, float gain, float pitch, bool priority, bool music)
-        : file(assets.openResource(retailSoundPath(id).c_str())), loop(loop),
-          gain(supportedGain(gain)), pitch(supportedPitch(pitch)), priority(priority), music(music)
+    Voice(FileSystemBase& assets, unsigned id, bool loop, float gain)
+        : file(assets.openResource(retailSoundPath(id).c_str())), loop(loop), gain(supportedGain(gain))
     {
         if (!file) throw std::runtime_error("Missing audio resource " + retailSoundPath(id));
         decoder = std::make_unique<VorbisStream>(*file);
@@ -118,7 +778,7 @@ struct RetailAudio::Voice {
         waveOutClose(device);
     }
 
-    bool pump(float mixGain)
+    bool pump()
     {
         if (!device) return false;
         while (!pending.empty() && (pending.front().header.dwFlags & WHDR_DONE)) {
@@ -131,7 +791,7 @@ struct RetailAudio::Voice {
         while (!ended && pending.size() < 8) {
             auto& buffer = pending.emplace_back();
             buffer.samples.resize(size_t(capacity) * channels);
-            const auto frames = render(buffer.samples.data(), capacity, mixGain);
+            const auto frames = render(buffer.samples.data(), capacity);
             if (!frames) {
                 pending.pop_back();
                 ended = true;
@@ -166,7 +826,7 @@ struct RetailAudio::Voice {
         return true;
     }
 
-    size_t render(int16_t* output, size_t capacity, float mixGain)
+    size_t render(int16_t* output, size_t capacity)
     {
         if (!started) {
             started = true;
@@ -179,7 +839,7 @@ struct RetailAudio::Voice {
             for (size_t channel = 0; channel < channels; ++channel) {
                 const auto a = current[channel];
                 const auto b = followingValid ? following[channel] : a;
-                *output++ = static_cast<int16_t>((a + (b - a) * fraction) * mixGain);
+                *output++ = static_cast<int16_t>((a + (b - a) * fraction) * gain);
             }
             fraction += pitch;
             while (fraction >= 1 && currentValid) {
@@ -197,8 +857,6 @@ struct RetailAudio::Voice {
     bool loop;
     float gain;
     float pitch = 1;
-    bool priority;
-    bool music;
     HWAVEOUT device = nullptr;
     std::deque<Buffer> pending;
     bool ended = false;
@@ -208,17 +866,210 @@ struct RetailAudio::Voice {
     bool started = false, currentValid = false, followingValid = false;
 };
 
-RetailAudio::RetailAudio(FileSystemBase& assets) : assets(assets), soundNames(readRetailSoundIndex(assets)) {}
-RetailAudio::~RetailAudio() = default;
+// GLMediaPlayer.java semantics over WaveOut voices.
+class WaveOutMediaBackend final : public RetailMediaBackend {
+public:
+    explicit WaveOutMediaBackend(FileSystemBase& assets) : assets(assets) {}
+    void playBig(unsigned id, float volume, bool loop) override
+    {
+        // playSoundBig: a started or paused player takes the new volume and
+        // looping flag and keeps its position (MediaPlayer.start on a started
+        // player is a no-op); a missing, stopped or completed (released)
+        // player is loaded again from raw_NNN.ogg. Empty retail slots are in
+        // loadSoundBig's skip list and never play.
+        const auto voice = voices.find(id);
+        if (voice != voices.end() && !voice->second->ended) {
+            voice->second->gain = supportedGain(volume);
+            voice->second->loop = loop;
+            return;
+        }
+        if (voice != voices.end()) voices.erase(voice);
+        auto created = std::make_unique<Voice>(assets, id, loop, volume);
+        if (created->pump()) voices.emplace(id, std::move(created));
+    }
+    void setVolumeBig(unsigned id, float volume) override
+    {
+        const auto voice = voices.find(id);
+        if (voice != voices.end()) voice->second->gain = supportedGain(volume);
+    }
+    void stopBig(unsigned id) override { voices.erase(id); }
+    void stopAll() override { voices.clear(); }
+    void setPitch(unsigned id, float pitch) override
+    {
+        const auto voice = voices.find(id);
+        if (voice != voices.end()) voice->second->pitch = supportedPitch(pitch);
+    }
+    bool playing(unsigned id) const override { return voices.count(id) != 0; }
+    float volume(unsigned id) const override
+    {
+        const auto voice = voices.find(id);
+        return voice == voices.end() ? 0.f : voice->second->gain;
+    }
+    void pump() override
+    {
+        for (auto voice = voices.begin(); voice != voices.end();) {
+            try {
+                if (voice->second->pump()) ++voice;
+                else voice = voices.erase(voice);
+            } catch (...) {
+                voices.erase(voice);
+                throw;
+            }
+        }
+    }
 
-void RetailAudio::play(unsigned id, bool loop, float gain, float pitch)
-{
-    startVoice(id, loop, gain, pitch, false);
+private:
+    FileSystemBase& assets;
+    std::map<unsigned, std::unique_ptr<Voice>> voices;
+};
 }
 
-void RetailAudio::playPriority(unsigned id, bool loop, float gain)
+// SoundManager::*Callback statics (0x35397d, 0x353901, 0x3538c9, 0x35384d,
+// 0x35387d) as installed by Vehicle::RegisterCarSoundsCallbacks.
+struct RetailAudio::Callbacks final : CarSoundCallbacks {
+    explicit Callbacks(RetailAudio& audio) : audio(audio) {}
+    bool isSoundPlaying(int id, int channel) override
+    {
+        // isSoundPlaying(int, int) 0x352c71 reads soundSlots[id - base][channel];
+        // resourceIdBase is 0 for the retail Res.array.
+        return channel >= 0 && (audio.flags & 2) && audio.slots.playing(id, channel);
+    }
+    int play(int id, bool loop, float volume, float) override
+    {
+        // Volume is scaled by 0.01 and the effects volume, then playEx scales
+        // again by its bus. The pitch only selects playEx's unused flag.
+        const float scaled = volume * 0.01f;
+        audio.play(static_cast<unsigned>(id), loop, scaled * audio.effectsPlaybackVolume);
+        return 1;  // playEx returns true
+    }
+    void stop(int id, int channel) override
+    {
+        if (channel < 0) return;
+        if (audio.flags & 2) audio.setVolumeBig(static_cast<unsigned>(id), 0.0f);
+        audio.stop(static_cast<unsigned>(id));
+    }
+    void setPitch(int, int, float) override
+    {
+        // SoundManager::setPitch 0x352921 only forwards to an allocated CSound
+        // slot, and CSound::SetPitch 0x35091d is an empty Android stub: the
+        // retail engine never changes pitch.
+    }
+    void setVolume(int id, int channel, float volume) override
+    {
+        if (channel < 0) return;
+        const float scaled = volume * 0.01f;
+        if (audio.flags & 2) audio.setVolumeBig(static_cast<unsigned>(id), scaled * audio.effectsPlaybackVolume);
+    }
+    RetailAudio& audio;
+};
+
+// The Android CSound family has no backend (CSound::Play/Stop/SetVolume are
+// empty stubs) and no caller allocates slots, so reaching the host means the
+// slot table was populated outside the retail flow.
+struct RetailAudio::SlotHost final : RetailSoundSlotHost {
+    explicit SlotHost(RetailAudio& audio) : audio(audio) {}
+    [[noreturn]] static void unreachable() { throw std::logic_error("Android SoundManager has no CSound backend."); }
+    void stop(uint32_t, int) override { unreachable(); }
+    void setVolume(uint32_t, float) override { unreachable(); }
+    void update(uint32_t, int) override { unreachable(); }
+    void destroy(uint32_t) override { unreachable(); }
+    uint32_t staticSound(int) override { unreachable(); }
+    uint32_t streamingSound(int) override { unreachable(); }
+    void releaseStatic(uint32_t) override { unreachable(); }
+    void releaseStreaming(uint32_t) override { unreachable(); }
+    void playerVolume(int id, float volume) override { audio.setVolumeBig(static_cast<unsigned>(id), volume); }
+    RetailAudio& audio;
+};
+
+namespace {
+std::vector<uint32_t> soundTypes(const std::vector<std::string>& names)
 {
-    startVoice(id, loop, gain, 1, true);
+    std::vector<uint32_t> types;
+    types.reserve(names.size());
+    for (const auto& name : names) types.push_back(retailSoundEntryType(name));
+    return types;
+}
+}
+
+RetailAudio::RetailAudio(std::vector<std::string> resourceNames, std::unique_ptr<RetailMediaBackend> backend)
+    : soundNames(std::move(resourceNames)), media(std::move(backend)), slots(soundTypes(soundNames)),
+      callbacks(std::make_unique<Callbacks>(*this)), slotHost(std::make_unique<SlotHost>(*this))
+{
+    if (!media) throw std::invalid_argument("RetailAudio needs a media backend.");
+}
+
+RetailAudio::RetailAudio(FileSystemBase& assets)
+    : RetailAudio(readRetailSoundIndex(assets), std::make_unique<WaveOutMediaBackend>(assets))
+{
+}
+
+RetailAudio::~RetailAudio() = default;
+
+void RetailAudio::play(unsigned id, bool loop, float volume, float pitch)
+{
+    // SoundManager::playEx 0x352b69.
+    if (!(flags & 2)) return;
+    if (id >= soundNames.size()) throw std::out_of_range("Retail sound id outside Res.array.");
+    const float bus = (slots.type(static_cast<int>(id)) & RetailSoundType::music) ? playbackVolume : effectsPlaybackVolume;
+    media->playBig(id, volume * bus, loop);
+    if (pitch != 1) media->setPitch(id, pitch);
+}
+
+void RetailAudio::setSfxVolume(float volume)
+{
+    // 0x352bbd: clamp, then push the bare volume to every effect player.
+    effectsPlaybackVolume = volume < 0.0f ? 0.0f : volume > 1.0f ? 1.0f : volume;
+    if (!(flags & 2)) return;
+    for (size_t id = 0; id < slots.size(); ++id)
+        if (!(slots.type(static_cast<int>(id)) & RetailSoundType::music))
+            setVolumeBig(static_cast<unsigned>(id), effectsPlaybackVolume);
+}
+
+void RetailAudio::setMusicVolume(float volume)
+{
+    // 0x352d29; the low-FPS music player is never created on Android.
+    playbackVolume = volume < 0.0f ? 0.0f : volume > 1.0f ? 1.0f : volume;
+    if (!(flags & 2)) return;
+    for (size_t id = 0; id < slots.size(); ++id)
+        if (slots.type(static_cast<int>(id)) & RetailSoundType::music)
+            setVolumeBig(static_cast<unsigned>(id), playbackVolume);
+}
+
+void RetailAudio::setBusVolumes(float effects, float music)
+{
+    if (!std::isfinite(effects) || !std::isfinite(music)) throw std::invalid_argument("Invalid game audio volume.");
+    setSfxVolume(effects);
+    setMusicVolume(music);
+}
+
+void RetailAudio::beginCutscene()
+{
+    // 0x3533b9. SoundManager::radioTrack stays -1 because the station player
+    // (RadioPlayback) is separate, so stop(radioTrack) reaches
+    // GLMediaPlayer.stopSoundBig(-1), which ignores negative ids.
+    cutsceneFlag = true;  // bIsInCutscene; endCutscene never clears it
+    ++soundsPlaying;
+    if (!(flags & 16)) {
+        flags |= 16;
+        slots.muteForCutscene(*slotHost);
+    }
+}
+
+void RetailAudio::endCutscene()
+{
+    // 0x352a55.
+    if (!(flags & 16)) return;
+    if (--soundsPlaying != 0) return;
+    flags &= ~0x50u;
+    slots.restoreAfterCutscene(*slotHost, -1, flags & 1, flags & 256, playbackVolume, effectsPlaybackVolume);
+}
+
+void RetailAudio::playPriority(unsigned id, bool loop)
+{
+    // 0x3537cd: the end callback soundEndCallback 0x353821 is passed to playEx,
+    // which ignores it on Android, so only explicit endCutscene calls close it.
+    beginCutscene();
+    play(id, loop, 1.0f);
 }
 
 void RetailAudio::playScriptCue(const CityAudioCue& cue)
@@ -250,150 +1101,78 @@ void RetailAudio::playMissionCompletion(int playerContext)
         play(100, true);
 }
 
-void RetailAudio::startVoice(unsigned id, bool loop, float gain, float pitch, bool priority)
-{
-    stop(id);
-    const bool music = id < soundNames.size() && soundNames[id].compare(0, 2, "m_") == 0;
-    auto voice = std::make_unique<Voice>(assets, id, loop, gain, pitch, priority, music);
-    if (voice->pump(mixGain(id, *voice, priorityActive()))) voices.emplace(id, std::move(voice));
-}
-
-bool RetailAudio::priorityActive() const
-{
-    return std::any_of(voices.begin(), voices.end(), [](const auto& entry) { return entry.second->priority; });
-}
-
-float RetailAudio::mixGain(unsigned id, const Voice& voice, bool cutscene) const
-{
-    const bool music = voice.music;
-    const float volume = music ? musicVolume : effectsVolume;
-    return cutscene && !voice.priority && (music || restrictedEffect(id)) ? 0.f : voice.gain * volume;
-}
-
 float RetailAudio::mixGain(unsigned id) const
 {
-    const auto voice = voices.find(id);
-    return voice == voices.end() ? 0.f : mixGain(id, *voice->second, priorityActive());
-}
-
-void RetailAudio::setBusVolumes(float effects, float music)
-{
-    const auto newEffects = supportedGain(effects);
-    const auto newMusic = supportedGain(music);
-    effectsVolume = newEffects;
-    musicVolume = newMusic;
+    return media->volume(id);
 }
 
 void RetailAudio::stop(unsigned id)
 {
-    voices.erase(id);
+    if (flags & 2) media->stopBig(id);
 }
 
 void RetailAudio::stopAll()
 {
-    voices.clear();
-    v6Running = false;
-    v6FilteredRpm = 0;
-    v6LoadFadeStep = 0;
-}
-
-void RetailAudio::updateV6Engine(bool running, int rpm, float load)
-{
-    struct Sample { unsigned id; int recordedRpm, low, high; };
-    // Sample IDs, reference RPM, and windows from Vehicle::InitV6naSounds.
-    static constexpr Sample banks[][4]{
-        {{180, 900, 0, 1633}, {170, 2400, 3000, 4500}, {181, 1144, 2385, 3407}, {169, 1633, 2954, 5000}},
-        {{179, 1070, 0, 2226}, {178, 2000, 1566, 3352}, {172, 3000, 2777, 4813}, {171, 4500, 4080, 5000}}
-    };
-    constexpr unsigned startup = 175;
-    if (!running) {
-        if (!v6Running) return;
-        stop(startup);
-        for (const auto& bank : banks) for (const auto& sample : bank) stop(sample.id);
-        v6Running = false;
-        v6FilteredRpm = 0;
-        v6LoadFadeStep = 0;
-        return;
-    }
-    if (!v6Running) {
-        v6Running = true;
-        play(startup, false);
-        return;
-    }
-    if (playing(startup)) return;
-    static constexpr float pi = 3.14159265358979323846f;
-    // InitV6naSounds sets the normalized cutoff to 0.1 for CarSounds::FilterRPMValues.
-    static const float feedback = [] {
-        const float x = static_cast<float>(2 - std::cos(double(pi * 0.1f)));
-        return static_cast<float>(std::sqrt(double(x*x - 1)) - x);
-    }();
-    v6FilteredRpm = (1 + feedback) * std::clamp(rpm, 0, 5000) - feedback * v6FilteredRpm;
-    rpm = std::clamp(static_cast<int>(v6FilteredRpm), 1000, 5000);
-    // SoundFade uses four remaining updates between the two endpoint entries.
-    constexpr int lastStep = 5;
-    v6LoadFadeStep = std::clamp(v6LoadFadeStep + (load > 0 ? 1 : -1), 0, lastStep);
-    const float onGain = (1 + std::sin(-pi / 2 + pi * v6LoadFadeStep / lastStep)) * 0.5f;
-    for (size_t bank = 0; bank < 2; ++bank) {
-        const float bankGain = bank == 0 ? 1 - onGain : onGain;
-        const auto& samples = banks[bank];
-        std::array<float, 4> weights{};
-        size_t nearest = 0;
-        int bestDistance = 5001;
-        float total = 0;
-        for (size_t i = 0; i < weights.size(); ++i) {
-            const auto& sample = samples[i];
-            const int distance = std::max({sample.low - rpm, rpm - sample.high, 0});
-            if (distance < bestDistance) { bestDistance = distance; nearest = i; }
-            if (distance != 0) continue;
-            weights[i] = static_cast<float>(1 + std::min(rpm - sample.low, sample.high - rpm));
-            total += weights[i];
-        }
-        if (total == 0) { weights[nearest] = 1; total = 1; }
-        for (size_t i = 0; i < weights.size(); ++i) {
-            const auto& sample = samples[i];
-            const float gain = bankGain * weights[i] / total;
-            if (gain <= 0) {
-                stop(sample.id);
-            } else {
-                const float pitch = static_cast<float>(rpm) / sample.recordedRpm;
-                if (playing(sample.id)) {
-                    setGain(sample.id, gain);
-                    setPitch(sample.id, pitch);
-                } else {
-                    play(sample.id, true, gain, pitch);
-                }
-            }
-        }
-    }
+    // nativeStopAllSounds -> GLMediaPlayer.stopAllBig(-1).
+    if (flags & 2) media->stopAll();
 }
 
 void RetailAudio::setPitch(unsigned id, float pitch)
 {
-    const auto voice = voices.find(id);
-    if (voice != voices.end()) voice->second->pitch = supportedPitch(pitch);
+    media->setPitch(id, pitch);
 }
 
 void RetailAudio::setGain(unsigned id, float gain)
 {
-    const auto voice = voices.find(id);
-    if (voice != voices.end()) voice->second->gain = supportedGain(gain);
+    setVolumeBig(id, gain);
 }
 
 void RetailAudio::update()
 {
-    const bool cutscene = priorityActive();
-    for (auto voice = voices.begin(); voice != voices.end();) {
-        try {
-            if (voice->second->pump(mixGain(voice->first, *voice->second, cutscene))) ++voice;
-            else voice = voices.erase(voice);
-        } catch (...) {
-            voices.erase(voice);
-            throw;
-        }
+    media->pump();
+}
+
+void RetailAudio::update(double elapsedMs)
+{
+    // SoundManager::update 0x353175 converts elapsed with __aeabi_d2iz.
+    if (flags & 2) {
+        if (!std::isfinite(elapsedMs) || std::abs(elapsedMs) >= 2147483648.0)
+            throw std::invalid_argument("Invalid sound update interval.");
+        slots.update(static_cast<int>(elapsedMs), *slotHost);
     }
+    update();
 }
 
 bool RetailAudio::playing(unsigned id) const
 {
-    return voices.count(id) != 0;
+    return media->playing(id);
+}
+
+CarSoundCallbacks& RetailAudio::carSoundCallbacks()
+{
+    return *callbacks;
+}
+
+void RetailAudio::initCarSounds(RetailEngineSound engine, uint32_t gear)
+{
+    carSounds = std::make_unique<RetailCarSounds>(*callbacks);
+    carSounds->init(retailEngineSoundSettings(engine, gear));
+}
+
+void RetailAudio::updateCarSounds(const CarSoundParameters& input)
+{
+    if (!carSounds) throw std::logic_error("Car sounds were not initialized.");
+    carSounds->update(input);
+}
+
+void RetailAudio::updateV6Engine(bool running, int rpm, float)
+{
+    if (!carSounds) {
+        initCarSounds(RetailEngineSound::v6Na, 0);
+        v6Feed.configure(RetailEngineSound::v6Na, 0, 1);
+    }
+    if (running && !v6Running) v6Feed.startDriving();
+    else if (!running && v6Running) v6Feed.stopDriving();
+    v6Running = running;
+    v6Feed.updateRpm(rpm, 0, *carSounds);
 }
