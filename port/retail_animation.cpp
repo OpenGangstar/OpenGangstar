@@ -289,7 +289,10 @@ RetailAnimationSelection guardRetailAnimationSelection(RetailAnimationClock& clo
         return Selection::cleared;
     }
     if (request.animation == clock.animation) return Selection::repeated;
-    if (!clock.loop && clock.animation != -1 && clock.cursor < float(clipLength(clock)) &&
+    // Character::setAnimation compares the STORED frame count (+0x88, getClipLength at the
+    // accept): end - start, 0 for a clock no accept wrote (PlayerTest's ctor stores animation
+    // 999999 over the cleared interval; OG-158), never an interval error.
+    if (!clock.loop && clock.animation != -1 && clock.cursor < float(int64_t(clock.endMs) - clock.startMs) &&
         !retailAnimationCanBeInterrupted(clock.animation) && !inCinematic) {
         if (retailAnimationCanBeInterrupted(request.animation)) return Selection::rejected;
         // The original base setNextAnimation ignores the other request fields.

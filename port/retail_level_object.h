@@ -171,6 +171,10 @@ class RetailLevelObject : public RetailTargetEntity,
     void releasePhysics() noexcept;
     // Derived `delete[] name; name = 0` (Item::Load0x2fc6bd, OG-155).
     void releaseName() noexcept { ownedName.reset(); }
+    // OG-158 PlayerTest stores: the ctor's objectType byte (+36 = 254) and switchContext's
+    // `sceneNode = constructScene(...)` / `sceneNode = inactiveContextNodes[context]` (+16).
+    void storeObjectType(std::uint8_t value) { metatypeByte = value; }
+    void storeSceneNode(std::shared_ptr<RetailActorScene> value) { replaceScene(std::move(value)); }
 
   private:
     // GameObjectManager::CreateGameObjectFromMetatype0x315969 stores the indexed

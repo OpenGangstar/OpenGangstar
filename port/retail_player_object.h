@@ -1,0 +1,265 @@
+#pragma once
+
+// Canonical Player (OG-158): original PlayerTest (src/game/ai/PlayerTest.cpp, every function
+// `matched`) layered on the OG-111 RetailCharacter. It COMPOSES the existing verified components
+// instead of copying them:
+//   * the OG-140 car-interaction state machine (`RetailPlayer`), whose Character words are bound to
+//     this Character's one movement/animation state (RetailPlayerCharacterWords);
+//   * the OG-018 direct player controller (`RetailDirectPlayerController`) for the scripted
+//     walk/run wrappers and the on-foot Stop, over the same RetailDirectPlayerState;
+//   * the OG-153 `RetailWeaponManager` (getWeapon is its getCurrentWeapon) and the PlayerTest
+//     weapon/cash words (`RetailPlayerWeaponState`);
+//   * the OG-111 Character functions (setAnimation, getSpecificAnimation, turnToward,
+//     checkForWeaponReload, CheckDestination, collisions) and the actor floor/position components.
+// Unported callees are required RetailPlayerObjectHost methods naming their original addresses;
+// none has a default. See PLAYER.md.
+
+#include "retail_actor_controller.h"
+#include "retail_actor_floor.h"
+#include "retail_character.h"
+#include "retail_player.h"
+#include "retail_weapon_manager.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+class RetailPlayerObject;
+class RetailActorAnimationBinding;
+
+// PhysicAttributes material constants the Player reads (MATERIAL_TYPE_CLIFF .data 0x4b5964 = 5,
+// MATERIAL_TYPE_WATER 0x4b5968 = 6; MATERIAL_TYPE_DEATH_WATER is RetailCharacterGlobals). LoadArrays
+// reads all three from the navigation file. ONE application-owned instance.
+struct RetailPlayerGlobals {
+    std::int32_t cliffBuffer = 5;
+    std::int32_t waterBuffer = 6;
+};
+
+// The animator AnimationInfo (+164..+176) switchContext keeps per context (contextAnimations[]):
+// the binding bindAnimation0x2f23fd produced over this Character's clock, and its shadow node.
+struct RetailPlayerContextAnimation {
+    RetailActorAnimationBinding *binding = nullptr;
+    RetailActorSceneNode *shadow = nullptr;
+};
+
+// A Shop (closestShop +320) as Update reads it.
+class RetailPlayerShop {
+  public:
+    virtual ~RetailPlayerShop() = default;
+    virtual std::int32_t radius() = 0;                     // Shop::getRadius
+    virtual RetailActorHeadingPoint position() = 0;        // LevelObject vt+0x30 GetPosition
+    virtual void trigger(bool on) = 0;                     // Shop::trigger
+};
+
+// Observation of the natively ported callees the Player reaches (CheckDestination,
+// checkForWeaponReload, resetCollisions, removeCollisions, GetHeight, Weapon::show/hide). It has no
+// effect on behaviour; production leaves it unset.
+class RetailPlayerObserver {
+  public:
+    virtual ~RetailPlayerObserver() = default;
+    virtual void call(std::string_view callee) = 0;
+};
+
+// Every unported world callee, named after the original. The car-interaction callees are the
+// inherited OG-140 RetailPlayerHost methods; the Player answers that interface's self calls
+// (setAnimation on itself, setAnim, hide/showMesh, collisions, the weapon, setVehicle, ...) itself
+// and forwards the rest here.
+class RetailPlayerObjectHost : public RetailPlayerHost {
+  public:
+    // ---- frame
+    virtual std::int32_t realTime() = 0;                   // IrrlichtDevice timer getRealTime
+    virtual void processWantedLevel() = 0;                 // WantedLevelManager +8 = 0; _processWantedLevel
+    virtual void controlsUpdate() = 0;                     // CControlManager::update
+    virtual bool hudIsNearShop() = 0;                      // CHudManager::isNearShop
+    virtual void hudNearShop() = 0;                        // CHudManager::nearShop
+    virtual void hudNotNearShop() = 0;                     // CHudManager::notNearShop
+    virtual RetailActorHeadingPoint cameraPosition() = 0;  // CameraManager::getPosition 0x331ff1
+    // Character::updateAnimation 0x2f3489 (unported): advances the bound animator; true at the end.
+    virtual bool updateAnimation(float elapsed) = 0;
+    // ISceneNode::getPosition of the AnimationInfo root node (+168, the actor's root bone).
+    virtual RetailActorHeadingPoint rootBonePosition() = 0;
+    // EventManager::raise(EvNPCVehicle(10, +312)) 0x35494d.
+    virtual void raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &vehicle) = 0;
+    virtual bool vehicleIsDead(const std::string &vehicle) = 0;  // Vehicle vt+0x54 isDead
+    virtual bool moveTo(const std::string &vehicle) = 0;         // PlayerTest::moveTo 0x302361
+    virtual void onObjectKilled(RetailLevelObject *target) = 0;  // PlayerTest::onObjectKilled 0x304c05
+    // PlayerTest::_SetTarget 0x301261 with a non-NULL replacement (setTarget(bool) is the NULL one).
+    virtual void setTargetObject(RetailLevelObject *target, bool changeCamera) = 0;
+    virtual bool orientTowards(const RetailActorHeadingPoint &direction) = 0; // 0x302241
+    virtual void vehicleStop(const std::string &vehicle) = 0;    // Vehicle vt+0x70 Stop
+    // The Vehicle object of a name (and back): the Character +188 field for Character code.
+    virtual std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &vehicle) = 0;
+    virtual std::optional<std::string> vehicleName(const RetailCharacterVehicle *) = 0;
+    virtual void ready(float speed) = 0;                         // Character::ready 0x2f26ad (OG-143)
+    // ---- applyDamage 0x30142d
+    virtual void exitSniping(bool changeCamera) = 0;             // CControlManager::exitSniping
+    virtual void vehicleApplyDamage(const std::string &vehicle, std::int32_t amount, RetailLevelObject *source,
+                                    bool bypassArmor) = 0;       // Vehicle vt+0x84 applyDamage
+    virtual void recordDamage(std::int32_t amount) = 0;          // AchievementManager::recordDamage
+    // ---- setVehicle 0x301f01 (the GOM spawn-type bookkeeping of a newly used vehicle):
+    // RemoveGameObjectOfType(vehicle->getSpawnType()), AddGameObjectOfType(11), setSpawnType(11).
+    virtual void retypeUsedVehicle(const std::string &vehicle) = 0;
+    // setLastUsedVehicle 0x301ebd: previous->rent(false) when its flags344 bit 0x10000 is set.
+    virtual void releaseRentedVehicle(const std::string &previous) = 0;
+    // ---- ctor 0x303701
+    // new PhysicAttributes(1, 0) 0x31b29d with this Character's height owner.
+    virtual std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &) = 0;
+    virtual void initFactions() = 0;                             // Factions::init
+    // ---- switchContext 0x301a75
+    virtual void freezeRunningScripts(std::int32_t context) = 0; // ScriptManager::freezeRunningScripts(0, context)
+    virtual void unlockFrozenScripts() = 0;                      // ScriptManager::unlockFrozenScripts
+    virtual void resetWantedLevel() = 0;                         // WantedLevelManager::resetWantedLevel
+    // CColladaDatabase::constructScene(filename, DefaultFactory); a NULL filename is the original
+    // context outside 0..1 (constructScene(NULL)).
+    virtual std::shared_ptr<RetailActorScene> constructContextScene(const char *filename) = 0;
+    // Character::bindAnimation0x2f23fd("Bip01-node", AnimationInfo, 0) over the new scene.
+    virtual RetailPlayerContextAnimation bindContextAnimation(RetailActorScene &, const char *bone) = 0;
+    // GS3DStuff::SetMaterialFlag(16/2/4), SetMaterialFiltering(false, true), SetColor x4,
+    // SetCulling(2), CleanNode.
+    virtual void prepareContextScene(RetailActorScene &) = 0;
+    // delete collisionBody->data; data = new Box2DUserInfo(this, GS3DStuff::FindAMesh(scene)).
+    virtual void bindBodyUserData(RetailActorScene &) = 0;
+    virtual void hudSwitchWeapon(std::int32_t id) = 0;           // CHudManager::switchWeapon(int) 0x323d19
+    virtual void hudShowCash(bool show) = 0;                     // CHudManager::showCash
+    // The sky block: getSkyBoxTexture / getSkyBox material compare, setSkyColor, setMaterialTexture,
+    // notifyMaterialChanged (jail = context 1).
+    virtual void updateContextSky(bool jail) = 0;
+    virtual void setMap(std::int32_t type) = 0;                  // Map::setMap
+    virtual void retroEffect(bool enabled) = 0;                  // CHudManager::retroEffect
+    virtual void sampleAndSave() = 0;                            // SaveGame::SampleAndSave(GetDefaultFilename())
+    // Character::switchCombatAnimation 0x2f517d (OG-143 retailCharacterSwitchCombatAnimation over
+    // the Player's combat view in production).
+    bool switchCombatAnimation() override = 0;
+};
+
+// Borrowed owners; all outlive the Player.
+struct RetailPlayerWorld {
+    RetailCharacterWorld &character;
+    RetailPlayerGlobals &globals;
+    RetailPlayerObjectHost &host;
+    RetailWeaponManager &weapons;
+    // PlayerTest +428 (context): the ONE word RetailWeaponAmmo borrows (character.ammo).
+    std::int32_t &context;
+    RetailPhysicsOwnerState &owner; // this Player's physics identity (the contact filter's player)
+};
+
+class RetailPlayerObject : public RetailCharacter {
+  public:
+    // PlayerTest(b2World*) 0x303701.
+    RetailPlayerObject(RetailPlayerWorld &, b2World &);
+    ~RetailPlayerObject() override;
+
+    // ---- PlayerTest functions
+    void update();                                     // Update 0x304ec9
+    void move(float direction, float magnitude);       // move 0x3026b9
+    void updateAnim(float elapsed);                    // updateAnim 0x303fe9
+    void updateSceneNode();                            // UpdateSceneNode 0x302685
+    void switchContext(std::int32_t context, bool save); // switchContext 0x301a75
+    void setAnim(std::int32_t id, bool loop, bool force, bool mirror, float speed); // 0x3018d1
+    void playCurAnimFromStart();                       // 0x3010d5 (Character::resetAnimation)
+    void stopMoving(bool fast);                        // 0x3019c9
+    void setSpeedFromBody();                           // SetSpeed 0x301f69
+    void hideMesh();                                   // 0x300d85
+    void showMesh();                                   // 0x301595
+    void onTargetCancelled();                          // 0x301569
+    bool isFacingTarget();                             // 0x3025cd
+    std::int32_t getAmbientSound() const;              // 0x300e0d
+    void setClosestShop(RetailPlayerShop *);           // 0x301091
+    // PlayerTest::startDriving 0x303ab9 (OG-140 RetailPlayer::startDriving over this Player): what
+    // CControlManager::enterCar calls; RetailPlayerObjectHost::enterCar must call it.
+    void startDriving();
+    // PlayerTest::stopDriving 0x304701 (CDrivingControlHandler's exit press calls it).
+    void stopDriving(std::int32_t state, bool left);
+
+    // ---- virtual slots
+    virtual void stop();                               // PlayerTest::Stop 0x301a3d (vt+0x14)
+    void setVehicle(std::shared_ptr<RetailCharacterVehicle>) override; // 0x301f01 (by name below)
+    std::shared_ptr<RetailCharacterVehicle> getVehicle() override;     // 0x301231
+    void clean() override;                                              // Character::clean 0x2f3039
+    void applyDamage(std::int32_t amount, RetailLevelObject *source, bool bypassArmor) override; // 0x30142d
+    void walkToLocation(const RetailActorHeadingPoint &) override;     // 0x301535
+    void runToLocation(const RetailActorHeadingPoint &) override;      // 0x3014ed
+    RetailWeapon *getWeapon() override;                                 // 0x301745
+    std::int32_t npcCategory428() override;            // never a Player read (NPC word): throws
+    void setNpcHitByCar(bool) override;                // never a Player call (NPC): throws
+    void setPlayerHitByCar() override { hitByCar384 = true; } // unknown384[0] = 1
+
+    // The Character vehicle field (+188) of the Player is the OG-140 name store (carState().vehicle);
+    // setVehicle/getVehicle resolve it through RetailPlayerObjectHost::vehicleObject/vehicleName.
+    // PlayerTest::setVehicle 0x301f01 by identity: the store, the bookkeeping, setLastUsedVehicle.
+    void setVehicleName(const std::optional<std::string> &);
+    bool hasVehicleName() const { return car.vehicle.has_value(); }
+
+    // ---- composed state
+    RetailPlayer &carState() { return car; }
+    RetailPlayerScriptState &scriptState() { return script; }       // +312 / +368
+    RetailPlayerWeaponState &weaponState() { return weaponWords; }  // +0x1a0 / +0x1a4 / +0x1f8
+    RetailWeaponState *currentWeapon();                              // WeaponManager::getCurrentWeapon
+    void setObserver(RetailPlayerObserver *value) { observer = value; }
+
+    // ---- PlayerTest words (PlayerTest.h names; Character words are Character offsets)
+    std::array<float, 3> facing{};          // Character +0x38 (SaveVector3 facing)
+    std::array<float, 3> cameraOffset{};    // Character +0x50 (get/setCameraOffset)
+    float root68 = 0, root72 = 0;           // Character +0x44 / +0x48 (setAnim's root bone X/Y)
+    RetailActorFloorState floor;            // Character +0xa0 shadowBaseHeight
+    float unknown308 = 0;                   // +308 camera-offset speed
+    std::optional<std::string> lastUsedVehicle; // +316
+    RetailPlayerShop *closestShop = nullptr;    // +320
+    std::int32_t attackState = 0;           // +328
+    std::int32_t unknown332 = 0;            // +332 last frame time
+    float unknown336 = 0;                   // +336 frame seconds
+    float unknown340 = 0, unknown344 = 0, unknown348 = 0;
+    bool unknown352 = false, lockRequested = false, targetLocked = false, lockUpdatePending = false;
+    bool unknown357 = false, unknown359 = false;
+    b2World *physicsWorld = nullptr;        // +360
+    std::int32_t unknown364 = 0;
+    std::array<bool, 4> movementKeys{};     // +378..+381
+    bool damageDisabled = false, flag383 = false; // +382 / +383
+    bool hitByCar384 = false;               // +384
+    std::uint32_t unknown388 = 0;           // +388 previous frame time
+    float speed = 0;                        // +412
+    bool unknown417 = false, unknown424 = false;
+    std::array<std::int32_t, 2> contextArmor{};                  // +0x1fc
+    std::array<std::shared_ptr<RetailActorScene>, 2> contextNodes; // +0x1b0 inactiveContextNodes
+    std::array<RetailPlayerContextAnimation, 2> contextAnimations;
+    std::array<std::int32_t, 4> contextRecord1{}; // +0x1c4.. (drift/jump/driven words, unknown440..)
+    std::vector<RetailLevelObject *> photoTargets; // +0x1e4
+    std::int32_t context() const { return contextWord; }
+
+  private:
+    struct CarHost;
+    struct ControllerHost;
+    friend struct CarHost;
+    friend struct ControllerHost;
+    void switchAnimCombatCase(std::int32_t animation);
+    void note(std::string_view callee) {
+        if (observer)
+            observer->call(callee);
+    }
+    RetailActorScene &scene() const;
+    RetailActorSceneNode &requireShadowNode() const;
+    b2Body &body() const;
+    std::shared_ptr<RetailLevelObject> targetObject() const;
+    std::int32_t materialBuffer() const;
+
+    RetailPlayerWorld &owners;
+    RetailPlayerObjectHost &host;
+    std::int32_t &contextWord;
+    RetailPlayerScriptState script;
+    RetailPlayer car;
+    RetailPlayerWeaponState weaponWords;
+    std::unique_ptr<CarHost> carHost;
+    std::unique_ptr<ControllerHost> controllerHost;
+    std::unique_ptr<RetailDirectPlayerController> controller;
+    RetailPlayerObserver *observer = nullptr;
+};
+
+// World-load step 9 (GS3DStuff::load case 9, GS3DStuff.cpp:2286): new PlayerTest(s_world); the
+// caller adds s_type[byte 40]; then WeaponManager::init, WeaponManager::setPlayer(player),
+// minimap follow and switchContext(Context0, false). Returns the PlayerTest byte 40 (254).
+// The Player is application-owned (the original never adds it to a GameObjectList).
+std::uint8_t retailWorldLoadCreatePlayer(std::shared_ptr<RetailPlayerObject> &, RetailPlayerWorld &, b2World &);

@@ -483,6 +483,46 @@ list-2 entries swapped (OG-136), and one NPC clip end changed by 1 ms
 an unbound NPC that completes the load, and NPC::init before step 9 (the NULL
 `s_timelineController` rejects; the clear path does not need it).
 
+## The real PlayerTest constructor at step 9 (OG-158)
+
+Step 9's `createPlayer` is now the canonical Player (PLAYER.md):
+`retailWorldLoadCreatePlayer(player, playerWorld, s_world)` constructs `RetailPlayerObject`,
+whose constructor ports `PlayerTest::PlayerTest(b2World*)` 0x303701 (objectType 254 and
+`s_type[254] = 8` are its own stores). The test host builds its `RetailPlayerWorld` over the
+manager's level world and the same Character owners the NPCs use.
+
+Evidence: `port/build/reviews/OG-158/og157/og158_world.py` is one more mixin layer over the
+combined OG-156 stack (`og156_world.py` over `og157_world.py` over `og155_world.py` over
+`og145_world.py`, copied unmodified from `port/build/reviews/OG-156/stack`):
+`World158(OG158, World156)`. `OG158` needs only an OG-145-derived WorldLoad below
+it (`install158()`, `playerLine()`; its `ext player` context is not an OG-157 canonical
+object context), so later layers stack on it the same way. Step 9 executes the REAL constructor and the real Character ctor it starts with.
+Its callees are recorded as `ext player <callee>`:
+`Application::GetInstance`, `device.vt+0x24` (getSceneManager), the `PhysicAttributes(int,
+b2Body*)` ctor endpoint, `_SetTarget`, `b2World::CreateBody`, `b2Body::CreateShape`,
+`SetMassFromShapes`, `SetMass`, `device.vt+0x38` / `timer.vt+0x8` (getRealTime) and
+`Factions::init`, then the stack `b2CircleDef` destructor. After step 9 a `player` line dumps
+what the constructor wrote: metatype byte, `s_type[254]`, flags4, health, max health,
+currentAnimation, flags240, +332, +388, cash, context, and the circle definition and mass it
+passed to Box2D (friction, restitution, radius, filter category/mask/group, mass).
+
+Configured endpoint state: the unported `PhysicAttributes(int, b2Body*)` ctor stores its +0
+pool index 0 (the constructor's inline `getIndex` reads it for the filter group, index + 1;
+the native group is the Player's one-slot height pool index + 1); `CreateBody` returns a
+fresh body whose inertia and local centre read 0; the timer returns 123456 (OG-145).
+
+Projection: inside the constructor the Box2D calls and the device getters are dropped (the
+native body is the ported `RetailActorPhysics` body; its result is the `player` line), as is
+`Application::GetInstance` (an existing rule). The remaining `ext player` lines and the
+`player` line are compared verbatim: the native host records `PhysicAttributes` ctor, `_SetTarget`,
+`timer.vt+0x8` and `Factions::init` in that order.
+
+WeaponManager `init` / `setPlayer` and `switchContext` stay step-9 landmarks in this
+comparison (endpoints on both sides; switchContext keeps its configured
+`s_timelineController` effect). Their native ports are `RetailWeaponManager::init` /
+`setPlayer` (OG-153) and `RetailPlayerObject::switchContext` (OG-158); their binding is in
+PLAYER.md.
+
 ## Production integration task specification (OG-145; not done here)
 
 city_view.cpp and vulkan.cpp belong to another worker. This section is the
@@ -546,7 +586,9 @@ fatal load errors. Do not catch and skip them.
   construction. `contactListener` / `contactFilter` are the session's
   retail_contacts objects.
 * Step 9: the Player construction, which must perform PlayerTest's
-  `objectType = 254` and `s_type[254] = 8`. **`switchPlayerContext0` must
+  `objectType = 254` and `s_type[254] = 8` (OG-158: `retailWorldLoadCreatePlayer`, the real
+  constructor; `initWeaponManager` = `RetailWeaponManager::init`, `setWeaponManagerPlayer` =
+  `setPlayer(player)`, `switchPlayerContext0` = `player->switchContext(0, false)`, PLAYER.md). **`switchPlayerContext0` must
   bind the Player through `RetailActorAnimationBinding` over a
   `RetailActorAnimationHost(playerScene, graph, animationGlobals)` (the
   `char_pthug.bdae` actor, root `Bip01-node`). That first binding retains

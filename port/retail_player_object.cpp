@@ -1,0 +1,825 @@
+#include "retail_player_object.h"
+
+#include "retail_actor_heading.h"
+#include "retail_actor_position.h"
+#include "retail_actor_scene.h"
+#include "retail_actor_graph.h"
+#include "retail_scene.h"
+#include "retail_vehicle.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+
+namespace {
+using Point = RetailActorHeadingPoint;
+
+[[noreturn]] void nullDereference(const char *where) {
+    throw RetailPlayerNullDereference(std::string("PlayerTest NULL dereference: ") + where);
+}
+Point sub(const Point &a, const Point &b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+Point scale(const Point &a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+// irr::core::vector3d<float>::getLength (sqrt of the double of the float sum, then to float).
+float length(const Point &v) {
+    return static_cast<float>(std::sqrt(static_cast<double>(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])));
+}
+// irr::core::clamp(value, low, high) = min_(max_(value, low), high).
+float clamp(float value, float low, float high) {
+    const float raised = value < low ? low : value;
+    return raised < high ? raised : high;
+}
+std::uint32_t withMode(std::uint32_t flags, std::uint32_t mode) {
+    return static_cast<std::uint32_t>(static_cast<std::int32_t>(flags) >> 8) << 8 | mode;
+}
+} // namespace
+
+// ---- the OG-140 car state machine's self calls, answered by this Character -------------------
+struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatCases {
+    RetailPlayerObject &p;
+    RetailPlayerObjectHost &h;
+    CarHost(RetailPlayerObject &player, RetailPlayerObjectHost &host) : p(player), h(host) {}
+    void switchAnimCombatCase(std::int32_t animation) override { p.switchAnimCombatCase(animation); }
+
+    RetailPlayerVehicleFields vehicleFields(const std::string &v) override { return h.vehicleFields(v); }
+    bool isInCinematic() override { return h.isInCinematic(); }
+    bool areBlockingCommandsSkipped() override { return h.areBlockingCommandsSkipped(); }
+    void playerDrives(const std::optional<std::string> &v) override { h.playerDrives(v); }
+    void lockControls() override { h.lockControls(); }
+    void unlockControls() override { h.unlockControls(); }
+    void enterCar(bool camera) override { h.enterCar(camera); }
+    void exitCar(bool camera) override { h.exitCar(camera); }
+    void switchHudWeapon() override { h.switchHudWeapon(); }
+    void cameraFollowPlayer() override { h.cameraFollowPlayer(); }
+    void cameraGoBehind(const std::string &v) override { h.cameraGoBehind(v); }
+    void cameraGoToSide(bool left) override { h.cameraGoToSide(left); }
+    void setTouchScreenInputs(bool on) override { h.setTouchScreenInputs(on); }
+    void raisePlayerEvent(std::int32_t id) override { h.raisePlayerEvent(id); }
+    void playSound(std::int32_t sound, bool loop) override { h.playSound(sound, loop); }
+    void stopSound(std::int32_t sound) override { h.stopSound(sound); }
+    void setDoorVehicle(const std::string &v) override { h.setDoorVehicle(v); }
+    bool switchCombatAnimation() override { return h.switchCombatAnimation(); }
+    // Character::isCurrentAnimation / getSpecificAnimation / setAnimation on THIS Character.
+    bool isCurrentAnimation(std::int32_t id) override { return p.isCurrentAnimation(id); }
+    std::int32_t specificAnimation(std::int32_t id) override { return p.getSpecificAnimation(id); }
+    void setAnimation(const std::optional<std::string> &actor, std::int32_t id, float speed, bool loop, bool force,
+                      bool mirror) override {
+        if (actor)
+            h.setAnimation(actor, id, speed, loop, force, mirror); // another Character (the driver)
+        else
+            p.setAnimation(id, speed, loop, force, mirror);         // vt+0xa0 on this Character
+    }
+    void setAnim(std::int32_t id, bool loop, bool force, bool mirror, float speed) override {
+        p.setAnim(id, loop, force, mirror, speed);
+    }
+    void removeCollisions() override {
+        p.note("Character::removeCollisions");
+        p.removeCollisions();
+    }
+    void resetCollisions() override {
+        p.note("Character::resetCollisions");
+        p.resetCollisions();
+    }
+    void positionInVehicle(bool left) override { h.positionInVehicle(left); }
+    void moveToDoor(const std::string &v, RetailPlayerDoor door) override { h.moveToDoor(v, door); }
+    void syncBodyToPosition() override { h.syncBodyToPosition(); }
+    void faceAwayFromVehicleRight(const std::string &v) override { h.faceAwayFromVehicleRight(v); }
+    void alignRotationToSceneUp() override {
+        // switchAnim cases 7/8/13..16: rotation.rotationFromTo((0,0,1), absolute column 2);
+        // SetRotation(rotation * GetRotation()) (LevelObject vt+0x48, vt+0x34).
+        const auto &matrix = p.scene().root().absolute();
+        const auto rotation = retailSceneRotationFromTo({0.f, 0.f, 1.f}, {matrix[8], matrix[9], matrix[10]});
+        p.setRotation(retailActorQuaternionMultiply(rotation, p.scene().root().rotation()));
+    }
+    void rotateSceneToVehicle(const std::string &v) override { h.rotateSceneToVehicle(v); }
+    void copyVehiclePhysicInfo(const std::string &v) override { h.copyVehiclePhysicInfo(v); }
+    void setTarget(bool camera) override { h.setTarget(camera); }
+    std::int32_t ambientSound() override { return p.getAmbientSound(); }
+    void showWeapon(bool visible) override {
+        // getWeapon()->show() / hide() on the current WeaponManager weapon.
+        auto *weapon = p.currentWeapon();
+        if (!weapon)
+            nullDereference("getWeapon()->show/hide");
+        p.note(visible ? "Weapon::show" : "Weapon::hide");
+        visible ? weapon->show() : weapon->hide();
+    }
+    bool weaponUsableFromVehicle() override {
+        auto *weapon = p.currentWeapon();
+        if (!weapon)
+            nullDereference("getWeapon()->getWeaponType");
+        const auto type = weapon->weaponType();
+        p.note("WeaponManager::isWeaponUsableFromVehicle(" + std::to_string(type) + ")");
+        return p.owners.weapons.isWeaponUsableFromVehicle(type);
+    }
+    void hideMesh() override { p.hideMesh(); }
+    void showMesh() override { p.showMesh(); }
+    void justStoleCar(const std::optional<std::string> &v) override { h.justStoleCar(v); }
+    // PlayerTest::setVehicle (vt): the Character store precedes this call's bookkeeping; RetailPlayer
+    // stores its own `vehicle` (the same field) right after, with the same value.
+    void setVehicle(const std::optional<std::string> &v) override { p.setVehicleName(v); }
+    std::uint32_t lrand48() override { return h.lrand48(); }
+    std::int32_t metatype(const std::string &o) override { return h.metatype(o); }
+    void immobilize(const std::string &v) override { h.immobilize(v); }
+    void mobilize(const std::string &v) override { h.mobilize(v); }
+    void openDoor(const std::string &v, bool left) override { h.openDoor(v, left); }
+    void openDoorFromInside(const std::string &v, bool left) override { h.openDoorFromInside(v, left); }
+    void closeDoor(const std::string &v, bool left) override { h.closeDoor(v, left); }
+    RetailPlayerDoor nearestDoor(const std::string &v) override { return h.nearestDoor(v); }
+    void setDriverToPlayer(const std::string &v) override { h.setDriverToPlayer(v); }
+    void vehicleStartDriving(const std::string &v) override { h.vehicleStartDriving(v); }
+    void vehicleStopDriving(const std::string &v) override { h.vehicleStopDriving(v); }
+    float vehicleSpeed(const std::string &v) override { return h.vehicleSpeed(v); }
+};
+
+// ---- the OG-018 direct controller's live reads, answered by this Character -------------------
+struct RetailPlayerObject::ControllerHost final : RetailDirectPlayerHost {
+    RetailPlayerObject &p;
+    explicit ControllerHost(RetailPlayerObject &player) : p(player) {}
+    std::int32_t animationContext() override { return p.animationContext(); }
+    std::int32_t weaponType() override {
+        auto *w = p.getWeapon();
+        if (!w)
+            nullDereference("getWeapon()->getWeaponType");
+        return w->weaponType();
+    }
+    bool weaponTwoHanded() override {
+        auto *w = p.currentWeapon();
+        if (!w)
+            nullDereference("getWeapon()->isTwoHanded");
+        return w->isTwoHanded();
+    }
+    bool isDead() override { return p.isDead(); }
+    bool isDown() override { return p.isDown(); }
+    bool hasVehicle() override { return p.car.vehicle.has_value(); }
+    RetailHeightPoint positionCm() override { return p.getPosition(); }
+    void turnToward(const RetailHeightPoint &point) override { p.turnToward(point); }
+    void selectAnimation(const RetailAnimationRequest &r) override {
+        p.setAnimation(r.animation, r.speed, r.loop, r.rootMotion, r.directionalMotion);
+    }
+    void checkWeaponReload() override {
+        p.note("Character::checkForWeaponReload");
+        p.checkForWeaponReload();
+    }
+    void clearTarget() override { p.host.setTarget(false); } // _SetTarget(0, false)
+    void setAnimatedRootTranslation(const RetailHeightPoint &) override {
+        throw std::logic_error("The Player's animation step is Character::updateAnimation (host).");
+    }
+};
+
+// ---- PlayerTest(b2World*) 0x303701 ----------------------------------------------------------
+RetailPlayerObject::RetailPlayerObject(RetailPlayerWorld &world, b2World &box2d)
+    : RetailCharacter(world.character), owners(world), host(world.host), contextWord(world.context),
+      car(RetailPlayerCharacterWords{movementState().movementFlags, movementState().animation.animation,
+                                     movementState().animation.nextAnimation, movementState().animation.rate,
+                                     exitPendingWord()}),
+      carHost(std::make_unique<CarHost>(*this, world.host)),
+      controllerHost(std::make_unique<ControllerHost>(*this)) {
+    car.script = &script;
+    car.combatCases = carHost.get();
+    // unknown308..unknown424 = 0 / false, vehicleVisibleInCinematic = true (the members' values);
+    // cash = 10000; contextWord = -1; contextRecords, photoTargets, inactiveContextNodes and
+    // contextValues are zero / empty.
+    weaponWords.cash = 10000;
+    contextWord = -1;
+    // s_player = this: RetailCharacterHost::player() must answer this object from here on.
+    auto &m = movementState();
+    m.movementFlags = withMode(m.movementFlags, 1);
+    m.animation.animation = 999999;
+    unknown332 = 0;
+    adoptCharacterPhysics(host.createPhysicAttributes(owners.owner)); // new PhysicAttributes(1, 0)
+    host.setTarget(false);                                            // _SetTarget(0, false)
+    auto *physics = characterPhysics();
+    if (!physics || &physics->actor().physicsWorld() != &box2d)
+        throw std::invalid_argument("PlayerTest PhysicAttributes must use the constructor's b2World.");
+    // CreateBody (zero position, no damping, not a bullet), circle radius 0.5 density 1 friction 0.3,
+    // filter category 2 / mask 0xffff / group index+1 (collisionFilter), SetMassFromShapes.
+    physics->actor().initialize({0, 0, 0}, std::nullopt, &owners.owner);
+    auto *b = physics->actor().body();
+    b->AllowSleeping(true); // bodyDef.allowSleep = true
+    b2MassData mass;
+    mass.I = b->GetInertia();
+    mass.center = b->GetLocalCenter();
+    mass.mass = 0.01f;
+    b->SetMass(&mass);
+    physicsWorld = &box2d;
+    unknown388 = static_cast<std::uint32_t>(host.realTime());
+    setMaxHealth(300);
+    setHealth(300);
+    setFlags(3);            // unknown4 = 3
+    storeObjectType(254);   // objectType = 254
+    world.character.level.tables.category[254] = 8; // LevelObject::s_type[254] = 8
+    host.initFactions();    // Factions::init
+    controller = std::make_unique<RetailDirectPlayerController>(box2d, physics->actor(), owners.owner, m,
+                                                                *controllerHost, &owners.owner);
+}
+
+RetailPlayerObject::~RetailPlayerObject() = default;
+
+// ---- helpers --------------------------------------------------------------------------------
+RetailActorScene &RetailPlayerObject::scene() const {
+    if (!sceneNode())
+        nullDereference("sceneNode");
+    return *sceneNode();
+}
+RetailActorSceneNode &RetailPlayerObject::requireShadowNode() const {
+    if (!shadowNode())
+        nullDereference("shadowNode");
+    return *shadowNode();
+}
+b2Body &RetailPlayerObject::body() const {
+    auto *p = characterPhysics();
+    if (!p || !p->actor().body())
+        nullDereference("collisionBody");
+    return *p->actor().body();
+}
+std::int32_t RetailPlayerObject::materialBuffer() const {
+    auto *p = characterPhysics();
+    if (!p)
+        nullDereference("physicAttributes->info");
+    return std::int32_t(p->selectedBuffer());
+}
+std::shared_ptr<RetailLevelObject> RetailPlayerObject::targetObject() const {
+    auto entity = const_cast<RetailPlayerObject *>(this)->target().entity();
+    if (!entity)
+        return nullptr;
+    auto object = std::dynamic_pointer_cast<RetailLevelObject>(entity);
+    if (!object)
+        throw std::logic_error("Player target is not a LevelObject.");
+    return object;
+}
+RetailWeaponState *RetailPlayerObject::currentWeapon() { return owners.weapons.getCurrentWeapon(); }
+RetailWeapon *RetailPlayerObject::getWeapon() {
+    // Application::GetWeaponManager()->getCurrentWeapon().
+    auto *w = currentWeapon();
+    return w ? &w->weapon() : nullptr;
+}
+
+std::int32_t RetailPlayerObject::npcCategory428() {
+    throw std::logic_error("NPC word 428 read on the Player.");
+}
+void RetailPlayerObject::setNpcHitByCar(bool) { throw std::logic_error("NPC::setHitByCar on the Player."); }
+
+// ---- small PlayerTest functions -------------------------------------------------------------
+std::int32_t RetailPlayerObject::getAmbientSound() const {
+    switch (contextWord) {
+    case 0: return 101;
+    case 1: return 100;
+    default: return -1;
+    }
+}
+void RetailPlayerObject::hideMesh() {
+    movementState().movementFlags |= 0x800u;
+    requireShadowNode().setVisible(false);
+}
+void RetailPlayerObject::showMesh() {
+    movementState().movementFlags &= ~0x800u;
+    requireShadowNode().setVisible(true);
+}
+void RetailPlayerObject::playCurAnimFromStart() { movementState().animation.cursor = 0.f; }
+void RetailPlayerObject::setAnim(std::int32_t id, bool loop, bool force, bool mirror, float speed) {
+    // setAnimation(id, speed, loop, force, mirror) (vt+0xa0); then, when the AnimationInfo root
+    // node (+168) exists, unknown68/72 = its getPosition() X/Y.
+    if (setAnimation(id, speed, loop, force, mirror) && hasAnimationBinding()) {
+        const auto root = host.rootBonePosition();
+        root68 = root[0];
+        root72 = root[1];
+    }
+}
+void RetailPlayerObject::setSpeedFromBody() {
+    const auto v = body().GetLinearVelocity();
+    speed = std::sqrt(v.x * v.x + v.y * v.y); // sqrtf(x*x + y*y)
+}
+void RetailPlayerObject::stopMoving(bool fast) {
+    const float s = fast ? 2.f : 1.f;
+    auto &m = movementState();
+    if (m.movementFlags & 4)
+        setAnim(getSpecificAnimation(198), false, true, false, s);
+    else if (m.movementFlags & 2)
+        setAnim(getSpecificAnimation(212), false, true, false, s);
+    m.movementFlags = withMode(m.movementFlags, 1);
+}
+void RetailPlayerObject::startDriving() { car.startDriving(*carHost); }
+void RetailPlayerObject::stopDriving(std::int32_t state, bool left) { car.stopDriving(*carHost, state, left); }
+
+void RetailPlayerObject::onTargetCancelled() {
+    stop();
+    host.setTouchScreenInputs(true);
+    script.moveToTarget.reset();
+    movementState().movementFlags &= ~0x1000u;
+}
+void RetailPlayerObject::setClosestShop(RetailPlayerShop *shop) {
+    if (closestShop && closestShop != shop)
+        closestShop->trigger(false);
+    closestShop = shop;
+}
+bool RetailPlayerObject::isFacingTarget() {
+    auto t = targetObject();
+    if (!t)
+        nullDereference("_GetTarget()->GetPosition");
+    auto direction = sub(t->getPosition(), getPosition());
+    direction[2] = 0.f;
+    direction = retailSceneNormalizeVector(direction);
+    auto front = getFront();
+    front[2] = 0.f;
+    front = retailSceneNormalizeVector(front);
+    return front[0] * direction[0] + front[1] * direction[1] + front[2] * direction[2] > 0.9f;
+}
+
+void RetailPlayerObject::switchAnimCombatCase(std::int32_t animation) {
+    // PlayerTest.cpp:800-810.
+    if (animation == 54 || animation == 58 || animation == 63 || animation == 96) {
+        if (car.combatMode)
+            host.ready(1.f);
+        else
+            setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
+        return;
+    }
+    setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
+    if (car.combatMode || targetLocked)
+        host.ready(1.f);
+}
+
+// ---- virtual slots --------------------------------------------------------------------------
+void RetailPlayerObject::stop() {
+    // PlayerTest::Stop 0x301a3d: Character::Stop, vehicle->Stop, body velocity 0, _SetTarget(0, false).
+    if (!car.vehicle) {
+        controller->stop(); // the composed on-foot Stop (the same four statements)
+        return;
+    }
+    characterStop();
+    host.vehicleStop(*car.vehicle);
+    body().SetLinearVelocity(b2Vec2(0.f, 0.f));
+    body().SetAngularVelocity(0.f);
+    host.setTarget(false);
+}
+void RetailPlayerObject::walkToLocation(const Point &point) {
+    // PlayerTest::walkToLocation 0x301535 through the composed controller (Character body 0x2f400d).
+    controller->walkTo(point);
+}
+void RetailPlayerObject::runToLocation(const Point &point) { controller->runTo(point); }
+
+void RetailPlayerObject::clean() {
+    // Character::clean 0x2f3039: its direct +188 store is, for the Player, the name store.
+    RetailCharacter::clean();
+    car.vehicle.reset();
+}
+
+std::shared_ptr<RetailCharacterVehicle> RetailPlayerObject::getVehicle() {
+    if (host.isInCinematic() && !car.vehicleVisibleInCinematic && !host.areBlockingCommandsSkipped())
+        return nullptr;
+    return car.vehicle ? host.vehicleObject(*car.vehicle) : nullptr;
+}
+void RetailPlayerObject::setVehicle(std::shared_ptr<RetailCharacterVehicle> value) {
+    setVehicleName(value ? host.vehicleName(value.get()) : std::nullopt);
+}
+void RetailPlayerObject::setVehicleName(const std::optional<std::string> &value) {
+    car.vehicle = value; // Character::setVehicle: the +188 store
+    if (!value)
+        return;
+    if (lastUsedVehicle != value)
+        host.retypeUsedVehicle(*value);
+    // setLastUsedVehicle 0x301ebd.
+    if (lastUsedVehicle)
+        host.releaseRentedVehicle(*lastUsedVehicle);
+    lastUsedVehicle = value;
+}
+void RetailPlayerObject::applyDamage(std::int32_t amount, RetailLevelObject *source, bool bypassArmor) {
+    host.exitSniping(!host.isInCinematic());
+    if (damageDisabled)
+        return;
+    if (!(movementState().movementFlags & 0x400u) || !car.vehicle) {
+        if (contextWord < 0 || contextWord > 1)
+            throw std::out_of_range("contextValues[context] outside the two contexts.");
+        auto &armor = contextArmor[std::size_t(contextWord)];
+        const auto previous = armor;
+        if (previous > 0 && !bypassArmor) {
+            armor = previous - amount;
+            amount -= previous;
+            if (amount < 0)
+                amount = 0;
+        }
+        setHealth(healthField() - amount);
+    } else {
+        host.vehicleApplyDamage(*car.vehicle, amount, source, bypassArmor);
+        host.recordDamage(amount);
+    }
+}
+
+// ---- updateAnim 0x303fe9 --------------------------------------------------------------------
+void RetailPlayerObject::updateAnim(float elapsed) {
+    if (currentAnimationId() != -1 && hasAnimationBinding()) {
+        if (host.updateAnimation(elapsed))
+            car.switchAnim(*carHost);
+    }
+    if (materialBuffer() == owners.globals.cliffBuffer) {
+        const auto &normal = characterPhysics()->actor().heightController().state(0).normal; // PhysicInfo +48
+        const float pushX = normal[0], pushY = normal[1];
+        auto &b = body();
+        const auto v = b.GetLinearVelocity();
+        b.SetLinearVelocity(b2Vec2(v.x + pushX * 5.f, v.y + pushY * 5.f));
+    }
+}
+
+// ---- move 0x3026b9 --------------------------------------------------------------------------
+void RetailPlayerObject::move(float direction, float magnitude) {
+    auto &m = movementState();
+    if (!retailAnimationCanBeInterrupted(currentAnimationId()))
+        return;
+    if (car.carState == 14 || car.carState == 15)
+        return;
+    unknown357 = false;
+    const float multiplier = static_cast<float>(m.animation.speedMultiplier);
+    const float walkLimit = multiplier * 0.5f;
+    if (materialBuffer() == owners.globals.waterBuffer)
+        magnitude = clamp(magnitude, 0.f, walkLimit);
+    if (magnitude <= walkLimit) {
+        const float low = multiplier * 0.3f, high = multiplier * 2.5f;
+        m.animation.rate = magnitude * (high - low) + low;
+    } else {
+        const float low = multiplier * 0.75000006f, high = multiplier * 1.25f;
+        m.animation.rate = magnitude * (high - low) + low;
+    }
+    const auto weaponIsRocket = [&] {
+        auto *w = getWeapon();
+        return w && getWeapon()->weaponType() == 7;
+    };
+    if (targetLocked && targetObject()) {
+        auto t = targetObject();
+        const auto aim = retailSceneNormalizeVector(sub(t->getPosition(), getPosition()));
+        auto front = getFront();
+        auto right = getRight();
+        const float frontAngle = std::atan2(front[1], front[0]);
+        const float aimAngle = std::atan2(aim[1], aim[0]);
+        auto &node = scene().root();
+        node.setRotation(retailActorQuaternionMultiply(node.rotation(), retailSceneYawQuaternion(frontAngle - aimAngle)));
+        front = getFront();
+        right = getRight();
+        const bool forward = std::fabs(direction) < 1.5707964f;
+        const auto flags = m.movementFlags;
+        if (magnitude <= walkLimit) {
+            if (!(flags & 2)) {
+                if (flags & 4) {
+                    if (forward)
+                        setAnim(getSpecificAnimation(200), false, true, true, 1.f);
+                    else
+                        setAnim(150, false, true, true, 1.f);
+                } else if (!forward) {
+                    setAnim(150, false, true, true, 1.f);
+                } else {
+                    setAnim(getSpecificAnimation(180), false, true, true, 1.f);
+                }
+                m.movementFlags = withMode(m.movementFlags, 0x202);
+                playCurAnimFromStart();
+            } else if (!(flags & 0x200)) {
+                if (forward)
+                    setAnim(getSpecificAnimation(202), true, true, true, 1.f);
+                else if (weaponIsRocket())
+                    setAnim(155, true, true, true, 1.f);
+                else
+                    setAnim(154, true, true, true, 1.f);
+            }
+            if (unknown308 < 200.f)
+                unknown308 += 100.f;
+            else if (unknown308 > 200.f)
+                unknown308 = 200.f;
+        } else {
+            if (!(flags & 4)) {
+                if (flags & 2) {
+                    if (forward)
+                        setAnim(getSpecificAnimation(0), false, true, true, 1.f);
+                    else
+                        setAnim(156, false, true, true, 1.f);
+                } else if (!forward) {
+                    setAnim(173, false, true, true, 1.f);
+                } else {
+                    setAnim(getSpecificAnimation(179), false, true, true, 1.f);
+                }
+                m.movementFlags = withMode(m.movementFlags, 0x204);
+                playCurAnimFromStart();
+            } else if (!(flags & 0x200)) {
+                if (forward)
+                    setAnim(getSpecificAnimation(188), true, true, true, 1.f);
+                else if (weaponIsRocket())
+                    setAnim(149, true, true, true, 1.f);
+                else
+                    setAnim(148, true, true, true, 1.f);
+            }
+            if (unknown308 < 625.f)
+                unknown308 += 100.f;
+            else if (unknown308 > 625.f)
+                unknown308 = 625.f;
+        }
+        const float angle = -direction;
+        const auto offset = sub(getPosition(), t->getPosition());
+        const bool far = length(offset) >= 100.f;
+        if (!far && !(std::cos(angle) < 0.f)) {
+            facing = scale(right, std::sin(angle)); // close in front of the target: strafe only
+            return;
+        }
+        facing = scale(front, std::cos(angle));
+        const auto strafe = scale(right, std::sin(angle));
+        facing[0] += strafe[0];
+        facing[1] += strafe[1];
+        facing[2] += strafe[2];
+        return;
+    }
+    auto toCamera = sub(getPosition(), host.cameraPosition());
+    if (auto t = targetObject())
+        toCamera = sub(t->getPosition(), getPosition());
+    toCamera = retailSceneNormalizeVector(toCamera);
+    // up (0,0,1) x toCamera.
+    Point side{0.f * toCamera[2] - 1.f * toCamera[1], 1.f * toCamera[0] - 0.f * toCamera[2],
+               0.f * toCamera[1] - 0.f * toCamera[0]};
+    side = retailSceneNormalizeVector(side);
+    const auto rotation = retailSceneYawQuaternion(direction);
+    const auto heading = retailVehicleRotate(rotation, RetailLevelObject::getFront()); // quaternion * vector 0x251d99
+    const float dot = side[0] * heading[0] + side[1] * heading[1] + side[2] * heading[2];
+    float turn;
+    if (dot > 0.1f)
+        turn = (dot - 0.1f) * -90.f * magnitude;
+    else if (dot < -0.1f)
+        turn = (dot + 0.1f) * -90.f * magnitude;
+    else
+        turn = dot * (-700.f * magnitude * unknown336);
+    auto &node = scene().root();
+    node.setRotation(retailActorQuaternionMultiply(node.rotation(), retailSceneYawQuaternion(turn * -0.017453292519943295f)));
+    const auto flags = m.movementFlags;
+    if (magnitude <= walkLimit) {
+        if (!(flags & 2)) {
+            if (flags & 4)
+                setAnim(getSpecificAnimation(200), false, true, false, 1.f);
+            else
+                setAnim(getSpecificAnimation(180), false, true, false, 1.f);
+            m.movementFlags = withMode(m.movementFlags, 0x202);
+            playCurAnimFromStart();
+        } else if (!(flags & 0x200)) {
+            setAnim(getSpecificAnimation(202), true, true, false, 1.f);
+        }
+        if (unknown308 < 200.f)
+            unknown308 += 100.f;
+        else if (unknown308 > 200.f)
+            unknown308 = 200.f;
+    } else {
+        if (!(flags & 4)) {
+            if (flags & 2)
+                setAnim(getSpecificAnimation(0), false, true, false, 1.f);
+            else
+                setAnim(getSpecificAnimation(179), false, true, false, 1.f);
+            m.movementFlags = withMode(m.movementFlags, 0x204);
+            playCurAnimFromStart();
+        } else if (!(flags & 0x200)) {
+            setAnim(getSpecificAnimation(188), true, true, false, 1.f);
+        }
+        if (unknown308 < 625.f)
+            unknown308 += 100.f;
+        else if (unknown308 > 625.f)
+            unknown308 = 625.f;
+    }
+    const auto front = getFront();
+    const auto delta = scale(scale(Point{-front[0], -front[1], -front[2]}, unknown308 / 600.f), unknown336);
+    cameraOffset = {cameraOffset[0] + delta[0], cameraOffset[1] + delta[1], cameraOffset[2] + delta[2]};
+    cameraOffset = retailSceneNormalizeVector(cameraOffset);
+    facing = front;
+}
+
+// ---- UpdateSceneNode 0x302685 ---------------------------------------------------------------
+void RetailPlayerObject::updateSceneNode() {
+    if (targetObject())
+        isFacingTarget(); // result unused
+    // Character::updatePosition(GetRotation()) 0x2f42cd.
+    auto *physics = characterPhysics();
+    if (!physics)
+        nullDereference("getPhysicAttributes()->info");
+    const auto rotation = scene().root().rotation();
+    updateRetailActorPosition(scene().root(), requireShadowNode(), physics->actor().body(), floor,
+                              physics->actor().heightController().state(0), rotation);
+}
+
+// ---- switchContext 0x301a75 -----------------------------------------------------------------
+void RetailPlayerObject::switchContext(std::int32_t next, bool save) {
+    const auto previous = contextWord;
+    if (previous == next)
+        return;
+    host.freezeRunningScripts(previous);
+    contextWord = next;
+    host.unlockFrozenScripts();
+    std::array<float, 3> position{0.f, 0.f, 0.f};
+    RetailSceneQuaternion rotation{0.f, 0.f, 0.f, 1.f};
+    if (sceneNode()) {
+        position = sceneNode()->root().position();
+        rotation = sceneNode()->root().rotation();
+    }
+    host.resetWantedLevel();
+    const bool known = next == 0 || next == 1;
+    if (!known || !contextNodes[std::size_t(next)]) {
+        const char *filename = next == 1 ? "./char_pthug_jail.bdae" : next == 0 ? "./char_pthug.bdae" : nullptr;
+        auto constructed = host.constructContextScene(filename);
+        if (!constructed)
+            nullDereference("constructScene result");
+        if (!known)
+            throw std::out_of_range("inactiveContextNodes[context] outside the two contexts.");
+        storeSceneNode(constructed);
+        contextNodes[std::size_t(next)] = constructed;
+        const auto animation = host.bindContextAnimation(*constructed, "Bip01-node");
+        if (!animation.binding || !animation.shadow)
+            throw std::logic_error("bindAnimation produced no animator binding.");
+        attachAnimation(*animation.binding, *animation.shadow);
+        contextAnimations[std::size_t(next)] = animation;
+        host.prepareContextScene(*constructed);
+        world().graph.attachActor(constructed); // root->addChild(sceneNode)
+    } else {
+        storeSceneNode(contextNodes[std::size_t(next)]);
+        const auto &animation = contextAnimations[std::size_t(next)];
+        attachAnimation(*animation.binding, *animation.shadow);
+    }
+    scene().root().setRotation(rotation);
+    scene().root().setPosition(position);
+    host.bindBodyUserData(scene());
+    facing = getFront();
+    setAnimation(165, 1.f, false, false, false);
+    note("Character::resetCollisions");
+    resetCollisions();
+    host.hudSwitchWeapon(0);
+    host.hudShowCash(contextWord == 0);
+    host.updateContextSky(contextWord == 1);
+    host.setMap(contextWord == 1 ? 1 : 0);
+    host.retroEffect(contextWord == 1);
+    if (save && previous != -1)
+        host.sampleAndSave();
+}
+
+// ---- Update 0x304ec9 ------------------------------------------------------------------------
+void RetailPlayerObject::update() {
+    auto &m = movementState();
+    if (m.turning && turnToward(m.turnDirection, m.turnSpeed)) {
+        setAnimation(getSpecificAnimation(165), 1.f, false, false, false);
+        m.turning = false;
+        m.turnDirection = {0.f, 0.f, 0.f};
+    }
+    const std::int32_t now = host.realTime();
+    const std::int32_t previous = static_cast<std::int32_t>(unknown388);
+    if (!host.isInCinematic() || (m.movementFlags & 0x1000u)) {
+        note("Character::CheckDestination");
+        checkDestination();
+    } else {
+        m.adjustedDestinationCm = m.destinationCm;
+    }
+    if (materialBuffer() == owners.character.globals.deathWaterBuffer)
+        setHealth(0);
+    const auto has = [&](std::uint32_t mask) { return (m.movementFlags & mask) == mask; };
+    bool checkWanted = false;
+    if (!has(0x4000u)) {
+        if (!(m.movementFlags & 0x2000u) && healthField() <= 0) {
+            if (!(static_cast<std::uint32_t>(currentAnimationId()) - 17u <= 4u)) { // isInHitByCarAnimation
+                die(!(((m.movementFlags & 0x400u) && getVehicle()) || hitByCar384));
+                const auto choice = static_cast<std::int32_t>(host.lrand48()) % 2;
+                if (choice == 0)
+                    host.playSound(138, false);
+                else if (choice == 1)
+                    host.playSound(127, false);
+            } else if (has(0x4000u)) {
+                checkWanted = true;
+            }
+        }
+    } else {
+        checkWanted = true;
+    }
+    if (checkWanted && !has(0x2000u))
+        host.processWantedLevel();
+    body().SetAngularVelocity(0.f);
+    if (m.movementFlags & 0x800u) {
+        if (car.vehicle) { // Character +188 (the field, not getVehicle)
+            if (scene().root().locallyVisible())
+                scene().root().setVisible(false);
+            if (requireShadowNode().locallyVisible())
+                requireShadowNode().setVisible(false);
+        }
+    } else {
+        note("Character::checkForWeaponReload");
+        checkForWeaponReload();
+        if (m.movementFlags & 0x8000u) {
+            const auto adjusted = m.adjustedDestinationCm;
+            note("Character::turnToward");
+            turnToward(adjusted);
+            m.animation.rootMotion = true; // animationFlag149
+            auto position = getPosition();
+            position[2] = m.destinationCm[2];
+            const float dx = m.destinationCm[0] - position[0], dy = m.destinationCm[1] - position[1],
+                        dz = m.destinationCm[2] - position[2];
+            if (dx * dx + dy * dy + dz * dz < static_cast<float>(m.destinationLimitSquared)) {
+                m.movementFlags &= ~0x8000u;
+                stop();
+                note("Character::startTurn");
+                startTurn(8.f);
+            }
+        }
+        unknown336 = static_cast<float>(static_cast<std::uint32_t>(host.realTime()) -
+                                        static_cast<std::uint32_t>(unknown332)) / 1000.f;
+        if (movementKeys[0] && unknown336 >= -0.001f)
+            move(0.f, 1.f);
+        if (movementKeys[1])
+            move(1.5707964f, 1.f);
+        if (movementKeys[2])
+            move(3.1415927f, 1.f);
+        if (movementKeys[3])
+            move(-1.5707964f, 1.f);
+        if (targetLocked && targetObject()) {
+            auto t = targetObject();
+            if (t->isDead()) {
+                host.onObjectKilled(t.get());
+                host.setTarget(!host.isInCinematic());
+            } else if (t->sceneNode() && t->sceneNode()->root().locallyVisible()) {
+                if (!(m.movementFlags & 0xfeu))
+                    lockUpdatePending = host.orientTowards(sub(getPosition(), t->getPosition()));
+            } else {
+                host.setTarget(!host.isInCinematic());
+            }
+            if (auto again = targetObject()) {
+                const auto normal = retailSceneNormalizeVector(sub(again->getPosition(), getPosition()));
+                const float dot = normal[0] * 0.f + normal[1] * 0.f + normal[2] * 1.f;
+                if (std::fabs(dot) > std::cos(0.2617994f))
+                    host.setTarget(true);
+            }
+        }
+        if (script.moveToTarget) {
+            if (host.isInCinematic() && car.unknown377) {
+                script.moveToTarget.reset();
+            } else {
+                if (!has(0x1000u)) {
+                    host.raiseNpcVehicleEvent(10, script.nearVehicle);
+                    m.movementFlags |= 0x1000u;
+                }
+                if (script.nearVehicle && !host.vehicleIsDead(*script.moveToTarget)) {
+                    if (host.moveTo(*script.moveToTarget))
+                        car.onTargetReached(*carHost);
+                } else {
+                    onTargetCancelled();
+                }
+            }
+        }
+        car.update(*carHost); // +372 ? updateCarInteraction : (!+376 ? finishedStopDriving)
+        if (!scene().root().locallyVisible())
+            scene().root().setVisible(true);
+        if (!requireShadowNode().locallyVisible())
+            requireShadowNode().setVisible(true);
+        updateAnim(static_cast<float>(now - previous));
+        // position = GetPosition(); shadowBaseHeight = GetHeight(GetPosition(), 0, false);
+        // setPosition(x, y, shadowBaseHeight + unknown156); updateAbsolutePosition(false).
+        auto *physics = characterPhysics();
+        if (!physics)
+            nullDereference("physicAttributes");
+        if (observer) {
+            const auto q = retailActorCachedPosition(scene().root());
+            char text[96];
+            std::uint32_t bits[3];
+            for (int i = 0; i < 3; ++i)
+                std::memcpy(&bits[i], &q[std::size_t(i)], 4);
+            std::snprintf(text, sizeof text, "PhysicAttributes::GetHeight(%08x,%08x,%08x,0,0)", bits[0], bits[1], bits[2]);
+            observer->call(text);
+        }
+        updateRetailActorFloor(floor, scene().root(), physics->actor().heightController(), m.animation);
+        if (isCurrentAnimation(-1) && healthField() > 0)
+            setAnimation(164, 1.f, false, false, false);
+        if (exitPendingFlag() && !isCurrentAnimation(15) && !isCurrentAnimation(13) && !isCurrentAnimation(16) &&
+            !isCurrentAnimation(14) && !isCurrentAnimation(30) && !isCurrentAnimation(31) &&
+            !isCurrentAnimation(32) && !isCurrentAnimation(33) && !isCurrentAnimation(7) && !isCurrentAnimation(8)) {
+            note("Character::resetCollisions");
+            resetCollisions();
+            setExitPending(false);
+        }
+        unknown332 = host.realTime();
+    }
+    host.controlsUpdate();
+    if (flags() & 16u) {
+        if (!car.vehicle)
+            nullDereference("vehicle->GetSpeed");
+        host.vehicleSpeed(*car.vehicle);
+    } else {
+        setSpeedFromBody();
+    }
+    if (closestShop && !script.nearVehicle) {
+        const auto radius = closestShop->radius();
+        const float radiusSquared = static_cast<float>(radius * radius);
+        const auto d = sub(closestShop->position(), getPosition());
+        const float distance = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        if (radiusSquared > distance) {
+            if (!host.hudIsNearShop())
+                host.hudNearShop();
+        } else if (host.hudIsNearShop()) {
+            host.hudNotNearShop();
+            closestShop = nullptr;
+        }
+    } else if (host.hudIsNearShop()) {
+        host.hudNotNearShop();
+        closestShop = nullptr;
+    }
+    unknown388 = static_cast<std::uint32_t>(now);
+}
+
+std::uint8_t retailWorldLoadCreatePlayer(std::shared_ptr<RetailPlayerObject> &player, RetailPlayerWorld &world,
+                                         b2World &box2d) {
+    if (player)
+        throw std::logic_error("GS3DStuff::load step 9 ran twice (the original leaks the first Player).");
+    player = std::make_shared<RetailPlayerObject>(world, box2d);
+    return player->cachedMetatype();
+}

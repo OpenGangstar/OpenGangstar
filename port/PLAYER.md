@@ -1,0 +1,196 @@
+# Canonical Player (OG-158)
+
+Status: **implemented and original-verified for the listed functions**, in
+`retail_player_object.h/.cpp` with `tests/retail_player_object.cpp`
+(fixture `tests/retail_player_object_original.inc`). `RetailPlayerObject` derives from the
+OG-111 `RetailCharacter` and ports PlayerTest (`src/game/ai/PlayerTest.cpp`, every function
+`matched` in `config/functions.tsv`). It composes the existing verified components and copies
+none of them. Callees that are not ported are required `RetailPlayerObjectHost` methods naming
+their original addresses; none has a default.
+
+## Composition (one physical object, no second copy of any state)
+
+| Original state or callee | Native owner |
+| --- | --- |
+| Character base (+4): flags240, animation clock, health, target, collisions, PhysicAttributes, scene | `RetailCharacter` (OG-111) |
+| +372 car state, +324 door, +376/+377, +356, the car functions (updateCarInteraction, switchAnim, stopDriving, finishedStopDriving, initDriving, startDriving, onTargetReached) | the one `RetailPlayer` (OG-140), its Character words (`flags240`, current/next animation, animation speed, Character +256) **bound by reference** to the Character's own `RetailDirectPlayerState` and exit-pending byte (`RetailPlayerCharacterWords`) |
+| switchAnim cases 54/58/63/96 and 190/193/198/204/207/212 | `RetailPlayerCombatCases`, bound by the Player (a standalone `RetailPlayer` keeps the OG-140 behaviour) |
+| +312 / +368 | the Player's `RetailPlayerScriptState` (the Script VM's `player` hook borrows it) |
+| walkToLocation 0x301535 / runToLocation 0x3014ed, the on-foot Stop | the one `RetailDirectPlayerController` (OG-018) over the same `RetailDirectPlayerState` |
+| getWeapon 0x301745 (`WeaponManager::getCurrentWeapon`), isWeaponUsableFromVehicle, Weapon::show/hide | the application `RetailWeaponManager` (OG-153) and its `RetailWeaponState`s |
+| +0x1a0 rich, +0x1a4 cash, +0x1f8 weapon-switch lock | `RetailPlayerWeaponState` (OG-153) |
+| +428 context | the application word that `RetailWeaponAmmo` borrows (`RetailPlayerWorld::context`) |
+| Character +0x38 facing, +0x50 cameraOffset, +0x44/+0x48, +0xa0 shadowBaseHeight | Player members (`facing`, `cameraOffset`, `root68/72`, `floor`) |
+| Update's floor statements (GetPosition, GetHeight(GetPosition(), 0, false), setPosition, updateAbsolutePosition) | `updateRetailActorFloor` (ACTOR_FLOOR.md) |
+| UpdateSceneNode's Character::updatePosition 0x2f42cd | `updateRetailActorPosition` (ACTOR_POSITION.md) |
+| quaternion set(0,0,z) 0x2185c9, operator* 0x24eb35, operator*(vector) 0x251d99, vector normalize 0x20a2d1, rotationFromTo 0x2f03a1 | `retailSceneYawQuaternion`, `retailActorQuaternionMultiply`, `retailVehicleRotate`, `retailSceneNormalizeVector`, `retailSceneRotationFromTo` |
+
+The Character vehicle field (+188) of the Player is the OG-140 name store (`carState().vehicle`).
+PlayerTest overrides `getVehicle`/`setVehicle`, and the Player overrides `clean` to clear the
+name, which is Character::clean's direct +188 store. A Vehicle object is resolved through
+`RetailPlayerObjectHost::vehicleObject` / `vehicleName`.
+
+## Ported functions
+
+* **PlayerTest(b2World*) 0x303701**: the field defaults (cash 10000, context -1, contexts and
+  photo targets empty), the movement mode 1, `currentAnimation = 999999`, `unknown332 = 0`,
+  `new PhysicAttributes(1, 0)` (host producer), `_SetTarget(0, false)`, the body (zero position,
+  circle radius 0.5, density 1, friction 0.3, filter category 2 / mask 0xffff / group index + 1,
+  `SetMassFromShapes`, then `SetMass` with mass 0.01 and the computed inertia and centre), the
+  world, `unknown388 = getRealTime()`, health and max 300, flags4 = 3, objectType = 254,
+  `s_type[254] = 8`, `Factions::init`.
+* **switchContext 0x301a75**: the early return, `freezeRunningScripts(0, old context)`, the
+  store, `unlockFrozenScripts`, the scene position/rotation save, `resetWantedLevel`, the
+  first-time context scene (`constructScene` of `./char_pthug.bdae` / `./char_pthug_jail.bdae`,
+  `bindAnimation("Bip01-node")`, the material/colour/culling/CleanNode block, root `addChild`)
+  or the kept one, the rotation/position restore, the body user data, facing = GetFront,
+  `setAnimation(165)`, `resetCollisions`, the HUD weapon/cash, sky, map, retro effect, and the
+  save when asked and the old context is not -1.
+* **Update 0x304ec9**, in exact order: the turn completion, `now`, CheckDestination or the
+  cinematic copy, death water, the death branch (die, lrand48 % 2 sound 138/127) and the wanted
+  level, angular velocity 0, the hidden-mesh branch or: checkForWeaponReload, the scripted
+  destination (turnToward, root motion, arrival: Stop, startTurn(8)), `unknown336`, the four
+  movement keys (`move`), the locked-target block, the +368 move-to block, the +372 car dispatch,
+  scene/shadow visibility, `updateAnim`, the floor, the idle 164 fallback, the exit-pending
+  collision reset, `unknown332`; then `CControlManager::update`, the vehicle speed or SetSpeed,
+  the shop proximity HUD, `unknown388 = now`.
+* **move 0x3026b9**: the complete original state machine. The interruptible test, the car states
+  14/15, the water clamp, the animation speed for walk (`m*0.3 .. m*2.5`) and run
+  (`m*0.75000006 .. m*1.25`). Locked target: the yaw toward the target, the walk/run transitions
+  and steady clips (forward 200/180/202 and 0/179/188, backward 150/154/155 and 156/173/148/149
+  with the rocket variants), `unknown308` (+100 up to 200 walking, 625 running), the strafe or
+  front+strafe facing. Free movement: the camera (or target) direction, the side vector, the
+  heading `quaternion(0,0,direction) * LevelObject::GetFront()`, the three turn arms (> 0.1,
+  < -0.1, `dot * -700 * magnitude * unknown336`), the scene yaw, the transitions **179 with
+  flags 0x204** (or 0 from walk) and **200 with 0x202** (or 180 from idle), the steady **188 /
+  202** only while bit 0x200 is clear, `unknown308`, the camera offset and the facing.
+* **updateAnim 0x303fe9**: `Character::updateAnimation` (host) and switchAnim on its end, then the
+  cliff push (`velocity += PhysicInfo normal xy * 5`).
+* **UpdateSceneNode 0x302685**: isFacingTarget 0x3025cd when there is a target, then
+  updatePosition(GetRotation()).
+* Also: setAnim 0x3018d1, playCurAnimFromStart (resetAnimation), stopMoving 0x3019c9, SetSpeed
+  0x301f69, hideMesh / showMesh, onTargetCancelled 0x301569, getAmbientSound 0x300e0d, Stop
+  0x301a3d, setVehicle 0x301f01 with setLastUsedVehicle, getVehicle 0x301231, applyDamage
+  0x30142d, walk/runToLocation, getWeapon, startDriving / stopDriving entry points, and the
+  switchAnim combat/idle cases.
+
+## Stores and readers (SCRIPT_VM.md, SAVES.md)
+
+* +312 / +368: `scriptState()` (the Script VM's `RetailPlayerScriptState`). The new readers are
+  Update's move-to block (+368, +312) and the car dispatch; the old ones are OG-140's.
+* +372, +376, +377, +324: `carState()`.
+* Save block 1 (cash +0x1a4) and the weapon words: `weaponState()`; block 12 (context +0x1ac):
+  `context()` / `switchContext`; block 17 (armor +0x1fc): `contextArmor`; block 14 (+0x17f):
+  `flag383`; block 4: the Character position.
+
+## Required interfaces (no defaults)
+
+`RetailPlayerObjectHost` (derives the OG-140 `RetailPlayerHost`, whose world methods it keeps;
+the Player answers that interface's self calls itself): timer, wanted level, controls update,
+shop HUD, camera position, `Character::updateAnimation` 0x2f3489, the root bone position (+168),
+EvNPCVehicle, Vehicle isDead / Stop / applyDamage, `PlayerTest::moveTo` 0x302361,
+`onObjectKilled` 0x304c05, `_SetTarget` 0x301261, `orientTowards` 0x302241, `exitSniping`,
+`recordDamage`, the setVehicle spawn-type bookkeeping and `rent(false)`, the PhysicAttributes
+producer, `Factions::init`, the switchContext callees (scripts, wanted reset, constructScene,
+bindAnimation, scene preparation, body user data, HUD, sky, map, retro effect, SampleAndSave),
+`Character::switchCombatAnimation` 0x2f517d and `Character::ready` 0x2f26ad (OG-143 free
+functions over the Player's combat view in production). `RetailPlayerObserver` is an optional
+observer of the natively ported callees (no behaviour).
+
+## Evidence (original execution)
+
+`port/build/reviews/OG-158/tools/og158_player.py` (cases `og158_cases.py`) executes the ORIGINAL
+PlayerTest Update, move, updateAnim, setAnim, playCurAnimFromStart, SetSpeed, getVehicle,
+getWeapon, switchAnim, updateCarInteraction, finishedStopDriving, startDriving (the tail of the
+recorded CControlManager::enterCar), setVehicle / setLastUsedVehicle, stopMoving, hideMesh,
+showMesh, getAmbientSound, UpdateSceneNode, isFacingTarget, with the real Character
+setAnimation (and canAnimationBeInterrupted, setNextAnimation), getSpecificAnimation,
+isCurrentAnimation, isInHitByCarAnimation, resetAnimation, isDead, setVehicle,
+updatePosition, the real LevelObject GetPosition / GetRotation / GetRight / GetFront /
+SetPosition / SetRotation, the real Weapon getters, the real CTimelineController getters
+through `Character::s_timelineController`, the real Irrlicht quaternion / vector helpers and
+**real `irr::scene::CEmptySceneNode` objects** for the scene node, its shadow and their root
+(ISceneNode setRotation / setPosition / updateAbsolutePosition / getAbsoluteTransformation /
+isVisible / setVisible / addChild). Every other callee is a listed endpoint; any other PC fails
+the run. Stated endpoint effects: `Character::CheckDestination` stores adjusted = destination
+and reachable = 1 (what the native empty world answers); `CControlManager::enterCar` continues
+into the real startDriving; `Character::updateAnimation` returns the scripted end flag.
+
+The fixture holds numeric data only: per case 22 int32 parameters, the lrand48 values, the
+frames `{time, keys, animation end, cinematic, stopMoving, UpdateSceneNode}`, the line count and
+the FNV-1a 64 digest of the projected original lines (the ordered endpoint calls and, after
+every frame, a state line with flags240, the whole animation clock, unknown308/332/336/357/388,
+speed, facing, camera offset, the root bone words, the adjusted destination, health,
+shadowBaseHeight, +372/+376/+256, the body velocities, the scene rotation, position and
+absolute matrix bits, the scene/shadow visibility and the shadow rotation/position).
+
+| Family | Cases | Frames |
+| --- | ---: | ---: |
+| idle to run (179 with 0x204, its end clears 0x200, steady 188), release | 1 | 8 |
+| turns while running (keys right/back/left, combined keys) | 1 | 7 |
+| run to walk (water clamp: 200 with 0x202, steady 202), walk from idle (180) | 2 | 10 |
+| armed: two-handed (166/167/189), rocket (169/170/192, backward key), one-handed | 3 | 13 |
+| cinematic CheckDestination bypass, non-interruptible animation, death water, death, exit-pending reset | 5 | 11 |
+| stopMoving from run (198) and fast from walk (212), their switchAnim idle case | 2 | 7 |
+| UpdateSceneNode after Update | 1 | 3 |
+| in car: +372 = 5 (enterCar into the real startDriving, setVehicle bookkeeping, setDriver, the weapon test), seated hidden-mesh frames | 1 | 4 |
+| exit: animation 13 ends (switchAnim case 13, scene-up alignment, idle), MovingOut (finishedStopDriving), on foot | 1 | 4 |
+| **Total** | **17** | **67 frames, 880 lines** |
+
+`retail_player_object_test` (CTest `retail_player_object`) replays every case natively and
+matches every digest. Native-only checks (source order, not original execution) cover the
+constructor's host calls, words and body, switchContext's first-time scene for both contexts,
+the kept-scene path, the same-context return and the save rule, and applyDamage's armor. A mutation (the run transition's 0x204 to 0x206 and the turn constant
+-700 to -701) failed 10 of the 17 cases.
+
+## Production binding (OG-151; not done here)
+
+* Ownership: one application `RetailPlayerObject` (shared_ptr, never in a GameObjectList),
+  created at world-load step 9 by `retailWorldLoadCreatePlayer` with the session's
+  `RetailPlayerWorld`: the session `RetailCharacterWorld` (the same one the NPCs use),
+  `RetailPlayerGlobals` (cliff/water constants from LoadArrays), the application
+  `RetailWeaponManager`, the context word that `RetailWeaponAmmo` borrows, and the player's
+  `RetailPhysicsOwnerState` (the contact filter's genuine player). `RetailCharacterHost::player()`
+  must answer this object from the constructor on (`s_player = this`).
+* Step 9 host: `createPlayer` = `retailWorldLoadCreatePlayer(player, world, s_world)`;
+  `initWeaponManager` = `RetailWeaponManager::init`; `setWeaponManagerPlayer` =
+  `setPlayer(player)`; `followPlayerOnMinimap`; `switchPlayerContext0` =
+  `player->switchContext(0, false)`, whose `bindContextAnimation` is the
+  `RetailActorAnimationBinding` over `RetailActorAnimationHost(scene, graph, animationGlobals)`
+  (it retains `s_timelineController`, WORLD_LOAD.md).
+* `RetailWeaponObjects::createWeapon` (WeaponManager::createWeapon / init, NPC SetWeapon's
+  createWeapon(0) "Fists") = `RetailWeaponGameObjects` over the GOM, whose factory
+  `createWeapon` is `retailCreateWeaponObject` (OG-153).
+* Frame (GS3DStuff::update order): `player->update()`, then (after the world step)
+  `updateSceneNode()`. Input: the four movement keys (`movementKeys`), the enter press
+  (`carState().initDriving`), the exit press (`stopDriving(6, ...)`); `enterCar` must call
+  `startDriving()`.
+* `RetailPlayerObjectHost::updateAnimation` is the bound animator's advance
+  (`RetailActorAnimationBinding::advance` and its root-motion step through the controller's
+  `applyAnimationStep`); `rootBonePosition` the binding's root bone local translation.
+
+## Native adaptations (checked)
+
+* Original NULL dereferences (no scene, shadow, body, PhysicAttributes, weapon, vehicle) throw
+  `RetailPlayerNullDereference`. A context outside 0..1 throws where the original indexes the
+  two-entry arrays.
+* The body is `RetailActorPhysics::initialize` (category 2 for the genuine player) followed by
+  `AllowSleeping(true)` and the ctor's `SetMass`: the same final body. Its user data is the
+  native collision metadata from creation; the original's switchContext `Box2DUserInfo` is the
+  host's `bindBodyUserData`.
+* `Character::setAnimation` compares the stored frame count (end - start); a clock no accept
+  wrote (the ctor's 999999 over the cleared interval) has 0, as in the original. The shared
+  guard (`retail_animation.cpp`) previously threw an interval error there.
+* Stop with a vehicle runs the Character Stop, `vehicleStop`, the body clear and `_SetTarget`;
+  on foot it is the composed controller's identical Stop.
+
+## Not ported (remaining boundaries)
+
+The host methods above, and: shoot / attack / photo / snipe / acquireTarget /
+getAttackableTarget / _SetTarget / toggleLock / orientTowards / moveTo / onObjectKilled /
+Respawn / teleportTo / debug / the destructor's context-node removal, Character::updateAnimation,
+and the self operations OG-140 left to its host (positionInVehicle, moveToDoor,
+syncBodyToPosition, faceAwayFromVehicleRight, rotateSceneToVehicle, copyVehiclePhysicInfo).
+switchContext and the turn completion / scripted destination / locked target / +368 branches of
+Update are ported but not executed in the original comparison (their callees are host methods);
+the world-load comparison executes the real constructor (WORLD_LOAD.md, OG-158).

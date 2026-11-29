@@ -205,7 +205,19 @@ Native-only tests cover:
 * **Vehicle transitions**: getInVehicle, enterVehicle, getOutOfVehicle, ejectFromVehicle, exitVehicle 0x2f6001, open/closeVehicleDoor(FromInside), positionAtDoor, positionInVehicle, show, throwOutDriver, hijacked and goToVehicle. They need the OG-108 Vehicle door/driver/physics API, NPC AI (AIManager, attackTarget) and events. Only the flags240 state they share (0x400, 0x10000, 0x20000, 0x40000, 0x100000, +256, +289) is documented here. The Update exit completion and initInVehicle are the only parts ported.
 * **Combat and animation**: shoot, attack, punch, kick, nextPunch, nextKick, switchAnimation, switchMoveAnimation, switchCombatAnimation, goToCombatIdle, ready, showBloodSplash, isFacingTarget, both turnTowardTargets, isTargetInRange and runToTarget are now ported by OG-143 as free functions over `RetailCharacterCombat` (COMBAT.md). `RetailCharacter` gained the combat words +156, +228, +244 and +252 with the ctor values. Still unported: block, updateAnimation, goFromCombatToIdle, switchWeapon, set/getCameraOffset and debug.
 * **Setup**: initPhysic is a producer boundary. The body itself is RetailActorPhysics::initializeLive, and the vehicle PhysicInfo copy is unported. bindAnimation is the existing host/binding. loadBloodObjects and freeBloodObjects are unported.
-* **Owners**: no production NPC or Player class derives from RetailCharacter yet. Wiring it into the factory, world loader and the PlayerTest Update order is separate work.
+* **Owners**: OG-112's `RetailNpc` and OG-158's `RetailPlayerObject` (PLAYER.md) derive from
+  RetailCharacter. The PlayerTest Update order is ported there; its production wiring is OG-151.
+
+## OG-158 changes (minimal)
+
+* `exitPendingWord()`: a reference to +256, which the Player binds into the OG-140 car words so
+  the car state machine and the Character share the one byte.
+* The shared setAnimation guard (`guardRetailAnimationSelection`, retail_animation.cpp) compares
+  the cursor with `end - start`, the stored frame count +0x88 that 0x2f1d91 reads. It previously
+  threw for a zero interval. A zero interval is what PlayerTest's ctor leaves (animation 999999
+  over the cleared clock); the original compares `0 < 0` and accepts the next selection.
+* `RetailLevelObject` gained two protected stores the PlayerTest ctor and switchContext make:
+  `storeObjectType` (+36 = 254) and `storeSceneNode` (+16 = the context scene).
 
 ## OG-145: setAnimation without a bound animator
 

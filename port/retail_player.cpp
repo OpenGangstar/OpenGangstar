@@ -212,8 +212,9 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
 void RetailPlayer::switchAnim(RetailPlayerHost& host)
 {
     using namespace RetailPlayerCarState;
-    // PlayerTest::switchAnim 0x303bb9 (PlayerTest.cpp:697). Only the car-animation cases are
-    // ported; the combat/idle cases (54..212) stay with the native Character.
+    // PlayerTest::switchAnim 0x303bb9 (PlayerTest.cpp:697). The combat/idle cases (54..212) run
+    // through `combatCases` when it is bound (the canonical Player, OG-158); otherwise they stay
+    // with the native Character.
     if (nextAnimation != -1) {
         host.setAnimation(std::nullopt, nextAnimation, 1.f, true, true, false);
         nextAnimation = -1;
@@ -282,6 +283,10 @@ void RetailPlayer::switchAnim(RetailPlayerHost& host)
     }
     case 26: case 28:
         carState = enter;
+        break;
+    case 54: case 58: case 63: case 96:
+    case 190: case 193: case 198: case 204: case 207: case 212:
+        if (combatCases) combatCases->switchAnimCombatCase(currentAnimation);
         break;
     default:
         break;

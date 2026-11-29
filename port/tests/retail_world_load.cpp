@@ -10,6 +10,7 @@
 // `--assets <dir> <og156_original.trace>` it is compared line by line, and
 // `--dump <dir> <out>` writes the native trace.
 #include "retail_world_load.h"
+#include "retail_player_object.h"
 
 #include "IFileStream.h"
 #include "filesystem.h"
@@ -959,6 +960,174 @@ struct Creators final : RetailCanonicalGameObjectFactory {
 // ------------------------------------------------------------------ world-load host
 // Each method emits the ORIGINAL landmark calls it stands for (the callees
 // that GS3DStuff::load / GSLoading::update make directly), in original order.
+// OG-158: the REAL PlayerTest(b2World*) at step 9. Its world callees, in the oracle's recorded
+// form (`ext player <callee>`, og158_world.py); every other Player callee is unreached during the
+// load.
+struct PlayerPhysics final : RetailCharacterPhysics {
+    using RetailCharacterPhysics::RetailCharacterPhysics;
+    void resetPhysicInfo() override { unreached("PhysicAttributes::ResetPhysicInfo"); }
+};
+struct StepNineHost final : RetailPlayerObjectHost {
+    Trace &trace;
+    RetailHeightTerrain &terrain;
+    b2World &world;
+    StepNineHost(Trace &t, RetailHeightTerrain &h, b2World &w) : trace(t), terrain(h), world(w) {}
+    void e(const std::string &s) { trace.line("ext player " + s); }
+    std::int32_t realTime() override {
+        e("timer.vt+0x8");
+        return 123456;
+    }
+    std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &owner) override {
+        e("_ZN16PhysicAttributesC1EiP6b2Body"); // its operator new leaves no line
+        return std::make_unique<PlayerPhysics>(terrain, world, owner);
+    }
+    void setTarget(bool) override { e("_ZN10PlayerTest10_SetTargetEP11LevelObjectb"); }
+    void initFactions() override { e("_ZN8Factions4initEv"); }
+#define OG158_UNREACHED(signature) signature override { unreached(#signature); }
+    OG158_UNREACHED(void processWantedLevel())
+    OG158_UNREACHED(void controlsUpdate())
+    OG158_UNREACHED(bool hudIsNearShop())
+    OG158_UNREACHED(void hudNearShop())
+    OG158_UNREACHED(void hudNotNearShop())
+    OG158_UNREACHED(RetailActorHeadingPoint cameraPosition())
+    OG158_UNREACHED(bool updateAnimation(float))
+    OG158_UNREACHED(RetailActorHeadingPoint rootBonePosition())
+    OG158_UNREACHED(void raiseNpcVehicleEvent(std::int32_t, const std::optional<std::string> &))
+    OG158_UNREACHED(bool vehicleIsDead(const std::string &))
+    OG158_UNREACHED(bool moveTo(const std::string &))
+    OG158_UNREACHED(void onObjectKilled(RetailLevelObject *))
+    OG158_UNREACHED(void setTargetObject(RetailLevelObject *, bool))
+    OG158_UNREACHED(bool orientTowards(const RetailActorHeadingPoint &))
+    OG158_UNREACHED(void vehicleStop(const std::string &))
+    OG158_UNREACHED(std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &))
+    OG158_UNREACHED(std::optional<std::string> vehicleName(const RetailCharacterVehicle *))
+    OG158_UNREACHED(void ready(float))
+    OG158_UNREACHED(void exitSniping(bool))
+    OG158_UNREACHED(void vehicleApplyDamage(const std::string &, std::int32_t, RetailLevelObject *, bool))
+    OG158_UNREACHED(void recordDamage(std::int32_t))
+    OG158_UNREACHED(void retypeUsedVehicle(const std::string &))
+    OG158_UNREACHED(void releaseRentedVehicle(const std::string &))
+    OG158_UNREACHED(void freezeRunningScripts(std::int32_t))
+    OG158_UNREACHED(void unlockFrozenScripts())
+    OG158_UNREACHED(void resetWantedLevel())
+    OG158_UNREACHED(std::shared_ptr<RetailActorScene> constructContextScene(const char *))
+    OG158_UNREACHED(RetailPlayerContextAnimation bindContextAnimation(RetailActorScene &, const char *))
+    OG158_UNREACHED(void prepareContextScene(RetailActorScene &))
+    OG158_UNREACHED(void bindBodyUserData(RetailActorScene &))
+    OG158_UNREACHED(void hudSwitchWeapon(std::int32_t))
+    OG158_UNREACHED(void hudShowCash(bool))
+    OG158_UNREACHED(void updateContextSky(bool))
+    OG158_UNREACHED(void setMap(std::int32_t))
+    OG158_UNREACHED(void retroEffect(bool))
+    OG158_UNREACHED(void sampleAndSave())
+    OG158_UNREACHED(bool switchCombatAnimation())
+    OG158_UNREACHED(RetailPlayerVehicleFields vehicleFields(const std::string &))
+    OG158_UNREACHED(bool isInCinematic())
+    OG158_UNREACHED(bool areBlockingCommandsSkipped())
+    OG158_UNREACHED(void playerDrives(const std::optional<std::string> &))
+    OG158_UNREACHED(void lockControls())
+    OG158_UNREACHED(void unlockControls())
+    OG158_UNREACHED(void enterCar(bool))
+    OG158_UNREACHED(void exitCar(bool))
+    OG158_UNREACHED(void switchHudWeapon())
+    OG158_UNREACHED(void cameraFollowPlayer())
+    OG158_UNREACHED(void cameraGoBehind(const std::string &))
+    OG158_UNREACHED(void cameraGoToSide(bool))
+    OG158_UNREACHED(void setTouchScreenInputs(bool))
+    OG158_UNREACHED(void raisePlayerEvent(std::int32_t))
+    OG158_UNREACHED(void playSound(std::int32_t, bool))
+    OG158_UNREACHED(void stopSound(std::int32_t))
+    OG158_UNREACHED(void setDoorVehicle(const std::string &))
+    OG158_UNREACHED(bool isCurrentAnimation(std::int32_t))
+    OG158_UNREACHED(std::int32_t specificAnimation(std::int32_t))
+    OG158_UNREACHED(void setAnimation(const std::optional<std::string> &, std::int32_t, float, bool, bool, bool))
+    OG158_UNREACHED(void setAnim(std::int32_t, bool, bool, bool, float))
+    OG158_UNREACHED(void removeCollisions())
+    OG158_UNREACHED(void resetCollisions())
+    OG158_UNREACHED(void positionInVehicle(bool))
+    OG158_UNREACHED(void moveToDoor(const std::string &, RetailPlayerDoor))
+    OG158_UNREACHED(void syncBodyToPosition())
+    OG158_UNREACHED(void faceAwayFromVehicleRight(const std::string &))
+    OG158_UNREACHED(void alignRotationToSceneUp())
+    OG158_UNREACHED(void rotateSceneToVehicle(const std::string &))
+    OG158_UNREACHED(void copyVehiclePhysicInfo(const std::string &))
+    OG158_UNREACHED(std::int32_t ambientSound())
+    OG158_UNREACHED(void showWeapon(bool))
+    OG158_UNREACHED(bool weaponUsableFromVehicle())
+    OG158_UNREACHED(void hideMesh())
+    OG158_UNREACHED(void showMesh())
+    OG158_UNREACHED(void justStoleCar(const std::optional<std::string> &))
+    OG158_UNREACHED(void setVehicle(const std::optional<std::string> &))
+    OG158_UNREACHED(std::uint32_t lrand48())
+    OG158_UNREACHED(std::int32_t metatype(const std::string &))
+    OG158_UNREACHED(void immobilize(const std::string &))
+    OG158_UNREACHED(void mobilize(const std::string &))
+    OG158_UNREACHED(void openDoor(const std::string &, bool))
+    OG158_UNREACHED(void openDoorFromInside(const std::string &, bool))
+    OG158_UNREACHED(void closeDoor(const std::string &, bool))
+    OG158_UNREACHED(RetailPlayerDoor nearestDoor(const std::string &))
+    OG158_UNREACHED(void setDriverToPlayer(const std::string &))
+    OG158_UNREACHED(void vehicleStartDriving(const std::string &))
+    OG158_UNREACHED(void vehicleStopDriving(const std::string &))
+    OG158_UNREACHED(float vehicleSpeed(const std::string &))
+#undef OG158_UNREACHED
+};
+// The WeaponManager the Player borrows (its init / setPlayer stay the step-9 landmarks).
+struct StepNineWeapons final : RetailWeaponObjects, RetailWeaponHost, RetailWeaponManagerHost {
+    RetailWeaponState *createWeapon(std::int32_t) override { unreached("WeaponManager createWeapon"); }
+    RetailLevelObject *createRocket() override { unreached("createRocket"); }
+    void addGameObjectOfType(RetailLevelObject *) override { unreached("addGameObjectOfType"); }
+    void destroyWeapon(RetailWeaponState &) override {}
+    std::uint32_t realTime() override { unreached("weapon realTime"); }
+    void playSound(std::int32_t) override { unreached("weapon sound"); }
+    void recordWeapon(std::int32_t, bool) override { unreached("recordWeapon"); }
+    void toggleWeaponSelector(bool) override { unreached("toggleWeaponSelector"); }
+    void launchRocket(RetailLevelObject *, const RetailWeaponPoint &) override { unreached("launch"); }
+    void playBulletTrace(const RetailWeaponPoint &, const RetailWeaponPoint &, bool, const RetailWeaponPoint &) override {
+        unreached("trace");
+    }
+    RetailWeaponPoint muzzleOrigin(RetailWeaponNode) override { unreached("muzzle"); }
+    void setPhotoTaken() override { unreached("photo"); }
+    void setVisible(RetailWeaponNode, bool) override { unreached("visible"); }
+    void addChild(RetailWeaponNode, RetailWeaponNode) override { unreached("addChild"); }
+    void removeAll(RetailWeaponNode) override { unreached("removeAll"); }
+    void remove(RetailWeaponNode) override { unreached("remove"); }
+    void updateAbsolutePosition(RetailWeaponNode, bool) override { unreached("update"); }
+    void drop(RetailWeaponNode) override { unreached("drop"); }
+    RetailWeaponNode sceneNodeFromUid(RetailWeaponNode, std::string_view) override { unreached("uid"); }
+    std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode) override { unreached("timeline"); }
+    void setLoop(RetailWeaponTimeline, bool) override { unreached("loop"); }
+    void jumpToStart(RetailWeaponTimeline) override { unreached("jump"); }
+    void jumpToEnd(RetailWeaponTimeline) override { unreached("jump"); }
+    void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode) override { unreached("flash"); }
+    RetailWeaponNode constructFlash(const std::string &) override { unreached("flash"); }
+    RetailWeaponNode constructSecondary(const std::string &) override { unreached("secondary"); }
+    void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool) override { unreached("material"); }
+    void addToRoot(RetailWeaponNode) override { unreached("root"); }
+    std::uint32_t playerFlags240() override { unreached("flags240"); }
+    bool playerVehicle() override { unreached("vehicle"); }
+    std::int32_t playerContextArmor(std::int32_t) override { unreached("armor"); }
+    RetailWeaponNode playerSceneNode() override { unreached("scene"); }
+    RetailWeaponNode characterSceneNode(const void *) override { unreached("scene"); }
+};
+// A one-triangle navigation terrain for the Player's PhysicAttributes height slot (the retail
+// heightmap and nav arrays of step 6 are host calls in this test).
+struct StepNineTerrain {
+    CityMesh mesh;
+    CityNavigation nav;
+    StepNineTerrain() {
+        mesh.positions = {{0, 0, 0}, {100, 0, 0}, {0, 100, 0}};
+        mesh.buffers.push_back({"", {0, 1, 2}});
+        nav.buffers.resize(1);
+        for (std::size_t i = 0; i < 8; ++i)
+            nav.buffers[0].neighbors[i] = {std::uint16_t(i < 6 ? UINT16_MAX : 0)};
+        nav.buffers[0].roadFlags = {0};
+        nav.buffers[0].overlaps.resize(1);
+        nav.cliffVertexKeys.resize(6);
+        nav.materialBuffers.fill(0);
+    }
+};
+
 struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
     Trace &trace;
     Registry &registry;
@@ -1052,13 +1221,64 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
                                  "smgr.vt+0xac", "smgr.vt+0xac().vt+0x6c"})
             c(name);
     }
-    // Fake PlayerTest(b2World*) (PlayerTest.cpp): its two effects step 9 reads,
-    // objectType = 254 (+40) and LevelObject::s_type[254] = 8.
+    // OG-158: the REAL PlayerTest(b2World*) 0x303701 (retailWorldLoadCreatePlayer); objectType 254
+    // and LevelObject::s_type[254] = 8 are its own stores. Its world borrows the manager's level
+    // world, the Character owners the NPCs use, and the session context word.
     RetailLevelObjectTables *tables = nullptr;
-    std::uint8_t createPlayer(b2World &) override {
+    const RetailWorldLoader *loader = nullptr;
+    RetailCharacterGlobals *characterGlobals = nullptr;
+    RetailCharacterHost *characterHost = nullptr;
+    RetailRandomPositionSource *random = nullptr;
+    RetailWeaponAmmo *ammo = nullptr;
+    RetailWeaponReloadSound *reloadSound = nullptr;
+    std::int32_t *playerContext = nullptr;
+    StepNineTerrain terrainData;
+    std::unique_ptr<RetailHeightTerrain> terrain;
+    std::unique_ptr<StepNineHost> playerHost;
+    StepNineWeapons weaponOwners;
+    std::unique_ptr<RetailWeaponManager> weaponManager;
+    RetailPlayerGlobals playerGlobals;
+    RetailPhysicsOwnerState playerOwner{1, 0, 0, 0};
+    std::unique_ptr<RetailCharacterWorld> characterWorld;
+    std::unique_ptr<RetailPlayerWorld> playerWorld;
+    std::shared_ptr<RetailPlayerObject> player;
+    std::uint8_t createPlayer(b2World &world) override {
         c("_ZN10PlayerTestC2EP7b2World");
-        tables->category[254] = 8;
-        return 254;
+        terrain = std::make_unique<RetailHeightTerrain>(terrainData.mesh, terrainData.nav);
+        playerHost = std::make_unique<StepNineHost>(trace, *terrain, world);
+        weaponManager = std::make_unique<RetailWeaponManager>(*ammo, weaponOwners, weaponOwners, weaponOwners);
+        characterWorld = std::make_unique<RetailCharacterWorld>(RetailCharacterWorld{
+            loader->manager()->world(), *characterGlobals, *characterHost, *random, *ammo, *reloadSound});
+        playerWorld = std::make_unique<RetailPlayerWorld>(RetailPlayerWorld{
+            *characterWorld, playerGlobals, *playerHost, *weaponManager, *playerContext, playerOwner});
+        return retailWorldLoadCreatePlayer(player, *playerWorld, world);
+    }
+    // The words the constructor wrote and the body it built (og158_world.py `player` line).
+    std::string playerLine() const {
+        auto &p = *player;
+        auto *body = p.characterPhysics()->actor().body();
+        auto *shape = body->GetShapeList();
+        const auto filter = shape->GetFilterData();
+        const auto f = [](float v) {
+            std::uint32_t b;
+            std::memcpy(&b, &v, 4);
+            char text[16];
+            std::snprintf(text, sizeof text, "%08x", b);
+            return std::string(text);
+        };
+        char flags240[16];
+        std::snprintf(flags240, sizeof flags240, "%08x", p.flags240());
+        char filterText[48];
+        std::snprintf(filterText, sizeof filterText, "%d,%x,%d", filter.categoryBits, filter.maskBits, filter.groupIndex);
+        std::ostringstream s;
+        s << "player meta=" << int(p.cachedMetatype()) << " type254=" << tables->category[254] << " flags=" << std::hex
+          << p.flags() << std::dec << " health=" << p.healthField() << " max=" << p.maxHealthField()
+          << " anim=" << p.currentAnimationId() << " flags240=" << flags240 << " u332=" << p.unknown332
+          << " u388=" << std::int32_t(p.unknown388) << " cash=" << p.weaponState().cash << " context=" << p.context()
+          << " friction=" << f(shape->GetFriction()) << " restitution=" << f(shape->GetRestitution())
+          << " radius=" << f(static_cast<const b2CircleShape *>(shape)->GetRadius()) << " filter=" << filterText
+          << " mass=" << f(body->GetMass());
+        return s.str();
     }
     void initWeaponManager() override { c("_ZN13WeaponManager4initEv"); }
     void setWeaponManagerPlayer() override { c("_ZN13WeaponManager9setPlayerEP9Character"); }
@@ -1263,6 +1483,13 @@ struct Rig {
     explicit Rig(FileSystemBase *disk) : files(trace, disk), animation(animationGlobals(disk)) {
         host.tables = &tables;
         host.files = &files;
+        host.loader = &loader;
+        host.characterGlobals = &characterGlobals;
+        host.characterHost = &characterHost;
+        host.random = &random;
+        host.ammo = &ammo;
+        host.reloadSound = &reloadSound;
+        host.playerContext = &playerContext;
         npcHost.tables = &tables;
         npcHost.loader = &loader;
         npcHost.fists = disk ? 50 : 5;
@@ -1319,7 +1546,10 @@ struct Rig {
             }
         }
     }
-    ~Rig() { trace.teardown = true; }
+    ~Rig() {
+        trace.teardown = true;
+        host.player.reset(); // the Player borrows the loader's level world (destroyed first otherwise)
+    }
     Rig(const Rig &) = delete;
     Rig &operator=(const Rig &) = delete;
 
@@ -1536,6 +1766,7 @@ struct Rig {
                 for (int i = 0; i < 17; ++i)
                     line += " " + std::to_string(loader.manager()->lists().typeCount(i));
                 trace.line(line);
+                trace.line(host.playerLine()); // OG-158: the real constructor's words and body
             }
             if (switched) {
                 trace.line("done updates=" + std::to_string(updates + 1) + " step=" + std::to_string(loading.step()) +
@@ -1686,8 +1917,8 @@ void synthetic() {
                 gom.lists().first(2) == rig.registry.byOrdinal[4],
             "Load placement by flags bit1 and selector");
     require(has("call 5 _ZN10SpawnPoint23CreateAllSpawnInstancesEv") && rig.physics.initialised() &&
-                rig.physics.world().GetBodyCount() == 2,
-            "Step 5 spawn instances; step 6 InitWorld ground body");
+                rig.physics.world().GetBodyCount() == 3 && rig.host.player,
+            "Step 5 spawn instances; step 6 InitWorld ground body; step 9 the Player's body");
     require(rig.loader.playerMetatype() == 254 && has("call 9 _ZN10PlayerTestC2EP7b2World") &&
                 gom.lists().typeCount(8) == 1,
             "Step 9 AddGameObjectOfType(s_type[PlayerTest byte 40])");
@@ -1999,6 +2230,12 @@ Lines project(const Lines &original, const std::map<int, std::string> &kinds) {
             // (Character / Vehicle virtuals, soft-float helpers) and owner lookups
             // (singletons, CCarFactory) have no host call.
             const auto name = line.substr(line.find(' ', 4) + 1);
+            // OG-158: inside the real PlayerTest ctor, the Box2D body construction (ported natively:
+            // its result is the `player` line) and the device getters are not host calls.
+            if (line.rfind("ext player ", 0) == 0 &&
+                (name.rfind("_ZN7b2World", 0) == 0 || name.rfind("_ZN6b2Body", 0) == 0 ||
+                 name.rfind("_ZN11b2CircleDef", 0) == 0 || name.rfind("device.vt+", 0) == 0))
+                continue;
             if (name.rfind("_ZN9Character", 0) == 0 || name.rfind("_ZN7Vehicle12setSpawnType", 0) == 0 ||
                 name.rfind("_ZN7Vehicle11SetPosition", 0) == 0 || name.find("@plt") != std::string::npos ||
                 name.rfind("_ZN11CCarFactory11getInstance", 0) == 0 ||

@@ -36,7 +36,7 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-158",
+      "assignment": "OG-164",
       "status": "IN_PROGRESS",
       "baseline": "948a7f3"
     }
@@ -6237,9 +6237,15 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AWAITING_REVIEW",
+      "status": "MERGED",
       "review_v1": "Orchestrator 2026-11-30: v1 accepted in substance (17 multi-frame cases/67 frames/880 lines; step-9 real ctor 22914 projected lines; mutation fails 10/17); base cda858e predates OG-155/OG-157 world-load harness/fixture -- requested rebase onto 874b660 as a mixin over World157 with one combined trace and digest; investigate texture_resolution Debug flake.",
-      "review_v2": "Orchestrator 2026-11-30: rev2 on 874b660 as World158(OG158, World157): 24488 projected lines match (digest 0x3a7af1d4d5bf9bb3), 5 negative controls, 114/114 R+D. Held for integration order: restack on World156 after OG-156 lands (and on current main)."
+      "review_v2": "Orchestrator 2026-11-30: rev2 on 874b660 as World158(OG158, World157): 24488 projected lines match (digest 0x3a7af1d4d5bf9bb3), 5 negative controls, 114/114 R+D. Held for integration order: restack on World156 after OG-156 lands (and on current main).",
+      "submission": {
+        "patch": "port/build/reviews/OG-158/OG-158.patch (rev3, base dec19a1)",
+        "review": "Orchestrator 2026-11-30: restacked as World158(OG158, World156); root Release+Debug 114/114, 0 warnings/errors; root rerun vs og158_original.trace 30666 lines match both configs (digest 4e0121030ecb5fac); smoke exit0. Accepted: retail_level_object.h protected setters and retail_animation.cpp zero-interval guard (original 0<0 accepts).",
+        "evidence": "17 multi-frame Update/move/updateAnim/UpdateSceneNode cases (880 lines; idle->run 179/0x204->188, run->walk 200/0x202->202, armed, in-car); step-9 real PlayerTest ctor in world load; 7 negative controls.",
+        "limitations": "WeaponManager init/setPlayer and switchContext are step-9 landmarks in oracle (switchContext native-only); Fists createWeapon(0) via retailCreateWeaponObject documented not wired; Update turn completion/scripted destination/locked target/+368 branches and stopDriving scene ops not exercised; shoot/attack/photo/snipe/targeting/Respawn/teleportTo/moveTo/updateAnimation host-bound; SCRIPT_VM.md +368 row stale."
+      }
     },
     {
       "id": "OG-159",
@@ -6349,11 +6355,9 @@
         "OG-161",
         "OG-158"
       ],
-      "blockers": [
-        "retail_character.* held by OG-158."
-      ],
-      "baseline": null,
-      "status": "BLOCKED"
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

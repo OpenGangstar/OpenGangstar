@@ -210,6 +210,7 @@ class RetailCharacter : public RetailLevelObject {
     void setAnimationContext(std::int32_t value) { context212 = value; }
     void setDriverBehavior(std::int32_t value) { driverBehavior = value; }
     void setExitPending(bool value) { exitPending = value; }
+    bool &exitPendingWord() { return exitPending; } // +256, the store OG-158's Player car words bind
     std::optional<std::int32_t> driverBehaviorValue() const { return driverBehavior; } // +240
     // OG-143 combat words (Character(int)0x2f3231: 0, 0, 5, 0, -1, 100, 0.0).
     std::int32_t &punchIndexWord() { return punchIndex; }     // +224

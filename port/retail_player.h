@@ -136,23 +136,63 @@ public:
     virtual float vehicleSpeed(const std::string& vehicle) = 0;       // Vehicle::GetSpeed
 };
 
+// The Character words the car functions share with the rest of the Character (OG-158). A
+// standalone RetailPlayer owns them; the canonical RetailPlayerObject binds them to its ONE
+// Character state (movement flags, animation clock, exit-pending byte), so there is no second copy.
+struct RetailPlayerCharacterWords {
+    uint32_t& flags240;          // Character +0xec movementFlags
+    int32_t& currentAnimation;   // Character +0x7c
+    int32_t& nextAnimation;      // Character +0xf4
+    float& animationSpeed;       // Character +0x90
+    bool& unknown260;            // Character +0x100 (collisions to reset after the exit)
+};
+
+// PlayerTest::switchAnim 0x303bb9 cases 54/58/63/96 and 190/193/198/204/207/212 (PlayerTest.cpp:800-810),
+// which call Character::ready / setAnimation(getSpecificAnimation(165)). A standalone RetailPlayer
+// leaves them to the native Character (OG-140); the canonical RetailPlayerObject binds them.
+class RetailPlayerCombatCases {
+public:
+    virtual ~RetailPlayerCombatCases() = default;
+    virtual void switchAnimCombatCase(int32_t animation) = 0;
+};
+
 // The PlayerTest fields these functions read and store. +312 and +368 are the Script VM's
 // RetailPlayerScriptState (the WaitCheckpoint tail stores both), referenced by `script`.
 struct RetailPlayer {
     static constexpr uint32_t inVehicleFlag = 0x400u, moveToTargetFlag = 0x1000u, flag200 = 0x200u,
                               driverEjectFlag = 0x80000u;
+    RetailPlayer() : RetailPlayer(RetailPlayerCharacterWords{owned.flags240, owned.currentAnimation,
+                                                             owned.nextAnimation, owned.animationSpeed,
+                                                             owned.unknown260}) {}
+    // Binds the shared Character words to an existing Character's storage (which must outlive this).
+    explicit RetailPlayer(RetailPlayerCharacterWords words)
+        : flags240(words.flags240), currentAnimation(words.currentAnimation), nextAnimation(words.nextAnimation),
+          animationSpeed(words.animationSpeed), unknown260(words.unknown260) {}
+    RetailPlayer(const RetailPlayer&) = delete;
+    RetailPlayer& operator=(const RetailPlayer&) = delete;
+
+private:
+    struct Owned {
+        uint32_t flags240 = 0;
+        int32_t currentAnimation = -1, nextAnimation = -1;
+        float animationSpeed = 1.f;
+        bool unknown260 = false;
+    } owned;
+
+public:
     RetailPlayerScriptState* script = nullptr; // +312 nearVehicle, +368 moveToTarget
+    RetailPlayerCombatCases* combatCases = nullptr; // OG-158: switchAnim's two combat/idle case groups
     int32_t carState = RetailPlayerCarState::none; // +372
     RetailPlayerDoor door = RetailPlayerDoor::none; // +324
     std::optional<std::string> vehicle;      // Character::vehicle (Character +0xbc)
-    uint32_t flags240 = 0;                   // Character movement flags
-    int32_t currentAnimation = -1;           // Character +0x7c
-    int32_t nextAnimation = -1;              // Character +0xf4
-    float animationSpeed = 1.f;              // Character +0x90
+    uint32_t& flags240;                      // Character movement flags
+    int32_t& currentAnimation;               // Character +0x7c
+    int32_t& nextAnimation;                  // Character +0xf4
+    float& animationSpeed;                   // Character +0x90
     bool vehicleVisibleInCinematic = true;   // +376
     bool unknown377 = false;                 // +377 (initDriving's argument)
     bool combatMode = false;                 // +356
-    bool unknown260 = false;                 // Character +256 (collisions to reset after the exit)
+    bool& unknown260;                        // Character +256 (collisions to reset after the exit)
 
     // PlayerTest::Update 0x304ec9 (PlayerTest.cpp:1913): the car-interaction dispatch.
     void update(RetailPlayerHost& host);
