@@ -102,6 +102,7 @@ public:
     bool registerCondition();             // 0x335c4d: true when the condition took slot conditionCount
     void clearConditions(RetailMissionHost& host);                      // 0x335c65
 
+    int32_t registeredConditions() const { return conditionCount; }     // Mission +228
     int32_t getState() const { return state; }                          // 0x335c99
     int32_t failureCause() const { return lastFailureCause; }           // 0x335c9d
     int32_t failureCount() const { return failures; }                   // 0x335ca5
@@ -147,6 +148,22 @@ private:
     bool hudWasVisible = false;
     bool skipFade = false;
 };
+
+// OG-149: the one way a condition object enters or leaves Mission +0xc4 (MISSIONS.md, "Condition
+// ownership"). `conditions` holds the condition objects; Mission::conditionCount is their count.
+// ScriptManager::missionRegisterCondition 0x33e869: Mission::registerCondition 0x335c4d takes the
+// next slot, and only a condition that took one is added to the list (a ninth is dropped from
+// both), so slot i stays list entry i. Returns whether the Mission took it; throws
+// RetailMissionError when the Mission's count and the list disagree afterwards.
+bool retailMissionRegisterCondition(RetailMission& mission, RetailMissionConditions& conditions,
+                                    const CityScriptCommand& command);
+bool retailMissionRegisterCondition(RetailMission& mission, RetailMissionConditions& conditions,
+                                    RetailMissionCondition condition, std::string target, int32_t failureCause);
+// ScriptManager::missionClearConditions 0x33e855 -> Mission::clearConditions 0x335c65, whose
+// in-order deletes (host.deleteCondition) empty the list. Throws RetailMissionError when a
+// condition is left in the list afterwards.
+void retailMissionClearConditions(RetailMission& mission, RetailMissionHost& host,
+                                  const RetailMissionConditions& conditions);
 
 // ---- Checkpoint ----
 

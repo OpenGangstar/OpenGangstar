@@ -155,6 +155,38 @@ goes to `<save dir>/Gangstar2.sav`, which is the original's
 original replaces its own. Production smoke tests must use a fresh
 `--save-dir`. vulkan.cpp is not changed by this task.
 
+### Production status (OG-149): not bound
+
+OG-149 checked every `RetailSaveSource` method against production state. Production has
+genuine values for only some of them:
+
+- `gameLoaded`: a `CityRender` is in gameplay.
+- `cash`: `CityPlayback::playerCash`.
+- `position`: the player, or the occupied vehicle (`saveOpeningCheckpoint`).
+- `contextArmor(0)`: `CityPlayback::playerArmor`.
+- `context`: 0, the only production context.
+- `statCount`, `stat`, `achievementCount` and `achievementCompleted`: `CityRender::achievements`.
+
+The rest have no production owner. An answer for them would be invented:
+
+- `ammo`, `weapon` and `weaponLimit` (blocks 3, 2 and 13). Production has no WeaponManager.
+  The player fights unarmed and the shop sells only health and the vest. OG-143 ported the
+  Character and NPC combat, not the WeaponManager inventory. `lockAllWeapons` 0x3319a1 shows
+  what the inventory would hold: weapon 0 is always kept, weapons 1 to 9 are locked, and there
+  are 7 ammo counters per context. Production has no weapon objects to hold that state.
+- `scriptCount` and `savedScript` (block 15). Production has per-site `RetailScriptExecution`s.
+  It has no ScriptManager table of root scripts with their states and contexts.
+- `flag` (blocks 6, 7, 9, 10, 11, 18 and 19). Production never runs the systems that set these
+  flags: `Checkpoint::enable`, the wanted tutorial, the GSFailure cutscenes, and the camera and
+  sniper tutorials.
+- `contextArmor(1)` and `playerFlag383` (PlayerTest +0x17f).
+
+Writing these blocks from defaults would put a file in `Gangstar2.sav` that the original would
+load as a different game state. `CityMissionHost::sampleAndSave` therefore stays counted as
+unbound (MISSIONS.md, "Still unbacked"). The fresh-directory smoke test writes no
+`Gangstar2.sav`, and the directory stays empty. The binding above applies unchanged once a
+WeaponManager and a ScriptManager script table have production owners.
+
 ## Evidence
 
 `tests/retail_save_original.cpp` (CTest `retail_save_original` and

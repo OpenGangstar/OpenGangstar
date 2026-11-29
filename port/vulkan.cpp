@@ -882,6 +882,8 @@ struct CityRender {
     std::unique_ptr<RetailMissionHost> missionHost;
     RetailMissionManagerHost* missionManagerHost = nullptr; // the same CityMissionHost object
     RetailMissionConditionSlots missionConditionSlots{playback.missionConditions};
+    // OG-149: Mission::failureCount already presented as a production failure (frame tail).
+    int32_t missionFailuresPresented = 0;
     struct MissionDraw {            // what this frame's Mission::draw issued
         std::optional<uint8_t> rectangleAlpha; // draw2DRectangle(SColor(alpha, 0, 0, 0), screen)
         std::optional<int32_t> introFrame;     // introAnimation.Draw's AFrame
@@ -3004,6 +3006,25 @@ void cityMissionAudio(CityRender& city, const std::function<void(RetailAudio&)>&
     }
 }
 
+// OG-149: the world the condition objects of Mission +0xc4 read (RetailMissionConditionSlots::Frame).
+// During the post-LC tail they track the authored tailing actors at CityRender::postLcTailMs (the
+// cinematic flag is clear there); otherwise CityPlayback::missionConditionFrame.
+RetailMissionConditionSlots::Frame cityMissionConditionFrame(CityRender& city)
+{
+    if (!city.postLcTailMs) return city.playback.missionConditionFrame(city.opening);
+    if (!city.playback.player) throw std::logic_error("Post-LC tail conditions are evaluated without a player.");
+    const auto& tail = city.opening.payphone->postFight.nextCheckpoint->postLcTail;
+    RetailMissionConditionSlots::Frame frame;
+    frame.cinematic = false;
+    frame.playerPosition = city.playback.player->position;
+    frame.findTarget = [&city, &tail](std::string_view actor) -> std::optional<RetailMissionTargetState> {
+        const auto position = cityTailingActorPosition(tail, actor, city.terrain, *city.postLcTailMs);
+        if (position) return RetailMissionTargetState{*position};
+        return std::nullopt;
+    };
+    return frame;
+}
+
 // RetailMissionHost and the ScriptManager::update host over the production state. Each method
 // names the CityRender/CityPlayback field it reads or writes. A callee without a production
 // backend is counted in CityRender::missionUnboundCalls (MISSIONS.md, "Still unbound").
@@ -3057,7 +3078,13 @@ public:
     // production script execution is skipping while a mission runs.
     bool blockingCommandsSkipped() override { return false; }
     bool inCinematic() override { return cityInCinematic(city); }
-    void unloadAllSounds() override { unbound("nativeUnloadAllSounds 0x2d232d"); }
+    // nativeUnloadAllSounds 0x2d232d -> GLMediaPlayer.unloadAllSounds(): unloadSoundBig(i) releases
+    // every MediaPlayer. A released player is an erased WaveOutMediaBackend voice, which is what
+    // RetailAudio::stopAll (voices.clear) leaves; its flag-2 gate is always set (AUDIO.md).
+    void unloadAllSounds() override
+    {
+        cityMissionAudio(city, [](RetailAudio& audio) { audio.stopAll(); });
+    }
     void clearPhotoTargets() override { unbound("PlayerTest::clearPhotoTargets 0x301061"); }
     void addCash(int32_t amount, int32_t durationMs) override
     {
@@ -3085,6 +3112,8 @@ public:
     int32_t ambientSound() override { return 101; }
     bool evaluateCondition(int32_t index, int32_t elapsed) override
     {
+        // OG-149: the condition objects read the world when they are evaluated.
+        city.missionConditionSlots.setFrame(cityMissionConditionFrame(city));
         return city.missionConditionSlots.evaluate(index, elapsed);
     }
     int32_t conditionCause(int32_t index) override { return city.missionConditionSlots.cause(index); }
@@ -3262,12 +3291,31 @@ void bindCityMission(CityRender& city)
     if (!city.missionClock) city.missionClock.emplace(city.retailFrameRate);
 }
 
-// RetailMissionHooks::mission/missionHost for a Script VM site whose conditions are not bound.
+// RetailMissionHooks::mission/missionHost/conditions for a Script VM site: ScriptManager's mission
+// wrappers run the one Mission, whose condition objects are CityPlayback::missionConditions
+// (OG-149: MissionRegisterCondition/MissionClearConditions go through Mission at every site).
 void bindMissionLifecycle(CityRender& city, RetailMissionHooks& hooks)
 {
     bindCityMission(city);
     hooks.mission = &city.mission;
     hooks.missionHost = city.missionHost.get();
+    hooks.conditions = &city.playback.missionConditions;
+}
+
+// OG-149: the route's MissionClearConditions and the production resets that delete the running
+// attempt's conditions: ScriptManager::missionClearConditions 0x33e855 -> Mission::clearConditions.
+void clearCityMissionConditions(CityRender& city)
+{
+    bindCityMission(city);
+    retailMissionClearConditions(city.mission, *city.missionHost, city.playback.missionConditions);
+}
+
+// OG-149: a route's MissionRegisterCondition command: ScriptManager::missionRegisterCondition
+// 0x33e869 -> Mission::registerCondition, then the condition list.
+void registerCityMissionCondition(CityRender& city, const CityScriptCommand& command)
+{
+    bindCityMission(city);
+    retailMissionRegisterCondition(city.mission, city.playback.missionConditions, command);
 }
 
 // ScriptManager::missionStart 0x33e8e9 (id, -1) of the title missionTitleIndex: Mission::start
@@ -3896,7 +3944,7 @@ void stagePostBasketballVehicle(CityRender& city)
     playback.nextMissionVehicleActive = true;
     playback.nextMissionVehicleAcquired = false;
     playback.postLcVehicleActive = true;
-    playback.missionConditions.clear();
+    clearCityMissionConditions(city);
     playback.locoOpponents.clear();
     playback.locoLockTarget.reset();
     for (const auto& cue : route.postBasketballApproach) {
@@ -3933,7 +3981,7 @@ void activatePostLcDrive(CityRender& city)
     playback.postLcVehicleActive = true;
     playback.scriptedVehicleExit = false;
     playback.cameraShakeTimer = 0;
-    playback.missionConditions.clear();
+    clearCityMissionConditions(city);
     if (!playback.spawnVehicle(actor, city.terrain, vehicle->position, vehicle->rotationDegrees[2]))
         throw std::runtime_error("No walkable ground under the retail script 25 Hummer.");
     // OG-148: the production re-stages the player on foot outside a script camera command.
@@ -3975,7 +4023,7 @@ void activateNextMissionVehicle(CityRender& city)
     playback.vehicle.reset();
     playback.cameraShakeTimer = 0;
     playback.scriptedVehicleExit = false;
-    playback.missionConditions.clear();
+    clearCityMissionConditions(city);
     // OG-148: the production re-stages the player on foot outside a script camera command.
     placeCityFollowCamera(city);
     for (auto& effect : city.vehicleEffects) effect.simulation = {};
@@ -5103,6 +5151,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     if (city.missionHost) {
         city.missionConditionSlots.beginDraw();
         city.mission.draw(*city.missionHost);
+        // OG-149: the spy gauge is what the StayBetween condition object draws in this loop.
+        city.spyGauge = city.missionConditionSlots.drawn().spyGauge;
     }
     const float missionCover = city.missionDraw.rectangleAlpha ? *city.missionDraw.rectangleAlpha / 255.f : 0.f;
     const auto sceneBrightness = city.startup ? city.startup->brightness() :
@@ -6089,7 +6139,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             } else if (playback.missionFailure) {
                 const auto& opening = cityRender->opening;
                 const bool animationFinished = cityRender->failureAnimationFinished(playback.failureElapsedMs + delta);
-                if (playback.acknowledgeFailure(opening, delta, pressed, animationFinished)) {
+                bindCityMission(*cityRender);
+                if (playback.acknowledgeFailure(opening, delta, pressed, animationFinished, cityRender->mission,
+                                                *cityRender->missionHost)) {
                     // OG-147: GSFailure::update 0x2e20dd on the press. A dead or busted player gets
                     // ScriptManager::respawnFromBustedOrDie(unknown424) 0x33e7ed (a new Revive) unless
                     // achievement 3 is complete and 4 is not, then PlayerTest::Respawn; popState
@@ -6320,14 +6372,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (fadeComplete) {
                     if (cityRender->returnToLcFadeMs) {
                         cityRender->returnToLcFadeMs.reset();
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                     }
                     cityRender->hummerArrivalFadeMs.reset();
                     cityRender->activeMissionCinematic = std::exchange(cityRender->pendingHummerCinematic, nullptr);
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     if (cityRender->activeMissionCinematic == &route.elToroClosing || pendingVanClosing ||
                         pendingScript19Closing)
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                     if (pendingScript19Closing) {
                         playback.vehicle.reset();
                         playback.postLcVehicleActive = false;
@@ -6530,9 +6582,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.postLcVehicleActive = false;
                         cityRender->postLcAmbushFinished = true;
                         cityRender->postLcTailMs = 0;
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         for (const auto& [opcode, payload] : handoff.nextCheckpoint->postLcTailConditions)
-                            playback.missionConditions.apply({opcode, payload});
+                            registerCityMissionCondition(*cityRender, {opcode, payload});
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->postLcConfrontation) {
                         const auto& waits = handoff.nextCheckpoint->postLcWalkWaits;
                         auto& script = cityRender->postLcWalkScript.emplace(CityScriptProgram{{{64, waits[0]}, {64, waits[1]}}});
@@ -6544,7 +6596,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->cooperNextClosing) {
                         const auto& route = *handoff.nextCheckpoint;
                         completeOpeningMission(*cityRender, 4, *route.cooperNextTitle);
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         if (route.brawlUnlockedScript == windowsPostBrawlCheckpointScript) {
                             activatePostLcCheckpoint(*cityRender);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostBrawlCheckpointScript);
@@ -6598,7 +6650,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.nextMissionVehicleActive = true;
                         playback.nextMissionVehicleAcquired = false;
                         playback.postLcVehicleActive = true;
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         CityScriptProgram program(1);
                         for (const auto& [opcode, payload] : route.vanAcquisitionCommands)
                             program.front().push_back({opcode, payload});
@@ -6619,7 +6671,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const bool first = &scene == &route.script20Arrival;
                         if (first) {
                             playback.locoOpponents.clear();
-                            playback.missionConditions.clear();
+                            clearCityMissionConditions(*cityRender);
                         }
                         playback.locoLockTarget.reset();
                         CityScriptProgram program(1);
@@ -6680,7 +6732,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->script36SecondFight = second;
                         if (!second) {
                             playback.locoOpponents.clear();
-                            playback.missionConditions.clear();
+                            clearCityMissionConditions(*cityRender);
                         }
                         playback.locoLockTarget.reset();
                         for (auto placement : scene.placements) {
@@ -6718,7 +6770,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->script36PickupScript.emplace(std::move(program)).unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script36Closing) {
                         const auto& route = *handoff.nextCheckpoint;
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         playback.locoOpponents.clear();
                         playback.locoLockTarget.reset();
                         playback.vehicle.reset();
@@ -6810,7 +6862,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                           &scene == &handoff.nextCheckpoint->script33Intro)) {
                         const auto& route = *handoff.nextCheckpoint;
                         playback.nextMissionVehicleAcquired = false;
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         CityScriptProgram program(1);
                         const auto& commands = &scene == &route.script33Intro ? route.script33DriveCommands :
                             &scene == &route.script20Intro ? route.script20DriveCommands : route.script19DriveCommands;
@@ -6860,7 +6912,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->vanPoliceWaitScript.emplace(CityScriptProgram{{{57, route.vanPoliceWait}}}).unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanHandshake) {
                         const auto& route = *handoff.nextCheckpoint;
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         CityScriptProgram program(1);
                         for (const auto& [opcode, payload] : route.vanHandshakeCommands)
                             program.front().push_back({opcode, payload});
@@ -6929,8 +6981,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                             CityCameraWorld::vehicle, 0.0f, 0);
                         playback.locoOpponents.clear();
                         playback.locoLockTarget.reset();
-                        playback.missionConditions.clear();
-                        playback.missionConditions.apply({70, route.elToroCooperProtection});
+                        clearCityMissionConditions(*cityRender);
+                        registerCityMissionCondition(*cityRender, {70, route.elToroCooperProtection});
                         cityRender->elToroDriveScript.emplace(CityScriptProgram{{{105, route.elToroDriveWait}}}).unlock(0, 0, 0);
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->elToroIntro) {
                         const auto& wait = handoff.nextCheckpoint->elToroDestinationWait;
@@ -6986,7 +7038,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             secondFight ? &route.elToroDeparture :
                             basketball ? &route.basketballClosing : &route.cooperNextClosing;
                     } else if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->cooperNextIntro) {
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         playback.nextMissionVehicleAcquired = false;
                         CityScriptProgram program(1);
                         for (const auto& [opcode, payload] : handoff.nextCheckpoint->cooperNextDriveCommands)
@@ -7076,7 +7128,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         actor.pose.clipTimeMs = time;
                     }
                     RetailMissionHooks fight;
-                    fight.conditions = &playback.missionConditions;
+                    bindMissionLifecycle(*cityRender, fight); // OG-149: the Mission owns the conditions at this site too
                     fight.actorAttack = [&](const CityActorAttack& attack) {
                         playback.locoOpponents.at(attack.attacker).rangedTarget = attack.target;
                     };
@@ -7215,7 +7267,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         return found->second;
                     };
                     RetailMissionHooks fight;
-                    fight.conditions = &playback.missionConditions;
+                    bindMissionLifecycle(*cityRender, fight); // OG-149: the Mission owns the conditions at this site too
                     fight.tutorialsEnabled = [] { return true; };
                     fight.showTutorial = [&](const CityScriptTutorial&) { cityRender->basketballTutorialVisible = true; };
                     fight.setFightSide = [&](std::string_view name, bool friendly) {
@@ -7494,7 +7546,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 const bool payphoneActive = playback.payphoneActive;
                 const bool payphoneReached = playback.payphoneReached;
-                playback.advancePayphone(cityRender->opening, delta);
+                bindCityMission(*cityRender);
+                playback.advancePayphone(cityRender->opening, delta, cityRender->mission, *cityRender->missionHost);
                 const bool nowOccupied = playback.vehicle && playback.vehicle->occupied;
                 if (cityRender->repairShop == RepairShop::approach || cityRender->repairShop == RepairShop::entrance) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
@@ -7551,7 +7604,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.scriptedVehicleExit = true;
                             cityRender->pendingHummerCinematic = &route.elToroClosing;
                         } else if (delivering) {
-                            playback.missionConditions.clear();
+                            clearCityMissionConditions(*cityRender);
                             playback.vehicle->speed = 0;
                             cityRender->activeMissionCinematic = &route.deliveryClosing;
                             cityRender->postFightCinematic.emplace();
@@ -7644,7 +7697,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     };
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
                     RetailMissionHooks mission;
-                    mission.conditions = &playback.missionConditions;
+                    bindMissionLifecycle(*cityRender, mission); // OG-149: the Mission owns the conditions at this site too
                     mission.actorGetOut = [&](std::string_view name) {
                         if (name == "aVan_00" && nowOccupied) playback.scriptedVehicleExit = true;
                     };
@@ -7671,7 +7724,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         } else if (reentry) {
                             playback.vehicle->speed = 0;
                             if (cityRender->vanDriveLeg == 3) {
-                                playback.missionConditions.clear();
+                                clearCityMissionConditions(*cityRender);
                                 cityRender->pendingHummerCinematic = &route.vanClosing;
                             } else {
                                 cityRender->activeMissionCinematic = &route.vanReentryBriefing;
@@ -7718,7 +7771,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         else cityRender->missionCarDriveMarker.reset();
                     };
                     RetailMissionHooks mission;
-                    mission.conditions = &playback.missionConditions;
+                    bindMissionLifecycle(*cityRender, mission); // OG-149: the Mission owns the conditions at this site too
                     mission.showObjective = [&](uint32_t) { cityRender->missionCarDriveObjectiveActive = true; };
                     auto& script = *cityRender->missionCarDriveScript;
                     bindRetailScriptWorld(*cityRender, travel);
@@ -7743,7 +7796,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (name == route.postBasketballVehicle) playback.nextMissionVehicleAcquired = !tracked;
                     };
                     RetailMissionHooks mission;
-                    mission.conditions = &playback.missionConditions;
+                    bindMissionLifecycle(*cityRender, mission); // OG-149: the Mission owns the conditions at this site too
                     auto& script = *cityRender->postBasketballVehicleScript;
                     bindRetailScriptWorld(*cityRender, travel);
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {},
@@ -7796,7 +7849,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->postLcWalkScript.reset();
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         cityRender->activeMissionCinematic = releasedCheckpoint == 1 ? &route.postLcPhone : &route.postLcFightIntro;
                         cityRender->postFightCinematic.emplace();
                     }
@@ -7821,7 +7874,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     };
                     auto& script = *cityRender->hummerRouteScript;
                     RetailMissionHooks tutorials;
-                    tutorials.conditions = &playback.missionConditions;
+                    bindMissionLifecycle(*cityRender, tutorials); // OG-149: the Mission owns the conditions at this site too
                     tutorials.tutorialsEnabled = [] { return true; };
                     tutorials.blockingTutorial = [&](const CityScriptTutorial&) {
                         const bool dismissed = cityRender->hummerTutorialVisible && (pressed || interact || skip);
@@ -7890,26 +7943,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!playback.missionFailure && playback.player) {
                     time = std::min(time + (postFight ? 0 : delta), double(tail.durationMs));
                     if (time >= tail.durationMs) {
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         cityRender->spyGauge.reset();
                         cityRender->postLcTailMs.reset();
                         cityRender->postLcAmbushFinished = false;
                         cityRender->activeMissionCinematic = &route.postLcConfrontation;
                         cityRender->postFightCinematic.emplace();
-                    } else {
-                        const auto lookup = [&](std::string_view actor) -> std::optional<RetailMissionTargetState> {
-                            const auto position = cityTailingActorPosition(tail, actor, cityRender->terrain, time);
-                            if (position) return RetailMissionTargetState{*position};
-                            return std::nullopt;
-                        };
-                        const auto result = playback.missionConditions.update(static_cast<int32_t>(delta), false,
-                                                                               playback.player->position, lookup);
-                        cityRender->spyGauge = result.spyGauge;
-                        playback.missionFailure = result.failureCause;
-                        if (playback.missionFailure) ++playback.missionFailureCount;
                     }
+                    // OG-149: the tail's StayBetween is evaluated by Mission::update state 4
+                    // (cityMissionConditionFrame tracks the tailing actors at postLcTailMs) and its
+                    // gauge is presented by Mission::draw's condition loop (presentCity).
                 }
-            } else playback.updateMission(cityRender->opening, delta);
+            } else playback.updateMission(cityRender->opening, delta, cityRender->mission);
+            // OG-149: a Mission::fail this frame (failures + 1) that no production failure source
+            // reported is Mission::update's failing condition (lastFailureCause = cause()) or a
+            // script's MissionFail; the production failure screen presents it with failureCause.
+            const bool missionFailedItself =
+                playback.presentMissionFailure(cityRender->mission, cityRender->missionFailuresPresented);
             if (!postFight && playback.script33Race && !playback.script33Race->finished && !playback.missionFailure) {
                 auto& race = *playback.script33Race;
                 const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
@@ -7920,7 +7970,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (race.rank == 1) {
                         playback.scriptedVehicleExit = car && car->occupied;
                         if (playback.vehicle) playback.vehicle->speed = 0;
-                        playback.missionConditions.clear();
+                        clearCityMissionConditions(*cityRender);
                         cityRender->pendingHummerCinematic = &route.script33Closing;
                     } else {
                         playback.missionFailure = -1;
@@ -7981,10 +8031,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->playerDeathFailure = true;
             }
             if (!missionAlreadyFailed && playback.missionFailure) {
-                // OG-147: a failed condition or a lost race fails the running Mission (Mission::fail
-                // 0x335d8d: state 4 -> 6, failures + 1), which the next ScriptManager::update turns
-                // into the s_failure 1 path. A death takes the s_failure 5 path instead.
-                if (!cityRender->playerDeathFailure && cityRender->missionHost)
+                // OG-147: a lost race fails the running Mission (Mission::fail 0x335d8d: state 4 -> 6,
+                // failures + 1), which the next ScriptManager::update turns into the s_failure 1 path.
+                // A death takes the s_failure 5 path instead. OG-149: a failing condition already ran
+                // Mission::fail inside Mission::update (missionFailedItself).
+                if (!cityRender->playerDeathFailure && !missionFailedItself && cityRender->missionHost)
                     cityRender->mission.fail(*cityRender->missionHost);
                 if (cityRender->radio) cityRender->radio->stop();
                 try {

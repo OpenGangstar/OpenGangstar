@@ -39,6 +39,83 @@ void require(bool condition, const char* message)
     if (!condition) throw std::runtime_error(message);
 }
 
+// OG-149: the one Mission over a playback's condition list, bound as production binds it
+// (CityRender::mission with CityMissionHost's RetailMissionConditionSlots and the frame tail's
+// CityPlayback::presentMissionFailure). Callees outside the conditions change nothing here.
+class PlaybackMission final : public RetailMissionHost {
+public:
+    PlaybackMission(CityPlayback& playback, const CityOpening& opening)
+        : playback(playback), opening(opening), slots(playback.missionConditions), mission(text)
+    {
+        mission.load({{-1, 0, -1, {}, 0, 0, "intro", -1, 0}});
+    }
+    // Mission::start(0, 0), then Mission::update until state 4 (the conditions are evaluated there).
+    void play()
+    {
+        require(mission.start(*this, 0, 0), "Mission::start rejected the playback test record.");
+        for (int step = 0; step < 100 && mission.getState() != 4; ++step) mission.update(*this, 100);
+        require(mission.getState() == 4, "The playback test mission did not reach state 4.");
+    }
+    // GSFailure's retry: ScriptManager's s_failure path runs Mission::idle, and the rewound script's
+    // MissionStart plays the mission again.
+    void retry()
+    {
+        mission.idle(*this);
+        play();
+    }
+    // One retail game update (Mission::update), then the frame tail's failure presentation.
+    void update(int32_t elapsed)
+    {
+        mission.update(*this, elapsed);
+        playback.presentMissionFailure(mission, presented);
+    }
+
+    void clearInCutscene() override {}
+    void sampleAndSave() override {}
+    void setText(int32_t, int32_t) override {}
+    void setTouchScreenInputs(bool) override {}
+    void loadIntroSprite(const std::string&) override {}
+    void setIntroAnimation(int32_t) override {}
+    void restartIntroAnimation() override {}
+    int32_t introAnimation() override { return -1; }
+    bool introAnimationOver() override { return true; }
+    void updateIntroAnimation(int32_t) override {}
+    void drawIntroAnimation() override {}
+    void soundStop(int32_t) override {}
+    void playPriorityAudio(int32_t) override {}
+    void playSound(int32_t, bool) override {}
+    bool hudVisible() override { return false; }
+    void hideHud() override {}
+    void showHud() override {}
+    void resetWantedLevel() override {}
+    bool screenPressed() override { return false; }
+    bool blockingCommandsSkipped() override { return false; }
+    bool inCinematic() override { return false; }
+    void unloadAllSounds() override {}
+    void clearPhotoTargets() override {}
+    void addCash(int32_t, int32_t) override {}
+    void recordMissionCash(int32_t) override {}
+    void recordMissionEnded() override {}
+    int32_t ambientSound() override { return 101; }
+    bool evaluateCondition(int32_t index, int32_t elapsed) override
+    {
+        slots.setFrame(playback.missionConditionFrame(opening));
+        return slots.evaluate(index, elapsed);
+    }
+    int32_t conditionCause(int32_t index) override { return slots.cause(index); }
+    void drawCondition(int32_t index) override { slots.draw(index); }
+    void deleteCondition(int32_t index) override { slots.remove(index); }
+    std::array<int32_t, 2> screenDimensions() override { return {480, 320}; }
+    void drawRectangle(uint8_t, int32_t, int32_t) override {}
+
+    CityPlayback& playback;
+    const CityOpening& opening;
+    RetailMissionConditionSlots slots;
+    RetailMissionTextState text;
+    RetailMission mission;
+    int32_t presented = 0;
+};
+
 // OG-115 script checks: RetailScriptExecution delegates to the Script VM. Fixtures build the
 // payloads and the retail level facts (category/metatype/checkpoint data) the VM reads.
 std::vector<uint8_t> scriptWord(int32_t value)
@@ -2348,12 +2425,16 @@ void poseRetailDoor(const std::filesystem::path& root)
             actor.vehicleMaxHealth == 500 && actor.vehicleDamageEnabled,
             "Opening vehicle protection or retail health did not resolve.");
     CityPlayback protectedCar;
+    PlaybackMission protectedMission(protectedCar, opening);
+    protectedMission.play();
     protectedCar.elapsedMs = opening.vehicleProtection->startMs - 1;
-    protectedCar.updateMission(opening, 16);
-    require(!protectedCar.protectionRegistered, "Vehicle protection was registered before its command.");
+    protectedCar.updateMission(opening, 16, protectedMission.mission);
+    require(!protectedCar.protectionRegistered && protectedMission.mission.registeredConditions() == 0,
+            "Vehicle protection was registered before its command.");
     ++protectedCar.elapsedMs;
-    protectedCar.updateMission(opening, 16);
-    require(protectedCar.protectionRegistered && !protectedCar.missionFailure,
+    protectedCar.updateMission(opening, 16, protectedMission.mission);
+    require(protectedCar.protectionRegistered && !protectedCar.missionFailure &&
+                protectedMission.mission.registeredConditions() == 1 && protectedCar.missionConditions.size() == 1,
             "Vehicle protection did not register against the placed Lincoln.");
     protectedCar.vehicle = CityVehiclePose{actor.position, actor.rotationDegrees[2]};
     auto& protectedPose = *protectedCar.vehicle;
@@ -2376,20 +2457,29 @@ void poseRetailDoor(const std::filesystem::path& root)
     protectedPose.steering = 25;
     protectedPose.applyDamage(499);
     protectedCar.elapsedMs = std::max(protectedCar.elapsedMs, followReadyMs);
-    protectedCar.updateMission(opening, 4999);
+    protectedCar.updateMission(opening, 4999, protectedMission.mission);
+    protectedMission.update(16);
     require(protectedPose.health == 0 && protectedPose.damageEffect() == DamageEffect::fire &&
             !protectedPose.exploded && !protectedCar.missionFailure,
             "Protected vehicle failed before its explosion event.");
-    protectedCar.updateMission(opening, 1);
-    require(protectedPose.exploded && protectedCar.missionFailure == opening.vehicleProtection->failureCause,
-            "Protected vehicle explosion did not report the retail failure cause.");
+    protectedCar.updateMission(opening, 1, protectedMission.mission);
+    require(protectedPose.exploded && !protectedCar.missionFailure,
+            "The vehicle explosion failed the mission outside Mission::update.");
+    protectedMission.update(16);
+    require(protectedPose.exploded && protectedCar.missionFailure == opening.vehicleProtection->failureCause &&
+                protectedMission.mission.getState() == 6 &&
+                protectedMission.mission.failureCause() == opening.vehicleProtection->failureCause &&
+                protectedMission.mission.failureCount() == 1 && protectedMission.mission.registeredConditions() == 0 &&
+                protectedCar.missionConditions.size() == 0,
+            "Protected vehicle explosion did not fail Mission::update with the retail failure cause.");
     require(protectedPose.speed == 0 && protectedPose.steering == 0 &&
             protectedPose.damageEffect() == DamageEffect::none,
             "Exploded vehicle did not stop.");
     require(protectedCar.cameraShakeTimer == 1000,
             "Vehicle explosion did not start the camera shake.");
     protectedCar.cameraShakeTimer = 983;
-    protectedCar.updateMission(opening, 16);
+    protectedCar.updateMission(opening, 16, protectedMission.mission);
+    protectedMission.update(16);
     require(protectedCar.cameraShakeTimer == 983,
             "An exploded vehicle restarted the camera shake.");
     require(protectedCar.missionFailureCount == 1, "Latched mission failure was counted more than once.");
@@ -2398,22 +2488,26 @@ void poseRetailDoor(const std::filesystem::path& root)
             "Opening protection did not select its retail title and empty reason.");
     require(opening.vehicleProtection->failurePrompt == "Touch the screen to continue",
             "Opening failure selected the wrong retail input prompt.");
-    require(!protectedCar.acknowledgeFailure(opening, 999, true, true) &&
-            !protectedCar.acknowledgeFailure(opening, 1, true, false) &&
-            !protectedCar.acknowledgeFailure(opening, 1, false, true),
+    require(!protectedCar.acknowledgeFailure(opening, 999, true, true, protectedMission.mission, protectedMission) &&
+            !protectedCar.acknowledgeFailure(opening, 1, true, false, protectedMission.mission, protectedMission) &&
+            !protectedCar.acknowledgeFailure(opening, 1, false, true, protectedMission.mission, protectedMission),
             "Opening failure accepted input before both gates or without a press.");
-    require(protectedCar.acknowledgeFailure(opening, 0, true, true) &&
+    require(protectedCar.acknowledgeFailure(opening, 0, true, true, protectedMission.mission, protectedMission) &&
             protectedCar.elapsedMs == opening.handoffMs && !protectedCar.vehicle &&
             !protectedCar.protectionRegistered && !protectedCar.missionFailure,
             "Opening retry did not restore the authored script handoff.");
+    protectedMission.retry();
     protectedCar.elapsedMs = opening.vehicleProtection->startMs;
-    protectedCar.updateMission(opening, 16);
-    require(protectedCar.protectionRegistered && !protectedCar.missionFailure,
+    protectedCar.updateMission(opening, 16, protectedMission.mission);
+    require(protectedCar.protectionRegistered && !protectedCar.missionFailure &&
+                protectedMission.mission.registeredConditions() == 1,
             "Opening retry reused the failed car's state.");
     require(protectedCar.missionFailureCount == 1, "Opening retry lost the mission failure count.");
     protectedCar.vehicle = CityVehiclePose{actor.position, actor.rotationDegrees[2]};
-    protectedCar.updateMission(opening, 5000);
-    require(protectedCar.missionFailureCount == 2, "Second mission failure did not increment the failure count.");
+    protectedCar.updateMission(opening, 5000, protectedMission.mission);
+    protectedMission.update(16);
+    require(protectedCar.missionFailureCount == 2 && protectedMission.mission.failureCount() == 2,
+            "Second mission failure did not increment the failure count.");
 
     require(opening.payphone && opening.payphone->clearConditionsOnDeparture,
             "Opening route lost its MissionClearConditions command.");
@@ -2422,8 +2516,10 @@ void poseRetailDoor(const std::filesystem::path& root)
             payphoneTutorial.text == "GO TO THE HOTSPOT INDICATED ON THE MINI-MAP",
             "Payphone checkpoint lost its retail tutorial title or objective after WaitEscape.");
     CityPlayback departing;
+    PlaybackMission departingMission(departing, opening);
+    departingMission.play();
     departing.elapsedMs = opening.vehicleProtection->startMs;
-    departing.updateMission(opening, 0);
+    departing.updateMission(opening, 0, departingMission.mission);
     require(departing.protectionRegistered, "Departure fixture did not activate protection.");
     departing.enteredVehicle = true;
     const auto& route = *opening.payphone;
@@ -2885,13 +2981,18 @@ void poseRetailDoor(const std::filesystem::path& root)
                     "Hummer did not drive using the decoded tuning.");
             driver.nextMissionVehicleActive = true;
             driver.nextMissionVehicleAcquired = true;
-            driver.missionConditions.apply({70, hummerRoute.vehicleProtectionCommand});
+            PlaybackMission driverMission(driver, world);
+            driverMission.play();
+            require(retailMissionRegisterCondition(driverMission.mission, driver.missionConditions,
+                                                   {70, hummerRoute.vehicleProtectionCommand}),
+                    "The Hummer ProtectCar did not take a Mission slot.");
             driver.vehicle->health = 0;
             driver.vehicle->exploded = true;
-            driver.updateMission(world, 16);
+            driver.updateMission(world, 16, driverMission.mission);
+            driverMission.update(16);
             require(driver.missionFailure == -1 && driver.missionFailureCount == 1,
                     "Live Hummer state did not trigger ProtectCar.");
-            require(driver.acknowledgeFailure(world, 1000, true, true) &&
+            require(driver.acknowledgeFailure(world, 1000, true, true, driverMission.mission, driverMission) &&
                     driver.nextMissionVehicleActive && !driver.nextMissionVehicleAcquired && !driver.vehicle &&
                     !driver.missionFailure && driver.missionFailureCount == 1,
                     "Retry did not retain the active Hummer mission and reset the route.");
@@ -3023,21 +3124,23 @@ void poseRetailDoor(const std::filesystem::path& root)
     auto outside = route.departure;
     outside[2] += route.departureRadius - 1;
     departing.player = CityPlayerPose{outside, 0};
-    departing.advancePayphone(opening, route.departureDelayMs);
+    departing.advancePayphone(opening, route.departureDelayMs, departingMission.mission, departingMission);
     require(!departing.payphoneActive, "WaitEscape advanced below its authored distance.");
     departing.player->position[2] += 1;
-    departing.advancePayphone(opening, 0);
+    departing.advancePayphone(opening, 0, departingMission.mission, departingMission);
     departing.vehicle = CityVehiclePose{actor.position, actor.rotationDegrees[2]};
     departing.vehicle->exploded = true;
-    departing.updateMission(opening, 0);
-    require(departing.payphoneActive && !departing.missionFailure,
+    departing.updateMission(opening, 0, departingMission.mission);
+    departingMission.update(16);
+    require(departing.payphoneActive && !departing.missionFailure &&
+                departingMission.mission.registeredConditions() == 0 && departing.missionConditions.size() == 0,
             "Opening still failed on vehicle destruction after clearing conditions.");
     departing.player->position = route.destination.position;
     departing.player->position[2] += route.destination.radius;
-    departing.advancePayphone(opening, 0);
+    departing.advancePayphone(opening, 0, departingMission.mission, departingMission);
     require(!departing.payphoneReached, "Checkpoint accepted the exact radius boundary.");
     departing.player->position[2] -= 1;
-    departing.advancePayphone(opening, 0);
+    departing.advancePayphone(opening, 0, departingMission.mission, departingMission);
     require(departing.payphoneReached, "Checkpoint did not accept a position inside its radius.");
 
     const auto failure = rasterRetailSpriteAnimation(assets, "cinematics_hud.bsprite", "FAILED", 480, 320);
@@ -3522,7 +3625,8 @@ void verifyDoorSounds()
     route.destination.position = playback.vehicle->position;
     route.destination.radius = 200;
     playback.vehicle->speed = 500;
-    playback.advancePayphone(world, 0);
+    PlaybackMission payphoneMission(playback, world);
+    playback.advancePayphone(world, 0, payphoneMission.mission, payphoneMission);
     require(playback.payphoneReached && playback.scriptedVehicleExit,
             "Payphone checkpoint did not request the scripted vehicle exit.");
     check(0, false, true, false);

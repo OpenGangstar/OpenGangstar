@@ -4,6 +4,7 @@
 #include "city_particles.h"
 #include "retail_camera.h"
 #include "retail_mission.h"
+#include "retail_mission_lifecycle.h"
 
 #include <array>
 #include <cstddef>
@@ -435,7 +436,10 @@ struct CityPlayback {
     uint32_t drivenKilometers = 0;
     double failureElapsedMs = 0;
 
-    bool acknowledgeFailure(const CityOpening& opening, double deltaMs, bool pressed, bool animationFinished);
+    // OG-149: `mission`/`missionHost` are the one Mission whose conditions are missionConditions
+    // (retailMissionClearConditions is the only clear).
+    bool acknowledgeFailure(const CityOpening& opening, double deltaMs, bool pressed, bool animationFinished,
+                            RetailMission& mission, RetailMissionHost& missionHost);
     void advance(const CityOpening& opening, double deltaMs, bool pressed);
     void advance(const std::vector<CityDialogue>& dialogue, uint32_t durationMs, double deltaMs, bool pressed);
     // `forward`: PlayerTest::move's horizontal basis, player - CameraManager::getPosition()
@@ -450,7 +454,8 @@ struct CityPlayback {
                          std::array<float, 2> input, double deltaMs, bool interact);
     bool spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
                       std::array<float, 3> position, float yaw);
-    void advancePayphone(const CityOpening& opening, double deltaMs);
+    void advancePayphone(const CityOpening& opening, double deltaMs, RetailMission& mission,
+                         RetailMissionHost& missionHost);
     void spawnFightOpponent(const CityOpening& opening, const CityTerrain& terrain,
                             const CityCinematicPlacement& placement, bool attacking);
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,
@@ -459,7 +464,20 @@ struct CityPlayback {
     void pursuePayphoneTarget(const CityOpening& opening, const CityTerrain& terrain, double deltaMs);
     void punchPayphoneOpponent(const CityOpening& opening, const CityTerrain& terrain,
                                double deltaMs, bool pressed, bool locked);
-    void updateMission(const CityOpening& opening, double deltaMs);
+    // The vehicle explosion and the opening's ProtectCar registration (Mission::registerCondition
+    // through retailMissionRegisterCondition). The conditions are evaluated by Mission::update
+    // state 4 only (OG-149), over missionConditionFrame.
+    void updateMission(const CityOpening& opening, double deltaMs, RetailMission& mission);
+    // RetailMissionConditionSlots::Frame over this playback: the world values the opening's
+    // condition objects read (dialogue as the cinematic flag, the player or opening-vehicle
+    // position, fight NPCs and the opening vehicle as targets). The target lookup reads the
+    // playback when it is called.
+    RetailMissionConditionSlots::Frame missionConditionFrame(const CityOpening& opening) const;
+    // A Mission::fail since `presentedFailures` (Mission::failureCount) that no production failure
+    // source reported: Mission::update's failing condition (failureCause = the condition's cause)
+    // or a script's MissionFail. It becomes missionFailure = Mission::failureCause. Returns true
+    // when it did; `presentedFailures` becomes the Mission's count.
+    bool presentMissionFailure(const RetailMission& mission, int32_t& presentedFailures);
     std::optional<float> payphoneBearing(const CityOpening& opening) const;
     std::optional<std::array<float, 3>> vehicleObjectivePosition(const CityOpening& opening) const;
 };

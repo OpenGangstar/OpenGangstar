@@ -2151,36 +2151,52 @@ CityVehiclePose::DamageEffect CityVehiclePose::damageEffect() const
     return static_cast<double>(ratio) < 0.3 ? DamageEffect::smoke : DamageEffect::none;
 }
 
-void CityPlayback::updateMission(const CityOpening& opening, double deltaMs)
+void CityPlayback::updateMission(const CityOpening& opening, double deltaMs, RetailMission& mission)
 {
     const bool alreadyExploded = vehicle && vehicle->exploded;
     if (vehicle) vehicle->updateExplosion(deltaMs);
     // Explosion::drawExplosion sets Explosion::s_cameraShakeTimer to 1000; CameraManager::update
     // decays it (cityCameraUpdate).
     if (vehicle && vehicle->exploded && !alreadyExploded) cameraShakeTimer = 1000;
-    if (missionFailure || !opening.vehicleActor) return;
-    const auto& actor = opening.actors.at(*opening.vehicleActor);
-    if (!nextMissionVehicleActive) {
-        if (!opening.vehicleProtection || elapsedMs < opening.vehicleProtection->startMs) return;
-        const auto& protection = *opening.vehicleProtection;
-        if (!protectionRegistered && !(payphoneActive && opening.payphone && opening.payphone->clearConditionsOnDeparture)) {
-            missionConditions.add(RetailProtectionTarget::vehicle, protection.target, protection.failureCause);
-            protectionRegistered = true;
-        }
+    if (missionFailure || !opening.vehicleActor || nextMissionVehicleActive) return;
+    if (!opening.vehicleProtection || elapsedMs < opening.vehicleProtection->startMs) return;
+    const auto& protection = *opening.vehicleProtection;
+    if (!protectionRegistered && !(payphoneActive && opening.payphone && opening.payphone->clearConditionsOnDeparture)) {
+        // OG-149: the script's ProtectCar is ScriptManager::missionRegisterCondition 0x33e869.
+        retailMissionRegisterCondition(mission, missionConditions, RetailProtectionTarget::vehicle, protection.target,
+                                       protection.failureCause);
+        protectionRegistered = true;
     }
-    const auto lookup = [&](std::string_view name) -> std::optional<RetailMissionTargetState> {
+}
+
+bool CityPlayback::presentMissionFailure(const RetailMission& mission, int32_t& presentedFailures)
+{
+    const bool failedItself = mission.failureCount() > presentedFailures && !missionFailure;
+    if (failedItself) {
+        missionFailure = mission.failureCause();
+        ++missionFailureCount;
+    }
+    presentedFailures = mission.failureCount();
+    return failedItself;
+}
+
+RetailMissionConditionSlots::Frame CityPlayback::missionConditionFrame(const CityOpening& opening) const
+{
+    const CityActor* actor = opening.vehicleActor ? &opening.actors.at(*opening.vehicleActor) : nullptr;
+    if (!player && !actor)
+        throw std::logic_error("Mission conditions are evaluated without a player or the opening vehicle.");
+    RetailMissionConditionSlots::Frame frame;
+    frame.cinematic = activeDialogue.has_value();
+    frame.playerPosition = player ? player->position : actor->position;
+    frame.findTarget = [this, actor](std::string_view name) -> std::optional<RetailMissionTargetState> {
         const auto npc = locoOpponents.find(name);
         if (npc != locoOpponents.end())
             return RetailMissionTargetState{npc->second.pose.position, npc->second.health <= 0};
-        if (name != actor.name) return std::nullopt;
-        return RetailMissionTargetState{vehicle ? vehicle->position : actor.position,
-            (vehicle ? vehicle->health : actor.vehicleHealth.value_or(0)) <= 0, vehicle && vehicle->exploded};
+        if (!actor || name != actor->name) return std::nullopt;
+        return RetailMissionTargetState{vehicle ? vehicle->position : actor->position,
+            (vehicle ? vehicle->health : actor->vehicleHealth.value_or(0)) <= 0, vehicle && vehicle->exploded};
     };
-    const auto result = missionConditions.update(static_cast<int32_t>(std::clamp(deltaMs, 0., 1000.)),
-                                                  activeDialogue.has_value(),
-                                                  player ? player->position : actor.position, lookup);
-    missionFailure = result.failureCause;
-    if (missionFailure) ++missionFailureCount;
+    return frame;
 }
 
 static std::vector<std::optional<float>> cityVehicleWheelContacts(const CityActor& actor, const CityVehiclePose& vehicle,
@@ -2344,7 +2360,8 @@ void poseCityVehicle(const CityActor& actor, const CityVehiclePose& vehicle,
     }
 }
 
-void CityPlayback::advancePayphone(const CityOpening& opening, double deltaMs)
+void CityPlayback::advancePayphone(const CityOpening& opening, double deltaMs, RetailMission& mission,
+                                   RetailMissionHost& missionHost)
 {
     if (!opening.payphone || !enteredVehicle || !player || payphoneReached) return;
     const auto& route = *opening.payphone;
@@ -2353,7 +2370,8 @@ void CityPlayback::advancePayphone(const CityOpening& opening, double deltaMs)
     // WaitEscape compares the three-dimensional distance against the authored threshold.
     if (!payphoneActive && timeAfterEntryMs >= route.departureDelayMs &&
         retailEscapeReached({position, route.departure}, route.departureRadius)) {
-        if (route.clearConditionsOnDeparture) missionConditions.clear();
+        // MissionClearConditions: ScriptManager::missionClearConditions 0x33e855 (OG-149).
+        if (route.clearConditionsOnDeparture) retailMissionClearConditions(mission, missionHost, missionConditions);
         payphoneActive = true;
     }
     if (payphoneActive) {
@@ -2644,16 +2662,19 @@ std::optional<std::array<float, 3>> CityPlayback::vehicleObjectivePosition(const
 }
 
 bool CityPlayback::acknowledgeFailure(const CityOpening& opening, double deltaMs,
-                                      bool pressed, bool animationFinished)
+                                      bool pressed, bool animationFinished, RetailMission& mission,
+                                      RetailMissionHost& missionHost)
 {
     if (!missionFailure) return false;
     failureElapsedMs += deltaMs;
     // GSFailure holds input for one second and waits for the cinematic.
     if (!pressed || !animationFinished || failureElapsedMs < 1000) return false;
+    // OG-149: the retry deletes the failed attempt's conditions through the Mission (a no-op after
+    // Mission::fail or Mission::idle, which already deleted them).
+    retailMissionClearConditions(mission, missionHost, missionConditions);
     if (nextMissionVehicleActive) {
         missionFailure.reset();
         failureElapsedMs = 0;
-        missionConditions.clear();
         vehicle.reset();
         playerHealth = playerMaxHealth;
         nextMissionVehicleAcquired = false;

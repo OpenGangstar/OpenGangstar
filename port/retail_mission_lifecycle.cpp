@@ -51,6 +51,46 @@ void RetailMission::clearConditions(RetailMissionHost& host)
     conditionCount = 0;
 }
 
+namespace {
+void requireConditionSlots(const RetailMission& mission, const RetailMissionConditions& conditions, const char* after)
+{
+    if (static_cast<size_t>(mission.registeredConditions()) != conditions.size())
+        throw RetailMissionError(std::string("Mission holds ") + std::to_string(mission.registeredConditions()) +
+                                 " conditions but the condition list holds " + std::to_string(conditions.size()) +
+                                 " after " + after + ".");
+}
+} // namespace
+
+bool retailMissionRegisterCondition(RetailMission& mission, RetailMissionConditions& conditions,
+                                    const CityScriptCommand& command)
+{
+    requireConditionSlots(mission, conditions, "a previous condition change");
+    if (!mission.registerCondition()) return false;
+    if (command.opcode == 68 || !conditions.apply(command))
+        throw RetailMissionError("Mission::registerCondition received opcode " + std::to_string(command.opcode) +
+                                 ", which is not a mission condition.");
+    requireConditionSlots(mission, conditions, "Mission::registerCondition");
+    return true;
+}
+
+bool retailMissionRegisterCondition(RetailMission& mission, RetailMissionConditions& conditions,
+                                    RetailMissionCondition condition, std::string target, int32_t failureCause)
+{
+    requireConditionSlots(mission, conditions, "a previous condition change");
+    if (!mission.registerCondition()) return false;
+    conditions.add(std::move(condition), std::move(target), failureCause);
+    requireConditionSlots(mission, conditions, "Mission::registerCondition");
+    return true;
+}
+
+void retailMissionClearConditions(RetailMission& mission, RetailMissionHost& host,
+                                  const RetailMissionConditions& conditions)
+{
+    requireConditionSlots(mission, conditions, "a previous condition change");
+    mission.clearConditions(host);
+    requireConditionSlots(mission, conditions, "Mission::clearConditions");
+}
+
 void RetailMission::message(RetailMissionHost& host, int32_t id)
 {
     retailMissionMessage(text, id, [&] { host.playSound(224, false); });

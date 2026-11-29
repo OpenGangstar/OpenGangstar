@@ -833,8 +833,9 @@ public:
     {
         // OG-147: ScriptManager::missionClearConditions 0x0033e855 -> Mission::clearConditions
         // 0x335c65, whose deletes reach the conditions through the host (RetailMissionConditionSlots).
-        if (auto* mission = lifecycle()) return mission->clearConditions(*m().missionHost);
         if (!m().conditions) unbound("ScriptManager::missionClearConditions 0x0033e855");
+        // OG-149: with the Mission bound, retailMissionClearConditions is the one clear path.
+        if (auto* mission = lifecycle()) return retailMissionClearConditions(*mission, *m().missionHost, *m().conditions);
         m().conditions->clear();
     }
     void missionResumeFadeOut() override
@@ -853,9 +854,8 @@ public:
         if (auto* mission = lifecycle()) {
             // OG-147: ScriptManager::missionRegisterCondition 0x0033e869 -> Mission::registerCondition
             // 0x335c4d. A ninth condition is not stored (the original leaks the object), so it is
-            // not added to the list either; slot i stays list entry i.
-            if (!mission->registerCondition()) return;
-            if (!m().conditions->apply(raw())) unbound("ScriptManager::missionRegisterCondition 0x0033e869");
+            // not added to the list either; slot i stays list entry i (OG-149: retailMissionRegisterCondition).
+            retailMissionRegisterCondition(*mission, *m().conditions, raw());
             return;
         }
         if (!m().conditions->apply(raw())) unbound("ScriptManager::missionRegisterCondition 0x0033e869");

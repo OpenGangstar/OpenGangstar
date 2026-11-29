@@ -245,6 +245,21 @@ and the objective captions. Each of those is an approximation whose comparison i
 - **External component `draw2d` methods are unported.** Cash and the other `external` components
   above are this kind. `retail_sprite` keeps its current approximate users. The MiniMap is ported
   (OG-124, MINIMAP.md). VirtualButton press states (`processTouch` overrides) are not ported.
+  OG-149 read the Cash and Revive code in the disassembly:
+  - `Cash::update(double)` 0x327bbd (0x16 bytes) does no count-down. If `PlayerTest::GetPlayer()`
+    returns a player, it copies the player's cash (PlayerTest +0x1a4) into Cash +0x38, the value
+    `GetCash` returns and `draw2d` draws. Production's HUD money display reads
+    `CityPlayback::playerCash` each frame, which gives the same value.
+  - The Revive constructor 0x338e79 creates its own `Cash(huds, 0x4b, 0x4a, 0x55, 0x55, 0x49)` at
+    Revive +0x18. It never registers that Cash as an updatable component, and `Revive::update`
+    never calls `Cash::update`. The Revive's `GetCash` therefore keeps the constructor's
+    `SetCash(penalty)` value, which is what `CityReviveHost::cash()` returns. This is the
+    original's behavior, not an approximation.
+  - `Revive::draw2d` 0x338b8d (0x20 bytes) does the following in state 3 only:
+    `cashLost->Draw()`, then `cashRemaining->Draw()`, then the Cash's `draw2d` (vt+0x3c). It is
+    not ported, because `Cash::draw2d` 0x327be9 (0x144 bytes) and `Cash::drawCash` 0x327a71
+    (0x14c bytes) are not ported. Those two make video-driver material calls, PaintFrame calls and
+    frame-width calls. Production draws no Revive.
 - **Clip rectangle in the renderer.** The clip rectangle is the one `PaintModule` applies. The
   renderer's meaning of it (module-local in the existing gauge code) is not part of this proof.
 - **Fixed update rate.** The update cadence of `1000 / retailFrameRate` ms is the port's existing

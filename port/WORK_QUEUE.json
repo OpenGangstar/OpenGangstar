@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-149",
+      "assignment": "OG-153",
       "status": "IN_PROGRESS",
-      "baseline": "pending"
+      "baseline": "948a7f3"
     }
   ],
   "unavailable_worker": null,
@@ -6013,7 +6013,13 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-149/OG-149-full.patch (base e9654a6)",
+        "review": "Orchestrator 2026-11-30: clean apply; Release 100/100; Debug first link hit LNK1163 on stale city_view.obj (second occurrence; OG-154), deleted and rebuilt 100/100, 0 warnings/errors; city_collision retail pass both configs; smoke exit0, only change: nativeUnloadAllSounds removed from unbacked list.",
+        "done": "Conditions evaluated only by Mission::update (one evaluator, real conditionCount/failureCause, original timing in state 4); Mission bound at all VM sites; nativeUnloadAllSounds -> RetailAudio::stopAll (GLMediaPlayer.unloadAllSounds equivalence).",
+        "limitations": "SampleAndSave unbound: no production WeaponManager/ammo/weapon limit (OG-153), script table, tutorial/cutscene flags, context-1 armor, +0x17f; Revive lockAllWeapons/switchWeapon need WeaponManager; hideSkipButton unreachable; findScript(17/90/91) no script table (death during script 17 takes penalty path instead of state 4); Revive::draw2d/Cash draws unported; busted path needs PlayerTest +424 owner, police AI binding, script 90, GSBustedMenu; Checkpoint::enable unbound."
+      }
     },
     {
       "id": "OG-150",
@@ -6075,6 +6081,37 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-154",
+      "description": "Build infrastructure: recurring MSVC Debug LNK1163 'invalid selection for COMDAT section' on stale objects (retail_character.obj, city_view.obj) after incremental rebuilds; find root cause (incremental link / same source in several targets / pdb) and fix in CMake so one-click launcher Build is reliable.",
+      "resources": [
+        "port/CMakeLists.txt"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-153",
+      "description": "WeaponManager and Weapon game object, player weapon/ammo inventory, lock/switch, busted keep-weapons cost; save blocks 2/3/13 source/target.",
+      "resources": [
+        "port/retail_weapon.*",
+        "port/retail_weapon_manager.*",
+        "port/retail_save.* (weapon blocks)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-143",
+        "OG-127"
+      ],
+      "blockers": [],
+      "baseline": "948a7f3",
       "status": "IN_PROGRESS"
     }
   ],

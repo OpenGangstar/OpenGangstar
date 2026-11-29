@@ -190,6 +190,62 @@ void testScriptConditions()
     std::cout << "retail_mission_production: the Script VM registers and clears conditions through Mission\n";
 }
 
+// OG-149: retailMissionRegisterCondition/retailMissionClearConditions are production's one path to
+// the Mission's conditions. A registration fills the next Mission slot and the list together (a
+// ninth is dropped from both); a list changed behind the Mission's back is refused; the clear runs
+// Mission::clearConditions, whose in-order deletes empty the list.
+void testConditionOwnership()
+{
+    RetailMissionConditions conditions;
+    RetailMissionConditionSlots slots(conditions);
+    SlotHost host(slots);
+    RetailMissionTextState textState;
+    RetailMission mission(textState);
+    mission.load(records);
+    for (int i = 0; i < 8; ++i)
+        require(retailMissionRegisterCondition(mission, conditions, RetailBeQuick(1000 + i), {}, i),
+                "a registration below the cap was refused");
+    require(!retailMissionRegisterCondition(mission, conditions, {73, word(5000)}),
+            "the ninth registration took a Mission slot");
+    require(mission.registeredConditions() == 8 && conditions.size() == 8,
+            "the Mission count and the list differ after the cap");
+    retailMissionClearConditions(mission, host, conditions);
+    require(host.deleted == std::vector<int32_t>{0, 1, 2, 3, 4, 5, 6, 7} && conditions.size() == 0 &&
+                mission.registeredConditions() == 0,
+            "the clear did not run Mission::clearConditions over every slot");
+
+    bool threw = false;
+    try {
+        retailMissionRegisterCondition(mission, conditions, {70, {}});
+    } catch (const RetailMissionError&) {
+        threw = true;
+    } catch (const std::exception&) {
+        threw = true; // the ProtectCar payload decode refuses the empty payload
+    }
+    require(threw && mission.registeredConditions() <= 1, "an undecodable registration was accepted");
+    // A list entry the Mission never registered.
+    RetailMissionConditions orphaned;
+    RetailMissionConditionSlots orphanSlots(orphaned);
+    SlotHost orphanHost(orphanSlots);
+    RetailMission fresh(textState);
+    orphaned.add(RetailBeQuick(10));
+    threw = false;
+    try {
+        retailMissionClearConditions(fresh, orphanHost, orphaned);
+    } catch (const RetailMissionError&) {
+        threw = true;
+    }
+    require(threw, "a condition outside Mission +0xc4 was accepted");
+    threw = false;
+    try {
+        retailMissionRegisterCondition(fresh, orphaned, RetailBeQuick(20), {}, -1);
+    } catch (const RetailMissionError&) {
+        threw = true;
+    }
+    require(threw && fresh.registeredConditions() == 0, "a registration over a stray condition was accepted");
+    std::cout << "retail_mission_production: conditions enter and leave only through the Mission\n";
+}
+
 // The retail game update: elapsed values are whole milliseconds whose sum is the time consumed.
 void testClock()
 {
@@ -412,6 +468,7 @@ int main(int argc, char** argv)
     try {
         testConditionSlots();
         testScriptConditions();
+        testConditionOwnership();
         testClock();
         testManager();
         for (int i = 1; i + 1 < argc; ++i)

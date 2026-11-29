@@ -318,6 +318,13 @@ pieces are in `retail_mission_production.h/.cpp`, which
     never enters it. Production has no PlayerTest +424 (arrest), so
     `playerUnknown424` is false. `keepWeaponsCost`, `richAsCroesus` and
     `pushBustedMenu` throw "unbound host", because GSBustedMenu is unported.
+    OG-149 checked for a producer and found none. The OG-143 `retailNpcArrest`
+    (`NPC::_arrest` 0x2fd6c1) is the only writer of +424, through
+    `RetailNpcCombatHost::setPlayerUnknown424`. It is reached only from
+    `RetailAiNpcBinding::arrest`, which the ported NPC::Update calls. Production
+    instantiates neither `RetailAiNpcBinding` nor `RetailNpcCombatBinding`: its
+    NPCs are the native `CityFightOpponent`s, and they have no police AI. See
+    "Still unbacked" for what the busted path needs.
 - **Checkpoint markers.** `CityRender::checkpointMarkers` holds one
   `RetailCheckpoint` per marker mesh.
   - presentCity builds each marker's enable condition (the draw condition of
@@ -331,6 +338,66 @@ pieces are in `retail_mission_production.h/.cpp`, which
 - **Condition adapter.** `RetailMissionConditionSlots` (see "Composition")
   answers Mission's per-slot `evaluateCondition`, `conditionCause`,
   `drawCondition` and `deleteCondition`.
+- **Condition ownership (OG-149).** Mission::update in state 4 is the only
+  evaluator of production conditions. `CityPlayback::missionConditions` holds
+  the condition objects of Mission +0xc4, and `Mission::conditionCount` is
+  their count.
+  - Registrations go through `retailMissionRegisterCondition`
+    (retail_mission_lifecycle.h), which is ScriptManager::missionRegisterCondition
+    0x33e869: first Mission::registerCondition, then the list. The registering
+    sites are:
+    - the Script VM, at every site;
+    - the opening ProtectCar (`CityPlayback::updateMission`);
+    - the post-LC tail conditions and the El Toro ProtectNPC
+      (`registerCityMissionCondition`).
+  - Deletions go through `retailMissionClearConditions`, which is
+    Mission::clearConditions, or through Mission::fail, end and idle. The
+    deleting sites are:
+    - the Script VM's MissionClearConditions;
+    - the payphone route's MissionClearConditions;
+    - the failure retry (`acknowledgeFailure`);
+    - the 20 route resets (`clearCityMissionConditions`).
+  - Both helpers throw `RetailMissionError` if the Mission count and the list
+    ever disagree. No production site edits the list directly.
+  - `bindMissionLifecycle` binds `mission`, `missionHost` and `conditions`
+    together. The six Script VM sites that bound only `conditions` now bind
+    the Mission as well:
+    - the van protection fight;
+    - the tagged fight;
+    - the van acquisition, re-entry and handshake;
+    - the mission car drive;
+    - the post-basketball vehicle;
+    - the Hummer route tutorials.
+  - Before each evaluation, `CityMissionHost::evaluateCondition` sets the frame
+    the condition objects read (`cityMissionConditionFrame`):
+    - During the post-LC tail, the frame holds the tailing actors at
+      `postLcTailMs`, with the cinematic flag clear.
+    - Otherwise it is `CityPlayback::missionConditionFrame`: dialogue as the
+      cinematic flag, the player position (or the opening vehicle's), the fight
+      NPCs, and the opening vehicle.
+  - A failing condition makes Mission::update set `lastFailureCause = cause()`
+    and call `fail()`, so state 4 becomes 6 and `failures` increases by 1. In
+    the frame tail, `CityPlayback::presentMissionFailure` turns a
+    `failureCount` increase that no production failure source reported into
+    `missionFailure = Mission::failureCause`. That failure has already run
+    Mission::fail, so the tail does not call fail again.
+  - `CityRender::spyGauge` is what the StayBetween slot presents in
+    Mission::draw's condition loop.
+  - CityPlayback::updateMission keeps only the explosion update and the
+    ProtectCar registration.
+- **nativeUnloadAllSounds (OG-149).** `CityMissionHost::unloadAllSounds` is
+  `RetailAudio::stopAll`.
+  - In the original, nativeUnloadAllSounds 0x2d232d makes a
+    `CallStaticVoidMethod` on `unloadAllID` (GOT +0x6624), the Java
+    `GLMediaPlayer.unloadAllSounds`. The OG-129 apkout smali shows that this
+    method calls `unloadSoundBig(i)` for every index. That call releases the
+    index's MediaPlayer, clears it and sets its state to 1.
+  - The port's `WaveOutMediaBackend` represents a missing (released) player as
+    an erased voice. That is the state `stopAll` (`voices.clear()`) leaves.
+  - RetailAudio's flag-2 gate is set by init and never cleared, so it does not
+    change the result.
+  - Not modelled: Java's `System.gc()`, the log line and the `numPlayerPlayed`
+    counter.
 - **HUD clears.** `feedCityHudMessage` presents new
   `RetailMissionTextState::hudClears` through `Message::clearMessage`
   0x328e7d (`hudClearAnimation`), as well as new `hudRequests`.
@@ -339,23 +406,68 @@ pieces are in `retail_mission_production.h/.cpp`, which
   `CityRender::menuTexts`, and Message::update receives
   `ScriptManager::isInCinematic`.
 
-### Host methods without a genuine production backend
+### Host methods without a genuine production backend (still unbacked)
 
 The callees in the first list are counted in `CityRender::missionUnboundCalls`.
-The opening smoke test prints that list.
+The opening smoke test prints that list. OG-149 leaves 11 entries:
 
-- `SaveGame::SampleAndSave` (`Mission::start`). The Windows checkpoint writer
-  stores route checkpoints only.
-- `nativeUnloadAllSounds` 0x2d232d (`Mission::end` and `fail`).
-- `PlayerTest::clearPhotoTargets` 0x301061. Production has no photo targets.
-- Revive: `WeaponManager::lockAllWeapons`, `ScriptManager::hideSkipButton`,
-  `CHudManager::switchWeapon`, and `findScript(17/90/91)->getState()`.
-  Production has no ScriptManager script table and never runs the death or
-  busted cutscene scripts 91 and 90, so the state is answered as not running.
-- Revive busted path: `getKeepWeaponsWhenBustedCost`, `isRichAsCroesus` and
-  `pushState<GSBustedMenu>`. These throw.
+1. `SaveGame::SampleAndSave` (`Mission::start`). There is no production
+   `RetailSaveSource`, because most of what SampleAndSave writes has no
+   production owner (SAVES.md, "Mission binding"):
+   - the WeaponManager weapons (block 2), ammo (block 3) and weapon limit
+     (block 13);
+   - the ScriptManager script table (`scriptCount`, `savedScript`, block 15);
+   - the tutorial and cutscene flags (blocks 6, 7, 9, 10, 11, 18 and 19);
+   - the context-1 armor;
+   - PlayerTest +0x17f.
+
+   The opening smoke test counts 3 calls.
+2. `PlayerTest::clearPhotoTargets` 0x301061 (`Mission::end` and `fail`).
+   Production has no PlayerTest photo-target list. The smoke test counts 2
+   calls.
+3. Revive `WeaponManager::lockAllWeapons` 0x3319a1. The disassembly shows what
+   it does: it sets +0x1c[context] to -1, locks weapons 1 to 9 of the current
+   context, zeroes its 7 ammo counters and calls
+   `CHudManager::toggleWeaponSelector(false)`. Production has no WeaponManager.
+4. Revive `CHudManager::switchWeapon` 0x3238ad. It calls
+   `WeaponManager::nextWeapon(1)`, `AnimatedButton::setWeaponAnim`,
+   `WeaponManager::swapWeapon` and `Ammo::setWeapon`. Production has no
+   WeaponManager and no weapon button.
+5. Revive `ScriptManager::hideSkipButton` 0x33d195. It calls
+   `skipButton->hide` (vt+0xc) and `setText(3, -1)`. It is unreachable in
+   production: Revive calls it only while `isSkipButtonVisible` is true, and
+   production's skip control (the startup cinematic's `canSkip`) has ended
+   before any Revive exists.
+6. Revive `findScript(17)->getState()`.
+7. Revive `findScript(90)->getState()`.
+8. Revive `findScript(91)->getState()`.
+
+   For 6 to 8, production has no ScriptManager script table. Script 17 is
+   played natively (CityStartupPlayback, then CityPlayback), and scripts 90 and
+   91 (the busted and death cutscenes) are never run, so each state is
+   answered as 0. In the original, a death while script 17 is in State2 takes
+   Revive state 4 (`setCash(0)`). Production takes the penalty path.
+9. Revive busted path: `WeaponManager::getKeepWeaponsWhenBustedCost` 0x331a09.
+10. Revive busted path: `PlayerTest::isRichAsCroesus` 0x300de5.
+11. Revive busted path: `pushState<GSBustedMenu>`.
+
+    These three throw, and production never reaches them. A genuine busted path
+    needs four things:
+    - a production PlayerTest +424 owner that `ScriptManager::update` reads
+      (`playerUnknown424`);
+    - a production NPC that runs `RetailAiNpcBinding` with a
+      `RetailNpcCombatHost` whose `setPlayerUnknown424` writes it (police
+      `NPC::_arrest` 0x2fd6c1);
+    - `GSFailure`'s busted cutscene (script 90);
+    - GSBustedMenu and the keep-weapons cost (the WeaponManager).
+
+The following callee is also unbacked, but it is not counted:
+
 - `Checkpoint::enable` (the "call your contact" tutorial) is not bound. Its
   `CityCheckpointHost` methods throw.
+
+OG-149 bound `nativeUnloadAllSounds` 0x2d232d (see above). Before OG-149, the
+opening smoke test counted it twice.
 
 These are answered from production facts rather than a dedicated system:
 
@@ -375,24 +487,36 @@ These are stores with no production reader:
 - `bIsInCutscene`, `CameraManager::touchScreenInputs` and `CHudManager`
   visibility.
 - The weapon-switch lock.
-- Revive's `Cash::AlignLeft`/`SetPosition`.
+- Revive's `Cash::AlignLeft`/`SetPosition`. Revive::draw2d, their only reader,
+  is unported (HUD.md).
 - Text slots other than 9 and 11.
 
 ### Production limitations
 
-- **Conditions stay outside Mission::update.** `CityPlayback::updateMission`
-  (city_view.cpp, outside OG-147's write scope) and vulkan.cpp's tail branch
-  still evaluate `CityPlayback::missionConditions` through
-  `RetailMissionConditions::update`. The Script VM sites that bind `conditions`
-  therefore do not bind the Mission, so Mission's `conditionCount` stays 0 in
-  production. Their failure enters Mission through `Mission::fail`, and
-  `Mission::failureCause` stays -1 there.
+- **Condition timing (OG-149).** The conditions are now evaluated in the retail
+  game updates of `stepCityMission`, and only while Mission is in state 4. The
+  frame values are read when each condition is evaluated, which is before that
+  frame's player movement, and their elapsed time is the update's integer
+  elapsed time. Before OG-149 they were evaluated once per frame after
+  movement, with `clamp(delta, 0, 1000)`, whatever the Mission state was.
+  Conditions registered while Mission is not in state 4 wait for state 4, as in
+  the original.
+- **The opening smoke test does not reach a condition.** Its fixtures register
+  none (one clear, with a count of 0, in state 4), so conditions are covered by
+  CTest: `city_collision` over the retail opening, and
+  `retail_mission_production`.
+- **Smoke probes.** Three checks in the Continue walkthrough (Script 20 ally
+  protection) copy `missionConditions` and call `RetailMissionConditions::update`
+  on the copy. They read the list's verdict and do not fail the Mission. That
+  branch was not run.
 - **The Script VM sites bind the Mission** (`bindMissionLifecycle`). These are
-  `missionStart/Over/Fail/Idle`, `message`, `missionObjective`, `missionState`
-  and `missionUpdate`.
-- **Unported draws.** `Cash::update` (the count-down) and the Revive and Cash
-  draw2d are unported. The Revive's Cash value is the constructor's penalty,
-  so the Revive ends through animation 14.
+  `missionStart/Over/Fail/Idle`, `message`, `missionObjective`, `missionState`,
+  `missionUpdate` and, since OG-149, `missionRegisterCondition` and
+  `missionClearConditions`.
+- **Revive and Cash draws.** `Cash::update` has no count-down, and the Revive's
+  Cash value is genuinely the constructor's penalty, so the Revive ends through
+  animation 14 (HUD.md, OG-149). `Revive::draw2d` and `Cash::draw2d`/`drawCash`
+  are unported, and production draws no Revive.
 - **Per-site scripts.** Production has no single ScriptManager. The vehicle
   name banner, the cinematic bars, the achievement widget and the weapon
   tutorial of ScriptManager::update stay with the per-site executions and
