@@ -19,7 +19,10 @@ foreach(stage vert frag)
         DEPENDS "${source}" VERBATIM)
     list(APPEND city_shaders "${output}")
 endforeach()
-set(WCH_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../games/gangstar-wch/src/game")
+# Worker worktrees without an initialized submodule may point WCH_SOURCE at the
+# root checkout's read-only original sources with -DWCH_SOURCE=<path>.
+set(WCH_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../games/gangstar-wch/src/game"
+    CACHE PATH "Original gangstar-wch src/game directory (read-only)")
 if(NOT EXISTS "${WCH_SOURCE}/persistence/StreamReader.cpp")
     message(FATAL_ERROR "Initialize the gangstar-wch submodule before configuring the port.")
 endif()

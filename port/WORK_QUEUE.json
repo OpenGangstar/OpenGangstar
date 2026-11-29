@@ -1,8 +1,8 @@
 {
   "baseline": "6d454d1",
   "requested_workers": 4,
-  "runtime_agent_limit_including_orchestrator": 4,
-  "active_worker_capacity": 3,
+  "runtime_agent_limit_including_orchestrator": "Claude Code session 2026-11-29: Agent tool runs background subagents concurrently; four workers plus orchestrator scheduled.",
+  "active_worker_capacity": 4,
   "orchestrator": "/root",
   "states": [
     "AVAILABLE",
@@ -18,37 +18,38 @@
   "workers": [
     {
       "slot": 1,
-      "agent": "/root/worker_1",
-      "workspace": "C:/Users/Ethan/Documents/GitHub/OpenGangstar-workers/worker-1",
-      "assignment": null,
-      "status": "AVAILABLE",
-      "baseline": "530c3b1",
-      "last_assignment": "OG-102"
+      "agent": "claude-worker-1",
+      "workspace": "Agent-tool isolated worktree",
+      "assignment": "OG-103",
+      "status": "IN_PROGRESS",
+      "baseline": "ed0857b+wch-source-cache"
     },
     {
       "slot": 2,
-      "agent": "/root/worker_2",
-      "workspace": "C:/Users/Ethan/Documents/GitHub/OpenGangstar-workers/worker-2",
-      "assignment": null,
-      "status": "AVAILABLE",
-      "baseline": "031a24e7c0e9e9befb1ddbade1fa0d9bc421223e",
-      "last_assignment": "OG-092"
+      "agent": "claude-worker-2",
+      "workspace": "Agent-tool isolated worktree",
+      "assignment": "OG-099",
+      "status": "IN_PROGRESS",
+      "baseline": "ed0857b+wch-source-cache"
     },
     {
       "slot": 3,
-      "agent": "/root/worker_3",
-      "workspace": "C:/Users/Ethan/Documents/GitHub/OpenGangstar-workers/worker-3",
-      "assignment": null,
-      "status": "AVAILABLE",
-      "baseline": "530c3b1",
-      "last_assignment": "OG-097"
+      "agent": "claude-worker-3",
+      "workspace": "Agent-tool isolated worktree",
+      "assignment": "OG-104",
+      "status": "IN_PROGRESS",
+      "baseline": "ed0857b+wch-source-cache"
+    },
+    {
+      "slot": 4,
+      "agent": "claude-worker-4",
+      "workspace": "Agent-tool isolated worktree",
+      "assignment": "OG-105",
+      "status": "IN_PROGRESS",
+      "baseline": "ed0857b+wch-source-cache"
     }
   ],
-  "unavailable_worker": {
-    "slot": 4,
-    "status": "BLOCKED",
-    "blocker": "Runtime permits four agents total, including the orchestrator; a fourth simultaneous worker cannot be spawned."
-  },
+  "unavailable_worker": null,
   "tasks": [
     {
       "id": "OG-001",
@@ -717,7 +718,7 @@
       },
       "findings": [
         "Original b2_version at0x4b6068 independently verified as{2,0,1}; source compatibility still under investigation.",
-        "Recovered InitWorld config:AABB\u00b12000m,zero gravity,allowSleep true,positionCorrection true,continuousPhysics false,custom contact listener/filter.",
+        "Recovered InitWorld config:AABB±2000m,zero gravity,allowSleep true,positionCorrection true,continuousPhysics false,custom contact listener/filter.",
         "Official Google Code2.0.1 archive verified:866019bytes,SHA1 27a1a0bd08c81bbf661fa008645ee5c538bb2767,SHA256 62857048aa089b558561074154430883cee491eedd71247f75f488cba859e21f; historical zlib-style license.",
         "Native alignment adaptations required:4-byte allocation prefix and unaligned stack storage cannot be reused on x64.",
         "SolveTOI comparison difference resolved by original-finline-limit=40; retail maxProxies1024/maxPairs8192 verified. All36World methods match sizes/non-relocation bytes except alignment-padding candidates; whole-engine exact parity not claimed."
@@ -4435,13 +4436,14 @@
     {
       "id": "OG-099",
       "description": "Recover canonical LevelObject state, base loading and lifecycle requirements for genuine runtime ownership.",
-      "scope": "Research/API first in worker-1 ignored099 artifacts only. Account for actual constructor/setup/GetMetatype/SetName/Load/enable/disable/Update/destructor and exact canonical field/lifetime/scene/list bindings. No product files or duplicate owner/table/parser before reviewed interface.",
+      "scope": "Research/API first in worker-1 ignored099 artifacts only. Account for actual constructor/setup/GetMetatype/SetName/Load/enable/disable/Update/destructor and exact canonical field/lifetime/scene/list bindings. No product files or duplicate owner/table/parser before reviewed interface. 2026-11-29: complete execution probes and submit API proposal in port/LEVEL_OBJECT.md; no product code.",
       "symbols": [
         "LevelObject::LevelObject(int)",
         "LevelObject::setup/Load/enable/disable/Update/~LevelObject/SetName/GetMetatype"
       ],
       "resources": [
-        "port/build/OG-099-* (worker-1 ignored research only)"
+        "port/build/reviews/OG-099/* (root ignored research)",
+        "port/LEVEL_OBJECT.md (API proposal draft, new)"
       ],
       "priority": 1,
       "complexity": "high",
@@ -4452,8 +4454,8 @@
         "Research/API still required before implementation. Saved worker-1/port/build/OG-099-checkpoint.md records source-only findings, original addresses and unexecuted lifecycle probes; no product work was started."
       ],
       "assigned_agent": "/root/worker_1",
-      "baseline": "530c3b1",
-      "status": "AVAILABLE",
+      "baseline": "ed0857b+wch-source-cache",
+      "status": "IN_PROGRESS",
       "reservations_active": false,
       "validation": [
         "Execute actual original constructor/load/lifecycle branches with explicit required endpoint captures; distinguish exact field writes from unknown constructor bytes and raw pointer offsets.",
@@ -4481,13 +4483,14 @@
       ],
       "assigned_agent": "/root",
       "baseline": "9877f5a",
-      "status": "AVAILABLE",
+      "status": "MERGED",
       "reservations_active": false,
       "validation": [
         "Execute original pool/acquisition/return policy using actual lists/typed nodes and explicit genuine unported factory endpoints; distinguish weak/strong ownership and original capacity behavior.",
         "No source ARM edits, duplicate scene graph, fake pool returns or borrowed subtree/material lifetime regression.",
         "Root completed17actual original pool policy phases and CRC32 controls; proven original minimum-growth overwrite loses two active scene identities without teardown. Notes/probe/results in port/build/reviews/OG-100. Name/collision/full factory/Graph ownership API and checked native adaptation remain unfinished; no pool product code."
-      ]
+      ],
+      "note": "Research complete per root notes; implementation moved to OG-103."
     },
     {
       "id": "OG-101",
@@ -4546,6 +4549,94 @@
         "Return precise source evidence rapidly; do not duplicate root101code edits or pool100research.",
         "Reviewed original ARM source: ordinary fullstrength1/multiplier1 selects steady188/run at rate1.0; <=0.5*multiplier selects202walk. Initial run179/flags0x204 and transition/context/weapon distinctions remain uncomposed in old production playback. Source-only report port/build/reviews/OG-102/OG-102-report.md; no new native implementation or original-execution probe claimed."
       ]
+    },
+    {
+      "id": "OG-103",
+      "description": "Implement native SceneNodeManager pool ownership from OG-100 recovered original policy.",
+      "scope": "New canonical scene-node pool component: manager ctor/interval countdown/update (no reclaim scheduler), Pool/Node fields, grab first-free partition swap, exhaustion construct+setupSceneNode only for new scenes, manage/setupUnmanaged, backward drop with timestamps, explicit reclaim unsigned >60000ms, CRC32 name identity, getPoolID overloads, teardown order. Checked documented adaptation for proven extend() old-minimum overwrite defect. Genuine scene construct/hide/add/remove/drop via injected endpoints bound to existing retail scene/graph owners; no duplicate graph or fake returns.",
+      "symbols": [
+        "SceneNodeManager ctor 0x321aa1",
+        "update 0x321421",
+        "reclaimGarbage 0x3218d9",
+        "grab 0x322389",
+        "drop 0x3219cd",
+        "manage 0x321699",
+        "Node::setupUnmanaged 0x321631",
+        "Node ctor 0x321659 / dtor 0x3215f1",
+        "Pool::extend 0x3225bd",
+        "crc 0x3215b5",
+        "findOrCreatePool/getPoolID/setup/tearDown/report"
+      ],
+      "resources": [
+        "port/retail_scene_pool.h",
+        "port/retail_scene_pool.cpp",
+        "port/tests/retail_scene_pool.cpp",
+        "port/SCENE_POOL.md"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-100",
+        "OG-068"
+      ],
+      "blockers": [],
+      "baseline": "ed0857b+wch-source-cache",
+      "status": "IN_PROGRESS",
+      "validation": [
+        "Unit tests reproducing every OG-100 policy phase in port/build/reviews/OG-100/policy-results.json",
+        "Documented extend adaptation test proving no live identity loss",
+        "x64 Release+Debug build, full CTest"
+      ],
+      "cmake": "Worker submits target/test wiring hunk; orchestrator integrates port/CMakeLists.txt"
+    },
+    {
+      "id": "OG-104",
+      "description": "Account for the 111 missing referenced retail resources and remaining image formats (WAL/additional DDS).",
+      "scope": "Classify every missing referenced path: present under different case/extension/archive location, generated at runtime, or genuinely absent from supplied retail data (then document original load-failure behavior). Implement missing decoders with original evidence. No guessed aliases or silent fallbacks.",
+      "symbols": [
+        "original texture/resource loaders in libsanangeles.so"
+      ],
+      "resources": [
+        "port/texture.cpp",
+        "port/texture.h",
+        "port/tests/texture_*.cpp (new files only)",
+        "port/tests/retail_asset_audit.cpp",
+        "port/asset_inventory.py",
+        "port/IMAGE_FORMATS.md",
+        "port/MISSING_ASSETS.md"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "ed0857b+wch-source-cache",
+      "status": "IN_PROGRESS",
+      "validation": [
+        "Retail audit before/after counts",
+        "Decoder tests",
+        "x64 build, full CTest"
+      ]
+    },
+    {
+      "id": "OG-105",
+      "description": "Original code coverage ledger: account for every original subsystem/function family against native implementation.",
+      "scope": "Enumerate original classes/functions (pinned decomp sources, libsanangeles.so symbols) and map each family to native files or unported status with priority. Generator script plus ledger document. Read-only elsewhere. Output feeds new queue tasks.",
+      "symbols": [
+        "all"
+      ],
+      "resources": [
+        "port/ORIGINAL_COVERAGE.md",
+        "port/tools/original_coverage.py"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "ed0857b+wch-source-cache",
+      "status": "IN_PROGRESS",
+      "validation": [
+        "Script reproducible from repository + local ELF; totals reconcile with symbol table"
+      ]
     }
   ],
   "orchestrator_resources": [
@@ -4570,11 +4661,13 @@
   "handoff": {
     "recipient": "Claude",
     "mode": "Stopped after requested in-flight verification; no new tasks scheduled.",
-    "goal_status": "paused",
+    "goal_status": "resumed 2026-11-29 by Claude orchestrator",
     "entry_point": "CLAUDE_HANDOFF.md",
     "workers_stopped": true,
     "unreviewed_product_submissions": [],
     "verified_code_commit": "42b2861"
   },
-  "integration_baseline": "42b2861"
+  "integration_baseline": "42b2861",
+  "build_source_note": "2026-11-29: games/gangstar-wch checkout is at 69988911 (1412 commits past superproject pin 08e4fc11; user change, preserved, not committed). Native build uses pinned sources exported by 'git -C games/gangstar-wch archive 08e4fc11 src/game' into ignored port/build/wch-pinned and -DWCH_SOURCE=<that>/src/game. Newer checkout is read-only research reference only.",
+  "baseline_verification_2026_11_29": "Root Release x64 build exit0, 55/55 CTest pass on pinned sources (port/build/reviews/OG-103-baseline)."
 }
