@@ -169,7 +169,15 @@ centre.
   Unhandled events reach the AS callbacks through `InvokeASCallback` 0x3eefad (the member function
   called with no arguments in the sprite's environment, or its parent sprite's).
 - **In game.** The runtime moves into `CityRender::menu`; `enterGame` hides every widget except
-  Texts and clears the context. Slot-9 HUD requests reach `RetailMenuManager::setText` (HUD.md).
+  Texts and clears the context. The slot-2, slot-9 and slot-11 requests reach
+  `RetailMenuManager::setText` (HUD.md).
+- **Labels (OG-146).** `applyLanguage` runs `StringManager::loadPack` and `switchPack`, then takes
+  every page label through `getString(0x1000 | index)` (menu sheet). No label table is read
+  separately. The labels are StringManager output, so French labels hold `&nbsp;` and Japanese
+  labels hold byte 17. The port therefore sets them with html = true, like MenuManager's texts.
+  The original `Widgets::*::UpdateLocalization` that sets them is not ported, so its html flag is
+  not known. The page labels and Texts fields name the SWF's "Arial" font. The glyph provider
+  draws them with the retail GROBOLDpro face (HUD.md, "Device font"), not the Windows Arial.
 
 The opening smoke test drives the menu with these inputs: keys to Options, Sound (with the volume
 keys on a focused mute button), back, Language, touches on the language arrow and OK, and keys to

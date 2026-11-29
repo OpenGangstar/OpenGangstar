@@ -47,6 +47,10 @@ public:
     void enterGame();
     // MenuManager::setText(eText, int, int*) 0x2e564d / setText(eText, const char*, int*) 0x2e51fd.
     void setText(const RetailHudText& text);
+    // MenuManager::showDialogArrow 0x2e41cd / hideDialogArrow 0x2e41a9: both are
+    // RenderFX::SetVisible("dialogArrow", visible) on the newmenu.swf widget.
+    void setDialogArrow(bool visible);
+    bool dialogArrowVisible() const;
     bool textVisible(int32_t slot) const;
     int textGlyphs(int32_t slot) const;  // glyphs the original layout produced in the slot's field
     // The in-game texts over a transparent 480 x 320 layer.

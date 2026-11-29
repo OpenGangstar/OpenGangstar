@@ -19,12 +19,11 @@ inline constexpr std::array retailLanguagePacks{
 
 std::optional<RetailLanguage> retailLanguage(std::string_view name);
 const char* retailLanguageName(RetailLanguage language);
-// The one retail string-table decoder (filesystem.cpp): u16 LE count, then count
-// u16 LE length-prefixed byte strings. Returns the raw (unprocessed) strings;
-// StringManager::loadPackSheet below is the only text transform applied to them.
+// The one retail string-table decoder (retail_text.cpp): u16 LE count, then count
+// u16 LE length-prefixed byte strings. Returns the raw (unprocessed) strings, or
+// none when the file is absent. Production reads them only through
+// RetailStringManager, whose loadPackSheet is the only text transform applied.
 std::vector<std::string> readRetailStrings(FileSystemBase& assets, const std::string& path);
-std::vector<std::string> readLocalizedStrings(FileSystemBase& assets, std::string_view table,
-                                              RetailLanguage language);
 
 // ---- Original StringManager (StringManager.cpp, 0x34b2c5..0x34c085). See TEXT.md.
 

@@ -14,6 +14,18 @@
 namespace {
 constexpr char fontName[] = "GROBOLDpro";
 
+// The faces newmenu.swf names that the retail text face draws. The SWF names GROBOLDpro (font 187,
+// the main menu buttons) and "Arial" (font 20, every Texts field and the page labels), but retail
+// ships no Arial: TextStyles.gmap names ./font01.ttf for all 14 styles, and font01.ttf (GROBOLDpro,
+// a subset of font02.ttf with the same EM, ascent and descent) covers every character of every
+// non-Japanese <sheet>.<language>.<style>.glyph set, including dialog, objective and missiontitle.
+// So "Arial" text is drawn with GROBOLDpro, from font02.ttf (the superset this provider loads),
+// and Unifont (fontall.ttf) for the characters GROBOLDpro lacks.
+bool retailTextFace(const tu_string& name)
+{
+    return name == fontName || name == "GROBOLDpro Regular" || name == "Arial" || name == "Arial Regular";
+}
+
 HANDLE loadFont(FileSystemBase& assets, const char* path, unsigned limit)
 {
     const std::unique_ptr<IFileStream> file(assets.openResource(path));
@@ -43,16 +55,13 @@ public:
 
     bool metrics(const char* name, bool bold, bool italic, float* unitsPerEm, float* height)
     {
-        const std::string face = name ? name : "";
-        const bool grobold = face == fontName || face == "GROBOLDpro Regular";
-        const bool arial = face == "Arial" || face == "Arial Regular";
-        if (!grobold && !arial) return false;
-        const auto key = std::make_tuple(arial, bold, italic);
+        if (!retailTextFace(name ? name : "")) return false;
+        const auto key = std::make_tuple(bold, italic);
         auto found = lineHeights.find(key);
         if (found == lineHeights.end()) {
             const auto font = CreateFontW(-1024, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, italic, FALSE, FALSE,
                                           DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS,
-                                          ANTIALIASED_QUALITY, DEFAULT_PITCH, arial ? L"Arial" : L"GROBOLDpro");
+                                          ANTIALIASED_QUALITY, DEFAULT_PITCH, L"GROBOLDpro");
             if (!font) return false;
             const auto previous = SelectObject(dc, font);
             TEXTMETRICW text{};
@@ -71,11 +80,9 @@ public:
                                        bool bold, bool italic, int size, gameswf::rect* bounds,
                                        float* advance) override
     {
-        const bool grobold = name == fontName || name == "GROBOLDpro Regular";
-        const bool arial = name == "Arial" || name == "Arial Regular";
-        if ((!grobold && !arial) || size <= 0 || size > 96)
+        if (!retailTextFace(name) || size <= 0 || size > 96)
             return nullptr;
-        auto* glyph = rasterGlyph(code, bold, italic, size, bounds, advance, arial ? L"Arial" : L"GROBOLDpro");
+        auto* glyph = rasterGlyph(code, bold, italic, size, bounds, advance, L"GROBOLDpro");
         if (glyph) return glyph;
         if (!triedFallback) {
             triedFallback = true;
@@ -144,7 +151,7 @@ private:
     HANDLE fallback = nullptr;
     HDC dc = nullptr;
     bool triedFallback = false;
-    std::map<std::tuple<bool, bool, bool>, float> lineHeights;
+    std::map<std::tuple<bool, bool>, float> lineHeights;
 };
 
 MenuFont* installed = nullptr;

@@ -92,9 +92,9 @@ gameswf::edit_text_character* textField(gameswf::character& field)
     return text;
 }
 
-void setText(gameswf::character& field, const char* value)
+void setText(gameswf::character& field, const char* value, bool html = false)
 {
-    if (auto* text = textField(field)) text->set_text_value(value);
+    if (auto* text = textField(field)) text->set_text_value(tu_string(value), html);
 }
 
 gameswf::character* fx(RetailFxRef ref) { return reinterpret_cast<gameswf::character*>(ref); }
@@ -143,7 +143,7 @@ struct MenuRuntime::Runtime final : RetailRenderFXHost, RetailMenuHost {
     gameswf::character *previousLanguage = nullptr, *nextLanguage = nullptr, *applyLanguage = nullptr;
     std::vector<gameswf::character*> disabledButtons;
     std::vector<std::pair<gameswf::character*, std::string>> buttonLabels;
-    std::vector<std::string> labels;
+    bool labels = false;   // the current pack has the menu sheet (StringManager sheet 1)
     size_t languageIndex = 0;
     std::optional<RetailLanguage> languageRequested;
     bool exitRequested = false;
@@ -386,15 +386,24 @@ struct MenuRuntime::Runtime final : RetailRenderFXHost, RetailMenuHost {
     }
 
     // Widgets::*::UpdateLocalization is not ported: the labels the pages assign are kept on the
-    // button text fields while the RenderFX animations play the button timelines.
+    // button text fields while the RenderFX animations play the button timelines. The labels are
+    // StringManager texts (menu sheet 1), which can hold "&nbsp;" and colour tags, so they are set
+    // as html like MenuManager's texts.
     void applyLabels()
     {
         for (const auto& [button, label] : buttonLabels) {
             gameswf::as_value field;
             if (!button->get_member("text", &field)) continue;
             if (auto* text = gameswf::cast_to<gameswf::edit_text_character>(field.to_object()))
-                text->set_text_value(label.c_str());
+                text->set_text_value(tu_string(label.c_str()), true);
         }
+    }
+    // StringManager::getString of a menu sheet entry (id 0x1000 | index).
+    const char* menuString(size_t index) const
+    {
+        const char* text = strings.getString(static_cast<int32_t>(0x1000 | index));
+        if (!text) throw std::runtime_error("The selected retail language is missing menu labels.");
+        return text;
     }
 
     void playPreview(unsigned id, bool loop)
@@ -409,7 +418,7 @@ struct MenuRuntime::Runtime final : RetailRenderFXHost, RetailMenuHost {
     void stepLanguage(size_t step)
     {
         languageIndex = (languageIndex + step) % retailLanguagePacks.size();
-        if (!labels.empty()) ::setText(*languageValue, labels.at(2 + languageIndex).c_str());
+        if (labels) ::setText(*languageValue, menuString(2 + languageIndex), true);
     }
 
     void refreshVolumes()
@@ -722,13 +731,16 @@ std::optional<RetailLanguage> MenuRuntime::takeLanguageRequest()
 
 void MenuRuntime::applyLanguage(RetailLanguage language)
 {
-    auto labels = readLocalizedStrings(runtime->assets, "menu", language);
-    if ((!labels.empty() || !runtime->labels.empty()) && labels.size() <= 0x36)
+    // StringManager::loadPack / switchPack, then every label through getString.
+    const auto pack = retailLanguagePack(language);
+    runtime->strings.loadPack(pack);
+    const bool labels = runtime->strings.switchPack(pack) && runtime->strings.getString(0x1000);
+    if ((labels || runtime->labels) && !(labels && runtime->strings.getString(0x1036)))
         throw std::runtime_error("The selected retail language is missing menu labels.");
-    runtime->labels = std::move(labels);
+    runtime->labels = labels;
     runtime->buttonLabels.clear();
-    if (!runtime->labels.empty()) {
-        const auto text = [&](size_t index) { return runtime->labels[index].c_str(); };
+    if (runtime->labels) {
+        const auto text = [&](size_t index) { return runtime->menuString(index); };
         const auto buttonText = [&](gameswf::character& button, size_t index) {
             runtime->buttonLabels.emplace_back(&button, text(index));
         };
@@ -745,17 +757,15 @@ void MenuRuntime::applyLanguage(RetailLanguage language)
         constexpr std::array<unsigned, 4> optionLabels{0x11, 0x0d, 0, 0x17};
         for (size_t i = 0; i < optionLabels.size(); ++i)
             buttonText(clip(group, ("btnMenu" + std::to_string(i)).c_str()), optionLabels[i]);
-        ::setText(clip(*runtime->confirmExit, "txtMessage"), text(0x1e));
-        ::setText(clip(*runtime->options, "txtTitle"), text(0x36));
-        ::setText(clip(*runtime->languagePage, "txtTitle"), text(1));
-        ::setText(clip(*runtime->volumes, "txtSFX"), text(0x13));
-        ::setText(clip(*runtime->volumes, "txtMusic"), text(0x12));
+        ::setText(clip(*runtime->confirmExit, "txtMessage"), text(0x1e), true);
+        ::setText(clip(*runtime->options, "txtTitle"), text(0x36), true);
+        ::setText(clip(*runtime->languagePage, "txtTitle"), text(1), true);
+        ::setText(clip(*runtime->volumes, "txtSFX"), text(0x13), true);
+        ::setText(clip(*runtime->volumes, "txtMusic"), text(0x12), true);
         runtime->applyLabels();
     }
     runtime->languageIndex = std::find(retailLanguagePacks.begin(), retailLanguagePacks.end(), language)
         - retailLanguagePacks.begin();
-    runtime->strings.loadPack(retailLanguagePack(language));
-    runtime->strings.switchPack(retailLanguagePack(language));
     runtime->stepLanguage(0);
     if (runtime->page == Runtime::Page::language) runtime->show(Runtime::Page::options);
 }
@@ -805,6 +815,17 @@ void MenuRuntime::setText(const RetailHudText& text)
 {
     if (text.byId) runtime->menuManager.setText(text.slot, text.id, nullptr);
     else runtime->menuManager.setText(text.slot, text.text ? text.text->c_str() : nullptr, nullptr);
+}
+
+void MenuRuntime::setDialogArrow(bool visible)
+{
+    if (const auto arrow = runtime->findText("dialogArrow")) fx(arrow)->set_visible(visible);
+}
+
+bool MenuRuntime::dialogArrowVisible() const
+{
+    const auto arrow = runtime->findText("dialogArrow");
+    return arrow && fx(arrow)->get_visible();
 }
 
 bool MenuRuntime::textVisible(int32_t slot) const

@@ -3407,40 +3407,40 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     readTrack(readTrack, opening.nextScript, 0, true);
     if (elapsed <= opening.handoffMs) throw std::runtime_error("The linked intro shot is missing.");
     opening.durationMs = checkpointName.empty() ? elapsed : checkpointMs;
-    const auto chapterText = readLocalizedStrings(assets, "ch2", language);
-    const auto chapterThree = readLocalizedStrings(assets, "ch3", language);
+    // Every text id resolves through the original StringManager (TEXT.md): loadPack and switchPack
+    // of the language's pack, then getString, which selects sheet (id >> 12) & 15 and entry
+    // id & 0xfff and applies loadPackSheet's text transform.
+    RetailStringManager strings(assets);
+    strings.loadPack(retailLanguagePack(language));
+    if (!strings.switchPack(retailLanguagePack(language)))
+        throw std::runtime_error(std::string("Missing retail string pack ") + retailLanguageName(language));
+    // The string of a text id that must be on the given sheet (4 ch2, 6 ch3, 3 global), or nullptr.
+    const auto sheetString = [&](uint32_t id, uint32_t sheet) -> const char* {
+        return (id >> 12 & 0xf) == sheet ? strings.getString(static_cast<int32_t>(id)) : nullptr;
+    };
     const auto missionTitle = [&](uint32_t id) {
         const auto catalog = loadCityMissions(assets);
         const auto& mission = catalog.at(id);
-        const auto titleIndex = static_cast<uint32_t>(mission.field28) & 0xfff;
+        const auto titleId = static_cast<uint32_t>(mission.field28);
         const auto completionId = static_cast<uint32_t>(mission.completionTextId);
-        const auto completionIndex = completionId & 0xfff;
-        const auto sheet = static_cast<uint32_t>(mission.field28) >> 12 & 0xf;
-        const auto& titleText = sheet == 6 ? chapterThree : chapterText;
-        const auto completionSheet = completionId >> 12 & 0xf;
-        const auto& completionText = completionSheet == 6 ? chapterThree : chapterText;
-        const auto completion = (completionSheet == 4 || completionSheet == 6) && completionIndex < completionText.size()
-            ? completionText[completionIndex] : std::string{};
-        if (mission.field0 < 0 || (sheet != 4 && sheet != 6) || titleIndex >= titleText.size())
-            throw std::runtime_error("Invalid retail mission title.");
+        const char* title = sheetString(titleId, 4);
+        if (!title) title = sheetString(titleId, 6);
+        const char* completion = sheetString(completionId, 4);
+        if (!completion) completion = sheetString(completionId, 6);
+        if (mission.field0 < 0 || !title) throw std::runtime_error("Invalid retail mission title.");
         return CityMissionTitle{id, mission.sprite,
-            static_cast<uint32_t>(mission.field0), titleText[titleIndex], mission.cashReward, completion};
+            static_cast<uint32_t>(mission.field0), title, mission.cashReward, completion ? completion : ""};
     };
     if (openingMissionId) opening.missionTitle = missionTitle(*openingMissionId);
-    const auto speakers = dialogue.empty() && payphoneDialogue.empty() && postFightDialogue.empty()
-        ? std::vector<std::string>{} : readRetailStrings(assets, "ch2.character");
     const auto resolveDialogue = [&](const std::vector<DialogueCommand>& commands) {
         std::vector<CityDialogue> resolved;
         resolved.reserve(commands.size());
         for (const auto& [startMs, durationMs, textId, portrait] : commands) {
-            // StringManager uses bits 12–15 for the sheet and the low 12 bits for its entry.
             constexpr uint32_t chapterTwoSheet = 4;
-            const auto entry = textId & 0xfff;
-            if ((textId >> 12 & 0xf) != chapterTwoSheet || chapterText.empty()) continue;
-            if (entry >= chapterText.size() || (!speakers.empty() && entry >= speakers.size()))
-                throw std::runtime_error("Invalid retail dialogue text ID " + std::to_string(textId));
-            resolved.push_back({startMs, durationMs, speakers.empty() ? std::string{} : speakers[entry],
-                                chapterText[entry], portrait});
+            if ((textId >> 12 & 0xf) != chapterTwoSheet) continue;
+            const char* text = sheetString(textId, chapterTwoSheet);
+            if (!text) throw std::runtime_error("Invalid retail dialogue text ID " + std::to_string(textId));
+            resolved.push_back({startMs, durationMs, {}, text, portrait});
         }
         return resolved;
     };
@@ -3528,12 +3528,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             return checkpoint;
         };
         if (tutorials.size() < 2) throw std::runtime_error("Missing retail movement tutorials.");
-        const auto global = readLocalizedStrings(assets, "global", language);
         const auto label = [&](uint32_t id) {
             constexpr uint32_t globalSheet = 3;
-            const auto index = id & 0xfff;
-            if ((id >> 12 & 0xf) != globalSheet || index >= global.size()) return std::string{};
-            return global[index];
+            const char* text = sheetString(id, globalSheet);
+            return text ? std::string(text) : std::string{};
         };
         const auto& walking = tutorials.front();
         const auto& entering = tutorials[1];
@@ -3550,13 +3548,13 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             const auto& driving = tutorials[2];
             destination.tutorial = {driving.startMs - vehicleMs, 0, label(driving.title),
                                     "Use W/S to accelerate or brake. Use A/D to steer."};
-            const auto entry = *payphoneObjectiveId & 0xfff;
-            if ((*payphoneObjectiveId >> 12 & 0xf) != 4 || entry >= chapterText.size())
+            const char* payphoneObjective = sheetString(*payphoneObjectiveId, 4);
+            if (!payphoneObjective)
                 throw std::runtime_error("Invalid retail payphone objective text ID.");
             const auto& miniMap = tutorials[3];
             if (miniMap.startMs != departureMs)
                 throw std::runtime_error("Invalid retail mini-map tutorial timing.");
-            destination.nextTutorial = {0, 0, label(miniMap.title), chapterText[entry]};
+            destination.nextTutorial = {0, 0, label(miniMap.title), payphoneObjective};
             opening.payphone = CityPayphoneRoute{std::move(destination), departure.position,
                                                  departureRadius, departureMs - vehicleMs,
                                                  clearConditionsOnDeparture, {}, std::move(payphoneFades),
@@ -3564,10 +3562,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                                                  payphoneCinematicMs, {}, {}, {}, payphoneGameplayFadeMs};
             if (!fightObjectiveId || !fightTutorial)
                 throw std::runtime_error("Missing retail payphone fight text.");
-            const auto fightEntry = *fightObjectiveId & 0xfff;
-            if ((*fightObjectiveId >> 12 & 0xf) != 4 || fightEntry >= chapterText.size())
+            const char* fightObjective = sheetString(*fightObjectiveId, 4);
+            if (!fightObjective)
                 throw std::runtime_error("Invalid retail payphone fight objective text ID.");
-            opening.payphone->gameplayObjective = chapterText[fightEntry];
+            opening.payphone->gameplayObjective = fightObjective;
             opening.payphone->gameplayTutorial = {0, 0, label(fightTutorial->title), label(fightTutorial->text)};
             opening.payphone->lockCommandPayload = std::move(fightLockPayload);
             opening.payphone->attackCommandPayload = std::move(fightAttackPayload);
@@ -3596,14 +3594,13 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 readCinematic(readCinematic, next, nextLength - 3, 0, cinematic, nextMissionMoves,
                               nextMissionDialogue, nextMissionPlacements, &nextMissionAnimations, nullptr, nullptr, 66);
                 cinematic.dialogue = resolveDialogue(nextMissionDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size() || next.remaining() < 8)
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4) || next.remaining() < 8)
                     throw std::runtime_error("Invalid retail next mission vehicle objective.");
                 auto stolen = next.record();
                 if (stolen.integer() != 89) throw std::runtime_error("Missing retail next mission WaitStolen.");
                 postFight.nextCheckpoint->vehicleEntryWait = stolen.remainingBytes();
                 postFight.nextCheckpoint->targetVehicle = readScriptObject(stolen);
-                postFight.nextCheckpoint->vehicleObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                postFight.nextCheckpoint->vehicleObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto delay = next.record();
                 auto tutorial = next.record();
                 auto protect = next.record();
@@ -3638,11 +3635,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 readCinematic(readCinematic, next, nextLength, 0, pier, pierMoves,
                               pierDialogue, pierPlacements, &pierAnimations, &pierMotions, nullptr, 66);
                 pier.dialogue = resolveDialogue(pierDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail weapon shop objective.");
                 auto& route = *postFight.nextCheckpoint;
-                route.weaponShopObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.weaponShopObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto driveToShop = next.record();
                 if (driveToShop.integer() != 105)
                     throw std::runtime_error("Missing retail weapon shop drive checkpoint.");
@@ -3697,9 +3693,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     auto command = next.record();
                     if (command.integer() != 66) throw std::runtime_error("Missing retail LC return objective.");
                     const auto id = readMissionObjective(command);
-                    if ((id >> 12 & 0xf) != 4 || (id & 0xfff) >= chapterText.size())
+                    if (!sheetString(id, 4))
                         throw std::runtime_error("Invalid retail LC return objective.");
-                    return chapterText[id & 0xfff];
+                    return sheetString(id, 4);
                 };
                 route.returnToHummerObjective = readReturnObjective();
                 auto returnToHummer = next.record();
@@ -3762,10 +3758,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 readCinematic(readCinematic, postLc, postLcLength - 3, 0, route.postLcIntro, postLcMoves,
                               postLcDialogue, postLcPlacements, &postLcAnimations, &postLcMotions, nullptr, 66);
                 route.postLcIntro.dialogue = resolveDialogue(postLcDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail post-LC drive objective.");
-                route.postLcDriveObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.postLcDriveObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto vehicleWait = postLc.record();
                 auto protectVehicle = postLc.record();
                 auto driveWait = postLc.record();
@@ -3803,10 +3798,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 };
                 resolveDrives(route.postLcAmbush, postLcAmbushDrives);
                 route.postLcAmbush.dialogue = resolveDialogue(postLcAmbushDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail Loco objective.");
-                route.postLcAmbushObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.postLcAmbushObjective = sheetString(*nextMissionObjectiveId, 4);
                 for (const auto expected : {100u, 69u, 69u}) {
                     auto condition = postLc.record();
                     if (condition.integer() != expected)
@@ -3828,10 +3822,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               postLcConfrontationMoves, postLcConfrontationDialogue, postLcConfrontationPlacements,
                               &postLcConfrontationAnimations, &postLcConfrontationMotions, nullptr, 66);
                 route.postLcConfrontation.dialogue = resolveDialogue(postLcConfrontationDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail post-tailing objective.");
-                route.postLcConfrontationObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.postLcConfrontationObjective = sheetString(*nextMissionObjectiveId, 4);
                 const auto readWalkCheckpoint = [&](size_t i) {
                     auto wait = postLc.record();
                     if (wait.integer() != 64) throw std::runtime_error("Missing retail post-confrontation checkpoint.");
@@ -3857,10 +3850,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               postLcFightIntroDialogue, postLcFightIntroPlacements, &postLcFightIntroAnimations,
                               nullptr, nullptr, 66);
                 route.postLcFightIntro.dialogue = resolveDialogue(postLcFightIntroDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail Loco fight objective.");
-                route.postLcFightObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.postLcFightObjective = sheetString(*nextMissionObjectiveId, 4);
                 for (const auto expectedActor : {"Loco_00", "Loco_01"}) {
                     auto weapon = postLc.record();
                     if (weapon.integer() != 82 || weapon.string() != expectedActor || weapon.integer() != 0)
@@ -3901,10 +3893,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 readCinematic(readCinematic, locoNext, locoNextLength - 3, 0, route.locoNextIntro, locoNextMoves,
                               locoNextDialogue, locoNextPlacements, &locoNextAnimations, nullptr, nullptr, 66);
                 route.locoNextIntro.dialogue = resolveDialogue(locoNextDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail mission objective after Loco.");
-                route.locoNextObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.locoNextObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto guardEnable = locoNext.record();
                 if (guardEnable.integer() != 21) throw std::runtime_error("Missing retail Loco guard placement.");
                 const auto guard = readActorPlacement(guardEnable, 21);
@@ -3933,10 +3924,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     throw std::runtime_error("Missing retail Cooper drive.");
                 resolveDrives(route.locoCooperIntro, locoCooperDrives);
                 route.locoCooperIntro.dialogue = resolveDialogue(locoCooperDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail objective after the Cooper cinematic.");
-                route.locoCooperObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.locoCooperObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto enableDriver = locoNext.record();
                 if (enableDriver.integer() != 21) throw std::runtime_error("Missing retail Cooper driver.");
                 const auto driver = readActorPlacement(enableDriver, 21);
@@ -3986,9 +3976,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 auto driveObjective = cooperNext.record();
                 if (driveObjective.integer() != 66) throw std::runtime_error("Missing retail script 27 drive objective.");
                 const auto objectiveId = readMissionObjective(driveObjective);
-                if ((objectiveId >> 12 & 0xf) != 4 || (objectiveId & 0xfff) >= chapterText.size())
+                if (!sheetString(objectiveId, 4))
                     throw std::runtime_error("Invalid retail script 27 drive objective.");
-                route.cooperNextDriveObjective = chapterText[objectiveId & 0xfff];
+                route.cooperNextDriveObjective = sheetString(objectiveId, 4);
                 auto driveCheckpoint = cooperNext.record();
                 if (driveCheckpoint.integer() != 105) throw std::runtime_error("Missing retail script 27 drive checkpoint.");
                 auto drivePayload = driveCheckpoint.remainingBytes();
@@ -4010,10 +4000,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               cooperArrivalMoves, cooperArrivalDialogue, cooperArrivalPlacements, &cooperArrivalAnimations,
                               &cooperArrivalMotions, nullptr, 66, nullptr, nullptr, true);
                 route.cooperNextArrival.dialogue = resolveDialogue(cooperArrivalDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail C2M501 fight objective.");
-                route.cooperNextFightObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.cooperNextFightObjective = sheetString(*nextMissionObjectiveId, 4);
                 for (const auto expected : {46u, 85u, 85u, 85u, 91u, 23u, 23u, 23u, 57u}) {
                     auto command = cooperNext.record();
                     if (command.integer() != expected) throw std::runtime_error("Missing retail C2M501 fight command.");
@@ -4057,10 +4046,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 readCinematic(readCinematic, brawlNext, brawlNextLength - 3, 0, route.brawlNextIntro, brawlNextMoves,
                               brawlNextDialogue, brawlNextPlacements, &brawlNextAnimations, nullptr, nullptr, 66);
                 route.brawlNextIntro.dialogue = resolveDialogue(brawlNextDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 28 objective.");
-                route.brawlNextObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.brawlNextObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto basketballGate = brawlNext.record();
                 auto basketballExit = brawlNext.record();
                 if (basketballGate.integer() != 64 || basketballExit.integer() != 99 ||
@@ -4073,10 +4061,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 readCinematic(readCinematic, brawlNext, brawlNextLength, 0, route.basketballArrival,
                               basketballMoves, basketballDialogue, basketballPlacements, nullptr, nullptr, nullptr, 66);
                 route.basketballArrival.dialogue = resolveDialogue(basketballDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail basketball fight objective.");
-                route.basketballFightObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.basketballFightObjective = sheetString(*nextMissionObjectiveId, 4);
                 for (const auto expected : {57u, 47u, 57u, 46u, 85u, 85u, 85u, 91u}) {
                     auto command = brawlNext.record();
                     if (command.integer() != expected) throw std::runtime_error("Missing retail basketball fight command.");
@@ -4138,10 +4125,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               postBasketballMoves, postBasketballDialogue, postBasketballPlacements,
                               &postBasketballAnimations, nullptr, nullptr, 66);
                 route.postBasketballIntro.dialogue = resolveDialogue(postBasketballDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 29 objective.");
-                route.postBasketballObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.postBasketballObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto postBasketballDestination = postBasketball.record();
                 if (postBasketballDestination.integer() != 64)
                     throw std::runtime_error("Missing retail script 29 destination.");
@@ -4189,10 +4175,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 readCinematic(readCinematic, postBasketball, postBasketballLength, 0, ambushScene,
                               postBasketballAmbushMoves, postBasketballAmbushDialogue, postBasketballAmbushPlacements,
                               nullptr, nullptr, nullptr, 66);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 29 ambush objective.");
-                route.postBasketballAmbushObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.postBasketballAmbushObjective = sheetString(*nextMissionObjectiveId, 4);
                 for (const auto expected : {29u, 57u, 29u, 29u, 101u, 23u, 101u, 23u, 101u, 23u,
                                             101u, 23u, 101u, 23u, 101u}) {
                     auto escape = postBasketball.record();
@@ -4247,9 +4232,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     throw std::runtime_error("Invalid retail repair drive or arrival.");
                 repairArrivalStart.finish();
                 const auto repairObjectiveId = readMissionObjective(repairObjective);
-                if ((repairObjectiveId >> 12 & 0xf) != 4 || (repairObjectiveId & 0xfff) >= chapterText.size())
+                if (!sheetString(repairObjectiveId, 4))
                     throw std::runtime_error("Invalid retail repair drive objective.");
-                route.repairDriveObjective = chapterText[repairObjectiveId & 0xfff];
+                route.repairDriveObjective = sheetString(repairObjectiveId, 4);
                 route.repairDriveWait = repairDriveGate.remainingBytes();
                 const auto repairGate = readCheckpointCommand(repairDriveGate, 105);
                 if (repairGate.vehicle != route.postBasketballVehicle)
@@ -4305,9 +4290,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     throw std::runtime_error("Invalid retail car delivery handoff.");
                 deliveryClearConditions.finish();
                 const auto deliveryObjectiveId = readMissionObjective(deliveryObjective);
-                if ((deliveryObjectiveId >> 12 & 0xf) != 4 || (deliveryObjectiveId & 0xfff) >= chapterText.size())
+                if (!sheetString(deliveryObjectiveId, 4))
                     throw std::runtime_error("Invalid retail car delivery objective.");
-                route.deliveryObjective = chapterText[deliveryObjectiveId & 0xfff];
+                route.deliveryObjective = sheetString(deliveryObjectiveId, 4);
                 route.deliveryWait = deliveryGate.remainingBytes();
                 const auto deliveryTarget = readCheckpointCommand(deliveryGate, 105);
                 if (deliveryTarget.vehicle != route.postBasketballVehicle)
@@ -4346,10 +4331,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               elToroMoves, elToroDialogue, elToroPlacements, &elToroAnimations,
                               nullptr, nullptr, 66);
                 route.elToroIntro.dialogue = resolveDialogue(elToroDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 30 objective.");
-                route.elToroObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.elToroObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto elToroDestination = elToro.record();
                 if (elToroDestination.integer() != 64)
                     throw std::runtime_error("Missing retail script 30 destination.");
@@ -4365,10 +4349,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               elToroArrivalMoves, elToroArrivalDialogue, elToroArrivalPlacements,
                               &elToroArrivalAnimations, &elToroArrivalMotions, nullptr, 66);
                 route.elToroArrival.dialogue = resolveDialogue(elToroArrivalDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 30 fight objective.");
-                route.elToroFightObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.elToroFightObjective = sheetString(*nextMissionObjectiveId, 4);
                 for (const auto expected : {57u, 46u, 85u, 85u, 91u, 57u}) {
                     auto command = elToro.record();
                     if (command.integer() != expected)
@@ -4406,10 +4389,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               &elToroDepartureAnimations, &elToroDepartureMotions, nullptr, 66,
                               nullptr, nullptr, false, &route.elToroCooperProtection);
                 route.elToroDeparture.dialogue = resolveDialogue(elToroDepartureDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 30 drive objective.");
-                route.elToroDriveObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.elToroDriveObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto elToroDrive = elToro.record();
                 if (elToroDrive.integer() != 105) throw std::runtime_error("Missing retail Cooper drive checkpoint.");
                 route.elToroDriveWait = elToroDrive.remainingBytes();
@@ -4457,10 +4439,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               vanIntroMoves, vanIntroDialogue, vanIntroPlacements, &vanIntroAnimations,
                               nullptr, nullptr, 66);
                 route.vanMissionIntro.dialogue = resolveDialogue(vanIntroDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 31 opening objective.");
-                route.vanMissionObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.vanMissionObjective = sheetString(*nextMissionObjectiveId, 4);
                 for (const auto expected : {70u, 89u, 57u, 99u}) {
                     auto command = van.record();
                     if (command.integer() != expected)
@@ -4484,10 +4465,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               vanBriefingMoves, vanBriefingDialogue, vanBriefingPlacements,
                               nullptr, nullptr, nullptr, 66);
                 route.vanBriefing.dialogue = resolveDialogue(vanBriefingDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 31 drive objective.");
-                route.vanDriveObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.vanDriveObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto vanDrive = van.record();
                 if (vanDrive.integer() != 105) throw std::runtime_error("Missing retail van drive checkpoint.");
                 route.vanDriveWait = vanDrive.remainingBytes();
@@ -4557,10 +4537,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               vanSecondArrivalMoves, vanSecondArrivalDialogue, vanSecondArrivalPlacements,
                               &vanSecondArrivalAnimations, &vanSecondArrivalMotions, nullptr, 66);
                 route.vanSecondArrival.dialogue = resolveDialogue(vanSecondArrivalDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail script 31 protection objective.");
-                route.vanProtectObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.vanProtectObjective = sheetString(*nextMissionObjectiveId, 4);
                 for (const auto expected : {69u, 69u, 25u, 25u, 57u, 29u, 85u, 29u, 85u, 91u, 57u}) {
                     auto command = van.record();
                     if (command.integer() != expected)
@@ -4654,10 +4633,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               vanThirdArrivalMoves, vanThirdArrivalDialogue, vanThirdArrivalPlacements,
                               nullptr, nullptr, nullptr, 66);
                 route.vanThirdArrival.dialogue = resolveDialogue(vanThirdArrivalDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size())
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4))
                     throw std::runtime_error("Invalid retail van police wait objective.");
-                route.vanPoliceWaitObjective = chapterText[*nextMissionObjectiveId & 0xfff];
+                route.vanPoliceWaitObjective = sheetString(*nextMissionObjectiveId, 4);
                 auto policeWait = van.record();
                 if (policeWait.integer() != 57) throw std::runtime_error("Missing retail police wait.");
                 route.vanPoliceWait = policeWait.remainingBytes();
@@ -4670,14 +4648,13 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               &vanPoliceAnimations, nullptr, nullptr, 66,
                               nullptr, nullptr, true, nullptr, nullptr, &route.vanPoliceWantedLevel);
                 route.vanPoliceReveal.dialogue = resolveDialogue(vanPoliceDialogue);
-                if (!nextMissionObjectiveId || (*nextMissionObjectiveId >> 12 & 0xf) != 4 ||
-                    (*nextMissionObjectiveId & 0xfff) >= chapterText.size() || !route.vanPoliceWantedLevel)
+                if (!nextMissionObjectiveId || !sheetString(*nextMissionObjectiveId, 4) || !route.vanPoliceWantedLevel)
                     throw std::runtime_error("Missing retail police reveal objective or wanted level.");
-                route.vanPoliceObjective = chapterText[*nextMissionObjectiveId & 0xfff];
-                const auto vanObjective = [&](uint32_t id) -> const std::string& {
-                    if ((id >> 12 & 0xf) != 4 || (id & 0xfff) >= chapterText.size())
+                route.vanPoliceObjective = sheetString(*nextMissionObjectiveId, 4);
+                const auto vanObjective = [&](uint32_t id) -> std::string {
+                    if (!sheetString(id, 4))
                         throw std::runtime_error("Invalid retail post-pursuit objective.");
-                    return chapterText[id & 0xfff];
+                    return sheetString(id, 4);
                 };
                 for (const auto expected : {89u, 66u, 90u, 66u, 57u}) {
                     auto command = van.record();
@@ -5100,9 +5077,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 if (nextObjective.integer() != 66 || nextCheckpoint.integer() != 64)
                     throw std::runtime_error("Invalid Script 32 handoff.");
                 const auto script32ObjectiveId = readMissionObjective(nextObjective);
-                if ((script32ObjectiveId >> 12 & 0xf) != 6 || (script32ObjectiveId & 0xfff) >= chapterThree.size())
+                if (!sheetString(script32ObjectiveId, 6))
                     throw std::runtime_error("Invalid retail Script 32 objective.");
-                route.script32Objective = chapterThree[script32ObjectiveId & 0xfff];
+                route.script32Objective = sheetString(script32ObjectiveId, 6);
                 route.script32CheckpointWait = nextCheckpoint.remainingBytes();
                 route.script32Checkpoint = makeCheckpoint(readCheckpointCommand(nextCheckpoint, 64).object);
                 auto script32Fade = unlockedScript.record();
@@ -5114,10 +5091,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               script32Moves, script32Dialogue, script32Placements,
                               &script32Animations, &script32Motions, nullptr, 113);
                 for (const auto& [time, duration, id, portrait] : script32Dialogue) {
-                    const auto entry = id & 0xfff;
-                    if ((id >> 12 & 0xf) != 6 || entry >= chapterThree.size())
-                        throw std::runtime_error("Invalid retail Script 32 dialogue.");
-                    route.script32Intro.dialogue.push_back({time, duration, {}, chapterThree[entry], portrait});
+                    const char* text = sheetString(id, 6);
+                    if (!text) throw std::runtime_error("Invalid retail Script 32 dialogue.");
+                    route.script32Intro.dialogue.push_back({time, duration, {}, text, portrait});
                 }
                 if (!route.script32Intro.missionOverMs)
                     throw std::runtime_error("Missing Script 32 MissionOver command.");
@@ -5146,14 +5122,14 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                               script33Moves, script33Dialogue, script33Placements,
                               &script33Animations, &script33Motions, nullptr, 66);
                 for (const auto& [time, duration, id, portrait] : script33Dialogue) {
-                    if ((id >> 12 & 0xf) != 6 || (id & 0xfff) >= chapterThree.size())
+                    if (!sheetString(id, 6))
                         throw std::runtime_error("Invalid retail Script 33 dialogue.");
-                    route.script33Intro.dialogue.push_back({time, duration, {}, chapterThree[id & 0xfff], portrait});
+                    route.script33Intro.dialogue.push_back({time, duration, {}, sheetString(id, 6), portrait});
                 }
-                const auto objective33 = [&](uint32_t id) -> const std::string& {
-                    if ((id >> 12 & 0xf) != 6 || (id & 0xfff) >= chapterThree.size())
+                const auto objective33 = [&](uint32_t id) -> std::string {
+                    if (!sheetString(id, 6))
                         throw std::runtime_error("Invalid retail Script 33 objective.");
-                    return chapterThree[id & 0xfff];
+                    return sheetString(id, 6);
                 };
                 if (!nextMissionObjectiveId) throw std::runtime_error("Missing retail Script 33 entry objective.");
                 route.script33EntryObjective = objective33(*nextMissionObjectiveId);
@@ -5535,12 +5511,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
         throw std::runtime_error("Missing opening mission vehicle " + opening.vehicleProtection->target);
     if (opening.vehicleProtection) {
         // GSFailure::draw2d uses string ID 0x304d for a mission failure.
-        constexpr size_t titleIndex = 0x04d;
-        const auto text = readLocalizedStrings(assets, "global", language);
-        if (titleIndex < text.size()) opening.vehicleProtection->failureTitle = text[titleIndex];
+        if (const char* title = strings.getString(0x304d)) opening.vehicleProtection->failureTitle = title;
         // The failure screen's input prompt is string ID 0x5001.
-        const auto init = readLocalizedStrings(assets, "init", language);
-        if (init.size() > 1) opening.vehicleProtection->failurePrompt = init[1];
+        if (const char* prompt = strings.getString(0x5001)) opening.vehicleProtection->failurePrompt = prompt;
     }
     if (!animations.empty() || !payphoneAnimations.empty()) {
         const auto library = loadBres(assets, "anim_ingame.bdae");

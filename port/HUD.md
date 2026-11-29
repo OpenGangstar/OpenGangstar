@@ -243,19 +243,60 @@ well.
   a 480 x 320 layer, which `presentCity` draws after Message and Reward. The smoke test checks that
   0x3021 (33 glyphs) and the opening completion text lay out in slot 9 and that the clear hides the
   field. The pre-rasterised completion captions (`missionCompleteObjectives`) are deleted.
+- **Slots 2 and 11 and the route objectives (OG-146).** `syncCityMenuTexts` runs at the top of
+  `presentCity` and gives three slots to `RetailMenuManager::setText`:
+  - Slot 2 (`txtCutsceneDialog`): the active cutscene line's StringManager text, as the Dialog
+    command's `setTextId(2, id)` does. MenuManager's slot-2 rule moves the field above the dialog
+    bottom. The speaker portrait is still drawn by the port.
+  - Slot 11 (`txtMissionTitle`): message172's title request (`hudMessage(field28, -1, 11)`),
+    published and cleared by Message::update like slot 9.
+  - Slot 9: the menuTexts request while it shows a text. Otherwise it is the route objective
+    caption the port's route state selects (`selectCityCaptions`, the old caption chain in its
+    old order). This merge is the port's own: the original shows an objective only through
+    message172.
 
-Not replaced: the status gauges, the cash and the objective captions. Each of those is an
+  - The dialogArrow widget: while a cutscene line is active, the same sync calls
+    `MenuRuntime::setDialogArrow(true)`, and `setDialogArrow(false)` once no line is active. The
+    Dialog command 0x33ad44 calls MenuManager::showDialogArrow 0x2e41cd for every new line, whatever
+    its duration, and hideDialogArrow 0x2e41a9 when it clears slot 2. In the retail ARM code both
+    are `RenderFX::SetVisible(MenuManager +0xbc, "dialogArrow", 1 / 0)` (string at 0x418d38).
+
+  The Texts clip is rasterised again when any of the three requests or the arrow changes. The caption
+  textures these replace are deleted: every dialogue-line raster, the mission title label, the
+  45 objective rasters, `missionTitleLabelVertex` and `dialogueCaptionVertex`. The smoke test
+  checks the slot-11 title (20 glyphs) and the first dialogue line in slot 2 (116 glyphs) with
+  the dialogArrow visible. After
+  message172's clear it checks that slot 9 holds no message text: in that fixture slot 9 shows
+  the active route objective.
+
+Not replaced: the status gauges, the cash and the tutorial captions. Each of those is an
 approximation whose comparison is not exact:
 
 - The gauges skip the fill at 0 instead of painting it fully clipped.
-- The captions are not the Message box.
+- The tutorials, the failure title and prompt, the skip button and the shop and repair panels are
+  still raster captions (`rasterCaption`). The original BlockingTutorial, GSFailure and shop
+  widgets are not ported. Their texts are StringManager output (TEXT.md).
 
 ## Limitations
 
-- **Only slot 9 reaches MenuManager.** The other slots (2 dialogue, 11 mission title) are still drawn
-  by the caption textures; handing them to MenuManager too would draw them twice.
+- **Only slots 2, 9 and 11 reach MenuManager.** The failure slots 4-6 and the skip button slot 3
+  are still raster captions. The arrow's in-game timeline is not advanced (the menu runtime is
+  not updated in game), and the MenuManager +0x84/+0x88 values that the Dialog command sets when
+  the text reaches the dialog bottom have no consumer here.
+- **Route objectives without the Message box.** A route objective in slot 9 is drawn without the
+  OBJECTIVE frame, because message172 is not open for it.
 - **Device font.** Glyph images, advances and the line height come from the port's device font
   (menu_font.cpp), not the retail bitmap glyph provider, so the text pixels are not the original's.
+  Since OG-146 the face is the retail one. newmenu.swf names "Arial" (font 20) for every Texts
+  field and page label, and GROBOLDpro (font 187) for one button field. Retail ships no Arial:
+  TextStyles.gmap names `./font01.ttf` for all 14 styles. font01.ttf is GROBOLDpro, with the same
+  EM, ascent and descent as font02.ttf and advances within 1/1000 EM. Its cmap covers every
+  character of every non-Japanese `.glyph` set (dialog, objective, missiontitle, button, title
+  and the rest). The provider therefore draws "Arial" with GROBOLDpro (font02.ttf, the superset it
+  already loads), and Unifont for missing characters. Layout is unchanged: it is the ported
+  append_text/align_line, which uses GROBOLDpro advances and line height and font 20's DefineFont3
+  kerning, the original's source of kerning. Font 20 has 909 Arial kerning pairs, for example
+  "A " and " A" at -1140/20480 EM. Those pairs sit tighter with GROBOLDpro glyphs.
 - **No `isInCinematic` source.** vulkan.cpp has no live ScriptManager, so the integration passes
   `inCinematic = false`.
 - **Collapsed requests.** Several requests between two rendered frames reduce to the last one.

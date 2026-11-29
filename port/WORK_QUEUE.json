@@ -5964,8 +5964,14 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "NEEDS_REVISION",
-      "review_v1": "Orchestrator 2026-11-30: routing accepted; reverted from root because slot 2/9/11 text renders in GDI system font instead of the retail face the old captions used (also affects OG-150 slot 9). Revision requested: render fields with the original font per newmenu.swf/TextStyles evidence."
+      "status": "MERGED",
+      "review_v1": "Orchestrator 2026-11-30: routing accepted; reverted from root because slot 2/9/11 text renders in GDI system font instead of the retail face the old captions used (also affects OG-150 slot 9). Revision requested: render fields with the original font per newmenu.swf/TextStyles evidence.",
+      "submission": {
+        "patch": "port/build/reviews/OG-146/OG-146.patch (rev2, base 3afb561)",
+        "review": "Orchestrator 2026-11-30: rev1 reverted for system-font regression; rev2 cmp_frame_72 and cmp_menu_main inspected (retail GROBOLDpro face, dialogArrow restored per original showDialogArrow 0x2e41cd/hideDialogArrow 0x2e41a9); applied on 3420f26; root Release+Debug 114/114, 0 warnings/errors; city_collision retail pass; smoke exit0 with 3 expected new layout lines.",
+        "changes": "All production string lookups via RetailStringManager::getString (city_assets id&0xfff tables, english fallback, speaker prefix deleted); slots 2/9/11 via MenuManager::setText + html layout; old caption rasters deleted; readRetailStrings moved to retail_text; Arial fields drawn with retail font01/02 GROBOLDpro (retail ships no Arial; TextStyles names font01.ttf).",
+        "limitations": "GDI rendering of retail face not the original bitmap glyph provider; Arial kerning pairs from font 20 applied to GROBOLDpro glyphs; menu runtime not advanced in game (arrow timeline static); slot-9 route-objective fallback is a port rule; tutorials, failure slots 4-6, skip button, shop/repair panels still raster captions; tutorial body texts hard-coded English; dialogue portrait port-drawn."
+      }
     },
     {
       "id": "OG-147",

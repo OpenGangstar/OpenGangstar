@@ -1,16 +1,57 @@
-// Original StringManager (StringManager.cpp 0x34b2c5..0x34c085). The string
-// table bytes are decoded only by readRetailStrings (filesystem.cpp) and the
-// style records only by CityDataStream (city_assets.cpp); this file adds the
-// original text transform, id resolution, formatAmount and style framing.
+// Original StringManager (StringManager.cpp 0x34b2c5..0x34c085). This file owns the
+// string tables: readRetailStrings is their only decoder, and loadPackSheet's text
+// transform, id resolution and formatAmount follow it. The style records are
+// decoded only by CityDataStream (city_assets.cpp); this file adds their framing.
 #include "retail_text.h"
 
 #include "city_assets.h"
 #include "FileSystemBase.h"
 #include "IFileStream.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <algorithm>
 #include <memory>
 #include <stdexcept>
+
+std::vector<std::string> readRetailStrings(FileSystemBase& assets, const std::string& path)
+{
+    const std::unique_ptr<IFileStream> file(assets.openResource(path.c_str()));
+    if (!file) return {};
+    if (file->size() < 2 || file->size() > 1024 * 1024)
+        throw std::runtime_error("Invalid retail string table size for " + path);
+    std::vector<unsigned char> bytes(static_cast<size_t>(file->size()));
+    if (file->read(bytes.data(), bytes.size()) != bytes.size())
+        throw std::runtime_error("Could not read retail string table " + path);
+
+    size_t offset = 0;
+    const auto readLength = [&] {
+        if (bytes.size() - offset < 2) throw std::runtime_error("Truncated retail string table " + path);
+        const unsigned length = bytes[offset] | (unsigned(bytes[offset + 1]) << 8);
+        offset += 2;
+        return length;
+    };
+    const unsigned count = readLength();
+    std::vector<std::string> strings;
+    strings.reserve(count);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto length = readLength();
+        if (length > bytes.size() - offset)
+            throw std::runtime_error("Truncated retail string in " + path);
+        const auto* text = reinterpret_cast<const char*>(bytes.data() + offset);
+        if (length && (std::find(text, text + length, '\0') != text + length ||
+            !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, length, nullptr, 0)))
+            throw std::runtime_error("Invalid UTF-8 in retail string table " + path);
+        strings.emplace_back(text, length);
+        offset += length;
+    }
+    if (offset != bytes.size() || strings.empty())
+        throw std::runtime_error("Invalid retail string table " + path);
+    return strings;
+}
 
 unsigned retailLanguagePack(RetailLanguage language)
 {

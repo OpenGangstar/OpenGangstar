@@ -18,8 +18,8 @@ loadable sheets and 10668 strings in total.
 
 The file is a little-endian u16 count, followed by `count` strings. Each string
 is a u16 length followed by that many bytes. The only decoder of these files is
-`readRetailStrings` (in `filesystem.cpp`). `StringManager`, `readLocalizedStrings`
-(used by the menus and `city_assets`) and the asset audit all use it.
+`readRetailStrings` (in `retail_text.cpp`, next to `StringManager`). `StringManager`
+and the asset audit are its only users.
 `readRetailStrings` validates more strictly than the original. It rejects
 embedded NULs, invalid UTF-8, empty tables and trailing bytes. Retail data has
 none of these.
@@ -106,10 +106,27 @@ endpoints are stubbed. The run:
 The test checks FNV-1a digests, counts and byte totals from that run. It does
 not embed any retail text.
 
-## Remaining duplicates (follow-up)
+## Production string path (OG-146)
 
-The menus and `city_assets` still consume raw strings and resolve ids with
-their own `id & 0xfff` lookups. The Windows caption renderer (`vulkan.cpp`)
-interprets `\0` and `\1` itself, and it turns `\n` into a newline, which the
-original drops. Moving those callers to `RetailStringManager` would change the
-text they receive, so it needs `vulkan.cpp` changes. Those are outside OG-128.
+Every production string lookup goes through `RetailStringManager`: `loadPack`
+and `switchPack` of the selected language, then `getString(id)`. There is no
+second id resolution and no fallback to english (the original has none; retail
+ships every sheet the port reads in all six languages).
+
+- `loadCityOpening` (`city_assets.cpp`) resolves the mission titles and
+  completion texts, the dialogue lines, the route objectives, the tutorial
+  titles and texts (global sheet) and the failure title 0x304d and prompt
+  0x5001. The port's own sheet checks remain as validation: a dialogue line
+  must be on sheet 4 (ch2), an objective on sheet 4 or 6 (ch3), a tutorial
+  label on sheet 3 (global). The `ch2.character` table is no longer read: the
+  original Dialog command shows only `getString(textId)` in slot 2, so the
+  `speaker: ` prefix the port drew was its own.
+- `menu_runtime.cpp` labels the menu pages with menu-sheet ids (0x1000 | index).
+- `vulkan.cpp` resolves the skip button text 0x1028 and the shop title 0x1058.
+
+So every text now carries the `loadPackSheet` transform. The dialogue (slot 2),
+mission title (slot 11) and objective (slot 9) texts reach MenuManager and the
+html edit_text layout (HUD.md). The remaining raster captions read the same
+markup: the colour tags select yellow, `&nbsp;` is U+00A0 and byte 17 is
+dropped. The old raster's own `\0`/`\1` parsing and its `\n`-to-newline rule
+are deleted; the original drops `\n`, and so does `retailStringSheetText`.
