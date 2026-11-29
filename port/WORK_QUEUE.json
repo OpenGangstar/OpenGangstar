@@ -20,10 +20,10 @@
       "slot": 1,
       "agent": "claude-worker-1",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-108",
+      "assignment": "OG-109",
       "status": "IN_PROGRESS",
       "baseline": "ed0857b+wch-source-cache",
-      "last_assignment": "OG-106"
+      "last_assignment": "OG-108"
     },
     {
       "slot": 2,
@@ -4757,13 +4757,18 @@
       ],
       "blockers": [],
       "baseline": "da7e0f0",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-108/OG-108.patch",
+        "review": "Orchestrator 2026-11-29: city_assets/CMake conflicts with OG-116 resolved (independent additions); test fixture holds decoded numeric tuning (6 vehicles) and expected results only, no raw asset bytes, not used at runtime -- accepted as test data; root Release+Debug 64/64, 0 warnings; --assets check: 6 scenarios/3600 frames/622081 words exact, 44 retail Load records, 49 math rows; smoke pass.",
+        "limitations": "bionic libm ulp parity not established (host CRT both sides); recordOnJump, stop-drag Stop, lights, siren, non-pooled scene block not reached; Update control derivation, collision, explode, damage are OG-109; ~Vehicle/~PhysicAttributes order pending; no production caller."
+      }
     },
     {
       "id": "OG-109",
@@ -4784,8 +4789,8 @@
         "OG-108"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "pending",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -4971,14 +4976,15 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "NEEDS_REVISION",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
       ],
-      "scope": "Bind RetailScriptVm into ScriptManager::update/EventManager; replace RetailScriptExecution's interpreter with delegation to RetailScriptVm (fixes Wait first-call off-by-one); fix production readActorMovement 34/35 swap (34 ActorWalkPath clears flags356 0x8000, 35 ActorRunPath sets) and doc; EventManager update/raise/_attach ported."
+      "scope": "Bind RetailScriptVm into ScriptManager::update/EventManager; replace RetailScriptExecution's interpreter with delegation to RetailScriptVm (fixes Wait first-call off-by-one); fix production readActorMovement 34/35 swap (34 ActorWalkPath clears flags356 0x8000, 35 ActorRunPath sets) and doc; EventManager update/raise/_attach ported.",
+      "review": "Orchestrator 2026-11-29: first submission regressed opening smoke (exit1 at hummerRouteScript WaitCheckpoint unbound objectCategory) and city_collision (62/63). Returned with direction: bind host to existing production state used by old interpreter; authorized city_collision.cpp script-check rewrite; no regression allowed."
     },
     {
       "id": "OG-116",

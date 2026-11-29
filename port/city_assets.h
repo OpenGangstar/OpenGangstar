@@ -342,6 +342,9 @@ using CityGameObjectBasic = CitySpawnMetatype;
 // bounded reader and readBasicObject used by spawn binding; the typed tail is
 // left unread. Invalid type -1 slots reject.
 CityGameObjectBasic readCityGameObjectBasic(const CityMetatypeRecord&);
+// Tag-3 Structs::Car (Structs::Vehicle::Read0x315165) through the same bounded
+// reader as loadCityVehicleMetatypes; the complete payload must be consumed.
+CityVehicleDefinition readCityVehicleDefinition(const CityMetatypeRecord&);
 
 // Original big-endian DataStream over ONE whole BufferStream/ResStream image
 // (a level object file or one catalogue payload), using the same bounded reader

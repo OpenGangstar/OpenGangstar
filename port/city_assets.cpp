@@ -507,6 +507,30 @@ void bindSpawnGroups(FileSystemBase& assets, CityAssets& city)
     bindMetatype(161, 5);
 }
 
+// Structs::Vehicle::Read0x315165 after the type tag: GameObjectBasic, then the
+// typed tail. One reader shared by the record map and indexed catalogue paths.
+CityVehicleDefinition readVehicleBody(CityDataReader& record)
+{
+    CityVehicleDefinition vehicle{};
+    readBasicObject(record, vehicle);
+
+    for (uint32_t offset = 72; offset <= 224; offset += 4) {
+        switch (offset) {
+        case 84: case 108: case 116: case 132: case 172:
+            vehicle.textFields.emplace(offset, record.string());
+            break;
+        default:
+            vehicle.vehicleWords[(offset - 72) / 4] = record.signedInteger();
+            break;
+        }
+    }
+    // Vehicle::Load takes its default radio station from offset 96.
+    const auto station = vehicle.vehicleWords[(96 - 72) / 4];
+    if (station != -1) vehicle.radioStation = static_cast<uint32_t>(station);
+    record.finish();
+    return vehicle;
+}
+
 std::vector<CityVehicleDefinition> readVehicleRecords(const std::string& path,
                                                      const std::vector<unsigned char>& bytes)
 {
@@ -516,24 +540,7 @@ std::vector<CityVehicleDefinition> readVehicleRecords(const std::string& path,
     for (uint32_t i = 0; i < count; ++i) {
         auto record = map.record();
         if (record.integer() != 3) continue;
-        CityVehicleDefinition vehicle{};
-        readBasicObject(record, vehicle);
-
-        for (uint32_t offset = 72; offset <= 224; offset += 4) {
-            switch (offset) {
-            case 84: case 108: case 116: case 132: case 172:
-                vehicle.textFields.emplace(offset, record.string());
-                break;
-            default:
-                vehicle.vehicleWords[(offset - 72) / 4] = record.signedInteger();
-                break;
-            }
-        }
-        // Vehicle::Load takes its default radio station from offset 96.
-        const auto station = vehicle.vehicleWords[(96 - 72) / 4];
-        if (station != -1) vehicle.radioStation = static_cast<uint32_t>(station);
-        record.finish();
-        vehicles.push_back(std::move(vehicle));
+        vehicles.push_back(readVehicleBody(record));
     }
     return vehicles;
 }
@@ -1660,6 +1667,13 @@ CityGameObjectBasic CityDataStream::readGameObjectBasic()
     readBasicObject(record, basic);
     offset = record.position();
     return basic;
+}
+
+CityVehicleDefinition readCityVehicleDefinition(const CityMetatypeRecord& source)
+{
+    CityDataReader record("metatypes.gmap", source.encoded);
+    if (record.signedInteger() != 3) throw std::runtime_error("Retail metatype slot is not a Structs::Car record.");
+    return readVehicleBody(record);
 }
 
 int32_t CityMetatypeCatalog::find(std::string_view query) const
