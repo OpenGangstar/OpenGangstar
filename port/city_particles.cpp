@@ -19,6 +19,8 @@ float sample(const CityParticleEmitter& emitter, CityParticleParameter parameter
     const auto fraction = (ms - previous.timeMs) / (next->timeMs - previous.timeMs);
     return previous.value + fraction * (next->value - previous.value);
 }
+
+uint8_t channel(float value) { return static_cast<uint8_t>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f); }
 }
 
 std::string cityParticleTexture(const CityScene& scene)
@@ -45,116 +47,48 @@ std::array<float, 4> sampleCityDiffuseColor(const CityScene& scene, float ms)
     return rgba;
 }
 
-std::array<float, 4> cityParticleColor(const CityScene& scene, const CityParticle& particle, float emitterTimeMs)
+std::array<float, 4> cityParticleColor(const CityScene& scene, const CityParticle& particle, float)
 {
+    // The original evaluates the DiffuseColorTrack at the applyPColor time (PARTICLES.md).
     if (scene.diffuseColors.empty() || scene.particleEmitters.empty()) return {1, 1, 1, 1};
-    const auto& emitter = scene.particleEmitters.front();
-    auto time = particle.age;
-    if (emitter.animationMapping == 1) {
-        const auto length = sample(emitter, CityParticleParameter::animationLength,
-                                   emitterTimeMs, emitter.animationLength);
-        time = particle.age / particle.lifetime * particle.animationScale * length;
-    }
-    return sampleCityDiffuseColor(scene, (time + particle.animationOffset) * 1000);
+    return sampleCityDiffuseColor(scene, static_cast<float>(particle.colorTimeMs));
 }
 
-float CityParticleSimulation::random()
+std::array<float, 16> cityParticleWorld(const CityParticleFrame& frame)
 {
-    // PSRandom::Rand uses the 48271 multiplicative generator.
-    seed = static_cast<uint32_t>(uint64_t(seed) * 48271 % 2147483647);
-    return static_cast<float>(double(seed) / 2147483647);
+    std::array<float, 16> m{};
+    for (size_t axis = 0; axis < 3; ++axis)
+        for (size_t c = 0; c < 3; ++c) m[4 * axis + c] = frame.axes[axis][c];
+    for (size_t c = 0; c < 3; ++c) m[12 + c] = frame.origin[c];
+    m[15] = 1;
+    return m;
 }
 
-void CityParticleSimulation::advance(const CityParticleEmitter& emitter, float seconds, float animationMs,
-    const CityParticleFrame& frame, bool emit)
+RetailParticleSystem cityParticleSystem(const CityScene& scene)
 {
-    if (seconds <= 0) return;
-    if (emitter.type > 2) throw std::runtime_error("Unsupported particle emission shape.");
-
-    const auto birthRate = emit ? sample(emitter, CityParticleParameter::birthRate, animationMs, emitter.birthRate) : 0;
-    // PGenerationModel accumulates the product and remainder as separate floats.
-    const float birthsThisStep = std::max(0.f, birthRate) * seconds;
-    const float total = birthRemainder + birthsThisStep;
-    const auto maximum = emitter.maxParticles ? emitter.maxParticles : live.max_size();
-    const auto available = maximum - std::min(maximum, live.size());
-    const float whole = std::floor(total);
-    birthRemainder = total - whole;
-    const auto births = whole >= static_cast<double>(available) ? available : static_cast<size_t>(whole);
-    const auto targetSize = sample(emitter, CityParticleParameter::targetSize, animationMs, emitter.targetSize);
-    const auto sizeVariation = sample(emitter, CityParticleParameter::sizeVariation, animationMs, emitter.sizeVariation);
-    const auto speedVariation = sample(emitter, CityParticleParameter::speedVariation, animationMs, emitter.speedVariation);
-
-    for (size_t i = 0; i < births; ++i) {
-        CityParticle particle{};
-        particle.position = frame.origin;
-        std::array<float, 3> offset{};
-        if (emitter.type == 0) {
-            // PDBox takes width, height, then length from the emitter parameters.
-            for (size_t axis = 0; axis < 3; ++axis)
-                offset[axis] = (random() - 0.5f) * emitter.dimensions[(axis + 1) % 3];
-        } else if (emitter.type == 1) {
-            // PDSphere samples a direction from a unit box and draws the radius independently.
-            float squaredLength;
-            do {
-                for (auto& value : offset) value = random() - 0.5f;
-                squaredLength = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
-            } while (squaredLength > 0.25f || squaredLength == 0);
-            const auto scale = emitter.radius * random() / std::sqrt(squaredLength);
-            for (auto& value : offset) value *= scale;
-        } else {
-            // PDCylinder samples height, angle, then radius.
-            const auto height = (random() - 0.5f) * emitter.height;
-            const auto angle = 6.283185307179586f * random();
-            const auto radius = emitter.radius * random();
-            offset = {std::sin(angle) * radius, height, std::cos(angle) * radius};
-        }
-        for (size_t axis = 0; axis < 3; ++axis) {
-            for (size_t component = 0; component < 3; ++component)
-                particle.position[component] += frame.axes[axis][component] * offset[axis];
-        }
-        const auto speed = emitter.speed * (1 + speedVariation * (random() - 0.5f));
-        auto direction = emitter.direction;
-        if (std::all_of(direction.begin(), direction.end(), [](float value) { return std::abs(value) <= 0.000001f; })) {
-            for (auto& value : direction) value = random() - 0.5f;
-        } else if (emitter.directionVariation > 0) {
-            // PMotionModel rotates in XY, YZ, then XZ, with a range of 180 degrees
-            // times DirectionVariation, centered on the authored direction.
-            const auto rotate = [&](size_t first, size_t second) {
-                const auto angle = 3.141592653589793 * emitter.directionVariation * (random() - 0.5f);
-                const auto sine = std::sin(angle), cosine = std::cos(angle);
-                const auto x = direction[first], y = direction[second];
-                direction[first] = static_cast<float>(x * cosine - y * sine);
-                direction[second] = static_cast<float>(x * sine + y * cosine);
-            };
-            rotate(0, 1);
-            rotate(1, 2);
-            rotate(0, 2);
-        }
-        std::array<float, 3> worldDirection{};
-        for (size_t axis = 0; axis < 3; ++axis)
-            for (size_t component = 0; component < 3; ++component)
-                worldDirection[component] += frame.axes[axis][component] * direction[axis];
-        const auto length = std::hypot(worldDirection[0], worldDirection[1], worldDirection[2]);
-        if (length > 0)
-            for (size_t axis = 0; axis < 3; ++axis) particle.velocity[axis] = speed * (worldDirection[axis] / length);
-        particle.lifetime = emitter.life + emitter.lifeVariation * (random() - 0.5f);
-        particle.targetSize = targetSize * (1 + sizeVariation * (random() - 0.5f));
-        particle.animationOffset = emitter.animationOffset;
-        if (emitter.animationOffsetVariation) particle.animationOffset += emitter.animationOffsetVariation * (random() - 0.5f);
-        particle.animationScale = emitter.animationScale;
-        if (emitter.animationScaleVariation) particle.animationScale += emitter.animationScaleVariation * (random() - 0.5f);
-        live.push_back(particle);
+    RetailParticleSystem system(retailParticleSettings(scene, 0));
+    if (!scene.diffuseColors.empty()) {
+        const auto* source = &scene;
+        system.diffuseColorTrack = [source](int32_t timeMs, int32_t, uint32_t) {
+            const auto rgba = sampleCityDiffuseColor(*source, static_cast<float>(timeMs));
+            return uint32_t(channel(rgba[0])) | uint32_t(channel(rgba[1])) << 8 |
+                   uint32_t(channel(rgba[2])) << 16 | uint32_t(channel(rgba[3])) << 24;
+        };
     }
-    for (auto& particle : live) {
-        particle.age += seconds;
-        for (size_t axis = 0; axis < 3; ++axis) particle.position[axis] += particle.velocity[axis] * seconds;
-        const auto remaining = particle.lifetime - particle.age;
-        particle.size = particle.targetSize;
-        if (particle.age < emitter.sizeGrowthTime)
-            particle.size = particle.targetSize * particle.age / emitter.sizeGrowthTime;
-        if (remaining < emitter.sizeFadeTime && emitter.sizeFadeTime > 0)
-            particle.size = particle.targetSize * std::max(0.f, remaining) / emitter.sizeFadeTime;
-    }
-    live.erase(std::remove_if(live.begin(), live.end(),
-        [](const CityParticle& particle) { return particle.age >= particle.lifetime; }), live.end());
+    return system;
+}
+
+float cityParticleBirthRate(const CityParticleEmitter& emitter, float animationMs)
+{
+    return sample(emitter, CityParticleParameter::birthRate, animationMs, emitter.birthRate);
+}
+
+std::vector<CityParticle> cityParticles(const RetailParticleSystem& system)
+{
+    std::vector<CityParticle> out;
+    out.reserve(system.particles().size());
+    for (const auto& p : system.particles())
+        out.push_back({p.position, p.velocity, p.age, p.life, p.targetSize, p.size,
+                       static_cast<int32_t>(system.colorTimeMs(p))});
+    return out;
 }

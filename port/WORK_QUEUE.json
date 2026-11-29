@@ -30,7 +30,7 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-152",
+      "assignment": "OG-160",
       "status": "IN_PROGRESS",
       "baseline": "5108e02"
     },
@@ -6102,7 +6102,13 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-152/OG-152-full.patch (base 948a7f3)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (154/154); root Release+Debug 106/106, 0 warnings/errors; city_collision retail pass; smoke exit0 unchanged. Old CityParticleSimulation approximation removed (one particle component).",
+        "evidence": "Particles: 6 retail scenes x 75 frames, 91382 words identical (SParticle words, color-track calls, billboard vertices/indices) vs unicorn; Trails: 4 random sequences/1040 steps, 149904 words identical.",
+        "limitations": "Particle color hook still sampleCityDiffuseColor (differs from original on 5 tracks; switch to OG-132 sampleRetailColorTrack is OG-160); city_view poseCityParticles not yet renderData; trails not drawn until vehicle host binds (after OG-157); sphere/cylinder domains, zero Direction, UV/PForce/PSpin throw; birth-rate sampler not covered; host libm."
+      }
     },
     {
       "id": "OG-154",
@@ -6209,6 +6215,25 @@
       "blockers": [],
       "baseline": null,
       "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-160",
+      "description": "Particle production fidelity: switch particle color hook to sampleRetailColorTrack (OG-132, decoded tracks), make city_view poseCityParticles use RetailParticleSystem::renderData, bind weapon-effects explosion host (loadExplosion particle system, per-frame onAnimate/renderData); verify birth-rate track sampler against original; then (after OG-157) vehicle tire-trail binding per PARTICLES.md.",
+      "resources": [
+        "port/city_particles.*",
+        "port/city_view.* (particle pose only)",
+        "port/vulkan.cpp (particle/trail draw only)",
+        "port/retail_weapon_effects.* (explosion host binding)"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-152",
+        "OG-132"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

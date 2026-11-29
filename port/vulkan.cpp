@@ -464,7 +464,10 @@ struct CityVehicleEffect {
     CityScene scene;
     CityAnimationClip clip{};
     size_t node = 0;
-    CityParticleSimulation simulation;
+    std::optional<RetailParticleSystem> simulation; // original irr::ps port (OG-152)
+    double clockMs = 0;                              // OnAnimate timeMs source (integer ms)
+    std::array<float, 16> world{};                   // node AbsoluteTransformation
+    std::vector<CityParticle> particles;             // city billboard view of simulation
     std::string texture;
     uint32_t firstVertex = 0;
     float elapsedMs = 0;
@@ -1259,6 +1262,14 @@ Image rasterCaption(const CityDialogue& dialogue, bool tutorial = false, bool ti
     return image;
 }
 
+// IParticleSystem::init: the effect restarts with its original seed and no particles.
+void resetVehicleEffect(CityVehicleEffect& effect)
+{
+    if (effect.simulation) effect.simulation->init();
+    effect.clockMs = 0;
+    effect.particles.clear();
+}
+
 void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawData& draw)
 {
     if (!city.opening.vehicleActor) return;
@@ -1308,6 +1319,7 @@ void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawDat
         effect.surface.node = std::make_shared<CitySurfaceNode>();
         draw.vertices.resize(draw.vertices.size() + size_t(emitter.maxParticles) * 6);
         effect.scene = std::move(scene);
+        effect.simulation.emplace(cityParticleSystem(effect.scene));
     }
 }
 
@@ -1416,7 +1428,14 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
         const auto frame = cityParticleFrame(effect.scene, effect.node, effect.clip, animation,
                                              burst ? vehicleRoot : anchor.value_or(vehicleRoot));
         effect.surface.node->origin = frame.origin;
-        effect.simulation.advance(effect.scene.particleEmitters.front(), ms * 0.001f, animation, frame, emit);
+        effect.world = cityParticleWorld(frame);
+        effect.simulation->settings.birthRate =
+            emit ? cityParticleBirthRate(effect.scene.particleEmitters.front(), animation) : 0.f;
+        // collada::CParticleSystemSceneNode::OnAnimate 0x2a7189: update((float)timeMs / 1000).
+        effect.clockMs += ms;
+        effect.simulation->worldMatrix = &effect.world;
+        effect.simulation->onAnimate(static_cast<uint32_t>(effect.clockMs));
+        effect.particles = cityParticles(*effect.simulation);
         if (!active[i]) effect.elapsedMs = 0;
     }
 }
@@ -4188,7 +4207,7 @@ void activateNextMissionVehicle(CityRender& city)
     clearCityMissionConditions(city);
     // OG-148: the production re-stages the player on foot outside a script camera command.
     placeCityFollowCamera(city);
-    for (auto& effect : city.vehicleEffects) effect.simulation = {};
+    for (auto& effect : city.vehicleEffects) resetVehicleEffect(effect);
     if (city.radio) city.radio->stop();
     playback.nextMissionVehicleActive = true;
     city.hummerRouteMarker.reset();
@@ -4925,7 +4944,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                    showRaceUnlocks && !script36Completed, showRaceUnlocks,
                                    updateNextMissionMarker && footMarkerIndex == 35, showRaceUnlocks && script36Completed};
     const bool particlesVisible = std::any_of(city.vehicleEffects.begin(), city.vehicleEffects.end(),
-        [](const CityVehicleEffect& effect) { return !effect.simulation.particles().empty(); });
+        [](const CityVehicleEffect& effect) { return !effect.particles.empty(); });
     if (updateSpawns || !city.skins.empty() || updateVehicle || city.restoreVehicleGeometry || updateWalkMarker ||
         updateRouteMarker || updateVehicleMarker || updateNextMissionMarker || updateHummerMarker || updateShopMarker ||
         updateLcMarker || updatePostLcDriveMarker || updateCooperNextMarker || updateBasketballMarker || updatePostBasketballMarker || updateRepairDriveMarker || updateRepairShopMarker || updateDeliveryMarker || updateElToroDestination || updateElToroDrive || updateVanDrive || updateMissionCarDrive || updateScript19Return || walkMarker || cooperPose || race || showRaceUnlocks || showMinimap || particlesVisible || lights) {
@@ -5065,7 +5084,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             }
         }
         for (const auto& effect : city.vehicleEffects) {
-            const auto& particles = effect.simulation.particles();
+            const auto& particles = effect.particles;
             if (particles.empty()) continue;
             auto* vertices = city.vertices.data() + effect.firstVertex;
             poseCityParticles(particles, camera, vertices, &effect.scene, effect.elapsedMs);
@@ -5703,7 +5722,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         }
     }
     for (auto& effect : city.vehicleEffects) {
-        const auto count = static_cast<uint32_t>(effect.simulation.particles().size());
+        const auto count = static_cast<uint32_t>(effect.particles.size());
         if (!count) continue;
         effect.surface.indexCount = count * 6;
         queueSurface(effect.surface, cityFragment(effect.surface, brightness), false, false);
@@ -6464,7 +6483,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->lastMinimapTarget.reset();
                     for (auto& effect : cityRender->vehicleEffects) {
                         effect.elapsedMs = 0;
-                        effect.simulation = {};
+                        resetVehicleEffect(effect);
                     }
                 }
             } else playback.advance(cityRender->opening, delta, pressed);
@@ -10499,10 +10518,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 playback.vehicle->rearDeformation = 0.4f;
                 playback.vehicle->exploded = true;
                 const auto& explosion = render.vehicleEffects.back();
-                for (unsigned frame = 0; frame < 20 && explosion.simulation.particles().empty(); ++frame)
+                for (unsigned frame = 0; frame < 20 && explosion.particles.empty(); ++frame)
                     updateVehicleEffects(render, 16);
                 if (!render.materialPipelines[static_cast<size_t>(explosion.surface.materialMode)][0] ||
-                    explosion.simulation.particles().empty())
+                    explosion.particles.empty())
                     throw std::runtime_error("Could not render the retail additive explosion fixture.");
                 presentCity(render, info.imageExtent, &lightDraws);
                 if (lightDraws != 0) throw std::runtime_error("Vehicle lights were drawn on the wreck.");

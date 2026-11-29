@@ -486,13 +486,17 @@ bool auditAudio(FileSystemBase& assets, const std::vector<std::string>& paths)
 
 void auditParticleSimulation(const CityScene& scene, const CityParticleEmitter& emitter)
 {
-    CityParticleSimulation simulation;
+    // The original irr::ps port (OG-152) over the scene's own SEmitter and BirthRate track.
+    auto simulation = cityParticleSystem(scene);
     constexpr float step = 1.f / 60;
     bool emitted = false;
+    float seconds = 0;
     for (unsigned frame = 0; frame < 600; ++frame) {
         const auto elapsedMs = frame * step * 1000;
-        simulation.advance(emitter, step, elapsedMs, {});
-        const auto& particles = simulation.particles();
+        simulation.settings.birthRate = cityParticleBirthRate(emitter, elapsedMs);
+        seconds += step;
+        simulation.update(seconds);
+        const auto particles = cityParticles(simulation);
         emitted |= !particles.empty();
         if (emitter.maxParticles && particles.size() > emitter.maxParticles)
             throw std::runtime_error("Particle emitter exceeded its authored limit.");
@@ -514,7 +518,8 @@ void auditParticleSimulation(const CityScene& scene, const CityParticleEmitter& 
     if (hasBirths && !emitted)
         throw std::runtime_error("No live particles sampled from an enabled emitter.");
     const auto maxLife = std::max(0.f, emitter.life + std::abs(emitter.lifeVariation) / 2);
-    simulation.advance(emitter, maxLife + step, 10000, {}, false);
+    simulation.settings.birthRate = 0;
+    simulation.update(seconds + maxLife + step);
     if (!simulation.particles().empty())
         throw std::runtime_error("Particles survived past the authored lifetime.");
 }

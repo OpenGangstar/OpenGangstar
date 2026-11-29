@@ -971,72 +971,38 @@ void verifyScriptWait()
 
 void simulateParticles()
 {
-    CityParticleEmitter emitter{};
-    emitter.maxParticles = 2;
-    emitter.birthRate = 10;
-    emitter.life = 1;
-    emitter.targetSize = 20;
-    emitter.sizeGrowthTime = 0.2f;
-    emitter.sizeFadeTime = 0.25f;
-    emitter.speed = 10;
-    CityParticleSimulation simulation;
-    emitter.direction = {0, 0, 0.5f};
+    // The simulation is the original irr::ps port (retail_particles_test compares it with original
+    // execution); this checks the city billboard adapter over one retail-shaped particle.
+    RetailParticleSettings settings;
+    settings.maxParticles = 2;
+    settings.birthRate = 10;
+    settings.life = 1;
+    settings.targetSize = 20;
+    settings.speed = 10;
+    settings.direction = {0, 0, 0.5f};
+    RetailParticleSystem system(settings);
     const CityParticleFrame origin{{0, 0, 50}};
-    simulation.advance(emitter, 0.05f, 0, origin);
-    require(simulation.particles().empty(), "Fractional particle birth was rounded up.");
-    simulation.advance(emitter, 0.05f, 0, origin);
-    const auto& first = simulation.particles().front();
-    require(simulation.particles().size() == 1 && first.position[2] == 50.5f && first.size == 5,
-            "Fractional birth, movement, or size growth changed.");
+    const auto world = cityParticleWorld(origin);
+    system.worldMatrix = &world;
+    system.update(0.05f);
+    require(system.particles().empty(), "Fractional particle birth was rounded up.");
+    system.update(0.1f);
+    require(system.particles().size() == 1, "Original fractional birth accumulation changed.");
+    auto particles = cityParticles(system);
+    particles.front().position = {0, 0, 50.5f};
+    particles.front().size = 5;
     constexpr CityCameraMatrix camera{{{2, 0, 0, 0}, {0, 3, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
     std::array<CityVertex, 6> quad{};
-    poseCityParticles(simulation.particles(), camera, quad.data());
+    poseCityParticles(particles, camera, quad.data());
     require(quad[0].position == std::array<float, 3>{-2.5f, -2.5f, 50.5f} &&
             quad[5].position == std::array<float, 3>{2.5f, 2.5f, 50.5f} &&
             quad[0].uv == std::array<float, 2>{0, 0} && quad[5].uv == std::array<float, 2>{1, 1},
             "Particle billboard was stretched by the camera projection or lost its UVs.");
-    simulation.advance(emitter, 0.2f, 0, origin);
-    require(simulation.particles().size() == 2, "Particle limit was exceeded.");
-    emitter.birthRate = 0;
-    simulation.advance(emitter, 0.65f, 0, origin);
-    require(std::abs(simulation.particles().front().size - 8) < 0.001f, "Particle size did not fade.");
-    simulation.advance(emitter, 0.25f, 0, origin);
-    require(simulation.particles().empty(), "Expired particles were not removed.");
-    const CityParticleFrame tilted{{100, 200, 300}, {{{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}}};
-    emitter.birthRate = 10;
-    simulation.advance(emitter, 0.1f, 0, tilted);
-    require(simulation.particles().size() == 1 &&
-            simulation.particles().front().velocity == std::array<float, 3>{10, 0, 0} &&
-            simulation.particles().front().position == std::array<float, 3>{101, 200, 300},
-            "Particle motion stayed in local space after emitter rotation.");
-    CityParticleSimulation retailRounding;
-    emitter.birthRate = 50;
-    retailRounding.advance(emitter, 0.02f, 0, origin);
-    require(retailRounding.particles().size() == 1,
-            "Particle generation missed the retail single-precision birth boundary.");
-
-    emitter.maxParticles = 50;
-    emitter.speed = 0;
-    emitter.radius = 4;
-    emitter.height = 12;
-    for (const auto shape : {1u, 2u}) {
-        emitter.type = shape;
-        CityParticleSimulation volume;
-        volume.advance(emitter, 0.5f, 0, {});
-        require(volume.particles().size() == 25, "Particle volume generated the wrong birth count.");
-        bool reachedUpperHalf = false;
-        bool reachedLowerHalf = false;
-        for (const auto& particle : volume.particles()) {
-            const auto [x, y, z] = particle.position;
-            const auto radialSquared = x * x + z * z;
-            require(shape == 1 ? radialSquared + y * y <= 16.001f
-                               : radialSquared <= 16.001f && std::abs(y) <= 6,
-                    "Particle spawn escaped its emission volume.");
-            reachedUpperHalf |= y > 0;
-            reachedLowerHalf |= y < 0;
-        }
-        require(reachedUpperHalf && reachedLowerHalf, "Particle volume did not span both sides of its center.");
-    }
+    system.update(0.4f);
+    require(system.particles().size() == 2, "Particle limit was exceeded.");
+    system.settings.birthRate = 0;
+    system.update(2.f);
+    require(system.particles().empty(), "Expired particles were not removed.");
 }
 
 void verifyScriptCheckpoints()
@@ -3185,13 +3151,11 @@ void poseRetailDoor(const std::filesystem::path& root)
         require(effect.diffuseColors.size() == (fire ? 31 : explosion ? 34 : 101),
                 "Particle material track did not retain its retail key count.");
         CityParticle colorSample{};
-        colorSample.lifetime = 1;
-        colorSample.animationScale = 1;
         const auto startColor = cityParticleColor(effect, colorSample, 0);
         require(startColor == (fire || explosion ? std::array<float, 4>{1, 1, 1, 1}
                                                 : std::array<float, 4>{0, 0, 0, 1}),
                 "Particle material initial color changed.");
-        colorSample.age = 0.95f;
+        colorSample.colorTimeMs = static_cast<int32_t>(effect.diffuseColors.back().timeMs * 0.95f);
         const auto lateColor = cityParticleColor(effect, colorSample, 0);
         require(lateColor[3] < 1 && lateColor[3] > 0, "Particle material opacity did not fade with age.");
         require(definition.direction == std::array<float, 3>{0, 0, fire ? 0.5f : 1.f} &&
@@ -3209,18 +3173,20 @@ void poseRetailDoor(const std::filesystem::path& root)
             require(definition.tracks.size() == 5 && birthRate.at(1).value == 300 &&
                     birthRate.at(7).timeMs == 233 && birthRate.at(7).value == 0,
                     "Explosion emission did not match its retail burst.");
-            CityParticleSimulation burst;
-            burst.advance(definition, 0.1f, 100, {});
+            auto burst = cityParticleSystem(effect);
+            burst.settings.birthRate = cityParticleBirthRate(definition, 100);
+            burst.update(0.1f);
             require(burst.particles().size() == 30, "Explosion track did not reach its retail particle limit.");
-            require(std::any_of(burst.particles().begin(), burst.particles().end(), [](const CityParticle& particle) {
+            require(std::any_of(burst.particles().begin(), burst.particles().end(), [](const RetailParticle& particle) {
                 return std::abs(particle.velocity[0]) > 1 && std::abs(particle.velocity[1]) > 1;
             }), "Explosion emitted only along its authored axis.");
-            require(std::all_of(burst.particles().begin(), burst.particles().end(), [](const CityParticle& particle) {
+            require(std::all_of(burst.particles().begin(), burst.particles().end(), [](const RetailParticle& particle) {
                 const auto& v = particle.velocity;
                 const auto speed = std::hypot(v[0], v[1], v[2]);
                 return v[2] > 0 && speed >= 225 && speed <= 375;
             }), "Explosion direction variance changed the authored speed range.");
-            burst.advance(definition, 1.1f, 1100, {});
+            burst.settings.birthRate = 0;
+            burst.update(1.3f);
             require(burst.particles().empty(), "Explosion burst persisted beyond its retail lifetime.");
         }
     }
