@@ -262,6 +262,303 @@ bool htmlParseTag(HtmlTag& tag, const char* text);
 // append_text(run, attributes, true) call; <img> is append_image(src, width, height).
 HtmlParse htmlParse(const std::string& text, const uint8_t color[4], float textHeight);
 
+// ---------------------------------------------------------------------------------------------
+// edit_text_character layout (OG-150): format_text(bool) 0x3dbb9d, append_text 0x3da40d and
+// align_line 0x3d87a1. Field and record names follow the original layout offsets.
+//
+// A layout adapter A provides A::Font (a font handle: the field font or an html font copy) and
+// A::Glyph (gameswf::glyph), and for a Font f:
+//   float unitsPerEm(f)   font::get_units_per_em 0x3b1ff1
+//   float height(f)       font::get_height 0x3b253d
+//   float kerning(f, last, code)   font::get_kerning_adjustment 0x3b109d
+//   float descent(f), leading(f)   font +0x54, +0x58
+//   bool defineFont3(f)   font +0x78
+//   Glyph glyph()         a glyph as constructed (index -1, advance 512)
+//   bool getGlyph(f, Glyph&, uint16_t code, int fontSize)   font::get_glyph 0x3b1e41
+//   float& advance(Glyph&); void setCode(Glyph&, uint16_t); void setFontSize(Glyph&, int)
+// ---------------------------------------------------------------------------------------------
+
+struct LayoutRect {
+    float xMin = 0.0f, xMax = 0.0f, yMin = 0.0f, yMax = 0.0f;
+};
+
+// The edit_text_character fields the layout reads and writes.
+struct LayoutState {
+    LayoutRect bounds;          // +0x170 m_text_bounding_box
+    int cursor = 0;             // +0x194 m_cursor
+    float xCursor = 0.0f;       // +0x198
+    float yCursor = 0.0f;       // +0x19c
+    float x = 0.0f, y = 0.0f;   // +0x1a0, +0x1a4: pen position relative to the first record
+    int lastLineStart = 0;      // +0x1a8: first record of the current line
+    int lastSpaceRecord = 0;    // +0x1ac: record of the last break opportunity
+    int lastSpaceGlyph = -1;    // +0x1b0: glyph of the last break opportunity (-1 none)
+};
+
+// The field parameters: m_def rect (+0x24 x_min, +0x28 x_max), def +0x45 multiline, and the
+// instance's alignment (+0x1c0), left margin, right margin, indent and leading (+0x1c4..+0x1d0).
+struct LayoutField {
+    float xMin = 0.0f, xMax = 0.0f;
+    bool multiline = false;
+    int align = 0;              // 0 left, 1 right, 2 centre, 3 justify (treated as left)
+    float leftMargin = 0.0f, rightMargin = 0.0f, indent = 0.0f, leading = 0.0f;
+};
+
+// edit_text_character::text_attributes (16 bytes).
+template <class Font>
+struct LayoutAttributes {
+    Font font{};
+    int size = 0;               // twips
+    uint8_t color[4] = {};
+    uint8_t underline = 0;
+};
+
+// text_glyph_record (0x30 bytes): text_style +0x4 font, +0x8 colour, +0xc underline, +0x10 x,
+// +0x14 y, +0x18 text height, +0x1c has x, +0x1d has y, +0x1e flag; +0x20 glyphs.
+template <class A>
+struct LayoutRecord {
+    typename A::Font font{};
+    uint8_t color[4] = {};
+    uint8_t underline = 0;
+    float x = 0.0f, y = 0.0f, height = 0.0f;
+    uint8_t hasX = 0, hasY = 0, flag1e = 0;
+    std::vector<typename A::Glyph> glyphs;
+};
+
+// gameswf::decode_next_unicode_character 0x39c3b9 (the tu-testbed UTF-8 decoder) for valid input.
+uint32_t decodeNextUnicodeCharacter(const char** text);
+
+namespace detail {
+inline void expandToPoint(LayoutRect& r, float x, float y) {  // rect::expand_to_point 0x3e0015
+    if (x < r.xMin) r.xMin = x;
+    if (y < r.yMin) r.yMin = y;
+    if (x > r.xMax) r.xMax = x;
+    if (y > r.yMax) r.yMax = y;
+}
+}  // namespace detail
+
+// align_line 0x3d87a1.
+template <class A>
+void alignLine(LayoutState& s, const LayoutField& f, std::vector<LayoutRecord<A>>& records, int align,
+               int lastLineStartRecord, float x) {
+    if (align == 0) return;
+    const float extra = (((f.xMax - f.xMin) - f.rightMargin) - x) - 80.0f;
+    const float shift = align == 2 ? extra * 0.5f : align == 1 ? extra : 0.0f;
+    for (int i = lastLineStartRecord; i < static_cast<int>(records.size()); ++i) {
+        if (records[static_cast<size_t>(i)].hasX) records[static_cast<size_t>(i)].x = records[static_cast<size_t>(i)].x + shift;
+    }
+    s.xCursor = s.xCursor + shift;
+}
+
+// append_text 0x3da40d: lays out one run with its attributes; html enables "&nbsp;".
+template <class A>
+void appendText(A& a, LayoutState& s, const LayoutField& f, std::vector<LayoutRecord<A>>& records,
+                const std::string& text, const LayoutAttributes<typename A::Font>& at, bool html) {
+    using Record = LayoutRecord<A>;
+    const auto font = at.font;
+    float scale = static_cast<float>(at.size) * (1.0f / 1024.0f);
+    if (a.defineFont3(font)) scale = scale / 20.0f;
+    const float unitsPerEm = a.unitsPerEm(font);
+    float lineHeight = static_cast<float>(at.size) * (a.height(font) / unitsPerEm);
+    if (lineHeight == 0.0f) lineHeight = static_cast<float>(at.size);
+
+    const auto startRecord = [&](Record& rec, float x, float y) {
+        rec.font = font;
+        std::memcpy(rec.color, at.color, 4);
+        rec.underline = at.underline;
+        rec.x = x;
+        rec.y = y;
+        rec.height = static_cast<float>(at.size);
+        rec.hasX = rec.hasY = 1;
+    };
+
+    Record rec;
+    const float baseline = (static_cast<float>(at.size) + s.y) + (a.leading(font) - a.descent(font)) * scale;
+    if (!records.empty()) {
+        const Record& last = records.back();
+        rec.font = last.font;
+        std::memcpy(rec.color, last.color, 4);
+        rec.underline = last.underline;
+        rec.x = last.x;
+        rec.y = last.y;
+        rec.height = last.height;
+        rec.hasX = last.hasX;
+        rec.hasY = last.hasY;
+        rec.flag1e = last.flag1e;
+        if (baseline > last.y) {
+            // A taller run lowers the baseline of the records already on this line.
+            const float old = last.y;
+            for (int i = static_cast<int>(records.size()) - 1; i >= 0 && records[static_cast<size_t>(i)].y == old; --i)
+                records[static_cast<size_t>(i)].y = baseline;
+            rec.y = baseline;
+        }
+    } else {
+        rec.y = baseline;
+    }
+    float start = s.x;
+    {
+        float x0 = f.leftMargin + f.indent;
+        if (!(x0 > 0.0f)) x0 = 0.0f;
+        startRecord(rec, x0, rec.y);
+        rec.flag1e = 1;
+        start = x0 + s.x;
+        rec.x = start;
+    }
+    const float startY = rec.y;
+    const float lineLeading = scale * a.leading(font) + f.leading;
+    s.xCursor = start;
+    s.yCursor = startY;
+    float x = start, y = startY;
+    int characterIndex = 0;
+    int lastCode = -1;
+
+    const char* p = text.c_str();
+    while (const uint32_t code = decodeNextUnicodeCharacter(&p)) {
+        x = x + a.kerning(font, lastCode, static_cast<int>(code)) * scale;
+        if (code == 13 || code == 10) {
+            records.push_back(rec);
+            alignLine(s, f, records, f.align, s.lastLineStart, x);
+            float nx = f.leftMargin + f.indent;
+            if (!(nx > 0.0f)) nx = 0.0f;
+            y = y + (lineHeight + lineLeading);
+            rec.glyphs.clear();
+            startRecord(rec, nx, y);
+            rec.flag1e = 1;
+            s.lastSpaceGlyph = -1;
+            s.lastSpaceRecord = static_cast<int>(records.size());
+            s.lastLineStart = static_cast<int>(records.size());
+            x = nx;
+            lastCode = static_cast<int>(code);
+            continue;
+        }
+        if (code == 8) {
+            if (!rec.glyphs.empty()) {
+                x = x - a.advance(rec.glyphs.back());
+                a.advance(rec.glyphs.back()) = 0.0f;
+            }
+            lastCode = static_cast<int>(code);
+            continue;
+        }
+        float factor = 1.0f;
+        uint16_t glyphCode;
+        if (code == 0x11 || code == 0x20) {
+            // MenuManager::getCharAutoLineFeed (0x11) is a zero-width break opportunity.
+            factor = code == 0x11 ? 0.0f : 1.0f;
+            s.lastSpaceGlyph = static_cast<int>(rec.glyphs.size());
+            s.lastSpaceRecord = static_cast<int>(records.size());
+            glyphCode = 0x20;
+        } else if (code == 0x26 && html && std::strncmp(p, "nbsp;", 5) == 0) {
+            p += 5;
+            glyphCode = 0x20;
+        } else {
+            glyphCode = static_cast<uint16_t>(code);
+        }
+        auto g = a.glyph();
+        a.getGlyph(font, g, glyphCode, static_cast<int>(static_cast<float>(at.size) / 20.0f));
+        a.advance(g) = a.advance(g) * (scale * factor);
+        a.setCode(g, glyphCode);
+        a.setFontSize(g, static_cast<int>(static_cast<float>(at.size) / 20.0f));
+        rec.glyphs.push_back(g);
+        x = x + a.advance(g);
+        if (x >= ((f.xMax - f.xMin) - f.rightMargin) - 80.0f) {
+            // Word wrap (regardless of the multiline and word-wrap flags).
+            records.push_back(rec);
+            float nx = f.leftMargin;
+            y = y + (lineHeight + lineLeading);
+            rec.glyphs.clear();
+            startRecord(rec, nx, y);
+            const int lastIndex = static_cast<int>(records.size()) - 1;
+            Record& line = records[static_cast<size_t>(lastIndex)];
+            float previousX;
+            if (s.lastSpaceGlyph == -1) {
+                if (!line.glyphs.empty()) {
+                    rec.glyphs.push_back(line.glyphs.back());
+                    const float moved = a.advance(line.glyphs.back());
+                    nx = nx + moved;
+                    previousX = x - moved;
+                    line.glyphs.pop_back();
+                } else {
+                    previousX = x;
+                }
+            } else {
+                const int spaceRecord = s.lastSpaceRecord;
+                previousX = x - a.advance(records.at(static_cast<size_t>(spaceRecord)).glyphs.at(static_cast<size_t>(s.lastSpaceGlyph)));
+                const int first = lastIndex == spaceRecord ? s.lastSpaceGlyph + 1 : 0;
+                for (int j = first; j < static_cast<int>(line.glyphs.size()); ++j) {
+                    rec.glyphs.push_back(line.glyphs[static_cast<size_t>(j)]);
+                    const float moved = a.advance(line.glyphs[static_cast<size_t>(j)]);
+                    nx = nx + moved;
+                    previousX = previousX - moved;
+                }
+                line.glyphs.resize(static_cast<size_t>(lastIndex == spaceRecord ? s.lastSpaceGlyph : 0));
+            }
+            alignLine(s, f, records, f.align, s.lastLineStart, previousX);
+            s.lastSpaceGlyph = -1;
+            s.lastSpaceRecord = static_cast<int>(records.size());
+            s.lastLineStart = static_cast<int>(records.size());
+            x = nx;
+        }
+        if (characterIndex < s.cursor) {
+            s.xCursor = x;
+            s.yCursor = y;
+        }
+        ++characterIndex;
+        detail::expandToPoint(s.bounds, x, scale * a.descent(font) + y);
+        lastCode = static_cast<int>(code);
+    }
+    s.xCursor = s.xCursor + scale * a.leading(font);
+    s.yCursor = s.yCursor - (static_cast<float>(at.size) + (a.leading(font) - a.descent(font)) * scale);
+    records.push_back(rec);
+    s.x = s.x + (x - start);
+    s.y = s.y + (y - startY);
+}
+
+// format_text(bool) 0x3dbb9d. Plain text is one append_text run with the field attributes (font
+// +0x1bc, (int) text height +0x1b8, colour +0x1b4); html text runs html_reader::parse, whose runs
+// each go through append_text with html = true. fontOf maps an HtmlAttributes font index (-1 the
+// field font) to a Font. <img> runs (append_image 0x3da141) are not laid out: no retail SWF or
+// string table uses them.
+template <class A, class FontOf>
+void formatText(A& a, LayoutState& s, const LayoutField& f, std::vector<LayoutRecord<A>>& records,
+                const std::string& text, typename A::Font fieldFont, bool hasFont, float textHeight,
+                const uint8_t color[4], bool html, FontOf fontOf) {
+    records.clear();
+    s.x = s.y = 0.0f;
+    s.lastLineStart = 0;
+    s.lastSpaceRecord = 0;
+    s.lastSpaceGlyph = -1;
+    s.bounds = LayoutRect{};  // reset_bounding_box(0, 0) 0x3d8099
+    if (!hasFont) return;
+    if (!html) {
+        LayoutAttributes<typename A::Font> at;
+        at.font = fieldFont;
+        at.size = static_cast<int>(textHeight);
+        std::memcpy(at.color, color, 4);
+        appendText(a, s, f, records, text, at, false);
+    } else {
+        const HtmlParse parse = htmlParse(text, color, textHeight);
+        for (const HtmlEvent& event : parse.events) {
+            if (event.kind != HtmlEvent::Text) continue;
+            LayoutAttributes<typename A::Font> at;
+            at.font = fontOf(parse, event.attributes.font);
+            at.size = event.attributes.size;
+            std::memcpy(at.color, event.attributes.color, 4);
+            at.underline = event.attributes.underline;
+            appendText(a, s, f, records, event.text, at, true);
+        }
+    }
+    alignLine(s, f, records, f.align, s.lastLineStart, s.x);
+    if (f.multiline || records.size() <= 1) return;
+    // Single-line fields centre their records vertically on the first record.
+    float lowest = 0.0f;
+    for (const auto& rec : records) {
+        if (rec.hasY && rec.y > lowest) lowest = rec.y;
+    }
+    const float shift = lowest * -0.5f + (-0.5f * records.front().height + records.front().y);
+    for (auto& rec : records) {
+        if (rec.hasY) rec.y = rec.y + shift;
+    }
+}
+
 }  // namespace gameswf_ext
 
 // Fork-facing entry points (defined in gameswf_ext.cpp, called from the patched fork).
@@ -278,6 +575,15 @@ void gameloft_set_cursor_matrix(character* ch, const gameswf_ext::Matrix& m);
 // RenderFX::SetEnabled's +0x2a4 write and read, without the label animations.
 void gameloft_set_enabled_byte(sprite_instance* sprite, bool enabled);
 bool gameloft_enabled_byte(const sprite_instance* sprite);
+
+struct edit_text_character;
+// edit_text_character::format_text(bool) 0x3dbb9d over the fork's records (gameswf_ext::formatText).
+void gameloft_format_text(edit_text_character* edit, bool html);
+// font::get_units_per_em 0x3b1ff1 / get_height 0x3b253d come from the platform glyph provider. The
+// host answers for the fonts it provides (name, bold, italic); false keeps the no-provider values.
+using gameloft_font_metrics_provider = bool (*)(const char* name, bool bold, bool italic, float* unitsPerEm,
+                                               float* height);
+void gameloft_set_font_metrics_provider(gameloft_font_metrics_provider provider);
 }  // namespace gameswf
 
 // sprite_can_handle_mouse_event_callback 0x3eca69 (a global function in the original as well).

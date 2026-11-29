@@ -2,7 +2,10 @@
 #include "menu_font.h"
 #include "menu_raster.h"
 #include "filesystem.h"
+#include "gameswf_ext.h"
 #include "retail_achievements.h"
+#include "retail_hud.h"
+#include "retail_menu.h"
 #include "win32_touch.h"
 #include "retail_audio.h"
 #include "retail_save.h"
@@ -11,6 +14,7 @@
 #include "IFileStream.h"
 
 #include "base/tu_file.h"
+#include "gameswf/gameswf_action.h"
 #include "gameswf/gameswf_environment.h"
 #include "gameswf/gameswf_player.h"
 #include "gameswf/gameswf_root.h"
@@ -30,15 +34,7 @@ namespace {
 constexpr char menuFile[] = "newmenu.swf";
 constexpr unsigned volumePreviewMusic = 35;
 constexpr unsigned volumePreviewEffect = 225;
-
-void applyButtonLabel(gameswf::as_object& button)
-{
-    gameswf::as_value value;
-    gameswf::as_value field;
-    if (!button.get_member("_retailLabel", &value) || !button.get_member("text", &field)) return;
-    auto* text = gameswf::cast_to<gameswf::edit_text_character>(field.to_object());
-    if (text) text->set_text_value(value.to_tu_string());
-}
+constexpr int32_t screenWidth = 480, screenHeight = 320;   // Application::GetScreenDimensions
 
 struct MenuFileOpener {
     MenuFileOpener(std::vector<unsigned char>& bytes, FileSystemBase& assets,
@@ -67,15 +63,6 @@ MenuFileOpener::MenuFileOpener(std::vector<unsigned char>& bytes, FileSystemBase
 
 MenuFileOpener::~MenuFileOpener() { loadingMenu = nullptr; }
 
-void buttonFrame(const gameswf::fn_call& call, const char* label)
-{
-    auto* button = gameswf::cast_to<gameswf::character>(call.this_ptr);
-    if (button && button->goto_labeled_frame(label)) {
-        button->set_play_state(gameswf::character::STOP);
-        applyButtonLabel(*button);
-    }
-}
-
 gameswf::character* findClip(gameswf::as_object& owner, const char* name)
 {
     gameswf::as_value value;
@@ -90,14 +77,6 @@ gameswf::character& clip(gameswf::as_object& owner, const char* name)
     return *found;
 }
 
-bool takeRelease(gameswf::character& button)
-{
-    gameswf::as_value released;
-    if (!button.get_member("_retailReleased", &released) || !released.to_bool()) return false;
-    button.set_member("_retailReleased", false);
-    return true;
-}
-
 gameswf::rect screenBounds(gameswf::character& button)
 {
     gameswf::rect bounds{};
@@ -106,35 +85,24 @@ gameswf::rect screenBounds(gameswf::character& button)
     return bounds;
 }
 
-void setText(gameswf::character& field, const char* value)
+gameswf::edit_text_character* textField(gameswf::character& field)
 {
     auto* text = gameswf::cast_to<gameswf::edit_text_character>(&field);
     if (!text) text = gameswf::cast_to<gameswf::edit_text_character>(findClip(field, "text"));
-    if (text) text->set_text_value(value);
+    return text;
 }
 
-void bindButton(gameswf::as_object& button)
+void setText(gameswf::character& field, const char* value)
 {
-    button.set_member("onRollOver", gameswf::as_value(+[](const gameswf::fn_call& event) {
-        buttonFrame(event, "focus_in");
-    }));
-    button.set_member("onRollOut", gameswf::as_value(+[](const gameswf::fn_call& event) {
-        buttonFrame(event, "focus_out");
-    }));
-    button.set_member("onPress", gameswf::as_value(+[](const gameswf::fn_call& event) {
-        buttonFrame(event, "selected");
-    }));
-    button.set_member("onRelease", gameswf::as_value(+[](const gameswf::fn_call& event) {
-        buttonFrame(event, "released");
-        auto* clip = gameswf::cast_to<gameswf::character>(event.this_ptr);
-        if (clip) {
-            clip->set_member("_retailReleased", true);
-            std::cout << "Released menu button " << clip->get_name().c_str() << ".\n" << std::flush;
-        }
-    }));
-    button.set_member("onReleaseOutside", gameswf::as_value(+[](const gameswf::fn_call& event) {
-        buttonFrame(event, "focus_out");
-    }));
+    if (auto* text = textField(field)) text->set_text_value(value);
+}
+
+gameswf::character* fx(RetailFxRef ref) { return reinterpret_cast<gameswf::character*>(ref); }
+RetailFxRef ref(gameswf::character* ch) { return reinterpret_cast<RetailFxRef>(ch); }
+gameswf::sprite_instance* sprite(RetailFxRef ref)
+{
+    auto* ch = fx(ref);
+    return ch && ch->is(gameswf::AS_SPRITE) ? static_cast<gameswf::sprite_instance*>(ch) : nullptr;
 }
 }
 
@@ -152,22 +120,29 @@ bitmap_info* load_opengangstar_bitmap(Uint16 id)
 }
 }
 
-struct MenuRuntime::Runtime {
+// RenderFX's GameSWF and listener endpoints over the patched fork (RetailRenderFXHost), and
+// MenuManager's text endpoints (RetailMenuHost).
+struct MenuRuntime::Runtime final : RetailRenderFXHost, RetailMenuHost {
     std::vector<unsigned char> bytes;
     MenuRaster renderer;
     gameswf::player player;
     gameswf::gc_ptr<gameswf::root> root;
-    gameswf::gc_ptr<gameswf::character> newGameButton;
-    gameswf::character* continueButton = nullptr;
+    RetailRenderFX renderFX{*this};
+    RetailMenuManager menuManager{*static_cast<RetailMenuHost*>(this)};
+    RetailStringManager strings;
+    gameswf::character *newGameButton = nullptr, *continueButton = nullptr;
     bool canContinue = false;
+    bool newGameRequested = false, continueRequested = false;
     std::optional<RetailAchievementState> achievements;
-    enum class Page { main, options, sound, language, confirmExit };
+    enum class Page { main, options, sound, language, confirmExit, game };
     Page page = Page::main;
     gameswf::character *main = nullptr, *options = nullptr, *volumes = nullptr;
     gameswf::character *optionsButton = nullptr, *soundButton = nullptr, *backButton = nullptr;
     gameswf::character *exitButton = nullptr, *confirmExit = nullptr, *yesButton = nullptr, *noButton = nullptr;
     gameswf::character *languageButton = nullptr, *languagePage = nullptr, *languageValue = nullptr;
     gameswf::character *previousLanguage = nullptr, *nextLanguage = nullptr, *applyLanguage = nullptr;
+    std::vector<gameswf::character*> disabledButtons;
+    std::vector<std::pair<gameswf::character*, std::string>> buttonLabels;
     std::vector<std::string> labels;
     size_t languageIndex = 0;
     std::optional<RetailLanguage> languageRequested;
@@ -178,31 +153,248 @@ struct MenuRuntime::Runtime {
     ResourceFileSystem& assets;
     RetailAudio preview;
     std::optional<size_t> slider;
-    bool pointerDown = false;
-    std::optional<int> menuFocus;
+    std::optional<RetailFxCursor> held;   // MenuManager cursor 0 while the touch is down
     bool volumeChanged = false;
+    bool persistPreferences = true;
 
-    explicit Runtime(ResourceFileSystem& assets) : assets(assets), preview(assets) {}
+    explicit Runtime(ResourceFileSystem& assets) : strings(assets), assets(assets), preview(assets) {}
+
+    // ---- RetailRenderFXHost
+    int32_t orientation() override { return 0; }
+    RetailFxGeometry geometry() override
+    {
+        const auto& frame = root->m_def->m_frame_size;
+        return {root->m_viewport_x0, root->m_viewport_y0, root->m_viewport_width, root->m_viewport_height,
+                frame.m_x_min, frame.m_x_max, frame.m_y_min, frame.m_y_max};
+    }
+    RetailFxRef rootMovie() override { return ref(root->get_root_movie()); }
+    void notifyMouseState(int32_t x, int32_t y, int32_t buttons) override { root->notify_mouse_state(x, y, buttons); }
+    RetailFxRef topmostEntity(RetailFxRef target, float x, float y) override
+    {
+        gameswf::character* te = nullptr;
+        return fx(target)->get_topmost_mouse_entity(te, x, y) ? ref(te) : nullptr;
+    }
+    RetailFxMatrix worldMatrix(RetailFxRef character) override
+    {
+        const auto m = fx(character)->get_world_matrix();
+        return {m.m_[0][0], m.m_[0][1], m.m_[0][2], m.m_[1][0], m.m_[1][1], m.m_[1][2]};
+    }
+    bool isSprite(RetailFxRef character) override { return sprite(character) != nullptr; }
+    bool gotoLabeledFrame(RetailFxRef character, const char* label) override
+    {
+        return fx(character)->goto_labeled_frame(label);
+    }
+    void gotoFrame(RetailFxRef character, int32_t frame) override { fx(character)->goto_frame(frame); }
+    void setPlayState(RetailFxRef character, int32_t state) override
+    {
+        fx(character)->set_play_state(state ? gameswf::character::STOP : gameswf::character::PLAY);
+    }
+    int32_t playState(RetailFxRef character) override
+    {
+        auto* s = sprite(character);
+        return s ? (s->get_play_state() == gameswf::character::STOP ? 1 : 0) : 1;
+    }
+    bool spriteEnabled(RetailFxRef character) override { return gameswf::gameloft_enabled_byte(sprite(character)); }
+    void setSpriteEnabled(RetailFxRef character, bool enabled) override
+    {
+        gameswf::gameloft_set_enabled_byte(sprite(character), enabled);
+    }
+    bool characterMouseFlag(RetailFxRef character) override { return fx(character)->m_gameloft_mouse_flag != 0; }
+    std::string name(RetailFxRef character) override { return character ? fx(character)->get_name().c_str() : ""; }
+    void setCursorMatrix(RetailFxRef character, const RetailFxMatrix& m) override
+    {
+        gameswf::gameloft_set_cursor_matrix(fx(character), {m[0], m[1], m[2], m[3], m[4], m[5]});
+    }
+    std::vector<RetailFxRef> findCharacters(RetailFxRef from, const char* pattern, int32_t depth) override
+    {
+        std::vector<gameswf::character*> found;
+        gameswf::gameloft_find_characters(fx(from), pattern, depth, found);
+        std::vector<RetailFxRef> out;
+        for (auto* ch : found) out.push_back(ref(ch));
+        return out;
+    }
+    // RenderFX::InvokeASCallback(character*, const char*) 0x3eefad: the member function is called
+    // with no arguments in the sprite's environment (a non-sprite uses its parent sprite's).
+    void invokeASCallback(RetailFxRef character, const char* callback) override
+    {
+        auto* ch = fx(character);
+        if (!ch) return;
+        auto* owner = sprite(character);
+        if (!owner) owner = gameswf::cast_to<gameswf::sprite_instance>(ch->get_parent());
+        if (!owner) return;
+        gameswf::as_value function;
+        if (!ch->get_member(callback, &function)) return;
+        auto* env = &owner->m_as_environment;
+        gameswf::call_method(function, env, gameswf::as_value(ch), 0, env->get_top_index());
+    }
+    void advance(float seconds, bool) override { root->advance(seconds); }
+    // RenderFX::EventListener: MenuFX::OnEvent 0x3f02a9 hands events to the state's widgets; the
+    // port's pages take the click events (type 2) here.
+    void onEvent(RetailFxEvent& event) override
+    {
+        if (event.type != 2) return;
+        std::cout << "Clicked menu button " << event.name << ".\n" << std::flush;
+        clicked(fx(event.character));
+    }
+    // MenuFX::CanHandleEvent 0x3f0275: MenuFX::State::CanHandleEvent 0x2e7341 returns true, and no
+    // retail state overrides it.
+    bool canHandleEvent(RetailFxEvent&) override { return true; }
+
+    // ---- RetailMenuHost (the text endpoints; MenuManager::update is not driven here)
+    [[noreturn]] static void notDriven() { throw std::logic_error("MenuManager::update is not driven by menu_runtime."); }
+    int32_t depth() override { return page == Page::game ? 0 : 1; }
+    double timeStamp() override { notDriven(); }
+    std::vector<int32_t> touches() override { notDriven(); }
+    RetailMenuTouch touch(int32_t) override { notDriven(); }
+    bool touchInZone(const RetailMenuZone&) override { notDriven(); }
+    void clearTouches() override { notDriven(); }
+    void updateCursor(const RetailFxCursor&, int32_t) override { notDriven(); }
+    void updateMenuFX(int32_t) override { notDriven(); }
+    int32_t widgetCount() override { notDriven(); }
+    bool widgetPresent(int32_t) override { notDriven(); }
+    bool widgetVisible(int32_t) override { notDriven(); }
+    bool widgetCharacterVisible(int32_t) override { notDriven(); }
+    int32_t widgetCharacterPlayState(int32_t) override { notDriven(); }
+    void hideWidgetCharacter(int32_t) override { notDriven(); }
+    bool tutorialCursorPressed(int32_t) override { notDriven(); }
+    int32_t optionSettingsDepth() override { notDriven(); }
+    void refreshOptionSettings() override { notDriven(); }
+    void playSound(int32_t) override { notDriven(); }
+    void pushState(const char*) override { notDriven(); }
+    void switchState(const char*) override { notDriven(); }
+    void popState() override { notDriven(); }
+    std::string currentStateName() override { notDriven(); }
+    void refreshCurrentState() override { notDriven(); }
+    // RenderFX::Find 0x3edf1d resolves each dotted component through the search index
+    // (FindCharacters, then an exact name); here a component is the named member of the previous
+    // one, or else the first character of that exact name in display-list pre-order.
+    RetailFxRef findText(const char* path) override
+    {
+        gameswf::character* at = root->get_root_movie();
+        std::string rest = path;
+        while (at && !rest.empty()) {
+            const auto dot = rest.find('.');
+            const std::string component = rest.substr(0, dot);
+            gameswf::character* next = findClip(*at, component.c_str());
+            if (!next) next = findNamed(at, component.c_str());
+            at = next;
+            rest = dot == std::string::npos ? std::string() : rest.substr(dot + 1);
+        }
+        return ref(at);
+    }
+    bool textVisible(RetailFxRef field) override { return fx(field)->get_visible(); }
+    void setTextVisible(RetailFxRef field, bool visible) override { fx(field)->set_visible(visible); }
+    // RenderFX::SetText(character*, const char*, bool) 0x3eebd1: set_text_value(text, html) on an
+    // edit text.
+    void setMenuText(RetailFxRef field, const char* text, bool html) override
+    {
+        if (auto* edit = gameswf::cast_to<gameswf::edit_text_character>(fx(field)))
+            edit->set_text_value(tu_string(text), html);
+    }
+    std::optional<int32_t> textHeight(RetailFxRef field) override
+    {
+        gameswf::as_value value;
+        if (!fx(field)->get_member("textHeight", &value)) return std::nullopt;
+        return static_cast<int32_t>(value.to_number());
+    }
+    std::optional<int32_t> textY(RetailFxRef field) override
+    {
+        gameswf::as_value value;
+        if (!fx(field)->get_member("_y", &value)) return std::nullopt;
+        return static_cast<int32_t>(value.to_number());
+    }
+    void setTextY(RetailFxRef field, double y) override { fx(field)->set_member("_y", y); }
+    int32_t screenHeight() override { return ::screenHeight; }
+    const char* string(int32_t id) override { return strings.getString(id); }
+
+    // ---- pages
+    gameswf::character* pageWidget(Page value) const
+    {
+        switch (value) {
+        case Page::main: return main;
+        case Page::options: return options;
+        case Page::sound: return volumes;
+        case Page::language: return languagePage;
+        case Page::confirmExit: return confirmExit;
+        case Page::game: return nullptr;
+        }
+        return nullptr;
+    }
+
+    void enable(gameswf::character* button, bool enabled)
+    {
+        if (std::find(disabledButtons.begin(), disabledButtons.end(), button) != disabledButtons.end()) enabled = false;
+        renderFX.setEnabled(ref(button), enabled);
+    }
 
     void show(Page next)
     {
         if (page == Page::sound && next != Page::sound) preview.stopAll();
         page = next;
-        menuFocus.reset();
         if (page == Page::sound) {
             preview.setBusVolumes(preferences.effects, preferences.music);
             playPreview(volumePreviewMusic, true);
         }
         main->set_visible(page == Page::main || page == Page::confirmExit);
-        for (auto* button : {newGameButton.get_ptr(), optionsButton, exitButton})
-            button->set_member("enabled", page == Page::main);
-        continueButton->set_member("enabled", page == Page::main && canContinue);
+        for (auto* button : {newGameButton, optionsButton, exitButton, continueButton})
+            enable(button, page == Page::main);
         options->set_visible(page == Page::options || page == Page::sound || page == Page::language);
         languagePage->set_visible(page == Page::language);
-        soundButton->set_member("enabled", page == Page::options);
-        languageButton->set_member("enabled", page == Page::options);
+        enable(soundButton, page == Page::options);
+        enable(languageButton, page == Page::options);
         volumes->set_visible(page == Page::sound);
         confirmExit->set_visible(page == Page::confirmExit);
+        // MenuFX::SetMenu / PopMenu 0x3ed3e1 / 0x3ef375: RenderFX::SetContext(the state's character).
+        renderFX.context = ref(pageWidget(page));
+        renderFX.resetFocus(0);
+        applyLabels();
+    }
+
+    void clicked(gameswf::character* button)
+    {
+        switch (page) {
+        case Page::main:
+            if (button == exitButton) show(Page::confirmExit);
+            else if (button == optionsButton) show(Page::options);
+            else if (button == newGameButton) newGameRequested = true;
+            else if (button == continueButton && canContinue) continueRequested = true;
+            break;
+        case Page::confirmExit:
+            if (button == noButton) show(Page::main);
+            else if (button == yesButton) exitRequested = true;
+            break;
+        case Page::options:
+            if (button == backButton) show(Page::main);
+            else if (button == soundButton) show(Page::sound);
+            else if (button == languageButton) show(Page::language);
+            break;
+        case Page::sound:
+            if (button == backButton) show(Page::options);
+            for (size_t i = 0; i < mutes.size(); ++i) {
+                if (button == mutes[i]) changeVolume(i, 0);
+            }
+            if (persistPreferences) saveVolumes();
+            break;
+        case Page::language:
+            if (button == backButton) show(Page::options);
+            else if (button == previousLanguage) stepLanguage(retailLanguagePacks.size() - 1);
+            else if (button == nextLanguage) stepLanguage(1);
+            else if (button == applyLanguage) languageRequested = retailLanguagePacks[languageIndex];
+            break;
+        case Page::game: break;
+        }
+    }
+
+    // Widgets::*::UpdateLocalization is not ported: the labels the pages assign are kept on the
+    // button text fields while the RenderFX animations play the button timelines.
+    void applyLabels()
+    {
+        for (const auto& [button, label] : buttonLabels) {
+            gameswf::as_value field;
+            if (!button->get_member("text", &field)) continue;
+            if (auto* text = gameswf::cast_to<gameswf::edit_text_character>(field.to_object()))
+                text->set_text_value(label.c_str());
+        }
     }
 
     void playPreview(unsigned id, bool loop)
@@ -217,7 +409,7 @@ struct MenuRuntime::Runtime {
     void stepLanguage(size_t step)
     {
         languageIndex = (languageIndex + step) % retailLanguagePacks.size();
-        if (!labels.empty()) setText(*languageValue, labels.at(2 + languageIndex).c_str());
+        if (!labels.empty()) ::setText(*languageValue, labels.at(2 + languageIndex).c_str());
     }
 
     void refreshVolumes()
@@ -231,7 +423,7 @@ struct MenuRuntime::Runtime {
             mutes[index]->goto_labeled_frame(gain == 0 ? "off" : "on");
             mutes[index]->set_play_state(gameswf::character::STOP);
             const auto text = std::to_string(std::lround(gain * 100));
-            setText(*values[index], text.c_str());
+            ::setText(*values[index], text.c_str());
         }
     }
 
@@ -255,7 +447,25 @@ struct MenuRuntime::Runtime {
             std::cerr << "Could not save volume preferences: " << error.what() << '\n';
         }
     }
+
+    gameswf::character* findNamed(gameswf::character* from, const char* name, int flags = 0) const
+    {
+        std::vector<gameswf::character*> all;
+        gameswf::gameloft_find_characters(from, name, flags, all);
+        for (auto* ch : all) {
+            if (std::strcmp(ch->get_name().c_str(), name) == 0) return ch;
+        }
+        return nullptr;
+    }
 };
+
+namespace {
+// font::get_units_per_em / get_height for the menu's device fonts (menu_font.cpp).
+bool menuFontMetrics(const char* name, bool bold, bool italic, float* unitsPerEm, float* height)
+{
+    return retailMenuFontMetrics(name, bold, italic, unitsPerEm, height);
+}
+}
 
 MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
                          RetailLanguage language)
@@ -283,13 +493,14 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
         throw std::runtime_error("The retail SWF menu is truncated.");
     const MenuFileOpener opener(runtime->bytes, assets, exports);
     installMenuFont(assets);
+    gameswf::gameloft_set_font_metrics_provider(menuFontMetrics);
     gameswf::set_use_cache_files(false);
     runtime->root = runtime->player.load_file(menuFile);
     if (!runtime->root.get_ptr()) throw std::runtime_error("GameSWF could not load the retail menu.");
     if (opener.boundCount != exports.size())
         throw std::runtime_error("GameSWF did not bind every retail menu bitmap export.");
 
-    runtime->root->set_display_viewport(0, 0, 480, 320);
+    runtime->root->set_display_viewport(0, 0, screenWidth, screenHeight);
     runtime->root->advance(1.f / 30);
     auto* movie = gameswf::cast_to<gameswf::sprite_instance>(runtime->root->get_root_movie());
     if (!movie) throw std::runtime_error("GameSWF did not initialize the retail menu timeline.");
@@ -299,8 +510,10 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
     auto* menu = menuValue.to_object();
     runtime->main = &clip(*movie, "widgetMainMenu");
     // The retail host selects a widget before drawing. The SWF itself places all screens together.
-    for (int i = 0; auto* widget = movie->get_character(i); ++i)
-        widget->set_visible(widget == menu);
+    // Texts (the MenuManager text fields) is not a widget and stays.
+    for (int i = 0; auto* widget = movie->get_character(i); ++i) {
+        if (std::strcmp(widget->get_name().c_str(), "Texts") != 0) widget->set_visible(widget == menu);
+    }
     // MainMenu's retail constructor hides the Twitter and alternate purchase clips.
     for (const char* name : {"btnTwitter", "DoubleOption"}) {
         gameswf::as_value value;
@@ -317,49 +530,30 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
         auto* clip = gameswf::cast_to<gameswf::character>(button.to_object());
         if (!clip) throw std::runtime_error("The retail menu button is missing its timeline.");
         if (i == 0) runtime->continueButton = clip;
-        if (i == 0 && !runtime->canContinue) {
-            clip->set_member("enabled", false);
-            clip->goto_labeled_frame("disabled");
-            clip->set_play_state(gameswf::character::STOP);
-        } else {
-            bindButton(*clip);
-            if (i == 1) runtime->newGameButton = clip;
-            if (i == 2) runtime->optionsButton = clip;
-            if (i == 3) runtime->exitButton = clip;
-        }
+        if (i == 0 && !runtime->canContinue) runtime->disabledButtons.push_back(clip);
+        if (i == 1) runtime->newGameButton = clip;
+        if (i == 2) runtime->optionsButton = clip;
+        if (i == 3) runtime->exitButton = clip;
     }
     runtime->confirmExit = &clip(*movie, "widgetConfirm");
     runtime->yesButton = &clip(*runtime->confirmExit, "btnYes");
     runtime->noButton = &clip(*runtime->confirmExit, "btnNo");
-    bindButton(*runtime->yesButton);
-    bindButton(*runtime->noButton);
 
     runtime->options = &clip(*movie, "widgetIGMenu");
     runtime->volumes = &clip(*movie, "widgetVolumes");
     auto& group = clip(*runtime->options, "groupBoutons");
     for (size_t i = 0; i < 4; ++i) {
         auto& button = clip(group, ("btnMenu" + std::to_string(i)).c_str());
-        if (i == 0) {
-            runtime->soundButton = &button;
-            bindButton(button);
-        } else if (i == 2) {
-            runtime->languageButton = &button;
-            bindButton(button);
-        } else {
-            button.set_member("enabled", false);
-            button.goto_labeled_frame("disabled");
-            button.set_play_state(gameswf::character::STOP);
-        }
+        if (i == 0) runtime->soundButton = &button;
+        else if (i == 2) runtime->languageButton = &button;
+        else runtime->disabledButtons.push_back(&button);
     }
     runtime->backButton = &clip(*runtime->options, "btnBack");
-    bindButton(*runtime->backButton);
     runtime->languagePage = &clip(*movie, "widgetLanguage");
     runtime->languageValue = &clip(*runtime->languagePage, "txtValue");
     runtime->previousLanguage = &clip(*runtime->languagePage, "btnLeft");
     runtime->nextLanguage = &clip(*runtime->languagePage, "btnRight");
     runtime->applyLanguage = &clip(*runtime->languagePage, "btnOk");
-    for (auto* button : {runtime->previousLanguage, runtime->nextLanguage, runtime->applyLanguage})
-        bindButton(*button);
     clip(*runtime->volumes, "playlist").set_visible(false);
     for (size_t i = 0; i < runtime->sliders.size(); ++i) {
         auto& bar = clip(*runtime->volumes, i == 0 ? "barSFX" : "barMusic");
@@ -368,6 +562,15 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
         runtime->values[i] = &clip(bar, "txtVolume");
         runtime->sliderBounds[i] = screenBounds(*runtime->sliders[i]);
     }
+    // MenuManager::setup 0x2e5dcd: setText(slot, -1, 0) for every text slot (hiding the Texts
+    // fields), then hideDialogArrow 0x2e41a9 (RenderFX::SetVisible("dialogArrow", false)).
+    for (int32_t slot = 0; slot < retailMenuTextSlots; ++slot) runtime->menuManager.setText(slot, -1, nullptr);
+    if (const auto arrow = runtime->findText("dialogArrow")) fx(arrow)->set_visible(false);
+    for (auto* button : runtime->disabledButtons) runtime->renderFX.setEnabled(ref(button), false);
+    // MenuFX::MenuFX 0x3ed159 enables every controller; MenuManager::setup 0x2e58e5 sets input
+    // behaviour 4 (hit-test the root movie).
+    for (auto& controller : runtime->renderFX.controllers) controller.enabled = true;
+    runtime->renderFX.inputBehavior = 4;
     try {
         const std::unique_ptr<IFileStream> preferences(assets.openSavedFile(retailPreferencesFilename));
         if (preferences) runtime->preferences = readRetailAudioPreferences(*preferences);
@@ -378,16 +581,21 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
     applyLanguage(language);
     runtime->show(Runtime::Page::main);
 
-
     std::cout << "GameSWF bound " << opener.boundCount << " retail menu bitmaps.\n";
     std::cout << "GameSWF advanced the retail main menu and found its four primary buttons.\n" << std::flush;
 }
 
-MenuRuntime::~MenuRuntime() = default;
+MenuRuntime::~MenuRuntime()
+{
+    gameswf::gameloft_set_font_metrics_provider(nullptr);
+}
 
 void MenuRuntime::advance(double milliseconds)
 {
-    runtime->root->advance(static_cast<float>(milliseconds / 1000));
+    // MenuFX::Update 0x3f0139 -> RenderFX::Update 0x3f0041: the movie advances, then the clicks
+    // whose release animation stopped are sent.
+    runtime->renderFX.update(static_cast<int32_t>(milliseconds), false);
+    runtime->applyLabels();
     if (runtime->page == Runtime::Page::sound) {
         try {
             runtime->preview.update();
@@ -399,121 +607,102 @@ void MenuRuntime::advance(double milliseconds)
 
 void MenuRuntime::pointer(int x, int y, bool down)
 {
-    const auto press = down && !runtime->pointerDown;
-    const auto release = !down && runtime->pointerDown;
+    if (runtime->page == Runtime::Page::game) return;
+    const bool press = down && !runtime->held;
+    const bool release = !down && runtime->held;
+    if (!down && !release) return;
     if (runtime->page == Runtime::Page::sound) {
+        // The volume sliders (Widgets::Volumes is not ported): a press on a bar drags it.
         const auto hit = [x, y](const gameswf::rect& bounds) {
             return x * 20 >= bounds.m_x_min && x * 20 <= bounds.m_x_max &&
                 y * 20 >= bounds.m_y_min && y * 20 <= bounds.m_y_max;
         };
         if (press) {
-            for (size_t i = 0; i < runtime->sliders.size(); ++i) {
-                if (hit(screenBounds(*runtime->mutes[i]))) runtime->changeVolume(i, 0);
-                else if (hit(runtime->sliderBounds[i])) runtime->slider = i;
-            }
+            for (size_t i = 0; i < runtime->sliders.size(); ++i)
+                if (hit(runtime->sliderBounds[i])) runtime->slider = i;
         }
-        if ((down || release) && runtime->slider && (x != -1 || y != -1)) {
+        if (down && runtime->slider) {
             const auto& bar = runtime->sliderBounds[*runtime->slider];
             const auto ratio = std::clamp((x * 20 - bar.m_x_min) / (bar.m_x_max - bar.m_x_min), 0.f, 1.f);
             runtime->changeVolume(*runtime->slider, float(std::lround(ratio * 100)) / 100);
         }
         if (release) {
-            if (runtime->slider == 0 && x >= 0 && y >= 0)
-                runtime->playPreview(volumePreviewEffect, false);
+            if (runtime->slider == 0) runtime->playPreview(volumePreviewEffect, false);
             runtime->slider.reset();
             runtime->saveVolumes();
         }
     }
-    // GameSWF establishes hover before dispatching a press to the active clip.
-    if (down && !runtime->pointerDown) {
-        runtime->root->notify_mouse_state(x, y, 0);
-        runtime->root->advance(0);
+    // MenuManager::update 0x2e4e7d: a held touch is cursor 0 at its position, pressed; when it ends
+    // the cursor keeps its last position, unpressed, for one more RenderFX::UpdateCursor.
+    RetailFxCursor cursor = runtime->held.value_or(RetailFxCursor{});
+    if (down) {
+        cursor.x = static_cast<float>(static_cast<int16_t>(x));
+        cursor.y = static_cast<float>(static_cast<int16_t>(y));
+        cursor.pressed = 1;
+        runtime->held = cursor;
+    } else {
+        cursor.pressed = 0;
+        runtime->held.reset();
     }
-    runtime->pointerDown = down;
-    runtime->root->notify_mouse_state(x, y, down ? 1 : 0);
-    // Process each edge immediately, even when a click fits inside one timer tick.
-    runtime->root->advance(0);
-    if (runtime->page == Runtime::Page::confirmExit) {
-        if (takeRelease(*runtime->noButton)) runtime->show(Runtime::Page::main);
-        else if (takeRelease(*runtime->yesButton)) runtime->exitRequested = true;
-    } else if (runtime->page == Runtime::Page::main && takeRelease(*runtime->exitButton))
-        runtime->show(Runtime::Page::confirmExit);
-    else if (runtime->page == Runtime::Page::main && takeRelease(*runtime->optionsButton))
-        runtime->show(Runtime::Page::options);
-    else if (runtime->page != Runtime::Page::main && takeRelease(*runtime->backButton))
-        runtime->show(runtime->page == Runtime::Page::options ? Runtime::Page::main : Runtime::Page::options);
-    else if (runtime->page == Runtime::Page::options && takeRelease(*runtime->soundButton))
-        runtime->show(Runtime::Page::sound);
-    else if (runtime->page == Runtime::Page::options && takeRelease(*runtime->languageButton))
-        runtime->show(Runtime::Page::language);
-    else if (runtime->page == Runtime::Page::language) {
-        if (takeRelease(*runtime->previousLanguage)) runtime->stepLanguage(retailLanguagePacks.size() - 1);
-        else if (takeRelease(*runtime->nextLanguage)) runtime->stepLanguage(1);
-        else if (takeRelease(*runtime->applyLanguage))
-            runtime->languageRequested = retailLanguagePacks[runtime->languageIndex];
-    }
+    runtime->renderFX.updateCursor(cursor, 0);
 }
 
 void MenuRuntime::navigate(const MenuNavigation& navigation, bool persistPreferences)
 {
-    if (runtime->pointerDown ||
-        (!navigation.step && !navigation.horizontal && !navigation.accept && !navigation.back)) return;
     using Page = Runtime::Page;
+    if (runtime->page == Page::game || runtime->held) return;
+    runtime->persistPreferences = persistPreferences;
     if (navigation.back) {
+        // The Android back key belongs to the MenuFX states, which are not ported.
         if (runtime->page == Page::confirmExit || runtime->page == Page::options)
             runtime->show(Page::main);
         else if (runtime->page == Page::sound || runtime->page == Page::language)
             runtime->show(Page::options);
         return;
     }
-
-    std::vector<gameswf::character*> buttons;
-    switch (runtime->page) {
-    case Page::main:
-        buttons = {runtime->newGameButton.get_ptr(), runtime->optionsButton, runtime->exitButton};
-        if (runtime->canContinue) buttons.insert(buttons.begin(), runtime->continueButton);
-        break;
-    case Page::options: buttons = {runtime->soundButton, runtime->languageButton, runtime->backButton}; break;
-    case Page::sound: buttons = {runtime->mutes[0], runtime->mutes[1], runtime->backButton}; break;
-    case Page::language:
-        buttons = {runtime->previousLanguage, runtime->nextLanguage, runtime->applyLanguage, runtime->backButton};
-        break;
-    case Page::confirmExit: buttons = {runtime->noButton, runtime->yesButton}; break;
-    }
-    const auto count = static_cast<int>(buttons.size());
-    const bool sound = runtime->page == Page::sound;
-    const auto step = navigation.step + (sound ? 0 : navigation.horizontal);
-    const auto initial = runtime->menuFocus.value_or(step > 0 ? -1 : 0);
-    const auto index = ((initial + step) % count + count) % count;
-    runtime->menuFocus = index;
-    const auto bounds = screenBounds(*buttons[index]);
-    const auto x = static_cast<int>((bounds.m_x_min + bounds.m_x_max) / 40);
-    const auto y = static_cast<int>((bounds.m_y_min + bounds.m_y_max) / 40);
-    pointer(x, y, false);
-    if (sound && index < static_cast<int>(runtime->sliders.size()) && (navigation.horizontal || navigation.accept)) {
-        const float previous = index == 0 ? runtime->preferences.effects : runtime->preferences.music;
-        const auto percent = std::lround(previous * 100);
-        const auto next = navigation.horizontal ? std::clamp(percent + 10L * navigation.horizontal, 0L, 100L) : 0L;
-        runtime->changeVolume(index, static_cast<float>(next) / 100);
-        if (index == 0 && runtime->preferences.effects != previous)
-            runtime->playPreview(volumePreviewEffect, false);
-        if (persistPreferences) runtime->saveVolumes();
+    int32_t keys = 0;
+    if (navigation.step < 0) keys |= 1;
+    if (navigation.step > 0) keys |= 2;
+    if (navigation.horizontal < 0) keys |= 4;
+    if (navigation.horizontal > 0) keys |= 8;
+    if (navigation.accept) keys |= 0x10;
+    if (!keys) return;
+    auto& controller = runtime->renderFX.controllers[0];
+    if (!controller.focus) {
+        // A key without a focus takes MenuFX::SetFocusDefault 0x3ef4b9: the first "btn" of the
+        // context (RenderFX::FindCharacters(context, "btn", 3)), or none.
+        const auto buttons = runtime->findCharacters(runtime->renderFX.context, "btn", 3);
+        if (buttons.empty()) runtime->renderFX.resetFocus(0);
+        else runtime->renderFX.setFocus(buttons.front(), 0);
         return;
     }
-    if (navigation.accept) {
-        pointer(x, y, true);
-        pointer(x, y, false);
+    const bool sound = runtime->page == Page::sound;
+    if (sound && (keys & 0xc)) {
+        // The volume bars (Widgets::Volumes is not ported): left and right on a focused mute button
+        // step its bar by ten percent.
+        for (size_t index = 0; index < runtime->mutes.size(); ++index) {
+            if (fx(controller.focus) != runtime->mutes[index]) continue;
+            const float previous = index == 0 ? runtime->preferences.effects : runtime->preferences.music;
+            const auto percent = std::lround(previous * 100);
+            const auto next = std::clamp(percent + ((keys & 8) ? 10L : -10L), 0L, 100L);
+            runtime->changeVolume(index, static_cast<float>(next) / 100);
+            if (index == 0 && runtime->preferences.effects != previous)
+                runtime->playPreview(volumePreviewEffect, false);
+            if (persistPreferences) runtime->saveVolumes();
+            return;
+        }
     }
+    runtime->renderFX.updateInput(keys, 0);
 }
 
 bool MenuRuntime::takeNewGameRequest()
 {
-    return runtime->page == Runtime::Page::main && takeRelease(*runtime->newGameButton);
+    return std::exchange(runtime->newGameRequested, false);
 }
 
 bool MenuRuntime::takeContinueRequest()
 {
-    return runtime->page == Runtime::Page::main && runtime->canContinue && takeRelease(*runtime->continueButton);
+    return std::exchange(runtime->continueRequested, false);
 }
 
 bool MenuRuntime::canContinue() const
@@ -537,15 +726,15 @@ void MenuRuntime::applyLanguage(RetailLanguage language)
     if ((!labels.empty() || !runtime->labels.empty()) && labels.size() <= 0x36)
         throw std::runtime_error("The selected retail language is missing menu labels.");
     runtime->labels = std::move(labels);
+    runtime->buttonLabels.clear();
     if (!runtime->labels.empty()) {
         const auto text = [&](size_t index) { return runtime->labels[index].c_str(); };
         const auto buttonText = [&](gameswf::character& button, size_t index) {
-            button.set_member("_retailLabel", text(index));
-            applyButtonLabel(button);
+            runtime->buttonLabels.emplace_back(&button, text(index));
         };
         // StringManager group 1 uses the indices from MainMenu::GotFocus.
         buttonText(*runtime->continueButton, 0x25);
-        buttonText(*runtime->newGameButton.get_ptr(), 0x22);
+        buttonText(*runtime->newGameButton, 0x22);
         buttonText(*runtime->optionsButton, 0x2e);
         buttonText(*runtime->exitButton, 0x1d);
         buttonText(*runtime->yesButton, 0x29);
@@ -556,14 +745,17 @@ void MenuRuntime::applyLanguage(RetailLanguage language)
         constexpr std::array<unsigned, 4> optionLabels{0x11, 0x0d, 0, 0x17};
         for (size_t i = 0; i < optionLabels.size(); ++i)
             buttonText(clip(group, ("btnMenu" + std::to_string(i)).c_str()), optionLabels[i]);
-        setText(clip(*runtime->confirmExit, "txtMessage"), text(0x1e));
-        setText(clip(*runtime->options, "txtTitle"), text(0x36));
-        setText(clip(*runtime->languagePage, "txtTitle"), text(1));
-        setText(clip(*runtime->volumes, "txtSFX"), text(0x13));
-        setText(clip(*runtime->volumes, "txtMusic"), text(0x12));
+        ::setText(clip(*runtime->confirmExit, "txtMessage"), text(0x1e));
+        ::setText(clip(*runtime->options, "txtTitle"), text(0x36));
+        ::setText(clip(*runtime->languagePage, "txtTitle"), text(1));
+        ::setText(clip(*runtime->volumes, "txtSFX"), text(0x13));
+        ::setText(clip(*runtime->volumes, "txtMusic"), text(0x12));
+        runtime->applyLabels();
     }
     runtime->languageIndex = std::find(retailLanguagePacks.begin(), retailLanguagePacks.end(), language)
         - retailLanguagePacks.begin();
+    runtime->strings.loadPack(retailLanguagePack(language));
+    runtime->strings.switchPack(retailLanguagePack(language));
     runtime->stepLanguage(0);
     if (runtime->page == Runtime::Page::language) runtime->show(Runtime::Page::options);
 }
@@ -571,4 +763,68 @@ void MenuRuntime::applyLanguage(RetailLanguage language)
 Image MenuRuntime::draw(const Image& background)
 {
     return runtime->renderer.draw(*runtime->root.get_ptr(), background);
+}
+
+bool MenuRuntime::hasPendingRequest() const
+{
+    return runtime->newGameRequested || runtime->continueRequested || runtime->exitRequested ||
+           runtime->languageRequested.has_value();
+}
+
+std::string MenuRuntime::focusName() const
+{
+    const auto focus = runtime->renderFX.controllers[0].focus;
+    return focus ? fx(focus)->get_name().c_str() : "";
+}
+
+std::optional<std::pair<int, int>> MenuRuntime::centreOf(const char* name) const
+{
+    auto* found = runtime->findNamed(fx(runtime->renderFX.context), name, 1);
+    if (!found || !found->get_visible()) return std::nullopt;
+    const auto bounds = screenBounds(*found);
+    return std::pair{static_cast<int>((bounds.m_x_min + bounds.m_x_max) / 40),
+                     static_cast<int>((bounds.m_y_min + bounds.m_y_max) / 40)};
+}
+
+void MenuRuntime::enterGame()
+{
+    // In game no MenuFX state is pushed: every widget is hidden and RenderFX has no context. The
+    // Texts clip keeps the MenuManager text fields.
+    if (runtime->page == Runtime::Page::sound) runtime->preview.stopAll();
+    runtime->renderFX.resetFocus(0);
+    runtime->page = Runtime::Page::game;
+    runtime->renderFX.context = nullptr;
+    runtime->held.reset();
+    auto* movie = gameswf::cast_to<gameswf::sprite_instance>(runtime->root->get_root_movie());
+    for (int i = 0; auto* widget = movie->get_character(i); ++i) {
+        if (std::strcmp(widget->get_name().c_str(), "Texts") != 0) widget->set_visible(false);
+    }
+}
+
+void MenuRuntime::setText(const RetailHudText& text)
+{
+    if (text.byId) runtime->menuManager.setText(text.slot, text.id, nullptr);
+    else runtime->menuManager.setText(text.slot, text.text ? text.text->c_str() : nullptr, nullptr);
+}
+
+bool MenuRuntime::textVisible(int32_t slot) const
+{
+    if (slot < 0 || slot >= retailMenuTextSlots) return false;
+    const auto field = runtime->menuManager.textFields[static_cast<size_t>(slot)];
+    return field && fx(field)->get_visible();
+}
+
+int MenuRuntime::textGlyphs(int32_t slot) const
+{
+    if (slot < 0 || slot >= retailMenuTextSlots) return 0;
+    auto* edit = gameswf::cast_to<gameswf::edit_text_character>(fx(runtime->menuManager.textFields[static_cast<size_t>(slot)]));
+    if (!edit) return 0;
+    int glyphs = 0;
+    for (int i = 0; i < edit->m_text_glyph_records.size(); ++i) glyphs += edit->m_text_glyph_records[i].m_glyphs.size();
+    return glyphs;
+}
+
+Image MenuRuntime::drawTexts()
+{
+    return runtime->renderer.drawOverlay(*runtime->root.get_ptr(), screenWidth, screenHeight);
 }

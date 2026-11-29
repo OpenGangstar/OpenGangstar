@@ -7,6 +7,9 @@
 
 #include <windows.h>
 #include <algorithm>
+#include <map>
+#include <string>
+#include <tuple>
 
 namespace {
 constexpr char fontName[] = "GROBOLDpro";
@@ -37,6 +40,32 @@ public:
     }
 
     bool ready() const { return dc != nullptr; }
+
+    bool metrics(const char* name, bool bold, bool italic, float* unitsPerEm, float* height)
+    {
+        const std::string face = name ? name : "";
+        const bool grobold = face == fontName || face == "GROBOLDpro Regular";
+        const bool arial = face == "Arial" || face == "Arial Regular";
+        if (!grobold && !arial) return false;
+        const auto key = std::make_tuple(arial, bold, italic);
+        auto found = lineHeights.find(key);
+        if (found == lineHeights.end()) {
+            const auto font = CreateFontW(-1024, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, italic, FALSE, FALSE,
+                                          DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS,
+                                          ANTIALIASED_QUALITY, DEFAULT_PITCH, arial ? L"Arial" : L"GROBOLDpro");
+            if (!font) return false;
+            const auto previous = SelectObject(dc, font);
+            TEXTMETRICW text{};
+            const bool ok = previous && previous != HGDI_ERROR && GetTextMetricsW(dc, &text);
+            if (previous && previous != HGDI_ERROR) SelectObject(dc, previous);
+            DeleteObject(font);
+            if (!ok) return false;
+            found = lineHeights.emplace(key, static_cast<float>(text.tmAscent + text.tmDescent)).first;
+        }
+        *unitsPerEm = 1024.0f;
+        *height = found->second;
+        return true;
+    }
 
     gameswf::bitmap_info* get_char_image(gameswf::character_def*, Uint16 code, const tu_string& name,
                                        bool bold, bool italic, int size, gameswf::rect* bounds,
@@ -115,13 +144,25 @@ private:
     HANDLE fallback = nullptr;
     HDC dc = nullptr;
     bool triedFallback = false;
+    std::map<std::tuple<bool, bool, bool>, float> lineHeights;
 };
+
+MenuFont* installed = nullptr;
 }
 
 void installMenuFont(FileSystemBase& assets)
 {
     auto provider = std::make_unique<MenuFont>(assets);
-    if (provider->ready()) gameswf::set_glyph_provider(provider.release());
+    if (provider->ready()) {
+        installed = provider.get();
+        gameswf::set_glyph_provider(provider.release());
+    }
+}
+
+bool retailMenuFontMetrics(const char* name, bool bold, bool italic, float* unitsPerEm, float* height)
+{
+    return installed && gameswf::get_glyph_provider() == installed &&
+           installed->metrics(name, bold, italic, unitsPerEm, height);
 }
 
 RetailCaptionFont::RetailCaptionFont(FileSystemBase& assets, RetailLanguage language)

@@ -224,18 +224,28 @@ test therefore drops the MiniMap's old `external` entry.
   as the matching full-screen raster.
 - The opening smoke test opens, holds and closes the box through Vulkan. It also checks the slot-9
   `setText(0x3021)` and its clear.
+- **Slot-9 text (OG-150).** The menu runtime stays alive in game (`CityRender::menu`, every widget
+  hidden; MENUS.md). Before each frame, `syncCityMenuTexts` gives a changed slot-9 request (the
+  `RetailHudText` that Message::update or Mission's host stored in `menuTexts`) to
+  `RetailMenuManager::setText`. That runs the original chain: StringManager, the
+  `Texts.txtMissionObjective` field's visibility, `RenderFX::SetText`, `set_text_value(text, html =
+  true)` and the original edit_text layout (GAMESWF.md). The Texts clip is then rasterised once into
+  a 480 x 320 layer, which `presentCity` draws after Message and Reward. The smoke test checks that
+  0x3021 (33 glyphs) and the opening completion text lay out in slot 9 and that the clear hides the
+  field. The pre-rasterised completion captions (`missionCompleteObjectives`) are deleted.
 
-Not replaced: the mission-complete box (`missionObjectiveAnimations`), the status gauges, the cash
-and the objective captions. Each of those is an approximation whose comparison is not exact:
+Not replaced: the status gauges, the cash and the objective captions. Each of those is an
+approximation whose comparison is not exact:
 
-- The completion box shows its text about one update later than the Message port would.
 - The gauges skip the fill at 0 instead of painting it fully clipped.
 - The captions are not the Message box.
 
 ## Limitations
 
-- **The slot-9 text is not drawn.** MenuManager text drawing is outside this port (the SWF text
-  field geometry and font). The port emits the requests as `RetailHudText`; vulkan.cpp ignores them.
+- **Only slot 9 reaches MenuManager.** The other slots (2 dialogue, 11 mission title) are still drawn
+  by the caption textures; handing them to MenuManager too would draw them twice.
+- **Device font.** Glyph images, advances and the line height come from the port's device font
+  (menu_font.cpp), not the retail bitmap glyph provider, so the text pixels are not the original's.
 - **No `isInCinematic` source.** vulkan.cpp has no live ScriptManager, so the integration passes
   `inCinematic = false`.
 - **Collapsed requests.** Several requests between two rendered frames reduce to the last one.

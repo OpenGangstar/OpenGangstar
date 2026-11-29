@@ -79,6 +79,7 @@ struct MenuRaster::Renderer final : gameswf::render_handler {
     float left = 0, top = 0, sx = 1, sy = 1;
     std::vector<std::vector<unsigned char>> masks;
     bool writingMask = false;
+    bool overlay = false;
 
     gameswf::bitmap_info* create_bitmap_info_empty() override { return new Bitmap({0, 0, {}}); }
     gameswf::bitmap_info* create_bitmap_info_alpha(int w, int h, unsigned char* data) override
@@ -225,6 +226,18 @@ struct MenuRaster::Renderer final : gameswf::render_handler {
                     if (colorTransform) color = transform.transform(color);
                 }
                 auto& target = frame.bgra[index];
+                if (overlay) {
+                    // Source over a transparent layer: straight (non-premultiplied) colour and coverage.
+                    const uint32_t ta = target >> 24, sa = color.m_a;
+                    const uint32_t oa = sa + (ta * (255 - sa) + 127) / 255;
+                    if (!oa) continue;
+                    const auto over = [&](uint32_t channel, unsigned shift) {
+                        const uint32_t below = ((target >> shift) & 255) * ta * (255 - sa) / 255;
+                        return ((channel * sa + below + oa / 2) / oa) << shift;
+                    };
+                    target = (oa << 24) | over(color.m_r, 16) | over(color.m_g, 8) | over(color.m_b, 0);
+                    continue;
+                }
                 const auto blend = [&](uint32_t channel, unsigned shift) {
                     return ((channel*color.m_a + ((target>>shift)&255)*(255-color.m_a) + 127)/255)<<shift;
                 };
@@ -240,6 +253,16 @@ MenuRaster::~MenuRaster() { gameswf::set_render_handler(nullptr); }
 Image MenuRaster::draw(gameswf::root& movie, const Image& background)
 {
     renderer->frame = background;
+    renderer->overlay = false;
     movie.display();
+    return std::move(renderer->frame);
+}
+
+Image MenuRaster::drawOverlay(gameswf::root& movie, uint32_t width, uint32_t height)
+{
+    renderer->frame = Image{width, height, std::vector<uint32_t>(size_t(width) * height)};
+    renderer->overlay = true;
+    movie.display();
+    renderer->overlay = false;
     return std::move(renderer->frame);
 }

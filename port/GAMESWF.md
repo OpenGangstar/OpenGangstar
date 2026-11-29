@@ -157,26 +157,95 @@ Vulkan and its buttons are released through the patched hit test.
   `menu_font.cpp` installs. The caches change where glyph pixels are stored, not the layout or the
   draw order, so they are not needed for that path. They are not ported.
 
+## edit_text layout (OG-150)
+
+`gameswf_ext::formatText` / `appendText` / `alignLine` (gameswf_ext.h) port
+`edit_text_character::format_text(bool)` 0x3dbb9d, `append_text` 0x3da40c and `align_line` 0x3d87a0.
+The fork's `format_text()` is replaced by `gameloft_format_text` (a patch in
+`cmake/gameswf/gameloft_extensions.cmake`), which writes the result into the fork's glyph records.
+The fork's `format_plain_text` and html span code are no longer called, and `display()` no longer
+reformats when the world matrix changes (the original layout does not depend on it).
+
+What the original does:
+
+- **format_text.** It clears the records, the pen (+0x1a0/+0x1a4), the line and break indices and
+  the bounds. Plain text is one `append_text` run with the field attributes. Html text runs
+  `html_reader::parse`, and each parsed run is an `append_text(run, attributes, true)`. Then the last
+  line is aligned with the *relative* pen x (+0x1a0). A field that is not multiline (def +0x45) with
+  more than one record moves every record with a y offset by
+  `max(0, max y) * -0.5 + (-0.5 * first height + first y)`.
+- **append_text.** `scale = size / 1024` (/20 for DefineFont3). The line height is
+  `size * height / units_per_em`, or `size` when that is 0. The baseline is
+  `size + pen y + (leading - descent) * scale`; a run whose baseline is lower than the previous
+  record's moves every record on that line down to it. The run starts at `max(0, left + indent)` plus
+  the pen x. Per character (UTF-8): kerning is added first; `\r` and `\n` close the record, align the
+  line and start the next one at `max(0, left + indent)`, one `line height + leading * scale + field
+  leading` lower; `\b` takes back the previous glyph's advance; a space and `0x11`
+  (`getCharAutoLineFeed`, zero width) record a break opportunity; with html, `&nbsp;` is a space
+  without a break opportunity. The glyph is `get_glyph(code, (int)(size / 20))` with its advance
+  times `scale`. Past `(x_max - x_min) - right margin - 80` the line wraps, whatever the multiline
+  and word-wrap flags say: the glyphs after the last break opportunity of the last record (or the
+  last glyph) move to a new line that starts at the left margin without the indent, and the closed
+  line is aligned without the moved advances. The cursor (+0x198/+0x19c) follows the first `m_cursor`
+  glyphs, and the bounds grow to `(x, y + descent * scale)` after each glyph.
+- **align_line.** Left (0) and justify (3) do nothing; right (1) shifts by
+  `((x_max - x_min) - right margin) - x - 80` and centre (2) by half of it, for every record from the
+  line start that has an x offset, and the cursor.
+- **Coordinates.** Records are in field coordinates. The original `display` 0x3d9891 passes the
+  identity matrix to `display_glyph_records`, so no rect origin is added (the fork added `x_min` and
+  `y_min`).
+
+Font metrics are endpoints. `get_units_per_em` 0x3b1ff0 and `get_height` 0x3b253c ask the platform
+glyph providers: the default bitmap provider (1024 and its entity height * 20), else a FreeType face,
+else 1 and 0. The port's host answers for its device fonts through
+`gameloft_set_font_metrics_provider` (menu_font.cpp: a 1024 EM and the GDI ascent + descent).
+Kerning, descent, leading and DefineFont3 come from the fork font; glyph advances from the fork's
+`get_glyph` (the device font in production).
+
+Neither `<u>` nor `<img>` appears in any retail SWF or string table (a scan of the retail SWFs and
+string files finds only `<font>`, `<p>` and, in menu.swf, two `<b>`). Underline is carried in the records but not drawn,
+and `<img>` runs (`append_image` 0x3da140) are not laid out.
+
+### Evidence
+
+`port/build/reviews/OG-150/og150_layout.py` runs the retail `format_text(bool)` under unicorn, with
+the original `append_text`, `align_line`, `html_reader::parse`, `decode_next_unicode_character`,
+`reset_bounding_box`, `rect::expand_to_point`, text_style, glyph and array code. Only the four font
+metric calls (a synthetic font that the test implements identically: five metric kinds, advances by
+code, bold, italic and face, missing glyphs, kerning by pair), `font::font` / `copy_from`,
+`log_error`, the allocator and libc are endpoints. The fields are the 107 `DefineEditText` records
+with a font in the retail newmenu.swf (rect, multiline, alignment, margins, indent, leading, text
+height, colour); `gameswf_ext_assets` re-reads them and checks the fixture equals them. The strings
+are synthetic (a 32-bit LCG in the generator and the test): words, UTF-8 2- and 3-byte characters,
+spaces, `\n`, `\r`, `\b`, `0x11`, `&nbsp;`, long words that force wraps, and for html also `<b>`,
+`<i>`, `<u>`, `<p>`, `</p>`, `<br>` and `<font>` with size, relative size, percent, face and colour.
+
+| Check | Count |
+| --- | --- |
+| cases (3 per field, 214 html, cursor 0 / 4 / 1000) | 321 |
+| records: font copy, colour, underline, x, y, height (bit for bit), flags | 1259 (1079 with glyphs) |
+| glyphs: advance (bit for bit), code, font size | 8488 |
+| state per case: bounds, cursor x/y, pen x/y, line start, break record, break glyph | 11 words |
+
+`tests/gameswf_ext.cpp` (`gameswf_ext`) runs `gameswf_ext::formatText` over the fixture with 0
+mismatches. `gameswf_ext_assets` also checks, over the live fork, that the first record of every
+non-aligned field starts at `max(0, left + indent)` and that `display()` keeps the records.
+
 ## Limitations
 
-- **Text layout.** The html *parse* is the original's. Each run is laid out by the fork's
-  `format_plain_text`, with the run's font, size and colour, as the fork's own html path does. The
-  original `append_text` 0x3da40c, `align_line` 0x3d87a0 and `format_text` vertical placement are
-  not ported. Line breaking, kerning and alignment are therefore still the fork's. There are four
-  more differences:
-  - `<img>` is parsed but not drawn.
-  - Underline is parsed but not drawn.
-  - Bold and italic are applied by toggling the fork font's flags around the run.
-  - `<font face>` resolves the face through `movie_def_impl::find_font`.
+- **Text layout endpoints.** The layout is the original's; the font metrics, glyph advances and
+  glyph images are the port's device font, so line heights and widths differ from the retail
+  bitmap fonts. `<font face>` resolves the face through `movie_def_impl::find_font`, and bold and
+  italic are passed to the device font through the fork font's flags around `get_glyph`.
+- **UTF-8.** The decoder is the tu-testbed one; only valid UTF-8 was compared with the original.
 - **html_reader tag buffer.** The original copies each tag into a 512-byte stack buffer, and a
   longer tag overflows it. The port keeps the whole tag.
 - **Raster paths.** The glyph filter path (`glyph_texture_cache` with `filter_engine::apply`) is not
   ported. Its effect on filtered retail text was not measured.
-- **Production callers.** `menu_runtime` still drives the menu through AS `onPress`/`onRelease`
-  members, which now set the +0x133 flag as in the original. It calls the one-argument
-  `set_text_value`, which formats with the field's html flag through the original parser. The
-  `retail_menu` RenderFX host (OG-130) is not in this tree, so nothing calls the new
-  `set_text_value(.., true)`, `gameloft_find_characters` or `gameloft_set_cursor_matrix` in
-  production yet.
+- **Production callers (OG-150).** `menu_runtime` is the RenderFX host: input goes through
+  `RetailRenderFX` over `get_topmost_mouse_entity`, `gameloft_find_characters`,
+  `gameloft_set_enabled_byte` and the cached world matrices, and MenuManager's texts call
+  `set_text_value(.., true)`. No AS mouse members are installed any more. There is no cursor sprite,
+  so `gameloft_set_cursor_matrix` has no production caller.
 - **What the oracle cannot see.** The proxy checks inside `is_enabled` and the world-matrix
   `weak_ptr` are exercised only with live parents.

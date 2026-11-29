@@ -6,18 +6,28 @@
 #include <memory>
 #include <map>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 class ResourceFileSystem;
 struct MenuNavigation;
+struct RetailHudText;
 
+// The GameSWF menu runtime over newmenu.swf (MENUS.md). Input goes through the original RenderFX
+// (retail_menu.h: UpdateCursor, UpdateInput, Update) over the patched fork (gameswf_ext.h); the
+// MenuManager texts (setText) and the edit_text layout are the original's. The page logic that
+// reacts to RenderFX click events stands in for the MenuFX states and widget handlers, which are
+// not ported.
 class MenuRuntime {
 public:
     MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
                 RetailLanguage language = RetailLanguage::english);
     ~MenuRuntime();
     void advance(double milliseconds);
+    // A touch (MenuManager::update's cursor 0): down while pressed. Moves without a press are not
+    // touches and are ignored.
     void pointer(int x, int y, bool down);
+    // RenderFX::UpdateInput keys: up 1, down 2, left 4, right 8, accept 0x10.
     void navigate(const MenuNavigation& navigation, bool persistPreferences = true);
     bool takeNewGameRequest();
     bool takeContinueRequest();
@@ -26,6 +36,21 @@ public:
     std::optional<RetailLanguage> takeLanguageRequest();
     void applyLanguage(RetailLanguage language);
     Image draw(const Image& background);
+    // Whether a click event left a request that the take* calls have not taken.
+    bool hasPendingRequest() const;
+    // The name of the character that has RenderFX controller 0's focus ("" without focus).
+    std::string focusName() const;
+    // The screen centre (pixels) of a visible character found by name, for touch tests.
+    std::optional<std::pair<int, int>> centreOf(const char* name) const;
+
+    // In game: every menu widget hidden (MenuManager's in-game state), the texts still live.
+    void enterGame();
+    // MenuManager::setText(eText, int, int*) 0x2e564d / setText(eText, const char*, int*) 0x2e51fd.
+    void setText(const RetailHudText& text);
+    bool textVisible(int32_t slot) const;
+    int textGlyphs(int32_t slot) const;  // glyphs the original layout produced in the slot's field
+    // The in-game texts over a transparent 480 x 320 layer.
+    Image drawTexts();
 
 private:
     struct Runtime;

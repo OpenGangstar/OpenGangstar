@@ -7,6 +7,40 @@ FetchContent_Declare(gameswf
 )
 FetchContent_MakeAvailable(gameswf)
 
+# The patches below edit the fetched sources in place. When the patch set
+# changes, an existing build directory still holds text patched by the previous
+# set, so the new "before" strings no longer match. Re-extract the pristine
+# archive whenever the recorded patch-set hash differs, then touch every file so
+# incremental builds recompile against the restored sources.
+file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" gameswf_patch_hash_core)
+file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/gameswf/gameloft_extensions.cmake" gameswf_patch_hash_ext)
+set(gameswf_patch_hash "${gameswf_patch_hash_core}-${gameswf_patch_hash_ext}")
+set(gameswf_patch_stamp "${gameswf_SOURCE_DIR}/.opengangstar-patch-set")
+set(gameswf_applied_hash "")
+if(EXISTS "${gameswf_patch_stamp}")
+    file(READ "${gameswf_patch_stamp}" gameswf_applied_hash)
+endif()
+if(NOT gameswf_applied_hash STREQUAL gameswf_patch_hash)
+    set(gameswf_archive "${FETCHCONTENT_BASE_DIR}/gameswf-subbuild/gameswf-populate-prefix/src/archive.tar")
+    if(NOT EXISTS "${gameswf_archive}")
+        message(FATAL_ERROR "GameSWF patch set changed but the pristine archive ${gameswf_archive} is missing. Delete the build directory and configure again.")
+    endif()
+    message(STATUS "GameSWF patch set changed; restoring pristine sources from ${gameswf_archive}")
+    set(gameswf_restore "${CMAKE_CURRENT_BINARY_DIR}/gameswf-restore")
+    file(REMOVE_RECURSE "${gameswf_restore}")
+    file(ARCHIVE_EXTRACT INPUT "${gameswf_archive}" DESTINATION "${gameswf_restore}")
+    file(GLOB gameswf_restore_top LIST_DIRECTORIES true "${gameswf_restore}/*")
+    list(LENGTH gameswf_restore_top gameswf_restore_count)
+    if(NOT gameswf_restore_count EQUAL 1)
+        message(FATAL_ERROR "Unexpected GameSWF archive layout in ${gameswf_archive}.")
+    endif()
+    file(REMOVE_RECURSE "${gameswf_SOURCE_DIR}")
+    file(COPY "${gameswf_restore_top}/" DESTINATION "${gameswf_SOURCE_DIR}")
+    file(REMOVE_RECURSE "${gameswf_restore}")
+    file(GLOB_RECURSE gameswf_restored_files "${gameswf_SOURCE_DIR}/*")
+    file(TOUCH ${gameswf_restored_files})
+endif()
+
 function(patch_gameswf path before after)
     file(READ "${path}" contents)
     string(FIND "${contents}" "${after}" patched)
@@ -83,6 +117,7 @@ patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_movie_def.cpp"
 
 # Gameloft GameSWF extensions missing from the fork (OG-131, GAMESWF.md).
 include("${CMAKE_CURRENT_LIST_DIR}/gameswf/gameloft_extensions.cmake")
+file(WRITE "${gameswf_patch_stamp}" "${gameswf_patch_hash}")
 
 # USE_DL_MALLOC is unset. GameSWF maps allocation to the Windows C runtime.
 set(gameswf_sources

@@ -16,6 +16,8 @@ public:
     MenuRaster();
     ~MenuRaster();
     Image draw(gameswf::root& movie, const Image& background);
+    // The movie over a transparent width x height layer (alpha = coverage), for the in-game texts.
+    Image drawOverlay(gameswf::root& movie, uint32_t width, uint32_t height);
 
 private:
     struct Renderer;

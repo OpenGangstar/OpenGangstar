@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "gameswf_ext_fixtures.inc"
+#include "gameswf_ext_layout_fixtures.inc"
 
 // The game-side loaders the fork patches in cmake/GameSWF.cmake call (not used here).
 namespace gameswf {
@@ -354,6 +355,228 @@ bool newmenuAttributes(const std::string& dir, std::set<std::vector<int>>& out, 
     return true;
 }
 
+// edit_text layout (OG-150): format_text(bool) / append_text / align_line against og150_layout.py.
+
+const char* const kLayoutWords[] = {"ab", "Wxyz", "q", "Lorem", "ipsumdolorsitamet", "12", "mm", "k&amp;l",
+                                    "e\xc3\xa9", "\xe2\x82\xac" "5", "i"};
+const char* const kLayoutSeps[] = {" ", " ", " ", "\n", "\r", "\x11", "\x08", "&nbsp;", "  "};
+const char* const kLayoutTags[] = {"<b>", "</b>", "<i>", "</i>", "<u>", "</u>", "<p>", "</p>", "</font>",
+                                   "<font size=\"%d\">", "<font size=\"+%d\">", "<font size=\"%d%%\">",
+                                   "<font face='%s'>", "<font color=\"#%06x\">", "<br>"};
+
+// gen() in og150_layout.py.
+std::string generateLayoutText(uint32_t seed, bool html) {
+    Lcg r{seed};
+    std::string out;
+    char buf[64];
+    const uint32_t n = 2 + r.pick(18);
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t k = r.pick(10);
+        if (k < 5) {
+            out += kLayoutWords[r.pick(11)];
+        } else if (k < 8) {
+            out += kLayoutSeps[r.pick(9)];
+        } else if (html) {
+            const uint32_t t = r.pick(15);
+            const char* s = kLayoutTags[t];
+            if (t == 9) snprintf(buf, sizeof buf, s, static_cast<int>(r.pick(30) + 1));
+            else if (t == 10) snprintf(buf, sizeof buf, s, static_cast<int>(r.pick(8)));
+            else if (t == 11) snprintf(buf, sizeof buf, s, static_cast<int>(50 + r.pick(150)));
+            else if (t == 12) snprintf(buf, sizeof buf, s, kFaces[r.pick(3)]);
+            else if (t == 13) snprintf(buf, sizeof buf, s, static_cast<unsigned>(r.pick(0x1000000)));
+            else snprintf(buf, sizeof buf, "%s", s);
+            out += buf;
+        } else {
+            out += kLayoutWords[r.pick(11)];
+        }
+    }
+    return out;
+}
+
+// The synthetic font of og150_layout.py: kind = field font id % 5.
+const float kUnitsPerEm[] = {1024.0f, 2048.0f, 1.0f, 1024.0f, 1000.0f};
+const float kFontHeight[] = {1229.0f, 2400.0f, 0.0f, 0.0f, 1180.0f};
+const float kDescent[] = {180.0f, 410.0f, 0.0f, 90.0f, 200.0f};
+const float kLeading[] = {40.0f, 0.0f, 0.0f, 120.0f, 33.0f};
+const bool kFont3[] = {false, true, false, false, true};
+
+struct MockFont {
+    int kind = 0, bold = 0, italic = 0, face = -1;
+};
+struct MockGlyph {
+    float advance = 512.0f;
+    int code = 0, size = 0;
+};
+struct MockLayout {
+    using Font = MockFont;
+    using Glyph = MockGlyph;
+    float unitsPerEm(const Font& f) const { return kUnitsPerEm[f.kind]; }
+    float height(const Font& f) const { return kFontHeight[f.kind]; }
+    float kerning(const Font& f, int last, int code) const {
+        return static_cast<float>(((((last * 17) + code * 5 + f.kind) & 7) - 3) * 8);
+    }
+    float descent(const Font& f) const { return kDescent[f.kind]; }
+    float leading(const Font& f) const { return kLeading[f.kind]; }
+    bool defineFont3(const Font& f) const { return kFont3[f.kind]; }
+    Glyph glyph() const { return Glyph(); }
+    bool getGlyph(const Font& f, Glyph& g, uint16_t code, int) const {
+        if (code % 29 == 0) return false;
+        g.advance = static_cast<float>(300 + (code * 131 + f.kind * 7 + f.bold * 57 + f.italic * 29 + (f.face + 1) * 13) % 700);
+        return true;
+    }
+    float& advance(Glyph& g) const { return g.advance; }
+    void setCode(Glyph& g, uint16_t code) const { g.code = code; }
+    void setFontSize(Glyph& g, int size) const { g.size = size; }
+};
+
+void testLayout(int& caseCount, int& recordCount, int& glyphTotal, int& lineCount) {
+    const size_t fieldCount = sizeof kLayoutFields / sizeof kLayoutFields[0] / 16;
+    const size_t cases = sizeof kLayoutCases / sizeof kLayoutCases[0] / 17;
+    for (size_t c = 0; c < cases; ++c) {
+        const uint32_t* row = kLayoutCases + 17 * c;
+        expect(row[0] < fieldCount, "layout field index", static_cast<int>(c));
+        const uint32_t* fd = kLayoutFields + 16 * row[0];
+        gameswf_ext::LayoutField field;
+        field.xMin = static_cast<float>(static_cast<int32_t>(fd[0]));
+        field.xMax = static_cast<float>(static_cast<int32_t>(fd[1]));
+        field.multiline = fd[4] != 0;
+        field.align = static_cast<int>(fd[5]);
+        field.leftMargin = static_cast<float>(fd[6]);
+        field.rightMargin = static_cast<float>(fd[7]);
+        field.indent = static_cast<float>(static_cast<int32_t>(fd[8]));
+        field.leading = static_cast<float>(static_cast<int32_t>(fd[9]));
+        const MockFont fieldFont{static_cast<int>(fd[10] % 5), 0, 0, -1};
+        const uint8_t color[4] = {static_cast<uint8_t>(fd[12]), static_cast<uint8_t>(fd[13]), static_cast<uint8_t>(fd[14]),
+                                  static_cast<uint8_t>(fd[15])};
+        const bool html = row[2] != 0;
+        gameswf_ext::LayoutState state;
+        state.cursor = static_cast<int>(row[3]);
+        std::vector<gameswf_ext::LayoutRecord<MockLayout>> records;
+        MockLayout adapter;
+        const auto fontOf = [&](const gameswf_ext::HtmlParse& parse, int index) {
+            if (index < 0) return fieldFont;
+            const gameswf_ext::HtmlFont& copy = parse.fonts[static_cast<size_t>(index)];
+            int face = -1;
+            for (int i = 0; i < 3; ++i) {
+                if (copy.face == kFaces[i]) face = i;
+            }
+            return MockFont{fieldFont.kind, copy.bold ? 1 : 0, copy.italic ? 1 : 0, face};
+        };
+        gameswf_ext::formatText(adapter, state, field, records, generateLayoutText(row[1], html), fieldFont, true,
+                                static_cast<float>(fd[11]), color, html, fontOf);
+        const uint32_t expectedState[11] = {row[6], row[7], row[8], row[9], row[10], row[11], row[12], row[13],
+                                            row[14], row[15], row[16]};
+        const uint32_t actualState[11] = {bits(state.bounds.xMin), bits(state.bounds.xMax), bits(state.bounds.yMin),
+                                          bits(state.bounds.yMax), bits(state.xCursor), bits(state.yCursor),
+                                          bits(state.x), bits(state.y), static_cast<uint32_t>(state.lastLineStart),
+                                          static_cast<uint32_t>(state.lastSpaceRecord),
+                                          static_cast<uint32_t>(state.lastSpaceGlyph)};
+        for (int i = 0; i < 11; ++i) expect(expectedState[i] == actualState[i], "layout state", static_cast<int>(c), i);
+        expect(records.size() == row[5], "layout record count", static_cast<int>(c), static_cast<int>(records.size()));
+        for (size_t r = 0; r < records.size() && r < row[5]; ++r) {
+            const uint32_t* er = kLayoutRecords + 16 * (row[4] + r);
+            const auto& rec = records[r];
+            const bool styleOk = static_cast<int32_t>(er[0]) == rec.font.bold && static_cast<int32_t>(er[1]) == rec.font.italic &&
+                static_cast<int32_t>(er[2]) == rec.font.face && er[3] == rec.color[0] && er[4] == rec.color[1] &&
+                er[5] == rec.color[2] && er[6] == rec.color[3] && er[7] == rec.underline;
+            expect(styleOk, "layout record style", static_cast<int>(c), static_cast<int>(r));
+            expect(er[8] == bits(rec.x) && er[9] == bits(rec.y) && er[10] == bits(rec.height), "layout record offset",
+                   static_cast<int>(c), static_cast<int>(r));
+            expect(er[11] == rec.hasX && er[12] == rec.hasY && er[13] == rec.flag1e, "layout record flags",
+                   static_cast<int>(c), static_cast<int>(r));
+            expect(er[15] == rec.glyphs.size(), "layout glyph count", static_cast<int>(c), static_cast<int>(r));
+            for (size_t g = 0; g < rec.glyphs.size() && g < er[15]; ++g) {
+                const uint32_t* eg = kLayoutGlyphs + 3 * (er[14] + g);
+                expect(eg[0] == bits(rec.glyphs[g].advance) && eg[1] == static_cast<uint32_t>(rec.glyphs[g].code) &&
+                       eg[2] == static_cast<uint32_t>(rec.glyphs[g].size), "layout glyph", static_cast<int>(c),
+                       static_cast<int>(g));
+            }
+            glyphTotal += static_cast<int>(rec.glyphs.size());
+            if (!rec.glyphs.empty()) ++lineCount;
+        }
+        recordCount += static_cast<int>(records.size());
+        ++caseCount;
+    }
+}
+
+// The retail DefineEditText records (with a font) the layout fixture was generated from, in tag order.
+bool newmenuLayoutFields(const std::string& dir, std::vector<std::vector<int>>& out) {
+    std::ifstream in(dir + "/newmenu.swf", std::ios::binary);
+    if (!in) return false;
+    std::vector<unsigned char> file((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (file.size() < 8) return false;
+    std::vector<unsigned char> data(file.begin(), file.begin() + 8);
+    const uint32_t total = file[4] | (file[5] << 8) | (file[6] << 16) | (static_cast<uint32_t>(file[7]) << 24);
+    if (file[0] == 'C') {
+        data.resize(total);
+        uLongf size = total - 8;
+        if (uncompress(data.data() + 8, &size, file.data() + 8, static_cast<uLong>(file.size() - 8)) != Z_OK) return false;
+    } else {
+        data = file;
+    }
+    size_t pos = 8;
+    pos += (5 + (data[pos] >> 3) * 4 + 7) / 8 + 4;
+    struct Walker {
+        std::vector<unsigned char>& d;
+        std::vector<std::vector<int>>& out;
+        void tags(size_t pos, size_t end) {
+            while (pos + 2 <= end) {
+                const int hdr = d[pos] | (d[pos + 1] << 8);
+                pos += 2;
+                const int code = hdr >> 6;
+                size_t len = hdr & 0x3f;
+                if (len == 0x3f) {
+                    len = d[pos] | (d[pos + 1] << 8) | (d[pos + 2] << 16) | (static_cast<size_t>(d[pos + 3]) << 24);
+                    pos += 4;
+                }
+                const unsigned char* body = d.data() + pos;
+                if (code == 39) tags(pos + 4, pos + len);
+                if (code == 37) {
+                    const int nb = body[2] >> 3;
+                    int bit = 5;
+                    std::vector<int> row;
+                    for (int v = 0; v < 4; ++v) {
+                        int value = 0;
+                        for (int i = 0; i < nb; ++i, ++bit) value = (value << 1) | ((body[2 + bit / 8] >> (7 - bit % 8)) & 1);
+                        if (nb && (value & (1 << (nb - 1)))) value -= 1 << nb;
+                        row.push_back(value);
+                    }
+                    size_t p = 2 + (bit + 7) / 8;
+                    const int f1 = body[p], f2 = body[p + 1];
+                    p += 2;
+                    int font = -1, height = 0;
+                    std::vector<int> color{0, 0, 0, 255};
+                    if (f1 & 0x01) {
+                        font = body[p] | (body[p + 1] << 8);
+                        height = body[p + 2] | (body[p + 3] << 8);
+                        p += 4;
+                    }
+                    if (f1 & 0x04) {
+                        color = {body[p], body[p + 1], body[p + 2], body[p + 3]};
+                        p += 4;
+                    }
+                    if (f1 & 0x02) p += 2;
+                    int align = 0, left = 0, right = 0, indent = 0, leading = 0;
+                    if (f2 & 0x20) {
+                        align = body[p];
+                        left = body[p + 1] | (body[p + 2] << 8);
+                        right = body[p + 3] | (body[p + 4] << 8);
+                        indent = static_cast<int16_t>(body[p + 5] | (body[p + 6] << 8));
+                        leading = static_cast<int16_t>(body[p + 7] | (body[p + 8] << 8));
+                    }
+                    row.insert(row.end(), {(f1 >> 5) & 1, align, left, right, indent, leading, font, height});
+                    row.insert(row.end(), color.begin(), color.end());
+                    if (font >= 0) out.push_back(row);
+                }
+                pos += len;
+                if (code == 0) break;
+            }
+        }
+    } walker{data, out};
+    walker.tags(pos, data.size());
+    return true;
+}
+
 // The patched fork over the retail newmenu.swf: the search index, the hit test and
 // set_text_value(text, html) on the live characters.
 std::vector<unsigned char> menuBytes;
@@ -424,6 +647,17 @@ void testForkMenu(const std::string& dir) {
         const int plain = glyphCount(edit);
         if (html > 0) ++laidOut;
         if (html > 0 && html < plain) ++htmlSmaller;
+        // OG-150: the original layout places the first record at max(0, left margin + indent) in
+        // field coordinates (no rect origin), and the display does not reformat it.
+        if (edit->m_text_glyph_records.size() > 0) {
+            const float x0 = (std::max)(0.0f, edit->m_left_margin + edit->m_indent);
+            const auto& first = edit->m_text_glyph_records[0].m_style;
+            const bool aligned = edit->m_alignment != 0;
+            expect(aligned || first.m_x_offset == x0, "fork record starts at the margin", fields);
+            const int before = glyphCount(edit);
+            edit->display();
+            expect(glyphCount(edit) == before, "display keeps the records", fields);
+        }
     }
     expect(laidOut > 0 && htmlSmaller == laidOut, "set_text_value(text, html) lays out html runs", laidOut, htmlSmaller);
     std::printf("fork over newmenu.swf: %zu characters, %zu \"btn\" (flags 3), %d hit targets, %d world matrices, "
@@ -452,6 +686,10 @@ int main(int argc, char** argv) {
     testHtml(events, fonts, attributes);
     std::printf("hit tests %d (%d non-null), FindCharacters %d, world matrices %d, html events %d, font copies %d\n", hits,
                 nonNull, collects, worlds, events, fonts);
+    int layoutCases = 0, layoutRecords = 0, layoutGlyphs = 0, layoutLines = 0;
+    testLayout(layoutCases, layoutRecords, layoutGlyphs, layoutLines);
+    std::printf("edit_text layout cases %d, records %d (%d with glyphs), glyphs %d\n", layoutCases, layoutRecords,
+                layoutLines, layoutGlyphs);
 
     if (!assets.empty()) {
         std::set<std::vector<int>> retail;
@@ -460,6 +698,14 @@ int main(int argc, char** argv) {
         expect(retail == attributes, "html field attributes are newmenu.swf's", static_cast<int>(retail.size()),
                static_cast<int>(attributes.size()));
         std::printf("newmenu.swf html fields %d, unique attributes %zu\n", htmlFields, retail.size());
+        std::vector<std::vector<int>> layoutFields;
+        expect(newmenuLayoutFields(assets, layoutFields), "newmenu.swf layout fields readable");
+        bool sameFields = layoutFields.size() * 16 == sizeof kLayoutFields / sizeof kLayoutFields[0];
+        for (size_t i = 0; sameFields && i < layoutFields.size(); ++i) {
+            for (size_t k = 0; k < 16; ++k) sameFields = sameFields && static_cast<uint32_t>(layoutFields[i][k]) == kLayoutFields[16 * i + k];
+        }
+        expect(sameFields, "layout fields are newmenu.swf's DefineEditText records", static_cast<int>(layoutFields.size()));
+        std::printf("newmenu.swf layout fields %zu\n", layoutFields.size());
         testForkMenu(assets);
     }
 

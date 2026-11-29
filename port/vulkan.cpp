@@ -587,7 +587,7 @@ struct CityRender {
         for (const auto& texture : wantedStars) destroyTexture(texture);
         for (const auto& texture : cashGlyphs) destroyTexture(texture);
         destroyTexture(failureTitle);
-        for (const auto& texture : missionCompleteObjectives) destroyTexture(texture);
+        destroyTexture(menuTextLayer);
         for (const auto& texture : missionRewardCash) destroyTexture(texture);
         for (const auto& frame : missionRewardFrames) destroyTexture(frame);
         for (const auto& frame : hudMessageFrames) destroyTexture(frame.texture);
@@ -760,8 +760,13 @@ struct CityRender {
     std::string cashLabel;
     uint32_t missionTitleLabelVertex = 0;
     // OG-147: the slot-9 completion text (Mission::end's message172 request) of each title.
-    std::array<CityTexture, 13> missionCompleteObjectives;
-    uint32_t missionCompleteObjectiveVertex = 0;
+    // OG-150: the menu runtime in game (newmenu.swf with every widget hidden). MenuManager text
+    // slot 9 (message172, Mission::end) goes to its setText, and its Texts clip is drawn as one
+    // layer after the HUD.
+    std::unique_ptr<MenuRuntime> menu;
+    std::optional<RetailHudText> menuSlot9;   // the slot-9 request last given to MenuManager::setText
+    CityTexture menuTextLayer;
+    bool menuTextLayerVisible = false;
     // OG-123: CHudManager::message172 (retail_hud Message port), fed by scriptMissionText.hud. Its
     // draw2d paints whole huds.bsprite frames at (0, 0); each frame is uploaded as a full-screen layer.
     struct HudSpriteFrame {
@@ -1124,6 +1129,8 @@ void drawHighlightedCaption(HDC dc, const std::wstring& text, const std::vector<
     }
 }
 
+void writeCityTextureDescriptor(CityRender& city, const CityTexture& texture, VkSampler sampler);
+
 void allocateCityTextureDescriptor(CityRender& city, CityTexture& texture, VkDescriptorPool pool, VkSampler sampler)
 {
     auto& vk = city.context;
@@ -1132,6 +1139,12 @@ void allocateCityTextureDescriptor(CityRender& city, CityTexture& texture, VkDes
     descriptor.descriptorSetCount = 1;
     descriptor.pSetLayouts = &city.textureLayout;
     check(VK_CALL(vkAllocateDescriptorSets)(vk.device, &descriptor, &texture.descriptor), "vkAllocateDescriptorSets");
+    writeCityTextureDescriptor(city, texture, sampler);
+}
+
+void writeCityTextureDescriptor(CityRender& city, const CityTexture& texture, VkSampler sampler)
+{
+    auto& vk = city.context;
     const VkDescriptorImageInfo image{sampler, texture.view,
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorBufferInfo matrix{city.uvBuffer, 0, sizeof(CityUvConstants)};
@@ -1738,9 +1751,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             std::cerr << "Could not load retail mission failure animation. " << error.what() << '\n';
         }
     }
-    const auto completionLabels = std::count_if(titles.begin(), titles.begin() + city.missionCompleteObjectives.size(), [](const auto* title) {
-        return title && !title->completionText.empty();
-    });
     const auto cashLabels = std::count_if(titles.begin(), titles.begin() + city.missionRewardCash.size(), [](const auto* title) {
         return title && title->cashReward > 0;
     });
@@ -1781,7 +1791,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                                           statusHud->cashGlyphs.size() + statusHud->spyLayers.size() + statusHud->wantedStars.size() : 0) +
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
                                              failure.size() + hasFailureTitle + hasFailurePrompt +
-                                             rewardFrames.size() + cashLabels + completionLabels +
+                                             rewardFrames.size() + cashLabels + 1 +
                                              hudMessageSteps.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const VkDescriptorPoolSize sizes[]{
@@ -1899,12 +1909,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     const auto dialogues = city.opening.dialogue.size();
     const RetailCaptionFont font(assets, language);
     if (!font.family()) std::cerr << "Could not load the retail caption font. Using Segoe UI.\n";
-    for (size_t i = 0; i < city.missionCompleteObjectives.size(); ++i) {
+    upload(city.menuTextLayer, Image{480, 320, std::vector<uint32_t>(size_t(480) * 320)});
+    for (size_t i = 0; i < city.missionRewardCash.size(); ++i) {
         const auto* title = titles[i];
         if (!title) continue;
-        if (!title->completionText.empty())
-            upload(city.missionCompleteObjectives[i], rasterCaption({0, 0, {}, title->completionText},
-                                                                   true, false, 432, 28, font.family(), true));
         if (title->cashReward > 0)
             upload(city.missionRewardCash[i], rasterRetailMissionCash(assets, title->cashReward, language));
     }
@@ -3508,6 +3516,33 @@ void updateCityHud(CityRender& city, double deltaMs)
     for (const auto& text : texts) city.menuTexts.set(text);
 }
 
+// OG-150: the slot-9 request (message172 text, Mission::end's completion text) goes to the menu
+// runtime's MenuManager::setText: StringManager, the field's visibility, RenderFX::SetText ->
+// set_text_value(text, html = true) and the original edit_text layout. When the text changes, the
+// Texts clip is rasterised into the layer presentCity draws after the HUD.
+void syncCityMenuTexts(CityRender& city)
+{
+    if (!city.menu) return;
+    const auto found = city.menuTexts.slots.find(9);
+    const RetailHudText request = found != city.menuTexts.slots.end() ? found->second : RetailHudText{9, true, -1, std::nullopt};
+    if (city.menuSlot9 && *city.menuSlot9 == request) return;
+    city.menuSlot9 = request;
+    city.menu->setText(request);
+    city.menuTextLayerVisible = city.menu->textVisible(9);
+    if (!city.menuTextLayerVisible) return;
+    auto& vk = city.context;
+    check(VK_CALL(vkDeviceWaitIdle)(vk.device), "vkDeviceWaitIdle (menu texts)");
+    auto& layer = city.menuTextLayer;
+    if (layer.view) VK_CALL(vkDestroyImageView)(vk.device, layer.view, nullptr);
+    if (layer.image) VK_CALL(vkDestroyImage)(vk.device, layer.image, nullptr);
+    if (layer.memory) VK_CALL(vkFreeMemory)(vk.device, layer.memory, nullptr);
+    layer.view = VK_NULL_HANDLE;
+    layer.image = VK_NULL_HANDLE;
+    layer.memory = VK_NULL_HANDLE;
+    uploadCityTexture(vk, layer, city.menu->drawTexts());
+    writeCityTextureDescriptor(city, layer, city.sampler);
+}
+
 // Opening smoke fixtures: the Mission, HUD and player state a fixture's MissionStart or MissionOver
 // changes, so the fixture can present it and then put the walkthrough state back.
 struct CityMissionSnapshot {
@@ -4509,6 +4544,48 @@ void writeCityFrameDump(CityRender& city, VkExtent2D size)
     std::cout << "Wrote frame dump " << path << '\n';
 }
 
+// OG-150: OPENGANGSTAR_FRAME_DUMP=<dir>[|...] also writes the GameSWF menu images that the
+// smoke test presents (BGRA, 24-bit BMP), named <dir>\menu_<name>.bmp.
+void dumpMenuImage(const Image& image, const char* name)
+{
+    char* value = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&value, &length, "OPENGANGSTAR_FRAME_DUMP") != 0 || !value) return;
+    std::string directory = value;
+    std::free(value);
+    directory = directory.substr(0, directory.find('|'));
+    const uint32_t row = (image.width * 3 + 3) & ~3u;
+    std::vector<uint8_t> file(54 + size_t(row) * image.height, 0);
+    const auto put = [&](size_t at, uint32_t word, int count) {
+        for (int i = 0; i < count; ++i) file[at + i] = uint8_t(word >> (8 * i));
+    };
+    file[0] = 'B';
+    file[1] = 'M';
+    put(2, uint32_t(file.size()), 4);
+    put(10, 54, 4);
+    put(14, 40, 4);
+    put(18, image.width, 4);
+    put(22, image.height, 4);
+    put(26, 1, 2);
+    put(28, 24, 2);
+    put(34, uint32_t(file.size() - 54), 4);
+    for (uint32_t y = 0; y < image.height; ++y)
+        for (uint32_t x = 0; x < image.width; ++x) {
+            const uint32_t pixel = image.bgra[size_t(y) * image.width + x];
+            auto* target = file.data() + 54 + size_t(image.height - 1 - y) * row + size_t(x) * 3;
+            target[0] = uint8_t(pixel);
+            target[1] = uint8_t(pixel >> 8);
+            target[2] = uint8_t(pixel >> 16);
+        }
+    const auto path = directory + "\\menu_" + name + ".bmp";
+    std::FILE* output = nullptr;
+    if (fopen_s(&output, path.c_str(), "wb") != 0 || !output)
+        throw std::runtime_error("Could not write the menu dump " + path);
+    std::fwrite(file.data(), 1, file.size(), output);
+    std::fclose(output);
+    std::cout << "Wrote menu dump " << path << '\n';
+}
+
 // OG-138: the opening camera's draw list. The first presented New Game frame is the
 // opening cinematic's first camera (startup script at 0 ms) on a freshly compiled grid.
 // tests/retail_batch_grid.cpp replays this camera (`opening`) and its digest was compared
@@ -4675,6 +4752,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
 {
     auto& vk = city.context;
     configureCityFrameProbe(city);
+    syncCityMenuTexts(city);
     const auto probeStart = std::chrono::steady_clock::now();
     const auto elapsedMs = city.playback.elapsedMs;
     const auto payphoneMs = city.payphoneCinematic ? std::optional{city.payphoneCinematic->elapsedMs()} : std::nullopt;
@@ -5737,14 +5815,6 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     }
     const auto currentMission = city.mission.fields().currentMissionId;
     const auto currentTitle = missionTitleIndexOf(city, currentMission);
-    const CityTexture* completionText = nullptr;
-    if (const auto slot9 = city.menuTexts.id(9); slot9 && *slot9 != -1)
-        for (size_t i = 0; i < city.missionTitleSources.size(); ++i) {
-            const auto* source = city.missionTitleSources[i];
-            const auto* record = source ? city.mission.mission(static_cast<int32_t>(source->id)) : nullptr;
-            if (record && record->completionTextId == *slot9 && city.missionCompleteObjectives[i].descriptor)
-                completionText = &city.missionCompleteObjectives[i];
-        }
     if (city.missionDraw.introFrame && currentTitle) {
         // OG-147: Mission::draw state 2's introAnimation.Draw (the AFrame of the intro animation,
         // whose steps are this title's textures) and MenuManager text slot 11, which message172
@@ -5789,10 +5859,6 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             }
         }
         if (caption) overlay(city.captions[*caption].descriptor, screen, captionVertex, 6);
-        else if (completionText && !city.weaponShopOpen)
-            // OG-147: MenuManager text slot 9 holding a mission's completion text: Mission::end's
-            // message172 request, published once the OBJECTIVE animation ends.
-            overlay(completionText->descriptor, screen, city.missionCompleteObjectiveVertex, 6, VK_NULL_HANDLE, 1);
         else if (city.hummerTutorialVisible && city.hummerTutorial.descriptor)
             overlay(city.hummerTutorial.descriptor, screen, city.captionVertex, 6);
         else if (city.weaponShopTutorialVisible && city.weaponShopTutorial.descriptor)
@@ -5957,6 +6023,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             overlay(city.missionRewardCash[city.missionRewardIndex].descriptor,
                     screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     }
+    // OG-150: MenuFX after the HUD: the Texts clip with the fields MenuManager::setText showed.
+    if (city.menuTextLayerVisible && city.menuTextLayer.descriptor)
+        overlay(city.menuTextLayer.descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     VK_CALL(vkCmdEndRenderPass)(vk.command);
     if (city.probe.timestamps)
         VK_CALL(vkCmdWriteTimestamp)(vk.command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, city.probe.timestamps, 1);
@@ -8333,9 +8402,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                                 2.f * skipHeight / 320 - 1);
                     if (opening.missionTitle)
                         render->missionTitleLabelVertex = appendOverlay(-0.9f, 0.9f, 0.45f, 0.875f);
-                    if (opening.missionTitle && !opening.missionTitle->completionText.empty())
-                        render->missionCompleteObjectiveVertex = appendOverlay(-0.9f, 0.9f,
-                                                                                132.f / 160 - 1, 0.f);
                     if (opening.vehicleProtection && !opening.vehicleProtection->failureTitle.empty())
                         render->failureTitleVertex = appendOverlay(-0.9f, 0.9f, -0.2125f, 0.2125f);
                     if (opening.vehicleProtection && !opening.vehicleProtection->failurePrompt.empty())
@@ -8548,7 +8614,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     touch->takeCutsceneSkip();
                     touch->takeVehiclePress();
                     touch->takeRadioStep();
-                    menu.reset();
+                    // OG-150: the menu runtime stays for the in-game MenuManager texts.
+                    cityRender->menu = std::move(menu);
+                    cityRender->menu->enterGame();
                     return false;
                 }
             }
@@ -8622,12 +8690,46 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             menu->advance(1000.0 / 30);
             drawFull(menu->draw(splash->background));
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;
+            dumpMenuImage(menu->draw(splash->background), "main");
+            const auto menuFrames = [&](int frames) {
+                for (int i = 0; i < frames; ++i) menu->advance(1000. / 30);
+            };
+            // RenderFX::UpdateInput: the first key takes MenuFX::SetFocusDefault, then up and down
+            // move to the nearest button.
+            const auto focusMenu = [&](const std::string& name, bool persist) {
+                if (menu->focusName().empty()) {
+                    menu->navigate({1, false, false}, persist);
+                    menuFrames(1);
+                }
+                for (const int direction : {1, -1})
+                    for (int i = 0; i < 8 && menu->focusName() != name; ++i) {
+                        menu->navigate({direction, false, false}, persist);
+                        menuFrames(1);
+                    }
+                if (menu->focusName() != name)
+                    throw std::runtime_error("Menu navigation could not focus " + name + " (focus " + menu->focusName() + ").");
+            };
+            const auto acceptMenu = [&](const std::string& name, bool persist) {
+                focusMenu(name, persist);
+                menu->navigate({0, true, false}, persist);
+                menuFrames(30);
+            };
+            // A touch: MenuManager's cursor 0 pressed, then released, at the button centre.
+            const auto touchMenu = [&](const char* name) {
+                const auto centre = menu->centreOf(name);
+                if (!centre) throw std::runtime_error(std::string("The menu shows no ") + name + ".");
+                menu->pointer(centre->first, centre->second, true);
+                menuFrames(2);
+                menu->pointer(centre->first, centre->second, false);
+                menuFrames(30);
+            };
             if (openingSmokeTest) {
                 if (menu->canContinue()) {
                     const auto checkpoint = readWindowsOpeningCheckpoint(*assets);
                     if (!checkpoint) throw std::runtime_error("The Continue smoke test checkpoint is missing.");
                     const auto savedAchievements = loadMenuAchievementState(*assets, &*checkpoint);
-                    menu->navigate({0, true, false});
+                    acceptMenu("btnMain0", true);
+                    if (!menu->hasPendingRequest()) throw std::runtime_error("Menu navigation did not activate Continue.");
                     update(0);
                     if (!cityRender || cityRender->startup)
                         throw std::runtime_error("Continue did not enter the saved gameplay state.");
@@ -8803,7 +8905,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 25 did not resolve the last escape gate.");
                         update(0);
                         if (!playback.openingMissionsPaid[2] || playback.playerCash != cashBeforeReward + 200 ||
-                            !render.missionRewardCash[2].descriptor || !render.missionCompleteObjectives[2].descriptor ||
+                            !render.missionRewardCash[2].descriptor ||
                             !render.reward.active || render.missionRewardIndex != 2 || !render.nextMissionMarker ||
                             (render.achievements && render.achievements->stat(49) != 3))
                             throw std::runtime_error("Script 25 did not award the retail reward once or activate script 26.");
@@ -8871,7 +8973,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (render.locoCooperScript || !playback.openingMissionsPaid[3] ||
                             playback.playerCash != cashBeforeEscape + 300 ||
-                            !render.missionRewardCash[3].descriptor || !render.missionCompleteObjectives[3].descriptor ||
+                            !render.missionRewardCash[3].descriptor ||
                             !render.reward.active || render.missionRewardIndex != 3 || !render.nextMissionMarker ||
                             (render.achievements && render.achievements->stat(49) != 4))
                             throw std::runtime_error("Script 26 did not pay the retail escape reward once.");
@@ -8956,7 +9058,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (render.postFightCinematic || !playback.openingMissionsPaid[4] ||
                             playback.playerCash != cashBeforeClosing + 400 ||
-                            !render.missionRewardCash[4].descriptor || !render.missionCompleteObjectives[4].descriptor ||
+                            !render.missionRewardCash[4].descriptor ||
                             !render.reward.active || render.missionRewardIndex != 4 || !render.nextMissionMarker ||
                             (render.achievements && render.achievements->stat(49) != 5))
                             throw std::runtime_error("Script 27 did not award its retail payout once and hand off to script 28.");
@@ -9033,7 +9135,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || render.basketballTutorialVisible ||
                             !playback.openingMissionsPaid[5] || playback.playerCash != cashBeforeClosing + 500 ||
                             !render.nextMissionScript || !render.nextMissionMarker ||
-                            !render.missionRewardCash[5].descriptor || !render.missionCompleteObjectives[5].descriptor ||
+                            !render.missionRewardCash[5].descriptor ||
                             render.missionRewardIndex != 5 || (render.achievements && render.achievements->stat(49) != 6))
                             throw std::runtime_error("Script 28 did not clear the tutorial and award its retail payout once.");
                     }
@@ -9581,7 +9683,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || playback.vehicle || !playback.openingMissionsPaid[8] ||
                             playback.playerCash != beforeCash + route.vanMissionTitle->cashReward ||
                             render.achievements->stat(49) != beforeMissions + 1 || render.missionRewardIndex != 8 ||
-                            !render.missionRewardCash[8].descriptor || !render.missionCompleteObjectives[8].descriptor ||
+                            !render.missionRewardCash[8].descriptor ||
                             !render.nextMissionScript || !render.nextMissionMarker ||
                             route.vanUnlockedScript != windowsPostVanCheckpointScript)
                             throw std::runtime_error("Van closing did not pay out, remove the van, and unlock Script 19.");
@@ -9756,7 +9858,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || !playback.openingMissionsPaid[9] ||
                             playback.playerCash != beforeCash + route.script19Title->cashReward ||
                             render.achievements->stat(49) != beforeMissions + 1 || render.missionRewardIndex != 9 ||
-                            !render.missionRewardCash[9].descriptor || !render.missionCompleteObjectives[9].descriptor ||
+                            !render.missionRewardCash[9].descriptor ||
                             !render.nextMissionScript || !render.nextMissionMarker ||
                             route.script19UnlockedScript != windowsPostScript19CheckpointScript)
                             throw std::runtime_error("Script 19 did not award its payout and unlock Script 20.");
@@ -10246,24 +10348,31 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                               << std::flush;
                     return;
                 }
+                // OG-150: the menu through RenderFX: UpdateInput keys for the lists, touches for the
+                // language arrows, with the menu advancing so the button animations and the deferred
+                // RenderFX click events run.
                 const auto menuBeforeNavigation = menu->draw(splash->background);
-                menu->navigate({1, false, false});
-                menu->navigate({1, true, false});
-                if (menu->draw(splash->background).bgra == menuBeforeNavigation.bgra)
+                acceptMenu("btnMain2", true);
+                if (menu->draw(splash->background).bgra == menuBeforeNavigation.bgra || !menu->centreOf("btnMenu0"))
                     throw std::runtime_error("Menu navigation did not present Options.");
-                menu->navigate({0, true, false}, false);
+                acceptMenu("btnMenu0", false);
+                if (!menu->centreOf("btnMute")) throw std::runtime_error("Menu navigation did not present Sound.");
+                focusMenu("btnMute", false);
                 const auto volumeBefore = menu->draw(splash->background);
                 menu->navigate({0, false, false, -1}, false);
+                menuFrames(1);
                 const auto volumeLowered = menu->draw(splash->background);
                 menu->navigate({0, false, false, 1}, false);
+                menuFrames(1);
                 if (menu->draw(splash->background).bgra == volumeLowered.bgra &&
                     volumeLowered.bgra == volumeBefore.bgra)
                     throw std::runtime_error("Menu navigation did not adjust the volume slider.");
                 menu->navigate({0, false, true});
+                menuFrames(30);
                 const auto optionsBeforeLanguage = menu->draw(splash->background);
-                menu->navigate({2, true, false});
-                menu->navigate({2, true, false});
-                menu->navigate({1, true, false});
+                acceptMenu("btnMenu2", true);
+                touchMenu("btnRight");
+                touchMenu("btnOk");
                 const auto selectedLanguage = menu->takeLanguageRequest();
                 if (!selectedLanguage || *selectedLanguage == language)
                     throw std::runtime_error("Menu navigation did not select another language.");
@@ -10273,7 +10382,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Applying a language did not update the Options screen.");
                 menu->applyLanguage(language);
                 menu->navigate({0, false, true});
-                menu->navigate({0, true, false});
+                menuFrames(30);
+                acceptMenu("btnMain1", true);
                 if (!menu->takeNewGameRequest())
                     throw std::runtime_error("Menu navigation did not activate New Game.");
                 const auto marked = rasterCaption({0, 0, {}, "White \\0yellow\\1"}, true, true);
@@ -10424,7 +10534,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 render.postFightCinematic.reset();
                 render.activeMissionCinematic = nullptr;
                 std::cout << "Submitted the post-fight camera, actors, and dialogue through Vulkan.\n" << std::flush;
-                if (!render.missionCompleteObjectives[0].descriptor || render.missionRewardFrames.size() != 6 ||
+                if (!render.menu || render.missionRewardFrames.size() != 6 ||
                     !render.missionRewardCash[0].descriptor)
                     throw std::runtime_error("Mission reward smoke frame did not prepare the retail presentation.");
                 {
@@ -10444,6 +10554,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (render.menuTexts.id(9) != record->completionTextId || !render.rewardCash.visible ||
                         render.rewardCash.amount != opening.missionTitle->cashReward)
                         throw std::runtime_error("Mission completion did not publish its text and reward cash.");
+                    if (!render.menu->textVisible(9) || render.menu->textGlyphs(9) <= 0)
+                        throw std::runtime_error("Mission completion text did not reach MenuManager's slot 9.");
                     for (int step = 0; step < 12; ++step) updateCityHud(render, 250);
                     presentCity(render, info.imageExtent);
                     if (render.reward.active || render.menuTexts.id(9) == record->completionTextId)
@@ -10586,14 +10698,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 {
                     // OG-123: open, hold and close message172 through the Message port.
                     const auto saved = render.hudMessage;
+                    const auto savedTexts = render.menuTexts;
                     std::vector<RetailHudText> texts;
+                    // OG-150: the published setText calls reach MenuManager as updateCityHud's do.
+                    const auto publish = [&] {
+                        for (const auto& text : texts) render.menuTexts.set(text);
+                    };
                     render.hudMessage.setMessage(0x3021, 100, 9);
                     for (int update = 0; update < 6; ++update) render.hudMessage.update(*render.hudSprite, 33, false, texts);
+                    publish();
                     presentCity(render, info.imageExtent);
                     while (!render.hudMessage.timedDisplay) render.hudMessage.update(*render.hudSprite, 33, false, texts);
+                    publish();
                     presentCity(render, info.imageExtent);
+                    if (render.menuTexts.id(9) != 0x3021 || !render.menu || !render.menu->textVisible(9) ||
+                        render.menu->textGlyphs(9) <= 0)
+                        throw std::runtime_error("HUD message smoke frame did not lay out its slot-9 text through MenuManager.");
+                    std::cout << "Laid out the slot-9 HUD message through MenuManager::setText: "
+                              << render.menu->textGlyphs(9) << " glyphs.\n" << std::flush;
                     for (int update = 0; update < 6; ++update) render.hudMessage.update(*render.hudSprite, 33, false, texts);
+                    publish();
                     presentCity(render, info.imageExtent);
+                    if (render.menu->textVisible(9))
+                        throw std::runtime_error("HUD message smoke frame did not hide its slot-9 text.");
+                    render.menuTexts = savedTexts;
                     const auto published = std::find_if(texts.begin(), texts.end(),
                                                         [](const auto& text) { return text.id == 0x3021; });
                     if (published == texts.end() || render.hudMessage.animationId != 14 ||
@@ -10637,7 +10765,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 update(0);
                 if (render.postFightCinematic || !render.playback.openingMissionsPaid[1] ||
                     render.playback.playerCash != beforeCash + 100 || render.missionRewardIndex != 1 ||
-                    !render.missionRewardCash[1].descriptor || !render.missionCompleteObjectives[1].descriptor ||
+                    !render.missionRewardCash[1].descriptor ||
                     !render.achievements || render.achievements->stat(49) != beforeMissions + 1 ||
                     render.playback.vehicle || !render.nextMissionMarker)
                     throw std::runtime_error("LC closing did not apply the reward, statistics, and Hummer cleanup.");

@@ -232,6 +232,41 @@ HtmlParse htmlParse(const std::string& text, const uint8_t color[4], float textH
     return result;
 }
 
+uint32_t decodeNextUnicodeCharacter(const char** text) {
+    const auto next = [&](uint32_t& uc, int shift) {
+        const unsigned char c = static_cast<unsigned char>(**text);
+        if (c == 0) return false;
+        if ((c & 0xc0) != 0x80) {
+            uc = 0xfffd;
+            return false;
+        }
+        ++*text;
+        uc |= static_cast<uint32_t>(c & 0x3f) << shift;
+        return true;
+    };
+    const unsigned char c = static_cast<unsigned char>(**text);
+    if (c == 0) return 0;
+    ++*text;
+    if ((c & 0x80) == 0) return c;
+    uint32_t uc = 0;
+    if ((c & 0xe0) == 0xc0) {
+        uc = static_cast<uint32_t>(c & 0x1f) << 6;
+        if (!next(uc, 0)) return uc == 0xfffd ? uc : 0;
+        return uc < 0x80 ? 0xfffd : uc;
+    }
+    if ((c & 0xf0) == 0xe0) {
+        uc = static_cast<uint32_t>(c & 0x0f) << 12;
+        if (!next(uc, 6) || !next(uc, 0)) return uc == 0xfffd ? uc : 0;
+        return uc < 0x800 ? 0xfffd : uc;
+    }
+    if ((c & 0xf8) == 0xf0) {
+        uc = static_cast<uint32_t>(c & 0x07) << 18;
+        if (!next(uc, 12) || !next(uc, 6) || !next(uc, 0)) return uc == 0xfffd ? uc : 0;
+        return uc < 0x10000 ? 0xfffd : uc;
+    }
+    return 0xfffd;
+}
+
 }  // namespace gameswf_ext
 
 // -----------------------------------------------------------------------------------------------
@@ -328,44 +363,121 @@ void gameloft_set_cursor_matrix(character* ch, const gameswf_ext::Matrix& m) {
 void gameloft_set_enabled_byte(sprite_instance* sprite, bool enabled) { sprite->m_enabled = enabled; }
 bool gameloft_enabled_byte(const sprite_instance* sprite) { return sprite->m_enabled; }
 
-// html_reader over the fork's text layout: each parsed run gets the original attributes (font
-// copy, size, colour) and is laid out by the fork's format_plain_text, as the fork's own html path
-// does for its spans.
-bool gameloft_format_html_text(edit_text_character* edit, text_glyph_record& rec) {
-    const uint8_t color[4] = {edit->m_color.m_r, edit->m_color.m_g, edit->m_color.m_b, edit->m_color.m_a};
-    const gameswf_ext::HtmlParse parse = gameswf_ext::htmlParse(edit->m_text.c_str(), color, edit->m_text_height);
-    font* fieldFont = rec.m_style.m_font;
-    movie_def_impl* md = cast_to<movie_def_impl>(edit->m_def->m_root_def);
-    for (const gameswf_ext::HtmlEvent& event : parse.events) {
-        if (event.kind != gameswf_ext::HtmlEvent::Text) continue;  // append_image: no fork equivalent
-        font* runFont = fieldFont;
-        bool bold = false, italic = false;
-        for (int f = event.attributes.font; f >= 0; f = parse.fonts[f].base) {
-            const gameswf_ext::HtmlFont& copy = parse.fonts[f];
-            bold = bold || copy.bold;
-            italic = italic || copy.italic;
-        }
-        if (event.attributes.font >= 0 && parse.fonts[event.attributes.font].hasFace && md) {
-            if (font* named = md->find_font(parse.fonts[event.attributes.font].face.c_str())) runFont = named;
-        }
-        if (rec.m_glyphs.size() > 0) {
-            edit->m_text_glyph_records.push_back(rec);
-            rec.m_glyphs.resize(0);
-        }
-        rec.m_style.m_font = runFont;
-        rec.m_style.m_color = rgba(event.attributes.color[0], event.attributes.color[1], event.attributes.color[2],
-                                   event.attributes.color[3]);
-        rec.m_style.m_text_height = static_cast<float>(event.attributes.size);
-        rec.m_style.m_scale = rec.m_style.m_text_height / 1024.0f;
-        if (runFont->is_define_font3()) rec.m_style.m_scale /= 20.0f;
-        const bool savedBold = runFont->is_bold(), savedItalic = runFont->is_italic();
-        runFont->set_bold(savedBold || bold);
-        runFont->set_italic(savedItalic || italic);
-        edit->format_plain_text(tu_string(event.text.c_str()), rec);
-        runFont->set_bold(savedBold);
-        runFont->set_italic(savedItalic);
+namespace {
+
+gameloft_font_metrics_provider g_fontMetrics = nullptr;
+
+// A font handle of the layout: the field font or an html font copy (font::copy_from with a face,
+// bold +0x49 or italic +0x48). The fork has no font copies, so a copy is the fork font that the
+// face names (movie_def_impl::find_font) and the bold and italic bytes the copy carries.
+struct ForkLayoutFont {
+    font* f = nullptr;
+    bool bold = false, italic = false;
+};
+
+struct ForkLayout {
+    using Font = ForkLayoutFont;
+    using Glyph = glyph;
+    // font::get_units_per_em 0x3b1ff1 and get_height 0x3b253d ask the platform glyph providers;
+    // the fork's provider has no font entities, so the host answers for its device fonts. Without
+    // an answer the original's no-provider values apply (1 and 0).
+    void metrics(const Font& f, float& unitsPerEm, float& height) const {
+        unitsPerEm = 1.0f;
+        height = 0.0f;
+        if (g_fontMetrics) g_fontMetrics(f.f->get_name().c_str(), f.bold, f.italic, &unitsPerEm, &height);
     }
-    return true;
+    float unitsPerEm(const Font& f) const { float u, h; metrics(f, u, h); return u; }
+    float height(const Font& f) const { float u, h; metrics(f, u, h); return h; }
+    float kerning(const Font& f, int last, int code) const { return f.f->get_kerning_adjustment(last, code); }
+    float descent(const Font& f) const { return f.f->get_descent(); }
+    float leading(const Font& f) const { return f.f->get_leading(); }
+    bool defineFont3(const Font& f) const { return f.f->is_define_font3(); }
+    Glyph glyph() const { return Glyph(); }
+    bool getGlyph(const Font& f, Glyph& g, uint16_t code, int fontSize) const {
+        const bool bold = f.f->is_bold(), italic = f.f->is_italic();
+        f.f->set_bold(f.bold);
+        f.f->set_italic(f.italic);
+        const bool found = f.f->get_glyph(&g, code, fontSize);
+        f.f->set_bold(bold);
+        f.f->set_italic(italic);
+        return found;
+    }
+    float& advance(Glyph& g) const { return g.m_glyph_advance; }
+    void setCode(Glyph&, uint16_t) const {}
+    void setFontSize(Glyph& g, int size) const { g.m_fontsize = size; }
+};
+
+}  // namespace
+
+void gameloft_set_font_metrics_provider(gameloft_font_metrics_provider provider) { g_fontMetrics = provider; }
+
+// edit_text_character::format_text(bool) 0x3dbb9d with append_text 0x3da40d and align_line
+// 0x3d87a1 (gameswf_ext.h), written into the fork's glyph records. The original draws the records
+// in field coordinates (display_glyph_records with the identity matrix): no rect origin is added.
+void gameloft_format_text(edit_text_character* edit, bool html) {
+    using Record = gameswf_ext::LayoutRecord<ForkLayout>;
+    ForkLayout adapter;
+    gameswf_ext::LayoutField field;
+    field.xMin = edit->m_def->m_rect.m_x_min;
+    field.xMax = edit->m_def->m_rect.m_x_max;
+    field.multiline = edit->m_def->m_multiline;
+    field.align = static_cast<int>(edit->m_alignment);
+    field.leftMargin = edit->m_left_margin;
+    field.rightMargin = edit->m_right_margin;
+    field.indent = edit->m_indent;
+    field.leading = edit->m_leading;
+    gameswf_ext::LayoutState state;
+    state.cursor = edit->m_cursor;
+    state.xCursor = edit->m_xcursor;
+    state.yCursor = edit->m_ycursor;
+    std::vector<Record> records;
+    ForkLayoutFont fieldFont{edit->m_font.get_ptr(), false, false};
+    if (fieldFont.f) {
+        fieldFont.bold = fieldFont.f->is_bold();
+        fieldFont.italic = fieldFont.f->is_italic();
+    }
+    const uint8_t color[4] = {edit->m_color.m_r, edit->m_color.m_g, edit->m_color.m_b, edit->m_color.m_a};
+    movie_def_impl* md = cast_to<movie_def_impl>(edit->m_def->m_root_def);
+    const auto fontOf = [&](const gameswf_ext::HtmlParse& parse, int index) {
+        if (index < 0) return fieldFont;
+        // Every copy chain starts at the field font, and copy_from carries its name, bold and italic
+        // bytes; HtmlFont already holds what the chain changed.
+        ForkLayoutFont copy = fieldFont;
+        const gameswf_ext::HtmlFont& top = parse.fonts[static_cast<size_t>(index)];
+        copy.bold = top.bold || fieldFont.bold;
+        copy.italic = top.italic || fieldFont.italic;
+        if (top.hasFace && md) {
+            if (font* named = md->find_font(top.face.c_str())) copy.f = named;
+        }
+        return copy;
+    };
+    gameswf_ext::formatText(adapter, state, field, records, std::string(edit->m_text.c_str()), fieldFont,
+                            fieldFont.f != nullptr, edit->m_text_height, color, html, fontOf);
+
+    edit->m_text_glyph_records.resize(0);
+    for (const Record& source : records) {
+        text_glyph_record rec;
+        rec.m_style.m_font = source.font.f;
+        rec.m_style.m_color = rgba(source.color[0], source.color[1], source.color[2], source.color[3]);
+        rec.m_style.m_x_offset = source.x;
+        rec.m_style.m_y_offset = source.y;
+        rec.m_style.m_text_height = source.height;
+        rec.m_style.m_has_x_offset = source.hasX != 0;
+        rec.m_style.m_has_y_offset = source.hasY != 0;
+        // The fork renderer scales glyph shapes by m_scale (the EM square of the run's font).
+        rec.m_style.m_scale = source.height / 1024.0f;
+        if (source.font.f && source.font.f->is_define_font3()) rec.m_style.m_scale /= 20.0f;
+        for (const glyph& g : source.glyphs) rec.m_glyphs.push_back(g);
+        edit->m_text_glyph_records.push_back(rec);
+    }
+    edit->m_text_bounding_box.m_x_min = state.bounds.xMin;
+    edit->m_text_bounding_box.m_x_max = state.bounds.xMax;
+    edit->m_text_bounding_box.m_y_min = state.bounds.yMin;
+    edit->m_text_bounding_box.m_y_max = state.bounds.yMax;
+    edit->m_xcursor = state.xCursor;
+    edit->m_ycursor = state.yCursor;
+    edit->m_x = state.x;
+    edit->m_y = state.y;
 }
 
 // edit_text_character::set_text(const tu_string&, bool) 0x3dbd4d.

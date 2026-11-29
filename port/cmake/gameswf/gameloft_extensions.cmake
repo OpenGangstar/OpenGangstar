@@ -78,14 +78,80 @@ patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_text.h"
 		void	set_text(const tu_string& new_text, bool html);
 		void	format_text(bool html);
 		int	m_gameloft_html_override = -1;]=])
+# edit_text_character::format_text(bool) 0x3dbb9d replaces the fork layout (format_plain_text and
+# its html spans) with the original append_text / align_line layout (OG-150).
 patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_text.cpp"
-    [=[	void	edit_text_character::format_text()]=]
-    [=[	bool gameloft_format_html_text(edit_text_character* edit, text_glyph_record& rec);
+    [=[	void	edit_text_character::format_text()
+	{
+		if (m_font == NULL)
+		{
+			return;
+		}
 
-	void	edit_text_character::format_text()]=])
+		m_text_glyph_records.resize(0);
+
+		text_glyph_record rec;	// holds current glyph
+
+		rec.m_style.m_scale =  m_text_height / 1024.0f;	// the EM square is 1024 x 1024
+		if (m_font->is_define_font3())
+		{
+			// Flash 8: All the EMSquare coordinates are multiplied by 20 at export,
+			// allowing fractional resolution to 1/20 of a unit.
+			rec.m_style.m_scale /= 20.0f;
+		}
+
+		rec.m_style.m_leading = m_leading;
+		rec.m_style.m_leading += m_font->get_leading() * rec.m_style.m_scale;
+
+		rec.m_style.m_font = m_font.get_ptr();
+		rec.m_style.m_color = m_color;
+
+		rec.m_style.m_x_offset = fmax(0, m_left_margin + m_indent);
+		rec.m_style.m_y_offset = m_text_height + (m_font->get_leading() - m_font->get_descent()) * rec.m_style.m_scale;
+
+		rec.m_style.m_x_offset += m_def->m_rect.m_x_min;
+		rec.m_style.m_y_offset += m_def->m_rect.m_y_min;
+
+		rec.m_style.m_text_height = m_text_height;
+
+		rec.m_style.m_has_x_offset = true;
+		rec.m_style.m_has_y_offset = true;
+
+		m_x = rec.m_style.m_x_offset;
+		m_y = rec.m_style.m_y_offset;
+
+		bool is_html = false;
+		if (m_def->m_html)
+		{
+
+			// try as HTML
+			is_html = format_html_text(rec);
+		}
+
+		if (is_html == false)
+		{
+			// use default glypth record
+			format_plain_text(m_text, rec);
+		}
+	}]=]
+    [=[	void gameloft_format_text(edit_text_character* edit, bool html);
+
+	// Gameloft edit_text_character::format_text(bool) 0x3dbb9d: the original append_text 0x3da40d /
+	// align_line 0x3d87a1 layout and html_reader::parse 0x3db1ad (gameswf_ext.cpp).
+	void	edit_text_character::format_text()
+	{
+		gameloft_format_text(this, m_gameloft_html_override < 0 ? m_def->m_html : m_gameloft_html_override != 0);
+	}]=])
+# edit_text_character::display 0x3d9891 draws the records it has: the original layout does not
+# depend on the world matrix, so there is no reformat when the matrix changes.
 patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_text.cpp"
-    [=[		if (m_def->m_html)]=]
-    [=[		if (m_gameloft_html_override < 0 ? m_def->m_html : m_gameloft_html_override != 0)]=])
-patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_text.cpp"
-    [=[			is_html = format_html_text(rec);]=]
-    [=[			is_html = gameloft_format_html_text(this, rec);]=])
+    [=[		matrix  mat = get_world_matrix(); 
+		if (mat != m_world_matrix)
+		{
+			m_world_matrix = mat;
+			format_text();
+		}
+]=]
+    [=[		matrix  mat = get_world_matrix(); 
+		m_world_matrix = mat;
+]=])
