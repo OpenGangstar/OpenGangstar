@@ -63,6 +63,9 @@ struct RetailMissionTextState {
         int32_t slot = 9;           // MenuManager::eText 9
     } hud;
     uint32_t hudRequests = 0;       // Message::setMessage calls
+    // OG-119: Message::clearMessage(bool) 0x328e7d calls of Mission::start/update/idle.
+    uint32_t hudClears = 0;
+    bool hudClearAnimation = false; // the argument of the last clearMessage
 };
 
 // PlayerTest fields the Script VM stores (SCRIPT_VM.md lists every original reader).
@@ -132,6 +135,9 @@ struct RetailScriptObjectMotion {
     bool stopped() const;
 };
 
+class RetailMission;
+class RetailMissionHost;
+
 struct RetailMissionHooks {
     RetailMissionConditions* conditions = nullptr;
     std::function<void(uint32_t)> showObjective;
@@ -183,6 +189,12 @@ struct RetailMissionHooks {
     // PlayerTest flags240 bit 0x8000 (scripted walk/run in progress). Cinematic end commands
     // clear it; they are accepted only when it is already clear natively.
     std::function<bool()> playerScriptedMovement;
+    // OG-119: the one Mission (retail_mission_lifecycle.h) and the host of its callees. When both
+    // are set, the ScriptManager mission wrappers (missionStart/Over/Fail/Idle, message,
+    // missionObjective, getState, getLastObjectiveText, Mission::update and the fade-out flag)
+    // run the ported Mission; startMission/finishMission/showObjective then only present it.
+    RetailMission* mission = nullptr;
+    RetailMissionHost* missionHost = nullptr;
 };
 
 class RetailScriptVm;

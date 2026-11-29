@@ -1,0 +1,290 @@
+# Original mission lifecycle (OG-119)
+
+`retail_mission_lifecycle.h/.cpp` port these classes from `libsanangeles.so`:
+
+- **Mission** (Mission.cpp): `load` 0x335e61, `start` 0x3363d1, `update`
+  0x3365f1, `end` 0x336961, `draw` 0x33620d, `fail` 0x335d8d, `idle` 0x3365a5,
+  `message` 0x336345, `objective` 0x3363bd, `registerCondition` 0x335c4d,
+  `clearConditions` 0x335c65, and the accessors (`getState`, `failureCause`,
+  `failureCount`, `setFailureCount`, `skipFadeOut`, `resumeFadeOut`,
+  `getLastObjectiveText`, `getCurrentMessage`, `mission`).
+- **Checkpoint** (Checkpoint.cpp): `Load` 0x2f7601, `Update` 0x2f76f1,
+  `enable` 0x2f7569, `show` 0x2f7809 and `hide` 0x2f77b9.
+- **Reward** (Reward.cpp, HUD component +180): `setAnim` 0x32ad65,
+  `setMessage` 0x32ad75 and `update` 0x32addd.
+- **Revive** (Revive.cpp): the constructor 0x338e79, `update` 0x338c41 and
+  `finishCashLostAnims` 0x338b55.
+
+Every one of these functions is `matched` in
+`games/gangstar-wch/config/functions.tsv`. The port follows the matched C++
+statement by statement and was checked against the disassembly. The world
+callees are host interfaces (`RetailMissionHost`, `RetailCheckpointHost`,
+`RetailRewardHost`, `RetailReviveHost`), and each method names its original
+callee. There are no default implementations.
+
+## Composition with existing ports
+
+- **RetailMissionTextState** (OG-115) holds the original Mission's
+  `currentMessage`, `unknown8`, `unknown12` and `lastObjectiveText`.
+  `RetailMission` keeps a reference to it and does not copy those fields.
+  - `CHudManager::message172` requests from Mission and Revive are recorded
+    in that struct: `Message::setMessage` updates `hud` and `hudRequests`.
+  - OG-119 added `hudClears` and `hudClearAnimation` for
+    `Message::clearMessage`.
+  - `Mission::message` has one implementation, `retailMissionMessage`. Both
+    `RetailMission::message` and the Script VM adapter call it.
+- **Script VM** (OG-114/115): `RetailMissionHooks` has two new fields,
+  `mission` and `missionHost`. When both are set, the ScriptManager wrappers
+  in `RetailMissionScriptHost` run the ported Mission:
+  - `missionStart` 0x33e8e9 runs `start`.
+  - `missionOver` 0x33e889 runs `end` and then `bIsInCutscene = false`.
+  - `missionFail` runs `fail`, and `missionIdle` runs `idle`.
+  - `message` runs `message`, and `missionObjective` runs `objective`.
+  - `missionState` reads `getState`, and `missionLastObjectiveText` reads
+    `getLastObjectiveText`, which returns -1 outside state 4.
+  - `Mission::update` from `resumeBlockingCommands` runs `update`.
+  - `missionSkipFadeOut` and `missionResumeFadeOut` also set the flag in
+    `RetailScriptWorldFields`.
+
+  The existing `startMission`, `finishMission` and `showObjective` hooks then
+  only present the result, and only when they are bound. When the two fields
+  are not set, the previous behaviour is unchanged.
+- **Conditions**: Mission holds up to 8 `IMissionCondition` pointers at
+  +0xc4. The port counts them in `conditionCount`, and the host answers
+  `evaluate` (vt+8), `cause` (vt+0x10), `draw` (vt+0xc) and `delete` (vt+4) by
+  slot. The existing `RetailMissionConditions` (retail_mission.cpp) is a
+  different abstraction: it evaluates all conditions in one call and has no
+  per-slot `cause`. No adapter between the two exists yet.
+- **Checkpoint::Load**: `retailCheckpointLoad(record)` takes the
+  `RetailCheckpointRecord` that the OG-116 `Structs::Checkpoint::Read` 0x315585
+  reader produced (`RetailGameObjectManager::loadGameObject`). It is a template
+  so that the header does not pull in the physics library. The function
+  performs only the four stores of 0x2f7601:
+  - radius +84 = `unknown88`
+  - +88 = `unknown84`
+  - +92 = `unknown80`
+  - +96 = `unknown92`
+
+  The preceding `Transformation::Load(data, CGameFactory::getInstance())` is
+  the caller's LevelObject load. There is no second parser.
+- **Mission::load** takes the records that `loadCityMissions` (city_assets)
+  decoded from `Missions.gmap`. That reader has the same field order as
+  `Structs::Mission::Read` 0x335e0d.
+
+## Mission state machine (as executed)
+
+`unknown8` is the countdown and `unknown12` its duration. `unknown16` = 1 means
+fade-in. `update` first subtracts `elapsed` from `unknown8` while it is
+positive.
+
+| state | entered by | leaves when | to |
+|---|---|---|---|
+| 0 idle | ctor, `idle`, state 5 exit | `start` | 1 (or 2) |
+| 1 fade-in | `start(id, d)`: timers = d; d = -1 gives 500 ms and text `field28` | `unknown8 <= 0` or skipped | 2, timers 3000, message slot 11 duration -1 |
+| 2 intro | state 1; `start` after `skipFadeOut` (3000 ms, message slot 11) | screen press, skipped, or a timer <= 0 | 3 (timers 1000, `unknown16` 0, clearMessage(false)); with skipped: 4 directly |
+| 3 fade-out | state 2 | `unknown8 <= 0` or skipped | 4, timers 0, touch inputs on, HUD shown if it was visible and not in a cinematic, clearMessage(true) |
+| 4 playing | state 3 | a condition's `evaluate` is false: `lastFailureCause = cause()`, `fail()` | 6 |
+| 5 complete | `end()`: timers 3000, text `completionTextId`, `addCash(cashReward, 3000)` | a timer <= 0 or skipped | 0, id -1, `setText(10, -1)` |
+| 6 failed | `fail()` in state 4: `failures++`, conditions deleted | `idle()` (ScriptManager s_failure path) | 0 |
+
+After the switch, `update` clears `currentMessage` when it is >= 0 and a timer
+is <= 0. A failure in state 4 clears it directly.
+
+`draw`:
+- States 1 and 3 draw a black rectangle with alpha `unknown8*255/unknown12`.
+  The product wraps in 32 bits, the quotient truncates, and only the low byte is
+  stored. The alpha is inverted when `unknown16 == 1`. State 1 uses 255 when
+  `unknown12 <= 0`.
+- State 2 draws an opaque rectangle and the intro animation, if one is set.
+- State 5 is `setText(10, 0x3049)`.
+- Every other state draws the conditions.
+
+`start` and `end`:
+- `start` returns false for an id outside the loaded records.
+- `start` reloads the intro sprite only when its name differs from the
+  current one.
+- `end` returns false when no mission is running.
+
+## Checkpoint, Reward and Revive (as executed)
+
+- **Checkpoint::Update.** It calls `GetPosition` twice and keeps the second
+  result. It then computes `dx*dx + dy*dy + dz*dz` in single precision, in
+  that order, against the camera position. A shown checkpoint (flags bit 2) is
+  hidden when the distance squared is above `1e8f`, which is 100 m. A hidden
+  checkpoint is shown when it is at or below that value. Then it calls
+  `LevelObject::Update`.
+- **show and hide.** Each grabs or drops the scene node only when
+  `s_nodePoolID[metatype] != 0xff`. Each sets or clears bit 2, removes the
+  checkpoint from its object list, and calls `GameObjectManager::Add(this, 0)`
+  for show or `Add(this, 1)` for hide.
+- **Checkpoint::enable.** It runs `LevelObject::enable`. Then it shows the
+  "call your contact" tutorial (0x307e, 0x307f) once per process, using the
+  static `s_bTutoCallContact`. The conditions are: tutorials are enabled, the
+  metatype is 26, the mission failure count is above 0, and the game is not in
+  a cinematic.
+- **The radius test** belongs to WaitCheckpoint in the Script VM (OG-114). It
+  uses the +84 radius from `retailCheckpointLoad`.
+- **Reward payout timing.**
+  - `setMessage(amount, duration)` acts only for `amount > 0`: it sets
+    `timer = duration`, starts the reward animation, sets the cash and marks
+    the reward active.
+  - `update` returns at once in a cinematic.
+  - While the reward animation is the current one, `update` advances it by
+    `(int)elapsed`. When it ends, the cash is shown and the count-down starts.
+  - The count-down computes `timer = (int)((double)timer - elapsed)`. At
+    `timer <= 0` it hides the cash, clears `active`, and sets animation -1.
+- **Revive timing.**
+  - The constructor sets the penalty: 200 when dead, or
+    `(wantedLevel + 1) * 50` when busted. The penalty is capped at the
+    player's cash and passed to `SetCash` and `subCash`. The state becomes 2.
+  - `update` first subtracts `elapsed` from `cashAnimationTime` while it is
+    positive.
+  - State 2:
+    - It hides a visible skip button.
+    - If script 17 is running, the state becomes 4.
+    - When busted, it waits while script 90 runs, then calls
+      `lockSwitchWeapon`.
+    - When dead, it locks all weapons, switches the HUD weapon and clears the
+      context armor, then waits while script 91 runs.
+    - Finally it starts animations 12 and 13 and sets state 3.
+  - State 3:
+    - While animation 12 plays, it updates animation 13 (while 13 plays) and
+      then animation 12.
+    - When 12 ends, it sets `cashAnimationTime = 2000`, requests message
+      0x305e (busted) or 0x305b (dead) for 2000 ms in slot 9, and shows the
+      cash.
+    - After the 2000 ms, it clears the slot-9 text and starts animation 14.
+      When 14 ends, or when the Cash value is 0, it finishes.
+  - Finishing calls `unlockSwitchWeapon`. A busted player with a positive
+    keep-weapons cost who can pay it (or `isRichAsCroesus`) gets
+    `GSBustedMenu`, and `update` returns true. Otherwise it locks all weapons,
+    clears the armor and returns true.
+  - State 4 calls `setCash(0)` and finishes the same way.
+  - In state 0, `update` sets state 2 and returns false. Any other state
+    returns false.
+
+## Evidence
+
+`port/build/reviews/OG-119/tools/og119_oracle.py` and `og119_cases.py` are
+review-only and are never a runtime dependency. They build on the OG-099,
+OG-111 and OG-140 oracles and execute the original ARM functions under
+unicorn.
+
+- **What executes.** Only the functions under test run, together with the
+  Mission.cpp helpers they call with `bl` (`setTextToPrint`,
+  `clearConditions`, `fail`, `message`). Mission::load also runs DataStream's
+  typed reads.
+- **Callees.** Every other callee, direct or through a vtable, is an endpoint
+  that records a numeric token and returns a configured value. Stores to
+  `bIsInCutscene`, `s_bTutoCallContact` and the inline
+  `PlayerTest::setContextArmor` are tokens at the point where they happen. An
+  unexpected callee or vtable slot stops the run.
+- **Doubles.** AnimObject doubles store the animation id at +0x10 and count
+  down a configured number of updates. The native recording host in
+  `tests/retail_mission_lifecycle.cpp` models the same doubles and emits the
+  same tokens.
+- **Fixture.** The generated fixture `tests/retail_mission_lifecycle_cases.h`
+  holds only numbers: 98 cases and 295 operations. Every operation's callee
+  sequence and resulting state must match exactly:
+  - **Mission, 19 scenarios.**
+    - success: start, 500 ms fade-in, intro, fade-out, conditions, objective,
+      end, completion box, idle.
+    - failure: start with duration 0, screen-press skip, a failing condition,
+      a repeated `fail`, `idle`.
+    - Skips: `skipFadeOut` before start, a skip inside a cinematic, and skipped
+      blocking commands in states 3 and 5.
+    - Guards: invalid ids, and `end`/`fail` outside a mission.
+    - Text: message and objective text with sound 224, and expiry of the
+      message timer.
+    - Draw: nine cases, including negative timers, the `unknown12 <= 0` branch,
+      both fade directions, state 2 with and without an intro, the condition
+      loop, state 5 and state 6.
+    - Conditions and sprites: the 8-condition cap, reuse and reload of the
+      intro sprite.
+  - **Checkpoint, 67 cases.**
+    - Update, 18 cases: flags 0, 2 and 6 at the exact 1e8 boundary, one float
+      ulp past it, and above and below it.
+    - show and hide, 12 cases: with and without a scene node pool.
+    - enable, 33 cases: every combination of the tutorial conditions.
+    - Load, 4 records.
+  - **Reward, 4 scenarios:** payout timing over fractional frame times, zero
+    and negative amounts, cinematic pauses, and another current animation.
+  - **Revive, 8 scenarios:**
+    - death and busted;
+    - the busted menu, both by cost and by `isRichAsCroesus`;
+    - a keep-weapons cost of 0;
+    - script 17 running;
+    - states 0 and 5;
+    - the 14 animation ending before the cash reaches 0.
+- **Missions.gmap.** The original `Mission::load` over the retail
+  `Missions.gmap` gives 66 records. It reads 3931 of the 3933 bytes, and no
+  record needs a seek. All seven integers and both string lengths of every
+  record equal `loadCityMissions` (`retail_mission_lifecycle_assets`).
+- **Script VM binding.** `testScriptBinding` runs MissionStart, then
+  MissionObjective, then MissionOver on the VM with the ported Mission bound.
+  MissionStart blocks for 35 updates of 100 ms: 5 for the fade-in and 30 for
+  the intro. After that the objective's sound 224 plays, `end` pays the reward
+  with `addCash(100, 3000)`, and `missionOver` clears `bIsInCutscene`.
+
+## Production (vulkan.cpp): not integrated
+
+None of the vulkan.cpp mission approximations below matches the original
+closely enough to swap in the ported code, so vulkan.cpp is unchanged. Each one
+reproduces part of the lifecycle with route-specific code:
+
+- **Mission start.** `CityStartupPlayback::beginMission` (city_view.cpp) binds
+  `missionState` to 0 and records the requested id. The title card and reveal
+  are timers (`missionTitleMs`, `missionRevealMs`) over rasterised captions,
+  not Mission states 1 to 3:
+  - a 500 ms fade-in;
+  - a 3000 ms intro animation and slot-11 message;
+  - a 1000 ms fade-out.
+
+  The intro sprite, `SaveGame::SampleAndSave`, touch inputs, HUD hide/show and
+  priority audio 14 are not driven by Mission.
+- **Mission complete.** `completeOpeningMission` runs from per-route
+  conditions, not from MissionOver. It credits `cashReward` once through
+  `creditOpeningMission`, records the achievements and plays the completion
+  audio. Its `missionCompleteMessageMs = 3000` equals `end`'s timers, but the
+  box is a fixed caption (`missionCompleteObjectives`), not slot 9 with
+  `completionTextId` plus the state-5 `setText(10, 0x3049)`.
+- **Reward.** `missionRewardFrames`/`missionRewardFrameEnds` plus
+  `missionCashRewardEndMs` stand in for the Reward animation and the 3000 ms
+  count-down. `RetailReward` is not fed.
+- **Failure.** `playback.missionFailure` and `missionFailureCount` are set by
+  `RetailMissionConditions::update`, by the race result and by player death on
+  some routes. None of these goes through `Mission::fail`, state 6, or the
+  `ScriptManager` s_failure/GSFailure path.
+- **Revive.** There is no death or busted revive flow in production.
+- **Checkpoints.** The checkpoint markers are drawn from fixed route state.
+  No production level object runs `Checkpoint::Update`, the 100 m show/hide,
+  or `enable`.
+- **HUD clears.** `RetailMissionTextState::hudClears` (clearMessage) is
+  recorded but not yet presented by the HUD feed in vulkan.cpp, which only
+  forwards `hudRequests`.
+
+Binding `RetailMissionHooks::mission` at the vulkan.cpp script sites requires
+`RetailMissionHost` backends for the callees listed above. The opening smoke
+test reaches none of the new code paths.
+
+## Limitations
+
+- The Mission's condition objects are host slots. No adapter from
+  `RetailMissionConditions` to per-slot `evaluate`/`cause` exists.
+- `introSpriteName` is a `std::string`. The original copies the name with
+  `strcpy` into a 64-byte buffer, so a name of 64 characters or more would
+  overflow there, and the port does not reproduce that.
+- `Mission::draw` in state 3 with `unknown12 == 0` throws
+  `RetailMissionError`. The original divides by zero, but `update` never
+  leaves state 3 with that value.
+- `start` and `end` index the mission array without a check in the original;
+  the port throws `RetailMissionError` for an out-of-range current id.
+- `loadCityMissions` rejects a zero count and trailing record bytes. The
+  original accepts both and seeks past trailing bytes. The retail file has
+  neither.
+- Checkpoint::Load against all 370 retail checkpoints is covered only
+  indirectly: `buildRetailScriptObjectIndex` performs the same four-field
+  mapping. The oracle cases verify the mapping itself.
+- `Revive` keeps the constructor's `Cash::SetCash` value in `penalty` for
+  callers. The host's `cash()` is `Cash::GetCash`. The two are separate,
+  as in the original, where the Cash widget counts down on its own.

@@ -1,4 +1,5 @@
 #include "retail_mission.h"
+#include "retail_mission_lifecycle.h"
 #include "retail_player.h"
 #include "retail_save.h"
 #include "retail_script_vm.h"
@@ -751,20 +752,37 @@ public:
     void raceAddOpponent(Object, Object, float) override { unbound("Race::addOpponent 0x003387f9"); }
 
     // ---- Mission and ScriptManager world state ----
-    int32_t missionState() override { return need(m().missionState, "Mission::getState 0x00335c99")(); }
+    int32_t missionState() override
+    {
+        if (auto* mission = lifecycle()) return mission->getState();
+        return need(m().missionState, "Mission::getState 0x00335c99")();
+    }
     int32_t missionLastObjectiveText() override
     {
+        if (auto* mission = lifecycle()) return mission->getLastObjectiveText();
         return missionText("Mission::getLastObjectiveText 0x00335c35").lastObjectiveText;
     }
-    void missionUpdate(int32_t) override
+    void missionUpdate(int32_t elapsed) override
     {
+        if (auto* mission = lifecycle()) return mission->update(*m().missionHost, elapsed);
         // Mission::update in state 0 changes no state outside Mission's own text field.
         if (missionState() == 0) return;
         unbound("Mission::update 0x003365f1");
     }
-    void missionIdle() override { unbound("ScriptManager::missionIdle 0x0033d2e1"); }
+    void missionIdle() override
+    {
+        if (auto* mission = lifecycle()) return mission->idle(*m().missionHost);
+        unbound("ScriptManager::missionIdle 0x0033d2e1");
+    }
     void missionStart(int32_t id, int32_t duration) override
     {
+        if (auto* mission = lifecycle()) {
+            // ScriptManager::missionStart 0x0033e8e9 -> Mission::start 0x3363d1; the native
+            // startMission hook, when bound, presents the started mission.
+            if (mission->start(*m().missionHost, id, duration) && m().startMission)
+                m().startMission(static_cast<uint32_t>(id), duration);
+            return;
+        }
         const auto& start = need(m().startMission, "ScriptManager::missionStart 0x0033e8e9");
         // Mission::start 0x3363d1 resets lastObjectiveText for a valid mission; the native
         // startMission hook owns the rest of the start.
@@ -774,6 +792,11 @@ public:
     void missionObjective(int32_t text, bool silent) override
     {
         // ScriptManager::missionObjective 0x0033e8d5 -> Mission::objective 0x3363bd.
+        if (auto* mission = lifecycle()) {
+            if (!silent && m().showObjective) m().showObjective(static_cast<uint32_t>(text));
+            mission->objective(*m().missionHost, text, silent);
+            return;
+        }
         auto& state = missionText("Mission::objective 0x003363bd");
         state.lastObjectiveText = text;
         if (silent) return;
@@ -784,28 +807,43 @@ public:
     void missionMessage(int32_t id) override
     {
         // ScriptManager::message 0x0033e8c1 -> Mission::message 0x336345.
-        auto& state = missionText("Mission::message 0x00336345");
-        if (state.currentMessage != id) {
-            state.currentMessage = id;
+        if (auto* mission = lifecycle()) return mission->message(*m().missionHost, id);
+        retailMissionMessage(missionText("Mission::message 0x00336345"), id, [&] {
             // SoundManager +140 = true; playEx(224, 0, false, 1.0f, 0, true, 1.0f, 0); +140 = false.
-            if (id != -1)
-                audio("Mission::message 0x00336345 (SoundManager::playEx 224)")(
-                    {0, 224u, CityAudioAction::playOnce});
-        }
-        state.unknown12 = state.unknown8 = id != -1 ? 3000 : 0;
-        // CHudManager::message172->setMessage(currentMessage, unknown12, eText 9).
-        state.hud = {state.currentMessage, state.unknown12, 9};
-        ++state.hudRequests;
+            audio("Mission::message 0x00336345 (SoundManager::playEx 224)")({0, 224u, CityAudioAction::playOnce});
+        });
     }
-    void missionOver() override { need(m().finishMission, "ScriptManager::missionOver 0x0033e889")(); }
-    void missionFail() override { unbound("ScriptManager::missionFail 0x0033e8ad"); }
+    void missionOver() override
+    {
+        if (auto* mission = lifecycle()) {
+            // ScriptManager::missionOver 0x0033e889: Mission::end, then bIsInCutscene = false.
+            const bool ended = mission->end(*m().missionHost);
+            m().missionHost->clearInCutscene();
+            if (ended && m().finishMission) m().finishMission();
+            return;
+        }
+        need(m().finishMission, "ScriptManager::missionOver 0x0033e889")();
+    }
+    void missionFail() override
+    {
+        if (auto* mission = lifecycle()) return mission->fail(*m().missionHost);
+        unbound("ScriptManager::missionFail 0x0033e8ad");
+    }
     void missionClearConditions() override
     {
         if (!m().conditions) unbound("ScriptManager::missionClearConditions 0x0033e855");
         m().conditions->clear();
     }
-    void missionResumeFadeOut() override { e.fields.missionSkipFade = false; }
-    void missionSkipFadeOut() override { e.fields.missionSkipFade = true; }
+    void missionResumeFadeOut() override
+    {
+        e.fields.missionSkipFade = false;
+        if (auto* mission = lifecycle()) mission->resumeFadeOut();
+    }
+    void missionSkipFadeOut() override
+    {
+        e.fields.missionSkipFade = true;
+        if (auto* mission = lifecycle()) mission->skipFadeOut();
+    }
     void missionRegisterCondition(const RetailScriptCondition&) override
     {
         if (!m().conditions || !m().conditions->apply(raw()))
@@ -863,6 +901,7 @@ private:
     std::optional<uint32_t> lastPlayerFlags;
 
     const RetailMissionHooks& m() const { return c.mission ? *c.mission : noMissionHooks; }
+    RetailMission* lifecycle() const { return m().mission && m().missionHost ? m().mission : nullptr; }
     RetailMissionTextState& missionText(const char* callee) const
     {
         if (!t().missionText) unbound(callee);

@@ -431,7 +431,8 @@ ctor (PlayerTest.cpp:2199).
 | setSceneCamera + cameraEnterMode | `selectCamera` (the scene name and authored ms for CamSet, the follow camera otherwise) |
 | soundPlayEx (with +140 set), soundStop, soundPlayPriority | the audio callback (playOnce, stop, playPriorityLoop). PlayMusic's stops of 25 and 14 are part of the priority cue |
 | cinematicState, setManagerState | `cinematicPhase`, `setCinematicPhase` (State0..6 follow the phase order) |
-| missionState, missionStart, missionOver | `missionState`, `startMission` (Mission::start's lastObjectiveText = -1 is stored), `finishMission` |
+| missionState, missionStart, missionOver | `missionState`, `startMission` (Mission::start's lastObjectiveText = -1 is stored), `finishMission`; with `RetailMissionHooks::mission`/`missionHost` bound (OG-119), the ported Mission (MISSIONS.md) instead |
+| missionUpdate, missionFail, missionIdle (OG-119) | the ported `RetailMission::update/fail/idle` when `mission`/`missionHost` are bound; otherwise as listed under "Unbound host methods" |
 | missionObjective, missionMessage, missionLastObjectiveText | the Mission message/objective port (`RetailMissionTextState`, below), plus the native `showObjective` presentation |
 | setPlayerPendingVehicle (+312), setPlayerCheckpointObject (+368) | `RetailPlayerScriptState` stores (below); ScriptManager::moveObject's own +312 store too |
 | missionClearConditions, missionRegisterCondition | `conditions` (`RetailMissionConditions::clear/apply`) |
@@ -511,6 +512,13 @@ variable for any of these, because the playback state lives in vulkan.cpp:
 it presents the objective through the native `showObjective` and then calls
 `message(id)`. `getLastObjectiveText` 0x335c35 reads the field back, and
 `Mission::start` resets it to -1.
+
+Since OG-119, `retailMissionMessage` (retail_mission_lifecycle.h) is the one
+implementation of `Mission::message`; the adapter and `RetailMission::message`
+both call it. When `RetailMissionHooks::mission` and `missionHost` are bound,
+the mission wrappers run the ported Mission lifecycle (MISSIONS.md):
+`getLastObjectiveText` then returns -1 outside state 4, as the original does,
+and `Message::clearMessage` calls are recorded in `hudClears`/`hudClearAnimation`.
 
 The state lives in `CityRender::scriptMissionText`, like the original's single
 Mission. WaitCheckpoint completion's `message(-1)` therefore clears it and no
@@ -713,7 +721,9 @@ than 0, 2 and 3; MenuManager text other than the Dialog clear and the arrows;
 Application::GetScreenDimensions; CHudManager switchWeapon, showSpyGauge and
 show; WeaponManager::unlockWeapon; Item; Factions outside 29; lrand48;
 EvNPCDespawn; SoundManager fades and loops; WantedLevelManager stores; Race
-(state is idle 0); Mission::update outside state 0; missionIdle; missionFail;
+(state is idle 0); Mission::update outside state 0, missionIdle and missionFail
+unless the OG-119 Mission is bound (`RetailMissionHooks::mission`, which no
+production site binds yet);
 checkScreenPress; and displayOnMinimap outside the contexts above.
 
 ### Opening and smoke-test result

@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-119",
+      "assignment": "OG-124",
       "status": "IN_PROGRESS",
-      "baseline": "1d08a5c"
+      "baseline": "56c00a1"
     }
   ],
   "unavailable_worker": null,
@@ -5134,13 +5134,19 @@
       ],
       "blockers": [],
       "baseline": "1d08a5c",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-119/OG-119.patch (base 1d08a5c)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (119/119); root Release+Debug 87/87, 0 warnings/errors; city_collision retail pass; smoke exit0 unchanged.",
+        "evidence": "98 cases/295 operations vs unicorn (Mission 19 scenarios, Checkpoint 67, Reward 4, Revive 8); original Mission::load over Missions.gmap reads 66 records matching loadCityMissions; mutation check fails as expected.",
+        "limitations": "No vulkan.cpp integration: title-card timers, per-route completeOpeningMission, reward-frame timers, missionFailure flags, no revive flow, fixed checkpoint markers, hudClears not shown (OG-147); per-slot condition host vs RetailMissionConditions adapter missing; original div-by-zero/OOB become RetailMissionError."
+      }
     },
     {
       "id": "OG-120",
@@ -5887,6 +5893,24 @@
       "complexity": "medium",
       "dependencies": [
         "OG-128",
+        "OG-123"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-147",
+      "description": "Production mission integration: replace vulkan.cpp mission approximations (title-card timers, completeOpeningMission, reward timers, missionFailure, missing revive, fixed checkpoint markers) with RetailMission/RetailCheckpoint/RetailReward/RetailRevive bound via RetailMissionHooks.mission/missionHost; adapter from RetailMissionConditions to per-slot conditions; show hudClears.",
+      "resources": [
+        "port/vulkan.cpp (mission call sites)",
+        "port/retail_mission*.*",
+        "port/retail_hud.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-119",
         "OG-123"
       ],
       "blockers": [],
