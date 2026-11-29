@@ -8,6 +8,8 @@
 #include "menu_swf.h"
 #include "retail_achievements.h"
 #include "retail_audio.h"
+#include "retail_batch_grid.h"
+#include "retail_visibility.h"
 #include "retail_sprite.h"
 #include "retail_hud.h"
 #include "retail_minimap.h"
@@ -66,6 +68,9 @@ struct Vulkan {
     VkCommandBuffer command = VK_NULL_HANDLE;
     std::vector<VkImage> images;
     std::vector<VkSemaphore> rendered;
+    // OG-138 validation: swapchain format and whether its images can be read back.
+    VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
+    bool swapchainReadable = false;
 
     template<class Function> Function load(const char* name) const
     {
@@ -167,6 +172,8 @@ VkSwapchainCreateInfoKHR swapchainInfo(const Vulkan& vk, HWND window, bool rende
     if (renderScene) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if ((caps.supportedUsageFlags & usage) != usage)
         throw std::runtime_error("The Vulkan surface does not support the required swapchain image usage.");
+    // OG-138 validation framebuffer dumps read the presented image back when the surface allows it.
+    if (renderScene) usage |= caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
     uint32_t count = 0;
     const auto getFormats = VK_CALL(vkGetPhysicalDeviceSurfaceFormatsKHR);
@@ -464,6 +471,23 @@ constexpr int skipWidth = 180;
 constexpr int skipHeight = 74;
 constexpr int skipLeft = 480 - skipWidth;
 
+// OG-138 validation instrumentation: per-frame CPU recording time, GPU render-pass time
+// (timestamp queries) and optional framebuffer dumps selected by OPENGANGSTAR_FRAME_DUMP
+// ("<directory>|<presentCity index>,<index>..."). None of it changes what is drawn.
+struct CityFrameProbe {
+    VkQueryPool timestamps = VK_NULL_HANDLE;
+    double timestampPeriodNs = 0;
+    bool timestampsValid = false;
+    std::vector<double> cpuMs, gpuMs;
+    uint32_t presented = 0;
+    bool configured = false;
+    std::string dumpDirectory;
+    std::set<uint32_t> dumpFrames;
+    VkBuffer readback = VK_NULL_HANDLE;
+    VkDeviceMemory readbackMemory = VK_NULL_HANDLE;
+    VkDeviceSize readbackSize = 0;
+};
+
 struct CityRender {
     explicit CityRender(Vulkan& context) : context(context) {}
     CityRender(const CityRender&) = delete;
@@ -472,6 +496,9 @@ struct CityRender {
     {
         auto& vk = context;
         VK_CALL(vkDeviceWaitIdle)(vk.device);
+        if (probe.timestamps) VK_CALL(vkDestroyQueryPool)(vk.device, probe.timestamps, nullptr);
+        if (probe.readback) VK_CALL(vkDestroyBuffer)(vk.device, probe.readback, nullptr);
+        if (probe.readbackMemory) VK_CALL(vkFreeMemory)(vk.device, probe.readbackMemory, nullptr);
         for (size_t mode = 1; mode < materialPipelines.size(); ++mode)
             for (auto handle : materialPipelines[mode])
                 if (handle) VK_CALL(vkDestroyPipeline)(vk.device, handle, nullptr);
@@ -572,6 +599,8 @@ struct CityRender {
         if (depthMemory) VK_CALL(vkFreeMemory)(vk.device, depthMemory, nullptr);
         if (geometry) VK_CALL(vkDestroyBuffer)(vk.device, geometry, nullptr);
         if (geometryMemory) VK_CALL(vkFreeMemory)(vk.device, geometryMemory, nullptr);
+        if (batchIndexBuffer) VK_CALL(vkDestroyBuffer)(vk.device, batchIndexBuffer, nullptr);
+        if (batchIndexMemory) VK_CALL(vkFreeMemory)(vk.device, batchIndexMemory, nullptr);
     }
 
     Vulkan& context;
@@ -789,9 +818,23 @@ struct CityRender {
     float minimapHalfWidth = 0, minimapHalfHeight = 0;
     std::array<float, 2> minimapMarkerLimits{};
     std::vector<CitySurface> surfaces;
-    size_t lowDetailFirstSurface = 0;
-    size_t lowDetailEndSurface = 0;
-    size_t distantDraws = 0;
+    // OG-138: surfaces [0, districtSurfaceCount) are the placed static city, drawn only through
+    // the compiled batch grid. Batch surfaces carry the batch materials; their per-frame u16
+    // index lists live in batchIndexBuffer (one region per batch, persistently mapped).
+    size_t districtSurfaceCount = 0;
+    std::unique_ptr<CityStaticBatches> staticBatches;
+    VkBuffer batchIndexBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory batchIndexMemory = VK_NULL_HANDLE;
+    uint16_t* batchIndices = nullptr;
+    uint32_t batchTick = 0;
+    std::chrono::steady_clock::time_point batchClock = std::chrono::steady_clock::now();
+    struct StaticFrameRecord {
+        uint64_t drawListDigest = 0, renderableDigest = 0;
+        size_t registrations = 0, draws = 0, indices = 0, renderables = 0, animatedBillboards = 0;
+        std::array<uint32_t, 10> cameraBits{}; // eye, target, aspect, fov, near, far
+    };
+    std::optional<StaticFrameRecord> firstStaticFrame;
+    StaticFrameRecord lastStaticFrame;
     std::optional<RetailAchievementState> achievements;
     std::optional<size_t> checkpointFirstSurface;
     std::optional<size_t> payphoneFirstSurface;
@@ -811,7 +854,6 @@ struct CityRender {
     std::vector<CityVertex> vehicleVertices;
     std::vector<CityNodePlacement> vehicleNodes;
     std::vector<CityVehicleLightMesh> vehicleLights;
-    std::vector<CityBillboard> billboards;
     std::array<CityVehicleEffect, 3> vehicleEffects;
     std::vector<CityWheelRange> wheels;
     std::vector<CityVehicleMorphRange> vehicleMorphs;
@@ -871,6 +913,7 @@ struct CityRender {
     CityPlayback playback;
     std::vector<VkImageView> colorViews;
     std::vector<VkFramebuffer> frames;
+    CityFrameProbe probe;
 };
 
 VkImageView imageView(const Vulkan& vk, VkImage image, VkFormat format, VkImageAspectFlags aspect,
@@ -1623,12 +1666,15 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         allocateCityTextureDescriptor(city, texture, city.texturePool, textureSampler ? textureSampler : city.sampler);
     };
     std::set<std::string> districtTextures;
-    for (size_t i = 0; i < draw.lowDetailEndSurface; ++i) {
-        const auto& path = draw.surfaces[i].texture;
-        if (!path.empty()) districtTextures.insert(path);
-        for (const auto& second : draw.surfaces[i].additionalTextures)
+    const auto districtTexture = [&](const CitySurface& surface) {
+        if (!surface.texture.empty()) districtTextures.insert(surface.texture);
+        for (const auto& second : surface.additionalTextures)
             if (!second.empty()) districtTextures.insert(second);
-    }
+    };
+    for (size_t i = 0; i < draw.districtSurfaceCount; ++i) districtTexture(draw.surfaces[i]);
+    if (city.staticBatches)
+        for (size_t i = city.staticBatches->firstSurface(); i < city.staticBatches->endSurface(); ++i)
+            districtTexture(draw.surfaces[i]);
     for (auto& [path, texture] : city.textures) {
         bool enabled = false;
         Image pixels{1, 1, {0xffffffff}};
@@ -2785,6 +2831,21 @@ void uploadCity(CityRender& city, const CityDrawData& draw)
     std::memcpy(mapped, draw.vertices.data(), static_cast<size_t>(city.indexOffset));
     std::memcpy(static_cast<char*>(mapped) + city.indexOffset, draw.indices.data(), indexBytes);
     VK_CALL(vkUnmapMemory)(vk.device, city.geometryMemory);
+    if (city.staticBatches && city.staticBatches->indexCapacity()) {
+        VkBufferCreateInfo batchInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        batchInfo.size = VkDeviceSize(city.staticBatches->indexCapacity()) * sizeof(uint16_t);
+        batchInfo.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        check(VK_CALL(vkCreateBuffer)(vk.device, &batchInfo, nullptr, &city.batchIndexBuffer),
+              "vkCreateBuffer (batch indices)");
+        VK_CALL(vkGetBufferMemoryRequirements)(vk.device, city.batchIndexBuffer, &memory);
+        city.batchIndexMemory = allocate(vk, memory, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        check(VK_CALL(vkBindBufferMemory)(vk.device, city.batchIndexBuffer, city.batchIndexMemory, 0),
+              "vkBindBufferMemory (batch indices)");
+        void* batchMapped = nullptr;
+        check(VK_CALL(vkMapMemory)(vk.device, city.batchIndexMemory, 0, batchInfo.size, 0, &batchMapped),
+              "vkMapMemory (batch indices)");
+        city.batchIndices = static_cast<uint16_t*>(batchMapped);
+    }
 }
 
 void activateNextMissionCheckpoint(CityRender& city)
@@ -3596,9 +3657,189 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
     city.wanted.update(elapsedMs);
 }
 
+void configureCityFrameProbe(CityRender& city)
+{
+    auto& probe = city.probe;
+    if (probe.configured) return;
+    probe.configured = true;
+    auto& vk = city.context;
+    VkPhysicalDeviceProperties properties{};
+    VK_CALL(vkGetPhysicalDeviceProperties)(vk.gpu, &properties);
+    uint32_t families = 0;
+    VK_CALL(vkGetPhysicalDeviceQueueFamilyProperties)(vk.gpu, &families, nullptr);
+    std::vector<VkQueueFamilyProperties> familyProperties(families);
+    VK_CALL(vkGetPhysicalDeviceQueueFamilyProperties)(vk.gpu, &families, familyProperties.data());
+    if (properties.limits.timestampPeriod > 0 && vk.family < families &&
+        familyProperties[vk.family].timestampValidBits != 0) {
+        VkQueryPoolCreateInfo pool{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        pool.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        pool.queryCount = 2;
+        check(VK_CALL(vkCreateQueryPool)(vk.device, &pool, nullptr, &probe.timestamps), "vkCreateQueryPool");
+        probe.timestampPeriodNs = properties.limits.timestampPeriod;
+    }
+    char* value = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&value, &length, "OPENGANGSTAR_FRAME_DUMP") == 0 && value) {
+        const std::string text = value;
+        std::free(value);
+        const auto separator = text.find('|');
+        probe.dumpDirectory = text.substr(0, separator);
+        if (separator != std::string::npos) {
+            const std::string list = text.substr(separator + 1);
+            for (size_t start = 0; start < list.size();) {
+                const auto end = std::min(list.find(',', start), list.size());
+                if (end > start) probe.dumpFrames.insert(static_cast<uint32_t>(std::stoul(list.substr(start, end - start))));
+                start = end + 1;
+            }
+        }
+        if (!vk.swapchainReadable) {
+            std::cerr << "OPENGANGSTAR_FRAME_DUMP ignored: the swapchain images cannot be read back.\n";
+            probe.dumpFrames.clear();
+        }
+    }
+}
+
+// Records the swapchain image copy after the render pass (final layout PRESENT_SRC).
+bool recordCityFrameDump(CityRender& city, uint32_t image, VkExtent2D size)
+{
+    auto& probe = city.probe;
+    if (!probe.dumpFrames.count(probe.presented)) return false;
+    auto& vk = city.context;
+    const VkDeviceSize bytes = VkDeviceSize(size.width) * size.height * 4;
+    if (probe.readbackSize < bytes) {
+        if (probe.readback) VK_CALL(vkDestroyBuffer)(vk.device, probe.readback, nullptr);
+        if (probe.readbackMemory) VK_CALL(vkFreeMemory)(vk.device, probe.readbackMemory, nullptr);
+        VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        buffer.size = bytes;
+        buffer.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        check(VK_CALL(vkCreateBuffer)(vk.device, &buffer, nullptr, &probe.readback), "vkCreateBuffer (frame dump)");
+        VkMemoryRequirements requirements{};
+        VK_CALL(vkGetBufferMemoryRequirements)(vk.device, probe.readback, &requirements);
+        probe.readbackMemory = allocate(vk, requirements,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        check(VK_CALL(vkBindBufferMemory)(vk.device, probe.readback, probe.readbackMemory, 0), "vkBindBufferMemory");
+        probe.readbackSize = bytes;
+    }
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = vk.images.at(image);
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VK_CALL(vkCmdPipelineBarrier)(vk.command, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                  VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {size.width, size.height, 1};
+    VK_CALL(vkCmdCopyImageToBuffer)(vk.command, barrier.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    probe.readback, 1, &copy);
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.dstAccessMask = 0;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VK_CALL(vkCmdPipelineBarrier)(vk.command, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                  VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    return true;
+}
+
+// Writes the read-back image as a 24-bit BMP after finishFrame has waited for the queue.
+void writeCityFrameDump(CityRender& city, VkExtent2D size)
+{
+    auto& vk = city.context;
+    const auto& probe = city.probe;
+    void* mapped = nullptr;
+    check(VK_CALL(vkMapMemory)(vk.device, probe.readbackMemory, 0, probe.readbackSize, 0, &mapped), "vkMapMemory");
+    const auto* pixels = static_cast<const uint8_t*>(mapped);
+    const bool rgba = vk.swapchainFormat == VK_FORMAT_R8G8B8A8_UNORM || vk.swapchainFormat == VK_FORMAT_R8G8B8A8_SRGB;
+    const uint32_t row = (size.width * 3 + 3) & ~3u;
+    std::vector<uint8_t> file(54 + size_t(row) * size.height, 0);
+    const auto put = [&](size_t at, uint32_t value, int count) {
+        for (int i = 0; i < count; ++i) file[at + i] = uint8_t(value >> (8 * i));
+    };
+    file[0] = 'B';
+    file[1] = 'M';
+    put(2, uint32_t(file.size()), 4);
+    put(10, 54, 4);
+    put(14, 40, 4);
+    put(18, size.width, 4);
+    put(22, size.height, 4);
+    put(26, 1, 2);
+    put(28, 24, 2);
+    put(34, uint32_t(file.size() - 54), 4);
+    for (uint32_t y = 0; y < size.height; ++y)
+        for (uint32_t x = 0; x < size.width; ++x) {
+            const auto* source = pixels + (size_t(y) * size.width + x) * 4;
+            auto* target = file.data() + 54 + size_t(size.height - 1 - y) * row + size_t(x) * 3;
+            target[0] = rgba ? source[2] : source[0];
+            target[1] = source[1];
+            target[2] = rgba ? source[0] : source[2];
+        }
+    VK_CALL(vkUnmapMemory)(vk.device, probe.readbackMemory);
+    const auto path = probe.dumpDirectory + "\\frame_" + std::to_string(probe.presented) + ".bmp";
+    std::FILE* output = nullptr;
+    if (fopen_s(&output, path.c_str(), "wb") != 0 || !output)
+        throw std::runtime_error("Could not write the frame dump " + path);
+    std::fwrite(file.data(), 1, file.size(), output);
+    std::fclose(output);
+    std::cout << "Wrote frame dump " << path << '\n';
+}
+
+// OG-138: the opening camera's draw list. The first presented New Game frame is the
+// opening cinematic's first camera (startup script at 0 ms) on a freshly compiled grid.
+// tests/retail_batch_grid.cpp replays this camera (`opening`) and its digest was compared
+// with the original CBatchGridSceneNode::OnRegisterSceneNode/render execution
+// (port/build/reviews/OG-138, og137_oracle.py). A frame digest does not depend on
+// earlier frames as long as the tick changes.
+constexpr std::array<uint32_t, 10> openingCameraBits{0xc7464100, 0xc6ff9000, 0x447a8000, 0xc74cd900, 0xc70ba300,
+                                                  0x44600000, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
+constexpr uint64_t openingDrawListDigest = 0x67f044e8f04ffd83ull;
+
+void checkOpeningStaticFrame(const CityRender& city)
+{
+    if (!city.staticBatches || !city.firstStaticFrame)
+        throw std::runtime_error("Opening smoke test did not draw the compiled static city.");
+    const auto& frame = *city.firstStaticFrame;
+    std::cout << "Opening camera words";
+    for (const auto word : frame.cameraBits) std::cout << " 0x" << std::hex << word << std::dec;
+    std::cout << ".\nOpening static city draw list: " << frame.registrations << " batch registrations, "
+              << frame.draws << " batch draws, " << frame.indices << " indices, digest 0x" << std::hex
+              << frame.drawListDigest << "; visibility pass renderables " << std::dec << frame.renderables
+              << " (digest 0x" << std::hex << frame.renderableDigest << std::dec << "), "
+              << frame.animatedBillboards << " visible billboards animated.\n";
+    if (frame.cameraBits != openingCameraBits)
+        throw std::runtime_error("The opening camera changed; the original-oracle draw-list fixture does not apply.");
+    if (frame.drawListDigest != openingDrawListDigest)
+        throw std::runtime_error("The opening static city draw list differs from the original-oracle registration order.");
+    if (!frame.registrations || !frame.draws)
+        throw std::runtime_error("The opening camera registered no static city batches.");
+    std::cout << "Opening static city draw list matches the original-oracle registration order.\n";
+}
+
+std::string cityFrameTimingSummary(const CityRender& city)
+{
+    const auto summary = [](const std::vector<double>& values) {
+        if (values.empty()) return std::string("n/a");
+        auto sorted = values;
+        std::sort(sorted.begin(), sorted.end());
+        double total = 0;
+        for (const auto v : values) total += v;
+        char text[160];
+        std::snprintf(text, sizeof text, "mean %.3f ms, median %.3f ms, p95 %.3f ms, max %.3f ms",
+                      total / values.size(), sorted[sorted.size() / 2],
+                      sorted[std::min(sorted.size() - 1, sorted.size() * 95 / 100)], sorted.back());
+        return std::string(text);
+    };
+    return std::to_string(city.probe.cpuMs.size()) + " city frames; CPU record " + summary(city.probe.cpuMs) +
+        "; GPU render pass " + summary(city.probe.gpuMs);
+}
+
 bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr, uint32_t spawnElapsedMs = 0)
 {
     auto& vk = city.context;
+    configureCityFrameProbe(city);
+    const auto probeStart = std::chrono::steady_clock::now();
     const auto elapsedMs = city.playback.elapsedMs;
     const auto payphoneMs = city.payphoneCinematic ? std::optional{city.payphoneCinematic->elapsedMs()} : std::nullopt;
     const auto postFightMs = city.postFightCinematic ? std::optional{city.postFightCinematic->elapsedMs()} : std::nullopt;
@@ -3623,17 +3864,50 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         }
     }
     std::array<float, 3> cameraEye;
-    std::optional<CityCameraMatrix> distantCamera;
     const bool updateSpawns = spawnElapsedMs && city.spawnScheduler && player && city.payphoneGameplayMs &&
         !city.payphoneRevealMs && !payphoneMs && !postFightMs && !city.playback.missionFailure;
-    CityCameraPose spawnCamera;
+    CityCameraPose cameraPose;
     CityBounds spawnQuery;
-    const auto camera = cityCameraMatrix(city.opening, float(size.width) / size.height, elapsedMs, player, vehicle,
+    const auto aspect = float(size.width) / size.height;
+    const auto camera = cityCameraMatrix(city.opening, aspect, elapsedMs, player, vehicle,
                                          city.playback.cameraTransition, city.playback.cameraShake.offset,
-                                         city.startup ? &*city.startup : nullptr, &cameraEye, &distantCamera,
+                                         city.startup ? &*city.startup : nullptr, &cameraEye,
                                          payphoneMs, postFightMs, missionScene,
-                                         updateSpawns ? &spawnCamera : nullptr, updateSpawns ? &spawnQuery : nullptr);
-    if (updateSpawns) updateCitySpawns(city, spawnCamera, spawnQuery, *player, vehicle, spawnElapsedMs);
+                                         &cameraPose, updateSpawns ? &spawnQuery : nullptr);
+    if (updateSpawns) updateCitySpawns(city, cameraPose, spawnQuery, *player, vehicle, spawnElapsedMs);
+    // OG-138: the original frame. updateVisibility and the batch grid see the CameraManager
+    // camera: position/target from this frame's pose, up (0,0,1), near 50, far 9000, FOV 50
+    // degrees (retail_visibility.h) and the device aspect.
+    const CityStaticBatches::Frame* staticFrame = nullptr;
+    if (city.staticBatches) {
+        RetailVisibilityCamera retailCamera;
+        retailCamera.position = cameraPose.eye;
+        retailCamera.target = cameraPose.target;
+        retailCamera.aspect = aspect;
+        // os::Timer::TickCount: milliseconds, strictly increasing between frames.
+        const auto now = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - city.batchClock).count()) + 1;
+        city.batchTick = std::max(city.batchTick + 1, now);
+        staticFrame = &city.staticBatches->update(retailCamera, city.batchTick,
+                                                  static_cast<uint32_t>(std::clamp(spawnElapsedMs, 0u, 250u)));
+        CityRender::StaticFrameRecord record;
+        record.drawListDigest = staticFrame->drawListDigest;
+        record.renderableDigest = staticFrame->renderableDigest;
+        record.registrations = staticFrame->batches->registrations.size();
+        for (const auto& registration : staticFrame->batches->registrations)
+            for (const auto& draw : registration.draws) {
+                ++record.draws;
+                record.indices += draw.indices.size();
+            }
+        record.renderables = staticFrame->visibility->renderables.size();
+        record.animatedBillboards = staticFrame->animatedBillboards;
+        const std::array<float, 10> words{retailCamera.position[0], retailCamera.position[1], retailCamera.position[2],
+            retailCamera.target[0], retailCamera.target[1], retailCamera.target[2], retailCamera.aspect,
+            retailCamera.fovRadians, retailCamera.nearValue, retailCamera.farValue};
+        std::memcpy(record.cameraBits.data(), words.data(), sizeof words);
+        city.lastStaticFrame = record;
+        if (!city.firstStaticFrame) city.firstStaticFrame = record;
+    }
     const bool failed = city.playback.missionFailure.has_value();
     const bool showMinimap = city.minimapWidth && player && !city.playback.activeDialogue && !failed &&
         !payphoneMs && !postFightMs;
@@ -3730,7 +4004,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                    updateNextMissionMarker && footMarkerIndex == 35, showRaceUnlocks && script36Completed};
     const bool particlesVisible = std::any_of(city.vehicleEffects.begin(), city.vehicleEffects.end(),
         [](const CityVehicleEffect& effect) { return !effect.simulation.particles().empty(); });
-    if (updateSpawns || !city.skins.empty() || !city.billboards.empty() || updateVehicle || city.restoreVehicleGeometry || updateWalkMarker ||
+    if (updateSpawns || !city.skins.empty() || updateVehicle || city.restoreVehicleGeometry || updateWalkMarker ||
         updateRouteMarker || updateVehicleMarker || updateNextMissionMarker || updateHummerMarker || updateShopMarker ||
         updateLcMarker || updatePostLcDriveMarker || updateCooperNextMarker || updateBasketballMarker || updatePostBasketballMarker || updateRepairDriveMarker || updateRepairShopMarker || updateDeliveryMarker || updateElToroDestination || updateElToroDrive || updateVanDrive || updateMissionCarDrive || updateScript19Return || walkMarker || cooperPose || race || showRaceUnlocks || showMinimap || particlesVisible || lights) {
         if (updateVehicle)
@@ -3862,12 +4136,6 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 std::memcpy(static_cast<char*>(mapped) + mesh.firstVertex * sizeof(CityVertex),
                             vertices, mesh.source.size() * sizeof(CityVertex));
             }
-        }
-        for (const auto& billboard : city.billboards) {
-            poseCityBillboard(billboard, camera, city.vertices.data());
-            const auto offset = billboard.firstVertex * sizeof(CityVertex);
-            std::memcpy(static_cast<char*>(mapped) + offset, city.vertices.data() + billboard.firstVertex,
-                        billboard.source.size() * sizeof(CityVertex));
         }
         for (const auto& effect : city.vehicleEffects) {
             const auto& particles = effect.simulation.particles();
@@ -4129,17 +4397,26 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     begin.renderArea = {{0, 0}, size};
     begin.clearValueCount = 2;
     begin.pClearValues = clear;
+    if (city.probe.timestamps) {
+        VK_CALL(vkCmdResetQueryPool)(vk.command, city.probe.timestamps, 0, 2);
+        VK_CALL(vkCmdWriteTimestamp)(vk.command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, city.probe.timestamps, 0);
+    }
     VK_CALL(vkCmdBeginRenderPass)(vk.command, &begin, VK_SUBPASS_CONTENTS_INLINE);
     VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.pipeline);
     const VkDeviceSize vertexOffset = 0;
     VK_CALL(vkCmdBindVertexBuffers)(vk.command, 0, 1, &city.geometry, &vertexOffset);
     VK_CALL(vkCmdBindIndexBuffer)(vk.command, city.geometry, city.indexOffset, VK_INDEX_TYPE_UINT32);
     auto boundPipeline = city.pipeline;
+    bool batchIndicesBound = false;
     struct SurfaceDraw {
         const CitySurface* surface;
         CityFragmentConstants fragment;
         VkPipeline pipeline;
         bool indexed;
+        // OG-138 batch draw: u16 indices at batchIndexBuffer[firstIndex], relative to vertexOffset.
+        bool batch = false;
+        uint32_t firstIndex = 0, indexCount = 0;
+        int32_t vertexOffset = 0;
     };
     std::vector<SurfaceDraw> transparentSurfaces;
     const auto emitSurface = [&](const SurfaceDraw& draw) {
@@ -4162,7 +4439,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                          0, 1, &descriptor, 0, nullptr);
         VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                     sizeof camera, sizeof fragment, &fragment);
-        if (draw.indexed)
+        if (draw.batch != batchIndicesBound) {
+            if (draw.batch) VK_CALL(vkCmdBindIndexBuffer)(vk.command, city.batchIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
+            else VK_CALL(vkCmdBindIndexBuffer)(vk.command, city.geometry, city.indexOffset, VK_INDEX_TYPE_UINT32);
+            batchIndicesBound = draw.batch;
+        }
+        if (draw.batch)
+            VK_CALL(vkCmdDrawIndexed)(vk.command, draw.indexCount, 1, draw.firstIndex, draw.vertexOffset, 0);
+        else if (draw.indexed)
             VK_CALL(vkCmdDrawIndexed)(vk.command, draw.surface->indexCount, 1, draw.surface->firstIndex, 0, 0);
         else VK_CALL(vkCmdDraw)(vk.command, draw.surface->indexCount, 1, draw.surface->firstIndex, 0);
     };
@@ -4190,28 +4474,36 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     }
     VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                 96, sizeof reflectionView, reflectionView.data());
-    city.distantDraws = 0;
-    if (distantCamera && city.lowDetailFirstSurface < city.lowDetailEndSurface) {
-        const auto distantFrustum = cityFrustum(*distantCamera);
-        VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                                    sizeof camera, distantCamera->data());
-        for (size_t i = city.lowDetailFirstSurface; i < city.lowDetailEndSurface; ++i) {
-            const auto& surface = city.surfaces[i];
-            if (surface.bounds && !cityBoundsVisible(*surface.bounds, distantFrustum)) continue;
-            if (surface.lodLimit && !surface.lodLimit->visible(cameraEye)) continue;
-            queueSurface(surface, cityFragment(surface, brightness));
-            ++city.distantDraws;
-        }
-        flushTransparent();
-        if (city.distantDraws != 0) {
-            VkClearAttachment attachment{VK_IMAGE_ASPECT_DEPTH_BIT};
-            attachment.clearValue.depthStencil = {1.f, 0};
-            const VkClearRect rect{{{0, 0}, size}, 0, 1};
-            VK_CALL(vkCmdClearAttachments)(vk.command, 1, &attachment, 1, &rect);
-        }
-    }
     VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof camera,
                                 camera.data());
+    // OG-138: the static city from the batch grid registrations, in original order. The grid
+    // node is registered before the game objects (compileBatch adds it to the scene root at
+    // load step 4). The opaque group (solid list, NULL material) submits its batches in
+    // ascending order; each transparent registration joins the transparent list with the
+    // batch material and the grid node position, sorted with the other transparent nodes.
+    if (staticFrame) {
+        const auto& batches = city.staticBatches->batches();
+        for (const auto& registration : staticFrame->batches->registrations) {
+            for (const auto& draw : registration.draws) {
+                const auto& batch = batches.at(draw.batch);
+                const auto count = static_cast<uint32_t>(draw.indices.size());
+                if (count > batch.indexCapacity) throw std::runtime_error("Batch draw exceeds its retained indices.");
+                if (!count) continue;
+                std::memcpy(city.batchIndices + batch.indexRegion, draw.indices.data(), count * sizeof(uint16_t));
+                const auto& surface = city.surfaces.at(batch.surface);
+                const auto mode = static_cast<size_t>(surface.materialMode);
+                const auto pipeline = city.materialPipelines.at(mode).at(0);
+                if (!pipeline) throw std::runtime_error("Missing native pipeline for original material mode " + std::to_string(mode));
+                SurfaceDraw entry{&surface, cityFragment(surface, brightness), pipeline, true};
+                entry.batch = true;
+                entry.firstIndex = batch.indexRegion;
+                entry.indexCount = count;
+                entry.vertexOffset = static_cast<int32_t>(batch.firstVertex);
+                if (registration.opaqueGroup) emitSurface(entry);
+                else transparentSurfaces.push_back(entry);
+            }
+        }
+    }
     bool drewVehicleMarker = false;
     const auto frustum = cityFrustum(camera);
     const auto outsideCamera = [&](const CityVehiclePose& car) {
@@ -4251,10 +4543,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     }
     const auto spawnSurfaceStart = city.spawnMeshes.empty() ? city.surfaces.size()
         : city.spawnMeshes.front().firstSurface;
-    const auto regularSurfaceCount = city.vehicleLights.empty() ? spawnSurfaceStart
+    auto regularSurfaceCount = city.vehicleLights.empty() ? spawnSurfaceStart
         : city.vehicleLights.front().firstSurface;
-    for (size_t i = 0; i < regularSurfaceCount; ++i) {
-        if (i >= city.lowDetailFirstSurface && i < city.lowDetailEndSurface) continue;
+    if (city.staticBatches) regularSurfaceCount = std::min(regularSurfaceCount, city.staticBatches->firstSurface());
+    for (size_t i = city.districtSurfaceCount; i < regularSurfaceCount; ++i) {
         const auto& surface = city.surfaces[i];
         const bool cooperSurface = city.cooperActor && surface.payphoneActor == city.cooperActor &&
             city.opening.vehicleActor != city.cooperActor;
@@ -4262,8 +4554,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         const bool visible = rivalSurface ? !surface.vehicleInterior :
             cooperSurface ? cooperPose.has_value() && !surface.vehicleInterior :
             citySurfaceVisible(surface, city.opening, city.playback, actorSceneMs, actorMissionMs, actorScene);
-        if (!visible || (surface.bounds && (!cityBoundsVisible(*surface.bounds, frustum) ||
-                                (surface.lodLimit && !surface.lodLimit->visible(cameraEye))))) continue;
+        if (!visible || (surface.bounds && !cityBoundsVisible(*surface.bounds, frustum))) continue;
         const auto atOrAfter = [i](std::optional<size_t> first) { return first && i >= *first; };
         std::optional<bool> marker;
         bool vehicleMarker = false;
@@ -4705,7 +4996,20 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     }
     VK_CALL(vkCmdEndRenderPass)(vk.command);
+    if (city.probe.timestamps)
+        VK_CALL(vkCmdWriteTimestamp)(vk.command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, city.probe.timestamps, 1);
+    const bool dumpFrame = recordCityFrameDump(city, index, size);
+    city.probe.cpuMs.push_back(std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - probeStart).count());
     finishFrame(vk, index, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    if (city.probe.timestamps) {
+        uint64_t stamps[2]{};
+        if (VK_CALL(vkGetQueryPoolResults)(vk.device, city.probe.timestamps, 0, 2, sizeof stamps, stamps,
+                                           sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+            city.probe.gpuMs.push_back(double(stamps[1] - stamps[0]) * city.probe.timestampPeriodNs / 1e6);
+    }
+    if (dumpFrame) writeCityFrameDump(city, size);
+    ++city.probe.presented;
     return drewVehicleMarker;
 }
 
@@ -4752,6 +5056,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     openDevice(vk, window);
     const auto info = swapchainInfo(vk, window, logo != nullptr);
     check(VK_CALL(vkCreateSwapchainKHR)(vk.device, &info, nullptr, &vk.swapchain), "vkCreateSwapchainKHR");
+    vk.swapchainFormat = info.imageFormat;
+    vk.swapchainReadable = (info.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     const VkExtent2D canvas{image.width, image.height};
     VkExtent2D textureSize = canvas;
     if (logo) {
@@ -7129,6 +7435,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     prepareVehicleEffects(*render, *assets, geometry);
                     render->vehicleLights = std::move(geometry.vehicleLights);
+                    // OG-138: GS3DStuff::load step 4 compileBatch and the visibility octree.
+                    render->staticBatches = std::make_unique<CityStaticBatches>(city, geometry);
+                    render->districtSurfaceCount = geometry.districtSurfaceCount;
+                    {
+                        const auto& summary = render->staticBatches->summary();
+                        std::cout << "Compiled the static city batch grid: " << summary.streamDraws
+                                  << " compile draws from " << summary.registeredNodes << " mesh nodes ("
+                                  << summary.filteredNodes << " name-filtered nodes, " << summary.filteredDraws
+                                  << " filtered draws), " << summary.batches << " batches (" << summary.opaqueBatches
+                                  << " opaque), " << summary.segments << " segments, " << summary.vertices
+                                  << " vertices, " << summary.droppedDraws << " dropped; replaced "
+                                  << geometry.districtSurfaceCount << " per-node district surfaces. Visibility octree "
+                                  << summary.octreeNodes << " nodes, " << summary.billboardRoots << " billboard roots ("
+                                  << summary.customBillboards << " CustomBillboardSceneNode); "
+                                  << summary.reflectionBatches << " reflection batches, "
+                                  << summary.missingSecondCoordinates << " two-stage batches without tex1.\n"
+                                  << std::flush;
+                    }
                     prepareCityTargets(*render, info.imageFormat, size);
                     prepareCityTextures(*render, *assets, geometry, minimap ? &*minimap : nullptr,
                                         statusHud ? &*statusHud : nullptr, language);
@@ -7167,9 +7491,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         render->cooperVertices.assign(first, first + cooper.vehicleVertexCount);
                     }
                     render->checkpointMeshes = std::move(geometry.checkpointMeshes);
-                    render->lowDetailFirstSurface = geometry.districtSurfaceCount;
-                    render->lowDetailEndSurface = geometry.lowDetailEndSurface;
-                    render->billboards = std::move(geometry.billboards);
                     render->vertices = std::move(geometry.vertices);
                     render->terrain = std::move(geometry.terrain);
                     if (checkpoint) restoreOpeningCheckpoint(*render, *checkpoint);
@@ -7177,7 +7498,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     size_t scenes = 0;
                     size_t triangles = 0;
                     for (const auto& district : city.districts) {
-                        for (const auto* scene : {&district.scene, &district.lowDetailScene}) {
+                        for (const auto* scene : {&district.scene}) {
                             if (scene->bytes.empty()) continue;
                             ++scenes;
                             for (const auto& mesh : scene->meshes)
@@ -8949,11 +9270,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 update(0);
                 if (!cityRender || !cityRender->startup)
                     throw std::runtime_error("Opening smoke test did not enter New Game.");
-                auto distantDraws = cityRender->distantDraws;
                 bool barsPresented = false;
                 for (unsigned frame = 0; frame < 160 && cityRender->startup; ++frame) {
                     update(250);
-                    distantDraws = std::max(distantDraws, cityRender->distantDraws);
                     if (cityRender->startup && cityRender->startup->showsBars() &&
                         cityRender->cinematicBars.descriptor && cityRender->startup->brightness() > 0 &&
                         cityRender->startup->canSkip() && cityRender->cinematicSkip.descriptor) {
@@ -8969,15 +9288,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         break;
                     }
                 }
-                if (cityRender->lowDetailEndSurface > cityRender->lowDetailFirstSurface) {
-                    if (distantDraws == 0)
-                        throw std::runtime_error("Opening smoke test did not draw any distant city surfaces.");
-                    std::cout << "Submitted up to " << distantDraws
-                              << " distant city surfaces in a startup frame.\n";
-                }
+                checkOpeningStaticFrame(*cityRender);
                 if (cityRender->startup || !barsPresented)
                     throw std::runtime_error("Opening smoke test did not present the bars and reach the script handoff via Skip.");
                 std::cout << "Presented the opening cinematic bars and reached the script handoff via Skip.\n" << std::flush;
+                std::cout << "Opening cinematic frame timing: " << cityFrameTimingSummary(*cityRender) << ".\n";
                 update(500);
                 if (!cityRender->missionTitleMs || !cityRender->missionTitles[0].label.descriptor)
                     throw std::runtime_error("Opening smoke test did not present the mission title.");
@@ -9320,6 +9635,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Opening checkpoint did not restore the next mission marker and player.");
                 std::cout << "Restored the opening checkpoint and presented the next objective through Vulkan.\n"
                           << std::flush;
+                std::cout << "Opening smoke frame timing: " << cityFrameTimingSummary(render) << ".\n" << std::flush;
             }
         }
         return;

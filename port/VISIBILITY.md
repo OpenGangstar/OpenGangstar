@@ -200,39 +200,120 @@ Unsupported cases throw instead of approximating:
 - subdivision that does not shrink (the original recurses forever);
 - a tree deeper than the query stack.
 
-## Production integration status
+## Production integration (OG-138)
 
-Nothing in `vulkan.cpp` was changed. None of its current draw decisions
-corresponds exactly to an output of this pass:
+`vulkan.cpp` now draws the static city through this pass and the batch grid
+(BATCH_GRID.md). `CityStaticBatches` (city_view) owns both. At load it builds
+`retailVisibilityCityWorld`, the compile stream, `RetailBatchGrid`,
+`RetailVisibilityOctTree(roots, 20)` and one `RetailCustomBillboard` for each
+`CustomBillboardSceneNode` root. Each presented frame then runs the original
+order:
 
-- **Static city surfaces.** The original draws these through the
-  CBatchGridSceneNode compile/cull path (`CCustomSceneManager::compileBatch`,
-  `CBatchGridSceneNode::OnRegisterSceneNode` 0x2da2e1, `CBatchMesh::sort`
-  0x2d99fd, `drawAll` 0x2d87a9), which is not ported. Vulkan's per-surface
-  frustum test approximates it.
-- **Billboards.** The port marks 581 district-level billboard nodes in
-  city_view, which the original replaces. The original has 801 library
-  billboard roots. No exact mapping exists. Their camera-facing rotation
-  (`CustomBillboardSceneNode::OnAnimate`) and the sun-glow quads are ported in
-  `retail_billboard` (BILLBOARD.md) for OG-138 to integrate.
-- **Spawn points.** `CitySpawnScheduler` in city_view (owned elsewhere) filters
-  by point-in-box. The original updates the leaf-granular, duplicated query
-  list. Feeding it needs a city_view interface change.
-- **Camera.** Vulkan does not expose the port camera's FOV, near and far values.
+1. **Camera.** `retailVisibilityFrustum` receives the CameraManager camera:
+   - the frame's eye and target, with up (0,0,1);
+   - the device aspect;
+   - near 50, FOV 50 degrees and far 9000 (`retailCameraNearValue`,
+     `retailCameraFovRadians`, `retailCameraFarValue` in `retail_visibility.h`).
 
-Findings for the owners of city_view and vulkan.cpp:
+   CameraManager::getInstance 0x332539 constructs (50, 8000, 0x3f5f66f3). Load
+   step 5 then calls `setFarValue(9000)` (0x2dfef4, literal at 0x2e01b8).
+   SceneCamera::Load 0x334fe9 stores the record's far/fov/near words at
+   +0x10..+0x18, but no code reads them: SceneCamera::init/update are empty, and
+   CameraManager::enterMode 0x3322bd takes only the camera position and target.
+   Only FPSCamera zoom (sniper and photo) changes the FOV.
 
-- The low-detail distant pass (`lowDetailScene`, the `distantCamera` branch in
-  `vulkan.cpp`) has no original counterpart, because the original never loads
-  `_low.bdae`.
-- The `lodmax`/`lod` distance limits and alternate LOD levels
-  (`CityLodLimit`, `lodAlternative`) are also not original. The original keeps
-  level 0 at every distance, culled only by the far plane (9000) and fog.
+   `cityCameraMatrix` therefore uses these values for the Vulkan projection too.
+   It no longer uses the per-shot SceneCamera values. The city_assets parser
+   still decodes and validates them, but nothing uses them.
+2. **`RetailVisibilityPass::update`** runs with the frustum box.
+3. **CustomBillboardSceneNode OnAnimate.** Every root whose host visibility is
+   set gets `RetailCustomBillboard::onAnimate`.
+4. **`RetailBatchGrid::frame(frustum, tick)`.** The tick is a strictly
+   increasing millisecond counter. Its registrations are drawn in order:
+   - the opaque group's batches go to the solid list;
+   - each transparent batch registration goes to the transparent list. It is
+     sorted with the other transparent nodes by `cityTransparentSurfaceBefore`,
+     using the grid node's origin position.
 
-These remain documented approximations until those owners integrate the
-component. The intended path is to construct
-`retailVisibilityCityWorld`/`RetailVisibilityOctTree` at city load and call
-`RetailVisibilityPass::update` with `retailVisibilityFrustum(camera)`. The
-renderer would consume `frame().renderables`. The spawn scheduler would consume
-`query.spawns`, and the Box2D host would consume `created`/`destroyed`
-(`RetailJumpSurfaceCatalog::activate`/`deactivate` per CollisionBodyDef).
+   Each batch is one CitySurface:
+   - its vertices are expanded at load from the quantized layout: float
+     position, `s * texScale + texBias` texcoords, literal color0 bytes, and the
+     normal slot ignored;
+   - its per-frame u16 index list is written into a persistently mapped index
+     buffer, one region per batch.
+
+   The surfaces `[0, districtSurfaceCount)` of the per-node district geometry
+   are never drawn. That includes the 408 nodes the original render() name
+   filter never draws.
+
+### What the pass feeds, and what it does not
+
+- **City billboards.** BuildRootNodes moves the 801 billboard roots to the scene
+  root. collectAllNodes (0x219535) still descends into them: it filters only by
+  type, never by visibility. Their visible mesh children are therefore compiled
+  into the batch with their load-time matrices, and drawAll detaches them. The
+  pass returns each billboard root and its remaining non-mesh descendants as
+  renderables. `onAnimate` computes the camera-facing rotation, but the root
+  has no drawable children left, so nothing rotates on screen. The old
+  per-vertex `poseCityBillboard` rotation of district billboards was not
+  original, and it is deleted.
+- **Dynamic objects.** No production object is yet a canonical LevelObject of
+  GameObjectManager list 0. The opening actors, vehicles, spawn meshes, vehicle
+  lights, particles and markers keep their existing city_view and vulkan.cpp
+  draw paths, unchanged. The pass runs with an empty object list.
+- **Not ported to production:** sun glow (`sunGlow + 4`, pushed as NULL), sky
+  box, player +20/+180 nodes, Lock billboard, explosion node, blood splash and
+  impacts. These have no production scene nodes, so the pass receives none.
+  The bullet manager is passed as an identity with type `unkn` and no children,
+  as in the OG-118 harness. Lights are the reconstructed world's lights. None of
+  these entries is drawn.
+- **Spawn points and Box2D.** `updateSpawnPoint` and
+  `create/destroyCollisionBodies` are no-ops in the production host.
+  `CitySpawnScheduler` keeps its point-in-box query, and the collision terrain
+  stays static. Feeding `query.spawns` and `created`/`destroyed` needs
+  interface changes in modules that other tasks own.
+- **drawAll list sorting.** The solid list keeps registration order. The
+  original heapsort applies only when sWindowWidth > 800, and the swapchain is
+  480 wide. The transparent order reuses the existing distance and material
+  comparator; the original transparent sort routine itself is not ported.
+
+### Removed non-original features
+
+- **Distant low-detail pass.** The `_low.bdae` scenes were appended as their own
+  surface range and drawn with a 9000..20000 "CLowResCitySceneManager"
+  projection, followed by a depth clear. The original never loads them:
+  `setLowResCity` 0x2d6d95 is a bare `bx lr`, and no WorldDescriptor consumer
+  reads `unknown12`. Deleted:
+  - `cityCameraMatrix`'s `distantCamera` output;
+  - `CityDrawData::lowDetailEndSurface`;
+  - `CityRender::lowDetailFirstSurface`, `lowDetailEndSurface` and
+    `distantDraws`;
+  - the smoke-test distant check.
+
+  The city_assets loader, owned elsewhere, still decodes
+  `CityDistrict::lowDetailScene`. No renderer code reads it.
+- **lodmax and alternate-LOD culling.** These were `CityLodLimit`,
+  `CitySurface::lodLimit` and `lodAlternative`, the appended LOD levels 1+, and
+  the per-surface distance tests. AddXRef keeps level 0 and drops the
+  LODSceneNode, so `computeLODLevel` never runs for city xrefs (see LOD above).
+  All of them are deleted. `readCityLodGroup` and `usableLodModels` remain in
+  city_assets as decoders.
+
+### Validation
+
+- **Opening camera.** The first New Game frame uses the startup script camera at
+  0 ms: eye 0xc7464100 0xc6ff9000 0x447a8000, target 0xc74cd900 0xc70ba300
+  0x44600000, aspect 1.5.
+  - The original `recalculateProjectionMatrix`/`OnRegisterSceneNode` reproduced
+    all 33 frustum words (`port/build/reviews/OG-138/og138_frustum.py`).
+  - The original `CBatchGridSceneNode::OnRegisterSceneNode`/`render`
+    (og137_oracle.py, camera `opening`) reproduced the registrations and
+    draws: 1 registration (the opaque group), 18 batch draws and 3,198
+    indices, with digest 0x67f044e8f04ffd83.
+  - `tests/retail_batch_grid.cpp` replays that camera as fixture 38. The
+    opening smoke test checks the same camera words and digest in production.
+- **Timing and framebuffer dumps.** `presentCity` records the CPU time up to
+  submission and the GPU render-pass time (timestamp queries), and the opening
+  smoke test prints both. `OPENGANGSTAR_FRAME_DUMP=<dir>|<presentCity indices>`
+  writes BMP dumps of those frames when the swapchain allows TRANSFER_SRC.
+  These are validation tools only; they do not change what is drawn.

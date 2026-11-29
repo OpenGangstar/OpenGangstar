@@ -1,19 +1,21 @@
-// Captured from the original ARM execution (port/build/reviews/OG-137/og137_oracle.py):
-// the oracle reproduced every compared batch/segment/cell and per-camera result, so these
-// digests of the native results equal the original's.
-const std::uint64_t originalConstructionFixture = 0x106c6e185777302eull;
-const std::array<std::uint64_t, 37> originalFrameFixtures{
-    0x581838b18e3c3208ull, 0xd3fa2f4873399624ull, 0xa64c0f8b1816e1c0ull,
-    0x9186d7dd13354061ull, 0x6bc358a2759c5e6bull, 0xfdd8ca748b2c5cc2ull,
-    0x804884fe6eb2b2c0ull, 0x6a7ea5f25bd82086ull, 0xb801c17c45ac53d0ull,
-    0x6a49aa7448a8deb5ull, 0x15312e30e755027ull, 0x2dbf1a9fd6813f20ull,
-    0x2be05a8a326c74efull, 0x5edaf78332a4d4a7ull, 0x9d1595c926a49321ull,
-    0xd0daae8b3dce189aull, 0x2d417fc233b6b26bull, 0x52fc5553a961b14aull,
-    0x8e636d2c7e7aba6eull, 0x89f2cd8b5e1966ddull, 0xdc4c304ad5396123ull,
-    0xe2b111732159a0fdull, 0x5b3a14840176d578ull, 0xa637cddc2c4954a7ull,
-    0x4f435110731d7bf7ull, 0xb2224939e14d8975ull, 0xb04c6dfd13afb21full,
-    0xd92293a018747197ull, 0x20953bb1c38f679eull, 0x4eb65b4ac042be72ull,
-    0x551d9c1013b495a9ull, 0x3ec76ae35e0463edull, 0xf1716917f7cf0b08ull,
-    0x81e6caae7d1aa0b9ull, 0x13ffa099f06b2f3eull, 0x9650e1061ebb2204ull,
-    0xd66693df9c01600full,
+// Captured from the original ARM execution (port/build/reviews/OG-137/og137_oracle.py, rerun by
+// OG-138 in port/build/reviews/OG-138 after the placed-city alpha-reference override and the
+// type-15 renderer correction): the oracle reproduced every compared batch/segment/cell and
+// per-camera result, so these digests of the native results equal the original's. The 38th
+// camera is the production opening camera.
+const std::uint64_t originalConstructionFixture = 0x348e3dd1deaf593ull;
+const std::array<std::uint64_t, 38> originalFrameFixtures{
+    0xa1deaee4c3e2bde1ull, 0x9f16b9075ed2f621ull, 0x24cafc841e6f5aa8ull,
+    0x588fb4e905e17ea8ull, 0x7d423ecc91596248ull, 0x6fb3530adfb559ccull,
+    0xfc7feee792ccafebull, 0xb31ed49d11117914ull, 0x9a080041f3718538ull,
+    0xee495eaa561f8fbaull, 0xce1f20fdbd0afc5full, 0x67f42362b34c7f7eull,
+    0x1ff26ba7784e56d4ull, 0xb85948a9cbe02971ull, 0x72f11339a737c2e7ull,
+    0x8d9e31f05dfed4a8ull, 0x773315a564e52d48ull, 0xb15f465040216c2full,
+    0x20b5249a338de319ull, 0xa1d55746b42eed45ull, 0xc79d77de4c4cf19bull,
+    0xb7767a9c261741e9ull, 0x1f7468648a39edfcull, 0xe7a75910a2e299aull,
+    0x4d9a648e886e4fe3ull, 0xa96189c62898ef8dull, 0x9c14f30f146c57ecull,
+    0x5fc320f23f4f9875ull, 0x7692393f8bac1a52ull, 0xeeef3995e9e72f05ull,
+    0xdf3cfdcdbcb93f13ull, 0xf7c02106636e2281ull, 0xeeff752a53faa7aaull,
+    0x1dde7fbe1278a4a3ull, 0x478e686cee2b9a3aull, 0xe519753133101bb2ull,
+    0x4e692ad4f7aadcdcull, 0x67f044e8f04ffd83ull,
 };

@@ -70,28 +70,7 @@ std::uint64_t constructionDigest(const RetailBatchGrid& grid) {
     return h;
 }
 
-std::uint64_t frameDigest(const RetailBatchFrame& f) {
-    std::uint64_t h = 0xcbf29ce484222325ull;
-    h = fnv(h, f.nodeCulled);
-    for (const auto v : {f.rangeMin[0], f.rangeMin[1], f.rangeMax[0], f.rangeMax[1]}) h = fnv(h, v);
-    h = fnv(h, f.passedCells.size());
-    for (const auto c : f.passedCells) h = fnv(h, c);
-    for (const auto& list : f.visibleSegments) {
-        h = fnv(h, list.size());
-        for (const auto s : list) h = fnv(h, s);
-    }
-    for (const auto& r : f.registrations) {
-        h = fnv(h, r.opaqueGroup);
-        h = fnv(h, r.batch);
-        h = fnv(h, r.draws.size());
-        for (const auto& d : r.draws) {
-            h = fnv(h, d.batch);
-            h = fnv(h, d.indices.size());
-            h = fnv(h, retailBatchIndexDigest(d.indices), 8);
-        }
-    }
-    return h;
-}
+std::uint64_t frameDigest(const RetailBatchFrame& f) { return retailBatchFrameDigest(f); }
 
 // --- synthetic --------------------------------------------------------------
 RetailBatchCompileDraw quad(std::uint32_t node, float x, float y, std::uint32_t type, std::uint32_t texture,
@@ -166,7 +145,12 @@ struct Camera {
     std::string name;
     RetailVisibilityCamera camera;
 };
-// Identical to the 37 OG-118 cameras (tests/retail_visibility.cpp).
+float word(std::uint32_t b) { float f; std::memcpy(&f, &b, 4); return f; }
+// Identical to the 37 OG-118 cameras (tests/retail_visibility.cpp), then OG-138's
+// production opening camera: the first New Game frame (startup script camera at 0 ms)
+// as vulkan.cpp hands it to retailVisibilityFrustum (CameraManager up (0,0,1), FOV 50
+// degrees, near 50, far 9000, 480x320 aspect). vulkan.cpp checks the same words and
+// this camera's fixture digest in the opening smoke test.
 std::vector<Camera> cameras(const CityAssets& city) {
     std::vector<Camera> out;
     for (size_t d = 0; d < city.districts.size(); ++d) {
@@ -202,6 +186,14 @@ std::vector<Camera> cameras(const CityAssets& city) {
     r.camera.up = {0.25f, -0.1f, 0.96f};
     r.camera.fovRadians = 60.f * (3.14159265358979323846f / 180.f);
     out.push_back(r);
+    Camera o{"opening", {}};
+    o.camera.position = {word(0xc7464100), word(0xc6ff9000), word(0x447a8000)};
+    o.camera.target = {word(0xc74cd900), word(0xc70ba300), word(0x44600000)};
+    o.camera.aspect = word(0x3fc00000);
+    require(o.camera.fovRadians == word(0x3f5f66f3) && o.camera.nearValue == word(0x42480000) &&
+                o.camera.farValue == word(0x460ca000),
+            "opening camera uses the original CameraManager projection values");
+    out.push_back(o);
     return out;
 }
 
@@ -338,7 +330,7 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
         out << "]},\"cameras\":[";
     }
     const auto list = cameras(city);
-    require(list.size() == 37, "37 OG-118 cameras");
+    require(list.size() == 38, "37 OG-118 cameras and the OG-138 opening camera");
     std::uint32_t checked = 0, registered = 0, draws = 0, culled = 0;
     std::uint64_t drawnIndices = 0;
     for (size_t k = 0; k < list.size(); ++k) {
@@ -350,10 +342,12 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
         for (const auto& r : frame.registrations)
             for (const auto& d : r.draws) { ++draws; drawnIndices += d.indices.size(); }
         const auto digest = frameDigest(frame);
-        if (k < originalFrameFixtures.size()) {
+        if (k < originalFrameFixtures.size() && !out.is_open()) {
             require(digest == originalFrameFixtures[k], "original-execution frame fixture " + list[k].name);
             ++checked;
         }
+        // Dump mode captures for the oracle and prints the digests instead of enforcing them.
+        if (out.is_open()) std::cout << "frame " << list[k].name << " 0x" << std::hex << digest << std::dec << "\n";
         if (out.is_open()) {
             out << (k ? "," : "") << "{\"name\":\"" << list[k].name << "\",\"tick\":" << tick << ",\"planes\":[";
             for (int p = 0; p < 6; ++p) {
@@ -390,9 +384,10 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
     std::cout << "Cameras " << list.size() << ": culled " << culled << ", registrations " << registered
               << ", batch draws " << draws << ", drawn indices " << drawnIndices << "; original fixtures checked "
               << checked << "/" << list.size() << "\n";
+    if (out.is_open()) return;
     require(construction == originalConstructionFixture, "original-execution batch construction fixture");
     require(checked == list.size(), "all original frame fixtures checked");
-    require(grid.batches().size() == 554 && grid.opaqueBatchCount() == 460 && stream.draws.size() == 2468,
+    require(grid.batches().size() == 730 && grid.opaqueBatchCount() == 716 && stream.draws.size() == 2468,
             "retail batch counts");
 }
 

@@ -5685,12 +5685,19 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Smoke test",
         "x64 R+D CTest",
         "Draw-list digest vs original for opening camera"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-138/OG-138.patch (base 9082a91)",
+        "review": "Orchestrator 2026-11-30: before/after frame dumps inspected (render correct, narrower original FOV); root Release+Debug 79/79, 0 warnings/errors; city_collision retail pass; smoke exit0 with opening draw list matching original oracle (digest 0x67f044e8f04ffd83); expected smoke diffs: low-detail scenes no longer loaded (13->7 BRES), distant pass removed.",
+        "fixes": "OG-137 stream missed GS3DStuff::SetMaterialTypeCondition 0x2dc41d props_alpha type 15; type 15 not transparent (0x2cb1c9). 730 batches/716 opaque, re-verified vs oracle 0 mismatches.",
+        "removed": "distant _low.bdae pass, lodmax/alternate-LOD culling, per-vertex billboard rotation (deleted).",
+        "limitations": "Billboard subtrees compiled static into batches per reconstructed collectAllNodes (palms can appear edge-on) -- unverified, OG-144; 15-surface coverage gap uninvestigated; dynamic objects keep existing paths; pass spawn/body outputs unused; transparent sort routine not ported; opening digest assumes 480x320."
+      }
     },
     {
       "id": "OG-139",
@@ -5799,6 +5806,24 @@
         "OG-112",
         "OG-113",
         "OG-111"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-144",
+      "description": "Verify billboard compilation into the static batch grid by executing the original collectAllNodes 0x219535 / compileBatch / drawAll over the real loaded city scene; if original keeps billboard subtrees dynamic (camera-facing), restore their per-frame drawing from retail_billboard. Also investigate the 15-surface coverage gap (2861 vs 2876) and port the original transparent-list sort.",
+      "resources": [
+        "port/retail_batch_grid.*",
+        "port/retail_visibility.*",
+        "port/city_view.*",
+        "port/vulkan.cpp (static city/billboard draw code)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-138"
       ],
       "blockers": [],
       "baseline": null,

@@ -6,7 +6,7 @@ and the `CBatchGridSceneNode<SBoundedSegment>` it creates. The component is rend
 - `RetailBatchGrid` takes the compile draw stream and builds the batches the original builds.
 - `RetailBatchGrid::frame` returns the exact ordered batch registrations and draws the original submits for a camera.
 
-`tests/retail_batch_grid.cpp` checks both against the original ARM execution. Nothing in `vulkan.cpp` changed; that integration is OG-138.
+`tests/retail_batch_grid.cpp` checks both against the original ARM execution. OG-138 made it the production static city renderer (see "OG-138 changes and production use").
 
 Reference ELF: `libsanangeles.so`, SHA256 `b322b642…a8a`. Addresses include the Thumb bit.
 
@@ -174,7 +174,7 @@ The oracle is `port/build/reviews/OG-137/og137_oracle.py` (Unicorn and capstone 
 **Results (Release; Debug runs the same native code):**
 
 - **Stream:** 2,468 compile draws from 1,776 mesh nodes, 33 textures, 408 name-filtered. 0 draws dropped.
-- **Construction:** 554 batches (460 opaque), 2,468 segments, 267,532 vertices and 363,825 indices. All 256 grid cells match.
+- **Construction (OG-137; OG-138 corrected this to 730 batches, 716 opaque, below):** 554 batches (460 opaque), 2,468 segments, 267,532 vertices and 363,825 indices. All 256 grid cells match.
 - **What is compared:** every batch's segment range, stride, component mask, vertex count, index count, FNV-64 of the raw vertex bytes and of the indices, static box, material word0/flags/dirty/type/texture, and quantization scale/bias. Every segment's ranges and box, the opaque count, the maximum index count, the mesh box, and every cell's SegmentId list. **0 mismatches.**
 - **Frames:** the 37 OG-118 cameras run sequentially with ticks 1..37, so record state carries over. Compared per camera: the visible segment lists in ADD order for every batch, the passed cells, every registration (group or batch, pass 3), and every draw (batch, index count, index digest). **0 mismatches.** In total: 149 registrations, 679 batch draws, 851 visible segment entries, 116 passed cells; no camera culled the node.
 - **Negative control:** a dump with three injected changes (one vertex digest bit, one visible-order swap, one draw digest) produced exactly three mismatches.
@@ -211,3 +211,77 @@ The culling-disabled universe path is ported but was not exercised by the oracle
 
 - `retail_visibility.h/.cpp`: `RetailVisibilityWorld::meshBindings` exports, per graph node, the mesh, scene, instance and absolute matrix that the graph already computed. This is read-only extra output.
 - `city_assets.h/.cpp`: `CityMesh::raw` records the stream offsets and types the decoder already reads, plus each SMeshBuffer range and box. The original component arrays point at these.
+
+## OG-138 changes and production use
+
+### Two corrections found by integration
+
+**Placed-city alpha-reference override.** GS3DStuff::SetMaterialTypeCondition
+(0x2dc41d, MATERIAL_MODES.md) runs in loadCityPart and AddXRef. Both run in load
+step 3, before compileBatch. For every material whose layer-0 texture is
+`props_alpha.tga` or `props_alpha_01.tga`, it sets type 15
+(TRANSPARENT_ALPHA_CHANNEL_REF). When the type changes, it also ORs dirty bit 1.
+city_view already applied this rule to the per-node surfaces.
+`retailBatchCityStream` now applies it before the solid/transparent split and
+the SMaterial words, through `placedCityMaterialType`.
+
+**Type 15 renderer.** `CCommonGLMaterialRenderer_TRANSPARENT_ALPHA_CHANNEL_REF::isTransparent`
+(0x2cb1c9) returns 0, so the renderer table now marks type 15 as opaque. No
+batch used type 15 before the override, so the original-execution comparison
+had never exercised this entry. With it, the oracle's opaque count (716) matches
+the native one.
+
+Retail result after both corrections:
+
+| | OG-137 | Now |
+|---|---|---|
+| Batches | 554 | 730 |
+| Opaque batches | 460 | 716 |
+
+The stream is unchanged: 2,468 draws, 2,468 segments, 267,532 vertices and
+363,825 indices. `port/build/reviews/OG-138/og137_oracle.py` reran the full
+comparison on the new dump: all 730 batches, 2,468 segments, 256 cells and 38
+cameras, with 0 mismatches. `tests/retail_batch_grid_fixtures.inc` holds the
+regenerated construction digest and 38 frame digests.
+
+### Additions
+
+- **`registeredNodes` and `filteredGraphNodes`.** `RetailBatchCityStream` now
+  reports the world-graph index of every mesh node the compile registers, and of
+  the name-filtered nodes among them. Retail: 2,184 registered nodes, 408 of
+  them filtered.
+- **`retailBatchFrameDigest`.** The frame digest moved from the test into the
+  component. The production smoke test and the fixtures use the same function.
+- **Camera `opening`.** The test's camera list ends with `opening`, the
+  production opening camera (VISIBILITY.md, "Production integration"). In dump
+  mode the test prints the digests instead of enforcing them.
+
+### Production use
+
+`CityStaticBatches` (city_view) builds the stream and grid once at load:
+
+- **Batch surfaces.** For each batch, it appends one CitySurface built from the
+  batch SMaterial:
+  - type, layer-0 and layer-1 texture names, and `RetailMaterialState` from
+    word0, flags, colours and dirty;
+  - `primaryStreamPresent` set when color0 exists;
+  - the scene-root origin as its sort node.
+
+  A non-identity texture matrix throws.
+- **Vertices.** It expands the batch vertices into world-space `CityVertex`
+  records:
+  - position: float32 x3;
+  - tex0/tex1: `s * texScale + texBias` from the int16 pairs;
+  - color: the literal color0 RGBA bytes;
+  - normal and reflection normal: zero, because the quantized normal slot is
+    never written.
+
+  Retail has no reflection batches.
+- **Each frame.** vulkan.cpp calls `update(camera, tick, elapsedMs)`, copies
+  each draw's u16 indices into the batch's region of one mapped index buffer,
+  and draws it with `vertexOffset = firstVertex`:
+  - opaque group draws go to the solid pass, in order;
+  - transparent registrations go to the transparent list.
+
+The per-node district surfaces that the batch replaces are no longer drawn.
+They still feed collision, terrain walls and the district sampler set.

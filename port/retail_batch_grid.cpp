@@ -34,7 +34,7 @@ constexpr Renderer rendererTable[] = {
     {0x37, false}, // 12 REFLECTION_2_LAYER
     {0x15, true},  // 13 TRANSPARENT_ADD_COLOR
     {0x15, true},  // 14 TRANSPARENT_ALPHA_CHANNEL
-    {0x15, true},  // 15 TRANSPARENT_ALPHA_CHANNEL_REF
+    {0x15, false}, // 15 TRANSPARENT_ALPHA_CHANNEL_REF (isTransparent 0x2cb1c9 returns 0)
     {0x15, true},  // 16 TRANSPARENT_VERTEX_ALPHA
     {0x37, true},  // 17 TRANSPARENT_REFLECTION_2_LAYER
     {0, false}, {0, false}, {0, false}, {0, false}, {0, false}, {0, false}, // 18..23 UNSUPPORTED
@@ -904,7 +904,46 @@ const RetailBatchFrame& RetailBatchGrid::frame(const RetailVisibilityFrustum& f,
     return current;
 }
 
+std::uint64_t retailBatchFrameDigest(const RetailBatchFrame& f) {
+    const auto fnv = [](std::uint64_t h, std::uint64_t v, int bytes = 4) {
+        for (int i = 0; i < bytes; ++i) h = (h ^ ((v >> (8 * i)) & 0xff)) * 0x100000001b3ull;
+        return h;
+    };
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    h = fnv(h, f.nodeCulled);
+    for (const auto v : {f.rangeMin[0], f.rangeMin[1], f.rangeMax[0], f.rangeMax[1]}) h = fnv(h, v);
+    h = fnv(h, f.passedCells.size());
+    for (const auto c : f.passedCells) h = fnv(h, c);
+    for (const auto& list : f.visibleSegments) {
+        h = fnv(h, list.size());
+        for (const auto s : list) h = fnv(h, s);
+    }
+    for (const auto& r : f.registrations) {
+        h = fnv(h, r.opaqueGroup);
+        h = fnv(h, r.batch);
+        h = fnv(h, r.draws.size());
+        for (const auto& d : r.draws) {
+            h = fnv(h, d.batch);
+            h = fnv(h, d.indices.size());
+            h = fnv(h, retailBatchIndexDigest(d.indices), 8);
+        }
+    }
+    return h;
+}
+
 // ---------------------------------------------------------------------------
+// GS3DStuff::SetMaterialTypeCondition 0x2dc41d with EMT_TRANSPARENT_ALPHA_CHANNEL_REF (15):
+// loadCityPart and AddXRef assign it to every material whose layer-0 texture is
+// props_alpha.tga or props_alpha_01.tga (MATERIAL_MODES.md, city_view
+// citySurfaceMaterialMode). The original compares the layer-0 ITexture pointer.
+static CityMaterialMode placedCityMaterialType(const CityMaterial& material) {
+    const std::string& texture = material.texture;
+    const auto slash = texture.find_last_of("/\\");
+    const auto name = slash == std::string::npos ? texture : texture.substr(slash + 1);
+    if (name == "props_alpha.tga" || name == "props_alpha_01.tga") return CityMaterialMode::alphaReference;
+    return material.mode;
+}
+
 RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const RetailVisibilityWorld& world) {
     RetailBatchCityStream out;
     std::map<std::string, std::uint32_t> textureIds;
@@ -946,8 +985,9 @@ RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const Retail
         for (std::uint32_t i = 0; i < binding.mesh->buffers.size(); ++i) {
             const auto material = resolveCityMaterial(city, *binding.scene, *binding.scene, *binding.geometry,
                                                       *binding.mesh, i);
-            (cityMaterialTransparent(material.mode) ? transparent : solid).push_back({node, i, false});
+            (cityMaterialTransparent(placedCityMaterialType(material)) ? transparent : solid).push_back({node, i, false});
         }
+        if (!binding.mesh->buffers.empty()) out.registeredNodes.push_back(node);
     }
     const std::array<const char*, 5> filters{"car_light", "light_park", "light_street", "stage_light", "sign"};
     std::map<std::uint32_t, std::uint32_t> nodeIds;
@@ -958,7 +998,13 @@ RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const Retail
             bool filtered = false;
             for (const auto* f : filters)
                 if (mesh.name.find(f) != std::string::npos) filtered = true;
-            if (filtered) { ++out.filteredNodes; continue; }
+            if (filtered) {
+                ++out.filteredNodes;
+                if (std::find(out.filteredGraphNodes.begin(), out.filteredGraphNodes.end(), entry.node) ==
+                    out.filteredGraphNodes.end())
+                    out.filteredGraphNodes.push_back(entry.node);
+                continue;
+            }
             if (!mesh.raw) throw std::runtime_error("City mesh without raw streams " + mesh.name);
             const auto& raw = *mesh.raw;
             const auto material = resolveCityMaterial(city, *binding.scene, *binding.scene, *binding.geometry, mesh,
@@ -979,6 +1025,12 @@ RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const Retail
             m.specular = material.state.specular;
             m.diffuse = material.state.diffuse;
             m.dirty = material.state.dirtyFlags;
+            // GS3DStuff::SetMaterialTypeCondition 0x2dc41d (MATERIAL_MODES.md), applied by loadCityPart
+            // and AddXRef before compileBatch: a changed type is stored and dirties hash mask bit 1.
+            if (const auto placed = static_cast<std::uint32_t>(placedCityMaterialType(material)); placed != m.type) {
+                m.type = placed;
+                m.dirty |= 1;
+            }
             m.texture[0] = texture(material.texture);
             for (std::size_t t = 0; t < material.additionalTextures.size() && t + 1 < 4; ++t)
                 m.texture[t + 1] = texture(material.additionalTextures[t]);

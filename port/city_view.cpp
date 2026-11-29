@@ -1,8 +1,13 @@
 #include "city_view.h"
 #include "city_assets.h"
+#include "retail_batch_grid.h"
+#include "retail_billboard.h"
+#include "retail_material.h"
+#include "retail_visibility.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <charconv>
 #include <limits>
 #include <set>
@@ -236,7 +241,6 @@ CityCameraMatrix cityCameraMatrix(const CityOpening& opening, float aspect, doub
                                   const std::optional<CityCameraTransition>& transition,
                                   const std::array<float, 3>& shake, const CityStartupPlayback* startup,
                                   std::array<float, 3>* cameraEye,
-                                  std::optional<CityCameraMatrix>* distantCamera,
                                   std::optional<double> payphoneMs, std::optional<double> missionMs,
                                   const CityMissionCinematic* missionScene,
                                   CityCameraPose* spawnCamera, CityBounds* spawnQuery)
@@ -304,10 +308,13 @@ CityCameraMatrix cityCameraMatrix(const CityOpening& opening, float aspect, doub
         horizontal = cross(forward, {0, 1, 0});
     const auto right = unit(horizontal);
     const auto down = cross(forward, right);
-    constexpr float halfDegreesToRadians = 0.00872664626f;
-    const auto focal = 1 / std::tan(blend(camera.first.fovDegrees, camera.second.fovDegrees) * halfDegreesToRadians);
-    const auto nearPlane = blend(camera.first.nearPlane, camera.second.nearPlane);
-    const auto farPlane = blend(camera.first.farPlane, camera.second.farPlane);
+    // OG-138: the original camera keeps CameraManager's near 50 and FOV 50 degrees and the far
+    // value 9000 that GS3DStuff::load step 5 sets. SceneCamera records carry far/fov/near words,
+    // but the original never applies them (retail_visibility.h). The focal term follows
+    // buildProjectionMatrixPerspectiveFov 0x2566a9 (double tan of fov * 0.5).
+    const auto focal = static_cast<float>(1.0 / std::tan(double(retailCameraFovRadians) * 0.5));
+    const auto nearPlane = retailCameraNearValue;
+    const auto farPlane = retailCameraFarValue;
     if (spawnCamera) *spawnCamera = {eye, target};
     if (spawnQuery) {
         *spawnQuery = {eye, eye};
@@ -330,16 +337,6 @@ CityCameraMatrix cityCameraMatrix(const CityOpening& opening, float aspect, doub
     };
     CityCameraMatrix cameraMatrix{row(scale(right, focal / aspect)), row(scale(down, focal)),
                                   row(scale(forward, depth), -nearPlane * depth), row(forward)};
-    if (distantCamera) {
-        distantCamera->reset();
-        // CLowResCitySceneManager draws from the main far plane to 20,000 cm.
-        constexpr float distantFarPlane = 20000.f;
-        if (farPlane < distantFarPlane) {
-            const auto distantDepth = distantFarPlane / (distantFarPlane - farPlane);
-            *distantCamera = cameraMatrix;
-            (*distantCamera)->at(2) = row(scale(forward, distantDepth), -farPlane * distantDepth);
-        }
-    }
     return cameraMatrix;
 }
 
@@ -586,8 +583,7 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                  const Transform& root, uint32_t startMs, const CityActor* actor = nullptr,
                  size_t actorIndex = 0, CityVehicleGeometry* vehicle = nullptr,
                  std::vector<CityCheckpointMesh>* markerMeshes = nullptr,
-                 bool district = false, std::optional<size_t> selectedNode = std::nullopt,
-                 const Transform* placedBillboard = nullptr, bool staticCollision = false)
+                 bool district = false, bool staticCollision = false)
 {
     std::vector<Transform> transforms;
     transforms.reserve(scene.nodes.size());
@@ -595,24 +591,12 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
     std::vector<VehiclePart> vehicleParts;
     if (vehicle) vehicleParts.reserve(scene.nodes.size());
     for (size_t nodeIndex = 0; nodeIndex < scene.nodes.size(); ++nodeIndex) {
-        if (selectedNode && nodeIndex != *selectedNode) continue;
         const auto& node = scene.nodes[nodeIndex];
         const auto& parent = node.parent >= 0 ? transforms.at(node.parent) : root;
         const auto transform = compose(parent, nodeTransform(node));
         transforms.push_back(transform);
         const auto normals = normalTransform(transform);
-        const auto* billboard = placedBillboard;
-        if (!billboard && district && node.property("billboard") == "1") billboard = &transform;
         const auto firstNodeVertex = draw.vertices.size();
-        std::optional<CityLodLimit> lodLimit;
-        if (const auto property = node.property("lodmax")) {
-            int meters = 0;
-            const auto result = std::from_chars(property->data(), property->data() + property->size(), meters);
-            if (result.ec == std::errc{} && result.ptr == property->data() + property->size()) {
-                const auto distance = meters * 100.f;
-                lodLimit = CityLodLimit{transform[3], distance * distance};
-            }
-        }
         auto part = VehiclePart::other;
         if (vehicle) {
             if (node.name == "interior-node") part = VehiclePart::interior;
@@ -635,7 +619,7 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
             if (mesh == library.end()) throw std::runtime_error("No city mesh " + geometry.meshName);
             // CreateStaticBodies hides authored Plane nodes and uses their quads as collision proxies.
             const bool jump = node.name.find("Jump") != std::string::npos;
-            if (district && !selectedNode && (jump || node.name.find("Plane") != std::string::npos)) {
+            if (district && (jump || node.name.find("Plane") != std::string::npos)) {
                 if (staticCollision) {
                     if (jump) appendJumpRamp(draw.terrain, *mesh, transform);
                     else appendStaticPlane(draw.terrain, *mesh, transform);
@@ -646,7 +630,6 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
             if (staticCollision && !geometry.sourcePath.empty() && collisionSources.insert(geometry.sourcePath).second)
                 appendModelCollision(draw.terrain, meshLibrary, transform);
             const auto base = static_cast<uint32_t>(draw.vertices.size());
-            const auto baseSurface = draw.surfaces.size();
             if (vehicle && geometry.sourcePath.empty()) {
                 for (size_t i = 0; i < scene.morphControllers.size(); ++i) {
                     const auto& morph = scene.morphControllers[i];
@@ -676,19 +659,6 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                 }
                 draw.vertices.push_back(vertex);
             }
-            float billboardRadius = 0;
-            if (billboard) {
-                const auto& axis = (*billboard)[0];
-                const auto& origin = (*billboard)[3];
-                const auto width = std::hypot(axis[0], axis[1]);
-                if (width > 0.001f) {
-                    draw.billboards.push_back({base, origin, {axis[0] / width, axis[1] / width},
-                        {draw.vertices.begin() + base, draw.vertices.end()}});
-                    for (const auto& vertex : draw.billboards.back().source)
-                        billboardRadius = std::max(billboardRadius, std::hypot(
-                            vertex.position[0] - origin[0], vertex.position[1] - origin[1]));
-                }
-            }
             for (size_t i = 0; i < mesh->buffers.size(); ++i) {
                 const auto& buffer = mesh->buffers[i];
                 const auto material = resolveCityMaterial(city, scene, meshLibrary, geometry, *mesh, i);
@@ -709,7 +679,7 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                 draw.surfaces.push_back({static_cast<uint32_t>(draw.indices.size()), static_cast<uint32_t>(buffer.indices.size()),
                     material.texture, {1, 1, 1, alphaTest ? 0.5f : 0.f},
                     startMs, actor ? actor->endMs : UINT32_MAX, actor && actor->name == "Player",
-                    part == VehiclePart::interior, part == VehiclePart::exterior, vehicle != nullptr, {}, lodLimit});
+                    part == VehiclePart::interior, part == VehiclePart::exterior, vehicle != nullptr, {}});
                 draw.surfaces.back().materialMode = mode;
                 draw.surfaces.back().material = material.state;
                 draw.surfaces.back().primaryStreamPresent = !mesh->colors.empty();
@@ -718,43 +688,6 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                 draw.surfaces.back().textureTransforms = material.textureTransforms;
                 if (actor && actor->payphoneOnly) draw.surfaces.back().payphoneActor = actorIndex;
                 for (const auto index : buffer.indices) draw.indices.push_back(base + index);
-                if (billboardRadius > 0) {
-                    auto least = (*billboard)[3], greatest = least;
-                    for (const auto index : buffer.indices) {
-                        const auto height = draw.vertices[base + index].position[2];
-                        least[2] = std::min(least[2], height);
-                        greatest[2] = std::max(greatest[2], height);
-                    }
-                    for (size_t axis = 0; axis < 2; ++axis) {
-                        least[axis] -= billboardRadius;
-                        greatest[axis] += billboardRadius;
-                    }
-                    draw.surfaces.back().bounds = CityBounds{least, greatest};
-                }
-            }
-            if (district && !selectedNode && city.usableLodModels.count(geometry.sourcePath)) {
-                const auto lod = readCityLodGroup(meshLibrary);
-                const auto& firstNode = meshLibrary.nodes[lod.levels.front().node];
-                const auto inverseBase = inverseTransform(nodeTransform(firstNode));
-                if (firstNode.geometry.size() == 1 && firstNode.geometry.front().meshName == geometry.meshName &&
-                    lod.levels.front().distanceSquared == 0 && inverseBase) {
-                    const auto lodRoot = compose(transform, *inverseBase);
-                    auto groupLimit = lod.maximumSquared.value_or(std::numeric_limits<float>::infinity());
-                    if (lodLimit) groupLimit = std::min(groupLimit, lodLimit->distanceSquared);
-                    for (size_t level = 0; level < lod.levels.size(); ++level) {
-                        const auto end = level + 1 < lod.levels.size() ? lod.levels[level + 1].distanceSquared : groupLimit;
-                        const CityLodLimit limit{transform[3], std::min(groupLimit, end),
-                            level ? std::optional<float>{lod.levels[level].distanceSquared} : std::nullopt};
-                        const auto start = level ? draw.surfaces.size() : baseSurface;
-                        if (level)
-                            appendScene(draw, city, meshLibrary, lodRoot, startMs, nullptr, 0, nullptr, nullptr,
-                                        true, lod.levels[level].node, billboard);
-                        for (size_t i = start; i < draw.surfaces.size(); ++i) {
-                            draw.surfaces[i].lodLimit = limit;
-                            draw.surfaces[i].lodAlternative = level != 0;
-                        }
-                    }
-                }
             }
         }
         const auto count = draw.vertices.size() - firstNodeVertex;
@@ -1245,34 +1178,6 @@ bool cityBoundsVisible(const CityBounds& bounds, const CityFrustum& frustum)
     return true;
 }
 
-void poseCityBillboard(const CityBillboard& billboard, const CityCameraMatrix& camera, CityVertex* vertices)
-{
-    const auto width = std::hypot(camera[0][0], camera[0][1]);
-    if (width <= 0.001f) return;
-    const float rightX = camera[0][0] / width, rightY = camera[0][1] / width;
-    const auto& [oldX, oldY] = billboard.right;
-    const float cosine = oldX * rightX + oldY * rightY, sine = oldX * rightY - oldY * rightX;
-    const auto rotate = [&](const Vec3& v) -> Vec3 {
-        return {cosine * v[0] - sine * v[1], sine * v[0] + cosine * v[1], v[2]};
-    };
-    for (size_t i = 0; i < billboard.source.size(); ++i) {
-        const auto& source = billboard.source[i];
-        auto& vertex = vertices[billboard.firstVertex + i];
-        vertex = source;
-        vertex.position = add(billboard.origin, rotate(add(source.position, scale(billboard.origin, -1))));
-        vertex.normal = rotate(source.normal);
-        setReflectionNormal(vertex, rotate({source.reflectionNormal[0], source.reflectionNormal[1], source.reflectionNormal[2]}),
-                            source.reflectionNormal[3]);
-    }
-}
-
-bool CityLodLimit::visible(const std::array<float, 3>& eye) const
-{
-    const auto delta = add(eye, scale(origin, -1));
-    const auto distance = dot(delta, delta);
-    return distance <= distanceSquared && (!minimumSquared || distance > *minimumSquared);
-}
-
 CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
 {
     CityDrawData draw;
@@ -1282,7 +1187,7 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
         const auto firstIndex = draw.indices.size();
         const auto firstSurface = draw.surfaces.size();
         appendScene(draw, city, city.districts[i].scene, identity, 0, nullptr, 0, nullptr, nullptr,
-                    true, std::nullopt, nullptr, true);
+                    true, true);
         if (i == opening.district) {
             openingFirstIndex = firstIndex;
             openingEndIndex = draw.indices.size();
@@ -1293,9 +1198,6 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
     if (openingFirstIndex == openingEndIndex)
         throw std::runtime_error("The retail opening district has no triangles.");
     draw.districtSurfaceCount = draw.surfaces.size();
-    for (const auto& district : city.districts)
-        appendScene(draw, city, district.lowDetailScene, identity, 0, nullptr, 0, nullptr, nullptr, true);
-    draw.lowDetailEndSurface = draw.surfaces.size();
     for (auto& surface : draw.surfaces) {
         if (surface.bounds) continue;
         const auto first = draw.vertices[draw.indices[surface.firstIndex]].position;
@@ -1312,7 +1214,6 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
     if (opening.followCameraMs) {
         for (size_t surfaceIndex = openingFirstSurface; surfaceIndex < openingEndSurface; ++surfaceIndex) {
             const auto& surface = draw.surfaces[surfaceIndex];
-            if (surface.lodAlternative) continue;
             for (size_t i = surface.firstIndex; i < size_t(surface.firstIndex) + surface.indexCount; i += 3) {
                 const auto& a = draw.vertices[draw.indices[i]].position;
                 const auto& b = draw.vertices[draw.indices[i+1]].position;
@@ -3464,4 +3365,228 @@ void poseCityActors(const CityOpening& opening, const std::vector<CitySkinRange>
     CityPlayback playback;
     playback.elapsedMs = elapsedMs;
     poseCityActors(opening, skins, playback, vertices);
+}
+
+// ---------------------------------------------------------------------------
+// OG-138: production integration of the original static city batch grid, the
+// GS3DStuff visibility pass and the CustomBillboardSceneNode animation.
+namespace {
+
+// GS3DStuff::updateVisibility host over the reconstructed city graph after load step 4.
+// Scene-node identities are RetailVisibilityWorld graph indices; `bulletManager` is the
+// extra identity of GS3DStuff::s_bulletManager.
+class CityVisibilityHost final : public RetailVisibilityHost {
+public:
+    std::vector<RetailVisibilityGraphNode> graph;
+    std::vector<uint8_t> detached;  // compiled by compileBatch and detached by drawAll (CleanParents)
+    std::vector<uint8_t> shown;     // ISceneNode::IsVisible
+    std::vector<uint32_t> lights;
+    uint32_t bulletManager = 0;
+
+    uint32_t type(uint32_t node) const override
+    {
+        return node == bulletManager ? retailVisibilityUnknownType : graph.at(node).type;
+    }
+    bool visible(uint32_t node) const override { return shown.at(node) != 0; }
+    void setVisible(uint32_t node, bool value) override { shown.at(node) = value; }
+    std::vector<uint32_t> children(uint32_t node) const override
+    {
+        std::vector<uint32_t> result;
+        if (node == bulletManager) return result;
+        for (const auto child : graph.at(node).children)
+            if (!detached[child]) result.push_back(child);
+        return result;
+    }
+    // Production has no original SpawnPoint instances or Box2D static-body host behind this
+    // pass yet (VISIBILITY.md): CitySpawnScheduler and the collision terrain keep their paths.
+    void updateSpawnPoint(int32_t, uint32_t) override {}
+    void destroyCollisionBodies(int32_t) override {}
+    void createCollisionBodies(int32_t) override {}
+    // No production object is a canonical LevelObject of GameObjectManager list 0, and the
+    // sun glow, sky box, player nodes, explosion, blood and impacts have no production scene
+    // nodes; the bullet manager exists with no trace children (VISIBILITY.md).
+    RetailVisibilityDynamic dynamicScene() override
+    {
+        RetailVisibilityDynamic scene;
+        scene.bulletManager = bulletManager;
+        scene.lights = lights;
+        return scene;
+    }
+};
+
+uint64_t cityRenderableDigest(const std::vector<RetailVisibilityEntry>& list)
+{
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (const auto& entry : list) {
+        const uint32_t value = entry ? *entry : 0xffffffffu;
+        for (int i = 0; i < 4; ++i) h = (h ^ ((value >> (8 * i)) & 0xff)) * 0x100000001b3ull;
+    }
+    return h;
+}
+
+} // namespace
+
+struct CityStaticBatches::State {
+    std::unique_ptr<RetailBatchGrid> grid;
+    std::vector<Batch> batches;
+    size_t firstSurface = 0, endSurface = 0;
+    uint32_t indexCapacity = 0;
+    Summary summary;
+    CityVisibilityHost host;
+    std::unique_ptr<RetailVisibilityOctTree> tree;
+    std::unique_ptr<RetailVisibilityPass> pass;
+    struct Billboard { uint32_t node; RetailCustomBillboard state; };
+    std::vector<Billboard> billboards;
+    Frame frame;
+};
+
+CityStaticBatches::CityStaticBatches(const CityAssets& city, CityDrawData& draw) : state(std::make_unique<State>())
+{
+    auto& s = *state;
+    const auto world = retailVisibilityCityWorld(city);
+    const auto stream = retailBatchCityStream(city, world);
+    s.grid = std::make_unique<RetailBatchGrid>(stream.draws);
+    const auto& grid = *s.grid;
+    auto& summary = s.summary;
+    summary.streamDraws = stream.draws.size();
+    summary.registeredNodes = stream.registeredNodes.size();
+    summary.filteredNodes = stream.filteredGraphNodes.size();
+    summary.filteredDraws = stream.filteredNodes;
+    summary.textures = stream.textures.size();
+    summary.batches = grid.batches().size();
+    summary.opaqueBatches = grid.opaqueBatchCount();
+    summary.segments = grid.segments().size();
+    summary.droppedDraws = grid.droppedDraws().size();
+    const auto textureName = [&](uint32_t id) -> std::string {
+        if (!id) return {};
+        const auto index = (id - 0x0A000000u) / 0x40u;
+        if (id < 0x0A000000u || index >= stream.textures.size()) throw std::runtime_error("Unknown batch texture id.");
+        return stream.textures[index];
+    };
+    const auto origin = std::make_shared<CitySurfaceNode>(CitySurfaceNode{{0, 0, 0}});
+    s.firstSurface = draw.surfaces.size();
+    for (uint32_t b = 0; b < grid.batches().size(); ++b) {
+        const auto& batch = grid.batches()[b];
+        const auto& buffer = batch.buffer;
+        const auto& m = buffer.material;
+        for (const auto& matrix : m.textureMatrix)
+            if (matrix) throw std::runtime_error("Unsupported compiled batch texture matrix.");
+        const auto mode = static_cast<CityMaterialMode>(m.type);
+        if (!cityMaterialModeSupported(mode))
+            throw std::runtime_error("Unsupported compiled batch material type " + std::to_string(m.type));
+        // Vertex layout after quantizeComponents (BATCH_GRID.md "API contract for OG-138").
+        if (!buffer.position.offset || buffer.position.type != 6)
+            throw std::runtime_error("Compiled batch without float positions.");
+        const auto first = static_cast<uint32_t>(draw.vertices.size());
+        const auto count = buffer.vertexCount();
+        const auto* bytes = buffer.vertices.data();
+        const auto read = [&](const RetailBatchComponent& c, uint32_t k, size_t i, std::array<float, 2>& out) {
+            const auto* at = bytes + size_t(k) * buffer.stride + *c.offset;
+            if (c.type == 2) {
+                int16_t v[2];
+                std::memcpy(v, at, sizeof v);
+                out = {float(v[0]) * buffer.texScale[i][0] + buffer.texBias[i][0],
+                       float(v[1]) * buffer.texScale[i][1] + buffer.texBias[i][1]};
+            } else if (c.type == 6) {
+                std::memcpy(out.data(), at, sizeof out);
+            } else {
+                throw std::runtime_error("Unsupported compiled batch texture coordinate type.");
+            }
+        };
+        for (uint32_t k = 0; k < count; ++k) {
+            CityVertex vertex{};
+            std::memcpy(vertex.position.data(), bytes + size_t(k) * buffer.stride + *buffer.position.offset, 12);
+            if (buffer.color0.offset) {
+                uint32_t word = 0;
+                std::memcpy(&word, bytes + size_t(k) * buffer.stride + *buffer.color0.offset, 4);
+                vertex.color = retailMaterialRgba(word);
+            }
+            if (buffer.tex[0].offset) read(buffer.tex[0], k, 0, vertex.uv);
+            if (buffer.tex[1].offset) read(buffer.tex[1], k, 1, vertex.auxiliaryUv);
+            // normal and reflectionNormal stay zero: the quantized normal slot is never written.
+            draw.vertices.push_back(vertex);
+        }
+        summary.vertices += count;
+        if (mode == CityMaterialMode::reflection || mode == CityMaterialMode::transparentReflection)
+            ++summary.reflectionBatches;
+        const bool twoStage = mode == CityMaterialMode::lightmap || mode == CityMaterialMode::reflection ||
+                              mode == CityMaterialMode::transparentReflection;
+        if (twoStage && m.texture[1] && !buffer.tex[1].offset) ++summary.missingSecondCoordinates;
+        CitySurface surface{0, 0, textureName(m.texture[0]),
+                            {1, 1, 1, mode == CityMaterialMode::alphaReference ? 0.5f : 0.f}, 0, UINT32_MAX, false};
+        surface.materialMode = mode;
+        RetailMaterialState material;
+        material.vertexColorControl = m.word0;
+        material.flags = m.flags;
+        material.ambient = m.ambient;
+        material.emissive = m.emissive;
+        material.specular = m.specular;
+        material.diffuse = m.diffuse;
+        material.dirtyFlags = m.dirty;
+        surface.material = material;
+        surface.primaryStreamPresent = buffer.color0.offset.has_value();
+        // The grid node is a scene-root child at the origin; transparent registrations sort
+        // with its position (BATCH_GRID.md).
+        surface.node = origin;
+        if (m.texture[1]) surface.additionalTextures = {textureName(m.texture[1])};
+        const auto capacity = static_cast<uint32_t>(batch.retainedIndices.size());
+        s.batches.push_back({draw.surfaces.size(), first, s.indexCapacity, capacity, b < grid.opaqueBatchCount()});
+        s.indexCapacity += capacity;
+        draw.surfaces.push_back(std::move(surface));
+    }
+    s.endSurface = draw.surfaces.size();
+
+    // updateVisibility state after load step 4: BuildRootNodes hid every root, SetVisibility(city,
+    // true) showed the city subtree again, and the billboard roots it had moved stay hidden.
+    auto& host = s.host;
+    host.graph = world.graph;
+    host.bulletManager = static_cast<uint32_t>(world.graph.size());
+    host.detached.assign(world.graph.size(), 0);
+    for (const auto node : stream.registeredNodes) host.detached.at(node) = 1;
+    host.shown.assign(world.graph.size() + 1, 1);
+    for (const auto node : world.roots.billboardNodes) host.shown.at(node) = 0;
+    host.lights = world.lights;
+    s.tree = std::make_unique<RetailVisibilityOctTree>(world.roots.roots, 20);
+    s.pass = std::make_unique<RetailVisibilityPass>(*s.tree);
+    summary.octreeNodes = static_cast<size_t>(s.tree->nodeCount());
+    summary.billboardRoots = world.billboardRoots.size();
+    for (const auto& root : world.billboardRoots)
+        if (root.customBillboard) s.billboards.push_back({root.node, RetailCustomBillboard{}});
+    summary.customBillboards = s.billboards.size();
+}
+
+CityStaticBatches::~CityStaticBatches() = default;
+
+const std::vector<CityStaticBatches::Batch>& CityStaticBatches::batches() const { return state->batches; }
+size_t CityStaticBatches::firstSurface() const { return state->firstSurface; }
+size_t CityStaticBatches::endSurface() const { return state->endSurface; }
+uint32_t CityStaticBatches::indexCapacity() const { return state->indexCapacity; }
+const CityStaticBatches::Summary& CityStaticBatches::summary() const { return state->summary; }
+
+const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibilityCamera& camera, uint32_t tick,
+                                                          uint32_t elapsedMs)
+{
+    auto& s = *state;
+    const auto frustum = retailVisibilityFrustum(camera);
+    // GS3DStuff::update: updateVisibility with the camera's view-frustum box.
+    const auto& visibility = s.pass->update(s.host, frustum.boundingBox, elapsedMs);
+    // drawAll: OnAnimate (CustomBillboardSceneNode::OnAnimate faces every visible billboard
+    // root toward the camera; its compiled children were detached, so nothing it rotates is
+    // drawn), then OnRegisterSceneNode (the batch grid) and the render passes.
+    size_t animated = 0;
+    for (auto& billboard : s.billboards) {
+        billboard.state.setVisible(s.host.shown.at(billboard.node) != 0);
+        RetailCustomBillboard::AnimateInput input;
+        input.time = tick;
+        input.cameraPosition = camera.position;
+        input.cameraTarget = camera.target;
+        animated += billboard.state.onAnimate(input).ran;
+    }
+    const auto& batches = s.grid->frame(frustum, tick);
+    s.frame.batches = &batches;
+    s.frame.visibility = &visibility;
+    s.frame.drawListDigest = retailBatchFrameDigest(batches);
+    s.frame.renderableDigest = cityRenderableDigest(visibility.renderables);
+    s.frame.animatedBillboards = animated;
+    return s.frame;
 }

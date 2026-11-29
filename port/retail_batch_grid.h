@@ -221,6 +221,11 @@ bool retailBatchFrustumPlanes(const std::array<std::array<float, 4>, 6>& planes,
 // the reused dynamic buffer, zero in fresh quantize allocations.
 std::uint64_t retailBatchVertexDigest(const RetailBatchBuffer&);
 std::uint64_t retailBatchIndexDigest(const std::vector<std::uint16_t>&);
+// FNV-1a 64 of one frame's culling result and registrations (node culled, cell range,
+// passed cells, per-batch visible segments in ADD order, every registration and the
+// batch, index count and index digest of each draw it submits). OG-137's frame fixtures
+// and OG-138's production draw-list digest use this function.
+std::uint64_t retailBatchFrameDigest(const RetailBatchFrame&);
 
 // ---------------------------------------------------------------------------
 // Reconstruction (not original execution) of the compile draw stream from the
@@ -234,6 +239,11 @@ struct RetailBatchCityStream {
     std::vector<std::string> nodeNames;          // per draw.node
     std::vector<std::string> textures;           // id-1 -> image name
     std::uint32_t filteredNodes = 0;             // render() strstr filter (registered, not drawn)
+    // OG-138: world-graph index of every CColladaMeshSceneNode the compile drawAll
+    // registered (drawn or name-filtered), first registration order. drawAll detaches
+    // these nodes after compiling (CleanParents), so the host stops drawing them.
+    std::vector<std::uint32_t> registeredNodes;
+    std::vector<std::uint32_t> filteredGraphNodes; // registered nodes whose name the filter rejects
     struct Assumptions {
         std::uint32_t materialFromCityMaterial = 0;  // SMaterial words derived from CityMaterial
         std::uint32_t textureMatrices = 0;           // non-identity texture transforms supplied

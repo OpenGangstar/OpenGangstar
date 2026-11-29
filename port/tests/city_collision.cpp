@@ -1974,7 +1974,6 @@ void poseRetailDoor(const std::filesystem::path& root)
     }
     require(hospitalSurfaces && shadowSurfaces,
             "Retail fixtures did not cover placed hospital materials and layer-1 character/vehicle shadows.");
-    require(!markerDraw.billboards.empty(), "Retail billboard tags did not reach draw geometry.");
     const auto policeCar = retailPool.acquire(38);
     require(policeCar.has_value(), "Retail police car has no spawn geometry slot.");
     const auto& policeFootprint = ambientMeshes[*policeCar].footprint;
@@ -2038,25 +2037,13 @@ void poseRetailDoor(const std::filesystem::path& root)
         districtSurfaces += surfaces;
         renderedDistricts += surfaces != 0;
     }
-    const auto alternatives = static_cast<size_t>(std::count_if(markerDraw.surfaces.begin(),
-        markerDraw.surfaces.end(), [](const CitySurface& surface) { return surface.lodAlternative; }));
-    require(alternatives > 0, "No compatible retail district LOD alternatives were prepared.");
-    std::cout << alternatives << " alternate retail district LOD surfaces.\n";
-    require(renderedDistricts > 1 && markerDraw.districtSurfaceCount == districtSurfaces + alternatives,
+    // OG-138: the original keeps LOD level 0 only (VISIBILITY.md); no alternate surfaces are built.
+    require(renderedDistricts > 1 && markerDraw.districtSurfaceCount == districtSurfaces,
             "City draw data omitted high-detail districts.");
     require(std::all_of(markerDraw.surfaces.begin(),
                         markerDraw.surfaces.begin() + markerDraw.districtSurfaceCount,
                         [](const CitySurface& surface) { return surface.bounds.has_value(); }),
             "A district surface lost its frustum bounds.");
-    require(std::any_of(markerDraw.surfaces.begin(),
-                        markerDraw.surfaces.begin() + markerDraw.districtSurfaceCount,
-                        [](const CitySurface& surface) { return surface.lodLimit.has_value(); }),
-            "Retail district LOD maximum distances were not carried into draw surfaces.");
-    require(markerDraw.lowDetailEndSurface > markerDraw.districtSurfaceCount &&
-            std::all_of(markerDraw.surfaces.begin() + markerDraw.districtSurfaceCount,
-                        markerDraw.surfaces.begin() + markerDraw.lowDetailEndSurface,
-                        [](const CitySurface& surface) { return surface.bounds.has_value(); }),
-            "Retail distant scenes did not reach the dedicated draw range with bounds.");
     const auto& markerMeshes = markerDraw.checkpointMeshes[2];
     require(opening.vehicleActor && markerDraw.vehicleObjectiveFirstSurface && !markerMeshes.empty(),
             "Retail vehicle marker was not added to the city draw data.");
@@ -4298,36 +4285,6 @@ static void checkJumpRamp()
             "Landing did not record and reset the accumulated jump distance.");
 }
 
-static void checkDistantProjection()
-{
-    CityOpening world;
-    const CityCamera shot{{0, 0, 0}, {0, 1, 0}, 8000, 60, 1};
-    world.cameras.push_back({shot, shot, 0, 0});
-    std::optional<CityCameraMatrix> distant;
-    const auto main = cityCameraMatrix(world, 1.5f, 0, nullptr, nullptr, {}, {}, nullptr, nullptr, &distant);
-    require(distant && (*distant)[0] == main[0] && (*distant)[1] == main[1] && (*distant)[3] == main[3],
-            "Distant projection changed the camera pose or field of view.");
-    const auto project = [&](float y) { return ((*distant)[2][1] * y + (*distant)[2][3]) / y; };
-    require(project(7999) < 0 && std::abs(project(8000)) < 0.0001f &&
-            std::abs(project(20000) - 1) < 0.0001f && project(20001) > 1,
-            "Distant projection did not span the main far plane to 200 m.");
-    world.cameras.front().first.farPlane = world.cameras.front().second.farPlane = 20000;
-    cityCameraMatrix(world, 1.5f, 0, nullptr, nullptr, {}, {}, nullptr, nullptr, &distant);
-    require(!distant, "An empty distant clip interval created a projection.");
-}
-
-static void checkBillboardPose()
-{
-    CityVertex vertex{{12, 20, 34}, {}, {1, 1, 1, 1}, {0, -1, 0}};
-    const CityBillboard billboard{0, {10, 20, 30}, {1, 0}, {vertex}};
-    CityCameraMatrix camera{};
-    camera[0] = {0, 3, 0, 0};
-    poseCityBillboard(billboard, camera, &vertex);
-    require(vertex.position == std::array<float, 3>{10, 22, 34} &&
-            vertex.normal == std::array<float, 3>{1, 0, 0},
-            "Billboard did not rotate toward the horizontal camera basis.");
-}
-
 static void checkReflectionMetadata()
 {
     CityMesh mesh;
@@ -4377,64 +4334,10 @@ static void checkReflectionMetadata()
 
 }
 
-static void checkLodPlacement()
-{
-    CityMesh nearMesh;
-    nearMesh.name = "near";
-    nearMesh.positions = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}};
-    nearMesh.buffers = {{"", {0, 1, 2}}};
-    auto farMesh = nearMesh;
-    farMesh.name = "far";
-    CityNode first{};
-    first.parent = -1;
-    first.translation = {10, 20, 30};
-    first.rotation = {0, 0, 0, 1};
-    first.scale = {2, 3, 4};
-    first.geometry = {{"", "near", {}}};
-    first.userProperties = "lod=0;";
-    auto second = first;
-    second.geometry = {{"", "far", {}}};
-    second.userProperties = "lod=10; lodmax=50;";
-    CityScene model;
-    model.meshes = {nearMesh, farMesh};
-    model.nodes = {first, second};
-
-    auto placed = first;
-    placed.translation = {100, 200, 300};
-    placed.geometry = {{"model", "near", {}}};
-    placed.userProperties = "lodmax=20; billboard=1;";
-    CityAssets city;
-    city.districts.emplace_back().scene.nodes = {placed};
-    city.geometryLibraries.emplace("model", std::move(model));
-    city.usableLodModels.insert("model");
-    const auto draw = prepareCityView(city, CityOpening{});
-    require(draw.surfaces.size() == 2 && draw.surfaces[1].lodAlternative &&
-            draw.vertices[0].position == draw.vertices[3].position &&
-            draw.vertices[1].position == draw.vertices[4].position,
-            "LOD switch applied the base model transform twice.");
-    const auto& bounds = draw.surfaces[1].lodLimit;
-    require(bounds && bounds->visible({2100, 200, 300}) && !bounds->visible({2101, 200, 300}),
-            "Instance LOD maximum was lost on the alternate.");
-    require(draw.billboards.size() == 2 && draw.billboards[0].origin == draw.billboards[1].origin,
-            "LOD alternate lost the placed billboard pivot.");
-    auto vertices = draw.vertices;
-    CityCameraMatrix camera{};
-    camera[0] = {0, 1, 0, 0};
-    for (const auto& billboard : draw.billboards)
-        poseCityBillboard(billboard, camera, vertices.data());
-    require(vertices[1].position == std::array<float, 3>{100, 204, 300} &&
-            vertices[4].position == vertices[1].position &&
-            draw.surfaces[1].bounds && draw.surfaces[1].bounds->maximum[1] >= vertices[4].position[1],
-            "LOD alternate lost billboard rotation or its conservative bounds.");
-}
-
 static void checkNodeProperties()
 {
     CityNode node{};
     node.userProperties = " lod=0 lodmax = 70;\r\nbillboard=1; label=wood bench; no-value";
-    const CityLodLimit limit{{100, 200, 300}, 7000.f * 7000.f};
-    require(limit.visible({100, 200, 7300}) && !limit.visible({100, 200, 7301}),
-            "Retail LOD maximum did not include the exact 3D cutoff.");
     CityScene model;
     model.nodes.resize(3);
     model.nodes[0].userProperties = "lod=50; lodmax=70;";
@@ -4561,12 +4464,9 @@ int wmain(int argc, wchar_t** argv)
         verifyVehicleCameraAfterOpening();
         checkCityFrustum();
         checkNodeProperties();
-        checkBillboardPose();
         checkReflectionMetadata();
-        checkDistantProjection();
         checkStaticPlane();
         checkJumpRamp();
-        checkLodPlacement();
         checkNavigationWaypoint();
         checkNavigationRestrictions();
         checkNavigationScoring();

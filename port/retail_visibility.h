@@ -35,14 +35,27 @@ struct RetailVisibilityBox {
 // Camera view area (Irrlicht CCameraSceneNode as built by CameraManager).
 // Inputs are the camera node fields; outputs are the SViewFrustum the visibility
 // pass reads through getViewFrustum(). Matrices are Irrlicht column-major M[16].
+//
+// OG-138: the original game camera's projection values. CameraManager::getInstance
+// 0x332539 constructs CameraManager(near 50.f, far 8000.f, fov 0x3f5f66f3 = 50 degrees
+// in radians); its ctor 0x3323d1 passes them to the camera's setNearValue (vslot
+// 0x140), setFarValue (0x144) and setFOV (0x14c). GS3DStuff::load step 5 then sets
+// the far value to 9000.f (literal 0x460ca000 at 0x2e01b8). SceneCamera::Load
+// 0x334fe9 stores the record's far/fov/near words at SceneCamera+0x10..+0x18, but
+// nothing reads them: SceneCamera::init/update are empty and CameraManager::enterMode
+// 0x3322bd only takes the scene camera's position and target. Only FPSCamera
+// (sniper/photo zoom) changes the FOV later.
+inline constexpr float retailCameraNearValue = 50.f;
+inline constexpr float retailCameraFarValue = 9000.f;
+inline constexpr float retailCameraFovRadians = 50.f * (3.14159265358979323846f / 180.f); // 0x3f5f66f3
 struct RetailVisibilityCamera {
     RetailVisibilityVector position{};         // getAbsolutePosition()
     RetailVisibilityVector target{0, 0, 100};  // node+0x150
     RetailVisibilityVector up{0, 0, 1};        // node+0x15c, CameraManager sets (0,0,1)
-    float fovRadians = 50.f * (3.14159265358979323846f / 180.f); // CameraManager(50,8000,50deg)
+    float fovRadians = retailCameraFovRadians; // CameraManager(50,8000,50deg)
     float aspect = 1.5f;                       // device dependent: host supplies the real one
-    float nearValue = 50.f;
-    float farValue = 9000.f;                   // GS3DStuff::load step 5 setFarValue(9000)
+    float nearValue = retailCameraNearValue;
+    float farValue = retailCameraFarValue;     // GS3DStuff::load step 5 setFarValue(9000)
 };
 
 struct RetailVisibilityFrustum {

@@ -146,13 +146,6 @@ using CityFrustum = std::array<std::array<float, 4>, 6>;
 CityFrustum cityFrustum(const CityCameraMatrix& camera);
 bool cityBoundsVisible(const CityBounds& bounds, const CityFrustum& frustum);
 
-struct CityLodLimit {
-    std::array<float, 3> origin;
-    float distanceSquared;
-    std::optional<float> minimumSquared;
-    bool visible(const std::array<float, 3>& eye) const;
-};
-
 struct CitySurfaceNode {
     std::array<float, 3> origin;
     int32_t renderingLayer = 0;
@@ -178,8 +171,6 @@ struct CitySurface {
     bool vehicleExterior = false;
     bool vehicle = false;
     std::optional<CityBounds> bounds;
-    std::optional<CityLodLimit> lodLimit;
-    bool lodAlternative = false;
     std::optional<size_t> payphoneActor;
     CityMaterialMode materialMode = CityMaterialMode::solid;
     std::shared_ptr<CitySurfaceNode> node;
@@ -227,15 +218,6 @@ struct CityVehicleLightMesh {
     std::vector<CityNodePlacement> nodes;
 };
 
-struct CityBillboard {
-    size_t firstVertex;
-    std::array<float, 3> origin;
-    std::array<float, 2> right;
-    std::vector<CityVertex> source;
-};
-
-void poseCityBillboard(const CityBillboard& billboard, const CityCameraMatrix& camera, CityVertex* vertices);
-
 struct CityVehicleGeometry {
     uint32_t vehicleFirstVertex = 0;
     uint32_t vehicleVertexCount = 0;
@@ -250,9 +232,10 @@ struct CityDrawData : CityVehicleGeometry {
     std::vector<CitySurface> surfaces;
     std::vector<CitySkinRange> skins;
     CityTerrain terrain;
-    std::vector<CityBillboard> billboards;
+    // Surfaces [0, districtSurfaceCount) are the placed static city. OG-138: they keep the
+    // collision/terrain build and the per-surface material data, but the renderer draws the
+    // static city only through the compiled batch grid (CityStaticBatches).
     size_t districtSurfaceCount = 0;
-    size_t lowDetailEndSurface = 0;
     std::optional<size_t> checkpointFirstSurface;
     std::optional<size_t> payphoneFirstSurface;
     std::optional<size_t> vehicleObjectiveFirstSurface;
@@ -559,6 +542,63 @@ bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, 
                         std::optional<double> payphoneMs = {}, std::optional<double> missionMs = {},
                         const CityMissionCinematic* missionScene = nullptr);
 bool citySurfaceCullBackfaces(const CitySurface& surface, const CityPlayback& playback);
+
+// OG-138: the original static city renderer as the production draw source.
+// GS3DStuff::load step 4 compiles every collected city mesh node into one
+// CBatchGridSceneNode (retail_batch_grid, BATCH_GRID.md) and each frame
+// GS3DStuff::updateVisibility (retail_visibility, VISIBILITY.md) and the grid's
+// OnRegisterSceneNode select what is drawn. The constructor builds both once at load
+// and appends, per compiled batch, its vertices (expanded from the quantized batch
+// layout: world-space float position, int16 texcoords * texScale + texBias, literal
+// color0, the never-written normal slot ignored) and one CitySurface carrying the
+// batch SMaterial. Indices are per frame: each registration's draws index the batch
+// vertices with u16 values relative to `firstVertex`.
+struct RetailBatchFrame;
+struct RetailVisibilityCamera;
+struct RetailVisibilityFrame;
+class CityStaticBatches {
+public:
+    CityStaticBatches(const CityAssets& city, CityDrawData& draw);
+    ~CityStaticBatches();
+    CityStaticBatches(const CityStaticBatches&) = delete;
+    CityStaticBatches& operator=(const CityStaticBatches&) = delete;
+
+    struct Batch {
+        size_t surface;          // draw.surfaces index of the batch material
+        uint32_t firstVertex;    // draw.vertices index of batch vertex 0
+        uint32_t indexRegion;    // u16 element offset of this batch's per-frame index range
+        uint32_t indexCapacity;  // retained index count (upper bound of one frame's list)
+        bool opaque;             // batch index < opaqueBatchCount()
+    };
+    const std::vector<Batch>& batches() const;
+    size_t firstSurface() const;
+    size_t endSurface() const;
+    uint32_t indexCapacity() const;
+
+    struct Summary {
+        size_t streamDraws = 0, registeredNodes = 0, filteredNodes = 0, filteredDraws = 0, textures = 0;
+        size_t batches = 0, opaqueBatches = 0, segments = 0, vertices = 0, droppedDraws = 0;
+        size_t billboardRoots = 0, customBillboards = 0, octreeNodes = 0;
+        size_t reflectionBatches = 0, missingSecondCoordinates = 0;
+    };
+    const Summary& summary() const;
+
+    struct Frame {
+        const RetailBatchFrame* batches = nullptr;          // grid.frame registrations, original order
+        const RetailVisibilityFrame* visibility = nullptr;  // updateVisibility renderables, original order
+        uint64_t drawListDigest = 0;                        // retailBatchFrameDigest(*batches)
+        uint64_t renderableDigest = 0;
+        size_t animatedBillboards = 0;                      // visible CustomBillboardSceneNode::OnAnimate calls
+    };
+    // One original frame: updateVisibility(camera frustum box, elapsedMs), the billboard
+    // OnAnimate calls, then the batch grid's OnRegisterSceneNode/render with `tick`
+    // (os::Timer::TickCount; must differ between frames).
+    const Frame& update(const RetailVisibilityCamera& camera, uint32_t tick, uint32_t elapsedMs);
+
+private:
+    struct State;
+    std::unique_ptr<State> state;
+};
 void poseCityVehicleObjective(const CityOpening& opening, const CityVehiclePose* vehicle,
                               const std::vector<CityCheckpointMesh>& meshes, double elapsedMs,
                               CityVertex* vertices);
@@ -589,7 +629,6 @@ CityCameraMatrix cityCameraMatrix(const CityOpening& opening, float aspect, doub
                                   const std::array<float, 3>& shake = {},
                                   const CityStartupPlayback* startup = nullptr,
                                   std::array<float, 3>* cameraEye = nullptr,
-                                  std::optional<CityCameraMatrix>* distantCamera = nullptr,
                                   std::optional<double> payphoneMs = {}, std::optional<double> missionMs = {},
                                   const CityMissionCinematic* missionScene = nullptr,
                                   CityCameraPose* spawnCamera = nullptr, CityBounds* spawnQuery = nullptr);
