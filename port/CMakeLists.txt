@@ -1206,3 +1206,13 @@ endif()
 if(BUILD_TESTING AND DEFINED OPENGANGSTAR_RETAIL_ASSETS)
     add_test(NAME retail_radio_assets COMMAND retail_radio_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
 endif()
+
+# OG-185 city_view actor draw inputs against RetailActorScene and its deformation pipeline (SKINNING.md).
+if(BUILD_TESTING)
+    add_executable(city_actor_canonical_test tests/city_actor_canonical.cpp city_view.cpp)
+    target_link_libraries(city_actor_canonical_test PRIVATE opengangstar_physics opengangstar_assets)
+    add_test(NAME city_actor_canonical COMMAND city_actor_canonical_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME city_actor_canonical_assets COMMAND city_actor_canonical_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()

@@ -220,19 +220,15 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
     require(draw.surfaces.size() == list.surfaces.size(), path + ": surface count " +
             std::to_string(draw.surfaces.size()) + " vs " + std::to_string(list.surfaces.size()));
     require(cityByKey.size() == actorByKey.size(), path + ": surface identities");
-    // A vehicle's city path draws its skins unskinned (static node transforms) outside door
-    // animations, and through poseCityActors' skinning at the rest pose during them; compare
-    // each surface against both and report the static deviation separately.
-    std::optional<CityDrawData> skinnedVehicle;
-    if (vehicle) skinnedVehicle = prepareCityActorModel(city, actor, false);
+    // OG-185: city_view draws every skin (vehicle interiors and bodies included) through the
+    // rest-pose software-skinned stream, with the original node rotation sense, so there is one
+    // city variant and its static deviation from the actor path is 0.
     Stats stats;
     double staticDeviation = 0;
-    size_t layerDifferences = 0, skinnedMatches = 0;
+    size_t layerDifferences = 0;
     std::map<std::string, std::array<double, 3>> actorCentroids;
     std::vector<std::string> divergent;
-    // Equal-identity surfaces (the four wheels) pair greedily by least position error; both
-    // city variants come from the same appendScene, so they share surface indices.
-    require(!skinnedVehicle || skinnedVehicle->surfaces.size() == draw.surfaces.size(), path + ": city variants");
+    // Equal-identity surfaces (the four wheels) pair greedily by least position error.
     for (const auto& [k, indices] : cityByKey) {
         const auto found = actorByKey.find(k);
         require(found != actorByKey.end() && found->second.size() == indices.size(), path + ": surface pairing");
@@ -253,8 +249,7 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
                 return worst;
             };
             const auto best = std::min_element(remaining.begin(), remaining.end(), [&](size_t x, size_t y) {
-                return std::min(errorOf(draw, x), skinnedVehicle ? errorOf(*skinnedVehicle, x) : 1e30) <
-                       std::min(errorOf(draw, y), skinnedVehicle ? errorOf(*skinnedVehicle, y) : 1e30);
+                return errorOf(draw, x) < errorOf(draw, y);
             });
             const auto actorIndex = *best;
             remaining.erase(best);
@@ -263,12 +258,8 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
             stats.position = 0;
             compareSurface(draw, a, list, b, stats, path + " " + std::get<0>(k));
             const auto staticError = stats.position;
-            auto error = staticError;
-            if (skinnedVehicle) {
-                const auto skinned = errorOf(*skinnedVehicle, actorIndex);
-                if (skinned < error) { error = skinned; ++skinnedMatches; }
-                staticDeviation = std::max(staticDeviation, staticError);
-            }
+            const auto error = staticError;
+            staticDeviation = std::max(staticDeviation, staticError);
             const auto& registration = list.registrations[actorIndex];
             const auto centroid = [](const std::vector<CityVertex>& vertices, const std::vector<uint32_t>& indices,
                                      const CitySurface& surface) {
@@ -307,7 +298,7 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
               << ",\"prepared\":" << prepared << std::setprecision(9)
               << ",\"maxPositionError\":" << stats.position << ",\"maxNormalError\":" << stats.normal
               << ",\"maxReflectionError\":" << stats.reflection << ",\"layerDifferences\":" << layerDifferences
-              << ",\"staticPathDeviation\":" << staticDeviation << ",\"skinnedPathMatches\":" << skinnedMatches
+              << ",\"staticPathDeviation\":" << staticDeviation
               << ",\"cityNonfinite\":" << stats.cityNonfinite << ",\"actorNonfinite\":" << stats.actorNonfinite
               << ",\"divergentSurfaces\":" << divergent.size();
     // CColladaSkinnedMesh::skin keeps the original nonfinite arithmetic for a vertex whose
@@ -356,23 +347,26 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
     } else {
         require(nonfiniteVertices == 0, path + ": unexpected nonfinite skin output");
     }
-    require(stats.cityNonfinite == 0, path + ": city path nonfinite position");
-    // Positions: the city path composes its own node transforms and skeleton (nodeTransform,
-    // animatedSkeleton, poseSkinnedMesh); the actor path uses the original cached absolute
-    // matrices and CColladaSkinnedMesh::skin. Both are float32 over centimetre scenes. A surface
-    // beyond 0.01 cm must be a wheel whose actor-path placement is the exact X mirror of its
-    // opposite wheel (the city path's own nodeTransform places it elsewhere).
-    for (const auto& uid : divergent) {
-        const bool left = uid.find("_left") != std::string::npos, right = uid.find("_right") != std::string::npos;
-        require(uid.compare(0, 6, "wheel_") == 0 && left != right, path + ": divergent non-wheel surface " + uid);
-        auto mirror = uid;
-        mirror.replace(mirror.find(left ? "_left" : "_right"), left ? 5 : 6, left ? "_right" : "_left");
-        require(std::find(divergent.begin(), divergent.end(), mirror) == divergent.end(), path + ": both wheels diverge");
-        const auto& q = actorCentroids.at(uid);
-        const auto& m = actorCentroids.at(mirror);
-        require(std::abs(q[0] + m[0]) < 0.01 && std::abs(q[1] - m[1]) < 0.01 && std::abs(q[2] - m[2]) < 0.01,
-                path + ": actor-path wheel " + uid + " mirrors " + mirror);
-    }
+    // OG-185: both paths leave out every triangle with a nonfinite vertex through the one shared
+    // rule (cityAppendDrawnTriangles), so no drawn index on either side reaches a nonfinite
+    // position, and both drop the same number of triangles (32 on the limo body, else none).
+    require(stats.cityNonfinite == 0 && stats.actorNonfinite == 0, path + ": a drawn index reaches a nonfinite position");
+    const auto sourceTriangles = [&] {
+        size_t total = 0;
+        for (const auto& registration : list.registrations)
+            total += registration.node->mesh()->geometry().buffers.at(registration.buffer).indices.size() / 3;
+        return total;
+    }();
+    const auto actorDropped = sourceTriangles - list.indices.size() / 3;
+    const auto cityDropped = sourceTriangles - draw.indices.size() / 3;
+    std::cout << "dropped {\"path\":" << std::quoted(path) << ",\"city\":" << cityDropped << ",\"actor\":" << actorDropped << "}\n";
+    require(cityDropped == actorDropped && actorDropped == (path == "./car_limo.bdae" ? 32u : 0u),
+            path + ": nonfinite triangles dropped equally on both paths");
+    // Positions: the city path composes its node transforms with retailSceneRelative and skins
+    // through retailSkinVertexRange; the actor path uses the cached absolute matrices and the
+    // deformation pipeline. Every surface, the limo's wheel_front_right included, is equal.
+    require(divergent.empty(), path + ": city surface differs from the actor path");
+    require(staticDeviation < 0.01, path + ": city path static deviation");
     require(layerDifferences == 0, path + ": transparent-sort layers agree after the shadow owner's write");
 }
 

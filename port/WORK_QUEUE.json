@@ -6746,9 +6746,11 @@
         "OG-172"
       ],
       "blockers": [],
-      "baseline": "f224f79",
-      "status": "IN_PROGRESS",
-      "note": "Dispatched then stopped immediately (would have been a fifth concurrent worker); next free slot."
+      "baseline": "f6b177a",
+      "status": "DONE",
+      "note": "Dispatched then stopped immediately (would have been a fifth concurrent worker); next free slot.",
+      "evidence": "port/build/reviews/OG-185/ (canonical_r2.log, review/, review/rev2/). city_view nodeTransform = retailSceneRelative (Irrlicht getMatrix_transposed 0x1c7f4d sense); skinning through the canonical retailSkinVertexRange; one shared nonfinite-triangle drop on both draw paths; 23 actor models equal to the canonical path (max error 0). Consequences verified against the original: target_car.bdae arrow orientation, district collision now matches the batch-grid city (forest_00-node_PIVOT 6,994 cm). 132/132 Release+Debug, smoke exit 0, static digest unchanged.",
+      "follow_ups": "city_view channel sampler is a normalized lerp, not the original slerp; interior visibility only during door motion unchanged."
     },
     {
       "id": "OG-184",

@@ -5,6 +5,7 @@
 #include "retail_material.h"
 #include "retail_random48.h"
 #include "retail_scene.h"
+#include "retail_skinning.h"
 #include "retail_vehicle.h"
 #include "retail_visibility.h"
 
@@ -149,22 +150,102 @@ Transform compose(const Transform& parent, const Transform& child)
             direction(parent, child[2]), point(parent, child[3])};
 }
 
-Transform nodeTransform(const CityNode& node, bool skeleton = false)
+Transform affine(const std::array<float, 16>& matrix)
 {
-    const Vec3 axis{node.rotation[0], node.rotation[1], node.rotation[2]};
-    // Retail skeleton quaternions rotate in the opposite direction to our column vectors.
-    const float weight = skeleton ? -node.rotation[3] : node.rotation[3];
-    const float magnitude = dot(axis, axis) + weight * weight;
-    if (magnitude < 0.001f) throw std::runtime_error("Invalid city node rotation.");
-    Transform result{};
-    for (size_t i = 0; i < 3; ++i) {
-        Vec3 basis{};
-        basis[i] = node.scale[i];
-        const auto crossAxis = cross(axis, basis);
-        result[i] = add(basis, scale(add(scale(crossAxis, weight), cross(axis, crossAxis)), 2 / magnitude));
+    return {{{matrix[0], matrix[1], matrix[2]}, {matrix[4], matrix[5], matrix[6]},
+             {matrix[8], matrix[9], matrix[10]}, {matrix[12], matrix[13], matrix[14]}}};
+}
+
+RetailSceneMatrix sceneMatrix(const Transform& transform)
+{
+    return {transform[0][0], transform[0][1], transform[0][2], 0, transform[1][0], transform[1][1], transform[1][2], 0,
+            transform[2][0], transform[2][1], transform[2][2], 0, transform[3][0], transform[3][1], transform[3][2], 1};
+}
+
+// OG-185: a scene node's relative transform is the original one, retailSceneRelative (the raw
+// quaternion-to-matrix path that RetailActorScene and the static scene graph use): the Irrlicht
+// rotation sense, scale applied only when it is not unit, no normalization. The former local
+// formula rotated every non-skeleton node in the opposite (Hamilton) sense.
+Transform nodeTransform(const CityNode& node)
+{
+    return affine(retailSceneRelative(node));
+}
+
+// A pose rotation written by city_view's own channel sampler (sample(): a component lerp) is
+// normalized before the original matrix path, as the former formula's 2/|q|^2 factor did.
+// Authored rotations stay raw, as in the original scene construction.
+Transform sampledNodeTransform(CityNode pose, bool rotationSampled)
+{
+    if (rotationSampled) {
+        const auto& q = pose.rotation;
+        if (q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3] < 0.001f)
+            throw std::runtime_error("Invalid city node rotation.");
+        pose.rotation = retailSceneNormalizeQuaternion(pose.rotation);
     }
-    result[3] = node.translation;
-    return result;
+    return nodeTransform(pose);
+}
+
+// The authored rest pose: every node's model-space absolute transform with no channel applied.
+std::vector<Transform> restSkeleton(const CityScene& model)
+{
+    std::vector<Transform> transforms;
+    transforms.reserve(model.nodes.size());
+    for (const auto& node : model.nodes)
+        transforms.push_back(compose(node.parent < 0 ? identity : transforms.at(node.parent), nodeTransform(node)));
+    return transforms;
+}
+
+const CityMesh& skinSourceMesh(const CityScene& model, const CitySkin& skin)
+{
+    const auto mesh = std::find_if(model.meshes.begin(), model.meshes.end(),
+        [&](const CityMesh& entry) { return entry.name == skin.meshName; });
+    if (mesh == model.meshes.end()) throw std::runtime_error("No city skin geometry " + skin.meshName);
+    return *mesh;
+}
+
+// The skin's immediate morph source: the controller named by SSkin+0 (sourceUid). Hand-built skins
+// without that UID name the morph by its source geometry.
+const CityMorphController* skinMorph(const CityScene& model, const CitySkin& skin)
+{
+    const auto& controllers = model.morphControllers;
+    const auto morph = std::find_if(controllers.begin(), controllers.end(), [&](const CityMorphController& entry) {
+        return skin.sourceUid.empty() ? entry.source == skin.meshName : entry.name == skin.sourceUid;
+    });
+    return morph == controllers.end() ? nullptr : &*morph;
+}
+
+// OG-185: the original CColladaSkinnedMesh::skin over the current source streams (the vehicle's
+// damage morph first, when a vehicle pose is given), through the one ported kernel
+// (retailSkinVertexRange, SKINNING.md). The palette is RetailActorSceneMesh::prepareSkinMatrices'
+// arithmetic: joint absolute * inverse bind, then * bind shape. The output is model space
+// (the original draws it with WORLD = identity). A vertex whose influences total zero keeps the
+// original nonfinite result.
+RetailSkinningOutput skinModelVertices(const CityScene& model, const CitySkin& skin,
+                                       const std::vector<Transform>& transforms, const CityVehiclePose* vehicle)
+{
+    const auto& mesh = skinSourceMesh(model, skin);
+    std::vector<RetailSkinningMatrix> palette;
+    palette.reserve(skin.joints.size());
+    for (const auto& joint : skin.joints)
+        palette.push_back(retailSceneMultiply(retailSceneMultiply(sceneMatrix(transforms.at(joint.node)),
+                                                                  joint.inverseBind), skin.bindShape));
+    auto positions = mesh.positions;
+    auto normals = mesh.normals;
+    if (const auto* morph = vehicle ? skinMorph(model, skin) : nullptr) {
+        for (size_t i = 0; i < positions.size(); ++i) {
+            Vec3 normal = normals.empty() ? Vec3{} : normals[i];
+            morphVehicleVertex(model, *morph, *vehicle, i, positions[i], normal);
+            if (!normals.empty()) normals[i] = normal;
+        }
+    }
+    if (!normals.empty() && !mesh.floatNormals)
+        throw std::runtime_error("Unsupported original skin over packed normals: " + skin.meshName);
+    RetailSkinningOutput output;
+    output.positions.resize(positions.size());
+    if (!normals.empty()) output.normals.resize(normals.size());
+    retailSkinVertexRange(RetailVertexStreams{mesh.name, positions, normals, mesh.floatNormals}, skin, palette,
+                          0, positions.size(), output);
+    return output;
 }
 
 Transform placementTransform(const Vec3& position, const Vec3& angles, const Vec3& factors, float yaw)
@@ -491,6 +572,19 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
             if (staticCollision && !geometry.sourcePath.empty() && collisionSources.insert(geometry.sourcePath).second)
                 appendModelCollision(draw.terrain, meshLibrary, transform);
             const auto base = static_cast<uint32_t>(draw.vertices.size());
+            // OG-185: a skinned actor mesh draws the software-skinned stream (the original skin
+            // node's render always uses it while skinning is enabled), here at the authored rest
+            // pose; poseCityActors re-skins the same range for animated clips.
+            std::optional<size_t> skinIndex;
+            std::optional<RetailSkinningOutput> restSkin;
+            if (actor && geometry.sourcePath.empty()) {
+                for (size_t i = 0; i < actor->skins.size() && !skinIndex; ++i)
+                    if (actor->skins[i].meshName == mesh->name) skinIndex = i;
+                if (skinIndex) {
+                    if (&scene != &actor->model) throw std::runtime_error("City actor skin outside its model.");
+                    restSkin = skinModelVertices(scene, actor->skins[*skinIndex], restSkeleton(scene), nullptr);
+                }
+            }
             if (vehicle && geometry.sourcePath.empty()) {
                 for (size_t i = 0; i < scene.morphControllers.size(); ++i) {
                     const auto& morph = scene.morphControllers[i];
@@ -501,7 +595,12 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                             return shape.positions.size() != mesh->positions.size() ||
                                    shape.normals.size() != mesh->normals.size();
                         })) throw std::runtime_error("Unsupported vehicle morph layout " + morph.name);
-                    vehicle->vehicleMorphs.push_back({base, static_cast<size_t>(mesh - library.begin()), i, transform});
+                    // A morph under the mesh's skin is that skin's current source: poseCityVehicle
+                    // skins its output, which is model space, so its world is the actor placement.
+                    const bool skinned = skinIndex && skinMorph(scene, actor->skins[*skinIndex]) == &morph;
+                    vehicle->vehicleMorphs.push_back({base, static_cast<size_t>(mesh - library.begin()), i,
+                                                      skinned ? root : transform,
+                                                      skinned ? skinIndex : std::nullopt});
                 }
             }
             if (markerMeshes) markerMeshes->push_back({transforms.size() - 1, base, mesh->positions, mesh->normals, renderNode});
@@ -509,6 +608,7 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                 for (size_t i = 0; i < actor->skins.size(); ++i)
                     if (actor->skins[i].meshName == mesh->name) draw.skins.push_back({actorIndex, i, base, renderNode, nodeIndex});
             }
+            const auto rootNormals = normalTransform(root);
             for (size_t i = 0; i < mesh->positions.size(); ++i) {
                 const auto uv = mesh->texCoords.empty() ? std::array<float, 2>{} : mesh->texCoords[i];
                 CityVertex vertex{point(transform, mesh->positions[i]), uv};
@@ -518,8 +618,21 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                     vertex.normal = direction(normals, mesh->normals[i]);
                     setReflectionNormal(vertex, direction(transform, mesh->normals[i]), mesh->floatNormals ? 1.f : 0.f);
                 }
+                if (restSkin) {
+                    // poseSkinnedMesh's placement of the model-space skin output.
+                    vertex.position = point(root, restSkin->positions[i]);
+                    if (!restSkin->normals.empty()) {
+                        vertex.normal = direction(rootNormals, restSkin->normals[i]);
+                        setReflectionNormal(vertex, direction(root, restSkin->normals[i]), 1.f);
+                    }
+                }
                 draw.vertices.push_back(vertex);
             }
+            // OG-185: an actor mesh's triangles go through the shared nonfinite-vertex rule
+            // (cityAppendDrawnTriangles, also used by retailActorSceneDrawList). A skin vertex
+            // whose influences total zero is nonfinite in every pose, so the rest-pose set holds.
+            const bool actorMesh = actor && geometry.sourcePath.empty();
+            const auto drawnPosition = [&](size_t index) -> const Vec3& { return draw.vertices.at(base + index).position; };
             for (size_t i = 0; i < mesh->buffers.size(); ++i) {
                 const auto& buffer = mesh->buffers[i];
                 const auto material = resolveCityMaterial(city, scene, meshLibrary, geometry, *mesh, i);
@@ -537,7 +650,13 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                 if (twoStage && secondBound && !generatesUv && mesh->auxiliaryTexCoords.empty())
                     throw std::runtime_error("Unsupported original current-coordinate fallback without authored UV1.");
                 const bool alphaTest = mode == CityMaterialMode::alphaReference;
-                draw.surfaces.push_back({static_cast<uint32_t>(draw.indices.size()), static_cast<uint32_t>(buffer.indices.size()),
+                const auto firstIndex = draw.indices.size();
+                if (actorMesh) {
+                    cityAppendDrawnTriangles(draw.indices, buffer.indices, base, 0, mesh->positions.size(), drawnPosition);
+                } else {
+                    for (const auto index : buffer.indices) draw.indices.push_back(base + index);
+                }
+                draw.surfaces.push_back({static_cast<uint32_t>(firstIndex), static_cast<uint32_t>(draw.indices.size() - firstIndex),
                     material.texture, {1, 1, 1, alphaTest ? 0.5f : 0.f},
                     startMs, actor ? actor->endMs : UINT32_MAX, actor && actor->name == "Player",
                     part == VehiclePart::interior, part == VehiclePart::exterior, vehicle != nullptr, {}});
@@ -548,7 +667,6 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                 draw.surfaces.back().additionalTextures = material.additionalTextures;
                 draw.surfaces.back().textureTransforms = material.textureTransforms;
                 if (actor && actor->payphoneOnly) draw.surfaces.back().payphoneActor = actorIndex;
-                for (const auto index : buffer.indices) draw.indices.push_back(base + index);
             }
         }
         const auto count = draw.vertices.size() - firstNodeVertex;
@@ -588,21 +706,17 @@ std::array<float, 4> sample(const CityAnimationChannel& channel, double time)
     return result;
 }
 
-void applyAnimationChannel(CityNode& pose, const CityAnimationChannel& channel, double time)
+// Returns whether the channel wrote the pose rotation (sampledNodeTransform normalizes it).
+bool applyAnimationChannel(CityNode& pose, const CityAnimationChannel& channel, double time)
 {
     const auto value = sample(channel, time);
     switch (channel.transform) {
     case CityAnimationTransform::translation: pose.translation = {value[0], value[1], value[2]}; break;
     case CityAnimationTransform::translationZ: pose.translation[2] = value[0]; break;
-    case CityAnimationTransform::rotation: pose.rotation = value; break;
+    case CityAnimationTransform::rotation: pose.rotation = value; return true;
     case CityAnimationTransform::scale: pose.scale = {value[0], value[1], value[2]}; break;
     }
-}
-
-Transform affine(const std::array<float, 16>& matrix)
-{
-    return {{{matrix[0], matrix[1], matrix[2]}, {matrix[4], matrix[5], matrix[6]},
-             {matrix[8], matrix[9], matrix[10]}, {matrix[12], matrix[13], matrix[14]}}};
+    return false;
 }
 
 CityTerrain::VehicleFootprint measureVehicleFootprint(const CityActor& actor,
@@ -673,9 +787,10 @@ std::vector<Transform> animatedSkeleton(const CityScene& model, const CityAnimat
         pose.translation = source.translation;
         pose.rotation = source.rotation;
         pose.scale = source.scale;
+        bool rotationSampled = false;
         for (const auto& channel : clip.channels) {
             if (channel.node != i) continue;
-            applyAnimationChannel(pose, channel, time);
+            rotationSampled = applyAnimationChannel(pose, channel, time) || rotationSampled;
             // Movement already applies the walk cycle's net root displacement.
             if (removeRootMotion && channel.transform == CityAnimationTransform::translation &&
                 source.name == "Bip01-node") {
@@ -685,7 +800,7 @@ std::vector<Transform> animatedSkeleton(const CityScene& model, const CityAnimat
             }
         }
         const auto& parent = source.parent < 0 ? identity : transforms[source.parent];
-        transforms.push_back(compose(parent, nodeTransform(pose, true)));
+        transforms.push_back(compose(parent, sampledNodeTransform(pose, rotationSampled)));
     }
     return transforms;
 }
@@ -693,42 +808,16 @@ std::vector<Transform> animatedSkeleton(const CityScene& model, const CityAnimat
 void poseSkinnedMesh(const CityScene& model, const CitySkin& skin, const std::vector<Transform>& transforms,
                      const Transform& world, const CityVehiclePose* vehicle, CityVertex* vertices)
 {
-    const auto bindShape = affine(skin.bindShape);
-    std::vector<Transform> joints;
-    joints.reserve(skin.joints.size());
-    for (const auto& joint : skin.joints)
-        joints.push_back(compose(transforms[joint.node], compose(affine(joint.inverseBind), bindShape)));
-    const auto mesh = std::find_if(model.meshes.begin(), model.meshes.end(),
-        [&](const CityMesh& entry) { return entry.name == skin.meshName; });
-    std::vector<Transform> jointNormals;
-    if (!mesh->normals.empty()) {
-        jointNormals.reserve(joints.size());
-        for (const auto& joint : joints) jointNormals.push_back(normalTransform(compose(world, joint)));
-    }
-    const auto morph = vehicle ? std::find_if(model.morphControllers.begin(), model.morphControllers.end(),
-        [&](const CityMorphController& entry) { return entry.source == skin.meshName; })
-        : model.morphControllers.end();
-    for (size_t i = 0; i < skin.vertices.size(); ++i) {
-        auto sourcePosition = mesh->positions[i];
-        auto sourceNormal = mesh->normals.empty() ? Vec3{} : mesh->normals[i];
-        if (morph != model.morphControllers.end())
-            morphVehicleVertex(model, *morph, *vehicle, i, sourcePosition, sourceNormal);
-        Vec3 position{}, normal{};
-        for (const auto& influence : skin.vertices[i]) {
-            position = add(position, scale(point(joints[influence.joint], sourcePosition), influence.weight));
-            if (!jointNormals.empty()) {
-                const auto transformed = direction(jointNormals[influence.joint], sourceNormal);
-                normal = add(normal, scale(transformed, influence.weight));
-            }
-        }
+    const auto skinned = skinModelVertices(model, skin, transforms, vehicle);
+    const auto normals = normalTransform(world);
+    for (size_t i = 0; i < skinned.positions.size(); ++i) {
         auto& vertex = vertices[i];
-        vertex.position = point(world, position);
-        vertex.normal = normal;
-        // Reuse the current posed normal: undo its inverse-transpose world step, then
-        // apply the raw model-linear texgen transform. Original skin deformation remains unverified.
-        const Vec3 posedLocalNormal{dot(world[0], normal), dot(world[1], normal), dot(world[2], normal)};
-        setReflectionNormal(vertex, direction(world, posedLocalNormal),
-                            !mesh->normals.empty() && mesh->floatNormals ? 1.f : 0.f);
+        vertex.position = point(world, skinned.positions[i]);
+        if (skinned.normals.empty()) continue;
+        // The kernel's raw linear model-space normal; placed like the ordinary path
+        // (inverse-transpose for lighting, the raw model-linear transform for texgen).
+        vertex.normal = direction(normals, skinned.normals[i]);
+        setReflectionNormal(vertex, direction(world, skinned.normals[i]), 1.f);
     }
 }
 
@@ -795,9 +884,11 @@ CityParticleFrame cityParticleFrame(const CityScene& scene, size_t node, const C
         pose.translation = source.translation;
         pose.rotation = source.rotation;
         pose.scale = source.scale;
+        bool rotationSampled = false;
         for (const auto& channel : clip.channels)
-            if (channel.node == static_cast<size_t>(index)) applyAnimationChannel(pose, channel, elapsedMs);
-        local = compose(nodeTransform(pose), local);
+            if (channel.node == static_cast<size_t>(index))
+                rotationSampled = applyAnimationChannel(pose, channel, elapsedMs) || rotationSampled;
+        local = compose(sampledNodeTransform(pose, rotationSampled), local);
     }
     const auto world = compose({parent.axes[0], parent.axes[1], parent.axes[2], parent.origin}, local);
     return {world[3], {world[0], world[1], world[2]}};
@@ -1041,15 +1132,10 @@ bool cityBoundsVisible(const CityBounds& bounds, const CityFrustum& frustum)
 
 CityDrawData prepareCityActorModel(const CityAssets& city, const CityActor& actor, bool vehicle)
 {
+    // OG-185: appendScene already writes every skin's rest-pose software-skinned stream (the
+    // same skinModelVertices poseCityActors uses), so no separate posing pass is needed.
     CityDrawData draw;
     appendScene(draw, city, actor.model, identity, 0, &actor, 0, vehicle ? &draw : nullptr);
-    if (vehicle) return draw;
-    // poseCityActors' skinning step over a clip with no channels: the authored rest pose.
-    const CityAnimationClip rest{};
-    const auto transforms = animatedSkeleton(actor.model, rest, 0, false);
-    for (const auto& range : draw.skins)
-        poseSkinnedMesh(actor.model, actor.skins.at(range.skin), transforms, identity, nullptr,
-                        draw.vertices.data() + range.firstVertex);
     return draw;
 }
 
@@ -1344,10 +1430,11 @@ static void poseCityMarker(const CityScene& model, const CityAnimationClip& clip
         pose.translation = node.translation;
         pose.rotation = node.rotation;
         pose.scale = node.scale;
+        bool rotationSampled = false;
         for (const auto& channel : clip.channels)
-            if (channel.node == i) applyAnimationChannel(pose, channel, time);
+            if (channel.node == i) rotationSampled = applyAnimationChannel(pose, channel, time) || rotationSampled;
         const auto& parent = node.parent >= 0 ? transforms.at(node.parent) : world;
-        transforms.push_back(compose(parent, nodeTransform(pose)));
+        transforms.push_back(compose(parent, sampledNodeTransform(pose, rotationSampled)));
     }
     for (const auto& mesh : meshes) {
         const auto& transform = transforms.at(mesh.node);
@@ -2322,10 +2409,19 @@ void poseCityVehicle(const CityActor& actor, const CityVehiclePose& vehicle,
         for (size_t axis = 0; axis < 3; ++axis) live[axis] = rotate(live[axis]);
         live[3] = add(vehicle.position, rotate(add(live[3], scale(actor.position, -1))));
         const auto normals = normalTransform(live);
+        // OG-185: a skinned body's current stream is the rest-pose skin over this morph's output.
+        std::optional<RetailSkinningOutput> skinned;
+        if (range.skin)
+            skinned = skinModelVertices(actor.model, actor.skins.at(*range.skin), restSkeleton(actor.model), &vehicle);
         for (size_t i = 0; i < mesh.positions.size(); ++i) {
             auto position = mesh.positions[i];
             auto normal = mesh.normals.empty() ? Vec3{} : mesh.normals[i];
-            morphVehicleVertex(actor.model, morph, vehicle, i, position, normal);
+            if (skinned) {
+                position = skinned->positions.at(i);
+                if (!skinned->normals.empty()) normal = skinned->normals[i];
+            } else {
+                morphVehicleVertex(actor.model, morph, vehicle, i, position, normal);
+            }
             auto& vertex = target[range.firstVertex + i];
             vertex.position = point(live, position);
             vertex.normal = direction(normals, normal);

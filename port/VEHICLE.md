@@ -671,3 +671,26 @@ vehicles) belongs to the unported GS3DStuff owner.
   host calls.
 * No production `RetailVehicleHost` or GS3DStuff owner exists, so trails are
   still not drawn (PARTICLES.md).
+
+## city_view vehicle node frames and skins (OG-185)
+
+city_view places vehicle nodes with the original `retailSceneRelative` (SKINNING.md,
+"city_view skinned actor streams"). Before this change it used the opposite rotation sense
+for non-skeleton nodes. `city_actor_canonical_test --assets` reports what moved, compared
+with the canonical node absolutes, for all 21 models:
+
+* **Origins.** Unchanged for every `dummy_door_*`, `dummy_light_*` and wheel pivot node.
+  Seat, exit and door positions (`vehicleCharacterTransform`) use only the door dummy's
+  translation through identity-rotation parents, so they do not move. Wheel pivots do not move.
+* **`car_limo` `wheel_front_right-node1`.** Its absolute origin moves 8.78 cm. Its mesh is
+  now the X mirror of `wheel_front_left`, as in the canonical scene.
+* **Hummer and Hummer red `wheel_back_right-node1`.** The origin moves 0.001 cm.
+* **Door dummies.** The axes of every `dummy_door_*` node (and of its `_PIVOT` child on the
+  hummers) flip, with an axis difference of 2. No city_view consumer reads those axes.
+* **Light mounts.** The axes of `dummy_light_01/02` change, by 0.001 to 0.64 per model.
+  `cityVehicleLightFrames` orients the light meshes with these axes.
+* **Cooper wheel pivots.** The axes of cooper's `wheel_*-node_PIVOT` change. The wheel meshes
+  under them equal the canonical stream.
+
+Vehicle skins (interior and body) now draw the skinned stream at rest as well as during door
+animations. The body skin's damage morph is skinned each frame.

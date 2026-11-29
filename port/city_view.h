@@ -8,12 +8,14 @@
 #include "retail_player.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -207,7 +209,12 @@ struct CityWheelRange {
 
 struct CityVehicleMorphRange {
     size_t firstVertex, mesh, controller;
+    // The mesh node's world transform; for a skinned morph (skin set), the actor placement,
+    // because the skin output is model space.
     std::array<std::array<float, 3>, 4> bindTransform;
+    // OG-185: the actor skin whose immediate source is this morph. poseCityVehicle then skins
+    // the morph output at the authored rest pose (CColladaSkinnedMesh::skin over the morph).
+    std::optional<size_t> skin;
 };
 
 struct CityCheckpointMesh {
@@ -547,12 +554,40 @@ private:
 };
 
 CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening);
-// OG-172: the existing city path's draw inputs for one actor model placed at the identity
-// (appendScene with the actor, as prepareCityView appends it). A character's skins are then
-// posed by poseCityActors' skinning at the rest pose (a clip with no channels); a vehicle keeps
-// the static node-transformed vertices the city path draws outside door animations. Used to
-// prove the RetailActorScene draw list (retail_actor_scene_draw.h) against this path.
+// OG-172/OG-185: the city path's draw inputs for one actor model placed at the identity, exactly
+// as prepareCityView appends an actor (appendScene; a vehicle also records its wheels, morphs and
+// nodes). Every skinned mesh carries its rest-pose software-skinned stream, characters and
+// vehicles alike. Used to prove these inputs against RetailActorScene, its deformation pipeline
+// and the draw list (tests/city_actor_canonical.cpp, tests/retail_actor_scene_draw.cpp).
 CityDrawData prepareCityActorModel(const CityAssets& city, const CityActor& actor, bool vehicle);
+
+// OG-185: the one triangle rule shared by city_view's appendScene and retailActorSceneDrawList
+// (SKINNING.md "Zero-weight vertices"). CColladaSkinnedMesh::skin leaves a vertex whose
+// influences total zero nonfinite (0 * inf), and the original GL draw shows no triangle using
+// it; Vulkan's result for a nonfinite position is not relied on. Appends the triangle list
+// `indices` (source vertices [firstVertex, endVertex), drawn at base + index - firstVertex) to
+// `out`, leaving out every triangle with a nonfinite `position(sourceIndex)`. Returns the number
+// of indices appended.
+template<class Position>
+uint32_t cityAppendDrawnTriangles(std::vector<uint32_t>& out, const std::vector<uint16_t>& indices, uint32_t base,
+                                  size_t firstVertex, size_t endVertex, const Position& position)
+{
+    if (indices.size() % 3) throw std::runtime_error("Actor mesh buffer is not a triangle list.");
+    const auto first = out.size();
+    for (size_t triangle = 0; triangle < indices.size(); triangle += 3) {
+        bool finite = true;
+        for (size_t corner = triangle; corner < triangle + 3; ++corner) {
+            const auto index = indices[corner];
+            if (index < firstVertex || index >= endVertex)
+                throw std::runtime_error("Actor mesh buffer index outside its prepared vertex range.");
+            for (const float component : position(index)) finite = finite && std::isfinite(component);
+        }
+        if (!finite) continue;
+        for (size_t corner = triangle; corner < triangle + 3; ++corner)
+            out.push_back(base + static_cast<uint32_t>(indices[corner] - firstVertex));
+    }
+    return static_cast<uint32_t>(out.size() - first);
+}
 struct CitySpawnMesh {
     size_t firstVertex, firstSurface, surfaceCount;
     std::shared_ptr<const CityActor> actor;

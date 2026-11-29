@@ -17,7 +17,9 @@ city_view.cpp decodes its own actors. The decoding chain is:
 
 `appendScene` bakes every node's geometry into one shared vertex/index buffer:
 
-* Positions are already in world space, through city_view's own `compose(nodeTransform)`.
+* Positions are already in world space, through `compose(nodeTransform)` (since OG-185
+  `nodeTransform` is `retailSceneRelative`). A skinned mesh carries its rest-pose skinned
+  stream, and triangles with a nonfinite vertex are left out (`cityAppendDrawnTriangles`).
 * It emits one `CitySurface` per mesh buffer.
 * The material comes from `resolveCityMaterial` (a name lookup) and `citySurfaceMaterialMode`.
 * The shadow-node's first geometry gets rendering layer 1.
@@ -25,10 +27,10 @@ city_view.cpp decodes its own actors. The decoding chain is:
 
 Each frame, the following functions CPU-write the mapped buffer:
 
-* `poseCityActors`: clip selection, `animatedSkeleton` (city_view's own sampler and
-  quaternion sign), then `poseSkinnedMesh` (its own skinning, inverse-transpose normals).
+* `poseCityActors`: clip selection, `animatedSkeleton` (city_view's own lerp sampler,
+  normalized), then `poseSkinnedMesh` (since OG-185 the `retailSkinVertexRange` kernel).
 * `poseCityVehicle`: yaw rotation of the static vertices, wheel roll/steer, chassis tilt and
-  `morphVehicleVertex` (damage morph).
+  `morphVehicleVertex` (damage morph; since OG-185 the body is re-skinned over it).
 * `poseCitySpawnMesh`.
 
 vulkan.cpp then draws every surface with:
@@ -139,9 +141,9 @@ rebound before the overlays.
 ## Equivalence evidence
 
 `retail_actor_scene_draw_test --assets` compares each model's actor draw list against
-`prepareCityActorModel`, the city path's own `appendScene`. Characters are posed by its
-skinning at the rest pose. Vehicles are compared static, as drawn outside door animations,
-and through the skinned variant.
+`prepareCityActorModel`, the city path's own `appendScene`. Since OG-185 that output carries
+every skin's rest-pose software-skinned stream, for characters and vehicles alike, so there is
+one city variant.
 
 The comparison covers:
 
@@ -155,28 +157,31 @@ The comparison covers:
 * World positions.
 
 It runs over both Player models and all 21 CarFactory vehicle models (log:
-`port/build/reviews/OG-172/draw_assets.log`). Results:
+`port/build/reviews/OG-185/rev2_draw_assets.log`; the pre-OG-185 state is in
+`port/build/reviews/OG-172/draw_assets.log`). Results after OG-185:
 
-* **Characters** (`char_pthug`, `char_pthug_jail`): maximum position difference 1.8e-4 cm,
-  from city_view's own skeleton composition versus the original cached absolute matrices and
-  `CColladaSkinnedMesh::skin`. Material and attribute inputs are identical.
-* **Vehicles:** 20 of 21 match within 0.001 cm. Ordinary wheels, interior and body skin are
-  exact on most models.
-  * The city path draws most vehicle skins unskinned. On cop, lincoln and taxi the interior
-    static deviation is 70.2 cm, and on bmw, delivery and plymouth it is 0.13 cm. In each of
-    these cases the city path's door-animation skinned variant equals the actor path.
-  * The CarFactory body (`car_body-mesh-morpher-skin`) is never skinned by city_view, because
-    its skin `meshName` is the morph. With zero damage weights its static vertices equal the
-    actor path exactly.
-* **`car_limo`:** `wheel_front_right` is 8.42 cm away in the city path. The actor-path centroid
-  (-91.1998, -325.4676) is the exact X mirror of `wheel_front_left` (91.1998, -325.4682). The
-  city path's `nodeTransform` places it at (-82.78, -327.95). The test requires this mirror
-  property for any divergent wheel.
+* **All 23 models:** maximum position, normal and reflection-normal difference 0. The static
+  deviation is 0 and no surface diverges. Every surface, including every vehicle interior and
+  body skin and the limo's `wheel_front_right`, is equal on both paths.
+  * city_view places nodes with `retailSceneRelative`, the original rotation sense.
+  * city_view skins through `retailSkinVertexRange` with the `prepareSkinMatrices` palette
+    arithmetic, at the rest pose for the static stream (SKINNING.md, OG-185).
+  * Before OG-185:
+    * city_view drew vehicle skins unskinned outside door animations: 70.2 cm off on cop,
+      lincoln and taxi, and 0.13 cm off on bmw, delivery and plymouth;
+    * it never skinned the body;
+    * its opposite rotation sense put the limo wheel 8.42 cm off; the test then required the
+      actor-path wheel to mirror its opposite wheel.
 * **Nonfinite vertices:** the limo's body skin has 96 vertices, [408,456) and [495,543), whose
   source influences total zero. The original arithmetic (`CColladaSkinnedMesh::skin`,
-  SKINNING.md) leaves them nonfinite. The test requires that, in every model, a drawn vertex is
-  nonfinite exactly when it is such a zero-weight skin vertex. It also requires the limo's
-  ranges to be exactly these two. The city path writes finite positions there.
+  SKINNING.md) leaves them nonfinite on both paths. The test checks the vertex streams: a vertex
+  is nonfinite exactly when it is such a zero-weight skin vertex, and the limo's ranges are
+  exactly these two.
+* **Triangles with nonfinite vertices:** both paths leave out every triangle that uses a
+  nonfinite position. They apply one shared rule, `cityAppendDrawnTriangles` (city_view.h),
+  documented in SKINNING.md "Zero-weight vertices". The test requires:
+  * no drawn index on either path reaches a nonfinite position;
+  * both paths drop the same number of triangles: 32 on the limo body, none elsewhere.
 * **Shadow layer:** the one layer difference is the shadow's first render child. The city path
   sets layer 1 in `appendScene`. In the original, the shadow owner performs that
   `setRenderingLayer(1)` (Character via `RetailActorGraph::registerShadow`, Vehicle
