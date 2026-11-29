@@ -11,6 +11,7 @@
 // NPC records read by the OG-116 GameObjectManager loader (--assets mode).
 #include "retail_npc.h"
 
+#include "retail_actor_animation_host.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_game_object_manager.h"
@@ -6316,6 +6317,70 @@ struct RandomPos final : RetailNpcRandomPosition {
 struct World;
 class TestNpc;
 
+// OG-157: the scene operations of the now-native pool-255 Load tail and
+// NPC::setupSceneNode. The OG-112 original captured Character::bindAnimation
+// as one endpoint, so the operations the native RetailActorAnimationBinding
+// performs between constructAnimator and FindAMesh are that one recorded
+// call; after it, the hand lookups and SetColor are recorded as before. A
+// pooled setup (inside SceneNodeManager::manage, captured as state by the
+// oracle) records nothing.
+struct LoadScene final : RetailActorAnimationSceneHost {
+    Logger &l;
+    RetailActorScene &scene;
+    RetailActorSceneNode &shadow;
+    const void *leftHand, *rightHand;
+    bool recording, inBinding = false;
+    CityScene model;
+    int root = 2;
+    LoadScene(Logger &g, RetailActorScene &actor, RetailActorSceneNode &shadowNode, const void *left,
+              const void *right, bool record)
+        : l(g), scene(actor), shadow(shadowNode), leftHand(left), rightHand(right), recording(record) {
+        CityNode n{};
+        n.name = "Bip01-node";
+        n.parent = -1;
+        model.nodes.push_back(n);
+        n.name = "shadow-node";
+        model.nodes.push_back(n);
+    }
+    void log(const std::string &e) {
+        if (recording)
+            l.log(e);
+    }
+    const CityScene &sourceModel() const override { return model; }
+    const void *actorInstance() const override { return &scene.root(); }
+    void constructAnimator(std::string_view) override {
+        inBinding = true;
+        log("bindAnimation");
+    }
+    bool hasSharedTimeline() const override { return true; }
+    void retainAnimatorTimeline(const std::array<std::int32_t, 7> &) override {}
+    void clearAnimatorTimeline() override {}
+    void bindAnimatorToActor() override {}
+    void releaseAnimatorReference() override {}
+    const void *findNodeByUID(std::string_view uid) override {
+        if (inBinding)
+            return uid == "Bip01-node" ? static_cast<const void *>(&root)
+                   : uid == "shadow-node" ? static_cast<const void *>(&shadow)
+                                          : nullptr;
+        log("getSceneNodeFromUID(" + std::string(uid) + ")");
+        return uid[0] == 'l' ? leftHand : rightHand;
+    }
+    void setFirstChildRenderingLayer(const void *, std::int32_t) override {}
+    void setColor(const void *, std::uint32_t argb, std::uint32_t type) override {
+        if (!inBinding) {
+            char text[16];
+            std::snprintf(text, sizeof text, "%08x", argb);
+            log(std::string("setColor(") + text + "," + std::to_string(type) + ")");
+        }
+    }
+    void setMaterialFlag(const void *, std::uint32_t, bool) override {}
+    void registerShadow(const void *) override {}
+    const void *findMesh() override {
+        inBinding = false;
+        return &scene.root();
+    }
+};
+
 struct NpcHost final : RetailNpcHost {
     World &w;
     Logger &l;
@@ -6354,20 +6419,11 @@ struct NpcHost final : RetailNpcHost {
     }
     void die(RetailNpc &, bool animate) override { l.log("v:die(" + std::to_string(animate) + ")"); }
     void initPhysic(RetailNpc &) override { l.log("initPhysic"); }
-    void bindAnimation(RetailNpc &) override { l.log("bindAnimation"); }
-    const void *sceneNodeFromUID(RetailActorScene &, const char *uid) override {
-        l.log(std::string("getSceneNodeFromUID(") + uid + ")");
-        return uid[0] == 'l' ? static_cast<const void *>(&leftHand) : static_cast<const void *>(&rightHand);
-    }
-    void setColor(RetailActorScene &, std::uint32_t argb, std::int32_t type) override {
-        l.log("setColor(" + hx(argb) + "," + std::to_string(type) + ")");
-    }
-    // Reached from the real SceneNodeManager::manage; recorded as state (the
-    // oracle captures manage itself).
+    std::unique_ptr<RetailActorAnimationSceneHost> animationScene(RetailNpc &, RetailActorScene &scene) override;
+    // NPC::setupSceneNode reached from the real SceneNodeManager::manage;
+    // recorded as state by TestNpc (the oracle captures manage itself).
     std::vector<std::string> setups;
-    void setupSceneNode(RetailNpc &, int pool, RetailActorScene &, int count, void **) override {
-        setups.push_back(std::to_string(pool) + "," + std::to_string(count));
-    }
+    bool inSetup = false, fixtureGrab = false;
     void setMaterialType(RetailActorScene &, std::int32_t type) override {
         l.log("setMaterialType(" + std::to_string(type) + ")");
     }
@@ -6420,6 +6476,10 @@ struct World {
     std::vector<std::unique_ptr<RetailWeapon>> weapons;
     std::vector<std::shared_ptr<TestVehicle>> vehicles;
     std::vector<std::unique_ptr<RetailNpcPath>> paths;
+    // OG-157: the native bindAnimation's catalogue and the Load-tail shadow.
+    std::unique_ptr<RetailActorAnimationGlobals> animationGlobals;
+    std::shared_ptr<RetailActorScene> loadShadowScene = std::make_shared<RetailActorScene>(factory.source);
+    void useAnimationGlobals();
     Lifetime lifetime;
     RetailGameObjectManagerLists gom{lifetime};
     RetailLevelObjectWorld level{tables, metatypes, gom, pools, graph, hosts, hosts};
@@ -6454,6 +6514,23 @@ struct World {
         return v;
     }
 };
+
+std::unique_ptr<RetailActorAnimationSceneHost> NpcHost::animationScene(RetailNpc &, RetailActorScene &scene) {
+    return std::make_unique<LoadScene>(l, scene, w.loadShadowScene->root(), &leftHand, &rightHand, !inSetup);
+}
+
+// Character's application catalogue (213 indexed clips) for bindAnimation.
+void World::useAnimationGlobals() {
+    std::vector<CityAnimationClip> clips;
+    for (std::uint32_t i = 0; i < 213; ++i) {
+        CityAnimationClip clip{"clip" + std::to_string(i), 101, {}};
+        clip.source = CityAnimationSource{i, std::int32_t(i * 1000), std::int32_t(i * 1000 + 101)};
+        clips.push_back(std::move(clip));
+    }
+    animationGlobals = std::make_unique<RetailActorAnimationGlobals>(
+        std::make_shared<const RetailActorAnimationCatalog>(std::move(clips)), std::make_shared<CityAnimationLibrary>());
+    globals.animation = animationGlobals.get();
+}
 
 VehicleObject::VehicleObject(World &w) : RetailLevelObject(w.level) {
     setName("Veh3");
@@ -6526,6 +6603,14 @@ class TestNpc final : public RetailNpc {
     void setPosition(const std::array<float, 3> &p) override {
         log("v:SetPosition");
         RetailNpc::setPosition(p);
+    }
+    void setupSceneNode(int pool, RetailActorScene &scene, int count, void **parameters) override {
+        w.npcHost.setups.push_back(std::to_string(pool) + "," + std::to_string(count));
+        if (w.npcHost.fixtureGrab)
+            return;
+        w.npcHost.inSetup = true;
+        RetailNpc::setupSceneNode(pool, scene, count, parameters);
+        w.npcHost.inSetup = false;
     }
     std::int32_t getMaxHealth() override {
         log("v:getMaxHealth");
@@ -6674,7 +6759,11 @@ struct Rig {
         w.labels[&c] = "self";
         w.labels[static_cast<RetailTargetEntity *>(&c)] = "self";
         t.poolId[mtype] = 0;
+        // Scaffolding: the base grab (count 0, no parameter array) only obtains
+        // a scene; the original NPC grab passes 6, so its setup is skipped.
+        w.npcHost.fixtureGrab = true;
         c.RetailLevelObject::grabSceneNode(0, nullptr);
+        w.npcHost.fixtureGrab = false;
         t.poolId[mtype] = std::uint8_t(cfg.num("pool", 255));
         auto &root = c.sceneNode()->root();
         const auto rotation = cfg.floats("rotation", "0,0,0,1");
@@ -6990,6 +7079,7 @@ std::map<std::string, std::string> loadFields(TestNpc &npc, std::uint8_t pool, c
 
 void checkSyntheticLoad(const OriginalCase &oc) {
     World w{Config(oc.config)};
+    w.useAnimationGlobals();
     auto npc = w.make<TestNpc>("self");
     RetailNpcRecord record;
     {
@@ -7085,6 +7175,7 @@ void replayOriginal() {
         } else if (family == "clean") {
             r.c.RetailNpc::clean();
         } else if (family == "warmUp") {
+            w.useAnimationGlobals();
             r.c.RetailNpc::warmUp();
         } else if (family == "load") {
             w.logger.recording = false;
@@ -7208,6 +7299,7 @@ std::vector<LoadResult> retailLoads(const std::filesystem::path &directory) {
         if (metatypes.records[index].type != 5)
             continue;
         World w{Config("")};
+        w.useAnimationGlobals();
         w.metatypes = metatypes;
         w.tables.setup();
         LoadFactory make(w, w.factory);

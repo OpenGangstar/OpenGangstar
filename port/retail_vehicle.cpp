@@ -1,5 +1,6 @@
 #include "retail_vehicle.h"
 
+#include "retail_actor_graph.h"
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
 #include "retail_deformation.h"
@@ -7,6 +8,7 @@
 #include "retail_steering.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
 
@@ -110,6 +112,11 @@ std::int32_t word(const CityVehicleDefinition &car, std::uint32_t offset) {
 float fixed(const CityVehicleDefinition &car, std::uint32_t offset) {
     return static_cast<float>(word(car, offset)) * (1.0f / 65536.0f);
 }
+// String slots of the record (Structs::Car text fields).
+std::string text(const CityVehicleDefinition &car, std::uint32_t offset) {
+    const auto found = car.textFields.find(offset);
+    return found == car.textFields.end() ? std::string() : found->second;
+}
 } // namespace
 
 // Box2DUserInfo live reads: the vehicle's GetPosition and its skin node bounds.
@@ -172,8 +179,10 @@ RetailVehicle::~RetailVehicle() {
     physicAttributes.reset(); // delete unknown24 (~PhysicAttributes0x321325)
     host.vehicleDestroyed(*this);
     host.destroyCarSounds(*this);
+    carSounds.reset(); // delete carSounds: the native CarSounds Init owner (OG-157)
     // delete[] enter/exit/closeDoor anims and init748/768/772: native members.
     host.dropExplosionAnimator(*this);
+    explosionAnimator.reset(); // explosionAnimator->drop(): loadExplosion's construction reference
     if (!hasSceneNodePool() && host.hasNode(*this, RetailVehicleNode::shadow))
         host.removeShadow(*this);
     host.freeTrails(*this);
@@ -272,6 +281,8 @@ void RetailVehicle::load(const CityVehicleDefinition &car, std::int32_t objectTy
     tune.camera = {word(car, 164), word(car, 152), word(car, 100), word(car, 144), word(car, 140)};
     tune.entryAnimationScale = fixed(car, 112);
     tune.doorAnimationScale = fixed(car, 120);
+    tune.leftDoorAnimation = text(car, 132);  // init768
+    tune.rightDoorAnimation = text(car, 172); // init772
     if (!hasSceneNodePool()) {
         auto *scene = sceneNode();
         if (!scene)
@@ -290,8 +301,17 @@ void RetailVehicle::load(const CityVehicleDefinition &car, std::int32_t objectTy
             createBody();
         host.finishLoadScene(*this, *scene);
     }
-    host.loadExplosion(*this);
-    host.initSounds(*this, word(car, 176), word(car, 160));
+    loadExplosion("./anim_car_explode.bdae");
+    // carSounds = new CarSounds0x34f2a9; carSoundParameters = new
+    // CarSoundParameters0x34f151 (empty ctor); carSoundMode = 0; parameters
+    // load = 0; soundMaximumSpeed = float(record +160); soundLoadCountdown = 0;
+    // then Init4CylNa/V6na/V6Turbo/V8Z06Sounds by record +176.
+    carSounds = std::make_unique<RetailCarSounds>(host.carSoundCallbacks());
+    sounds.mode = 0;
+    sounds.parameters.load = 0;
+    sounds.soundMaximumSpeed = static_cast<float>(word(car, 160));
+    sounds.loadCountdown = 0;
+    initSounds(word(car, 176));
     switch (metatype()) {
     case 5:
         tune.driverMetatype = 104;
@@ -311,8 +331,106 @@ void RetailVehicle::warmUp() {
         world().pools.manage(world().tables.poolId[cachedMetatype()], this, 19);
 }
 
+// loadExplosion0x309045: explosionAnimator = constructAnimator(name,
+// DefaultFactory); when non-NULL, explosionTimeline = its getTimelineCtrl.
+void RetailVehicle::loadExplosion(const char *name) {
+    explosionAnimator = host.constructAnimator(name);
+    if (explosionAnimator)
+        explosionTimeline = host.animatorTimeline(*explosionAnimator);
+}
+
+// Vehicle::Init4CylNaSounds0x308bb1 / InitV6naSounds0x308999 /
+// InitV6TurboSounds0x308701 / InitV8Z06Sounds0x30840d (types 0..3; any other
+// type calls none). Each writes previousSoundLoad = 0, soundMinimumRpm = 1000,
+// soundMaximumRpm, soundRpmRange = max - min, previousSoundRpm = min and
+// previousSoundGear = float(gear), then carSounds->Init(settings) with the
+// producer's settings (retailEngineSoundSettings, the executed OG-129 values)
+// and deletes the settings.
+void RetailVehicle::initSounds(std::int32_t type) {
+    if (type < 0 || type > 3)
+        return;
+    const auto settings = retailEngineSoundSettings(static_cast<RetailEngineSound>(type), vehicleState.gear);
+    sounds.previousLoad = 0;
+    sounds.soundMinimumRpm = 1000;
+    soundMaximumRpm = settings.maximumRpm;
+    sounds.soundRpmRange = *soundMaximumRpm - sounds.soundMinimumRpm;
+    sounds.previousRpm = sounds.soundMinimumRpm;
+    sounds.previousGear = static_cast<float>(vehicleState.gear);
+    carSounds->init(settings);
+}
+
+namespace {
+// An identity returned by the scene operations is the actual node of this
+// pooled scene (RetailActorAnimationHost::findNodeByUID).
+RetailActorSceneNode &nodeOf(RetailActorScene &scene, const void *identity) {
+    for (const auto &node : scene.nodes())
+        if (node.get() == identity)
+            return *node;
+    throw std::logic_error("Scene operation identity is not a node of the pooled scene.");
+}
+void *parameterId(int id) { return reinterpret_cast<void *>(static_cast<std::intptr_t>(id)); }
+} // namespace
+
+// Vehicle::setupSceneNode0x309a4d (OG-157), reached by SceneNodeManager::manage
+// for every unmanaged node of the vehicle's pool (count 19 from WarmUp).
 void RetailVehicle::setupSceneNode(int poolID, RetailActorScene &scene, int count, void **parameters) {
-    host.setupSceneNode(*this, poolID, scene, count, parameters);
+    RetailLevelObject::setupSceneNode(poolID, scene, count, parameters); // 0x316845 (empty)
+    // The original stores 19 words whatever the count (checked native domain).
+    if (!parameters || count < 19)
+        throw std::logic_error("Vehicle::setupSceneNode stores 19 parameter words.");
+    const auto ops = host.sceneOperations(*this, scene);
+    if (!ops)
+        throw std::logic_error("Vehicle::setupSceneNode requires the pooled scene's operations.");
+    const void *node = ops->actorInstance();
+    ops->setColor(node, 0xff666666u, 3); // SColor(255,102,102,102), Color3
+    ops->setColor(node, 0xffe5e5e5u, 2); // SColor(255,229,229,229), Color2
+    parameters[0] = host.rootRecord(scene);
+    const auto door = [&](const std::string &resource) {
+        auto animator = host.constructAnimator(resource);
+        // addAnimator(NULL) is a no-op and the following drop dereferences it.
+        if (!animator)
+            throw std::runtime_error("Vehicle::setupSceneNode door animator is NULL (original NULL drop).");
+        scene.root().addAnimator(animator); // ISceneNode vt+0x7c
+        void *identity = animator.get();
+        animator.reset(); // IReferenceCounted::drop: the root's animator list retains it.
+        return identity;
+    };
+    parameters[1] = door(tune.leftDoorAnimation);
+    parameters[2] = door(tune.rightDoorAnimation);
+    const auto uid = [&](const char *name) { return const_cast<void *>(ops->findNodeByUID(name)); };
+    parameters[3] = uid("dummy_door_front_left-node");
+    parameters[4] = uid("dummy_door_front_right-node");
+    parameters[5] = uid("car_body-mesh-morpher-skin");
+    parameters[6] = uid("interior-node");
+    parameters[7] = const_cast<void *>(host.texture("./car_texture.tga"));
+    parameters[8] = const_cast<void *>(host.texture("./car_texture_damage.tga"));
+    parameters[9] = uid("car_body-mesh-morpher-skin");
+    const void *shadowId = ops->findNodeByUID("shadow-node");
+    if (!shadowId) // shadow->getChildren() at 0x309b96 dereferences it.
+        throw std::runtime_error("Vehicle::setupSceneNode without shadow-node (original NULL dereference).");
+    auto &shadow = nodeOf(scene, shadowId);
+    ops->setFirstChildRenderingLayer(shadowId, 1); // first child vt+0xec setRenderingLayer(1)
+    ops->setColor(shadowId, 0xff000000u, 3);
+    ops->setColor(shadowId, 0xffffffffu, 0);
+    ops->setColor(shadowId, 0xffffffffu, 1);
+    ops->setColor(shadowId, 0xffffffffu, 2);
+    ops->setMaterialFlag(shadowId, 0x400, false);
+    ops->setMaterialFlag(shadowId, 0x200, false);
+    ops->setMaterialFlag(shadowId, 4, true);
+    // device->getSceneManager()->getRootSceneNode()->addChild(shadow): the
+    // actual shadow subtree moves under the borrowed global root.
+    world().graph.registerShadow(scene, shadow);
+    parameters[10] = &shadow;
+    parameters[11] = uid("wheel_front_left-node");
+    parameters[12] = uid("wheel_front_right-node");
+    parameters[13] = uid("wheel_back_left-node");
+    parameters[14] = uid("wheel_back_right-node");
+    parameters[15] = uid("car_body-node");
+    parameters[16] = uid("dummy_p_smoke_00-node");
+    if (parameters[16]) {
+        parameters[17] = parameterId(world().pools.findOrCreatePool("./p_smoke_00.bdae", 5, &host.gameFactory()));
+        parameters[18] = parameterId(world().pools.findOrCreatePool("./p_fire_00.bdae", 5, &host.gameFactory()));
+    }
 }
 
 void RetailVehicle::setPosition(const std::array<float, 3> &position) {
@@ -1475,7 +1593,7 @@ void RetailVehicle::explode() {
     host.setMaterialFlag(*this, Node::scene, 2, false);
     host.setColor(*this, Node::scene, burned, 0);
     host.setColor(*this, Node::interior, burned, 0);
-    if (host.hasExplosionTimeline(*this)) {
+    if (explosionTimeline) {
         host.enableSkinning(*this, true);
         host.toggleInterior(*this, true);
         host.enableBackfaceCulling(*this, false);
@@ -1522,7 +1640,7 @@ void RetailVehicle::repair() {
         host.setAlpha(*this, Node::scene, 255, 0);
         host.setMaterialType(*this, Node::scene, 0);
     }
-    if (host.hasExplosionTimeline(*this)) {
+    if (explosionTimeline) {
         host.enableSkinning(*this, false);
         host.toggleInterior(*this, false);
         host.enableBackfaceCulling(*this, true);

@@ -30,9 +30,9 @@
     },
     {
       "slot": 3,
-      "assignment": null,
-      "status": "AVAILABLE",
-      "baseline": "5108e02"
+      "assignment": "OG-125",
+      "status": "IN_PROGRESS",
+      "baseline": "e07a6eb"
     },
     {
       "slot": 4,
@@ -5323,8 +5323,8 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "e07a6eb",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -6197,7 +6197,14 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "MERGED",
+      "review_v1": "Orchestrator 2026-11-30: v1 accepted in substance (24466 projected lines, 65 real setups, 21 Vehicle sound states, negative controls); base 4376948 predates OG-155 which regenerated the same world-load trace/fixture -- requested rebase onto e07a6eb with one combined og155+og157 oracle and regenerated digest.",
+      "submission": {
+        "patch": "port/build/reviews/OG-157/OG-157.patch (rev2, base e07a6eb)",
+        "review": "Orchestrator 2026-11-30: v1 rebased on request into one combined og155+og157 oracle; root Release+Debug 109/109, 0 warnings/errors; retail_world_load_test vs og157_original.trace 24483 lines match both configs (digest d622b6525443014e); smoke exit0. Worker stopped after repeated duplicate hand-backs.",
+        "evidence": "65 real Vehicle/NPC setups (34+31) with parameter words, 21 Vehicle sound states, 546 kinds states, 118 NPC::init; 4 negative controls fail at the edited line.",
+        "limitations": "Native world-load uses fixture scenes (retail UID presence by byte scan); constructAnimator/getTimelineCtrl/getTexture/root record host calls; grabSceneNode Vehicle 0x310499/NPC 0x2fd949 unported; NPC param word 0 holds RetailNpcPooledAnimation binding (grab must rebind); car-sound/explosion-animation host methods kept for OG-109 call comparisons; first bindAnimation at step 5 (corrects OG-145 note)."
+      }
     },
     {
       "id": "OG-158",
@@ -6251,6 +6258,24 @@
         "evidence": "Particle colors via sampleRetailColorTrack (CAnimationTrackEx::getValue 0x28e5f9) 5796 words identical on all 5 color scenes; emitter-parameter tracks 12028 samples identical; OG-152 91382/149904 words still identical; production particle vertices from RetailParticleSystem::renderData.",
         "limitations": "No production RetailExplosionHost (weapon explosions test-only); tire trails await vehicle host (OG-157) -- binding documented in PARTICLES.md; BirthRate time = effect clock truncated to int ms (scene animator time unverified); explosion properties 29/30/32/43 sampled but not applied; diffuse-track selection and color84 animation for p_fire_00 unverified."
       }
+    },
+    {
+      "id": "OG-161",
+      "description": "LevelObject grabSceneNode overrides Vehicle 0x310499 and NPC 0x2fd949 (rebind RetailNpcPooledAnimation clock to grabbing NPC), plus vehicle tire-trail host binding per PARTICLES.md (TrailMgr init/update/allocTrail/stop/freeTrail/setSegmentWidth).",
+      "resources": [
+        "port/retail_vehicle.*",
+        "port/retail_npc.*",
+        "port/retail_trail.* (minimal)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-157",
+        "OG-152"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

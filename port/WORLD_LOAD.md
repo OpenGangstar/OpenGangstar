@@ -161,9 +161,9 @@ OG-151 step 5 therefore still needs `createWeapon`, `createSceneCamera`,
     `SceneNodeManager::manage(s_nodePoolID[type], this, 19)` when pooled.
     Without it, the base empty WarmUp would silently skip the pool
     management that every retail level vehicle reaches.
-  * `setupSceneNode` forwards the pool setup that `manage` reaches to the new
-    required `RetailVehicleHost::setupSceneNode` (`Vehicle::setupSceneNode`
-    0x309a4d is unported). Otherwise the empty LevelObject body would run.
+  * `setupSceneNode` is the pool setup that `manage` reaches. OG-136 forwarded
+    it to a host method; since OG-157 it is the native `Vehicle::setupSceneNode`
+    0x309a4d (see "OG-157").
   * The only other implementer, `tests/retail_vehicle.cpp`'s Host, gets that
     method and throws "not reached".
 * OG-136 changed none of `retail_npc.*`, `retail_character.*` or `retail_level_object.*`.
@@ -178,8 +178,9 @@ OG-151 step 5 therefore still needs `createWeapon`, `createSceneCamera`,
 ## Pooled NPC animation at step 10 (OG-145)
 
 Step 10 calls `NPC::init` 0x2fdaad (vtable 0x7c) on every NPC of lists 0..2.
-In retail that is 118 pooled NPCs, none of which has run `bindAnimation`
-(only the pool-255 Load tail binds). The original body:
+In retail that is 118 pooled NPCs. None of them has its own +164 binding
+(only the pool-255 Load tail binds that); their pool nodes were bound by
+`NPC::setupSceneNode` into its local AnimationInfo (OG-157). The original body:
 
 1. `Character::init` 0x2f1715: health = max, flags4 &= ~0x10, flags240 = 0.
 2. `NPC::SetWeapon(+392)` 0x2fda11: store the type. With no weapon (+308),
@@ -195,8 +196,10 @@ accepted change it reads `Character::s_timelineController` (GOT+0x4570 =
 0x4b7db4) and stores its `getClipStart` / `getClipEnd` / `getClipLength`
 (vt+0x20/+0x24/+0x28) into the Character's own clock (+0x80/+0x84/+0x88).
 The rest of the selection runs over the Character's own fields (CHARACTER.md,
-"OG-145"). That controller is the timeline of the first `bindAnimation`, which
-in the world load is the Player's (`PlayerTest::switchContext`, step 9).
+"OG-145"). That controller is the timeline of the first `bindAnimation`. In the world load
+that is the first pooled NPC's `NPC::setupSceneNode` at step 5 (OG-157; OG-145
+had attributed it to the Player's `PlayerTest::switchContext` at step 9, whose
+binding now finds it already retained).
 
 Native: `RetailCharacterGlobals::animation` names the application
 `RetailActorAnimationGlobals`, whose `sharedTimeline()` is
@@ -509,8 +512,8 @@ session's `RetailActorAnimationGlobals`.
 * `WeaponManager::createWeapon` is an endpoint on both sides. The real
   Fists `Weapon` ctor/Load is not executed. Its returned fields are the
   decoded Fists record values.
-* `Vehicle::setupSceneNode`, the Vehicle Load sound/explosion tail and the NPC
-  pool-255 tail are host calls. The derived Load *fields* of Vehicle (OG-108)
+* Since OG-157 `Vehicle::setupSceneNode`, the Vehicle Load sound/explosion tail
+  and the NPC pool-255 tail are native (see "OG-157" for what stays a host call). The derived Load *fields* of Vehicle (OG-108)
   and NPC (OG-112) are covered by those tasks' fixtures. Here they run
   natively, and their object, list, pool and host-call effects are compared.
 * Only the NPC::init words listed in the projection are compared. +196
@@ -521,3 +524,115 @@ session's `RetailActorAnimationGlobals`.
   library endpoints in the oracle, as in the native `retailSceneEulerQuaternion`;
   the Android libm results are not claimed. The wanted level at step 5 is a
   configured 0.
+
+## Vehicle and NPC scene setup at world load (OG-157)
+
+`Vehicle::setupSceneNode` 0x309a4d, `NPC::setupSceneNode` 0x2fd8bd, the NPC
+pool-255 Load tail, `Vehicle::loadExplosion` 0x309045 and the CarSounds Init
+binding are native (VEHICLE.md and NPC.md, "OG-157"). Only the vehicle/NPC
+creator hooks of this module are unchanged; the test hosts changed.
+
+### Original execution
+
+`port/build/reviews/OG-157/og157_world.py` imports the unmodified OG-155 oracle
+(`og155_world.py`, itself over `og145_world.py`). Its additions are a separable
+mixin (`OG157`, installed by `install157`) and apply only inside Vehicle/NPC
+contexts. The OG-155 kinds keep their endpoint lines, and the Item pool setups
+keep the setup-line-only rule. In addition to the OG-145 and OG-155 code, it
+runs the real
+`Vehicle::setupSceneNode`, `NPC::setupSceneNode`, `Character::bindAnimation`,
+`Vehicle::loadExplosion`, the four `Vehicle::Init*Sounds`, the CarSounds ctor,
+`CarSounds::Init` and its helpers (VEHICLE.md, "OG-157"). Its
+`SceneNodeManager::manage` endpoint keeps the OG-103 rule of the OG-136
+oracle (one setup per not-yet-managed node) and now calls the owner's real
+vtable slot 0x08 with a fresh recording scene and a zeroed parameter array.
+
+Endpoints inside a Vehicle/NPC context are recorded as one canonical
+`ext <ordinal> <operation> <labels>` line each: `constructAnimator`, the animator
+slots `getTimelineCtrl` (vt+0x44), `setTimelineCtrl` (vt+0x3c) and `onBind`
+(vt+0x28), `drop`, `getSceneNodeFromUID`, the node's `addAnimator` (vt+0x7c),
+the first child's `setRenderingLayer` (vt+0xec), `SetColor`, `SetMaterialFlag`,
+`FindAMesh`, `getTexture` (driver vt+0x54) and the root's `addChild` (vt+0x6c).
+Owner lookups are silent; any other endpoint keeps its OG-145 line, which the
+native side would not produce.
+
+Configured endpoint state:
+
+* `getSceneNodeFromUID` resolves every UID that the setups look up, per
+  (scene, uid). A byte scan of the retail data finds every one of the eleven
+  vehicle UIDs in each of the 21 `car_*.bdae` body models and the four NPC UIDs in
+  the `char_*.bdae` models. The native test scene fixture carries exactly these
+  nodes.
+* The CRootSceneNode record (node - 100 + 0x28, word +8) is the `record` object.
+* `constructAnimator` returns a fresh animator (reference count 1). For
+  `./anim_ingame.bdae`, `getTimelineCtrl` is the OG-145 CTimelineController with
+  the 213 original clip records; for `./anim_car_explode.bdae`, a non-NULL
+  timeline object.
+* `PlayerTest::switchContext` sets `s_timelineController` only while it is still
+  NULL, which is bindAnimation's own rule. The first NPC setup at step 5 has
+  already retained it, so the step-10 NPC states are unchanged.
+
+### Native side and projection
+
+The native test hosts implement the new host methods. `sceneOperations` and
+`animationScene` return the existing `RetailActorAnimationHost` over the
+genuine scene owner, wrapped by a decorator. The decorator records each
+operation as the same canonical line and then performs it. The host's
+`constructAnimator`, `animatorTimeline` and `texture` record their lines. The
+door animator's `onBind` stands for the node's `addAnimator`, because native
+`addAnimator` calls it. The `setup <kind> <n> pool=<p> count=<19|6>` marker is
+written by the first host call of each setup. Native setups reject any count
+below 19 or 6, so the marker writes WarmUp's constant count.
+
+Three things are compared as state rather than as calls:
+
+* `drop` and `addChild root`. After step 5, one `params` line per managed pool
+  node lists its labelled words. These cover the animator reference counts
+  (`#1` for the door animators) and `@root` on a shadow that is now a child of
+  the global root.
+* NPC word 0. The original stores the AnimationInfo animator; the native
+  stores the pooled AnimationInfo binding (`RetailNpcPooledAnimation`). The
+  projection renames that label to `info`.
+* The Vehicle::Load tail. After each Vehicle::Load, a `sound` line holds the
+  Vehicle sound words (+428..+488, soundMaximumRpm +436, gear +368) and the
+  CarSounds words that Init writes. Those are: maximum, RPM, load, previous
+  load, margin, gears, filter state and coefficient bits, both banks (ids,
+  reference/lower/upper RPMs, channels, gain, fade remaining/state, active),
+  rumble, startup, clutch and turbo enables, sound mode and the enabled flag.
+
+### Results
+
+The combined original run takes 34 updates and writes 42,668 lines. These
+include 65 real Vehicle/NPC setups (34 Vehicle and 31 NPC), 21 real
+Vehicle::Load tails and OG-155's 546 Item/Checkpoint/Shop/Path states. The native
+retail run (`retail_world_load_test --assets <dir> og157_original.trace`, in
+Release and Debug) matches the projection on all **24,483 lines** (digest
+`0xd622b6525443014e`; OG-155 alone was 22,926). That covers
+the 65 setups with their canonical lines and parameter words, the 21 sound
+states, and everything that OG-145 compared. CTest `retail_world_load_assets`
+replays the new FNV-1a digest (`tests/retail_world_load_original.inc`, numbers
+only).
+
+Four negative controls each fail at the edited line:
+
+* one shadow `SetMaterialFlag 4` value flipped (`og157_negative_flag.trace`);
+* one CarSounds maximum changed (`og157_negative_sound.trace`);
+* one NPC shadow `@root` removed (`og157_negative_params.trace`);
+* one OG-155 Item `itemType` changed (`og157_negative_kind.trace`).
+
+The synthetic run covers the pool-255 Load tail (the first, retaining
+bindAnimation) and the pooled Vehicle setup. It also covers the NULL
+`s_timelineController` rejection, now reached after
+`cleanTimelineController`.
+
+### Limitations (OG-157)
+
+* The native scenes in this test are the fixture, not the retail
+  `car_*`/`char_*` scenes. Retail UID presence is established only by the byte
+  scan above. CarFactory composition and retail scene content are not exercised
+  here.
+* `constructAnimator` (the Collada animator database), `getTimelineCtrl`,
+  `getTexture` and the root record stay host methods on both sides. They are
+  compared by call and argument only.
+* `grabSceneNode` (Vehicle 0x310499, NPC 0x2fd949), which copies the parameter
+  words into the object, is unported.

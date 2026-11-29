@@ -1,5 +1,7 @@
 #include "retail_npc.h"
 
+#include "retail_actor_animation_host.h"
+#include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 
 #include <cmath>
@@ -116,11 +118,52 @@ void RetailNpc::load(RetailNpcRecord data, RetailLevelObjectFactory &gameFactory
         // the scene (the latter loads this->vtable at 0x273024 unconditionally).
         if (!sceneNode())
             throw std::runtime_error("NPC::Load without a scene (original NULL deref).");
-        npcOwners.host.bindAnimation(*this);
-        leftHand = npcOwners.host.sceneNodeFromUID(*sceneNode(), "l_h_weapon-node");
-        rightHand = npcOwners.host.sceneNodeFromUID(*sceneNode(), "r_h_weapon-node");
-        npcOwners.host.setColor(*sceneNode(), 0xff3f3f3fu, 3); // SColor(255,63,63,63), Color3
+        // OG-157: bindAnimation("Bip01-node", AnimationInfo +164, NULL) over
+        // this NPC's own scene and clock, then the two hand lookups and SetColor.
+        animationSceneHost = sceneOperations(*sceneNode());
+        ownAnimation = bindAnimation(*animationSceneHost, movementState().animation, movementState().movementFlags);
+        attachAnimation(*ownAnimation, bindingNode(*sceneNode(), ownAnimation->shadowInstance(), true));
+        attachSkinMesh(bindingNode(*sceneNode(), ownAnimation->meshInstance(), false));
+        leftHand = animationSceneHost->findNodeByUID("l_h_weapon-node");
+        rightHand = animationSceneHost->findNodeByUID("r_h_weapon-node");
+        // SColor(255,63,63,63), Color3.
+        animationSceneHost->setColor(animationSceneHost->actorInstance(), 0xff3f3f3fu, 3);
     }
+}
+
+std::unique_ptr<RetailActorAnimationSceneHost> RetailNpc::sceneOperations(RetailActorScene &scene) {
+    auto host = npcOwners.host.animationScene(*this, scene);
+    if (!host)
+        throw std::logic_error("NPC bindAnimation requires the scene's genuine animation scene operations.");
+    return host;
+}
+
+// Character::bindAnimation0x2f23fd: the existing RetailActorAnimationBinding
+// (constructAnimator(./anim_ingame.bdae), the first-timeline retain with the
+// fists sequence, setTimelineCtrl(NULL), onBind, drop, the root and
+// shadow-node lookups, shadow layer/colours/flags, root addChild and FindAMesh)
+// over the Character's application catalogue (anim_ingame).
+std::unique_ptr<RetailActorAnimationBinding> RetailNpc::bindAnimation(RetailActorAnimationSceneHost &scene,
+                                                                      RetailAnimationClock &clock,
+                                                                      std::uint32_t &flags) {
+    const auto *globals = characterWorld().globals.animation;
+    if (!globals)
+        throw std::logic_error("Character::bindAnimation requires the application animation globals (anim_ingame).");
+    return std::make_unique<RetailActorAnimationBinding>(globals->catalog(), scene, clock, flags, "Bip01-node");
+}
+
+// The binding's identities are actual RetailActorSceneNode addresses (the
+// scene-operations contract). The shadow has already left the scene's own
+// node list: bindAnimation's root addChild moved its subtree to the global root.
+RetailActorSceneNode &RetailNpc::bindingNode(RetailActorScene &scene, const void *identity, bool shadowSubtree) {
+    if (!identity)
+        throw std::logic_error("NPC bindAnimation identity is NULL.");
+    if (shadowSubtree)
+        return *const_cast<RetailActorSceneNode *>(static_cast<const RetailActorSceneNode *>(identity));
+    for (const auto &owned : scene.nodes())
+        if (owned.get() == identity)
+            return *owned;
+    throw std::logic_error("NPC bindAnimation identity is not a node of its scene.");
 }
 
 void RetailNpc::warmUp() {
@@ -130,8 +173,25 @@ void RetailNpc::warmUp() {
         world().pools.manage(pool, this, 6);
 }
 
+// NPC::setupSceneNode0x2fd8bd (OG-157), reached by SceneNodeManager::manage
+// for every unmanaged node of the NPC's pool (count 6 from WarmUp).
 void RetailNpc::setupSceneNode(int poolID, RetailActorScene &scene, int count, void **parameters) {
-    npcOwners.host.setupSceneNode(*this, poolID, scene, count, parameters);
+    RetailLevelObject::setupSceneNode(poolID, scene, count, parameters); // 0x316845 (empty)
+    // The original stores 6 words whatever the count (checked native domain).
+    if (!parameters || count < 6)
+        throw std::logic_error("NPC::setupSceneNode stores 6 parameter words.");
+    auto record = std::make_unique<RetailNpcPooledAnimation>();
+    record->scene = sceneOperations(scene);
+    record->binding = bindAnimation(*record->scene, record->clock, record->flags);
+    auto &ops = *record->scene;
+    ops.setColor(ops.actorInstance(), 0xff3f3f3fu, 3); // SColor(255,63,63,63), Color3
+    parameters[0] = record->binding.get();
+    parameters[1] = const_cast<void *>(record->binding->rootInstance());
+    parameters[2] = const_cast<void *>(record->binding->meshInstance());
+    parameters[3] = const_cast<void *>(record->binding->shadowInstance());
+    parameters[4] = const_cast<void *>(ops.findNodeByUID("l_h_weapon-node"));
+    parameters[5] = const_cast<void *>(ops.findNodeByUID("r_h_weapon-node"));
+    npcOwners.globals.pooledAnimations.push_back(std::move(record));
 }
 RetailActorScene *RetailNpc::grabSceneNode(std::int32_t, void ***) { unported("NPC::grabSceneNode0x2fd949"); }
 void RetailNpc::dropSceneNode() { unported("NPC::dropSceneNode0x2fdbc5"); }

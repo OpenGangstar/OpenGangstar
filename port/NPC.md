@@ -116,8 +116,8 @@ original loop. Evidence: COMBAT.md.
   unported Character operations (`isTargetInRange` 0x2f3d41, `updateAnimation` 0x2f3489,
   `switchAnimation` 0x2f6af1, `goToCombatIdle` 0x2f2581, `updatePosition` 0x2f42cd through
   UpdateSceneNode 0x2fd801, `enterVehicle` 0x2f50c9, `getOutOfVehicle` 0x2f4ead, `NPC::die` 0x2ff01d,
-  `initPhysic` 0x2f4465); the Load tail (`bindAnimation` 0x2f23fd, `getSceneNodeFromUID` 0x273021,
-  `SetColor` 0x2ded05, `NPC::setupSceneNode` 0x2fd8bd); GS3DStuff (`SetMaterialType` 0x2dc0a5,
+  `initPhysic` 0x2f4465); since OG-157 the Load tail and `NPC::setupSceneNode` are native and only their
+  scene operations (`animationScene`) are a host method; GS3DStuff (`SetMaterialType` 0x2dc0a5,
   `SetAlpha` 0x2df34d, `forceDespawn` 0x2db721); ScriptManager (`displayOnMinimap` 0x33e975,
   `taggedKilled` 0x33cfed); weapons (`WeaponManager::createWeapon` 0x33172d, s_gom
   `RemoveAndDestroy`, the weapon's `s_type`); `recordRanOverPed` 0x345a49; `GetNextRandomPos`
@@ -202,7 +202,7 @@ host math / configured endpoints, as in OG-111.
   OG-113 (AI.md). `attackTarget()` 0x2ff5d1, `acquireTarget`, `equipWeapon`, `freeze`, `flee`,
   `_arrest` and `die` are ported by OG-143 (COMBAT.md, `RetailNpcCombatBinding`). `isHostileTo` and
   `notifyTargeted` (the +312 targetingCharacter producer) remain unported.
-* NPC lifecycle: `OnDespawn`, `disable`, `grabSceneNode`/`dropSceneNode`/`setupSceneNode`,
+* NPC lifecycle: `OnDespawn`, `disable`, `grabSceneNode`/`dropSceneNode` (`setupSceneNode` is OG-157),
   `debug`; Character vehicle transitions, `updateAnimation`, `updatePosition`, `initPhysic`.
   `switchAnimation`, `isTargetInRange` and `goToCombatIdle` are OG-143 ports bound through
   `RetailAiBoundNpcHost`.
@@ -210,3 +210,46 @@ host math / configured endpoints, as in OG-111.
   object kinds, whose creators are unported. The pool-255 Load tail is reached only synthetically
   (every retail NPC metatype is pooled or scene-less).
 * No production factory, world loader or AI scheduler constructs `RetailNpc` yet.
+
+# NPC scene setup and the pool-255 Load tail (OG-157)
+
+* **Load tail** (`s_nodePoolID[type] == 255`). `Character::bindAnimation`
+  0x2f23fd is the existing `RetailActorAnimationBinding` over the NPC's own
+  clock and flags (AnimationInfo +164). It uses the Character catalogue
+  (`RetailCharacterGlobals::animation`); a NULL catalogue throws. The steps
+  then run in original order:
+  1. The binding is recorded with `attachAnimation`, and the skin mesh with
+     `attachSkinMesh` (FindAMesh).
+  2. The `l_h_weapon-node` and `r_h_weapon-node` lookups.
+  3. SetColor(node, ff3f3f3f, Color3).
+
+  The NPC owns its scene operations and the binding.
+* **`NPC::setupSceneNode` 0x2fd8bd** runs `LevelObject::setupSceneNode`,
+  bindAnimation("Bip01-node", local AnimationInfo, node), SetColor(node,
+  ff3f3f3f, 3), then the six words {AnimationInfo, root, skin mesh, shadow,
+  left hand, right hand}. The local AnimationInfo is a `RetailNpcPooledAnimation`
+  that `RetailNpcGlobals` owns.
+
+  Native adaptation: the binding needs a live clock and flags word, which the
+  original AnimationInfo does not have. The record therefore carries its own,
+  and word 0 holds the record's binding instead of the animator pointer. The
+  animator is retained by the scene's bound list, as the original's dropped
+  local reference is. The unported `NPC::grabSceneNode` 0x2fd949 must rebind the
+  grabbing NPC's clock.
+
+  A count below 6 or a NULL array throws (the original writes 6 words). In the
+  world load, the first pooled NPC's setup at step 5 is the first bindAnimation,
+  so it retains `s_timelineController`.
+* **Host change.** `bindAnimation`, `sceneNodeFromUID`, `setColor` and
+  `setupSceneNode` are removed. `animationScene(npc, scene)` must return the
+  existing `RetailActorAnimationHost` over the genuine retained scene.
+* **OG-112 replay.** The original captured bindAnimation as one endpoint, so the
+  test's `LoadScene` host records the binding's operations as that single
+  `bindAnimation` event. All 619 original cases and the 80 retail Load replays
+  still match.
+
+  The replay fixture (`Rig`) obtains its scene with the base grab, count 0 and
+  no array. That is outside the original NPC domain (NPC::grabSceneNode passes
+  6), so the fixture skips the setup for that scaffolding grab.
+
+World-load evidence: WORLD_LOAD.md, "OG-157".

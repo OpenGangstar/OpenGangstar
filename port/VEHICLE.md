@@ -447,3 +447,90 @@ Results (bit-exact, no tolerance), `retail_vehicle_test` Release and Debug:
   `TrailMgr::AllocTrail`.
 * `Randomizer::rand` and `lrand48` are deterministic host stand-ins on both
   sides; the Irrlicht/bionic generators are not modelled.
+
+# Vehicle scene setup and Load tail (OG-157)
+
+| Original (retail Thumb address) | Native |
+| --- | --- |
+| `Vehicle::setupSceneNode` 0x309a4d | `setupSceneNode` (no longer a host method) |
+| `Vehicle::loadExplosion` 0x309045 | private `loadExplosion` |
+| `Init4CylNaSounds` 0x308bb1, `InitV6naSounds` 0x308999, `InitV6TurboSounds` 0x308701, `InitV8Z06Sounds` 0x30840d | private `initSounds` over the existing `RetailCarSounds::init` and `retailEngineSoundSettings` |
+
+## setupSceneNode
+
+`SceneNodeManager::manage` (from `Vehicle::WarmUp`, count 19) reaches this
+for every unmanaged pool node. It runs the original operations in order:
+
+1. `LevelObject::setupSceneNode` (empty).
+2. SetColor(node, ff666666, 3) and SetColor(node, ffe5e5e5, 2).
+3. Word 0 is the CRootSceneNode record (`RetailVehicleHost::rootRecord`, the
+   CCarMorphingMesh).
+4. For each of the left and right door animations (record strings +132 and
+   +172, stored as `Tuning::left/rightDoorAnimation`): host `constructAnimator`
+   with DefaultFactory, the root's `addAnimator`, then the local reference
+   release. Words 1 and 2 hold the animators, which the root's animator list
+   retains.
+5. Words 3..6 are the door dummies, skin and interior. Words 7 and 8 are host
+   `texture` of `./car_texture.tga` and `./car_texture_damage.tga`. Word 9 is
+   the skin again.
+6. The `shadow-node` gets its first child's layer set to 1, SetColor
+   (ff000000, 3) and (ffffffff, 0/1/2), and SetMaterialFlag (0x400 off,
+   0x200 off, 4 on). It then moves to the global root through
+   `RetailActorGraph::registerShadow` (the device root `addChild`). Word 10 is
+   the shadow.
+7. Words 11..16 are the four wheels, `car_body-node` and
+   `dummy_p_smoke_00-node`. When the smoke dummy is present, words 17 and 18
+   are `findOrCreatePool("./p_smoke_00.bdae" / "./p_fire_00.bdae", 5,
+   CGameFactory)` on the existing `RetailScenePoolManager`, stored as integers.
+
+The GS3DStuff and ISceneNode operations are the existing native ones. They are
+reached through `RetailVehicleHost::sceneOperations`, which must return the
+existing `RetailActorAnimationHost` over the genuine retained scene. The
+following are checked native domain choices:
+
+* a NULL door animator throws (the original dereferences it in `drop`);
+* a missing shadow throws (the original dereferences it in `getChildren`);
+* a parameter count below 19 throws (the original writes 19 words whatever the
+  count).
+
+## Load tail
+
+* `loadExplosion("./anim_car_explode.bdae")`: `explosionAnimator` is host
+  `constructAnimator`. When that is non-NULL, `explosionTimeline` is host
+  `animatorTimeline` (vt+0x44). The vehicle owns both. `explode` and `repair`
+  now read `explosionTimeline` themselves; `hasExplosionTimeline` is removed
+  from the host. `~Vehicle` releases the construction reference right after
+  the `dropExplosionAnimator` observation.
+* `new CarSounds` is the vehicle-owned `RetailCarSounds` over host
+  `carSoundCallbacks` (`CarSounds::s_SoundCallbacks`). The Load tail then sets
+  carSoundMode 0, parameters load 0, soundMaximumSpeed = float(+160) and
+  soundLoadCountdown 0 on the vehicle's `RetailVehicleSoundFeed`.
+* For types 0..3 of record +176, `initSounds` does what Init*Sounds does. It
+  writes previousSoundLoad 0, soundMinimumRpm 1000, soundMaximumRpm,
+  soundRpmRange, previousSoundRpm 1000 and previousSoundGear = float(gear). It
+  then runs `RetailCarSounds::init` with the producer's settings.
+* `~Vehicle` releases the CarSounds right after the `destroyCarSounds`
+  observation.
+* `carSoundMode`, `start/stop/updateCarSounds` and `destroyCarSounds` stay
+  host methods, because they are compared as OG-109 calls. A production host
+  implements them over `soundFeed()` and `carSoundsObject()`.
+
+Removed host methods: `setupSceneNode`, `loadExplosion`, `initSounds` and
+`hasExplosionTimeline`. Added host methods: `constructAnimator` 0x298069,
+`animatorTimeline`, `texture`, `rootRecord`, `sceneOperations`, `gameFactory`
+and `carSoundCallbacks`. The OG-108/OG-109/OG-142 fixtures still match
+exactly. The test host answers the explosion timeline from the scenario's
+configured presence.
+
+## Evidence (OG-157)
+
+`port/build/reviews/OG-157/og157_world.py` imports the unmodified OG-155 oracle
+(`og155_world.py` over `og145_world.py`) and runs, as original ARM code, `Vehicle::setupSceneNode`
+0x309a4d, `NPC::setupSceneNode` 0x2fd8bd, `Character::bindAnimation` 0x2f23fd,
+`Vehicle::loadExplosion` 0x309045, the four `Vehicle::Init*Sounds`, the CarSounds
+ctor, `CarSounds::Init` 0x35047d, `SetRPMFilterCoefficients`,
+`InitOnOffCrossFadeGains` / `SoundFade::InitFadeGains` and the CarSoundSettings /
+CarSoundParameters ctors and dtor. Its `SceneNodeManager::manage` endpoint calls
+the owner's real vtable slot 0x08 once per not-yet-managed pool node. Soft-float
+and libm imports are host IEEE operations. The comparison is in WORLD_LOAD.md
+("OG-157").

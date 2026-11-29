@@ -236,14 +236,46 @@ struct Host final : RetailVehicleHost {
         if (loadBoundaries)
             log.push_back(14);
     }
-    void loadExplosion(RetailVehicle &) override {
+    // OG-157: Vehicle::loadExplosion is native; its constructAnimator stays a
+    // host call (host-only code 15). The explosion timeline is the scenario's
+    // configured presence (og109_vehicle.py explosionTimeline).
+    struct Animator final : RetailActorSceneAnimator {
+        void onBind(RetailActorSceneNode &) override {}
+        void onUnbind(RetailActorSceneNode &) noexcept override {}
+        void animateNode(RetailActorSceneNode &, std::uint32_t) override {}
+    };
+    int timelineToken = 0;
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
+        require(resource == "./anim_car_explode.bdae", "Vehicle::Load constructs only the explosion animator");
         if (loadBoundaries)
             log.push_back(15);
+        return std::make_shared<Animator>();
     }
-    void initSounds(RetailVehicle &, std::int32_t type, std::int32_t speed) override {
-        if (loadBoundaries)
-            put({16u, std::uint32_t(type), std::uint32_t(speed)});
+    const void *animatorTimeline(RetailActorSceneAnimator &) override {
+        return explosionTimeline ? &timelineToken : nullptr;
     }
+    const void *texture(const std::string &) override {
+        throw std::logic_error("Vehicle::setupSceneNode is not reached by the vehicle fixtures.");
+    }
+    void *rootRecord(RetailActorScene &) override {
+        throw std::logic_error("Vehicle::setupSceneNode is not reached by the vehicle fixtures.");
+    }
+    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &, RetailActorScene &) override {
+        throw std::logic_error("Vehicle::setupSceneNode is not reached by the vehicle fixtures.");
+    }
+    RetailScenePoolFactory &gameFactory() override {
+        throw std::logic_error("Vehicle::setupSceneNode is not reached by the vehicle fixtures.");
+    }
+    // CarSounds::Init calls no callback; Update is reached only through the
+    // host's updateCarSounds (OG-109 log), never through these.
+    struct SoundCallbacks final : CarSoundCallbacks {
+        bool isSoundPlaying(int, int) override { throw std::logic_error("CarSounds callback not reached"); }
+        int play(int, bool, float, float) override { throw std::logic_error("CarSounds callback not reached"); }
+        void stop(int, int) override { throw std::logic_error("CarSounds callback not reached"); }
+        void setPitch(int, int, float) override { throw std::logic_error("CarSounds callback not reached"); }
+        void setVolume(int, int, float) override { throw std::logic_error("CarSounds callback not reached"); }
+    } soundCallbacks;
+    CarSoundCallbacks &carSoundCallbacks() override { return soundCallbacks; }
     // ---- OG-109 callees (codes shared with og109_vehicle.py).
     bool hasNode(RetailVehicle &, Node n) override { return (nodes >> nodeId(n)) & 1u; }
     void present(Node n) {
@@ -283,7 +315,6 @@ struct Host final : RetailVehicleHost {
     }
     void jumpTimeline(RetailVehicle &, Node n, std::int32_t t) override { put({30u, nodeId(n), std::uint32_t(t)}); }
     void setTimelineScale(RetailVehicle &, Node n, float s) override { put({31u, nodeId(n), bits(s)}); }
-    bool hasExplosionTimeline(RetailVehicle &) override { return explosionTimeline; }
     void enableSkinning(RetailVehicle &, bool v) override { put({32u, std::uint32_t(v)}); }
     void toggleInterior(RetailVehicle &, bool v) override { put({33u, std::uint32_t(v)}); }
     void enableBackfaceCulling(RetailVehicle &, bool v) override { put({34u, std::uint32_t(v)}); }
@@ -377,9 +408,6 @@ struct Host final : RetailVehicleHost {
     }
     void setTrailSegmentWidth(float w) override { put({80u, bits(w)}); }
     void startCarSounds(RetailVehicle &) override { carMode = 1; }
-    void setupSceneNode(RetailVehicle &, int, RetailActorScene &, int, void **) override {
-        throw std::logic_error("Vehicle::setupSceneNode is not reached by the vehicle fixtures.");
-    }
     // ---- OG-142 callees.
     void setNodePosition(RetailVehicle &, Node n, const RetailVehiclePoint &p) override {
         require(n == Node::shadow, "step positions only the shadow host node");

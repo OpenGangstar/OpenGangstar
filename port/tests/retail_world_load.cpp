@@ -4,8 +4,9 @@
 // native driver runs GSLoading::update over the retail data to completion
 // (steps 0..13, NPC::init on every NPC, OG-145) and the complete trace is
 // compared with the digest of the projected ORIGINAL ARM execution
-// (port/build/reviews/OG-145/og145_world.py); with
-// `--assets <dir> <og145_original.trace>` it is compared line by line, and
+// (port/build/reviews/OG-157/og157_world.py, which extends OG-145 og145_world.py
+// with the real setupSceneNode / bindAnimation / loadExplosion / Init*Sounds); with
+// `--assets <dir> <og157_original.trace>` it is compared line by line, and
 // `--dump <dir> <out>` writes the native trace.
 #include "retail_world_load.h"
 
@@ -17,6 +18,9 @@
 #include "retail_scene.h"
 
 #include <algorithm>
+#include <deque>
+#include <exception>
+#include <iterator>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -151,21 +155,38 @@ std::shared_ptr<const RetailActorSceneSource> sourceFixture() {
     m.path = "game-object.bdae";
     CityMaterial value;
     m.materialCatalog = {{"material", value}};
-    CityMesh mesh;
-    mesh.name = "body";
-    mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
-    mesh.buffers.push_back({"symbol", {0, 1, 2}});
-    mesh.rawBoundsCm = RetailSkinBoundingBox{{{-1, -1, -1}, {1, 1, 1}}};
-    m.meshes.push_back(mesh);
-    CityNode node{};
-    node.name = "body-node";
-    node.parent = -1;
-    node.rotation = {0, 0, 0, 1};
-    node.scale = {1, 1, 1};
-    node.geometry.push_back({"", "body", {{"", "", 0}}});
-    node.instances.push_back({3, 0, "", "body", false});
-    m.nodes.push_back(node);
-    m.visualScenes.push_back({"visual", "visual", 0, 1});
+    for (const char *name : {"body", "shadow-mesh"}) {
+        CityMesh mesh;
+        mesh.name = name;
+        mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+        mesh.buffers.push_back({"symbol", {0, 1, 2}});
+        mesh.rawBoundsCm = RetailSkinBoundingBox{{{-1, -1, -1}, {1, 1, 1}}};
+        m.meshes.push_back(mesh);
+    }
+    const auto add = [&](const char *uid, const char *mesh) {
+        CityNode node{};
+        node.name = uid;
+        node.parent = -1;
+        node.rotation = {0, 0, 0, 1};
+        node.scale = {1, 1, 1};
+        if (mesh) {
+            node.geometry.push_back({"", mesh, {{"", "", 0}}});
+            node.instances.push_back({3, 0, "", mesh, false});
+        }
+        m.nodes.push_back(node);
+    };
+    add("body-node", "body");
+    // OG-157: every UID the Vehicle/NPC scene setups look up. Each is present
+    // in every retail car_*.bdae (vehicle UIDs) and char_*.bdae (NPC UIDs);
+    // the shadow-node carries its authored ordinary first mesh child.
+    add("Bip01-node", nullptr);
+    add("shadow-node", "shadow-mesh");
+    for (const char *uid : {"l_h_weapon-node", "r_h_weapon-node", "dummy_door_front_left-node",
+                            "dummy_door_front_right-node", "car_body-mesh-morpher-skin", "interior-node",
+                            "wheel_front_left-node", "wheel_front_right-node", "wheel_back_left-node",
+                            "wheel_back_right-node", "car_body-node", "dummy_p_smoke_00-node"})
+        add(uid, nullptr);
+    m.visualScenes.push_back({"visual", "visual", 0, m.nodes.size()});
     return result;
 }
 
@@ -183,16 +204,141 @@ struct Timer final : RetailScenePoolTimer {
 struct Factory final : RetailLevelObjectFactory {
     std::shared_ptr<const RetailActorSceneSource> source = sourceFixture();
     Trace &trace;
+    // Every construction's genuine owner (CGameFactory and CCarFactory alike), for
+    // the scene operations' retained actor.
+    static std::map<const RetailActorScene *, std::weak_ptr<RetailActorScene>> &builtScenes() {
+        static std::map<const RetailActorScene *, std::weak_ptr<RetailActorScene>> scenes;
+        return scenes;
+    }
     explicit Factory(Trace &t) : trace(t) {}
+    std::shared_ptr<RetailActorScene> make() {
+        auto scene = std::make_shared<RetailActorScene>(source);
+        builtScenes()[scene.get()] = scene;
+        return scene;
+    }
+    std::shared_ptr<RetailActorScene> owner(RetailActorScene &scene) const {
+        const auto found = builtScenes().find(&scene);
+        auto live = found == builtScenes().end() ? nullptr : found->second.lock();
+        if (!live)
+            throw std::logic_error("Scene without its genuine construction owner.");
+        return live;
+    }
     std::shared_ptr<RetailActorScene> constructScene(const std::string &name) override {
         if (!trace.inPool)
             trace.line("scene " + hex(name));
-        return std::make_shared<RetailActorScene>(source);
+        return make();
     }
     std::shared_ptr<RetailActorScene> constructNode(const std::string &scene, const std::string &node) override {
         trace.line("node " + hex(scene) + " " + hex(node));
-        return std::make_shared<RetailActorScene>(source);
+        return make();
     }
+};
+
+// ------------------------------------------------------------------ scene operations (OG-157)
+// Labels of the identities the setups store (og157_world.py labels).
+struct Labels {
+    std::map<const void *, std::string> name;
+    std::map<const void *, std::weak_ptr<RetailActorSceneAnimator>> animators;
+    std::deque<int> tokens; // texture / record / timeline handles
+    const std::string &of(const void *p) const {
+        static const std::string null = "null", unlabeled = "unlabeled";
+        if (!p)
+            return null;
+        const auto found = name.find(p);
+        return found == name.end() ? unlabeled : found->second;
+    }
+    const void *token(const std::string &label) {
+        tokens.push_back(0);
+        name[&tokens.back()] = label;
+        return &tokens.back();
+    }
+};
+
+// The existing RetailActorAnimationHost over a genuine retained scene; each
+// operation is recorded as the original endpoint call it implements (the
+// canonical `ext` lines of og157_world.py), then performed by the real host.
+// releaseAnimatorReference (IReferenceCounted::drop) and registerShadow (the
+// root addChild) are compared through state: the animator reference counts
+// and the shadow's parent in the `params` lines.
+struct SceneOps final : RetailActorAnimationSceneHost {
+    Trace &trace;
+    Labels &labels;
+    int n;
+    RetailActorAnimationHost inner;
+    std::string animator;
+    SceneOps(Trace &t, Labels &l, int ordinal, std::shared_ptr<RetailActorScene> scene, RetailActorGraph &graph,
+             RetailActorAnimationGlobals &globals)
+        : trace(t), labels(l), n(ordinal), inner(std::move(scene), graph, globals) {
+        labels.name[inner.actorInstance()] = "scene";
+    }
+    void ext(const std::string &s) { trace.line("ext " + std::to_string(n) + " " + s); }
+    const CityScene &sourceModel() const override { return inner.sourceModel(); }
+    const void *actorInstance() const override { return inner.actorInstance(); }
+    void constructAnimator(std::string_view resource) override {
+        ext("constructAnimator " + hex(std::string(resource)) + " default");
+        animator = "anim:" + hex(std::string(resource));
+        inner.constructAnimator(resource);
+    }
+    bool hasSharedTimeline() const override { return inner.hasSharedTimeline(); }
+    void retainAnimatorTimeline(const std::array<std::int32_t, 7> &fists) override {
+        ext("getTimelineCtrl " + animator);
+        inner.retainAnimatorTimeline(fists);
+    }
+    void clearAnimatorTimeline() override {
+        ext("setTimelineCtrl " + animator + " null");
+        inner.clearAnimatorTimeline();
+    }
+    void bindAnimatorToActor() override {
+        ext("onBind " + animator + " scene");
+        inner.bindAnimatorToActor();
+    }
+    void releaseAnimatorReference() override { inner.releaseAnimatorReference(); }
+    const void *findNodeByUID(std::string_view uid) override {
+        ext("getSceneNodeFromUID scene " + hex(std::string(uid)));
+        const void *node = inner.findNodeByUID(uid);
+        if (node)
+            labels.name[node] = "uid:" + hex(std::string(uid));
+        return node;
+    }
+    void setFirstChildRenderingLayer(const void *node, std::int32_t layer) override {
+        ext("setRenderingLayer child:" + labels.of(node) + " " + std::to_string(layer));
+        inner.setFirstChildRenderingLayer(node, layer);
+    }
+    void setColor(const void *node, std::uint32_t color, std::uint32_t type) override {
+        ext("SetColor " + labels.of(node) + " " + hexWord(color) + " " + std::to_string(type));
+        inner.setColor(node, color, type);
+    }
+    void setMaterialFlag(const void *node, std::uint32_t flag, bool value) override {
+        ext("SetMaterialFlag " + labels.of(node) + " " + hexWord(flag) + " " + (value ? "1" : "0"));
+        inner.setMaterialFlag(node, flag, value);
+    }
+    void registerShadow(const void *node) override { inner.registerShadow(node); }
+    const void *findMesh() override {
+        ext("FindAMesh scene");
+        const void *mesh = inner.findMesh();
+        labels.name[mesh] = "mesh";
+        return mesh;
+    }
+};
+
+// CColladaDatabase::constructAnimator's animator (DefaultFactory resource):
+// its onBind is the node's addAnimator (vt+0x7c) observation.
+struct TestAnimator final : RetailActorSceneAnimator {
+    Trace &trace;
+    Labels &labels;
+    TestAnimator(Trace &t, Labels &l) : trace(t), labels(l) {}
+    void onBind(RetailActorSceneNode &node) override {
+        trace.ext("addAnimator " + labels.of(&node) + " " + labels.of(this));
+    }
+    void onUnbind(RetailActorSceneNode &) noexcept override {}
+    void animateNode(RetailActorSceneNode &, std::uint32_t) override {}
+};
+struct SoundCallbacks final : CarSoundCallbacks {
+    bool isSoundPlaying(int, int) override { unreached("CarSounds isSoundPlaying"); }
+    int play(int, bool, float, float) override { unreached("CarSounds play"); }
+    void stop(int, int) override { unreached("CarSounds stop"); }
+    void setPitch(int, int, float) override { unreached("CarSounds setPitch"); }
+    void setVolume(int, int, float) override { unreached("CarSounds setVolume"); }
 };
 
 struct TargetHosts final : RetailLevelObjectTargetHost, RetailLevelObjectHighlightHost {
@@ -278,31 +424,53 @@ struct Tail {
 
 // ------------------------------------------------------------------ hosts
 // Teardown-only sinks: the manager's final release runs ~Vehicle / ~NPC, which
-// is outside the load proof; outside teardown these calls are unreached.
-#define TEARDOWN(name)     do {         if (!trace.teardown)             unreached(name);     } while (0)
+// is outside the load proof; outside teardown these calls are unreached. An
+// object released while an exception unwinds (a failed creation) does not
+// throw a second time from its destructor: the first exception is reported.
+#define TEARDOWN(name)     do {         if (!trace.teardown && !std::uncaught_exceptions())             unreached(name);     } while (0)
 
 struct VehicleHost final : RetailVehicleHost {
     Trace &trace;
     Registry &registry;
     VehicleHost(Trace &t, Registry &r) : trace(t), registry(r) {}
-    // Reached by Vehicle::Load (pooled) and Vehicle::WarmUp.
-    void loadExplosion(RetailVehicle &) override { trace.ext("_ZN7Vehicle13loadExplosionEPKc"); }
-    // `new CarSounds`, `new CarSoundParameters`, then Init4CylNa/V6na/V6Turbo/V8Z06Sounds by type.
-    void initSounds(RetailVehicle &, std::int32_t soundType, std::int32_t maximumSpeed) override {
-        static const char *init[] = {"_ZN7Vehicle16Init4CylNaSoundsEv", "_ZN7Vehicle14InitV6naSoundsEv",
-                                     "_ZN7Vehicle17InitV6TurboSoundsEv", "_ZN7Vehicle15InitV8Z06SoundsEv"};
-        lastSoundType = soundType;
-        lastSoundMaximum = maximumSpeed;
-        trace.ext("_ZN9CarSoundsC2Ev");
-        trace.ext("_ZN18CarSoundParametersC2Ev");
-        if (soundType >= 0 && soundType < 4)
-            trace.ext(init[soundType]);
+    // OG-157 owners the rig binds.
+    Labels *labels = nullptr;
+    Factory *gameScenes = nullptr;
+    RetailScenePoolFactory *game = nullptr;
+    RetailActorGraph *graph = nullptr;
+    RetailActorAnimationGlobals *animation = nullptr;
+    RetailLevelObjectTables *tables = nullptr;
+    std::map<const RetailActorScene *, std::string> *setupKinds = nullptr;
+    SoundCallbacks sounds;
+    // Vehicle::loadExplosion / setupSceneNode endpoints (og157_world.py configuration).
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
+        trace.ext("constructAnimator " + hex(resource) + " default");
+        auto animator = std::make_shared<TestAnimator>(trace, *labels);
+        labels->name[animator.get()] = "anim:" + hex(resource);
+        labels->animators[animator.get()] = animator;
+        return animator;
     }
-    std::int32_t lastSoundType = -1, lastSoundMaximum = 0;
-    void setupSceneNode(RetailVehicle &v, int poolID, RetailActorScene &, int count, void **) override {
-        trace.line("setup Vehicle " + std::to_string(registry.of(static_cast<RetailLevelObject *>(&v))) +
-                   " pool=" + std::to_string(poolID) + " count=" + std::to_string(count));
+    const void *animatorTimeline(RetailActorSceneAnimator &animator) override {
+        trace.ext("getTimelineCtrl " + labels->of(&animator));
+        return labels->token("timeline");
     }
+    const void *texture(const std::string &name) override {
+        trace.ext("getTexture " + hex(name));
+        return labels->token("tex:" + hex(name));
+    }
+    void *rootRecord(RetailActorScene &) override { return const_cast<void *>(labels->token("record")); }
+    // The setup marker (og157_world.py `setup` line) precedes every setup
+    // operation; WarmUp manages its pool with 19 words.
+    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &v, RetailActorScene &scene) override {
+        const int n = registry.of(static_cast<RetailLevelObject *>(&v));
+        trace.ctx = n;
+        trace.line("setup Vehicle " + std::to_string(n) + " pool=" +
+                   std::to_string(tables->poolId[v.cachedMetatype()]) + " count=19");
+        (*setupKinds)[&scene] = "Vehicle";
+        return std::make_unique<SceneOps>(trace, *labels, n, gameScenes->owner(scene), *graph, *animation);
+    }
+    RetailScenePoolFactory &gameFactory() override { return *game; }
+    CarSoundCallbacks &carSoundCallbacks() override { return sounds; }
     std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &) override { unreached("RetailVehicleHost::createPhysicAttributes"); }
     const RetailLevelObject *player() override {
         TEARDOWN("RetailVehicleHost::player");
@@ -340,7 +508,6 @@ struct VehicleHost final : RetailVehicleHost {
     std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode) override { unreached("RetailVehicleHost::timeline"); }
     void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t time) override { unreached("RetailVehicleHost::jumpTimeline"); }
     void setTimelineScale(RetailVehicle &, RetailVehicleNode, float scale) override { unreached("RetailVehicleHost::setTimelineScale"); }
-    bool hasExplosionTimeline(RetailVehicle &) override { unreached("RetailVehicleHost::hasExplosionTimeline"); }
     void enableSkinning(RetailVehicle &, bool) override { unreached("RetailVehicleHost::enableSkinning"); }
     void toggleInterior(RetailVehicle &, bool) override { unreached("RetailVehicleHost::toggleInterior"); }
     void enableBackfaceCulling(RetailVehicle &, bool) override { unreached("RetailVehicleHost::enableBackfaceCulling"); }
@@ -415,19 +582,24 @@ struct NpcHost final : RetailNpcHost {
     std::vector<std::unique_ptr<RetailWeapon>> weapons;
     NpcHost(Trace &t, Registry &r) : trace(t), registry(r) {}
     int n(RetailNpc &npc) const { return registry.of(static_cast<RetailLevelObject *>(&npc)); }
-    // Reached by NPC::Load's pool-255 tail and NPC::WarmUp.
-    void bindAnimation(RetailNpc &) override { trace.ext("_ZN9Character13bindAnimationEPKcP13AnimationInfoPN3irr5scene10ISceneNodeE"); }
-    const void *sceneNodeFromUID(RetailActorScene &, const char *uid) override {
-        trace.ext(std::string("_ZN3irr5scene10ISceneNode19getSceneNodeFromUIDEPKc ") + uid);
-        return uid;
-    }
-    void setColor(RetailActorScene &, std::uint32_t argb, std::int32_t type) override {
-        trace.ext("_ZN9GS3DStuff8SetColorEPN3irr5scene10ISceneNodeENS0_5video6SColorENS_10eColorTypeE " + hexWord(argb) +
-                  " " + std::to_string(type));
-    }
-    void setupSceneNode(RetailNpc &npc, int poolID, RetailActorScene &, int count, void **) override {
-        trace.line("setup NPC " + std::to_string(n(npc)) + " pool=" + std::to_string(poolID) +
-                   " count=" + std::to_string(count));
+    // OG-157: NPC::Load's pool-255 tail (the NPC's own scene, inside its Load
+    // context) and NPC::setupSceneNode (a pool scene; the setup marker first,
+    // WarmUp manages its pool with 6 words).
+    Labels *labels = nullptr;
+    Factory *gameScenes = nullptr;
+    RetailActorGraph *graph = nullptr;
+    RetailActorAnimationGlobals *animation = nullptr;
+    std::map<const RetailActorScene *, std::string> *setupKinds = nullptr;
+    std::unique_ptr<RetailActorAnimationSceneHost> animationScene(RetailNpc &npc, RetailActorScene &scene) override {
+        // The Load tail runs inside the canonical creator (its ordinal is the trace context).
+        const int ordinal = npc.sceneNode() == &scene ? trace.ctx : n(npc);
+        if (npc.sceneNode() != &scene) {
+            trace.ctx = ordinal;
+            trace.line("setup NPC " + std::to_string(ordinal) + " pool=" +
+                       std::to_string(tables->poolId[npc.cachedMetatype()]) + " count=6");
+            (*setupKinds)[&scene] = "NPC";
+        }
+        return std::make_unique<SceneOps>(trace, *labels, ordinal, gameScenes->owner(scene), *graph, *animation);
     }
     // Step 10 NPC::init: SetWeapon's first call is WeaponManager::createWeapon(0).
     // Configured exactly as og145_world.py: createWeapon(0) yields a Weapon of
@@ -600,8 +772,43 @@ struct Creators final : RetailCanonicalGameObjectFactory {
             t.f(v);
         for (auto v : r.unknown212)
             t.i(v);
-        begin("Vehicle", 3, r.basic, t);
-        return canonical("Vehicle", [&] { return RetailCanonicalGameObjectFactory::createVehicle(w, std::move(r)); });
+        const int n = begin("Vehicle", 3, r.basic, t);
+        auto object =
+            canonical("Vehicle", [&] { return RetailCanonicalGameObjectFactory::createVehicle(w, std::move(r)); });
+        trace.line(soundLine(n, dynamic_cast<RetailVehicle &>(*object)));
+        return object;
+    }
+    // OG-157: the Vehicle::Load tail's sound state (og157_world.py soundLine).
+    static std::string soundLine(int n, const RetailVehicle &v) {
+        const auto &f = v.soundFeed();
+        const auto *c = v.carSoundsObject();
+        require(c != nullptr && v.soundMaximumRpmValue().has_value(), "Vehicle::Load initialised its CarSounds");
+        std::ostringstream o;
+        o << "sound " << n << " mode=" << f.mode << " trigger=" << int(f.trigger) << " maxSpeed=" << bits(f.soundMaximumSpeed)
+          << " countdown=" << f.loadCountdown << " duration=" << f.loadDuration << " prevLoad=" << f.previousLoad
+          << " prevRpm=" << f.previousRpm << " prevGear=" << bits(f.previousGear) << " minRpm=" << f.soundMinimumRpm
+          << " range=" << f.soundRpmRange << " maxRpm=" << *v.soundMaximumRpmValue() << " gear=" << v.state().gear
+          << " pload=" << f.parameters.load << " |";
+        const auto bank = [](const RetailCarSounds::Bank &b) {
+            std::ostringstream out;
+            out << b.samples.size() << ':' << bits(b.gain) << ':' << b.active << ':' << b.fade.remaining << ','
+                << b.fade.state << ':';
+            for (std::size_t i = 0; i < b.samples.size(); ++i)
+                out << (i ? ";" : "") << b.samples[i].id << ',' << b.samples[i].referenceRpm << ',' << b.samples[i].lowerRpm
+                    << ',' << b.samples[i].upperRpm << ',' << b.channels[i];
+            return out.str();
+        };
+        o << " max=" << c->maximum() << " rpm=" << c->filteredRpmValue() << " load=" << c->loadValue()
+          << " prev=" << c->previousLoadValue() << " margin=" << c->margin()
+          << " sgear=" << static_cast<std::int32_t>(c->gear()) << " pgear=" << static_cast<std::int32_t>(c->previousGearValue())
+          << " neutral=" << static_cast<std::int32_t>(c->neutral()) << " first=" << static_cast<std::int32_t>(c->first())
+          << " clutch=" << int(c->clutch()) << " filter=" << int(c->filtering()) << " freq=" << bits(c->frequency())
+          << " filtered=" << bits(c->filterState()) << " in=" << bits(c->filterInput()) << " fb=" << bits(c->filterFeedback())
+          << " on=" << bank(c->onBank()) << " off=" << bank(c->offBank()) << " rumble=" << int(c->rumble())
+          << " startup=" << int(c->startup()) << ',' << int(c->startupPlayed()) << ',' << c->startupId() << ','
+          << c->startupChannelValue() << ',' << bits(c->startupVolume()) << " clutchEn=" << int(c->clutchSound())
+          << " turbo=" << int(c->turbo()) << " smode=" << c->mode() << " enabled=" << int(c->initialized());
+        return o.str();
     }
     std::shared_ptr<RetailLevelObject> createNpc(RetailLevelObjectWorld &w, RetailNpcRecord r) override {
         Tail t;
@@ -915,6 +1122,8 @@ std::unique_ptr<RetailActorAnimationGlobals> animationGlobals(FileSystemBase *di
     library->path = "./anim_ingame.bdae";
     library->tracks.push_back({0, "source", "Bip01-node", CityAnimationTransform::translation, 1, 0, 1,
                                {{0, {0, 0, 0, 0}}, {100, {1, 0, 0, 0}}}});
+    library->tracks.push_back({1, "source", "shadow-node", CityAnimationTransform::translation, 1, 0, 1,
+                               {{0, {0, 0, 0, 0}}, {100, {1, 0, 0, 0}}}});
     return std::make_unique<RetailActorAnimationGlobals>(
         std::make_shared<const RetailActorAnimationCatalog>(std::move(clips)), std::move(library));
 }
@@ -922,6 +1131,8 @@ std::unique_ptr<RetailActorAnimationGlobals> animationGlobals(FileSystemBase *di
 struct Rig {
     Trace trace;
     Registry registry;
+    Labels labels;
+    std::map<const RetailActorScene *, std::string> setupKinds;
     Files files;
     RetailActorGraph graph;
     Timer timer{trace};
@@ -961,6 +1172,54 @@ struct Rig {
         host.animation = animation.get();
         host.graph = &graph;
         host.playerActor = std::make_shared<RetailActorScene>(sourceFixture());
+        for (auto *h : {&vehicleHost.labels, &npcHost.labels})
+            *h = &labels;
+        vehicleHost.gameScenes = npcHost.gameScenes = &gameFactory;
+        vehicleHost.game = &gameFactory;
+        vehicleHost.graph = npcHost.graph = &graph;
+        vehicleHost.animation = npcHost.animation = animation.get();
+        vehicleHost.tables = &tables;
+        vehicleHost.setupKinds = npcHost.setupKinds = &setupKinds;
+    }
+    // OG-157: every managed pool node's parameter words after step 5
+    // (og157_world.py paramLines: pool, node, kind, labelled words).
+    void paramLines() {
+        for (std::size_t p = 0; p < pools.poolCount(); ++p) {
+            const auto &pool = pools.pool(p);
+            for (std::size_t i = 0; i < pool.size(); ++i) {
+                void **words = pool.node(i).parameters();
+                if (!words)
+                    continue;
+                // Only Vehicle/NPC setups are dumped (OG-155 Item setups have their kind states).
+                const auto found = setupKinds.find(&pool.node(i).scene());
+                if (found == setupKinds.end())
+                    continue;
+                const auto kind = found->second;
+                const std::size_t count = kind == "Vehicle" ? 19 : 6;
+                std::string line = "params " + std::to_string(p) + " " + std::to_string(i) + " " + kind;
+                for (std::size_t k = 0; k < count; ++k) {
+                    const void *word = words[k];
+                    if (kind == "Vehicle" && (k == 17 || k == 18) && words[16]) {
+                        line += " int:" + std::to_string(static_cast<int>(reinterpret_cast<std::intptr_t>(word)));
+                        continue;
+                    }
+                    std::string text = labels.of(word);
+                    if (kind == "NPC" && k == 0) {
+                        bool binding = false;
+                        for (const auto &record : npcGlobals.pooledAnimations)
+                            binding = binding || record->binding.get() == word;
+                        text = binding ? "info" : "unlabeled";
+                    }
+                    if (const auto a = labels.animators.find(word); a != labels.animators.end())
+                        text += "#" + std::to_string(a->second.use_count());
+                    if (text.rfind("uid:", 0) == 0 &&
+                        static_cast<const RetailActorSceneNode *>(word)->parent() == &graph.root())
+                        text += "@root";
+                    line += " " + text;
+                }
+                trace.line(line);
+            }
+        }
     }
     ~Rig() { trace.teardown = true; }
     Rig(const Rig &) = delete;
@@ -998,6 +1257,7 @@ struct Rig {
         for (std::size_t i = 0; i < pools.poolCount(); ++i)
             trace.line("poolsummary " + std::to_string(i) + " " + hex(pools.pool(i).name()) +
                        " min=" + std::to_string(pools.pool(i).minimum()));
+        paramLines();
     }
     // OG-155: after step 5, every Item / Checkpoint / Shop / Path state (og155_world.py
     // `kindStates`, same order and format), the MiniMap registrations and the class statics.
@@ -1247,14 +1507,26 @@ void synthetic() {
     require(car && npc && syntheticItem && syntheticItem->itemType() == 3 && !syntheticItem->name(),
             "Canonical Vehicle, NPC and Item (Item::Load deletes its name)");
     require(car->cachedMetatype() == 0 && npc->cachedMetatype() == 1, "LevelObject::Load metatype lookups");
-    require(has("ext 2 _ZN7Vehicle13loadExplosionEPKc") && has("ext 2 _ZN9CarSoundsC2Ev") &&
-                has("ext 2 _ZN7Vehicle17InitV6TurboSoundsEv") && rig.vehicleHost.lastSoundType == 2 &&
-                rig.vehicleHost.lastSoundMaximum == 481,
-            "Vehicle::Load pooled tail (loadExplosion; sounds type/max from offsets 176/160)");
-    require(has("setup Vehicle 2 pool=0 count=19"), "Vehicle::WarmUp manages its pool (19)");
-    require(has("ext 3 _ZN3irr5scene10ISceneNode19getSceneNodeFromUIDEPKc l_h_weapon-node") &&
-                has("ext 3 _ZN9GS3DStuff8SetColorEPN3irr5scene10ISceneNodeENS0_5video6SColorENS_10eColorTypeE ff3f3f3f 3"),
-            "NPC::Load pool-255 tail");
+    // OG-157: the native Load tail (loadExplosion, CarSounds Init of type 176 = 2
+    // V6Turbo with maximum speed word 160 = 481) and setupSceneNode.
+    require(has("ext 2 constructAnimator " + hex("./anim_car_explode.bdae") + " default") &&
+                has("ext 2 getTimelineCtrl anim:" + hex("./anim_car_explode.bdae")) && car->explosionTimelineObject() &&
+                car->carSoundsObject() && car->carSoundsObject()->maximum() == 5000 &&
+                car->carSoundsObject()->startupId() == 188 && car->soundFeed().soundMaximumSpeed == 481.f &&
+                car->soundFeed().soundRpmRange == 4000,
+            "Vehicle::Load pooled tail (loadExplosion; InitV6TurboSounds; maximum speed from offset 160)");
+    require(has("setup Vehicle 2 pool=0 count=19") && has("ext 2 SetColor scene ff666666 3") &&
+                has("ext 2 constructAnimator " + hex("anim132") + " default") &&
+                has("ext 2 addAnimator scene anim:" + hex("anim172")) &&
+                has("ext 2 getTexture " + hex("./car_texture_damage.tga")) &&
+                has("ext 2 SetMaterialFlag uid:" + hex("shadow-node") + " 4 1"),
+            "Vehicle::WarmUp manages its pool (19): the native Vehicle::setupSceneNode");
+    require(has("ext 3 getSceneNodeFromUID scene " + hex("l_h_weapon-node")) &&
+                has("ext 3 SetColor scene ff3f3f3f 3") &&
+                has("ext 3 constructAnimator " + hex("./anim_ingame.bdae") + " default") &&
+                has("ext 3 getTimelineCtrl anim:" + hex("./anim_ingame.bdae")) && npc->hasAnimationBinding() &&
+                npc->leftHandNode() && npc->rightHandNode(),
+            "NPC::Load pool-255 tail: bindAnimation (the first, so it retains the timeline), hands, SetColor");
     require(npc->getMaxHealth() == 70 && npc->getHealth() == 70, "NPC::Load health from word 96");
     require(gom.lists().first(0) == car && gom.lists().first(1) == npc &&
                 gom.lists().first(2) == rig.registry.byOrdinal[4],
@@ -1272,20 +1544,22 @@ void synthetic() {
             "Step 5 deletes s_cityParts");
     // Step 10: list 0 (pooled Vehicle: CleanNode(NULL)) precedes list 1 (NPC init).
     require(index("call 10 GS3DStuff::CleanNode null") < index("weapon 0"), "Step 10 list order");
-    // NPC::init over the unbound NPC: SetWeapon (Fists: createWeapon's and SetWeapon's\n    // AddGameObjectOfType(4)), then
+    // NPC::init over the (pool-255, Load-tail bound) NPC: SetWeapon (Fists:
+    // createWeapon's and SetWeapon's AddGameObjectOfType(4)), then
     // setAnimation(getSpecificAnimation(165), 1, true) committed into the NPC's
     // own clock with the s_timelineController interval.
     {
         const auto &k = npc->movementState().animation;
         const auto idle = npc->getSpecificAnimation(165);
-        require(!npc->hasAnimationBinding() && rig.animation->sharedTimeline() && idle >= 0 && k.animation == idle &&
+        require(npc->hasAnimationBinding() && rig.animation->sharedTimeline() && idle >= 0 && k.animation == idle &&
                     k.startMs == idle * 1000 && k.endMs == idle * 1000 + 100 + idle && k.loop && !k.rootMotion &&
                     k.cursor == 0.f && k.rate == 1.f && npc->getWeapon() && gom.lists().typeCount(4) == 2,
                 "Step 10 NPC::init selects through Character::s_timelineController");
     }
-    // Before step 9 no bindAnimation has retained a timeline: the accepted
-    // change is the original NULL s_timelineController dereference (checked),
-    // while the clear path (setAnimation(-1)) never reads the controller.
+    // With a NULL s_timelineController (OG-157: the NPC's own Load-tail
+    // bindAnimation retained it at step 5; Character::cleanTimelineController
+    // clears it) the accepted change is the original NULL dereference
+    // (checked), while the clear path (setAnimation(-1)) never reads it.
     {
         Rig early(nullptr);
         syntheticFiles(early.files, true);
@@ -1293,6 +1567,8 @@ void synthetic() {
         while (s < 9)
             s = early.loader.load(s, p);
         auto *unbound = dynamic_cast<RetailNpc *>(early.registry.byOrdinal[3]);
+        require(unbound && early.animation->sharedTimeline(), "The step-5 bindAnimation retained the first timeline");
+        early.animation->clearSharedTimeline();
         require(unbound && !early.animation->sharedTimeline() &&
                     !unbound->setAnimation(-1, 1.f, false, false, false) &&
                     unbound->movementState().animation.animation == -1,
@@ -1458,6 +1734,26 @@ Lines project(const Lines &original, const std::map<int, std::string> &kinds) {
             out.push_back("weapon 0");
             continue;
         }
+        if (line.rfind("ext ", 0) == 0) {
+            // OG-157: IReferenceCounted::drop and the root's addChild inside the
+            // setups are compared as state (animator references, shadow parent).
+            const auto name = line.substr(line.find(' ', 4) + 1);
+            if (name.rfind("drop ", 0) == 0 || name.rfind("addChild root ", 0) == 0)
+                continue;
+        }
+        if (line.rfind("params ", 0) == 0 && line.find(" NPC ") != std::string::npos) {
+            // NPC word 0: the original AnimationInfo animator; native holds the
+            // pooled AnimationInfo binding (RetailNpcPooledAnimation).
+            std::istringstream in(line);
+            std::vector<std::string> w{std::istream_iterator<std::string>(in), {}};
+            if (w.size() > 4 && w[4].rfind("anim:", 0) == 0)
+                w[4] = "info";
+            std::string joined;
+            for (const auto &t : w)
+                joined += (joined.empty() ? "" : " ") + t;
+            out.push_back(joined);
+            continue;
+        }
         if (line.rfind("add ", 0) == 0 || line.rfind("base-", 0) == 0 || line.rfind("pool ", 0) == 0 ||
             line.rfind("rec ", 0) == 0 || line.rfind("manage ", 0) == 0 || line.rfind("deep ", 0) == 0)
             continue;
@@ -1543,7 +1839,7 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
                 original.push_back(line);
         std::map<int, std::string> kinds;
         std::size_t creates = 0, canonical = 0, kindObjects = 0, kindStates = 0, adds = 0, landmarks = 0, inits = 0,
-                    states = 0;
+                    states = 0, setups = 0, sounds = 0, params = 0;
         for (const auto &line : original) {
             if (line.rfind("create ", 0) == 0) {
                 std::istringstream in(line.substr(7));
@@ -1560,6 +1856,9 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
             inits += line.rfind("init ", 0) == 0;
             states += line.rfind("npc ", 0) == 0;
             kindStates += line.rfind("kind ", 0) == 0;
+            setups += line.rfind("setup Vehicle ", 0) == 0 || line.rfind("setup NPC ", 0) == 0;
+            sounds += line.rfind("sound ", 0) == 0;
+            params += line.rfind("params ", 0) == 0;
         }
         const auto expected = project(original, kinds);
         for (std::size_t i = 0; i < std::min(expected.size(), actual.size()); ++i)
@@ -1571,12 +1870,16 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
         require(inits == npcInits && states == inits, "Every original NPC::init has its native counterpart");
         require(kindObjects == 546 && kindStates == kindObjects,
                 "Every original Item/Checkpoint/Shop/Path (92 + 359 + 11 + 84) has its state line");
+        // OG-157: every original setupSceneNode has its parameter words; every
+        // original Vehicle::Load its CarSounds state.
+        require(setups == params && sounds == 21, "Every original pool setup and Vehicle::Load tail is compared");
         const auto originalTail = tailLandmarks(withoutPrologue(original));
         require(originalTail == tail, "Steps 11..13 landmarks differ from the original");
         std::cout << original.size() << " original lines; " << expected.size()
                   << " projected lines match the complete native run (" << creates << " creations, " << canonical
                   << " real Vehicle/NPC, " << kindObjects << " real Item/Checkpoint/Shop/Path, " << adds << " original Add calls, " << landmarks << " original landmark calls, "
-                  << inits << " real NPC::init with " << states << " NPC states); " << tail.size()
+                  << inits << " real NPC::init with " << states << " NPC states, " << setups
+                  << " real setupSceneNode with their parameter words, " << sounds << " Vehicle::Load sound states); " << tail.size()
                   << " step 11..13 landmarks match\n";
         std::printf("digest full=%zu:%016llx tail=%zu:%016llx\n", expected.size(),
                     static_cast<unsigned long long>(fnv(expected)), originalTail.size(),
@@ -1595,6 +1898,17 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
 } // namespace
 
 int main(int argc, char **argv) {
+    // A destructor reached by an escaping exception must not hide it: report it.
+    std::set_terminate([] {
+        try {
+            if (auto e = std::current_exception())
+                std::rethrow_exception(e);
+            std::cerr << "terminate without exception\n";
+        } catch (const std::exception &error) {
+            std::cerr << "terminate: " << error.what() << '\n';
+        }
+        std::_Exit(3);
+    });
     try {
         synthetic();
         if (argc >= 3 && std::string(argv[1]) == "--assets") {

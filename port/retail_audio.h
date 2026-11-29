@@ -187,6 +187,26 @@ public:
         Fade fade;
         int active = 0;
     };
+    // Init-written words (Vehicle::Init*Sounds binding, OG-157).
+    int maximum() const { return maximumRpm; }
+    int loadValue() const { return load; }
+    int previousLoadValue() const { return previousLoad; }
+    int margin() const { return rpmMargin; }
+    uint32_t gear() const { return soundGear; }
+    uint32_t previousGearValue() const { return previousGear; }
+    uint32_t neutral() const { return neutralGear; }
+    uint32_t first() const { return firstGear; }
+    bool filtering() const { return filterRpm; }
+    float frequency() const { return filterFrequency; }
+    bool rumble() const { return rumbleEnabled; }
+    bool startup() const { return startupEnabled; }
+    bool startupPlayed() const { return startupTriggered; }
+    int startupId() const { return startupSound; }
+    int startupChannelValue() const { return startupChannel; }
+    float startupVolume() const { return startupGain; }
+    bool clutchSound() const { return clutchEnabled; }
+    bool turbo() const { return turboEnabled; }
+    int mode() const { return soundMode; }
     int filteredRpmValue() const { return rpm; }
     float filterState() const { return filteredRpm; }
     float filterInput() const { return rpmInputCoefficient; }

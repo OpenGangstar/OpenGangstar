@@ -16,14 +16,32 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 class RetailNpc;
 
 // PhysicAttributes::MATERIAL_TYPE_CLIFF (.data 5, read through GOT+0x2058 at
 // 0x2fff56). Like MATERIAL_TYPE_DEATH_WATER it is a navigation buffer id that
 // LoadArrays may rewrite. ONE application-owned instance shared by every NPC.
+// OG-157: the AnimationInfo that NPC::setupSceneNode0x2fd8bd binds into a
+// pooled scene's parameter words 0..3 (bindAnimation over that node). The
+// existing RetailActorAnimationBinding requires a live clock and flags word;
+// the original AnimationInfo has none, so the record carries its own (the
+// unported NPC::grabSceneNode0x2fd949 copies the words into the grabbing NPC
+// and must rebind its own clock). Parameter word 0 holds this record's
+// binding in place of the animator pointer: the animator itself is retained
+// by the scene's bound list exactly as the original's dropped local reference.
+struct RetailNpcPooledAnimation {
+    std::unique_ptr<RetailActorAnimationSceneHost> scene;
+    RetailAnimationClock clock{};
+    std::uint32_t flags = 0;
+    std::unique_ptr<RetailActorAnimationBinding> binding; // destroyed before `scene`
+};
+
 struct RetailNpcGlobals {
     std::int32_t cliffBuffer = 5;
+    // Every pooled AnimationInfo bound by NPC::setupSceneNode (one per pool node).
+    std::vector<std::unique_ptr<RetailNpcPooledAnimation>> pooledAnimations;
 };
 
 // Vehicle as the NPC reads it (owned by OG-108). Every operation is the named
@@ -76,14 +94,13 @@ class RetailNpcHost {
     // Character::initPhysic0x2f4465; the producer records its result through
     // RetailCharacter::adoptCharacterPhysics.
     virtual void initPhysic(RetailNpc &) = 0;
-    // ---- Load tail / scene (pool 255): bindAnimation0x2f23fd("Bip01-node",
-    // AnimationInfo at +164, NULL) records through attachAnimation and
-    // attachSkinMesh; getSceneNodeFromUID0x273021 returns an identity.
-    virtual void bindAnimation(RetailNpc &) = 0;
-    virtual const void *sceneNodeFromUID(RetailActorScene &, const char *uid) = 0;
-    virtual void setColor(RetailActorScene &, std::uint32_t argb, std::int32_t type) = 0; // 0x2ded05
-    // NPC::setupSceneNode0x2fd8bd, reached by SceneNodeManager::manage.
-    virtual void setupSceneNode(RetailNpc &, int poolID, RetailActorScene &, int count, void **parameters) = 0;
+    // ---- OG-157: the scene of the now-native pool-255 Load tail and
+    // NPC::setupSceneNode0x2fd8bd. Character::bindAnimation0x2f23fd is the
+    // existing RetailActorAnimationBinding; getSceneNodeFromUID0x273021 and
+    // GS3DStuff::SetColor0x2ded05 are its scene operations. The host supplies
+    // the existing RetailActorAnimationHost over the genuine retained scene
+    // (its identities are that scene's actual RetailActorSceneNode addresses).
+    virtual std::unique_ptr<RetailActorAnimationSceneHost> animationScene(RetailNpc &, RetailActorScene &) = 0;
     // ---- Rendering helpers.
     virtual void setMaterialType(RetailActorScene &, std::int32_t type) = 0;               // 0x2dc0a5
     virtual void setAlpha(RetailActorScene &, std::uint8_t alpha, std::int32_t color) = 0; // 0x2df34d
@@ -126,7 +143,11 @@ class RetailNpc : public RetailCharacter {
 
     // ---- LevelObject / Character slot overrides (NPC vtable).
     void warmUp() override;                                           // 0x14 0x2fe395
-    void setupSceneNode(int, RetailActorScene &, int, void **) override; // 0x08 host 0x2fd8bd
+    // 0x08 0x2fd8bd (OG-157): bindAnimation("Bip01-node", local info, node),
+    // SetColor(node, ff3f3f3f, Color3), then the six words {binding (word 0,
+    // see RetailNpcPooledAnimation), root, skin mesh, shadow, l_h_weapon-node,
+    // r_h_weapon-node}.
+    void setupSceneNode(int, RetailActorScene &, int, void **) override;
     // Unported NPC overrides reject instead of silently running the base.
     RetailActorScene *grabSceneNode(std::int32_t, void ***) override; // 0x00 0x2fd949
     void dropSceneNode() override;                                    // 0x04 0x2fdbc5
@@ -218,12 +239,20 @@ class RetailNpc : public RetailCharacter {
 
   private:
     struct PathHost;
+    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailActorScene &);
+    std::unique_ptr<RetailActorAnimationBinding> bindAnimation(RetailActorAnimationSceneHost &, RetailAnimationClock &,
+                                                               std::uint32_t &flags); // 0x2f23fd
+    RetailActorSceneNode &bindingNode(RetailActorScene &, const void *identity, bool shadowSubtree);
     std::int32_t requireCategory428();
     std::shared_ptr<RetailNpcVehicle> npcVehicle(const std::shared_ptr<RetailCharacterVehicle> &) const;
     b2Body &requireBody();
 
     RetailNpcWorld &npcOwners;
     std::unique_ptr<PathHost> pathHost;
+    // OG-157 pool-255 Load tail: this NPC's own AnimationInfo (+164) binding
+    // and the scene operations it borrows (binding destroyed first).
+    std::unique_ptr<RetailActorAnimationSceneHost> animationSceneHost;
+    std::unique_ptr<RetailActorAnimationBinding> ownAnimation;
     // Character fields that only derived owners use (Character(int)0x2f3231
     // stores 0 for each).
     float shadowBaseHeight = 0;                     // Character+160

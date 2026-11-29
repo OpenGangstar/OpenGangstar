@@ -1,5 +1,7 @@
 #pragma once
 
+#include "retail_actor_animation.h"
+#include "retail_audio.h"
 #include "retail_contacts.h"
 #include "retail_level_object.h"
 #include "retail_physics.h"
@@ -9,8 +11,10 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
+class RetailActorSceneAnimator;
 class RetailActorSceneNode;
 class RetailDeformationMesh;
 class RetailNpcPath;
@@ -183,8 +187,33 @@ class RetailVehicleHost {
     // enableSkinning(false), backface culling, toggleInterior(false), shadow addChild.
     virtual void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) = 0;
     virtual void finishLoadScene(RetailVehicle &, RetailActorScene &) = 0;
-    virtual void loadExplosion(RetailVehicle &) = 0;
-    virtual void initSounds(RetailVehicle &, std::int32_t soundType, std::int32_t maximumSpeed) = 0;
+    // ---- OG-157: callees of the now-native Vehicle::loadExplosion0x309045,
+    // Vehicle::setupSceneNode0x309a4d and the CarSounds Init binding.
+    // CColladaDatabase::constructAnimator0x298069(resource, &DefaultFactory)
+    // (GOT+0x4940): the Collada animator database is unported. The result is
+    // the construction reference (NULL where the database returns NULL).
+    virtual std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) = 0;
+    // ISceneNodeAnimator vt+0x44 getTimelineCtrl of an animator from
+    // constructAnimator (loadExplosion's explosionTimeline +956).
+    virtual const void *animatorTimeline(RetailActorSceneAnimator &) = 0;
+    // Application device IVideoDriver vt+0x54 getTexture(name) (texture owner unported).
+    virtual const void *texture(const std::string &name) = 0;
+    // CRootSceneNode(node)+0x28 record +8 of a CarFactory scene: its
+    // CCarMorphingMesh repairVisualState (ACTOR_DEFORMATION.md). The scene's
+    // CarFactory composition is owned by the factory that constructed it.
+    virtual void *rootRecord(RetailActorScene &) = 0;
+    // The existing native ISceneNode/GS3DStuff operations over a pooled scene:
+    // RetailActorAnimationHost(scene, graph, animation globals), whose
+    // findNodeByUID / setFirstChildRenderingLayer / setColor / setMaterialFlag
+    // are getSceneNodeFromUID0x273021, ISceneNode vt+0xec, GS3DStuff::SetColor
+    // 0x2ded05 and SetMaterialFlag0x2dc0ed. The host only supplies the genuine
+    // retained owner of that scene.
+    virtual std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &, RetailActorScene &) = 0;
+    // CGameFactory::getInstance (GOT+0x1070): the smoke/fire pools' factory.
+    virtual RetailScenePoolFactory &gameFactory() = 0;
+    // CarSounds::s_SoundCallbacks as Vehicle::RegisterCarSoundsCallbacks0x3083a5
+    // installs them (RetailAudio::carSoundCallbacks).
+    virtual CarSoundCallbacks &carSoundCallbacks() = 0;
 
     // ---- OG-109: Update / collision / explode / repair / ~Vehicle callees.
     // Node presence is the original pointer test; the operations are the
@@ -203,8 +232,7 @@ class RetailVehicleHost {
     virtual std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode) = 0;
     virtual void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t time) = 0;       // ITimelineController::jumpTo
     virtual void setTimelineScale(RetailVehicle &, RetailVehicleNode, float scale) = 0;         // ITimelineController::setScale
-    // loadExplosion's animator/timeline and the vehicle scene toggles.
-    virtual bool hasExplosionTimeline(RetailVehicle &) = 0;      // explosionTimeline (+956) != NULL
+    // The vehicle scene toggles (explosionTimeline +956 is now the vehicle's own).
     virtual void enableSkinning(RetailVehicle &, bool) = 0;        // Vehicle::enableSkinning0x309171
     virtual void toggleInterior(RetailVehicle &, bool) = 0;        // Vehicle::toggleInterior0x307e2d
     virtual void enableBackfaceCulling(RetailVehicle &, bool) = 0; // Vehicle::enableBackfaceCulling0x308045
@@ -264,9 +292,6 @@ class RetailVehicleHost {
     virtual void vehicleDeactivated(RetailVehicle &) = 0;
     virtual void setTrailSegmentWidth(float) = 0;
     virtual void startCarSounds(RetailVehicle &) = 0;
-    // OG-136: Vehicle::setupSceneNode0x309a4d (pool node setup reached by
-    // SceneNodeManager::manage from Vehicle::WarmUp); unported, no default.
-    virtual void setupSceneNode(RetailVehicle &, int poolID, RetailActorScene &, int count, void **parameters) = 0;
 
     // ---- OG-142: step / _processAIFlags / CheckDestination / siren callees.
     // ISceneNode::setPosition (vt+0xb4) / setRotation (vt+0xac) of a host node
@@ -319,7 +344,16 @@ class RetailVehicle : public RetailLevelObject {
     bool isDead() override { return health <= 0; }
     // OG-136: Vehicle::WarmUp0x30a1c9 (LevelObject::WarmUp, then
     // SceneNodeManager::manage(s_nodePoolID[type], this, 19) when pooled) and
-    // the pool setup slot 0x08 it reaches (host, Vehicle::setupSceneNode0x309a4d).
+    // the pool setup slot 0x08 it reaches. OG-157: Vehicle::setupSceneNode
+    // 0x309a4d is native. It fills the node's 19 parameter words, which the
+    // unported grabSceneNode0x310499 copies into the vehicle:
+    //  0 the root record (host rootRecord), 1/2 the left/right door animators
+    //  (RetailActorSceneAnimator*, retained by the scene root's animator list),
+    //  3/4 door dummies, 5 skin, 6 interior, 7/8 car_texture / damage textures
+    //  (host handles), 9 the skin again (repair material node), 10 the shadow
+    //  node (now a global-root child), 11..14 wheels, 15 car_body-node, 16 the
+    //  smoke dummy and, when it is present, 17/18 the p_smoke_00 / p_fire_00
+    //  pool ids (minimum 5, CGameFactory) stored as integers.
     void warmUp() override;
     void setupSceneNode(int poolID, RetailActorScene &, int count, void **parameters) override;
     virtual void stop();                      // Vehicle::Stop0x309ead
@@ -431,6 +465,7 @@ class RetailVehicle : public RetailLevelObject {
         std::array<std::int32_t, 5> camera{};                       // 932..948
         float entryAnimationScale = 0, doorAnimationScale = 0;
         std::int32_t driverMetatype = -1, driverBehavior = -1;
+        std::string leftDoorAnimation, rightDoorAnimation; // init768 / init772 (record +132 / +172)
     };
     const Tuning &tuning() const { return tune; }
     // Original setDriver identity (Character) compared with the host player, and
@@ -441,8 +476,21 @@ class RetailVehicle : public RetailLevelObject {
     }
     const RetailLevelObject *driverObject() const { return driver; }
     void setHealth(std::int32_t value) { health = value; }
+    // OG-157 Load tail owners: loadExplosion0x309045's explosionAnimator (+952,
+    // the construction reference ~Vehicle drops) and explosionTimeline (+956);
+    // the CarSounds (+428) that Init*Sounds initialised and the Vehicle-side
+    // sound words (mode +448, parameters +432, the Init*Sounds RPM words) as
+    // the existing RetailVehicleSoundFeed.
+    const std::shared_ptr<RetailActorSceneAnimator> &explosionAnimatorObject() const { return explosionAnimator; }
+    const void *explosionTimelineObject() const { return explosionTimeline; }
+    RetailCarSounds *carSoundsObject() const { return carSounds.get(); }
+    const RetailVehicleSoundFeed &soundFeed() const { return sounds; }
+    RetailVehicleSoundFeed &soundFeed() { return sounds; }
+    std::optional<std::int32_t> soundMaximumRpmValue() const { return soundMaximumRpm; }
 
   private:
+    void loadExplosion(const char *name);       // loadExplosion0x309045
+    void initSounds(std::int32_t type);         // Init4CylNa/V6na/V6Turbo/V8Z06Sounds
     class CollisionReads;
     void shiftGears(std::uint32_t speed);       // _shiftGears0x311da9
     float adjustEnginePitch(std::uint32_t speed); // _adjustEnginePitch0x307bcd
@@ -514,4 +562,10 @@ class RetailVehicle : public RetailLevelObject {
     const RetailNpcPath *path = nullptr;
     RetailLevelObject *target140 = nullptr;
     float value780 = 0;
+    // OG-157 Load tail.
+    std::shared_ptr<RetailActorSceneAnimator> explosionAnimator; // +952
+    const void *explosionTimeline = nullptr;                     // +956
+    std::unique_ptr<RetailCarSounds> carSounds;                  // +428
+    RetailVehicleSoundFeed sounds;                               // +432..+488
+    std::optional<std::int32_t> soundMaximumRpm;                 // soundMaximumRpm, written by Init*Sounds only
 };
