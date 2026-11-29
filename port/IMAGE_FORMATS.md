@@ -152,9 +152,9 @@ separately verified bitmap conversion contract. No retail PCX is present in the
 supplied asset inventory; generated fixtures establish format coverage without
 claiming otherwise.
 
-Remaining original loader work includes WAL and DDS variants beyond the
-supported retail ATC family. Missing retail texture paths remain asset inventory
-findings rather than substituted images.
+WAL, DDS and BTEX routing is resolved in "Retail format inventory and original
+routing" below. Missing retail texture paths are classified in MISSING_ASSETS.md;
+none is replaced with a substitute image.
 
 ## P1-P6 source, tokens and rendered channels
 
@@ -243,3 +243,84 @@ The supplied ZIP contains no PBM/PGM/PPM files. Its98 images still decode, with
 the exact same111 missing texture paths and zero opened-image decode failures.
 Adding six temporary P1-P6 files under the three original suffixes raises the
 successful audit inventory to104 without changing those missing paths.
+
+## Retail format inventory and original routing
+
+`python -I port/asset_inventory.py <data>` classifies every file by its
+signature. The supplied ZIP has 1,148 game-data files. The image-relevant ones:
+
+| Extension | Signature | Files | Original path | Native |
+| --- | --- | ---: | --- | --- |
+| `.tga` | `DDS ` / `ATCA` | 74 | Native compressed texture, `loadATCTexture` | Decoded (ATC family) |
+| `.bmp` | `BM` | 22 | `CImageLoaderBMP` | Decoded |
+| `.png` | `\x89PNG` | 2 | `CImageLoaderPng` | Decoded (WIC) |
+
+No JPEG, PCX, PPM/PGM/PBM, PSD, WAL, BTEX or true-color TGA file is present.
+The other files are not image loader input: 359 BRES, 274 Ogg (25 empty),
+two CWS SWF (GameSWF handles their embedded bitmaps), one MP4 (Media
+Foundation), three TrueType fonts (`menu_font`), 17 `.bsprite` (atlases are the
+BMP/PNG files above), 257 `.glyph` text-cache files, and string, constant and
+script tables. A search of the native sources for the `.glyph` extension finds
+no consumer. The APK's 62 entries contain 21 PNGs, three menu `.bsprite` files
+and six Ogg files. The native game does not read the APK.
+
+All 74 DDS files use the same header: size 124, pixel-format size 32,
+pixel-format flags `0x5`, fourCC `ATCA`, header flags `0xa1007`, a single level
+and caps2 0. `ATC ` and `ATCI` are supported and tested with synthetic fixtures
+in `texture_png`. No retail file uses them.
+
+### Original texture routing
+
+`CTextureManager::loadTextureFromFile` (`0x2b7d30`) reads four bytes and then:
+
+1. If `strncmp(sig, "BTEX", 4)` or `strncmp(sig, "DDS", 3)` matches, it rewinds
+   and calls the driver's native texture creation (vtable +0x234, which is
+   `COpenGLESDriver::createDeviceDependentNativeTextureFromFile`, `0x2d0044`).
+   It then returns that result. There is no fallback to the image loaders. The
+   `CCommonGLTexture` file constructor (`0x2cf51c`) sends `DDS` to
+   `loadATCTexture` (`0x2ce4c4`). That function accepts only `ATCA`
+   (`0x8c93`), `ATCI` (`0x87ee`) and `ATC ` (`0x8c92`); any other fourCC prints
+   an error and leaves the texture invalid. `BTEX` followed by `PVR!` goes to
+   `loadPVRTexture` (`0x2ce634`).
+2. Otherwise it calls `createImageFromFile(IReadFile*)` (`0x2c0904`). That
+   function first offers the file to each loader whose
+   `isALoadableFileExtension` accepts the name. Only after that does it try
+   `isALoadableFileFormat` signatures. Loaders are tried in the order the
+   `CNullDriver` constructor registers them (`0x2c1b46..0x2c1ba2`): BMP, JPG,
+   TGA, PSD, PCX, PNG, PPM.
+
+Native `readTexture` now selects the ATC path on the same three-byte `DDS`
+prefix. A `DDSx` stream gets the ATC header error instead of falling through
+to TGA. `BTEX` is rejected explicitly because no PVRTC decoder is implemented
+and no retail file needs one. DXT/ETC fourCCs are rejected, as in the original.
+`texture_resolution_test` covers each of these cases.
+
+### WAL is not an original runtime format
+
+`createImageLoaderWAL` (`0x2bf2b8`) exists in the library, but no code calls it.
+The only two words holding its address are symbol-table entries. The
+constructor registers only the seven loaders above, and the game calls no
+`addExternalImageLoader`. A `.wal` file therefore matches no extension. In the
+format pass, `CImageLoaderWAL::isALoadableFileFormat` (`0x2bf2b4`) would return
+false even if the loader were registered. The native port therefore neither
+decodes WAL nor adds a WAL path. A Quake 2 miptex fixture is rejected in
+`texture_resolution_test`.
+
+For completeness, the unreachable `loadImage` (`0x2bf308`) reads the 100-byte
+miptex header. It checks file size against the mip0 offset and against
+`width*height`, then allocates an A1R5G5B5 `CImage`. Its static palette pointer
+(`0x4b65e4`, BSS) is assigned `DefaultPaletteQ2` only when it is already
+nonzero, so it stays null. `convert8BitTo16Bit` (`0x2b968c`) then returns
+without writing anything, and `CImage::initData` (`0x2bb11c`) does not clear
+the buffer. Even a registered loader would therefore have produced uninitialized
+pixels. That output cannot serve as a reference.
+
+### Remaining routing difference
+
+Native `readTexture` has no file name, so its dispatch is signature-only. The
+original's extension-first pass can hand a file to a loader whose signature
+check would reject it, for example a footerless `.tga`. It can also leave a
+signature-only format unrecognized. In the retail data, every `.tga` file is
+DDS (consumed in step 1), every `.bmp` is BMP and every `.png` is PNG, so this
+difference changes no retail decode. The audit still reports 98/98 images
+decoded and zero opened-image decode failures.

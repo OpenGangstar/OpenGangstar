@@ -17,9 +17,14 @@ def classify(header):
         b"OggS": "Ogg",
         b"\x89PNG": "PNG",
         b"RIFF": "RIFF",
+        b"8BPS": "PSD",
+        # Original loadTextureFromFile sends BTEX to loadPVRTexture (no native decoder).
+        b"BTEX": "BTEX/PVR",
     }
     if header[:4] in signatures:
         return signatures[header[:4]]
+    if header[:3] == b"\xff\xd8\xff":
+        return "JPEG"
     if header[4:8] == b"ftyp":
         return "ISO base media"
     if header[:3] in (b"FWS", b"CWS", b"ZWS"):

@@ -1,4 +1,5 @@
 #include "texture.h"
+#include "FileSystemBase.h"
 #include "IFileStream.h"
 #include "jpeg_decode.h"
 
@@ -696,8 +697,12 @@ Image readTexture(IFileStream& file, bool keepBitmapAlpha)
         return readPng(file);
     if (signature[0] == 0xff && signature[1] == 0xd8 && signature[2] == 0xff)
         return readJpeg(file);
-    if (std::memcmp(signature.data(), "DDS ", 4) == 0)
+    // Original loadTextureFromFile compares only three bytes before its ATC path.
+    if (std::memcmp(signature.data(), "DDS", 3) == 0)
         return readAtcTexture(file);
+    if (std::memcmp(signature.data(), "BTEX", 4) == 0)
+        throw std::runtime_error("BTEX textures use the original loadPVRTexture path, which is not "
+                                 "implemented natively; the supplied retail data contains none.");
     if (std::memcmp(signature.data(), "8BPS", 4) == 0)
         return readPsd(file);
     if (signature[0] == 'P' && signature[1] >= '1' && signature[1] <= '6')
@@ -711,4 +716,42 @@ Image readTexture(IFileStream& file, bool keepBitmapAlpha)
         }
     }
     return readTga(file);
+}
+
+std::string retailFileDirectory(std::string_view path)
+{
+    // Both separators are searched; the later one wins. The comparison with
+    // size - 1 is unsigned, so an empty path or a trailing separator yields ".".
+    const auto slash = path.find_last_of('/');
+    const auto backslash = path.find_last_of('\\');
+    const auto last = slash == std::string_view::npos ? backslash :
+        backslash == std::string_view::npos ? slash : std::max(slash, backslash);
+    if (last == std::string_view::npos || path.empty() || last >= path.size() - 1) return ".";
+    return std::string(path.substr(0, last));
+}
+
+std::string retailOpenPath(std::string_view path)
+{
+    if (path.size() >= 2 && path[0] == '.' && path[1] == '/') path.remove_prefix(2);
+    return std::string(path);
+}
+
+std::array<std::string, 2> retailBresImageOpenPaths(std::string_view bresPath, std::string_view imageName)
+{
+    return {retailOpenPath(retailFileDirectory(bresPath) + "/" + std::string(imageName)),
+            retailOpenPath(imageName)};
+}
+
+RetailImageOpen openRetailBresImage(FileSystemBase& assets, std::string_view bresPath, std::string_view imageName)
+{
+    RetailImageOpen result;
+    result.attempts = retailBresImageOpenPaths(bresPath, imageName);
+    for (size_t i = 0; i < result.attempts.size(); ++i) {
+        result.file.reset(assets.openResource(result.attempts[i].c_str()));
+        if (result.file) {
+            result.attempt = i;
+            break;
+        }
+    }
+    return result;
 }

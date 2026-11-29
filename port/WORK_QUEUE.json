@@ -38,17 +38,18 @@
       "slot": 3,
       "agent": "claude-worker-3",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-104",
-      "status": "IN_PROGRESS",
-      "baseline": "ed0857b+wch-source-cache"
+      "assignment": null,
+      "status": "AVAILABLE",
+      "baseline": "ed0857b+wch-source-cache",
+      "last_assignment": "OG-104"
     },
     {
       "slot": 4,
       "agent": "claude-worker-4",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": null,
-      "status": "AVAILABLE",
-      "baseline": "ed0857b+wch-source-cache",
+      "assignment": "OG-114",
+      "status": "IN_PROGRESS",
+      "baseline": "6d60dbd",
       "last_assignment": "OG-105"
     }
   ],
@@ -4623,12 +4624,17 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "ed0857b+wch-source-cache",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Retail audit before/after counts",
         "Decoder tests",
         "x64 build, full CTest"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-104/OG-104.patch",
+        "review": "Orchestrator 2026-11-29: CMake append conflict with OG-103 resolved; root Release+Debug 57/57, 0 warnings; root audit reproduced 560/730 records, 111 absent, 98/98 decoded (exit1 = data gap); independent ZIP/APK scan: 13 stem matches are .bdae meshes except props_00.tga, never substituted.",
+        "conclusion": "All 111 referenced images absent from retail data; original leaves texture null and disables stage; WAL never registered by original."
+      }
     },
     {
       "id": "OG-105",
@@ -4911,8 +4917,8 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "6d60dbd",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5427,6 +5433,35 @@
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
+      ]
+    },
+    {
+      "id": "OG-133",
+      "description": "Production texture loading: original BRES-relative open order and decode-failure handling in the renderer; CImageFileList record flag.",
+      "scope": "vulkan.cpp texture loads call openRetailBresImage with owning BRES path; decode errors log 'Could not load texture' equivalent and leave null texture/disabled stage as original instead of aborting; city_assets image-record word+12 any nonzero => animated CImageFileList (implement or explicit checked rejection with evidence). No startup behavior change for current retail data except where original differs.",
+      "symbols": [
+        "CResFileManager::updateExternalResources 0x2adb90",
+        "setTexture(null) glDisable 0x2c6ecc",
+        "CImageFileList"
+      ],
+      "resources": [
+        "port/vulkan.cpp",
+        "port/city_assets.cpp",
+        "port/city_assets.h",
+        "port/tests/texture_resolution.cpp"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-104"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE",
+      "validation": [
+        "Unit test with corrupt image file",
+        "x64 Release+Debug full CTest",
+        "Vulkan opening smoke test with fresh save dir"
       ]
     }
   ],

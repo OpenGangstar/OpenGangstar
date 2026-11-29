@@ -602,10 +602,14 @@ try {
     const std::filesystem::path root(argv[1]);
     ResourceFileSystem assets(root);
     std::vector<std::string> paths, textures, audio, text, constants, spritePaths;
+    // Exact-case relative names. The original Android fopen receives exact strings;
+    // native Windows opens are case-insensitive, so case-only matches are audited.
+    std::set<std::string> resourceFiles;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
         if (!entry.is_regular_file()) continue;
         const auto extension = entry.path().extension();
         const auto path = entry.path().lexically_relative(root).generic_string();
+        resourceFiles.insert(path);
         if (extension == L".bdae") paths.push_back(path);
         if (extension == L".bmp" || extension == L".tga" || extension == L".psd" || extension == L".png" ||
             extension == L".dds" || extension == L".jpg" || extension == L".jpeg" || extension == L".pcx" ||
@@ -781,6 +785,9 @@ try {
     size_t auxiliaryUvMeshes = 0, auxiliaryUvCount = 0;
     size_t secondaryColorMeshes = 0, secondaryColorCount = 0;
     std::map<std::string, SceneIndex> scenes;
+    // Original CResFileManager image loading order (retailBresImageOpenPaths).
+    size_t originalImageRecords = 0, originalFirstAttempt = 0, originalSecondAttempt = 0, originalCaseOnly = 0;
+    std::map<std::string, std::pair<std::array<std::string, 2>, std::set<std::string>>> originalAbsent;
     for (const auto& path : paths) {
         try {
             validateBresContainer(assets, path);
@@ -838,6 +845,22 @@ try {
                 billboardNodes += node.property("billboard") == "1";
                 lodNodes += node.property("lod").has_value();
             }
+            for (const auto& image : scene.images) {
+                if (image.empty()) continue;
+                ++originalImageRecords;
+                const auto opened = openRetailBresImage(assets, path, image);
+                if (!opened.file) {
+                    auto& absent = originalAbsent[image];
+                    absent.first = opened.attempts;
+                    absent.second.insert(path);
+                    continue;
+                }
+                ++(opened.attempt == 0 ? originalFirstAttempt : originalSecondAttempt);
+                if (!resourceFiles.count(opened.attempts[opened.attempt])) {
+                    ++originalCaseOnly;
+                    std::cerr << "Image opened only case-insensitively: " << path << " -> " << image << '\n';
+                }
+            }
             scenes.emplace(resourceKey(path), indexScene(scene));
         } catch (const std::exception& error) {
             std::cerr << "Scene: " << path << " (" << error.what() << ")\n";
@@ -860,6 +883,33 @@ try {
     std::cout << authoredNormals << " authored vertex normals decoded across " << meshesWithNormals << " meshes\n";
     std::cout << nodesWithProperties << " BRES nodes with user properties, " << billboardNodes
               << " billboards and " << lodNodes << " LOD-tagged nodes\n";
+    {
+        // Diagnostic only: a same-stem file is never substituted by the original loader.
+        std::map<std::string, std::vector<std::string>> stems;
+        for (const auto& texture : textures)
+            stems[resourceKey(std::filesystem::path(texture).replace_extension().generic_string())].push_back(texture);
+        size_t absentRecords = 0, sameStem = 0;
+        for (const auto& [image, absent] : originalAbsent) {
+            absentRecords += absent.second.size();
+            std::cerr << "Original texture load failure: " << image << " (fopen '" << absent.first[0]
+                      << "' then '" << absent.first[1] << "'; texture stays null, stage disabled; referenced by";
+            for (const auto& source : absent.second) std::cerr << ' ' << source;
+            const auto stem = stems.find(resourceKey(std::filesystem::path(image).replace_extension().generic_string()));
+            if (stem != stems.end()) {
+                ++sameStem;
+                std::cerr << "; not substituted by same-stem";
+                for (const auto& other : stem->second) std::cerr << ' ' << other;
+            }
+            std::cerr << ")\n";
+        }
+        std::cout << originalImageRecords - absentRecords << '/' << originalImageRecords
+                  << " BRES image records open under the original path order (" << originalFirstAttempt
+                  << " BRES-directory attempts, " << originalSecondAttempt << " plain-name attempts, "
+                  << originalCaseOnly << " only case-insensitively)\n";
+        std::cout << originalAbsent.size() << " distinct image names absent after both original attempts across "
+                  << absentRecords << " records (" << sameStem
+                  << " with a same-stem texture of another extension, never substituted)\n";
+    }
     std::set<std::string> referencedTextures;
     for (const auto& [path, scene] : scenes) {
         referencedTextures.insert(scene.materialTextures.begin(), scene.materialTextures.end());
@@ -916,6 +966,7 @@ try {
     std::cout << constantTables << '/' << constants.size() << " constant tables decoded, " << constantEntries
               << " entries including " << constantStrings << " strings\n";
     return scenes.size() == paths.size() && unsupportedMaterials == 0 && referencesOk && districtsOk && audioOk && soundIndexOk && radioOk && textOk &&
+           originalAbsent.empty() && originalCaseOnly == 0 &&
            constantTables == constants.size() && spriteSheets == spritePaths.size() &&
            absentReferences == 0 && rejectedReferences == 0 && decodedListed == listedTextures.size() ? 0 : 1;
 } catch (const std::exception& error) {

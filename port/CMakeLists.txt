@@ -543,3 +543,13 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_scene_pool COMMAND retail_scene_pool_test)
 endif()
+
+# OG-104 original BRES image path resolution.
+if(BUILD_TESTING)
+    add_executable(texture_resolution_test tests/texture_resolution.cpp)
+    target_link_libraries(texture_resolution_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(texture_resolution_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME texture_resolution COMMAND texture_resolution_test)
+endif()
