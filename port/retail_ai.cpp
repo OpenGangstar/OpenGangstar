@@ -1007,9 +1007,9 @@ void RetailAiNpcBinding::goToVehicle(RetailAiObject vehicle, bool a, bool b, boo
     npc.goToVehicle(host.npcVehicle(vehicle), a, b, c, d);
 }
 void RetailAiNpcBinding::clearOnAlert() { retailNpcClearOnAlert(*this); }
-void RetailAiNpcBinding::freeze() { host.freeze(npc); }
-void RetailAiNpcBinding::flee(const RetailAiPoint &p) { host.flee(npc, p); }
-void RetailAiNpcBinding::goToIdle() { host.goToIdle(npc); }
+void RetailAiNpcBinding::freeze() { retailNpcFreeze(host.combat(npc)); }
+void RetailAiNpcBinding::flee(const RetailAiPoint &p) { retailNpcFlee(host.combat(npc), p); }
+void RetailAiNpcBinding::goToIdle() { npc.goToIdle(); } // Character::goToIdle0x2f1cfd (OG-111)
 bool RetailAiNpcBinding::canSeeLevelObject(RetailAiObject o, RetailAiPoint &p) { return host.canSeeLevelObject(npc, o, p); }
 void RetailAiNpcBinding::setRotation(const std::array<float, 4> &q) { npc.setRotation(q); }
 std::int32_t RetailAiNpcBinding::weaponType()
@@ -1031,8 +1031,8 @@ bool RetailAiNpcBinding::sceneVisible() { return host.sceneVisible(npc); }
 void RetailAiNpcBinding::show() { host.show(npc); }
 void RetailAiNpcBinding::getOutOfVehicle(bool a, bool b) { host.getOutOfVehicle(npc, a, b); }
 void RetailAiNpcBinding::setAttackState452(bool v) { npc.setAttackState452(v); }
-void RetailAiNpcBinding::equipWeapon(bool a, bool b) { host.equipWeapon(npc, a, b); }
-void RetailAiNpcBinding::acquireTarget() { host.acquireTarget(npc); }
+void RetailAiNpcBinding::equipWeapon(bool a, bool b) { retailNpcEquipWeapon(host.combat(npc), a, b); }
+void RetailAiNpcBinding::acquireTarget() { retailNpcAcquireTarget(host.combat(npc)); }
 void RetailAiNpcBinding::raiseNpcEvent(std::int32_t state) { host.raiseNpcEvent(state, npc); }
 
 void RetailAiNpcBinding::storeDetectTarget(RetailAiObject o)
@@ -1043,7 +1043,7 @@ void RetailAiNpcBinding::storeDetectTarget(RetailAiObject o)
 bool RetailAiNpcBinding::hasSceneNode() { return npc.sceneNode() != nullptr; }
 float RetailAiNpcBinding::searchRadiusSquared() { return npc.searchRadiusSquaredValue(); }
 RetailAiPoint RetailAiNpcBinding::front() { return npc.getFront(); }
-void RetailAiNpcBinding::arrest() { host.arrest(npc); }
+void RetailAiNpcBinding::arrest() { retailNpcArrest(host.combat(npc)); }
 
 RetailAiBoundNpcHost::RetailAiBoundNpcHost(RetailAiManager &manager, RetailAiGlobals &globals,
                                            RetailAiCombatSfxHost &sounds, RetailAiDetectHost &detect)
@@ -1098,3 +1098,11 @@ void RetailAiVehicleBinding::driveToLocation(const RetailAiPoint &point, bool fl
 void RetailAiVehicleBinding::flee(const RetailAiPoint &point) { vehicle.flee(point); }
 void RetailAiVehicleBinding::clearOnAlert() { vehicle.clearOnAlert(); }
 void RetailAiVehicleBinding::stopSiren() { vehicle.stopSiren(); }
+
+bool RetailAiBoundNpcHost::attackCurrentTarget(RetailNpc &npc) { return retailNpcAttackCurrentTarget(combat(npc)); }
+bool RetailAiBoundNpcHost::isTargetInRange(RetailNpc &npc, float range, float cone) {
+    return retailCharacterIsTargetInRange(combat(npc).characterContext(), range, cone);
+}
+void RetailAiBoundNpcHost::switchAnimation(RetailNpc &npc) { retailCharacterSwitchAnimation(combat(npc).characterContext()); }
+void RetailAiBoundNpcHost::goToCombatIdle(RetailNpc &npc) { retailCharacterGoToCombatIdle(combat(npc).characterContext()); }
+void RetailAiBoundNpcHost::die(RetailNpc &npc, bool animate) { retailNpcDie(combat(npc), animate); }

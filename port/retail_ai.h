@@ -432,24 +432,22 @@ class RetailAiDetectHost {
 void retailNpcDetect(RetailAiDetectNpc &, RetailAiDetectHost &); // NPC::_detect0x2ff181
 
 // ---- Binding of the canonical RetailNpc (OG-112) as the controllers drive it.
-// Unported NPC / Character / LevelObject operations stay required.
+// equipWeapon, acquireTarget, freeze, flee and _arrest run the OG-143 ports
+// over the NPC's combat context; goToIdle is RetailCharacter::goToIdle (OG-111).
+// The remaining unported NPC / Character / LevelObject operations stay required.
 class RetailAiNpcBindingHost {
   public:
     virtual ~RetailAiNpcBindingHost() = default;
     // The Vehicle a LevelObject identity designates, as the NPC's vehicle (OG-108).
     virtual std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailAiObject) = 0;
-    virtual void equipWeapon(RetailNpc &, bool, bool) = 0;                     // NPC::equipWeapon0x2fe269
-    virtual void acquireTarget(RetailNpc &) = 0;                               // NPC::acquireTarget0x2fd839
-    virtual void freeze(RetailNpc &) = 0;                                      // NPC::freeze0x2fe999
-    virtual void flee(RetailNpc &, const RetailAiPoint &) = 0;                 // NPC::flee0x2fea79
-    virtual void goToIdle(RetailNpc &) = 0;                                    // Character::goToIdle0x2f1cfd
+    // The NPC's combat context (its RetailNpcCombatBinding and the world, OG-143).
+    virtual RetailNpcCombatContext combat(RetailNpc &) = 0;
     virtual bool canSeeLevelObject(RetailNpc &, RetailAiObject, RetailAiPoint &) = 0; // 0x317381
     virtual RetailAiPoint nextRandomPos(RetailNpc &, std::int32_t, std::int32_t, const RetailAiPoint &) = 0; // 0x31cf75
     virtual bool sceneVisible(RetailNpc &) = 0;                                // sceneNode->isVisible
     virtual void show(RetailNpc &) = 0;                                        // Character::show0x2f4659
     virtual void getOutOfVehicle(RetailNpc &, bool, bool) = 0;                 // Character::getOutOfVehicle0x2f4ead
     virtual void raiseNpcEvent(std::int32_t state, RetailNpc &) = 0;           // EvNPC(state, npc)
-    virtual void arrest(RetailNpc &) = 0;                                      // NPC::_arrest0x2fd6c1
 };
 
 class RetailAiNpcBinding final : public RetailAiNpc,
@@ -521,16 +519,25 @@ class RetailAiNpcBinding final : public RetailAiNpc,
 
 // RetailNpcHost with its OG-113 AI methods bound: _detect 0x2ff181,
 // attackTarget(LevelObject*) 0x2fe339, triggerCombatSFX 0x2fe615 and
-// AIManager::removeAI(NPC*) 0x3407e5. NPC::attackTarget() 0x2ff5d1 remains required.
+// AIManager::removeAI(NPC*) 0x3407e5; and its OG-143 combat methods bound:
+// NPC::attackTarget() 0x2ff5d1, isTargetInRange 0x2f3d41, switchAnimation
+// 0x2f6af1, goToCombatIdle 0x2f2581 and NPC::die 0x2ff01d.
 class RetailAiBoundNpcHost : public RetailNpcHost {
   public:
     RetailAiBoundNpcHost(RetailAiManager &, RetailAiGlobals &, RetailAiCombatSfxHost &, RetailAiDetectHost &);
     // The controller-facing binding of an NPC (owned by the world).
     virtual RetailAiNpcBinding &aiBinding(RetailNpc &) = 0;
+    // The NPC's combat context (its RetailNpcCombatBinding and the world).
+    virtual RetailNpcCombatContext combat(RetailNpc &) = 0;
     void detect(RetailNpc &) final;
     void attackTarget(RetailNpc &, const std::shared_ptr<RetailTargetEntity> &) final;
     void triggerCombatSFX(std::int32_t type) final;
     void removeAI(RetailNpc &) final;
+    bool attackCurrentTarget(RetailNpc &) final;                 // 0x2ff5d1
+    bool isTargetInRange(RetailNpc &, float range, float cone) final; // 0x2f3d41
+    void switchAnimation(RetailNpc &) final;                     // 0x2f6af1
+    void goToCombatIdle(RetailNpc &) final;                      // 0x2f2581
+    void die(RetailNpc &, bool animate) final;                   // 0x2ff01d
 
   private:
     RetailAiManager &aiManager;

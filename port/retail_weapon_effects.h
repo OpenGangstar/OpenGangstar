@@ -1,0 +1,219 @@
+#pragma once
+
+// Weapon effects (OG-143): Rocket.cpp (Rocket(int) 0x32fd91, launch 0x330015,
+// Update 0x32fde9, explode 0x32fbd5), Explosion.cpp (drawExplosion 0x32f8c1's
+// body, applyExplosionDamage 0x32f769) and BulletTraceManager.cpp
+// (BulletTraceManager() 0x2f0f89 state, PlayBulletTrace 0x2f083d, OnAnimate
+// 0x2f064d, render 0x2f09c5) of libsanangeles.so. The rocket body is a real
+// Box2D body in the native b2World. Scene, sound, PhysicAttributes and object
+// operations are required interfaces naming their original addresses; none
+// has a default. See COMBAT.md.
+
+#include "retail_actor_heading.h"
+#include "retail_physics.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <stdexcept>
+#include <vector>
+
+class RetailLevelObject;
+using RetailEffectPoint = std::array<float, 3>;
+using RetailEffectObject = RetailLevelObject *; // LevelObject identity (NULL allowed)
+
+class RetailWeaponEffectError : public std::logic_error {
+  public:
+    using std::logic_error::logic_error;
+};
+
+// ---- Explosion ------------------------------------------------------------
+
+// Explosion::s_explosion and s_cameraShakeTimer (ONE per application).
+struct RetailExplosionGlobals {
+    void *explosion = nullptr;     // s_explosion (loadExplosion's scene)
+    float cameraShakeTimer = 0.f;  // s_cameraShakeTimer
+};
+
+class RetailExplosionHost {
+  public:
+    virtual ~RetailExplosionHost() = default;
+    // b2World::Query(bounds, shapes, 100) over PhysicAttributes::s_world: for
+    // each returned shape in order, the owner LevelObject of its body's
+    // PhysicsBodyData, or NULL for no data / no owner.
+    virtual std::vector<RetailEffectObject> queryOwners(float lowerX, float lowerY, float upperX, float upperY) = 0;
+    virtual RetailEffectPoint objectPosition(RetailEffectObject) = 0;       // vt+0x30 GetPosition
+    virtual void objectApplyDamage(RetailEffectObject, std::int32_t amount, RetailEffectObject source,
+                                   bool flag) = 0;                          // vt+0x84 applyDamage
+    virtual std::int32_t objectCategory(RetailEffectObject) = 0;            // LevelObject::s_type[objectType]
+    virtual std::uint32_t objectFlags240(RetailEffectObject) = 0;           // Character+236
+    virtual std::int32_t objectHealth(RetailEffectObject) = 0;              // vt+0x50 getHealth
+    virtual std::uint32_t &objectFlags4(RetailEffectObject) = 0;            // LevelObject+4
+    virtual void *objectSceneNode(RetailEffectObject) = 0;                  // LevelObject+16
+    virtual void *objectShadowNode(RetailEffectObject) = 0;                 // Character+176
+    virtual bool objectIsPlayer(RetailEffectObject) = 0;                    // Character::isPlayer0x2f1999
+    virtual RetailEffectObject lockTarget() = 0;                            // Lock::getInstance()->target
+    virtual void lockClearTarget() = 0;                                     // Lock::setTarget(0)
+    virtual void setNodeVisible(void *node, bool) = 0;
+    // ---- drawExplosion: loadExplosion0x32f... (constructScene of
+    // "./p_explosion_00.bdae", material setup, hidden under the root) stays a
+    // required producer; it records its node in RetailExplosionGlobals.
+    virtual void loadExplosion(RetailExplosionGlobals &) = 0;
+    virtual void setNodePosition(void *node, const RetailEffectPoint &) = 0;
+    virtual void updateNodeAbsolutePosition(void *node, bool) = 0;
+    virtual void setMaterialFlag(void *node, std::uint32_t flag, bool value) = 0; // GS3DStuff::SetMaterialFlag
+    // First animator's getTimelineCtrl(); when present: setLoop(false),
+    // jumpTo(startTime), callback = ExplosionAnimCallback, callbackData = node.
+    virtual bool restartExplosionTimeline(void *node) = 0;
+};
+
+// Production queryOwners: the real b2World::Query over the AABB (at most 100
+// shapes, in Box2D's order); each shape's body user data is the native
+// RetailPhysicsBodyData, whose owner identity `owner` maps to its LevelObject
+// (NULL data or NULL owner give NULL, which applyExplosionDamage skips).
+std::vector<RetailEffectObject> retailExplosionQueryOwners(
+    b2World &, float lowerX, float lowerY, float upperX, float upperY,
+    const std::function<RetailEffectObject(const RetailPhysicsOwnerState &)> &owner);
+
+// Explosion::drawExplosion(position, scale): the scale is unused.
+void retailDrawExplosion(RetailExplosionGlobals &, RetailExplosionHost &, const RetailEffectPoint &position);
+// Explosion::applyExplosionDamage0x32f769 (static).
+void retailApplyExplosionDamage(RetailExplosionHost &, RetailEffectObject source, const RetailEffectPoint &position,
+                                float radius, std::int32_t damage);
+
+// ---- Rocket ---------------------------------------------------------------
+
+// The Structs::Rocket (Read 0x315355, RetailRocketRecord) words that
+// Rocket::Load0x32fb19 copies into Rocket+64..+84.
+struct RetailRocketRecord;
+struct RetailRocketValues {
+    static RetailRocketValues fromRecord(const RetailRocketRecord &); // Load's copy order
+    std::int32_t damage = 0;          // record +76 -> Rocket+64
+    std::int32_t radius = 0;          // record +80 -> Rocket+68 (explosion radius)
+    std::int32_t speed = 0;           // record +92 -> Rocket+72
+    std::int32_t bodyRadius = 0;      // record +84 -> Rocket+76
+    std::int32_t explosionScale = 0;  // record +72 -> Rocket+80
+    std::int32_t launchDuration = 0;  // record +88 -> Rocket+84
+};
+
+// The Rocket LevelObject, its scene node, PhysicAttributes and owner.
+class RetailRocketHost {
+  public:
+    virtual ~RetailRocketHost() = default;
+    virtual RetailEffectObject rocketObject() = 0;               // this Rocket as LevelObject
+    virtual RetailEffectPoint rocketPosition() = 0;              // vt+0x30 LevelObject::GetPosition0x31684d
+    virtual void rocketSetPosition(const RetailEffectPoint &) = 0; // vt+0x40 LevelObject::SetPosition
+    virtual RetailEffectPoint rocketRight() = 0;                 // vt+0x38 LevelObject::GetRight0x317855
+    virtual std::uint32_t &rocketFlags4() = 0;                   // LevelObject+4
+    // sceneNode (+16): absolute transformation copy, root addChild, then
+    // setRelativeTransformation(copy) (launch keeps the world placement).
+    virtual void reparentToRootKeepingTransform() = 0;
+    virtual void setRotation(const RetailActorHeadingQuaternion &) = 0; // sceneNode setRotation
+    virtual void updateAbsolutePosition(bool) = 0;
+    virtual void setVisible(bool) = 0;
+    // PhysicAttributes (+24).
+    virtual void copyOwnerPhysicInfo() = 0;          // SetPhysicInfo(*owner->+24->info, 0)
+    virtual std::int32_t physicsIndex() = 0;         // PhysicAttributes::getIndex
+    virtual void setIsOnGround(std::int32_t slot, bool) = 0; // PhysicAttributes::SetIsOnGround
+    virtual float groundHeight(const RetailEffectPoint &) = 0; // PhysicAttributes::GetHeight0x31ff49(p, 0, false)
+    // `new PhysicsBodyData(this, GS3DStuff::FindAMesh(sceneNode))`: the record
+    // the host owns for the body (RetailPhysicsBodyData), stored as user data.
+    virtual RetailPhysicsBodyData *rocketBodyData() = 0;
+    virtual void gomAdd() = 0;                       // GameObjectManager::Add(this, 0)
+    virtual void ownerRocketLaunched() = 0;          // Character::onRocketLaunched(owner)
+    virtual void playSound(std::int32_t id) = 0;     // SoundManager playEx bracketed by +140
+};
+
+class RetailRocket {
+  public:
+    // Rocket(int)0x32fd91: body/weapon NULL, owner GetPlayer, +88 0, +92 and
+    // launched false, then Explosion::loadExplosion. The record is Load's copy.
+    RetailRocket(b2World &, RetailRocketHost &, RetailExplosionGlobals &, RetailExplosionHost &, RetailRocketValues);
+    // ~Rocket D2 0x32fd15: user data released, DestroyBody, PhysicAttributes
+    // (host-owned), then onRocketLaunched when still launched.
+    ~RetailRocket();
+    RetailRocket(const RetailRocket &) = delete;
+    RetailRocket &operator=(const RetailRocket &) = delete;
+
+    void launch(RetailEffectPoint direction);   // 0x330015
+    void update(std::int32_t elapsed);          // vt+0x6c 0x32fde9
+    void explode(bool drawEffect);              // 0x32fbd5
+
+    b2Body *body() const { return rocketBody; }
+    bool launched() const { return isLaunched; }
+    bool explodedPending() const { return exploded92; }
+    std::int32_t launchTimer() const { return timer88; }
+    const RetailEffectPoint &direction() const { return direction96; }
+    const RetailEffectPoint &launchPosition() const { return start108; }
+    const RetailRocketValues &record() const { return values; }
+
+  private:
+    b2World &world;
+    RetailRocketHost &host;
+    RetailExplosionGlobals &explosion;
+    RetailExplosionHost &explosionHost;
+    RetailRocketValues values;
+    b2Body *rocketBody = nullptr;   // +52
+    std::int32_t timer88 = 0;       // +88
+    bool exploded92 = false;        // +92
+    bool isLaunched = false;        // +93
+    RetailEffectPoint direction96{}, start108{};
+};
+
+// ---- BulletTraceManager ----------------------------------------------------
+
+struct RetailBulletTrace {
+    RetailEffectPoint start{}, target{}, impactNormal{}; // record +0 / +12 / +24
+    bool showImpact = false;                              // +36
+    float current = 0.f, progress = 0.f, rate = 0.f;      // +40 / +44 / +48
+};
+struct RetailBulletTraceVertex { // S3DVertex: position, normal, SColor, (u, v)
+    RetailEffectPoint position{}, normal{};
+    std::uint32_t color = 0;     // ARGB
+    float u = 0.f, v = 0.f;
+};
+
+class RetailBulletTraceHost {
+  public:
+    virtual ~RetailBulletTraceHost() = default;
+    virtual std::int32_t traceRand48() = 0;       // lrand48
+    // Impact node i ("./beretta_flash.bdae" scenes the ctor builds).
+    virtual void impactSetVisible(std::size_t i, bool) = 0;
+    virtual void impactSetPosition(std::size_t i, const RetailEffectPoint &) = 0;
+    virtual void impactSetRotation(std::size_t i, const RetailActorHeadingQuaternion &) = 0;
+    virtual void impactUpdateAbsolutePosition(std::size_t i, bool) = 0;
+    // First animator's getTimelineCtrl(); when present: setLoop(false),
+    // jumpTo(startTime), callback = WepaonAnimCallback, callbackData = node.
+    virtual bool impactRestartTimeline(std::size_t i) = 0;
+    // render: active camera absolute position, setMaterial(material),
+    // setTransform(ETS_WORLD, identity), then drawVertexPrimitiveList(vertices,
+    // indices, 0, vertexCount, primitiveCount, EVT_STANDARD, EPT_TRIANGLES, EIT_16BIT, 0).
+    virtual RetailEffectPoint cameraAbsolutePosition() = 0;
+    virtual void setMaterialAndIdentity() = 0;
+    virtual void drawTriangles(const std::array<RetailBulletTraceVertex, 24> &, const std::array<std::uint16_t, 24> &,
+                               std::uint32_t vertexCount, std::uint32_t primitiveCount) = 0;
+};
+
+class RetailBulletTraceManager {
+  public:
+    // BulletTraceManager()0x2f0f89 state: activeTraces 0, indices 0..23,
+    // vertex colours 0xffaaaaaa (gray) / 0xff007777 (every third, green).
+    // The material and the eight impact scenes are the host's.
+    explicit RetailBulletTraceManager(RetailBulletTraceHost &);
+    void playBulletTrace(const RetailEffectPoint &start, const RetailEffectPoint &target, bool flag,
+                         const RetailEffectPoint &impact); // 0x2f083d
+    void onAnimate();                                       // 0x2f064d (the time argument is unused)
+    void render();                                          // 0x2f09c5
+    bool onRegisterSceneNode() const { return activeTraces > 0; } // 0x2f035d registers when active
+
+    std::int32_t active() const { return activeTraces; }
+    const std::array<RetailBulletTrace, 8> &traces() const { return records; }
+    const std::array<RetailBulletTraceVertex, 24> &vertices() const { return vertexArray; }
+
+  private:
+    RetailBulletTraceHost &host;
+    std::array<RetailBulletTrace, 8> records{};
+    std::int32_t activeTraces = 0;
+    std::array<std::uint16_t, 24> indices{};
+    std::array<RetailBulletTraceVertex, 24> vertexArray{};
+};

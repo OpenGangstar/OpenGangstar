@@ -5853,7 +5853,13 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-143/OG-143.patch (base 835f6b4)",
+        "review": "Orchestrator 2026-11-30: retail_ai.cpp and CMake additive conflicts with OG-142 resolved (both kept); root Release+Debug 93/93, 0 warnings/errors; smoke exit0.",
+        "evidence": "5458 original executions (5251 Character/NPC incl 72 multi-frame fights; 207 weapon effects) vs unicorn; mutation 560 failures; NULL-page guard.",
+        "limitations": "canSeeLevelObject 0x317381; Weapon isReady/shoot/shootProjectile/reloadRocket/sounds; Rocket Load/scene; loadExplosion; CastRay, Item::drop, getAttackableTarget, createWeapon; Character vehicle transitions; isHostileTo/notifyTargeted/Player shoot host-bound; private Box2D fields compared against recorded values; 12 zero/negative-radius rockets Release-only; NaN canonicalized; no production construction."
+      }
     },
     {
       "id": "OG-144",
@@ -5893,11 +5899,9 @@
         "OG-136",
         "OG-143"
       ],
-      "blockers": [
-        "retail_character.*/retail_npc.* reserved by OG-143 until it merges."
-      ],
-      "baseline": null,
-      "status": "BLOCKED"
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-146",

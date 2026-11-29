@@ -2,6 +2,9 @@
 
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
+#include "retail_scene.h"
+
+#include <cmath>
 
 #include <stdexcept>
 
@@ -613,4 +616,644 @@ void RetailCharacter::hitByCar(std::int32_t direction, float speed, RetailLevelO
             die(false);
         setNpcHitByCar(true);
     }
+}
+
+// ===========================================================================
+// Character combat (OG-143). Original float operation order is kept: vector
+// sums are per component, dot products are (x*x' + y*y') + z*z', normalize is
+// the original vector normalize (retailSceneNormalizeVector).
+// ===========================================================================
+namespace {
+using CPoint = RetailCombatPoint;
+using CCtx = RetailCharacterCombatContext;
+
+CPoint sub(const CPoint &a, const CPoint &b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+CPoint add(const CPoint &a, const CPoint &b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+CPoint mul(const CPoint &a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+float dot3(const CPoint &a, const CPoint &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+float length3(const CPoint &a) { return std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
+
+std::int32_t fist(CCtx c, std::int32_t index) {
+    // s_fistsCombatSequence[index]: the original reads out of bounds for any
+    // other index; the native port rejects it.
+    if (index < 0 || index >= 7)
+        throw RetailCombatError("s_fistsCombatSequence index out of range (original out-of-bounds read).");
+    return c.globals.fistsCombatSequence[static_cast<std::size_t>(index)];
+}
+
+RetailCombatObject requireTarget(CCtx c) {
+    RetailCombatObject t = c.self.combatTarget();
+    if (!t)
+        throw RetailCombatError("Character combat target is NULL (original NULL dereference).");
+    return t;
+}
+
+bool objectIsDown(CCtx c, RetailCombatObject o) { // Character::isDown0x2f1581 on another Character
+    const std::int32_t a = c.host.objectAnimation(o);
+    return a == -1 || a == 162;
+}
+bool objectIsDying(CCtx c, RetailCombatObject o) { // Character::isDying0x2f15a1
+    const std::int32_t a = c.host.objectAnimation(o);
+    return a == 86 || a == 175;
+}
+bool isCurrent(CCtx c, std::int32_t id) { return c.self.combatAnimation() == id; } // 0x2f156d
+
+// The shared victim test of kick0x2f6fb9 / punch0x2f710d.
+bool victimHittable(CCtx c, RetailCombatObject victim) {
+    return !objectIsDying(c, victim) && c.host.objectAnimation(victim) != 164 && !c.host.objectIsDead(victim) &&
+           (!objectIsDown(c, victim) || static_cast<std::uint32_t>(c.self.combatAnimation() - 90) <= 1u);
+}
+
+void nextPunch(CCtx c) { // 0x2f1635
+    if (++c.self.combatPunchIndex() > 4)
+        c.self.combatPunchIndex() = 1;
+}
+void nextKick(CCtx c) { // 0x2f1649
+    if (++c.self.combatKickIndex() > 6)
+        c.self.combatKickIndex() = 5;
+}
+} // namespace
+
+RetailCombatWeapon &RetailCharacterCombat::combatWeapon() {
+    RetailCombatWeapon *w = combatWeaponOrNull();
+    if (!w)
+        throw RetailCombatError("Character getWeapon() is NULL (original NULL dereference).");
+    return *w;
+}
+
+bool RetailCombatWeapon::isGun() {
+    const std::int32_t t = weaponType();
+    return (t >= 1 && t <= 6) || t == 8;
+}
+
+bool retailCharacterIsFacingTarget(CCtx c, RetailCombatObject object) {
+    const float threshold = c.host.objectCategory(object) == 3 ? 0.95f : 0.99f;
+    CPoint direction = sub(c.host.objectPosition(object), c.self.combatPosition());
+    direction[2] = 0.f;
+    direction = retailSceneNormalizeVector(direction);
+    CPoint front = c.self.combatFront();
+    front[2] = 0.f;
+    front = retailSceneNormalizeVector(front);
+    return dot3(front, direction) > threshold;
+}
+
+bool retailCharacterTurnTowardTarget(CCtx c, RetailCombatObject object, float step) {
+    const CPoint direction = retailSceneNormalizeVector(sub(c.self.combatPosition(), c.host.objectPosition(object)));
+    const CPoint right = c.self.combatRight();
+    const float d = dot3(right, direction);
+    const float sign = d > 0.f ? 1.f : -1.f;
+    // turnSceneNode: rotation * quaternion(0, 0, sign * step * -radiansPerDegree).
+    const auto rotation = c.self.combatRotation();
+    c.self.combatSetRotation(
+        retailActorQuaternionMultiply(rotation, retailSceneYawQuaternion((sign * step) * -0.017453292519943295f)));
+    return d < 0.01f && d > -0.01f;
+}
+
+void retailCharacterTurnTowardTarget(CCtx c, float step) {
+    RetailCombatObject t = c.self.combatTarget();
+    if (t && !retailCharacterIsFacingTarget(c, t))
+        retailCharacterTurnTowardTarget(c, t, step);
+}
+
+bool retailCharacterIsTargetInRange(CCtx c, float range, float degrees) {
+    RetailCombatObject t = c.self.combatTarget();
+    if (!t)
+        return false;
+    CPoint direction = sub(c.host.objectPosition(t), c.self.combatPosition());
+    if (length3(direction) <= range) {
+        direction = retailSceneNormalizeVector(direction);
+        const CPoint front = c.self.combatFront();
+        // The retail check squares the vertical component of the direction.
+        const float d = direction[0] * front[0] + direction[1] * front[1] + direction[2] * direction[2];
+        float bounded = d < -1.f ? -1.f : d;
+        bounded = bounded < 1.f ? bounded : 1.f;
+        const float angle = std::acos(bounded) * (180.0f / 3.14159265358979323846f);
+        if (angle < degrees)
+            return angle > -degrees;
+    }
+    return false;
+}
+
+void retailCharacterRunToTarget(CCtx c, std::int32_t distance) {
+    RetailCombatObject t = c.self.combatTarget();
+    if (!t || isCurrent(c, 83) || isCurrent(c, 84) || isCurrent(c, 85) || (c.self.combatFlags240() & 0x10000000u))
+        return;
+    if (distance > 0) {
+        const CPoint targetPosition = c.host.objectPosition(t);
+        const CPoint direction = retailSceneNormalizeVector(sub(c.self.combatPosition(), targetPosition));
+        c.self.combatRunToLocation(add(mul(direction, static_cast<float>(distance)), targetPosition));
+    } else {
+        c.self.combatRunToLocation(c.host.objectPosition(t));
+    }
+}
+
+void retailCharacterGoToCombatIdle(CCtx c) {
+    std::uint32_t &flags = c.self.combatFlags240();
+    std::int32_t id;
+    switch (c.self.combatWeapon().weaponType()) {
+    case 0: id = 89; break;
+    case 1: id = c.self.combatCategory() == 5 && c.self.combatCategory428() == 3 ? 55 : 50; break;
+    case 2: case 6: id = 59; break;
+    case 3: case 4: id = 73; break;
+    case 5: id = 50; break;
+    case 7: case 8: id = 64; break;
+    default: return;
+    }
+    flags |= 0x04000000u;
+    c.self.combatSetAnimation(id, 1.f, true, false, false);
+}
+
+void retailCharacterReady(CCtx c, float speed) {
+    if (!isCurrent(c, c.self.combatSpecificAnimation(165)))
+        return;
+    std::int32_t id;
+    switch (c.self.combatWeapon().weaponType()) {
+    case 0:
+        c.self.combatSetAnimation(143, speed, false, false, false);
+        c.self.combatPunchIndex() = 0;
+        c.self.combatPunchLast() = 0;
+        c.self.combatKickIndex() = 5;
+        return;
+    case 1: id = c.self.combatCategory() == 5 && c.self.combatCategory428() == 3 ? 141 : 140; break;
+    case 2: case 6: id = 142; break;
+    case 3: case 4: id = 146; break;
+    case 5: id = 140; break;
+    case 7: id = 138; break;
+    case 8: id = 145; break;
+    default: return;
+    }
+    c.self.combatSetAnimation(id, speed, false, false, false);
+}
+
+bool retailCharacterShoot(CCtx c, float speed, bool pressed) {
+    std::uint32_t &flags = c.self.combatFlags240();
+    // ShootingGuard: every return clears 0x20000000 last.
+    struct Guard {
+        std::uint32_t &f;
+        ~Guard() { f &= ~0x20000000u; }
+    } guard{flags};
+    c.host.combatRealTime(); // the value is unused
+    RetailCombatWeapon &weapon = c.self.combatWeapon();
+    const std::int32_t type = weapon.weaponType();
+    if (!weapon.isReady(c.self.combatCategory() == 5))
+        return false;
+    flags &= ~0x10000000u;
+    if (pressed) {
+        flags &= ~0x200000u;
+        c.self.combatGoToIdle();
+        retailCharacterReady(c, 1.f);
+        flags |= 0x4000000u;
+        retailCharacterSwitchCombatAnimation(c);
+    }
+    auto pick = [&](std::int32_t a, std::int32_t ida, std::int32_t b, std::int32_t idb) {
+        if (type == a)
+            c.self.combatSetAnimation(ida, speed, false, false, false);
+        else if (type == b)
+            c.self.combatSetAnimation(idb, speed, false, false, false);
+    };
+    if (flags & 0x200000u) {
+        switch (c.self.combatAnimation()) {
+        case 138: flags |= 0x10000000u; c.self.combatSetAnimation(69, speed, false, false, false); break;
+        case 140: flags |= 0x10000000u; pick(1, 53, 5, 52); break;
+        case 141: flags |= 0x10000000u; c.self.combatSetAnimation(57, speed, false, false, false); break;
+        case 142: flags |= 0x10000000u; pick(2, 62, 6, 61); break;
+        case 145: flags |= 0x10000000u; pick(7, 69, 8, 70); break;
+        case 146: flags |= 0x10000000u; pick(3, 78, 4, 77); break;
+        default: break;
+        }
+        flags &= ~0x200000u;
+        return false;
+    }
+    switch (c.self.combatAnimation()) {
+    case 36: case 42: case 165: case 166: case 169:
+        flags |= 0x200000u;
+        retailCharacterReady(c, 1.f);
+        return false;
+    case 50: flags |= 0x10000000u; pick(1, 53, 5, 52); return false;
+    case 55: flags |= 0x10000000u; c.self.combatSetAnimation(57, speed, false, false, false); return false;
+    case 59: flags |= 0x10000000u; pick(2, 62, 6, 61); return false;
+    case 64: flags |= 0x10000000u; pick(7, 69, 8, 70); return false;
+    case 73: flags |= 0x10000000u; pick(3, 78, 4, 77); return false;
+    case 52: case 53: case 57: case 61: case 62: case 69: case 70: case 77: case 78:
+        break;
+    default:
+        return false;
+    }
+    RetailCombatObject target = c.self.combatTarget();
+    if (weapon.isGun()) {
+        RetailCombatObject hit = nullptr;
+        CPoint point{}, direction{}, rayDirection{}, normal{};
+        CPoint source = c.self.combatPosition();
+        source[2] = weapon.position()[2];
+        if (target) {
+            float noise[3];
+            for (float &n : noise)
+                n = (static_cast<float>(c.host.combatRand48() % 100) - 50.0f) / 50.0f;
+            const CPoint scaled = mul({noise[0], noise[1], noise[2]},
+                                      200.0f - static_cast<float>(c.self.combatAccuracy() * 2));
+            direction = sub(add(c.host.objectPosition(target), scaled), weapon.position());
+            rayDirection = sub(add(c.host.objectPosition(target), scaled), source);
+            if (c.host.objectCategory(target) == 3) {
+                direction[2] += 100.0f;
+                rayDirection[2] += 100.0f;
+            }
+            direction = retailSceneNormalizeVector(direction);
+            rayDirection = retailSceneNormalizeVector(rayDirection);
+        } else {
+            direction = c.self.combatFront();
+            rayDirection = c.self.combatFront();
+        }
+        bool blocked = c.host.castRay(c.self.combatSelf(), source,
+                                      mul(rayDirection, static_cast<float>(weapon.range())), point, normal, hit);
+        if (hit) {
+            if (c.host.objectCategory(hit) != 8 && hit != c.host.playerVehicle() && !(c.host.objectFlags4(hit) & 4u)) {
+                blocked = true;
+            } else if (c.host.objectCategory(hit) == 5) {
+                if (c.self.combatCategory() == 5) {
+                    const std::int32_t hitFaction = c.host.objectFaction(hit);
+                    if (c.self.combatFaction() != 0 && hitFaction == c.self.combatFaction())
+                        blocked = true;
+                } else if (c.self.combatCategory() == 8 && c.host.isFactionFriendly(c.host.objectFaction(hit))) {
+                    blocked = true;
+                }
+            }
+        }
+        if (hit && (c.host.objectCategory(hit) == 8 || c.host.objectCategory(hit) == 5)) {
+            retailCharacterShowBloodSplash(c, point);
+            weapon.shoot(true, add(weapon.position(), mul(direction, 7500.0f)), normal);
+        } else {
+            weapon.shoot(blocked, blocked ? add(weapon.position(), mul(direction, 7500.0f)) : point, normal);
+        }
+        if (!blocked && hit) {
+            const std::int32_t category = c.host.objectCategory(hit);
+            if ((category == 8 && c.host.playerUnknown372() == 0) || c.host.objectCategory(hit) == 5 ||
+                c.host.objectCategory(hit) == 3)
+                c.host.objectShooted(hit, weapon.damage(), c.self.combatSelf());
+            if (c.host.objectCategory(hit) == 8) {
+                const CPoint incoming = retailSceneNormalizeVector(sub(weapon.position(), point));
+                const CPoint camera = retailSceneNormalizeVector(sub(c.host.cameraPosition(), c.host.cameraLookAt()));
+                const float d = dot3(incoming, camera);
+                if (d > 0.5f)
+                    c.host.hitWarning(1);
+                else if (d < -0.5f)
+                    c.host.hitWarning(0);
+                else if (incoming[2] * camera[2] + (incoming[0] * -camera[1] + camera[0] * incoming[1]) < 0.0f)
+                    c.host.hitWarning(2);
+                else
+                    c.host.hitWarning(3);
+            }
+        }
+    } else if (weapon.isProjectile()) {
+        CPoint direction;
+        if (target) {
+            const CPoint targetPosition = c.host.objectPosition(target);
+            const CPoint ownPosition = c.self.combatPosition();
+            direction = {targetPosition[0] - ownPosition[0], targetPosition[1] - ownPosition[1],
+                         targetPosition[2] - ownPosition[2] - 25.0f};
+        } else {
+            direction = c.self.combatFront();
+        }
+        weapon.shootProjectile(retailSceneNormalizeVector(direction));
+    }
+    return true;
+}
+
+bool retailCharacterAttack(CCtx c) {
+    switch (c.self.combatWeapon().weaponType()) {
+    case 0: {
+        RetailCombatObject t = c.self.combatTarget();
+        if (t && (c.host.objectCategory(t) == 5 || c.host.objectCategory(t) == 8) && objectIsDown(c, t) &&
+            retailCharacterIsTargetInRange(c, static_cast<float>(c.self.combatWeapon().range() * 2),
+                                           static_cast<float>(c.self.combatWeapon().cone())))
+            return retailCharacterKick(c);
+        return retailCharacterPunch(c);
+    }
+    case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8:
+        return c.self.combatShoot(1.f, false);
+    default:
+        return false;
+    }
+}
+
+bool retailCharacterKick(CCtx c) {
+    std::uint32_t &flags = c.self.combatFlags240();
+    bool kicked = isCurrent(c, 89);
+    if (kicked) {
+        flags |= 0x10000000u;
+        c.self.combatSetAnimation(fist(c, c.self.combatKickIndex()), 1.f, false, false, false);
+    } else if (isCurrent(c, c.self.combatSpecificAnimation(165))) {
+        flags |= 0x1c000000u;
+        c.self.combatSetAnimation(fist(c, 5), 1.f, false, false, false);
+        c.self.combatKickIndex() = 5;
+    } else {
+        flags &= ~0x20000000u;
+        return false;
+    }
+    RetailCombatObject victim = requireTarget(c);
+    if (victimHittable(c, victim)) {
+        const float x = c.host.objectPosition(victim)[0];
+        const float y = c.host.objectPosition(victim)[1];
+        const float z = c.host.objectPosition(victim)[2];
+        retailCharacterShowBloodSplash(c, {x, y, z});
+        c.host.objectPunched(victim, c.self.combatAnimation(), c.self.combatWeapon().damage(), c.self.combatSelf());
+        nextKick(c);
+    }
+    kicked = true;
+    flags &= ~0x20000000u;
+    return kicked;
+}
+
+bool retailCharacterPunch(CCtx c) {
+    std::uint32_t &flags = c.self.combatFlags240();
+    if (isCurrent(c, 89)) {
+        if (c.self.combatPunchIndex() == c.self.combatPunchLast())
+            c.self.combatPunchIndex() = 1;
+        flags |= 0x10000000u;
+        c.self.combatSetAnimation(fist(c, c.self.combatPunchIndex()), 1.f, false, true, false);
+        c.self.combatPunchLast() = c.self.combatPunchIndex();
+    } else if (isCurrent(c, c.self.combatSpecificAnimation(165))) {
+        flags |= 0x1c000000u;
+        c.self.combatSetAnimation(fist(c, 0), 1.f, false, true, false);
+        c.self.combatPunchIndex() = 1;
+        c.self.combatPunchLast() = 1;
+    } else {
+        flags &= ~0x20000000u;
+        return false;
+    }
+    switch (c.host.combatRand48() % 3) {
+    case 0: c.host.combatPlaySound(145); break;
+    case 1: c.host.combatPlaySound(146); break;
+    case 2: c.host.combatPlaySound(154); break;
+    default: break;
+    }
+    RetailCombatObject t = c.self.combatTarget();
+    if (t) {
+        bool hitPath = false;
+        bool checkTypes = true;
+        if (c.host.objectCategory(t) == 8) {
+            if (!c.host.playerUnknown372())
+                hitPath = true;
+        } else if (!(c.host.objectFlags4(t) & 4u)) {
+            checkTypes = false;
+        }
+        if (checkTypes && (hitPath || c.host.objectCategory(t) == 5)) {
+            if (retailCharacterIsTargetInRange(c, static_cast<float>(c.self.combatWeapon().range()),
+                                               static_cast<float>(c.self.combatWeapon().cone()))) {
+                RetailCombatObject victim = c.self.combatTarget();
+                if (victimHittable(c, victim)) {
+                    const float height = c.self.combatHeight156() * 0.5f;
+                    c.host.objectPosition(victim); // victim->position(): the value is unused
+                    const float x = c.host.objectPosition(c.self.combatTarget())[0];
+                    const float y = c.host.objectPosition(c.self.combatTarget())[1];
+                    const float z = c.host.objectPosition(c.self.combatTarget())[2] + height;
+                    retailCharacterShowBloodSplash(c, {x, y, z});
+                    c.host.objectPunched(victim, c.self.combatAnimation(), c.self.combatWeapon().damage(),
+                                         c.self.combatSelf());
+                    nextPunch(c);
+                }
+            }
+        } else if (checkTypes && c.host.objectCategory(t) == 3) {
+            c.host.objectApplyDamage(t, 5, c.self.combatSelf(), true);
+            nextPunch(c);
+        }
+    }
+    flags &= ~0x20000000u;
+    return true;
+}
+
+void retailCharacterSwitchAnimation(CCtx c) {
+    std::int32_t &next = c.self.combatNextAnimation();
+    if (next != -1) {
+        c.self.combatSetAnimation(next, 1.f, true, true, false);
+        c.self.combatNextAnimation() = -1;
+    } else if (!retailCharacterSwitchMoveAnimation(c)) {
+        retailCharacterSwitchCombatAnimation(c);
+    }
+}
+
+bool retailCharacterSwitchMoveAnimation(CCtx c) {
+    std::uint32_t &flags = c.self.combatFlags240();
+    auto set = [&](std::int32_t id, bool loop, bool root) { c.self.combatSetAnimation(id, 1.f, loop, root, false); };
+    auto rocket = [&](std::int32_t withRocket, std::int32_t other) {
+        // getWeapon() is NULL-checked here (0x2f6a.. tests r0 before getWeaponType).
+        if (c.self.combatWeaponOrNull() && c.self.combatWeaponOrNull()->weaponType() == 7)
+            set(withRocket, true, true);
+        else
+            set(other, true, true);
+    };
+    switch (c.self.combatAnimation()) {
+    case 7: case 8: case 30: case 31: case 32: case 33:
+        c.self.combatHijacked();
+        return true;
+    case 2: case 4:
+        c.self.combatPositionInVehicle(false);
+        [[fallthrough]];
+    case 1: case 3: {
+        flags &= ~0x10000u;
+        flags |= 0x400u;
+        RetailCombatSeatVehicle &vehicle = c.self.combatVehicle();
+        set(vehicle.seatedAnimation(), true, false);
+        c.self.combatHide();
+        if (vehicle.immobilized()) {
+            vehicle.mobilize();
+            // getDriver()->isPlayer(): Character::isPlayer0x2f1999 compares this with
+            // GetPlayer()+4 and does not dereference a NULL driver.
+            RetailCombatObject driver = vehicle.driver();
+            if (driver && driver == c.host.playerObject())
+                c.host.controlUnlock();
+        }
+        if (!vehicle.named())
+            vehicle.setFlags4Bit80();
+        if (vehicle.driver() != c.self.combatSelf())
+            return true;
+        if (c.self.combatCategory() == 5 && (c.self.combatFlags356() & 0x40u)) {
+            c.host.addVehicleAi(vehicle.object(), 8);
+            if ((c.host.playerFlags240() & 0x400u) && c.host.playerVehicle())
+                vehicle.setAiTarget(c.host.playerVehicle());
+            else
+                vehicle.setAiTarget(c.host.playerObject());
+            const std::uint32_t f = vehicle.flags344() | 0x400800u;
+            vehicle.flags344() = f;
+            std::uint32_t randomFlag = 0x100000u;
+            if (!(c.host.combatRand48() & 1))
+                randomFlag = 0x200000u;
+            vehicle.flags344() = f | randomFlag;
+            if (vehicle.aiTarget()) {
+                vehicle.copy188To776();
+                vehicle.flags344() |= 0x1000u;
+            }
+        } else {
+            c.host.addVehicleAi(vehicle.object(), 0);
+        }
+        c.host.raiseNpcDespawn(c.self.combatSelf());
+        return true;
+    }
+    case 17: case 18: case 19: case 20: case 21:
+        if (!c.self.combatIsDead())
+            c.self.combatRemoveCollisions();
+        set(-1, false, false);
+        return true;
+    case 14: case 16: c.self.combatExitVehicle(false); return true;
+    case 13: case 15: c.self.combatExitVehicle(true); return true;
+    case 10: case 12:
+        c.self.combatShadowSetVisible(false);
+        if (flags & 0x40000u) { c.self.combatCloseVehicleDoorFromInside(false); flags &= ~0x40000u; }
+        if (flags & 0x80000u) { c.self.combatThrowOutDriver(false); flags &= ~0x80000u; }
+        return true;
+    case 9: case 11:
+        c.self.combatShadowSetVisible(false);
+        if (flags & 0x40000u) { c.self.combatCloseVehicleDoorFromInside(true); flags &= ~0x40000u; }
+        return true;
+    case 174: case 150: rocket(155, 154); return true;
+    case 156: rocket(149, 148); return true;
+    case 26: case 28: case 27: case 29: {
+        const bool left = c.self.combatAnimation() == 26 || c.self.combatAnimation() == 28;
+        if (flags & 0x20000u) { c.self.combatGetInVehicle(left); flags &= ~0x20000u; }
+        else { set(89, true, false); flags &= ~0x10000000u; }
+        return true;
+    }
+    case 22: case 23: {
+        const bool left = c.self.combatAnimation() == 22;
+        if (flags & 0x20000u) { flags &= ~0x20000u; c.self.combatGetInVehicle(left); }
+        else if (flags & 0x100000u) { c.self.combatThrowOutDriver(left); flags &= ~0x100000u; }
+        return true;
+    }
+    case 37: set(34, true, true); return true;
+    case 38: case 43: case 168: case 171: case 180: case 191: case 194: case 200:
+        set(c.self.combatSpecificAnimation(202), true, true);
+        return true;
+    case 0: case 173: case 205:
+        set(c.self.combatSpecificAnimation(188), true, true);
+        return true;
+    case 151: case 157: set(c.self.combatSpecificAnimation(165), true, false); return true;
+    case 41: set(36, true, true); return true;
+    case 49: set(42, true, true); return true;
+    case 35: set(c.self.combatSpecificAnimation(165), true, true); return true;
+    default: return false;
+    }
+}
+
+bool retailCharacterSwitchCombatAnimation(CCtx c) {
+    std::uint32_t &flags = c.self.combatFlags240();
+    auto set = [&](std::int32_t id, bool loop) { c.self.combatSetAnimation(id, 1.f, loop, false, false); };
+    auto shootThen = [&](std::int32_t id) {
+        c.self.combatShoot(1.f, false);
+        flags &= ~0x10000000u;
+        flags |= 0x20000000u;
+        set(id, true);
+    };
+    auto readyThen = [&](std::int32_t id) {
+        const std::uint32_t f = flags | 0x4000000u;
+        flags = f;
+        if (f & 0x200000u)
+            c.self.combatShoot(1.f, false);
+        else
+            set(id, true);
+    };
+    switch (c.self.combatAnimation()) {
+    case 86: case 175:
+        if (flags & 0x2000u) {
+            flags &= ~0x2000u;
+            flags |= 0x4000u;
+        }
+        [[fallthrough]];
+    case 87: case 88: case 162:
+        set(-1, false);
+        return true;
+    case 83: case 84: case 85:
+        if (c.self.combatIsPlayer())
+            retailCharacterGoToCombatIdle(c);
+        return true;
+    case 67:
+        if (c.self.combatWeapon().weaponType() == 7)
+            c.self.combatWeapon().reloadRocket();
+        [[fallthrough]];
+    case 51: case 56: case 60: case 68: case 75: case 76:
+        retailCharacterGoToCombatIdle(c);
+        return true;
+    case 164:
+        set(c.self.combatSpecificAnimation(165), true);
+        flags &= ~0x80000000u;
+        if (!c.self.combatIsPlayer()) {
+            c.self.combatResetCollisions();
+            c.self.combatSetNpcHitByCar(false);
+            if (flags & 0x40000000u) {
+                c.host.addNpcAi(c.self.combatSelf(), 9);
+                c.host.raiseNpcEvent(22, c.self.combatSelf());
+                flags &= ~0x40000000u;
+            }
+            return true;
+        }
+        c.host.playerClearHitByCar();
+        c.host.controlUnlock();
+        return true;
+    case 81: case 82: set(89, true); return true;
+    case 78: case 77: shootThen(73); return true;
+    case 70: shootThen(64); return true;
+    case 69:
+        c.self.combatShoot(1.f, false);
+        if (c.self.combatWeapon().clip() <= 0)
+            set(138, false);
+        return true;
+    case 146: readyThen(73); return true;
+    case 145: readyThen(64); return true;
+    case 138: set(64, true); return true;
+    case 143: flags |= 0x4000000u; set(89, true); return true;
+    case 142: readyThen(59); return true;
+    case 141: readyThen(55); return true;
+    case 140: readyThen(50); return true;
+    case 66:
+        set(169, true);
+        if (flags & 0x400000u) {
+            retailCharacterReady(c, 1.f);
+            flags &= ~0x400000u;
+        }
+        return true;
+    case 64:
+        if (c.self.combatWeapon().weaponType() == 7) {
+            const std::uint32_t f = flags | 0x4000000u;
+            flags = f;
+            if (f & 0x200000u)
+                c.self.combatShoot(1.f, false);
+        }
+        return true;
+    case 54: case 58: case 63: case 71: case 80: case 96:
+        set(c.self.combatSpecificAnimation(165), true);
+        if (flags & 0x400000u) {
+            retailCharacterReady(c, 1.f);
+            flags &= ~0x400000u;
+        }
+        return true;
+    case 90: case 91: case 92: case 93: case 94: case 95: case 144:
+        flags &= ~0x10000000u;
+        flags |= 0x20000000u;
+        set(89, true);
+        return true;
+    case 61: case 62: shootThen(59); return true;
+    case 57: shootThen(55); return true;
+    case 52: case 53: shootThen(50); return true;
+    default:
+        flags &= ~0x10000000u;
+        return false;
+    }
+}
+
+void retailCharacterShowBloodSplash(CCtx c, const CPoint &position) {
+    if (!c.character.bloodOn)
+        return;
+    if (!c.globals.bloodSplash) {
+        void *node = c.host.grabBloodSplash(c.globals.bloodSplashPool);
+        c.globals.bloodSplash = node;
+        if (!node)
+            throw RetailCombatError("SceneNodeManager::grab returned NULL for s_bloodsplash (original NULL dereference).");
+        c.host.setMaterialFlag(node, 2, false);
+        c.host.setMaterialFlag(node, 16, true);
+        c.host.setMaterialFlag(node, 128, false);
+        c.host.addToRoot(node);
+    }
+    void *node = c.globals.bloodSplash;
+    c.host.setNodeVisible(node, true);
+    c.host.setNodePosition(node, position);
+    c.host.updateNodeAbsolutePosition(node, true);
+    c.host.restartBloodSplashTimeline(node);
 }

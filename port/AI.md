@@ -92,9 +92,11 @@ transitions are:
 * `RetailAiNpcBinding` binds the canonical `RetailNpc` (OG-112): path dispatch,
   wait, goToLocation, runToLocation, SetTarget, goToVehicle, enable, SetRotation,
   GetPosition, flags356/movementFlags, the weapon type, and the ported
-  `clearOnAlert`/`attackTarget`. `RetailAiNpcBindingHost` keeps the unported
-  callees required: `equipWeapon` 0x2fe269, `acquireTarget` 0x2fd839, `freeze`
-  0x2fe999, `flee` 0x2fea79, `goToIdle` 0x2f1cfd, `canSeeLevelObject` 0x317381,
+  `clearOnAlert`/`attackTarget`; since OG-143 also `equipWeapon` 0x2fe269,
+  `acquireTarget` 0x2fd839, `freeze` 0x2fe999, `flee` 0x2fea79 and `_arrest`
+  0x2fd6c1 (over `combat(RetailNpc&)`) and `goToIdle` 0x2f1cfd
+  (`RetailCharacter::goToIdle`). `RetailAiNpcBindingHost` keeps the unported
+  callees required: `canSeeLevelObject` 0x317381,
   `GetNextRandomPos` 0x31cf75, scene visibility, `Character::show` 0x2f4659,
   `getOutOfVehicle` 0x2f4ead, the Vehicle identity as `RetailNpcVehicle`, and
   EvNPC raising. `disable` reaches `RetailNpc::disable`, which still rejects
@@ -102,8 +104,10 @@ transitions are:
 * `RetailAiBoundNpcHost` is a `RetailNpcHost` whose `detect`, `attackTarget`,
   `triggerCombatSFX` and `removeAI` are bound to this port (`detect` through a
   `RetailAiDetectHost`: cinematic, the target's scene node, category, movement
-  flags, vehicle and position, and the Player). `attackCurrentTarget`
-  (`NPC::attackTarget()` 0x2ff5d1) stays required, as do the non-AI members.
+  flags, vehicle and position, and the Player). Since OG-143 its
+  `attackCurrentTarget` (`NPC::attackTarget()` 0x2ff5d1), `isTargetInRange`,
+  `switchAnimation`, `goToCombatIdle` and `die` are bound too (COMBAT.md); the
+  other non-AI members stay required.
   `_detect`'s vehicle redirect stores Character+260 directly
   (`RetailCharacter::setTarget`, not the NPC SetTarget override).
 
@@ -202,9 +206,13 @@ braking, cop pursuit with siren, target loss, wait and resume).
 
 ## Not ported (remaining boundaries)
 
-* `NPC::attackTarget()` 0x2ff5d1 (2,108 B combat loop) remains a
-  `RetailNpcHost` requirement; `_arrest` 0x2fd6c1, `equipWeapon`,
-  `acquireTarget`, `freeze`, `flee`, `canSeeLevelObject` are binding-host calls.
+* `NPC::attackTarget()` 0x2ff5d1, `_arrest`, `equipWeapon`, `acquireTarget`,
+  `freeze` and `flee` are ported by OG-143 (COMBAT.md): `RetailAiBoundNpcHost`
+  binds `attackCurrentTarget`, `isTargetInRange`, `switchAnimation`,
+  `goToCombatIdle` and `die` (final) through `combat(RetailNpc&)`, and
+  `RetailAiNpcBinding` runs the ports; `RetailAiNpcBindingHost` replaced its
+  six combat requirements with `combat(RetailNpc&)`. `canSeeLevelObject`
+  0x317381 remains a binding-host call.
 * `acosf` / `sqrt` run on the host CRT on both sides; the _detect cases keep the
   cone angle away from the 1.5 rad threshold, so bionic ulp behaviour is not
   established here.

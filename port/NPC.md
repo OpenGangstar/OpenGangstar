@@ -97,6 +97,15 @@ vtable `_ZTV3NPC` at `0x4aad80` (slots 0x00..0xe0), object size 456.
   **tagForKill 0x2fd661** (the tagged branch reaches the unported `showHighlight(0)` and rejects),
   **goToLocation 0x2fd479**.
 
+## OG-143 combat
+
+`NPC::attackTarget()`, `equipWeapon`/`attachWeaponToHand`, `acquireTarget`, `_arrest`, `freeze`, both
+`flee`s and `NPC::die` are free functions over `RetailNpcCombat` (retail_npc.h). `RetailNpcCombatBinding`
+binds them to this `RetailNpc` (new accessors: +312, +316, +340..+400, +432/+436, the +308 store,
+faction/cash). `RetailAiBoundNpcHost` binds `attackCurrentTarget`, `isTargetInRange`, `switchAnimation`,
+`goToCombatIdle` and `die` of the host list below to them, so `NPC::Update`'s combat step runs the
+original loop. Evidence: COMBAT.md.
+
 ## Required interfaces (no defaults)
 
 * `RetailNpcHost`: AI (`_detect` 0x2ff181, `attackTarget(LevelObject*)` 0x2fe339,
@@ -186,11 +195,14 @@ host math / configured endpoints, as in OG-111.
 
 ## Not ported (remaining boundaries)
 
-* AI (OG-113): `_detect`, both `attackTarget`s, `acquireTarget`, `equipWeapon`, `triggerCombatSFX`,
-  `isHostileTo`, `notifyTargeted`, `freeze`, `flee`, `_arrest`, `clearOnAlert`.
-* NPC lifecycle: `die`, `OnDespawn`, `disable`, `grabSceneNode`/`dropSceneNode`/`setupSceneNode`,
-  `debug`; Character vehicle transitions, `updateAnimation`, `switchAnimation`, `updatePosition`,
-  `isTargetInRange`, `initPhysic`. targetingCharacter (+312) and +316 have no ported reader.
+* AI: `_detect`, `attackTarget(LevelObject*)`, `triggerCombatSFX` and `clearOnAlert` are ported by
+  OG-113 (AI.md). `attackTarget()` 0x2ff5d1, `acquireTarget`, `equipWeapon`, `freeze`, `flee`,
+  `_arrest` and `die` are ported by OG-143 (COMBAT.md, `RetailNpcCombatBinding`). `isHostileTo` and
+  `notifyTargeted` (the +312 targetingCharacter producer) remain unported.
+* NPC lifecycle: `OnDespawn`, `disable`, `grabSceneNode`/`dropSceneNode`/`setupSceneNode`,
+  `debug`; Character vehicle transitions, `updateAnimation`, `updatePosition`, `initPhysic`.
+  `switchAnimation`, `isTargetInRange` and `goToCombatIdle` are OG-143 ports bound through
+  `RetailAiBoundNpcHost`.
 * Retail level files (`*_gameplay.gmap`) were not replayed: their GOM load also creates the other
   object kinds, whose creators are unported. The pool-255 Load tail is reached only synthetically
   (every retail NPC metatype is pooled or scene-less).

@@ -90,6 +90,12 @@ Native checks also cover invalid bounds, scalar setters/predicates and all 11
 weapon definitions loaded through the existing asset decoder. Full x64 builds
 and CTests include the existing timeline tests after helper extraction.
 
+OG-143 adds `RetailCombatWeaponBinding` (retail_character.h), the combat view over this record:
+its scalar getters are these fields, and `RetailWeaponCombatHost` keeps isReady, shoot,
+shootProjectile, reloadRocket, the scene nodes, flags4 and the metatype required. The weapon
+effects that firing produces (Rocket flight and explosion, Explosion::applyExplosionDamage,
+BulletTraceManager) are ported in `retail_weapon_effects.h/.cpp`; see COMBAT.md.
+
 This is not a full Weapon/manager, firing or actor host. Projectile ownership
 and `reloadRocket` object creation, shooting/readiness, lock/achievement/HUD
 effects, scene attachment, sound playback composition and inventory/save

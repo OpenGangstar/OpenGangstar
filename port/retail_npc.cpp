@@ -2,6 +2,7 @@
 
 #include "retail_actor_scene.h"
 
+#include <cmath>
 #include <stdexcept>
 #include <string>
 
@@ -709,3 +710,432 @@ void RetailNpc::update(std::int32_t elapsed) {
     }
     updateSceneNode();
 }
+
+// ===========================================================================
+// NPC combat (OG-143). See retail_npc.h and COMBAT.md.
+// ===========================================================================
+namespace {
+using NCtx = RetailNpcCombatContext;
+using NPoint = RetailCombatPoint;
+float npcDistance(const NPoint &a, const NPoint &b) {
+    // vector3d::getDistanceFrom: (a - b).getLength() (sqrtf of the float sum).
+    const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return std::sqrt(x * x + y * y + z * z);
+}
+RetailCombatWeapon &npcWeapon(NCtx c) {
+    RetailCombatWeapon *w = c.npc.npcWeaponField();
+    if (!w)
+        throw RetailCombatError("NPC weapon (+308) is NULL (original NULL dereference).");
+    return *w;
+}
+RetailCombatObject npcRequireTarget(NCtx c) {
+    RetailCombatObject t = c.npc.combatTarget();
+    if (!t)
+        throw RetailCombatError("NPC target is NULL (original NULL dereference).");
+    return t;
+}
+bool targetIsCharacterKind(NCtx c, RetailCombatObject t) {
+    const std::int32_t k = c.host.objectCategory(t);
+    return k == 5 || k == 8;
+}
+std::uint32_t deadlineOf(RetailNpcCombat &self) {
+    // static_cast<unsigned>(unknown340 + unknown344): wrapping signed32 sum.
+    return static_cast<std::uint32_t>(self.npcAttackTime()) + static_cast<std::uint32_t>(self.npcAttackDelay());
+}
+} // namespace
+
+void retailNpcAttachWeaponToHand(NCtx c, void *hand, void *model) {
+    if (!hand)
+        return;
+    c.host.handRemoveAll(hand);
+    if (model) {
+        c.host.handAddChild(hand, model);
+        c.host.setNodeVisible(hand, true);
+        c.host.setNodeVisible(model, true);
+    }
+}
+
+void retailNpcEquipWeapon(NCtx c, bool forceUnarmed, bool swapHands) {
+    c.npc.npcRemoveAndDestroyWeapon();
+    if (forceUnarmed || (!c.npc.combatIsDead() && (c.npc.npcFlags356() & 0x40000u)))
+        c.npc.npcCreateWeapon(0);
+    else
+        c.npc.npcCreateWeapon(c.npc.npcWeaponType());
+    void *leftModel = nullptr, *rightModel = nullptr;
+    if (npcWeapon(c).weaponType() != 0) {
+        if (swapHands) {
+            leftModel = npcWeapon(c).sceneNode();
+            if (npcWeapon(c).isDouble())
+                rightModel = npcWeapon(c).secondaryNode();
+        } else {
+            rightModel = npcWeapon(c).sceneNode();
+            if (npcWeapon(c).isDouble())
+                leftModel = npcWeapon(c).secondaryNode();
+        }
+    }
+    retailNpcAttachWeaponToHand(c, c.npc.npcLeftHand(), leftModel);
+    retailNpcAttachWeaponToHand(c, c.npc.npcRightHand(), rightModel);
+}
+
+void retailNpcAcquireTarget(NCtx c) {
+    if (!c.npc.combatTarget())
+        c.npc.npcStoreTarget(c.host.attackableTarget(c.npc.combatSelf()));
+}
+
+void retailNpcArrest(NCtx c) {
+    if (c.host.playerUnknown417()) {
+        c.host.setPlayerUnknown424(false);
+    } else {
+        c.host.playerClearTarget();
+        c.host.setPlayerUnknown424(true);
+    }
+}
+
+void retailNpcFreeze(NCtx c) {
+    if (c.npc.combatIsDead())
+        return;
+    std::uint32_t &flags = c.npc.npcFlags356();
+    flags = (flags & ~15u) | 0x10u;
+    if (RetailCombatObject by = c.npc.npcTargetingCharacter())
+        c.npc.npcTurnToward(c.host.objectPosition(by));
+    c.npc.combatSetAnimation(37, 1.f, false, false, false);
+    std::int32_t sound;
+    switch (c.host.combatRand48() % 2) {
+    case 0: sound = c.npc.npcDriverBehavior() ? 88 : 86; break;
+    case 1: sound = c.npc.npcDriverBehavior() ? 76 : 73; break;
+    default: return;
+    }
+    c.host.combatPlaySound(sound);
+}
+
+void retailNpcFlee(NCtx c, const NPoint &point) {
+    if (c.npc.combatIsDead())
+        return;
+    std::uint32_t &flags = c.npc.npcFlags356();
+    flags &= ~0x1cu;
+    flags |= 0x400004u;
+    c.npc.npcSetDestination(point, 100);
+    c.npc.npcCharacterRunToLocation(point);
+    if (c.npc.combatAnimation() == 34)
+        c.npc.combatSetAnimation(35, 1.f, false, false, false);
+    if (!(c.npc.npcFlags356() & 2u))
+        c.host.combatPlaySound(c.npc.npcDriverBehavior() ? 91 : 65);
+    c.npc.npcFlags356() |= 2u;
+}
+
+void retailNpcFleeDefault(NCtx c) {
+    if (RetailCombatObject by = c.npc.npcTargetingCharacter()) {
+        retailNpcFlee(c, c.host.objectPosition(by));
+    } else {
+        const NPoint front = c.npc.combatFront();
+        retailNpcFlee(c, {-front[0], -front[1], -front[2]});
+    }
+}
+
+void retailNpcDie(NCtx c, bool flag) {
+    c.npc.npcCharacterDie(flag);
+    c.host.raiseNpcDeath(c.npc.combatSelf());
+    if (c.npc.npcFlags356() & 0x200u) {
+        c.host.raiseNpcEvent(19, c.npc.combatSelf()); // EvNPC::DeathFlag512
+        c.npc.npcFlags356() &= ~0x200u;
+    }
+    c.host.raiseNpcEvent(14, c.npc.combatSelf()); // EvNPC::Death
+    c.npc.npcFlags356() &= ~0x2dfu;
+    retailNpcEquipWeapon(c, false, false);
+    NPoint position = c.npc.combatPosition();
+    if (npcWeapon(c).flags4() & 8u) { // Weapon::dropsOnNPCDeath
+        c.host.dropItem(npcWeapon(c).metatype(), position, 0);
+        position[1] += 50.0f;
+        c.npc.npcRemoveAndDestroyWeapon();
+    }
+    if (c.npc.npcCashDrop() > 0)
+        c.host.dropItem(16, position, c.npc.npcCashDrop());
+}
+
+bool retailNpcAttackCurrentTarget(NCtx c) {
+    const RetailCharacterCombatContext cc = c.characterContext();
+    RetailNpcCombat &self = c.npc;
+    std::uint32_t &movement = self.combatFlags240();
+    if (!self.combatTarget()) {
+        retailNpcAcquireTarget(c);
+        if (!self.combatTarget()) {
+            self.combatGoToIdle();
+            c.host.raiseNpcEvent(13, self.combatSelf());
+            self.npcFlags356() &= ~0x40u;
+            return false;
+        }
+    }
+    {
+        RetailCombatObject current = self.combatTarget();
+        if (self.combatFaction() == 2 && c.host.objectCategory(current) != 8 && c.host.objectHealth(current) <= 25) {
+            self.npcStoreTarget(nullptr);
+            c.host.raiseNpcEvent(12, self.combatSelf());
+            return false;
+        }
+    }
+    if (c.host.objectIsDead(npcRequireTarget(c))) {
+        self.npcStoreTarget(nullptr);
+        return false;
+    }
+    if (targetIsCharacterKind(c, self.combatTarget()) && c.host.objectAnimation(self.combatTarget()) == 164)
+        return false;
+    if (self.combatAnimation() == 164 || self.combatAnimation() == 86 || self.combatAnimation() == 175)
+        return false;
+    if (movement & 0x100000u)
+        return false;
+    if (c.host.objectCategory(self.combatTarget()) == 3 && npcWeapon(c).weaponType() == 0) {
+        self.npcGoToVehicle(self.combatTarget(), true, true, false, true);
+        return false;
+    }
+    {
+        RetailCombatObject t = self.combatTarget();
+        if (targetIsCharacterKind(c, t) && (c.host.objectMovementFlags(t) & 0x400u) && c.host.objectVehicle(t)) {
+            if (npcWeapon(c).weaponType() == 0) {
+                self.npcGoToVehicle(c.host.objectVehicle(self.combatTarget()), true, true, false, true);
+                return false;
+            }
+            self.npcSetRememberedTarget(self.combatTarget());
+            self.npcSetTarget(c.host.objectVehicle(self.combatTarget()));
+        } else if (c.host.objectCategory(t) == 3 && !c.host.vehicleDriver(t)) {
+            if (RetailCombatObject remembered = self.npcRememberedTarget()) {
+                self.npcSetTarget(remembered);
+                self.npcSetRememberedTarget(nullptr);
+            } else {
+                c.host.raiseNpcEvent(13, self.combatSelf());
+            }
+        }
+    }
+    const NPoint position = self.combatPosition();
+    const NPoint targetPosition = c.host.objectPosition(npcRequireTarget(c));
+    const float distance = npcDistance(position, targetPosition);
+    if (npcWeapon(c).weaponType() == 0 && self.npcWeaponType() != 0 &&
+        distance > static_cast<float>(c.host.unarmedRange()) && !(self.npcFlags356() & 0x80u)) {
+        retailNpcEquipWeapon(c, false, false);
+        retailCharacterGoToCombatIdle(cc);
+    }
+    std::int32_t &accuracy = self.combatAccuracy();
+    if (npcWeapon(c).weaponType() == 8) {
+        retailCharacterTurnTowardTarget(cc, self.npcTurnStep());
+        const std::uint32_t now = c.host.combatRealTime();
+        if (!retailCharacterIsFacingTarget(cc, npcRequireTarget(c)))
+            return false;
+        if (!(now > deadlineOf(self)))
+            return false;
+        self.npcTurnStep() = 5.0f;
+        if (distance >= static_cast<float>(npcWeapon(c).range() * 40) &&
+            distance <= static_cast<float>(npcWeapon(c).range() * 60))
+            accuracy = 20;
+        else if (distance > static_cast<float>(npcWeapon(c).range() * 40))
+            accuracy = 13;
+        else if (distance < static_cast<float>(npcWeapon(c).range() * 60))
+            accuracy = 25;
+        else
+            accuracy = 0;
+        bool attacked = !(self.npcFlags356() & 0x800000u);
+        if (attacked)
+            attacked = retailCharacterAttack(cc);
+        self.npcAttackTime() = static_cast<std::int32_t>(now);
+        self.npcAttackDelay() = c.host.combatRand48() % 1000 + 1500;
+        return attacked;
+    }
+    if (distance > static_cast<float>(npcWeapon(c).range())) {
+        if (!self.npcIsOutsideSearchRadius())
+            retailCharacterRunToTarget(cc, 0);
+        self.npcRun436() = true;
+        accuracy = 0;
+        return false;
+    }
+    if (npcWeapon(c).weaponType() != 0 && distance <= static_cast<float>(c.host.unarmedRange())) {
+        retailNpcEquipWeapon(c, true, false);
+        retailCharacterGoToCombatIdle(cc);
+    }
+    npcWeapon(c).weaponType(); // the value is unused
+    if (npcWeapon(c).weaponType() == 0) {
+        self.npcAttackCount() = 0;
+        self.npcAttackLimit() = 0;
+        accuracy = 16;
+    } else if (distance >= static_cast<float>(npcWeapon(c).range()) * 0.4f &&
+               distance <= static_cast<float>(npcWeapon(c).range()) * 0.6f) {
+        self.npcAttackCount() = 0;
+        self.npcAttackLimit() = c.host.combatRand48() % 5;
+        accuracy = npcWeapon(c).weaponType() != 8 ? 16 : 20;
+    }
+    bool attacked = false;
+    if (self.npcFlags356() & 0x800000u) {
+        self.npcAttackCount() = 0;
+        self.npcAttackLimit() = 1;
+        attacked = true;
+    }
+    if (self.npcAttackCount() <= self.npcAttackLimit()) {
+        if (!(movement & 0x4000000u) || self.combatAnimation() == self.combatSpecificAnimation(188) ||
+            self.combatAnimation() == self.combatSpecificAnimation(202)) {
+            retailCharacterGoToCombatIdle(cc);
+            return attacked;
+        }
+        retailCharacterTurnTowardTarget(cc, self.npcTurnStep());
+        const std::uint32_t now = c.host.combatRealTime();
+        if (!retailCharacterIsFacingTarget(cc, npcRequireTarget(c)))
+            return attacked;
+        if (now > deadlineOf(self)) {
+            self.npcTurnStep() = 5.0f;
+            if (!(self.npcFlags356() & 0x800000u))
+                attacked = retailCharacterAttack(cc);
+            self.npcAttackTime() = static_cast<std::int32_t>(now);
+            ++self.npcAttackCount();
+            if (npcWeapon(c).weaponType() == 0) {
+                const std::int32_t span = self.npcDelayMaximum() - self.npcDelayMinimum();
+                if (span == 0)
+                    throw RetailCombatError("NPC attack delay span is zero (original integer division by zero).");
+                self.npcAttackDelay() = c.host.combatRand48() % span + self.npcDelayMinimum();
+            } else {
+                self.npcAttackDelay() = c.host.combatRand48() % 1000 + 1500;
+            }
+        }
+        return attacked;
+    }
+    if ((movement & 0x10000000u) && !(movement & 0x20000000u))
+        return attacked;
+    if (distance > static_cast<float>(npcWeapon(c).range()) * 0.4f) {
+        if (!self.npcIsOutsideSearchRadius())
+            retailCharacterRunToTarget(cc, 0);
+        accuracy = npcWeapon(c).weaponType() == 8 ? 13 : 0;
+        if (c.host.combatRand48() % 1000 > 990) {
+            self.npcAttackCount() = 0;
+            self.npcAttackLimit() = 1;
+        }
+        return attacked;
+    }
+    if (distance < static_cast<float>(npcWeapon(c).range()) * 0.6f) {
+        if (!self.npcIsOutsideSearchRadius()) {
+            npcWeapon(c).weaponType();
+            retailCharacterRunToTarget(cc, static_cast<std::int32_t>(static_cast<float>(npcWeapon(c).range()) * 0.5f));
+        }
+        self.npcTurnStep() = 10.0f;
+        if (c.host.combatRand48() % 1000 > 990) {
+            self.npcAttackCount() = 0;
+            self.npcAttackLimit() = 1;
+        }
+        accuracy = npcWeapon(c).weaponType() == 8 ? 25 : 100;
+        return attacked;
+    }
+    return attacked;
+}
+
+// ---- RetailNpcCombatBinding: the canonical RetailNpc as its combat code reaches it.
+namespace {
+template <typename T> T requireWord(const std::optional<T> &v, const char *what) {
+    if (!v)
+        throw RetailCombatError(std::string("NPC ") + what + " was never written (the ctor leaves it unset).");
+    return *v;
+}
+std::shared_ptr<RetailTargetEntity> asEntity(RetailCombatObject o) {
+    return o ? std::static_pointer_cast<RetailTargetEntity>(o->shared_from_this()) : nullptr;
+}
+} // namespace
+
+RetailNpcCombatBinding::RetailNpcCombatBinding(RetailNpc &n, RetailNpcHost &h, RetailNpcCombatBindingHost &b,
+                                               RetailNpcCombatHost &w, RetailCharacterGlobals &cg,
+                                               RetailCharacterCombatGlobals &g)
+    : npc(n), npcHost(h), bindings(b), world(w), characterGlobals(cg), combatGlobals(g) {}
+
+std::uint32_t &RetailNpcCombatBinding::combatFlags240() { return npc.movementState().movementFlags; }
+std::int32_t RetailNpcCombatBinding::combatAnimation() { return npc.currentAnimationId(); }
+std::int32_t &RetailNpcCombatBinding::combatNextAnimation() { return npc.nextAnimationWord(); }
+std::int32_t &RetailNpcCombatBinding::combatPunchIndex() { return npc.punchIndexWord(); }
+std::int32_t &RetailNpcCombatBinding::combatPunchLast() { return npc.punchLastWord(); }
+std::int32_t &RetailNpcCombatBinding::combatKickIndex() { return npc.kickIndexWord(); }
+std::int32_t &RetailNpcCombatBinding::combatAccuracy() { return npc.accuracyWord(); }
+float RetailNpcCombatBinding::combatHeight156() { return npc.height156Value(); }
+RetailCombatObject RetailNpcCombatBinding::combatSelf() { return &npc; }
+RetailCombatObject RetailNpcCombatBinding::combatTarget() {
+    const auto entity = npc.target().entity();
+    if (!entity)
+        return nullptr;
+    auto *object = dynamic_cast<RetailLevelObject *>(entity.get());
+    if (!object)
+        throw RetailCombatError("NPC target is not a LevelObject.");
+    return object;
+}
+std::int32_t RetailNpcCombatBinding::combatCategory() { return npc.levelCategory(); }
+std::int32_t RetailNpcCombatBinding::combatCategory428() { return npc.npcCategory428(); }
+std::int32_t RetailNpcCombatBinding::combatFaction() { return requireWord(npc.faction424(), "faction (+424)"); }
+std::uint32_t RetailNpcCombatBinding::combatFlags356() { return npc.flags356Value(); }
+bool RetailNpcCombatBinding::combatSetAnimation(std::int32_t id, float speed, bool loop, bool root, bool dir) {
+    return npc.setAnimation(id, speed, loop, root, dir);
+}
+bool RetailNpcCombatBinding::combatShoot(float speed, bool pressed) {
+    return retailCharacterShoot(context().characterContext(), speed, pressed); // NPC vt+0xa4 = Character::shoot
+}
+RetailCombatWeapon *RetailNpcCombatBinding::combatWeaponOrNull() {
+    RetailWeapon *w = npc.getWeapon();
+    return w ? &bindings.combatWeapon(*w) : nullptr;
+}
+RetailCombatPoint RetailNpcCombatBinding::combatPosition() { return npc.getPosition(); }
+RetailCombatPoint RetailNpcCombatBinding::combatFront() { return npc.getFront(); }
+RetailCombatPoint RetailNpcCombatBinding::combatRight() { return npc.getRight(); }
+RetailActorHeadingQuaternion RetailNpcCombatBinding::combatRotation() {
+    if (!npc.sceneNode())
+        throw RetailCombatError("turnTowardTarget without a scene node (original NULL dereference).");
+    return npc.sceneNode()->root().rotation();
+}
+void RetailNpcCombatBinding::combatSetRotation(const RetailActorHeadingQuaternion &q) {
+    if (!npc.sceneNode())
+        throw RetailCombatError("turnTowardTarget without a scene node (original NULL dereference).");
+    npc.sceneNode()->root().setRotation(q);
+}
+std::int32_t RetailNpcCombatBinding::combatSpecificAnimation(std::int32_t id) { return npc.getSpecificAnimation(id); }
+bool RetailNpcCombatBinding::combatIsPlayer() { return npc.isPlayer(); }
+bool RetailNpcCombatBinding::combatIsDead() { return npc.isDead(); }
+void RetailNpcCombatBinding::combatGoToIdle() { npc.goToIdle(); }
+void RetailNpcCombatBinding::combatRunToLocation(const RetailCombatPoint &p) { npc.runToLocation(p); }
+void RetailNpcCombatBinding::combatRemoveCollisions() { npc.removeCollisions(); }
+void RetailNpcCombatBinding::combatResetCollisions() { npc.resetCollisions(); }
+void RetailNpcCombatBinding::combatHide() { npc.hide(); }
+void RetailNpcCombatBinding::combatSetNpcHitByCar(bool v) { npc.setNpcHitByCar(v); }
+void RetailNpcCombatBinding::combatShadowSetVisible(bool v) {
+    if (!npc.shadowNode())
+        throw RetailCombatError("Character shadow node is NULL (original NULL dereference).");
+    npc.shadowNode()->setVisible(v);
+}
+void RetailNpcCombatBinding::combatHijacked() { bindings.hijacked(npc); }
+void RetailNpcCombatBinding::combatPositionInVehicle(bool v) { bindings.positionInVehicle(npc, v); }
+void RetailNpcCombatBinding::combatExitVehicle(bool v) { bindings.exitVehicle(npc, v); }
+void RetailNpcCombatBinding::combatGetInVehicle(bool v) { bindings.getInVehicle(npc, v); }
+void RetailNpcCombatBinding::combatCloseVehicleDoorFromInside(bool v) { bindings.closeVehicleDoorFromInside(npc, v); }
+void RetailNpcCombatBinding::combatThrowOutDriver(bool v) { bindings.throwOutDriver(npc, v); }
+RetailCombatSeatVehicle &RetailNpcCombatBinding::combatVehicle() { return bindings.seatVehicle(npc); }
+std::uint32_t &RetailNpcCombatBinding::npcFlags356() { return npc.flags356Word(); }
+RetailCombatWeapon *RetailNpcCombatBinding::npcWeaponField() { return combatWeaponOrNull(); }
+void RetailNpcCombatBinding::npcRemoveAndDestroyWeapon() {
+    // GameObjectManager::RemoveAndDestroy0x315f05 returns at once for NULL.
+    if (RetailWeapon *w = npc.getWeapon())
+        npcHost.removeAndDestroy(*w);
+    npc.setWeaponObject(nullptr);
+}
+void RetailNpcCombatBinding::npcCreateWeapon(std::int32_t type) { npc.setWeaponObject(npcHost.createWeapon(type)); }
+std::int32_t RetailNpcCombatBinding::npcWeaponType() { return requireWord(npc.weaponTypeValue(), "weaponType (+392)"); }
+void *RetailNpcCombatBinding::npcLeftHand() { return const_cast<void *>(npc.leftHandNode()); }
+void *RetailNpcCombatBinding::npcRightHand() { return const_cast<void *>(npc.rightHandNode()); }
+RetailCombatObject RetailNpcCombatBinding::npcRememberedTarget() { return npc.rememberedTargetValue(); }
+void RetailNpcCombatBinding::npcSetRememberedTarget(RetailCombatObject o) { npc.setRememberedTarget(o); }
+RetailCombatObject RetailNpcCombatBinding::npcTargetingCharacter() { return npc.targetingCharacterValue(); }
+std::int32_t &RetailNpcCombatBinding::npcAttackTime() { return npc.attackTimeWord(); }
+std::int32_t &RetailNpcCombatBinding::npcAttackDelay() { return npc.attackDelayWord(); }
+std::int32_t &RetailNpcCombatBinding::npcAttackCount() { return npc.attackCountWord(); }
+std::int32_t &RetailNpcCombatBinding::npcAttackLimit() { return npc.attackLimitWord(); }
+std::int32_t RetailNpcCombatBinding::npcDelayMinimum() { return requireWord(npc.loadedWords().unknown404, "+404"); }
+std::int32_t RetailNpcCombatBinding::npcDelayMaximum() { return requireWord(npc.loadedWords().unknown408, "+408"); }
+float &RetailNpcCombatBinding::npcTurnStep() { return npc.attackTurnStepWord(); }
+bool &RetailNpcCombatBinding::npcRun436() { return npc.attackRunWord(); }
+std::int32_t RetailNpcCombatBinding::npcCashDrop() { return requireWord(npc.cash416(), "cash (+416)"); }
+std::int32_t RetailNpcCombatBinding::npcDriverBehavior() { return requireWord(npc.driverBehaviorValue(), "driverBehavior (+240)"); }
+void RetailNpcCombatBinding::npcStoreTarget(RetailCombatObject o) { npc.RetailCharacter::setTarget(asEntity(o)); }
+void RetailNpcCombatBinding::npcSetTarget(RetailCombatObject o) { npc.setTarget(asEntity(o)); }
+void RetailNpcCombatBinding::npcGoToVehicle(RetailCombatObject v, bool a, bool b, bool c, bool d) {
+    npc.goToVehicle(bindings.combatVehicleOf(v), a, b, c, d);
+}
+bool RetailNpcCombatBinding::npcIsOutsideSearchRadius() { return npc.isOutsideSearchRadius(); }
+void RetailNpcCombatBinding::npcCharacterDie(bool v) { npc.RetailCharacter::die(v); }
+void RetailNpcCombatBinding::npcSetDestination(const RetailCombatPoint &p, std::int32_t l) { npc.setDestination(p, l); }
+void RetailNpcCombatBinding::npcCharacterRunToLocation(const RetailCombatPoint &p) { npc.characterRunToLocation(p); }
+void RetailNpcCombatBinding::npcTurnToward(const RetailCombatPoint &p) { npc.turnToward(p); }

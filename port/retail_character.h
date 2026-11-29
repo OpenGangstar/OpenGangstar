@@ -16,9 +16,11 @@
 #include "retail_level_object.h"
 #include "retail_random_position.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 
 class RetailCharacter;
 
@@ -200,6 +202,15 @@ class RetailCharacter : public RetailLevelObject {
     void setDriverBehavior(std::int32_t value) { driverBehavior = value; }
     void setExitPending(bool value) { exitPending = value; }
     std::optional<std::int32_t> driverBehaviorValue() const { return driverBehavior; } // +240
+    // OG-143 combat words (Character(int)0x2f3231: 0, 0, 5, 0, -1, 100, 0.0).
+    std::int32_t &punchIndexWord() { return punchIndex; }     // +224
+    std::int32_t &punchLastWord() { return punchLast; }       // +228
+    std::int32_t &kickIndexWord() { return kickIndex; }       // +232
+    std::int32_t &nextAnimationWord() { return nextAnimationId; } // +244
+    std::int32_t &accuracyWord() { return accuracy; }         // +252
+    float height156Value() const { return height156; }        // +156
+    void setHeight156(float v) { height156 = v; }
+    std::int32_t currentAnimationId() const { return movement.animation.animation; } // +124
 
     // ---- State.
     RetailDirectPlayerState &movementState() { return movement; } // flags240, turn, clock.
@@ -240,7 +251,252 @@ class RetailCharacter : public RetailLevelObject {
     RetailActorScene *bloodPuddle = nullptr;     // +292 (pool-owned node).
     std::int32_t context212 = 0, maximumHealth = 100, currentHealth = 100;
     std::int32_t punchIndex = 0, kickIndex = 5;
+    std::int32_t punchLast = 0;                  // +228 (unknown228)
+    std::int32_t nextAnimationId = -1;           // +244 nextAnimation
+    std::int32_t accuracy = 100;                 // +252 (unknown252)
+    float height156 = 0.f;                       // +156 (unknown156)
     std::optional<std::int32_t> driverBehavior;  // +240; not written by the ctor.
     std::optional<std::int32_t> spawnType;       // +268; not written by the ctor.
     bool exitPending = false;                    // +256 (unknown256)
 };
+
+// ===========================================================================
+// Character combat (OG-143): Character.cpp shoot 0x2f55d1, attack 0x2f7415,
+// punch 0x2f710d, kick 0x2f6fb9, nextPunch 0x2f1635 / nextKick 0x2f1649,
+// goToCombatIdle 0x2f2581, ready 0x2f26ad, switchAnimation 0x2f6af1,
+// switchMoveAnimation 0x2f661d, switchCombatAnimation 0x2f517d,
+// showBloodSplash 0x2f30d5, isFacingTarget 0x2f3b09, turnTowardTarget
+// 0x2f3bd5 / 0x2f3d19, isTargetInRange 0x2f3d41 and runToTarget 0x2f39e1.
+// Each is a free function over the Character as its combat code reaches it
+// (RetailCharacterCombat) and the world it calls (RetailCharacterCombatHost).
+// Calls between these ported functions are direct, as in the original
+// (attack -> punch/kick/shoot, shoot -> switchCombatAnimation/ready, ...).
+// Every other callee is a required interface naming its original address;
+// none has a default. See COMBAT.md.
+// ===========================================================================
+using RetailCombatPoint = RetailActorHeadingPoint;
+using RetailCombatObject = RetailLevelObject *; // LevelObject identity (NULL allowed)
+
+class RetailCombatError : public std::logic_error {
+  public:
+    using std::logic_error::logic_error;
+};
+
+// A Weapon (GOM-owned LevelObject) as the combat code reaches it. The scalar
+// getters are the plain Weapon field reads (+0x34 type, +0x3c clip, +0x40
+// range, +0x44 cone, +0x48 damage, +0x58 bit0 double); the rest are calls.
+class RetailCombatWeapon {
+  public:
+    virtual ~RetailCombatWeapon() = default;
+    virtual std::int32_t weaponType() = 0;  // 0x330355
+    virtual std::int32_t clip() = 0;        // 0x330361
+    virtual std::int32_t range() = 0;       // 0x330365
+    virtual std::int32_t cone() = 0;        // 0x330369
+    virtual std::int32_t damage() = 0;      // 0x33036d
+    virtual bool isDouble() = 0;            // 0x330389
+    bool isGun();                           // 0x330399: type 1..6 or 8
+    bool isProjectile() { return weaponType() == 7; } // 0x3303bd
+    virtual bool isReady(bool npc) = 0;     // Weapon::isReady0x330a49
+    virtual RetailCombatPoint position() = 0; // Weapon vt+0x30 LevelObject::GetPosition
+    // Weapon::shoot0x331021(blocked, target, normal&).
+    virtual void shoot(bool blocked, const RetailCombatPoint &target, RetailCombatPoint &normal) = 0;
+    virtual void shootProjectile(const RetailCombatPoint &direction) = 0; // 0x330fc5
+    virtual void reloadRocket() = 0;        // 0x330581
+    // NPC::equipWeapon / NPC::die reads of the Weapon LevelObject.
+    virtual void *sceneNode() = 0;          // LevelObject+16 (projectileSceneNode)
+    virtual void *secondaryNode() = 0;      // Weapon+0x6c (secondarySceneNode)
+    virtual std::uint32_t flags4() = 0;     // LevelObject+4 (bit 3: dropsOnNPCDeath)
+    virtual std::int32_t metatype() = 0;    // LevelObject::GetMetatype0x316a51
+};
+
+// The Weapon calls RetailWeapon does not own (production RetailCombatWeapon).
+class RetailWeaponCombatHost {
+  public:
+    virtual ~RetailWeaponCombatHost() = default;
+    virtual bool isReady(RetailWeapon &, bool npc) = 0;                 // Weapon::isReady0x330a49
+    virtual RetailCombatPoint position(RetailWeapon &) = 0;             // LevelObject::GetPosition
+    virtual void shoot(RetailWeapon &, bool blocked, const RetailCombatPoint &, RetailCombatPoint &) = 0; // 0x331021
+    virtual void shootProjectile(RetailWeapon &, const RetailCombatPoint &) = 0; // 0x330fc5
+    virtual void reloadRocket(RetailWeapon &) = 0;                      // 0x330581
+    virtual void *sceneNode(RetailWeapon &) = 0;                        // LevelObject+16
+    virtual void *secondaryNode(RetailWeapon &) = 0;                    // Weapon+0x6c
+    virtual std::uint32_t flags4(RetailWeapon &) = 0;                   // LevelObject+4
+    virtual std::int32_t metatype(RetailWeapon &) = 0;                  // GetMetatype0x316a51
+};
+
+// RetailCombatWeapon over the sole loaded scalar/clip state (RetailWeapon).
+class RetailCombatWeaponBinding final : public RetailCombatWeapon {
+  public:
+    RetailCombatWeaponBinding(RetailWeapon &w, RetailWeaponCombatHost &h) : weapon(w), host(h) {}
+    RetailWeapon &retailWeapon() const { return weapon; }
+    std::int32_t weaponType() override { return weapon.weaponType(); }
+    std::int32_t clip() override { return weapon.clip(); }
+    std::int32_t range() override { return weapon.range(); }
+    std::int32_t cone() override { return weapon.cone(); }
+    std::int32_t damage() override { return weapon.damage(); }
+    bool isDouble() override { return weapon.isDouble(); }
+    bool isReady(bool npc) override { return host.isReady(weapon, npc); }
+    RetailCombatPoint position() override { return host.position(weapon); }
+    void shoot(bool b, const RetailCombatPoint &t, RetailCombatPoint &n) override { host.shoot(weapon, b, t, n); }
+    void shootProjectile(const RetailCombatPoint &d) override { host.shootProjectile(weapon, d); }
+    void reloadRocket() override { host.reloadRocket(weapon); }
+    void *sceneNode() override { return host.sceneNode(weapon); }
+    void *secondaryNode() override { return host.secondaryNode(weapon); }
+    std::uint32_t flags4() override { return host.flags4(weapon); }
+    std::int32_t metatype() override { return host.metatype(weapon); }
+
+  private:
+    RetailWeapon &weapon;
+    RetailWeaponCombatHost &host;
+};
+
+// The Vehicle in Character+188 as switchMoveAnimation's seat completion
+// (animations 1..4) reaches it (owned by OG-108 / OG-142).
+class RetailCombatSeatVehicle {
+  public:
+    virtual ~RetailCombatSeatVehicle() = default;
+    virtual std::int32_t seatedAnimation() = 0;       // Vehicle::getSeatedAnimation0x308f1d
+    virtual bool immobilized() = 0;                   // Vehicle immobilized byte
+    virtual void mobilize() = 0;                      // Vehicle::mobilize0x30a3e5
+    virtual RetailCombatObject driver() = 0;          // Vehicle::getDriver (Character as LevelObject)
+    virtual bool named() = 0;                         // LevelObject+28 != NULL (unknown28)
+    virtual void setFlags4Bit80() = 0;                // vehicle->unknown4 |= 0x80
+    virtual void setAiTarget(RetailCombatObject) = 0; // Vehicle aiTarget
+    virtual RetailCombatObject aiTarget() = 0;
+    virtual std::uint32_t &flags344() = 0;            // Vehicle flags344
+    virtual void copy188To776() = 0;                  // unknown776 = unknown188
+    virtual RetailCombatObject object() = 0;          // the Vehicle as LevelObject
+};
+
+// The Character itself: its fields and the self calls its combat code makes.
+class RetailCharacterCombat {
+  public:
+    virtual ~RetailCharacterCombat() = default;
+    // ---- Fields (offsets are evidence only).
+    virtual std::uint32_t &combatFlags240() = 0;     // +236 movementFlags
+    virtual std::int32_t combatAnimation() = 0;      // +124 currentAnimation
+    virtual std::int32_t &combatNextAnimation() = 0; // +244
+    virtual std::int32_t &combatPunchIndex() = 0;    // +224
+    virtual std::int32_t &combatPunchLast() = 0;     // +228
+    virtual std::int32_t &combatKickIndex() = 0;     // +232
+    virtual std::int32_t &combatAccuracy() = 0;      // +252
+    virtual float combatHeight156() = 0;             // +156
+    virtual RetailCombatObject combatSelf() = 0;     // this as LevelObject
+    virtual RetailCombatObject combatTarget() = 0;   // +260
+    virtual std::int32_t combatCategory() = 0;       // LevelObject::s_type[objectType]
+    virtual std::int32_t combatCategory428() = 0;    // NPC+428 (read for category 5 only)
+    virtual std::int32_t combatFaction() = 0;        // NPC+424 (read for category 5 only)
+    virtual std::uint32_t combatFlags356() = 0;      // NPC+356 (read for category 5 only)
+    // ---- Self calls.
+    virtual bool combatSetAnimation(std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) = 0; // vt+0xa0
+    // vt+0xa4 shoot (Character::shoot0x2f55d1 in the Character and NPC vtables;
+    // PlayerTest overrides it). attack and switchCombatAnimation call it virtually.
+    virtual bool combatShoot(float speed, bool pressed) = 0;
+    virtual RetailCombatWeapon *combatWeaponOrNull() = 0; // vt+0xd8 getWeapon
+    RetailCombatWeapon &combatWeapon();              // getWeapon() dereferenced: NULL throws
+    virtual RetailCombatPoint combatPosition() = 0;  // vt+0x30
+    virtual RetailCombatPoint combatFront() = 0;     // vt+0x3c
+    virtual RetailCombatPoint combatRight() = 0;     // vt+0x38
+    virtual RetailActorHeadingQuaternion combatRotation() = 0;                // sceneNode getRotation
+    virtual void combatSetRotation(const RetailActorHeadingQuaternion &) = 0; // sceneNode setRotation
+    virtual std::int32_t combatSpecificAnimation(std::int32_t) = 0;          // 0x2f1a31
+    virtual bool combatIsPlayer() = 0;               // 0x2f1999
+    virtual bool combatIsDead() = 0;                 // vt+0x54
+    virtual void combatGoToIdle() = 0;               // 0x2f1cfd
+    virtual void combatRunToLocation(const RetailCombatPoint &) = 0; // vt+0xd4
+    virtual void combatRemoveCollisions() = 0;       // 0x2f2b69
+    virtual void combatResetCollisions() = 0;        // 0x2f3091
+    virtual void combatHide() = 0;                   // 0x2f31bd
+    virtual void combatSetNpcHitByCar(bool) = 0;     // NPC::setHitByCar0x2fef75
+    virtual void combatShadowSetVisible(bool) = 0;   // shadowNode setVisible
+    // Unported Character vehicle transitions reached from switchMoveAnimation.
+    virtual void combatHijacked() = 0;                       // 0x2f64b9
+    virtual void combatPositionInVehicle(bool left) = 0;     // 0x2f4a79
+    virtual void combatExitVehicle(bool left) = 0;           // 0x2f6001
+    virtual void combatGetInVehicle(bool left) = 0;          // 0x2f390d
+    virtual void combatCloseVehicleDoorFromInside(bool) = 0; // 0x2f1921
+    virtual void combatThrowOutDriver(bool left) = 0;        // 0x2f4cf9
+    virtual RetailCombatSeatVehicle &combatVehicle() = 0;    // Character+188 (dereferenced)
+};
+
+// The world the combat code calls.
+class RetailCharacterCombatHost {
+  public:
+    virtual ~RetailCharacterCombatHost() = default;
+    virtual std::int32_t combatRand48() = 0;                   // lrand48
+    // SoundManager: unknown140 = true; playEx(id, 0, false, 1.0f, 0, true, 1.0f, 0); unknown140 = false.
+    virtual void combatPlaySound(std::int32_t id) = 0;
+    virtual std::uint32_t combatRealTime() = 0;                // device->getTimer()->getRealTime()
+    // ---- Other objects (each a LevelObject identity).
+    virtual std::int32_t objectCategory(RetailCombatObject) = 0;      // s_type[objectType]
+    virtual RetailCombatPoint objectPosition(RetailCombatObject) = 0; // vt+0x30
+    virtual std::int32_t objectAnimation(RetailCombatObject) = 0;     // Character+124
+    virtual bool objectIsDead(RetailCombatObject) = 0;                // vt+0x54
+    virtual std::uint32_t objectFlags4(RetailCombatObject) = 0;       // LevelObject+4
+    virtual std::int32_t objectFaction(RetailCombatObject) = 0;       // NPC+424
+    virtual void objectPunched(RetailCombatObject, std::int32_t animation, std::int32_t damage,
+                               RetailCombatObject attacker) = 0;      // Character::punched0x2f6c45
+    virtual void objectApplyDamage(RetailCombatObject, std::int32_t amount, RetailCombatObject source,
+                                   bool flag) = 0;                    // vt+0x84
+    virtual void objectShooted(RetailCombatObject, std::int32_t damage, RetailCombatObject source) = 0; // vt+0x9c
+    // LevelObject::CastRay0x3179d5(source, ray, point&, normal&, hit&, false) on this Character.
+    virtual bool castRay(RetailCombatObject self, const RetailCombatPoint &source, const RetailCombatPoint &ray,
+                         RetailCombatPoint &point, RetailCombatPoint &normal, RetailCombatObject &hit) = 0;
+    // PlayerTest::GetPlayer0x300dc9 reads (dereferenced: no Player throws).
+    virtual RetailCombatObject playerObject() = 0;             // GetPlayer() as LevelObject (+4)
+    virtual RetailCombatObject playerVehicle() = 0;            // GetPlayer()->getVehicle() (vt+0xbc)
+    virtual std::int32_t playerUnknown372() = 0;               // PlayerTest+372
+    virtual std::uint32_t playerFlags240() = 0;                // PlayerTest+240
+    virtual void playerClearHitByCar() = 0;                    // lastHitVehicle = 0; unknown384[0] = 0
+    virtual bool isFactionFriendly(std::int32_t faction) = 0;  // Factions::isFactionFriendly0x2fc009
+    virtual RetailCombatPoint cameraPosition() = 0;            // CameraManager::getPosition0x331ff1
+    virtual RetailCombatPoint cameraLookAt() = 0;              // CameraManager::getLookAt0x332001
+    virtual void hitWarning(std::int32_t index) = 0;           // CHudManager component168 timers[index] = 255
+    virtual void controlUnlock() = 0;                          // ControlManager::unlock
+    virtual void addNpcAi(RetailCombatObject npc, std::int32_t state) = 0;         // AIManager::addAI(NPC*)0x340455
+    virtual void addVehicleAi(RetailCombatObject vehicle, std::int32_t state) = 0; // AIManager::addAI(Vehicle*)0x340305
+    virtual void raiseNpcEvent(std::int32_t state, RetailCombatObject npc) = 0;    // EvNPC (16)
+    virtual void raiseNpcDespawn(RetailCombatObject npc) = 0;                      // EvNPCDespawn (18)
+    // ---- Blood splash scene (showBloodSplash0x2f30d5).
+    virtual void *grabBloodSplash(std::int32_t pool) = 0;      // SceneNodeManager::grab(pool, 0, 0, 0)
+    virtual void setMaterialFlag(void *node, std::uint32_t flag, bool value) = 0; // GS3DStuff::SetMaterialFlag
+    virtual void addToRoot(void *node) = 0;                    // root scene node addChild
+    virtual void setNodeVisible(void *node, bool) = 0;
+    virtual void setNodePosition(void *node, const RetailCombatPoint &) = 0;
+    virtual void updateNodeAbsolutePosition(void *node, bool) = 0;
+    // The first animator's getTimelineCtrl(); when present: setLoop(false),
+    // jumpTo(startTime), setScale(1.0f), callback = BloodSplashAnimCallback,
+    // callbackData = node. Returns whether a controller exists.
+    virtual bool restartBloodSplashTimeline(void *node) = 0;
+};
+
+// Character::s_bloodsplash, m_bloodSplash and s_fistsCombatSequence (ONE per
+// application). b_isBloodOn is RetailCharacterGlobals::bloodOn.
+struct RetailCharacterCombatGlobals {
+    std::int32_t bloodSplashPool = -1; // s_bloodsplash (.data -1; loadBloodObjects0x2f18b5 sets it)
+    void *bloodSplash = nullptr;       // m_bloodSplash
+    std::array<std::int32_t, 7> fistsCombatSequence{}; // .bss; its producer is unported
+};
+
+struct RetailCharacterCombatContext {
+    RetailCharacterCombat &self;
+    RetailCharacterCombatHost &host;
+    RetailCharacterGlobals &character;
+    RetailCharacterCombatGlobals &globals;
+};
+
+bool retailCharacterShoot(RetailCharacterCombatContext, float speed, bool pressed); // 0x2f55d1
+bool retailCharacterAttack(RetailCharacterCombatContext);          // 0x2f7415
+bool retailCharacterKick(RetailCharacterCombatContext);            // 0x2f6fb9
+bool retailCharacterPunch(RetailCharacterCombatContext);           // 0x2f710d
+void retailCharacterGoToCombatIdle(RetailCharacterCombatContext);  // 0x2f2581
+void retailCharacterReady(RetailCharacterCombatContext, float speed); // 0x2f26ad
+void retailCharacterSwitchAnimation(RetailCharacterCombatContext); // 0x2f6af1
+bool retailCharacterSwitchMoveAnimation(RetailCharacterCombatContext);   // 0x2f661d
+bool retailCharacterSwitchCombatAnimation(RetailCharacterCombatContext); // 0x2f517d
+void retailCharacterShowBloodSplash(RetailCharacterCombatContext, const RetailCombatPoint &position); // 0x2f30d5
+bool retailCharacterIsFacingTarget(RetailCharacterCombatContext, RetailCombatObject); // 0x2f3b09
+bool retailCharacterTurnTowardTarget(RetailCharacterCombatContext, RetailCombatObject, float step); // 0x2f3bd5
+void retailCharacterTurnTowardTarget(RetailCharacterCombatContext, float step); // 0x2f3d19
+bool retailCharacterIsTargetInRange(RetailCharacterCombatContext, float range, float degrees); // 0x2f3d41
+void retailCharacterRunToTarget(RetailCharacterCombatContext, std::int32_t distance); // 0x2f39e1

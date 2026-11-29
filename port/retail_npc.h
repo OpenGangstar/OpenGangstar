@@ -251,4 +251,213 @@ class RetailNpc : public RetailCharacter {
     bool unknown436 = true;
     std::int32_t unknown448 = 0;
     bool attackState452 = false;
+    RetailLevelObject *rememberedTarget = nullptr;  // +316 (raw identity, see setRememberedTarget)
+    RetailLevelObject *targetingCharacter = nullptr; // +312
+
+  public:
+    // ---- OG-143 combat fields (offsets are evidence only).
+    // +316: the target remembered while attacking its vehicle (a raw word in
+    // the original; only NPC::attackTarget()0x2ff5d1 reads and writes it).
+    RetailLevelObject *rememberedTargetValue() const { return rememberedTarget; }
+    void setRememberedTarget(RetailLevelObject *v) { rememberedTarget = v; }
+    // +312 targetingCharacter (NPC::notifyTargeted, unported, writes it).
+    RetailLevelObject *targetingCharacterValue() const { return targetingCharacter; }
+    void setTargetingCharacter(RetailLevelObject *v) { targetingCharacter = v; }
+    std::int32_t &attackTimeWord() { return unknown340; }    // +340 last attack time
+    std::int32_t &attackDelayWord() { return unknown344; }   // +344 attack delay
+    std::int32_t &attackCountWord() { return unknown396; }   // +396
+    std::int32_t &attackLimitWord() { return unknown400; }   // +400
+    float &attackTurnStepWord() { return unknown432; }   // +432
+    bool &attackRunWord() { return unknown436; }              // +436
+    void setWeaponObject(RetailWeapon *value) { weapon = value; } // +308 store
+    std::optional<std::int32_t> faction424() const { return faction; }
+    std::optional<std::int32_t> cash416() const { return cashDrop; }
+};
+
+// ===========================================================================
+// NPC combat (OG-143): NPC::attackTarget() 0x2ff5d1 (the 2,108-byte combat
+// loop), equipWeapon 0x2fe269 with attachWeaponToHand 0x2fd4bd,
+// acquireTarget 0x2fd839, _arrest 0x2fd6c1, freeze 0x2fe999, flee(point)
+// 0x2fea79, flee() 0x2feb49 and die 0x2ff01d. Free functions over the NPC as
+// its combat code reaches it; they call the Character combat functions
+// (retail_character.h) directly, as the original does. See COMBAT.md.
+// ===========================================================================
+class RetailNpcCombat : public RetailCharacterCombat {
+  public:
+    using Point = RetailCombatPoint;
+    virtual std::uint32_t &npcFlags356() = 0;                 // +356
+    virtual RetailCombatWeapon *npcWeaponField() = 0;          // +308 read
+    // s_gom vt+0xc RemoveAndDestroy(+308) (the current value, possibly NULL), then +308 = 0.
+    virtual void npcRemoveAndDestroyWeapon() = 0;
+    virtual void npcCreateWeapon(std::int32_t type) = 0;       // +308 = WeaponManager::createWeapon0x33172d(type)
+    virtual std::int32_t npcWeaponType() = 0;                  // +392 (unwritten: throws)
+    virtual void *npcLeftHand() = 0;                           // +324
+    virtual void *npcRightHand() = 0;                          // +328
+    virtual RetailCombatObject npcRememberedTarget() = 0;      // +316
+    virtual void npcSetRememberedTarget(RetailCombatObject) = 0;
+    virtual RetailCombatObject npcTargetingCharacter() = 0;    // +312
+    virtual std::int32_t &npcAttackTime() = 0;                 // +340
+    virtual std::int32_t &npcAttackDelay() = 0;                // +344
+    virtual std::int32_t &npcAttackCount() = 0;                // +396
+    virtual std::int32_t &npcAttackLimit() = 0;                // +400
+    virtual std::int32_t npcDelayMinimum() = 0;                // +404 (unwritten: throws)
+    virtual std::int32_t npcDelayMaximum() = 0;                // +408 (unwritten: throws)
+    virtual float &npcTurnStep() = 0;                          // +432
+    virtual bool &npcRun436() = 0;                             // +436
+    virtual std::int32_t npcCashDrop() = 0;                    // +416 (unwritten: throws)
+    virtual std::int32_t npcDriverBehavior() = 0;              // Character+240 (unwritten: throws)
+    virtual void npcStoreTarget(RetailCombatObject) = 0;       // raw Character+260 store
+    virtual void npcSetTarget(RetailCombatObject) = 0;         // vt+0xdc NPC::SetTarget0x3009d1
+    virtual void npcGoToVehicle(RetailCombatObject vehicle, bool, bool, bool, bool) = 0; // vt+0xe0 0x2fe169
+    virtual bool npcIsOutsideSearchRadius() = 0;               // 0x2fd565
+    virtual void npcCharacterDie(bool) = 0;                    // Character::die0x2f2d95
+    virtual void npcSetDestination(const Point &, std::int32_t limit) = 0; // 0x2f2105
+    virtual void npcCharacterRunToLocation(const Point &) = 0; // Character::runToLocation0x2f3fa5
+    virtual void npcTurnToward(const Point &) = 0;             // Character::turnToward0x2f3e99
+};
+
+class RetailNpcCombatHost : public RetailCharacterCombatHost {
+  public:
+    virtual RetailCombatObject attackableTarget(RetailCombatObject npc) = 0; // GameObjectManager::getAttackableTarget0x3160d9
+    virtual void handRemoveAll(void *hand) = 0;                 // ISceneNode::removeAll
+    virtual void handAddChild(void *hand, void *model) = 0;     // ISceneNode::addChild
+    // WeaponManager::getWeaponInList0x3314d5(0, -1)->getRange(): the unarmed weapon's range.
+    virtual std::int32_t unarmedRange() = 0;
+    virtual std::int32_t objectHealth(RetailCombatObject) = 0;              // vt+0x50 getHealth
+    virtual RetailCombatObject objectVehicle(RetailCombatObject) = 0;       // vt+0xbc Character::getVehicle
+    virtual std::uint32_t objectMovementFlags(RetailCombatObject) = 0;      // Character+236
+    virtual RetailCombatObject vehicleDriver(RetailCombatObject vehicle) = 0; // Vehicle::getDriver
+    virtual void raiseNpcDeath(RetailCombatObject npc) = 0;                 // EvNPCDeath (17)
+    virtual void dropItem(std::int32_t metatype, const RetailCombatPoint &, std::int32_t amount) = 0; // Item::drop0x2fc851
+    // NPC::_arrest0x2fd6c1 on PlayerTest::GetPlayer (dereferenced).
+    virtual bool playerUnknown417() = 0;
+    virtual void setPlayerUnknown424(bool) = 0;
+    virtual void playerClearTarget() = 0;                       // PlayerTest::_SetTarget0x301261(0, true)
+};
+
+struct RetailNpcCombatContext {
+    RetailNpcCombat &npc;
+    RetailNpcCombatHost &host;
+    RetailCharacterGlobals &character;
+    RetailCharacterCombatGlobals &globals;
+    RetailCharacterCombatContext characterContext() const { return {npc, host, character, globals}; }
+};
+
+void retailNpcAttachWeaponToHand(RetailNpcCombatContext, void *hand, void *model); // 0x2fd4bd
+void retailNpcEquipWeapon(RetailNpcCombatContext, bool forceUnarmed, bool swapHands); // 0x2fe269
+void retailNpcAcquireTarget(RetailNpcCombatContext);                 // 0x2fd839
+void retailNpcArrest(RetailNpcCombatContext);                        // 0x2fd6c1
+void retailNpcFreeze(RetailNpcCombatContext);                        // 0x2fe999
+void retailNpcFlee(RetailNpcCombatContext, const RetailCombatPoint &); // 0x2fea79
+void retailNpcFleeDefault(RetailNpcCombatContext);                   // 0x2feb49
+void retailNpcDie(RetailNpcCombatContext, bool flag);                // 0x2ff01d
+bool retailNpcAttackCurrentTarget(RetailNpcCombatContext);           // 0x2ff5d1
+
+// Owners of NPC combat state that the canonical RetailNpc does not hold. Each
+// is the named original; none has a default.
+class RetailNpcCombatBindingHost {
+  public:
+    virtual ~RetailNpcCombatBindingHost() = default;
+    // The combat view of a GOM-owned Weapon object (its scene nodes, LevelObject
+    // flags/metatype/position, isReady/shoot/shootProjectile/reloadRocket).
+    virtual RetailCombatWeapon &combatWeapon(RetailWeapon &) = 0;
+    // The Vehicle a LevelObject identity designates (OG-108), for NPC::goToVehicle.
+    virtual std::shared_ptr<RetailNpcVehicle> combatVehicleOf(RetailCombatObject) = 0;
+    // Character+188 as switchMoveAnimation's seat completion reaches it.
+    virtual RetailCombatSeatVehicle &seatVehicle(RetailNpc &) = 0;
+    // Unported Character vehicle transitions (switchMoveAnimation callees).
+    virtual void hijacked(RetailNpc &) = 0;                       // 0x2f64b9
+    virtual void positionInVehicle(RetailNpc &, bool left) = 0;   // 0x2f4a79
+    virtual void exitVehicle(RetailNpc &, bool left) = 0;         // 0x2f6001
+    virtual void getInVehicle(RetailNpc &, bool left) = 0;        // 0x2f390d
+    virtual void closeVehicleDoorFromInside(RetailNpc &, bool) = 0; // 0x2f1921
+    virtual void throwOutDriver(RetailNpc &, bool left) = 0;      // 0x2f4cf9
+};
+
+// The canonical RetailNpc as its combat code reaches it (production binding).
+// The NPC vtable's shoot slot is Character::shoot (0x2f55d1), so combatShoot
+// runs the ported shoot.
+class RetailNpcCombatBinding final : public RetailNpcCombat {
+  public:
+    RetailNpcCombatBinding(RetailNpc &, RetailNpcHost &, RetailNpcCombatBindingHost &, RetailNpcCombatHost &,
+                           RetailCharacterGlobals &, RetailCharacterCombatGlobals &);
+    RetailNpcCombatContext context() { return {*this, world, characterGlobals, combatGlobals}; }
+    RetailNpc &npcObject() const { return npc; }
+    // RetailCharacterCombat
+    std::uint32_t &combatFlags240() override;
+    std::int32_t combatAnimation() override;
+    std::int32_t &combatNextAnimation() override;
+    std::int32_t &combatPunchIndex() override;
+    std::int32_t &combatPunchLast() override;
+    std::int32_t &combatKickIndex() override;
+    std::int32_t &combatAccuracy() override;
+    float combatHeight156() override;
+    RetailCombatObject combatSelf() override;
+    RetailCombatObject combatTarget() override;
+    std::int32_t combatCategory() override;
+    std::int32_t combatCategory428() override;
+    std::int32_t combatFaction() override;
+    std::uint32_t combatFlags356() override;
+    bool combatSetAnimation(std::int32_t, float, bool, bool, bool) override;
+    bool combatShoot(float speed, bool pressed) override;
+    RetailCombatWeapon *combatWeaponOrNull() override;
+    RetailCombatPoint combatPosition() override;
+    RetailCombatPoint combatFront() override;
+    RetailCombatPoint combatRight() override;
+    RetailActorHeadingQuaternion combatRotation() override;
+    void combatSetRotation(const RetailActorHeadingQuaternion &) override;
+    std::int32_t combatSpecificAnimation(std::int32_t) override;
+    bool combatIsPlayer() override;
+    bool combatIsDead() override;
+    void combatGoToIdle() override;
+    void combatRunToLocation(const RetailCombatPoint &) override;
+    void combatRemoveCollisions() override;
+    void combatResetCollisions() override;
+    void combatHide() override;
+    void combatSetNpcHitByCar(bool) override;
+    void combatShadowSetVisible(bool) override;
+    void combatHijacked() override;
+    void combatPositionInVehicle(bool) override;
+    void combatExitVehicle(bool) override;
+    void combatGetInVehicle(bool) override;
+    void combatCloseVehicleDoorFromInside(bool) override;
+    void combatThrowOutDriver(bool) override;
+    RetailCombatSeatVehicle &combatVehicle() override;
+    // RetailNpcCombat
+    std::uint32_t &npcFlags356() override;
+    RetailCombatWeapon *npcWeaponField() override;
+    void npcRemoveAndDestroyWeapon() override;
+    void npcCreateWeapon(std::int32_t) override;
+    std::int32_t npcWeaponType() override;
+    void *npcLeftHand() override;
+    void *npcRightHand() override;
+    RetailCombatObject npcRememberedTarget() override;
+    void npcSetRememberedTarget(RetailCombatObject) override;
+    RetailCombatObject npcTargetingCharacter() override;
+    std::int32_t &npcAttackTime() override;
+    std::int32_t &npcAttackDelay() override;
+    std::int32_t &npcAttackCount() override;
+    std::int32_t &npcAttackLimit() override;
+    std::int32_t npcDelayMinimum() override;
+    std::int32_t npcDelayMaximum() override;
+    float &npcTurnStep() override;
+    bool &npcRun436() override;
+    std::int32_t npcCashDrop() override;
+    std::int32_t npcDriverBehavior() override;
+    void npcStoreTarget(RetailCombatObject) override;
+    void npcSetTarget(RetailCombatObject) override;
+    void npcGoToVehicle(RetailCombatObject, bool, bool, bool, bool) override;
+    bool npcIsOutsideSearchRadius() override;
+    void npcCharacterDie(bool) override;
+    void npcSetDestination(const RetailCombatPoint &, std::int32_t) override;
+    void npcCharacterRunToLocation(const RetailCombatPoint &) override;
+    void npcTurnToward(const RetailCombatPoint &) override;
+
+  private:
+    RetailNpc &npc;
+    RetailNpcHost &npcHost;
+    RetailNpcCombatBindingHost &bindings;
+    RetailNpcCombatHost &world;
+    RetailCharacterGlobals &characterGlobals;
+    RetailCharacterCombatGlobals &combatGlobals;
 };
