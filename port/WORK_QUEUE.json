@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-182",
+      "assignment": "OG-178",
       "status": "IN_PROGRESS",
-      "baseline": "9e371f9"
+      "baseline": "09eaa38"
     }
   ],
   "unavailable_worker": null,
@@ -6640,8 +6640,8 @@
         "OG-176"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "09eaa38",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-179",
@@ -6708,8 +6708,9 @@
         "OG-171"
       ],
       "blockers": [],
-      "baseline": "9e371f9",
-      "status": "IN_PROGRESS"
+      "baseline": "09eaa38",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-182/. RetailScriptExecution::reset returns the +0x5c count; session recount and duplicated range check removed; orchestrator review. Session oracle unchanged (30,953 / 0xa2adbb3fece2fdd0); OG-171 u92 negative still fails. 128/128 Release+Debug, smoke exit 0."
     },
     {
       "id": "OG-183",

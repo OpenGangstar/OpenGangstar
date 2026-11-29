@@ -1191,7 +1191,7 @@ void verifyScriptReset()
     const auto step = [&](uint32_t id, int32_t elapsed) {
         execution.execute(id, elapsed, 0, noDispatch, [&] { ++refreshes; }, [&] { ++saves; });
     };
-    execution.reset(0, false);
+    require(execution.reset(0, false) == 2, "New game reset did not count its two opcode-4 startup scripts.");
     require(execution.state(0) == State::active && execution.state(1) == State::locked &&
             execution.state(2) == State::active, "New game did not select all opcode-4 startup scripts.");
     step(0, 9);
@@ -1201,12 +1201,16 @@ void verifyScriptReset()
     step(0, 2);
     require(refreshes == 2 && saves == 0 && execution.vm().counter(0) == 10,
             "Game reset preserved the previous command or timer.");
-    execution.reset(0, true);
+    require(execution.reset(0, true) == 0, "Save loading counted startup scripts.");
     require(execution.state(0) == State::locked && execution.state(2) == State::locked,
             "Save loading activated default new-game startup scripts.");
-    execution.reset(0, true, 1);
+    require(execution.reset(0, true, 1) == 0, "Explicit startup counted its selected script.");
     require(execution.state(0) == State::locked && execution.state(1) == State::active &&
             execution.state(2) == State::locked, "Explicit startup did not activate just its selected script.");
+    require(execution.reset(0, false, 1) == 0, "Explicit new-game startup counted opcode-4 scripts.");
+    bool outside = false;
+    try { execution.reset(0, false, 3); } catch (const std::out_of_range&) { outside = true; }
+    require(outside, "Reset accepted a startup script outside the loaded scripts.");
 }
 
 void verifyScriptTick()

@@ -1067,6 +1067,18 @@ through the ELF dynamic relocations and symbols):
   `resetGame(true, -1)`, `findScript` and `Script::setState(2, -1)` go to the same ScriptManager
   (an internal `RetailSaveTarget` adapter), every other callee to `world.saveWorld()`.
 
+On the session host (`RetailSessionHost`, `retail_session.cpp`) the manager's `resetScripts` is
+`RetailScriptExecution::reset`, which runs `RetailScriptVm::resetScripts` and returns the loop's
+`+0x5c` count; the session stores that value and does not recount it (OG-182). A `resetGame` id
+other than -1 outside the loaded scripts (`id >= +8`, or negative) throws `std::out_of_range`
+in `reset`, the only place this is checked. The original does not reject such an id: no `i`
+matches it, and `scriptId != -1` disables the opcode-4 starts, so every script is rewound and
+locked, none is started and `+0x5c` stays 0. `retailResetGameScriptLoop` reproduces that (the
+oracle covers 8, 50 and -5). The session throws instead because neither caller (`loadGame`,
+`SaveGame::LoadAndApply`) passes anything but -1. Such an id would leave the game with no
+running script, so it can only come from a port bug, and failing there is better than starting a
+game that never advances.
+
 Interfaces: `RetailScriptGameManager` (the application's ScriptManager, Mission and
 WantedLevelManager: `missionIdle`, `setWantedLevel`, `processWantedLevel`, `resetScripts`,
 `findScript`, `completeScript`) and `RetailScriptGameWorld` (every other callee, in call order).

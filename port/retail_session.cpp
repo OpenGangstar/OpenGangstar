@@ -86,26 +86,13 @@ struct RetailSessionHost::ScriptGame final : RetailScriptGameManager {
     void setWantedLevel(std::int32_t level) override { s.wantedInstance().level = level; }
     void processWantedLevel() override { s.wantedInstance().processWantedLevel(*s.wantedHost); }
     std::int32_t resetScripts(bool skipAutomaticScripts, std::int32_t scriptId) override {
-        auto &execution = scripts();
-        const auto &vm = execution.vm();
-        const auto count = static_cast<std::int32_t>(vm.scriptCount());
-        // resetGame's two callers (loadGame, SaveGame::LoadAndApply) pass -1. Another id only
-        // matches inside 0..count; outside that range no RetailScriptExecution::reset is ported.
-        if (scriptId != -1 && (scriptId < 0 || scriptId >= count))
-            throw std::out_of_range("ScriptManager::resetGame: script id " + std::to_string(scriptId) +
-                                    " outside the loaded scripts is not reached by any caller.");
         // RetailScriptExecution::reset runs RetailScriptVm::resetScripts (retailResetGameScriptLoop)
-        // with Script::setState reading PlayerTest::GetPlayer() +428.
-        execution.reset(s.o.boundary.playerContext(), skipAutomaticScripts,
-                        scriptId == -1 ? std::nullopt : std::optional<std::uint32_t>(scriptId));
-        // reset does not return the loop's +0x5c increments: one per opcode-4 script, taken only
-        // when !skipAutomaticScripts and scriptId == -1 (the reads are the loop's peekCommand(0)).
-        std::int32_t unknown92 = 0;
-        if (!skipAutomaticScripts && scriptId == -1)
-            for (std::uint32_t id = 0; id < vm.scriptCount(); ++id)
-                if (vm.peekCommand(id, 0)->opcode == 4)
-                    ++unknown92;
-        return unknown92;
+        // with Script::setState reading PlayerTest::GetPlayer() +428, and returns the loop's +0x5c
+        // count. resetGame's two callers (loadGame, SaveGame::LoadAndApply) pass -1; reset throws
+        // for any other id outside the loaded scripts (a negative one converts above the count).
+        return scripts().reset(s.o.boundary.playerContext(), skipAutomaticScripts,
+                               scriptId == -1 ? std::nullopt
+                                              : std::optional<std::uint32_t>(static_cast<std::uint32_t>(scriptId)));
     }
     // ScriptManager::findScript 0x33d021: `+8 > id ? scripts[id] : NULL`; the loaded scripts are
     // non-null. A negative id reads before the array in the original.

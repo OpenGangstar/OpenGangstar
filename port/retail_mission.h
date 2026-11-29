@@ -273,8 +273,10 @@ public:
     RetailScriptState state(uint32_t id) const;
     const RetailScriptVm& vm() const { return *machine; }
     const RetailScriptWorldFields& worldFields() const { return fields; }
-    void reset(int32_t playerContext, bool restoringSave, std::optional<uint32_t> startScript = {},
-               const RetailTravelHooks* travel = nullptr);
+    // Returns the loop's +0x5c count (opcode-4 scripts started); throws for a startScript outside
+    // the loaded scripts.
+    int32_t reset(int32_t playerContext, bool restoringSave, std::optional<uint32_t> startScript = {},
+                  const RetailTravelHooks* travel = nullptr);
     void unlock(uint32_t id, int32_t context, int32_t playerContext);
     void unlockFrozenScripts(int32_t playerContext);
     void restoreUnlocks(const std::vector<SaveBlock>& blocks, int32_t resetContext);

@@ -1102,19 +1102,23 @@ template <class F> void RetailScriptExecution::withHost(const Call& call, F&& bo
     }
 }
 
-void RetailScriptExecution::reset(int32_t playerContext, bool restoringSave,
-                                  std::optional<uint32_t> startScript, const RetailTravelHooks* travel)
+int32_t RetailScriptExecution::reset(int32_t playerContext, bool restoringSave,
+                                     std::optional<uint32_t> startScript, const RetailTravelHooks* travel)
 {
+    // The original resetGame with an id outside 0..+8 locks every script and starts none (+0x5c
+    // stays 0); no caller passes one, so the port throws (SCRIPT_VM.md "resetGame and loadGame").
     if (startScript && *startScript >= machine->scriptCount()) throw std::out_of_range("Invalid startup script index.");
     Call call;
     call.playerContext = playerContext;
     call.travel = travel;
     // ScriptManager::resetGame 0x0033ed95: opcode-4 roots start only on an ordinary new game.
+    int32_t started = 0;
     withHost(call, [&](RetailScriptHost&) {
-        machine->resetScripts(restoringSave, startScript ? static_cast<int32_t>(*startScript) : -1);
+        started = machine->resetScripts(restoringSave, startScript ? static_cast<int32_t>(*startScript) : -1);
     });
     taggedTargets.clear();
     blockingTutorial.reset();
+    return started;
 }
 
 void RetailScriptExecution::unlock(uint32_t id, int32_t context, int32_t playerContext)
