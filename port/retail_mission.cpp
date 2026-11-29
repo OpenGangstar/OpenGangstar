@@ -120,6 +120,10 @@ public:
     bool isEnabled(Object object) override
     {
         if (opcode() == 21) return false; // fused Enable: placeActor re-enables natively
+        // OG-174: WaitCheckpointCar (105) disables its checkpoint while the player is out of the
+        // required car, then tests isEnabled before enabling it again.
+        if (t().checkpointEnabled)
+            if (const auto enabled = t().checkpointEnabled(name(object))) return *enabled;
         if (contains(e.activeCheckpoints, name(object))) return true;
         // The vehicle the native player occupies is enabled.
         if (t().occupiedVehicle && object == occupiedVehicle()) return true;
@@ -193,13 +197,11 @@ public:
     }
     void stop(Object object) override
     {
+        // StopObject (99, 0x33a280) and the WaitCheckpoint stop call the LevelObject::Stop virtual
+        // (vtable +0x70); for the player that is PlayerTest::Stop 0x301a3d. OG-174: no vehicle exit
+        // happens here; the script's exit is ActorGetOut (39, 0x33af0c: PlayerTest::stopDriving).
         if (t().stopObject) {
             t().stopObject(name(object));
-            return;
-        }
-        // StopObject (99) is the native actorGetOut hook (scripted stop / vehicle exit).
-        if (opcode() == 99) {
-            need(m().actorGetOut, "LevelObject::Stop 0x00316839 (opcode 99 actorGetOut)")(name(object));
             return;
         }
         unbound("LevelObject::Stop 0x00316839");

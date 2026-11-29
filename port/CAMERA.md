@@ -489,8 +489,11 @@ original code:
 - **`updateUpVector`.** It has no production caller. CDrivingControlHandler's
   tilt has no Windows input, and the ScriptManager call (0) has no host. The
   up vector stays (0,0,1).
-- **`goBehind(+368)`.** `CityPlayerCarHost::cameraGoBehind` throws "unbound
-  host": script objects have no camera identity.
+- **`goBehind(+368)` (OG-174).** `PlayerTest::initDriving` 0x301911 stores +312 (the car in
+  proximity) into +368 just before the call, so the object is the car being entered.
+  `CityPlayerCarHost::cameraGoBehind` binds it through `cityCameraGoBehind` when the name is the
+  production player car (`CityCameraWorld::vehicle`). Any other name has no camera identity and
+  still throws "unbound host".
 - **Script VM camera calls outside the startup.** The mission-script
   `RetailMissionHooks` used by `vulkan.cpp` bind no `selectCamera`, so a
   mission script that executes CamSet/CamDefault, or the rewind camera reset

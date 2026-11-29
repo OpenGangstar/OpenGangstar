@@ -678,6 +678,9 @@ void cityCameraLoad(CityCameraWorld& world, const CityCameraScene& scene, bool i
 void cityCameraEnterMode(CityCameraWorld& world, const CityCameraScene& scene, int32_t mode,
                          RetailCameraObject target, float seconds, int32_t flags);
 void cityCameraGoToSide(CityCameraWorld& world, const CityCameraScene& scene, bool left);
+// CameraManager::goBehind 0x332201 (PlayerTest::initDriving 0x301911 passes +368, the car the
+// player walks to): the FollowCamera moves behind its owner, facing `object`.
+void cityCameraGoBehind(CityCameraWorld& world, const CityCameraScene& scene, RetailCameraObject object);
 // Script CamSet 0x33b5c0: setSceneCamera(SceneCamera::Load), enterMode(3, 0, skip ? 0 : ms / 1000),
 // setTouchScreenInputs(false).
 void cityCameraSceneShot(CityCameraWorld& world, const CityCameraScene& scene, const CityCamera& shot,

@@ -3767,9 +3767,14 @@ public:
     }
     void cameraGoBehind(const std::string& object) override
     {
-        // goBehind(+368): the checkpoint object the script stored. The production camera host
-        // has no LevelObject identity for script objects (CAMERA.md, unbound).
-        throw RetailScriptError("unbound host: CameraManager::goBehind (" + object + ", no camera object)");
+        // OG-174: goBehind(+368). initDriving 0x301911 stores +312 (the car in proximity) into
+        // +368 just before this call, so the object is the car the player is entering. The one
+        // production car with a camera identity is the player car (CityCameraWorld::vehicle);
+        // any other name has no camera object and stays unbound.
+        const auto& car = city.playback.vehicle;
+        if (!car || !city.opening.vehicleActor || city.opening.actors.at(*city.opening.vehicleActor).name != object)
+            throw RetailScriptError("unbound host: CameraManager::goBehind (" + object + ", no camera object)");
+        cityCameraGoBehind(city.camera, cityCameraScene(city), CityCameraWorld::vehicle);
     }
     void cameraGoToSide(bool left) override { cityCameraGoToSide(city.camera, cityCameraScene(city), left); }
     void setTouchScreenInputs(bool enabled) override { city.camera.manager.setTouchScreenInputs(enabled); }
@@ -3951,15 +3956,25 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
         return city.opening.vehicleActor ? std::string_view(city.opening.actors.at(*city.opening.vehicleActor).name)
                                          : std::string_view{};
     };
-    if (!travel.occupiedVehicle)
-        travel.occupiedVehicle = [&playback, vehicleName]() -> std::string_view {
-            return playback.vehicle && playback.vehicle->occupied ? vehicleName() : std::string_view{};
-        };
-    travel.objectPosition = [&city, &playback, vehicleName](std::string_view name)
+    // Character::getVehicle (+0xbc) and flags240 0x400 of the player. OG-174: with the player car
+    // clips the native PlayerTest owns them (city.scriptPlayerCar, fed by
+    // feedCityPlayerDoorAnimation): PlayerTest::startDriving 0x303ab9 sets them when the entry
+    // animation seats the player, not at the enter press. Without the clips there is no native
+    // PlayerTest, and the car's occupancy is the whole state.
+    const auto playerVehicle = [&city, &playback, vehicleName]() -> std::string_view {
+        if (city.opening.vehicleCharacterClips) {
+            const auto& player = city.scriptPlayerCar;
+            return player.vehicle && (player.flags240 & RetailPlayer::inVehicleFlag) ? std::string_view(*player.vehicle)
+                                                                                     : std::string_view{};
+        }
+        return playback.vehicle && playback.vehicle->occupied ? vehicleName() : std::string_view{};
+    };
+    if (!travel.occupiedVehicle) travel.occupiedVehicle = playerVehicle;
+    travel.objectPosition = [&city, &playback, vehicleName, playerVehicle](std::string_view name)
         -> std::optional<std::array<float, 3>> {
         // PlayerTest position on foot (the VM reads the vehicle's position while driving).
         if (name == "Player") {
-            if (playback.player && !(playback.vehicle && playback.vehicle->occupied)) return playback.player->position;
+            if (playback.player && playerVehicle().empty()) return playback.player->position;
             return std::nullopt;
         }
         if (playback.vehicle && name == vehicleName()) return playback.vehicle->position;
@@ -6594,10 +6609,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->pendingHummerCinematic == &cityRender->opening.payphone->postFight.nextCheckpoint->vanClosing;
             const bool pendingScript19Closing = pendingRoute &&
                 cityRender->pendingHummerCinematic == &pendingRoute->script19Closing;
+            // OG-174: script 31's van briefing (cinematic start, Dialog, cinematic end, CamDefault,
+            // MissionObjective) follows StopObject(aVan_00) (opcode 99, LevelObject::Stop through
+            // vtable +0x70 at 0x33a28c), which stops the van without an exit; the player stays seated.
+            const bool pendingVanBriefing = pendingRoute && cityRender->pendingHummerCinematic == &pendingRoute->vanBriefing;
             if (cityRender->pendingHummerCinematic && !playback.missionFailure && !playback.scriptedVehicleExit &&
                 !(playback.vehicle && (playback.vehicle->doorAction ||
                     (playback.vehicle->occupied && !pendingVanClosing && !pendingScript19Closing &&
-                     !pendingScript33Race)))) {
+                     !pendingScript33Race && !pendingVanBriefing)))) {
                 bool fadeComplete = true;
                 if (const auto duration = hummerArrivalFadeDuration(*cityRender)) {
                     auto& fade = cityRender->hummerArrivalFadeMs;
@@ -7458,10 +7477,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         opponent->second.disabled = immediate;
                         opponent->second.disablePending = !immediate;
                     };
-                    fight.actorGetOut = [&](std::string_view name) {
-                        if (name == "Player" && playback.vehicle && playback.vehicle->occupied)
-                            playback.scriptedVehicleExit = true;
-                    };
                     fight.finishMission = [&] {
                         // OG-147: MissionOver already ran Mission::end (RetailMissionHooks::mission).
                         if (route.locoUnlockedScript == windowsPostLocoCheckpointScript) {
@@ -7483,10 +7498,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         return found != playback.locoOpponents.end() && found->second.health == 0;
                     };
                     guard.clearKilledTarget = [&](std::string_view) { playback.locoLockTarget.reset(); };
-                    guard.actorGetOut = [&](std::string_view name) {
-                        if (name == "Player" && playback.vehicle && playback.vehicle->occupied)
-                            playback.scriptedVehicleExit = true;
-                    };
                     auto& script = *cityRender->locoGuardScript;
                     RetailTravelHooks scriptWorld;
                     bindRetailScriptWorld(*cityRender, scriptWorld);
@@ -7599,10 +7610,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         return target == "aPickup_00" && playback.vehicle && playback.vehicle->health <= 0;
                     };
                     mission.clearKilledTarget = [](std::string_view) {};
-                    mission.actorGetOut = [&](std::string_view name) {
-                        if (name == "Player" && playback.vehicle && playback.vehicle->occupied)
-                            playback.scriptedVehicleExit = true;
-                    };
                     auto& script = *cityRender->script36PickupScript;
                     RetailTravelHooks scriptWorld;
                     bindRetailScriptWorld(*cityRender, scriptWorld);
@@ -7889,10 +7896,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 if (cityRender->vanPoliceEscapeScript) {
                     RetailTravelHooks travel;
-                    travel.occupiedVehicle = [&]() -> std::string_view {
-                        return nowOccupied ? cityRender->opening.actors.at(*cityRender->opening.vehicleActor).name
-                                           : std::string_view{};
-                    };
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
                     RetailMissionHooks mission;
                     bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
@@ -7928,16 +7931,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (cityRender->vanAcquisitionScript || cityRender->vanReentryScript || cityRender->vanHandshakeScript) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     RetailTravelHooks travel;
-                    travel.occupiedVehicle = [&]() -> std::string_view {
-                        return nowOccupied ? cityRender->opening.actors.at(*cityRender->opening.vehicleActor).name
-                                           : std::string_view{};
-                    };
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
                     RetailMissionHooks mission;
                     bindMissionLifecycle(*cityRender, mission); // OG-149: the Mission owns the conditions at this site too
-                    mission.actorGetOut = [&](std::string_view name) {
-                        if (name == "aVan_00" && nowOccupied) playback.scriptedVehicleExit = true;
-                    };
+                    // OG-174: the acquisition's StopObject(aVan_00) is opcode 99 (0x33a280), which only
+                    // calls LevelObject::Stop (Vehicle::Stop); travel.stopObject stops the van. The
+                    // script's ActorGetOut is opcode 39 (0x33af0c), which this program does not contain.
                     const bool reentry = cityRender->vanReentryScript.has_value();
                     const bool afterHandshake = cityRender->vanHandshakeScript.has_value();
                     auto& execution = afterHandshake ? cityRender->vanHandshakeScript :
@@ -7980,9 +7979,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (active) cityRender->vanDriveMarker = cityRender->payphoneGameplayMs.value_or(0);
                         else cityRender->vanDriveMarker.reset();
                     };
+                    // OG-174: the checkpoint's enabled flag is the marker setActive drives.
+                    travel.checkpointEnabled = [&](std::string_view name) -> std::optional<bool> {
+                        if (name != checkpoint.name) return std::nullopt;
+                        return cityRender->vanDriveMarker.has_value();
+                    };
+                    // OG-174: WaitCheckpointCar (105) highlights aVan_00 while the player is not in it
+                    // (showHighlight/displayOnMinimap 0x316d09) and shows the 0x3021-0x3024 messages
+                    // through ScriptManager::message -> Mission::message, as at the other drive sites.
+                    travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
+                    RetailMissionHooks mission;
+                    bindMissionLifecycle(*cityRender, mission);
                     auto& script = *cityRender->vanDriveScript;
                     bindRetailScriptWorld(*cityRender, travel);
-                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue);
+                    script.execute(0, 0, 0, [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue,
+                                   &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->vanDriveScript.reset();
                         const std::array arrivals{&route.vanArrival, &route.vanSecondArrival,
@@ -7998,10 +8009,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto& checkpoint = *(script33 ? route.script33DriveCheckpoint :
                         script20 ? route.script20DriveCheckpoint : route.script19DriveCheckpoint);
                     RetailTravelHooks travel;
-                    travel.occupiedVehicle = [&]() -> std::string_view {
-                        return nowOccupied ? cityRender->opening.actors.at(*cityRender->opening.vehicleActor).name
-                                           : std::string_view{};
-                    };
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
                     travel.setActive = [&](std::string_view, bool active) {
                         if (active) cityRender->missionCarDriveMarker = cityRender->payphoneGameplayMs.value_or(0);
@@ -8025,10 +8032,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (cityRender->postBasketballVehicleScript) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     RetailTravelHooks travel;
-                    travel.occupiedVehicle = [&]() -> std::string_view {
-                        return nowOccupied ? cityRender->opening.actors.at(*cityRender->opening.vehicleActor).name
-                                           : std::string_view{};
-                    };
                     travel.trackVehicle = [&](std::string_view name, bool tracked) {
                         if (name == route.postBasketballVehicle) playback.nextMissionVehicleAcquired = !tracked;
                     };
@@ -8100,7 +8103,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->weaponShopDrive ? mission.weaponShopDriveCheckpoint : mission.vehicleCheckpoint);
                     const auto& vehicleName = cityRender->opening.actors.at(*cityRender->opening.vehicleActor).name;
                     RetailTravelHooks travel;
-                    travel.occupiedVehicle = [&]() -> std::string_view { return nowOccupied ? vehicleName : std::string_view{}; };
                     travel.trackVehicle = [&](std::string_view name, bool tracked) {
                         if (name == mission.targetVehicle && !tracked) playback.nextMissionVehicleAcquired = true;
                     };
@@ -9423,24 +9425,35 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
+                        // OG-174: WaitStolen completes once PlayerTest::startDriving seats the player,
+                        // at the end of the native entry animation.
+                        if (!playback.vehicle->occupied || playback.nextMissionVehicleAcquired || !render.vanAcquisitionScript)
+                            throw std::runtime_error("Script 31 accepted its van before the player was seated.");
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!playback.vehicle->occupied || !playback.nextMissionVehicleAcquired || !render.vanAcquisitionScript)
                             throw std::runtime_error("Script 31 did not accept entry to its van.");
                         for (int step = 0; step < 7; ++step) update(1000);
                         if (!render.vanAcquisitionScript || playback.scriptedVehicleExit || render.pendingHummerCinematic)
                             throw std::runtime_error("Script 31 skipped the authored van wait.");
+                        playback.vehicle->speed = 300;
                         update(1);
-                        if (render.vanAcquisitionScript || !playback.scriptedVehicleExit ||
+                        // OG-174: StopObject(aVan_00) (opcode 99) stops the van and does not exit it.
+                        if (render.vanAcquisitionScript || playback.scriptedVehicleExit || playback.vehicle->speed != 0 ||
                             render.pendingHummerCinematic != &route.vanBriefing)
-                            throw std::runtime_error("Script 31 did not queue its van briefing.");
+                            throw std::runtime_error("Script 31 did not stop its van and queue the briefing.");
                         for (int step = 0; step < 320 && !render.postFightCinematic; ++step) update(16);
                         if (render.activeMissionCinematic != &route.vanBriefing || !render.postFightCinematic ||
-                            playback.vehicle->occupied || route.vanBriefing.dialogue.size() != 1)
-                            throw std::runtime_error("Script 31 did not exit the van and start the briefing.");
+                            !playback.vehicle->occupied || route.vanBriefing.dialogue.size() != 1)
+                            throw std::runtime_error("Script 31 did not start the briefing in the stopped van.");
                         for (int step = 0; step < 96 && render.postFightCinematic; ++step) update(250, true);
                         update(0);
                         if (!render.vanDriveScript || !render.vanDriveMarker || render.opening.payphone->postFight.nextCheckpoint->vanDriveObjective.empty() ||
                             !render.vanDriveFirstSurface || render.checkpointMeshes[22].empty())
                             throw std::runtime_error("Script 31 did not activate its drive objective.");
+                        // OG-174: the player drives on from the briefing seated, so WaitCheckpointCar
+                        // shows the checkpoint and leaves the van untracked until the van reaches it.
+                        if (!playback.vehicle->occupied || !playback.nextMissionVehicleAcquired)
+                            throw std::runtime_error("Script 31 left its van before the drive checkpoint.");
                         const auto& gate = *route.vanDriveCheckpoint;
                         const auto ground = render.terrain.groundContact(gate.position);
                         if (!ground) throw std::runtime_error("Missing retail van drive test ground.");
@@ -9450,11 +9463,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         van.groundTriangle = ground->triangle;
                         playback.player->position = van.position;
                         update(0);
-                        if (!render.vanDriveMarker)
-                            throw std::runtime_error("Script 31 accepted its van checkpoint on foot.");
-                        touch->message(window, WM_KEYDOWN, 'E', 0);
-                        update(0);
-                        touch->message(window, WM_KEYUP, 'E', 0);
                         if (render.vanDriveMarker || render.vanDriveScript || !playback.scriptedVehicleExit)
                             throw std::runtime_error("Script 31 did not accept the required van at its destination.");
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
@@ -9469,6 +9477,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         update(100);
                         if (!render.vanReentryScript || render.postFightCinematic || !van.occupied)
                             throw std::runtime_error("Script 31 skipped the delay after reentry.");
@@ -9524,6 +9533,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         second.health = 0;
                         update(16);
                         update(1000);
+                        // Wait(1000) after the tagged kills: the first call only loads the counter, and the
+                        // wait ends once the counter drops below zero (SCRIPT_VM.md, Wait 57).
+                        update(1);
                         if (render.vanProtectionScript || second.taggedForKill ||
                             render.pendingHummerCinematic != &route.vanHandshake)
                             throw std::runtime_error("Script 31 did not queue the handshake after the protection fight.");
@@ -9533,6 +9545,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 31 did not start the authored handshake.");
                         for (int step = 0; step < 160 && render.postFightCinematic; ++step) update(250, true);
                         update(0);
+                        // OG-174: the handshake seat reaches PlayerTest +372 = 5; the next PlayerTest update
+                        // (case 5: enterCar, flag 0x400) seats the player, and then WaitStolen ends.
+                        for (int step = 0; step < 4 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(0);
                         if (!render.vanHandshakeScript || !van.occupied || !first.disabled || !second.disabled)
                             throw std::runtime_error("Script 31 did not board the van and hide the defeated attackers.");
                         update(100);
@@ -9584,6 +9599,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!van.occupied || !render.vanEnteredForEscape || !render.vanPoliceEscapeScript)
                             throw std::runtime_error("Script 31 did not wait for zero stars after van entry.");
                         const auto& pool = render.spawnScheduler->spawnPool();
@@ -9622,7 +9638,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 31 did not present the post-pursuit dialogue on foot.");
                         update(16, true);
                         update(0);
-                        if (!render.vanDriveScript || !render.vanDriveMarker || render.vanDriveLeg != 3 ||
+                        // OG-174: on foot, WaitCheckpointCar hides the checkpoint and highlights the van.
+                        if (!render.vanDriveScript || render.vanDriveMarker || playback.nextMissionVehicleAcquired || render.vanDriveLeg != 3 ||
                             !route.vanFourthDriveCheckpoint || route.vanFourthDriveCheckpoint->name != "CheckpointDrive_C2M903" ||
                             render.opening.payphone->postFight.nextCheckpoint->vanFourthDriveObjective.empty() || render.checkpointMeshes[25].empty())
                             throw std::runtime_error("Script 31 did not display the fourth van objective and checkpoint.");
@@ -9634,7 +9651,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
-                        if (!van.occupied) throw std::runtime_error("Could not reenter the van for the fourth checkpoint.");
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
+                        if (!van.occupied || !render.vanDriveMarker || !playback.nextMissionVehicleAcquired)
+                            throw std::runtime_error("Could not reenter the van for the fourth checkpoint.");
                         van.position = fourth.position;
                         update(0);
                         if (render.vanDriveScript || render.vanDriveMarker || !playback.scriptedVehicleExit ||
@@ -9657,13 +9676,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
-                        if (render.vanReentryScript || !van.occupied ||
-                            render.pendingHummerCinematic != &route.vanClosing)
-                            throw std::runtime_error("Final van reentry did not queue the closing and clear protection.");
                         const auto beforeCash = playback.playerCash;
                         const auto beforeMissions = render.achievements->stat(49);
                         for (int step = 0; step < 360 && van.doorAction; ++step) update(16);
                         if (van.doorAction) throw std::runtime_error("The final van door animation did not finish.");
+                        for (int step = 0; step < 4 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
+                        // OG-174: the final WaitStolen completes once the entry animation seats the player.
+                        if (render.vanReentryScript || !van.occupied ||
+                            render.pendingHummerCinematic != &route.vanClosing)
+                            throw std::runtime_error("Final van reentry did not queue the closing and clear protection.");
                         update(0);
                         update(249);
                         if (render.postFightCinematic || !render.pendingHummerCinematic)

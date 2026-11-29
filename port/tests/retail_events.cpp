@@ -337,6 +337,99 @@ void testCheckpointCompletion()
             "Mission::objective/message state or sound 224 differ");
 }
 
+void testStopObjectAndCarCheckpoint()
+{
+    // OG-174: StopObject (99, 0x33a280) is findObject + LevelObject::Stop (vtable +0x70); it never
+    // exits a vehicle (ActorGetOut is opcode 39, 0x33af0c). Bound, it reaches travel.stopObject;
+    // unbound, it reports LevelObject::Stop.
+    std::vector<std::string> log;
+    RetailTravelHooks stopping;
+    stopping.stopObject = [&](std::string_view name) { log.push_back("stop " + std::string(name)); };
+    RetailScriptExecution stop({{{99, text("aVan_00")}}});
+    stop.unlock(0, -1, 0);
+    stop.execute(0, 16, 0, ignore, [] {}, [] {}, false, &stopping);
+    require(log == std::vector<std::string>{"stop aVan_00"} && stop.state(0) == RetailScriptState::locked,
+            "StopObject did not stop the van through travel.stopObject");
+    RetailTravelHooks none;
+    RetailMissionHooks mission;
+    RetailScriptExecution unboundStop({{{99, text("aVan_00")}}});
+    unboundStop.unlock(0, -1, 0);
+    require(unboundMessage([&] { unboundStop.execute(0, 16, 0, ignore, [] {}, [] {}, false, &none, {}, &mission); }) ==
+                "unbound host: LevelObject::Stop 0x00316839 [script 0 opcode 99 record 0]",
+            "StopObject without travel.stopObject did not report LevelObject::Stop");
+
+    // WaitCheckpointCar (105, metatype 23) with the player out of the required car: the checkpoint
+    // is disabled and the car highlighted (showHighlight 1 -> trackVehicle). Seated, the command
+    // tests isEnabled of the checkpoint it disabled, answered by travel.checkpointEnabled from the
+    // state setActive writes (false), enables it again and completes.
+    RetailScriptObjectIndex objects;
+    objects.category.fill(-1);
+    objects.category[23] = 6;
+    RetailScriptObjectRecord gate;
+    gate.tag = 6;
+    gate.metatype = 23;
+    gate.position = {100, 200, 0};
+    gate.checkpoint = RetailScriptCheckpointFields{150, -1, -1, true};
+    objects.objects.emplace("Gate", gate);
+    RetailMissionTextState missionText;
+    RetailPlayerScriptState player;
+    bool seated = false;
+    std::array<float, 3> position{120, 210, 0};
+    RetailTravelHooks travel;
+    travel.objects = &objects;
+    travel.missionText = &missionText;
+    travel.player = &player;
+    travel.occupiedVehicle = [&] { return seated ? std::string_view("aVan_00") : std::string_view{}; };
+    travel.objectPosition = [&](std::string_view name) -> std::optional<std::array<float, 3>> {
+        if (name == "Player" || name == "aVan_00") return position;
+        return std::nullopt;
+    };
+    travel.playerCarState = [] { return std::optional<int32_t>(0); };
+    bool gateEnabled = false;
+    travel.setActive = [&](std::string_view name, bool active) {
+        if (name == "Gate") gateEnabled = active;
+        log.push_back(std::string(name) + (active ? "+" : "-"));
+    };
+    travel.trackVehicle = [&](std::string_view name, bool tracked) {
+        log.push_back("track " + std::string(name) + (tracked ? " on" : " off"));
+    };
+    travel.stopObject = [&](std::string_view name) { log.push_back("stop " + std::string(name)); };
+    mission.wantedLevel = [] { return 0; };
+    const std::function<void(const CityAudioCue&)> audio = [&](const CityAudioCue& cue) {
+        log.push_back("sound " + std::to_string(cue.soundId));
+    };
+    auto payload = text("Gate");
+    const auto car = text("aVan_00");
+    payload.insert(payload.end(), car.begin(), car.end());
+    RetailScriptExecution drive({{{105, payload}}});
+    drive.unlock(0, -1, 0);
+    const auto tick = [&] { drive.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission); };
+    log.clear();
+    tick();
+    require(log == std::vector<std::string>{"Gate+", "track aVan_00 on", "Gate-", "sound 224"} &&
+                drive.state(0) == RetailScriptState::active && missionText.currentMessage == 0x3023,
+            "WaitCheckpointCar on foot did not hide the checkpoint, highlight the van and show 0x3023");
+    seated = true;
+    // Without the query, isEnabled of the disabled checkpoint stays an explicit unbound error.
+    RetailScriptExecution unknown({{{105, payload}}});
+    unknown.unlock(0, -1, 0);
+    seated = false;
+    unknown.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission);
+    seated = true;
+    require(unboundMessage([&] { unknown.execute(0, 16, 0, ignore, [] {}, [] {}, false, &travel, audio, &mission); }) ==
+                "unbound host: LevelObject::isEnabled 0x0031683d [script 0 opcode 105 record 0]",
+            "isEnabled of a checkpoint without travel.checkpointEnabled was not reported");
+    travel.checkpointEnabled = [&](std::string_view name) -> std::optional<bool> {
+        if (name != "Gate") return std::nullopt;
+        return gateEnabled;
+    };
+    log.clear();
+    tick();
+    require(log == std::vector<std::string>{"track aVan_00 off", "Gate+", "stop Player", "Gate-"} &&
+                drive.state(0) == RetailScriptState::locked,
+            "WaitCheckpointCar did not re-enable its released checkpoint and complete in the van");
+}
+
 void testFusedCommands()
 {
     // SetAnim2, ActorWalkTo, ActorWalkPath (34) and ActorRunPath (35) each reach their native hook once.
@@ -827,6 +920,7 @@ int main(int argc, char** argv)
         testUnboundHost();
         testFusedCommands();
         testCheckpointCompletion();
+    testStopObjectAndCarCheckpoint();
         testScriptManagerUpdate();
         if (argc == 3 && std::string(argv[1]) == "--assets") testRetailOpening(argv[2]);
     } catch (const std::exception& error) {

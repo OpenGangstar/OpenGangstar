@@ -3848,6 +3848,39 @@ void verifyVehicleCamera()
     require(f.camera.manager.positionTransition.duration == 0.3f, "goToSide did not start its 0.3 s transition.");
 }
 
+void verifyFollowCameraGoBehind()
+{
+    // OG-174: PlayerTest::initDriving 0x301911 calls CameraManager::goBehind 0x332201 with +368,
+    // the car the player walks to. cityCameraGoBehind binds it to the production player car:
+    // FollowCamera::goBehind 0x3339bd puts the eye 450 behind the player, away from the car,
+    // Z + 150, looks at the player Z + 180, and the manager blends both in 0.3 s.
+    CameraFixture f;
+    f.world.vehicleActor = 1;
+    CityActor car{};
+    car.scale = {1, 1, 1};
+    f.world.actors.push_back(std::move(car));
+    f.playback.player = CityPlayerPose{{0, 0, 0}, 0};
+    f.playback.vehicle = CityVehiclePose{{300, 400, 0}, 0};
+    cityCameraLoad(f.camera, f.scene(), false);
+    f.update(16);
+    const auto before = f.camera.manager.follow.position;
+    cityCameraGoBehind(f.camera, f.scene(), CityCameraWorld::vehicle);
+    const auto& manager = f.camera.manager;
+    require(near3(manager.follow.position, {-270, -360, 150}) && near3(manager.follow.lookAt, {0, 0, 180}),
+            "FollowCamera::goBehind did not move the eye behind the player, away from the car.");
+    require(manager.positionTransition.duration == 0.3f && near3(manager.positionTransition.start, before) &&
+                near3(manager.positionTransition.end, {-270, -360, 150}) && manager.targetTransition.duration == 0.3f,
+            "CameraManager::goBehind did not start its 0.3 s transitions.");
+    // A null object returns before reading the owner (FollowCamera::goBehind's first test).
+    CameraFixture none;
+    none.playback.player = CityPlayerPose{{0, 0, 0}, 0};
+    cityCameraLoad(none.camera, none.scene(), false);
+    const auto unchanged = none.camera.manager.follow.position;
+    cityCameraGoBehind(none.camera, none.scene(), retailCameraNull);
+    require(near3(none.camera.manager.follow.position, unchanged) && none.camera.manager.positionTransition.duration == 0.3f,
+            "goBehind(null) changed the follow camera.");
+}
+
 void verifyGameplayMovementAxes()
 {
     // OG-148: PlayerTest::move's basis is player - CameraManager::getPosition(). With the follow
@@ -4675,6 +4708,7 @@ int wmain(int argc, wchar_t** argv)
         verifyPayphonePursuit();
         verifyExplosionCameraShake();
         verifyProductionCameraManager();
+        verifyFollowCameraGoBehind();
         verifyStayBetween();
         verifyStayWithin();
         verifyMissionConditions();

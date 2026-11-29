@@ -3774,6 +3774,12 @@ void cityCameraGoToSide(CityCameraWorld& world, const CityCameraScene& scene, bo
     world.manager.goToSide(host, left);
 }
 
+void cityCameraGoBehind(CityCameraWorld& world, const CityCameraScene& scene, RetailCameraObject object)
+{
+    CityCameraHost host(world, scene);
+    world.manager.goBehind(host, object);
+}
+
 void cityCameraSceneShot(CityCameraWorld& world, const CityCameraScene& scene, const CityCamera& shot,
                          int32_t transitionMs, bool skipped)
 {

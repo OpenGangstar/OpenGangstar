@@ -184,3 +184,6 @@ binds `CityWantedHost` to `CityRender::wanted` and calls `construct`. `~CityRend
 
   The wanted part of the self-test (reveal level 2, 70 ticks of police contact, 130 ticks away)
   passed in a scratch build that runs only that part (OG-162 review notes).
+
+  OG-174 fixed all three; the Continue self-test now runs Script 31 to its payout. See
+  SCRIPT_VM.md, "Script 31 van (OG-174)".

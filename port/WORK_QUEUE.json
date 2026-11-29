@@ -18,9 +18,9 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-167",
+      "assignment": "OG-167 review",
       "status": "IN_PROGRESS",
-      "baseline": "d3ba13b"
+      "baseline": "2cf777d"
     },
     {
       "slot": 2,
@@ -30,15 +30,14 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-169 rev2",
+      "assignment": "OG-169 rev2 re-review",
       "status": "IN_PROGRESS",
-      "baseline": "ccadbe2"
+      "baseline": "2cf777d"
     },
     {
       "slot": 4,
-      "assignment": "OG-174 rev2",
-      "status": "IN_PROGRESS",
-      "baseline": "ccadbe2"
+      "assignment": null,
+      "status": "FREE"
     }
   ],
   "unavailable_worker": null,
@@ -6564,9 +6563,10 @@
         "OG-162"
       ],
       "blockers": [],
-      "baseline": "798096c",
-      "status": "NEEDS_REVISION",
-      "review": "Jump table confirmed (99 = LevelObject::Stop only). nowSeated duplicates RetailPlayer flags240 0x400 / scriptPlayerCar; releasedCheckpoints second mirror; SCRIPT_VM.md payphone note wrong. Revising onto ccadbe2."
+      "baseline": "2cf777d",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-174/ (rev2/, review/rev2/). Jump table 0x339cec decoded twice: 99 -> 0x33a280 LevelObject::Stop only, 39 -> 0x33af0c ActorGetOut. Continue pursuit from fresh-temp script-31 checkpoint exits 0 through payout and Script 19 unlock (base: unbound CameraManager::goBehind). Occupancy from RetailPlayer flags240 0x400; checkpointEnabled from the setActive state. 118/118 Release+Debug, smoke exit 0 unchanged.",
+      "follow_ups": "OG-176 payphone 99-as-exit; arrival exits still use scriptedVehicleExit-on-lock (unchecked vs arrival cinematics); goBehind bound only for the production player car; optional: throw unbound when a player car exists but vehicleCharacterClips are missing."
     },
     {
       "id": "OG-175",

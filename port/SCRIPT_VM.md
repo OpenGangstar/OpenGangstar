@@ -129,6 +129,63 @@ Wait 500. The cases below use 100 ms ticks with the screen pressed from tick 20.
 The original ARM code produced both sequences, and the native VM reproduces
 them exactly, with the decoded retail commands and with the synthetic slice.
 
+## Script 31 van (OG-174)
+
+The Continue path from a script 31 checkpoint stopped at the first van entry.
+Three causes, each fixed where it lives:
+
+1. **goBehind.** The enter press runs `PlayerTest::initDriving` 0x301911. With
+   +368 null it copies +312 (the car in proximity) into +368 and calls
+   `CameraManager::goBehind(+368)` 0x332201 (call at 0x3019ac). The host threw
+   "unbound host: CameraManager::goBehind (aVan_00, no camera object)".
+   `CityPlayerCarHost::cameraGoBehind` now binds the production player car to
+   `CityCameraWorld::vehicle` through `cityCameraGoBehind` (city_view).
+2. **StopObject is not an exit.** `Script::executeCommand`'s jump table
+   (0x339cec) sends 99 to 0x33a280: findObject, then the LevelObject::Stop
+   virtual (vtable +0x70), and nothing else. ActorGetOut is 39 (0x33af0c,
+   `PlayerTest::stopDriving(6)`). The acquisition is WaitStolen(aVan_00) (89),
+   Wait 7000 (57), StopObject(aVan_00) (99). The briefing that follows is
+   cinematic start (15), Dialog (56), cinematic end (16), CamDefault (13) and
+   MissionObjective (66): no exit and no placement. The player stays in the
+   stopped van and drives on to WaitCheckpointCar (105). The site's `actorGetOut`
+   hook (and the 99 fallback in retail_mission that called it) treated
+   StopObject as an exit. Both are removed, together with three other
+   `actorGetOut` bindings that `travel.stopObject` already made unreachable.
+   The pending briefing starts with the player seated, as `vanClosing` does.
+3. **Van drive site.** WaitCheckpointCar highlights the van while the player
+   is not in it. It also shows messages 0x3021-0x3024 through Mission::message.
+   The site now binds `trackVehicle` and the Mission lifecycle. While the player
+   is out of the van, the command disables its checkpoint, then tests
+   `isEnabled` (LevelObject flags & 1) before enabling it again.
+   `travel.checkpointEnabled` answers it from the marker that `setActive`
+   drives (`vanDriveMarker`). An object no query owns is still an explicit
+   unbound error.
+
+Character::getVehicle (+0xbc) and flag 0x400 belong to the native PlayerTest
+(`city.scriptPlayerCar`, fed each frame by `feedCityPlayerDoorAnimation`).
+`PlayerTest::startDriving` 0x303ab9 sets them when the entry animation seats
+the player, not at the enter press. The shared `bindRetailScriptWorld`
+`occupiedVehicle` now answers from `scriptPlayerCar.vehicle` and
+`flags240 & inVehicleFlag` whenever the player car clips bind the native
+PlayerTest. Without the clips there is no native PlayerTest, and the car's
+occupancy stays the answer. The per-site `occupiedVehicle` overrides that
+answered at the enter press are removed, and `objectPosition("Player")` uses
+the same state.
+
+The Continue self-test follows the faithful order:
+
+- It waits for the entry animation before the WaitStolen timings.
+- It keeps the player seated from the briefing to the first drive checkpoint.
+- On foot, it expects the fourth checkpoint hidden and the van highlighted.
+- After the protection kills, it gives Wait(1000) one more tick.
+
+That extra tick follows from Wait (57). Its first call only loads the counter,
+and it ends once the counter drops below zero. The kills release
+wait-for-tagged-kills (91) in the 16 ms frame after the second kill, which
+loads Wait(1000). The following update(1000) brings the counter to 0, not
+below it, so the script ends one tick later. The fixture's update(1000) was written for
+the retired interpreter and never ran under the VM, because the Continue path
+stopped at the first van entry before OG-174.
 ## Opcode table
 
 Branch is the `executeCommand` jump-table target, read from the GOT-relative
@@ -331,6 +388,13 @@ These existing native systems could back the host methods:
   delegates to `RetailScriptVm`.
 - `decodeCityStopObject` names opcode 5 StopObject. The retail struct is
   `WaitForStop`, and opcode 99 is `StopObject` (`LevelObject::Stop`).
+- `decodeCityActorGetOut` (city_assets) decodes opcode 99, which is StopObject
+  (jump table slot 99 -> 0x33a280: findObject, LevelObject::Stop through vtable +0x70).
+  ActorGetOut is opcode 39 (0x33af0c). More than the name is wrong. The payphone route
+  (city_assets, the 99 Player after the payphone WaitCheckpoint) and city_view (which
+  sets `scriptedVehicleExit` once the payphone is reached) treat that 99 as a vehicle
+  exit. PlayerTest::Stop (0x301a3c) does not exit. Tracked as OG-176; OG-174 does not
+  change the payphone path.
 - `CityScriptTutorial` stores `text = argument1` and `title = argument2`. The
   original passes `setTutorialIds(argument2, argument1)`. Only the field names
   are a guess.
@@ -423,7 +487,7 @@ ctor (PlayerTest.cpp:2199).
 | isDead | `actorKilled` |
 | npcTagForKill/vehicleTagForKill | `tagKillTarget` / `clearKilledTarget` |
 | vehicleExploding | `travel.vehicleExploding` |
-| stop | `travel.stopObject`; in 99 without it, `actorGetOut` |
+| stop | `travel.stopObject` (99 StopObject and the WaitCheckpoint stop; never a vehicle exit, OG-174) |
 | shopTriggered, shopLock/Unlock | `travel.shopTriggered`, `setShopUnlocked` |
 | setNpcFaction in 44/45 | `setFightSide` |
 | vehicleExplode | `explodeVehicle` |

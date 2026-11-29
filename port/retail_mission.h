@@ -100,6 +100,9 @@ struct RetailTravelHooks {
     // genuine RetailVehicle; nullopt when the named vehicle is not a RetailVehicle instance.
     std::function<std::optional<bool>(std::string_view)> vehicleExplosionFinished;
     std::function<void(std::string_view)> stopObject;  // LevelObject::Stop / PlayerTest::Stop 0x301a3d
+    // OG-174: LevelObject::isEnabled 0x31683d (flags & 1) of a checkpoint whose marker setActive drives,
+    // read from the same native state setActive writes; nullopt for an object it does not own.
+    std::function<std::optional<bool>(std::string_view)> checkpointEnabled;
     std::function<bool(std::string_view)> shopTriggered; // Shop::triggered 0x305ccd
     RetailMissionTextState* missionText = nullptr;  // the one Mission's message/objective state
     RetailPlayerScriptState* player = nullptr;      // the one PlayerTest's +312/+368
@@ -201,7 +204,6 @@ struct RetailMissionHooks {
     std::function<void(int32_t)> limitHudWeapon;
     std::function<int32_t()> weaponManagerLimit;
     std::function<void(std::string_view)> explodeVehicle;
-    std::function<void(std::string_view)> actorGetOut;
     std::function<bool(std::string_view)> actorKilled;
     std::function<void(std::string_view)> clearKilledTarget;
     std::function<bool(std::string_view)> actorLocked;
