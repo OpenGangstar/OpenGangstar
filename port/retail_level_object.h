@@ -115,6 +115,10 @@ class RetailLevelObject : public RetailTargetEntity,
     virtual void onDespawn();                         // 0x1c
     virtual void setSpawnType(std::int32_t);          // 0x20, original empty.
     virtual std::int32_t getSpawnType();              // 0x24, s_type[metatype]
+    // 0x38 GetRight0x317855 / 0x3c GetFront0x31782d: negated first/second
+    // columns of the scene's CACHED absolute matrix (sign-bit flips).
+    virtual RetailActorHeadingPoint getRight();
+    virtual RetailActorHeadingPoint getFront();
     virtual void setPosition(const std::array<float, 3> &);         // 0x40
     virtual void setRotationEuler(const std::array<float, 3> &deg); // 0x44
     virtual void setRotation(const RetailSceneQuaternion &);        // 0x48
@@ -130,7 +134,7 @@ class RetailLevelObject : public RetailTargetEntity,
     void load(CityGameObjectBasic data, RetailLevelObjectFactory &factory);
 
     // RetailTargetEntity / RetailGameObjectListEntity.
-    RetailActorHeadingPoint getPosition() override; // GetPosition0x31684d
+    RetailActorHeadingPoint getPosition() override; // GetPosition0x31684d (cached absolute)
     std::int32_t levelCategory() override { return getSpawnType(); }
     void update(std::int32_t elapsed) override;     // Update0x316cc1
     const char *name() const override { return ownedName ? ownedName->c_str() : nullptr; }
@@ -160,6 +164,11 @@ class RetailLevelObject : public RetailTargetEntity,
     // Record half of showHighlight(icon >= 0): the caller already grabbed
     // `node` from pool `pool` and attached it under the main scene.
     void attachHighlight(std::uint8_t pool, RetailActorScene &node);
+    // Derived original writes of the LevelObject flags4 word (Character init,
+    // clean, hide/show, OnSpawn/OnDespawn) and of its PhysicAttributes* field
+    // (Character::cleanPhysic deletes it and stores NULL).
+    void setFlags(std::uint32_t);
+    void releasePhysics() noexcept;
 
   private:
     // GameObjectManager::CreateGameObjectFromMetatype0x315969 stores the indexed

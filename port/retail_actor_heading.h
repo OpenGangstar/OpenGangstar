@@ -22,6 +22,13 @@ class RetailActorHeadingHost {
     virtual void setRotation(const RetailActorHeadingQuaternion&) = 0;
 };
 
+// Original quaternion operator*0x24eb35 (reversed cross orientation, f32 order,
+// no normalization) and operator=(const matrix4&)0x1c8db1 (then normalize).
+// Matrix is the Irrlicht M[16] layout of RetailSceneMatrix.
+RetailActorHeadingQuaternion retailActorQuaternionMultiply(const RetailActorHeadingQuaternion&,
+                                                          const RetailActorHeadingQuaternion&);
+RetailActorHeadingQuaternion retailActorQuaternionFromMatrix(const std::array<float, 16>&);
+
 // Character::turnToward(point) at0x2f3e99. Reads position once, ignores pointZ,
 // writes the original normalized quaternion, and does not refresh scene caches.
 void retailActorTurnTowardPoint(RetailActorHeadingHost&, const RetailActorHeadingPoint&);

@@ -38,10 +38,10 @@
       "slot": 3,
       "agent": "claude-worker-3",
       "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-111",
+      "assignment": "OG-112",
       "status": "IN_PROGRESS",
       "baseline": "807e3cd",
-      "last_assignment": "OG-129"
+      "last_assignment": "OG-111"
     },
     {
       "slot": 4,
@@ -4846,13 +4846,19 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-111/OG-111.patch",
+        "review": "Orchestrator 2026-11-29: GetPosition 0x31684d (scene+0x10, vt+0xb8 getAbsolutePosition) re-checked; shared getPosition change re-validated by vehicle (--assets) and GOM retail trace checks; CMake conflict resolved (82/82); root Release+Debug 65/65, 0 warnings; smoke pass; LEVEL_OBJECT.md GetPosition wording fixed.",
+        "evidence": "257 executed original cases (Update 61, die 46, hitByCar 40, punched 33, initInVehicle 20, shooted 18, clean 18, others 21).",
+        "limitations": "Vehicle enter/exit/eject/doors/hijack, shoot/punch/attack, switch*Animation/updateAnimation, Stop, blood setup unported; no NPC/Player derives yet; host libm sin/cos."
+      }
     },
     {
       "id": "OG-112",
@@ -4873,8 +4879,8 @@
         "OG-111"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "pending",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -4967,7 +4973,9 @@
         "port/tests/retail_events.cpp",
         "port/city_assets.cpp (readActorMovement only)",
         "port/CINEMATIC_SCHEDULER.md",
-        "port/SCRIPT_VM.md"
+        "port/SCRIPT_VM.md",
+        "port/vulkan.cpp (script call sites only)",
+        "port/tests/city_collision.cpp (script checks only)"
       ],
       "priority": 1,
       "complexity": "high",
@@ -4976,7 +4984,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "NEEDS_REVISION",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -4984,7 +4992,8 @@
         "No fabricated behavior; injected genuine endpoints documented"
       ],
       "scope": "Bind RetailScriptVm into ScriptManager::update/EventManager; replace RetailScriptExecution's interpreter with delegation to RetailScriptVm (fixes Wait first-call off-by-one); fix production readActorMovement 34/35 swap (34 ActorWalkPath clears flags356 0x8000, 35 ActorRunPath sets) and doc; EventManager update/raise/_attach ported.",
-      "review": "Orchestrator 2026-11-29: first submission regressed opening smoke (exit1 at hummerRouteScript WaitCheckpoint unbound objectCategory) and city_collision (62/63). Returned with direction: bind host to existing production state used by old interpreter; authorized city_collision.cpp script-check rewrite; no regression allowed."
+      "review": "Orchestrator 2026-11-29: first submission regressed opening smoke (exit1 at hummerRouteScript WaitCheckpoint unbound objectCategory) and city_collision (62/63). Returned with direction: bind host to existing production state used by old interpreter; authorized city_collision.cpp script-check rewrite; no regression allowed.",
+      "decision": "2026-11-29 orchestrator: option A. vulkan.cpp edits authorized at script call sites/hook lambdas only (OG-118 owns draw-list region). Checkpoint metatype and +88/+92/+96 sourced from decoded retail level records via OG-116 readers; no assumed defaults. Fused bypass (B) and accepted regression (C) rejected."
     },
     {
       "id": "OG-116",

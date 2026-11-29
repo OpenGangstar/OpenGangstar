@@ -1,0 +1,208 @@
+# Canonical Character (OG-111)
+
+Status: **implemented and original-verified for the listed functions**, in
+`retail_character.h/.cpp` with `tests/retail_character.cpp`. `RetailCharacter`
+derives from the OG-106 `RetailLevelObject`. It composes the existing verified
+components and does not copy them. Functions that this work did not port are
+listed under "Not ported". Callees that belong to other systems are required
+interfaces that name their original addresses. None of them has a default.
+
+Reference: the pinned Android `libsanangeles.so` (SHA256
+`b322b642d365a34c48e140234b7ef4efd965d1e81acd2b95d9034e2f4386ea8a`) and its
+Character vtable `_ZTV9Character` at `0x4aa030`.
+
+## Composition (one physical object)
+
+| Original state or callee | Native owner (existing component) |
+| --- | --- |
+| LevelObject base: flags4, scene, list hook, name, PhysicAttributes*, tables | `RetailLevelObject` (OG-106) |
+| Character+260 target, raw `SetTarget` 0x2f147d | the one `RetailCharacterTarget`, bound to `*this` |
+| flags240 (+236), destination, turn (+272..+288), animation clock (+124..) | one `RetailDirectPlayerState`, shared with the Player controller and the binding |
+| `setAnimation(int,..)` 0x2f1d91 | the attached `RetailActorAnimationBinding::select` (OG-018/OG-036), over this Character's own clock and flags |
+| `getSpecificAnimation` 0x2f1a31 | `retailCharacterSpecificAnimation`, the mapping shared with `RetailDirectPlayerController` |
+| `turnToward(point)` 0x2f3e99, `turnToward(dir,step)` 0x2f22d5 | `retailActorTurnTowardPoint/Direction` (heading component) |
+| `checkForWeaponReload` 0x2f207d | `checkRetailCharacterWeaponReload` (CHARACTER_RELOAD.md) |
+| collisionBody (+180), `removeCollisions` / `resetCollisions`, the SetPosition body sync | `RetailActorPhysics` inside `RetailCharacterPhysics` |
+| PhysicAttributes (+24), info[0] buffer id | `RetailCharacterPhysics` (`selectedBuffer` reads height slot 0's `triangle.buffer`) |
+| shadowNode (+176) | the binding's actual shadow node, which lives as a global-root subtree |
+| scene/pool/list operations | `RetailLevelObject`, `RetailScenePoolManager`, `RetailGameObjectManagerLists` |
+
+## Ported functions and their executed order
+
+All of these were executed in the original. "v:" means a virtual self-call.
+
+* **Update 0x2f405d**:
+  1. Run LevelObject::Update.
+  2. If PhysicAttributes info[0].buffer (uint16) equals `MATERIAL_TYPE_DEATH_WATER`, set health = 0.
+  3. If neither flags240 bit 0x4000 nor 0x2000 is set and health <= 0, call v:die(true).
+  4. If there is a follow target (+264):
+     * If v:isDead, or the target's v:isDead, clear the follow target.
+     * Otherwise, if the vehicle field (+188) is empty, call GetPlayer. When the follow target is the Player, call GetPlayer again, test the Player's flags240 bit 0x400 and then the Player's v:getVehicle. If both are set, skip the next step.
+     * Otherwise read v:GetPosition (self), then the target's GetPosition. Compute the squared distance as (dx²+dy²)+dz². If it is > 90000, call v:runToLocation(target pos). If it is > 22500, call v:walkToLocation. Otherwise call goToIdle, then turnToward(target pos). Each target position is a fresh call.
+  5. If turning and turnToward(turnDir, turnSpeed) returns true, call v:setAnimation(specific(165), 1, false, false, false), then turning = 0 and turnDir = 0.
+  6. Call checkForWeaponReload.
+  7. If the exit is pending (+256) and the current animation is not 15, 13, 16 or 14, clear flags240 bit 0x400, call resetCollisions and v:setVehicle(NULL), and clear the exit-pending flag.
+* **initInVehicle 0x2f48b1**:
+  1. Call hide().
+  2. Call v:setVehicle, then the field's `Vehicle::setDriver(this)`.
+  3. Set flags240 |= 0x400 and call removeCollisions.
+  4. Call v:SetPosition(vehicle GetPosition).
+  5. Set the scene rotation directly to `quaternion(0,0,1.5707964) * quaternion(vehicle absolute matrix)`.
+  6. Choose offsets from isLowVehicle: 111/11 for a low vehicle, 118/21 otherwise. Compute the point as (leftDoor abs + Right·r) + Front·f. Read the door first, then Right, then Front.
+  7. Call `body->SetXForm(point/100, 0)`, with no refilter.
+  8. Call v:setAnimation(getSeatedAnimation, 1, false, false, false).
+* **hide 0x2f31bd** (reached through initInVehicle):
+  1. Clear flags4 bit 2.
+  2. If there is a scene, hide it and then the shadow.
+  3. If not the Player: Lock (if Lock+4 is this, Lock again and setTarget(0)), then objectList Remove and GOM Add(this, 2).
+* **die 0x2f2d95**:
+  1. Clear the follow target. If not the Player, call Lock and clear it when it targets this.
+  2. With `animate` and the current animation not in {86, 162, 175, 24, 25, 17..21}: call v:setAnimation(175) when bit 0x08000000 is clear, otherwise 86, then set flags240 |= 0x2000. In every other case set flags240 |= 0x4000.
+  3. Call showBloodPuddle(shadow absolute position).
+  4. If the Player, call removeBloodPuddle.
+  5. Call `AchievementManager::recordDeath`.
+* **shooted 0x2f6b31** (slot 0x9c):
+  1. Return if isDying, the animation is 164, v:isDead, or bit 0x10000.
+  2. Call v:applyDamage(amount, src, false).
+  3. If not the Player: call v:setAnimation(162) when isDown. Otherwise draw lrand48: an even value gives 84, an odd value gives 85.
+  4. If the Player, play sound 129.
+  5. If Lock+4 is this, call Lock again and activate its billboard.
+* **punched 0x2f6c45**:
+  1. Return on bit 0x10000.
+  2. Call v:applyDamage(damage, attacker, true).
+  3. If not the Player and lrand48 % 100 < 30, choose the voice with lrand48 % 3 and driverBehavior.
+  4. Run the animation switch: 90/91 gives 162, 92 gives 85, 93/94 gives 84, 95 gives 86, 144 gives 83. Each case plays its Player sound and then its voice.
+  5. Play a hit sound chosen by lrand48 % 3 (152, 128 or 139).
+  6. If s_type is 5, raise EvNPC(8). If NPC word 428 is 3, also raise EvPlayer(428).
+  7. Activate the Lock billboard when Lock targets this.
+* **hitByCar 0x2f6299**:
+  1. Return on bit 0x10000.
+  2. If speed < 50: call isPlayer, then v:getMaxHealth. The damage is int(max/3·0.29999998) for the Player, otherwise int(max·0.29999998). Set speed to 1.
+  3. Else if speed >= 50: the damage is int(max/3) or int(max). Set speed to 2. A NaN speed takes neither branch: the damage is 0 and the speed stays NaN.
+  4. Call v:applyDamage(damage, src, true).
+  5. Choose the animation from the direction: 0/1 gives 19, 2 gives 18, 3 gives 17, 6/7 gives 20, 4/5 gives 21. Pass the chosen speed with rootMotion set.
+  6. For the Player: call GetPlayer, set Player byte 384, then play sound 151 or 129 from lrand48 % 100 < 50.
+  7. For anyone else: call v:die(false) when health <= 0, then `NPC::setHitByCar(true)`.
+* **LevelObject slot overrides**:
+
+| Slot | Function | Address | Behavior |
+| --- | --- | --- | --- |
+| 0x18 | OnSpawn | 0x2f2bb5 | v:grabSceneNode(0,0) when there is a pool and no scene; v:setAnimation(-1); flags4 \|= 2; LevelObject::OnSpawn; show the scene, then the shadow; v:init |
+| 0x1c | OnDespawn | 0x2f2a0d | LevelObject::OnDespawn; ResetPhysicInfo; v:setVehicle(0); flags4 &= ~2; hide the scene, then the shadow; v:clean; v:dropSceneNode when there is a pool |
+| 0x20 / 0x24 | spawnType | 0x2f1451 / 0x2f1449 | stores and reads the spawnType field |
+| 0x40 | SetPosition | 0x2f2c61 | LevelObject::SetPosition, then body SetXForm(p/100, angle) and a refilter of every shape |
+| 0x4c / 0x50 | max health / health | | |
+| 0x54 | isDead | 0x2f1f1d | flags240 bit 0x4000 or 0x2000 |
+| 0x74 | enable | 0x2f19d9 | reads isEnabled, then LevelObject::enable; if it was disabled, v:setAnimation(-1) and v:init |
+| 0x78 | disable | 0x2f19b9 | if enabled, LevelObject::disable, then v:clean |
+| 0x7c | init | 0x2f1715 | health = max; flags4 &= ~0x10; flags240 = 0 |
+| 0x80 | clean | 0x2f3039 | flags4 is stored as 0 and then as (old & 4); follow = 0; turnDir = 0; turning = 0; cleanPhysic; the vehicle field is set to 0 (not through the virtual); the raw target is set to 0; removeBloodPuddle |
+
+The `clean` rule means that disable and OnDespawn also wipe LevelObject bits 1, 2 and 0x80.
+
+* **Destructor D2 0x2f2af5** (D0 0x2f2a79 is the same plus delete). The steps are:
+  1. With no node pool and a shadow, remove the shadow from the global root.
+  2. With a blood puddle, set the **global** `s_bloodpuddle` to -1 and clear the field.
+  3. Run LevelObject D2.
+
+  The C++ destructor order (derived, then base) matches this.
+* **Helpers**:
+  * isPlayer 0x2f1999 is `GetPlayer` (NULL-checked) +4 compared with this.
+  * isDown is the animation -1 or 162. isDying is 86 or 175.
+  * goToIdle reads specific(165) twice.
+  * removeBloodPuddle 0x2f172d runs only when b_isBloodOn and there is a puddle. It hides the puddle, calls scene->removeChild(puddle) when there is a scene, and clears the field. It never returns the puddle to its pool.
+  * cleanPhysic releases the PhysicAttributes and body.
+
+## Required interfaces (no defaults)
+
+* `RetailCharacterVehicle` (owned by OG-108): `setDriver` 0x308e49, `isLowVehicle` 0x308ef1, `getSeatedAnimation` 0x308f1d, vehicle vt+0x30/0x38/0x3c (GetPosition/Right/Front), the sceneNode vt+0x38 absolute matrix and leftDoor vt+0xb8.
+* `RetailCharacterHost`:
+  * `player()` is GetPlayer 0x300dc9 (nullable).
+  * `inCinematic()` is ScriptManager 0x33d04d.
+  * `playSound` is SoundManager::playEx 0x352b69 with the fixed arguments, bracketed by +140. The execution checks the arguments and the bracket.
+  * `activateLockBillboard` is the inlined Lock+8 billboard byte 0x1fc.
+  * `recordDeath` is 0x345ba5.
+  * `raiseNpcEvent` / `raisePlayerEvent` are EventManager::raise 0x35494d with type 16 / type 22.
+  * `showBloodPuddle` is the whole of 0x2f2cd9: SNM grab from s_bloodpuddle, material flags, the nested addChild, the attached timeline setLoop and setPosition, then the shadow hide. It records the puddle with `recordBloodPuddle`.
+  * `reloadRocket` is Weapon 0x330581.
+* `RetailCharacterPhysics::resetPhysicInfo`: PhysicAttributes::ResetPhysicInfo 0x319d65. Its PhysicInfo::Reset 0x319cd5 is unported.
+* Derived-class pure virtuals:
+  * `applyDamage` (slot 0x84: NPC 0x2fed91, Player 0x301a28)
+  * `walkToLocation` / `runToLocation` (slots 0xd0/0xd4: Player wrappers through `RetailDirectPlayerController`, NPC 0x2fd7c5/0x2fd789)
+  * `getWeapon` (0xd8)
+  * `npcCategory428` (NPC word 428)
+  * `setNpcHitByCar` (0x2fef75)
+  * `setPlayerHitByCar` (PlayerTest byte 384)
+* Producers:
+  * `attachAnimation` records the result of bindAnimation 0x2f23fd. It checks that the binding's shadow node is the node it is given.
+  * `adoptCharacterPhysics` records the result of initPhysic 0x2f4465.
+  * `recordBloodPuddle` records the puddle.
+  * `setFollowTarget` takes the Script VM Follow/StopFollow writes to +264.
+
+## Execution evidence
+
+`port/build/reviews/OG-111/og111_cases.py` (oracle `og111_oracle.py`, extending a copy of the OG-099 harness) runs the real Character.cpp text, the weak LevelObject defaults, LevelObject.cpp and the real Irrlicht helpers. The helpers are CMatrix4 copy, quaternion operator=(matrix), set(f,f,f), operator*, normalize, vector normalize, fromAngleAxis and rotationFromTo. Every self-virtual slot is a recording endpoint or a recording forward to the real code. Every other callee is a captured endpoint, and any other PC fails the run. Soft-float, sin/cos and lrand48 are endpoints. The cases cover 257 original executions:
+
+| Family | Cases |
+| --- | ---: |
+| update | 61 |
+| die | 46 |
+| hitByCar | 40 |
+| punched | 33 |
+| initInVehicle (with hide) | 20 |
+| shooted | 18 |
+| clean (with cleanPhysic and removeBloodPuddle) | 18 |
+| enable | 4 |
+| destructor | 4 |
+| disable | 3 |
+| OnSpawn | 3 |
+| SetPosition | 3 |
+| OnDespawn | 2 |
+| init | 2 |
+
+`gen_inc.py` embeds the projection in the test. For each case, the test checks three things:
+
+* The ordered native calls through the virtual and required-interface boundaries must equal the projection of the original call timeline.
+* Every listed field must have the original after-value. The fields are flags4, flags240, health, follow, vehicle, target, turning, turnDir, exit pending, puddle, Lock target and s_bloodpuddle.
+* Effects owned by real native components must have the original resulting state:
+  * scene and shadow visibility
+  * the scene rotation, bit-exact, including the vehicle seat quaternion over seven matrices that cover all four quaternion-from-matrix branches
+  * the Box2D body position and angle, bit-exact
+  * GOM list membership and type counts
+  * graph removal of the shadow
+  * PhysicAttributes release
+
+A mutation check confirmed that the replay fails on a changed die branch.
+
+Native-only tests cover:
+
+* the ctor defaults
+* `setAnimation` committing through a real binding into this Character's clock, including the lock bit and repeat
+* the shared specific mapping
+* checked domains: no body in initInVehicle, no PhysicAttributes in Update, an expired follow target, no weapon in context 0, and an unwritten spawnType
+* the corrected LevelObject GetPosition, GetRight and GetFront
+
+## Component changes (minimal, each justified)
+
+1. `RetailLevelObject::getPosition` now returns the cached absolute translation. Original GetPosition 0x31684d calls scene vt+0xb8 (getAbsolutePosition, sret). Character::die uses the same slot on the shadow, and ACTOR_FLOOR.md documents the same value path. The previous code returned the relative translation. That is equal only for a root with an identity parent and a refreshed absolute. LEVEL_OBJECT.md's mapping row "GetPosition (scene translation)" should read "cached absolute translation".
+2. New `RetailLevelObject::getRight` / `getFront`: LevelObject slots 0x38/0x3c (0x317855/0x31782d). They read the scene vt+0x38 absolute matrix and return its columns 0 and 1 with the sign bits flipped. Character's turns and initInVehicle reach them virtually.
+3. New protected `RetailLevelObject::setFlags` / `releasePhysics`: Character writes the LevelObject flags4 word directly (init, clean, hide, OnSpawn, OnDespawn), and cleanPhysic deletes and NULLs the PhysicAttributes field.
+4. `retail_actor_heading`: the existing quaternion `operator*` 0x24eb35 is now public as `retailActorQuaternionMultiply`, with an unchanged body. `retailActorQuaternionFromMatrix` ports `quaternion::operator=(const matrix4&)` 0x1c8db1, which initInVehicle needs.
+5. `retail_actor_controller`: the specific-animation mapping moved, with an unchanged body, to the free `retailCharacterSpecificAnimation` over a new `RetailSpecificAnimationHost`. `RetailDirectPlayerHost` now derives from that host and keeps the same three pure operations. This lets Character and the Player controller share one mapping.
+
+## Native adaptations (checked or memory-only)
+
+* **NULL dereferences**: every original NULL dereference throws a checked error. This covers missing PhysicAttributes, scene, shadow, body or vehicle, getWeapon in context 0, and a missing scene after the OnSpawn grab, which faults at 0x2f2bfe.
+* **Weak targets**: the follow and vehicle fields are weak and distinguish a known NULL. An expired identity throws instead of becoming NULL, the same policy as the Character target.
+* **Unwritten fields**: `spawnType` (+268) and `driverBehavior` (+240) are not written by the original ctor. They stay unknown, and reading them first throws.
+* **PhysicAttributes and body**: PhysicAttributes owns the body here. cleanPhysic therefore destroys both together, with the actor body destroyed before the height bodies, as RetailActorPhysics specifies. The original deletes the body's user data and destroys the body, then the attributes.
+* **Death-water test**: the native comparison is exactly `int(buffer) == MATERIAL_TYPE_DEATH_WATER`. The test maps the original material/constant equality onto the native slot's buffer value.
+* **Cinematic read**: `setAnimation` reads `inCinematic` before the guard, which consumes it lazily. The read is a side-effect-free getter.
+* **GetPlayer in disable**: the inherited LevelObject::disable GetPlayer in the oracle disable cases returned NULL. NULL+264 is mapped only in the harness, so the native case supplies a non-matching Player target.
+
+## Not ported (remaining boundaries)
+
+* **Vehicle transitions**: getInVehicle, enterVehicle, getOutOfVehicle, ejectFromVehicle, exitVehicle 0x2f6001, open/closeVehicleDoor(FromInside), positionAtDoor, positionInVehicle, show, throwOutDriver, hijacked and goToVehicle. They need the OG-108 Vehicle door/driver/physics API, NPC AI (AIManager, attackTarget) and events. Only the flags240 state they share (0x400, 0x10000, 0x20000, 0x40000, 0x100000, +256, +289) is documented here. The Update exit completion and initInVehicle are the only parts ported.
+* **Combat and animation**: shoot, punch, kick, attack, block, nextPunch and nextKick; switchAnimation, switchMoveAnimation and switchCombatAnimation; updateAnimation; goToCombatIdle, ready and goFromCombatToIdle; switchWeapon, Stop, startTurn and CheckDestination outside the Player controller; set/getCameraOffset; showBloodSplash; and debug.
+* **Setup**: initPhysic is a producer boundary. The body itself is RetailActorPhysics::initializeLive, and the vehicle PhysicInfo copy is unported. bindAnimation is the existing host/binding. loadBloodObjects and freeBloodObjects are unported.
+* **Owners**: no production NPC or Player class derives from RetailCharacter yet. Wiring it into the factory, world loader and the PlayerTest Update order is separate work.

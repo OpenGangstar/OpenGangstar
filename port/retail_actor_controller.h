@@ -20,20 +20,29 @@ struct RetailDirectPlayerState {
     RetailAnimationClock animation;
 };
 
+// Original Character::getSpecificAnimation0x2f1a31 live reads: context word
+// +212 and the current weapon's type / two-handed state (each a fresh call).
+class RetailSpecificAnimationHost {
+  public:
+    virtual ~RetailSpecificAnimationHost() = default;
+    virtual std::int32_t animationContext() = 0; // Original Character word +212.
+    virtual std::int32_t weaponType() = 0;
+    virtual bool weaponTwoHanded() = 0;
+};
+// Complete original request mapping (shared by Player controller and Character).
+// Unrecognized requests return -1 before any context/weapon read.
+std::int32_t retailCharacterSpecificAnimation(std::int32_t request, RetailSpecificAnimationHost&);
+
 // Required live game bindings. This bounded controller does not implement the
 // scene quaternion, animation catalog/weapon, target manager or whole Update.
 // selectAnimation must operate on this controller's live movementFlags and the
 // actor's retained animation clock; it must preserve original reload ordering.
 // A real vehicle is outside this on-foot contract and must not be hidden.
-class RetailDirectPlayerHost {
+class RetailDirectPlayerHost : public RetailSpecificAnimationHost {
   public:
-    virtual ~RetailDirectPlayerHost() = default;
     virtual bool isDead() = 0;
     virtual bool isDown() = 0;
     virtual bool hasVehicle() = 0;
-    virtual std::int32_t animationContext() = 0; // Original Character word +212.
-    virtual std::int32_t weaponType() = 0;
-    virtual bool weaponTwoHanded() = 0;
     virtual RetailHeightPoint positionCm() = 0;
     virtual void turnToward(const RetailHeightPoint&) = 0;
     virtual void selectAnimation(const RetailAnimationRequest&) = 0;

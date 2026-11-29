@@ -19,6 +19,10 @@ void RetailDirectPlayerController::requireOnFoot() {
 }
 
 std::int32_t RetailDirectPlayerController::specificAnimation(std::int32_t request) {
+    return retailCharacterSpecificAnimation(request, host);
+}
+
+std::int32_t retailCharacterSpecificAnimation(std::int32_t request, RetailSpecificAnimationHost& host) {
     struct Mapping { std::int32_t request, context1, context2, twoHanded, rocket; };
     static constexpr Mapping mappings[]{
         {0, 0, 0, 205, 208}, {165, 36, 42, 166, 169}, {179, 179, 179, 167, 170},

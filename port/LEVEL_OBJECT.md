@@ -193,7 +193,7 @@ its one `RetailCharacterTarget` bound to `*this`.
 | showHighlight(-1) | `showHighlight(icon < 0)`; `icon >= 0` rejects as not ported |
 | enable / disable | same names, exact executed order, using `RetailGameObjectManagerLists` |
 | OnSpawn / OnDespawn | `onSpawn` / `onDespawn` |
-| GetPosition / isDead | `getPosition` (scene translation) / `isDead` (base returns true) |
+| GetPosition / isDead | `getPosition` (cached absolute translation, original vt+0xb8 getAbsolutePosition) / `isDead` (base returns true) |
 | WarmUp, setupSceneNode, setSpawnType, clearPhotographed | virtual, with the original empty bodies |
 | D2 / D0 | `~RetailLevelObject`, run synchronously when the manager releases its one owner |
 

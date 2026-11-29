@@ -133,11 +133,36 @@ void RetailLevelObject::setRotation(const RetailSceneQuaternion &rotation) {
 }
 
 RetailActorHeadingPoint RetailLevelObject::getPosition() {
-    // Original reads the scene's relative translation without a NULL check.
+    // Original GetPosition0x31684d calls scene vt+0xb8 getAbsolutePosition with
+    // an sret buffer and no NULL check: the CACHED absolute translation (the
+    // shared value path retailActorCachedPosition, ACTOR_FLOOR.md), not the
+    // relative translation. Matrices are not refreshed first.
     if (!scene)
         throw std::runtime_error("LevelObject position requires its current scene.");
-    return scene->root().position();
+    const auto &absolute = scene->root().absolute();
+    return {absolute[12], absolute[13], absolute[14]};
 }
+
+RetailActorHeadingPoint RetailLevelObject::getRight() {
+    // GetRight0x317855: scene vt+0x38 getAbsoluteTransformation, then the
+    // first column with each sign bit flipped (adds 0x80000000). No NULL check.
+    if (!scene)
+        throw std::runtime_error("LevelObject GetRight requires its current scene.");
+    const auto &m = scene->root().absolute();
+    return {-m[0], -m[1], -m[2]};
+}
+
+RetailActorHeadingPoint RetailLevelObject::getFront() {
+    // GetFront0x31782d: the same with the second column (M[4..6]).
+    if (!scene)
+        throw std::runtime_error("LevelObject GetFront requires its current scene.");
+    const auto &m = scene->root().absolute();
+    return {-m[4], -m[5], -m[6]};
+}
+
+void RetailLevelObject::setFlags(std::uint32_t value) { flags4 = value; }
+
+void RetailLevelObject::releasePhysics() noexcept { physicAttributes.reset(); }
 
 void RetailLevelObject::update(std::int32_t) {
     if (poolId() == RetailLevelObjectTables::noPool)
