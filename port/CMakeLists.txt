@@ -1079,3 +1079,18 @@ if(BUILD_TESTING)
         add_test(NAME retail_session_assets COMMAND retail_session_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+
+# OG-120 original side missions (SIDE_MISSIONS.md): SideMission, Taxi/Ambulance/Delivery,
+# SideMissionManager, GSSideMissionMenu and MissionConditionDriveWell.
+target_sources(opengangstar_assets PRIVATE retail_side_mission.cpp)
+if(MSVC)
+    set_source_files_properties(retail_side_mission.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_side_mission_test tests/retail_side_mission.cpp)
+    target_link_libraries(retail_side_mission_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_side_mission_test PRIVATE /fp:strict /bigobj)
+    endif()
+    add_test(NAME retail_side_mission COMMAND retail_side_mission_test)
+endif()
