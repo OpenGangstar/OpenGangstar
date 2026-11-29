@@ -30,7 +30,7 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-125",
+      "assignment": "OG-159",
       "status": "IN_PROGRESS",
       "baseline": "e07a6eb"
     },
@@ -5330,13 +5330,19 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "e07a6eb",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-125/OG-125-full.patch (base e07a6eb)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (168/168); root Release+Debug 113/113, 0 warnings/errors; smoke exit0 unchanged.",
+        "evidence": "10 control constructors; 28 scenarios/962 operations/760 expected rows (233 events, 255 calls, 272 snapshots) vs unicorn over real huds.bsprite and compiled TouchScreenBase; 1536-key keyboard sweep classified identically.",
+        "limitations": "Not wired (integration contract in CONTROLS.md: replaces Win32TouchInput gameplay presses/camera paths); dev keys reported not run; stick/wheel/slide/toggle/animated-button draws unported; Python sqrtf/atan2f matched MSVC; gamepad right-stick recenter unmapped; original driving keyboard not forwarded (wrong edge); ORIGINAL_COVERAGE rows not updated."
+      }
     },
     {
       "id": "OG-126",
@@ -6237,8 +6243,8 @@
         "OG-152"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE"
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-160",

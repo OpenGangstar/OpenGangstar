@@ -1,0 +1,337 @@
+# Original control layer (OG-125)
+
+`retail_controls.h/.cpp` ports the original input layer as a renderer-independent
+component:
+
+- `CControlManager`;
+- the three `IControlHandler`s;
+- the touch controls that raise their events: `AnalogStick`, `Wheel`,
+  `VirtualButton`, `ToggleButton` and `SlideControl`.
+
+The original code exists in matched source (`games/gangstar-wch/src/game/input`,
+`ui`, `vehicles/Wheel.cpp`). Each function is a literal port of the matched
+original at the address in its comment, and the port keeps the single-precision
+operand order (`/fp:strict`).
+
+Nothing in production uses the component yet. This file is the contract for the
+player and world-load integration owners.
+
+## Structure
+
+Events go through the canonical `RetailEventManager` (`retail_events.h`, the
+original EventManager). It keeps the original ids, the payload layouts and the
+deferred attach and detach rules. Handlers attach and detach exactly as the
+original's `activate`/`deactivate` do. A handler switch that happens during a
+dispatch therefore takes effect at the next `raise`, as in the original.
+
+The touch controls read the original `TouchScreenBase`. This is the Win32-patched
+matched source that the native build already compiles (`cmake/GameSources.cmake`;
+`win32_touch.cpp` supplies the three operations that are ARM assembly in the
+matched source). The port does not reimplement it.
+
+Every call the original makes into another object is a `RetailControlHost` call at
+its original call point. This covers PlayerTest, Character, Vehicle, CHudManager,
+CameraManager, FPSCamera, ScriptManager, SoundManager, StateMachine and
+MenuManager. Fields the original reads from those objects are host queries, and
+fields it writes are host setters.
+
+| Original | Address | Port |
+| --- | --- | --- |
+| CControlManager::CControlManager / ~ | 0x32d235 / 0x32d6f5 | `RetailControlManager` (constructor runs `init`; the destructor deletes on foot, then driving, then sniper) |
+| CControlManager::init / lock / unlock / isLocked | 0x32d201 / 0x32d1bd / 0x32d445 / 0x32d1e9 | same names |
+| CControlManager::update | 0x32d72d | `update` |
+| CControlManager::enterCar / exitCar | 0x32d38d / 0x32d501 | same names |
+| CControlManager::enterSniping / exitSniping | 0x32d299 / 0x32d45d | same names, with `s_sniperTutorial` / `s_cameraTutorial` |
+| CControlManager::enterCombat / exitCombat | 0x32d4cd / 0x32d1ed | same names |
+| COnFootControlHandler::onEvent / onKeyboardEvent | 0x32ed5d / 0x32e835 | `RetailOnFootControlHandler` |
+| COnFootControlHandler handle* (9), activate, deactivate, releaseKeyboardKeys, init | 0x32e589..0x32e7fd | same |
+| CDrivingControlHandler::onEvent | 0x32da91 | `RetailDrivingControlHandler::onEvent` |
+| CDrivingControlHandler activate / deactivate / releaseKeyboardKeys / disableAccelerometer / init | 0x32d98d / 0x32d9e5 / 0x32d8bd / 0x32d945 / 0x32da31 | same |
+| SniperControlHandler::onEvent / onKeyboardEvent and handle* | 0x32f391 / 0x32f201, 0x32f0e9..0x32f18d | `RetailSniperControlHandler` (the file-static `fov` is the `fov` member, never reset) |
+| AnalogStick ctor / reset / update / processTouch / processTouchRelease / switchMode | 0x326581 / 0x326431 / 0x326449 / 0x3268e1 / 0x326d3d / 0x326341 | `RetailAnalogStick` |
+| Wheel ctor / update / processTouch / processTouchRelease | 0x32cbe1 / 0x32cba9 / 0x32cfcd / 0x32d131 | `RetailWheel` |
+| VirtualButton ctor / update / processTouch / processTouchRelease | 0x32c4d1 / 0x32c475 / 0x32c729 / 0x32c68d | `RetailVirtualButton` |
+| ToggleButton ctor / processTouch / processTouchRelease | 0x32c385 / 0x32c249 / 0x32c369 | `RetailToggleButton` |
+| SlideControl ctor / reset / update / processTouch / processTouchRelease | 0x32b1f5 / 0x32b1dd / 0x32b3e1 / 0x32b665 / 0x32b5ad | `RetailSlideControl` |
+
+The touch controls derive from `RetailHudElement` (retail_hud.h), so they are the
+HudElements that `retailHudRouteTouches` (CHudManager::update 0x324399) routes.
+Two bindings close the CHudManager loop:
+
+- `RetailControlHudScreen` gives that router the original TouchScreenBase
+  queries: `getTouchIDInitiatedInRegion`, `getTouchIDInRegion` and
+  `getTouchIDList`.
+- `RetailControlCameraReceiver` is the default receiver. Its `processTouch(id)` is
+  `CameraManager::processTouch` with `getTouchDisplacement(id)` and
+  `getTouchPoint(id)` from the touch screen. Its `processTouchRelease` stores the
+  decision (`lastRelease`) and the camera's stored touch point (`releasePoint`).
+  `releasePoint` is the last point of the touch, so it is the release point that
+  `tappedTarget` builds its ray from on a `tap`.
+
+### Original outputs
+
+- **Move vector.** `EvStickMove` (7) gives direction (radians, from
+  `-atan2f(dx, dy)` or the axis constants) and magnitude (0..1, clamped at
+  `stickRadius`). The on-foot handler calls `PlayerTest::move(direction,
+  magnitude)` while +12 is set and the magnitude is above 0. `EvStickReleased`
+  (8) calls `stopMoving(false)`, then `resumeAttacking` in combat. Keyboard
+  movement sets `movementKeys[0..3]` (W, A, S, D; arrows 38, 37, 40, 39) to +12
+  on a press, and on a release clears the key and calls `stopMoving(false)`.
+- **Accelerate, brake and steer.**
+  - Steering: `EvLeftRightStickMove` (9: the stick in Mode0, or the horizontal
+    slide) and `EvWheelTurn` (14) call `Vehicle::turn(positive, amount)`.
+  - Throttle: `EvUpDownStickMove` (11: the vertical slide or a Mode1 stick)
+    calls `accelerate(amount)` when positive and `brake(amount)` otherwise.
+  - Buttons: button 4 calls `accelerate(1.0f)` and button 5 calls
+    `brake(1.0f)`, on every action including release and cancel.
+  - Keyboard: the driving keys write Vehicle +984/+988/+992
+    (`setVehicleControl`). The original assigns those writes inverted against the
+    press (see the platform adaptation below).
+  - Accelerometer (6), while +16 is set: low-pass filter, +992 steering and
+    `updateUpVector(-tilt)`.
+  - The release events 10, 12 and 15 have no receiver among the handlers.
+- **Action events.** These are `EvVirtualButton` (13) with Pressed, Held,
+  Released or Canceled and the button type:
+  - VirtualButton raises Pressed on the first touched frame, then Held every
+    frame. On release it raises Released when the touch is still in the region,
+    otherwise Canceled.
+  - The handlers act on button types 0 attack, 1 lock, 2 car, 3 shop, 4/5
+    pedals, 6 weapon, 7 pause, 8 radio toggle, 9 next station, 10 exit sight and
+    18 cutscene skip (only while locked or in a cinematic).
+  - CControlManager::update raises button 0 Pressed and Released itself for the
+    melee combo (unknown28[3], unknown44).
+- **Camera touches.** A touch that no HUD element takes goes to the default
+  receiver, which is `RetailControlCameraReceiver` (above).
+
+## Evidence
+
+`port/build/reviews/OG-125/og125_oracle.py` (with `og125_emu.py`, the OG-123
+harness core) runs the retail ARM code of `libsanangeles.so` under unicorn.
+
+**Original code that runs:**
+
+- CControlManager, the three handlers, AnalogStick, Wheel, VirtualButton,
+  ToggleButton, SlideControl and HudElement;
+- the event constructors and destructors and `IEvent::getEventID`;
+- the original `TouchScreenBase` (constructor, getID, touchBegan, touchMoved,
+  touchEnded, update and the queries);
+- the original `EventManager` (constructor, attach, detach, refresh, raise);
+- the ASprite frame, frame-module and module getters over the real
+  `huds.bsprite`.
+
+**Stubs.** Every other function is a recording endpoint: PlayerTest, Vehicle,
+CameraManager, the HUD, the sound and menu managers, and the soft-float and libm
+leaves (IEEE single and double, with `sqrtf` and `atan2f` correctly rounded from
+double).
+
+**Recording.** A recorder receiver attached first to ids 0..15 records every
+raised event. Effect calls are recorded with their register and stack arguments.
+After each step, a snapshot records:
+
+- CControlManager +0x14..+0x2e, the handler fields and the static `fov`;
+- PlayerTest `movementKeys` (+0x17a..+0x17d) and `combatMode` (+0x164);
+- Vehicle +984/+988/+992 and flags344 bit 23;
+- the radio toggle (+0x40) and radio +0x54 bit 0;
+- the minimap followed object (+0x44);
+- ScriptManager `screenPressed` (+0x18);
+- the tutorial statics;
+- every touch control's flags, wasInRegionLastFrame (+40) and class fields.
+
+`og125_gen.py` scripts the sequences and writes `tests/retail_controls_original.inc`
+(numbers only). `tests/retail_controls.cpp` replays the same operations on the port
+and the compiled TouchScreenBase:
+
+- **Geometry.** The constructor results of all 10 controls built from the real
+  sprite: flags, touch region bits, frame, radius, centres, slide limits and
+  button types.
+- **28 scenarios, 962 operations and 760 expected rows.** The rows are 233 events,
+  255 external calls and 272 state snapshots, all equal:
+  - AnalogStick in Mode2, Mode0 and Mode1, including the first-displacement
+    filter, the clamp at the radius, the original `current.y - first.x` draw
+    position and a hidden stick;
+  - the direct invalid-id touch, which reaches the original printf;
+  - the Wheel, the attack button released inside and cancelled outside its
+    region, the car button, a hidden button, and the pedal buttons while
+    driving;
+  - the ToggleButton, which flips on every visible release;
+  - both SlideControls;
+  - on-foot keyboard movement, F attack and auto-fire;
+  - every on-foot button type, and the locked and cinematic skip, with
+    `screenPressed`;
+  - the melee combo through `update` (flags240 bit 28), the 5000 ms combat
+    timeout, and the ranged 250 ms and 500 ms rules;
+  - enterCar/exitCar with the radio on and off and with and without the camera;
+  - sniping: entry through the weapon 8 attack, keyboard zoom and aim, exit
+    through button 10, the four `update` exit conditions and the tutorials;
+  - every driving event and button, the door exits including the sidewalk
+    fallback, the locked, cinematic and race guards, and the accelerometer with
+    orientation 1 and `disableAccelerometer`.
+- **The keyboard switch by execution.** There are 1,536 key events: every key
+  code 0..255, pressed and released, in each handler. The original gives each
+  key one of three classes:
+  - no effect;
+  - an effect of this layer (a recorded call or a state change);
+  - development-only work: any other call, a crash, or a memory write outside
+    the snapshot state. The check compares the whole image and heap before and
+    after the event. For these the environment makes the original's globals
+    non-null (`car` is a separate object with a driver, and `Lock::target`, the
+    achievement manager and GameObjectManager are set), and it fills the
+    player's vehicle with non-zero fields, so the development paths run and
+    their writes show.
+
+  The port reproduces every class. It reports development keys through
+  `debugKey` and does not run them.
+
+Native-only checks cover the following:
+
+- a vehicle-less `enterCar` and a vehicle-less driving event throw, where the
+  original dereferences NULL;
+- the platform mapping;
+- a camera tap routed through `retailHudRouteTouches`, whose `releasePoint` is
+  the touch point;
+- a touch inside the attack button, which reaches the button and not the camera.
+
+Regenerate the fixtures with
+`python port/build/reviews/OG-125/og125_gen.py port/tests/retail_controls_original.inc`.
+The key sweep takes about 7 minutes.
+
+## Platform adaptation (Win32)
+
+The original's Win32 development build (`TouchScreenWin32::OnEvent`) used the left
+mouse button as the finger and passed every Irrlicht key event through as
+`EvKeyboard`. The port does the same where that gives a playable result. Where it
+does not, keyboard and gamepad input become *fingers on the original controls*,
+so every press still runs the original touch code: VirtualButton
+Pressed/Held/Released, the AnalogStick and Wheel arithmetic, HudElement
+visibility and CHudManager routing.
+
+`RetailControlInput` is pure logic with no HWND, and the tests cover it.
+
+| Win32 input | Original input |
+| --- | --- |
+| Left mouse button | Finger, external id 1 (`Win32TouchInput::message`, unchanged): `touchBegan`/`touchMoved`/`touchEnded` in 480 x 320 coordinates. The HUD controls take it, otherwise it is a camera touch: a drag rotates and a tap targets (release point above). |
+| Right mouse button | Finger, external id 2: a second finger, so the camera can be dragged while the stick is held. |
+| Touch and pen pointers (`WM_POINTER*`) | Finger, external id `0x100 + pointerId`, with `retailControlTouchCoordinate` (Win32TouchInput's `coordinate * bound / extent`). |
+| W A S D and arrow keys, on foot | `EvKeyboard` with key = VK code (VK equals Irrlicht `EKEY_CODE`), press and release. `movementKeys`, as in the original Win32 build. |
+| F, on foot or sniping | `EvKeyboard 'F'`: the original attack key (press: attack pressed/held, release: released). |
+| W S A D, arrows, Q, E while sniping | `EvKeyboard`: `incVerticalAngle(±1)`, `rotatePlayer(±1°)`, zoom (`fov--` / `fov++` within 6..50). |
+| E (gamepad A) | Finger on the first visible type-2 button (enter car on foot, exit car while driving). |
+| W / Up, S / Down while driving (gamepad RT / LT) | Finger on the visible accelerate (4) / brake (5) button, otherwise on the vertical slide at the knob centre − minimumY / + maximumY. |
+| A D / Left Right while driving (gamepad left stick X) | Finger on the first visible stick (Mode0), wheel or horizontal slide. It lands at the centre, steps one pixel, then deflects to ± reach (stick radius, 70 for the wheel). |
+| Gamepad left stick, on foot | Finger on the stick (Mode2), deflected `(x, -y) * radius`. The first move is one pixel on the dominant axis, because AnalogStick ignores a first displacement above one pixel on both axes. |
+| F while driving (gamepad X anywhere) | Finger on the visible attack button (type 0). |
+| Tab (gamepad Y) | Finger on the visible weapon button (type 6). |
+| Esc (gamepad B / Start) | Finger on the first visible of: skip (18), exit sight (10), pause / minimap (7). |
+| R | Finger on the radio toggle (type 8). |
+| Gamepad right stick | Finger landing at (240, 160) and moving `round(stick * 8)` pixels a frame (a camera drag; at the screen edge it lifts and lands again). |
+
+The following are not forwarded:
+
+- **The original driving keyboard.** It writes +984/+988/+992 on the inverted
+  edge (a press of W/S clears +984, and a release of S sets it to −1), which
+  leaves a car stuck in reverse.
+- **The development keys.**
+- **Keys for another handler.** A key release reaches only the handler that
+  received the press (`keyboardHandler`).
+
+`releaseAll` (WM_KILLFOCUS) returns the releases of the forwarded keys and lifts
+every key and gamepad finger at the next `frame`.
+
+## Integration contract
+
+Owners: the player integration (vulkan.cpp, city_view, PlayerTest) and the
+world-load integration (GS3DStuff::load steps 11-13).
+
+1. **Ownership.** One `RetailEventManager`, one `RetailControlManager` (with a
+   `RetailControlHost` bound to the ported PlayerTest/Vehicle/HUD/camera), and the
+   CHudManager control objects:
+   - `RetailAnalogStick(sprite, 0, 1)`;
+   - `RetailWheel(sprite, 115)`;
+   - `RetailVirtualButton`s 105/2, 104/0, 106/4, 107/5, 175/4, 176/5, 98/2,
+     99/0, 174/2, 173/0, 111/3, 2/2, 3/0, 133/10 and 132/0;
+   - the AnimatedButtons as `RetailVirtualButton` with types 6 and 11;
+   - `RetailSlideControl` 100/101 vertical and 102/103 horizontal;
+   - `RetailToggleButton(145, 147)`.
+
+   All of them use the `huds` sprite, the `Win32TouchInput` (which is the
+   TouchScreenBase) and the event manager. The event manager must outlive the
+   manager and the controls.
+2. **World load.** Construct the manager once. The constructor runs `init()`,
+   which attaches the on-foot handler. Steps 11-13 call `isLocked()`, `init()`
+   and `unlock()` as WORLD_LOAD.md lists. Raise or `refresh()` once before the
+   first input so that the constructor's pending attaches apply.
+3. **Per frame**, in the original order:
+   1. Feed `Win32TouchInput::message` (mouse) and the WM_POINTER fingers.
+   2. Call `RetailControlInput::frame` with the active handler and the targets
+      from `retailControlTarget(control)` in resetElements order. Apply its ops
+      as `touchBegan`/`touchMoved`/`touchEnded` on `getID(externalId)` slots.
+   3. Call `TouchScreenBase::update(seconds)`.
+   4. Run `retailHudRouteTouches(resetElements, RetailControlHudScreen,
+      &cameraReceiver, elapsedMs)` while the HUD is unlocked. Set
+      `cameraReceiver.inputs` first (menu consumed cursors, `isInCinematic` and
+      the real time).
+   5. Call `RetailControlManager::update()`.
+
+   `WM_KEYDOWN`/`WM_KEYUP` go to `RetailControlInput::key(vk, down,
+   manager.active())`, and the integration raises the returned event. The HUD
+   shows and hides the controls through its own walking/driving/sniping. The
+   `hudWalking`/`hudDriving` host calls must also call
+   `RetailAnalogStick::switchMode(bothAxes / horizontalMode)`, as
+   CHudManager::walking/driving do.
+4. **Camera tap targeting.** After the routing, when
+   `cameraReceiver.lastRelease == tap`, run `tappedTarget(cameraReceiver.releasePoint,
+   camera position)` (CAMERA.md "Release actions"). On `doubleTap`, run the
+   double-tap action, which `cityCameraDoubleTap` already does. Then reset
+   `lastRelease`.
+5. **What this replaces in production.**
+   - vulkan.cpp `touch->movement(occupied)` → `playback.walk` is replaced by the
+     handler's `move`/`movementKeys`, `accelerate`/`brake`/`turn` host calls.
+   - The interaction, lock and punch presses are replaced by button events 2,
+     1/tap and 0. These are `takeVehiclePress`, `takeTargetLockPress`,
+     `takePunchPress` and `takePress` (gameplay).
+   - `takeCutsceneSkip` is replaced by button 18.
+   - `takeRadioStep` is replaced by buttons 8/9/11.
+   - The camera paths are replaced by the camera finger and
+     `RetailControlCameraReceiver`:
+     - `takeCameraDrag`, `takeCameraTaps` and `takeCameraRecenter`;
+     - `cityCameraTouch` and `cityCameraRelease` (city_view.cpp);
+     - the summed right-button drag in `Win32TouchInput::message`.
+
+     `cityCameraDoubleTap` is kept as the double-tap action.
+   - The gamepad paths in `Win32TouchInput` (`movement`, `updateGamepad` outside
+     menus) are replaced by `RetailControlInput::gamepad`. The menu pointer and
+     menu navigation stay.
+
+   The retired `Win32TouchInput` members can then be deleted. This deletion is
+   in win32_touch.* and tests/win32_input.cpp, and the integration does it.
+6. **Host semantics to keep:**
+   - `minimapFollow(player)` is the Character subobject (PlayerTest + 4).
+   - `setRadioToggle(t)` also writes radio +0x54 bit 0 = !t.
+   - `skipCutscene` is the five-step sequence in the header.
+   - `exitVehicleToSidewalk` is the no-door sequence in the header.
+   - `raceStarting()` is `getRace() && Race::getState() == 1`.
+   - `playerExists()` is consulted only by the on-foot keyboard.
+
+## Limitations
+
+- **Integration.** The component is not wired into vulkan.cpp or city_view (by
+  design).
+- **Development keys.** The on-foot spawns, cash, items and car tuning, the
+  driving repair, deformation weights, health, mesh visibility and camera
+  tuning, and the sniper mesh show/hide are reported through `debugKey` and not
+  run. The driving handler's F20/F21 camera-setting index (+20) is still kept.
+- **Not ported.** AnimatedButton's own animation (`setWeaponAnim`, `draw2d`) and
+  the draw2d of the stick, wheel, slide and toggle are not ported; HUD.md lists
+  them as `external`. The CHudManager::walking/driving stick mode switch is the
+  host's job (contract 3).
+- **libm in the oracle.** `sqrtf` and `atan2f` in the oracle are correctly
+  rounded from double (Python), not bionic's libm. The fixtures match MSVC's
+  `std::sqrt`/`std::atan2` bit for bit on every case here, but no bionic
+  comparison was made.
+- **Gamepad.** The gamepad right-stick click (the production recenter) has no
+  mapping. On a device it is a double tap on the screen, and a synthetic double
+  tap would first run a tap's targeting. The integration decides whether to keep
+  `cityCameraDoubleTap` on that button.
+- **Mouse clicks shorter than one frame.** A down and up within one frame begin
+  and end the touch before CHudManager::update, so nothing sees it. A device
+  finger has the same behaviour.
