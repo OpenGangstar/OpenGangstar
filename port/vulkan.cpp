@@ -11,6 +11,8 @@
 #include "retail_batch_grid.h"
 #include "retail_visibility.h"
 #include "retail_sprite.h"
+#include "retail_sky.h"
+#include "retail_animation.h"
 #include "retail_hud.h"
 #include "retail_minimap.h"
 #include "retail_mission_lifecycle.h"
@@ -506,6 +508,8 @@ struct CityRender {
             for (auto handle : materialPipelines[mode])
                 if (handle) VK_CALL(vkDestroyPipeline)(vk.device, handle, nullptr);
         if (captionPipeline) VK_CALL(vkDestroyPipeline)(vk.device, captionPipeline, nullptr);
+        if (skyPipeline) VK_CALL(vkDestroyPipeline)(vk.device, skyPipeline, nullptr);
+        if (sunGlowPipeline) VK_CALL(vkDestroyPipeline)(vk.device, sunGlowPipeline, nullptr);
         if (vehicleExteriorPipeline) VK_CALL(vkDestroyPipeline)(vk.device, vehicleExteriorPipeline, nullptr);
         if (pipeline) VK_CALL(vkDestroyPipeline)(vk.device, pipeline, nullptr);
         if (layout) VK_CALL(vkDestroyPipelineLayout)(vk.device, layout, nullptr);
@@ -845,6 +849,19 @@ struct CityRender {
     std::vector<CityVertex> vehicleVertices;
     std::vector<CityNodePlacement> vehicleNodes;
     std::vector<CityVehicleLightMesh> vehicleLights;
+    // OG-132: the car-light materials' original diffuse alpha tracks (one per light effect).
+    std::vector<CityColorAnimationTrack> vehicleLightTracks;
+    // OG-132: CustomSkyBoxSceneNode (step 7) and the step-8 sun glow (retail_sky.h, SKY.md).
+    std::optional<RetailSkyBox> sky;
+    RetailSkyTextureState skyTextureState;
+    RetailSceneMatrix skyAbsolute = retailSceneIdentity;
+    RetailBillboardPoint sunAnchor{};
+    uint32_t skyFirstVertex = 0;
+    CitySurface skySurface{};
+    std::optional<RetailSunGlow> sunGlow;
+    uint32_t sunGlowFirstVertex = 0;
+    CitySurface sunGlowSurface{};
+    VkPipeline skyPipeline = VK_NULL_HANDLE, sunGlowPipeline = VK_NULL_HANDLE;
     std::array<CityVehicleEffect, 3> vehicleEffects;
     std::vector<CityWheelRange> wheels;
     std::vector<CityVehicleMorphRange> vehicleMorphs;
@@ -1281,6 +1298,88 @@ void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawDat
     }
 }
 
+// OG-132: GS3DStuff::load steps 4, 7 and 8. sunNode is the city's "sun_dummy-node" (its
+// getPosition is the SNode translation); the sky box and the sun glow are camera-relative and
+// are posed every frame (updateCitySky). Both get vertex and index ranges in the city buffers.
+void prepareCitySky(CityRender& city, FileSystemBase& assets, CityDrawData& draw)
+{
+    const auto scene = loadCityScene(assets, "santa_monica.bdae");
+    const auto sun = std::find_if(scene.nodes.begin(), scene.nodes.end(),
+                                  [](const CityNode& node) { return node.name == retailSunNodeUid; });
+    if (sun == scene.nodes.end()) throw std::runtime_error("santa_monica.bdae has no sun_dummy-node.");
+    city.sunAnchor = sun->translation;
+    // Opaque texture identities: 1 = backgroundTex.tga, 2 = add-sun.tga, 3 = add-glow.tga.
+    city.sky.emplace(1, city.skyTextureState, 2, city.sunAnchor);
+    city.skyAbsolute = retailSkyBoxRelative();
+    city.skyFirstVertex = static_cast<uint32_t>(draw.vertices.size());
+    draw.vertices.resize(draw.vertices.size() + retailSkyBoxVertexCount);
+    city.skySurface.firstIndex = static_cast<uint32_t>(draw.indices.size());
+    city.skySurface.indexCount = static_cast<uint32_t>(city.sky->indices().size());
+    for (auto index : city.sky->indices()) draw.indices.push_back(city.skyFirstVertex + index);
+    city.skySurface.texture = "backgroundTex.tga";
+    city.skySurface.material = city.sky->material().state;
+    city.skySurface.primaryStreamPresent = true; // S3DVertex color, EVT_STANDARD
+    city.skySurface.node = std::make_shared<CitySurfaceNode>();
+
+    city.sunGlow = retailCreateSunGlow(3, city.sunAnchor);
+    city.sunGlowFirstVertex = static_cast<uint32_t>(draw.vertices.size());
+    draw.vertices.resize(draw.vertices.size() + 4);
+    city.sunGlowSurface.firstIndex = static_cast<uint32_t>(draw.indices.size());
+    city.sunGlowSurface.indexCount = 6;
+    for (auto index : city.sunGlow->billboard.indices()) draw.indices.push_back(city.sunGlowFirstVertex + index);
+    city.sunGlowSurface.texture = "add-glow.tga";
+    city.sunGlowSurface.materialMode = CityMaterialMode::additive; // trans_add, type 13
+    city.sunGlowSurface.material = city.sunGlow->billboard.material().state;
+    city.sunGlowSurface.primaryStreamPresent = true;
+    city.sunGlowSurface.node = std::make_shared<CitySurfaceNode>();
+    city.sunGlowSurface.node->renderingLayer = city.sunGlow->renderingLayer;
+}
+
+CityVertex citySkyVertex(const RetailBillboardVertex& source, const std::array<float, 3>& position)
+{
+    CityVertex vertex{position, source.texture};
+    vertex.color = retailMaterialRgba(source.color);
+    vertex.normal = source.normal;
+    return vertex;
+}
+
+// Per frame: CustomSkyBoxSceneNode::render 0x2f9591 (world = absolute with the camera's
+// absolute position as translation; the hidden sky-box sun is updated, not drawn) and the sun
+// glow's ISceneNode::updateAbsolutePosition under the parentless camera plus
+// CBillboardSceneNode::render 0x252759. The vertices are transformed by that world matrix here.
+void updateCitySky(CityRender& city, const CityCameraPose& pose)
+{
+    if (!city.sky) return;
+    RetailSkyBox::RenderInput in;
+    in.absolute = city.skyAbsolute;
+    in.cameraPosition = pose.eye;
+    in.cameraTarget = pose.target;
+    in.cameraUp = {0, 0, 1};
+    for (size_t i = 0; i < 3; ++i) in.cameraAbsolute[12 + i] = pose.eye[i];
+    in.anchorPosition = city.sunAnchor;
+    const auto result = city.sky->render(in);
+    const auto& m = result.world;
+    for (size_t i = 0; i < city.sky->vertices().size(); ++i) {
+        const auto& p = city.sky->vertices()[i].position;
+        const std::array<float, 3> world{m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+                                         m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+                                         m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]};
+        city.vertices[city.skyFirstVertex + i] = citySkyVertex(city.sky->vertices()[i], world);
+    }
+    auto& glow = *city.sunGlow;
+    const auto absolute = retailCameraChildAbsolute(in.cameraAbsolute, glow.position);
+    RetailIrrBillboard::RenderInput billboard;
+    billboard.position = {absolute[12], absolute[13], absolute[14]};
+    billboard.cameraPosition = pose.eye;
+    billboard.cameraTarget = pose.target;
+    billboard.cameraUp = {0, 0, 1};
+    glow.billboard.render(billboard);
+    city.sunGlowSurface.node->origin = billboard.position;
+    for (size_t i = 0; i < 4; ++i)
+        city.vertices[city.sunGlowFirstVertex + i] =
+            citySkyVertex(glow.billboard.vertices()[i], glow.billboard.vertices()[i].position);
+}
+
 void updateVehicleEffects(CityRender& city, double deltaMs)
 {
     if (!city.playback.vehicle) return;
@@ -1324,6 +1423,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     };
     for (const auto& surface : draw.surfaces) reserveMaterial(surface);
     for (const auto& effect : city.vehicleEffects) reserveMaterial(effect.surface);
+    if (city.sky) {
+        reserveMaterial(city.skySurface);
+        reserveMaterial(city.sunGlowSurface);
+    }
     if (city.opening.payphone) city.textures.try_emplace("");
     const VkDescriptorSetLayoutBinding bindings[]{
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
@@ -2421,6 +2524,30 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
                   "vkCreateGraphicsPipelines (retail exterior material)");
             raster.cullMode = VK_CULL_MODE_NONE;
         }
+    }
+    if (city.sky) {
+        // OG-132 sky box, type 28: the original setBasicRenderStates 0x2c6661 for its flags
+        // (4, 2, 256, 16 off) keeps GL_DEPTH_TEST/LEQUAL and GL_CULL_FACE(BACK), with depth mask
+        // off. The custom renderer (onSetMaterial 0x2d6af1, GL_DECAL) sets no blending and is
+        // not transparent. Culling uses the vehicle exterior pipeline's front-face mapping.
+        depth.depthTestEnable = VK_TRUE;
+        depth.depthWriteEnable = VK_FALSE;
+        attachment.blendEnable = VK_FALSE;
+        raster.cullMode = VK_CULL_MODE_BACK_BIT;
+        raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.skyPipeline),
+              "vkCreateGraphicsPipelines (sky box)");
+        // Sun glow, type 13 trans_add with flags 2/128/256/512 off: depth test and culling off,
+        // depth mask off, glBlendFunc(SRC_ALPHA, ONE) from the trans_add renderer.
+        depth.depthTestEnable = VK_FALSE;
+        raster.cullMode = VK_CULL_MODE_NONE;
+        attachment.blendEnable = VK_TRUE;
+        attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.sunGlowPipeline),
+              "vkCreateGraphicsPipelines (sun glow)");
+        depth.depthTestEnable = depth.depthWriteEnable = VK_TRUE;
+        attachment.blendEnable = VK_FALSE;
     }
     if (!city.captions.empty() || city.minimapWidth) {
         depth.depthTestEnable = depth.depthWriteEnable = VK_FALSE;
@@ -4912,8 +5039,18 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             if (!vehicle->lightEffects.at(effectIndex)) continue;
             const auto& mesh = city.vehicleLights[i];
             const auto& effects = city.opening.actors.at(*city.opening.vehicleActor).lights->effects;
-            const float opacity = sampleCityDiffuseColor(effects.at(effectIndex), float(vehicle->lightTimeMs))[3];
-            poseCityVehicleLight(mesh, lights->at(i % lights->size()), opacity, city.vertices.data());
+            (void)effects;
+            // OG-132: the effect's original __irrlicht_Diffuse_color alpha track (property 25)
+            // sets material0's current-color alpha (applyValue 0x28dc6d). Its other three bytes
+            // are the runtime word at *(SAnimation+0x20), a relocated pointer in car_light_0x,
+            // so only the alpha byte is reproduced. These materials keep word0 bit0 set, so the
+            // original setupArrays selects their primary stream: the animated current color
+            // never reaches the primary color and the stream alpha is not modulated.
+            const auto& track = city.vehicleLightTracks.at(effectIndex);
+            const auto alpha = sampleRetailColorTrack(track, static_cast<int32_t>(vehicle->lightTimeMs), true, 0).color >> 24;
+            for (size_t s = mesh.firstSurface; s < mesh.firstSurface + mesh.surfaceCount; ++s)
+                if (auto& material = city.surfaces[s].material) material->setAlpha(alpha, 0);
+            poseCityVehicleLight(mesh, lights->at(i % lights->size()), 1.f, city.vertices.data());
             std::memcpy(static_cast<char*>(mapped) + mesh.firstVertex * sizeof(CityVertex),
                         city.vertices.data() + mesh.firstVertex, mesh.source.size() * sizeof(CityVertex));
         }
@@ -5171,6 +5308,16 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             ? static_cast<float>(*city.payphoneRevealMs / city.opening.payphone->gameplayFadeMs) : 1.f) *
         (city.script19FightFadeMs ? static_cast<float>(*city.script19FightFadeMs /
             city.opening.payphone->postFight.nextCheckpoint->script19SecondFightFadeMs) : 1.f);
+    if (city.sky) {
+        // OG-132: CustomSkyBoxSceneNode::render and the sun glow, posed from this frame's camera.
+        updateCitySky(city, cameraPose);
+        void* skyMapped = nullptr;
+        const auto first = size_t(city.skyFirstVertex) * sizeof(CityVertex);
+        const auto bytes = size_t(city.sunGlowFirstVertex + 4 - city.skyFirstVertex) * sizeof(CityVertex);
+        check(VK_CALL(vkMapMemory)(vk.device, city.geometryMemory, first, bytes, 0, &skyMapped), "vkMapMemory (sky)");
+        std::memcpy(skyMapped, city.vertices.data() + city.skyFirstVertex, bytes);
+        VK_CALL(vkUnmapMemory)(vk.device, city.geometryMemory);
+    }
     const auto index = beginFrame(vk);
     VkClearValue clear[2]{};
     clear[0].color = {{0.085f * brightness, 0.12f * brightness, 0.17f * brightness, 1.f}};
@@ -5278,6 +5425,22 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                 96, sizeof reflectionView, reflectionView.data());
     VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof camera,
                                 camera.data());
+    if (city.sky) {
+        // OG-132: the sky-box pass (registerNodeForRendering pass 2) precedes the solid list.
+        // Custom renderer GL_DECAL over the S3DVertex colors (city.frag mode 28).
+        const auto& texture = city.textures.at(city.skySurface.texture);
+        auto fragment = cityFragment(city.skySurface, brightness);
+        fragment.materialMode = retailSkyBoxMaterialType;
+        fragment.stageState = (fragment.stageState & 48u) | (texture.baseFormat == TextureBaseFormat::rgb ? 1u : 0u) |
+                              (texture.enabled ? 8u : 0u);
+        VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.skyPipeline);
+        boundPipeline = city.skyPipeline;
+        VK_CALL(vkCmdBindDescriptorSets)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.layout, 0, 1,
+                                         &texture.descriptor, 0, nullptr);
+        VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    sizeof camera, sizeof fragment, &fragment);
+        VK_CALL(vkCmdDrawIndexed)(vk.command, city.skySurface.indexCount, 1, city.skySurface.firstIndex, 0, 0);
+    }
     // OG-138: the static city from the batch grid registrations, in original order. The grid
     // node is registered before the game objects (compileBatch adds it to the scene root at
     // load step 4). The opaque group (solid list, NULL material) submits its batches in
@@ -5467,6 +5630,9 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         effect.surface.indexCount = count * 6;
         queueSurface(effect.surface, cityFragment(effect.surface, brightness), false, false);
     }
+    // OG-132: the step-8 sun glow (camera child, visible, layer -1), additive without depth test.
+    if (city.sunGlow) transparentSurfaces.push_back({&city.sunGlowSurface, cityFragment(city.sunGlowSurface, brightness),
+                                                     city.sunGlowPipeline, true});
     flushTransparent();
     auto caption = city.playback.activeDialogue;
     if (const auto& checkpoint = city.opening.checkpoint; !caption && checkpoint) {
@@ -8277,7 +8443,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         render->spawnPoses.resize(render->spawnMeshes.size());
                     }
                     prepareVehicleEffects(*render, *assets, geometry);
+                    prepareCitySky(*render, *assets, geometry);
                     render->vehicleLights = std::move(geometry.vehicleLights);
+                    if (opening.vehicleActor && opening.actors[*opening.vehicleActor].lights)
+                        for (const auto& effect : opening.actors[*opening.vehicleActor].lights->effects) {
+                            auto tracks = readCityColorAnimationTracks(effect);
+                            if (tracks.size() != 1 || tracks.front().property != 25)
+                                throw std::runtime_error("Vehicle light effect requires one diffuse alpha track: " + effect.path);
+                            render->vehicleLightTracks.push_back(std::move(tracks.front()));
+                        }
                     // OG-138: GS3DStuff::load step 4 compileBatch and the visibility octree.
                     render->staticBatches = std::make_unique<CityStaticBatches>(city, geometry,
                         static_cast<int32_t>(info.imageExtent.width));

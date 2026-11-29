@@ -194,6 +194,71 @@ std::array<float, 4> sampleRetailAnimationLibraryTrack(const CityAnimationLibrar
     return sampleBracket(bracketKeys(track.keys, time, interpolation, difference), track.transform);
 }
 
+RetailColorTrackSample sampleRetailColorTrack(const CityColorAnimationTrack& track, int32_t time,
+    bool interpolate, uint32_t baseWord)
+{
+    if (track.keys.empty() || track.keys.size() > size_t(std::numeric_limits<int32_t>::max()))
+        throw std::runtime_error("An original color track requires int32-indexable keys.");
+    for (size_t i = 1; i < track.keys.size(); ++i)
+        if (track.keys[i].timeMs < track.keys[i-1].timeMs)
+            throw std::runtime_error("Original color keys require nondecreasing signed times.");
+    if (track.property < 21 || track.property > 25)
+        throw std::runtime_error("Unsupported original color track property.");
+    // applyValue 0x28dc6d: sampler selector 0 or a false argument applies the key alone.
+    const auto interpolation = interpolate && track.interpolationSelector
+        ? RetailAnimationInterpolation::linear : RetailAnimationInterpolation::step;
+    const auto difference = [](auto a, auto b) {
+        const uint32_t bits = uint32_t(a) - uint32_t(b);
+        int32_t signedValue;
+        std::memcpy(&signedValue, &bits, 4);
+        return signedValue;
+    };
+    const auto selected = bracketKeys(track.keys, time, interpolation, difference);
+    RetailColorTrackSample result;
+    result.key = static_cast<int32_t>(&selected.first - track.keys.data());
+    result.interpolated = selected.second != nullptr;
+    result.amount = selected.amount;
+    std::array<uint8_t, 4> bytes;
+    std::memcpy(bytes.data(), &baseWord, 4);
+    const auto& first = selected.first.value;
+    if (track.property == 21) {
+        bytes = first;
+        if (selected.second) {
+            // SColor::getInterpolated 0x228a19, byte order 3, 0, 1, 2 (each independent).
+            const auto& second = selected.second->value;
+            for (size_t c = 0; c < 4; ++c) {
+                const float a = float(first[c]);
+                const float v = a + selected.amount * (float(second[c]) - a);
+                bytes[c] = static_cast<uint8_t>(v < 0.f ? 0.f : v < 255.f ? v : 255.f);
+            }
+        }
+    } else {
+        // CColor{Red,Green,Blue,Alpha}SetComponent write SColor bytes 0, 1, 2, 3 (byte0 is
+        // the red byte the GL color array reads).
+        auto value = first[0];
+        if (selected.second) {
+            const int difference = int(selected.second->value[0]) - int(first[0]);
+            value = static_cast<uint8_t>(static_cast<uint32_t>(float(first[0]) + selected.amount * float(difference)));
+        }
+        bytes[track.property - 22] = value;
+    }
+    std::memcpy(&result.color, bytes.data(), 4);
+    return result;
+}
+
+uint32_t retailColorTrackBaseWord(const CityColorAnimationTrack& track, uint32_t loadAddress)
+{
+    return track.baseRelocated ? track.baseWord + loadAddress : track.baseWord;
+}
+
+RetailColorTrackSample applyRetailColorTrack(RetailMaterialState& material, const CityColorAnimationTrack& track,
+    int32_t time, bool interpolate, uint32_t baseWord)
+{
+    const auto sample = sampleRetailColorTrack(track, time, interpolate, baseWord);
+    material.setColor(sample.color, 0);
+    return sample;
+}
+
 void applyRetailAnimationChannel(RetailAnimationPoseTransform& pose, const CityAnimationChannel& channel,
     int32_t relativeMs, RetailAnimationInterpolation interpolation)
 {

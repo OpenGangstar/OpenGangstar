@@ -35,6 +35,29 @@ int32_t selectRetailAnimationLibraryKey(const CityAnimationLibraryTrack&, int32_
 std::array<float, 4> sampleRetailAnimationLibraryTrack(const CityAnimationLibraryTrack&,
     int32_t timeMs, RetailAnimationInterpolation, int32_t* selectedIndex = nullptr);
 
+// OG-132 material color tracks (CColorCommonVirtual, constructAnimation 0x297495 properties
+// 21..25). The original CAnimationTrack::applyValue(int, void*, bool) 0x28dc6d binary search and
+// bracket amount are the shared library-track ones above. Whole-color tracks interpolate with
+// SColor::getInterpolated 0x228a19 (amount clamped to [0,1], per byte float
+// a + t*(b - a) clamped to [0,255], truncated); component tracks write the truncated
+// float(a0) + t*float(a1 - a0) byte (0x298fc5) into a copy of `baseWord`, the word at
+// *(SAnimation+0x20) (CityColorAnimationTrack). The result is applied to the material with
+// the current-color mutation (CColorMaterialDiffuseApplyValueEx = SMaterial current color84,
+// RetailMaterialState::setColor selector 0).
+struct RetailColorTrackSample {
+    std::uint32_t color = 0;      // SColor word written to the material
+    std::int32_t key = 0;         // selected first key
+    bool interpolated = false;    // applyKeyBasedValue(k0, k1, t) rather than (k)
+    float amount = 0;
+};
+RetailColorTrackSample sampleRetailColorTrack(const CityColorAnimationTrack&, std::int32_t timeMs,
+    bool interpolate, std::uint32_t baseWord);
+// The runtime base word: the stored word, plus the BRES load address when it is relocated.
+std::uint32_t retailColorTrackBaseWord(const CityColorAnimationTrack&, std::uint32_t loadAddress);
+// CAnimationTrack::applyValue(time, material, interpolate) on a material.
+RetailColorTrackSample applyRetailColorTrack(RetailMaterialState&, const CityColorAnimationTrack&,
+    std::int32_t timeMs, bool interpolate, std::uint32_t baseWord);
+
 // Genuine live-pose operations, supplied by an owning actor runtime. evaluate
 // applies the whole bound animator at the selected time and reads its live root.
 // The caller applies body/wake intents before the final visualRootTranslation

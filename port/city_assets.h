@@ -472,6 +472,30 @@ struct CityAnimationLibrary {
     std::vector<CityAnimationLibraryTrack> tracks;
 };
 
+// OG-132: original Collada material color tracks. CColladaDatabase::constructAnimation
+// 0x297495 selects a CColorCommonVirtual track for SChannel properties 21..25 (material
+// diffuse: whole SColor, red, green, blue, alpha). Value sources are type 1 bytes: four per key
+// (SColor bytes 0..3: red, green, blue, alpha as GL reads them) for property 21, one per key otherwise. Times stay signed
+// source milliseconds. `baseWord` is the 32-bit word the original copies from
+// *(SAnimation+0x20) before it writes the key bytes; when that word is itself a BRES
+// relocation (`baseRelocated`) its runtime value is the load address plus `baseWord`.
+struct CityColorAnimationKey {
+    int32_t timeMs;
+    std::array<uint8_t, 4> value; // full SColor bytes, or value[0] for a component track
+};
+
+struct CityColorAnimationTrack {
+    uint32_t sourceIndex;
+    std::string sourceUid, target;
+    uint32_t property;              // SChannel+8: 21 color, 22 red, 23 green, 24 blue, 25 alpha
+    uint32_t interpolationSelector; // sampler word 0
+    uint32_t baseWord;
+    bool baseRelocated;
+    std::vector<CityColorAnimationKey> keys;
+};
+// Every material color track (properties 21..25) of the scene, in source order.
+std::vector<CityColorAnimationTrack> readCityColorAnimationTracks(const CityScene& scene);
+
 struct CityActorAnimation {
     uint32_t startMs;
     CityAnimationClip first;

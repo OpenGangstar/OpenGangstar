@@ -348,8 +348,8 @@ props_alpha_02; props_alpha_01 remains in its image catalogue but is not a
 selected secondary binding. Tests validate the actual placed hospital material
 resolution as mode 14 and its selected single texture.
 
-Remaining boundaries are explicit: arbitrary external lighting state, dynamic
-material animation and its matrix-cache transitions, render-target vertical
+Remaining boundaries are explicit: arbitrary external lighting state, animated texture
+matrix-cache transitions (OG-132 covers the color tracks below), render-target vertical
 flips, arbitrary runtime texture-option changes, nonzero device orientation,
 and current-coordinate fallbacks without authored streams are not completed
 here. External-library image binding requires a live root-scene host and is
@@ -381,3 +381,25 @@ passed in both. The full asset audit exits 1 in both configurations because the
 supplied archive still lacks 111 distinct texture references; primary bindings
 remain 4,058/4,216 and district bindings 2,908/2,910. All 98 supplied images still
 decode. No manual gameplay, original ARM edits, commits, or pushes were used.
+
+## Animated materials (OG-132)
+
+The supplied data has no texture-transform (UV) animation tracks. Its only animated material
+values are 7 diffuse color tracks: 2 whole-color tracks (`p_explosion_00`, `p_smoke_00`) and
+5 alpha tracks (`car_light_00/01`, `p_fire_00`, `p_sand_00/01`). There are no ambient,
+emissive or specular color tracks.
+`readCityColorAnimationTracks` decodes them. `sampleRetailColorTrack` and
+`applyRetailColorTrack` reproduce the original `constructAnimation` 0x297495 track classes
+and the `applyValue` 0x28dc6d result on the material's current color84, including:
+
+- truncation;
+- the SColor interpolation clamps;
+- the copied `*(SAnimation+0x20)` base word;
+- the color-material tracking rules.
+
+Original execution compares all 7 retail tracks and 20 synthetic tracks word for word (SKY.md).
+The car-light materials select their vertex stream, so their animated alpha changes only the
+material state, never the primary color. Production no longer modulates the car-light stream
+alpha. The particle color sampler in `city_particles` still differs from these original
+bytes (SKY.md, Limits). The matrix-cache transitions of animated texture transforms remain
+unexercised: no supplied track drives them.

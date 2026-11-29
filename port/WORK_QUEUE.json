@@ -24,9 +24,9 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-132",
+      "assignment": "OG-151",
       "status": "IN_PROGRESS",
-      "baseline": "d872daf"
+      "baseline": "a3849bd"
     },
     {
       "slot": 3,
@@ -5557,13 +5557,20 @@
       "dependencies": [],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-132/OG-132-full.patch (base d872daf)",
+        "review": "Orchestrator 2026-11-30: after frame inspected (sky panorama renders, replacing fabricated dark clear color); CMake conflict resolved (150/150); root Release+Debug 104/104, 0 warnings/errors; smoke exit0, only diff +30 triangles (sky 28 + glow 2).",
+        "evidence": "sky 76226 words, retailSky 68970, skyRelative 16, retailColor 138330 (all 7 retail tracks, 7685 times), syntheticColor 95832 -- all equal vs unicorn; negative controls exact.",
+        "findings": "No time-of-day sky (only Context1 switch changes colors); retail has 7 material color tracks (2 whole-color, 5 alpha), no UV/ambient/emissive tracks; custom renderer type 28 = GL_DECAL.",
+        "limitations": "Car lights now full strength immediately (original applies alpha to material state, vertex colors on); car-light RGB from heap address not reproduced; city_particles color sampler differs from original on 5 particle tracks (forwarded to OG-152); sky/glow draw order assumed; blend state before sky assumed; sky texture fields +0x26/+0x27 unknown; Context1 setSkyColor has no production caller."
+      }
     },
     {
       "id": "OG-133",
@@ -6062,11 +6069,9 @@
         "OG-143",
         "OG-149"
       ],
-      "blockers": [
-        "city_view.*/vulkan.cpp mission regions held by OG-149; vulkan.cpp menu region by OG-150."
-      ],
-      "baseline": null,
-      "status": "BLOCKED"
+      "blockers": [],
+      "baseline": "a3849bd",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-152",

@@ -1422,7 +1422,9 @@ struct AnimationSampleView {
     uint32_t selector, input, output, count, times, values;
 };
 
-AnimationSampleView readAnimationSamples(const BresReader& bres, uint32_t animation, uint32_t components)
+// Value sources are float32 (type 6) for transforms and bytes (type 1) for color tracks.
+AnimationSampleView readAnimationSamples(const BresReader& bres, uint32_t animation, uint32_t components,
+                                         uint32_t valueType = 6, uint32_t valueSize = 4)
 {
     const auto sampler = bres.word(animation + 16);
     bres.checkSpan(sampler, 1, 20);
@@ -1431,10 +1433,10 @@ AnimationSampleView readAnimationSamples(const BresReader& bres, uint32_t animat
     const auto input = bres.word(sampler + 4), output = bres.word(sampler + 8);
     if (input >= sourceCount || output >= sourceCount) bres.fail();
     const auto time = sources + input * 12, value = sources + output * 12;
-    if (bres.word(time) != 4 || bres.word(value) != 6) bres.fail();
+    if (bres.word(time) != 4 || bres.word(value) != valueType) bres.fail();
     const auto count = bres.word(time + 4), times = bres.word(time + 8), values = bres.word(value + 8);
     bres.checkSpan(times, count, 4);
-    bres.checkSpan(values, count, components * 4);
+    bres.checkSpan(values, count, components * valueSize);
     if (bres.word(value + 4) != uint64_t(count) * components) bres.fail();
     return {bres.word(sampler), input, output, count, times, values};
 }
@@ -1928,6 +1930,48 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
 CityAnimationLibrary loadCityAnimationLibrary(FileSystemBase& assets, const std::string& path)
 {
     return readCityAnimationLibrary(loadBres(assets, path));
+}
+
+std::vector<CityColorAnimationTrack> readCityColorAnimationTracks(const CityScene& scene)
+{
+    const BresReader bres(scene);
+    const auto root = scene.rootOffset;
+    bres.checkSpan(root, 1, 36);
+    const auto count = bres.word(root + 16), animations = bres.word(root + 20);
+    bres.checkSpan(animations, count, 36);
+    const auto relocations = bres.word(16);
+    const auto relocated = [&](uint32_t field) {
+        for (uint32_t i = 0; i < relocations; ++i)
+            if (bres.word(32 + i * 4) == field) return true;
+        return false;
+    };
+    std::vector<CityColorAnimationTrack> tracks;
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto animation = animations + i * 36;
+        const auto channel = bres.word(animation + 24);
+        bres.checkSpan(channel, 1, 16);
+        const auto property = bres.word(channel + 8);
+        if (property < 21 || property > 25) continue;
+        // One sampler/channel and no nested records, as for the transform tracks.
+        if (bres.word(animation + 12) != 1 || bres.word(animation + 20) != 1 || bres.word(animation + 28) != 0)
+            bres.fail();
+        const uint32_t bytesPerKey = property == 21 ? 4 : 1;
+        const auto samples = readAnimationSamples(bres, animation, bytesPerKey, 1, 1);
+        if (!samples.count) bres.fail();
+        // constructAnimation keeps the SAnimation; the color key code dereferences +0x20.
+        const auto base = bres.word(animation + 32);
+        if (!base) bres.fail();
+        CityColorAnimationTrack track{i, bres.string(bres.word(animation)), bres.string(bres.word(channel + 4)), property,
+                                      samples.selector, bres.word(base), relocated(base), {}};
+        for (uint32_t k = 0; k < samples.count; ++k) {
+            CityColorAnimationKey key{signedBresWord(bres, samples.times + k * 4), {}};
+            if (!track.keys.empty() && key.timeMs < track.keys.back().timeMs) bres.fail();
+            for (uint32_t c = 0; c < bytesPerKey; ++c) key.value[c] = bres.byte(samples.values + k * bytesPerKey + c);
+            track.keys.push_back(key);
+        }
+        tracks.push_back(std::move(track));
+    }
+    return tracks;
 }
 
 std::vector<CityAnimationClip> loadCityAnimationCatalog(FileSystemBase& assets, const std::string& path)

@@ -24,6 +24,14 @@ layout(push_constant) uniform Material {
 
 vec4 combineMaterial(vec4 diffuse, vec4 primary)
 {
+    if (material.materialMode == 28u) {
+        // OG-132 sky box: the custom VERTEX_COLOR_ALPHA renderer's GL_DECAL (ES 1.1 Table 3.15).
+        // RGB textures replace RGB, RGBA textures blend by texture alpha, alpha stays incoming;
+        // a disabled stage (Context1's NULL texture) passes the primary color.
+        if ((material.stageState & 8u) == 0u) return primary;
+        vec3 rgb = (material.stageState & 1u) != 0u ? diffuse.rgb : mix(primary.rgb, diffuse.rgb, diffuse.a);
+        return vec4(rgb, primary.a);
+    }
     float alpha = material.materialMode == 14u || material.materialMode == 15u
         ? diffuse.a : diffuse.a * primary.a;
     vec4 result = vec4(diffuse.rgb * primary.rgb, alpha);
