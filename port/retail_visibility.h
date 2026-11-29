@@ -264,9 +264,19 @@ struct RetailVisibilityWorld {
     int collisionOwners = 0;                      // CollisionBodyDef instances
     int removedMarkers = 0, hiddenMarkers = 0;    // CreateStaticBodies Plane/Jump nodes
     int lodGroups = 0, replacedXRefs = 0;
+    // OG-139: every billboard-property root, in graph order, with its node class
+    // (CGameFactory CustomBillboardSceneNode, else DefaultFactory collada::CSceneNode)
+    // and the absolute matrix its getTransformedBoundingBox used. Both classes use
+    // the CEmptySceneNode box; see BILLBOARD.md.
+    struct BillboardRoot {
+        std::uint32_t node = 0;
+        bool customBillboard = false;
+        RetailSceneMatrix absolute{};
+    };
+    std::vector<BillboardRoot> billboardRoots;
     // Counts of nodes whose bounds/flags rest on a documented, unproven rule.
     struct Assumptions {
-        int billboardNodeBounds = 0;   // CustomBillboardSceneNode box taken as container cube
+        int billboardNodeBounds = 0;   // always 0 since OG-139 executed the billboard box
         int staleBoundsRisk = 0;       // owner box cached before its final parent was attached
     } assumptions;
 };

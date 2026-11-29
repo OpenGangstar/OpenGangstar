@@ -1,4 +1,5 @@
 #include "retail_visibility.h"
+#include "retail_billboard.h"
 
 #include <algorithm>
 #include <cmath>
@@ -595,7 +596,6 @@ constexpr std::uint32_t lightType = 0x7468676c;     // 'lght'
 constexpr std::uint32_t emptyType = 0x79746d65;     // 'emty' CEmptySceneNode (city)
 constexpr std::uint32_t billboardType = 0x6c6c6962; // native tag: CGameFactory CustomBillboardSceneNode
 
-const std::array<std::array<float, 3>, 2> containerCube{{{-1.f, -1.f, -1.f}, {1.f, 1.f, 1.f}}};
 
 class CityGraph {
   public:
@@ -982,16 +982,19 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
                           node.type == retailVisibilitySkinType || node.type == retailVisibilityLodType;
         if (!root)
             continue;
-        std::array<std::array<float, 3>, 2> local = containerCube;
+        // OG-139: CustomBillboardSceneNode and collada::CSceneNode both resolve
+        // getBoundingBox to CEmptySceneNode 0x2587c5 (executed, BILLBOARD.md).
+        std::array<std::array<float, 3>, 2> local = retailEmptySceneNodeBox;
         if (g.meshType(order[i])) {
             if (!source.mesh || !source.mesh->rawBoundsCm)
                 throw std::runtime_error("Missing genuine SMesh box for city mesh " + source.uid);
             local = *source.mesh->rawBoundsCm;
-        } else if (source.type == billboardType) {
-            ++world.assumptions.billboardNodeBounds;
-        } else if (source.type != containerType) {
+        } else if (source.type != billboardType && source.type != containerType) {
             throw std::runtime_error("Unsupported city visibility root node class.");
         }
+        if (node.billboardProperty)
+            world.billboardRoots.push_back(
+                {static_cast<std::uint32_t>(i), source.type == billboardType, absolute[order[i]]});
         const auto box = retailSceneTransformBoxEx(absolute[order[i]], local);
         node.transformedBounds = {box[0], box[1]};
     }

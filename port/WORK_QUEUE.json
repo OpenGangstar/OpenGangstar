@@ -30,9 +30,9 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-139",
+      "assignment": "OG-113",
       "status": "IN_PROGRESS",
-      "baseline": "6824c46"
+      "baseline": "8863de3"
     },
     {
       "slot": 4,
@@ -4912,8 +4912,8 @@
         "OG-115"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "8863de3",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5694,7 +5694,13 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-139/OG-139.patch (base 6824c46)",
+        "review": "Orchestrator 2026-11-29: fixtures are six oracle digests only; CMake conflict resolved (95/95); root Release+Debug 73/73, 0 warnings/errors; smoke exit0, output identical to OG-112 baseline.",
+        "findings": "801 city roots + Lock + Item glows are CustomBillboardSceneNode; sun glow and sky-box sun are irr CBillboardSceneNode; collada CBillboardSceneNode never built (SNode+76 always 0). The -1..1 box is the original inherited empty-node box. OG-118 re-comparison byte-identical.",
+        "limitations": "CRootSceneNode OnAnimate host-side; camera sun test fixed direction; Lock/Item logic beyond node unported; CarFactory billboard stays rejected (no retail use); not in vulkan.cpp (OG-138)."
+      }
     },
     {
       "id": "OG-140",

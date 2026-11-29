@@ -172,10 +172,19 @@ compared with an original `constructScene`/AddXRef run.
 
 Open assumptions, counted by the builder:
 
-- **801 billboard roots.** CGameFactory creates `CustomBillboardSceneNode`
-  (`0x2f7b3d`, derived from `CRootSceneNode`) for billboard SNodes. Its
-  bounding-box override is not established. The builder uses the
-  container cube (-1..1) transformed by the node's absolute matrix.
+- **801 billboard roots (resolved by OG-139).** CGameFactory creates
+  `CustomBillboardSceneNode` (`0x2f7b3d`, derived from `CRootSceneNode`) for
+  billboard SNodes. Its getBoundingBox is `CEmptySceneNode::getBoundingBox`
+  0x2587c5, which returns the (-1..1) box the `CEmptySceneNode` ctor writes.
+  getTransformedBoundingBox is ISceneNode 0x272b05, which applies transformBoxEx
+  to the absolute matrix. `retailVisibilityCityWorld` now uses
+  `retailEmptySceneNodeBox` and lists every billboard root in
+  `billboardRoots`. The original getTransformedBoundingBox on those 801
+  absolute matrices matches every word (BILLBOARD.md).
+  `assumptions.billboardNodeBounds` is 0. The values did not change: the
+  native dump is byte-identical to OG-118's, the OG-118 oracle still passes
+  (37 frustums, 2,193 octree nodes, 37 passes) and the 37 camera digests are
+  unchanged.
 - **Stale transformed-box caches.** `getTransformedBoundingBox` caches until flag
   0x200 is set again. The builder counts owners whose CreateStaticBodies-time
   matrix differs from the final one. Retail count: 0.
@@ -203,7 +212,9 @@ corresponds exactly to an output of this pass:
   frustum test approximates it.
 - **Billboards.** The port marks 581 district-level billboard nodes in
   city_view, which the original replaces. The original has 801 library
-  billboard roots. No exact mapping exists.
+  billboard roots. No exact mapping exists. Their camera-facing rotation
+  (`CustomBillboardSceneNode::OnAnimate`) and the sun-glow quads are ported in
+  `retail_billboard` (BILLBOARD.md) for OG-138 to integrate.
 - **Spawn points.** `CitySpawnScheduler` in city_view (owned elsewhere) filters
   by point-in-box. The original updates the leaf-granular, duplicated query
   list. Feeding it needs a city_view interface change.
