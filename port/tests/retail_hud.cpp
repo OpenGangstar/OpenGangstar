@@ -472,9 +472,13 @@ void composite(const RetailSprite& sprite)
         // OG-124: the MiniMap is ported. The composite session never sets its followed object
         // (+68 stays null), and the original MiniMap::draw2d then returns without a call
         // (og124_oracle.py draw2d, followed=False), so its external slot command is dropped.
+        // OG-121: the WantedMeter is ported. The session's wanted level stays 0, and the original
+        // WantedMeter::draw2d then draws no star (og121_oracle.py meter, level 0), so its external
+        // slot command is dropped too.
         std::vector<Cmd> want;
         for (const auto& c : f.draws)
-            if (!(c.op == int(RetailHudCommand::Op::external) && c.component == hudMinimap)) want.push_back(c);
+            if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted)))
+                want.push_back(c);
         expectDraws("composite " + label, hud.draw(frame), want);
         ++checks;
     }

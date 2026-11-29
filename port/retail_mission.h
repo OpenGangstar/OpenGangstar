@@ -1,6 +1,7 @@
 #pragma once
 
 #include "city_assets.h"
+#include "retail_wanted.h"
 
 #include <array>
 #include <map>
@@ -107,21 +108,53 @@ enum class RetailCinematicPhase {
     gameplay, enteringMission, mission, leavingMission, enteringStartup, startup, leavingStartup
 };
 
+// OG-121: the one wanted-level owner. It holds the ported WantedLevelManager (retail_wanted.h) and
+// drives it with the original calls; its blink phases are the manager's +76 (start), +77 (no-contact
+// timer) and +78 (blinking) flags. Without an external host the calls go to `native`, the
+// adapter for a world that has no EventManager, ScriptManager or PlayerTest (WANTED.md).
 class RetailWantedState {
 public:
+    // Script opcode 96 SetWantedLevel: clamp 0..5, store +8, _processWantedLevel.
     void setLevel(int32_t value);
+    // The native world's pursuing-cop count, delivered as the EvNPC (16, category 3) state 18
+    // (arrived) and 19 (removed) events the original cops raise, one per cop.
     void setPursuers(unsigned count);
+    // WantedLevelManager::update; true when the decay dropped the level.
     bool update(double deltaMs);
-    int32_t level() const { return stars; }
-    bool beingPursued() const { return pursuers != 0; }
-    bool escaping() const { return phase == Phase::blinking; }
+    void resetWantedLevel() { manager_.resetWantedLevel(host()); } // 0x342f7d
+    int32_t level() const { return manager_.level; }
+    bool beingPursued() const { return manager_.copCount > 0; }
+    bool escaping() const { return manager_.blinking; }
+
+    RetailWantedLevelManager& manager() { return manager_; }
+    const RetailWantedLevelManager& manager() const { return manager_; }
+    RetailWantedHost& host() { return external ? *external : native; }
+    // Production binding: the real EventManager, WantedMeter, ScriptManager, MenuManager,
+    // PlayerTest and AchievementManager. Null selects `native`.
+    void bindHost(RetailWantedHost* host) { external = host; }
+
+    struct NativeHost final : RetailWantedHost {
+        std::vector<int32_t> raised;    // EvWantedLevelChanged/EvWantedEscaped ids, in order
+        uint32_t meterLevel = 0;        // WantedMeter +76
+        uint32_t meterTimer = 0;        // WantedMeter +80
+        void raise(int32_t id) override { raised.push_back(id); }
+        void attach(int32_t) override {}
+        void detach(int32_t) override {}
+        void meterSetWantedLevel(uint32_t value) override { if (value <= 5) meterLevel = value; }
+        void meterResetTimer() override { meterTimer = 0; }
+        void meterSetTimer(uint32_t value) override { meterTimer = value; }
+        bool inCinematic() override { return false; }
+        bool scriptTutorialsArmed() override { return false; } // no ScriptManager: tutorial not armed
+        void showWantedTutorial(int32_t, int32_t) override {}
+        int32_t playerContextWord() override { return 0; }      // no PlayerTest context
+        void recordWantedLevel(int32_t) override {}
+        void recordBadgesEscaped(int32_t) override {}
+        void copCountMessage(int32_t, int32_t) override {}
+    } native;
 
 private:
-    enum class Phase { inactive, start, waiting, blinking };
-    Phase phase = Phase::inactive;
-    unsigned pursuers = 0;
-    int32_t stars = 0;
-    double phaseMs = 0;
+    RetailWantedLevelManager manager_;
+    RetailWantedHost* external = nullptr;
 };
 
 // Values supplied by the native world, never a view of an original ARM object.
@@ -195,6 +228,10 @@ struct RetailMissionHooks {
     // run the ported Mission; startMission/finishMission/showObjective then only present it.
     RetailMission* mission = nullptr;
     RetailMissionHost* missionHost = nullptr;
+    // OG-121: the one wanted-level owner. When set, the Script VM's WantedLevelManager calls
+    // (+8 load/store, _processWantedLevel, store/reset/lock/unlock/restore) reach its manager and
+    // `wantedLevel` is not used.
+    RetailWantedState* wanted = nullptr;
 };
 
 class RetailScriptVm;

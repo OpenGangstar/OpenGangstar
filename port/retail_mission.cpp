@@ -32,45 +32,23 @@ bool retailEscapeReached(const RetailEscapePositions& positions, float distanceC
 
 void RetailWantedState::setLevel(int32_t value)
 {
-    const auto next = std::clamp(value, 0, 5);
-    if (next > stars) phase = Phase::start;
-    else if (next == 0) phase = Phase::inactive;
-    stars = next;
+    manager_.scriptSetWantedLevel(value, host());
 }
 
 void RetailWantedState::setPursuers(unsigned count)
 {
-    if (count > pursuers && stars > 0) phase = Phase::start;
-    pursuers = count;
+    // EvNPC (16) from a category-3 NPC: state 18 arrived, 19 removed (WantedLevelManager::onEvent).
+    while (manager_.copCount < 0 || static_cast<unsigned>(manager_.copCount) < count)
+        manager_.onEvent({retailWantedEvNpc, 18, 3}, host());
+    while (static_cast<unsigned>(manager_.copCount) > count)
+        manager_.onEvent({retailWantedEvNpc, 19, 3}, host());
 }
 
 bool RetailWantedState::update(double deltaMs)
 {
-    // WantedLevelManager arms the lost-contact timer on a separate tick.
-    if (stars == 0 || pursuers) return false;
-    switch (phase) {
-    case Phase::inactive:
-        break;
-    case Phase::start:
-        phase = Phase::waiting;
-        phaseMs = 0;
-        break;
-    case Phase::waiting:
-        if (phaseMs >= 10000) {
-            phase = Phase::blinking;
-            phaseMs = 0;
-        } else phaseMs += std::max(0., deltaMs);
-        break;
-    case Phase::blinking:
-        if (phaseMs >= 5000) {
-            --stars;
-            phase = stars ? Phase::start : Phase::inactive;
-            return true;
-        }
-        phaseMs += std::max(0., deltaMs);
-        break;
-    }
-    return false;
+    const auto before = manager_.level;
+    manager_.update(deltaMs, host());
+    return manager_.level < before;
 }
 
 namespace {
@@ -730,14 +708,27 @@ public:
     }
 
     // ---- Wanted level ----
-    int32_t wantedLevel() override { return need(m().wantedLevel, "WantedLevelManager +8")(); }
-    void setWantedLevel(int32_t) override { unbound("WantedLevelManager +8 store"); }
-    void processWantedLevel() override { unbound("WantedLevelManager::_processWantedLevel 0x00342e05"); }
-    void storeWantedLevel() override { unbound("WantedLevelManager::storeWantedLevel 0x00342a5d"); }
-    void resetWantedLevel() override { unbound("WantedLevelManager::resetWantedLevel 0x00342f7d"); }
-    void lockWantedLevel(int32_t) override { unbound("WantedLevelManager::lock 0x00342a71"); }
-    void unlockWantedLevel() override { unbound("WantedLevelManager::unlock 0x00342a81"); }
-    void restoreWantedLevel() override { unbound("WantedLevelManager::restoreWantedLevel 0x00342f4d"); }
+    // OG-121: with RetailMissionHooks::wanted set, the calls reach the one WantedLevelManager.
+    int32_t wantedLevel() override
+    {
+        if (auto* w = m().wanted) return w->level();
+        return need(m().wantedLevel, "WantedLevelManager +8")();
+    }
+    void setWantedLevel(int32_t value) override { wanted("WantedLevelManager +8 store").manager().level = value; }
+    void processWantedLevel() override
+    {
+        auto& w = wanted("WantedLevelManager::_processWantedLevel 0x00342e05");
+        w.manager().processWantedLevel(w.host());
+    }
+    void storeWantedLevel() override { wanted("WantedLevelManager::storeWantedLevel 0x00342a5d").manager().storeWantedLevel(); }
+    void resetWantedLevel() override { wanted("WantedLevelManager::resetWantedLevel 0x00342f7d").resetWantedLevel(); }
+    void lockWantedLevel(int32_t value) override { wanted("WantedLevelManager::lock 0x00342a71").manager().lock(value); }
+    void unlockWantedLevel() override { wanted("WantedLevelManager::unlock 0x00342a81").manager().unlock(); }
+    void restoreWantedLevel() override
+    {
+        auto& w = wanted("WantedLevelManager::restoreWantedLevel 0x00342f4d");
+        w.manager().restoreWantedLevel(w.host());
+    }
 
     // ---- Race ----
     // No native Race exists and every callee that starts one (ready/go/addOpponent/
@@ -912,6 +903,11 @@ private:
     std::optional<uint32_t> lastPlayerFlags;
 
     const RetailMissionHooks& m() const { return c.mission ? *c.mission : noMissionHooks; }
+    RetailWantedState& wanted(const char* callee) const
+    {
+        if (!m().wanted) unbound(callee);
+        return *m().wanted;
+    }
     RetailMission* lifecycle() const { return m().mission && m().missionHost ? m().mission : nullptr; }
     RetailMissionTextState& missionText(const char* callee) const
     {

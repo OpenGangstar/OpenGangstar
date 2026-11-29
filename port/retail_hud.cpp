@@ -330,6 +330,47 @@ void RetailAnimObject::draw(const RetailSprite& sprite, RetailHudDrawList& out) 
     out.push_back(paint(record.frame, int32_t(x), int32_t(y), (record.parameters.back() & 15) << 4));
 }
 
+// ---------------------------------------------------------------- WantedMeter
+RetailHudWantedMeter::RetailHudWantedMeter(const RetailSprite& sprite, int32_t animation)
+    : RetailHudElement(animation, true)
+{
+    for (int32_t i = 0; i < 5; ++i) stars[size_t(i)].setAnim(animation + i);
+    // GetFrameFromAFrame(animation, 0) and (animation + 4, 0): the first part of each frame.
+    const auto firstPartOf = [&](int32_t anim) -> const RetailSpritePart& {
+        const auto& entry = spriteAnimation(sprite, anim);
+        return sprite.parts.at(spriteFrame(sprite, sprite.animationFrames.at(entry.first).frame).first);
+    };
+    const auto& firstPart = firstPartOf(animation);
+    const auto& lastPart = firstPartOf(animation + 4);
+    const auto& module = sprite.modules.at(lastPart.index);
+    const int16_t left = firstPart.x;
+    const float x = left;
+    const float y = firstPart.y;
+    float right = float(lastPart.x + int16_t(module.width) - left);
+    const int16_t height = int16_t(module.height);
+    right = x + right;
+    touchRegion = {x, y, right, y + float(height)};
+}
+
+void RetailHudWantedMeter::update(const RetailSprite& sprite, int32_t copCount)
+{
+    if (!(flags & 1)) return;
+    int32_t first = frame;
+    if (copCount <= 0) first += 5;
+    for (int32_t i = 0; i < 5; ++i) {
+        stars[size_t(i)].setAnim(first + i);
+        stars[size_t(i)].update(sprite); // AnimObject::UpdateFrame 0x3495b1
+    }
+}
+
+void RetailHudWantedMeter::draw2d(const RetailSprite& sprite, int32_t level, RetailHudDrawList& out) const
+{
+    if (!(flags & 1)) return;
+    // The original indexes stars[0..level) without a bound; past 5 it reads the following fields.
+    if (level > 5) throw std::out_of_range("WantedMeter::draw2d level above 5 reads past the star array.");
+    for (int32_t i = 0; i < level; ++i) stars[size_t(i)].draw(sprite, out);
+}
+
 // ---------------------------------------------------------------- Message
 RetailHudMessage::RetailHudMessage(int32_t slot, int32_t message, int32_t fallback)
     : messageAnimation(message), defaultAnimation(fallback), textSlot(slot)
@@ -646,6 +687,7 @@ void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, Retai
 RetailHud::RetailHud(const RetailSprite& spriteTables)
     : health(spriteTables, 23, 24, 25), armor(spriteTables, 26, 27, 28), carBar(spriteTables, 112, 113, 114),
       ammo(38), message172(9, 12, 14), message176(10, -2, -3),
+      wanted(spriteTables, retailHudComponent(hudWanted).args[0]),
       targetMarkerState(std::make_unique<RetailTargetMarker>()), mapState(std::make_unique<RetailMapState>()),
       sprite(&spriteTables)
 {
@@ -675,6 +717,7 @@ void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
         else if (slot == hudCarBar) element = &carBar;
         else if (slot == hudAmmo) element = &ammo;
         else if (slot == hudMinimap) element = &minimapComponent->element;
+        else if (slot == hudWanted) element = &wanted;
         else if (buttons[slot / 4]) element = &*buttons[slot / 4];
         if (visible) {
             // ArmorBar::show 0x327231 is empty; Radio::show is unported, so its state is not tracked.
@@ -735,6 +778,7 @@ bool RetailHud::componentVisible(uint16_t slot) const
     if (slot == hudCarBar) return carBar.isVisible();
     if (slot == hudAmmo) return ammo.isVisible();
     if (slot == hudMinimap) return minimapComponent->element.isVisible();
+    if (slot == hudWanted) return wanted.isVisible();
     if (slot == hudMessage) return message172.isDisplayed();
     if (slot == hudMessage176) return message176.isDisplayed();
     if (slot / 4 < buttons.size() && buttons[slot / 4]) return buttons[slot / 4]->isVisible();
@@ -747,6 +791,7 @@ void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
     if (frame.playerPresent) health.updateHealth(frame.health, frame.maxHealth, frame.elapsedMs);
     armor.updateArmor(frame.playerPresent ? frame.contextArmor : std::nullopt, drivingActive());
     if (frame.playerPresent && frame.inVehicle) carBar.updateCar(frame.vehicleHealth, frame.vehicleMaxHealth);
+    wanted.update(*sprite, frame.wantedCopCount);
     message172.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
     message176.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
 }
@@ -759,6 +804,7 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
         else if (slot == hudArmor) armor.drawBar(out);
         else if (slot == hudCarBar) carBar.drawCarBar(frame.playerPresent, frame.inVehicle, out);
         else if (slot == hudAmmo) ammo.draw2d(*sprite, frame.weapon, out);
+        else if (slot == hudWanted) wanted.draw2d(*sprite, frame.wantedLevel, out);
         else if (slot == hudMinimap) {
             if (frame.minimap) minimapComponent->draw2d(*mapState, *targetMarkerState, *frame.minimap, out);
         }

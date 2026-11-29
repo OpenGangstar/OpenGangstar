@@ -151,6 +151,22 @@ struct RetailAnimObject {
     void draw(const RetailSprite& sprite, RetailHudDrawList& out) const; // Draw 0x34950d
 };
 
+// OG-121 WantedMeter (WantedMeter.cpp): CHudManager +164 WantedMeter(sprite, 1). Five star
+// AnimObjects (+56..+72); update and draw2d read the WantedLevelManager singleton, whose +8 (level)
+// and +72 (pursuing cops) the caller passes (retail_wanted.h, WANTED.md).
+class RetailHudWantedMeter : public RetailHudElement {
+public:
+    RetailHudWantedMeter(const RetailSprite& sprite, int32_t animation); // 0x32c961
+    void setWantedLevel(uint32_t value) { if (value <= 5) wantedLevel = value; } // inline
+    void resetTimer() { timer = 0; }                                        // inline
+    void update(const RetailSprite& sprite, int32_t copCount);              // update(double) 0x32c851
+    void draw2d(const RetailSprite& sprite, int32_t level, RetailHudDrawList& out) const; // 0x32c7fd
+
+    std::array<RetailAnimObject, 5> stars;
+    uint32_t wantedLevel = 0; // +76
+    uint32_t timer = 0;       // +80
+};
+
 // Message (Message.cpp, 120 bytes): CHudManager::message172 (eText 9, animations 12 OBJECTIVE and
 // 14 OBJECTIVE_END) and message176 (eText 10, -2/-3).
 class RetailHudMessage {
@@ -267,14 +283,17 @@ public:
         // MiniMap inputs (followed object, camera, tracked objects). Null: MiniMap +68 is null, so
         // MiniMap::update and draw2d return at once.
         const RetailMinimapScene* minimap = nullptr;
+        // OG-121: WantedLevelManager +8 (level) and +72 (pursuing cops) for the WantedMeter.
+        int32_t wantedLevel = 0;
+        int32_t wantedCopCount = 0;
     };
     void show(std::optional<int32_t> vehicleMetatype = std::nullopt); // CHudManager::show 0x3235b1
     void hide();                                                      // CHudManager::hide 0x323d69
     void walking(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b01
     void driving(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b35
     bool drivingActive() const { return active == &drivingHud; }
-    // The per-frame updatables this port covers: MiniMap, HealthBar, ArmorBar, CarBar, message172
-    // and message176, in regUpdatableComponents order.
+    // The per-frame updatables this port covers: MiniMap, HealthBar, ArmorBar, CarBar, WantedMeter,
+    // message172 and message176, in regUpdatableComponents order.
     void update(const Frame& frame, std::vector<RetailHudText>& texts);
     RetailHudDrawList draw(const Frame& frame) const; // Application's HUD pass over regDrawableComponents
     RetailHudMessage& message() { return message172; }
@@ -284,6 +303,7 @@ public:
     RetailHudBar health, armor, carBar;
     RetailHudAmmo ammo;
     RetailHudMessage message172, message176;
+    RetailHudWantedMeter wanted; // CHudManager +164 (OG-121)
     // CHudManager +136 MiniMap(sprite, 5, 6, 7, 22), the TargetMarker singleton it initialises and
     // draws, and the Map singleton it fills.
     RetailMiniMap& minimap() { return *minimapComponent; }

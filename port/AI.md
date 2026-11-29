@@ -89,6 +89,11 @@ transitions are:
 * `RetailAiWorld`: GetPlayer and its fields (+240, +312, +368, +372, getVehicle,
   GetPosition), WantedLevelManager (+8, `_processWantedLevel`), lrand48,
   `GameObjectManager` (spawnNPCInVehicle, Remove, Add), the addAI diagnostic.
+  Since OG-121 the WantedLevelManager is ported (WANTED.md). Production binds
+  `wantedLevel()` to `RetailWantedState::manager().level` and
+  `processWantedLevel()` to `manager().processWantedLevel(host())`. The cops
+  receive the EvWantedLevelChanged (23) and EvWantedEscaped (24) events that the
+  manager raises through `RetailWantedHost::raise`.
 * `RetailAiNpcBinding` binds the canonical `RetailNpc` (OG-112): path dispatch,
   wait, goToLocation, runToLocation, SetTarget, goToVehicle, enable, SetRotation,
   GetPosition, flags356/movementFlags, the weapon type, and the ported

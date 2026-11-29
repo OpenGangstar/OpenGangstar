@@ -200,8 +200,7 @@ The fields are `timer`, `animationId`, `textId` (unknown80: -1 none, -2 string),
 HudElement, health, armor, the car bar, ammo and both Messages. Its flag-word HUD objects drive
 their visibility. `draw()` walks `retailHudDrawables`. Every component whose own `draw2d` is not
 ported becomes an `external` command in its slot: RetroEffect, Background, AnalogStick,
-Wheel, SlideControl, AnimatedButton, ToggleButton, Radio, Cash, WantedMeter, SpyGauge, HitWarning
-and Reward. The original calls those components every frame and they test their own visibility. The
+Wheel, SlideControl, AnimatedButton, ToggleButton, Radio, Cash, SpyGauge, HitWarning and Reward. The original calls those components every frame and they test their own visibility. The
 composite oracle covers a walking -> message -> driving (vehicle 300/1000, radio-button metatype 39)
 -> walking session, and the port reproduces all 631 commands.
 
@@ -211,6 +210,17 @@ the walking/driving bit 7. `Frame::minimap` supplies the followed object, the ca
 objects. Map::draw adds two command ops: `setTextureTransform` and `drawMapImage`. The composite
 session never sets a followed object, so the original MiniMap draws nothing there. The composite
 test therefore drops the MiniMap's old `external` entry.
+
+OG-121 ports the WantedMeter (`RetailHudWantedMeter`, WANTED.md). It is the CHudManager +164
+component `WantedMeter(sprite, 1)`: a HudElement with hand set, five star AnimObjects on animations
+1..5 and the touch region of their first and last frames. It updates after the CarBar and draws in
+its drawable slot after Cash. `Frame::wantedLevel` and `Frame::wantedCopCount` supply the
+WantedLevelManager +8 and +72 it reads. While no cop pursues, update selects animations 6..10 (the
+blinking stars). draw2d paints `stars[0..level)`. The original ctor/update/draw2d ran under unicorn
+over the real huds.bsprite, giving 8 cases, 464 frames and 956 PaintFrame commands
+(`tests/retail_wanted.cpp`). The composite session keeps the wanted level at 0, so the original meter
+draws nothing there. The composite test therefore drops the WantedMeter's old `external` entry as
+well.
 
 ## Vulkan integration (vulkan.cpp, HUD code only)
 

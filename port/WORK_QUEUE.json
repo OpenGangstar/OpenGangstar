@@ -5198,13 +5198,19 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-121/OG-121.patch (base e07a6eb)",
+        "review": "Orchestrator 2026-11-30: clean apply (164/164 CMake); root Release+Debug 111/111, 0 warnings/errors; city_collision retail pass; opening smoke exit0, output unchanged.",
+        "evidence": "25 manager scripts/834 steps (fields bit-exact, callee sequences, copLimit), RetailWantedState 5 scripts/561 steps, WantedMeter 8 cases/464 frames/956 PaintFrames vs unicorn over real huds.bsprite.",
+        "limitations": "vulkan.cpp reset still setLevel(0) (opcode 96, leaves +76..78) and star HUD still RetailWantedBlink -- OG-162; NativeHost defaults when unbound; draw2d above level 5 throws; ORIGINAL_COVERAGE not regenerated; SpawnPoint not re-run with manager values."
+      }
     },
     {
       "id": "OG-122",
@@ -6276,6 +6282,23 @@
       "blockers": [],
       "baseline": "pending",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-162",
+      "description": "Production wanted-level binding per WANTED.md: CityRender::wanted.bindHost over EventManager/HUD/ScriptManager/MenuManager/PlayerTest +428/achievements; replace vulkan.cpp setLevel(0) reset with resetWantedLevel; draw stars from RetailHudWantedMeter instead of RetailWantedBlink; deliver events 22/16/19; run the Vulkan pursuit self-test.",
+      "resources": [
+        "port/vulkan.cpp (wanted/HUD code)",
+        "port/retail_mission.*",
+        "port/retail_hud.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-121"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [
