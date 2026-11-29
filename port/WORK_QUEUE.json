@@ -4668,6 +4668,6 @@
     "verified_code_commit": "42b2861"
   },
   "integration_baseline": "42b2861",
-  "build_source_note": "2026-11-29: games/gangstar-wch checkout is at 69988911 (1412 commits past superproject pin 08e4fc11; user change, preserved, not committed). Native build uses pinned sources exported by 'git -C games/gangstar-wch archive 08e4fc11 src/game' into ignored port/build/wch-pinned and -DWCH_SOURCE=<that>/src/game. Newer checkout is read-only research reference only.",
+  "build_source_note": "2026-11-29: games/gangstar-wch checkout is at 69988911 (1412 commits past superproject pin 08e4fc11; user change, preserved, not committed). Native build uses pinned sources exported by 'git -C games/gangstar-wch archive 08e4fc11 src/game' into ignored port/build/wch-pinned and -DWCH_SOURCE=<that>/src/game. Newer checkout is read-only research reference only. CMake now auto-exports the pinned src/game into <build>/wch-pinned when the checkout HEAD differs from the gitlink, so launcher Build on a fresh build dir works; verified fresh configure output identical to manual export, root Release+Debug 55/55.",
   "baseline_verification_2026_11_29": "Root Release x64 build exit0, 55/55 CTest pass on pinned sources (port/build/reviews/OG-103-baseline)."
 }

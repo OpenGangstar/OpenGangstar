@@ -19,10 +19,48 @@ foreach(stage vert frag)
         DEPENDS "${source}" VERBATIM)
     list(APPEND city_shaders "${output}")
 endforeach()
-# Worker worktrees without an initialized submodule may point WCH_SOURCE at the
-# root checkout's read-only original sources with -DWCH_SOURCE=<path>.
-set(WCH_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../games/gangstar-wch/src/game"
-    CACHE PATH "Original gangstar-wch src/game directory (read-only)")
+# The port builds against the original sources at the superproject's pinned
+# gangstar-wch commit. When the submodule checkout has moved past that pin (for
+# example while decompilation continues there), export the pinned src/game tree
+# into the build directory instead of patching newer sources. Worker worktrees
+# without an initialized submodule may pass -DWCH_SOURCE=<path> explicitly.
+set(wch_checkout "${CMAKE_CURRENT_SOURCE_DIR}/../games/gangstar-wch")
+set(wch_default "${wch_checkout}/src/game")
+if(NOT DEFINED WCH_SOURCE OR WCH_SOURCE STREQUAL "")
+    find_package(Git REQUIRED)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" ls-tree HEAD games/gangstar-wch
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
+        OUTPUT_VARIABLE wch_tree OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE wch_tree_result)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+        WORKING_DIRECTORY "${wch_checkout}"
+        OUTPUT_VARIABLE wch_head OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE wch_head_result)
+    string(REGEX MATCH "[0-9a-f]+\tgames/gangstar-wch$" wch_pin_field "${wch_tree}")
+    string(REGEX REPLACE "\t.*" "" wch_pin "${wch_pin_field}")
+    set(wch_resolved "${wch_default}")
+    if(EXISTS "${wch_checkout}/.git" AND wch_tree_result EQUAL 0 AND wch_head_result EQUAL 0 AND wch_pin AND NOT wch_pin STREQUAL wch_head)
+        set(wch_export "${CMAKE_CURRENT_BINARY_DIR}/wch-pinned")
+        set(wch_stamp "${wch_export}/.pinned-commit")
+        set(wch_stamped "")
+        if(EXISTS "${wch_stamp}")
+            file(READ "${wch_stamp}" wch_stamped)
+        endif()
+        if(NOT wch_stamped STREQUAL wch_pin)
+            message(STATUS "gangstar-wch checkout ${wch_head} differs from pin ${wch_pin}; exporting pinned src/game")
+            file(REMOVE_RECURSE "${wch_export}")
+            file(MAKE_DIRECTORY "${wch_export}")
+            execute_process(COMMAND "${GIT_EXECUTABLE}" archive --format=tar -o "${wch_export}/src.tar" "${wch_pin}" src/game
+                WORKING_DIRECTORY "${wch_checkout}" RESULT_VARIABLE wch_archive_result)
+            if(NOT wch_archive_result EQUAL 0)
+                message(FATAL_ERROR "Could not export pinned gangstar-wch commit ${wch_pin} from the submodule checkout.")
+            endif()
+            file(ARCHIVE_EXTRACT INPUT "${wch_export}/src.tar" DESTINATION "${wch_export}")
+            file(REMOVE "${wch_export}/src.tar")
+            file(WRITE "${wch_stamp}" "${wch_pin}")
+        endif()
+        set(wch_resolved "${wch_export}/src/game")
+    endif()
+    set(WCH_SOURCE "${wch_resolved}")
+endif()
 if(NOT EXISTS "${WCH_SOURCE}/persistence/StreamReader.cpp")
     message(FATAL_ERROR "Initialize the gangstar-wch submodule before configuring the port.")
 endif()
