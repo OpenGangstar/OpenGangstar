@@ -1,0 +1,197 @@
+# Canonical NPC (OG-112)
+
+Status: **implemented and original-verified for the listed functions**, in
+`retail_npc.h/.cpp` with `tests/retail_npc.cpp`. `RetailNpc` derives from the
+OG-111 `RetailCharacter` (one physical object: LevelObject, Character, NPC).
+It composes the existing verified components and does not copy them. AI
+controllers, events and every other unported callee are required interfaces
+that name their original addresses. None of them has a default.
+
+Reference: the pinned Android `libsanangeles.so` (SHA256
+`b322b642d365a34c48e140234b7ef4efd965d1e81acd2b95d9034e2f4386ea8a`), NPC
+vtable `_ZTV3NPC` at `0x4aad80` (slots 0x00..0xe0), object size 456.
+
+## Composition
+
+| Original state or callee | Native owner |
+| --- | --- |
+| Character state, Update, die, hitByCar, turnToward, setAnimation, follow, vehicle field | `RetailCharacter` (OG-111) |
+| `getNextPoint`/`getNextWaypoint`/`goToNextPoint`, `setPathToFollow`, loop bit | `retail_npc_path` (path state + flags356) |
+| `Character::CheckDestination` 0x2f2135 / `LevelObject::canGoToPoint` 0x317fb5 | new `RetailCharacter::checkDestination` over `retailCanGoToPoint` (retail_steering) |
+| `PhysicAttributes::GetHeight` 0x31ff49, PhysicInfo[0] buffer and `vector48` normal | the actor's `RetailHeightController` (`height(p, 0, false)`, `state(0)`) |
+| collisionBody velocities and the dead-body release | the actor's real Box2D body (`RetailActorPhysics`) |
+| `SceneNodeManager::manage` 0x321699 | `RetailScenePoolManager::manage` |
+| `GameObjectManager::AddGameObjectOfType` 0x314eed | `RetailGameObjectManagerLists::addGameObjectOfType` |
+| `LevelObject::showHighlight(-1)` 0x316d09 | `RetailLevelObject::showHighlight` |
+| skin node `getTransformedBoundingBox` (vt+0x34) | the bound `RetailActorSceneNode::transformedBoundingBox` |
+| events (EventManager::raise 0x35494d, EvNPC type 16), GetPlayer, isInCinematic, playEx, lrand48 | the shared `RetailCharacterHost` and random source |
+
+## Ported functions
+
+* **NPC(int) 0x2fe3c9**: `+296..` zero, weapon 0, waitDuration 0, **waitElapsed -1**,
+  flags356 0, search origin 0, scale 1, radius 0, +432 = 10, +436 = 1, pathToFollow 0,
+  **currentWaypoint -1** (the `rsbs` at 0x2fe42e precedes the store at 0x2fe492; NPC_PATH.md's
+  "currentWaypoint=1" and the `RetailNpcPathState` default of 1 do not describe the NPC ctor),
+  +448 = 0, +452 = 0. Unwritten by the ctor (and therefore `std::optional`, rejecting a first
+  read): weaponType, +404/+408/+412, cash, cleanTimer, faction, word 428, hands.
+* **Load 0x2fdcfd**: `LevelObject::Load(data, CGameFactory::getInstance())` (GOT+0x1070, not an
+  argument), then `428 = w72`, `max = health = w96`, `+212 = w76`, `+240 = w92`, `weaponType = w112`,
+  `cash = w80`, `faction = w88`, `+404 = w104`, `+408 = w100`, `+412 = w84`, `radius² = float(w108)`.
+  With `s_nodePoolID[type] == 255`: `bindAnimation("Bip01-node", AnimationInfo at +164, NULL)`,
+  left/right hand `getSceneNodeFromUID("l_h_weapon-node"/"r_h_weapon-node")`, then
+  `SetColor(scene, SColor(255,63,63,63), Color3)`.
+* **WarmUp 0x2fe395**: `LevelObject::WarmUp`, then `SceneNodeManager::manage(pool, this, 6)` when pooled.
+* **init 0x2fdaad**: `Character::init` (direct), `SetWeapon(weaponType)`, `initPhysic` when flags4
+  bit 0 or 0x80, `setAnimation(specific(165), 1, true, false, false)`, then targeting/lastHit/flags240/
+  waitDuration/+340/+344 = 0, waitElapsed = -1, flags356 = 0.
+* **SetWeapon 0x2fda11**, **enable 0x2fda85**, **clean 0x2fd869** (removeAI, cleanTimer -5000,
+  SetAlpha(255)/SetMaterialType(0) with a scene, Character::clean, flags356 = 0, +320 = 0) and
+  **D2 0x2fdb79** (RemoveAndDestroy weapon, then NPC::clean).
+* **Update 0x2ffe0d** (3,012 bytes) in the original order:
+  1. `+296 = 0`. flags356 0x2000 lost-target check (+260 NULL, the Player not riding, a category-5
+     target not riding, a category-3 target without driver) clears 0x2000 and raises EvNPC(13).
+  2. Cinematic, unnamed (+28 NULL), word 428 != 3 and flags356 0x40: clear 0x40, EvNPC(13).
+  3. `isOutsideSearchRadius` with a typed weapon: `isTargetInRange(float(range*2), float(cone))`,
+     EvNPC(26) on false.
+  4. Cinematic without 0x2800: adjusted = destination; else `CheckDestination`.
+  5. `Character::Update`, then GetPlayer.
+  6. Alive: `_detect` on 0x80; body angular then linear velocity zero; down with health > 0:
+     `UpdateCarPosIfUnderWheel`, `+448 += elapsed`, under car: after 999 ms damage
+     `int(max * 0.29999998)` from lastHitVehicle; otherwise (not animation 164) lastHitVehicle = 0 and
+     after 2999 ms `setAnimation(164)`. Dead: destroy the body when animation -1; tagged:
+     `tagForKill(false)` and `taggedKilled`.
+  7. Animation -1 or no binding skips `updateAnimation(float(elapsed))` (`switchAnim` on true); with
+     the animation run, flags4 bit 1 clear returns.
+  8. Unnamed, dead and down: fade `alpha = clamp(int(cleanTimer/3000*-255+255))`; below 255
+     SetMaterialType(25), SetAlpha; 0 calls `forceDespawn` and returns.
+  9. Down: UpdateSceneNode, `+448 = 0` with a lastHitVehicle, return.
+  10. Cliff buffer (`MATERIAL_TYPE_CLIFF`, .data 5): velocity += 5 * normal.xy. Position XY, then
+      `GetHeight(GetPosition(), 0, false)` into Character+160; scene position (x, y, height + +156),
+      `updateAbsolutePosition(false)`.
+  11. Alive: the +320 vehicle (exploded: flags356 |= 2; else not riding 0x10000, no 0x800 and
+      distance² >= 2250000 or target speed > 30: `goToVehicle(v, true, true, true, false)`); the
+      follow target (+264, the Player or category 1/5): leader attacking 0x10000000 with another target
+      → `attackTarget(leader target)`, else `SetTarget(0)` and for the Player follow the vehicle
+      transfer (`goToVehicle(player vehicle, false, true, true, false)` / `getOutOfVehicle(true,false)`);
+      the 0x800 and 0x2000 re-entries (vehicle field cleared directly, `goToVehicle(prev, entryDoor ==
+      leftDoor, flags356 & 2, ...)`); then, without 0x400: combat (`triggerCombatSFX(+412)` unless
+      attacking or down, `attackTarget()`), movement (turnToward(adjusted copy), +149 = 1, arrival
+      within `destinationLimit`: clear 1|2, Stop without 0x400000, 0x800/0x2000 door entry at speed
+      <= 10 through `getNearestDoorDummy`/`SetPosition`/`enterVehicle`, else 0x4000, EvNPC(1),
+      `startTurn(8)`), wait (velocity zero, `waitElapsed/1000 > waitDuration` → EvNPC(5)) or frozen
+      (velocity zero); path re-dispatch (flags356 4 and idle animation: 0x8000, `goToNextPoint(false)`).
+  12. UpdateSceneNode.
+* **UpdateCarPosIfUnderWheel 0x2fe785**: one transformed skin box read; for each of the four wheels
+  an inclusive containment test writes `max.Z` to the wheel ground height.
+* **isUnderCar 0x2fde51** (pre-zeroed corners, `getCollisionRect(.., 50)`, four signed edge tests),
+  **isOutsideSearchRadius 0x2fd565**, **isCop 0x2fd635**, **GetPosition 0x2fd70d**.
+* **setNpcHitByCar 0x2fef75**: true sets 0x400, `setVehicle(0)`, `recordRanOverPed`; false with 0x400
+  raises EvNPC(21) and clears it.
+* **Character pure virtuals**: `applyDamage 0x2fed91` (flags4 bit 2: health -= amount,
+  `notifyAttacked 0x2fed45`: SetTarget(source) then EvNPC(9)); `walkToLocation 0x2fd7c5` /
+  `runToLocation 0x2fd789` (mode bits over masks 0xffffbfe1/0xffffbfe2, `setDestination(p, 100)`,
+  then the Character bodies 0x2f400d/0x2f3fa5); `getWeapon 0x2fd441`; word 428; and
+  `setPlayerHitByCar`, which rejects (Player-only).
+* **SetTarget 0x3009d1** (cop sound on lrand48 % 5, then the raw store and the 0x2800 clear),
+  **goToVehicle 0x2fe169**, **Stop 0x2fd821**, **wait 0x2fd735**, **switchAnim 0x2fd995**,
+  **tagForKill 0x2fd661** (the tagged branch reaches the unported `showHighlight(0)` and rejects),
+  **goToLocation 0x2fd479**.
+
+## Required interfaces (no defaults)
+
+* `RetailNpcHost`: AI (`_detect` 0x2ff181, `attackTarget(LevelObject*)` 0x2fe339,
+  `attackTarget()` 0x2ff5d1, `triggerCombatSFX` 0x2fe615, `AIManager::removeAI` 0x3407e5);
+  unported Character operations (`isTargetInRange` 0x2f3d41, `updateAnimation` 0x2f3489,
+  `switchAnimation` 0x2f6af1, `goToCombatIdle` 0x2f2581, `updatePosition` 0x2f42cd through
+  UpdateSceneNode 0x2fd801, `enterVehicle` 0x2f50c9, `getOutOfVehicle` 0x2f4ead, `NPC::die` 0x2ff01d,
+  `initPhysic` 0x2f4465); the Load tail (`bindAnimation` 0x2f23fd, `getSceneNodeFromUID` 0x273021,
+  `SetColor` 0x2ded05, `NPC::setupSceneNode` 0x2fd8bd); GS3DStuff (`SetMaterialType` 0x2dc0a5,
+  `SetAlpha` 0x2df34d, `forceDespawn` 0x2db721); ScriptManager (`displayOnMinimap` 0x33e975,
+  `taggedKilled` 0x33cfed); weapons (`WeaponManager::createWeapon` 0x33172d, s_gom
+  `RemoveAndDestroy`, the weapon's `s_type`); `recordRanOverPed` 0x345a49; `GetNextRandomPos`
+  0x31cf75 (the path host's PhysicAttributes); target `GetSpeed` (vt+0x58) and a category-3
+  target's driver (+696).
+* `RetailNpcVehicle` (OG-108): isEnabled 0x31683d, explosion bytes +421/+901, GetSpeed, the door
+  identities (+316/+320) and absolute positions, `getNearestDoorDummy` 0x30b22d,
+  `getCollisionRect` 0x30ae3d, wheel positions (+512) and ground heights (+656), and the
+  Vehicle's LevelObject base.
+* Producers: `setLastHitVehicle` (ContactListener +196), `setAvoidVehicle` (+320), `setEntryDoor`
+  (+192), `attachSkinMesh` (bindAnimation's skin node), and the AI-written words through
+  `flags356Word` and the setters.
+
+## Execution evidence
+
+`port/build/reviews/OG-112/og112_cases.py` extends a copy of the OG-111 harness (`og111_oracle.py`,
+`og099_oracle.py`). It runs the real NPC.cpp text, Character.cpp, LevelObject.cpp, Path accessors,
+Weapon getters and the Irrlicht quaternion/vector helpers on a copy of the NPC vtable. Forwarded slots
+log `v:<name>` and run the real code; GetRight/GetFront, setAnimation and die are recording endpoints.
+Every other callee is a captured endpoint, and any other PC fails the run. The scene node emulates its
+relative/absolute position and rotation. `gen_inc.py` embeds the projection. 619 original
+executions plus 80 retail Load replays:
+
+| Family | Cases |
+| --- | ---: |
+| setTarget | 288 |
+| update (single frame) | 162 |
+| goToVehicle | 64 |
+| hit (Character::hitByCar + 0..4 Update frames) | 26 |
+| init | 15 |
+| multiframe Update (path following across waypoints, under-wheel, wait, fade) | 12 |
+| walk / run | 12 / 12 |
+| applyDamage | 8 |
+| load (synthetic, both tail branches, with WarmUp) | 6 |
+| stop / wait / enable / warmUp / setHitByCar(false/true) / clean | 3 / 2 / 2 / 2 / 2+2 / 1 |
+| NPC::Load + WarmUp over retail NPC records (`retail_npc_assets`) | 80 |
+
+Each case checks the ordered native calls through the virtual and required-interface boundaries
+against the original timeline, every listed field (flags4/240/356, health, target, vehicle,
+lastHit, +320, entryDoor, destination/adjusted/limit/reachable, +149, Character+160, turning,
++448, waitElapsed, cleanTimer, path cursor, body velocity, scene position, absolute position and
+rotation bits, wheel ground heights), and component-owned state (body transform, body destruction,
+PhysicAttributes release, GOM type counts, highlight return, managed pool nodes). Retail Load
+values come from `RetailGameObjectManager::createGameObjectFromMetatype` over every tag-5 metatype
+(Structs::NPC::Read 0x3153a5); the fixture holds only the resulting numbers. A mutation check (wait
+threshold `>` to `>=`, 2999 to 3000) fails the replay.
+
+Projection rules: scene setPosition/updateAbsolutePosition, Box2D SetXForm/Refilter/DestroyBody,
+`~PhysicAttributes`, `GOM.AddType`, `GetHeight`, `showHighlight(-1)` and `manage` are state checks.
+The captured `canGoToPoint` maps to the native steering call's one `v:GetPosition` read (the native
+steering takes the position once; the original reads vt+0x30 several times inside canGoToPoint).
+GetHeight's oracle value is the native terrain fixture's height at the case position (10 on the flat
+plane, the sloped plane's value and normal for the cliff case): GetHeight itself is the height
+component's evidence, the case proves Update's use of it. sinf/cosf, soft-float and lrand48 are
+host math / configured endpoints, as in OG-111.
+
+## Component changes (minimal, each justified)
+
+1. `retail_character.*`: the Character base bodies that NPC overrides reach directly —
+   `setDestination` 0x2f2105, `characterWalkToLocation` 0x2f400d, `characterRunToLocation`
+   0x2f3fa5, `characterStop` 0x2f1d3d, `startTurn` 0x2f1781 and `checkDestination` 0x2f2135 (over
+   the existing steering); `hasAnimationBinding` (AnimationInfo +164); direct field accessors for
+   Character+188 (`vehicleFieldValue`/`storeVehicleField`, protected), +216/+220
+   (`maxHealthField`/`healthField`) and +240 (`driverBehaviorValue`). No existing behavior changed.
+2. `retail_actor_physics.*`: `destroyBody()` for Update's dead-body release (0x2fffe0..0x30001a,
+   PhysicAttributes stays alive), and `physicsWorld()`/`ownerState()` accessors that the steering
+   actor needs. The native order destroys the body before its metadata.
+
+## Native adaptations (checked)
+
+* Original NULL dereferences throw: no body/scene/skin node in Update, no scene in Load (the retail
+  metatype "NPC" has neither model nor pool; the original faults in `getSceneNodeFromUID`, which
+  loads `this->vtable` at 0x273024), GetPosition in a vehicle without one, createWeapon NULL.
+* Weak vehicle/target fields distinguish a known NULL; an expired identity throws.
+* `CheckDestination` reads the position once for the steering actor (see projection rules).
+* Unported NPC overrides (`grabSceneNode` 0x2fd949, `dropSceneNode` 0x2fdbc5, `OnDespawn` 0x2fee69,
+  `disable` 0x2fec29) reject instead of silently running the Character/LevelObject base.
+
+## Not ported (remaining boundaries)
+
+* AI (OG-113): `_detect`, both `attackTarget`s, `acquireTarget`, `equipWeapon`, `triggerCombatSFX`,
+  `isHostileTo`, `notifyTargeted`, `freeze`, `flee`, `_arrest`, `clearOnAlert`.
+* NPC lifecycle: `die`, `OnDespawn`, `disable`, `grabSceneNode`/`dropSceneNode`/`setupSceneNode`,
+  `debug`; Character vehicle transitions, `updateAnimation`, `switchAnimation`, `updatePosition`,
+  `isTargetInRange`, `initPhysic`. targetingCharacter (+312) and +316 have no ported reader.
+* Retail level files (`*_gameplay.gmap`) were not replayed: their GOM load also creates the other
+  object kinds, whose creators are unported. The pool-255 Load tail is reached only synthetically
+  (every retail NPC metatype is pooled or scene-less).
+* No production factory, world loader or AI scheduler constructs `RetailNpc` yet.

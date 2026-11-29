@@ -172,6 +172,15 @@ class RetailCharacter : public RetailLevelObject {
     void cleanPhysic();                               // 0x2f2fe1
     void removeBloodPuddle();                         // 0x2f172d
     void hide();                                      // 0x2f31bd
+    // Character base bodies that derived overrides reach directly (OG-112 NPC).
+    void setDestination(const RetailActorHeadingPoint &, std::int32_t limit); // 0x2f2105
+    void characterWalkToLocation(const RetailActorHeadingPoint &);            // 0x2f400d
+    void characterRunToLocation(const RetailActorHeadingPoint &);             // 0x2f3fa5
+    void characterStop();                             // 0x2f1d3d (LevelObject::Stop is empty)
+    void startTurn(float speed);                      // 0x2f1781
+    // 0x2f2135 over the existing three-output retailCanGoToPoint (STEERING.md).
+    void checkDestination();
+    bool hasAnimationBinding() const { return animation != nullptr; } // AnimationInfo +164 bound
 
     // ---- Producer boundaries (record a genuine producer's result; create nothing).
     // bindAnimation0x2f23fd result: the existing binding constructed over THIS
@@ -184,9 +193,13 @@ class RetailCharacter : public RetailLevelObject {
     void setFollowTarget(const std::shared_ptr<RetailLevelObject> &);
     void setHealth(std::int32_t value) { currentHealth = value; }
     void setMaxHealth(std::int32_t value) { maximumHealth = value; }
+    // Direct field reads (+216 / +220), not the virtual getters.
+    std::int32_t maxHealthField() const { return maximumHealth; }
+    std::int32_t healthField() const { return currentHealth; }
     void setAnimationContext(std::int32_t value) { context212 = value; }
     void setDriverBehavior(std::int32_t value) { driverBehavior = value; }
     void setExitPending(bool value) { exitPending = value; }
+    std::optional<std::int32_t> driverBehaviorValue() const { return driverBehavior; } // +240
 
     // ---- State.
     RetailDirectPlayerState &movementState() { return movement; } // flags240, turn, clock.
@@ -202,6 +215,9 @@ class RetailCharacter : public RetailLevelObject {
 
   protected:
     RetailCharacterWorld &characterWorld() const { return owners; }
+    // Direct Character+188 read / store (not the virtual getVehicle/setVehicle).
+    std::shared_ptr<RetailCharacterVehicle> vehicleFieldValue() const;
+    void storeVehicleField(std::shared_ptr<RetailCharacterVehicle>);
 
   private:
     struct Adapters;

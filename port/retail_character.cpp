@@ -355,6 +355,76 @@ void RetailCharacter::update(std::int32_t elapsed) {
     }
 }
 
+// ---------------------------------------------------------------- base bodies (OG-112)
+void RetailCharacter::setDestination(const RetailActorHeadingPoint &point, std::int32_t limit) {
+    movement.destinationCm = point;
+    movement.destinationLimitSquared = limit * limit;
+}
+
+void RetailCharacter::characterWalkToLocation(const RetailActorHeadingPoint &point) {
+    if (isDead()) // vt+0x54
+        return;
+    movement.movementFlags = (movement.movementFlags & 0xffffff00u) | 2; // asrs/lsls 8, orr 2
+    turnToward(point);
+    setAnimation(getSpecificAnimation(202), 1.f, true, true, false);
+}
+
+void RetailCharacter::characterRunToLocation(const RetailActorHeadingPoint &point) {
+    if (isDead() || isDown()) // vt+0x54, then isDown through GOT+0x47c8
+        return;
+    movement.movementFlags = (movement.movementFlags & 0xffffff00u) | 4;
+    turnToward(point);
+    setAnimation(getSpecificAnimation(188), 1.f, true, true, false);
+}
+
+void RetailCharacter::characterStop() {
+    // LevelObject::Stop0x316839 is an empty body.
+    movement.movementFlags = (movement.movementFlags & 0xffffff00u) | 1;
+    setAnimation(getSpecificAnimation(212), 1.f, false, false, false);
+}
+
+void RetailCharacter::startTurn(float speed) {
+    const auto d = movement.turnDirection;
+    if ((d[0] * d[0] + d[1] * d[1]) + d[2] * d[2] > 0.f) {
+        movement.turnSpeed = speed;
+        movement.turning = true;
+        setAnimation(201, 1.f, true, false, false);
+    }
+}
+
+void RetailCharacter::checkDestination() {
+    // LevelObject::canGoToPoint0x317fb5 reads the actor position through
+    // vt+0x30 and the PhysicAttributes index; the native steering actor takes
+    // that position, the body's owner identity and the height pool index.
+    auto &actor = requirePhysics().actor();
+    const auto position = getPosition();
+    RetailSteeringActor steering{actor.ownerState(), b2Vec2(position[0], position[1]),
+                                 actor.heightController().groupIndex() - 1};
+    RetailSteeringPoint hit{}, adjusted{};
+    const auto d = movement.destinationCm;
+    if (retailCanGoToPoint(actor.physicsWorld(), steering, {d[0], d[1], d[2]}, hit, adjusted)) {
+        movement.destinationReachable = true;
+        movement.adjustedDestinationCm = movement.destinationCm;
+    } else {
+        movement.destinationReachable = false;
+        movement.adjustedDestinationCm = {adjusted.x, adjusted.y, adjusted.z};
+    }
+}
+
+std::shared_ptr<RetailCharacterVehicle> RetailCharacter::vehicleFieldValue() const {
+    if (!vehicleKnown)
+        return nullptr;
+    auto live = vehicle.lock();
+    if (!live)
+        throw std::runtime_error("Character vehicle expired without its lifecycle clear.");
+    return live;
+}
+
+void RetailCharacter::storeVehicleField(std::shared_ptr<RetailCharacterVehicle> value) {
+    vehicle = value;
+    vehicleKnown = bool(value);
+}
+
 // ---------------------------------------------------------------- vehicle 0x2f48b1
 std::shared_ptr<RetailCharacterVehicle> RetailCharacter::vehicleField() {
     // Direct reads of Character+188; the original dereferences it unchecked.

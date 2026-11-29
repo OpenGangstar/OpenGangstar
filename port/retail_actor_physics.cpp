@@ -65,6 +65,13 @@ RetailActorPhysics::~RetailActorPhysics() {
     ownedHeight.reset();
 }
 
+void RetailActorPhysics::destroyBody() {
+    if (actorBody)
+        world.DestroyBody(actorBody);
+    actorBody = nullptr;
+    bodyData.reset();
+}
+
 void RetailActorPhysics::initialize(const RetailHeightPoint& position,
                                     std::optional<RetailPhysicsZBounds> skinNodeBounds,
                                     const RetailPhysicsOwnerState* player) {

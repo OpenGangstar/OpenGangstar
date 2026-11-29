@@ -77,6 +77,12 @@ class RetailActorPhysics {
     void removeCollisions();
     void resetCollisions();
     b2Body* body() const { return actorBody; }
+    // Original NPC::Update dead-body release (0x2fffe0..0x30001a): delete the
+    // body user data and DestroyBody, leaving PhysicAttributes alive. Native
+    // order destroys first so contact callbacks still see the metadata.
+    void destroyBody();
+    b2World& physicsWorld() const { return world; }
+    RetailPhysicsOwnerState& ownerState() const { return owner; }
     const RetailPhysicsBodyData* metadata() const { return bodyData.get(); }
     RetailHeightController& heightController() const { return *height; }
     // Original saved category/mask/group; meaningful after successful initialize.

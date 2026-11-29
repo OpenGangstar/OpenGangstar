@@ -18,39 +18,27 @@
   "workers": [
     {
       "slot": 1,
-      "agent": "claude-worker-1",
-      "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-109",
+      "assignment": "OG-140",
       "status": "IN_PROGRESS",
-      "baseline": "ed0857b+wch-source-cache",
-      "last_assignment": "OG-108"
+      "baseline": "ad6a8b8"
     },
     {
       "slot": 2,
-      "agent": "claude-worker-2",
-      "workspace": "Agent-tool isolated worktree",
       "assignment": "OG-137",
       "status": "IN_PROGRESS",
-      "baseline": "da7e0f0",
-      "last_assignment": "OG-118"
+      "baseline": "6824c46"
     },
     {
       "slot": 3,
-      "agent": "claude-worker-3",
-      "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-112",
+      "assignment": "OG-139",
       "status": "IN_PROGRESS",
-      "baseline": "807e3cd",
-      "last_assignment": "OG-111"
+      "baseline": "6824c46"
     },
     {
       "slot": 4,
-      "agent": "claude-worker-4",
-      "workspace": "Agent-tool isolated worktree",
-      "assignment": "OG-115",
+      "assignment": "OG-123",
       "status": "IN_PROGRESS",
-      "baseline": "6d60dbd",
-      "last_assignment": "OG-114"
+      "baseline": "86f443a"
     }
   ],
   "unavailable_worker": null,
@@ -4886,13 +4874,19 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-112/OG-112.patch (base 4758e2f)",
+        "review": "Orchestrator 2026-11-29: CMake conflict with OG-115 block resolved (92/92); first Release link hit transient LNK1104 on gangstar-wch.exe (no process found), clean rebuild Release+Debug 0 warnings, 71/71 incl retail_npc_assets; smoke exit0 and output identical to OG-115 baseline. retail_actor_physics.* edit (destroyBody, accessors) outside reservation accepted: only body release path.",
+        "evidence": "619 executed original cases + 80 retail tag-5 metatype Load/WarmUp replays.",
+        "limitations": "AI, NPC::die and unported Character ops are host interfaces; gameplay.gmap NPC records not replayed; pool-255 tail synthetic only; CheckDestination clear paths only; host sin/cos; NPC_PATH.md currentWaypoint default 1 vs ctor -1 doc mismatch; no production construction."
+      }
     },
     {
       "id": "OG-113",

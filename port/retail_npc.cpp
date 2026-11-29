@@ -1,0 +1,711 @@
+#include "retail_npc.h"
+
+#include "retail_actor_scene.h"
+
+#include <stdexcept>
+#include <string>
+
+// retail_npc_path host bound to THIS NPC's live virtual operations.
+struct RetailNpc::PathHost final : RetailNpcPathHost {
+    RetailNpc &npc;
+    explicit PathHost(RetailNpc &n) : npc(n) {}
+    RetailNpcRandomPosition &physicAttributes() override { return npc.npcOwners.host.randomPosition(npc); }
+    RetailNpcPathPoint getPosition() override { return npc.getPosition(); } // vt+0x30
+    void goToLocation(const RetailNpcPathPoint &p) override { npc.goToLocation(p); }
+    void goToIdle() override { npc.goToIdle(); }
+};
+
+namespace {
+[[noreturn]] void unported(const char *what) {
+    throw std::logic_error(std::string(what) + " is not ported (OG-112 boundary).");
+}
+} // namespace
+
+RetailNpc::RetailNpc(RetailNpcWorld &world)
+    : RetailCharacter(world.character), npcOwners(world), pathHost(std::make_unique<PathHost>(*this)) {
+    // NPC(int)0x2fe3c9 stores: +296..+304 = 0, weapon/targeting/+316/+320 = 0,
+    // activePath/activeWaypoint/+340/+344/waitDuration = 0, waitElapsed = -1,
+    // flags356 = 0, +360..+380 = 0, +384 = 1, +388 = 0, +396/+400 = 0,
+    // +432 = 10, +436 = 1, pathToFollow = 0, currentWaypoint = -1 (rsbs at
+    // 0x2fe42e precedes the 0x2fe492 store), +448 = 0, +452 = 0.
+    path.pathToFollow = nullptr;
+    path.activePath = nullptr;
+    path.activeWaypoint = 0;
+    path.currentWaypoint = -1;
+}
+
+RetailNpc::~RetailNpc() {
+    if (weapon)
+        npcOwners.host.removeAndDestroy(*weapon);
+    weapon = nullptr;
+    RetailNpc::clean(); // Original D2 calls NPC::clean directly.
+}
+
+std::int32_t RetailNpc::requireCategory428() {
+    if (!category428)
+        throw std::logic_error("NPC word 428 read before Load wrote it (unwritten by the ctor).");
+    return *category428;
+}
+std::int32_t RetailNpc::npcCategory428() { return requireCategory428(); }
+
+void RetailNpc::setPlayerHitByCar() {
+    throw std::logic_error("PlayerTest byte 384 is Player-only; an NPC is never GetPlayer().");
+}
+
+std::shared_ptr<RetailNpcVehicle> RetailNpc::npcVehicle(const std::shared_ptr<RetailCharacterVehicle> &v) const {
+    if (!v)
+        return nullptr;
+    auto npc = std::dynamic_pointer_cast<RetailNpcVehicle>(v);
+    if (!npc)
+        throw std::logic_error("NPC vehicle operations require a RetailNpcVehicle.");
+    return npc;
+}
+
+b2Body &RetailNpc::requireBody() {
+    auto *physics = characterPhysics();
+    auto *body = physics ? physics->actor().body() : nullptr;
+    if (!body)
+        throw std::runtime_error("NPC::Update requires its collisionBody (original NULL deref).");
+    return *body;
+}
+
+void RetailNpc::setLastHitVehicle(const std::shared_ptr<RetailNpcVehicle> &v) {
+    lastHit = v;
+    lastHitKnown = bool(v);
+}
+std::shared_ptr<RetailNpcVehicle> RetailNpc::lastHitVehicle() const {
+    if (!lastHitKnown)
+        return nullptr;
+    auto live = lastHit.lock();
+    if (!live)
+        throw std::runtime_error("NPC lastHitVehicle expired without its lifecycle clear.");
+    return live;
+}
+void RetailNpc::setAvoidVehicle(const std::shared_ptr<RetailNpcVehicle> &v) {
+    avoid = v;
+    avoidKnown = bool(v);
+}
+std::shared_ptr<RetailNpcVehicle> RetailNpc::avoidVehicle() const {
+    if (!avoidKnown)
+        return nullptr;
+    auto live = avoid.lock();
+    if (!live)
+        throw std::runtime_error("NPC +320 vehicle expired without its lifecycle clear.");
+    return live;
+}
+
+// ---------------------------------------------------------------- Load / WarmUp / init
+void RetailNpc::load(RetailNpcRecord data, RetailLevelObjectFactory &gameFactory) {
+    RetailLevelObject::load(std::move(data.basic), gameFactory);
+    const auto &u = data.unknown72; // [i] is record offset 72 + 4*i.
+    category428 = u[0];
+    setMaxHealth(u[6]);
+    setHealth(u[6]);
+    setAnimationContext(u[1]);
+    setDriverBehavior(u[5]);
+    weaponType = u[10];
+    cashDrop = u[2];
+    faction = u[4];
+    unknown404 = u[8];
+    unknown408 = u[7];
+    unknown412 = u[3];
+    searchRadiusSquared = static_cast<float>(u[9]);
+    if (world().tables.poolId[cachedMetatype()] == RetailLevelObjectTables::noPool) {
+        // bindAnimation(.., NULL) and getSceneNodeFromUID0x273021 dereference
+        // the scene (the latter loads this->vtable at 0x273024 unconditionally).
+        if (!sceneNode())
+            throw std::runtime_error("NPC::Load without a scene (original NULL deref).");
+        npcOwners.host.bindAnimation(*this);
+        leftHand = npcOwners.host.sceneNodeFromUID(*sceneNode(), "l_h_weapon-node");
+        rightHand = npcOwners.host.sceneNodeFromUID(*sceneNode(), "r_h_weapon-node");
+        npcOwners.host.setColor(*sceneNode(), 0xff3f3f3fu, 3); // SColor(255,63,63,63), Color3
+    }
+}
+
+void RetailNpc::warmUp() {
+    RetailLevelObject::warmUp();
+    const auto pool = world().tables.poolId[cachedMetatype()];
+    if (pool != RetailLevelObjectTables::noPool)
+        world().pools.manage(pool, this, 6);
+}
+
+void RetailNpc::setupSceneNode(int poolID, RetailActorScene &scene, int count, void **parameters) {
+    npcOwners.host.setupSceneNode(*this, poolID, scene, count, parameters);
+}
+RetailActorScene *RetailNpc::grabSceneNode(std::int32_t, void ***) { unported("NPC::grabSceneNode0x2fd949"); }
+void RetailNpc::dropSceneNode() { unported("NPC::dropSceneNode0x2fdbc5"); }
+void RetailNpc::onDespawn() { unported("NPC::OnDespawn0x2fee69"); }
+void RetailNpc::disable() { unported("NPC::disable0x2fec29"); }
+
+void RetailNpc::setWeapon(std::int32_t type) {
+    weaponType = type;
+    if (weapon && weapon->weaponType() != 0) {
+        npcOwners.host.removeAndDestroy(*weapon);
+        weapon = nullptr;
+    }
+    if (!weapon) {
+        weapon = npcOwners.host.createWeapon(0);
+        if (!weapon)
+            throw std::runtime_error("WeaponManager::createWeapon returned NULL (original dereferences it).");
+        world().gom.addGameObjectOfType(npcOwners.host.weaponCategory(*weapon));
+    }
+}
+
+void RetailNpc::init() {
+    RetailCharacter::init(); // Direct call.
+    if (!weaponType)
+        throw std::logic_error("NPC weaponType (+392) read before Load wrote it.");
+    setWeapon(*weaponType);
+    if ((flags() & 1) || (flags() & 0x80))
+        npcOwners.host.initPhysic(*this);
+    setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
+    // targetingCharacter (+312) = 0 is not modeled (no ported reader).
+    lastHit.reset();
+    lastHitKnown = false;
+    movementState().movementFlags = 0;
+    waitDuration = 0;
+    unknown340 = 0;
+    unknown344 = 0;
+    waitElapsed = -1;
+    flags356 = 0;
+}
+
+void RetailNpc::enable() {
+    RetailCharacter::enable();
+    flags356 = 0;
+    setHealth(maxHealthField());
+    if (!weaponType)
+        throw std::logic_error("NPC weaponType (+392) read before Load wrote it.");
+    setWeapon(*weaponType);
+}
+
+void RetailNpc::clean() {
+    npcOwners.host.removeAI(*this);
+    cleanTimer = -5000;
+    if (sceneNode()) {
+        npcOwners.host.setAlpha(*sceneNode(), 255, 0);
+        npcOwners.host.setMaterialType(*sceneNode(), 0);
+    }
+    RetailCharacter::clean();
+    flags356 = 0;
+    avoid.reset();
+    avoidKnown = false;
+}
+
+void RetailNpc::die(bool animate) { npcOwners.host.die(*this, animate); }
+
+// ---------------------------------------------------------------- simple slots
+RetailNpc::Point RetailNpc::getPosition() {
+    if ((movementState().movementFlags & 0x400) && !(flags() & 2)) {
+        auto v = vehicleFieldValue(); // Direct +188 read, unchecked in the original.
+        if (!v)
+            throw std::runtime_error("NPC::GetPosition in-vehicle without a vehicle (original NULL deref).");
+        return v->getPosition();
+    }
+    return RetailLevelObject::getPosition();
+}
+
+bool RetailNpc::isCop() {
+    switch (metatype()) {
+    case 48: case 49: case 111: case 161: case 162: return true;
+    default: return false;
+    }
+}
+
+void RetailNpc::stop() {
+    characterStop();
+    flags356 &= ~3u;
+}
+
+void RetailNpc::runToLocation(const Point &point) {
+    if (isDead())
+        return;
+    flags356 = (flags356 & 0xffffbfe2u) | 2;
+    setDestination(point, 100);
+    characterRunToLocation(point);
+}
+
+void RetailNpc::walkToLocation(const Point &point) {
+    if (isDead())
+        return;
+    flags356 = (flags356 & 0xffffbfe1u) | 1;
+    setDestination(point, 100);
+    characterWalkToLocation(point);
+}
+
+void RetailNpc::goToLocation(const Point &point) {
+    if (flags356 & 0x8000u)
+        runToLocation(point);
+    else
+        walkToLocation(point);
+}
+
+void RetailNpc::setPathToFollow(const RetailNpcPath *p) { setRetailNpcPath(path, flags356, p); }
+void RetailNpc::loopPathToFollow(bool loop) { loopRetailNpcPath(flags356, loop); }
+void RetailNpc::goToNextPoint(bool repeat) { goToNextRetailNpcPoint(path, flags356, *pathHost, repeat); }
+
+void RetailNpc::wait(std::int32_t duration) {
+    if (isDead())
+        return;
+    setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
+    waitElapsed = 0;
+    waitDuration = duration;
+    flags356 = (flags356 & ~0x17u) | 8;
+}
+
+void RetailNpc::switchAnim() {
+    npcOwners.host.switchAnimation(*this);
+    if (isCurrentAnimation(83) || isCurrentAnimation(84) || isCurrentAnimation(85)) {
+        if (flags356 & 0x40u)
+            npcOwners.host.goToCombatIdle(*this);
+        else if (flags356 & 4u)
+            setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
+    } else if (isCurrentAnimation(96)) {
+        setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
+    }
+}
+
+void RetailNpc::tagForKill(bool tagged) {
+    if (tagged) {
+        // showHighlight(0) needs the unported icon path (RetailLevelObject rejects).
+        flags356 |= 0x100000u;
+        setFlags(flags() | 4);
+        npcOwners.host.displayOnMinimap(*this, true, true);
+        showHighlight(0);
+    } else {
+        flags356 &= ~0x100000u;
+        npcOwners.host.displayOnMinimap(*this, false, true);
+        showHighlight(-1);
+    }
+}
+
+// ---------------------------------------------------------------- damage / hit
+void RetailNpc::notifyAttacked(RetailLevelObject *source) {
+    if (source)
+        setTarget(source->shared_from_this()); // vt+0xdc
+    characterWorld().host.raiseNpcEvent(9, *this);
+}
+
+void RetailNpc::applyDamage(std::int32_t amount, RetailLevelObject *source, bool) {
+    if (flags() & 4u) {
+        setHealth(healthField() - amount);
+        notifyAttacked(source);
+    }
+}
+
+void RetailNpc::setNpcHitByCar(bool hit) {
+    if (hit) {
+        flags356 |= 0x400u;
+        setVehicle(nullptr); // vt+0xb8
+        npcOwners.host.recordRanOverPed();
+    } else if (flags356 & 0x400u) {
+        characterWorld().host.raiseNpcEvent(21, *this);
+        flags356 &= ~0x400u;
+    }
+}
+
+void RetailNpc::setTarget(const std::shared_ptr<RetailTargetEntity> &object) {
+    auto &owners = characterWorld();
+    auto riding = [](RetailCharacter &c) { return (c.flags240() & 0x400u) && c.getVehicle(); };
+    if (isCop() && !riding(*this) && target().knownNull() && object) {
+        std::int32_t sound = -1;
+        switch (owners.random.lrand48() % 5) {
+        case 2: sound = 79; break;
+        case 4: sound = 64; break;
+        case 0: sound = 97; break;
+        default: break;
+        }
+        if (sound != -1)
+            owners.host.playSound(sound);
+    }
+    RetailCharacter::setTarget(object); // +260 raw store
+    if (!(flags356 & 0x2800u))
+        return;
+    if (!object) {
+        flags356 &= ~0x2800u;
+        return;
+    }
+    auto *player = owners.host.player();
+    bool clear = false;
+    if (player && object.get() == static_cast<RetailTargetEntity *>(player)) {
+        auto *again = owners.host.player();
+        if (!again)
+            throw std::runtime_error("Player disappeared between GetPlayer calls.");
+        if (!riding(*again))
+            clear = true;
+    }
+    if (!clear && object->levelCategory() == 5) {
+        auto *c = dynamic_cast<RetailCharacter *>(object.get());
+        if (!c)
+            throw std::logic_error("Category-5 target must be a Character.");
+        if (!riding(*c))
+            clear = true;
+    }
+    if (clear)
+        flags356 &= ~0x2800u;
+}
+
+// ---------------------------------------------------------------- vehicles
+void RetailNpc::goToVehicle(const std::shared_ptr<RetailNpcVehicle> &value, bool left, bool run, bool force,
+                            bool flag) {
+    if (isDead())
+        return;
+    flags356 &= 0xffffbfe0u;
+    flags356 |= run ? 2u : 1u;
+    if (force) {
+        flags356 |= 0x800u;
+        flags356 &= ~0x2000u;
+    }
+    if (flag)
+        flags356 |= 0x2000u;
+    if (vehicleFieldValue() == std::static_pointer_cast<RetailCharacterVehicle>(value) || !value)
+        return;
+    setVehicle(value); // vt+0xb8
+    auto v = npcVehicle(vehicleFieldValue());
+    if (!v)
+        throw std::runtime_error("NPC::goToVehicle door read without a vehicle (original NULL deref).");
+    const void *door = left ? v->leftDoor() : v->rightDoor();
+    entryDoor = door;
+    setDestination(v->doorAbsolutePosition(door), 100);
+    const auto adjusted = movementState().adjustedDestinationCm; // +104 copy
+    if (run)
+        characterRunToLocation(adjusted);
+    else
+        characterWalkToLocation(adjusted);
+}
+
+bool RetailNpc::isUnderCar() {
+    auto v = lastHitVehicle();
+    if (!v)
+        return false;
+    const auto c = v->collisionRect(50.f);
+    const auto pos = getPosition();
+    auto side = [&](const Point &a, const Point &b) {
+        const float dX = pos[0] - a[0], dY = pos[1] - a[1];
+        const float eX = b[0] - a[0], eY = b[1] - a[1];
+        return dY * eX - eY * dX;
+    };
+    if (side(c[0], c[1]) < 0.f) return false;
+    if (side(c[1], c[2]) < 0.f) return false;
+    if (side(c[2], c[3]) < 0.f) return false;
+    return !(side(c[3], c[0]) < 0.f);
+}
+
+void RetailNpc::updateCarPosIfUnderWheel() {
+    auto v = lastHitVehicle();
+    if (!v)
+        return;
+    if (!skinMesh)
+        throw std::runtime_error("UpdateCarPosIfUnderWheel requires the bound skin mesh (original NULL deref).");
+    const auto box = skinMesh->transformedBoundingBox(); // vt+0x34, read once
+    const auto &mn = box[0], &mx = box[1];
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto w = v->wheelPosition(i);
+        if (mn[0] <= w[0] && mx[0] >= w[0] && mn[1] <= w[1] && mx[1] >= w[1] && mn[2] <= w[2] && mx[2] >= w[2])
+            v->setWheelGroundHeight(i, mx[2]);
+    }
+}
+
+bool RetailNpc::isOutsideSearchRadius() {
+    if (requireCategory428() != 5)
+        return false;
+    const auto p = getPosition();
+    const float dx = p[0] - searchOrigin[0], dy = p[1] - searchOrigin[1], dz = p[2] - searchOrigin[2];
+    return (dx * dx + dy * dy) + dz * dz > searchRadiusSquared;
+}
+
+// ---------------------------------------------------------------- Update 0x2ffe0d
+void RetailNpc::update(std::int32_t elapsed) {
+    auto &owners = characterWorld();
+    auto &host = npcOwners.host;
+    unknown296 = {0, 0, 0};
+    auto riding = [](RetailCharacter &c) { return (c.flags240() & 0x400u) && c.getVehicle(); };
+
+    // 0x2ffe34: lost pursuit/escort target.
+    if (flags356 & 0x2000u) {
+        const auto initial = target().entity();
+        bool clear = !initial;
+        if (!clear) {
+            auto *player = owners.host.player();
+            if (player && initial.get() == static_cast<RetailTargetEntity *>(player)) {
+                auto *again = owners.host.player();
+                if (!again)
+                    throw std::runtime_error("Player disappeared between GetPlayer calls.");
+                clear = !riding(*again);
+            }
+        }
+        if (!clear) {
+            const auto category = initial->levelCategory();
+            if (category == 5) {
+                auto *c = dynamic_cast<RetailCharacter *>(initial.get());
+                if (!c)
+                    throw std::logic_error("Category-5 target must be a Character.");
+                clear = !riding(*c);
+            } else if (category == 3) {
+                clear = !host.targetVehicleHasDriver(*initial);
+            }
+        }
+        if (clear) {
+            flags356 &= ~0x2000u;
+            owners.host.raiseNpcEvent(13, *this);
+        }
+    }
+    // 0x2ffe80
+    if (owners.host.inCinematic() && !name() && requireCategory428() != 3 && (flags356 & 0x40u)) {
+        flags356 &= ~0x40u;
+        owners.host.raiseNpcEvent(13, *this);
+    }
+    // 0x2ffe94
+    if (isOutsideSearchRadius()) {
+        auto *current = getWeapon(); // vt+0xd8
+        if (current && current->weaponType() != 0) {
+            const std::int32_t range = current->range() * 2;
+            const std::int32_t cone = current->cone();
+            if (!host.isTargetInRange(*this, static_cast<float>(range), static_cast<float>(cone)))
+                owners.host.raiseNpcEvent(26, *this);
+        }
+    }
+    // 0x2ffea0
+    if (owners.host.inCinematic() && !(flags356 & 0x2800u))
+        movementState().adjustedDestinationCm = movementState().destinationCm;
+    else
+        checkDestination();
+    RetailCharacter::update(elapsed);
+    auto *player = owners.host.player();
+
+    if (!isDead()) {
+        if (flags356 & 0x80u)
+            host.detect(*this);
+        auto &body = requireBody();
+        body.SetAngularVelocity(0.f);                   // +0x48
+        body.SetLinearVelocity(b2Vec2(0.f, 0.f));      // Stores +0x44 then +0x40.
+        if (isDown() && healthField() > 0) {
+            updateCarPosIfUnderWheel();
+            unknown448 += elapsed;
+            if (isUnderCar()) {
+                if (unknown448 > 999) {
+                    const auto damage =
+                        static_cast<std::int32_t>(static_cast<float>(getMaxHealth()) * 0.29999998211860657f);
+                    auto hitBy = lastHitVehicle(); // Character+196, the Vehicle's LevelObject base.
+                    applyDamage(damage, hitBy ? &hitBy->levelObject() : nullptr, true);
+                    unknown448 = 0;
+                }
+            } else if (!isCurrentAnimation(164)) {
+                lastHit.reset();
+                lastHitKnown = false;
+                if (unknown448 > 2999) {
+                    setAnimation(164, 1.f, false, false, false);
+                    unknown448 = 0;
+                }
+            }
+        }
+    } else {
+        auto *physics = characterPhysics();
+        if (physics && physics->actor().body() && isCurrentAnimation(-1))
+            physics->actor().destroyBody();
+        if (flags356 & 0x100000u) {
+            tagForKill(false);
+            host.taggedKilled();
+        }
+    }
+    // 0x2fff0c
+    if (!isCurrentAnimation(-1) && hasAnimationBinding()) {
+        if (host.updateAnimation(*this, static_cast<float>(elapsed)))
+            switchAnim();
+        if (!(flags() & 2u))
+            return;
+    }
+    // 0x2fff34
+    if (!name() && isDead() && isDown()) {
+        if (!cleanTimer)
+            throw std::logic_error("NPC cleanTimer (+420) read before clean wrote it.");
+        *cleanTimer += elapsed;
+        std::int32_t alpha = static_cast<std::int32_t>(static_cast<float>(*cleanTimer) / 3000.f * -255.f + 255.f);
+        if (alpha < 0) alpha = 0;
+        if (alpha > 255) alpha = 255;
+        if (alpha < 255) {
+            if (!sceneNode())
+                throw std::runtime_error("NPC fade requires its scene (original NULL deref).");
+            host.setMaterialType(*sceneNode(), 25);
+            host.setAlpha(*sceneNode(), static_cast<std::uint8_t>(alpha), 0);
+            if (alpha == 0) {
+                host.forceDespawn(*this);
+                return;
+            }
+        }
+    }
+    // 0x2fff40
+    if (isDown()) {
+        updateSceneNode();
+        if (lastHitVehicle())
+            unknown448 = 0;
+        return;
+    }
+    auto &physics = *characterPhysics(); // Character::update already required it.
+    if (std::int32_t(physics.selectedBuffer()) == npcOwners.globals.cliffBuffer) {
+        auto &body = requireBody();
+        const auto &normal = physics.actor().heightController().state(0).normal; // PhysicInfo+48
+        const auto velocity = body.GetLinearVelocity();
+        const float y = normal[1] * 5.f + velocity.y;
+        const float x = normal[0] * 5.f + velocity.x;
+        body.SetLinearVelocity(b2Vec2(x, y));
+    }
+    float x, y;
+    {
+        const auto position = getPosition();
+        y = position[1];
+        x = position[0];
+    }
+    shadowBaseHeight = physics.actor().heightController().height(getPosition(), 0, false); // GetHeight0x31ff49
+    if (!sceneNode())
+        throw std::runtime_error("NPC::Update requires its scene (original NULL deref).");
+    sceneNode()->root().setPosition({x, y, shadowBaseHeight + movementState().animation.rootHeight});
+    sceneNode()->root().updateAbsolutePosition(false);
+    if (!isDead()) {
+        // 0x300060: the vehicle to avoid / pursue (+320).
+        if (auto a = avoidVehicle(); a && a->isEnabled()) {
+            if (a->explosionFlag() || a->explosionFinished()) {
+                flags356 |= 2u;
+            } else if (!(movementState().movementFlags & 0x10000u) && !(flags356 & 0x800u)) {
+                const auto p = getPosition();
+                const auto q = a->getPosition();
+                const float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
+                const float distance = (dx * dx + dy * dy) + dz * dz;
+                bool go = distance >= 2250000.f;
+                if (!go) {
+                    if (auto t = target().entity())
+                        go = host.targetSpeed(*t) > 30.f;
+                }
+                if (go)
+                    goToVehicle(a, true, true, true, false);
+            }
+        }
+        // 0x300144: follow target (+264).
+        if (auto follow = followTarget()) {
+            const bool isPlayerFollow = player && follow.get() == static_cast<RetailLevelObject *>(player);
+            const auto category = isPlayerFollow ? 0 : follow->levelCategory();
+            if (isPlayerFollow || category == 1 || category == 5) {
+                auto *leader = dynamic_cast<RetailCharacter *>(follow.get());
+                if (!leader)
+                    throw std::logic_error("Follow target must be a Character.");
+                const auto leaderTarget = leader->target().entity();
+                if ((leader->flags240() & 0x10000000u) && leaderTarget != target().entity()) {
+                    host.attackTarget(*this, leaderTarget);
+                } else {
+                    setTarget(nullptr); // vt+0xdc
+                    if (player && follow.get() == static_cast<RetailLevelObject *>(player)) {
+                        if (auto primary = player->getVehicle()) { // PlayerTest primary vt+0x1c
+                            if ((player->flags240() & 0x400u) && player->getVehicle())
+                                goToVehicle(npcVehicle(player->getVehicle()), false, true, true, false);
+                        } else if (getVehicle() && !(flags() & 2u)) {
+                            host.getOutOfVehicle(*this, true, false);
+                        }
+                    }
+                }
+            }
+        }
+        // 0x300178
+        if (flags356 & 0x800u) {
+            if (auto previous = npcVehicle(vehicleFieldValue())) {
+                storeVehicleField(nullptr);
+                goToVehicle(previous, entryDoor == previous->leftDoor(), (flags356 & 2u) != 0, true, false);
+            } else {
+                flags356 &= ~0x800u;
+            }
+        }
+        if (flags356 & 0x2000u) {
+            if (auto previous = npcVehicle(vehicleFieldValue())) {
+                storeVehicleField(nullptr);
+                goToVehicle(previous, entryDoor == previous->leftDoor(), (flags356 & 2u) != 0, false, true);
+            } else {
+                flags356 &= ~0x2000u;
+            }
+        }
+        // 0x300206
+        if (!(flags356 & 0x400u)) {
+            if ((flags356 & 0x840u) == 0x40u && !(movementState().movementFlags & 0x30000u) &&
+                !(flags356 & 0x2000u)) {
+                if (!attackState452 && !isDown()) {
+                    if (!unknown412)
+                        throw std::logic_error("NPC +412 read before Load wrote it.");
+                    host.triggerCombatSFX(*unknown412);
+                }
+                host.attackCurrentTarget(*this);
+            } else if ((flags356 & 1u) || (flags356 & 2u)) {
+                const auto adjusted = movementState().adjustedDestinationCm; // stack copy
+                turnToward(adjusted);
+                movementState().animation.rootMotion = true; // Character+149
+                const auto &d = movementState().destinationCm;
+                const float dx = d[0] - x, dy = d[1] - y;
+                if (dx * dx + dy * dy < static_cast<float>(movementState().destinationLimitSquared)) {
+                    flags356 &= ~3u;
+                    if (!(flags356 & 0x400000u))
+                        stop(); // vt+0x70
+                    if (flags356 & 0x800u) {
+                        auto v = npcVehicle(vehicleFieldValue());
+                        if (v && !v->explosionFlag() && !v->explosionFinished()) {
+                            bool clearBit = true;
+                            if (v->getSpeed() <= 10.f) {
+                                if (auto again = npcVehicle(vehicleFieldValue())) {
+                                    const auto *door = again->nearestDoorDummy(getPosition());
+                                    const auto a = again->doorAbsolutePosition(door);
+                                    const auto b = again->doorAbsolutePosition(door);
+                                    const auto p = getPosition();
+                                    setPosition({a[0], b[1], p[2]}); // vt+0x40
+                                    const auto left = npcVehicle(vehicleFieldValue());
+                                    host.enterVehicle(*this, left && door == left->leftDoor(), true, false);
+                                }
+                            } else if (npcVehicle(vehicleFieldValue())) {
+                                clearBit = false;
+                            }
+                            if (clearBit)
+                                flags356 &= ~0x800u;
+                        } else {
+                            flags356 &= ~0x800u;
+                        }
+                    } else if (flags356 & 0x2000u) {
+                        bool clearBit = true;
+                        if (auto v = npcVehicle(vehicleFieldValue())) {
+                            if (v->getSpeed() <= 10.f) {
+                                if (auto again = npcVehicle(vehicleFieldValue())) {
+                                    const auto *door = again->nearestDoorDummy(getPosition());
+                                    const auto a = again->doorAbsolutePosition(door);
+                                    const auto b = again->doorAbsolutePosition(door);
+                                    const auto p = getPosition();
+                                    setPosition({a[0], b[1], p[2]});
+                                    const auto left = npcVehicle(vehicleFieldValue());
+                                    host.enterVehicle(*this, left && door == left->leftDoor(), false, true);
+                                }
+                            } else if (npcVehicle(vehicleFieldValue())) {
+                                clearBit = false;
+                            }
+                        }
+                        if (clearBit)
+                            flags356 &= ~0x2000u;
+                    } else {
+                        flags356 |= 0x4000u;
+                        owners.host.raiseNpcEvent(1, *this);
+                        startTurn(8.f);
+                    }
+                }
+            } else if (flags356 & 8u) {
+                auto &body = requireBody();
+                body.SetLinearVelocity(b2Vec2(0.f, 0.f));
+                waitElapsed += elapsed;
+                if (waitElapsed / 1000 > waitDuration) {
+                    owners.host.raiseNpcEvent(5, *this);
+                    flags356 &= ~8u;
+                }
+            } else if (flags356 & 16u) {
+                auto &body = requireBody();
+                body.SetLinearVelocity(b2Vec2(0.f, 0.f));
+            }
+        }
+        // 0x30029a
+        if ((flags356 & 4u) && isCurrentAnimation(getSpecificAnimation(165))) {
+            flags356 |= 0x8000u;
+            goToNextPoint(false);
+        }
+    }
+    updateSceneNode();
+}
