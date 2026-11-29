@@ -2375,8 +2375,35 @@ void CityPlayback::advancePayphone(const CityOpening& opening, double deltaMs, R
     if (payphoneActive) {
         const auto offset = add(position, scale(route.destination.position, -1));
         payphoneReached = std::sqrt(dot(offset, offset)) < route.destination.radius;
-        if (payphoneReached) scriptedVehicleExit = vehicle && vehicle->occupied;
+        if (payphoneReached) {
+            // Script 17 follows the payphone WaitCheckpoint with StopObject(Player) (opcode 99,
+            // 0x33a280): PlayerTest::Stop 0x301a3c stops the player and the car and zeroes their
+            // velocity. It is no exit: the player stays seated until the payphone cinematic's
+            // MoveTo(Marker_C2M0_CAR_P, Player) teleports them out (teleportSeatedPlayer).
+            if (vehicle && vehicle->occupied) vehicle->speed = 0;
+            player->walking = false;
+        }
     }
+}
+
+bool CityPlayback::teleportSeatedPlayer(const CityCinematicPlacement& target, const CityTerrain& terrain)
+{
+    if (!target.playerTeleport || !vehicle || !vehicle->occupied) return false;
+    // PlayerTest::teleportTo 0x304895: with flag 0x400 and a vehicle, stopDriving(MovingOut, true),
+    // Vehicle::Stop, exitCar and setVehicle(0); then +372 = 0 and the player stands on the target
+    // (SetPosition, sceneNode rotation, PhysicAttributes::Init on its material and triangle).
+    vehicle->occupied = false;
+    vehicle->doorAction.reset();
+    vehicle->speed = 0;
+    vehicle->gear = 1;
+    vehicle->updateLights(false);
+    scriptedVehicleExit = false;
+    player = CityPlayerPose{target.position, target.rotationDegrees[2]};
+    if (const auto ground = terrain.groundContact(target.position)) {
+        player->position[2] = ground->height;
+        player->groundTriangle = ground->triangle;
+    }
+    return true;
 }
 
 static void pursueMeleeTarget(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,

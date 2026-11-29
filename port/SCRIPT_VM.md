@@ -186,6 +186,78 @@ loads Wait(1000). The following update(1000) brings the counter to 0, not
 below it, so the script ends one tick later. The fixture's update(1000) was written for
 the retired interpreter and never ran under the VM, because the Continue path
 stopped at the first van entry before OG-174.
+## Vehicle exits in cinematics (OG-176)
+
+No script that the production opening reaches leaves a car through ActorGetOut.
+Opcode 39 occurs 13 times in allscripts.gmap: for the Player only in scripts 5,
+53, 59, 62 and 64, none of them on the opening route. Between missions, the car
+is left in one of two ways:
+
+- **StopObject (99).** PlayerTest::Stop 0x301a3c stops the player and the car and
+  zeroes their velocity, with no exit. The player stays seated.
+- **MoveTo (24) of the Player to a marker.** Script.cpp case 24 calls
+  `ScriptManager::moveObject(Player, marker)` 0x33f0f9 (the player is in a car, so
+  the turn-in-place branch is skipped). A target whose s_type is not 3 (not a
+  vehicle) reaches `PlayerTest::teleportTo` 0x304895. With flag 0x400 and a
+  vehicle, teleportTo calls `stopDriving(MovingOut, true)`, then Vehicle::Stop,
+  `exitCar`, `getWeapon()->show()` and `setVehicle(0)`. It then stores +372 = 0
+  and places the player on the marker. The exit is immediate, with no door or
+  exit animation, and the scripts issue it behind their fade-outs.
+
+The cinematic start (15) and end (16) do not exit. Cinematic end restarts the
+car with `startDriving` when the player still has one.
+
+The port follows this:
+
+- `CityCinematicPlacement::playerTeleport` marks a Player MoveTo whose target is
+  not a vehicle (`resolvePlacements`, city_assets).
+- `CityPlayback::teleportSeatedPlayer` (city_view) applies it at the placement's
+  time, in both the payphone cinematic and the mission cinematics (vulkan). It
+  replaces the delivery closing's own copy of the same rule.
+- The scenes below start with the player still seated
+  (`cinematicStartsSeated`, vulkan).
+- `stopSeatedPlayerBefore` binds the StopObject(Player) those scripts issue
+  before their scene.
+
+Every site that forced the animated exit (`scriptedVehicleExit`), with its
+evidence:
+
+| Site (vulkan / city_view) | Retail commands | Faithful exit | Change |
+|---|---|---|---|
+| payphone (`advancePayphone`, payphone cinematic start) | script 17: 53 WaitCheckpoint, 54 StopObject(Player), 55 HideTutorial, 56 FadeOut 500, 57 cinematic start, 63 MoveTo(Marker_C2M0_CAR_P, Player) | teleport at 500 ms in the payphone cinematic | Stop bound; cinematic starts seated |
+| van protection locked -> `vanHandshake` | script 31: 104-114 protection, 115 FadeOut 500, 116 cinematic start, 121 MoveTo(van), 125 MoveTo(Marker_C2M9P02, Player), 142 ActorGetIn(Player, aVan_00) | teleport at the scene's MoveTo, re-seated at the ActorGetIn | forced exit removed |
+| Script 20 retreat locked -> `script20Closing` | script 20: 226 cinematic start, 227 StopObject(Player), 228 Dialog, 229 cinematic end | none | forced exit removed; Stop bound |
+| tagged fight locked -> `script20Interlude` | script 20: 96 cinematic start, 97 StopObject(Player), no Player MoveTo until 136 | none | forced exit removed; Stop bound |
+| tagged fight -> `script20Retreat` | script 20: 147 cinematic start, 156 MoveTo(Marker_C2M11P03A, Player) | teleport | forced exit removed |
+| tagged fight -> `script19SecondDebrief` | script 19: 85 StopObject(Player), 86 cinematic start, 87 Dialog, 88 cinematic end | none | forced exit removed; Stop bound |
+| tagged fight -> `script36Debrief` | script 36: 147 StopObject(Player), 150 cinematic start, 152 ActorWalkTo(Player, Juan_00), 156 StopObject(Player), 177 cinematic end | none | forced exit removed; Stop bound |
+| tagged fight -> `script36Closing` | script 36: 221 FadeOut 500, 222 Wait 400, 223 MoveTo(Marker_Pedro_C3M2_03, Player) | teleport | forced exit removed |
+| tagged fight -> `elToroInterlude` / `elToroDeparture` | script 30: 86 FadeOut 800, 89 MoveTo(Marker_C2M8P02, Player); 121 FadeOut 500, 130 MoveTo(Marker_C2M8P03, Player) | teleport | forced exit removed |
+| tagged fight -> `basketballClosing` | script 28: 52-75, no StopObject(Player) and no Player MoveTo | none | forced exit removed |
+| tagged fight -> `cooperNextClosing` | script 27: 84 FadeOut 500, 85 cinematic start, 89 StopObject(Player), 90 MoveTo(Marker_C2M5P02, Player) | teleport | forced exit removed; Stop bound |
+| next mission locked, mission 11 paid -> `script36Intro` / `script36Arrival` | script 36: 0 WaitCheckpoint, 1 StopObject(Player), 2 FadeOut, 3 MissionStart, 10 FadeIn 500, 11 MoveTo(Marker_Pedro_C3M2_01A, Player); 65 WaitCheckpoint, 66 StopObject(Player), 68 FadeOut 500, 69 MoveTo(Marker_Pedro_C3M2_02, Player) | teleport | forced exit removed; Stop bound |
+| next mission locked, mission 10 paid -> `script33Intro` | script 33: 0 WaitCheckpoint, 1 StopObject(Player), 2 FadeOut 500, 3 MissionStart, 5 MoveTo(Marker_Pedro_C3M1_01A, Player), 8 Enable(aLincoln_00) | teleport after the title, before the Lincoln replaces the production car | forced exit removed; Stop bound |
+
+Not audited in OG-176, still forced:
+- the `fadeBeforeExit` exit after the arrival fades (vulkan, pending cinematic
+  block; it includes `script19Interlude`, whose script 19 commands 61-70 have no
+  Player MoveTo);
+- the van drive, van police, El Toro drive and Hummer route sites (`playback.scriptedVehicleExit = ...`
+  after the mission scripts at the later vulkan sites).
+
+Each needs the same per-scene check.
+
+Limitations:
+- `RetailPlayerDoorFeed` has no teleport transition. After a teleport it sees
+  seated, then on foot, and steps through its exit-press transitions (stopDriving(6),
+  then switchAnim) instead of teleportTo's. retail_player.* belongs to OG-170.
+- An on-foot MoveTo(Player) still only moves the rendered staging placement. The
+  pose is committed at the scene's follow-camera time, as before.
+- The payphone cinematic waits for a door animation that is still running when
+  the checkpoint is reached. The original continues the entry during the scene.
+- The single production vehicle means a car the player leaves by teleport stays
+  only until a mission vehicle replaces it.
+
 ## Opcode table
 
 Branch is the `executeCommand` jump-table target, read from the GOT-relative
@@ -386,15 +458,10 @@ These existing native systems could back the host methods:
 - Done in OG-115: `readActorMovement` now maps 34 to `walkPath` and 35 to
   `runPath` (CINEMATIC_SCHEDULER.md updated), and `RetailScriptExecution`
   delegates to `RetailScriptVm`.
-- `decodeCityStopObject` names opcode 5 StopObject. The retail struct is
-  `WaitForStop`, and opcode 99 is `StopObject` (`LevelObject::Stop`).
-- `decodeCityActorGetOut` (city_assets) decodes opcode 99, which is StopObject
-  (jump table slot 99 -> 0x33a280: findObject, LevelObject::Stop through vtable +0x70).
-  ActorGetOut is opcode 39 (0x33af0c). More than the name is wrong. The payphone route
-  (city_assets, the 99 Player after the payphone WaitCheckpoint) and city_view (which
-  sets `scriptedVehicleExit` once the payphone is reached) treat that 99 as a vehicle
-  exit. PlayerTest::Stop (0x301a3c) does not exit. Tracked as OG-176; OG-174 does not
-  change the payphone path.
+- Done in OG-176: the opcode 5 decoder is `decodeCityWaitForStop` (retail struct
+  `WaitForStop`), and the opcode 99 decoder, formerly `decodeCityActorGetOut`, is
+  `decodeCityStopObject` (`StopObject`, `LevelObject::Stop`). The payphone route no
+  longer treats 99 as an exit (section "Vehicle exits in cinematics (OG-176)").
 - `CityScriptTutorial` stores `text = argument1` and `title = argument2`. The
   original passes `setTutorialIds(argument2, argument1)`. Only the field names
   are a guess.

@@ -593,6 +593,10 @@ struct CityCinematicPlacement {
     std::array<float, 3> position;
     std::array<float, 3> rotationDegrees;
     bool visible;
+    // MoveTo (opcode 24) of the Player to a target that is not a vehicle: ScriptManager::moveObject
+    // 0x33f0f9 calls PlayerTest::teleportTo 0x304895, which ends a drive at once (stopDriving
+    // MovingOut, Vehicle::Stop, exitCar, setVehicle(0)) and places the player on the target.
+    bool playerTeleport = false;
 };
 
 struct CityCinematicWalk {
@@ -1106,8 +1110,8 @@ struct CityWaitEscape {
 };
 CityWaitEscape decodeCityWaitEscape(const CityScriptCommand& command);
 std::string decodeCityWaitStolen(const CityScriptCommand& command);
-std::string decodeCityStopObject(const CityScriptCommand& command);
-std::string decodeCityActorGetOut(const CityScriptCommand& command);
+std::string decodeCityWaitForStop(const CityScriptCommand& command); // opcode 5
+std::string decodeCityStopObject(const CityScriptCommand& command);  // opcode 99 (LevelObject::Stop)
 std::string decodeCityKillTarget(const CityScriptCommand& command);
 std::string decodeCityFightSideActor(const CityScriptCommand& command);
 std::string decodeCityWaitKilled(const CityScriptCommand& command);

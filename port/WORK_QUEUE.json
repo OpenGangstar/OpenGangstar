@@ -18,9 +18,9 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-176 review",
+      "assignment": "OG-177",
       "status": "IN_PROGRESS",
-      "baseline": "2105a02"
+      "baseline": "d3b5e0d"
     },
     {
       "slot": 2,
@@ -30,8 +30,9 @@
     },
     {
       "slot": 3,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-173",
+      "status": "IN_PROGRESS",
+      "baseline": "d3b5e0d"
     },
     {
       "slot": 4,
@@ -6549,8 +6550,8 @@
         "OG-148"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "d3b5e0d",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-174",
@@ -6601,8 +6602,10 @@
         "OG-174"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "REVIEW"
+      "baseline": "d3b5e0d",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-176/ (review/dump.py, markers.py, tp.txt). Retail scripts: opcode 39 for Player only in scripts 5, 53, 59, 62, 64; vehicle exits on these routes come from cinematic MoveTo(Player) to type-10 markers -> moveObject -> PlayerTest::teleportTo 0x304895. Forced exits removed at six sites; payphone smoke asserts two Player teleports. 123/123 Release+Debug, smoke exit 0, Continue pursuit exit 0.",
+      "follow_ups": "cinematicStartsSeated and stopSeatedPlayerBefore are hand-written per-scene tables: derive from script data (no 39(Player)/99(Player) before the scene) -> OG-180; PlayerTest::Stop for Player in three places (travel.stopObject, advancePayphone, stopSeatedPlayerBefore) -> OG-180; on-foot teleport and door-feed transition -> OG-179."
     },
     {
       "id": "OG-177",
@@ -6617,8 +6620,8 @@
         "OG-168"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "d3b5e0d",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-178",
@@ -6646,6 +6649,23 @@
       "complexity": "medium",
       "dependencies": [
         "OG-170",
+        "OG-176"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-180",
+      "description": "Derive cinematicStartsSeated / stopSeatedPlayerBefore (vulkan.cpp ~4035/4057) from script data at load (seated iff no 39(Player) before the scene; stop iff a 99(Player) precedes it), and route every Player StopObject through the one bound travel.stopObject (remove the copies in advancePayphone and stopSeatedPlayerBefore).",
+      "resources": [
+        "port/vulkan.cpp (cinematic tables)",
+        "port/city_assets.* (cinematic loader)",
+        "port/city_view.* (payphone)"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
         "OG-176"
       ],
       "blockers": [],

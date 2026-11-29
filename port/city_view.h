@@ -456,6 +456,11 @@ struct CityPlayback {
                       std::array<float, 3> position, float yaw);
     void advancePayphone(const CityOpening& opening, double deltaMs, RetailMission& mission,
                          RetailMissionHost& missionHost);
+    // A cinematic MoveTo(Player) to a non-vehicle target (placement.playerTeleport) while the
+    // player drives: PlayerTest::teleportTo 0x304895 ends the drive without an exit animation and
+    // places the player on the target. Returns false (and changes nothing) unless the player is
+    // seated; an on-foot MoveTo is rendered through the cinematic staging placements.
+    bool teleportSeatedPlayer(const CityCinematicPlacement& target, const CityTerrain& terrain);
     void spawnFightOpponent(const CityOpening& opening, const CityTerrain& terrain,
                             const CityCinematicPlacement& placement, bool attacking);
     void punchLocoOpponent(const CityOpening& opening, const CityTerrain& terrain,

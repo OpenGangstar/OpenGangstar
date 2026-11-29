@@ -786,17 +786,28 @@ void verifyStopObject()
 
     const CityScriptCommand playerStop{5, {0, 0, 0, 1, 'P'}};
     const CityScriptCommand npcStop{5, {0, 0, 0, 3, 'N', 'P', 'C'}};
-    require(decodeCityStopObject(playerStop) == "P" &&
-            decodeCityStopObject({5, {0, 0, 0, 2, 'P', 0}}) == "P",
-            "StopObject did not preserve the original string framing.");
+    require(decodeCityWaitForStop(playerStop) == "P" &&
+            decodeCityWaitForStop({5, {0, 0, 0, 2, 'P', 0}}) == "P",
+            "WaitForStop did not preserve the original string framing.");
     for (const CityScriptCommand invalid : {
             CityScriptCommand{6, playerStop.payload}, {5, {}}, {5, {0, 0, 0, 2, 'P'}},
             {5, {0, 0, 0, 0}}, {5, {0, 0, 0, 3, 'P', 0, 'Q'}},
             {5, {0, 0, 0, 1, 'P', 0}}}) {
         bool rejected = false;
+        try { decodeCityWaitForStop(invalid); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected, "WaitForStop accepted an invalid opcode or malformed object payload.");
+    }
+    // OG-176: opcode 99 is StopObject (LevelObject::Stop), not ActorGetOut (39).
+    require(decodeCityStopObject({99, {0, 0, 0, 7, 'P', 'l', 'a', 'y', 'e', 'r', 0}}) == "Player",
+            "StopObject (99) did not decode its object.");
+    for (const CityScriptCommand invalid : {
+            CityScriptCommand{39, {0, 0, 0, 7, 'P', 'l', 'a', 'y', 'e', 'r', 0}},
+            CityScriptCommand{5, {0, 0, 0, 7, 'P', 'l', 'a', 'y', 'e', 'r', 0}}, {99, {}}}) {
+        bool rejected = false;
         try { decodeCityStopObject(invalid); }
         catch (const std::runtime_error&) { rejected = true; }
-        require(rejected, "StopObject accepted an invalid opcode or malformed object payload.");
+        require(rejected, "StopObject (99) accepted ActorGetOut, WaitForStop or an empty payload.");
     }
 
     RetailScriptExecution scripts({{{5, scriptText("Player")}, {48, {}}, npcStop, {48, {}}}});
@@ -3598,11 +3609,26 @@ void verifyDoorSounds()
     playback.vehicle->speed = 500;
     PlaybackMission payphoneMission(playback, world);
     playback.advancePayphone(world, 0, payphoneMission.mission, payphoneMission);
-    require(playback.payphoneReached && playback.scriptedVehicleExit,
-            "Payphone checkpoint did not request the scripted vehicle exit.");
-    check(0, false, true, false);
-    require(!playback.vehicle->occupied && !playback.scriptedVehicleExit,
-            "Scripted exit did not dismount the player or clear the request.");
+    // OG-176: the payphone checkpoint is followed by StopObject(Player) (99, PlayerTest::Stop): the
+    // car stops and the player stays seated; there is no exit animation.
+    require(playback.payphoneReached && !playback.scriptedVehicleExit && playback.vehicle->occupied &&
+            playback.vehicle->speed == 0 && !playback.vehicle->doorAction,
+            "Payphone StopObject(Player) must stop the car without an exit.");
+    check(0, false, false, false);
+    require(playback.vehicle->occupied && !playback.vehicle->doorAction,
+            "A stopped car must keep the player seated until the cinematic's MoveTo.");
+    // The exit is the cinematic's MoveTo(marker, Player): PlayerTest::teleportTo, instantly.
+    CityCinematicPlacement seat{500, "Player", {40, 300, 0}, {0, 0, 90}, true};
+    require(!playback.teleportSeatedPlayer(seat, terrain) && playback.vehicle->occupied,
+            "A placement that is not a Player teleport (a vehicle target) took the player out.");
+    seat.playerTeleport = true;
+    playback.vehicle->speed = 300;
+    require(playback.teleportSeatedPlayer(seat, terrain) && !playback.vehicle->occupied &&
+            !playback.vehicle->doorAction && playback.vehicle->speed == 0 && !playback.scriptedVehicleExit &&
+            playback.player->position[0] == 40 && playback.player->position[1] == 300 && playback.player->yaw == 90,
+            "MoveTo(Player) did not teleport the seated player out without an exit animation.");
+    require(!playback.teleportSeatedPlayer(seat, terrain),
+            "MoveTo(Player) on foot must not act as a second vehicle exit.");
 }
 
 // OG-148: the production camera is the original CameraManager (retail_camera, CAMERA.md). These

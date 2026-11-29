@@ -279,18 +279,20 @@ mission playthroughs for discovery or verification.
   The live timeline still controls tutorial visibility. After WaitEscape, it
   displays the localized retail Mini-Map tutorial title and mission objective.
   The retail tutorial body describes touch controls and still needs adaptation.
-  ActorGetOut (99), issued for Player at the payphone checkpoint, validates
-  the named actor and dispatches an exit request through the interpreter.
-  The live opening validates that command after WaitCheckpoint and requests
-  the animated Windows vehicle exit without an input press. The Windows exit
-  waits for grounded clearance and bypasses the manual speed limit.
+  StopObject (99), issued for Player after the payphone checkpoint, is
+  LevelObject::Stop (PlayerTest::Stop): the live opening stops the car and
+  the player stays seated. It is not ActorGetOut, which is opcode 39. The
+  payphone cinematic starts with the player in the car, and its
+  MoveTo(Marker_C2M0_CAR_P, Player) after the 500 ms fade-out is the exit:
+  ScriptManager::moveObject calls PlayerTest::teleportTo, which ends the
+  drive with no exit animation (OG-176).
   The general mission interpreter still needs a live actor host.
   The payphone cinematic's four camera commands and five fades resolve from
   retail script and district assets on a separate timeline. It includes fixed
   waits, two localized dialogue cues with manual dismissal, and the priority
   sound loop's start and stop. The playback clock pauses on each dialogue cue,
   resumes on dismissal, and dispatches audio once per cue. The live scene
-  starts after the scripted exit animation and uses the retail camera, fades,
+  starts with the player seated and uses the retail camera, fades,
   portraits, captions, and audio cues. The player uses both retail staging
   markers and resumes gameplay at the final marker. Juan and Loco use retail
   meshes, staging cues, and resolved animation clips. The player performs

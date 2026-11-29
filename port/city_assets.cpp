@@ -2602,18 +2602,21 @@ std::string decodeCityWaitStolen(const CityScriptCommand& command)
     return readScriptObject(reader);
 }
 
-std::string decodeCityStopObject(const CityScriptCommand& command)
+std::string decodeCityWaitForStop(const CityScriptCommand& command)
 {
-    if (command.opcode != 5) throw std::runtime_error("Expected the retail StopObject opcode.");
-    const std::string path = "retail StopObject";
+    // Structs::WaitForStop (opcode 5, 0x33b6be): blocks until the named object stopped.
+    if (command.opcode != 5) throw std::runtime_error("Expected the retail WaitForStop opcode.");
+    const std::string path = "retail WaitForStop";
     CityDataReader reader(path, command.payload);
     return readScriptObject(reader);
 }
 
-std::string decodeCityActorGetOut(const CityScriptCommand& command)
+std::string decodeCityStopObject(const CityScriptCommand& command)
 {
-    if (command.opcode != 99) throw std::runtime_error("Expected the retail ActorGetOut opcode.");
-    const std::string path = "retail ActorGetOut";
+    // Structs::StopObject (opcode 99, 0x33a280): findObject, then LevelObject::Stop (vtable +0x70).
+    // It is not a vehicle exit; ActorGetOut is opcode 39 (0x33af0c).
+    if (command.opcode != 99) throw std::runtime_error("Expected the retail StopObject opcode.");
+    const std::string path = "retail StopObject";
     CityDataReader reader(path, command.payload);
     return readScriptObject(reader);
 }
@@ -3391,10 +3394,14 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                         payphoneName = command.string();
                         command.finish();
                         if (j + 1 >= count)
-                            throw std::runtime_error("Missing ActorGetOut after the retail payphone checkpoint.");
-                        auto exit = stream.record();
-                        if (exit.integer() != 99 || readScriptObject(exit) != "Player")
-                            throw std::runtime_error("Invalid ActorGetOut after the retail payphone checkpoint.");
+                            throw std::runtime_error("Missing StopObject after the retail payphone checkpoint.");
+                        // StopObject(Player) (opcode 99): PlayerTest::Stop 0x301a3c stops the player and
+                        // the car; it is no exit. The exit is the cinematic's MoveTo(Player), below
+                        // (ScriptManager::moveObject -> PlayerTest::teleportTo; CityCinematicPlacement).
+                        auto stop = stream.record();
+                        const auto stopOpcode = stop.integer();
+                        if (stopOpcode != 99 || decodeCityStopObject({stopOpcode, stop.remainingBytes()}) != "Player")
+                            throw std::runtime_error("Invalid StopObject after the retail payphone checkpoint.");
                         payphoneCinematicMs = readPayphoneCinematic(stream, count - j - 2);
                         return;
                     }
@@ -3946,7 +3953,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     if (command.integer() != expected) throw std::runtime_error("Missing retail Loco guard gate.");
                     auto payload = command.remainingBytes();
                     if ((expected == 87 && decodeCityWaitKilled({expected, payload}) != guard.actor) ||
-                        (expected == 99 && decodeCityActorGetOut({expected, payload}) != "Player"))
+                        (expected == 99 && decodeCityStopObject({expected, payload}) != "Player"))
                         throw std::runtime_error("Invalid retail Loco guard gate.");
                     if (expected == 57) {
                         command.integer();
@@ -5382,6 +5389,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                             placement.position = marker.position;
                             placement.rotationDegrees = marker.rotation;
                         }
+                        // ScriptManager::moveObject: s_type 3 (a vehicle) seats the player; any other
+                        // target is PlayerTest::teleportTo.
+                        placement.playerTeleport = cue.actor == "Player" &&
+                            cue.action == CityScriptActorAction::moveTo && marker.type != 3;
                     }
                     placements.push_back(std::move(placement));
                 }

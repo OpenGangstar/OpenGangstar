@@ -4051,6 +4051,43 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     };
 }
 
+// OG-176: mission cinematics that the retail scripts start with the player still seated. None
+// of them is preceded by an exit: their scripts issue StopObject(Player) (opcode 99, PlayerTest::Stop
+// 0x301a3c) or nothing, and the only exit is the scene's own MoveTo(Player) to a marker
+// (ScriptManager::moveObject -> PlayerTest::teleportTo, CityCinematicPlacement::playerTeleport),
+// applied by teleportSeatedPlayer at its time. ActorGetOut (39) occurs in none of these scripts.
+static bool cinematicStartsSeated(const CityPostFightScene::MissionCheckpoint& route, const CityMissionCinematic* scene)
+{
+    for (const auto* seated : {&route.vanHandshake,         // script 31 115-: MoveTo(Marker_C2M9P02) at 125
+                               &route.script20Interlude,    // script 20 96-: StopObject(Player), no MoveTo
+                               &route.script20Retreat,      // script 20 147-: MoveTo(Marker_C2M11P03A) at 156
+                               &route.script20Closing,      // script 20 226-229: StopObject(Player), Dialog
+                               &route.script19SecondDebrief,// script 19 85-88: StopObject(Player), Dialog
+                               &route.script36Debrief,      // script 36 147-177: StopObject(Player), no MoveTo
+                               &route.script36Closing,      // script 36 222-: MoveTo(Marker_Pedro_C3M2_03)
+                               &route.elToroInterlude,      // script 30 86-: MoveTo(Marker_C2M8P02)
+                               &route.elToroDeparture,      // script 30 121-: MoveTo(Marker_C2M8P03)
+                               &route.basketballClosing,    // script 28 52-75: no StopObject, no MoveTo
+                               &route.cooperNextClosing,    // script 27 84-: StopObject, MoveTo(Marker_C2M5P02)
+                               &route.script36Arrival,      // script 36 65-69: StopObject, MoveTo(..._C3M2_02)
+                               &route.script36Intro,        // script 36 0-11: StopObject, MoveTo(..._C3M2_01A)
+                               &route.script33Intro})       // script 33 0-5: StopObject, MoveTo(..._C3M1_01A)
+        if (scene == seated) return true;
+    return false;
+}
+
+// StopObject(Player) at the start of those scenes: PlayerTest::Stop stops the car the player sits in
+// (travel.stopObject binds the same call for the script VM).
+static void stopSeatedPlayerBefore(CityRender& city, const CityMissionCinematic* scene)
+{
+    const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
+    for (const auto* stopping : {&route.script20Interlude, &route.script20Closing, &route.script19SecondDebrief,
+                                 &route.script36Debrief, &route.cooperNextClosing, &route.script36Arrival,
+                                 &route.script36Intro, &route.script33Intro})
+        if (scene == stopping && city.playback.vehicle && city.playback.vehicle->occupied)
+            city.playback.vehicle->speed = 0;
+}
+
 void activateReturnToLc(CityRender& city)
 {
     const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
@@ -6299,6 +6336,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (cityRender->missionTitleIndex == 12) {
                     cityRender->activeMissionCinematic = &next.script36Intro;
                 } else if (cityRender->missionTitleIndex == 11) {
+                    // Script 33 runs MoveTo(Marker_Pedro_C3M1_01A, Player) (PlayerTest::teleportTo) right
+                    // after MissionStart and before it enables aLincoln_00: a player who arrived seated
+                    // leaves that car before the Lincoln replaces the production vehicle.
+                    for (const auto& cue : next.script33Intro.placements)
+                        if (cue.timeMs == 0) playback.teleportSeatedPlayer(cue, cityRender->terrain);
                     const auto& actor = bindMissionVehicle(*cityRender, "aLincoln_00",
                         cityRender->lincolnGeometry, cityRender->lincolnFootprint, next.lincolnSeated, next.lincolnClips);
                     const auto staged = cityStagedVehiclePose(next.script33Intro, actor.name, cityRender->terrain, 0);
@@ -6529,13 +6571,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto cameraTaps = touch->takeCameraTaps();
             const bool recenterCamera = touch->takeCameraRecenter();
             const auto movement = cityRender->opening.movementMs;
-            if (playback.payphoneReached && !playback.scriptedVehicleExit &&
-                !(playback.vehicle && playback.vehicle->doorAction) &&
+            // OG-176: script 17's payphone checkpoint is followed by StopObject(Player) (99, no exit),
+            // HideTutorial and the cinematic's own FadeOut, so the cinematic starts with the player
+            // seated; its MoveTo(Marker_C2M0_CAR_P, Player) is the exit (PlayerTest::teleportTo).
+            if (playback.payphoneReached && !(playback.vehicle && playback.vehicle->doorAction) &&
                 !cityRender->payphoneCinematic && !cityRender->payphoneGameplayMs)
                 cityRender->payphoneCinematic.emplace();
             const bool cinematic = cityRender->payphoneCinematic.has_value();
-            if (cinematic && cityRender->payphoneCinematic->advance(*cityRender->opening.payphone,
-                                                                   delta, pressed, playCue)) {
+            const auto payphoneBefore = cinematic ? cityRender->payphoneCinematic->elapsedMs() : 0.;
+            const bool payphoneFinished = cinematic && cityRender->payphoneCinematic->advance(
+                *cityRender->opening.payphone, delta, pressed, playCue);
+            if (cinematic) {
+                for (const auto& cue : cityRender->opening.payphone->cinematicPlacements)
+                    if (payphoneBefore <= cue.timeMs && cityRender->payphoneCinematic->elapsedMs() >= cue.timeMs)
+                        playback.teleportSeatedPlayer(cue, cityRender->terrain);
+            }
+            if (payphoneFinished) {
                 const auto& route = *cityRender->opening.payphone;
                 if (const auto* placement = cityPayphonePlacement(route, "Player", route.cinematicDurationMs);
                     placement && placement->visible) {
@@ -6637,10 +6688,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             // MissionObjective) follows StopObject(aVan_00) (opcode 99, LevelObject::Stop through
             // vtable +0x70 at 0x33a28c), which stops the van without an exit; the player stays seated.
             const bool pendingVanBriefing = pendingRoute && cityRender->pendingHummerCinematic == &pendingRoute->vanBriefing;
+            const bool pendingSeated = pendingRoute && cinematicStartsSeated(*pendingRoute, cityRender->pendingHummerCinematic);
             if (cityRender->pendingHummerCinematic && !playback.missionFailure && !playback.scriptedVehicleExit &&
                 !(playback.vehicle && (playback.vehicle->doorAction ||
                     (playback.vehicle->occupied && !pendingVanClosing && !pendingScript19Closing &&
-                     !pendingScript33Race && !pendingVanBriefing)))) {
+                     !pendingScript33Race && !pendingVanBriefing && !pendingSeated)))) {
                 bool fadeComplete = true;
                 if (const auto duration = hummerArrivalFadeDuration(*cityRender)) {
                     auto& fade = cityRender->hummerArrivalFadeMs;
@@ -6778,16 +6830,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         !cinematicPlayback.activeDialogue())
                         completeOpeningMission(*cityRender, 5, *route.brawlNextTitle);
                 }
-                if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->deliveryClosing &&
-                    playback.vehicle && playback.vehicle->occupied) {
-                    const auto placement = std::find_if(scene.placements.begin(), scene.placements.end(),
-                        [](const auto& cue) { return cue.actor == "Player" && cue.visible; });
-                    if (placement != scene.placements.end() && cinematicPlayback.elapsedMs() >= placement->timeMs) {
-                        playback.vehicle->occupied = false;
-                        playback.vehicle->doorAction.reset();
-                        playback.player = CityPlayerPose{placement->position, placement->rotationDegrees[2]};
-                    }
-                }
+                // OG-176: a MoveTo(Player) to a marker is ScriptManager::moveObject -> PlayerTest::teleportTo,
+                // which ends a drive at once. It is the vehicle exit of every cinematic that has one
+                // (the delivery closing, the van handshake, El Toro, Cooper, Script 20/33/36 scenes).
+                for (const auto& cue : scene.placements)
+                    if (before <= cue.timeMs && cinematicPlayback.elapsedMs() >= cue.timeMs)
+                        playback.teleportSeatedPlayer(cue, cityRender->terrain);
                 if (playback.vehicle && cityRender->opening.vehicleActor) {
                     const auto& actor = cityRender->opening.actors[*cityRender->opening.vehicleActor];
                     for (const auto& cue : scene.placements) {
@@ -7429,7 +7477,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                    [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &scriptWorld, playCue, &fight);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->vanProtectionScript.reset();
-                        playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
+                        // OG-176: no exit here. The handshake's own MoveTo(Marker_C2M9P02, Player)
+                        // (script 31 command 125) teleports a seated player out of the van.
                         cityRender->pendingHummerCinematic = &route.vanHandshake;
                     }
                 }
@@ -7451,9 +7500,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                    [](const auto&, int32_t) { return false; }, [] {}, [] {}, false, &travel, playCue, &mission);
                     if (script.state(0) == RetailScriptState::locked) {
                         cityRender->script20RetreatScript.reset();
-                        playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
+                        // OG-176: script 20 closes with cinematic start, StopObject(Player), Dialog and
+                        // cinematic end (commands 226-229): the player is stopped, not taken out.
                         cityRender->pendingHummerCinematic =
                             &cityRender->opening.payphone->postFight.nextCheckpoint->script20Closing;
+                        stopSeatedPlayerBefore(*cityRender, cityRender->pendingHummerCinematic);
                     }
                 }
                 if (cityRender->postBasketballEscapeScript && playback.player) {
@@ -7609,7 +7660,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 if (cityRender->pendingHummerCinematic ==
                                     &cityRender->opening.payphone->postFight.nextCheckpoint->script19SecondDebrief)
                                     cityRender->script19FightObjectiveActive = false;
-                                playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
+                                // OG-176: no exit here; the scene's own MoveTo(Player), if it has one, is
+                                // the exit (cinematicStartsSeated).
+                                stopSeatedPlayerBefore(*cityRender, cityRender->pendingHummerCinematic);
                                 if (cityRender->pendingHummerCinematic ==
                                     &cityRender->opening.payphone->postFight.nextCheckpoint->script36Closing)
                                     cityRender->hummerArrivalFadeMs = 0;
@@ -7716,14 +7769,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->hummerArrivalFadeMs = 0;
                             if (playback.vehicle) playback.vehicle->speed = 0;
                         } else if (playback.openingMissionsPaid[11]) {
-                            playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
+                            // OG-176: script 36's entrances are WaitCheckpoint, StopObject(Player) and
+                            // FadeOut; the exit is the scene's MoveTo(Marker_Pedro_C3M2_01A/_02, Player).
                             cityRender->pendingHummerCinematic = cityRender->script36Travel
                                 ? &next.script36Arrival : &next.script36Intro;
+                            stopSeatedPlayerBefore(*cityRender, cityRender->pendingHummerCinematic);
                             cityRender->script36Travel = false;
                             cityRender->hummerArrivalFadeMs = 0;
                         } else if (playback.openingMissionsPaid[10]) {
-                            playback.scriptedVehicleExit = playback.vehicle && playback.vehicle->occupied;
+                            // OG-176: script 33 opens with WaitCheckpoint, StopObject(Player), FadeOut and
+                            // MissionStart; the exit is MoveTo(Marker_Pedro_C3M1_01A, Player) after the title.
                             cityRender->pendingHummerCinematic = &next.script33Intro;
+                            stopSeatedPlayerBefore(*cityRender, cityRender->pendingHummerCinematic);
                             cityRender->hummerArrivalFadeMs = 0;
                         } else if (postLc) {
                             cityRender->missionTitleIndex = playback.openingMissionsPaid[9] ? 10 :
@@ -10573,6 +10630,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                           << " grown particles.\n" << std::flush;
                 auto& payphone = render.payphoneCinematic.emplace();
                 const auto& route = *opening.payphone;
+                // OG-176: script 17 leaves the car through the payphone cinematic's MoveTo(Marker_C2M0_CAR_P,
+                // Player) after the 500 ms FadeOut (PlayerTest::teleportTo), not through StopObject (99).
+                {
+                    const auto teleports = std::count_if(route.cinematicPlacements.begin(), route.cinematicPlacements.end(),
+                        [](const CityCinematicPlacement& cue) { return cue.playerTeleport; });
+                    const auto first = std::find_if(route.cinematicPlacements.begin(), route.cinematicPlacements.end(),
+                        [](const CityCinematicPlacement& cue) { return cue.playerTeleport; });
+                    if (teleports != 2 || first->timeMs != 500 || first->actor != "Player")
+                        throw std::runtime_error("The payphone cinematic lost its retail MoveTo(Player) exit.");
+                }
                 payphone.advance(route, route.cinematicDialogue.front().startMs, false, {});
                 if (payphone.activeDialogue() != 0 ||
                     !render.portraits.at(route.cinematicDialogue.front().portrait).descriptor ||
