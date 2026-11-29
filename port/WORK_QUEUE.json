@@ -18,7 +18,7 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-131",
+      "assignment": "OG-150",
       "status": "IN_PROGRESS",
       "baseline": "5108e02"
     },
@@ -5523,13 +5523,20 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "5108e02",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-131/OG-131-full.patch (base 5108e02)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (144/144); reconfigured; root Release+Debug 100/100, 0 warnings/errors; smoke exit0 unchanged. Fixtures numeric only (synthetic strings from shared generator).",
+        "evidence": "7893 checks vs unicorn: 1440 topmost queries, 350+103 CanHandleMouseEvent, 768 FindCharacters, 1050 world matrices, html_reader 1255 events/905 font copies/194 images; assets: 52/52 btn hits, 528 matrices, 141 text fields.",
+        "analysis": "filter_engine::run caches unfiltered rendering (original draws filtered placements unfiltered); BufferedRenderer preserves submission order; texture/glyph caches are raster storage only.",
+        "limitations": "Text layout (append_text/align_line/vertical placement) still fork's; <img>/underline parsed not drawn; glyph-filter raster path unported; no production caller of retail_menu yet; tags >512 bytes not truncated."
+      }
     },
     {
       "id": "OG-132",
@@ -6000,6 +6007,28 @@
       ],
       "blockers": [],
       "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-150",
+      "description": "Production menus and HUD text: wire RetailMenu (OG-130) over gameswf_ext (OG-131) replacing menu_runtime AS-callback approximations; draw slot-9 HUD message text via StringManager/html; port original edit_text layout (append_text, align_line, vertical placement); Shop production wiring.",
+      "resources": [
+        "port/menu_runtime.*",
+        "port/menu_swf.*",
+        "port/retail_menu.*",
+        "port/gameswf_ext.*",
+        "port/vulkan.cpp (menu/HUD text code)",
+        "port/main.cpp (menu wiring)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-130",
+        "OG-131",
+        "OG-128"
+      ],
+      "blockers": [],
+      "baseline": "b-pending",
       "status": "IN_PROGRESS"
     }
   ],

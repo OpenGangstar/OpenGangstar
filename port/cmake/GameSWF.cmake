@@ -81,6 +81,9 @@ patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_movie_def.cpp"
 
 	movie_def_impl::~movie_def_impl()]=])
 
+# Gameloft GameSWF extensions missing from the fork (OG-131, GAMESWF.md).
+include("${CMAKE_CURRENT_LIST_DIR}/gameswf/gameloft_extensions.cmake")
+
 # USE_DL_MALLOC is unset. GameSWF maps allocation to the Windows C runtime.
 set(gameswf_sources
     base/configvars.cpp
@@ -176,7 +179,8 @@ set(gameswf_sources
     gameswf/gameswf_as_classes/as_xmlsocket.cpp
 )
 list(TRANSFORM gameswf_sources PREPEND "${gameswf_SOURCE_DIR}/")
-add_library(gameswf_core STATIC ${gameswf_sources})
+add_library(gameswf_core STATIC ${gameswf_sources} "${CMAKE_CURRENT_SOURCE_DIR}/gameswf_ext.cpp")
+target_include_directories(gameswf_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(gameswf_core PUBLIC cxx_std_17)
 target_compile_definitions(gameswf_core
     PUBLIC TU_CONFIG_LINK_STATIC=1 TU_USE_SDL=0 TU_CONFIG_LINK_TO_THREAD=0
