@@ -3813,7 +3813,36 @@ void writeCityFrameDump(CityRender& city, VkExtent2D size)
 // earlier frames as long as the tick changes.
 constexpr std::array<uint32_t, 10> openingCameraBits{0xc7464100, 0xc6ff9000, 0x447a8000, 0xc74cd900, 0xc70ba300,
                                                   0x44600000, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
-constexpr uint64_t openingDrawListDigest = 0x67f044e8f04ffd83ull;
+constexpr uint64_t openingDrawListDigest = 0x51cf5fe1673f877full; // OG-144 compile stream (BATCH_GRID.md)
+
+// OG-144: the SMaterial words SMaterial::operator< compares for a production surface
+// (STransparentNodeEntry tie-break). The original compares ITexture pointers, which are
+// allocation addresses; the texture table order (0x0A000000 + 0x40 * index, the id scheme
+// of retailBatchCityStream) stands in for them.
+RetailBatchMaterial cityTransparentSortMaterial(const CitySurface& surface,
+                                                const std::map<std::string, CityTexture>& textures)
+{
+    const auto id = [&](const std::string& name) -> uint32_t {
+        if (name.empty()) return 0;
+        const auto found = textures.find(name);
+        if (found == textures.end()) return 0;
+        return 0x0A000000u + 0x40u * static_cast<uint32_t>(std::distance(textures.begin(), found));
+    };
+    RetailBatchMaterial m;
+    m.type = static_cast<uint32_t>(surface.materialMode);
+    m.texture[0] = id(surface.texture);
+    if (!surface.additionalTextures.empty()) m.texture[1] = id(surface.additionalTextures[0]);
+    if (surface.material) {
+        m.word0 = surface.material->vertexColorControl;
+        m.flags = surface.material->flags;
+        m.ambient = surface.material->ambient;
+        m.emissive = surface.material->emissive;
+        m.specular = surface.material->specular;
+        m.diffuse = surface.material->diffuse;
+        m.dirty = surface.material->dirtyFlags;
+    }
+    return m;
+}
 
 void checkOpeningStaticFrame(const CityRender& city)
 {
@@ -3908,7 +3937,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             std::chrono::steady_clock::now() - city.batchClock).count()) + 1;
         city.batchTick = std::max(city.batchTick + 1, now);
         staticFrame = &city.staticBatches->update(retailCamera, city.batchTick,
-                                                  static_cast<uint32_t>(std::clamp(spawnElapsedMs, 0u, 250u)));
+                                                  static_cast<uint32_t>(std::clamp(spawnElapsedMs, 0u, 250u)),
+                                                  city.vertices.data());
         CityRender::StaticFrameRecord record;
         record.drawListDigest = staticFrame->drawListDigest;
         record.renderableDigest = staticFrame->renderableDigest;
@@ -4143,6 +4173,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         void* mapped = nullptr;
         check(VK_CALL(vkMapMemory)(vk.device, city.geometryMemory, 0, city.indexOffset, 0, &mapped),
               "vkMapMemory (actor skinning)");
+        // OG-144: the camera-facing billboard mesh nodes posed by CityStaticBatches::update.
+        if (staticFrame)
+            for (const auto& [first, count] : staticFrame->posedVertices)
+                std::memcpy(static_cast<char*>(mapped) + size_t(first) * sizeof(CityVertex),
+                            city.vertices.data() + first, size_t(count) * sizeof(CityVertex));
         if (updateSpawns) {
             for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
                 const auto& pose = city.spawnPoses[slot];
@@ -4532,10 +4567,28 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         if (cityMaterialTransparent(surface.materialMode)) transparentSurfaces.push_back(draw);
         else emitSurface(draw);
     };
+    // OG-144: CCustomSceneManager::drawAll keeps the transparent list in registration order
+    // unless sWindowWidth (the surface width) is above 800; then it runs the original
+    // heapsort<STransparentNodeEntry> (retail_batch_grid.h, BATCH_GRID.md).
     const auto flushTransparent = [&] {
-        std::stable_sort(transparentSurfaces.begin(), transparentSurfaces.end(), [&](const auto& a, const auto& b) {
-            return cityTransparentSurfaceBefore(*a.surface, *b.surface, cameraEye);
-        });
+        if (retailDrawAllSorts(static_cast<int32_t>(size.width)) && transparentSurfaces.size() > 1) {
+            std::vector<RetailBatchMaterial> materials(transparentSurfaces.size());
+            std::vector<RetailTransparentEntry> entries;
+            entries.reserve(transparentSurfaces.size());
+            for (size_t k = 0; k < transparentSurfaces.size(); ++k) {
+                const auto& surface = *transparentSurfaces[k].surface;
+                if (!surface.node) throw std::runtime_error("Missing transparent scene-node sorting metadata.");
+                materials[k] = cityTransparentSortMaterial(surface, city.textures);
+                entries.push_back({static_cast<uint32_t>(k),
+                                   retailTransparentDistance(surface.node->origin, cameraEye, surface.node->cameraOffset),
+                                   surface.node->renderingLayer, &materials[k]});
+            }
+            retailHeapsort(entries);
+            std::vector<SurfaceDraw> sorted;
+            sorted.reserve(entries.size());
+            for (const auto& entry : entries) sorted.push_back(transparentSurfaces[entry.id]);
+            transparentSurfaces = std::move(sorted);
+        }
         for (const auto& draw : transparentSurfaces) emitSurface(draw);
         transparentSurfaces.clear();
     };
@@ -4576,6 +4629,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 else transparentSurfaces.push_back(entry);
             }
         }
+        // OG-144: the billboard mesh nodes the visibility pass returned register after the
+        // grid node (CCustomSceneManager::OnRegisterSceneNode renderable order).
+        for (const auto& draw : staticFrame->billboardDraws)
+            queueSurface(city.surfaces.at(draw.surface), cityFragment(city.surfaces.at(draw.surface), brightness));
     }
     bool drewVehicleMarker = false;
     const auto frustum = cityFrustum(camera);
@@ -7521,7 +7578,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     prepareVehicleEffects(*render, *assets, geometry);
                     render->vehicleLights = std::move(geometry.vehicleLights);
                     // OG-138: GS3DStuff::load step 4 compileBatch and the visibility octree.
-                    render->staticBatches = std::make_unique<CityStaticBatches>(city, geometry);
+                    render->staticBatches = std::make_unique<CityStaticBatches>(city, geometry,
+                        static_cast<int32_t>(info.imageExtent.width));
                     render->districtSurfaceCount = geometry.districtSurfaceCount;
                     {
                         const auto& summary = render->staticBatches->summary();

@@ -214,12 +214,70 @@ void writeComponent(std::ostream& o, const RetailBatchComponent& c, std::uint64_
     o << "[" << c.type << "," << (c.offset ? std::int64_t(blobBase + *c.offset) : -1) << "," << c.stride << "]";
 }
 
-void retail(const std::filesystem::path& root, const std::filesystem::path& dump) {
+
+// OG-144: the reconstructed world graph with construction provenance, for the
+// original-execution compile oracle (port/build/reviews/OG-144/og144_compile.py).
+std::string jsonText(const std::string& v) {
+    std::string o = "\"";
+    for (const char c : v) {
+        if (c == '"' || c == '\\') o += '\\';
+        if (static_cast<unsigned char>(c) < 0x20) { o += ' '; continue; }
+        o += c;
+    }
+    return o + "\"";
+}
+void writeScene(const std::filesystem::path& path, const CityAssets& city, const RetailVisibilityWorld& world,
+                const RetailBatchCityStream& stream) {
+    std::ofstream o(path);
+    o << "{\"districts\":[";
+    bool first = true;
+    for (const auto& d : city.districts) {
+        if (d.scene.path.empty()) continue;
+        o << (first ? "" : ",") << jsonText(d.scene.path);
+        first = false;
+    }
+    o << "],\"nodes\":[";
+    for (size_t i = 0; i < world.graph.size(); ++i) {
+        const auto& n = world.graph[i];
+        const auto& g = world.origins[i];
+        const auto& b = world.meshBindings[i];
+        o << (i ? "," : "") << "{\"t\":" << n.type << ",\"c\":[";
+        for (size_t k = 0; k < n.children.size(); ++k) o << (k ? "," : "") << n.children[k];
+        o << "],\"u\":" << jsonText(world.uids[i]) << ",\"s\":" << jsonText(g.scenePath) << ",\"k\":" << g.construct
+          << ",\"i\":" << g.index << ",\"gf\":" << g.gameFactory << ",\"v\":" << g.visible << ",\"bb\":"
+          << n.billboardProperty << ",\"p\":" << g.placed << ",\"tr\":";
+        writeFloats(o, g.translation.data(), 3);
+        o << ",\"q\":";
+        writeFloats(o, g.rotation.data(), 4);
+        if (b.mesh) {
+            o << ",\"mesh\":" << jsonText(b.mesh->name) << ",\"ms\":" << jsonText(b.scene->path)
+              << ",\"nb\":" << b.mesh->buffers.size() << ",\"nv\":" << b.mesh->positions.size() << ",\"abs\":";
+            writeFloats(o, b.absolute.data(), 16);
+        }
+        o << "}";
+    }
+    o << "],\"billboards\":[";
+    for (size_t k = 0; k < world.roots.billboardNodes.size(); ++k) o << (k ? "," : "") << world.roots.billboardNodes[k];
+    o << "],\"hidden\":[";
+    for (size_t k = 0; k < world.roots.hiddenNodes.size(); ++k) o << (k ? "," : "") << world.roots.hiddenNodes[k];
+    o << "],\"drawNodes\":[";
+    for (size_t k = 0; k < stream.draws.size(); ++k)
+        o << (k ? "," : "") << "[" << stream.nodeGraph[stream.draws[k].node] << "," << stream.draws[k].buffer << "]";
+    o << "],\"textures\":[";
+    for (size_t k = 0; k < stream.textures.size(); ++k) o << (k ? "," : "") << jsonText(stream.textures[k]);
+    o << "],\"registered\":[";
+    for (size_t k = 0; k < stream.registeredNodes.size(); ++k) o << (k ? "," : "") << stream.registeredNodes[k];
+    o << "]}";
+}
+
+void retail(const std::filesystem::path& root, const std::filesystem::path& dump,
+            const std::filesystem::path& scene, std::int32_t width) {
     ResourceFileSystem files(root);
     const auto city = loadCityAssets(files);
     const auto world = retailVisibilityCityWorld(city);
-    const auto stream = retailBatchCityStream(city, world);
+    const auto stream = retailBatchCityStream(city, world, width);
     RetailBatchGrid grid(stream.draws);
+    if (!scene.empty()) writeScene(scene, city, world, stream);
     std::uint32_t segments = 0, vertices = 0, indices = 0, undefinedBytes = 0;
     for (const auto& b : grid.batches()) {
         segments += b.endSegment - b.firstSegment;
@@ -386,8 +444,22 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
               << checked << "/" << list.size() << "\n";
     if (out.is_open()) return;
     require(construction == originalConstructionFixture, "original-execution batch construction fixture");
+    // OG-144: sWindowWidth > 800 heapsorts drawAll's lists. The original compile traversal
+    // with ITexture objects placed at the native texture ids (og144_compile.py, OG144_TEXIDS)
+    // produced this stream; its batch construction digest is fixed here.
+    if (width == 480) {
+        const auto sorted = retailBatchCityStream(city, world, 854);
+        RetailBatchGrid sortedGrid(sorted.draws);
+        require(sorted.draws.size() == 1354 && sortedGrid.batches().size() == 110 &&
+                    sortedGrid.opaqueBatchCount() == 81 && constructionDigest(sortedGrid) == 0x32c184729e353000ull,
+                "sorted (sWindowWidth 854) compile stream");
+        std::cout << "Sorted compile (sWindowWidth 854): " << sortedGrid.batches().size() << " batches ("
+                  << sortedGrid.opaqueBatchCount() << " opaque)\n";
+    }
     require(checked == list.size(), "all original frame fixtures checked");
-    require(grid.batches().size() == 730 && grid.opaqueBatchCount() == 716 && stream.draws.size() == 2468,
+    require(grid.batches().size() == 715 && grid.opaqueBatchCount() == 701 && stream.draws.size() == 1354 &&
+                stream.registeredNodes.size() == 969 && stream.filteredGraphNodes.size() == 414 &&
+                stream.billboardMeshNodes.size() == 801,
             "retail batch counts");
 }
 
@@ -397,12 +469,15 @@ int wmain(int argc, wchar_t** argv) {
     try {
         synthetic();
         std::cout << "Synthetic batch-grid checks passed.\n";
-        std::filesystem::path assets, dump;
+        std::filesystem::path assets, dump, scene;
+        std::int32_t width = 480; // sWindowWidth at load step 4 (the production reference surface)
         for (int i = 1; i + 1 < argc; ++i) {
             if (std::wstring(argv[i]) == L"--assets") assets = argv[i + 1];
             if (std::wstring(argv[i]) == L"--dump") dump = argv[i + 1];
+            if (std::wstring(argv[i]) == L"--scene") scene = argv[i + 1];
+            if (std::wstring(argv[i]) == L"--width") width = std::stoi(argv[i + 1]);
         }
-        if (!assets.empty()) retail(assets, dump);
+        if (!assets.empty()) retail(assets, dump, scene, width);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << "\n";

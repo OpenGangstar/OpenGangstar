@@ -558,7 +558,8 @@ struct RetailVisibilityCamera;
 struct RetailVisibilityFrame;
 class CityStaticBatches {
 public:
-    CityStaticBatches(const CityAssets& city, CityDrawData& draw);
+    // windowWidth: sWindowWidth at load step 4 (the surface width; drawAll sorts above 800).
+    CityStaticBatches(const CityAssets& city, CityDrawData& draw, int32_t windowWidth = 480);
     ~CityStaticBatches();
     CityStaticBatches(const CityStaticBatches&) = delete;
     CityStaticBatches& operator=(const CityStaticBatches&) = delete;
@@ -580,6 +581,7 @@ public:
         size_t batches = 0, opaqueBatches = 0, segments = 0, vertices = 0, droppedDraws = 0;
         size_t billboardRoots = 0, customBillboards = 0, octreeNodes = 0;
         size_t reflectionBatches = 0, missingSecondCoordinates = 0;
+        size_t billboardMeshNodes = 0, billboardSurfaces = 0, billboardVertices = 0;
     };
     const Summary& summary() const;
 
@@ -589,11 +591,22 @@ public:
         uint64_t drawListDigest = 0;                        // retailBatchFrameDigest(*batches)
         uint64_t renderableDigest = 0;
         size_t animatedBillboards = 0;                      // visible CustomBillboardSceneNode::OnAnimate calls
+        // OG-144: billboard subtrees are not compiled (BATCH_GRID.md); the visibility pass
+        // returns them as renderables and their mesh nodes register after the batch grid
+        // node. One entry per registered mesh buffer, registration order; `transparent`
+        // entries join the transparent list.
+        struct BillboardDraw { size_t surface; bool transparent; };
+        std::vector<BillboardDraw> billboardDraws;
+        // Vertex ranges [first, first + count) rewritten this frame (camera-facing pose).
+        std::vector<std::pair<uint32_t, uint32_t>> posedVertices;
     };
     // One original frame: updateVisibility(camera frustum box, elapsedMs), the billboard
-    // OnAnimate calls, then the batch grid's OnRegisterSceneNode/render with `tick`
-    // (os::Timer::TickCount; must differ between frames).
-    const Frame& update(const RetailVisibilityCamera& camera, uint32_t tick, uint32_t elapsedMs);
+    // OnAnimate calls (camera-facing rotation and the absolute updates below them), then
+    // the batch grid's OnRegisterSceneNode/render with `tick` (os::Timer::TickCount; must
+    // differ between frames), then the registered billboard mesh nodes. `vertices` is the
+    // CityDrawData vertex array the billboard ranges live in (posed in place).
+    const Frame& update(const RetailVisibilityCamera& camera, uint32_t tick, uint32_t elapsedMs,
+                        CityVertex* vertices = nullptr);
 
 private:
     struct State;

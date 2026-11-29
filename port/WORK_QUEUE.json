@@ -18,7 +18,7 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-144",
+      "assignment": "OG-148",
       "status": "IN_PROGRESS",
       "baseline": "12b68b6"
     },
@@ -5871,7 +5871,13 @@
       ],
       "blockers": [],
       "baseline": "12b68b6",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-144/OG-144.patch (base 12b68b6)",
+        "review": "Orchestrator 2026-11-30: compare_frame_10 inspected (palms camera-facing); clean apply; root Release+Debug 90/90, 0 warnings/errors; smoke exit0, opening draw list matches original oracle (digest 0x51cf5fe1673f877f, 16 batch draws).",
+        "findings": "Original compile stream (real collectAllNodes/drawAll over real constructed scene objects) = 1354 drawMeshBuffer calls; billboard roots hidden at compile so 0 of 801 compiled -- billboards dynamic and camera-facing (OG-138 edge-on palms were a port error, fixed); name filter uses mesh database path (414 filtered); pass from isTransparent of CMaterial::get type; dirty bit +0x58|=2; absent tex1 type 6, absent color type 1. 715 batches/701 opaque re-verified 0 mismatches. 15-surface gap explained. drawAll sorts only above 800 px width (heapsort ported; texture-address order replaced by texture-table order).",
+        "limitations": "Root cached-box isCulled before OnAnimate not modelled; lights; pre-step-4 game-object nodes; graph shape still OG-118 reconstruction; sorted path order uses texture-table stand-in for heap addresses."
+      }
     },
     {
       "id": "OG-145",
@@ -5944,11 +5950,9 @@
         "OG-126",
         "OG-144"
       ],
-      "blockers": [
-        "city_view.* held by OG-144 until it merges."
-      ],
+      "blockers": [],
       "baseline": null,
-      "status": "BLOCKED"
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

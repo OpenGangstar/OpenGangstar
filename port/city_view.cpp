@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <charconv>
 #include <limits>
 #include <set>
@@ -3435,16 +3436,33 @@ struct CityStaticBatches::State {
     CityVisibilityHost host;
     std::unique_ptr<RetailVisibilityOctTree> tree;
     std::unique_ptr<RetailVisibilityPass> pass;
-    struct Billboard { uint32_t node; RetailCustomBillboard state; };
+    struct Billboard { uint32_t node; RetailCustomBillboard state; RetailSceneQuaternion rotation{0, 0, 0, 1}; };
     std::vector<Billboard> billboards;
+    std::vector<int32_t> billboardOf;          // graph node -> index into billboards (roots), -1
+    // OG-144: one record per drawable billboard mesh node (not 'emty': render() filters those).
+    struct BillboardMesh {
+        uint32_t node = 0;
+        std::shared_ptr<const CityMesh> mesh;  // owned copy: the CityAssets need not outlive the batches
+        uint32_t firstVertex = 0;
+        size_t firstSurface = 0, surfaceCount = 0;
+        std::shared_ptr<CitySurfaceNode> renderNode;
+        std::vector<bool> transparent;         // per surface: cityMaterialTransparent(mode)
+    };
+    std::vector<BillboardMesh> billboardMeshes;
+    std::vector<int32_t> billboardMeshOf;      // graph node -> index into billboardMeshes, -1
+    std::vector<uint32_t> billboardRootOf;     // graph node -> its billboard root (subtree nodes)
+    std::vector<RetailSceneMatrix> absolute;   // per graph node: current AbsoluteTransformation
+    std::vector<RetailVisibilityWorld::NodeOrigin> origins;
+    std::vector<RetailVisibilityGraphNode> graph;
     Frame frame;
 };
 
-CityStaticBatches::CityStaticBatches(const CityAssets& city, CityDrawData& draw) : state(std::make_unique<State>())
+CityStaticBatches::CityStaticBatches(const CityAssets& city, CityDrawData& draw, int32_t windowWidth)
+    : state(std::make_unique<State>())
 {
     auto& s = *state;
     const auto world = retailVisibilityCityWorld(city);
-    const auto stream = retailBatchCityStream(city, world);
+    const auto stream = retailBatchCityStream(city, world, windowWidth);
     s.grid = std::make_unique<RetailBatchGrid>(stream.draws);
     const auto& grid = *s.grid;
     auto& summary = s.summary;
@@ -3550,9 +3568,79 @@ CityStaticBatches::CityStaticBatches(const CityAssets& city, CityDrawData& draw)
     s.pass = std::make_unique<RetailVisibilityPass>(*s.tree);
     summary.octreeNodes = static_cast<size_t>(s.tree->nodeCount());
     summary.billboardRoots = world.billboardRoots.size();
+    s.billboardOf.assign(world.graph.size(), -1);
     for (const auto& root : world.billboardRoots)
-        if (root.customBillboard) s.billboards.push_back({root.node, RetailCustomBillboard{}});
+        if (root.customBillboard) {
+            s.billboardOf[root.node] = static_cast<int32_t>(s.billboards.size());
+            s.billboards.push_back({root.node, RetailCustomBillboard{}});
+        }
     summary.customBillboards = s.billboards.size();
+
+    // OG-144: billboard subtrees stay attached and dynamic. Each drawable mesh node gets its
+    // own surfaces and a vertex range holding the mesh-local vertices; update() poses them
+    // with the node's current AbsoluteTransformation (the camera-facing root rotation).
+    s.origins = world.origins;
+    s.graph = world.graph;
+    s.absolute.assign(world.graph.size(), retailSceneIdentity);
+    for (size_t i = 0; i < world.graph.size(); ++i)
+        if (world.meshBindings[i].mesh) s.absolute[i] = world.meshBindings[i].absolute;
+    for (const auto& root : world.billboardRoots) s.absolute[root.node] = root.absolute;
+    s.billboardMeshOf.assign(world.graph.size(), -1);
+    s.billboardRootOf.assign(world.graph.size(), UINT32_MAX);
+    std::function<void(uint32_t, uint32_t)> collect = [&](uint32_t node, uint32_t root) {
+        s.billboardRootOf[node] = root;
+        const auto& binding = world.meshBindings[node];
+        if (binding.mesh && world.graph[node].type != retailSceneEmptyType) {
+            const auto& mesh = *binding.mesh;
+            State::BillboardMesh record;
+            record.node = node;
+            if (!mesh.rawBoundsCm) throw std::runtime_error("Billboard mesh without its SMesh box.");
+            record.mesh = std::make_shared<const CityMesh>(mesh);
+            record.firstVertex = static_cast<uint32_t>(draw.vertices.size());
+            record.firstSurface = draw.surfaces.size();
+            record.renderNode = std::make_shared<CitySurfaceNode>(
+                CitySurfaceNode{{binding.absolute[12], binding.absolute[13], binding.absolute[14]}});
+            for (size_t i = 0; i < mesh.positions.size(); ++i) {
+                CityVertex vertex{mesh.positions[i], mesh.texCoords.empty() ? std::array<float, 2>{} : mesh.texCoords[i]};
+                if (!mesh.colors.empty()) vertex.color = mesh.colors[i];
+                if (!mesh.auxiliaryTexCoords.empty()) vertex.auxiliaryUv = mesh.auxiliaryTexCoords[i];
+                if (!mesh.normals.empty()) {
+                    vertex.normal = mesh.normals[i];
+                    setReflectionNormal(vertex, mesh.normals[i], mesh.floatNormals ? 1.f : 0.f);
+                }
+                draw.vertices.push_back(vertex);
+            }
+            for (size_t i = 0; i < mesh.buffers.size(); ++i) {
+                const auto material = resolveCityMaterial(city, *binding.scene, *binding.scene, *binding.geometry, mesh, i);
+                const auto mode = citySurfaceMaterialMode(material, true);
+                if (!cityMaterialModeSupported(mode))
+                    throw std::runtime_error("Unsupported billboard material mode " +
+                                             std::to_string(static_cast<uint32_t>(mode)));
+                const bool alphaTest = mode == CityMaterialMode::alphaReference;
+                CitySurface surface{static_cast<uint32_t>(draw.indices.size()),
+                                    static_cast<uint32_t>(mesh.buffers[i].indices.size()), material.texture,
+                                    {1, 1, 1, alphaTest ? 0.5f : 0.f}, 0, UINT32_MAX, false};
+                surface.materialMode = mode;
+                surface.material = material.state;
+                surface.primaryStreamPresent = !mesh.colors.empty();
+                surface.node = record.renderNode;
+                surface.additionalTextures = material.additionalTextures;
+                surface.textureTransforms = material.textureTransforms;
+                record.transparent.push_back(cityMaterialTransparent(mode));
+                for (const auto index : mesh.buffers[i].indices) draw.indices.push_back(record.firstVertex + index);
+                draw.surfaces.push_back(std::move(surface));
+            }
+            record.surfaceCount = draw.surfaces.size() - record.firstSurface;
+            summary.billboardVertices += mesh.positions.size();
+            summary.billboardSurfaces += record.surfaceCount;
+            s.billboardMeshOf[node] = static_cast<int32_t>(s.billboardMeshes.size());
+            s.billboardMeshes.push_back(std::move(record));
+        }
+        for (const auto child : world.graph[node].children) collect(child, root);
+    };
+    for (const auto root : world.roots.billboardNodes) collect(root, root);
+    summary.billboardMeshNodes = s.billboardMeshes.size();
+    s.endSurface = draw.surfaces.size();
 }
 
 CityStaticBatches::~CityStaticBatches() = default;
@@ -3564,7 +3652,7 @@ uint32_t CityStaticBatches::indexCapacity() const { return state->indexCapacity;
 const CityStaticBatches::Summary& CityStaticBatches::summary() const { return state->summary; }
 
 const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibilityCamera& camera, uint32_t tick,
-                                                          uint32_t elapsedMs)
+                                                          uint32_t elapsedMs, CityVertex* vertices)
 {
     auto& s = *state;
     const auto frustum = retailVisibilityFrustum(camera);
@@ -3580,7 +3668,25 @@ const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibility
         input.time = tick;
         input.cameraPosition = camera.position;
         input.cameraTarget = camera.target;
-        animated += billboard.state.onAnimate(input).ran;
+        const auto result = billboard.state.onAnimate(input);
+        animated += result.ran;
+        if (!result.ran) continue;
+        // setRotation, then CRootSceneNode::OnAnimate: updateAbsolutePosition of the root
+        // (a scene-root child since BuildRootNodes) and of every node below it, preorder.
+        billboard.rotation = result.rotation;
+        CityNode trs{};
+        const auto& origin = s.origins[billboard.node];
+        trs.translation = origin.translation;
+        trs.rotation = result.rotation;
+        trs.scale = origin.scale;
+        s.absolute[billboard.node] = retailSceneRelative(trs);
+        std::function<void(uint32_t)> place = [&](uint32_t node) {
+            for (const auto child : s.graph[node].children) {
+                s.absolute[child] = retailSceneMultiply(s.absolute[node], s.origins[child].relative);
+                place(child);
+            }
+        };
+        place(billboard.node);
     }
     const auto& batches = s.grid->frame(frustum, tick);
     s.frame.batches = &batches;
@@ -3588,5 +3694,37 @@ const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibility
     s.frame.drawListDigest = retailBatchFrameDigest(batches);
     s.frame.renderableDigest = cityRenderableDigest(visibility.renderables);
     s.frame.animatedBillboards = animated;
+    // OnRegisterSceneNode of the renderables after the grid node: every billboard mesh node
+    // the pass returned (it set them visible) registers each buffer unless isCulled
+    // (EAC_FRUSTUM_BOX: SViewFrustum::intersects with the transformed mesh box).
+    s.frame.billboardDraws.clear();
+    s.frame.posedVertices.clear();
+    for (const auto& entry : visibility.renderables) {
+        if (!entry || *entry >= s.billboardMeshOf.size() || s.billboardMeshOf[*entry] < 0) continue;
+        auto& record = s.billboardMeshes[static_cast<size_t>(s.billboardMeshOf[*entry])];
+        const auto& A = s.absolute[record.node];
+        if (!record.mesh->rawBoundsCm) throw std::runtime_error("Billboard mesh without its SMesh box.");
+        const auto box = retailSceneTransformBoxEx(A, *record.mesh->rawBoundsCm);
+        if (!retailBatchFrustumIntersects(frustum, {box[0], box[1]})) continue;
+        if (vertices) {
+            const auto transform = affine(A);
+            const auto normals = normalTransform(transform);
+            for (size_t i = 0; i < record.mesh->positions.size(); ++i) {
+                auto& v = vertices[record.firstVertex + i];
+                v.position = point(transform, record.mesh->positions[i]);
+                if (!record.mesh->normals.empty()) {
+                    v.normal = direction(normals, record.mesh->normals[i]);
+                    setReflectionNormal(v, direction(transform, record.mesh->normals[i]),
+                                        record.mesh->floatNormals ? 1.f : 0.f);
+                }
+            }
+            s.frame.posedVertices.push_back({record.firstVertex, static_cast<uint32_t>(record.mesh->positions.size())});
+        }
+        record.renderNode->origin = {A[12], A[13], A[14]};
+        for (size_t k = 0; k < record.surfaceCount; ++k) {
+            const auto surface = record.firstSurface + k;
+            s.frame.billboardDraws.push_back({surface, record.transparent[k]});
+        }
+    }
     return s.frame;
 }

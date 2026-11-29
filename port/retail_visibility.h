@@ -297,6 +297,23 @@ struct RetailVisibilityWorld {
         RetailSceneMatrix absolute{};
     };
     std::vector<BillboardRoot> billboardRoots;
+    // OG-144: per graph node, where the node came from, for the original-execution
+    // compile oracle (BATCH_GRID.md). Read-only extra output; nothing native reads it.
+    struct NodeOrigin {
+        std::string scenePath;  // database whose constructScene created the node ("" for the city node)
+        int construct = -1;     // constructScene ordinal (district scenes and xref libraries)
+        int index = -1;         // creation order inside that construction (preorder of the fresh subtree)
+        bool gameFactory = false;
+        bool visible = true;    // IsVisible before load step 4 (AddXRef, LOD and CreateStaticBodies)
+        bool placed = false;    // AddXRef/LOD setPosition+setRotation replaced the SNode TRS
+        // The TRS behind `relative` (SNode values, or the AddXRef/LOD placement; an xref root
+        // keeps scale 1 because AddXRef copies only position and rotation).
+        std::array<float, 3> translation{};
+        std::array<float, 4> rotation{0, 0, 0, 1};
+        std::array<float, 3> scale{1, 1, 1};
+        RetailSceneMatrix relative = retailSceneIdentity;
+    };
+    std::vector<NodeOrigin> origins;
     // Counts of nodes whose bounds/flags rest on a documented, unproven rule.
     struct Assumptions {
         int billboardNodeBounds = 0;   // always 0 since OG-139 executed the billboard box

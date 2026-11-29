@@ -195,6 +195,125 @@ bool retailBatchMaterialMatches(RetailBatchMaterial& a, RetailBatchMaterial& b) 
 std::uint32_t retailBatchRendererMask(std::uint32_t type) { return renderer(type).mask; }
 bool retailBatchRendererTransparent(std::uint32_t type) { return renderer(type).transparent; }
 
+// ---------------------------------------------------------------------------
+// OG-144: drawAll render-list sorts.
+bool retailDrawAllSorts(std::int32_t windowWidth) { return windowWidth > retailDrawAllSortMinimumWidth; }
+
+namespace {
+bool matrixDiffers(std::optional<RetailBatchMatrix>& a, std::optional<RetailBatchMatrix>& b) {
+    // operator!= 0x20ea46: equal when the pointers are equal or either is NULL, or when both
+    // carry definitelyIdentity (+0x40); otherwise the 16 floats with fcmpeq.
+    if (!a || !b) return false;
+    if (a->identity && b->identity) return false;
+    for (int i = 0; i < 16; ++i)
+        if (!(a->m[i] == b->m[i])) return true;
+    return false;
+}
+std::array<std::uint32_t, 12> wordsFrom28(const RetailBatchMaterial& m) {
+    return {m.flags, m.word2c, m.ambient, m.emissive, m.specular, m.word3c, m.word40,
+            m.words44[0], m.words44[1], m.words44[2], m.words44[3], m.diffuse};
+}
+} // namespace
+
+bool retailBatchMaterialNotEqual(RetailBatchMaterial& a, RetailBatchMaterial& b) {
+    // SMaterial::operator!= 0x20e969.
+    retailBatchUpdateHash(a);
+    retailBatchUpdateHash(b);
+    if (a.word0 != b.word0 || a.type != b.type || a.ambient != b.ambient || a.diffuse != b.diffuse ||
+        a.emissive != b.emissive || a.specular != b.specular)
+        return true;
+    if (!fcmpeq(a.word3c, b.word3c) || !fcmpeq(a.word40, b.word40)) return true;
+    if (a.flags != b.flags || a.word2c != b.word2c) return true;
+    for (int i = 0; i < 4; ++i)
+        if (!fcmpeq(a.words44[i], b.words44[i])) return true;
+    for (int i = 0; i < 4; ++i) {
+        if (a.texture[i] != b.texture[i]) return true;
+        if (matrixDiffers(a.textureMatrix[i], b.textureMatrix[i])) return true;
+    }
+    return false;
+}
+
+bool retailBatchMaterialLess(RetailBatchMaterial& a, RetailBatchMaterial& b) {
+    // SMaterial::operator< 0x29ef81.
+    retailBatchUpdateHash(a);
+    retailBatchUpdateHash(b);
+    const auto signedLess = [](std::uint32_t x, std::uint32_t y, bool& decided) {
+        const auto d = static_cast<std::int32_t>(x - y);
+        decided = d != 0;
+        return d < 0;
+    };
+    bool decided = false;
+    bool less = signedLess(a.word0, b.word0, decided);
+    if (decided) return less;
+    less = signedLess((a.type << 4) | (a.flags & 0x1f), (b.type << 4) | (b.flags & 0x1f), decided);
+    if (decided) return less;
+    for (int i = 0; i < 4; ++i)
+        if (a.texture[i] < b.texture[i]) return true;   // only "below" decides
+    const auto wa = wordsFrom28(a), wb = wordsFrom28(b);
+    std::array<std::uint8_t, 0x30> ba{}, bb{};
+    std::memcpy(ba.data(), wa.data(), 0x30);
+    std::memcpy(bb.data(), wb.data(), 0x30);
+    const std::size_t n = (a.flags & 4) ? 0x2c : 0x30;
+    // memcmp(+0x28, +0x28, n): 0x30 bytes end at +0x58 (the diffuse word is the last one).
+    return std::memcmp(ba.data(), bb.data(), n) < 0;
+}
+
+float retailTransparentDistance(const RetailBatchVector& p, const RetailBatchVector& c, float cameraOffset) {
+    // STransparentNodeEntry ctor 0x217331 (float32 operations in the original order).
+    const float dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2];
+    const float xy = dx * dx + dy * dy;
+    const float xyz = xy + dz * dz;
+    return xyz + cameraOffset;
+}
+
+bool retailTransparentEntryLess(const RetailTransparentEntry& a, const RetailTransparentEntry& b) {
+    // STransparentNodeEntry::operator< 0x29f005.
+    if (a.layer > b.layer) return true;
+    if (a.layer != b.layer) return false;
+    if (a.distance > b.distance) return true;
+    if (!a.material || !b.material) return false;
+    if (!(a.distance == b.distance)) return false;
+    return retailBatchMaterialLess(*a.material, *b.material);
+}
+
+bool retailSolidEntryLess(const RetailSolidEntry& a, const RetailSolidEntry& b) {
+    // SDefaultNodeEntry::operator< 0x29f205.
+    if (!a.material || !b.material) return false;
+    if (retailBatchMaterialNotEqual(*b.material, *a.material)) return retailBatchMaterialLess(*a.material, *b.material);
+    return a.renderVertexCount < b.renderVertexCount;
+}
+
+namespace {
+template <class T, class Less> void heapsink(T* array, int element, int max, Less less) {
+    // irr::core::heapsink: 1-based virtual array.
+    while ((element << 1) < max) {
+        int j = element << 1;
+        if (j + 1 < max && less(array[j], array[j + 1])) j = j + 1;
+        if (less(array[element], array[j])) {
+            std::swap(array[j], array[element]);
+            element = j;
+        } else {
+            return;
+        }
+    }
+}
+template <class T, class Less> void heapsortAll(std::vector<T>& v, Less less) {
+    // irr::core::heapsort 0x29f149 / 0x29f32d.
+    const int size = static_cast<int>(v.size());
+    if (size - 1 < 0) return;
+    T* virtualArray = v.data() - 1;
+    const int virtualSize = size + 2;
+    for (int i = (size - 1) / 2; i >= 0; --i) heapsink(virtualArray, i + 1, virtualSize - 1, less);
+    for (int i = size - 1; i >= 0; --i) {
+        std::swap(v[0], v[i]);
+        heapsink(virtualArray, 1, i + 1, less);
+    }
+}
+} // namespace
+
+void retailHeapsort(std::vector<RetailTransparentEntry>& v) { heapsortAll(v, retailTransparentEntryLess); }
+void retailHeapsort(std::vector<RetailSolidEntry>& v) { heapsortAll(v, retailSolidEntryLess); }
+
 bool retailBatchFrustumPlanes(const std::array<std::array<float, 4>, 6>& planes, const RetailBatchBox& box) {
     for (const auto& p : planes) {
         const float px = p[0] >= 0.f ? box.minimum[0] : box.maximum[0];
@@ -944,7 +1063,8 @@ static CityMaterialMode placedCityMaterialType(const CityMaterial& material) {
     return material.mode;
 }
 
-RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const RetailVisibilityWorld& world) {
+RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const RetailVisibilityWorld& world,
+                                            std::int32_t windowWidth) {
     RetailBatchCityStream out;
     std::map<std::string, std::uint32_t> textureIds;
     const auto texture = [&](const std::string& name) -> std::uint32_t {
@@ -956,63 +1076,55 @@ RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const Retail
         textureIds.emplace(name, id);
         return id;
     };
-    // collectAllNodes 0x219535 from the scene root: the city subtree in preorder, then
-    // (after the lights, which draw nothing) the billboard roots BuildRootNodes moved
-    // under the scene root, each with its subtree.
+    // collectAllNodes 0x219535 from the scene root: the city subtree in preorder, then the
+    // billboard roots BuildRootNodes moved under the scene root. Billboard roots are hidden
+    // at compile time and ISceneNode+0x12c (tested by OnRegisterSceneNode) is hierarchical,
+    // so nothing below a billboard root registers.
     std::vector<bool> billboardRoot(world.graph.size(), false);
     for (const auto b : world.roots.billboardNodes) billboardRoot[b] = true;
-    std::vector<bool> hidden(world.graph.size(), false);
     std::vector<std::uint32_t> order;
-    std::function<void(std::uint32_t, bool)> walk = [&](std::uint32_t node, bool top) {
-        if (!top && billboardRoot[node]) return;
-        order.push_back(node);
-        for (const auto child : world.graph[node].children) walk(child, false);
+    std::function<void(std::uint32_t, bool)> walk = [&](std::uint32_t node, bool billboard) {
+        if (billboardRoot[node]) billboard = true;
+        if (billboard) {
+            if (world.meshBindings.at(node).mesh) out.billboardMeshNodes.push_back(node);
+        } else {
+            order.push_back(node);
+        }
+        for (const auto child : world.graph[node].children) walk(child, billboard);
     };
-    walk(world.cityRoot, true);
-    const std::size_t cityCount = order.size();
-    for (const auto b : world.roots.billboardNodes) walk(b, true);
-    // SetVisibility(city, true) runs after BuildRootNodes; nodes hidden by BuildRootNodes
-    // inside moved billboard subtrees stay hidden.
-    for (const auto h : world.roots.hiddenNodes) hidden[h] = true;
-    struct Pending { std::uint32_t node, buffer; bool transparent; };
+    walk(world.cityRoot, false);
+    constexpr std::uint32_t emptyType = 0x79746d65; // 'emty'
+    struct Pending { std::uint32_t node, buffer; };
     std::vector<Pending> solid, transparent;
-    std::vector<std::uint32_t> drawNode;
-    for (std::size_t k = 0; k < order.size(); ++k) {
-        const auto node = order[k];
+    for (const auto node : order) {
         const auto& binding = world.meshBindings.at(node);
         if (!binding.mesh) continue;
-        if (k >= cityCount && hidden[node]) continue;
+        if (world.graph[node].type == emptyType) {
+            // CColladaMeshSceneNode::getType 0x2a27b1: 'emty' when the database path contains a
+            // render() filter string; collectAllNodes does not collect it.
+            out.filteredGraphNodes.push_back(node);
+            out.filteredNodes += static_cast<std::uint32_t>(binding.mesh->buffers.size());
+            continue;
+        }
         for (std::uint32_t i = 0; i < binding.mesh->buffers.size(); ++i) {
             const auto material = resolveCityMaterial(city, *binding.scene, *binding.scene, *binding.geometry,
                                                       *binding.mesh, i);
-            (cityMaterialTransparent(placedCityMaterialType(material)) ? transparent : solid).push_back({node, i, false});
+            (cityMaterialTransparent(placedCityMaterialType(material)) ? transparent : solid).push_back({node, i});
         }
         if (!binding.mesh->buffers.empty()) out.registeredNodes.push_back(node);
     }
-    const std::array<const char*, 5> filters{"car_light", "light_park", "light_street", "stage_light", "sign"};
-    std::map<std::uint32_t, std::uint32_t> nodeIds;
+    std::vector<RetailBatchCompileDraw> solidDraws, transparentDraws;
+    std::vector<std::int32_t> solidVertexCounts; // getRenderVertexCount: the mesh vertex count
     for (const auto* list : {&solid, &transparent})
         for (const auto& entry : *list) {
             const auto& binding = world.meshBindings[entry.node];
             const auto& mesh = *binding.mesh;
-            bool filtered = false;
-            for (const auto* f : filters)
-                if (mesh.name.find(f) != std::string::npos) filtered = true;
-            if (filtered) {
-                ++out.filteredNodes;
-                if (std::find(out.filteredGraphNodes.begin(), out.filteredGraphNodes.end(), entry.node) ==
-                    out.filteredGraphNodes.end())
-                    out.filteredGraphNodes.push_back(entry.node);
-                continue;
-            }
             if (!mesh.raw) throw std::runtime_error("City mesh without raw streams " + mesh.name);
             const auto& raw = *mesh.raw;
             const auto material = resolveCityMaterial(city, *binding.scene, *binding.scene, *binding.geometry, mesh,
                                                       entry.buffer);
             RetailBatchCompileDraw draw;
-            const auto id = nodeIds.emplace(entry.node, static_cast<std::uint32_t>(out.nodeNames.size()));
-            if (id.second) out.nodeNames.push_back(world.uids[entry.node]);
-            draw.node = id.first->second;
+            draw.node = entry.node; // graph index until the node ids are assigned below
             draw.buffer = entry.buffer;
             for (int i = 0; i < 16; ++i) draw.world.m[i] = binding.absolute[i];
             draw.world.identity = false;
@@ -1025,13 +1137,16 @@ RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const Retail
             m.specular = material.state.specular;
             m.diffuse = material.state.diffuse;
             m.dirty = material.state.dirtyFlags;
-            // GS3DStuff::SetMaterialTypeCondition 0x2dc41d (MATERIAL_MODES.md), applied by loadCityPart
-            // and AddXRef before compileBatch: a changed type is stored and dirties hash mask bit 1.
+            // GS3DStuff::SetMaterialTypeCondition 0x2dc41d (MATERIAL_MODES.md), applied by loadCityPart,
+            // AddXRef and load step 4 before compileBatch: a changed type is stored and dirties bit 0.
             if (const auto placed = static_cast<std::uint32_t>(placedCityMaterialType(material)); placed != m.type) {
                 m.type = placed;
                 m.dirty |= 1;
             }
             m.texture[0] = texture(material.texture);
+            // CMaterial::get 0x2a2625: the first get() copies the effect's layer-0 texture into
+            // the SMaterial and ORs dirty bit 1 (original execution: every textured material).
+            if (m.texture[0]) m.dirty |= 2;
             for (std::size_t t = 0; t < material.additionalTextures.size() && t + 1 < 4; ++t)
                 m.texture[t + 1] = texture(material.additionalTextures[t]);
             for (int t = 0; t < 2; ++t) {
@@ -1047,27 +1162,66 @@ RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const Retail
             ++out.assumptions.materialFromCityMaterial;
             auto& v = draw.vertices;
             v.bytes = std::shared_ptr<const std::vector<std::uint8_t>>(std::shared_ptr<void>(), &binding.scene->bytes);
-            const auto component = [&](const CityMesh::RawStreams::Stream& s) {
+            // Absent components keep the CColladaMeshBuffer types: colour 1, texcoords 6.
+            const auto component = [&](const CityMesh::RawStreams::Stream& s, std::uint32_t absentType) {
                 RetailBatchComponent c;
-                c.type = s.type;
+                c.type = s.present ? s.type : absentType;
                 c.stride = raw.stride;
                 if (s.present) c.offset = raw.data + s.offset;
                 return c;
             };
-            v.position = component(raw.position);
-            v.normal = component(raw.normal);
-            v.tex[0] = component(raw.texCoord);
-            v.tex[1] = component(raw.auxiliaryTexCoord);
-            v.color0 = component(raw.color);
-            for (int t = 0; t < 2; ++t) {
-                const auto& s = t == 0 ? raw.texCoord : raw.auxiliaryTexCoord;
-                v.texScale[t] = {s.transform[0], s.transform[1], s.transform[2]};
-                v.texBias[t] = {s.transform[3], s.transform[4], s.transform[5]};
-            }
+            v.position = component(raw.position, 6);
+            v.normal = component(raw.normal, 6);
+            v.tex[0] = component(raw.texCoord, 6);
+            v.tex[1] = component(raw.auxiliaryTexCoord, 6);
+            v.color0 = component(raw.color, 1);
+            // Only the first texcoord set carries its quantization transform; the
+            // CColladaMeshBuffer leaves the second set's scale and bias zero.
+            v.texScale[0] = {raw.texCoord.transform[0], raw.texCoord.transform[1], raw.texCoord.transform[2]};
+            v.texBias[0] = {raw.texCoord.transform[3], raw.texCoord.transform[4], raw.texCoord.transform[5]};
+            v.texScale[1] = {0, 0, 0};
+            v.texBias[1] = {0, 0, 0};
             draw.indices = std::make_shared<const std::vector<std::uint16_t>>(mesh.buffers[entry.buffer].indices);
             draw.vertexStart = static_cast<std::uint32_t>(std::int32_t(raw.bufferRange[entry.buffer][0]));
             draw.vertexEnd = static_cast<std::uint32_t>(std::int32_t(raw.bufferRange[entry.buffer][1]) + 1);
             draw.bufferBounds = {raw.bufferBounds[entry.buffer][0], raw.bufferBounds[entry.buffer][1]};
+            if (list == &solid) solidVertexCounts.push_back(static_cast<std::int32_t>(mesh.positions.size()));
+            (list == &solid ? solidDraws : transparentDraws).push_back(std::move(draw));
+        }
+    if (retailDrawAllSorts(windowWidth)) {
+        // drawAll heapsorts both lists before rendering them (no camera at load step 4: the
+        // camera position words stay (0,0,0)). SMaterial::operator< compares ITexture
+        // pointers; texture ids stand in for them.
+        ++out.assumptions.textureIdentityOrder;
+        std::vector<RetailSolidEntry> s;
+        for (std::uint32_t k = 0; k < solidDraws.size(); ++k) {
+            auto& d = solidDraws[k];
+            s.push_back({k, solidVertexCounts[k], &d.material});
+        }
+        retailHeapsort(s);
+        std::vector<RetailTransparentEntry> t;
+        for (std::uint32_t k = 0; k < transparentDraws.size(); ++k) {
+            auto& d = transparentDraws[k];
+            t.push_back({k, retailTransparentDistance({d.world.m[12], d.world.m[13], d.world.m[14]}, {0, 0, 0}, 0.f), 0,
+                         &d.material});
+        }
+        retailHeapsort(t);
+        std::vector<RetailBatchCompileDraw> a, b;
+        for (const auto& e : s) a.push_back(solidDraws[e.id]);
+        for (const auto& e : t) b.push_back(transparentDraws[e.id]);
+        solidDraws = std::move(a);
+        transparentDraws = std::move(b);
+    }
+    std::map<std::uint32_t, std::uint32_t> nodeIds;
+    for (auto* list : {&solidDraws, &transparentDraws})
+        for (auto& draw : *list) {
+            const auto graphNode = draw.node;
+            const auto id = nodeIds.emplace(graphNode, static_cast<std::uint32_t>(out.nodeNames.size()));
+            if (id.second) {
+                out.nodeNames.push_back(world.uids[graphNode]);
+                out.nodeGraph.push_back(graphNode);
+            }
+            draw.node = id.first->second;
             out.draws.push_back(std::move(draw));
         }
     return out;

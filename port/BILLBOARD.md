@@ -3,7 +3,8 @@
 `retail_billboard.h/.cpp` is a renderer-independent port of the billboard scene
 nodes that retail data instantiates. Nothing in it draws. Each operation returns
 the values the original stores on the node or passes to the video driver.
-`vulkan.cpp` does not use it yet; OG-138 owns that integration.
+Since OG-144, `CityStaticBatches` (city_view) uses `RetailCustomBillboard` to draw the
+city billboards (see "Production use").
 
 Original reference: `libsanangeles.so` (the OG-118 and MATERIAL_STATE ELF).
 
@@ -175,3 +176,34 @@ compiled into `tests/retail_billboard_fixtures.inc`:
   blinking, pool grabbing) belongs to their owners.
 - `irr::collada::CBillboardSceneNode` (including `updateAbsolutePosition`
   0x290d49) is not ported because no retail SNode selects it.
+
+## Production use (OG-144)
+
+The original never compiles a billboard subtree into the static batch: every root is
+hidden at load step 4, and ISceneNode+0x12c is hierarchical (BATCH_GRID.md, executed by
+the OG-144 oracle). The edge-on palms of OG-138 came from compiling the mesh children at
+their load-time matrices.
+
+Each frame, `CityStaticBatches::update` does the following:
+
+1. It runs `RetailCustomBillboard::onAnimate` for every root the visibility pass shows.
+2. It sets the root's relative matrix from its SNode or LOD-placement translation and
+   scale, with the returned rotation. The root is a scene-root child, so this matrix is
+   also its absolute matrix.
+3. It recomputes the subtree's absolute matrices with `retailSceneMultiply`.
+4. Every billboard mesh node in that frame's renderable list is then drawn after the batch
+   grid node, unless its transformed SMesh box fails SViewFrustum::intersects:
+   - Mesh nodes of `emty` type (database-path filter) are skipped, because render() draws
+     nothing for them.
+   - Opaque buffers draw in order.
+   - Transparent buffers join the transparent list.
+
+Not modelled:
+
+- `CRootSceneNode::OnRegisterSceneNode` tests the root against its own cached box
+  (+0x1e0) before it calls OnAnimate; production animates every shown root.
+- Any billboard animation clip. The retail city billboards have none.
+
+Opening smoke test, frame 10 (the four palms of the opening shot), before and after:
+`port/build/reviews/OG-144/compare_frame_10.png`.
+

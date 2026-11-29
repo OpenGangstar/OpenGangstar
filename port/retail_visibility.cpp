@@ -620,7 +620,12 @@ class CityGraph {
         int collision = -1;
         bool generatedChild = false;
         std::optional<Lod> lod;
+        RetailVisibilityWorld::NodeOrigin origin; // OG-144 oracle provenance
     };
+    int constructs = 0;
+    const CityScene* constructing = nullptr;
+    int constructIndex = 0;
+    bool constructingGame = false;
     std::vector<Node> nodes;
     int collisions = 0, removedMarkers = 0, hiddenMarkers = 0, lodGroups = 0, replaced = 0;
     std::vector<int> cachedOwners; // owners whose box CreateStaticBodies cached (Plane path)
@@ -629,6 +634,13 @@ class CityGraph {
     int add(std::uint32_t type, int parent) {
         nodes.push_back({});
         nodes.back().type = type;
+        if (constructing) {
+            auto& o = nodes.back().origin;
+            o.scenePath = constructing->path;
+            o.construct = constructs - 1;
+            o.index = constructIndex++;
+            o.gameFactory = constructingGame;
+        }
         const int index = static_cast<int>(nodes.size() - 1);
         if (parent >= 0)
             addChild(parent, index);
@@ -688,6 +700,11 @@ class CityGraph {
     int construct(const CityScene& scene, bool gameFactory) {
         if (scene.hasSceneAnimations)
             throw std::runtime_error("Unsupported animated city scene " + scene.path);
+        ++constructs;
+        constructing = &scene;
+        constructIndex = 0;
+        constructingGame = gameFactory;
+        struct Done { const CityScene*& c; ~Done() { c = nullptr; } } done{constructing};
         const int root = add(rootType, -1);
         size_t covered = 0;
         for (const auto& visual : scene.visualScenes) {
@@ -714,6 +731,9 @@ class CityGraph {
                 nodes[container].source = &authored;
                 nodes[container].uid = authored.name;
                 nodes[container].relative = retailSceneRelative(authored);
+                nodes[container].origin.translation = authored.translation;
+                nodes[container].origin.rotation = authored.rotation;
+                nodes[container].origin.scale = authored.scale;
                 if (gameFactory && billboard(container))
                     nodes[container].type = billboardType; // CGameFactory::createNode 0x2dbf59
                 std::vector<bool> bound(authored.geometry.size());
@@ -856,6 +876,10 @@ class CityGraph {
                     const int lod = parseLOD(xref, -1);
                     CityNode placement = *source;
                     nodes[xref].relative = retailSceneRelative(placement, true);
+                    nodes[xref].origin.placed = true;
+                    nodes[xref].origin.translation = placement.translation;
+                    nodes[xref].origin.rotation = placement.rotation;
+                    nodes[xref].origin.scale = {1, 1, 1};
                     const int parent = nodes[node].parent;
                     if (parent < 0)
                         throw std::runtime_error("Original AddXRef dereferences a NULL parent.");
@@ -868,6 +892,10 @@ class CityGraph {
                             moved.translation = source->translation;
                             moved.rotation = source->rotation;
                             nodes[level.node].relative = retailSceneRelative(moved);
+                            nodes[level.node].origin.placed = true;
+                            nodes[level.node].origin.translation = moved.translation;
+                            nodes[level.node].origin.rotation = moved.rotation;
+                            nodes[level.node].origin.scale = moved.scale;
                         }
                         const int level0 = levels.at(0).node;
                         nodes[level0].visible = true;
@@ -974,6 +1002,7 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
     world.graph.resize(order.size());
     world.uids.resize(order.size());
     world.meshBindings.resize(order.size());
+    world.origins.resize(order.size());
     for (size_t i = 0; i < order.size(); ++i) {
         const auto& source = g.nodes[order[i]];
         auto& node = world.graph[i];
@@ -983,6 +1012,9 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
         node.billboardProperty = g.billboard(order[i]);
         node.collision = source.collision;
         world.uids[i] = source.uid;
+        world.origins[i] = source.origin;
+        world.origins[i].visible = source.visible;
+        world.origins[i].relative = source.relative;
         if (source.mesh)
             world.meshBindings[i] = {source.mesh, source.meshScene, source.geometry, absolute[order[i]]};
         const bool root = node.billboardProperty || node.type == retailVisibilityMeshType ||

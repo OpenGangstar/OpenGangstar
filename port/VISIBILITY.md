@@ -248,15 +248,15 @@ order:
 
 ### What the pass feeds, and what it does not
 
-- **City billboards.** BuildRootNodes moves the 801 billboard roots to the scene
-  root. collectAllNodes (0x219535) still descends into them: it filters only by
-  type, never by visibility. Their visible mesh children are therefore compiled
-  into the batch with their load-time matrices, and drawAll detaches them. The
-  pass returns each billboard root and its remaining non-mesh descendants as
-  renderables. `onAnimate` computes the camera-facing rotation, but the root
-  has no drawable children left, so nothing rotates on screen. The old
-  per-vertex `poseCityBillboard` rotation of district billboards was not
-  original, and it is deleted.
+- **City billboards (corrected by OG-144).** BuildRootNodes moves the 801
+  billboard roots to the scene root, and every root is hidden at compile time.
+  ISceneNode+0x12c, which OnRegisterSceneNode tests, is the hierarchical
+  visibility, so no node below a billboard root is compiled. The original
+  traversal executed by OG-144 confirms it (BATCH_GRID.md). The subtrees stay
+  attached. The pass returns each returned billboard root and every descendant
+  as renderables, and AddRenderables shows them. `onAnimate` turns the root
+  toward the camera, and `CityStaticBatches` draws the mesh children with the
+  recomputed absolute matrices.
 - **Dynamic objects.** No production object is yet a canonical LevelObject of
   GameObjectManager list 0. The opening actors, vehicles, spawn meshes, vehicle
   lights, particles and markers keep their existing city_view and vulkan.cpp
@@ -272,10 +272,10 @@ order:
   `CitySpawnScheduler` keeps its point-in-box query, and the collision terrain
   stays static. Feeding `query.spawns` and `created`/`destroyed` needs
   interface changes in modules that other tasks own.
-- **drawAll list sorting.** The solid list keeps registration order. The
-  original heapsort applies only when sWindowWidth > 800, and the swapchain is
-  480 wide. The transparent order reuses the existing distance and material
-  comparator; the original transparent sort routine itself is not ported.
+- **drawAll list sorting (OG-144).** Both heapsorts are ported (BATCH_GRID.md,
+  "drawAll list sorts"). They apply only when sWindowWidth, the swapchain width,
+  is above 800. At the 480-wide smoke-test swapchain, the solid and transparent
+  lists keep registration order.
 
 ### Removed non-original features
 

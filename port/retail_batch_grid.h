@@ -228,25 +228,80 @@ std::uint64_t retailBatchIndexDigest(const std::vector<std::uint16_t>&);
 std::uint64_t retailBatchFrameDigest(const RetailBatchFrame&);
 
 // ---------------------------------------------------------------------------
-// Reconstruction (not original execution) of the compile draw stream from the
-// decoded city: collectAllNodes preorder of the reconstructed world graph, per
-// CColladaMeshSceneNode buffer pass 4 (solid) or 6 (transparent), solid entries then
-// transparent entries in registration order, render() name filter, raw BDAE vertex
-// component arrays and the SMaterial built from CityMaterial. BATCH_GRID.md lists
-// each rule and the parts that remain assumptions (reported in `assumptions`).
+// OG-144: CSceneManager::drawAll render-list sorts. CCustomSceneManager::drawAll
+// (0x2d87a9) heapsorts its solid list (SDefaultNodeEntry, 0x29f32d) and its transparent
+// list (STransparentNodeEntry, 0x29f149) only when sWindowWidth > 800 (sWindowWidth is the
+// GL surface width that nativeInit/nativeResize store); otherwise both lists keep
+// registration order. Both sorts run once per drawAll (bytes +0x1bd / +0x1d1).
+constexpr std::int32_t retailDrawAllSortMinimumWidth = 800;     // sorts when width > 800
+bool retailDrawAllSorts(std::int32_t windowWidth);
+// SMaterial::operator!= 0x20e969 and operator< 0x29ef81 (both run updateHashValue on both
+// operands first, as the const originals do). Texture identities stand in for ITexture*.
+bool retailBatchMaterialNotEqual(RetailBatchMaterial& a, RetailBatchMaterial& b);
+bool retailBatchMaterialLess(RetailBatchMaterial& a, RetailBatchMaterial& b);
+// STransparentNodeEntry: ctor 0x217331 and operator< 0x29f005.
+struct RetailTransparentEntry {
+    std::uint32_t id = 0;                    // host identity (node/data)
+    float distance = 0;                      // +0x08
+    std::int32_t layer = 0;                  // +0x0c getRenderingLayer
+    RetailBatchMaterial* material = nullptr; // +0x10
+};
+// ((dx*dx + dy*dy) + dz*dz) + getCameraOffset(), d = absolute translation - camera position.
+float retailTransparentDistance(const RetailBatchVector& nodePosition, const RetailBatchVector& cameraPosition,
+                                float cameraOffset);
+bool retailTransparentEntryLess(const RetailTransparentEntry& a, const RetailTransparentEntry& b);
+// SDefaultNodeEntry {node, data, material} and operator< 0x29f205: materials (when both are
+// set and differ) by SMaterial::operator<, else node->getRenderVertexCount(data).
+struct RetailSolidEntry {
+    std::uint32_t id = 0;
+    std::int32_t renderVertexCount = 0;      // CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd
+    RetailBatchMaterial* material = nullptr;
+};
+bool retailSolidEntryLess(const RetailSolidEntry& a, const RetailSolidEntry& b);
+// irr::core::heapsort / heapsink (0x29f149 / 0x29f085 and 0x29f32d / 0x29f26d): not stable.
+void retailHeapsort(std::vector<RetailTransparentEntry>&);
+void retailHeapsort(std::vector<RetailSolidEntry>&);
+
+// ---------------------------------------------------------------------------
+// The compile draw stream of the decoded city (BATCH_GRID.md). OG-144 compared it with the
+// original load-step-4 traversal (collectAllNodes, the compile drawAll and every node's own
+// getType/OnRegisterSceneNode/render) executed over real scene-graph objects that the
+// original factories built from the retail resources:
+// - collectAllNodes skips getType 'emty'. CColladaMeshSceneNode::getType returns 'emty' when
+//   the mesh's database path contains a render() filter string, so those nodes are never
+//   collected or registered (the world graph already types them 'emty').
+// - OnRegisterSceneNode tests ISceneNode+0x12c, the hierarchical visibility. Every billboard
+//   root is hidden at compile time (CustomBillboardSceneNode ctor setParent(NULL), AddXRef,
+//   BuildRootNodes), so no node of a billboard subtree is compiled; those subtrees stay
+//   attached and are drawn per frame through the visibility pass.
+// - CMaterial::get 0x2a2625 syncs the layer-0 texture from the effect on first use and ORs
+//   SMaterial dirty bit 1 (+0x58 |= 2).
+// - Absent vertex components keep the CColladaMeshBuffer types (texcoord 1: 6, colour: 1);
+//   the second texcoord set has a zero scale/bias.
+// - windowWidth > 800 applies the drawAll heapsorts (camera position (0,0,0): no camera
+//   exists at load step 4) before the solid then transparent render order.
 struct RetailBatchCityStream {
     std::vector<RetailBatchCompileDraw> draws;
     std::vector<std::string> nodeNames;          // per draw.node
+    std::vector<std::uint32_t> nodeGraph;        // OG-144: world-graph index per draw.node
     std::vector<std::string> textures;           // id-1 -> image name
-    std::uint32_t filteredNodes = 0;             // render() strstr filter (registered, not drawn)
-    // OG-138: world-graph index of every CColladaMeshSceneNode the compile drawAll
-    // registered (drawn or name-filtered), first registration order. drawAll detaches
-    // these nodes after compiling (CleanParents), so the host stops drawing them.
+    std::uint32_t filteredNodes = 0;             // mesh buffers of 'emty' (database-path filtered) nodes
+    // World-graph index of every CColladaMeshSceneNode the compile drawAll registered, in
+    // first registration order. drawAll detaches and releases each of them after rendering
+    // it (the registration grab, the drop loop and CleanParents; OG-144 executed this), so
+    // the host stops drawing them.
     std::vector<std::uint32_t> registeredNodes;
-    std::vector<std::uint32_t> filteredGraphNodes; // registered nodes whose name the filter rejects
+    // Mesh nodes that collectAllNodes skipped ('emty' type: database-path filter). They stay
+    // attached and render() never draws them.
+    std::vector<std::uint32_t> filteredGraphNodes;
+    // Mesh nodes inside billboard subtrees: not compiled, drawn per frame (BILLBOARD.md).
+    std::vector<std::uint32_t> billboardMeshNodes;
     struct Assumptions {
         std::uint32_t materialFromCityMaterial = 0;  // SMaterial words derived from CityMaterial
         std::uint32_t textureMatrices = 0;           // non-identity texture transforms supplied
+        std::uint32_t textureIdentityOrder = 0;      // sorted compile: texture ids stand in for ITexture*
     } assumptions;
 };
-RetailBatchCityStream retailBatchCityStream(const CityAssets&, const RetailVisibilityWorld&);
+// windowWidth is sWindowWidth at load step 4 (the GL surface width).
+RetailBatchCityStream retailBatchCityStream(const CityAssets&, const RetailVisibilityWorld&,
+                                            std::int32_t windowWidth = 480);

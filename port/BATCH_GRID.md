@@ -42,13 +42,14 @@ The `compile` call is CBatchGridSceneNode::compile, which runs CBatchSceneNode::
 
 Batching is not a scene-graph walk over meshes. `drawAll` renders the collected node list once in compile mode, and the GL driver captures the draw calls.
 
-- `collectAllNodes` (0x219535) collects the scene root in preorder. It skips nodes of type `emty`, `dmmy`, `daen` and `smgr`.
+- `collectAllNodes` (0x219535) collects the scene root in preorder. It skips nodes of type `emty`, `dmmy`, `daen` and `smgr`, but still descends into them.
+- `CColladaMeshSceneNode::getType` (0x2a27b1) returns `emty` when the mesh's database path (mesh+8, string at +0x10) contains `car_light`, `light_park`, `light_street`, `stage_light` or `sign`. Those mesh nodes are therefore never collected or registered.
 - The `drawAll` root argument is ignored.
-- `CColladaMeshSceneNode::OnRegisterSceneNode` (0x2a2a09) requires `IsVisible` (+0x12c) and a mesh. It then registers once per mesh buffer, with data `i+1`, using pass 4 (solid) or pass 6 (per-buffer transparent byte +0x174).
+- `CColladaMeshSceneNode::OnRegisterSceneNode` (0x2a2a09) requires ISceneNode+0x12c and a mesh. +0x12c is the hierarchical visibility (`isVisible` 0x272881; +0x130 is the node's own flag, `setVisible` 0x27305d and `notifyVisibilityChanged` 0x2730d1 propagate it), so a node below a hidden node does not register. It then calls `isCulled(this)` (no active camera at load step 4: the CameraManager camera is created in load step 13, so nothing is culled) and registers once per mesh buffer, with data `i+1`, using pass 4 (solid) or pass 6. The pass byte (+0x174 array) is recomputed by `onMaterialChanged` (0x2a2dd9) whenever `notifyMaterialChanged` set +0x155: it is the material renderer's `isTransparent()` for `CMaterial::get()`'s type. `SetMaterialTypeCondition` calls `notifyMaterialChanged`, so the pass follows the type-15 override.
 - While compiling, `CCustomSceneManager::registerNodeForRendering` also records nodes for passes 3, 4 and 6.
-- In compile mode `drawAll` renders the solid list, then the transparent list, both in registration order with no sorting. After rendering, it detaches each compiled node whose reference count is 1 (CleanParents).
-- `CColladaMeshSceneNode::render(i+1)` (0x2a2f5d) skips every mesh whose name contains `car_light`, `light_park`, `light_street`, `stage_light` or `sign`.
-- Otherwise `render` calls `setTransform(WORLD, AbsoluteTransformation)`, then `setMaterial`, then `drawMeshBuffer(buffer i)`.
+- In compile mode `drawAll` renders the solid list, then the transparent list. Both keep registration order unless `sWindowWidth` > 800 (see "drawAll list sorts"). The registration grabs each node once per buffer; drawAll then drops every node of the compile list once, and while rendering it drops each entry, except that an entry whose node has reference count 1 is removed from its parent (CleanParents). OG-144 executed this: all 969 compiled nodes are detached and released.
+- `CColladaMeshSceneNode::render(i+1)` (0x2a2f5d) applies the same database-path filter as getType.
+- Otherwise `render` calls `setTransform(WORLD, AbsoluteTransformation)`, then `setMaterial(CMaterial::get())`, then `drawMeshBuffer(buffer i)`. `CMaterial::get` (0x2a2625) copies the effect's texture into SMaterial layer 0 when it differs from the cached one and ORs dirty bit 1 (+0x58 |= 2); the first call does this for every textured material.
 
 ### Driver capture (CCommonGLDriver)
 
@@ -181,19 +182,159 @@ The oracle is `port/build/reviews/OG-137/og137_oracle.py` (Unicorn and capstone 
 
 CTest `retail_batch_grid_assets` replays the construction digest and the 37 frame digests captured from the run that matched the original. `retail_batch_grid` runs the synthetic hash, match, merge, partition, layout and tick checks.
 
-## Compile draw stream: a reconstruction, not original execution
+## Compile draw stream: compared with original execution (OG-144)
 
-The original only executed the batch, driver and runtime code on this stream. The stream comes from `retailBatchCityStream` and has not been compared with an original `collectAllNodes` and `drawAll` run over a constructed scene. It follows these rules:
+`retailBatchCityStream` builds the stream from the decoded city. OG-144 replaced the OG-137
+rules with the ones the original traversal shows, and compared the result with an original
+run of load step 4.
 
-- **Node order.** `collectAllNodes` preorder: the city subtree, then the billboard roots that BuildRootNodes moved to the scene root. Lights draw nothing.
-- **Visibility.** `SetVisibility(city, true)` runs after BuildRootNodes, so city mesh nodes are visible. Nodes that BuildRootNodes hid inside moved billboard subtrees stay hidden.
-- **Pass.** The pass is taken from `cityMaterialTransparent(mode)`. This stands in for the +0x174 per-buffer byte and the mesh's vtbl+0x2c kind (4 or 16), which are not established.
-- **Name filter.** It uses `CityMesh::name`. The original reads the string at mesh+8+0x10, which is not established.
-- **SMaterial words** come from `CityMaterial`: RetailMaterialState word0, flags, colours and dirty mask; `mode` as the type; textures; and texture transforms as layer matrices (none in retail). This is counted as `assumptions.materialFromCityMaterial`; `CMaterial::get` was not executed.
-- **Vertex arrays** are the serialized BDAE streams. `CityMesh::raw` (new) gives exact offsets, types and the texcoord transforms.
-- **Mesh buffer fields.** The buffer range is SMeshBuffer +32/+34 (start, last+1), and the box is +36.
-- **World matrix.** The AbsoluteTransformation from the OG-118 graph (`RetailVisibilityWorld::meshBindings`, new), with `definitelyIdentity` false.
-- **Initial driver state.** Texture matrix slots start as identity with the flag set, and the dynamic buffer starts zero-filled. The original's prior state at load step 4 is not modelled. Stale-slot bytes (1,070,128 bytes, listed in `undefinedMask`) are therefore zero-based in both oracle and native.
+### The original-execution oracle
+
+`port/build/reviews/OG-144/og144_compile.py` (with `og144_scene.py`, Unicorn and the OG-118
+harness) builds real scene-graph objects and runs the original compile traversal over them.
+
+Original code executed:
+
+- **Scene construction.** For each of the 2,075 `constructScene` calls of the reconstructed
+  world (7 district scenes, 2,068 AddXRef libraries) the oracle loads the retail `.bdae`,
+  relocates it and applies the OG-064 post-load index fixups (as the OG-076/OG-134 factory
+  oracle does), then runs `CColladaFactory::createScene`, the factory `createNode`
+  (CColladaFactory or `CGameFactory::createNode` 0x2dbf59 with the real CGameFactory
+  singleton) and `CColladaDatabase::constructNode` 0x29692d. That covers geometry, mesh
+  nodes, `CustomBillboardSceneNode`, `prepareMaterial` and `addLibraryMaterial`. District
+  external references resolve to the preloaded library databases.
+- **Scene manager.** The real `CCustomSceneManager` constructor.
+- **Load step 4.** `SetMaterialTypeCondition` (type 15, both props_alpha textures),
+  `OctTreeAABB::BuildRootNodes`, `SetVisibility(city, true)`, `disableCulling`,
+  `collectAllNodes()`, `enableCulling`.
+- **The compile drawAll.** `CCustomSceneManager::drawAll` with the compiling byte set. Inside
+  it run the real `OnRegisterSceneNode`, `registerNodeForRendering`, `isCulled`,
+  `CleanParents`, and every node's own `getType`, `OnRegisterSceneNode`,
+  `onMaterialChanged` and `render`, plus `CMaterial::get` and the real material renderer
+  vtables.
+
+Inputs and endpoints:
+
+- **Reconstruction inputs.** The pre-step-4 graph shape from the OG-118 world reconstruction
+  (`RetailVisibilityWorld::origins`): which constructions exist, and the parent/child
+  structure after AddXRef, LOD, CreateStaticBodies and the light move. Also the
+  AddXRef/LOD `setPosition`+`setRotation` values and the nodes those steps hid. The oracle
+  checks the mapping: 5,212 nodes by class and UID, 0 mismatches. It also checks that real
+  BuildRootNodes returns the same 801 billboard roots in the same order.
+- **Endpoints.** Soft-float, libm, libc and allocator PLT entries. A recording video driver
+  (`getMaterialRenderer` returns the real renderer objects). One fake ITexture per image uri
+  (SImage+8, as `city_assets`). A fake file system. Application/device getters for
+  BuildRootNodes.
+- **Not modelled.** Lights (they draw nothing) and any game-object scene node that exists
+  before step 4.
+
+### Results
+
+| Check | Result |
+| --- | --- |
+| Draw set and order | 1,354 drawMeshBuffer calls; native 1,354, same (node, buffer) order |
+| World matrix | all equal |
+| SMaterial words at setMaterial | all equal: word0, type, 4 textures by name, flags .. dirty |
+| Mesh-buffer fields `drawMeshBuffer` reads | all equal: primitive, range, 16-bit indices, index values, box, the 5 component arrays, vertex bytes, texcoord scale/bias |
+| Compile list | 969 nodes registered, 969 detached and released |
+| Billboard subtrees | 801 mesh nodes, 0 visible at compile, 0 compiled |
+
+OG-138's stream had 2,468 draws. The differences:
+
+- **Billboard subtrees.** 1,108 draws from the 801 billboard mesh nodes: none are compiled
+  (see "What the original keeps dynamic").
+- **Database-path filter.** 6 draws of `Plane01-mesh` in `sign_roadblock_00.bdae`,
+  `light_park_00.bdae` and `stage_light_00.bdae`. Their database path contains a filter
+  string, so getType returns `emty`. OG-138 filtered on the mesh name.
+- **CMaterial::get.** The dirty mask of every textured material has bit 1 set (0xfe, 0xff
+  for type-15 materials).
+- **Absent components.** An absent second texcoord set keeps type 6 and an absent colour
+  keeps type 1 (CColladaMeshBuffer state). The second texcoord set has a zero scale and
+  bias.
+
+`port/build/reviews/OG-144/og137_oracle.py` then reran the full OG-137 comparison on the new
+stream: 715 batches, 1,354 segments, 256 cells and 38 cameras, with 0 mismatches.
+`tests/retail_batch_grid_fixtures.inc` holds the regenerated construction digest
+(0x50b4abcaf69d36dc) and the 38 frame digests. The opening camera digest is now
+0x51cf5fe1673f877f: 1 registration, 16 batch draws, 3,132 indices.
+
+| | OG-138 | OG-144 |
+|---|---|---|
+| Compile draws | 2,468 | 1,354 |
+| Registered (compiled) nodes | 2,184 | 969 |
+| Database-path filtered nodes / buffers | 408 (by mesh name) | 414 / 414 (never collected) |
+| Batches (opaque) | 730 (716) | 715 (701) |
+| Vertices / indices | 267,532 / 363,825 | 258,240 / 354,105 |
+
+### What the original keeps dynamic
+
+Every billboard root is hidden when compileBatch runs:
+
+- the `CustomBillboardSceneNode` constructor calls setParent(NULL);
+- AddXRef hides LOD level 0 of billboard libraries;
+- BuildRootNodes hides each billboard root again.
+
++0x12c is hierarchical, so no mesh node below a billboard root is compiled. Those nodes
+stay attached. Each frame, `updateVisibility` shows the billboard roots that the octree
+returns and adds them, with every descendant, to the renderable list (`AddRenderables`
+ESNT_ANY sets each one visible). `CustomBillboardSceneNode::OnAnimate` turns the root
+toward the camera, and the mesh children register and draw with their current
+AbsoluteTransformation. BuildRootNodes reparents the root to the scene root without
+changing its relative transform. The oracle's real `updateAbsolutePosition` after the move
+reproduces the native load-time absolute matrix of all 801 billboard meshes.
+
+### The 15-surface gap
+
+The gap is OG-138's 2,861 per-node district surfaces against 2,876 registered mesh
+buffers. `city_view`'s `appendScene` builds one surface per buffer of each district SNode's
+instance mesh. It skips every SNode whose name contains `Plane` or `Jump`, and draws an
+xref as its single referenced mesh. The world graph constructs the libraries. The 15
+buffers it has in addition:
+
+- 7 district-scene Plane meshes:
+  - beverly_hills `Plane04-mesh` (100 vertices);
+  - suburbs `Plane01`..`Plane04-mesh`;
+  - prison `Plane05`/`Plane06-mesh`.
+
+  CreateStaticBodies runs only for AddXRef libraries, so these stay visible. The original
+  compiles them (they are in the 1,354-draw stream).
+- 6 `Plane01-mesh` markers of `emty`-typed libraries: sign_roadblock_00, 2x light_park_00
+  and 3x stage_light_00. They are never drawn (database-path filter).
+- 2 extra meshes of the `china_town.bdae` xref (`Object01-mesh`, `Object02-mesh`). The
+  original constructs and compiles them. appendScene draws only `china_town-mesh`.
+
+The per-node district surfaces are not drawn since OG-138, so this affects nothing on
+screen. It does affect what they feed: collision, terrain walls and the sampler set. That
+code belongs to other tasks.
+
+### drawAll list sorts
+
+`CCustomSceneManager::drawAll` heapsorts its solid list (`heapsort<SDefaultNodeEntry>`
+0x29f32d) and its transparent list (`heapsort<STransparentNodeEntry>` 0x29f149). It does so
+only when `sWindowWidth` > 800, once per drawAll (bytes +0x1bd/+0x1d1). `nativeInit` and
+`nativeResize` store the GL surface size in `sWindowWidth`/`sWindowHeight`; the ELF default
+is 854x480. Below that width, both lists keep registration order, in compile mode too.
+
+| Piece | Address | Native |
+| --- | --- | --- |
+| heapsort/heapsink (not stable) | 0x29f149/0x29f085, 0x29f32d/0x29f26d | `retailHeapsort` |
+| STransparentNodeEntry ctor | 0x217331 | `retailTransparentDistance`: `((dx*dx + dy*dy) + dz*dz) + getCameraOffset()`, layer = `getRenderingLayer()` |
+| STransparentNodeEntry::operator< | 0x29f005 | `retailTransparentEntryLess`: higher layer first, then larger distance; SMaterial::operator< only on an exact tie when both materials are set |
+| SDefaultNodeEntry::operator< | 0x29f205 | `retailSolidEntryLess`: SMaterial::operator< when the materials differ (operator!=), else `getRenderVertexCount(data)` |
+| getRenderVertexCount | 0x2a26cd | the mesh vertex count (vtbl+0x24 of the buffer; oracle: 1,354/1,354) |
+| SMaterial::operator!= / operator< | 0x20e969 / 0x29ef81 | `retailBatchMaterialNotEqual` / `retailBatchMaterialLess` (updateHashValue first; word0, type<<4\|flags&0x1f, texture pointers, memcmp from +0x28) |
+
+The compile happens with no camera, so the camera position is (0,0,0).
+`retailBatchCityStream(city, world, windowWidth)` applies both sorts when the width is above
+800.
+
+The sorted compile depends on ITexture addresses: the hash bits come from the texture
+pointer and operator< compares pointers. OG-144 checked the port in a control run, with the
+oracle's texture objects placed at the native texture ids. At sWindowWidth 854 the
+original stream equals the native one (1,354 draws, order and SMaterial words). CTest
+fixes that stream's construction digest, 0x32c184729e353000: 110 batches, 81 opaque. On a
+device the order also follows the real texture allocation addresses, which the port cannot
+reproduce. `assumptions.textureIdentityOrder` counts this.
 
 ## Unsupported (throws instead of approximating)
 
@@ -277,11 +418,29 @@ regenerated construction digest and 38 frame digests.
     never written.
 
   Retail has no reflection batches.
-- **Each frame.** vulkan.cpp calls `update(camera, tick, elapsedMs)`, copies
-  each draw's u16 indices into the batch's region of one mapped index buffer,
-  and draws it with `vertexOffset = firstVertex`:
-  - opaque group draws go to the solid pass, in order;
-  - transparent registrations go to the transparent list.
+- **Window width.** `sWindowWidth` at load is the swapchain width (`vulkan.cpp` passes
+  `imageExtent.width`).
+- **Billboards (OG-144).** For each drawable mesh node of a billboard subtree, it appends
+  one surface per buffer and a vertex range with the mesh-local vertices. Drawable means
+  not `emty`, because render() filters those. Retail has 801 nodes.
+- **Each frame.** vulkan.cpp calls `update(camera, tick, elapsedMs, vertices)`:
+  - `CustomBillboardSceneNode::OnAnimate` sets the camera-facing rotation of each visible
+    root.
+  - The absolute matrices of its subtree are recomputed:
+    `retailSceneRelative(T, q, S)` for the root (a scene-root child), then
+    `retailSceneMultiply(parent, relative)`.
+  - The batch grid draws:
+    - each draw's u16 indices are copied into the batch's region of one mapped index
+      buffer and drawn with `vertexOffset = firstVertex`;
+    - opaque group draws go to the solid pass, in order;
+    - transparent registrations go to the transparent list.
+  - Then come the billboard mesh nodes that the visibility pass returned, in renderable
+    order. A node is culled by `isCulled` (SViewFrustum::intersects with the transformed
+    SMesh box); otherwise its vertices are posed into the vertex buffer and its buffers
+    are queued: solid at once, transparent into the transparent list.
+- **Transparent list.** It is heapsorted only when the swapchain width is above 800 (see
+  "drawAll list sorts"). The texture table order stands in for ITexture pointers in the
+  SMaterial tie-break. Otherwise it keeps registration order.
 
 The per-node district surfaces that the batch replaces are no longer drawn.
 They still feed collision, terrain walls and the district sampler set.
