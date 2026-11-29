@@ -18,15 +18,15 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-177",
+      "assignment": "OG-181",
       "status": "IN_PROGRESS",
-      "baseline": "d3b5e0d"
+      "baseline": "0f9d3d7"
     },
     {
       "slot": 2,
-      "assignment": "OG-179 review",
+      "assignment": "OG-179 rev2",
       "status": "IN_PROGRESS",
-      "baseline": "c2bad23"
+      "baseline": "0f9d3d7"
     },
     {
       "slot": 3,
@@ -6621,8 +6621,10 @@
         "OG-168"
       ],
       "blockers": [],
-      "baseline": "d3b5e0d",
-      "status": "IN_PROGRESS"
+      "baseline": "0f9d3d7",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-177/ (og177_oracle.py, review/swfscan.py). onSetMaterial 0x3cbc95 cases 3/4/13 and set_blend_mode 0x3cadd5 matched under unicorn (34 + 48 cases); sprite_instance::display 0x3d2f2a is the only blend caller (fork patch added). Retail menu.swf/newmenu.swf: 0 PlaceObject3 blend flags, so retail frames unchanged. 126/126 Release+Debug, smoke exit 0 unchanged.",
+      "follow_ups": "In-game overlay layer (presentCity composition) throws for non-normal modes: exact composition needs the city frame (unreached by retail). Fork divergences (blend copy at placement, move without blend flag resets, alpha-0 sprites not skipped) documented in GAMESWF.md, unreached."
     },
     {
       "id": "OG-178",
@@ -6654,7 +6656,7 @@
       ],
       "blockers": [],
       "baseline": "c2bad23",
-      "status": "REVIEW"
+      "status": "NEEDS_REVISION"
     },
     {
       "id": "OG-180",
@@ -6687,8 +6689,8 @@
         "OG-170"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "0f9d3d7",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

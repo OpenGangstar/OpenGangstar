@@ -4,6 +4,7 @@
 
 #include "gameswf/gameswf_character.h"
 #include "gameswf/gameswf_movie_def.h"
+#include "gameswf/gameswf_render.h"
 #include "gameswf/gameswf_sprite.h"
 #include "gameswf/gameswf_text.h"
 
@@ -362,6 +363,19 @@ void gameloft_set_cursor_matrix(character* ch, const gameswf_ext::Matrix& m) {
 
 void gameloft_set_enabled_byte(sprite_instance* sprite, bool enabled) { sprite->m_enabled = enabled; }
 bool gameloft_enabled_byte(const sprite_instance* sprite) { return sprite->m_enabled; }
+
+int gameloft_get_blend_mode(const character* ch) {
+    int mode = 0;
+    for (; ch; ch = ch->get_parent()) {
+        if (ch->get_blend_mode() != 0) mode = ch->get_blend_mode();
+    }
+    return mode;
+}
+
+void gameloft_sprite_display_blend_mode(sprite_instance* sprite) {
+    if (auto* handler = dynamic_cast<gameloft_blend_mode_handler*>(get_render_handler()))
+        handler->gameloft_set_blend_mode(gameloft_get_blend_mode(sprite));
+}
 
 namespace {
 

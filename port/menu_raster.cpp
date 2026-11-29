@@ -1,11 +1,16 @@
 #include "menu_raster.h"
 
+#include "gameswf_ext.h"
+#include "retail_material_renderer.h"
+
 #include "base/image.h"
 #include "gameswf/gameswf_root.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace {
@@ -58,17 +63,56 @@ bool topLeft(point a, point b)
 {
     return a.m_y > b.m_y || (a.m_y == b.m_y && a.m_x < b.m_x);
 }
+
+// The glBlendFunc factor of one 8-bit channel (s: source channel, a: source alpha, d: destination
+// channel). The raster's frame is opaque, so the destination alpha is 255.
+uint32_t blendFactor(uint32_t factor, uint32_t s, uint32_t a, uint32_t d)
+{
+    switch (factor) {
+    case 0: return 0;           // GL_ZERO
+    case 1: return 255;         // GL_ONE
+    case 0x300: return s;       // GL_SRC_COLOR
+    case 0x301: return 255 - s; // GL_ONE_MINUS_SRC_COLOR
+    case 0x302: return a;       // GL_SRC_ALPHA
+    case 0x303: return 255 - a; // GL_ONE_MINUS_SRC_ALPHA
+    case 0x304: return 255;     // GL_DST_ALPHA
+    case 0x305: return 0;       // GL_ONE_MINUS_DST_ALPHA
+    case 0x306: return d;       // GL_DST_COLOR
+    case 0x307: return 255 - d; // GL_ONE_MINUS_DST_COLOR
+    default:
+        throw std::runtime_error("The GameSWF raster has no blend factor " + std::to_string(factor));
+    }
+}
 }
 
 gameswf::bitmap_info* makeMenuBitmap(Image image) { return new Bitmap(std::move(image)); }
 
-struct MenuRaster::Renderer final : gameswf::render_handler {
+struct MenuRaster::Renderer final : gameswf::render_handler, gameswf::gameloft_blend_mode_handler {
     struct Fill {
         gameswf::rgba color{255, 255, 255, 255};
         gameswf::bitmap_info* bitmap = nullptr;
         gameswf::matrix uv;
         bitmap_wrap_mode wrap = WRAP_CLAMP;
     };
+    // The GL state one draw runs under: the blend factors and the GL_TEXTURE1 combiner.
+    struct Blend {
+        uint32_t src, dst;
+        bool stage1Combine;
+    };
+
+    Renderer()
+    {
+        // The driver's registry after start-up and the render handler's +0x238 (27).
+        retailCreateMaterialRenderers(registry);
+        gameSwfType = static_cast<uint32_t>(retailRenderHandlerMaterialRenderer(registry, gameSwfRenderer));
+    }
+
+    RetailMaterialRendererRegistry registry;
+    std::shared_ptr<RetailMaterialRenderer> gameSwfRenderer;
+    uint32_t gameSwfType = 0;
+    RetailGameSwfMaterial material; // s_material 0x4bcae4 (static: kept across frames)
+    // glBlendFunc state (GL's initial ONE, ZERO), kept across draws and frames like the context's.
+    uint32_t glBlendSrc = 1, glBlendDst = 0;
 
     Image frame{};
     gameswf::matrix matrix;
@@ -98,8 +142,35 @@ struct MenuRaster::Renderer final : gameswf::render_handler {
         sy = y1 > y0 ? frame.height / (y1 - y0) : 0;
         masks.clear();
         writingMask = false;
+        material.type = retailGameSwfNormalMaterialType; // begin_display 0x3cc5dc..0x3cc5f0
     }
     void end_display() override {}
+    // render_handler_irrlicht::set_blend_mode 0x3cadd5 (from sprite_instance::display).
+    void gameloft_set_blend_mode(int mode) override
+    {
+        retailGameSwfSetBlendMode(material, static_cast<uint32_t>(mode), gameSwfType);
+    }
+    // The renderer of s_material's type sets the GL state of the draw (onSetMaterial).
+    Blend blendOf(bool textured)
+    {
+        const auto* renderer = registry.getMaterialRenderer(material.type);
+        if (!renderer) throw std::runtime_error("GameSWF material type " + std::to_string(material.type) + " is not registered");
+        if (renderer->rendererClass == RetailMaterialRendererClass::gameSwf) {
+            const auto state = retailGameSwfMaterialState(retailGameSwfMaterialTypeParam(material.typeParam));
+            if (state.blendFactors) {
+                glBlendSrc = state.blendSrc;
+                glBlendDst = state.blendDst;
+            }
+            // Unit 1 combines only when it is enabled, that is with a texture bound.
+            return {glBlendSrc, glBlendDst, state.stage1Combine && textured};
+        }
+        if (renderer->rendererClass != RetailMaterialRendererClass::transparentTextureVertexAlpha)
+            throw std::runtime_error(std::string("The GameSWF raster draws no colour with ") + renderer->record().className);
+        const auto state = renderer->state(material.type);
+        glBlendSrc = state.blendSrc;
+        glBlendDst = state.blendDst;
+        return {glBlendSrc, glBlendDst, false};
+    }
     void open() override {}
     void set_matrix(const gameswf::matrix& m) override { matrix = m; }
     void set_cxform(const gameswf::cxform& value) override { transform = value; }
@@ -110,13 +181,26 @@ struct MenuRaster::Renderer final : gameswf::render_handler {
     {
         masks.emplace_back(frame.bgra.size());
         writingMask = true;
+        material.type = 0; // SOLID for the mask pass (0x3cc9b0..0x3cc9c0)
     }
-    void end_submit_mask() override { writingMask = false; }
-    void disable_mask() override { if (!masks.empty()) masks.pop_back(); }
+    void end_submit_mask() override
+    {
+        writingMask = false;
+        material.type = retailGameSwfNormalMaterialType; // 0x3cd0cc..0x3cd0dc
+    }
+    void disable_mask() override
+    {
+        if (!masks.empty()) masks.pop_back();
+        // 0x3ccf98: only while an outer mask stays active does the handler redraw it and select
+        // type 25 (0x3ccff0); the outermost disable keeps the current type.
+        if (!masks.empty()) material.type = retailGameSwfNormalMaterialType;
+    }
 
     void fill_style_disable(int side) override { if (side == 0) fill = {}; }
     void fill_style_color(int side, const gameswf::rgba& color) override
     { if (side == 0) fill = {transform.transform(color)}; }
+    // The fork's per-shape bitmap blend mode is not the original's: the original passes no blend
+    // mode to fill styles (fill_style_bitmap 0x3ca9f5); the mode comes from set_blend_mode.
     void fill_style_bitmap(int side, gameswf::bitmap_info* bitmap, const gameswf::matrix& uv,
                            bitmap_wrap_mode wrap, bitmap_blend_mode) override
     { if (side == 0) fill = {gameswf::rgba(255, 255, 255, 255), bitmap, uv, wrap}; }
@@ -193,6 +277,14 @@ struct MenuRaster::Renderer final : gameswf::render_handler {
         const auto x = bounds(a.screen.m_x,b.screen.m_x,c.screen.m_x,frame.width);
         const auto y = bounds(a.screen.m_y,b.screen.m_y,c.screen.m_y,frame.height);
         const bool ea = topLeft(b.screen,c.screen), eb = topLeft(c.screen,a.screen), ec = topLeft(a.screen,b.screen);
+        // A colour draw goes through s_material's renderer; the mask pass writes coverage only.
+        Blend blend{0x302, 0x303, false};
+        if (!writingMask) {
+            blend = blendOf(style.bitmap != nullptr);
+            if (overlay && (blend.src != 0x302 || blend.dst != 0x303 || blend.stage1Combine))
+                throw std::runtime_error("A GameSWF blend mode other than normal reached the in-game text layer, whose "
+                                         "straight-alpha composition cannot represent it (MATERIAL_RENDERERS.md)");
+        }
         for (int py = y[0]; py < y[1]; ++py) {
             for (int px = x[0]; px < x[1]; ++px) {
                 const point p(px + .5f, py + .5f);
@@ -238,10 +330,17 @@ struct MenuRaster::Renderer final : gameswf::render_handler {
                     target = (oa << 24) | over(color.m_r, 16) | over(color.m_g, 8) | over(color.m_b, 0);
                     continue;
                 }
-                const auto blend = [&](uint32_t channel, unsigned shift) {
-                    return ((channel*color.m_a + ((target>>shift)&255)*(255-color.m_a) + 127)/255)<<shift;
+                // GL_TEXTURE1 COMBINE (GameSWF modes 3, 4, 13 with a texture): (rgb * a, a).
+                const uint32_t sa = color.m_a;
+                const auto source = [&](uint32_t channel) {
+                    return blend.stage1Combine ? (channel * sa + 127) / 255 : channel;
                 };
-                target = 0xff000000u | blend(color.m_r,16) | blend(color.m_g,8) | blend(color.m_b,0);
+                const auto mix = [&](uint32_t channel, unsigned shift) {
+                    const uint32_t s = source(channel), d = (target >> shift) & 255;
+                    const uint32_t sum = s * blendFactor(blend.src, s, sa, d) + d * blendFactor(blend.dst, s, sa, d);
+                    return std::min<uint32_t>(255, (sum + 127) / 255) << shift;
+                };
+                target = 0xff000000u | mix(color.m_r,16) | mix(color.m_g,8) | mix(color.m_b,0);
             }
         }
     }

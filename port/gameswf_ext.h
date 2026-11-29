@@ -576,6 +576,25 @@ void gameloft_set_cursor_matrix(character* ch, const gameswf_ext::Matrix& m);
 void gameloft_set_enabled_byte(sprite_instance* sprite, bool enabled);
 bool gameloft_enabled_byte(const sprite_instance* sprite);
 
+// OG-177 blend modes. character::get_blend_mode 0x3a9de5: walks from the character up the parent
+// chain (+0x84) and returns the last nonzero +0x118 (the PlaceObject3 / effect blend byte, the
+// raw SWF id) it meets, so the outermost ancestor with a blend mode wins; 0 for null.
+int gameloft_get_blend_mode(const character* ch);
+// The render handler's blend-mode slot: render_handler_irrlicht::set_blend_mode(blend_mode::id)
+// 0x3cadd5 (vt+0x30). The fork's render_handler has no such slot; a handler that implements it
+// derives from this interface as well.
+struct gameloft_blend_mode_handler {
+    virtual void gameloft_set_blend_mode(int mode) = 0;
+
+protected:
+    ~gameloft_blend_mode_handler() = default;
+};
+// sprite_instance::display 0x3d2f2a..0x3d2f3c: get_render_handler()->set_blend_mode(
+// get_blend_mode()) before the display list. It runs for sprites only: shapes, texts and buttons
+// draw under whatever the last displayed sprite selected. A render handler without the slot is
+// not called (the fork's handlers other than the menu raster have no blend state).
+void gameloft_sprite_display_blend_mode(sprite_instance* sprite);
+
 struct edit_text_character;
 // edit_text_character::format_text(bool) 0x3dbb9d over the fork's records (gameswf_ext::formatText).
 void gameloft_format_text(edit_text_character* edit, bool html);

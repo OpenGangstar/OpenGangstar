@@ -91,7 +91,8 @@ constexpr State stateOf(Class c, std::uint32_t type) {
         return {0, true, true, false, glSrcAlpha, glOneMinusSrcAlpha, false, 0, 0, glModulate, glBlend, 0};
     case Class::gameSwf:
         // 0x3cbc95: disableTextures(2), stages 0 and 1; glBlendFunc by int(MaterialTypeParam)
-        // (cases 3, 4, 13). The default case passes the r0/r1 values (this, lastMaterial).
+        // (cases 3, 4, 13). The default case passes the r0/r1 values (this, lastMaterial). The
+        // per-parameter state is retailGameSwfMaterialState.
         return {2, true, true, true, 0xffffffffu, 0xffffffffu, false, 0, 0, 0, 0, 0};
     case Class::customVertexColorAlpha: // 0x2d6af1: setTexture(0), basic states, DECAL; unset 0x2d6bcd MODULATE
         return {0, true, false, false, 0, 0, false, 0, 0, glDecal, 0, glModulate};
@@ -257,6 +258,36 @@ RetailVulkanMaterialPath retailSelectVulkanMaterial(const RetailMaterialRenderer
 RetailVulkanMaterialPath retailBuiltInVulkanMaterialPath(std::uint32_t materialType) {
     if (materialType >= retailBuiltInMaterialRendererCount) return RetailVulkanMaterialPath::none;
     return retailVulkanMaterialPath(retailBuiltInMaterialRendererClass(materialType), materialType);
+}
+
+RetailGameSwfMaterialState retailGameSwfMaterialState(std::int32_t materialTypeParam) {
+    switch (materialTypeParam) {
+    case 3:
+        return {true, 0x306, glOneMinusSrcAlpha, true};
+    case 4:
+        return {true, glOne, glOneMinusSrcColor, true};
+    case 13:
+        return {true, 0x306, glOne, true};
+    default:
+        return {false, 0, 0, false};
+    }
+}
+
+std::int32_t retailGameSwfMaterialTypeParam(float materialTypeParam) {
+    if (!(materialTypeParam > -2147483648.f && materialTypeParam < 2147483648.f))
+        throw std::runtime_error("MaterialTypeParam " + std::to_string(materialTypeParam) +
+                                 " is outside __aeabi_f2iz's defined range");
+    return static_cast<std::int32_t>(materialTypeParam);
+}
+
+void retailGameSwfSetBlendMode(RetailGameSwfMaterial &material, std::uint32_t mode, std::uint32_t gameSwfType) {
+    if (material.type == 0) return;
+    if (mode <= 13 && ((1u << mode) & 0x2018u)) {
+        material.type = gameSwfType;
+        material.typeParam = static_cast<float>(mode); // __aeabi_ui2f
+        return;
+    }
+    material.type = retailGameSwfNormalMaterialType;
 }
 
 std::string retailMaterialRendererDump(const RetailMaterialRendererRegistry &registry) {

@@ -949,6 +949,20 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME gameswf_ext_assets COMMAND gameswf_ext_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+
+    # OG-177 GameSWF blend modes: the original onSetMaterial 0x3cbc95 / set_blend_mode 0x3cadd5
+    # (tests/menu_raster_oracle.inc) and the menu raster's pixels per mode.
+    add_executable(menu_raster_test tests/menu_raster.cpp menu_raster.cpp)
+    target_include_directories(menu_raster_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(menu_raster_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(menu_raster_test PRIVATE gameswf_core opengangstar_assets ZLIB::ZLIBSTATIC)
+    if(MSVC)
+        target_compile_options(menu_raster_test PRIVATE /fp:strict)
+    endif()
+    add_test(NAME menu_raster COMMAND menu_raster_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME menu_raster_assets COMMAND menu_raster_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()
 
 # OG-132 sky box, sun and animated-material color tracks against original execution (SKY.md;

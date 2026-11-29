@@ -231,6 +231,28 @@ spaces, `\n`, `\r`, `\b`, `0x11`, `&nbsp;`, long words that force wraps, and for
 mismatches. `gameswf_ext_assets` also checks, over the live fork, that the first record of every
 non-aligned field starts at `max(0, left + indent)` and that `display()` keeps the records.
 
+## Blend modes (OG-177)
+
+The original selects a blend mode only in `sprite_instance::display` 0x3d2ed5: it calls the render
+handler's `set_blend_mode(get_blend_mode())` (vt+0x30) before the display list.
+`character::get_blend_mode` 0x3a9de5 returns the outermost nonzero blend byte on the parent chain.
+A patch in `cmake/gameswf/gameloft_extensions.cmake` makes the fork's `sprite_instance::display` call
+`gameloft_sprite_display_blend_mode` (`gameswf_ext.cpp`), which does the same walk and calls a
+render handler that implements `gameloft_blend_mode_handler` (the menu raster). The GL state each
+mode selects and the raster's equations are in MATERIAL_RENDERERS.md ("GameSWF blend modes"). No
+retail SWF places a character with a blend mode.
+
+Differences from the original that remain:
+
+- The fork's `place_object_2::execute` copies the parent's blend mode into a child placed without
+  one, and a PlaceObject move without a blend mode resets the character's mode to 0 (or the
+  parent's). The original copies the effect only from the tag. The first difference does not change
+  `get_blend_mode` (the outermost nonzero mode still wins); the second does: after such a move the
+  original keeps the character's mode. No retail SWF has a blend mode, so neither is reached.
+- The original `sprite_instance::display` returns before `set_blend_mode` when the world colour
+  transform's alpha multiplier is 0 (0x3d2f1e..0x3d2f28). The fork displays such a sprite, so its
+  `set_blend_mode` call (and its draws) happen where the original's do not.
+
 ## Limitations
 
 - **Text layout endpoints.** The layout is the original's; the font metrics, glyph advances and

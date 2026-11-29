@@ -161,3 +161,45 @@ RetailVulkanMaterialPath retailBuiltInVulkanMaterialPath(std::uint32_t materialT
 
 // One line per registry id (the oracle's fixture format).
 std::string retailMaterialRendererDump(const RetailMaterialRendererRegistry &);
+
+// OG-177: MaterialRenderer_GameSWF::onSetMaterial 0x3cbc95 by int(MaterialTypeParam)
+// (__aeabi_f2iz: truncation toward zero). Oracle: port/build/reviews/OG-177/og177_oracle.py.
+// Every case runs disableTextures(2), setTexture(0 and 1, TextureLayer[0]) and
+// setBasicRenderStates, sets RGB_SCALE 1.0 on the active unit, then glBlendFunc and
+// glEnable(GL_BLEND).
+//   3  (0x3cbd3e..0x3cbf5a, tail 0x3cc458): factors 0x3cbfb8/0x3cbfbc DST_COLOR, ONE_MINUS_SRC_ALPHA
+//   4  (0x3cc230..0x3cc44a, tail 0x3cc452): ONE, literal 0x3cc4ac ONE_MINUS_SRC_COLOR
+//   13 (0x3cbfc0..0x3cc1dc, tail 0x3cc44c): literal 0x3cc1d4 (0x3cc22c) DST_COLOR, ONE
+// The three cases also set the active unit's TEXTURE_ENV_MODE to MODULATE, select GL_TEXTURE1
+// (MultiTextureExtension 0x412e68 is the constant 1) and set it to COMBINE with
+// COMBINE_RGB MODULATE(SRC0 PREVIOUS/SRC_ALPHA, SRC1 PREVIOUS/SRC_COLOR) and COMBINE_ALPHA
+// REPLACE(SRC0 PREVIOUS/SRC_ALPHA): unit 1 outputs (rgb * a, a) of the unit-0 result. Unit 1 is
+// enabled only when the material has a texture (setTexture(1, null) disables GL_TEXTURE_2D).
+// Every other value reaches glBlendFunc with uninitialised factors: r0/r1 still hold `this` and
+// `lastMaterial` (0x3cbd26). Those are not GL enums, so GL raises GL_INVALID_ENUM and the blend
+// factors stay what the previous draw set; no TEXTURE_ENV state other than RGB_SCALE changes.
+struct RetailGameSwfMaterialState {
+    bool blendFactors;               // false: glBlendFunc(this, lastMaterial), factors unchanged
+    std::uint32_t blendSrc, blendDst; // GL enums (when blendFactors)
+    bool stage1Combine;              // GL_TEXTURE1 COMBINE: (PREVIOUS.rgb * PREVIOUS.a, PREVIOUS.a)
+};
+RetailGameSwfMaterialState retailGameSwfMaterialState(std::int32_t materialTypeParam);
+// __aeabi_f2iz at 0x3cbcdc.
+std::int32_t retailGameSwfMaterialTypeParam(float materialTypeParam);
+
+// render_handler_irrlicht's static SMaterial s_material (0x4bcae4): MaterialType (+0x4) and
+// MaterialTypeParam (+0x44), which every GameSWF draw submits.
+struct RetailGameSwfMaterial {
+    std::uint32_t type = 0;  // zero until the first begin_display
+    float typeParam = 0;
+};
+// TRANSPARENT_TEXTURE_VERTEX_ALPHA: begin_display 0x3cc5dc..0x3cc5f0, end_submit_mask 0x3cd0cc,
+// disable_mask 0x3ccff0 (only while an outer mask stays active) and set_blend_mode's other modes.
+inline constexpr std::uint32_t retailGameSwfNormalMaterialType = 25;
+// render_handler_irrlicht::set_blend_mode(blend_mode::id) 0x3cadd5 (vt+0x30, called only from
+// sprite_instance::display 0x3d2f2a with character::get_blend_mode()). `gameSwfType` is the
+// handler's +0x238 (the MaterialRenderer_GameSWF id). Nothing changes while MaterialType is 0
+// (begin_submit_mask 0x3cc9b0..0x3cc9c0 sets SOLID for the mask pass, and before the first
+// begin_display). Modes 3, 4 and 13 (bit mask 0x2018) select `gameSwfType` with
+// MaterialTypeParam = float(mode); every other mode selects type 25 and keeps the parameter.
+void retailGameSwfSetBlendMode(RetailGameSwfMaterial &material, std::uint32_t mode, std::uint32_t gameSwfType);

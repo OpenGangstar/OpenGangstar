@@ -64,6 +64,27 @@ patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_sprite.cpp"
     [=[		gameloft_notify_set_member(this, name);
 		return character::set_member(name, val);]=])
 
+# OG-177: sprite_instance::display 0x3d2f2a..0x3d2f3c selects the render handler's blend mode
+# (set_blend_mode(get_blend_mode())) before the display list.
+patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_sprite.cpp"
+    [=[	void sprite_instance::display()
+	{]=]
+    [=[	void gameloft_sprite_display_blend_mode(sprite_instance* sprite);
+
+	void sprite_instance::display()
+	{]=])
+patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_sprite.cpp"
+    [=[			advance(1);
+		}
+
+		// is the movieclip masked ?]=]
+    [=[			advance(1);
+		}
+
+		gameloft_sprite_display_blend_mode(this);
+
+		// is the movieclip masked ?]=])
+
 # button_character_instance::get_topmost_mouse_entity 0x3a7dd5 does not test is_enabled.
 patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_button.cpp"
     [=[			if (get_visible() == false || is_enabled() == false)]=]

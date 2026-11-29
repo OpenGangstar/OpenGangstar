@@ -56,10 +56,8 @@ ids are only appended.
   `CMaterial::prepareMaterial` selects 0, 3, 12, 13, 14 and 17. Particles select 13 and 25.
   All of these have a Vulkan path.
 * The render handler's `+0x238` (27) selects the GameSWF renderer for menu drawing. The native
-  menu raster draws GameSWF itself. Known divergence: onSetMaterial 0x3cbc95 picks glBlendFunc by
-  `int(MaterialTypeParam)` (case 3: DST_COLOR, ONE_MINUS_SRC_ALPHA; case 13: DST_COLOR, ONE;
-  case 4: several variants), but `menu_raster.cpp` discards `bitmap_blend_mode` and always draws
-  source-over. Tracked as OG-177.
+  menu raster draws GameSWF itself, with the state of the renderer that `s_material` selects
+  (OG-177, "GameSWF blend modes" below).
 * The id returned for the custom renderer is discarded. No game code reads it.
 
 ## State each renderer sets (original execution)
@@ -136,6 +134,98 @@ original state is listed in the table above.
 * **ONETEXTURE_BLEND (24)**: blend factors unpacked from `MaterialTypeParam`.
 * **2D_ALPHA (26)**: the 2D path. The native UI has its own pipelines.
 
+## GameSWF blend modes (OG-177)
+
+### How a blend mode reaches MaterialTypeParam
+
+* `place_object_2::read` 0x3b7258 reads the PlaceObject3 blend byte with `read_u8` (0x3b7754) into
+  the effect, and `display_list::add_display_object` / `move_display_object` copy the effect's
+  first word to the character's `+0x118` (0x3adf96 / 0x3ad8e8). The id is the raw SWF id
+  (0 and 1 normal, 2 layer, 3 multiply, 4 screen, 5 lighten, ..., 13 overlay, 14 hardlight).
+* `character::get_blend_mode` 0x3a9de5 walks from the character up the parent chain (+0x84) and
+  keeps the last nonzero `+0x118` it meets: the outermost ancestor with a mode wins.
+* `sprite_instance::display` 0x3d2ed5 is the only caller of the render handler's
+  `set_blend_mode` (vt+0x30, 0x3d2f2a..0x3d2f3c), before the display list. Shapes, texts and
+  buttons never select a mode; they draw under the mode the last displayed sprite selected (it
+  is not restored when a sprite's display list ends).
+* `render_handler_irrlicht::set_blend_mode` 0x3cadd5 works on the static `s_material`
+  (0x4bcae4). It does nothing while `MaterialType` is 0. For modes 3, 4 and 13 (mask 0x2018) it
+  sets `MaterialType = +0x238` (27) and `MaterialTypeParam = float(mode)`; every other mode sets
+  `MaterialType = 25` (TRANSPARENT_TEXTURE_VERTEX_ALPHA) and keeps the parameter.
+* Other writers of `s_material.MaterialType`: `begin_display` sets 25 every frame (0x3cc5dc);
+  `begin_submit_mask` sets 0 (SOLID) for the mask pass (0x3cc9b0); `end_submit_mask` sets 25
+  (0x3cd0cc); `disable_mask` sets 25 only while an outer mask stays active (0x3ccff0), the
+  outermost disable keeps the current type. So a mask inside a multiply sprite returns the masked
+  content to type 25.
+* `fill_style::apply` 0x3caeb1: a solid fill clears the material texture (no texture is bound);
+  a bitmap fill binds the bitmap texture with white material colour and the fill colour in the
+  vertex colours.
+
+### onSetMaterial 0x3cbc95 per int(MaterialTypeParam)
+
+`port/build/reviews/OG-177/og177_oracle.py` runs the original onSetMaterial (with the original
+`disableTextures` and `setTexture`), the type-25 onSetMaterial before it and `set_blend_mode`
+under unicorn. `tests/menu_raster_oracle.inc` is its fixture.
+
+| int(MaterialTypeParam) | glBlendFunc | GL_TEXTURE1 | Result per channel (s: unit-0 colour, a: its alpha, d: destination) |
+| --- | --- | --- | --- |
+| 3 (multiply) | DST_COLOR, ONE_MINUS_SRC_ALPHA (literals 0x3cbfb8 / 0x3cbfbc) | COMBINE | `s' * d + d * (1 - a)` |
+| 4 (screen) | ONE, ONE_MINUS_SRC_COLOR (r7 = 1, literal 0x3cc4ac) | COMBINE | `s' + d * (1 - s')` |
+| 13 (overlay) | DST_COLOR, ONE (literal 0x3cc22c, r6 = 1) | COMBINE | `min(1, s' * d + d)` |
+| any other | `glBlendFunc(this, lastMaterial)` (0x3cbd26) | none | the previous draw's factors |
+
+* The "variants" of case 4 (0x3cc44c..0x3cc45a) are the cache-hit tails of the three cases,
+  which jump into the shared tail 0x3cbcfe: 0x3cc44c belongs to case 13, 0x3cc452 to case 4 and
+  0x3cc458 to case 3. Each case has one factor pair.
+* The three cases set the active unit's TEXTURE_ENV_MODE to MODULATE, select GL_TEXTURE1
+  (`MultiTextureExtension` 0x412e68 is the constant 1) and set COMBINE: COMBINE_RGB MODULATE of
+  PREVIOUS/SRC_ALPHA and PREVIOUS/SRC_COLOR, COMBINE_ALPHA REPLACE of PREVIOUS/SRC_ALPHA, then
+  RGB_SCALE 1.0. Unit 1 is bound to the material texture (setTexture(1, TextureLayer[0])), so it
+  is enabled only for bitmap fills and glyphs: there `s' = s * a` (the colour is premultiplied
+  before the blend). A solid fill disables both units and `s' = s`.
+* The default case passes the registers that still hold `this` and `lastMaterial`: they are not
+  GL enums, GL raises GL_INVALID_ENUM and keeps the factors. `set_blend_mode` never selects type
+  27 with another parameter, so the case is unreachable from GameSWF; the raster keeps the
+  previous factors as GL does.
+* The default case also re-enables GL_BLEND and sets RGB_SCALE 1.0, nothing else.
+
+### Native raster (`menu_raster.cpp`)
+
+* The fork's `sprite_instance::display` calls `gameloft_sprite_display_blend_mode`
+  (`cmake/gameswf/gameloft_extensions.cmake`, `gameswf_ext.cpp`): the original
+  `get_blend_mode` walk over the fork's characters, then the render handler's
+  `gameloft_set_blend_mode`. The fork's own per-shape `bitmap_blend_mode` is ignored: the original
+  passes no blend mode to fill styles.
+* The raster keeps `s_material` (`RetailGameSwfMaterial`, `retailGameSwfSetBlendMode`) and the
+  GL blend-factor state across draws and frames. A colour draw takes the renderer of
+  `s_material.MaterialType` from the driver registry (`retailCreateMaterialRenderers` and
+  `retailRenderHandlerMaterialRenderer`, so 27 is the GameSWF renderer): type 25 uses that
+  class's record (SRC_ALPHA, ONE_MINUS_SRC_ALPHA, the earlier source-over, bit-identical); type 27
+  uses `retailGameSwfMaterialState(int(MaterialTypeParam))`. Each channel is
+  `min(255, (s * Fs + d * Fd + 127) / 255)` in 8 bits; the GL_TEXTURE1 premultiply is
+  `(s * a + 127) / 255`. The menu frame is opaque, so DST_COLOR is the background plus everything
+  drawn before (the background `MenuRuntime::draw` receives is the whole destination).
+* **In-game text layer.** `drawOverlay` rasterises into a transparent layer that presentCity
+  composites over the city later as straight alpha (`layer * a + city * (1 - a)`). A multiply
+  (`d * (s' + 1 - a)`), screen or overlay draw scales the destination per channel, which one
+  colour and one alpha per pixel cannot express. The destination needed is the city frame,
+  which exists only on the GPU. The exact composition is: carry, per pixel and channel, the
+  pair `(m, k)` with `result = city * m + k` through the draws (every factor pair above is affine
+  in d), then let presentCity compute `city * m + k`; GL also clamps after each draw, so mode 13
+  and a solid mode-3 draw (`s + 1 - a > 1`) are exact only with the city pixel itself. Both need
+  presentCity to sample the city frame in the composition, a `vulkan.cpp` change outside this
+  task. Until then, a GameSWF mode on the overlay layer throws. No retail SWF uses one (below).
+
+### Retail usage
+
+`menu_raster_test --assets <dir>` walks `menu.swf` and `newmenu.swf` with the fork's loader
+stream (the zlib inflater, `open_tag` / `close_tag`, the fork's matrix and cxform readers, nested
+DefineSprite tag lists) and reads the blend byte of every PlaceObject3 (70) and DefineButton2 (34)
+record. (Wrapping the fork's tag loaders is not possible: `register_tag_loader` asserts that a
+tag is registered once.) `menu.swf`: 14 PlaceObject3, none with a blend mode; `newmenu.swf`: 89
+PlaceObject3, none with a blend mode; no DefineButton2 in either. Every retail placement draws
+under type 25, so the retail menu frames are unchanged.
+
 ## Production status and limitations
 
 * `RetailSessionHost::addMaterialRenderer` now registers `applicationMaterialRenderer` in the
@@ -149,7 +239,7 @@ original state is listed in the table above.
   box selects the custom-class pipeline directly.
 * The oracle stubs the driver. Texture-stage state that the renderers set through the
   `CCommonGLDriver` cache or extension flags is not covered (REMAINING_MATERIALS.md covers
-  modes 3, 12 and 17). The GameSWF blend is dynamic and is not compared. `setBasicRenderStates`
+  modes 3, 12 and 17). The GameSWF blend depends on MaterialTypeParam and is compared per parameter by the OG-177 oracle. `setBasicRenderStates`
   is covered separately (SKY.md, `og132_glstate.py`).
 * The handler and custom renderer reference counts are modelled. Destruction
   (`deleteMaterialRenders` `0x2c2785`) is not ported because the driver lives until exit.
