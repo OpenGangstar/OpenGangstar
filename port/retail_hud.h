@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,6 +23,12 @@ struct RetailHudCommand {
         paintFrame,          // ASprite::PaintFrame(frame, x, y, flags) 0x34a0f1
         resetWorldTransform, // IVideoDriver::setTransform(ETS_WORLD, identity) (Ammo::draw2d)
         external,            // a registered drawable whose own draw2d is outside this port
+        // OG-124 Map::draw 0x328c49 (MiniMap): setTransform(ETS_TEXTURE_0, transform), or the
+        // identity when transformed is false.
+        setTextureTransform,
+        // OG-124 Map::draw: draw2DImage(map texture, (x, y), source rectangle clip, no clip
+        // rectangle, colour 0xffffffff, alpha channel true).
+        drawMapImage,
     };
     Op op = Op::paintFrame;
     int32_t frame = 0, x = 0, y = 0, flags = 0;
@@ -236,11 +243,18 @@ struct RetailHudTouchReceiver {
 void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, RetailHudTouchScreen& screen,
                            RetailHudTouchReceiver* defaultReceiver, double elapsedMs);
 
+class RetailMiniMap;          // retail_minimap.h (OG-124)
+struct RetailMapState;        // the Map singleton MiniMap drives
+struct RetailMinimapScene;    // what MiniMap::update/draw2d read outside the MiniMap object
+
 // The HUD components this port draws, in CHudManager's registration order, with the visibility the
 // IHud objects drive. Components whose draw2d is unported stay in the list as external commands.
 class RetailHud {
 public:
     explicit RetailHud(const RetailSprite& sprite);
+    ~RetailHud();
+    RetailHud(RetailHud&&) noexcept;
+    RetailHud& operator=(RetailHud&&) noexcept;
     struct Frame {
         int32_t health = 200, maxHealth = 200;
         std::optional<int32_t> contextArmor;              // null: no player
@@ -250,14 +264,17 @@ public:
         std::optional<RetailHudWeaponAmmo> weapon;
         bool inCinematic = false;
         double elapsedMs = 0;
+        // MiniMap inputs (followed object, camera, tracked objects). Null: MiniMap +68 is null, so
+        // MiniMap::update and draw2d return at once.
+        const RetailMinimapScene* minimap = nullptr;
     };
     void show(std::optional<int32_t> vehicleMetatype = std::nullopt); // CHudManager::show 0x3235b1
     void hide();                                                      // CHudManager::hide 0x323d69
     void walking(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b01
     void driving(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b35
     bool drivingActive() const { return active == &drivingHud; }
-    // The per-frame updatables this port covers: HealthBar, ArmorBar, CarBar, message172 and
-    // message176, in regUpdatableComponents order.
+    // The per-frame updatables this port covers: MiniMap, HealthBar, ArmorBar, CarBar, message172
+    // and message176, in regUpdatableComponents order.
     void update(const Frame& frame, std::vector<RetailHudText>& texts);
     RetailHudDrawList draw(const Frame& frame) const; // Application's HUD pass over regDrawableComponents
     RetailHudMessage& message() { return message172; }
@@ -267,8 +284,18 @@ public:
     RetailHudBar health, armor, carBar;
     RetailHudAmmo ammo;
     RetailHudMessage message172, message176;
+    // CHudManager +136 MiniMap(sprite, 5, 6, 7, 22), the TargetMarker singleton it initialises and
+    // draws, and the Map singleton it fills.
+    RetailMiniMap& minimap() { return *minimapComponent; }
+    const RetailMiniMap& minimap() const { return *minimapComponent; }
+    RetailMapState& map() { return *mapState; }
+    const RetailMapState& map() const { return *mapState; }
+    RetailTargetMarker& targetMarker() { return *targetMarkerState; }
 
 private:
+    std::unique_ptr<RetailTargetMarker> targetMarkerState;
+    std::unique_ptr<RetailMapState> mapState;
+    std::unique_ptr<RetailMiniMap> minimapComponent;
     struct HudState {
         uint32_t flags;
         bool visible = false;

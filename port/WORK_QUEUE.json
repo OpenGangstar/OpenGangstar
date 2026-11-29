@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-124",
+      "assignment": "OG-130",
       "status": "IN_PROGRESS",
-      "baseline": "56c00a1"
+      "baseline": "6fec4bb"
     }
   ],
   "unavailable_worker": null,
@@ -5289,13 +5289,19 @@
       "dependencies": [],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-124/OG-124.patch (base 56c00a1)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (126/126); root Release+Debug 90/90, 0 warnings/errors; smoke exit0, only diff is the added MiniMap line.",
+        "evidence": "2726 checks bitwise vs unicorn: ctor 2, registry 40 steps, displayOnMinimap 14, update 3x40, _calculateXYOffset 2520, draw2d 24 (234 commands).",
+        "limitations": "Player arrow keeps unrotated overlay (yaw convention unproven), no shadow; marker blink keeps route-start timing; driven-vehicle route marker unchanged; markers still from MinimapTarget routes (script displayOnMinimap not hooked); Vulkan UV mapping assumes Irrlicht GL texture-matrix convention; touch unported."
+      }
     },
     {
       "id": "OG-125",
@@ -5476,8 +5482,8 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "6fec4bb",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",

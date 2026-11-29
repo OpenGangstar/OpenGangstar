@@ -469,7 +469,13 @@ void composite(const RetailSprite& sprite)
         for (const auto& t : texts)
             if (t.slot == 9) slot9.push_back(t);
         expectTexts("composite " + label, slot9, f.texts);
-        expectDraws("composite " + label, hud.draw(frame), f.draws);
+        // OG-124: the MiniMap is ported. The composite session never sets its followed object
+        // (+68 stays null), and the original MiniMap::draw2d then returns without a call
+        // (og124_oracle.py draw2d, followed=False), so its external slot command is dropped.
+        std::vector<Cmd> want;
+        for (const auto& c : f.draws)
+            if (!(c.op == int(RetailHudCommand::Op::external) && c.component == hudMinimap)) want.push_back(c);
+        expectDraws("composite " + label, hud.draw(frame), want);
         ++checks;
     }
 }

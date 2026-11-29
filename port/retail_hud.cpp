@@ -1,4 +1,5 @@
 #include "retail_hud.h"
+#include "retail_minimap.h"
 
 #include <algorithm>
 #include <cmath>
@@ -644,8 +645,15 @@ void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, Retai
 // ---------------------------------------------------------------- composite HUD
 RetailHud::RetailHud(const RetailSprite& spriteTables)
     : health(spriteTables, 23, 24, 25), armor(spriteTables, 26, 27, 28), carBar(spriteTables, 112, 113, 114),
-      ammo(38), message172(9, 12, 14), message176(10, -2, -3), sprite(&spriteTables)
+      ammo(38), message172(9, 12, 14), message176(10, -2, -3),
+      targetMarkerState(std::make_unique<RetailTargetMarker>()), mapState(std::make_unique<RetailMapState>()),
+      sprite(&spriteTables)
 {
+    // MiniMap(sprite, 5, 6, 7, 22) runs TargetMarker::init(sprite, 6, 7). The Map texture size stays
+    // unset until the caller loads the map bitmap and calls setMap.
+    const auto& args = retailHudComponent(hudMinimap).args;
+    minimapComponent = std::make_unique<RetailMiniMap>(spriteTables, *targetMarkerState, args[0], args[1], args[2],
+                                                       args[3]);
     for (const auto& component : retailHudComponents) {
         if (std::string_view(component.className) == "VirtualButton")
             buttons[component.slot / 4] = retailHudVirtualButton(spriteTables, component.args[0], component.args[2] != 0);
@@ -653,6 +661,10 @@ RetailHud::RetailHud(const RetailSprite& spriteTables)
             buttons[component.slot / 4] = RetailHudElement(component.args[0], component.args[1] != 0);
     }
 }
+
+RetailHud::~RetailHud() = default;
+RetailHud::RetailHud(RetailHud&&) noexcept = default;
+RetailHud& RetailHud::operator=(RetailHud&&) noexcept = default;
 
 void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
 {
@@ -662,6 +674,7 @@ void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
         else if (slot == hudArmor) element = &armor;
         else if (slot == hudCarBar) element = &carBar;
         else if (slot == hudAmmo) element = &ammo;
+        else if (slot == hudMinimap) element = &minimapComponent->element;
         else if (buttons[slot / 4]) element = &*buttons[slot / 4];
         if (visible) {
             // ArmorBar::show 0x327231 is empty; Radio::show is unported, so its state is not tracked.
@@ -692,8 +705,10 @@ void RetailHud::show(std::optional<int32_t> vehicleMetatype) { showActive(vehicl
 
 void RetailHud::hide()
 {
-    for (const auto slot : retailHudResetElements)
-        if (buttons[slot / 4]) buttons[slot / 4]->reset();
+    for (const auto slot : retailHudResetElements) {
+        if (slot == hudMinimap) minimapComponent->element.reset();
+        else if (buttons[slot / 4]) buttons[slot / 4]->reset();
+    }
     hideActive();
 }
 
@@ -719,6 +734,7 @@ bool RetailHud::componentVisible(uint16_t slot) const
     if (slot == hudArmor) return armor.isVisible();
     if (slot == hudCarBar) return carBar.isVisible();
     if (slot == hudAmmo) return ammo.isVisible();
+    if (slot == hudMinimap) return minimapComponent->element.isVisible();
     if (slot == hudMessage) return message172.isDisplayed();
     if (slot == hudMessage176) return message176.isDisplayed();
     if (slot / 4 < buttons.size() && buttons[slot / 4]) return buttons[slot / 4]->isVisible();
@@ -727,6 +743,7 @@ bool RetailHud::componentVisible(uint16_t slot) const
 
 void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
 {
+    minimapComponent->update(frame.minimap ? frame.minimap->followed : nullptr);
     if (frame.playerPresent) health.updateHealth(frame.health, frame.maxHealth, frame.elapsedMs);
     armor.updateArmor(frame.playerPresent ? frame.contextArmor : std::nullopt, drivingActive());
     if (frame.playerPresent && frame.inVehicle) carBar.updateCar(frame.vehicleHealth, frame.vehicleMaxHealth);
@@ -742,6 +759,9 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
         else if (slot == hudArmor) armor.drawBar(out);
         else if (slot == hudCarBar) carBar.drawCarBar(frame.playerPresent, frame.inVehicle, out);
         else if (slot == hudAmmo) ammo.draw2d(*sprite, frame.weapon, out);
+        else if (slot == hudMinimap) {
+            if (frame.minimap) minimapComponent->draw2d(*mapState, *targetMarkerState, *frame.minimap, out);
+        }
         else if (slot == hudMessage) message172.draw2d(*sprite, out);
         else if (slot == hudMessage176) message176.draw2d(*sprite, out);
         else if (buttons[slot / 4]) buttons[slot / 4]->draw2d(out);

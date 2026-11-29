@@ -805,8 +805,16 @@ struct CityRender {
     CityTexture cinematicBars;
     CityTexture cinematicSkip;
     bool skipArmed = false;
-    std::array<CityTexture, 3> minimapTextures;
-    std::array<uint32_t, 3> minimapVertices{};
+    // OG-124: 0 MINIMAP_BG, 1 the map, 2 MINIMAP_PLAYER, 3 MINIMAP_NORTH.
+    std::array<CityTexture, 4> minimapTextures;
+    std::array<uint32_t, 4> minimapVertices{};
+    // OG-124: the original MiniMap with the Map and TargetMarker singletons it writes.
+    std::optional<RetailMiniMap> retailMinimap;
+    RetailMapState retailMap;
+    RetailTargetMarker retailTargetMarker;
+    int32_t minimapCheckpointIcon = -1;
+    std::array<float, 2> minimapCenter{};
+    bool minimapReported = false;
     std::vector<CityTexture> minimapCheckpointTextures;
     std::vector<uint32_t> minimapCheckpointVertices;
     std::vector<RetailMinimapStep> minimapCheckpointAnimation;
@@ -2174,6 +2182,17 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         upload(city.minimapTextures[0], minimap->frames.at("MINIMAP_BG").image);
         upload(city.minimapTextures[1], minimap->map, city.minimapSampler);
         upload(city.minimapTextures[2], minimap->frames.at("MINIMAP_PLAYER").image);
+        upload(city.minimapTextures[3], minimap->frames.at("MINIMAP_NORTH").image);
+        // OG-124: CHudManager's MiniMap(sprite, 5, 6, 7, 22) over the huds sprite tables.
+        const auto& sprite = *city.hudSprite;
+        const auto& args = retailHudComponent(hudMinimap).args;
+        if (sprite.frames.size() <= size_t(args[3]) || sprite.frames[size_t(args[0])].name != "MINIMAP_BG" ||
+            sprite.frames[size_t(args[3])].name != "MINIMAP_NORTH")
+            throw std::runtime_error("Unexpected retail MiniMap sprite frames.");
+        city.retailMinimap.emplace(sprite, city.retailTargetMarker, args[0], args[1], args[2], args[3]);
+        city.retailMinimap->element.show();
+        city.retailMap.setMap(RetailMap::city, minimap->map.width, minimap->map.height);
+        city.minimapCheckpointIcon = minimap->checkpointAnimationId;
         city.minimapCheckpointTextures.resize(minimap->checkpointAnimation.size());
         for (size_t i = 0; i < minimap->checkpointAnimation.size(); ++i)
             upload(city.minimapCheckpointTextures[i], minimap->frames.at(minimap->checkpointAnimation[i].frame).image);
@@ -3912,6 +3931,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     const bool showMinimap = city.minimapWidth && player && !city.playback.activeDialogue && !failed &&
         !payphoneMs && !postFightMs;
     std::optional<std::array<float, 2>> minimapMarker;
+    std::optional<std::array<int32_t, 2>> minimapNorth;
     std::vector<std::array<float, 2>> killTargetMarkers;
     size_t minimapMarkerStep = 0;
     const auto* race = city.playback.script33Race ? &*city.playback.script33Race : nullptr;
@@ -4198,10 +4218,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         if (showMinimap) {
             const bool driving = vehicle && vehicle->occupied;
             const auto& position = driving ? vehicle->position : player->position;
-            const auto center = retailMinimapUv(RetailMap::city, position[0], position[1]);
+            // MiniMap::update reads GetSpeed; the port's km/h vehicle speed, as before.
             const auto speedKmh = driving ? std::abs(vehicle->speed) * 0.036f : 0.f;
-            const auto zoom = retailMinimapScale(speedKmh);
-            const std::array right{camera[0][0], camera[0][1]};
             using Target = CityRender::MinimapTarget;
             std::optional<Target> target;
             const std::array<float, 3>* targetPosition = nullptr;
@@ -4328,10 +4346,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                 city.lastMinimapTarget = target;
                 city.minimapTargetStartMs = elapsedMs;
             }
+            // OG-124: the marker positions come from the ported MiniMap::draw2d below; the route
+            // target is tracked first, then the kill targets.
+            std::vector<std::array<float, 3>> trackedPositions;
             if (targetPosition) {
-                const auto uv = retailMinimapUv(RetailMap::city, (*targetPosition)[0], (*targetPosition)[1]);
-                minimapMarker = retailMinimapMarkerOffset(center, uv, right, city.minimapMarkerLimits,
-                                                          zoom, city.minimapWidth, city.minimapHeight);
+                trackedPositions.push_back(*targetPosition);
                 // AnimObject advances half a sprite tick per retail 60 Hz update.
                 const auto routeStart = target == Target::script19Return ? city.script19ReturnMarker :
                     target == Target::missionCarDrive ? city.missionCarDriveMarker :
@@ -4351,18 +4370,72 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             if (city.taggedFightScript || city.postBasketballEscapeScript || city.vanProtectionScript) {
                 for (const auto& [name, opponent] : city.playback.locoOpponents) {
                     if (!opponent.taggedForKill || opponent.disabled || opponent.health <= 0) continue;
-                    const auto& p = opponent.pose.position;
-                    const auto uv = retailMinimapUv(RetailMap::city, p[0], p[1]);
-                    killTargetMarkers.push_back(retailMinimapMarkerOffset(center, uv, right, city.minimapMarkerLimits,
-                                                                   zoom, city.minimapWidth, city.minimapHeight));
+                    trackedPositions.push_back(opponent.pose.position);
                 }
             }
+            // OG-124: the original MiniMap::update and draw2d. The followed object is the player or
+            // the occupied vehicle at its speed; the camera is this frame's CameraManager pose. Its
+            // front is not bound (TargetMarker's arrow keeps its unrotated overlay), so it is zero.
+            auto& retailMinimap = *city.retailMinimap;
+            retailMinimap.deregisterAllForMapTracking();
+            for (size_t i = 0; i < trackedPositions.size(); ++i)
+                retailMinimap.registerForMapTracking(i, city.minimapCheckpointIcon, true);
+            RetailMinimapFollowed followed;
+            followed.position = {position[0], position[1], position[2]};
+            followed.speed = speedKmh;
+            retailMinimap.update(&followed);
+            RetailMinimapScene scene;
+            scene.followed = &followed;
+            scene.cameraLookAt = {cameraPose.target[0], cameraPose.target[1], cameraPose.target[2]};
+            scene.cameraPosition = {cameraPose.eye[0], cameraPose.eye[1], cameraPose.eye[2]};
+            scene.object = [&](uint64_t id) {
+                RetailMinimapObject object;
+                object.category = 1; // a checkpoint/NPC: neither the skipped 13 nor the Item 15
+                const auto& p = trackedPositions.at(id);
+                object.position = {p[0], p[1], p[2]};
+                return object;
+            };
+            RetailHudDrawList commands;
+            retailMinimap.draw2d(city.retailMap, city.retailTargetMarker, scene, commands);
+            using Op = RetailHudCommand::Op;
+            // Map::draw (4 commands), MINIMAP_BG, MINIMAP_NORTH, the markers, TargetMarker.
+            if (commands.size() < 8 || commands[1].op != Op::setTextureTransform ||
+                commands[2].op != Op::drawMapImage || commands[5].frame != retailMinimap.northFrame)
+                throw std::runtime_error("Unexpected retail MiniMap draw list.");
+            minimapNorth = {commands[5].x, commands[5].y};
+            // Each marker is draw2d's _calculateXYOffset(position, clip, false, false) call, drawn
+            // only at x > 0 and y > 0. A route target at the followed object itself (the occupied
+            // vehicle) would take the original's zero-length return (the raw scaled world position);
+            // that route is the port's, not a MiniMap registration, so it keeps the centred marker.
+            const auto markerOffset = [&](const std::array<float, 3>& p) -> std::optional<std::array<float, 2>> {
+                if (p[0] == position[0] && p[1] == position[1]) return std::array<float, 2>{0.f, 0.f};
+                const auto xy = retailMinimap.calculateXYOffset(city.retailMap, scene, {p[0], p[1], p[2]},
+                                                                city.retailMap.clip, false, false);
+                if (xy[0] <= 0 || xy[1] <= 0) return std::nullopt;
+                return std::array<float, 2>{xy[0] - city.minimapCenter[0], xy[1] - city.minimapCenter[1]};
+            };
+            if (targetPosition) minimapMarker = markerOffset(trackedPositions[0]);
+            for (size_t i = targetPosition ? 1 : 0; i < trackedPositions.size(); ++i)
+                if (const auto marker = markerOffset(trackedPositions[i])) killTargetMarkers.push_back(*marker);
+            // draw2DImage(map, pixel, clip) under the texture matrix: each corner's source UV,
+            // transformed as Irrlicht's texture matrix maps (u, v, 1).
+            const auto& m = commands[1].transform;
+            const auto& clip = commands[2].clip;
             const auto base = city.minimapVertices[1];
             for (size_t i = 0; i < 6; ++i) {
                 constexpr std::array<float, 6> x{-1, 1, -1, -1, 1, 1}, y{-1, -1, 1, 1, -1, 1};
-                city.vertices[base + i].uv = retailMinimapSample(center, right,
-                    {x[i] * city.minimapHalfWidth, y[i] * city.minimapHalfHeight},
-                    zoom, city.minimapWidth, city.minimapHeight);
+                const float u = float(x[i] < 0 ? clip[0] : clip[2]) / float(city.minimapWidth);
+                const float v = float(y[i] < 0 ? clip[1] : clip[3]) / float(city.minimapHeight);
+                city.vertices[base + i].uv = {m[0] * u + m[4] * v + m[8], m[1] * u + m[5] * v + m[9]};
+            }
+            if (!city.minimapReported) {
+                city.minimapReported = true;
+                const auto& uv = city.vertices[base].uv;
+                std::cout << "Presented the original MiniMap through Vulkan: map source " << clip[0] << ',' << clip[1]
+                          << ".." << clip[2] << ',' << clip[3] << ", scale " << city.retailMap.scale << ", rotation "
+                          << city.retailMap.rotation << ", top-left UV " << uv[0] << ',' << uv[1] << ", north at "
+                          << (*minimapNorth)[0] << ',' << (*minimapNorth)[1] << ", " << trackedPositions.size()
+                          << " tracked.\n" << std::flush;
             }
             std::memcpy(static_cast<char*>(mapped) + base * sizeof(CityVertex), city.vertices.data() + base,
                         6 * sizeof(CityVertex));
@@ -4765,6 +4838,13 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     if (showMinimap) {
         for (const size_t i : {1u, 0u})
             overlay(city.minimapTextures[i].descriptor, screen, city.minimapVertices[i], 6);
+        // OG-124: MiniMap::draw2d paints MINIMAP_NORTH after MINIMAP_BG, before the markers.
+        if (minimapNorth) {
+            auto northTransform = screen;
+            northTransform[0][3] = (*minimapNorth)[0] / 240.f;
+            northTransform[1][3] = (*minimapNorth)[1] / 160.f;
+            overlay(city.minimapTextures[3].descriptor, northTransform, city.minimapVertices[3], 6);
+        }
         const auto drawMarker = [&](const std::array<float, 2>& position, size_t step) {
             auto markerTransform = screen;
             markerTransform[0][3] = position[0] / 240;
@@ -7371,6 +7451,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         render->minimapVertices[1] = appendHud(left + inset, top + inset, right - inset, bottom - inset);
                         render->minimapVertices[2] = appendHud(centerX - halfPlayerWidth, centerY - halfPlayerHeight,
                                                              centerX + halfPlayerWidth, centerY + halfPlayerHeight);
+                        // OG-124: MINIMAP_NORTH at the origin; PaintFrame(22, x, y) translates it.
+                        const auto& north = minimap->frames.at("MINIMAP_NORTH").bounds;
+                        render->minimapVertices[3] = appendHud(float(north.left), float(north.top),
+                                                             float(north.right), float(north.bottom));
+                        render->minimapCenter = {centerX, centerY};
                         render->minimapCheckpointAnimation = minimap->checkpointAnimation;
                         int32_t maxX = 0, maxY = 0;
                         for (const auto& step : render->minimapCheckpointAnimation) {

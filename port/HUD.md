@@ -199,11 +199,18 @@ The fields are `timer`, `animationId`, `textId` (unknown80: -1 none, -2 string),
 `RetailHud` owns the components this port draws: the VirtualButton family and the sniper
 HudElement, health, armor, the car bar, ammo and both Messages. Its flag-word HUD objects drive
 their visibility. `draw()` walks `retailHudDrawables`. Every component whose own `draw2d` is not
-ported becomes an `external` command in its slot: MiniMap, RetroEffect, Background, AnalogStick,
+ported becomes an `external` command in its slot: RetroEffect, Background, AnalogStick,
 Wheel, SlideControl, AnimatedButton, ToggleButton, Radio, Cash, WantedMeter, SpyGauge, HitWarning
 and Reward. The original calls those components every frame and they test their own visibility. The
 composite oracle covers a walking -> message -> driving (vehicle 300/1000, radio-button metatype 39)
 -> walking session, and the port reproduces all 631 commands.
+
+OG-124 ports the MiniMap (MINIMAP.md). `RetailHud` owns it together with the TargetMarker and Map
+singletons. It runs first in both the update and the draw order, and its HudElement flags follow
+the walking/driving bit 7. `Frame::minimap` supplies the followed object, the camera and the tracked
+objects. Map::draw adds two command ops: `setTextureTransform` and `drawMapImage`. The composite
+session never sets a followed object, so the original MiniMap draws nothing there. The composite
+test therefore drops the MiniMap's old `external` entry.
 
 ## Vulkan integration (vulkan.cpp, HUD code only)
 
@@ -235,9 +242,9 @@ and the objective captions. Each of those is an approximation whose comparison i
 - **message176's -2/-3 animations are not ported.** `IsAnimOver` would read `GetAnimDuration(-2)`
   outside the animation table, so the port throws for negative animation ids. message176 is safe
   while nothing calls `setMessage` on it.
-- **External component `draw2d` methods are unported.** MiniMap, Cash and the other `external`
-  components above are this kind. `retail_minimap` and `retail_sprite` keep their current
-  approximate users. VirtualButton press states (`processTouch` overrides) are not ported.
+- **External component `draw2d` methods are unported.** Cash and the other `external` components
+  above are this kind. `retail_sprite` keeps its current approximate users. The MiniMap is ported
+  (OG-124, MINIMAP.md). VirtualButton press states (`processTouch` overrides) are not ported.
 - **Clip rectangle in the renderer.** The clip rectangle is the one `PaintModule` applies. The
   renderer's meaning of it (module-local in the existing gauge code) is not part of this proof.
 - **Fixed update rate.** The update cadence of `1000 / retailFrameRate` ms is the port's existing
