@@ -30,15 +30,15 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-169",
+      "assignment": "OG-169 rev2",
       "status": "IN_PROGRESS",
-      "baseline": "b194c96"
+      "baseline": "ccadbe2"
     },
     {
       "slot": 4,
-      "assignment": "OG-174",
+      "assignment": "OG-174 rev2",
       "status": "IN_PROGRESS",
-      "baseline": "798096c"
+      "baseline": "ccadbe2"
     }
   ],
   "unavailable_worker": null,
@@ -6483,7 +6483,8 @@
       ],
       "blockers": [],
       "baseline": "b194c96",
-      "status": "IN_PROGRESS"
+      "status": "NEEDS_REVISION",
+      "review": "Faithful and oracle-matched (2062 lines, 0xca45a7078b267d75) but duplicates RetailActorPose CSceneNodeAnimator core and the city_assets SAnimation reader; revising onto ccadbe2."
     },
     {
       "id": "OG-170",
@@ -6564,7 +6565,8 @@
       ],
       "blockers": [],
       "baseline": "798096c",
-      "status": "IN_PROGRESS"
+      "status": "NEEDS_REVISION",
+      "review": "Jump table confirmed (99 = LevelObject::Stop only). nowSeated duplicates RetailPlayer flags240 0x400 / scriptPlayerCar; releasedCheckpoints second mirror; SCRIPT_VM.md payphone note wrong. Revising onto ccadbe2."
     },
     {
       "id": "OG-175",
@@ -6578,6 +6580,23 @@
       "dependencies": [
         "OG-166",
         "OG-151"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-176",
+      "description": "Payphone route treats opcode 99 (LevelObject::Stop, 0x33a280) as a vehicle exit: city_assets.cpp decodeCityActorGetOut expects 99 Player after the payphone WaitCheckpoint and city_view.cpp sets scriptedVehicleExit when payphoneReached. PlayerTest::Stop 0x301a3c has no exit; find the original exit path (cinematic/ActorGetOut 39) and port it. Also audit the cinematic-completion sites in vulkan.cpp that force scriptedVehicleExit.",
+      "resources": [
+        "port/city_assets.* (script decoders)",
+        "port/city_view.* (payphone)",
+        "port/vulkan.cpp (cinematic completion)"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-174"
       ],
       "blockers": [],
       "baseline": "pending",
