@@ -30,15 +30,15 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-232 review",
+      "assignment": "OG-190 (K04)",
       "status": "IN_PROGRESS",
-      "baseline": "e5edbc9"
+      "baseline": "dece44d"
     },
     {
       "slot": 4,
-      "assignment": "OG-231 review",
+      "assignment": "OG-231 rev2",
       "status": "IN_PROGRESS",
-      "baseline": "a3b6efd"
+      "baseline": "dece44d"
     }
   ],
   "unavailable_worker": null,
@@ -6853,8 +6853,8 @@
         "OG-187"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "dece44d",
+      "status": "IN_PROGRESS",
       "cluster": "K04"
     },
     {
@@ -7550,7 +7550,7 @@
       ],
       "blockers": [],
       "baseline": "b2a5815",
-      "status": "IN_PROGRESS"
+      "status": "NEEDS_REVISION"
     },
     {
       "id": "OG-232",
@@ -7564,8 +7564,10 @@
         "OG-178"
       ],
       "blockers": [],
-      "baseline": "d1c06ee",
-      "status": "REVIEW"
+      "baseline": "dece44d",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-232/ (logs/, review/). Case 67 MissionOver 0x33a872 runs once (missionOver 0x33a876, unlockFrozenScripts 0x33a87e, returns 1); Mission::end 0x336960 single caller 0x33e894; production MissionOver sites keyed per script command via CityCinematicRun::firstCommand. cp19 Continue now passes (cash +1250 once, stat 49 +1); cp31/cp33 unchanged; teleport sequences identical. 138/138 Release+Debug, smoke exit 0.",
+      "follow_ups": "-> OG-236 cp32 checkpoint written mid-mission 3; addCash clamps at INT32_MAX where the original wraps."
     },
     {
       "id": "OG-233",
@@ -7612,6 +7614,22 @@
       "complexity": "low",
       "dependencies": [
         "OG-187"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-236",
+      "description": "Script 32 Continue: the post-Script-20 checkpoint is written while mission 3 (started by script 20 command 65) is still running (vulkan.cpp ~7400); script 32 has no MissionStart and its MissionOver ends script 20's mission, but restoring the checkpoint leaves Mission idle (currentMissionId -1) so Mission::end 0x336960 early-outs (no pay, no stat 49). Determine from the original SaveGame what a mid-mission save restores (mission state words in the save blocks) and make restore faithful, or correct where the checkpoint is written; re-derive the cp32 expectation (vulkan.cpp ~10510).",
+      "resources": [
+        "port/vulkan.cpp (checkpoint write/restore)",
+        "port/retail_save.* (mission block)"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-232"
       ],
       "blockers": [],
       "baseline": "pending",

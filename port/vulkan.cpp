@@ -513,13 +513,14 @@ struct CityFrameProbe {
     VkDeviceSize readbackSize = 0;
 };
 
-// OG-179: the MoveTo(Player) placements one cinematic run has executed. A script command runs once,
-// also while the run's clock stays on its time (a dialogue hold). A new run is another scene, or the
-// same scene with its clock restarted.
-struct CityTeleportRun {
+// OG-179: the script commands one cinematic run has executed: its MoveTo(Player) placements and
+// (OG-232) its MissionOver. A script command runs once, also while the run's clock stays on or
+// past its time (a dialogue hold, the frames after the command). A new run is another scene, or
+// the same scene with its clock restarted.
+struct CityCinematicRun {
     const void* scene = nullptr;
     double lastMs = 0;
-    std::set<const CityCinematicPlacement*> applied;
+    std::set<const void*> applied;
     void frame(const void* run, double elapsedMs)
     {
         if (run != scene || elapsedMs < lastMs) applied.clear();
@@ -527,6 +528,8 @@ struct CityTeleportRun {
         lastMs = elapsedMs;
     }
     bool first(const CityCinematicPlacement& cue) { return applied.insert(&cue).second; }
+    // command: the scene field that holds the command's time (missionOverMs and the route copies).
+    bool firstCommand(const void* command) { return applied.insert(command).second; }
 };
 
 struct CityRender {
@@ -938,7 +941,7 @@ struct CityRender {
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
     bool scriptPlayerCinematic = false; // ScriptManager::isInCinematic as the frame loop knows it
-    CityTeleportRun payphoneTeleports, missionTeleports; // OG-179
+    CityCinematicRun payphoneTeleports, missionCommands; // OG-179, OG-232
     std::optional<RetailScriptExecution> nextMissionScript;
     std::optional<RetailScriptExecution> hummerRouteScript;
     bool hummerTutorialVisible = false;
@@ -6555,9 +6558,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // Script 33 runs MoveTo(Marker_Pedro_C3M1_01A, Player) (PlayerTest::teleportTo) right
                     // after MissionStart and before it enables aLincoln_00: a player who arrived seated
                     // leaves that car before the Lincoln replaces the production vehicle.
-                    cityRender->missionTeleports.frame(&next.script33Intro, 0);
+                    cityRender->missionCommands.frame(&next.script33Intro, 0);
                     for (const auto& cue : next.script33Intro.placements)
-                        if (cue.timeMs == 0 && cue.playerTeleport && cityRender->missionTeleports.first(cue))
+                        if (cue.timeMs == 0 && cue.playerTeleport && cityRender->missionCommands.first(cue))
                             teleportCityPlayer(*cityRender, cue, false);
                     const auto& actor = bindMissionVehicle(*cityRender, "aLincoln_00",
                         cityRender->lincolnGeometry, cityRender->lincolnFootprint, next.lincolnSeated, next.lincolnClips);
@@ -7023,6 +7026,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 auto& cinematicPlayback = *cityRender->postFightCinematic;
                 const auto before = cinematicPlayback.elapsedMs();
                 const bool finished = cinematicPlayback.advance(scene, delta, pressed, playCue);
+                cityRender->missionCommands.frame(&scene, cinematicPlayback.elapsedMs());
+                // OG-232: Script::executeCommand case 67 (0x33a872) runs ScriptManager::missionOver ->
+                // Mission::end once and the script moves on. Mission::end keeps returning true until
+                // Mission::update state 5 clears currentMissionId, so a per-frame call repeats
+                // recordMissionEnded (stat 49), recordMissionCash (stats 8/9), PlayerTest::addCash and
+                // the HUD reward. Each scene's MissionOver fires once per run at its time (command: the
+                // field that holds that time).
+                const auto missionOver = [&](const void* command, uint32_t timeMs, bool afterDialogue) {
+                    return cinematicPlayback.elapsedMs() >= timeMs &&
+                        !(afterDialogue && cinematicPlayback.activeDialogue()) &&
+                        cityRender->missionCommands.firstCommand(command);
+                };
                 for (const auto& [time, actor] : scene.deferredDisables) {
                     if (cinematicPlayback.elapsedMs() < time || cinematicPlayback.activeDialogue()) continue;
                     const auto found = playback.locoOpponents.find(actor);
@@ -7040,39 +7055,34 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
                 if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script19Closing &&
-                    cinematicPlayback.elapsedMs() >= handoff.nextCheckpoint->script19MissionOverMs &&
-                    !cinematicPlayback.activeDialogue())
+                    missionOver(&handoff.nextCheckpoint->script19MissionOverMs,
+                                handoff.nextCheckpoint->script19MissionOverMs, true))
                     completeOpeningMission(*cityRender, 9, *handoff.nextCheckpoint->script19Title);
                 if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script32Intro &&
-                    scene.missionOverMs && cinematicPlayback.elapsedMs() >= *scene.missionOverMs &&
-                    !cinematicPlayback.activeDialogue())
+                    scene.missionOverMs && missionOver(&scene.missionOverMs, *scene.missionOverMs, true))
                     completeOpeningMission(*cityRender, 10, *handoff.nextCheckpoint->script20Title);
                 if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script33Closing &&
-                    scene.missionOverMs && cinematicPlayback.elapsedMs() >= *scene.missionOverMs &&
-                    !cinematicPlayback.activeDialogue())
+                    scene.missionOverMs && missionOver(&scene.missionOverMs, *scene.missionOverMs, true))
                     completeOpeningMission(*cityRender, 11, *handoff.nextCheckpoint->script33Title);
                 if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->script36Closing &&
-                    scene.missionOverMs && cinematicPlayback.elapsedMs() >= *scene.missionOverMs &&
-                    !cinematicPlayback.activeDialogue())
+                    scene.missionOverMs && missionOver(&scene.missionOverMs, *scene.missionOverMs, true))
                     completeOpeningMission(*cityRender, 12, *handoff.nextCheckpoint->script36Title);
-                if (&scene == &handoff && handoff.missionOverMs &&
-                    cinematicPlayback.elapsedMs() >= *handoff.missionOverMs && cityRender->opening.missionTitle)
+                if (&scene == &handoff && handoff.missionOverMs && cityRender->opening.missionTitle &&
+                    missionOver(&handoff.missionOverMs, *handoff.missionOverMs, false))
                     completeOpeningMission(*cityRender, 0, *cityRender->opening.missionTitle);
                 if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->basketballClosing) {
                     const auto& route = *handoff.nextCheckpoint;
                     if (cinematicPlayback.elapsedMs() >= route.basketballTutorialHideMs)
                         cityRender->basketballTutorialVisible = false;
-                    if (cinematicPlayback.elapsedMs() >= route.basketballMissionOverMs &&
-                        !cinematicPlayback.activeDialogue())
+                    if (missionOver(&route.basketballMissionOverMs, route.basketballMissionOverMs, true))
                         completeOpeningMission(*cityRender, 5, *route.brawlNextTitle);
                 }
                 // OG-176: a MoveTo(Player) to a marker is ScriptManager::moveObject -> PlayerTest::teleportTo,
                 // which ends a drive at once. It is the vehicle exit of every cinematic that has one
                 // (the delivery closing, the van handshake, El Toro, Cooper, Script 20/33/36 scenes).
-                cityRender->missionTeleports.frame(&scene, cinematicPlayback.elapsedMs());
                 for (const auto& cue : scene.placements)
                     if (cue.playerTeleport && before <= cue.timeMs && cinematicPlayback.elapsedMs() >= cue.timeMs &&
-                        cityRender->missionTeleports.first(cue))
+                        cityRender->missionCommands.first(cue))
                         teleportCityPlayer(*cityRender, cue, true);
                 if (playback.vehicle && cityRender->opening.vehicleActor) {
                     const auto& actor = cityRender->opening.actors[*cityRender->opening.vehicleActor];
@@ -10594,6 +10604,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // Player) after its FadeOut teleports the player out.
                         if (playback.scriptedVehicleExit || !car.occupied || car.speed != 0)
                             throw std::runtime_error("Script 33 did not stop the Lincoln with the player seated.");
+                        const auto missionsBeforeClosing = render.achievements->stat(49);
                         for (int step = 0; step < 360 && !render.postFightCinematic; ++step) update(16);
                         const auto& closing = route.script33Closing;
                         if (!render.postFightCinematic || render.activeMissionCinematic != &closing ||
@@ -10614,8 +10625,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 120 && render.postFightCinematic; ++step) update(250, true);
                         if (render.postFightCinematic || playback.script33Race || !playback.openingMissionsPaid[11] ||
                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) ||
-                            render.missionRewardIndex != 11 || playback.playerCash != cashBeforeWin + route.script33Title->cashReward)
+                            render.missionRewardIndex != 11 || playback.playerCash != cashBeforeWin + route.script33Title->cashReward ||
+                            render.achievements->stat(49) != missionsBeforeClosing + 1)
                             throw std::runtime_error("Script 33 did not pay the retail race reward.");
+                        update(0);
+                        if (playback.playerCash != cashBeforeWin + route.script33Title->cashReward ||
+                            render.achievements->stat(49) != missionsBeforeClosing + 1)
+                            throw std::runtime_error("Script 33 repeated its MissionOver.");
                         std::cout << "Verified Script 33's race outcomes, closing, payout, and parallel unlocks.\n" << std::flush;
                     }
                     if (postScript32) {
@@ -10772,6 +10788,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.taggedFightScript || !leader.taggedForKill)
                             throw std::runtime_error("Script 36 did not wait for the surviving leader.");
                         const auto cashBeforeClosing = playback.playerCash;
+                        const auto missionsBeforeClosing = render.achievements->stat(49);
                         leader.health = 0;
                         update(1000);
                         if (!render.taggedFightScript)
@@ -10793,6 +10810,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || !playback.openingMissionsPaid[12] ||
                             playback.playerCash != cashBeforeClosing + route.script36Title->cashReward ||
                             !render.nextMissionMarker || !render.missionRewardCash[12].descriptor ||
+                            render.achievements->stat(49) != missionsBeforeClosing + 1 ||
                             !playback.locoOpponents.empty() || playback.vehicle)
                             throw std::runtime_error("Script 36 did not pay and release the next mission markers.");
                         const auto finalPlayer = std::find_if(closing.placements.rbegin(), closing.placements.rend(),

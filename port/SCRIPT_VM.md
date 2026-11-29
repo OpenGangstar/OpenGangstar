@@ -244,9 +244,23 @@ The port follows this:
   `isEnabled` early return has no production Player state. No resolved scene
   enables or disables the Player: every Player cue is a MoveTo. `resolvePlacements`
   throws for a scene that does, so the test is never needed.
-- Each MoveTo(Player) placement runs once per cinematic run (`CityTeleportRun`),
+- Each MoveTo(Player) placement runs once per cinematic run (`CityCinematicRun`),
   also while a dialogue hold keeps the clock on its time. Script 33's MoveTo,
   applied after the title before the scene starts, is not repeated by the scene.
+- MissionOver (67) in a cinematic track runs once per run as well (OG-232).
+  Script::executeCommand case 67 (0x33a872) calls ScriptManager::missionOver
+  (bl 0x33a876), whose only Mission::end call is bl 0x33e894, once, then
+  unlockFrozenScripts (bl 0x33a87e), sets r5 = 1 and returns 1, so the script
+  moves on. Mission::end keeps currentMissionId, and keeps returning true, until
+  Mission::update state 5 clears it. A per-frame call would repeat
+  recordMissionEnded (0x3459dd, called only at bl 0x336a38 in Mission::end,
+  stat 49), recordMissionCash (stats 8/9),
+  PlayerTest::addCash (cash and the HUD reward) and the slot-9 completion
+  message. The cinematic MissionOver sites (titles 0, 5, 9, 10, 11 and 12) take
+  `CityCinematicRun::firstCommand`, keyed on the field that holds the command's
+  time. The sites at a scene's end (titles 1, 4, 6, 7 and 8) run once already.
+  The cinematic tracks are not VM threads, so they have no frozen scripts to
+  unlock.
 - `isInCinematic` at the command is true in the payphone cinematic and in the
   mission cinematics. A cinematic start (15) precedes every such MoveTo:
   - script 17: 57 -> 63;
