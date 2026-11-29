@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 class RetailActorSceneNode;
+class RetailDeformationMesh;
 class RetailVehicle;
 
 using RetailVehiclePoint = std::array<float, 3>;
@@ -25,8 +27,9 @@ RetailVehiclePoint retailVehicleRotate(const RetailSceneQuaternion &, const Reta
 // The caller feeds them explicitly before UpdatePhysic, the way the original
 // Vehicle::accelerate/brake/turn setters and Vehicle::Update0x313b01 write
 // them before GS3DStuff's physics pass. Deriving driveForce/coasting/speed from
-// accelerate/brake amounts and the gear profile is Update's job (OG-109); this
-// structure does not compute or default them.
+// accelerate/brake amounts and the gear profile is RetailVehicle::update's job
+// (OG-109); this structure does not compute or default them. It remains the
+// physics-only input and carries Vehicle::step's flag/turn reset.
 struct RetailVehicleControls {
     float driveForce = 0;     // +392: Update's throttle (positive) / brake or reverse (negative) force.
     bool coasting = false;    // +389: Update sets it when neither throttle nor brake is held.
@@ -43,11 +46,64 @@ struct RetailVehicleControls {
     static constexpr std::uint32_t flagMask = 0x1u | 0x2u | 0x4u | 0x8u | 0x20u | 0x800u | 0x10000000u;
 };
 
-// Original Vehicle::step0x30c035 outputs read by UpdatePhysic (OG-109 owns step):
-// current/previous body velocity (+116/+104) and the yaw degrees (+144).
+// Original Vehicle::step0x30c035 outputs read by UpdatePhysic and Update
+// (step itself is not ported): current/previous body velocity (+116/+104) and
+// the yaw basis (+68) that step's _setYaw rotates.
 struct RetailVehicleMotion {
     RetailVehiclePoint velocity{};         // unknown116/120/124
     RetailVehiclePoint previousVelocity{}; // init104/108/112
+    RetailVehiclePoint basisY{};           // basisY (+68), Update's heading drag input
+};
+
+// Scene nodes the vehicle state machine passes to GS3DStuff helpers and
+// virtual node calls. The host owns them (Load scene block / pool setup).
+enum class RetailVehicleNode : std::uint8_t {
+    scene,          // sceneNode (+16, the LevelObject scene root)
+    shadow,         // enabledSceneNode (+672)
+    interior,       // interior (+328)
+    repairGlass,    // repairGlassNode (+816)
+    repairLight,    // repairLightNode (+896)
+    repairMaterial, // repairMaterialNode (+416)
+    skin,           // skinnedMesh (+324)
+};
+
+// ITimelineController startTime / endTime of a node's first animator.
+struct RetailVehicleTimeline {
+    std::int32_t start = 0, end = 0;
+};
+
+// Original Vehicle state written by Update0x313b01, collision0x313385,
+// explode0x3130a1, repair0x30b9a5 and the drive/sound producers. Read-only.
+struct RetailVehicleState {
+    float driveForce = 0;            // init392
+    bool coasting = false;           // init389
+    float speed = 0;                 // +976
+    std::int32_t direction = 0;      // unknown132 (getVelDirec)
+    std::int32_t previousDirection = 0; // init136
+    std::uint32_t gear = 1;          // +368
+    float gearProgress = 0;          // +280
+    float enginePitchSpeed = 0;      // +468
+    float enginePitchFalloff = 1;    // +464
+    float accelerationAmount = 0, brakeAmount = 0; // +356 / +360
+    float brakeTimer = 0;            // init396
+    std::int32_t stopTime = -1;      // init348
+    std::int32_t driveSfxState = -1; // init364
+    std::uint8_t airborneSound = 0;  // unknown510
+    float impactSpeed = 0;           // unknown128
+    RetailVehiclePoint impactFront{}; // init372..380
+    RetailVehiclePoint heading{0, 1, 0}; // unknown56..64
+    float energy = 0, energyDelta = 0; // unknown752 / unknown756
+    float wheelSpin = 0;             // init980
+    std::int32_t waitElapsed = 0;    // +400
+    std::int32_t deathTimer = 0;     // unknown924
+    std::int32_t fadeTimer = 0;      // unknown960
+    bool exploding = false, explosionFinished = false; // +900 / +901
+    std::uint8_t explosionFlag = 0;  // +421
+    bool skidSoundPlaying = false;   // +793
+    bool damageTexture = false;      // repairFlag420
+    bool immobilized = false;        // +1006
+    std::int32_t health = 100, maxHealth = 100;
+    std::array<float, 3> scriptedControls{}; // unknown984 / 988 / 992
 };
 
 // Original PhysicAttributes (5 PhysicInfo slots) as the vehicle reads it. Its
@@ -88,7 +144,6 @@ class RetailVehicleHost {
     virtual void addCurrentDriftDistance(float) = 0;   // 0x300e2d
     virtual void addCurrentJumpDistance(float) = 0;    // 0x300e4d
     virtual void recordOnJump(std::int32_t flags) = 0; // AchievementManager::recordOnJump0x345905
-    virtual void adjustEnginePitch(RetailVehicle &, unsigned speed) = 0; // _adjustEnginePitch0x307bcd (CarSounds)
     // UpdatePhysic's light/trail/siren tail. Calls carry the exact computed
     // values; the host owns the light/trail/siren nodes and timelines.
     virtual bool hasLightMounts(RetailVehicle &) = 0;   // sceneData848 && sceneData852
@@ -107,6 +162,86 @@ class RetailVehicleHost {
     virtual void finishLoadScene(RetailVehicle &, RetailActorScene &) = 0;
     virtual void loadExplosion(RetailVehicle &) = 0;
     virtual void initSounds(RetailVehicle &, std::int32_t soundType, std::int32_t maximumSpeed) = 0;
+
+    // ---- OG-109: Update / collision / explode / repair / ~Vehicle callees.
+    // Node presence is the original pointer test; the operations are the
+    // GS3DStuff helpers and virtual ISceneNode calls on that node.
+    virtual bool hasNode(RetailVehicle &, RetailVehicleNode) = 0;
+    virtual void setVisible(RetailVehicle &, RetailVehicleNode, bool) = 0;                      // ISceneNode::setVisible
+    virtual void setMaterialType(RetailVehicle &, RetailVehicleNode, std::int32_t type) = 0;    // GS3DStuff::SetMaterialType0x2dc0a5
+    virtual void setMaterialFlag(RetailVehicle &, RetailVehicleNode, std::int32_t flag, bool) = 0; // SetMaterialFlag0x2dc0ed
+    virtual void setAlpha(RetailVehicle &, RetailVehicleNode, std::uint8_t alpha, std::int32_t color) = 0; // SetAlpha0x2df34d
+    virtual void setColor(RetailVehicle &, RetailVehicleNode, std::uint32_t argb, std::int32_t color) = 0; // SetColor0x2ded05
+    virtual void setMaterialFiltering(RetailVehicle &, RetailVehicleNode, bool, bool) = 0;      // SetMaterialFiltering0x2dc4a9
+    // repairMaterialNode->getMaterial(0).setTexture(0, damaged ? damageTexture : repairTexture).
+    virtual void setBodyTexture(RetailVehicle &, bool damaged) = 0;
+    virtual void resetTransform(RetailVehicle &, RetailVehicleNode) = 0;                        // ISceneNode::resetTransform(true)
+    // (*node->getAnimators().begin())->getTimelineCtrl(); empty when NULL.
+    virtual std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode) = 0;
+    virtual void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t time) = 0;       // ITimelineController::jumpTo
+    virtual void setTimelineScale(RetailVehicle &, RetailVehicleNode, float scale) = 0;         // ITimelineController::setScale
+    // loadExplosion's animator/timeline and the vehicle scene toggles.
+    virtual bool hasExplosionTimeline(RetailVehicle &) = 0;      // explosionTimeline (+956) != NULL
+    virtual void enableSkinning(RetailVehicle &, bool) = 0;        // Vehicle::enableSkinning0x309171
+    virtual void toggleInterior(RetailVehicle &, bool) = 0;        // Vehicle::toggleInterior0x307e2d
+    virtual void enableBackfaceCulling(RetailVehicle &, bool) = 0; // Vehicle::enableBackfaceCulling0x308045
+    // explode: sceneNode->addAnimator(explosionAnimator), setClip(0), setLoop(false),
+    // jumpTo(startTime), callback = VehicleExplosionAnimCallback(this): the host
+    // calls postExplosion() when the timeline reports the end.
+    virtual void startExplosionAnimation(RetailVehicle &) = 0;
+    virtual void removeExplosionAnimation(RetailVehicle &) = 0; // repair: sceneNode->removeAnimator(explosionAnimator)
+    virtual void resetLights(RetailVehicle &) = 0;              // Vehicle::_resetLights0x30805d
+    virtual void setWheelsVisible(RetailVehicle &, bool) = 0;   // showWheels0x309079 / hideWheels0x3090b1
+    virtual void setDoorSoundSuppression(RetailVehicle &, std::int32_t) = 0; // doorSoundSuppression (+904)
+    virtual bool isDoorOpened(RetailVehicle &, bool left) = 0;  // Vehicle::isDoorOpened0x307e59
+    virtual bool doorInTransition(RetailVehicle &, bool left) = 0; // left/rightDoorTransition (+1004/+1005)
+    virtual void closeDoor(RetailVehicle &, bool left) = 0;     // Vehicle::closeDoor0x30a58d
+    // SoundManager (playEx(id, 0, loop, 1, 0, flag, 1, 0) with unknown140 set
+    // around it; stop(id, -1, 0); isSoundPlaying), libc lrand48 and CarSounds.
+    virtual bool isSoundPlaying(std::int32_t id) = 0;
+    virtual std::int32_t playSound(std::int32_t id, bool loop, bool flag) = 0;
+    virtual void stopSound(std::int32_t id) = 0;
+    virtual std::int32_t lrand48() = 0;
+    virtual void saveAndStopRadio(RetailVehicle &) = 0; // savedRadioStation = radioStation; stopRadio()
+    virtual std::int32_t carSoundMode(RetailVehicle &) = 0; // +448 (RetailVehicleSoundFeed::mode)
+    virtual void stopCarSounds(RetailVehicle &) = 0;        // carSoundMode = 2 (RetailVehicleSoundFeed::stopDriving)
+    // Vehicle::UpdateCarSounds0x30822d inputs: the engine pitch speed and gear
+    // this vehicle produced (RetailVehicleSoundFeed::update).
+    virtual void updateCarSounds(RetailVehicle &, float enginePitchSpeed, std::uint32_t gear) = 0;
+    virtual void stopSiren(RetailVehicle &) = 0;            // Vehicle::stopSiren0x308171
+    // Unported game systems.
+    virtual void checkDestination(RetailVehicle &) = 0;     // Vehicle::CheckDestination0x309429 (AI path)
+    virtual void processAIFlags(RetailVehicle &) = 0;       // Vehicle::_processAIFlags0x312081 (NPC driver AI)
+    virtual std::uint32_t realTime() = 0;                   // device->getTimer()->getRealTime()
+    virtual void killPlayer() = 0;                          // PlayerTest::GetPlayer()->health = 0
+    virtual void vehicleDestroyed(RetailVehicle &) = 0;     // EventManager::raise(EvVehicleDestroyed(this))
+    virtual void targetDetectionEnded(RetailVehicle &) = 0; // EventManager::raise(EvNPCVehicle(19, this))
+    virtual void displayOnMinimap(RetailVehicle &, bool, bool) = 0; // ScriptManager::displayOnMinimap0x33e975
+    virtual void taggedKilled() = 0;                        // ScriptManager::taggedKilled0x33cfed
+    virtual void recordVehicleSpeed(std::int32_t) = 0;      // AchievementManager 0x3458c5
+    virtual void recordDamage(std::int32_t) = 0;            // AchievementManager 0x345881
+    virtual void recordDestroyedVehicle(RetailVehicle &) = 0; // AchievementManager 0x345ae5
+    virtual bool blockingCommandsSkipped() = 0;             // ScriptManager::areBlockingCommandsSkipped
+    virtual void freeTrails(RetailVehicle &) = 0;           // TrailMgr::FreeTrail on every present wheel trail
+    virtual void drawExplosion(const RetailVehiclePoint &position, const RetailVehiclePoint &size) = 0; // 0x32f6dd
+    virtual void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float radius, std::int32_t) = 0; // 0x32f769
+    // notifyHitNPCofDespawn0x30a311: every GOM category-5 Character's
+    // lastHitVehicle (+196) in list order, then the Player's.
+    virtual std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() = 0;
+    virtual RetailPhysicsOwnerState *&playerLastHitVehicle() = 0;
+    // ~Vehicle0x311499 Player and resource teardown.
+    virtual const RetailVehicle *playerMoveTarget() = 0;    // PlayerTest+368
+    // stopDriving(MovingOut, true), setVehicle(0), +312 = 0, setLastUsedVehicle(0).
+    virtual void playerLeaveDestroyedVehicle() = 0;
+    virtual void playerStopMovingTo() = 0;                  // initMoveTo(0), stopMoving(false), flags240 &= ~0x1000
+    virtual void destroyCarSounds(RetailVehicle &) = 0;     // delete carSounds / carSoundParameters
+    virtual void dropExplosionAnimator(RetailVehicle &) = 0; // explosionAnimator->drop()
+    virtual void removeShadow(RetailVehicle &) = 0;         // root->removeChild(enabledSceneNode)
+    // startDriving0x311149 tail: EvVehicleDeactivated, TrailMgr::SetSegmentWidth
+    // and carSoundMode = 1 / carSoundTrigger = true (RetailVehicleSoundFeed::startDriving).
+    virtual void vehicleDeactivated(RetailVehicle &) = 0;
+    virtual void setTrailSegmentWidth(float) = 0;
+    virtual void startCarSounds(RetailVehicle &) = 0;
 };
 
 // Original Box2D user data: Box2DUserInfo{owner, skin node, heights, flags} is
@@ -139,8 +274,37 @@ class RetailVehicle : public RetailLevelObject {
     void setSpawnType(std::int32_t value) override { spawnType = value; }
     bool isDead() override { return health <= 0; }
     virtual void stop();                      // Vehicle::Stop0x309ead
+
+    // ---- OG-109 vehicle state machine.
+    void update(std::int32_t elapsed) override; // Vehicle::Update0x313b01
+    // Controller inputs (original setters): accelerate0x307d31, brake0x307d49,
+    // turn0x307d61, and the scripted/AI amounts Update applies (+984/+988/+992).
+    void accelerate(float amount);
+    void brake(float amount);
+    void turn(bool left, float amount);
+    void setScriptedControls(float throttle, float steer, float steerExtra);
+    // collision0x313385 (impact cm/s, other category or -1), including the
+    // damage-weight paths 0x3134c0 and the sound path 0x31385c.
+    void collision(const RetailVehiclePoint &impact, std::int32_t type);
+    void applyDamage(std::int32_t amount);    // applyDamage0x30a2e1
+    void explode();                           // explode0x3130a1
+    void postExplosion();                     // postExplosion0x30a2ad (explosion timeline callback)
+    void repair();                            // repair0x30b9a5
+    void notifyHitNPCofDespawn();             // 0x30a311
+    void startDriving();                      // startDriving0x311149
+    void stopDriving();                       // stopDriving0x309189
+    std::int32_t getVelDirec();               // getVelDirec0x311cdd
+    // Original CCarMorphingMesh repairVisualState: the damage weights are its
+    // entry words +12 (front) and +20 (rear), native morph targets 0 and 1.
+    void bindDamageMorph(RetailDeformationMesh *morph) { damageMorph = morph; }
+    RetailVehicleState state() const;
+    RetailPhysicsOwnerState &ownerIdentity() { return ownerState; } // Box2DUserInfo owner identity
+    std::uint32_t driveFlags() const { return flags344; }
+    bool steeringLeft() const { return turnLeft; }
+    float steeringAmount() const { return turnAmount; }
+    const RetailVehicleMotion &motionState() const { return motion; }
+    float aiSpeed() const { return unknown776; }
     float getSpeedKmh() const { return speed / 1000.0f * 3600.0f; } // GetSpeed0x307ba5
-    RetailVehiclePoint getFront();            // LevelObject::GetFront0x31782d
 
     // Original field state (named; ARM offsets in comments are evidence only).
     struct Spring { float mass, offset, velocity; }; // init748[i] X/Y/Z
@@ -194,6 +358,16 @@ class RetailVehicle : public RetailLevelObject {
 
   private:
     class CollisionReads;
+    void shiftGears(std::uint32_t speed);       // _shiftGears0x311da9
+    float adjustEnginePitch(std::uint32_t speed); // _adjustEnginePitch0x307bcd
+    void playDriveSfx(std::uint32_t speed);     // playDriveSfx0x312d19
+    void cleanupSounds();                       // _cleanupSounds0x3090e9
+    void cleanupTargetDetection();              // 0x310881
+    void untagForKill();                        // tagForKill(false)0x30a8f5
+    void immobilize();                          // 0x30a231
+    void timelineMiddle(RetailVehicleNode);
+    void timelineStart(RetailVehicleNode);
+    float damageWeight(std::size_t target) const;
     void createWheels();
     void resetBodyPosition();
     void resetPreviousPos();
@@ -215,6 +389,9 @@ class RetailVehicle : public RetailLevelObject {
     b2Joint *wheelJoint = nullptr, *rearWheelJoint = nullptr;
     RetailPhysicsOwnerState ownerState{};
     std::unique_ptr<RetailPhysicsBodyData> bodyData;
+    // LevelObject+24 PhysicAttributes: ~Vehicle deletes it before its own
+    // tail (0x311532), earlier than ~LevelObject, so the vehicle owns it.
+    std::unique_ptr<RetailVehiclePhysicAttributes> physicAttributes;
     b2FilterData collisionFilter{};
     // Vehicle fields.
     RetailVehiclePoint euler{}; // rotationX/Y/Z (+148/+152/+144)
@@ -232,4 +409,7 @@ class RetailVehicle : public RetailLevelObject {
     std::array<bool, 4> contact{};
     std::array<Spring, 4> spring{};
     const RetailLevelObject *driver = nullptr;
+    // OG-109 state (Vehicle(int) defaults; see RetailVehicleState).
+    RetailVehicleState vehicleState;
+    RetailDeformationMesh *damageMorph = nullptr;
 };

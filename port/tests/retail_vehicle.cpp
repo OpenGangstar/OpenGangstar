@@ -1,7 +1,12 @@
-// OG-108 Vehicle physics core: replays original-execution evidence produced
-// by port/build/reviews/OG-108/og108_vehicle.py (unicorn, retail ARM Vehicle
-// functions plus the retail Box2D 2.0.1 compiled into libsanangeles.so).
+// OG-108 Vehicle physics core and OG-109 Vehicle state machine: replays
+// original-execution evidence produced by port/build/reviews/OG-108/
+// og108_vehicle.py and port/build/reviews/OG-109/og109_vehicle.py (unicorn,
+// retail ARM Vehicle functions plus the retail Box2D 2.0.1 compiled into
+// libsanangeles.so).
 #include "retail_vehicle.h"
+
+#include "retail_actor_deformation.h"
+#include "retail_deformation.h"
 
 #include "city_assets.h"
 #include "filesystem.h"
@@ -101,6 +106,7 @@ struct Attributes final : RetailVehiclePhysicAttributes {
     std::int32_t slotIndex;
     std::array<bool, 5> ground{};
     Attributes(const Terrain &t, Log &l, std::int32_t i) : terrain(t), log(l), slotIndex(i) {}
+    ~Attributes() override { log.push_back(75); } // ~PhysicAttributes0x321325 (host-owned teardown)
     std::uint16_t materialType(std::size_t slot) override { return terrain.material.at(slot); }
     bool hasHeightmap(std::size_t slot) override { return terrain.heightmap.at(slot); }
     RetailVehiclePoint normal(std::size_t slot) override { return terrain.normal.at(slot); }
@@ -127,13 +133,27 @@ struct Attributes final : RetailVehiclePhysicAttributes {
     std::int32_t index() override { return slotIndex; }
 };
 
+using Node = RetailVehicleNode;
+std::uint32_t nodeId(Node n) { return static_cast<std::uint32_t>(n); }
+
 struct Host final : RetailVehicleHost {
     const Terrain &terrain;
     Log &log;
     const RetailLevelObject *playerIdentity = nullptr;
     RetailVehicle *playerCar = nullptr;
     std::int32_t index = 6;
+    bool loadBoundaries = true; // OG-108 host-only codes 13..16
+    // OG-109 configuration (og109_vehicle.py scenario).
+    std::uint32_t nodes = 0;    // bit per RetailVehicleNode present
+    bool glassTimeline = true, lightTimeline = true, explosionTimeline = false;
+    std::int32_t playing = -1, channel = 3;
+    std::uint32_t rand = 1234567, time = 1000;
+    std::int32_t carMode = 0;
+    std::array<bool, 4> trails{true, true, true, true};
+    RetailPhysicsOwnerState *playerHit = nullptr;
+    std::vector<RetailPhysicsOwnerState *> characters;
     Host(const Terrain &t, Log &l) : terrain(t), log(l) {}
+    void put(std::initializer_list<std::uint32_t> words) { log.insert(log.end(), words); }
     std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(int count, b2Body &) override {
         require(count == 5, "Vehicle PhysicAttributes has five slots");
         return std::make_unique<Attributes>(terrain, log, index);
@@ -142,11 +162,10 @@ struct Host final : RetailVehicleHost {
     RetailVehicle *playerVehicle() override { return playerCar; }
     void driftFinished() override { log.push_back(5); }
     void jumpFinished() override { log.push_back(6); }
-    void addDistanceDriven(float d) override { log.insert(log.end(), {7u, bits(d)}); }
-    void addCurrentDriftDistance(float d) override { log.insert(log.end(), {8u, bits(d)}); }
-    void addCurrentJumpDistance(float d) override { log.insert(log.end(), {9u, bits(d)}); }
-    void recordOnJump(std::int32_t f) override { log.insert(log.end(), {10u, std::uint32_t(f)}); }
-    void adjustEnginePitch(RetailVehicle &, unsigned speed) override { log.insert(log.end(), {11u, speed}); }
+    void addDistanceDriven(float d) override { put({7u, bits(d)}); }
+    void addCurrentDriftDistance(float d) override { put({8u, bits(d)}); }
+    void addCurrentJumpDistance(float d) override { put({9u, bits(d)}); }
+    void recordOnJump(std::int32_t f) override { put({10u, std::uint32_t(f)}); }
     bool hasLightMounts(RetailVehicle &) override { return false; }
     float rearDamage(RetailVehicle &) override { throw std::logic_error("no light mounts"); }
     std::array<RetailVehiclePoint, 2> lightMountOffsets(RetailVehicle &) override {
@@ -157,20 +176,165 @@ struct Host final : RetailVehicleHost {
     }
     void selectLights(RetailVehicle &, std::int32_t) override { throw std::logic_error("no light mounts"); }
     void lightsOff(RetailVehicle &) override { throw std::logic_error("no light mounts"); }
-    void stopTrails(RetailVehicle &) override { log.push_back(12); }
-    void siren(RetailVehicle &, bool) override { throw std::logic_error("no siren fixture"); }
-    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) override { log.push_back(13); }
-    void finishLoadScene(RetailVehicle &, RetailActorScene &) override { log.push_back(14); }
-    void loadExplosion(RetailVehicle &) override { log.push_back(15); }
-    void initSounds(RetailVehicle &, std::int32_t type, std::int32_t speed) override {
-        log.insert(log.end(), {16u, std::uint32_t(type), std::uint32_t(speed)});
+    // The original writes unknown76 of every present trail; the harness
+    // observes the first trail's write.
+    void stopTrails(RetailVehicle &) override {
+        if (trails[0])
+            log.push_back(12);
     }
+    void siren(RetailVehicle &, bool) override { throw std::logic_error("no siren fixture"); }
+    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) override {
+        if (loadBoundaries)
+            log.push_back(13);
+    }
+    void finishLoadScene(RetailVehicle &, RetailActorScene &) override {
+        if (loadBoundaries)
+            log.push_back(14);
+    }
+    void loadExplosion(RetailVehicle &) override {
+        if (loadBoundaries)
+            log.push_back(15);
+    }
+    void initSounds(RetailVehicle &, std::int32_t type, std::int32_t speed) override {
+        if (loadBoundaries)
+            put({16u, std::uint32_t(type), std::uint32_t(speed)});
+    }
+    // ---- OG-109 callees (codes shared with og109_vehicle.py).
+    bool hasNode(RetailVehicle &, Node n) override { return (nodes >> nodeId(n)) & 1u; }
+    void present(Node n) {
+        if (!((nodes >> nodeId(n)) & 1u))
+            throw std::logic_error("original dereferences an absent vehicle node");
+    }
+    void setVisible(RetailVehicle &, Node n, bool v) override {
+        present(n);
+        put({21u, nodeId(n), std::uint32_t(v)});
+    }
+    void setMaterialType(RetailVehicle &, Node n, std::int32_t t) override { put({22u, nodeId(n), std::uint32_t(t)}); }
+    void setMaterialFlag(RetailVehicle &, Node n, std::int32_t f, bool v) override {
+        put({23u, nodeId(n), std::uint32_t(f), std::uint32_t(v)});
+    }
+    void setAlpha(RetailVehicle &, Node n, std::uint8_t a, std::int32_t c) override {
+        put({24u, nodeId(n), std::uint32_t(a), std::uint32_t(c)});
+    }
+    void setColor(RetailVehicle &, Node n, std::uint32_t argb, std::int32_t c) override {
+        put({25u, nodeId(n), argb, std::uint32_t(c)});
+    }
+    void setMaterialFiltering(RetailVehicle &, Node n, bool a, bool b) override {
+        put({26u, nodeId(n), std::uint32_t(a), std::uint32_t(b)});
+    }
+    void setBodyTexture(RetailVehicle &, bool damaged) override {
+        present(Node::repairMaterial);
+        put({27u, std::uint32_t(damaged)});
+    }
+    void resetTransform(RetailVehicle &, Node n) override { put({28u, nodeId(n)}); }
+    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, Node n) override {
+        present(n);
+        put({29u, nodeId(n)});
+        if (n == Node::repairGlass && glassTimeline)
+            return RetailVehicleTimeline{100, 900};
+        if (n == Node::repairLight && lightTimeline)
+            return RetailVehicleTimeline{40, 400};
+        return std::nullopt;
+    }
+    void jumpTimeline(RetailVehicle &, Node n, std::int32_t t) override { put({30u, nodeId(n), std::uint32_t(t)}); }
+    void setTimelineScale(RetailVehicle &, Node n, float s) override { put({31u, nodeId(n), bits(s)}); }
+    bool hasExplosionTimeline(RetailVehicle &) override { return explosionTimeline; }
+    void enableSkinning(RetailVehicle &, bool v) override { put({32u, std::uint32_t(v)}); }
+    void toggleInterior(RetailVehicle &, bool v) override { put({33u, std::uint32_t(v)}); }
+    void enableBackfaceCulling(RetailVehicle &, bool v) override { put({34u, std::uint32_t(v)}); }
+    void startExplosionAnimation(RetailVehicle &) override { log.push_back(35); }
+    void removeExplosionAnimation(RetailVehicle &) override { log.push_back(36); }
+    void resetLights(RetailVehicle &) override { log.push_back(37); }
+    void setWheelsVisible(RetailVehicle &, bool v) override { put({38u, std::uint32_t(v)}); }
+    void setDoorSoundSuppression(RetailVehicle &, std::int32_t) override {}
+    bool isDoorOpened(RetailVehicle &, bool left) override {
+        put({63u, std::uint32_t(left)});
+        return false;
+    }
+    bool doorInTransition(RetailVehicle &, bool) override { return false; }
+    void closeDoor(RetailVehicle &, bool left) override { put({64u, std::uint32_t(left)}); }
+    bool isSoundPlaying(std::int32_t id) override {
+        put({40u, std::uint32_t(id)});
+        return id == playing;
+    }
+    std::int32_t playSound(std::int32_t id, bool loop, bool flag) override {
+        put({41u, std::uint32_t(id), std::uint32_t(loop), std::uint32_t(flag)});
+        return channel;
+    }
+    void stopSound(std::int32_t id) override { put({42u, std::uint32_t(id)}); }
+    std::int32_t lrand48() override {
+        rand = (rand * 1103515245u + 12345u) & 0x7fffffffu; // og109_vehicle.py's deterministic stand-in
+        put({43u, rand});
+        return static_cast<std::int32_t>(rand);
+    }
+    void saveAndStopRadio(RetailVehicle &) override { log.push_back(44); }
+    std::int32_t carSoundMode(RetailVehicle &) override { return carMode; }
+    void stopCarSounds(RetailVehicle &) override { carMode = 2; }
+    void updateCarSounds(RetailVehicle &, float pitch, std::uint32_t gear) override {
+        put({46u, bits(pitch), gear, std::uint32_t(carMode)});
+        if (carMode == 2) // UpdateCarSounds0x30822d mode-2 tail (OG-129)
+            carMode = 0;
+    }
+    void stopSiren(RetailVehicle &) override { log.push_back(47); }
+    void checkDestination(RetailVehicle &) override { log.push_back(50); }
+    void processAIFlags(RetailVehicle &) override { log.push_back(51); }
+    std::uint32_t realTime() override {
+        put({52u, time});
+        return time;
+    }
+    void killPlayer() override { log.push_back(53); }
+    void vehicleDestroyed(RetailVehicle &) override { log.push_back(54); }
+    void targetDetectionEnded(RetailVehicle &) override { put({55u, 19u}); }
+    void displayOnMinimap(RetailVehicle &, bool a, bool b) override { put({56u, std::uint32_t(a), std::uint32_t(b)}); }
+    void taggedKilled() override { log.push_back(57); }
+    void recordVehicleSpeed(std::int32_t n) override { put({58u, std::uint32_t(n)}); }
+    void recordDamage(std::int32_t n) override { put({59u, std::uint32_t(n)}); }
+    void recordDestroyedVehicle(RetailVehicle &) override { log.push_back(60); }
+    bool blockingCommandsSkipped() override {
+        log.push_back(61);
+        return false;
+    }
+    void freeTrails(RetailVehicle &) override {
+        for (std::uint32_t i = 0; i < 4; ++i)
+            if (trails[i]) {
+                put({62u, i});
+                trails[i] = false;
+            }
+    }
+    void drawExplosion(const RetailVehiclePoint &p, const RetailVehiclePoint &size) override {
+        put({65u, bits(p[0]), bits(p[1]), bits(p[2]), bits(size[0]), bits(size[1]), bits(size[2])});
+    }
+    void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &p, float radius, std::int32_t d) override {
+        put({66u, bits(p[0]), bits(p[1]), bits(p[2]), bits(radius), std::uint32_t(d)});
+    }
+    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override {
+        std::vector<RetailPhysicsOwnerState **> result;
+        for (auto &c : characters)
+            result.push_back(&c);
+        return result;
+    }
+    RetailPhysicsOwnerState *&playerLastHitVehicle() override { return playerHit; }
+    const RetailVehicle *playerMoveTarget() override { return nullptr; }
+    void playerLeaveDestroyedVehicle() override { log.push_back(70); }
+    void playerStopMovingTo() override { log.push_back(71); }
+    void destroyCarSounds(RetailVehicle &) override { log.push_back(72); }
+    void dropExplosionAnimator(RetailVehicle &) override { log.push_back(73); }
+    void removeShadow(RetailVehicle &) override { log.push_back(74); }
+    void vehicleDeactivated(RetailVehicle &) override { log.push_back(79); }
+    void setTrailSegmentWidth(float w) override { put({80u, bits(w)}); }
+    void startCarSounds(RetailVehicle &) override { carMode = 1; }
 };
 
 // ---- LevelObject world (genuine owners, test-owned player/lock/highlight).
 struct NoLock final : RetailLevelObjectLock {
-    void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    bool targets(const RetailTargetEntity &) override { return false; }
+    Log *log = nullptr;
+    const RetailTargetEntity *target = nullptr; // Lock+4
+    void setTarget(const std::shared_ptr<RetailTargetEntity> &value) override {
+        target = value.get();
+        if (log)
+            log->insert(log->end(), {68u, value ? 1u : 0u});
+    }
+    bool targets(const RetailTargetEntity &e) override { return target == &e; }
 };
 struct Targets final : RetailLevelObjectTargetHost, RetailLevelObjectHighlightHost {
     NoLock lockOwner;
@@ -240,8 +404,27 @@ struct Factory final : RetailLevelObjectFactory {
     }
 };
 
+// DestroyBody observation: Box2D says goodbye to every shape of a body being
+// destroyed; the first shape of each body records its identity (code 76).
+struct Goodbye final : b2DestructionListener {
+    Log *log = nullptr;
+    std::array<const b2Body *, 3> bodies{};
+    const b2Body *last = nullptr;
+    void SayGoodbye(b2Joint *) override {}
+    void SayGoodbye(b2Shape *shape) override {
+        const b2Body *body = shape->GetBody();
+        if (!log || body == last)
+            return;
+        last = body;
+        for (std::uint32_t i = 0; i < 3; ++i)
+            if (bodies[i] == body)
+                log->insert(log->end(), {76u, i});
+    }
+};
+
 // Physics world exactly as PhysicAttributes::InitWorld builds it.
 struct PhysicsWorld {
+    Goodbye goodbye;
     b2AABB bounds() {
         b2AABB b;
         b.lowerBound.Set(-2000.0f, -2000.0f);
@@ -250,6 +433,7 @@ struct PhysicsWorld {
     }
     b2World world{bounds(), b2Vec2(0.0f, 0.0f), true};
     PhysicsWorld() {
+        world.SetDestructionListener(&goodbye);
         world.SetPositionCorrection(true);
         world.SetContinuousPhysics(false);
         b2BodyDef ground;
@@ -518,6 +702,283 @@ Outcome run(const OriginalScenario &s, bool trace) {
     return out;
 }
 
+// ---- OG-109: Update / collision / explode / repair / ~Vehicle replay.
+// Same nested ordinary/morph/skin body shape as the retail vehicle resources
+// (retail_car_factory.cpp): a CarFactory CCarMorphingMesh with two authored
+// damage targets, bound as the vehicle's repairVisualState.
+std::shared_ptr<RetailActorSceneSource> damageFixture() {
+    auto source = std::make_shared<RetailActorSceneSource>();
+    auto &model = source->model;
+    model.path = "og109_damage.bdae";
+    model.materialCatalog.push_back({"material", {}});
+    for (const char *uid : {"base", "front", "back"}) {
+        CityMesh mesh;
+        mesh.name = uid;
+        mesh.floatNormals = true;
+        for (unsigned i = 0; i < 16; ++i) {
+            mesh.positions.push_back({float(i + 1), float(i + 2), float(i + 3)});
+            mesh.normals.push_back({0, 1, 0});
+        }
+        mesh.buffers.push_back({"", {2, 3, 4, 4, 5, 6}});
+        mesh.rawBoundsCm = RetailSkinBoundingBox{{{-1, -2, -3}, {4, 5, 6}}};
+        model.meshes.push_back(std::move(mesh));
+    }
+    model.morphControllers.push_back({"morph", "base", 0, {{1, 0}, {2, 0}}});
+    auto node = [](const char *uid, const char *scope) {
+        CityNode result{};
+        result.name = uid;
+        result.jointName = scope;
+        result.parent = -1;
+        result.rotation = {0, 0, 0, 1};
+        result.scale = {1, 1, 1};
+        return result;
+    };
+    model.nodes = {node("body", ""), node("Bip01-node", "Bone")};
+    model.nodes[0].geometry.push_back({{}, "base", {{{}, "material", 0}}});
+    model.nodes[0].instances.push_back({2, 0, {}, "skin", false});
+    model.visualScenes.push_back({"visual", "visual", 0, model.nodes.size()});
+    CitySkin skin{};
+    skin.meshName = "base";
+    skin.controllerUid = "skin";
+    skin.sourceUid = "morph";
+    skin.bindShape = retailSceneIdentity;
+    skin.joints.push_back({1, retailSceneIdentity, "Bone"});
+    skin.vertices.resize(16, {{0, 1}});
+    skin.jointBoundsCm = std::vector<RetailSkinBoundingBox>{};
+    source->skins.push_back(std::move(skin));
+    return source;
+}
+
+struct DamageMorph {
+    std::shared_ptr<RetailActorScene> scene;
+    std::shared_ptr<RetailActorDeformationPipeline> pipeline;
+    RetailDeformationMesh *morph = nullptr;
+    DamageMorph() {
+        scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(damageFixture()));
+        pipeline = RetailActorDeformationPipeline::create(scene, RetailColladaFactory::carFactory);
+        for (const auto &resource : scene->meshes())
+            if (resource->skin() && resource->baseMesh().morphRuntime())
+                morph = &pipeline->process(resource->baseMesh());
+        require(morph && morph->carMorph(), "CarFactory CCarMorphingMesh fixture");
+    }
+    float weight(std::size_t i) const { return morph->morphRuntime()->controller().targets.at(i).weight; }
+};
+
+std::vector<std::uint32_t> words109(RetailVehicle &v, const Host &host, const DamageMorph *morph) {
+    const auto s = v.state();
+    std::vector<std::uint32_t> w;
+    for (float f : {s.driveForce, s.speed})
+        w.push_back(bits(f));
+    for (std::int32_t i : {s.direction, s.previousDirection})
+        w.push_back(std::uint32_t(i));
+    w.push_back(s.gear);
+    for (float f : {s.gearProgress, s.enginePitchSpeed, s.enginePitchFalloff, s.accelerationAmount, s.brakeAmount,
+                    s.brakeTimer})
+        w.push_back(bits(f));
+    w.push_back(std::uint32_t(s.stopTime));
+    w.push_back(std::uint32_t(s.driveSfxState));
+    w.push_back(bits(s.impactSpeed));
+    for (float f : s.impactFront)
+        w.push_back(bits(f));
+    for (float f : s.heading)
+        w.push_back(bits(f));
+    for (float f : {s.energy, s.energyDelta, s.wheelSpin})
+        w.push_back(bits(f));
+    for (std::int32_t i : {s.waitElapsed, s.deathTimer, s.health, s.maxHealth})
+        w.push_back(std::uint32_t(i));
+    w.push_back(v.driveFlags());
+    w.push_back(bits(v.steeringAmount()));
+    for (std::uint32_t b : {std::uint32_t(s.coasting), std::uint32_t(s.airborneSound), std::uint32_t(v.stopFlags()),
+                            std::uint32_t(s.exploding), std::uint32_t(s.explosionFinished), std::uint32_t(s.explosionFlag),
+                            std::uint32_t(s.skidSoundPlaying), std::uint32_t(s.damageTexture),
+                            std::uint32_t(s.immobilized), std::uint32_t(v.steeringLeft())})
+        w.push_back(b);
+    auto &root = v.sceneNode()->root();
+    for (const char *uid : {"wheel_front_left-node", "wheel_front_right-node", "wheel_back_left-node",
+                            "wheel_back_right-node"})
+        for (float f : root.findUid(uid)->rotation())
+            w.push_back(bits(f));
+    if (morph) {
+        w.push_back(bits(morph->weight(0)));
+        w.push_back(bits(morph->weight(1)));
+        w.push_back(morph->morph->carPreparationArmed() ? 1u : 0u);
+    } else {
+        w.insert(w.end(), {0u, 0u, 0u});
+    }
+    w.push_back(v.flags()); // the real LevelObject flags4 word
+    return w;
+}
+
+struct Outcome109 {
+    std::vector<std::uint64_t> frameHashes;
+    std::vector<std::uint32_t> teardown;
+    std::uint64_t words = 0;
+    std::uint32_t morphStores = 0;
+};
+
+Outcome109 run109(const OriginalScenario109 &t, bool trace) {
+    const OriginalScenario &s = originalScenarios[t.base];
+    Outcome109 out;
+    auto rig = std::make_unique<Rig>();
+    rig->host.loadBoundaries = false;
+    rig->metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+    auto &record = rig->metatypes.records[s.metatype];
+    record.type = 3;
+    record.name = s.name;
+    record.sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+    rig->terrain.kind = s.terrainKind;
+    rig->terrain.base = s.terrain[0];
+    rig->terrain.sx = s.terrain[1];
+    rig->terrain.sy = s.terrain[2];
+    rig->terrain.jumpX = s.terrain[3];
+    rig->terrain.jumpFlags = s.jumpFlags;
+    for (int i = 0; i < 5; ++i) {
+        rig->terrain.material[i] = s.material[i];
+        rig->terrain.heightmap[i] = s.heightmap[i] != 0;
+        rig->terrain.normal[i] = {s.normal[i][0], s.normal[i][1], s.normal[i][2]};
+    }
+    rig->factory.source = carSource({{{s.box[0], s.box[1], s.box[2]}, {s.box[3], s.box[4], s.box[5]}}},
+                                    {s.front[0], s.front[1], s.front[2]}, {s.rear[0], s.rear[1], s.rear[2]});
+    Host &host = rig->host;
+    host.nodes = t.nodes | (1u << nodeId(Node::scene)) | (1u << nodeId(Node::interior)) | (1u << nodeId(Node::skin));
+    host.glassTimeline = t.glassTimeline;
+    host.lightTimeline = t.lightTimeline;
+    host.explosionTimeline = t.explosionTimeline;
+    host.playing = t.playing;
+    rig->targets.lockOwner.log = &rig->log;
+    rig->vehicle = std::make_shared<RetailVehicle>(rig->level, rig->physics.world, host);
+    RetailVehicle &v = *rig->vehicle;
+    auto playerObject = std::make_shared<RetailLevelObject>(rig->level);
+    host.playerIdentity = playerObject.get();
+    if (t.playerDriver)
+        v.setDriver(playerObject.get());
+    if (t.chase)
+        host.playerCar = &v;
+    v.load(definitionOf(s), 3, rig->factory);
+    std::unique_ptr<DamageMorph> morph;
+    if (t.morph) {
+        morph = std::make_unique<DamageMorph>();
+        v.bindDamageMorph(morph->morph);
+    }
+    rig->log.clear(); // Load already ran CreateBody (unpooled path), as the harness CreateBody.
+    rig->physics.goodbye.bodies = {v.body(), v.frontWheelBody(), v.rearWheelBody()};
+    struct Vehicles final : RetailWorldVehicles {
+        RetailVehicle &v;
+        explicit Vehicles(RetailVehicle &x) : v(x) {}
+        std::size_t size() const override { return 1; }
+        void updateFrame(std::size_t, std::int32_t elapsed) override { v.update(elapsed); }
+        void updatePhysics(std::size_t, float seconds) override { v.updatePhysic(seconds); }
+        void synchronizePhysics(std::size_t) override { v.stepPhysic(); }
+    } vehicles{v};
+    RetailWorldStepState state;
+    RetailWorldUpdate update(rig->physics.world, state);
+    std::size_t next = 0;
+    for (int frame = 0; frame < t.frames; ++frame) {
+        rig->log.clear();
+        host.time += 17;
+        // Vehicle::step stand-in (step is not ported), the same explicit inputs
+        // og109_vehicle.py writes: velocity history, basisY and the
+        // flags344 &= ~15 / turn reset.
+        const b2Vec2 body = v.body()->GetLinearVelocity();
+        RetailVehicleMotion m = v.motionState();
+        if (frame > 0) {
+            m.previousVelocity = m.velocity;
+            m.velocity[0] = body.x;
+            m.velocity[1] = body.y;
+            const auto st = v.state();
+            RetailVehicleControls c;
+            c.driveForce = st.driveForce;
+            c.coasting = st.coasting;
+            c.speed = st.speed;
+            c.aiSpeed = v.aiSpeed();
+            c.turnLeft = false;
+            c.turnAmount = 0.0f;
+            c.flags = v.driveFlags() & ~15u;
+            c.stopDrag = (v.stopFlags() & 1u) != 0;
+            c.direction = st.direction;
+            v.applyControls(c);
+        }
+        // The morph consumer (CCarMorphingMesh::onPrepare 0x309339) closes the
+        // gate each frame, so the gate word shows this frame's stores.
+        if (morph) {
+            morph->morph->prepare(0, 0);
+            require(!morph->morph->carPreparationArmed(), "morph prepare consumes the gate");
+        }
+        const double angle = v.body()->GetAngle();
+        m.basisY = {static_cast<float>(-angle * 0.25), static_cast<float>(1.0 - angle * angle * 0.03), 0.0f};
+        v.setMotion(m);
+        for (; next < std::size_t(t.eventCount) && t.events[next].frame == frame; ++next) {
+            const OriginalEvent &e = t.events[next];
+            switch (e.kind) {
+            case 1: v.accelerate(number(e.a)); break;
+            case 2: v.brake(number(e.a)); break;
+            case 3: v.turn(e.a != 0, number(e.b)); break;
+            case 4: v.setScriptedControls(number(e.a), number(e.b), number(e.c)); break;
+            case 5: v.startDriving(); break;
+            case 6: v.collision({number(e.a), number(e.b), number(e.c)}, static_cast<std::int32_t>(e.d)); break;
+            case 7: v.applyDamage(static_cast<std::int32_t>(e.a)); break;
+            case 8: v.postExplosion(); break;
+            case 9: v.repair(); break;
+            case 10: v.explode(); break;
+            case 12: rig->targets.lockOwner.target = e.a ? &v : nullptr; break;
+            case 13: rig->terrain.material.at(e.a) = static_cast<std::uint16_t>(e.b); break;
+            default: throw std::logic_error("unknown OG-109 event");
+            }
+        }
+        state.accumulatorSeconds = 0;
+        update.advance(17, vehicles);
+        require(state.completedSteps == 1, "one fixed physics step per scripted frame");
+        Hash h;
+        std::vector<std::uint32_t> dump;
+        for (b2Body *b : {v.body(), v.frontWheelBody(), v.rearWheelBody()})
+            addBody(h, &dump, *b);
+        for (auto w : vehicleWords(v)) {
+            h.add(w);
+            dump.push_back(w);
+        }
+        for (auto w : words109(v, host, morph.get())) {
+            h.add(w);
+            dump.push_back(w);
+        }
+        for (auto w : rig->log)
+            h.add(w);
+        out.frameHashes.push_back(h.value);
+        out.words += h.words;
+        if (trace) {
+            std::printf("frame %d", frame);
+            for (auto w : dump)
+                std::printf(" %08x", w);
+            std::printf(" | log");
+            for (auto w : rig->log)
+                std::printf(" %x", w);
+            std::printf("\n");
+        }
+    }
+    // Teardown: notifyHitNPCofDespawn over the GOM Characters (A hit by this
+    // vehicle, C hit by another, D hit by this) and the Player, then ~Vehicle.
+    RetailPhysicsOwnerState other{};
+    host.characters = {&v.ownerIdentity(), &other, &v.ownerIdentity()};
+    host.playerHit = t.playerHit ? &v.ownerIdentity() : nullptr;
+    rig->log.clear();
+    v.notifyHitNPCofDespawn();
+    const RetailPhysicsOwnerState *self = &v.ownerIdentity();
+    // Object B is a category-3 vehicle: its word is never examined, so it
+    // still names this vehicle.
+    rig->log.insert(rig->log.end(), {std::uint32_t(host.characters[0] == self), 1u, std::uint32_t(host.characters[1] == self),
+                                     std::uint32_t(host.characters[2] == self), std::uint32_t(host.playerHit == self)});
+    rig->physics.goodbye.log = &rig->log;
+    rig->vehicle.reset();
+    rig->physics.goodbye.log = nullptr;
+    out.teardown = rig->log;
+    if (trace) {
+        std::printf("teardown");
+        for (auto w : out.teardown)
+            std::printf(" %x", w);
+        std::printf("\n");
+    }
+    return out;
+}
+
 // ---- toEulerDegree / Load decode evidence over retail payloads (assets mode).
 void dumpAssets(const std::string &directory) {
     ResourceFileSystem files(directory);
@@ -640,6 +1101,10 @@ int main(int argc, char **argv) {
             run(originalScenarios[index], true);
             return 0;
         }
+        if (argc == 3 && std::string(argv[1]) == "--trace109") {
+            run109(originalScenarios109[std::stoi(argv[2])], true);
+            return 0;
+        }
         contracts();
         const std::size_t math = mathRows();
         std::size_t loads = 0;
@@ -660,10 +1125,30 @@ int main(int argc, char **argv) {
             words += out.words;
             frames += s.frames;
         }
+        std::uint64_t words109 = 0, frames109 = 0, teardown109 = 0;
+        for (std::size_t i = 0; i < std::size(originalScenarios109); ++i) {
+            const auto &t = originalScenarios109[i];
+            const auto out = run109(t, false);
+            for (int f = 0; f < t.frames; ++f)
+                if (out.frameHashes[f] != t.frameHashes[f]) {
+                    char m[200];
+                    std::snprintf(m, sizeof m, "Vehicle::Update/collision/explode/repair mismatch: %s frame %d", t.label, f);
+                    throw std::runtime_error(m);
+                }
+            require(out.teardown.size() == std::size_t(t.teardownCount) &&
+                        std::equal(out.teardown.begin(), out.teardown.end(), t.teardown),
+                    std::string("notifyHitNPCofDespawn/~Vehicle order mismatch: ") + t.label);
+            words109 += out.words;
+            frames109 += t.frames;
+            teardown109 += out.teardown.size();
+        }
         std::cout << "Vehicle physics matched original execution: " << std::size(originalScenarios) << " scenarios, "
                   << frames << " frames, " << words << " compared words; " << loads
                   << " retail Load records; " << std::size(originalMath) << " quaternion/Euler rows (" << math
                   << " words).\n";
+        std::cout << "Vehicle state machine matched original execution: " << std::size(originalScenarios109)
+                  << " scenarios, " << frames109 << " frames, " << words109 << " compared words, " << teardown109
+                  << " teardown words.\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

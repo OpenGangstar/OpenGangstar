@@ -4790,14 +4790,19 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "NEEDS_REVISION",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
       ],
-      "review_v1": "Orchestrator 2026-11-29: v1 exact (4 scenarios/1600 frames/414307 words; OG-108 replay unchanged; 64/64 R+D). Small revision: rebase onto 6824c46 and replace host.writeLevelObjectFlags with OG-111 RetailLevelObject::setFlags so flags()/applyDamage observe 0x800/bit4 writes; re-verify with absolute getPosition."
+      "review_v1": "Orchestrator 2026-11-29: v1 exact (4 scenarios/1600 frames/414307 words; OG-108 replay unchanged; 64/64 R+D). Small revision: rebase onto 6824c46 and replace host.writeLevelObjectFlags with OG-111 RetailLevelObject::setFlags so flags()/applyDamage observe 0x800/bit4 writes; re-verify with absolute getPosition.",
+      "submission": {
+        "patch": "port/build/reviews/OG-109/OG-109.patch (rev2, base 6824c46)",
+        "review": "Orchestrator 2026-11-29: flags via setFlags, base getRight/getFront/abs getPosition; root on 86f443a Release+Debug 69/69, 0 warnings; --assets: 4 scenarios/1600 frames/414307 words + 92 teardown words exact; smoke pass.",
+        "limitations": "Vehicle::step 0x30c035 unported (explicit inputs); AI/doors/sounds/scene materials host calls; unnamed fade, tagged-kill branch, open-door close not exercised; lrand48 deterministic stand-in both sides."
+      }
     },
     {
       "id": "OG-110",
@@ -5592,7 +5597,7 @@
         "OG-109"
       ],
       "blockers": [
-        "Needs genuine Vehicle engine pitch/gear producer."
+        "Production Vehicle instance not yet constructed by city_view (needs OG-136 world loading + production integration)."
       ],
       "baseline": null,
       "status": "BLOCKED",

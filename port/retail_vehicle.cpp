@@ -2,9 +2,11 @@
 
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
+#include "retail_deformation.h"
 #include "retail_scene.h"
 
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 // Original Vehicle physics core (Vehicle.cpp, matched retail functions). Every
@@ -135,21 +137,51 @@ RetailVehicle::RetailVehicle(RetailLevelObjectWorld &world, b2World &physics, Re
 }
 
 RetailVehicle::~RetailVehicle() {
-    // Native ownership: the bodies this vehicle created leave the shared world
-    // before their user data dies (DestroyWheels0x309e69 order, then the body).
-    if (leftCollisionBody)
-        physicsWorld.DestroyBody(leftCollisionBody);
-    if (rightCollisionBody)
-        physicsWorld.DestroyBody(rightCollisionBody);
-    if (collisionBody)
+    // ~Vehicle0x311499 order. Then ~LevelObject (D2) runs with the
+    // PhysicAttributes slot already empty, as the original nulls +24.
+    cleanupSounds();
+    host.stopSiren(*this);
+    if (flags344 & 0x10000u) {
+        showHighlight(-1);
+        host.displayOnMinimap(*this, false, true);
+    }
+    if (host.player()) {
+        if (host.playerVehicle() == this)
+            host.playerLeaveDestroyedVehicle();
+        if (host.playerMoveTarget() == this)
+            host.playerStopMovingTo();
+    }
+    if (collisionBody) {
+        // DestroyWheels0x309e69, then delete Box2DUserInfo (body->data = 0) and
+        // DestroyBody(main). Joints die with their bodies inside Box2D.
+        if (leftCollisionBody) {
+            physicsWorld.DestroyBody(leftCollisionBody);
+            leftCollisionBody = nullptr;
+        }
+        if (rightCollisionBody) {
+            physicsWorld.DestroyBody(rightCollisionBody);
+            rightCollisionBody = nullptr;
+        }
+        wheelJoint = rearWheelJoint = nullptr;
+        collisionBody->SetUserData(nullptr);
+        bodyData.reset();
         physicsWorld.DestroyBody(collisionBody);
+        collisionBody = nullptr;
+    }
+    physicAttributes.reset(); // delete unknown24 (~PhysicAttributes0x321325)
+    host.vehicleDestroyed(*this);
+    host.destroyCarSounds(*this);
+    // delete[] enter/exit/closeDoor anims and init748/768/772: native members.
+    host.dropExplosionAnimator(*this);
+    if (!hasSceneNodePool() && host.hasNode(*this, RetailVehicleNode::shadow))
+        host.removeShadow(*this);
+    host.freeTrails(*this);
 }
 
 RetailVehiclePhysicAttributes &RetailVehicle::attributes() {
-    auto *value = dynamic_cast<RetailVehiclePhysicAttributes *>(physics());
-    if (!value)
+    if (!physicAttributes)
         throw std::logic_error("Vehicle physics requires its PhysicAttributes (CreateBody).");
-    return *value;
+    return *physicAttributes;
 }
 
 const RetailSceneMatrix &RetailVehicle::absolute() {
@@ -170,11 +202,6 @@ bool RetailVehicle::driverIsPlayer() {
     if (!player)
         throw std::logic_error("Vehicle player comparison requires the Player.");
     return driver == player;
-}
-
-RetailVehiclePoint RetailVehicle::getFront() {
-    const auto &m = absolute();
-    return {-m[4], -m[5], -m[6]};
 }
 
 void RetailVehicle::applyControls(const RetailVehicleControls &c) {
@@ -339,7 +366,7 @@ void RetailVehicle::stop() {
         b->SetLinearVelocity(b2Vec2(0.0f, 0.0f));
         b->SetAngularVelocity(0.0f);
     }
-    host.adjustEnginePitch(*this, 0);
+    adjustEnginePitch(0);
 }
 
 void RetailVehicle::createBody() {
@@ -354,8 +381,10 @@ void RetailVehicle::createBody() {
     auto created = host.createPhysicAttributes(5, *collisionBody);
     if (!created)
         throw std::logic_error("Vehicle CreateBody requires its PhysicAttributes.");
+    if (physicAttributes)
+        throw std::logic_error("Vehicle already owns PhysicAttributes.");
     RetailVehiclePhysicAttributes &physic = *created;
-    adoptPhysics(std::move(created));
+    physicAttributes = std::move(created);
     for (std::size_t slot = 1; slot <= 4; ++slot)
         physic.setIsOnGround(slot, true);
 
@@ -824,4 +853,698 @@ void RetailVehicle::stepPhysic() {
             host.addCurrentJumpDistance(distance);
     }
     previousPos = position;
+}
+
+// ============================================================================
+// OG-109: Vehicle::Update, controls derivation, collision/damage, explode,
+// repair and the engine pitch/gear producer. Literal ports of the matched
+// original functions; host calls are the unported callees at their original
+// call points.
+
+namespace {
+// gameloft::vehicle::gear_profiles::profiles (built by the Vehicle.cpp static
+// initializer 0x30b59d) point into retail .rodata 0x41fdb0..0x41feaf. The
+// original indexes shiftSpeeds/gearPowers with gear-1/gear/gear-2 without
+// bounds, reaching neighbouring rodata words (the top gear reads the next
+// array's first word); those words are kept so the indexing stays literal.
+constexpr std::uint32_t gearRodataBase = 0x41fdb0u;
+constexpr std::uint32_t gearRodata[] = {
+    0x00000004, 0x00000004, 0x00000019, 0x00000008, 0x00000004, 0x00000017, 0x0000000b, 0x0000000b,
+    0x00000010, 0x00000008, 0x00000032, 0x0000005a, 0x00000082, 0x000000a0, 0x3fd9999a, 0x3fc00000,
+    0x3f666666, 0x3f000000, 0x3e800000, 0x00000028, 0x00000050, 0x00000078, 0x00000096, 0x000000aa,
+    0x0000002d, 0x0000004b, 0x00000064, 0x00000082, 0x3fb33333, 0x3f99999a, 0x3f666666, 0x3f19999a,
+    0x3ecccccd, 0x00000019, 0x00000032, 0x00000050, 0x0000006e, 0x00000078, 0x00000028, 0x00000041,
+    0x0000005a, 0x3f400000, 0x3f400000, 0x3fa00000, 0x3f400000, 0x3f400000, 0x00000019, 0x00000023,
+    0x00000041, 0x00000055, 0x00000028, 0x0000004b, 0x0000006e, 0x00000082, 0x3fa66666, 0x3fa66666,
+    0x3f800000, 0x3f4ccccd, 0x3ecccccd, 0x00000014, 0x0000003c, 0x0000005a, 0x00000082, 0x00000096};
+struct GearProfile {
+    std::uint32_t gearCount, shiftSpeeds, accelerationFactors; // count, rodata addresses
+};
+constexpr GearProfile gearProfiles[] = {
+    {5, 0x41fdd8u, 0x41fde8u}, {5, 0x41fe10u, 0x41fe20u}, {4, 0x41fe48u, 0x41fe54u}, {5, 0x41fe78u, 0x41fe88u}};
+
+const GearProfile &gearProfileAt(std::int32_t index) {
+    if (index < 0 || index >= 4)
+        throw std::out_of_range("Vehicle gear profile index outside gear_profiles::profiles.");
+    return gearProfiles[index];
+}
+std::uint32_t gearWord(std::uint32_t array, std::uint32_t index) {
+    // Original 32-bit address arithmetic: array + 4 * index (mod 2^32).
+    const std::uint32_t address = array + 4u * index;
+    const std::uint32_t offset = address - gearRodataBase;
+    if (address < gearRodataBase || offset / 4u >= std::size(gearRodata))
+        throw std::out_of_range("Vehicle gear profile read outside the captured retail rodata.");
+    return gearRodata[offset / 4u];
+}
+float gearFloat(std::uint32_t array, std::uint32_t index) {
+    const std::uint32_t word = gearWord(array, index);
+    float value;
+    std::memcpy(&value, &word, 4);
+    return value;
+}
+// irr::core::clamp for int (min_(max_(v, lo), hi)).
+std::int32_t clampInt(std::int32_t value, std::int32_t low, std::int32_t high) {
+    const std::int32_t raised = value < low ? low : value;
+    return raised < high ? raised : high;
+}
+// vector3d<float>::getLength: (f32)sqrt((f64)(X*X + Y*Y + Z*Z)).
+float lengthOriginal(const Point &v) {
+    return static_cast<float>(std::sqrt(static_cast<double>(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])));
+}
+// Vehicle::s_small/medium/hardImpactSounds (retail .rodata 0x41f7e4/0x41f7f0/0x41f7fc).
+constexpr std::int32_t smallImpactSounds[3] = {117, 109, 108};
+constexpr std::int32_t mediumImpactSounds[3] = {115, 118, 102};
+constexpr std::int32_t hardImpactSounds[3] = {112, 105, 121};
+constexpr std::uint16_t materialDeathWater = 7; // PhysicAttributes::MATERIAL_TYPE_DEATH_WATER
+constexpr std::uint32_t white = 0xffffffffu;
+constexpr std::uint32_t burned = 0xff231919u; // SColor(255, 35, 25, 25)
+} // namespace
+
+RetailVehicleState RetailVehicle::state() const {
+    RetailVehicleState s = vehicleState;
+    s.driveForce = driveForce;
+    s.coasting = coasting;
+    s.speed = speed;
+    s.direction = unknown132;
+    s.health = health;
+    s.maxHealth = maxHealth;
+    return s;
+}
+
+void RetailVehicle::accelerate(float amount) {
+    vehicleState.accelerationAmount = amount;
+    flags344 = (flags344 | 1u) & ~2u;
+}
+
+void RetailVehicle::brake(float amount) {
+    vehicleState.brakeAmount = amount;
+    flags344 = (flags344 | 2u) & ~1u;
+}
+
+void RetailVehicle::turn(bool left, float amount) {
+    turnLeft = left;
+    turnAmount = amount;
+    flags344 |= 4u;
+}
+
+void RetailVehicle::setScriptedControls(float throttle, float steer, float steerExtra) {
+    vehicleState.scriptedControls = {throttle, steer, steerExtra};
+}
+
+std::int32_t RetailVehicle::getVelDirec() {
+    if (enabled()) {
+        const b2Vec2 v = collisionBody->GetLinearVelocity();
+        const Point velocity{v.x, v.y, 0.0f};
+        const Point front = getFront();
+        if (lengthOriginal(velocity) > 0.00001f) {
+            const float alignment = (front[0] * velocity[0] + front[1] * velocity[1]) + front[2] * velocity[2];
+            if (alignment == 0.0f)
+                return 2;
+            if (alignment > 0.0f)
+                return 1;
+            return 3;
+        }
+    }
+    return 0;
+}
+
+void RetailVehicle::shiftGears(std::uint32_t speedKmh) {
+    auto &gear = vehicleState.gear;
+    if (getVelDirec() == 3) {
+        gear = 0xffffffffu;
+        return;
+    }
+    if (gear == 0xffffffffu)
+        gear = 1;
+    const std::uint32_t current = gear;
+    const GearProfile &profile = gearProfileAt(tune.gearProfile);
+    if (current < profile.gearCount && speedKmh >= gearWord(profile.shiftSpeeds, current - 1))
+        gear = current + 1;
+    else if (current > 1 && speedKmh < gearWord(profile.shiftSpeeds, current - 2))
+        gear = current - 1;
+}
+
+float RetailVehicle::adjustEnginePitch(std::uint32_t speedKmh) {
+    auto &st = vehicleState;
+    const GearProfile &profile = gearProfileAt(tune.gearProfile);
+    float range;
+    float result = 0.0f;
+    if (st.gear == profile.gearCount) {
+        const std::uint32_t lower = gearWord(profile.shiftSpeeds, st.gear - 2);
+        const std::uint32_t span = lower - gearWord(profile.shiftSpeeds, st.gear - 3);
+        range = static_cast<float>(span);
+        if (!(speedKmh > lower + span))
+            st.gearProgress = static_cast<float>(speedKmh - lower) / range;
+    } else if (st.gear == 1 || st.gear == 0xffffffffu) {
+        range = static_cast<float>(gearWord(profile.shiftSpeeds, 0));
+        st.gearProgress = static_cast<float>(speedKmh) / range;
+        result = 1.0f - st.gearProgress;
+    } else {
+        const std::uint32_t lower = gearWord(profile.shiftSpeeds, st.gear - 2);
+        range = static_cast<float>(gearWord(profile.shiftSpeeds, st.gear - 1) - lower);
+        st.gearProgress = static_cast<float>(speedKmh - lower) / range;
+    }
+    if (st.gearProgress > 1.0f)
+        st.gearProgress = 1.0f;
+    else if (st.gearProgress < 0.0f)
+        st.gearProgress = 0.0f;
+    st.enginePitchSpeed = static_cast<float>(speedKmh) - range * (1.0f - st.gearProgress) * st.enginePitchFalloff;
+    if (st.enginePitchSpeed < 0.0f)
+        st.enginePitchSpeed = 0.0f;
+    return result;
+}
+
+void RetailVehicle::playDriveSfx(std::uint32_t speedKmh) {
+    auto &st = vehicleState;
+    if (!(flags344 & 0x10u))
+        return;
+    const bool grounded = contact[3] && contact[2] && contact[1] && contact[0];
+    if (skidAmount > 0.0f && grounded && !host.isSoundPlaying(123)) {
+        host.playSound(123, false, true);
+    } else if (skidAmount > 0.0f && grounded && !st.airborneSound && !(skidAmount <= 0.0f)) {
+        if ((flags344 & 2u) && unknown132 == 1 && !st.airborneSound && !host.isSoundPlaying(106))
+            host.playSound(106, false, true);
+        else if (!((flags344 & 2u) && unknown132 == 1 && !st.airborneSound) && host.isSoundPlaying(106))
+            host.stopSound(106);
+    } else {
+        host.stopSound(123);
+    }
+    if (!contact[0] && !contact[1] && !contact[2] && !contact[3])
+        st.airborneSound = 1;
+    if (st.airborneSound && (contact[0] || contact[1] || contact[2] || contact[3])) {
+        st.airborneSound = 0;
+        const std::int32_t id = smallImpactSounds[host.lrand48() % 3];
+        host.playSound(id, false, true);
+    }
+    std::int32_t state = 0;
+    if (speedKmh > 1) {
+        adjustEnginePitch(speedKmh);
+        state = 1;
+    }
+    if (st.driveSfxState != state)
+        st.driveSfxState = state;
+}
+
+void RetailVehicle::timelineMiddle(RetailVehicleNode node) {
+    if (const auto t = host.timeline(*this, node)) {
+        host.jumpTimeline(*this, node, static_cast<std::int32_t>(static_cast<float>(t->start + t->end) * 0.5f));
+        host.setTimelineScale(*this, node, 1.0f);
+    }
+}
+
+void RetailVehicle::timelineStart(RetailVehicleNode node) {
+    if (const auto t = host.timeline(*this, node)) {
+        host.jumpTimeline(*this, node, t->start);
+        host.setTimelineScale(*this, node, 0.0f);
+    }
+}
+
+float RetailVehicle::damageWeight(std::size_t target) const {
+    return damageMorph->morphRuntime()->controller().targets.at(target).weight;
+}
+
+void RetailVehicle::cleanupSounds() {
+    // driver == (Character*)(SavePositionInterface*)GetPlayer(): a literal
+    // identity compare, NULL included.
+    if (driver == host.player()) {
+        host.saveAndStopRadio(*this);
+        host.stopSound(123);
+        host.stopSound(106);
+        host.stopCarSounds(*this);
+        host.updateCarSounds(*this, vehicleState.enginePitchSpeed, vehicleState.gear);
+    }
+    if (vehicleState.skidSoundPlaying) {
+        host.stopSound(119);
+        vehicleState.skidSoundPlaying = false;
+    }
+}
+
+void RetailVehicle::cleanupTargetDetection() {
+    if (flags344 & (1u << 14)) {
+        flags344 &= ~(1u << 14);
+        host.targetDetectionEnded(*this);
+    }
+}
+
+void RetailVehicle::untagForKill() {
+    flags344 &= ~(1u << 25);
+    host.displayOnMinimap(*this, false, true);
+    showHighlight(-1);
+}
+
+void RetailVehicle::startDriving() {
+    setFlags(flags() & ~4u); // unknown4 &= ~4
+    if (flags344 & 0x10000u) {
+        showHighlight(-1);
+        host.displayOnMinimap(*this, false, true);
+    }
+    if (flags344 & 0x800u) {
+        host.vehicleDeactivated(*this);
+        flags344 &= ~0x800u;
+    }
+    flags344 |= 0x10u;
+    unknown511 = 0;
+    skidAmount = 0.0f;
+    host.setTrailSegmentWidth(static_cast<float>(tune.tireWidth));
+    host.startCarSounds(*this);
+}
+
+void RetailVehicle::stopDriving() {
+    cleanupSounds();
+    if (driver == host.player())
+        host.freeTrails(*this);
+    driver = nullptr; // setDriver(0)
+    flags344 &= ~0x10u;
+    setFlags(flags() | 4u); // unknown4 |= 4
+}
+
+void RetailVehicle::immobilize() {
+    if (!host.blockingCommandsSkipped()) {
+        b2MassData none;
+        none.mass = 0.0f;
+        none.center.Set(0.0f, 0.0f);
+        none.I = 0.0f;
+        collisionBody->SetMassFromShapes();
+        collisionBody->SetMass(&none);
+        leftCollisionBody->SetMassFromShapes();
+        rightCollisionBody->SetMassFromShapes();
+        leftCollisionBody->SetMass(&none);
+        rightCollisionBody->SetMass(&none);
+        vehicleState.immobilized = true;
+    }
+    stop();
+}
+
+void RetailVehicle::postExplosion() {
+    vehicleState.exploding = false;
+    vehicleState.explosionFinished = true;
+    immobilize();
+    host.setWheelsVisible(*this, false);
+}
+
+void RetailVehicle::applyDamage(std::int32_t amount) {
+    if (!(flags() & 4u) && host.player() != driver)
+        return;
+    health -= amount;
+}
+
+void RetailVehicle::update(std::int32_t elapsed) {
+    auto &st = vehicleState;
+    using Node = RetailVehicleNode;
+    bool finished = st.explosionFinished;
+    if (finished && !name()) {
+        st.fadeTimer += elapsed;
+        std::int32_t alpha = static_cast<std::int32_t>(255.0f + -255.0f * (static_cast<float>(st.fadeTimer) / 3000.0f));
+        alpha = clampInt(alpha, 0, 255);
+        if (alpha < 255) {
+            if (host.hasNode(*this, Node::shadow)) {
+                host.setMaterialType(*this, Node::shadow, 25);
+                host.setAlpha(*this, Node::shadow, static_cast<std::uint8_t>(alpha), 0);
+            }
+            host.setMaterialType(*this, Node::scene, 25);
+            host.setAlpha(*this, Node::scene, static_cast<std::uint8_t>(alpha), 0);
+        }
+        if (!alpha) {
+            setFlags(flags() | 0x800u); // unknown4 |= 0x800
+            return;
+        }
+        finished = st.explosionFinished;
+    }
+    if (!finished) {
+        auto &physic = attributes();
+        if (physic.materialType(0) != materialDeathWater && physic.materialType(1) != materialDeathWater &&
+            physic.materialType(2) != materialDeathWater && physic.materialType(3) != materialDeathWater &&
+            physic.materialType(4) != materialDeathWater) {
+            if (host.hasNode(*this, Node::repairLight) && isDead()) {
+                st.deathTimer += elapsed;
+                if (st.deathTimer > 4999) {
+                    st.deathTimer = 0;
+                    auto &lock = world().targets.lock();
+                    if (lock.targets(*this))
+                        lock.setTarget(nullptr);
+                    explode();
+                }
+                host.setVisible(*this, Node::repairLight, true);
+                host.setMaterialFlag(*this, Node::repairLight, 2, true);
+                timelineMiddle(Node::repairLight);
+                if (!st.skidSoundPlaying && !st.explosionFlag) {
+                    if (host.playSound(119, true, false) >= 0)
+                        st.skidSoundPlaying = true;
+                }
+                host.setVisible(*this, Node::repairGlass, true);
+                timelineMiddle(Node::repairGlass);
+            } else {
+                const float ratio = static_cast<float>(health) / static_cast<float>(maxHealth);
+                if (host.hasNode(*this, Node::repairGlass) && static_cast<double>(ratio) < 0.3 && ratio > 0.0f) {
+                    host.setMaterialFlag(*this, Node::repairGlass, 2, false);
+                    host.setVisible(*this, Node::repairGlass, true);
+                    timelineMiddle(Node::repairGlass);
+                } else {
+                    timelineStart(Node::repairGlass);
+                    timelineStart(Node::repairLight);
+                    if (st.skidSoundPlaying) {
+                        host.stopSound(119);
+                        st.skidSoundPlaying = false;
+                    }
+                }
+            }
+            if (host.hasNode(*this, Node::repairMaterial) && !st.damageTexture &&
+                static_cast<double>(static_cast<float>(health) / static_cast<float>(maxHealth)) < 0.3) {
+                host.setBodyTexture(*this, true);
+                st.damageTexture = true;
+            }
+        } else if (contact[0] && contact[1] && contact[2] && contact[3]) {
+            health = 0;
+            st.explosionFinished = true;
+            if (host.playerVehicle() == this)
+                host.killPlayer();
+            stopDriving();
+            stop();
+            host.vehicleDestroyed(*this);
+            host.stopSiren(*this);
+            cleanupTargetDetection();
+            st.explosionFlag = 1;
+            host.recordDestroyedVehicle(*this);
+        }
+    } else {
+        if (flags344 & 0x2000000u) {
+            untagForKill();
+            host.taggedKilled();
+        }
+        timelineStart(Node::repairGlass);
+        timelineStart(Node::repairLight);
+        if (st.skidSoundPlaying) {
+            host.stopSound(119);
+            st.skidSoundPlaying = false;
+        }
+        return;
+    }
+    host.checkDestination(*this);
+    (void)getPosition(); // The original GetPosition result is unused.
+    unknown132 = getVelDirec();
+    const std::uint32_t time = host.realTime();
+    const Point &velocity = motion.velocity;
+    if (flags344 & 0x20000u) {
+        if (st.impactSpeed < lengthOriginal(velocity) / 1000.0f * 3600.0f)
+            flags344 &= ~0x20000u;
+    }
+    if (!(flags344 & 0x800u) && skidAmount <= 0) {
+        if ((unknown132 != 1 && unknown132 != 2) && st.previousDirection == 1 &&
+            (contact[3] || contact[2] || contact[1] || contact[0]) && !(flags344 & 0x20000u)) {
+            stop();
+            flags344 |= 96u;
+            st.stopTime = static_cast<std::int32_t>(time);
+        }
+        if ((flags344 & 32u) && time - static_cast<std::uint32_t>(st.stopTime) > 199u)
+            flags344 &= ~96u;
+    }
+    host.processAIFlags(*this);
+    st.waitElapsed += elapsed;
+    const auto controls = st.scriptedControls;
+    if (controls[0] > 0)
+        accelerate(controls[0]);
+    else if (controls[0] < 0)
+        brake(-controls[0]);
+    if (controls[1] > 0)
+        turn(true, controls[1]);
+    else if (controls[1] < 0)
+        turn(false, -controls[1]);
+    if (controls[2] > 0)
+        turn(true, controls[2]);
+    else if (controls[2] < 0)
+        turn(false, -controls[2]);
+    const float elapsedFloat = static_cast<float>(elapsed);
+    coasting = false;
+    driveForce = 0;
+    if (flags344 & 1u) {
+        if (unknown132 == 3) {
+            driveForce = tune.reverseForce * st.accelerationAmount;
+        } else {
+            const GearProfile &profile = gearProfileAt(tune.gearProfile);
+            const float base = tune.forwardForce;
+            const float low = base * gearFloat(profile.accelerationFactors, st.gear - 1);
+            const float high = gearFloat(profile.accelerationFactors, st.gear) * tune.forwardForce;
+            float fraction;
+            if (st.gear == 1)
+                fraction = (speed / 1000.0f * 3600.0f) / static_cast<float>(gearWord(profile.shiftSpeeds, st.gear - 1));
+            else
+                fraction = ((speed / 1000.0f * 3600.0f) -
+                            static_cast<float>(gearWord(profile.shiftSpeeds, st.gear - 2))) /
+                           static_cast<float>(gearWord(profile.shiftSpeeds, st.gear - 1) -
+                                              gearWord(profile.shiftSpeeds, st.gear - 2));
+            fraction = clampOriginal(fraction, 0.0f, 1.0f);
+            driveForce = ((high - low) * fraction + low) * st.accelerationAmount;
+        }
+        st.brakeTimer += elapsedFloat / -100.0f;
+        if (st.brakeTimer < 0)
+            st.brakeTimer = 0;
+        collisionBody->WakeUp();
+    } else if (flags344 & 2u) {
+        if (st.brakeTimer < 80)
+            st.brakeTimer = 80;
+        if (unknown132 == 1) {
+            driveForce = -tune.reverseForce * st.brakeAmount;
+        } else if (!(flags344 & 0x800u)) {
+            if (!(flags344 & 0x40u)) {
+                driveForce = -tune.brakeForce * st.brakeAmount;
+                collisionBody->WakeUp();
+            }
+        } else {
+            if (!(unknown511 & 1))
+                stop();
+            flags344 |= 2u;
+        }
+    } else if (flags344 & 8u) {
+        driveForce = -tune.brakeForce * st.brakeAmount;
+    } else {
+        coasting = true;
+    }
+    const float magnitude = lengthOriginal(velocity);
+    if (!(flags344 & 4u)) {
+        const float scale = magnitude * 100.0f / 200.0f;
+        const Point &b = motion.basisY;
+        const Point force{-b[0] * scale * elapsedFloat, -b[1] * scale * elapsedFloat, -b[2] * scale * elapsedFloat};
+        st.heading = retailSceneNormalizeVector(addOriginal(st.heading, force));
+    }
+    speed = magnitude;
+    const float kph = magnitude / 1000.0f * 3600.0f;
+    if (host.playerVehicle() == this)
+        host.recordVehicleSpeed(static_cast<std::int32_t>(kph));
+    if (!(unknown511 & 1) && leftCollisionBody && rightCollisionBody) {
+        if (speed < 0.1f && coasting) {
+            for (b2Body *b : {rightCollisionBody, leftCollisionBody, collisionBody}) {
+                b->SetLinearVelocity(b2Vec2(0.0f, 0.0f));
+                b->SetAngularVelocity(0.0f);
+            }
+        }
+    }
+    if (leftCollisionBody && rightCollisionBody) {
+        const Point &previous = motion.previousVelocity;
+        const float square = velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2];
+        st.energy += square;
+        st.energyDelta += square - (previous[0] * previous[0] + previous[1] * previous[1] + previous[2] * previous[2]);
+        const b2Vec2 rv = rightCollisionBody->GetLinearVelocity();
+        for (std::size_t i : {2u, 3u}) {
+            Point angles = scaleOriginal(retailVehicleToEulerDegree(wheelNodes[i]->rotation()), 0.01745329238474369f);
+            const float spin = ((unknown132 == 3 ? 1.0f : -1.0f) * std::sqrt(rv.x * rv.x + rv.y * rv.y) / 25.0f) *
+                               elapsedFloat / 16.66666603088379f;
+            angles = {angles[0] + spin, angles[1] + 0.0f, angles[2] + 0.0f};
+            wheelNodes[i]->setRotation(retailSceneEulerQuaternion(angles[0], angles[1], angles[2]));
+        }
+        const b2Vec2 lv = leftCollisionBody->GetLinearVelocity();
+        st.wheelSpin += ((unknown132 != 3 ? -1.0f : 1.0f) * std::sqrt(lv.x * lv.x + lv.y * lv.y) / 25.0f) *
+                        elapsedFloat / 16.66666603088379f;
+        const auto steering = retailSceneAngleAxisQuaternion(
+            -static_cast<b2RevoluteJoint *>(wheelJoint)->GetJointAngle(), {0.0f, 0.0f, 1.0f});
+        const auto wheel = retailSceneAngleAxisQuaternion(st.wheelSpin, {1.0f, 0.0f, 0.0f});
+        wheelNodes[0]->setRotation(retailVehicleMultiply(steering, wheel));
+        wheelNodes[1]->setRotation(retailVehicleMultiply(steering, wheel));
+    }
+    st.previousDirection = unknown132;
+    const auto displayed = static_cast<std::uint32_t>(kph);
+    shiftGears(displayed);
+    playDriveSfx(displayed);
+    if (kph > 10) {
+        if (host.isDoorOpened(*this, true) && !host.doorInTransition(*this, true))
+            host.closeDoor(*this, true);
+        if (host.isDoorOpened(*this, false) && !host.doorInTransition(*this, false))
+            host.closeDoor(*this, false);
+    }
+    if (host.carSoundMode(*this))
+        host.updateCarSounds(*this, st.enginePitchSpeed, st.gear);
+}
+
+void RetailVehicle::collision(const RetailVehiclePoint &impact, std::int32_t type) {
+    auto &st = vehicleState;
+    flags344 |= 0x20000u;
+    unknown511 = 0;
+    if (type == -1) {
+        if (flags344 & 0x80000u) {
+            flags344 &= ~0x80000u;
+        } else {
+            st.impactFront = getFront();
+            flags344 |= 0x80000u;
+        }
+    }
+    const float impactSpeed = lengthOriginal(impact) / 1000.0f * 3600.0f;
+    st.impactSpeed = impactSpeed;
+    if (!(impactSpeed > 10.0f))
+        return;
+    const float amount = tune.damageFactor * (impactSpeed / 100.0f);
+    const Point front = getFront();
+    const float inverse = 1.0f / impactSpeed;
+    const float frontDot = impact[0] * inverse * front[0] + impact[1] * inverse * front[1] + impact[2] * inverse * front[2];
+    std::int32_t damage;
+    if (type == 5 || type == 8) {
+        damage = static_cast<std::int32_t>(amount * 0.0f);
+    } else {
+        if (damageMorph) {
+            // Path 0x3134c0: front (entry +12, native target 0) or rear
+            // (entry +20, native target 1).
+            const std::size_t target = frontDot >= 0.0f ? 0 : 1;
+            const float value = damageWeight(target);
+            float changed = amount + value;
+            if (changed > 1.0f)
+                changed = 1.0f;
+            if (changed != value)
+                damageMorph->storeCarDamageWeight(target, changed);
+        }
+        damage = static_cast<std::int32_t>(amount * 90.0f);
+    }
+    health -= damage;
+    if (host.playerVehicle() == this || (flags344 & 0x1000u) || unknown240 == 6)
+        host.recordDamage(damage);
+    else
+        unknown511 |= 1;
+    if (type != 5 && type != 8 && contact[0] && contact[1] && contact[2] && contact[3]) {
+        const Point right = getRight(); // LevelObject::GetRight0x317855
+        const Point unit{impact[0] * inverse, impact[1] * inverse, impact[2] * inverse};
+        const float rightDot = dotOriginal(unit, right);
+        auto &w = wheelVerticalVelocity;
+        w[0] += clampOriginal((rightDot - frontDot) * impactSpeed * 30.0f, 0.0f, 700.0f);
+        w[1] = w[1] + clampOriginal((-frontDot - rightDot) * impactSpeed * 30.0f, 0.0f, 700.0f);
+        w[2] += clampOriginal((frontDot + rightDot) * impactSpeed * 30.0f, 0.0f, 700.0f);
+        w[3] += clampOriginal((frontDot - rightDot) * impactSpeed * 30.0f, 0.0f, 700.0f);
+        contact = {false, false, false, false};
+    }
+    if (!(getSpeedKmh() > 10.0f))
+        return;
+    // Sound path 0x31385c.
+    std::int32_t sound;
+    if (type == 5 || type == 8) {
+        unknown511 |= 2;
+        sound = smallImpactSounds[host.lrand48() % 3];
+    } else if (impactSpeed > 60.0f) {
+        sound = hardImpactSounds[host.lrand48() % 3];
+    } else if (impactSpeed > 30.0f) {
+        sound = mediumImpactSounds[host.lrand48() % 3];
+    } else {
+        sound = smallImpactSounds[host.lrand48() % 3];
+    }
+    if (host.playerVehicle() == this || type == 8)
+        host.playSound(sound, false, true);
+}
+
+void RetailVehicle::explode() {
+    auto &st = vehicleState;
+    using Node = RetailVehicleNode;
+    if (st.exploding)
+        return;
+    st.exploding = true;
+    if (flags344 & 0x10000u) {
+        showHighlight(-1);
+        host.displayOnMinimap(*this, false, true);
+    }
+    host.setMaterialFlag(*this, Node::scene, 2, false);
+    host.setColor(*this, Node::scene, burned, 0);
+    host.setColor(*this, Node::interior, burned, 0);
+    if (host.hasExplosionTimeline(*this)) {
+        host.enableSkinning(*this, true);
+        host.toggleInterior(*this, true);
+        host.enableBackfaceCulling(*this, false);
+        host.startExplosionAnimation(*this);
+    }
+    if (damageMorph) {
+        for (std::size_t target : {0u, 1u}) {
+            const float previous = damageWeight(target);
+            float weight = previous + 1.0f;
+            if (weight > 1.0f)
+                weight = 1.0f;
+            if (weight != previous)
+                damageMorph->storeCarDamageWeight(target, weight);
+        }
+    }
+    if (host.hasNode(*this, Node::repairMaterial) && !st.damageTexture &&
+        static_cast<float>(health) / static_cast<float>(maxHealth) < 0.5f) {
+        host.setBodyTexture(*this, true);
+        st.damageTexture = true;
+    }
+    health = 0;
+    if (host.playerVehicle() == this)
+        host.killPlayer();
+    host.playSound(110, false, true);
+    host.drawExplosion(getPosition(), {50.0f, 50.0f, 50.0f});
+    host.applyExplosionDamage(*this, getPosition(), 700.0f, 800);
+    stopDriving();
+    stop();
+    host.vehicleDestroyed(*this);
+    host.stopSiren(*this);
+    cleanupTargetDetection();
+    st.explosionFlag = 1;
+    showHighlight(-1);
+    host.recordDestroyedVehicle(*this);
+}
+
+void RetailVehicle::repair() {
+    auto &st = vehicleState;
+    using Node = RetailVehicleNode;
+    st.fadeTimer = -5000;
+    if (host.hasNode(*this, Node::shadow))
+        host.setAlpha(*this, Node::shadow, 255, 0);
+    if (sceneNode()) {
+        host.setAlpha(*this, Node::scene, 255, 0);
+        host.setMaterialType(*this, Node::scene, 0);
+    }
+    if (host.hasExplosionTimeline(*this)) {
+        host.enableSkinning(*this, false);
+        host.toggleInterior(*this, false);
+        host.enableBackfaceCulling(*this, true);
+        host.removeExplosionAnimation(*this);
+    }
+    st.exploding = false;
+    st.explosionFinished = false;
+    st.explosionFlag = 0;
+    // repairVisualState is dereferenced unconditionally here (0x30ba30).
+    if (!damageMorph)
+        throw std::logic_error("Vehicle repair requires its CCarMorphingMesh repairVisualState.");
+    for (std::size_t target : {0u, 1u})
+        if (damageWeight(target) != 0.0f)
+            damageMorph->storeCarDamageWeight(target, 0.0f);
+    health = maxHealth;
+    host.setBodyTexture(*this, false);
+    host.setMaterialFiltering(*this, Node::repairMaterial, false, true);
+    st.damageTexture = false;
+    host.setMaterialFlag(*this, Node::scene, 2, true);
+    host.setColor(*this, Node::scene, white, 0);
+    host.setColor(*this, Node::interior, white, 0);
+    host.setMaterialFlag(*this, Node::repairGlass, 2, false);
+    host.setMaterialType(*this, Node::repairGlass, 25);
+    host.setMaterialType(*this, Node::repairLight, 13);
+    host.resetLights(*this);
+    host.setWheelsVisible(*this, true);
+    host.setDoorSoundSuppression(*this, 2);
+    host.closeDoor(*this, true);
+    host.closeDoor(*this, false);
+    host.resetTransform(*this, Node::scene);
+    host.resetTransform(*this, Node::skin);
+    resetBodyPosition();
+}
+
+void RetailVehicle::notifyHitNPCofDespawn() {
+    for (RetailPhysicsOwnerState **lastHit : host.characterLastHitVehicles())
+        if (*lastHit == &ownerState)
+            *lastHit = nullptr;
+    RetailPhysicsOwnerState *&player = host.playerLastHitVehicle();
+    if (player == &ownerState)
+        player = nullptr;
 }
