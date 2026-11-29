@@ -1,0 +1,776 @@
+// OG-113: replays original AI controller executions (og113_gen.py over the
+// retail AIManager/NPCController/Civ*/Cop*/Guard/VehicleController text) and
+// compares every step's ordered callee trace and the controller, manager, NPC
+// and vehicle state. The fixture holds numbers only.
+#include "retail_ai.h"
+
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+#include "retail_ai_original.inc"
+
+enum Op : std::uint32_t {
+    Attach, Detach, Raise, ProcessWantedLevel, Printf, GoToNextPoint, NpcWait, GoToLocation, AttackTarget,
+    NpcClearOnAlert, NpcFreeze, NpcFlee, GoToIdle, GetOutOfVehicle, Show, GomAdd, GomRemove, CanSee, RandomPos,
+    SpawnNpcInVehicle, VehicleWait, VehicleFreeze, DriveToLocation, VehicleFlee, VehicleClearOnAlert, StopSiren,
+    SetDriver, SetCurrentWaypoint, SetRotation, Enable, Disable, RunToLocation, SetTarget, GoToVehicle
+};
+
+using Row = std::vector<std::uint32_t>;
+
+std::uint32_t bits(float f)
+{
+    std::uint32_t u;
+    std::memcpy(&u, &f, 4);
+    return u;
+}
+float real(std::uint32_t u)
+{
+    float f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+
+// Identity tokens: LevelObject pointers the AI only compares.
+unsigned char tokens[4096];
+RetailAiObject token(std::uint32_t id) { return id ? reinterpret_cast<RetailAiObject>(&tokens[id]) : nullptr; }
+std::uint32_t tokenId(RetailAiObject p)
+{
+    return p ? static_cast<std::uint32_t>(reinterpret_cast<unsigned char *>(p) - tokens) : 0u;
+}
+
+struct Log {
+    std::vector<Row> rows;
+    void add(Row r) { rows.push_back(std::move(r)); }
+};
+
+void point(Row &r, const RetailAiPoint &p)
+{
+    for (float v : p)
+        r.push_back(bits(v));
+}
+
+struct Fixture;
+
+struct FakeNpc final : RetailAiNpc {
+    Fixture &fx;
+    std::uint32_t id = 0, flags = 0, movement = 0, lo4 = 0;
+    std::int32_t category = 0, weapon = 0, scene = -1;
+    bool enabled = true, cansee = false;
+    RetailAiPoint pos{}, origin{};
+    std::array<float, 4> r372{};
+    RetailAiObject tgt = nullptr;
+    explicit FakeNpc(Fixture &f) : fx(f) {}
+    Log &log();
+    RetailAiObject object() override { return token(id); }
+    std::uint32_t &flags356() override { return flags; }
+    std::int32_t category428() override { return category; }
+    std::uint32_t flags4() override { return lo4; }
+    std::uint32_t &movementFlags() override { return movement; }
+    RetailAiObject target() override { return tgt; }
+    RetailAiPoint searchOrigin() override { return origin; }
+    std::array<float, 4> rotation372() override { return r372; }
+    void goToNextPoint(bool b) override { log().add({GoToNextPoint, id, b ? 1u : 0u}); }
+    void wait(std::int32_t d) override { log().add({NpcWait, id, std::uint32_t(d)}); }
+    void goToLocation(const RetailAiPoint &p) override
+    {
+        Row r{GoToLocation, id};
+        point(r, p);
+        log().add(r);
+    }
+    void runToLocation(const RetailAiPoint &p) override
+    {
+        Row r{RunToLocation, id};
+        point(r, p);
+        log().add(r);
+    }
+    void setTarget(RetailAiObject t) override
+    {
+        log().add({SetTarget, id, tokenId(t)});
+        tgt = t;
+    }
+    void attackTarget(RetailAiObject t) override { log().add({AttackTarget, id, tokenId(t)}); }
+    void goToVehicle(RetailAiObject v, bool a, bool b, bool c, bool d) override
+    {
+        log().add({GoToVehicle, id, tokenId(v), a, b, c, d});
+    }
+    void clearOnAlert() override { log().add({NpcClearOnAlert, id}); }
+    void freeze() override { log().add({NpcFreeze, id}); }
+    void flee(const RetailAiPoint &p) override
+    {
+        Row r{NpcFlee, id};
+        point(r, p);
+        log().add(r);
+    }
+    void goToIdle() override { log().add({GoToIdle, id}); }
+    bool canSeeLevelObject(RetailAiObject t, RetailAiPoint &p) override
+    {
+        Row r{CanSee, id, tokenId(t)};
+        point(r, p);
+        log().add(r);
+        return cansee;
+    }
+    void setRotation(const std::array<float, 4> &q) override
+    {
+        log().add({SetRotation, id, bits(q[0]), bits(q[1]), bits(q[2]), bits(q[3])});
+    }
+    std::int32_t weaponType() override { return weapon; }
+    RetailAiPoint position() override { return pos; }
+    RetailAiPoint nextRandomPos(std::int32_t a, std::int32_t b, const RetailAiPoint &p) override;
+    bool isEnabled() override { return enabled; }
+    void enable() override { log().add({Enable, id}); }
+    void disable() override { log().add({Disable, id}); }
+    bool sceneVisible() override { return scene == 1; }
+    void show() override { log().add({Show, id}); }
+    void getOutOfVehicle(bool a, bool b) override { log().add({GetOutOfVehicle, id, a, b}); }
+};
+
+struct FakeVehicle final : RetailAiVehicle {
+    Fixture &fx;
+    std::uint32_t id = 0, flags = 0, driverId = 0;
+    std::int32_t kind = 0;
+    bool looping = false;
+    RetailAiPoint pos{};
+    RetailAiObject tgt = nullptr;
+    float u188 = 0, u780 = 0, speed = 0;
+    const RetailNpcPath *followed = nullptr;
+    explicit FakeVehicle(Fixture &f) : fx(f) {}
+    Log &log();
+    RetailAiObject object() override { return token(id); }
+    std::int32_t kind240() override { return kind; }
+    std::uint32_t &flags344() override { return flags; }
+    RetailAiObject aiTarget() override { return tgt; }
+    void setAiTarget(RetailAiObject t) override { tgt = t; }
+    float unknown188() override { return u188; }
+    float unknown780Value() override { return u780; }
+    void setAiSpeed(float v) override { speed = v; }
+    RetailAiNpc *driver() override;
+    void setDriver(RetailAiNpc *n) override { log().add({SetDriver, id, n ? tokenId(n->object()) : 0u}); }
+    RetailAiPoint position() override { return pos; }
+    RetailAiPoint nextRandomPos(std::int32_t a, std::int32_t b, const RetailAiPoint &p) override;
+    const RetailNpcPath *pathToFollow() override { return followed; }
+    void setCurrentWaypoint(std::int32_t i) override { log().add({SetCurrentWaypoint, id, std::uint32_t(i)}); }
+    bool isLoopingOnPathToFollow() override { return looping; }
+    void wait(std::int32_t d) override { log().add({VehicleWait, id, std::uint32_t(d)}); }
+    void freeze() override { log().add({VehicleFreeze, id}); }
+    void driveToLocation(const RetailAiPoint &p, bool b) override
+    {
+        Row r{DriveToLocation, id};
+        point(r, p);
+        r.push_back(b);
+        log().add(r);
+    }
+    void flee(const RetailAiPoint &p) override
+    {
+        Row r{VehicleFlee, id};
+        point(r, p);
+        log().add(r);
+    }
+    void clearOnAlert() override { log().add({VehicleClearOnAlert, id}); }
+    void stopSiren() override { log().add({StopSiren, id}); }
+};
+
+struct NoLoad final : RetailNpcPathLoadHost {
+    void loadLevelObject(const RetailNpcPathSource &) override {}
+};
+
+struct Fixture final : RetailAiWorld, RetailAiEvents {
+    Log log;
+    RetailEventManager sender;
+    std::map<std::uint32_t, std::unique_ptr<FakeNpc>> npcs;
+    std::map<std::uint32_t, std::unique_ptr<FakeVehicle>> vehicles;
+    std::map<std::uint32_t, RetailAiPoint> objects;
+    std::map<std::uint32_t, std::unique_ptr<RetailNpcPath>> paths;
+    std::map<const RetailEventReceiver *, std::uint32_t> receiverIds;
+    std::uint32_t nextReceiver = 100;
+    RetailAiManager *aiManager = nullptr;
+    bool playerPresent = true;
+    std::uint32_t flags240 = 0, playerVehicleId = 0, u312 = 0, u368 = 0, u372 = 0;
+    RetailAiPoint playerPos{};
+    std::int32_t wanted = 0;
+    std::vector<std::int32_t> lrand;
+    RetailAiPoint random{};
+    std::vector<std::uint32_t> spawnPool;
+
+    std::uint32_t receiverId(const RetailEventReceiver &r)
+    {
+        if (&r == aiManager)
+            return 1;
+        auto it = receiverIds.find(&r);
+        if (it != receiverIds.end())
+            return it->second;
+        return receiverIds[&r] = nextReceiver++;
+    }
+    // RetailAiEvents
+    void attach(std::int32_t e, RetailEventReceiver &r) override { log.add({Attach, std::uint32_t(e), receiverId(r)}); }
+    void detach(std::int32_t e, RetailEventReceiver &r) override { log.add({Detach, std::uint32_t(e), receiverId(r)}); }
+    void raise(const RetailAiEvent &e) override
+    {
+        if (e.eventId() == 21)
+            log.add({Raise, 21u, tokenId(e.subject())});
+        else if (e.eventId() == 22)
+            log.add({Raise, 22u, std::uint32_t(e.value())});
+        else
+            throw std::logic_error("unexpected raised event");
+    }
+    RetailEventManager &manager() override { return sender; }
+    // RetailAiWorld
+    RetailAiObject player() override { return playerPresent ? token(10) : nullptr; }
+    std::uint32_t playerFlags240() override
+    {
+        if (!playerPresent)
+            throw std::logic_error("NULL player dereference");
+        return flags240;
+    }
+    RetailAiObject playerVehicle() override
+    {
+        if (!playerPresent)
+            throw std::logic_error("NULL player dereference");
+        return token(playerVehicleId);
+    }
+    RetailAiPoint objectPosition(RetailAiObject o) override
+    {
+        const auto id = tokenId(o);
+        if (id == 10 && playerPresent)
+            return playerPos;
+        auto it = objects.find(id);
+        if (it == objects.end())
+            throw std::logic_error("position of an unknown object");
+        return it->second;
+    }
+    RetailAiObject playerUnknown312() override { return token(u312); }
+    RetailAiObject playerUnknown368() override { return token(u368); }
+    bool playerUnknown372() override { return u372 != 0; }
+    std::int32_t &wantedLevel() override { return wanted; }
+    void processWantedLevel() override { log.add({ProcessWantedLevel, std::uint32_t(wanted)}); }
+    std::int32_t lrand48() override
+    {
+        if (lrand.empty())
+            throw std::logic_error("lrand48 sequence exhausted");
+        const auto v = lrand.front();
+        lrand.erase(lrand.begin());
+        return v;
+    }
+    RetailAiNpc *spawnNpcInVehicle(RetailAiVehicle &v, std::int32_t meta, std::int32_t flag) override
+    {
+        log.add({SpawnNpcInVehicle, tokenId(v.object()), std::uint32_t(meta), std::uint32_t(flag)});
+        if (spawnPool.empty())
+            throw std::logic_error("spawn pool exhausted");
+        const auto id = spawnPool.front();
+        spawnPool.erase(spawnPool.begin());
+        return npcs.at(id).get();
+    }
+    void gomRemove(RetailAiNpc &n) override { log.add({GomRemove, tokenId(n.object())}); }
+    void gomAdd(RetailAiNpc &n, std::int32_t k) override { log.add({GomAdd, tokenId(n.object()), std::uint32_t(k)}); }
+    void invalidAiType(std::int32_t t) override { log.add({Printf, std::uint32_t(t)}); }
+    RetailAiNpc *npc(RetailAiObject o) override
+    {
+        auto it = npcs.find(tokenId(o));
+        return it == npcs.end() ? nullptr : it->second.get();
+    }
+    RetailAiVehicle *vehicle(RetailAiObject o) override
+    {
+        auto it = vehicles.find(tokenId(o));
+        return it == vehicles.end() ? nullptr : it->second.get();
+    }
+};
+
+Log &FakeNpc::log() { return fx.log; }
+Log &FakeVehicle::log() { return fx.log; }
+RetailAiPoint FakeNpc::nextRandomPos(std::int32_t a, std::int32_t b, const RetailAiPoint &p)
+{
+    Row r{RandomPos, id + 1000, std::uint32_t(a), std::uint32_t(b)};
+    point(r, p);
+    fx.log.add(r);
+    return fx.random;
+}
+RetailAiPoint FakeVehicle::nextRandomPos(std::int32_t a, std::int32_t b, const RetailAiPoint &p)
+{
+    Row r{RandomPos, id + 1000, std::uint32_t(a), std::uint32_t(b)};
+    point(r, p);
+    fx.log.add(r);
+    return fx.random;
+}
+RetailAiNpc *FakeVehicle::driver() { return driverId ? fx.npcs.at(driverId).get() : nullptr; }
+
+struct Reader {
+    const unsigned int *p;
+    std::uint32_t u() { return *p++; }
+    std::int32_t s() { return static_cast<std::int32_t>(*p++); }
+    float f() { return real(*p++); }
+    RetailAiPoint pt()
+    {
+        RetailAiPoint r;
+        for (auto &v : r)
+            v = f();
+        return r;
+    }
+};
+
+std::uint32_t typeOf(const RetailEventReceiver *c)
+{
+    if (dynamic_cast<const RetailCivPassiveController *>(c))
+        return 1;
+    if (dynamic_cast<const RetailCivAgressiveController *>(c))
+        return 2;
+    if (dynamic_cast<const RetailCopController *>(c))
+        return 3;
+    if (dynamic_cast<const RetailGuardController *>(c))
+        return 4;
+    if (dynamic_cast<const RetailCopVehicleController *>(c))
+        return 6;
+    if (dynamic_cast<const RetailVehicleController *>(c))
+        return 5;
+    return 0;
+}
+
+std::uint32_t tableOf(const RetailAiTransition *t)
+{
+    const RetailAiTransition *all[] = {&retail_ai::civPassive, &retail_ai::npcScripted, &retail_ai::civAgressive,
+                                       &retail_ai::gangMember, &retail_ai::cop,        &retail_ai::swat,
+                                       &retail_ai::civVehicle, &retail_ai::copVehicle, &retail_ai::guard,
+                                       &retail_ai::scriptedVehicle};
+    for (std::uint32_t i = 0; i < 10; ++i)
+        if (all[i] == t)
+            return i;
+    return 99;
+}
+
+// Controller transition table identity (the controller keeps a reference).
+struct TableProbe : RetailNpcController {
+    static const RetailAiTransition *of(const RetailNpcController &c)
+    {
+        return &static_cast<const TableProbe &>(c).transition;
+    }
+};
+struct VehicleTableProbe : RetailVehicleController {
+    static const RetailAiTransition *of(const RetailVehicleController &c)
+    {
+        return &static_cast<const VehicleTableProbe &>(c).transition;
+    }
+};
+
+std::vector<std::uint32_t> snapshot(Fixture &fx, RetailAiManager &m, const std::vector<std::uint32_t> &npcOrder,
+                                    const std::vector<std::uint32_t> &vehicleOrder,
+                                    const std::map<const RetailNpcPath *, std::uint32_t> &pathIds)
+{
+    std::vector<std::uint32_t> st{std::uint32_t(m.npcControllers().size()), std::uint32_t(m.vehicleControllers().size())};
+    for (const auto &c : m.npcControllers()) {
+        const auto type = typeOf(c.get());
+        Row r{fx.receiverId(*c), type, c->stateValue(), tableOf(TableProbe::of(*c))};
+        if (type == 3) {
+            const auto &cop = static_cast<const RetailCopController &>(*c);
+            r.push_back(cop.pursuitLevel());
+            r.push_back(cop.attemptedArrest());
+        } else {
+            r.push_back(0);
+            r.push_back(0);
+        }
+        r.push_back(0);
+        st.insert(st.end(), r.begin(), r.end());
+    }
+    for (const auto &c : m.vehicleControllers()) {
+        const auto type = typeOf(c.get());
+        Row r{fx.receiverId(*c), type, c->stateValue(), tableOf(VehicleTableProbe::of(*c))};
+        r.push_back(c->pathValue() ? pathIds.at(c->pathValue()) : 0u);
+        r.push_back(std::uint32_t(c->waypointValue()));
+        r.push_back(type == 6 ? std::uint32_t(static_cast<const RetailCopVehicleController &>(*c).pursuitLevel()) : 0u);
+        st.insert(st.end(), r.begin(), r.end());
+    }
+    st.push_back(m.context().hasAttemptedArrest ? 1u : 0u);
+    st.push_back(std::uint32_t(fx.wanted));
+    for (auto id : npcOrder) {
+        auto &n = *fx.npcs.at(id);
+        st.push_back(n.flags);
+        st.push_back(n.movement);
+        st.push_back(tokenId(n.tgt));
+    }
+    for (auto id : vehicleOrder) {
+        auto &v = *fx.vehicles.at(id);
+        st.push_back(v.flags);
+        st.push_back(tokenId(v.tgt));
+        st.push_back(bits(v.speed));
+    }
+    return st;
+}
+
+std::string show(const Row &r)
+{
+    std::string s = "[";
+    for (auto v : r)
+        s += std::to_string(v) + " ";
+    return s + "]";
+}
+
+int failures = 0;
+
+void runCase(int index, Reader &rd)
+{
+    Fixture fx;
+    NoLoad noLoad;
+    fx.playerPresent = rd.u() != 0;
+    fx.flags240 = rd.u();
+    fx.playerPos = rd.pt();
+    fx.playerVehicleId = rd.u();
+    fx.u312 = rd.u();
+    fx.u368 = rd.u();
+    fx.u372 = rd.u();
+    fx.wanted = rd.s();
+    const bool arrest = rd.u() != 0;
+    for (auto n = rd.u(); n; --n)
+        fx.lrand.push_back(rd.s());
+    fx.random = rd.pt();
+    for (auto n = rd.u(); n; --n) {
+        const auto id = rd.u();
+        fx.objects[id] = rd.pt();
+    }
+    std::map<const RetailNpcPath *, std::uint32_t> pathIds;
+    for (auto n = rd.u(); n; --n) {
+        const auto id = rd.u();
+        RetailNpcPathSource src{id, {}};
+        for (auto k = rd.u() * 3; k; --k)
+            src.scalarCoordinates.push_back(rd.s());
+        fx.paths[id] = std::make_unique<RetailNpcPath>(std::move(src), noLoad);
+        pathIds[fx.paths[id].get()] = id;
+    }
+    std::vector<std::uint32_t> npcOrder, vehicleOrder;
+    for (auto n = rd.u(); n; --n) {
+        auto npc = std::make_unique<FakeNpc>(fx);
+        npc->id = rd.u();
+        npc->category = rd.s();
+        npc->flags = rd.u();
+        npc->lo4 = rd.u();
+        npc->weapon = rd.s();
+        npc->pos = rd.pt();
+        npc->scene = rd.s();
+        npc->enabled = rd.u() != 0;
+        npc->cansee = rd.u() != 0;
+        npc->origin = rd.pt();
+        for (auto &v : npc->r372)
+            v = rd.f();
+        npc->movement = rd.u();
+        npcOrder.push_back(npc->id);
+        if (npc->id >= 8)
+            fx.spawnPool.push_back(npc->id);
+        fx.npcs[npc->id] = std::move(npc);
+    }
+    for (auto n = rd.u(); n; --n) {
+        auto v = std::make_unique<FakeVehicle>(fx);
+        v->id = rd.u();
+        v->kind = rd.s();
+        v->flags = rd.u();
+        v->pos = rd.pt();
+        v->tgt = token(rd.u());
+        v->u188 = rd.f();
+        v->u780 = rd.f();
+        v->driverId = rd.u();
+        const auto path = rd.u();
+        v->followed = path ? fx.paths.at(path).get() : nullptr;
+        v->looping = rd.u() != 0;
+        vehicleOrder.push_back(v->id);
+        fx.vehicles[v->id] = std::move(v);
+    }
+    // The player's vehicle and the extra identities are LevelObjects with a position.
+    std::vector<Row> steps;
+    for (auto n = rd.u(); n; --n) {
+        Row s;
+        for (int k = 0; k < 5; ++k)
+            s.push_back(rd.u());
+        steps.push_back(s);
+    }
+    fx.log.rows.clear();
+    RetailAiManager manager(fx, fx);
+    fx.aiManager = &manager;
+    fx.receiverIds.clear();
+    fx.nextReceiver = 100;
+    manager.context().hasAttemptedArrest = arrest;
+    // The constructor's four attaches precede every case in the original too
+    // (the oracle clears its trace after AIManager()).
+    fx.log.rows.clear();
+    for (std::size_t si = 0; si < steps.size(); ++si) {
+        const auto &s = steps[si];
+        fx.log.rows.clear();
+        try {
+            switch (s[0]) {
+            case 1:
+                manager.addAI(*fx.npcs.at(s[1]), s[2]);
+                break;
+            case 2:
+                manager.addAI(*fx.vehicles.at(s[1]), s[2]);
+                break;
+            case 3:
+                manager.removeAI(*fx.npcs.at(s[1]));
+                break;
+            case 4:
+                manager.removeAI(*fx.vehicles.at(s[1]));
+                break;
+            case 5:
+                manager.clean();
+                break;
+            case 6: {
+                RetailEventReceiver *receiver = nullptr;
+                if (s[1] == 1)
+                    receiver = &manager;
+                for (auto &[r, id] : fx.receiverIds)
+                    if (id == s[1])
+                        receiver = const_cast<RetailEventReceiver *>(r);
+                if (!receiver)
+                    throw std::logic_error("no receiver " + std::to_string(s[1]));
+                const auto eid = std::int32_t(s[2]);
+                const bool targetEvent = eid == 17 || eid == 18 || eid == 20 || eid == 21;
+                RetailAiEvent e(eid, targetEvent ? 0 : std::int32_t(s[3]), token(s[4]));
+                receiver->onEvent(e, fx.sender);
+                break;
+            }
+            }
+        } catch (const std::exception &e) {
+            std::printf("case %d step %zu threw: %s\n", index, si, e.what());
+            ++failures;
+            return;
+        }
+        // Expected trace and state.
+        const auto rows = rd.u();
+        std::vector<Row> expected;
+        for (std::uint32_t r = 0; r < rows; ++r) {
+            Row row{rd.u()};
+            for (auto k = rd.u(); k; --k)
+                row.push_back(rd.u());
+            expected.push_back(row);
+        }
+        Row expectedState;
+        for (auto k = rd.u(); k; --k)
+            expectedState.push_back(rd.u());
+        const auto state = snapshot(fx, manager, npcOrder, vehicleOrder, pathIds);
+        if (expected != fx.log.rows || expectedState != state) {
+            ++failures;
+            if (failures < 20) {
+                std::printf("case %d step %zu mismatch\n", index, si);
+                const auto n = std::max(expected.size(), fx.log.rows.size());
+                for (std::size_t i = 0; i < n; ++i)
+                    std::printf("  exp %s  got %s\n", i < expected.size() ? show(expected[i]).c_str() : "-",
+                                i < fx.log.rows.size() ? show(fx.log.rows[i]).c_str() : "-");
+                std::printf("  state exp %s\n  state got %s\n", show(expectedState).c_str(), show(state).c_str());
+            }
+            return;
+        }
+    }
+    fx.aiManager = nullptr;
+}
+// ---- NPC::clearOnAlert / attackTarget(LevelObject*) / triggerCombatSFX replay.
+#include "retail_ai_npc_ops_original.inc"
+
+struct OpsLog {
+    std::vector<Row> rows;
+};
+
+struct FakeCore final : RetailAiNpcCore {
+    OpsLog &log;
+    std::uint32_t flags = 0, acquired = 0;
+    RetailAiObject tgt = nullptr;
+    std::uint8_t state452 = 7;
+    explicit FakeCore(OpsLog &l) : log(l) {}
+    void setCoreTarget(RetailAiObject o) override
+    {
+        log.rows.push_back({1, 2, tokenId(o)});
+        tgt = o;
+    }
+    RetailAiObject coreTarget() override { return tgt; }
+    std::uint32_t &coreFlags356() override { return flags; }
+    void setAttackState452(bool v) override { state452 = v ? 1 : 0; }
+    void equipWeapon(bool a, bool b) override { log.rows.push_back({3, 2, a, b}); }
+    void acquireTarget() override
+    {
+        log.rows.push_back({4, 2});
+        if (acquired)
+            tgt = token(acquired);
+    }
+    void raiseNpcEvent(std::int32_t state) override { log.rows.push_back({2, 16, std::uint32_t(state), 2}); }
+};
+
+struct FakeCombatNpc final : RetailAiCombatNpc {
+    std::uint32_t flags = 0;
+    std::uint8_t state452 = 7;
+    std::uint32_t combatFlags356() override { return flags; }
+    void setCombatAttackState452(bool v) override { state452 = v ? 1 : 0; }
+};
+
+struct FakeSfx final : RetailAiCombatSfxHost {
+    OpsLog &log;
+    std::uint32_t now = 0;
+    std::vector<std::int32_t> draws;
+    std::vector<FakeCombatNpc> objects{4};
+    std::vector<std::uint32_t> categories{5, 5, 3, 5};
+    explicit FakeSfx(OpsLog &l) : log(l)
+    {
+        objects[0].flags = 0x40;
+        objects[2].flags = 0x40;
+        objects[3].flags = 0x41;
+    }
+    std::uint32_t realTime() override { return now; }
+    std::int32_t sfxRand48() override
+    {
+        if (draws.empty())
+            throw std::logic_error("lrand48 sequence exhausted");
+        const auto v = draws.front();
+        draws.erase(draws.begin());
+        return v;
+    }
+    // playEx(id, 0, false, 1.0f, 0, true, 1.0f, 0) with SoundManager::unknown140 set.
+    void playSound(std::int32_t id) override
+    {
+        log.rows.push_back({5, std::uint32_t(id), 0, 0, bits(1.0f), 0, 1, bits(1.0f), 0, 1});
+    }
+    std::vector<RetailAiCombatNpc *> category5Objects() override
+    {
+        std::vector<RetailAiCombatNpc *> out;
+        for (std::size_t i = 0; i < objects.size(); ++i)
+            if (categories[i] == 5)
+                out.push_back(&objects[i]);
+        return out;
+    }
+};
+
+// NPC::_detect scenario (og113_npcops.py 'detect'): NPC 2 at (100, 200, 0)
+// with radius² 1e6, target 3 (NPC / riding NPC / vehicle) or the Player 10,
+// vehicle 5 one unit beside the target.
+struct FakeDetect final : RetailAiDetectNpc, RetailAiDetectHost {
+    OpsLog &log;
+    std::uint32_t flags = 0, playerFlags = 0;
+    std::int32_t category = 0;
+    bool cinematic = false, seen = false, targetScene = true, riding = false;
+    std::uint32_t target = 0, kind = 0;
+    RetailAiPoint npcPos{100, 200, 0}, targetPos{}, facing{0, 2, 0};
+    explicit FakeDetect(OpsLog &l) : log(l) {}
+    std::uint32_t &detectFlags356() override { return flags; }
+    RetailAiObject detectTarget() override { return token(target); }
+    void storeDetectTarget(RetailAiObject o) override { target = tokenId(o); }
+    bool hasSceneNode() override { return true; }
+    float searchRadiusSquared() override { return 1000000.0f; }
+    std::int32_t detectCategory428() override { return category; }
+    RetailAiPoint detectPosition() override { return npcPos; }
+    RetailAiPoint front() override { return facing; }
+    bool detectCanSee(RetailAiObject o, RetailAiPoint &p) override
+    {
+        log.rows.push_back({6, 2, tokenId(o), bits(p[0]), bits(p[1]), bits(p[2])});
+        return seen;
+    }
+    void arrest() override { log.rows.push_back({7, 2}); }
+    void raiseDetectEvent(std::int32_t state) override { log.rows.push_back({2, 16, std::uint32_t(state), 2}); }
+    bool inCinematic() override { return cinematic; }
+    bool objectHasSceneNode(RetailAiObject o) override { return tokenId(o) == 5 || targetScene; }
+    std::int32_t objectCategory(RetailAiObject o) override
+    {
+        const auto id = tokenId(o);
+        return id == 5 ? 3 : (kind == 5 ? 3 : 5);
+    }
+    std::uint32_t objectMovementFlags(RetailAiObject o) override
+    {
+        return tokenId(o) == 10 ? playerFlags : (riding ? 0x400u : 0u);
+    }
+    RetailAiObject objectVehicle(RetailAiObject o) override { return tokenId(o) == 3 && riding ? token(5) : nullptr; }
+    RetailAiPoint objectPosition(RetailAiObject o) override
+    {
+        if (tokenId(o) == 5)
+            return {targetPos[0] + 1.0f, targetPos[1], targetPos[2]};
+        return targetPos;
+    }
+    RetailAiObject detectPlayer() override { return kind == 4 ? token(10) : nullptr; }
+    std::uint32_t detectPlayerFlags240() override { return playerFlags; }
+};
+
+int runNpcOps()
+{
+    const unsigned int *p = retailAiNpcOpsOriginal;
+    const unsigned int cases = *p++;
+    int bad = 0;
+    for (unsigned int i = 0; i < cases; ++i) {
+        const unsigned int length = *p++;
+        Reader rd{p};
+        p += length;
+        const auto kind = rd.u();
+        std::uint32_t a[7] = {};
+        for (int k = 0; k < (kind == 4 ? 7 : 6); ++k)
+            a[k] = rd.u();
+        std::vector<Row> expected;
+        for (auto n = rd.u(); n; --n) {
+            Row r;
+            for (auto k = rd.u(); k; --k)
+                r.push_back(rd.u());
+            expected.push_back(r);
+        }
+        Row expectedState;
+        for (auto n = rd.u(); n; --n)
+            expectedState.push_back(rd.u());
+        OpsLog log;
+        Row state;
+        if (kind == 4) {
+            // cin, kind (none, noscene, npc, riding, player, vehicle), flags, where, seen, cat, playerFlag
+            FakeDetect d(log);
+            d.cinematic = a[0] != 0;
+            d.kind = a[1];
+            d.flags = a[2];
+            const RetailAiPoint offsets[] = {{30, 40, 0}, {0, 600, 10}, {0, -600, 0}, {5000, 0, 0}, {100, 120, 30}, {0, 0, 0}};
+            for (int k = 0; k < 3; ++k)
+                d.targetPos[k] = d.npcPos[k] + offsets[a[3]][k];
+            if (a[3] == 5)
+                d.facing = {0, 0, 0};
+            d.seen = a[4] != 0;
+            d.category = std::int32_t(a[5]);
+            d.playerFlags = a[6];
+            d.target = a[1] == 0 ? 0u : (a[1] == 4 ? 10u : 3u);
+            d.targetScene = a[1] != 1;
+            d.riding = a[1] == 3;
+            retailNpcDetect(d, d);
+            state = {d.flags, d.target};
+        } else if (kind == 1 || kind == 2) {
+            FakeCore core(log);
+            core.flags = a[0];
+            core.tgt = token(a[1]);
+            core.acquired = a[3];
+            if (kind == 1)
+                retailNpcClearOnAlert(core);
+            else
+                retailNpcAttackTarget(core, token(a[2]));
+            state = {core.flags, tokenId(core.tgt), core.state452};
+        } else {
+            FakeSfx sfx(log);
+            RetailAiGlobals globals;
+            sfx.now = a[1];
+            globals.combatSfxTimer = std::int32_t(a[2]);
+            sfx.draws = {std::int32_t(a[3]), std::int32_t(a[4])};
+            retailNpcTriggerCombatSFX(globals, sfx, std::int32_t(a[0]));
+            state = {std::uint32_t(globals.combatSfxTimer), std::uint32_t(sfx.draws.size())};
+            for (auto &o : sfx.objects)
+                state.push_back(o.state452);
+        }
+        if (log.rows != expected || state != expectedState) {
+            if (++bad < 10)
+                std::printf("npc op case %u (kind %u) mismatch: state exp %s got %s\n", i, kind,
+                            show(expectedState).c_str(), show(state).c_str());
+        }
+    }
+    std::printf("retail_ai: %u original NPC operation cases, %d failures\n", cases, bad);
+    return bad;
+}
+} // namespace
+
+int main()
+{
+    failures += runNpcOps();
+    const unsigned int *p = retailAiOriginal;
+    const unsigned int cases = *p++;
+    std::size_t words = 0;
+    for (unsigned int i = 0; i < cases; ++i) {
+        const unsigned int length = *p++;
+        Reader rd{p};
+        runCase(int(i), rd);
+        p += length;
+        words += length;
+    }
+    std::printf("retail_ai: %u original cases, %zu fixture words, %d failures\n", cases, words, failures);
+    return failures ? 1 : 0;
+}

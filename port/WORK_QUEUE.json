@@ -30,7 +30,7 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-113",
+      "assignment": "OG-142",
       "status": "IN_PROGRESS",
       "baseline": "8863de3"
     },
@@ -4913,13 +4913,19 @@
       ],
       "blockers": [],
       "baseline": "8863de3",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-113/OG-113.patch (base 8863de3)",
+        "review": "Orchestrator 2026-11-30: CMake conflict resolved (107/107); root Release+Debug 79/79, 0 warnings/errors; smoke unchanged. Correction accepted: ai/StateMachine.cpp is the GameState stack, AI transitions are NPCController/VehicleController onEvent table walks over AITransitionTables.",
+        "evidence": "1632 controller cases + 1360 NPC op cases vs unicorn oracle; mutation checks fail as expected.",
+        "limitations": "Vehicle::_processAIFlags 0x312081 and CheckDestination unported; no RetailAiVehicle binding over RetailVehicle; NPC::attackTarget 0x2ff5d1 combat loop, _arrest, equipWeapon, acquireTarget, freeze, flee, canSeeLevelObject host calls; no production RetailAiManager; host acosf/sqrt; fixture 1.6 MB."
+      }
     },
     {
       "id": "OG-114",
@@ -5752,6 +5758,47 @@
         "OG-123",
         "OG-124",
         "OG-130"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-142",
+      "description": "Vehicle AI driving: Vehicle::_processAIFlags 0x312081, CheckDestination, Vehicle::step 0x30c035 and the RetailAiVehicle binding over RetailVehicle (wait/freeze/flee/driveToLocation/clearOnAlert/stopSiren, +188/+780, destination/aiTarget +140/waitDuration/sensor contacts/PhysicInfo +84).",
+      "resources": [
+        "port/retail_vehicle.*",
+        "port/retail_ai.*",
+        "port/tests/retail_vehicle*.cpp",
+        "port/tests/retail_vehicle_original.inc",
+        "port/VEHICLE.md",
+        "port/AI.md"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-109",
+        "OG-113"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-143",
+      "description": "NPC combat: NPC::attackTarget 0x2ff5d1 combat loop, _arrest, equipWeapon, acquireTarget, freeze, flee, canSeeLevelObject, NPC::die, plus Character shoot/punch/attack paths and weapon effects (OG-122 Rocket/Explosion/BulletTrace).",
+      "resources": [
+        "port/retail_npc.*",
+        "port/retail_character.*",
+        "port/retail_weapon.*",
+        "port/retail_weapon_effects.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-112",
+        "OG-113",
+        "OG-111"
       ],
       "blockers": [],
       "baseline": null,

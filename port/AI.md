@@ -1,0 +1,194 @@
+# AI controllers (OG-113)
+
+Status: **implemented and original-verified for the listed functions**, in
+`retail_ai.h/.cpp` with `tests/retail_ai.cpp` and the generated fixtures
+`tests/retail_ai_original.inc` and `tests/retail_ai_npc_ops_original.inc`
+(numbers only). Reference: the pinned Android `libsanangeles.so` (SHA256
+`b322b642d365a34c48e140234b7ef4efd965d1e81acd2b95d9034e2f4386ea8a`); every
+function below is `matched` in `config/functions.tsv`.
+
+## The AI state machine
+
+The AI "state machine" is the transition-table walk of the controllers, not
+`ai/StateMachine.cpp`. That unit (already compiled into the native build from the
+Win32-patched game source) is the application `GameState` stack
+(`StateBase` push/pop/switch for GS3DStuff, menus, loading, fades); no AI
+controller calls it, and reusing it here would be fabricated behaviour. The AI
+transitions are:
+
+* `NPCController::onEvent` 0x34228d: for EvNPC (16) whose npc (+12) is the
+  controlled NPC, the first row `{from == state, condition == event state}` of
+  the controller's `LocalTransitionList` calls the virtual `switchState(to,
+  condition)` (vt+0xc) and stops.
+* `VehicleController::onEvent` 0x342585: the same walk for EvNPCVehicle (19)
+  on the controlled vehicle, calling `switchState(to)`.
+* The ten tables are `AITransitionTables.h` (`civ_passive` 75 words,
+  `npc_scripted` 12, `civ_agressive` 57, `gang_member` 3, `cop` 78, `swat` 3,
+  `civ_vehicle` 36, `cop_vehicle` 45, `guard` 42, `scripted_vehicle` 21).
+  Retail emits an internal-linkage copy per translation unit; each controller
+  uses its own unit's copy (AIManager passes its copies of `civ_passive`,
+  `npc_scripted`, `civ_vehicle`, `cop_vehicle`, `scripted_vehicle`; Cop, Guard
+  and CivAgressive use theirs). The contents are identical; the native port has
+  one `retail_ai::` constant per table, and the replay checks which table each
+  controller holds.
+
+## Ported functions
+
+| Original | Native |
+| --- | --- |
+| `AIManager()` 0x340129 (attach 17, 18, 20, 21), `~AIManager` D2 0x340639 | `RetailAiManager` ctor / dtor |
+| `addAI(NPC*, StateID)` 0x340455 | `addAI(RetailAiNpc&, state)` |
+| `addAI(Vehicle*, StateID)` 0x340305 | `addAI(RetailAiVehicle&, state)` |
+| `removeAI(NPC*)` 0x3407e5, `removeAI(Vehicle*)` 0x340671, `clean` 0x3406a9 | `removeAI`, `clean` |
+| `onEvent` 0x340741 | `RetailAiManager::onEvent` |
+| `NPCController` 0x34231d / 0x34228d / 0x342289 | `RetailNpcController` |
+| `CivPassiveController` ctor 0x340c75, D2 0x340c35, `switchState` 0x340b6d, `onEvent` 0x340cd5 | `RetailCivPassiveController` |
+| `CivAgressiveController` 0x340985, 0x340945, 0x3408a9, `onEvent` 0x34084d | `RetailCivAgressiveController` |
+| `CopController` 0x341305, D2 0x340f49, `switchState` 0x341139, `onEvent` 0x341381, `s_hasAttemptedArrest` | `RetailCopController`, `RetailAiContext::hasAttemptedArrest` |
+| `GuardController` 0x342221, D2 0x341d25, `onEvent` 0x341f31, `switchState` 0x3420cd | `RetailGuardController` |
+| `VehicleController` 0x342819, D2 0x342a15, `onEvent` 0x342585, `getNextPoint` 0x34264d, `getNextWaypoint` 0x342515, `switchState` 0x3426b5 | `RetailVehicleController` |
+| `CopVehicleController` 0x34185d, D2 0x341809, `switchState` 0x34171d, `onEvent` 0x341a3d | `RetailCopVehicleController` |
+| `NPC::clearOnAlert` 0x2febc9 | `retailNpcClearOnAlert` |
+| `NPC::attackTarget(LevelObject*)` 0x2fe339 | `retailNpcAttackTarget` |
+| `NPC::triggerCombatSFX` 0x2fe615, `s_combatSXFTimer` | `retailNpcTriggerCombatSFX`, `RetailAiGlobals` |
+| `NPC::_detect` 0x2ff181 | `retailNpcDetect` |
+
+### Ownership and update rules
+
+* AIManager has no update: controllers act only from events and from the
+  calls the manager makes. `firstList` (+4) owns NPC controllers, `secondList`
+  (+12) vehicle controllers; nodes are appended.
+* `addAI(NPC*)` by NPC+428: 0 CivPassive(`civ_passive`), 1/2 CivAgressive,
+  3 Cop (then `onEvent(EvWantedLevelChanged)` before the append), 5 Guard,
+  6 CivPassive(`npc_scripted`); state 0 becomes 1 (Guard: 3). Any other value
+  prints the invalid-type diagnostic and adds nothing.
+* `addAI(Vehicle*)` by Vehicle+240: 3 CopVehicle (state 0 -> 1, then
+  `onEvent(EvWantedLevelChanged)`), 0 Vehicle(`civ_vehicle`, 0 -> 1),
+  6 Vehicle(`scripted_vehicle`, state unchanged, even 0); others add nothing.
+* `removeAI`, EvNPCDeath 17 / EvNPCDespawn 18 (firstList) and
+  EvVehicleDestroyed 20 / EvVehicleDeactivated 21 (secondList) delete the first
+  controller whose target (+8) matches (its destructor detaches), then free the
+  node. `clean` deletes every controller of both lists, then detaches the
+  manager from 17, 18, 20, 21.
+* `~AIManager` only frees the nodes (`_List_base::clear`): controllers are not
+  destroyed and stay attached, and the manager does not detach. The native
+  destructor releases the controllers without destroying them.
+* `VehicleController::switchState(11)` with a driver ends with
+  `AIManager::removeAI(vehicle)`, which destroys the running controller; it
+  returns without storing the state. The VehicleController constructor runs the
+  base `switchState` directly (0x34283c), so a CopVehicleController's initial
+  state never reaches the cop arms.
+
+## Required interfaces (no defaults)
+
+* `RetailAiEvents` (EventManager attach/detach/raise; production binding
+  `RetailAiEventManagerBinding` over the canonical `RetailEventManager`).
+  `RetailAiEvent` carries the AI event layouts (id, value at +8, subject).
+* `RetailAiNpc` / `RetailAiVehicle`: every NPC/Vehicle call or field the
+  controllers make, each naming its original address.
+* `RetailAiWorld`: GetPlayer and its fields (+240, +312, +368, +372, getVehicle,
+  GetPosition), WantedLevelManager (+8, `_processWantedLevel`), lrand48,
+  `GameObjectManager` (spawnNPCInVehicle, Remove, Add), the addAI diagnostic.
+* `RetailAiNpcBinding` binds the canonical `RetailNpc` (OG-112): path dispatch,
+  wait, goToLocation, runToLocation, SetTarget, goToVehicle, enable, SetRotation,
+  GetPosition, flags356/movementFlags, the weapon type, and the ported
+  `clearOnAlert`/`attackTarget`. `RetailAiNpcBindingHost` keeps the unported
+  callees required: `equipWeapon` 0x2fe269, `acquireTarget` 0x2fd839, `freeze`
+  0x2fe999, `flee` 0x2fea79, `goToIdle` 0x2f1cfd, `canSeeLevelObject` 0x317381,
+  `GetNextRandomPos` 0x31cf75, scene visibility, `Character::show` 0x2f4659,
+  `getOutOfVehicle` 0x2f4ead, the Vehicle identity as `RetailNpcVehicle`, and
+  EvNPC raising. `disable` reaches `RetailNpc::disable`, which still rejects
+  (NPC::disable 0x2fec29 is unported).
+* `RetailAiBoundNpcHost` is a `RetailNpcHost` whose `detect`, `attackTarget`,
+  `triggerCombatSFX` and `removeAI` are bound to this port (`detect` through a
+  `RetailAiDetectHost`: cinematic, the target's scene node, category, movement
+  flags, vehicle and position, and the Player). `attackCurrentTarget`
+  (`NPC::attackTarget()` 0x2ff5d1) stays required, as do the non-AI members.
+  `_detect`'s vehicle redirect stores Character+260 directly
+  (`RetailCharacter::setTarget`, not the NPC SetTarget override).
+
+## Execution evidence
+
+`port/build/reviews/OG-113/tools/og113_oracle.py` runs the original AI text
+0x340094..0x342a5c and `IEvent::getEventID` 0x2d3c35 unmodified under unicorn
+(copied OG-114/OG-115 harness). All eight AI units' static constructors build
+their transition lists first, then the real `AIManager()` runs. NPC, Vehicle,
+Player, Path, Weapon, WantedLevelManager, EventManager, GOM, operator new/delete
+and the event destructors are recording endpoints over plain memory at the
+original offsets; any other PC fails the run. `og113_gen.py` builds the case
+catalogue and emits the fixture: per step, the ordered callee trace and the
+state (both lists with each controller's type, state, transition table, Cop
++16/+20, Vehicle path/waypoint, CopVehicle +28; `s_hasAttemptedArrest`; the
+wanted level; every NPC's flags356, movementFlags and target; every vehicle's
+flags344, aiTarget and +776). Controllers are identified in order of first
+appearance on both sides.
+
+| Family | Cases |
+| --- | ---: |
+| addAI over NPC categories 0..7, -1 and initial states | 70 |
+| EvNPC transition sweep (CivPassive, scripted, CivAgressive, Cop x 3 player/wanted/arrest variants; every condition leaving the state plus 0, 1, 5, 14, 21, 27) | 326 |
+| Cop condition-21 arrest/target variants | 36 |
+| Guard three-event chains from state 3 | 351 |
+| EvPlayer 22 sweep (every NPC controller, riding, wanted, Cop distance, Guard visibility) | 280 |
+| Wanted level 23/24 (Cop and CopVehicle, lrand bit) | 80 |
+| Cop state 5/21 pursuit | 12 |
+| EvNPCVehicle transition sweep (civ, scripted, cop vehicles; conditions leaving the state plus 0, 1, 5, 14, 23, 27) | 223 |
+| Path following (looping, 0/1/3 waypoints, 5 events) | 6 |
+| Driver exit (state 11: enabled, category, scene, 0x1000, constructor) | 33 |
+| CopVehicle siren stop / deactivation / EvPlayer 22 | 2 / 36 / 120 |
+| VehicleController EvPlayer 22 | 12 |
+| addAI over vehicle kinds and states | 35 |
+| Manager ownership (remove, 17/18/20/21, clean) | 10 |
+| **Total** (240,665 fixture words) | **1,632** |
+
+`og113_npcops.py` runs `NPC::clearOnAlert`, `NPC::attackTarget(LevelObject*)`,
+`NPC::triggerCombatSFX` and `NPC::_detect` from NPC.cpp text (equipWeapon,
+acquireTarget, SetTarget, raise, the timer, SoundManager playEx, the GOM list,
+isInCinematic, canSeeLevelObject, `_arrest`, GetPlayer and acosf are endpoints;
+soft-float division follows IEEE 754, including 0/0): 1,360 cases. 16 clear,
+64 attack (flag words, current/argument/acquired targets), 342 triggerCombatSFX
+(sound types 0..8, timer edges including signed times, random draws) and 938
+_detect (cinematic, target kind none/no scene/NPC/riding NPC/Player/vehicle,
+flags 0, 0x100, 0x200, 0x300, 0x308, 0x240, 0x800000, positions near / in the
+cone / behind / out of radius / arrest range / a zero front vector, visibility,
+category 3, the Player's sign bit). The `playEx`
+arguments `(id, 0, false, 1.0f, 0, true, 1.0f, 0)` and SoundManager+0x8c set
+during the call are compared against `RetailAiCombatSfxHost::playSound`'s
+contract.
+
+Projection rules: `new`/`delete`, list-node allocation and `Path::getWaypoint`
+(a plain read; `RetailNpcPath` is not virtual) are not traced; the lists and the
+resulting drive points are compared instead. Event objects are read at the
+original offsets; EvPlayer is 12 bytes, so GuardController's unconditional EvNPC
+reads of an EvPlayer see no npc (the harness event has a zero +12 word).
+
+## Native adaptations (checked)
+
+* Original NULL dereferences throw: GetPlayer NULL where the original reads
+  through it, `spawnNPCInVehicle` NULL, an NPC without a weapon, lrand48 pools
+  in tests.
+* `CopVehicleController::onEvent` continues after the base `onEvent`; a base
+  transition to state 11 would destroy the controller first. No `cop_vehicle`
+  row reaches 11, so the use-after-free is unreachable in retail; the port
+  keeps the original order.
+
+## Not ported (remaining boundaries)
+
+* `NPC::attackTarget()` 0x2ff5d1 (2,108 B combat loop) remains a
+  `RetailNpcHost` requirement; `_arrest` 0x2fd6c1, `equipWeapon`,
+  `acquireTarget`, `freeze`, `flee`, `canSeeLevelObject` are binding-host calls.
+* `acosf` / `sqrt` run on the host CRT on both sides; the _detect cases keep the
+  cone angle away from the 1.5 rad threshold, so bionic ulp behaviour is not
+  established here.
+* `Vehicle::_processAIFlags` 0x312081 (3,220 B) and `Vehicle::CheckDestination`
+  0x309429 remain `RetailVehicleHost` requirements: they read Vehicle fields
+  `RetailVehicle` does not model yet (destination, adjustedDestination,
+  aiTarget +140, waitDuration, driveToLocationFlag, sensor contacts,
+  PhysicInfo +84). For the same reason there is no `RetailAiVehicle` binding
+  over `RetailVehicle`: `Vehicle::wait`/`freeze`/`flee`/`driveToLocation`/
+  `clearOnAlert`/`stopSiren` and fields +140/+188/+780 are interface calls.
+* SWAT and gang-member tables exist but no controller constructs them in
+  retail (`addAI` has no such arm).
+* No production world constructs `RetailAiManager` yet; the Script VM's
+  `aiAddNpc`/`aiAddVehicle`/`aiRemoveNpc`/`aiRemoveVehicle` host calls
+  (SCRIPT_VM.md) map one-to-one onto `addAI`/`removeAI`.

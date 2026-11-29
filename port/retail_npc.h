@@ -203,6 +203,10 @@ class RetailNpc : public RetailCharacter {
     const void *leftHandNode() const { return leftHand; }
     const void *rightHandNode() const { return rightHand; }
     float searchRadiusSquaredValue() const { return searchRadiusSquared; }
+    // OG-113 AI controller reads: GuardController runs to NPC+360 and
+    // restores NPC+372 read as a quaternion (+372..+384, W = searchRadiusScale).
+    Point searchOriginValue() const { return searchOrigin; }
+    std::array<float, 4> rotation372() const { return {unknown372[0], unknown372[1], unknown372[2], searchRadiusScale}; }
     // Load-written words: cash +416, faction +424, +404, +408, +412.
     struct LoadedWords {
         std::optional<std::int32_t> cashDrop, faction, unknown404, unknown408, unknown412;
