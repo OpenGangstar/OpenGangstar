@@ -3,6 +3,7 @@
 #include "retail_batch_grid.h"
 #include "retail_billboard.h"
 #include "retail_material.h"
+#include "retail_random48.h"
 #include "retail_visibility.h"
 
 #include <algorithm>
@@ -196,149 +197,6 @@ const CityActor& openingPlayer(const CityOpening& opening)
     return *player;
 }
 
-CityCameraPose followCamera(const CityOpening& opening, const CityPlayerPose* player, const CityVehiclePose* vehicle)
-{
-    Vec3 eye, target;
-    const auto& actor = openingPlayer(opening);
-    const auto cameraYaw = player ? player->followCameraYaw.value_or(actor.rotationDegrees[2]) :
-        actor.rotationDegrees[2];
-    const auto angle = cameraYaw * radians;
-    // FollowCamera::init looks at the character position from 450 cm behind and 150 cm above.
-    target = player ? player->position : actor.position;
-    const auto distance = player ? player->followCameraDistance : 450.f;
-    const auto height = player ? player->followCameraHeight : 150.f;
-    eye = add(target, {-distance * std::sin(angle), distance * std::cos(angle), height});
-    if (vehicle && vehicle->occupied && opening.vehicleActor) {
-        const auto yaw = vehicle->yaw * radians;
-        const Vec3 forward{std::sin(yaw), -std::cos(yaw), 0};
-        const auto& actor = opening.actors.at(*opening.vehicleActor);
-        const auto offsets = actor.vehicleCamera.value_or(defaultVehicleCamera);
-        target = add(add(vehicle->position, scale(forward, offsets.targetForward)), {0, 0, offsets.targetHeight});
-        eye = vehicle->camera ? vehicle->camera->eye :
-            add(add(vehicle->position, scale(forward, -offsets.setback)), {0, 0, offsets.eyeHeight});
-    }
-    return {eye, target};
-}
-}
-
-bool CityCameraTransition::active(double elapsedMs) const
-{
-    return elapsedMs >= startMs && elapsedMs < startMs + durationMs;
-}
-
-CityCameraPose CityCameraTransition::sample(double elapsedMs) const
-{
-    const auto blend = durationMs > 0 ? static_cast<float>(
-        std::clamp((elapsedMs - startMs) / durationMs, 0., 1.)) : 1.f;
-    const auto interpolate = [blend](const Vec3& first, const Vec3& second) {
-        return add(first, scale(add(second, scale(first, -1)), blend));
-    };
-    const CityCameraPose pose{interpolate(from.eye, to.eye), interpolate(from.target, to.target)};
-    return pose;
-}
-
-CityCameraMatrix cityCameraMatrix(const CityOpening& opening, float aspect, double elapsedMs,
-                                  const CityPlayerPose* player, const CityVehiclePose* vehicle,
-                                  const std::optional<CityCameraTransition>& transition,
-                                  const std::array<float, 3>& shake, const CityStartupPlayback* startup,
-                                  std::array<float, 3>* cameraEye,
-                                  std::optional<double> payphoneMs, std::optional<double> missionMs,
-                                  const CityMissionCinematic* missionScene,
-                                  CityCameraPose* spawnCamera, CityBounds* spawnQuery)
-{
-    const auto sceneMs = missionMs ? missionMs : payphoneMs;
-    const auto* cinematic = missionScene ? &missionScene->cameras :
-        opening.payphone && payphoneMs ? &opening.payphone->cinematicCameras : nullptr;
-    const bool restoredFollow = missionMs && missionScene && missionScene->followCameraMs &&
-        *missionMs >= *missionScene->followCameraMs;
-    const bool blendingFollow = restoredFollow && missionScene->followCameraTransitionMs &&
-        *missionMs - *missionScene->followCameraMs < missionScene->followCameraTransitionMs;
-    const bool cinematicShot = sceneMs && cinematic && (!restoredFollow || blendingFollow) && !cinematic->empty() &&
-        *sceneMs >= cinematic->front().startMs;
-    const bool follow = !cinematicShot && opening.followCameraMs && elapsedMs >= *opening.followCameraMs;
-    const auto scriptedMs = cinematicShot ? (blendingFollow ? double(*missionScene->followCameraMs) : *sceneMs) :
-        startup ? startup->elapsedMs() :
-        follow ? double(*opening.followCameraMs) : elapsedMs;
-    const auto& shots = cinematicShot ? *cinematic : opening.cameras;
-    const auto next = std::upper_bound(shots.begin(), shots.end(), scriptedMs,
-        [](double time, const CityCameraMove& move) { return time < move.startMs; });
-    const auto& camera = startup && startup->camera() ? *startup->camera() :
-        next == shots.begin() ? shots.front() : *std::prev(next);
-    const auto amount = camera.durationMs ? static_cast<float>(
-        std::clamp((scriptedMs - camera.startMs) / camera.durationMs, 0., 1.)) : 1.f;
-    const auto blend = [amount](float first, float second) { return first + (second - first) * amount; };
-    Vec3 eye{}, target{};
-    for (size_t i = 0; i < 3; ++i) {
-        eye[i] = blend(camera.first.eye[i], camera.second.eye[i]);
-        target[i] = blend(camera.first.target[i], camera.second.target[i]);
-    }
-    if (cinematicShot && blendingFollow) {
-        const CityCameraTransition handoff{{eye, target}, followCamera(opening, player, vehicle),
-            double(*missionScene->followCameraMs), double(missionScene->followCameraTransitionMs)};
-        const auto pose = handoff.sample(*missionMs);
-        eye = pose.eye;
-        target = pose.target;
-    } else if (follow) {
-        const double handoffEnd = scriptedMs + opening.followCameraBlendMs;
-        if (transition && transition->active(elapsedMs)) {
-            const auto pose = transition->sample(elapsedMs);
-            eye = pose.eye;
-            target = pose.target;
-        } else if (elapsedMs < handoffEnd) {
-            const CityCameraTransition handoff{
-                {eye, target}, followCamera(opening, nullptr, nullptr),
-                scriptedMs, double(opening.followCameraBlendMs)};
-            const auto pose = handoff.sample(elapsedMs);
-            eye = pose.eye;
-            target = pose.target;
-        } else {
-            const auto pose = followCamera(opening, player, vehicle);
-            eye = add(pose.eye, shake);
-            target = add(pose.target, shake);
-        }
-    }
-    const auto unit = [](const Vec3& v) {
-        const auto length = std::sqrt(dot(v, v));
-        if (length <= 0.001f) throw std::runtime_error("Degenerate retail camera orientation.");
-        return scale(v, 1 / length);
-    };
-    if (cameraEye) *cameraEye = eye;
-    const auto forward = unit(add(target, scale(eye, -1)));
-    auto horizontal = cross(forward, {0, 0, 1});
-    if (dot(horizontal, horizontal) <= 0.000001f)
-        horizontal = cross(forward, {0, 1, 0});
-    const auto right = unit(horizontal);
-    const auto down = cross(forward, right);
-    // OG-138: the original camera keeps CameraManager's near 50 and FOV 50 degrees and the far
-    // value 9000 that GS3DStuff::load step 5 sets. SceneCamera records carry far/fov/near words,
-    // but the original never applies them (retail_visibility.h). The focal term follows
-    // buildProjectionMatrixPerspectiveFov 0x2566a9 (double tan of fov * 0.5).
-    const auto focal = static_cast<float>(1.0 / std::tan(double(retailCameraFovRadians) * 0.5));
-    const auto nearPlane = retailCameraNearValue;
-    const auto farPlane = retailCameraFarValue;
-    if (spawnCamera) *spawnCamera = {eye, target};
-    if (spawnQuery) {
-        *spawnQuery = {eye, eye};
-        // Irrlicht's view-frustum box encloses the eye and the four far-plane corners.
-        const auto farCenter = add(eye, scale(forward, farPlane));
-        for (float x : {-1.f, 1.f}) {
-            for (float y : {-1.f, 1.f}) {
-                const auto corner = add(add(farCenter, scale(right, x * farPlane * aspect / focal)),
-                                        scale(down, y * farPlane / focal));
-                for (size_t axis = 0; axis < corner.size(); ++axis) {
-                    spawnQuery->minimum[axis] = std::min(spawnQuery->minimum[axis], corner[axis]);
-                    spawnQuery->maximum[axis] = std::max(spawnQuery->maximum[axis], corner[axis]);
-                }
-            }
-        }
-    }
-    const auto depth = farPlane / (farPlane - nearPlane);
-    const auto row = [&](const Vec3& axis, float bias = 0) {
-        return std::array<float, 4>{axis[0], axis[1], axis[2], bias - dot(eye, axis)};
-    };
-    CityCameraMatrix cameraMatrix{row(scale(right, focal / aspect)), row(scale(down, focal)),
-                                  row(scale(forward, depth), -nearPlane * depth), row(forward)};
-    return cameraMatrix;
 }
 
 CityStartupPlayback::CityStartupPlayback(CityScriptProgram program, uint32_t startupScript)
@@ -387,6 +245,8 @@ bool CityStartupPlayback::advance(const CityOpening& opening, double deltaMs,
         const auto from = selectedCamera ? selectedCamera->second : target;
         selectedCamera = CityCameraMove{from, target, static_cast<uint32_t>(timeMs),
                                         static_cast<uint32_t>(std::max(0, command.transitionMs))};
+        // OG-148: the host's CameraManager performs setSceneCamera + enterMode(3).
+        cameraCommands.push_back(command);
     };
     host.setFadeOpacity = [&](uint8_t alpha) { opacity = alpha; };
     host.selectCinematicAnimation = [&](int32_t animation) {
@@ -1945,7 +1805,7 @@ void CityAmbientDrive::advance(const CityTerrain& terrain, CityPlayerPose& pose,
 }
 
 void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
-                        std::array<float, 2> input, double deltaMs)
+                        std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward)
 {
     const auto& actor = openingPlayer(opening);
     if (!player) {
@@ -1959,11 +1819,14 @@ void CityPlayback::walk(const CityOpening& opening, const CityTerrain& terrain,
     const auto length = std::hypot(input[0], input[1]);
     const auto elapsed = std::clamp(deltaMs, 0., 50.);
     bool moving = false;
-    if (length > 0) {
-        const auto yaw = pose.followCameraYaw.value_or(actor.rotationDegrees[2]) * radians;
-        // Match cityCameraMatrix's cross(forward, +Z) screen-right basis.
-        const auto x = (-std::cos(yaw) * input[0] + std::sin(yaw) * input[1]) / length;
-        const auto y = (-std::sin(yaw) * input[0] - std::cos(yaw) * input[1]) / length;
+    // OG-148: PlayerTest::move's basis is the direction from CameraManager::getPosition() to the
+    // player (from the player to its target with a target): forward along it and screen right
+    // cross(forward, +Z), the same cross(forward, up) basis cityCameraMatrix renders with.
+    const auto planar = std::hypot(forward[0], forward[1]);
+    if (length > 0 && planar > 0.001f) {
+        const auto fx = forward[0] / planar, fy = forward[1] / planar;
+        const auto x = (fy * input[0] + fx * input[1]) / length;
+        const auto y = (-fx * input[0] + fy * input[1]) / length;
         const auto distance = float(elapsed * 0.001) * opening.runSpeed * std::min(length, 1.f);
         const auto step = [&](float dx, float dy) {
             if ((!dx && !dy) || distance <= 0) return false;
@@ -2057,7 +1920,6 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
     if (!nextMissionVehicleActive &&
         (!timeAfterCheckpointMs || *timeAfterCheckpointMs < opening.checkpoint->nextTutorial.startMs)) return {};
     auto& car = *vehicle;
-    const auto cameraOffsets = actor.vehicleCamera.value_or(defaultVehicleCamera);
     if (car.exploded) return {};
     CityDoorSounds sounds;
     if (car.doorAction) {
@@ -2074,30 +1936,18 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
         car.doorAction = CityVehiclePose::DoorAction{side, exiting, 0};
         sounds.opening = true;
     };
-    const auto beginCameraTransition = [&](const std::optional<CityCameraPose>& from, double durationMs) {
-        if (from)
-            cameraTransition = CityCameraTransition{
-                *from, followCamera(opening, &*player, &car), elapsedMs, durationMs};
-    };
-    const auto currentCamera = [&]() -> std::optional<CityCameraPose> {
-        if (!opening.followCameraMs || elapsedMs < *opening.followCameraMs) return std::nullopt;
-        return cameraTransition && cameraTransition->active(elapsedMs) ? cameraTransition->sample(elapsedMs) :
-            followCamera(opening, &*player, &car);
-    };
+    // OG-148: the camera changes belong to PlayerTest's car interaction (CControlManager::enterCar
+    // enterMode(2, car, 0.1) after the close-door clip; goToSide at the exit and exitCar's
+    // enterMode(0, player, 0.3)), which the host's RetailPlayer feed calls (CAMERA.md).
     if (interact && !car.occupied) {
         const auto distance = add(player->position, scale(car.position, -1));
         if (std::hypot(distance[0], distance[1]) <= 350 && std::abs(distance[2]) <= 180) {
-            const auto from = currentCamera();
             car.occupied = true;
-            lastCameraTapMs.reset();
             enteredVehicle = true;
             const auto yaw = car.yaw * radians;
             const auto side = distance[0] * std::cos(yaw) + distance[1] * std::sin(yaw) >= 0 ? 0u : 1u;
             car.entrySide = side;
             car.seatedMs = 0;
-            car.updateCamera(cameraOffsets, 0);
-            // CControlManager::enterCar requests a 0.1 second transition.
-            beginCameraTransition(from, 100);
             startDoorAction(side, false);
         }
         return sounds;
@@ -2111,19 +1961,13 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
             if (const auto hit = terrain.groundContact(exit, car.groundTriangle)) {
                 exit[2] = hit->height;
                 if (crossesWall(terrain, car.position, exit, 28)) continue;
-                const auto from = currentCamera();
                 *player = CityPlayerPose{exit, car.yaw};
                 player->groundTriangle = hit->triangle;
-                player->followCameraYaw = car.yaw;
                 car.occupied = false;
                 scriptedVehicleExit = false;
-                lastCameraTapMs.reset();
                 car.speed = 0;
                 car.gear = 1;
                 car.updateLights(false);
-                car.camera.reset();
-                // CControlManager::exitCar requests a 0.3 second transition.
-                beginCameraTransition(from, 300);
                 startDoorAction(side > 0 ? 0u : 1u, true);
                 return sounds;
             }
@@ -2208,16 +2052,12 @@ CityDoorSounds CityPlayback::drive(const CityOpening& opening, const CityTerrain
             car.yaw = std::remainder(yaw, 360.f);
             car.wheelTravel += distance;
             if (actor.gearProfile) car.shiftGears(*actor.gearProfile);
-            if (!cameraTransition || !cameraTransition->active(elapsedMs))
-                car.updateCamera(cameraOffsets, deltaMs);
             return sounds;
         }
         if (seconds > 0) car.applyWallImpact(scale(normalTravel, 0.01f / seconds));
     }
     car.speed = 0;
     if (actor.gearProfile) car.shiftGears(*actor.gearProfile);
-    if (!cameraTransition || !cameraTransition->active(elapsedMs))
-        car.updateCamera(cameraOffsets, deltaMs);
     return sounds;
 }
 
@@ -2268,48 +2108,6 @@ void CityVehiclePose::updateLights(bool braking, double deltaMs)
     }
 }
 
-void CityVehiclePose::updateCamera(const CityVehicleCamera& offsets, double deltaMs)
-{
-    if (!occupied) {
-        camera.reset();
-        return;
-    }
-    const auto angle = yaw * radians;
-    const Vec3 forward{std::sin(angle), -std::cos(angle), 0};
-    const Vec3 right{std::cos(angle), std::sin(angle), 0};
-    const float speedKmh = std::abs(speed) * 0.036f;
-    if (!camera) {
-        camera = CameraState{
-            add(add(position, scale(forward, -offsets.setback)), {0, 0, offsets.eyeHeight}),
-            offsets.setback, speedKmh, offsets.eyeHeight};
-        return;
-    }
-
-    // VehicleCamera::update uses the previous eye, projected onto the vehicle plane.
-    auto rear = add(camera->eye, scale(position, -1));
-    rear[2] = 0;
-    const auto length = std::hypot(rear[0], rear[1]);
-    rear = length > 0.001f ? scale(rear, 1 / length) : scale(forward, -1);
-    const float alignment = -dot(rear, forward);
-    const float seconds = static_cast<float>(std::max(deltaMs, 0.) * 0.001);
-    const float speedDelta = (speedKmh - camera->previousSpeed) / 1000;
-    if (alignment > -1 && static_cast<double>(alignment) < -0.9)
-        camera->setback += offsets.setback * speedDelta * seconds;
-    if (static_cast<double>(alignment) > 0.9 && alignment < 1)
-        camera->setback -= offsets.minimumSetback * speedDelta * seconds;
-    camera->setback = std::clamp(camera->setback, offsets.minimumSetback, offsets.setback);
-    camera->previousSpeed = speedKmh;
-
-    if ((speed > 0 && alignment > 0.5f) || (speed < 0 && alignment < -0.5f)) {
-        const float sign = dot(rear, right) > 0 ? 1.f : -1.f;
-        const float turn = std::copysign(speedKmh, speed) * 1.5f * seconds * sign * radians;
-        const float cosine = std::cos(turn), sine = std::sin(turn);
-        rear = {rear[0] * cosine - rear[1] * sine, rear[0] * sine + rear[1] * cosine, 0};
-    }
-
-    camera->eye = add(add(position, scale(rear, camera->setback)), {0, 0, camera->eyeHeight});
-}
-
 void CityVehiclePose::applyDamage(int32_t amount)
 {
     if (!damageEnabled && !occupied) return;
@@ -2353,30 +2151,13 @@ CityVehiclePose::DamageEffect CityVehiclePose::damageEffect() const
     return static_cast<double>(ratio) < 0.3 ? DamageEffect::smoke : DamageEffect::none;
 }
 
-void CityCameraShake::update(double deltaMs, bool explosion, bool suspended)
-{
-    // Explosion::drawExplosion starts the timer. CameraManager pauses it during camera transitions.
-    if (explosion) remainingMs = 1000;
-    offset = {};
-    if (suspended || remainingMs <= 0) return;
-    remainingMs = std::max(0.f, remainingMs - static_cast<float>(std::max(deltaMs, 0.)));
-    for (auto& axis : offset) {
-        // Use the lrand48 recurrence with a camera-local stream on Windows.
-        randomState = (randomState * 0x5deece66dULL + 0xb) & 0xffffffffffffULL;
-        const auto step = static_cast<float>((randomState >> 17) % 100);
-        axis = (remainingMs / 1000) * step;
-    }
-}
-
 void CityPlayback::updateMission(const CityOpening& opening, double deltaMs)
 {
     const bool alreadyExploded = vehicle && vehicle->exploded;
     if (vehicle) vehicle->updateExplosion(deltaMs);
-    const bool followCameraActive = opening.followCameraMs &&
-        elapsedMs >= double(*opening.followCameraMs) + opening.followCameraBlendMs;
-    const bool cameraInTransition = cameraTransition && cameraTransition->active(elapsedMs);
-    cameraShake.update(deltaMs, vehicle && vehicle->exploded && !alreadyExploded,
-                       !followCameraActive || cameraInTransition);
+    // Explosion::drawExplosion sets Explosion::s_cameraShakeTimer to 1000; CameraManager::update
+    // decays it (cityCameraUpdate).
+    if (vehicle && vehicle->exploded && !alreadyExploded) cameraShakeTimer = 1000;
     if (missionFailure || !opening.vehicleActor) return;
     const auto& actor = opening.actors.at(*opening.vehicleActor);
     if (!nextMissionVehicleActive) {
@@ -2561,77 +2342,6 @@ void poseCityVehicle(const CityActor& actor, const CityVehiclePose& vehicle,
             setReflectionNormal(vertex, reflectionDirection(transform, vertex.reflectionNormal), vertex.reflectionNormal[3]);
         }
     }
-}
-
-void CityPlayback::orbitCamera(const CityOpening& opening, std::array<float, 2> drag, double deltaMs)
-{
-    if (drag == std::array<float, 2>{} || deltaMs <= 0 || missionFailure || !player || !opening.followCameraMs ||
-        elapsedMs < double(*opening.followCameraMs) + opening.followCameraBlendMs ||
-        (cameraTransition && cameraTransition->active(elapsedMs))) return;
-
-    // Both retail updateAngles functions use 60 degrees/second over 480 pixels.
-    // CameraManager doubles horizontal input on foot.
-    const auto seconds = static_cast<float>(deltaMs * 0.001);
-    const float yawDegrees = drag[0] * (60.f / 480) * seconds;
-    const float polarDelta = drag[1] * (-60.f / 320) * seconds;
-    if (vehicle && vehicle->occupied) {
-        if (!vehicle->camera) return;
-        auto& camera = *vehicle->camera;
-        const auto relative = add(camera.eye, scale(vehicle->position, -1));
-        const auto horizontal = std::hypot(relative[0], relative[1]);
-        const auto heading = horizontal > 0.001f ? std::atan2(-relative[0], relative[1]) :
-            vehicle->yaw * radians;
-        const auto azimuth = heading + yawDegrees * radians;
-        const auto orbitRadius = std::hypot(horizontal, relative[2]);
-        const auto polar = std::atan2(horizontal, relative[2]) + polarDelta * radians;
-        const auto distance = orbitRadius * std::sin(polar);
-        camera.eyeHeight = orbitRadius * std::cos(polar);
-        camera.eye = add(vehicle->position,
-                         {-distance * std::sin(azimuth), distance * std::cos(azimuth), camera.eyeHeight});
-        return;
-    }
-
-    const auto yaw = player->followCameraYaw.value_or(openingPlayer(opening).rotationDegrees[2]);
-    player->followCameraYaw = std::remainder(yaw + 2 * yawDegrees, 360.f);
-    const auto distance = player->followCameraDistance;
-    const auto height = player->followCameraHeight;
-    const float polar = std::atan2(distance, height) / radians + polarDelta;
-    // FollowCamera::updatePosition checks the direction of motion outside 40–45 degrees.
-    if (polarDelta != 0 && (polar >= 45 || polarDelta > 0) && (polar <= 40 || polarDelta < 0)) {
-        const auto radius = std::hypot(distance, height);
-        player->followCameraDistance = radius * std::sin(polar * radians);
-        player->followCameraHeight = radius * std::cos(polar * radians);
-    }
-}
-
-void CityPlayback::releaseCameraTap(const CityOpening& opening, uint64_t releasedMs)
-{
-    if (!vehicle || !vehicle->occupied || !opening.vehicleActor || missionFailure ||
-        !opening.followCameraMs || elapsedMs < double(*opening.followCameraMs) + opening.followCameraBlendMs) {
-        lastCameraTapMs.reset();
-        return;
-    }
-
-    const bool doubleTap = lastCameraTapMs && releasedMs >= *lastCameraTapMs &&
-        releasedMs - *lastCameraTapMs < 500;
-    lastCameraTapMs = releasedMs;
-    if (doubleTap) recenterVehicleCamera(opening);
-}
-
-void CityPlayback::recenterVehicleCamera(const CityOpening& opening)
-{
-    if (!vehicle || !vehicle->occupied || !opening.vehicleActor || missionFailure ||
-        !opening.followCameraMs || elapsedMs < double(*opening.followCameraMs) + opening.followCameraBlendMs ||
-        vehicle->exploded || vehicle->airborne || std::abs(vehicle->speed) > 0.001f ||
-        (cameraTransition && cameraTransition->active(elapsedMs))) return;
-
-    const auto from = followCamera(opening, player ? &*player : nullptr, &*vehicle);
-    const auto offsets = opening.actors.at(*opening.vehicleActor).vehicleCamera.value_or(defaultVehicleCamera);
-    vehicle->camera.reset();
-    vehicle->updateCamera(offsets, 0);
-    // A stationary double tap re-enters VehicleCamera with a 0.3 second handoff.
-    cameraTransition = CityCameraTransition{
-        from, followCamera(opening, player ? &*player : nullptr, &*vehicle), elapsedMs, 300};
 }
 
 void CityPlayback::advancePayphone(const CityOpening& opening, double deltaMs)
@@ -3727,4 +3437,494 @@ const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibility
         }
     }
     return s.frame;
+}
+
+
+// ---------------------------------------------------------------------------
+// OG-148: the original CameraManager as the production camera (CAMERA.md, "Production
+// integration"). CityCameraHost answers RetailCameraHost from the production poses.
+CityCameraWorld::CityCameraWorld() : random(std::make_unique<RetailRandom48>()) {}
+CityCameraWorld::~CityCameraWorld() = default;
+CityCameraWorld::CityCameraWorld(CityCameraWorld&&) noexcept = default;
+CityCameraWorld& CityCameraWorld::operator=(CityCameraWorld&&) noexcept = default;
+
+namespace {
+const CityActor* cameraActorNamed(const CityOpening& opening, std::string_view name)
+{
+    const auto found = std::find_if(opening.actors.begin(), opening.actors.end(),
+                                    [&](const CityActor& actor) { return actor.name == name; });
+    return found == opening.actors.end() ? nullptr : &*found;
+}
+
+// Character +0x9c is the retained animation root sample (Bip01 height); the production keeps
+// Bip01 inside the skeleton above a floor placement, so the sample is the Bip01 world height of
+// the clip above the placement. Models without Bip01 have none (0).
+float cameraClipRootHeight(const CityActor& actor, const CityAnimationClip* clip, double timeMs, float yaw)
+{
+    if (!clip || clip->durationMs == 0) return 0;
+    const auto root = std::find_if(actor.model.nodes.begin(), actor.model.nodes.end(),
+                                   [](const CityNode& node) { return node.name == "Bip01-node"; });
+    if (root == actor.model.nodes.end()) return 0;
+    const auto transforms = animatedSkeleton(actor.model, *clip, std::fmod(timeMs, double(clip->durationMs)), false);
+    const auto world = placementTransform({}, actor.rotationDegrees, actor.scale, yaw);
+    return point(world, transforms.at(static_cast<size_t>(root - actor.model.nodes.begin()))[3])[2];
+}
+
+float cameraOpponentRootHeight(const CityActor* actor, const CityFightOpponent& opponent)
+{
+    if (!actor) return 0;
+    const CityAnimationClip* clip = nullptr;
+    double time = opponent.pose.clipTimeMs;
+    if (opponent.punchMs && actor->handPunches) {
+        clip = &(*actor->handPunches)[opponent.punchIndex];
+        time = *opponent.punchMs;
+    } else if (opponent.pose.walking && actor->pursuitWalk) {
+        clip = &*actor->pursuitWalk;
+    } else if (actor->fightIdle) {
+        clip = &*actor->fightIdle;
+    }
+    return cameraClipRootHeight(*actor, clip, time, opponent.pose.yaw);
+}
+
+class CityCameraHost final : public RetailCameraHost {
+public:
+    CityCameraHost(CityCameraWorld& world, const CityCameraScene& scene) : world(world), scene(scene) {}
+
+    RetailCameraVector position(RetailCameraObject object) override
+    {
+        const auto& playback = scene.playback;
+        if (object == CityCameraWorld::player) {
+            auto at = playback.player ? playback.player->position : openingPlayer(scene.opening).position;
+            at[2] += cityPlayerRootHeight(scene.opening, playback);
+            return at;
+        }
+        if (object == CityCameraWorld::vehicle) return car().position;
+        if (object == CityCameraWorld::payphonePursuer) {
+            if (!playback.payphonePursuer) throw std::logic_error("Camera target: no payphone pursuer pose.");
+            auto at = playback.payphonePursuer->position;
+            if (playback.payphoneAttack)
+                if (const auto* actor = cameraActorNamed(scene.opening, playback.payphoneAttack->attacker)) {
+                    CityFightOpponent view;
+                    view.pose = *playback.payphonePursuer;
+                    view.punchMs = playback.payphonePunchMs;
+                    view.punchIndex = playback.payphonePunchIndex;
+                    at[2] += cameraOpponentRootHeight(actor, view);
+                }
+            return at;
+        }
+        const auto target = opponent(object);
+        auto at = target.second->pose.position;
+        at[2] += cameraOpponentRootHeight(cameraActorNamed(scene.opening, *target.first), *target.second);
+        return at;
+    }
+    // LevelObject GetRight/GetFront: the negated columns 0 and 1 of the scene node's absolute
+    // matrix (ACTOR_HEADING.md); production placements build that matrix with placementTransform.
+    RetailCameraVector front(RetailCameraObject object) override { return negate(transform(object)[1]); }
+    RetailCameraVector right(RetailCameraObject object) override { return negate(transform(object)[0]); }
+    bool hasSceneNode(RetailCameraObject object) override
+    {
+        return object != CityCameraWorld::vehicle || scene.playback.vehicle.has_value();
+    }
+    RetailCameraVector sceneNodeZAxis(RetailCameraObject object) override { return transform(object)[2]; }
+    float heightAboveGround(RetailCameraObject object) override
+    {
+        if (object == CityCameraWorld::player) return cityPlayerRootHeight(scene.opening, scene.playback);
+        return position(object)[2] - floor(object);
+    }
+    RetailCameraVector cameraOffset(RetailCameraObject object) override
+    {
+        requirePlayer(object, "Character::getCameraOffset");
+        return scene.playback.playerCameraOffset;
+    }
+    void setCameraOffset(RetailCameraObject object, const RetailCameraVector& offset) override
+    {
+        requirePlayer(object, "Character::setCameraOffset");
+        scene.playback.playerCameraOffset = offset;
+    }
+    // The FollowCamera's PhysicAttributes::GetHeight: the production ground under the point
+    // (CityTerrain::groundContact, the player's walking surface); without ground, the owner floor.
+    float followPhysicsHeight(RetailCameraObject owner, const RetailCameraVector& at) override
+    {
+        const auto& player = scene.playback.player;
+        if (const auto hit = scene.terrain.groundContact(at, player ? player->groundTriangle : std::nullopt))
+            return hit->height;
+        return floor(owner);
+    }
+    RetailCameraObject playerTarget(RetailCameraObject object) override
+    {
+        requirePlayer(object, "PlayerTest::_GetTarget");
+        const auto& playback = scene.playback;
+        if (playback.locoLockTarget && playback.locoOpponents.count(*playback.locoLockTarget)) {
+            auto& names = world.lockTargets;
+            auto found = std::find(names.begin(), names.end(), *playback.locoLockTarget);
+            if (found == names.end()) found = names.insert(names.end(), *playback.locoLockTarget);
+            return CityCameraWorld::lockTargetBase + static_cast<RetailCameraObject>(found - names.begin());
+        }
+        if (scene.payphoneTargetLocked && playback.payphonePursuer) return CityCameraWorld::payphonePursuer;
+        return retailCameraNull;
+    }
+    // Vehicle::getVelDirec 0x311cdd: the velocity's sign along GetFront above 0.00001 m/s. The
+    // production car moves only along its heading (speed in cm/s), so 2 (lateral) never occurs.
+    int32_t velocityDirection(RetailCameraObject object) override
+    {
+        requireVehicle(object);
+        const float metres = car().speed / 100.f;
+        if (std::abs(metres) <= 0.00001f) return 0;
+        return metres > 0 ? 1 : 3;
+    }
+    // Vehicle::GetSpeed 0x307ba5: speed (+976, |velocity| m/s) / 1000 * 3600.
+    float speed(RetailCameraObject object) override
+    {
+        requireVehicle(object);
+        return std::abs(car().speed) / 100.f / 1000.0f * 3600.0f;
+    }
+    // Vehicle +0x50/+0x44: _setYaw rotates (-1,0,0) and (0,-1,0) by the body yaw, which are
+    // GetRight and GetFront of the unrolled heading (VEHICLE.md, retail_vehicle setYaw).
+    RetailCameraVector basisX(RetailCameraObject object) override
+    {
+        requireVehicle(object);
+        const auto yaw = car().yaw * radians;
+        return {-std::cos(yaw), -std::sin(yaw), 0};
+    }
+    RetailCameraVector basisY(RetailCameraObject object) override
+    {
+        requireVehicle(object);
+        const auto yaw = car().yaw * radians;
+        return {std::sin(yaw), -std::cos(yaw), 0};
+    }
+    // Vehicle::Load: +0x3a4..+0x3b4 = Structs::Vehicle +164, +152, +100, +144, +140 (city_assets
+    // CityVehicleCamera decodes the same words).
+    RetailCameraVehicleSettings vehicleSettings(RetailCameraObject object) override
+    {
+        requireVehicle(object);
+        const auto& offsets = vehicleActor().vehicleCamera.value_or(defaultVehicleCamera);
+        RetailCameraVehicleSettings settings;
+        settings.minDistance = static_cast<int32_t>(offsets.minimumSetback);
+        settings.sideDistance = static_cast<int32_t>(offsets.setback);
+        settings.positionHeight = static_cast<int32_t>(offsets.eyeHeight);
+        settings.lookHeight = static_cast<int32_t>(offsets.targetHeight);
+        settings.lookAhead = static_cast<int32_t>(offsets.targetForward);
+        return settings;
+    }
+    void vehicleCameraEnter(RetailCameraObject object) override
+    {
+        requireVehicle(object);
+        ++world.vehicleCameraEnters;
+    }
+    // FPSCamera (mode 4) belongs to SniperControlHandler, which the production does not have;
+    // nothing enters mode 4, so these are never reached.
+    void fpsEnter(RetailCameraObject) override { unboundFps("FPSCamera::enter"); }
+    void fpsExit(RetailCameraObject) override { unboundFps("FPSCamera::exit"); }
+    bool menuConsumedCursors() override { unboundFps("MenuManager::consumedCursors (FPSCamera)"); }
+    std::vector<RetailCameraTouchPoint> touchPoints() override { unboundFps("FPSCamera::updateTouchInputs"); }
+    void rotatePlayer(float) override { unboundFps("FPSCamera::scroll"); }
+    void setListener(const RetailCameraVector& at, const RetailCameraVector& lookAt,
+                     const RetailCameraVector& up) override
+    {
+        world.listenerPosition = at;
+        world.listenerLookAt = lookAt;
+        world.listenerUp = up;
+    }
+    int32_t lrand48() override { return world.random->lrand48(); }
+    float cameraShakeTimer() override { return scene.playback.cameraShakeTimer; }
+    void setCameraShakeTimer(float value) override { scene.playback.cameraShakeTimer = value; }
+
+private:
+    CityCameraWorld& world;
+    const CityCameraScene& scene;
+
+    static Vec3 negate(const Vec3& v) { return {-v[0], -v[1], -v[2]}; }
+    [[noreturn]] static void unboundFps(const char* what)
+    {
+        throw std::logic_error(std::string("Unbound camera host: ") + what + " (no production FPSCamera)");
+    }
+    static void requirePlayer(RetailCameraObject object, const char* what)
+    {
+        if (object != CityCameraWorld::player)
+            throw std::logic_error(std::string(what) + " on a camera object that is not the player Character.");
+    }
+    static void requireVehicle(RetailCameraObject object)
+    {
+        if (object != CityCameraWorld::vehicle)
+            throw std::logic_error("Vehicle camera host call on an object that is not the player car.");
+    }
+    const CityVehiclePose& car() const
+    {
+        if (!scene.playback.vehicle) throw std::logic_error("Vehicle camera without a production car.");
+        return *scene.playback.vehicle;
+    }
+    const CityActor& vehicleActor() const
+    {
+        if (!scene.opening.vehicleActor) throw std::logic_error("Vehicle camera without a vehicle actor.");
+        return scene.opening.actors.at(*scene.opening.vehicleActor);
+    }
+    std::pair<const std::string*, const CityFightOpponent*> opponent(RetailCameraObject object) const
+    {
+        const auto index = object - CityCameraWorld::lockTargetBase;
+        if (object < CityCameraWorld::lockTargetBase || static_cast<size_t>(index) >= world.lockTargets.size())
+            throw std::logic_error("Unknown camera object " + std::to_string(object));
+        const auto& name = world.lockTargets[static_cast<size_t>(index)];
+        const auto found = scene.playback.locoOpponents.find(name);
+        if (found == scene.playback.locoOpponents.end())
+            throw std::logic_error("Camera lock target " + name + " no longer exists.");
+        return {&found->first, &found->second};
+    }
+    float floor(RetailCameraObject object) const
+    {
+        const auto& playback = scene.playback;
+        if (object == CityCameraWorld::player)
+            return playback.player ? playback.player->position[2] : openingPlayer(scene.opening).position[2];
+        if (object == CityCameraWorld::vehicle) return car().position[2];
+        if (object == CityCameraWorld::payphonePursuer && playback.payphonePursuer)
+            return playback.payphonePursuer->position[2];
+        return opponent(object).second->pose.position[2];
+    }
+    Transform transform(RetailCameraObject object) const
+    {
+        const auto& playback = scene.playback;
+        if (object == CityCameraWorld::player) {
+            const auto& actor = openingPlayer(scene.opening);
+            return actorTransform(actor, playback.player ? &*playback.player : nullptr);
+        }
+        if (object == CityCameraWorld::vehicle) return vehicleTransform(vehicleActor(), car());
+        const CityPlayerPose* pose = nullptr;
+        const CityActor* actor = nullptr;
+        if (object == CityCameraWorld::payphonePursuer) {
+            if (!playback.payphonePursuer) throw std::logic_error("Camera target: no payphone pursuer pose.");
+            pose = &*playback.payphonePursuer;
+            if (playback.payphoneAttack) actor = cameraActorNamed(scene.opening, playback.payphoneAttack->attacker);
+        } else {
+            const auto target = opponent(object);
+            pose = &target.second->pose;
+            actor = cameraActorNamed(scene.opening, *target.first);
+        }
+        const Vec3 unit{1, 1, 1};
+        return placementTransform(pose->position, actor ? actor->rotationDegrees : Vec3{},
+                                  actor ? actor->scale : unit, pose->yaw);
+    }
+};
+
+RetailSceneCamera sceneCameraFrom(const CityCamera& shot)
+{
+    // SceneCamera::Load 0x334fe9: the LevelObject position (the record's int position words) and
+    // the int look-at words +0x58/+0x5c/+0x60 as floats. city_assets decodes both from those words.
+    std::array<int32_t, 3> words{};
+    for (size_t axis = 0; axis < 3; ++axis) words[axis] = static_cast<int32_t>(shot.target[axis]);
+    return RetailSceneCamera::load(shot.eye, words);
+}
+} // namespace
+
+float cityPlayerRootHeight(const CityOpening& opening, const CityPlayback& playback)
+{
+    const auto& actor = openingPlayer(opening);
+    const CityAnimationClip* clip = nullptr;
+    double time = 0;
+    float yaw = actor.rotationDegrees[2];
+    if (playback.player) {
+        const auto& pose = *playback.player;
+        yaw = pose.yaw;
+        time = pose.clipTimeMs;
+        if (playback.playerPunchMs && actor.handPunches) {
+            clip = &(*actor.handPunches)[playback.playerPunchIndex];
+            time = *playback.playerPunchMs;
+        } else if (pose.walking) {
+            clip = &opening.run;
+        }
+    }
+    if (!clip && !actor.animations.empty()) clip = &actor.animations.back().loop;
+    return cameraClipRootHeight(actor, clip, time, yaw);
+}
+
+void cityCameraLoad(CityCameraWorld& world, const CityCameraScene& scene, bool inCinematic)
+{
+    world.manager.node.farValue = 9000.0f;  // GS3DStuff::load step 5 (literal 0x2e01b8)
+    cityCameraEnterMode(world, scene, 0, CityCameraWorld::player, 0.0f, 0);  // step 11
+    world.manager.setTouchScreenInputs(!inCinematic);                          // step 13
+}
+
+void cityCameraEnterMode(CityCameraWorld& world, const CityCameraScene& scene, int32_t mode,
+                         RetailCameraObject target, float seconds, int32_t flags)
+{
+    CityCameraHost host(world, scene);
+    world.manager.enterMode(host, mode, target, seconds, flags);
+}
+
+void cityCameraGoToSide(CityCameraWorld& world, const CityCameraScene& scene, bool left)
+{
+    CityCameraHost host(world, scene);
+    world.manager.goToSide(host, left);
+}
+
+void cityCameraSceneShot(CityCameraWorld& world, const CityCameraScene& scene, const CityCamera& shot,
+                         int32_t transitionMs, bool skipped)
+{
+    world.manager.setSceneCamera(sceneCameraFrom(shot));
+    cityCameraEnterMode(world, scene, 3, retailCameraNull, skipped ? 0.0f : transitionMs / 1000.0f, 0);
+    world.manager.setTouchScreenInputs(false);
+}
+
+void cityCameraDefault(CityCameraWorld& world, const CityCameraScene& scene, int32_t transitionMs)
+{
+    world.manager.setSceneCamera(std::nullopt);
+    const auto& car = scene.playback.vehicle;
+    if (car && car->occupied && !car->exploded)
+        cityCameraEnterMode(world, scene, 2, CityCameraWorld::vehicle, 0.1f, 0);
+    else
+        cityCameraEnterMode(world, scene, 0, CityCameraWorld::player, transitionMs / 1000.0f, 0);
+    world.manager.setTouchScreenInputs(true);
+}
+
+void cityCameraTrackTarget(CityCameraWorld& world, const CityCameraScene& scene, uint32_t)
+{
+    CityCameraHost host(world, scene);
+    const auto target = host.playerTarget(CityCameraWorld::player);
+    if (target == world.reportedTarget) return;
+    world.reportedTarget = target;
+    if (target != retailCameraNull)
+        world.manager.enterMode(host, 1, CityCameraWorld::player, 0.3f, 0);   // _SetTarget(t, true)
+    else if (world.manager.mode == 1)
+        world.manager.enterMode(host, 0, CityCameraWorld::player, 0.3f, 0);   // _SetTarget(0, false)
+}
+
+void cityCameraUpdate(CityCameraWorld& world, const CityCameraScene& scene, double elapsedMs)
+{
+    CityCameraHost host(world, scene);
+    // A production script can remove the car outright while the vehicle camera still follows it
+    // (the original disables the Vehicle, whose Update calls enterMode(0, player, 0.3)).
+    if (world.manager.currentKind == RetailCameraKind::vehicle && !scene.playback.vehicle)
+        world.manager.enterMode(host, 0, CityCameraWorld::player, 0.3f, 0);
+    world.manager.update(host, static_cast<float>(std::max(elapsedMs, 0.)));
+    ++world.updates;
+}
+
+void cityCameraTouch(CityCameraWorld& world, std::array<float, 2> drag, uint32_t realTimeMs,
+                     bool menuConsumedCursors, bool inCinematic)
+{
+    RetailCameraTouchInput input;
+    input.id = 0;
+    input.menuConsumedCursors = menuConsumedCursors;
+    input.inCinematic = inCinematic;
+    input.realTime = realTimeMs;
+    const auto clampShort = [](float value) {
+        return static_cast<int16_t>(std::clamp<long>(std::lround(value), -32768L, 32767L));
+    };
+    input.displacementX = clampShort(drag[0]);
+    input.displacementY = clampShort(drag[1]);
+    world.manager.processTouch(input);
+}
+
+RetailCameraReleaseAction cityCameraRelease(CityCameraWorld& world, const CityCameraScene& scene,
+                                            uint32_t realTimeMs, bool menuConsumedCursors, bool inCinematic,
+                                            uint32_t flags240)
+{
+    RetailCameraReleaseInput input;
+    input.menuConsumedCursors = menuConsumedCursors;
+    input.inCinematic = inCinematic;
+    input.realTime = realTimeMs;
+    const auto action = world.manager.processTouchRelease(input);
+    if (action == RetailCameraReleaseAction::doubleTap) cityCameraDoubleTap(world, scene, flags240);
+    return action;
+}
+
+void cityCameraDoubleTap(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240)
+{
+    CityCameraHost host(world, scene);
+    auto& manager = world.manager;
+    if (manager.mode == 2) {
+        // Lock::setTarget(0): the production has no Lock billboard. A stationary car recentres.
+        if (host.velocityDirection(CityCameraWorld::vehicle) == 0)
+            manager.enterMode(host, 2, CityCameraWorld::vehicle, 0.3f, 0);
+        return;
+    }
+    // PlayerTest::_SetTarget(0, true): the player target is cleared, and the camera returns to
+    // follow in mode 1 or when flags240 & 0xfe is clear.
+    scene.playback.locoLockTarget.reset();
+    world.reportedTarget = retailCameraNull;
+    if (manager.mode == 1 || !(flags240 & 0xfeu))
+        manager.enterMode(host, 0, CityCameraWorld::player, 0.3f, 0);
+}
+
+std::array<float, 3> cityCameraMoveForward(const CityCameraWorld& world, const CityCameraScene& scene)
+{
+    CityCameraHost host(const_cast<CityCameraWorld&>(world), scene);
+    const auto player = host.position(CityCameraWorld::player);
+    const auto target = host.playerTarget(CityCameraWorld::player);
+    const auto from = target != retailCameraNull ? player : world.manager.position();
+    const auto to = target != retailCameraNull ? host.position(target) : player;
+    return {to[0] - from[0], to[1] - from[1], 0};
+}
+
+void CityCameraTimeline::advance(CityCameraWorld& world, const CityCameraScene& scene, const void* timeline,
+                                 const std::vector<CityCameraMove>& moves, std::optional<uint32_t> followMs,
+                                 uint32_t followTransitionMs, double nowMs)
+{
+    if (timeline != source) {
+        source = timeline;
+        next = 0;
+        followed = false;
+    }
+    for (;;) {
+        const bool moveDue = next < moves.size() && moves[next].startMs <= nowMs;
+        const bool followDue = followMs && !followed && *followMs <= nowMs;
+        if (moveDue && (!followDue || moves[next].startMs <= *followMs)) {
+            const auto& move = moves[next++];
+            cityCameraSceneShot(world, scene, move.second, static_cast<int32_t>(move.durationMs));
+        } else if (followDue) {
+            followed = true;
+            cityCameraDefault(world, scene, static_cast<int32_t>(followTransitionMs));
+        } else {
+            break;
+        }
+    }
+}
+
+void CityCameraTimeline::prime(const void* timeline, const std::vector<CityCameraMove>& moves, double fromMs)
+{
+    source = timeline;
+    followed = false;
+    next = 0;
+    while (next < moves.size() && moves[next].startMs < fromMs) ++next;
+}
+
+CityCameraMatrix cityCameraMatrix(const RetailCameraNode& node, float aspect, CityBounds* spawnQuery)
+{
+    const auto unit = [](const Vec3& v) {
+        const auto length = std::sqrt(dot(v, v));
+        if (length <= 0.001f) throw std::runtime_error("Degenerate retail camera orientation.");
+        return scale(v, 1 / length);
+    };
+    const Vec3& eye = node.position;
+    const auto forward = unit(add(node.target, scale(eye, -1)));
+    // CCameraSceneNode::OnRegisterSceneNode 0x256fbd: up.X += 0.5 when the view is (anti)parallel.
+    auto up = node.up;
+    const auto upLength = std::sqrt(dot(up, up));
+    if (upLength > 0 && std::abs(std::abs(dot(forward, up) / upLength) - 1.f) <= 0.000001f) up[0] += 0.5f;
+    const auto right = unit(cross(forward, up));
+    const auto down = cross(forward, right);
+    // buildProjectionMatrixPerspectiveFov 0x2566a9 (double tan of fov * 0.5) with the node's
+    // FOV, near and far (CameraManager 50 degrees, near 50; GS3DStuff::load far 9000).
+    const auto focal = static_cast<float>(1.0 / std::tan(double(node.fov) * 0.5));
+    const auto nearPlane = node.nearValue;
+    const auto farPlane = node.farValue;
+    if (spawnQuery) {
+        *spawnQuery = {eye, eye};
+        // Irrlicht's view-frustum box encloses the eye and the four far-plane corners.
+        const auto farCenter = add(eye, scale(forward, farPlane));
+        for (float x : {-1.f, 1.f}) {
+            for (float y : {-1.f, 1.f}) {
+                const auto corner = add(add(farCenter, scale(right, x * farPlane * aspect / focal)),
+                                        scale(down, y * farPlane / focal));
+                for (size_t axis = 0; axis < corner.size(); ++axis) {
+                    spawnQuery->minimum[axis] = std::min(spawnQuery->minimum[axis], corner[axis]);
+                    spawnQuery->maximum[axis] = std::max(spawnQuery->maximum[axis], corner[axis]);
+                }
+            }
+        }
+    }
+    const auto depth = farPlane / (farPlane - nearPlane);
+    const auto row = [&](const Vec3& axis, float bias = 0) {
+        return std::array<float, 4>{axis[0], axis[1], axis[2], bias - dot(eye, axis)};
+    };
+    return {row(scale(right, focal / aspect)), row(scale(down, focal)),
+            row(scale(forward, depth), -nearPlane * depth), row(forward)};
 }

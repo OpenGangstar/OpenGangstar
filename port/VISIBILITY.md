@@ -209,11 +209,12 @@ Unsupported cases throw instead of approximating:
 `CustomBillboardSceneNode` root. Each presented frame then runs the original
 order:
 
-1. **Camera.** `retailVisibilityFrustum` receives the CameraManager camera:
-   - the frame's eye and target, with up (0,0,1);
+1. **Camera.** `retailVisibilityFrustum` receives the CameraManager camera
+   node (OG-148, CAMERA.md "Production integration"):
+   - `node.position`, `node.target` and `node.up`;
    - the device aspect;
-   - near 50, FOV 50 degrees and far 9000 (`retailCameraNearValue`,
-     `retailCameraFovRadians`, `retailCameraFarValue` in `retail_visibility.h`).
+   - `node.fov`, `node.nearValue` and `node.farValue`: FOV 50 degrees and near
+     50 from the CameraManager constructor, far 9000 from load step 5.
 
    CameraManager::getInstance 0x332539 constructs (50, 8000, 0x3f5f66f3). Load
    step 5 then calls `setFarValue(9000)` (0x2dfef4, literal at 0x2e01b8).
@@ -222,9 +223,9 @@ order:
    CameraManager::enterMode 0x3322bd takes only the camera position and target.
    Only FPSCamera zoom (sniper and photo) changes the FOV.
 
-   `cityCameraMatrix` therefore uses these values for the Vulkan projection too.
-   It no longer uses the per-shot SceneCamera values. The city_assets parser
-   still decodes and validates them, but nothing uses them.
+   `cityCameraMatrix(node, aspect)` builds the Vulkan projection from the same
+   node fields. It does not use the per-shot SceneCamera values. The
+   city_assets parser still decodes and validates them, but nothing uses them.
 2. **`RetailVisibilityPass::update`** runs with the frustum box.
 3. **CustomBillboardSceneNode OnAnimate.** Every root whose host visibility is
    set gets `RetailCustomBillboard::onAnimate`.
@@ -301,17 +302,37 @@ order:
 
 ### Validation
 
-- **Opening camera.** The first New Game frame uses the startup script camera at
-  0 ms: eye 0xc7464100 0xc6ff9000 0x447a8000, target 0xc74cd900 0xc70ba300
-  0x44600000, aspect 1.5.
+- **Opening camera (OG-138).** Before OG-148, the first New Game frame used
+  the startup script camera at 0 ms: eye 0xc7464100 0xc6ff9000 0x447a8000,
+  target 0xc74cd900 0xc70ba300 0x44600000, aspect 1.5.
   - The original `recalculateProjectionMatrix`/`OnRegisterSceneNode` reproduced
     all 33 frustum words (`port/build/reviews/OG-138/og138_frustum.py`).
   - The original `CBatchGridSceneNode::OnRegisterSceneNode`/`render`
     (og137_oracle.py, camera `opening`) reproduced the registrations and
     draws: 1 registration (the opaque group), 18 batch draws and 3,198
     indices, with digest 0x67f044e8f04ffd83.
-  - `tests/retail_batch_grid.cpp` replays that camera as fixture 38. The
-    opening smoke test checks the same camera words and digest in production.
+  - `tests/retail_batch_grid.cpp` replays that camera as fixture 38.
+- **Opening camera (OG-148).** The original CameraManager gives a different
+  opening pose.
+  - **How the pose arises.** World load enters follow mode. The startup VM's
+    first CamSets run in one frame: SceneCamera_C2M0_08 with 0 ms, then
+    SceneCamera_C2M0_07 with 20000 ms. The smoke test's 250 ms
+    CameraManager::update then leaves the node 0.0125 of the way from shot 08
+    to shot 07.
+  - **Fixture camera.** The opening smoke test checks the first frame drawn
+    from a SceneCamera, with eye 0xc745e356 0xc6ff72d3 0x447add9a, target
+    0xc74c5463 0xc70b9d70 0x4460d266 and aspect 1.5. The load frame and the
+    one follow-camera frame before the CamSets are not checked.
+  - **Fixture 39 (`opening148`).** `tests/retail_batch_grid.cpp` replays this
+    camera as fixture 39. The fixture was regenerated from the original code,
+    not by hand (port/build/reviews/OG-148/oracle):
+    - the OG-138 frustum oracle (`og148_frustum.py`) reproduced the 33
+      frustum words;
+    - the OG-144 `og137_oracle.py` reproduced all 39 camera frames with 0
+      mismatches.
+  - **Result.** The draw list is unchanged: 1 registration, 16 batch draws,
+    3,132 indices, digest 0x51cf5fe1673f877f. The smoke test checks these
+    words and that digest.
 - **Timing and framebuffer dumps.** `presentCity` records the CPU time up to
   submission and the GPU render-pass time (timestamp queries), and the opening
   smoke test prints both. `OPENGANGSTAR_FRAME_DUMP=<dir>|<presentCity indices>`

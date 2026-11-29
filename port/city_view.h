@@ -2,6 +2,7 @@
 
 #include "city_assets.h"
 #include "city_particles.h"
+#include "retail_camera.h"
 #include "retail_mission.h"
 
 #include <array>
@@ -12,8 +13,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+class RetailRandom48;
 struct CityAssets;
 struct CityActor;
 struct CityVehicleCamera;
@@ -262,9 +265,6 @@ struct CityPlayerPose {
     float yaw;
     double clipTimeMs = 0;
     bool walking = false;
-    std::optional<float> followCameraYaw;
-    float followCameraDistance = 450;
-    float followCameraHeight = 150;
     std::optional<size_t> groundTriangle;
 };
 
@@ -332,15 +332,7 @@ struct CityVehiclePose {
     };
     std::vector<WheelSuspension> suspension;
     std::array<float, 2> chassisTilt{};
-    struct CameraState {
-        std::array<float, 3> eye;
-        float setback;
-        float previousSpeed;
-        float eyeHeight;
-    };
-    std::optional<CameraState> camera;
     std::optional<size_t> groundTriangle;
-    void updateCamera(const CityVehicleCamera& offsets, double deltaMs);
     void updateLights(bool braking, double deltaMs = 0);
     void shiftGears(unsigned profile);
     int v6EngineRpm(unsigned profile, float speedRange) const;
@@ -359,21 +351,6 @@ struct CityDoorSounds {
 
 struct CityCameraPose {
     std::array<float, 3> eye, target;
-};
-
-struct CityCameraTransition {
-    CityCameraPose from, to;
-    double startMs, durationMs;
-    bool active(double elapsedMs) const;
-    CityCameraPose sample(double elapsedMs) const;
-};
-
-struct CityCameraShake {
-    float remainingMs = 0;
-    std::array<float, 3> offset{};
-    uint64_t randomState = 0x1234abcd330e;
-
-    void update(double deltaMs, bool explosion, bool suspended);
 };
 
 enum class CityShopService { health, vest };
@@ -416,9 +393,11 @@ struct CityPlayback {
     std::optional<CityPlayerPose> player;
     std::optional<double> timeAfterCheckpointMs;
     std::optional<CityVehiclePose> vehicle;
-    std::optional<CityCameraTransition> cameraTransition;
-    CityCameraShake cameraShake;
-    std::optional<uint64_t> lastCameraTapMs;
+    // OG-148: the player Character's camera offset (Character get/setCameraOffset vt+0xcc/+0xc8).
+    // PlayerTest::ResetPlayerTest sets (0,1,0); FollowCamera init, resync and drag rewrite it.
+    std::array<float, 3> playerCameraOffset{0, 1, 0};
+    // Explosion::s_cameraShakeTimer (ms). drawExplosion sets 1000; CameraManager::update decays it.
+    float cameraShakeTimer = 0;
     bool enteredVehicle = false;
     double timeAfterEntryMs = 0;
     bool payphoneActive = false;
@@ -459,8 +438,10 @@ struct CityPlayback {
     bool acknowledgeFailure(const CityOpening& opening, double deltaMs, bool pressed, bool animationFinished);
     void advance(const CityOpening& opening, double deltaMs, bool pressed);
     void advance(const std::vector<CityDialogue>& dialogue, uint32_t durationMs, double deltaMs, bool pressed);
+    // `forward`: PlayerTest::move's horizontal basis, player - CameraManager::getPosition()
+    // (or target - player with a target); cityCameraMoveForward supplies it.
     void walk(const CityOpening& opening, const CityTerrain& terrain,
-              std::array<float, 2> input, double deltaMs);
+              std::array<float, 2> input, double deltaMs, const std::array<float, 3>& forward);
     bool canEnterShop(const CityCheckpoint& entrance) const;
     bool creditOpeningMission(size_t mission, int32_t reward);
     bool buyShopService(CityShopService service, uint32_t price);
@@ -469,9 +450,6 @@ struct CityPlayback {
                          std::array<float, 2> input, double deltaMs, bool interact);
     bool spawnVehicle(const CityActor& actor, const CityTerrain& terrain,
                       std::array<float, 3> position, float yaw);
-    void orbitCamera(const CityOpening& opening, std::array<float, 2> drag, double deltaMs);
-    void releaseCameraTap(const CityOpening& opening, uint64_t releasedMs);
-    void recenterVehicleCamera(const CityOpening& opening);
     void advancePayphone(const CityOpening& opening, double deltaMs);
     void spawnFightOpponent(const CityOpening& opening, const CityTerrain& terrain,
                             const CityCinematicPlacement& placement, bool attacking);
@@ -509,6 +487,9 @@ public:
     bool advance(const CityOpening& opening, double deltaMs, const std::function<void(const CityAudioCue&)>& audio,
                  bool skipRequested = false);
     const std::optional<CityCameraMove>& camera() const { return selectedCamera; }
+    // OG-148: the Script VM's setSceneCamera + cameraEnterMode calls (selectCamera) in execution
+    // order since the last take; the host routes them to its CameraManager before the update.
+    std::vector<CityScriptCamera> takeCameraCommands() { return std::exchange(cameraCommands, {}); }
     double elapsedMs() const { return timeMs; }
     float brightness() const { return 1.f - opacity / 255.f; }
     bool showsBars() const { return barsVisible; }
@@ -520,6 +501,7 @@ private:
     uint32_t startupScript;
     RetailCinematicPhase phase = RetailCinematicPhase::gameplay;
     std::optional<CityCameraMove> selectedCamera;
+    std::vector<CityScriptCamera> cameraCommands;
     double timeMs = 0;
     uint8_t opacity = 255;
     bool barsVisible = false;
@@ -636,15 +618,94 @@ std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic&
 std::optional<CityVehiclePose> cityCinematicVehiclePose(const CityMissionCinematic& scene,
     std::string_view actor, const CityVehiclePose& initial, const CityTerrain& terrain, double elapsedMs);
 std::array<float, 3> cityCinematicTravelPosition(const CityCinematicWalk& travel, double elapsedMs);
-CityCameraMatrix cityCameraMatrix(const CityOpening& opening, float aspect, double elapsedMs,
-                                  const CityPlayerPose* player = nullptr, const CityVehiclePose* vehicle = nullptr,
-                                  const std::optional<CityCameraTransition>& transition = {},
-                                  const std::array<float, 3>& shake = {},
-                                  const CityStartupPlayback* startup = nullptr,
-                                  std::array<float, 3>* cameraEye = nullptr,
-                                  std::optional<double> payphoneMs = {}, std::optional<double> missionMs = {},
-                                  const CityMissionCinematic* missionScene = nullptr,
-                                  CityCameraPose* spawnCamera = nullptr, CityBounds* spawnQuery = nullptr);
+// OG-148: the production camera is the original CameraManager (retail_camera, CAMERA.md
+// "Production integration"). One CityCameraWorld belongs to each loaded world. The cameras
+// keep RetailCameraObject handles: `player` is the PlayerTest Character (CityPlayback::player,
+// or the opening placement before it spawns), `vehicle` the player car (CityPlayback::vehicle)
+// and lockTargetBase + i the i-th name in `lockTargets` (CityPlayback::locoOpponents).
+struct CityCameraWorld {
+    static constexpr RetailCameraObject player = 0;
+    static constexpr RetailCameraObject vehicle = 1;
+    static constexpr RetailCameraObject payphonePursuer = 2;
+    static constexpr RetailCameraObject lockTargetBase = 3;
+    CityCameraWorld();
+    ~CityCameraWorld();
+    CityCameraWorld(CityCameraWorld&&) noexcept;
+    CityCameraWorld& operator=(CityCameraWorld&&) noexcept;
+
+    RetailCameraManager manager;
+    // lrand48 for CameraManager::update's shake. The production has no process-wide original
+    // stream yet, so the camera owns one RetailRandom48 at the libc default state.
+    std::unique_ptr<RetailRandom48> random;
+    std::vector<std::string> lockTargets;
+    // The player target PlayerTest::_SetTarget last reported (CityCameraTrackTarget).
+    RetailCameraObject reportedTarget = retailCameraNull;
+    // SoundManager::setListenerPos arguments of the last update (no production 3D listener).
+    std::array<float, 3> listenerPosition{}, listenerLookAt{}, listenerUp{0, 0, 1};
+    uint32_t vehicleCameraEnters = 0;  // Vehicle::onCameraEnter calls (radio start, see CAMERA.md)
+    uint32_t updates = 0;              // CameraManager::update calls since load
+};
+
+// The production state the RetailCameraHost answers read.
+struct CityCameraScene {
+    const CityOpening& opening;
+    const CityTerrain& terrain;
+    CityPlayback& playback;
+    bool payphoneTargetLocked = false;  // CityRender::payphoneTargetLocked (payphone pursuer lock)
+};
+
+// GS3DStuff::load: step 5 setFarValue(9000), step 11 enterMode(0, player, 0, 0) and step 13
+// setTouchScreenInputs(!isInCinematic). Every enterMode precedes the first update.
+void cityCameraLoad(CityCameraWorld& world, const CityCameraScene& scene, bool inCinematic);
+void cityCameraEnterMode(CityCameraWorld& world, const CityCameraScene& scene, int32_t mode,
+                         RetailCameraObject target, float seconds, int32_t flags);
+void cityCameraGoToSide(CityCameraWorld& world, const CityCameraScene& scene, bool left);
+// Script CamSet 0x33b5c0: setSceneCamera(SceneCamera::Load), enterMode(3, 0, skip ? 0 : ms / 1000),
+// setTouchScreenInputs(false).
+void cityCameraSceneShot(CityCameraWorld& world, const CityCameraScene& scene, const CityCamera& shot,
+                         int32_t transitionMs, bool skipped = false);
+// Script CamDefault 0x33b552: setSceneCamera(0); enterMode(2, car, 0.1) for an enabled player car,
+// else enterMode(0, player, ms / 1000); setTouchScreenInputs(true).
+void cityCameraDefault(CityCameraWorld& world, const CityCameraScene& scene, int32_t transitionMs);
+// PlayerTest::_SetTarget's camera calls for the production lock targets: a new target with
+// changeCamera enters mode 1 (0.3 s); a cleared one returns to mode 0 (0.3 s) when the camera is
+// in mode 1 or `flags240 & 0xfe` is clear.
+void cityCameraTrackTarget(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240);
+// CameraManager::update(elapsed ms) with the poses after this frame's player/vehicle/script updates.
+void cityCameraUpdate(CityCameraWorld& world, const CityCameraScene& scene, double elapsedMs);
+// CameraManager::processTouch for the frame's camera drag (480x320 units), id 0.
+void cityCameraTouch(CityCameraWorld& world, std::array<float, 2> drag, uint32_t realTimeMs,
+                     bool menuConsumedCursors, bool inCinematic);
+// processTouchRelease and the original's double-tap action. A tap's tappedTarget ray needs the
+// release point, which the production input does not report (CAMERA.md limitations).
+RetailCameraReleaseAction cityCameraRelease(CityCameraWorld& world, const CityCameraScene& scene,
+                                            uint32_t realTimeMs, bool menuConsumedCursors, bool inCinematic,
+                                            uint32_t flags240);
+void cityCameraDoubleTap(CityCameraWorld& world, const CityCameraScene& scene, uint32_t flags240);
+// PlayerTest::move's horizontal basis: player - CameraManager::getPosition(), or target - player
+// while the player has a target. Zero when degenerate.
+std::array<float, 3> cityCameraMoveForward(const CityCameraWorld& world, const CityCameraScene& scene);
+// Root height (Character +0x9c analog): the Bip01 world height above the placement in the
+// player's gameplay clip (run while walking, a punch, otherwise the idle loop).
+float cityPlayerRootHeight(const CityOpening& opening, const CityPlayback& playback);
+
+// A decoded cinematic's CamSet/CamDefault sequence (city_assets CityCameraMove/followCameraMs).
+// `advance` replays every command whose time the scene clock passed since the last call, in
+// time order (CamSet before CamDefault at the same time), as the Script VM would have.
+struct CityCameraTimeline {
+    const void* source = nullptr;
+    size_t next = 0;
+    bool followed = false;
+    void advance(CityCameraWorld& world, const CityCameraScene& scene, const void* timeline,
+                 const std::vector<CityCameraMove>& moves, std::optional<uint32_t> followMs,
+                 uint32_t followTransitionMs, double nowMs);
+    // Marks the CamSets before `fromMs` as already executed by another script runner.
+    void prime(const void* timeline, const std::vector<CityCameraMove>& moves, double fromMs);
+};
+
+// The Vulkan view-projection of the camera node: eye node.position, target node.target, up
+// node.up (with OnRegisterSceneNode's +0.5 X adjustment), node.fov/near/far.
+CityCameraMatrix cityCameraMatrix(const RetailCameraNode& node, float aspect, CityBounds* spawnQuery = nullptr);
 void poseCityVehicle(const CityActor& actor, const CityVehiclePose& vehicle,
                      const std::vector<CityVertex>& source, const std::vector<CityWheelRange>& wheels,
                      const std::vector<CityVehicleMorphRange>& morphs, CityVertex* target,

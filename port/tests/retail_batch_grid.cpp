@@ -194,6 +194,15 @@ std::vector<Camera> cameras(const CityAssets& city) {
                 o.camera.farValue == word(0x460ca000),
             "opening camera uses the original CameraManager projection values");
     out.push_back(o);
+    // OG-148: the production camera is the original CameraManager. The first frame drawn from a
+    // SceneCamera is the startup's CamSet SceneCamera_C2M0_08 (0 ms) then SceneCamera_C2M0_07
+    // (20000 ms) in one frame, followed by CameraManager::update(250): the node is 0.0125 of the
+    // way from shot 08 to shot 07 (the smoke test's 250 ms frames). vulkan.cpp checks these words.
+    Camera s{"opening148", {}};
+    s.camera.position = {word(0xc745e356), word(0xc6ff72d3), word(0x447add9a)};
+    s.camera.target = {word(0xc74c5463), word(0xc70b9d70), word(0x4460d266)};
+    s.camera.aspect = word(0x3fc00000);
+    out.push_back(s);
     return out;
 }
 
@@ -388,7 +397,7 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
         out << "]},\"cameras\":[";
     }
     const auto list = cameras(city);
-    require(list.size() == 38, "37 OG-118 cameras and the OG-138 opening camera");
+    require(list.size() == 39, "37 OG-118 cameras, the OG-138 opening camera and the OG-148 opening camera");
     std::uint32_t checked = 0, registered = 0, draws = 0, culled = 0;
     std::uint64_t drawnIndices = 0;
     for (size_t k = 0; k < list.size(); ++k) {

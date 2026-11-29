@@ -2,9 +2,11 @@
 // one its original load-step-4 traversal produced (port/build/reviews/OG-144/og144_compile.py),
 // then reran port/build/reviews/OG-144/og137_oracle.py: the oracle reproduced every compared
 // batch/segment/cell and per-camera result, so these digests of the native results equal the
-// original's. The 38th camera is the production opening camera.
+// original's. The 38th camera is the OG-138 production opening camera. OG-148 added the 39th
+// (the first frame of the original CameraManager's opening SceneCamera) and reran og137_oracle.py
+// over all 39 cameras (port/build/reviews/OG-148/oracle).
 const std::uint64_t originalConstructionFixture = 0x50b4abcaf69d36dcull;
-const std::array<std::uint64_t, 38> originalFrameFixtures{
+const std::array<std::uint64_t, 39> originalFrameFixtures{
     0x7daaafa2ea92a62ull, 0xb2f1e346eee24871ull, 0x28cc83186d22b208ull,
     0x1b0ee5503025ecc8ull, 0x1d96f3bbe91bcf70ull, 0xb56c1232035bc179ull,
     0x946cbc275a6620d8ull, 0xbd07fc41a9cce41aull, 0xb3010e7f69d2e59aull,
@@ -17,5 +19,5 @@ const std::array<std::uint64_t, 38> originalFrameFixtures{
     0x506616f4d7a06673ull, 0xf685df220ce0b527ull, 0x399b59587bb7ad74ull,
     0xd05b08bffe931211ull, 0x179a57750d986ecaull, 0xf78c1e6f67e46090ull,
     0x60d258d873713f61ull, 0x94ae18843505e3b2ull, 0xfcc4f86f702a12a3ull,
-    0x4bfb5867c28b21f2ull, 0x51cf5fe1673f877full,
+    0x4bfb5867c28b21f2ull, 0x51cf5fe1673f877full, 0x51cf5fe1673f877full,
 };

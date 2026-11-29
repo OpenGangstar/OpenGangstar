@@ -18,27 +18,27 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-148",
-      "status": "IN_PROGRESS",
-      "baseline": "12b68b6"
-    },
-    {
-      "slot": 2,
-      "assignment": "OG-138",
-      "status": "IN_PROGRESS",
-      "baseline": "6824c46"
-    },
-    {
-      "slot": 3,
-      "assignment": "OG-142",
-      "status": "IN_PROGRESS",
-      "baseline": "8863de3"
-    },
-    {
-      "slot": 4,
       "assignment": "OG-131",
       "status": "IN_PROGRESS",
       "baseline": "5108e02"
+    },
+    {
+      "slot": 2,
+      "assignment": "OG-132",
+      "status": "IN_PROGRESS",
+      "baseline": "d872daf"
+    },
+    {
+      "slot": 3,
+      "assignment": "OG-145",
+      "status": "IN_PROGRESS",
+      "baseline": "5108e02"
+    },
+    {
+      "slot": 4,
+      "assignment": "OG-149",
+      "status": "IN_PROGRESS",
+      "baseline": "pending"
     }
   ],
   "unavailable_worker": null,
@@ -5974,7 +5974,13 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-148/OG-148-full.patch (base 69c8d74)",
+        "review": "Orchestrator 2026-11-30: compare_frame_116 inspected (follow camera higher, looking down at ground+180); clean apply on d872daf; root Release+Debug 98/98, 0 warnings/errors; city_collision retail pass; smoke exit0, only diff the opening camera words; draw list still matches original oracle (fixture 39 opening148 re-verified via oracles, digest 0x51cf5fe1673f877f).",
+        "eliminated": "All 10 CAMERA.md deviations via RetailCameraManager.",
+        "limitations": "Tap targeting (no release point / candidate list); FPS mode 4 host throws; updateUpVector no caller; goBehind throws unbound; mission-script VM camera calls and rewind bits 512/1024 unbound outside startup; root height from production clips; shake timer from production explosion event; camera-local random stream; city_assets vehicle camera min-distance clamp; onCameraEnter radio counted only."
+      }
     },
     {
       "id": "OG-149",
@@ -5992,11 +5998,9 @@
         "OG-127",
         "OG-148"
       ],
-      "blockers": [
-        "city_view.* held by OG-148; SampleAndSave by OG-127."
-      ],
-      "baseline": null,
-      "status": "BLOCKED"
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

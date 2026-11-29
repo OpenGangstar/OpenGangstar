@@ -939,6 +939,15 @@ struct CityRender {
     bool fireSoundActive = false;
     std::chrono::steady_clock::time_point lastTick;
     CityPlayback playback;
+    // OG-148: the world's CameraManager (CAMERA.md). cityCameraLoad runs once the world exists;
+    // stepCityCamera performs each frame's CameraManager::update before updateVisibility.
+    CityCameraWorld camera;
+    CityCameraTimeline openingCameraTimeline, sceneCameraTimeline;
+    bool cameraLoaded = false;
+    bool cameraUpdating = false;     // set by the first gameplay-loop frame (GS3DStuff::update)
+    double cameraElapsedMs = 0;      // the frame's elapsed time, consumed by the next update
+    std::vector<CityScriptCamera> startupCameraCommands;  // the last startup frame's VM commands
+    bool cameraDragHeld = false;     // a drag touch is down (cityCameraTouch since the release)
     std::vector<VkImageView> colorViews;
     std::vector<VkFramebuffer> frames;
     CityFrameProbe probe;
@@ -3401,6 +3410,8 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
 // sounds, camera transitions and seating these callees perform in the original, so their
 // presentation calls change nothing here; each method names the production field it reads or
 // writes, or the native owner of its effect (SCRIPT_VM.md, "PlayerTest +372").
+CityCameraScene cityCameraScene(CityRender& city);
+
 class CityPlayerCarHost final : public RetailPlayerHost {
 public:
     explicit CityPlayerCarHost(CityRender& owner) : city(owner) {}
@@ -3433,18 +3444,34 @@ public:
     void playerDrives(const std::optional<std::string>&) override {} // no native RetailScriptManager vehicle-name banner
     void lockControls() override {}   // CityPlayback::drive ignores input while doorAction plays
     void unlockControls() override {}
-    void enterCar(bool) override
+    void enterCar(bool changeCamera) override
     {
-        // CControlManager::enterCar calls PlayerTest::startDriving; its HUD/camera switch is the
-        // camera transition drive() started at the press.
+        // CControlManager::enterCar: PlayerTest::startDriving, then (OG-148) the CameraManager
+        // switch enterMode(2, vehicle, 0.1, 0).
         city.scriptPlayerCar.startDriving(*this);
+        if (changeCamera && city.playback.vehicle)
+            cityCameraEnterMode(city.camera, cityCameraScene(city), 2, CityCameraWorld::vehicle, 0.1f, 0);
     }
-    void exitCar(bool) override {}               // the 0.3 s camera transition drive() starts
+    void exitCar(bool restoreCamera) override
+    {
+        // CControlManager::exitCar: restoreWalkingCamera = enterMode(0, player, 0.3, 0) (OG-148).
+        if (restoreCamera)
+            cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
+    }
     void switchHudWeapon() override {}           // the native HUD shows no weapon while driving
-    void cameraFollowPlayer() override {}        // followCamera after the door animation
-    void cameraGoBehind(const std::string&) override {}
-    void cameraGoToSide(bool) override {}
-    void setTouchScreenInputs(bool) override {}
+    // OG-148: the PlayerTest CameraManager calls on the world's manager.
+    void cameraFollowPlayer() override
+    {
+        cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.0f, 1);
+    }
+    void cameraGoBehind(const std::string& object) override
+    {
+        // goBehind(+368): the checkpoint object the script stored. The production camera host
+        // has no LevelObject identity for script objects (CAMERA.md, unbound).
+        throw RetailScriptError("unbound host: CameraManager::goBehind (" + object + ", no camera object)");
+    }
+    void cameraGoToSide(bool left) override { cityCameraGoToSide(city.camera, cityCameraScene(city), left); }
+    void setTouchScreenInputs(bool enabled) override { city.camera.manager.setTouchScreenInputs(enabled); }
     void raisePlayerEvent(int32_t) override {}   // no native EvPlayer receiver exists
     void playSound(int32_t sound, bool loop) override
     {
@@ -3481,7 +3508,15 @@ public:
     void alignRotationToSceneUp() override {}
     void rotateSceneToVehicle(const std::string&) override {}
     void copyVehiclePhysicInfo(const std::string&) override {}
-    void setTarget(bool) override {}     // the native lock target is cleared by the fight sites
+    void setTarget(bool changeCamera) override
+    {
+        // PlayerTest::_SetTarget(0, changeCamera). The native lock target is cleared by the fight
+        // sites; the camera part (OG-148) returns to follow in mode 1, or with changeCamera when
+        // flags240 & 0xfe is clear: enterMode(0, player, 0.3, 0).
+        auto& manager = city.camera.manager;
+        if (manager.mode == 1 || (changeCamera && !(city.scriptPlayerCar.flags240 & 0xfeu)))
+            cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.3f, 0);
+    }
     int32_t ambientSound() override { return 101; } // PlayerTest::getAmbientSound: context 0 (every script site passes 0)
     void showWeapon(bool) override {}
     bool weaponUsableFromVehicle() override { return true; } // switchHudWeapon above changes nothing natively
@@ -3683,6 +3718,8 @@ void activateReturnToLc(CityRender& city)
     script.unlock(0, 0, 0);
 }
 
+void placeCityFollowCamera(CityRender& city);
+
 void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoint)
 {
     const auto& opening = city.opening;
@@ -3755,9 +3792,10 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     });
     const float yaw = player == placements.rend() ? 0 : player->rotationDegrees[2];
     playback.player = CityPlayerPose{*checkpoint.position, yaw};
-    playback.player->followCameraYaw = yaw;
     playback.player->groundTriangle = ground->triangle;
     playback.player->position[2] = ground->height;
+    // OG-148: a checkpoint load is a world load: enterMode(0, player, 0, 0) (FollowCamera::init).
+    placeCityFollowCamera(city);
     playback.playerCash = *checkpoint.cash;
     playback.playerArmor = *checkpoint.armor[0];
     playback.openingMissionsPaid[0] = true;
@@ -3884,7 +3922,6 @@ void activatePostLcDrive(CityRender& city)
             return cue.visible && cue.actor == "Player";
         }); player != placements.rend()) {
         playback.player = CityPlayerPose{player->position, player->rotationDegrees[2]};
-        playback.player->followCameraYaw = player->rotationDegrees[2];
         if (const auto ground = city.terrain.groundContact(player->position)) {
             playback.player->position[2] = ground->height;
             playback.player->groundTriangle = ground->triangle;
@@ -3895,12 +3932,12 @@ void activatePostLcDrive(CityRender& city)
     playback.nextMissionVehicleAcquired = false;
     playback.postLcVehicleActive = true;
     playback.scriptedVehicleExit = false;
-    playback.cameraTransition.reset();
-    playback.cameraShake = {};
-    playback.lastCameraTapMs.reset();
+    playback.cameraShakeTimer = 0;
     playback.missionConditions.clear();
     if (!playback.spawnVehicle(actor, city.terrain, vehicle->position, vehicle->rotationDegrees[2]))
         throw std::runtime_error("No walkable ground under the retail script 25 Hummer.");
+    // OG-148: the production re-stages the player on foot outside a script camera command.
+    placeCityFollowCamera(city);
     city.hummerRouteMarker.reset();
     city.postLcIntroFinished = true;
     city.postLcAmbushFinished = false;
@@ -3929,7 +3966,6 @@ void activateNextMissionVehicle(CityRender& city)
             [](const auto& cue) { return cue.actor == "Player" && cue.visible; });
         if (placement != placements.rend()) {
             playback.player = CityPlayerPose{placement->position, placement->rotationDegrees[2]};
-            playback.player->followCameraYaw = placement->rotationDegrees[2];
             if (const auto ground = city.terrain.groundContact(placement->position)) {
                 playback.player->position[2] = ground->height;
                 playback.player->groundTriangle = ground->triangle;
@@ -3937,11 +3973,11 @@ void activateNextMissionVehicle(CityRender& city)
         }
     }
     playback.vehicle.reset();
-    playback.cameraTransition.reset();
-    playback.cameraShake = {};
-    playback.lastCameraTapMs.reset();
+    playback.cameraShakeTimer = 0;
     playback.scriptedVehicleExit = false;
     playback.missionConditions.clear();
+    // OG-148: the production re-stages the player on foot outside a script camera command.
+    placeCityFollowCamera(city);
     for (auto& effect : city.vehicleEffects) effect.simulation = {};
     if (city.radio) city.radio->stop();
     playback.nextMissionVehicleActive = true;
@@ -4304,8 +4340,12 @@ void writeCityFrameDump(CityRender& city, VkExtent2D size)
 // with the original CBatchGridSceneNode::OnRegisterSceneNode/render execution
 // (port/build/reviews/OG-138, og137_oracle.py). A frame digest does not depend on
 // earlier frames as long as the tick changes.
-constexpr std::array<uint32_t, 10> openingCameraBits{0xc7464100, 0xc6ff9000, 0x447a8000, 0xc74cd900, 0xc70ba300,
-                                                  0x44600000, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
+// OG-148: with the original CameraManager the first frame drawn from a SceneCamera is the
+// startup's CamSet SceneCamera_C2M0_08 (0 ms) and SceneCamera_C2M0_07 (20000 ms) in one frame,
+// then CameraManager::update(250): 0.0125 of the way from shot 08 to shot 07 (fixture
+// `opening148`, rerun through og137_oracle.py and the frustum oracle, OG-148).
+constexpr std::array<uint32_t, 10> openingCameraBits{0xc745e356, 0xc6ff72d3, 0x447add9a, 0xc74c5463, 0xc70b9d70,
+                                                  0x4460d266, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
 constexpr uint64_t openingDrawListDigest = 0x51cf5fe1673f877full; // OG-144 compile stream (BATCH_GRID.md)
 
 // OG-144: the SMaterial words SMaterial::operator< compares for a production surface
@@ -4376,6 +4416,86 @@ std::string cityFrameTimingSummary(const CityRender& city)
         "; GPU render pass " + summary(city.probe.gpuMs);
 }
 
+// OG-148: the production state the world's CameraManager host reads.
+CityCameraScene cityCameraScene(CityRender& city)
+{
+    return {city.opening, city.terrain, city.playback, city.payphoneTargetLocked};
+}
+
+// GS3DStuff::load's camera steps (CameraManager::getInstance, setFarValue(9000), enterMode(0,
+// player, 0, 0), setTouchScreenInputs(!isInCinematic)) once the world's poses exist.
+void loadCityCamera(CityRender& city)
+{
+    city.camera = CityCameraWorld{};
+    city.openingCameraTimeline = {};
+    city.sceneCameraTimeline = {};
+    city.cameraUpdating = false;
+    city.cameraElapsedMs = 0;
+    city.cameraDragHeld = false;
+    city.startupCameraCommands.clear();
+    const bool inCinematic = city.startup.has_value();
+    cityCameraLoad(city.camera, cityCameraScene(city), inCinematic);
+    city.cameraLoaded = true;
+}
+
+// A production re-placement of the player outside a script (checkpoint restore, mission
+// re-staging): FollowCamera::init behind the new pose, as world load's enterMode(0, player, 0, 0).
+void placeCityFollowCamera(CityRender& city)
+{
+    if (!city.cameraLoaded) return;
+    cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.0f, 0);
+}
+
+// One CameraManager frame: the ScriptManager::update camera commands that preceded it this frame
+// (the startup Script VM's CamSet/CamDefault, or the decoded CamSet/CamDefault timeline of the
+// production cinematic in progress), PlayerTest::_SetTarget's camera switch, then
+// CameraManager::update(elapsed ms).
+void stepCityCamera(CityRender& city)
+{
+    if (!city.cameraLoaded || !city.cameraUpdating) return;
+    auto& world = city.camera;
+    const auto scene = cityCameraScene(city);
+    const auto elapsed = std::exchange(city.cameraElapsedMs, 0.);
+    const auto& opening = city.opening;
+    auto commands = std::exchange(city.startupCameraCommands, {});
+    if (city.startup)
+        for (auto& command : city.startup->takeCameraCommands()) commands.push_back(std::move(command));
+    for (const auto& command : commands) {
+        if (command.scene)
+            cityCameraSceneShot(world, scene, opening.namedCameras.at(*command.scene), command.transitionMs);
+        else
+            cityCameraDefault(world, scene, command.transitionMs);
+    }
+    if (city.startup) {
+        // The decoded opening timeline repeats the startup's own CamSets before the handoff
+        // (the VM above executed them); script 17's visual track starts at handoffMs.
+        city.openingCameraTimeline.prime(&opening.cameras, opening.cameras, opening.handoffMs);
+    } else {
+        const auto payphoneMs = city.payphoneCinematic ? std::optional{city.payphoneCinematic->elapsedMs()} : std::nullopt;
+        const auto missionMs = city.postFightCinematic ? std::optional{city.postFightCinematic->elapsedMs()} : std::nullopt;
+        const auto* missionScene = city.activeMissionCinematic;
+        const auto sceneMs = missionMs ? missionMs : payphoneMs;
+        const auto* shots = missionScene ? &missionScene->cameras
+            : opening.payphone && payphoneMs ? &opening.payphone->cinematicCameras : nullptr;
+        if (sceneMs && shots) {
+            city.sceneCameraTimeline.advance(world, scene, shots, *shots,
+                                             missionScene ? missionScene->followCameraMs : std::nullopt,
+                                             missionScene ? missionScene->followCameraTransitionMs : 0, *sceneMs);
+        } else {
+            city.sceneCameraTimeline.source = nullptr;
+            city.openingCameraTimeline.advance(world, scene, &opening.cameras, opening.cameras,
+                                               opening.followCameraMs, opening.followCameraBlendMs,
+                                               city.playback.elapsedMs);
+            // A production cinematic whose decoded timeline has no CamDefault (the payphone
+            // call, scenes without followCameraMs) ended while its SceneCamera still holds the
+            // view: the script's own CamDefault is not decoded, so it returns at 0 ms.
+            if (world.manager.mode == 3 && city.openingCameraTimeline.followed) cityCameraDefault(world, scene, 0);
+        }
+    }
+    cityCameraTrackTarget(world, scene, city.scriptPlayerCar.flags240);
+    cityCameraUpdate(world, scene, elapsed);
+}
+
 bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr, uint32_t spawnElapsedMs = 0)
 {
     auto& vk = city.context;
@@ -4404,26 +4524,29 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             player = &*debriefPlayer;
         }
     }
-    std::array<float, 3> cameraEye;
     const bool updateSpawns = spawnElapsedMs && city.spawnScheduler && player && city.payphoneGameplayMs &&
         !city.payphoneRevealMs && !payphoneMs && !postFightMs && !city.playback.missionFailure;
-    CityCameraPose cameraPose;
+    // OG-148: CameraManager::update in GS3DStuff::update order (after the frame's player,
+    // vehicle and script updates), then everything reads the camera node only.
+    stepCityCamera(city);
+    const auto& cameraNode = city.camera.manager.node;
+    const std::array<float, 3> cameraEye = cameraNode.position;  // absolute position (no parent)
+    const CityCameraPose cameraPose{cameraNode.position, cameraNode.target};
     CityBounds spawnQuery;
     const auto aspect = float(size.width) / size.height;
-    const auto camera = cityCameraMatrix(city.opening, aspect, elapsedMs, player, vehicle,
-                                         city.playback.cameraTransition, city.playback.cameraShake.offset,
-                                         city.startup ? &*city.startup : nullptr, &cameraEye,
-                                         payphoneMs, postFightMs, missionScene,
-                                         &cameraPose, updateSpawns ? &spawnQuery : nullptr);
+    const auto camera = cityCameraMatrix(cameraNode, aspect, updateSpawns ? &spawnQuery : nullptr);
     if (updateSpawns) updateCitySpawns(city, cameraPose, spawnQuery, *player, vehicle, spawnElapsedMs);
     // OG-138: the original frame. updateVisibility and the batch grid see the CameraManager
-    // camera: position/target from this frame's pose, up (0,0,1), near 50, far 9000, FOV 50
-    // degrees (retail_visibility.h) and the device aspect.
+    // camera node: position, target, up, FOV, near and far (OG-148) and the device aspect.
     const CityStaticBatches::Frame* staticFrame = nullptr;
     if (city.staticBatches) {
         RetailVisibilityCamera retailCamera;
-        retailCamera.position = cameraPose.eye;
-        retailCamera.target = cameraPose.target;
+        retailCamera.position = cameraNode.position;
+        retailCamera.target = cameraNode.target;
+        retailCamera.up = cameraNode.up;
+        retailCamera.fovRadians = cameraNode.fov;
+        retailCamera.nearValue = cameraNode.nearValue;
+        retailCamera.farValue = cameraNode.farValue;
         retailCamera.aspect = aspect;
         // os::Timer::TickCount: milliseconds, strictly increasing between frames.
         const auto now = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -4448,7 +4571,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             retailCamera.fovRadians, retailCamera.nearValue, retailCamera.farValue};
         std::memcpy(record.cameraBits.data(), words.data(), sizeof words);
         city.lastStaticFrame = record;
-        if (!city.firstStaticFrame) city.firstStaticFrame = record;
+        // OG-148: the opening fixture frame is the first one drawn from a SceneCamera (the
+        // startup's first CamSet); the load frame precedes the first GS3DStuff::update.
+        if (!city.firstStaticFrame && city.camera.updates && city.camera.manager.mode == 3)
+            city.firstStaticFrame = record;
     }
     const bool failed = city.playback.missionFailure.has_value();
     const bool showMinimap = city.minimapWidth && player && !city.playback.activeDialogue && !failed &&
@@ -5770,6 +5896,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto delta = openingSmokeTest ? milliseconds :
                 std::chrono::duration<double, std::milli>(now - cityRender->lastTick).count();
             cityRender->lastTick = now;
+            // OG-148: one GS3DStuff::update; its CameraManager::update runs in this frame's
+            // presentCity, after the player, vehicle and script updates below.
+            cityRender->cameraUpdating = true;
+            cityRender->cameraElapsedMs += delta;
             const bool pressed = touch->takePress() || scriptedPress;
             bool skip = touch->takeCutsceneSkip();
             const bool interact = touch->takeVehiclePress();
@@ -5949,6 +6079,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Opening script selected a different mission title.");
                         beginMissionTitle(*cityRender);
                     }
+                    // OG-148: the handoff frame's camera commands still reach CameraManager.
+                    cityRender->startupCameraCommands = cityRender->startup->takeCameraCommands();
                     cityRender->startup.reset();
                     touch->stopMenuPointer();
                 }
@@ -6079,7 +6211,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (const auto* placement = cityPayphonePlacement(route, "Player", route.cinematicDurationMs);
                     placement && placement->visible) {
                     playback.player = CityPlayerPose{placement->position, placement->rotationDegrees[2]};
-                    playback.player->followCameraYaw = placement->rotationDegrees[2];
                     if (const auto ground = cityRender->terrain.groundContact(placement->position)) {
                         playback.player->position[2] = ground->height;
                         playback.player->groundTriangle = ground->triangle;
@@ -6163,7 +6294,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // The script places the player outside the car while the screen is black.
                         playback.vehicle->occupied = false;
                         playback.vehicle->doorAction.reset();
-                        playback.cameraTransition.reset();
                     } else {
                         playback.scriptedVehicleExit = true;
                     }
@@ -6200,7 +6330,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.missionConditions.clear();
                     if (pendingScript19Closing) {
                         playback.vehicle.reset();
-                        playback.cameraTransition.reset();
                         playback.postLcVehicleActive = false;
                     }
                     if (cityRender->activeMissionCinematic == &route.cooperNextArrival && playback.vehicle) {
@@ -6248,7 +6377,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         lincoln.yaw = staged->yaw;
                         lincoln.speed = 0;
                         lincoln.groundTriangle = staged->groundTriangle;
-                        playback.cameraTransition.reset();
                     }
                     if (cityRender->activeMissionCinematic == &route.script33Intro ||
                         cityRender->activeMissionCinematic == &route.script36Intro) {
@@ -6284,10 +6412,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (handoff.nextCheckpoint && &scene == &handoff.nextCheckpoint->vanClosing) {
                             const auto vehicle = *playback.vehicle;
                             playback.player = CityPlayerPose{vehicle.position, vehicle.yaw};
-                            playback.player->followCameraYaw = vehicle.yaw;
                             playback.player->groundTriangle = vehicle.groundTriangle;
                             playback.vehicle.reset();
-                            playback.cameraTransition.reset();
                             playback.postLcVehicleActive = false;
                         } else cityRender->hummerRemovalPending = true;
                     }
@@ -6326,8 +6452,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (placement != scene.placements.end() && cinematicPlayback.elapsedMs() >= placement->timeMs) {
                         playback.vehicle->occupied = false;
                         playback.vehicle->doorAction.reset();
-                        playback.vehicle->camera.reset();
-                        playback.cameraTransition.reset();
                         playback.player = CityPlayerPose{placement->position, placement->rotationDegrees[2]};
                     }
                 }
@@ -6351,7 +6475,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.vehicle->speed = 0;
                         playback.vehicle->seatedMs = 0;
                         playback.vehicle->doorAction.reset();
-                        playback.cameraTransition.reset();
                     }
                 }
                 const auto restoreAt = scene.followCameraMs.value_or(scene.durationMs);
@@ -6361,7 +6484,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto* motion = cityCinematicMotion(scene, cue.actor, restoreAt);
                         const auto position = motion ? cityCinematicTravelPosition(motion->travel, restoreAt) : cue.position;
                         playback.player = CityPlayerPose{position, cue.rotationDegrees[2]};
-                        playback.player->followCameraYaw = cue.rotationDegrees[2];
                         if (const auto ground = cityRender->terrain.groundContact(position)) {
                             playback.player->position[2] = ground->height;
                             playback.player->groundTriangle = ground->triangle;
@@ -6600,7 +6722,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.locoOpponents.clear();
                         playback.locoLockTarget.reset();
                         playback.vehicle.reset();
-                        playback.cameraTransition.reset();
                         playback.postLcVehicleActive = false;
                         if (route.script36UnlockedScript == windowsPostScript36CheckpointScript) {
                             cityRender->nextMissionMarker = cityRender->payphoneGameplayMs.value_or(0);
@@ -6803,7 +6924,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.nextMissionVehicleActive = true;
                         playback.postLcVehicleActive = true;
                         playback.nextMissionVehicleAcquired = true;
-                        playback.cameraTransition.reset();
+                        // OG-148: the production seats the player outside a script command.
+                        cityCameraEnterMode(cityRender->camera, cityCameraScene(*cityRender), 2,
+                                            CityCameraWorld::vehicle, 0.0f, 0);
                         playback.locoOpponents.clear();
                         playback.locoLockTarget.reset();
                         playback.missionConditions.clear();
@@ -6903,7 +7026,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!scriptedArrival && !cityRender->hummerTutorialVisible && !occupied &&
                     playback.playerHealth > 0 && !playback.playerPunchMs &&
                     !(playback.vehicle && playback.vehicle->doorAction))
-                    playback.walk(cityRender->opening, cityRender->terrain, input, delta);
+                    playback.walk(cityRender->opening, cityRender->terrain, input, delta,
+                                  cityCameraMoveForward(cityRender->camera, cityCameraScene(*cityRender)));
                 const auto* shopEntrance = cityRender->weaponShopUnlocked
                     ? &*cityRender->opening.payphone->postFight.nextCheckpoint->weaponShopEntranceMarker
                     : nullptr;
@@ -7321,10 +7445,45 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto& actor = cityRender->opening.actors.at(*cityRender->opening.vehicleActor);
                     updateCityVehicleSuspension(actor, *playback.vehicle, cityRender->wheels, cityRender->terrain, delta);
                 }
-                playback.orbitCamera(cityRender->opening, cameraDrag, delta);
-                for (const auto tap : cameraTaps)
-                    playback.releaseCameraTap(cityRender->opening, tap);
-                if (recenterCamera) playback.recenterVehicleCamera(cityRender->opening);
+                // OG-148: the default touch receiver's CameraManager::processTouch/
+                // processTouchRelease. The Windows camera input (right-button drag in 480x320
+                // units, or the right stick) reports one summed displacement per frame: a frame
+                // with movement is one touch event with id 0, the first still frame after it the
+                // release. Taps arrive as release times; each is a zero-displacement touch and
+                // its release at that time. Gamepad right-stick click performs the double-tap
+                // action. The manager decides tap/double tap/drag with the original's thresholds.
+                {
+                    auto& world = cityRender->camera;
+                    const auto scene = cityCameraScene(*cityRender);
+                    const bool cameraCinematic = cinematic || postFight;
+                    const auto flags240 = cityRender->scriptPlayerCar.flags240;
+                    const auto now = static_cast<uint32_t>(GetTickCount64());
+                    // PlayerTest::_SetTarget(0, true) also drops the payphone pursuer lock.
+                    const auto clearedTarget = [&](bool wasVehicle) {
+                        if (!wasVehicle) cityRender->payphoneTargetLocked = false;
+                    };
+                    const auto release = [&](uint32_t time) {
+                        const bool wasVehicle = world.manager.mode == 2;
+                        if (cityCameraRelease(world, scene, time, false, cameraCinematic, flags240) ==
+                            RetailCameraReleaseAction::doubleTap)
+                            clearedTarget(wasVehicle);
+                    };
+                    if (cameraDrag != std::array<float, 2>{}) {
+                        cityCameraTouch(world, cameraDrag, now, false, cameraCinematic);
+                        cityRender->cameraDragHeld = true;
+                    } else if (std::exchange(cityRender->cameraDragHeld, false)) {
+                        release(now);
+                    }
+                    for (const auto tap : cameraTaps) {
+                        cityCameraTouch(world, {}, static_cast<uint32_t>(tap), false, cameraCinematic);
+                        release(static_cast<uint32_t>(tap));
+                    }
+                    if (recenterCamera && !cameraCinematic && world.manager.touchScreenInputs) {
+                        const bool wasVehicle = world.manager.mode == 2;
+                        cityCameraDoubleTap(world, scene, flags240);
+                        clearedTarget(wasVehicle);
+                    }
+                }
                 if (cityRender->audio && (doorSounds.closed || doorSounds.opening)) {
                     try {
                         if (doorSounds.closed) cityRender->audio->play(CityDoorSounds::closeId, false);
@@ -8152,6 +8311,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                               << error.what() << '\n' << std::flush;
                 }
                 if (cityRender) {
+                    loadCityCamera(*cityRender);
                     presentCity(*cityRender, info.imageExtent);
                     cityRender->lastTick = std::chrono::steady_clock::now();
                     std::cout << "Presented " << cityRender->indexCount / 3
@@ -9972,7 +10132,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Opening smoke test did not update all four wheel suspensions.");
                 const auto cameraYaw = car.rotationDegrees[2];
                 playback.player = CityPlayerPose{car.position, cameraYaw};
-                playback.player->followCameraYaw = cameraYaw;
+                // OG-148: the fixture places the player in place of a script; the opening
+                // timeline's CamDefault has passed, so FollowCamera::init places the camera.
+                placeCityFollowCamera(render);
                 const auto activation = opening.checkpoint->nextTutorial.startMs;
                 if (presentCity(render, info.imageExtent))
                     throw std::runtime_error("Vehicle objective was drawn before activation.");

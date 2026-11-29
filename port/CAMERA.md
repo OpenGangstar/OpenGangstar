@@ -3,9 +3,10 @@
 `retail_camera.h/.cpp` ports the original `CameraManager` and its cameras as a
 renderer-independent component. `tests/retail_camera.cpp` replays fixtures from
 an execution of the original code and compares the results bit for bit.
-Production does not use the component yet: `city_view` and `vulkan.cpp` keep
-their own camera. This file sets out the contract for wiring it in (below) and
-lists where the production camera differs from the original.
+Since OG-148 the production camera is this component: one `RetailCameraManager`
+per loaded world drives rendering, visibility and the player movement basis
+(see "Production integration (OG-148)"). This file sets out the contract, how
+production meets it, and what remains unbound.
 
 ## Original structure
 
@@ -321,101 +322,203 @@ These are the rules for replacing the production camera in `city_view` and
 
    The port also requires `enterMode(4)` with a player, as the original does.
 
-## Production camera deviations
+## Production integration (OG-148)
 
-These are the differences from the original in the current `city_view.cpp` and
-`vulkan.cpp`. They are the reason to integrate the component.
+`city_view` owns the production host and `vulkan.cpp` owns the frame and the
+callers.
 
-1. **On-foot follow pose.**
-   - Production `followCamera` places the eye rigidly at
-     `target + (−d·sin yaw, d·cos yaw, h)`, from `followCameraYaw`, d = 450 and
-     h = 150, and targets the player's position.
-   - The original look-at is 180 above the ground, not the player position.
-     The eye height above the ground is kept from `init`. The eye only
-     translates with the player along the Character's `cameraOffset` at
-     exactly 450 horizontally. Its direction changes only through `init`,
-     `goBehind`, drag and resync.
-2. **Drag units and limits.**
-   - Production `orbitCamera` treats `((dx/480)·60)·s` as **degrees**. The
-     original applies the same rate as **radians** through `fromAngleAxis`, a
-     factor of 57.3.
-   - Production sums the drag of the frame. The original uses the last touch
-     event's displacement.
-   - Production limits the pitch with `(polar ≥ 45 || Δ > 0) &&
-     (polar ≤ 40 || Δ < 0)`. The original polar angle from +Z must stay in
-     **[45°, 80°]**: `(p ≥ 45 || step > 0) && (p ≤ 80 || step < 0)`.
-   - Production lets the vehicle camera pitch (it changes `eyeHeight`). The
-     original vehicle `updatePosition` only yaws.
-   - Production never rewrites the Character camera offset after a drag. The
-     original does, on every drag frame and on the release frame.
-3. **Vehicle camera.**
-   - Production `CityVehiclePose::updateCamera` uses `|speed|·0.036` km/h.
-     The original uses `Vehicle::GetSpeed` (vt+0x58) directly.
-   - Production measures the alignment from `rear·forward`. The original uses
-     the dot between the camera facing `(0,0,1) × (vehicle − eye)` and the
-     +0x50 axis, and takes the orbit sign from the +0x44 axis.
-   - Production gates the orbit on the sign of the speed. The original gates
-     it on `getVelDirec` 1 or 3.
-   - Production applies `radians` to a turn already in degrees for its own
-     rotation. The original `rotateXYBy` takes degrees.
-   - The asset parser's mapping is unverified against `Vehicle::Load`:
-     word152 setback (side), word100 eye height, word144 target height,
-     word140 target forward, word164 minimum. Production also clamps the
-     minimum to [1, setback] and converts the words to float; the original
-     keeps the +0x3a4..+0x3b4 ints and has no clamp.
-4. **Transitions.**
-   - Production `CityCameraTransition` blends on double milliseconds of
-     playback time towards a live, moving `followCamera()` pose. The original
-     AnimatableType accumulates `progress += elapsed/duration` in float
-     seconds, towards the frozen `init` pose of the new camera. The camera
-     does not update until the transition ends, and a 0 s transition still
-     costs one frame.
-   - Production durations are 100 and 300 ms, which matches
-     `enterCar`/`exitCar`. The original then calls `enter()`
-     (`Vehicle::onCameraEnter`) once the transition ends. Production has no
-     equivalent.
-5. **Re-entering follow.** Every original `enterMode(0)` re-runs
-   `FollowCamera::init`:
-   - the eye goes 450 behind (or, with flags 1, in front of) `GetFront()`;
-   - the eye goes to `owner.Z + 150`;
-   - the look-at goes to the physics ground + 180;
-   - `cameraOffset` is rewritten.
+- **Ownership.** `CityRender::camera` is one `CityCameraWorld` per loaded
+  world: the `RetailCameraManager`, the camera's `RetailRandom48`, the lock
+  target identities and the listener arguments. `CityPlayback` holds the two
+  original fields the cameras share with gameplay:
+  - `playerCameraOffset`, the Character camera offset. It starts at (0,1,0),
+    as `PlayerTest::ResetPlayerTest` sets it;
+  - `cameraShakeTimer`, `Explosion::s_cameraShakeTimer`.
+- **Load.** `loadCityCamera` runs when the world exists, before the load
+  frame is presented:
+  - `setFarValue(9000)`;
+  - `enterMode(0, player, 0, 0)`;
+  - `setTouchScreenInputs(!inCinematic)`.
 
-   Production keeps or sets `followCameraYaw` from the player or car yaw
-   instead. These are the checkpoint loads, vehicle exit and mission
-   CamDefault (`restoredFollow` blending into `followCamera(...)`).
-6. **Shake.** Production multiplies `(remaining/1000)·step` with its own
-   camera-local lrand48 stream. The original computes
-   `(100·t/1000)·((lrand48 % 100)/100)`: different float rounding, from the
-   global `lrand48` sequence shared with the rest of the game. Production also
-   decrements the timer by the raw delta. The original adds `elapsed·−1000`,
-   and does not advance the timer in release-only frames. The original applies
-   the shake in every mode except scene; production applies it only to the
-   follow pose. Explosion sets 1000 in both.
-7. **FOV and up vector.**
-   - Production always uses the fixed FOV of 50° and up (0,0,1).
-   - The original FPS camera zooms between 6° and 50° (`setFOV`). The driving
-     tilt rolls the up vector (`updateUpVector`, a rotation of (0,0,1) about
-     the view direction). Neither exists in production.
-8. **Missing cameras.**
-   - Production has no LockCamera: the lock-on view at 300 behind and 80
-     right, looking at the target +120.
-   - It has no FPSCamera: the sniper or photo view, scroll, pinch zoom and
-     the side effects.
-   - It has no tap targeting through `getClickedTarget`.
-9. **Cinematic shots.** Production samples authored moves
-   (`CityCameraMove first→second`) for the opening and mission cinematics.
-   The original only ever interpolates from the current camera's pose to the
-   SceneCamera pose, over CamSet's `ms/1000`. The startup path's `from =
-   previous target` agrees with the original: currentCamera is the previous
-   SceneCamera, not the in-flight node. Opening and mission cameras built from
-   authored pairs do not.
-10. **Double tap.** Production recenters only in a vehicle, and only when
-    `|speed| ≤ 0.001`. The original checks `getVelDirec() == 0`, also clears
-    the lock target, and on foot clears the player target. Production compares
-    `< 500` ms; the original compares unsigned `now − last ≤ 499`. Production
-    does not reproduce the original's carried-over drag sums, which turn a
-    later id −1 tap into a drag.
+  The load frame precedes the first GS3DStuff::update, so it does not update
+  the camera.
+- **Frame.** The game loop accumulates each frame's elapsed time. The frame's
+  `presentCity` then calls `stepCityCamera`, after the player, vehicle, door
+  feed and script updates of that frame. It applies, in order:
+  1. this frame's script camera commands;
+  2. PlayerTest::_SetTarget's camera switch;
+  3. `CameraManager::update(elapsed ms)`.
+
+  Smoke-test fixtures that present without a loop frame update with 0 ms.
+- **Reading the camera.** Everything reads the node:
+  - `cityCameraMatrix(node, aspect)` builds the Vulkan view-projection from
+    `node.position`/`target`/`up` (with OnRegisterSceneNode's +0.5 X
+    adjustment) and `node.fov`/`nearValue`/`farValue`;
+  - `RetailVisibilityCamera` gets the same node fields;
+  - the transparent sort eye and the spawn query use the node too.
+- **`CityCameraHost` objects.**
+  - **Player:** `CityPlayback::player`, or the opening placement before the
+    player spawns.
+  - **Vehicle:** `CityPlayback::vehicle`.
+  - **Payphone pursuer:** a lock target.
+  - **Loco opponents:** lock targets, `lockTargetBase + i`.
+
+  The host answers each call from production state:
+  - `GetFront`/`GetRight` are the negated placement matrix columns 1 and 0,
+    and the scene Z axis is column 2.
+  - Character +0x9c is the Bip01 world height above the floor in the
+    player's gameplay clip (run, punch or idle loop). The production keeps
+    Bip01 in the skeleton above a floor placement, so `GetPosition().Z` is
+    floor + that height.
+  - `PhysicAttributes::GetHeight` is `CityTerrain::groundContact` under the
+    point.
+  - `getVelDirec` is the sign of the production speed along the heading
+    above 0.00001 m/s.
+  - `GetSpeed` is `|speed| / 100 / 1000 * 3600` (km/h, as `GetSpeed`
+    0x307ba5 computes it from m/s).
+  - +0x50/+0x44 are GetRight/GetFront of the unrolled heading:
+    `Vehicle::_setYaw` rotates (−1,0,0) and (0,−1,0) by the body yaw.
+  - +0x3a4..+0x3b4 are `Structs::Vehicle` +164/+152/+100/+144/+140. Vehicle.cpp
+    `Load` confirms this mapping (cameraMinDistance, cameraSideDistance,
+    cameraPositionHeight, cameraLookHeight, cameraLookAhead).
+- **Callers.**
+  - The OG-140 PlayerTest car interaction (`CityPlayerCarHost`) now performs
+    its camera calls:
+    - `enterCar`: `enterMode(2, car, 0.1)` after the close-door clip;
+    - case 6: `goToSide(left)`;
+    - `_SetTarget(0, changeCamera)`: the mode-1 / flags240 rule;
+    - `exitCar(true)`: `enterMode(0, player, 0.3)`;
+    - case 9/16: `enterMode(0, player, 0, 1)`;
+    - `setTouchScreenInputs`.
+
+    `CityPlayback::drive` no longer starts camera transitions.
+  - Checkpoint restore and the production mission re-staging sites
+    (`activatePostLcDrive`, `activateNextMissionVehicle`, the smoke fixture)
+    call `enterMode(0, player, 0, 0)`, the world-load camera. The script-30
+    departure that seats the player calls `enterMode(2, car, 0, 0)`.
+- **Script cameras.**
+  - The startup Script VM's `setSceneCamera` + `cameraEnterMode` arrive
+    through `RetailMissionHooks::selectCamera`. `CityStartupPlayback` queues
+    them, and the host applies them as CamSet:
+    - `setSceneCamera(SceneCamera::Load(position, look-at words))`;
+    - `enterMode(3, 0, ms/1000)`;
+    - `setTouchScreenInputs(false)`.
+
+    A command without a scene is applied as CamDefault:
+    - `enterMode(2, car, 0.1)` for an occupied car, otherwise
+      `enterMode(0, player, ms/1000)`;
+    - `setTouchScreenInputs(true)`.
+  - The production cinematics that city_assets decodes are replayed by
+    `CityCameraTimeline`. Each `CityCameraMove` is replayed as CamSet of
+    `second` over `durationMs`; the authored `first` is ignored. The
+    timelines are:
+    - the opening track (`opening.cameras`/`followCameraMs`);
+    - the payphone cinematic;
+    - every mission cinematic (`cameras`/`followCameraMs`/
+      `followCameraTransitionMs`).
+
+    The opening timeline skips the CamSets before `handoffMs`, which the
+    startup VM already executed.
+  - Some production cinematics end while a SceneCamera is still active,
+    because no decoded CamDefault exists for them: the payphone, and scenes
+    without `followCameraMs`. Those get CamDefault with 0 ms.
+- **Input.** The Windows camera input is a right-button drag or the right
+  stick, in 480x320 units summed per frame.
+  - A frame with movement is one `processTouch` with id 0 and that
+    displacement.
+  - The first still frame is `processTouchRelease`.
+  - Each tap is a zero-displacement touch, then a release at its time.
+  - The manager classifies tap, double tap and drag with its own thresholds.
+  - The double tap runs the original action:
+    - in a car: Lock clear, and `enterMode(2, car, 0.3)` when
+      `getVelDirec() == 0`;
+    - on foot: `PlayerTest::_SetTarget(0, true)`, which clears
+      `locoLockTarget` and the payphone lock and returns to follow per the
+      flags240 rule.
+  - The gamepad right-stick click performs the double-tap action.
+- **Movement basis.** `CityPlayback::walk` takes `cityCameraMoveForward`:
+  player − `CameraManager::getPosition()`, or target − player while the
+  player has a target, as in `PlayerTest::move`. It moves along that forward
+  and the screen right `cross(forward, +Z)`, the basis `cityCameraMatrix`
+  renders with.
+
+  With a freshly initialized follow camera, that direction is the player's
+  front, so the OG-101 regression still holds unchanged: four headings and
+  four input directions all agree with the rendered right and forward axes.
+  `verifyGameplayMovementAxes` also checks that after a drag, right input
+  follows the rotated camera.
+
+### Deviations eliminated
+
+The ten production deviations recorded before OG-148 are now covered by the
+original code:
+
+1. **On-foot follow.** The pose comes from FollowCamera
+   init/update/resynchronisation.
+2. **Drag.** Rates are applied in radians, a frame applies its last
+   displacement, the pitch is limited to [45°, 80°], the vehicle camera only
+   yaws, and the camera offset is rewritten on drag and release frames.
+3. **Vehicle camera.** `GetSpeed`, the facing dots against +0x50/+0x44,
+   `getVelDirec` gating, `rotateXYBy` in degrees and the int settings come
+   from the original code. The `Vehicle::Load` mapping is now confirmed.
+4. **Transitions.** AnimatableType runs towards the frozen `init` pose. A 0 s
+   transition costs one frame, and `enter()` runs after the transition.
+5. **Re-entering follow.** `FollowCamera::init` runs on every `enterMode(0)`.
+6. **Shake.** The original formula is used. The timer advances by
+   `elapsed·−1000` and is held during transitions and on release frames. The
+   shake applies in every mode except scene.
+7. **FOV and up vector.** These are read from the node, so `setFOV` and
+   `updateUpVector` would take effect. No production caller changes them yet;
+   see below.
+8. **Lock and targeting.** LockCamera now runs for the production lock
+   targets. FPS mode and tap targeting are still unbound; see below.
+9. **Cinematic interpolation.** Shots interpolate from the current camera to
+   the SceneCamera only.
+10. **Double tap.** The tap rule is unsigned `≤ 499 ms`, and the original
+    actions apply in a car and on foot.
+
+### Remaining and unbound
+
+- **No touch release point.** `tappedTarget` (getRayFromScreenCoordinates +
+  `retailCameraClickedTarget`) is not performed: the Windows input reports no
+  release position, and production objects have no GameObjectManager
+  candidate list. A tap only updates the tap time.
+- **FPSCamera (mode 4).** The production has no SniperControlHandler or
+  CControlManager sniping, so nothing enters mode 4. The FPS host calls throw
+  `std::logic_error` if reached.
+- **`updateUpVector`.** It has no production caller. CDrivingControlHandler's
+  tilt has no Windows input, and the ScriptManager call (0) has no host. The
+  up vector stays (0,0,1).
+- **`goBehind(+368)`.** `CityPlayerCarHost::cameraGoBehind` throws "unbound
+  host": script objects have no camera identity.
+- **Script VM camera calls outside the startup.** The mission-script
+  `RetailMissionHooks` used by `vulkan.cpp` bind no `selectCamera`, so a
+  mission script that executes CamSet/CamDefault, or the rewind camera reset
+  (bits 512/1024), fails as unbound. This is unchanged from before OG-148:
+  production mission cinematics are decoded timelines, not VM runs.
+
+  The VM's own `setTouchScreenInputs` writes `RetailMissionFields` in
+  retail_mission.cpp, which is not reachable here. The host applies the
+  CamSet/CamDefault touch switch itself.
+- **Commands city_assets does not decode.** city_assets keeps one CamDefault
+  per decoded scene, and none for the payphone.
+- **Other unbound callers.** GSFailure's `enterMode(2/0, 0)` and Vehicle's
+  disable path `enterMode(0, player, 0.3)` have no production caller. The
+  host applies the latter only when the car disappears while the vehicle
+  camera follows it.
+- **Approximations.**
+  - Root height is taken from the production gameplay clips, not the
+    original animation controller.
+  - The shake timer is set at the production explosion event in
+    `updateMission`, not in `drawExplosion`.
+  - The camera's lrand48 stream is its own; there is no process-wide
+    original stream in production yet.
+  - city_assets clamps the minimum distance to [1, side]. A missing word 152
+    keeps the old 720/390/130/0/720 default.
+  - `Vehicle::onCameraEnter`, which starts the radio, is only counted:
+    production keeps its own radio start.
+- **No 3D listener.** `SoundManager::setListenerPos` is recorded in
+  `CityCameraWorld` only; production audio has no 3D listener.
 
 ## Limitations
 
@@ -423,12 +526,13 @@ These are the differences from the original in the current `city_view.cpp` and
   ucrtbase, like the native build. The device's bionic libm can differ by an
   ulp. Those values only feed rotations and pitch-limit comparisons.
 - The LevelObject, Character and Vehicle inputs are scripted, not taken from
-  a live original game. The meaning of the vehicle's +0x44 and +0x50 axes, and
-  the `Vehicle::Load` source of the +0x3a4..+0x3b4 ints, are not established
-  here.
+  a live original game. OG-148 confirmed the `Vehicle::Load` source of the
+  +0x3a4..+0x3b4 ints (Vehicle.cpp) and derived +0x44/+0x50 from
+  `Vehicle::_setYaw`; neither was executed.
 - `processTouchRelease`'s target actions, `tappedTarget`'s screen ray
   (`getRayFromScreenCoordinates`), the FPS HUD and control side effects, and
   `PhysicAttributes::GetHeight` are host calls. They were not executed.
-- The production integration is not done (owned by the city_view work). The
-  production deviations above were found by reading the code; none was run
-  against the original.
+- The production integration (OG-148) runs this component unchanged; its
+  host answers are production state, not a live original game (see
+  "Remaining and unbound"). The opening smoke frame's static draw list was
+  re-checked against the original batch-grid code (VISIBILITY.md).

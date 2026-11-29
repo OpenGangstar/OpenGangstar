@@ -7,6 +7,7 @@
 #include "retail_script_vm.h"
 #include "retail_achievements.h"
 #include "retail_minimap.h"
+#include "retail_random48.h"
 #include "retail_save.h"
 #include "retail_sprite.h"
 #include "texture.h"
@@ -1487,17 +1488,17 @@ void walkAndSlide()
     };
 
     CityPlayback playback;
-    for (int i = 0; i < 100; ++i) playback.walk(world, terrain, {-1, 0}, 20);
+    for (int i = 0; i < 100; ++i) playback.walk(world, terrain, {-1, 0}, 20, {0, -1, 0});
     const auto atWall = playback.player->position;
     require(atWall[0] <= -28 && atWall[0] > -32, "Player crossed or stopped too far from a wall.");
 
-    for (int i = 0; i < 20; ++i) playback.walk(world, terrain, {-1, 1}, 20);
+    for (int i = 0; i < 20; ++i) playback.walk(world, terrain, {-1, 1}, 20, {0, -1, 0});
     require(playback.player->position[0] <= -28 && playback.player->position[1] < -30,
             "Player could not slide along a wall.");
 
     for (auto& wall : terrain.walls)
         for (auto& vertex : wall) vertex[2] -= 250;
-    for (int i = 0; i < 40; ++i) playback.walk(world, terrain, {-1, 0}, 20);
+    for (int i = 0; i < 40; ++i) playback.walk(world, terrain, {-1, 0}, 20, {0, -1, 0});
     require(playback.player->position[0] > 0, "Obstacle below the deck blocked movement.");
 }
 
@@ -2179,9 +2180,11 @@ void poseRetailDoor(const std::filesystem::path& root)
             barsUp.front().image.bgra == bars.bgra && barsDown.front().image.bgra == bars.bgra &&
             std::any_of(bars.bgra.begin(), bars.bgra.end(), [](uint32_t pixel) { return pixel >> 24; }),
             "Startup bars texture does not match the retail animation frames.");
-    const auto startupMatrix = cityCameraMatrix(opening, 1.5f, 0, nullptr, nullptr, {}, {}, &startup);
-    require(startupMatrix != cityCameraMatrix(opening, 1.5f, 0),
-            "Windows camera matrix ignored the interpreter's startup camera time.");
+    const auto vmCameraCommands = startup.takeCameraCommands();
+    require(vmCameraCommands.size() >= 2 && vmCameraCommands.front().scene &&
+                opening.namedCameras.count(*vmCameraCommands.front().scene) && vmCameraCommands.front().transitionMs == 0 &&
+                vmCameraCommands.back().scene && vmCameraCommands.back().transitionMs == 20000,
+            "The startup Script VM's CamSet commands did not reach the host CameraManager.");
     CityStartupPlayback skipped(loadCityScriptProgram(assets), opening.startupScript);
     std::vector<CityAudioCue> skippedAudio;
     const auto collectAudio = [&](const CityAudioCue& cue) { skippedAudio.push_back(cue); };
@@ -2316,11 +2319,17 @@ void poseRetailDoor(const std::filesystem::path& root)
             actor.vehicleCamera->eyeHeight == 290 && actor.vehicleCamera->targetHeight == 250 &&
             actor.vehicleCamera->targetForward == 0 && actor.vehicleCamera->minimumSetback == 600,
             "Lincoln camera settings did not decode from the retail vehicle fields.");
-    CityVehiclePose cameraCar{{100, 200, 300}, 90};
-    cameraCar.occupied = true;
+    CityPlayback cameraPlayback;
+    cameraPlayback.vehicle = CityVehiclePose{{100, 200, 300}, 90};
+    cameraPlayback.vehicle->occupied = true;
     const auto followReadyMs = double(*opening.followCameraMs) + opening.followCameraBlendMs;
     require(opening.followCameraBlendMs == 0, "Retail opening CamDefault was expected to switch immediately.");
-    const auto matrix = cityCameraMatrix(opening, 1.5f, followReadyMs, nullptr, &cameraCar);
+    CityCameraWorld vehicleCamera;
+    const CityCameraScene vehicleScene{opening, geometry.terrain, cameraPlayback};
+    cityCameraLoad(vehicleCamera, vehicleScene, false);
+    cityCameraDefault(vehicleCamera, vehicleScene, 0);
+    cityCameraUpdate(vehicleCamera, vehicleScene, 100);
+    const auto matrix = cityCameraMatrix(vehicleCamera.manager.node, 1.5f);
     const auto project = [&](size_t row, float x, float y, float z) {
         return matrix[row][0] * x + matrix[row][1] * y + matrix[row][2] * z + matrix[row][3];
     };
@@ -2377,10 +2386,11 @@ void poseRetailDoor(const std::filesystem::path& root)
     require(protectedPose.speed == 0 && protectedPose.steering == 0 &&
             protectedPose.damageEffect() == DamageEffect::none,
             "Exploded vehicle did not stop.");
-    require(protectedCar.cameraShake.remainingMs == 999,
+    require(protectedCar.cameraShakeTimer == 1000,
             "Vehicle explosion did not start the camera shake.");
+    protectedCar.cameraShakeTimer = 983;
     protectedCar.updateMission(opening, 16);
-    require(protectedCar.cameraShake.remainingMs == 983,
+    require(protectedCar.cameraShakeTimer == 983,
             "An exploded vehicle restarted the camera shake.");
     require(protectedCar.missionFailureCount == 1, "Latched mission failure was counted more than once.");
     require(opening.vehicleProtection->failureTitle == "MISSION FAILED" &&
@@ -3494,38 +3504,12 @@ void verifyDoorSounds()
         require(sounds.opening == expectOpening && sounds.closed == expectClosed,
                 "Unexpected vehicle door sound event.");
     };
-    const auto verifyHandoff = [&](double duration) {
-        require(playback.cameraTransition && playback.cameraTransition->durationMs == duration,
-                "Vehicle interaction used the wrong camera transition duration.");
-        const auto& transition = *playback.cameraTransition;
-        const auto midpoint = transition.startMs + duration / 2;
-        const auto end = transition.startMs + duration;
-        require(transition.active(transition.startMs) && !transition.active(end),
-                "Camera handoff did not respect its time interval.");
-        const auto pose = transition.sample(midpoint);
-        for (size_t axis = 0; axis < 3; ++axis) {
-            require(std::abs(2 * pose.eye[axis] - transition.from.eye[axis] - transition.to.eye[axis]) < 0.001f &&
-                    std::abs(2 * pose.target[axis] - transition.from.target[axis] - transition.to.target[axis]) < 0.001f,
-                    "Camera handoff did not linearly interpolate the eye and target.");
-        }
-        const auto matrix = cityCameraMatrix(world, 1.5f, midpoint, &*playback.player, &*playback.vehicle,
-                                              playback.cameraTransition);
-        const auto project = [&](size_t row, const std::array<float, 3>& point) {
-            return matrix[row][0] * point[0] + matrix[row][1] * point[1] +
-                   matrix[row][2] * point[2] + matrix[row][3];
-        };
-        require(std::abs(project(3, pose.eye)) < 0.001f &&
-                std::abs(project(0, pose.target)) < 0.001f && std::abs(project(1, pose.target)) < 0.001f,
-                "Projection did not use the blended camera.");
-    };
     check(0, true, true, false);
-    verifyHandoff(100);
     check(500, false, false, false);
     check(749, false, false, false);
     check(1, false, false, true);
     check(1, false, false, false);
     check(0, true, true, false);
-    verifyHandoff(300);
     check(999, false, false, false);
     check(1, false, false, true);
     check(1, false, false, false);
@@ -3544,131 +3528,358 @@ void verifyDoorSounds()
     check(0, false, true, false);
     require(!playback.vehicle->occupied && !playback.scriptedVehicleExit,
             "Scripted exit did not dismount the player or clear the request.");
-    verifyHandoff(300);
 }
 
-void verifyScriptedCameraHandoff()
-{
+// OG-148: the production camera is the original CameraManager (retail_camera, CAMERA.md). These
+// checks drive it through the production host (CityCameraWorld/CityCameraScene) and compare the
+// node with the original formulas.
+struct CameraFixture {
     CityOpening world;
-    world.followCameraMs = 100;
-    world.followCameraBlendMs = 400;
-    const CityCamera scripted{{100, 700, 400}, {100, 0, 100}, 2000, 60, 1};
-    world.cameras.push_back({scripted, scripted, 0, 0});
-    CityActor player{};
-    player.name = "Player";
-    player.scale = {1, 1, 1};
-    world.actors.push_back(std::move(player));
-    const auto check = [&](double time, const std::array<float, 3>& eye,
-                           const std::array<float, 3>& target, const CityPlayerPose* pose = nullptr) {
-        const auto matrix = cityCameraMatrix(world, 1.5f, time, pose);
-        const auto project = [&](size_t row, const std::array<float, 3>& point) {
-            return matrix[row][0] * point[0] + matrix[row][1] * point[1] +
-                   matrix[row][2] * point[2] + matrix[row][3];
-        };
-        require(std::abs(project(3, eye)) < 0.001f &&
-                std::abs(project(0, target)) < 0.001f && std::abs(project(1, target)) < 0.001f,
-                "CamDefault did not project from the expected eye and target.");
-    };
-    check(99, scripted.eye, scripted.target);
-    check(100, scripted.eye, scripted.target);
-    check(300, {50, 575, 275}, {50, 0, 50});
-    check(500, {0, 450, 150}, {0, 0, 0});
-    CityPlayerPose moved{{200, 50, 30}, 0};
-    moved.followCameraYaw = 90.f;
-    check(501, {-250, 50, 180}, moved.position, &moved);
+    CityTerrain terrain = flatTerrain();
     CityPlayback playback;
-    playback.player = moved;
-    world.runSpeed = 200;
-    playback.walk(world, flatTerrain(), {0, 1}, 50);
-    require(std::abs(playback.player->position[0] - 210) < 0.001f &&
-            std::abs(playback.player->position[1] - 50) < 0.001f,
-            "Forward walking did not follow the restored camera heading.");
+    CityCameraWorld camera;
+    CameraFixture()
+    {
+        CityActor player{};
+        player.name = "Player";
+        player.scale = {1, 1, 1};
+        world.actors.push_back(std::move(player));
+    }
+    CityCameraScene scene() { return {world, terrain, playback}; }
+    void update(double ms) { cityCameraUpdate(camera, scene(), ms); }
+    const RetailCameraNode& node() const { return camera.manager.node; }
+};
 
-    playback.elapsedMs = 300;
-    playback.orbitCamera(world, {80, 0}, 100);
-    require(playback.player->followCameraYaw == 90.f,
-            "Camera drag changed heading during a scripted handoff.");
-    playback.elapsedMs = 500;
-    playback.orbitCamera(world, {80, 0}, 100);
-    require(playback.player->followCameraYaw == 92.f,
-            "On-foot camera did not apply double horizontal sensitivity.");
-    playback.vehicle = CityVehiclePose{{100, 200, 10}, 0};
-    auto& car = *playback.vehicle;
-    car.occupied = true;
-    car.updateCamera(CityVehicleCamera{820, 290, 250, 0, 600}, 0);
-    playback.orbitCamera(world, {80, 0}, 100);
-    require(std::abs(car.camera->eye[0] - 85.6888f) < 0.001f &&
-            std::abs(car.camera->eye[1] - 1019.8751f) < 0.001f && car.camera->eye[2] == 300,
-            "Vehicle camera did not orbit at the retail sensitivity and radius.");
-    playback.orbitCamera(world, {0, 160}, 100);
-    const auto tiltedHeight = car.camera->eyeHeight;
-    require(tiltedHeight > 330 && tiltedHeight < 335,
-            "Vertical drag did not tilt the vehicle camera.");
-    car.updateCamera(CityVehicleCamera{820, 290, 250, 0, 600}, 16);
-    require(std::abs(car.camera->eye[2] - car.position[2] - tiltedHeight) < 0.001f,
-            "The next vehicle camera update erased pitch.");
-    world.vehicleActor = world.actors.size();
-    CityActor carActor{};
-    carActor.vehicleCamera = CityVehicleCamera{820, 290, 250, 0, 600};
-    world.actors.push_back(std::move(carActor));
-    playback.releaseCameraTap(world, 1000);
-    require(!playback.cameraTransition, "Single tap reset the camera.");
-    playback.releaseCameraTap(world, 1500);
-    require(!playback.cameraTransition, "A 500 ms gap counted as a double tap.");
-    car.speed = 10;
-    playback.releaseCameraTap(world, 1750);
-    require(!playback.cameraTransition, "Double tap reset a moving vehicle camera.");
-    car.speed = 0;
-    const auto tiltedEye = car.camera->eye;
-    playback.releaseCameraTap(world, 1999);
-    require(playback.cameraTransition && playback.cameraTransition->durationMs == 300 &&
-            playback.cameraTransition->from.eye == tiltedEye &&
-            playback.cameraTransition->to.eye == std::array<float, 3>{100, 1020, 300},
-            "Stationary double tap did not blend back to the default camera.");
-    playback.elapsedMs += 300;
-    car.occupied = false;
-    playback.orbitCamera(world, {0, 160}, 100);
-    const auto walkingHeight = playback.player->followCameraHeight;
-    require(walkingHeight > 170 && walkingHeight < 175,
-            "Vertical drag did not tilt the on-foot camera.");
-    playback.orbitCamera(world, {0, 320}, 1000);
-    require(playback.player->followCameraHeight == walkingHeight,
-            "On-foot camera accepted a step past its pitch limit.");
+bool near3(const std::array<float, 3>& a, const std::array<float, 3>& b, float tolerance = 0.01f)
+{
+    return std::abs(a[0] - b[0]) <= tolerance && std::abs(a[1] - b[1]) <= tolerance && std::abs(a[2] - b[2]) <= tolerance;
+}
+
+std::array<float, 3> projectRows(const CityCameraMatrix& matrix, const std::array<float, 3>& point)
+{
+    std::array<float, 3> out{};
+    for (size_t row : {0u, 1u, 3u})
+        out[row == 3 ? 2 : row] = matrix[row][0] * point[0] + matrix[row][1] * point[1] +
+                                  matrix[row][2] * point[2] + matrix[row][3];
+    return out;
+}
+
+void verifyProductionCameraManager()
+{
+    // World load: far 9000, enterMode(0, player, 0, 0) and touch input outside a cinematic.
+    CameraFixture f;
+    f.playback.player = CityPlayerPose{{200, 50, 0}, 90};
+    cityCameraLoad(f.camera, f.scene(), false);
+    require(f.node().farValue == 9000.f && f.camera.manager.touchScreenInputs && f.camera.manager.mode == 0,
+            "World load did not set far 9000, follow mode and touch input.");
+    f.update(16);
+    // FollowCamera::init: 450 behind GetFront (yaw 90: front (1,0,0)), eye Z = player Z + 150,
+    // look-at the physics ground + 180; the Character camera offset points from the player to the eye.
+    require(near3(f.node().position, {-250, 50, 150}) && near3(f.node().target, {200, 50, 180}),
+            "FollowCamera::init did not place the eye 450 behind the player front.");
+    require(near3(f.playback.playerCameraOffset, {-1, 0, 0}, 0.0001f),
+            "FollowCamera::init did not write the Character camera offset.");
+    // Walking: the eye translates with the player along the camera offset and keeps its height
+    // above the ground; it does not rotate with the player's heading.
+    f.playback.player->position = {260, 80, 20};
+    f.playback.player->yaw = 0;
+    f.update(16);
+    require(near3(f.node().position, {-190, 80, 170}) && near3(f.node().target, {260, 80, 200}),
+            "Follow camera did not translate along the Character camera offset.");
+    // A moving player's basis is player - CameraManager::getPosition(): forward (1,0,0) here.
+    const auto forward = cityCameraMoveForward(f.camera, f.scene());
+    require(std::abs(forward[1]) < 0.001f && forward[0] > 0, "Movement basis does not come from the camera position.");
+
+    // Drag: updateAngles doubles dx on foot; the rate is radians per second through fromAngleAxis.
+    // dx 8 -> 2 * 8 = 16 -> ((16 / 480) * 100) * 600 / 1000 = 2 rad/s; 100 ms -> 0.2 rad yaw.
+    const auto before = f.node().position;
+    const auto pivot = f.playback.player->position;
+    cityCameraTouch(f.camera, {8, 0}, 1000, false, false);
+    f.update(100);
+    const auto angleBefore = std::atan2(before[1] - pivot[1], before[0] - pivot[0]);
+    const auto& eye = f.node().position;
+    const auto angleAfter = std::atan2(eye[1] - pivot[1], eye[0] - pivot[0]);
+    // fromAngleAxis(+0.2, +Z) through quaternion * vector turns the eye clockwise seen from +Z.
+    const auto yawStep = std::remainder(angleAfter - angleBefore, 6.2831853f);
+    require(std::abs(yawStep + 0.2f) < 0.002f,
+            "Camera drag did not apply the original radians-per-second yaw rate.");
+    require(std::abs(f.playback.playerCameraOffset[1]) > 0.1f, "Camera drag did not rewrite the camera offset.");
+    // Release: more than 499 ms after the first touch (or more than 9 summed pixels) is a drag.
+    require(cityCameraRelease(f.camera, f.scene(), 1600, false, false, 0) == RetailCameraReleaseAction::drag,
+            "A long press was not classified as a drag release.");
+    const auto heldEye = f.node().position;
+    f.update(100);  // release frame: elapsed 0, no rotation
+    require(near3(f.node().position, heldEye, 0.05f), "The release frame rotated the camera.");
+
+    // Tap / double tap: unsigned now - last <= 499 ms.
+    cityCameraTouch(f.camera, {}, 3000, false, false);
+    require(cityCameraRelease(f.camera, f.scene(), 3000, false, false, 0) == RetailCameraReleaseAction::tap,
+            "A short press was not a tap.");
+    cityCameraTouch(f.camera, {}, 3500, false, false);
+    require(cityCameraRelease(f.camera, f.scene(), 3500, false, false, 0) == RetailCameraReleaseAction::tap,
+            "A 500 ms gap counted as a double tap.");
+    cityCameraTouch(f.camera, {}, 3999, false, false);
+    f.playback.locoLockTarget = "nobody";
+    require(cityCameraRelease(f.camera, f.scene(), 3999, false, false, 0) == RetailCameraReleaseAction::doubleTap &&
+                !f.playback.locoLockTarget && f.camera.manager.mode == 0,
+            "An on-foot double tap did not clear the player target (PlayerTest::_SetTarget(0, true)).");
+    require(f.camera.manager.positionTransition.duration == 0.3f,
+            "An on-foot double tap with flags240 & 0xfe clear did not re-enter follow over 0.3 s.");
+    f.update(400);
+    f.update(16);
+
+    // CamSet (0 ms) holds the SceneCamera pose; CamDefault blends back to a fresh FollowCamera::init.
+    const CityCamera shot{{100, 700, 400}, {100, 0, 100}, 2000, 60, 1};
+    cityCameraSceneShot(f.camera, f.scene(), shot, 0);
+    require(!f.camera.manager.touchScreenInputs, "CamSet did not disable touch input.");
+    f.update(16);
+    require(near3(f.node().position, shot.eye, 0.001f) && near3(f.node().target, shot.target, 0.001f),
+            "A 0 ms CamSet did not write the SceneCamera pose in one frame.");
+    const auto heldShot = f.node().position;
+    cityCameraTouch(f.camera, {50, 0}, 5000, false, false);
+    f.update(100);
+    require(f.node().position == heldShot, "Scene mode accepted a camera drag.");
+    cityCameraDefault(f.camera, f.scene(), 400);
+    require(f.camera.manager.touchScreenInputs && f.camera.manager.mode == 0, "CamDefault did not return to follow.");
+    const auto followEye = f.camera.manager.follow.position;
+    f.update(200);
+    for (size_t axis = 0; axis < 3; ++axis)
+        require(std::abs(f.node().position[axis] - (shot.eye[axis] + (followEye[axis] - shot.eye[axis]) * 0.5f)) < 0.01f,
+                "CamDefault did not interpolate linearly towards the frozen FollowCamera::init pose.");
+    f.update(200);
+    require(near3(f.node().position, followEye), "CamDefault did not finish at the FollowCamera::init pose.");
+    f.update(16);  // enter(), then follow updates resume
+
+    // Pitch limits: the angle from +Z must stay inside [45, 80] degrees.
+    for (int i = 0; i < 40; ++i) {
+        cityCameraTouch(f.camera, {0, 3}, 6000 + i, false, false);
+        f.update(100);
+    }
+    const auto& high = f.node().position;
+    const auto& look = f.playback.player->position;
+    const auto toEye = std::array<float, 3>{high[0] - look[0], high[1] - look[1], high[2] - look[2]};
+    const auto polar = std::acos(toEye[2] / std::sqrt(toEye[0] * toEye[0] + toEye[1] * toEye[1] + toEye[2] * toEye[2])) *
+                       57.29578f;
+    require(polar >= 44.5f && polar < 60.f, "Vertical drag did not stop at the original 45 degree pitch limit.");
+
+    // CamDefault with the player in a car: enterMode(2, car, 0.1).
+    CameraFixture car;
+    car.world.vehicleActor = 1;
+    CityActor lincoln{};
+    lincoln.scale = {1, 1, 1};
+    lincoln.vehicleCamera = CityVehicleCamera{820, 290, 250, 0, 600};
+    car.world.actors.push_back(std::move(lincoln));
+    car.playback.player = CityPlayerPose{{0, 0, 0}, 0};
+    car.playback.vehicle = CityVehiclePose{{100, 200, 10}, 0};
+    car.playback.vehicle->occupied = true;
+    cityCameraLoad(car.camera, car.scene(), false);
+    cityCameraDefault(car.camera, car.scene(), 750);
+    require(car.camera.manager.mode == 2 && car.camera.manager.positionTransition.duration == 0.1f,
+            "CamDefault in a car did not enter the vehicle camera over 0.1 s.");
+    car.update(100);
+    car.update(16);
+    require(car.camera.vehicleCameraEnters == 1, "Vehicle::onCameraEnter did not run once after the transition.");
+    // Double tap in a car: stationary (getVelDirec 0) recentres over 0.3 s; moving does nothing.
+    car.playback.vehicle->speed = 10;
+    cityCameraDoubleTap(car.camera, car.scene(), 0);
+    require(car.camera.manager.positionTransition.progress >= 1.f, "Double tap reset a moving vehicle camera.");
+    car.playback.vehicle->speed = 0;
+    cityCameraDoubleTap(car.camera, car.scene(), 0);
+    require(car.camera.manager.mode == 2 && car.camera.manager.positionTransition.duration == 0.3f &&
+                car.camera.manager.positionTransition.end == std::array<float, 3>{100, 1020, 300},
+            "Stationary double tap did not re-enter the vehicle camera behind the car over 0.3 s.");
 }
 
 void verifyExplosionCameraShake()
 {
-    CityCameraShake shake;
-    shake.update(100, true, true);
-    require(shake.remainingMs == 1000 && shake.offset == std::array<float, 3>{},
-            "Camera transition did not suspend the explosion shake.");
-    shake.update(500, false, false);
-    require(shake.remainingMs == 500 && shake.offset == std::array<float, 3>{9, 43.5f, 45.5f},
-            "Explosion shake lost its retail decay or displacement scaling.");
+    CameraFixture f;
+    f.playback.player = CityPlayerPose{{0, 0, 0}, 0};
+    cityCameraLoad(f.camera, f.scene(), false);
+    f.update(16);
+    f.update(16);
+    const auto eye = f.node().position, target = f.node().target;
+    // A transition suspends the shake: the timer does not advance and lrand48 is not drawn.
+    f.playback.cameraShakeTimer = 1000;
+    cityCameraEnterMode(f.camera, f.scene(), 0, CityCameraWorld::player, 0.5f, 0);
+    f.update(100);
+    require(f.playback.cameraShakeTimer == 1000, "A camera transition advanced the explosion shake.");
+    f.update(500);
+    RetailRandom48 expected;
+    f.update(16);  // enter(), then the first shaken frame (1000 - 16)
+    for (int i = 0; i < 3; ++i) expected.lrand48();
+    // t += elapsed * -1000; amount (100 * t / 1000) * ((lrand48 % 100) / 100) per axis, X, Y, Z.
+    f.update(500);
+    require(f.playback.cameraShakeTimer == 484, "Explosion shake lost its original decay.");
+    const float amount = 100.f * 484.f / 1000.f;
+    std::array<float, 3> offset{};
+    for (auto& axis : offset) axis = amount * (static_cast<float>(expected.lrand48() % 100) / 100.f);
+    for (size_t axis = 0; axis < 3; ++axis)
+        require(std::abs(f.node().position[axis] - (eye[axis] + offset[axis])) < 0.001f &&
+                    std::abs(f.node().target[axis] - (target[axis] + offset[axis])) < 0.001f,
+                "Explosion shake did not add the same lrand48 offset to the eye and target.");
+    f.update(600);
+    require(f.playback.cameraShakeTimer == 0 && near3(f.node().position, eye, 0.001f), "Explosion shake did not expire.");
+}
 
-    CityOpening world;
-    world.followCameraMs = 0;
-    const CityCamera initial{{0, 450, 330}, {0, 0, 150}, 2000, 60, 1};
-    world.cameras.push_back({initial, initial, 0, 0});
-    CityActor player{};
-    player.name = "Player";
-    player.scale = {1, 1, 1};
-    world.actors.push_back(std::move(player));
-    const auto stable = cityCameraMatrix(world, 1.5f, 0);
-    const auto displaced = cityCameraMatrix(world, 1.5f, 0, nullptr, nullptr, {}, shake.offset);
-    for (size_t row = 0; row < 4; ++row) {
-        float change = 0;
-        for (size_t axis = 0; axis < 3; ++axis) {
-            require(std::abs(stable[row][axis] - displaced[row][axis]) < 0.00001f,
-                    "Explosion shake changed the camera orientation.");
-            change += stable[row][axis] * shake.offset[axis];
-        }
-        require(std::abs(stable[row][3] - displaced[row][3] - change) < 0.001f,
-                "Explosion shake did not move the projected camera.");
+void verifyVehicleCamera()
+{
+    CameraFixture f;
+    f.world.vehicleActor = 1;
+    CityActor car{};
+    car.scale = {1, 1, 1};
+    car.vehicleCamera = CityVehicleCamera{820, 290, 250, 0, 600};  // side 820, min 600
+    f.world.actors.push_back(std::move(car));
+    f.playback.player = CityPlayerPose{{0, 0, 0}, 0};
+    f.playback.vehicle = CityVehiclePose{{0, 0, 0}, 0};
+    f.playback.vehicle->occupied = true;
+    cityCameraLoad(f.camera, f.scene(), false);
+    cityCameraEnterMode(f.camera, f.scene(), 2, CityCameraWorld::vehicle, 0, 0);
+    f.update(16);
+    // VehicleCamera::init: eye = position - GetFront * side, Z + positionHeight; look-at
+    // position + GetFront * lookAhead, Z + lookHeight. Yaw 0: GetFront (0,-1,0).
+    require(f.node().position == std::array<float, 3>{0, 820, 290} && f.node().target == std::array<float, 3>{0, 0, 250},
+            "VehicleCamera::init did not place the eye behind the car.");
+    f.update(16);
+    auto& vehicle = f.camera.manager.vehicle;
+    require(vehicle.distance == 820, "Vehicle camera distance did not start at the side distance.");
+    // Behind the car (facing . +0x50 < -0.9, exactly -1 excluded): + side * (dSpeed / 1000) *
+    // elapsed, clamped to side. The car turned 10 degrees under the trailing eye.
+    f.playback.vehicle->yaw = 10;
+    f.playback.vehicle->speed = 1000;  // GetSpeed 36 km/h
+    f.update(100);
+    require(vehicle.distance == 820, "Accelerating behind the car exceeded the side distance.");
+    f.playback.vehicle->speed = 0;
+    f.update(100);
+    require(std::abs(vehicle.distance - (820 + 820 * (-36.f / 1000) * 0.1f)) < 0.01f,
+            "Braking behind the car did not shorten the vehicle camera distance.");
+    for (int i = 0; i < 40; ++i) {
+        f.playback.vehicle->speed = i % 2 ? 0.f : 8000.f;
+        f.update(100);
     }
-    shake.update(500, false, false);
-    require(shake.remainingMs == 0 && shake.offset == std::array<float, 3>{},
-            "Explosion shake did not expire after one second.");
+    require(vehicle.distance >= 600 && vehicle.distance <= 820, "Vehicle camera distance left [min, side].");
+    // The eye trails the car: it keeps its direction from the car while the car moves forward.
+    f.playback.vehicle->speed = 1000;
+    f.playback.vehicle->position = {0, -100, 0};
+    f.update(16);
+    require(std::abs(f.node().position[0]) < 0.01f && f.node().position[1] > 0, "Vehicle camera stopped trailing the car.");
+    // The car turns: the eye keeps trailing behind it (orbit only applies beyond |dot| 0.5).
+    f.playback.vehicle->yaw = 40;
+    f.update(16);
+    const auto eye = f.node().position;
+    require(std::hypot(eye[0], eye[1] + 100) > 590 && std::hypot(eye[0], eye[1] + 100) < 830 && eye[2] == 290,
+            "Vehicle camera lost its distance or height while the car turned.");
+    // goToSide (PlayerTest leaving the car): 0.3 s to the side, distance side.
+    cityCameraGoToSide(f.camera, f.scene(), true);
+    require(f.camera.manager.positionTransition.duration == 0.3f, "goToSide did not start its 0.3 s transition.");
+}
+
+void verifyGameplayMovementAxes()
+{
+    // OG-148: PlayerTest::move's basis is player - CameraManager::getPosition(). With the follow
+    // camera freshly init'd 450 behind GetFront, that direction is the player's front, the same
+    // heading the pre-OG-148 followCameraYaw used, so the four headings and four input directions
+    // keep their expected screen axes.
+    for (const float yaw : {0.f, 90.f, 180.f, 270.f}) {
+        for (const auto input : {std::array{1.f, 0.f}, std::array{-1.f, 0.f},
+                                 std::array{0.f, 1.f}, std::array{0.f, -1.f}}) {
+            CameraFixture f;
+            f.world.walkSpeed = 140;
+            f.world.runSpeed = 420;
+            f.playback.player = CityPlayerPose{{0, 0, 0}, yaw};
+            cityCameraLoad(f.camera, f.scene(), false);
+            f.update(16);
+            f.update(16);
+            const auto camera = cityCameraMatrix(f.node(), 1.5f);
+            f.playback.walk(f.world, f.terrain, input, 50, cityCameraMoveForward(f.camera, f.scene()));
+            const auto& displacement = f.playback.player->position;
+            require(std::abs(std::hypot(displacement[0], displacement[1]) - 21.f) < 0.001f,
+                    "Interactive movement uses cinematic walking speed instead of authored running speed.");
+            const auto projectDirection = [&](size_t row) {
+                return camera[row][0] * displacement[0] + camera[row][1] * displacement[1];
+            };
+            require(input[0] == 0 || projectDirection(0) * input[0] > 0,
+                    "Gameplay left/right input moves opposite the rendered camera right axis.");
+            require(input[1] == 0 || projectDirection(3) * input[1] > 0,
+                    "Gameplay forward/backward input moves opposite the rendered camera forward axis.");
+        }
+    }
+    // After a drag the basis follows the camera, not the player heading.
+    CameraFixture f;
+    f.world.runSpeed = 420;
+    f.playback.player = CityPlayerPose{{0, 0, 0}, 0};
+    cityCameraLoad(f.camera, f.scene(), false);
+    f.update(16);
+    f.update(16);
+    for (int i = 0; i < 8; ++i) {
+        cityCameraTouch(f.camera, {40, 0}, 100 + i, false, false);
+        f.update(100);
+    }
+    const auto camera = cityCameraMatrix(f.node(), 1.5f);
+    f.playback.walk(f.world, f.terrain, {1, 0}, 50, cityCameraMoveForward(f.camera, f.scene()));
+    const auto& moved = f.playback.player->position;
+    require(camera[0][0] * moved[0] + camera[0][1] * moved[1] > 0 &&
+                std::abs(camera[3][0] * moved[0] + camera[3][1] * moved[1]) < 1.f,
+            "After a camera drag, right input did not follow the rendered camera right axis.");
+}
+
+void verifyVehicleCameraAfterOpening()
+{
+    CityOpening world;
+    world.durationMs = 1000;
+    world.followCameraMs = 0;
+    world.checkpoint.emplace();
+    world.vehicleActor = 0;
+    const CityCamera shot{{0, 450, 150}, {0, 0, 0}, 2000, 60, 1};
+    world.cameras.push_back({shot, shot, 0, 0});
+    CityActor car{};
+    car.scale = {1, 1, 1};
+    car.vehicleCamera = CityVehicleCamera{450, 200, 0, 0, 450};
+    world.actors.push_back(car);
+    CityActor actor{};
+    actor.name = "Player";
+    actor.scale = {1, 1, 1};
+    world.actors.push_back(actor);
+    const auto terrain = flatTerrain();
+    CityPlayback playback;
+    CityCameraWorld camera;
+    const CityCameraScene scene{world, terrain, playback};
+    playback.elapsedMs = world.durationMs;
+    playback.player = CityPlayerPose{{100, 0, 0}, 0};
+    playback.timeAfterCheckpointMs = 0;
+    cityCameraLoad(camera, scene, false);
+    CityCameraTimeline timeline;
+    timeline.advance(camera, scene, &world.cameras, world.cameras, world.followCameraMs, 0, playback.elapsedMs);
+    require(camera.manager.mode == 0, "The opening CamDefault did not reach the follow camera.");
+    cityCameraUpdate(camera, scene, 16);
+    playback.drive(world, terrain, {}, 0, true);
+    require(playback.vehicle && playback.vehicle->occupied, "Gameplay camera fixture did not enter its vehicle.");
+    // CControlManager::enterCar (PlayerTest +372 entered): enterMode(2, vehicle, 0.1, 0).
+    cityCameraEnterMode(camera, scene, 2, CityCameraWorld::vehicle, 0.1f, 0);
+    cityCameraUpdate(camera, scene, 50);
+    const auto entryEye = camera.manager.node.position;
+    for (int i = 0; i < 10; ++i) {
+        playback.advance(world, 50, false);
+        playback.drive(world, terrain, {0, 1}, 50, false);
+        cityCameraUpdate(camera, scene, 50);
+    }
+    require(camera.manager.positionTransition.progress >= 1.f && camera.vehicleCameraEnters == 1,
+            "Vehicle entry camera transition stays active after the opening timeline ends.");
+    require(camera.manager.node.position != entryEye, "Vehicle camera eye remains at the entry position after driving.");
+    const auto matrix = cityCameraMatrix(camera.manager.node, 1.5f);
+    const auto& position = playback.vehicle->position;
+    const auto projected = projectRows(matrix, {position[0], position[1], position[2]});
+    require(std::abs(projected[0]) < 0.01f && std::abs(projected[1]) < 0.01f && projected[2] > 0,
+            "Gameplay camera projection does not track the occupied vehicle position.");
+    playback.vehicle->speed = 0;
+    playback.drive(world, terrain, {}, 0, true);
+    require(!playback.vehicle->occupied, "Gameplay camera fixture did not leave its vehicle.");
+    // PlayerTest case 6 goToSide (0.3 s), then CControlManager::exitCar enterMode(0, player, 0.3, 0).
+    cityCameraGoToSide(camera, scene, true);
+    cityCameraEnterMode(camera, scene, 0, CityCameraWorld::player, 0.3f, 0);
+    require(camera.manager.positionTransition.duration == 0.3f, "Exit did not start the original 0.3 s handoff.");
+    for (int i = 0; i < 7; ++i) cityCameraUpdate(camera, scene, 50);
+    require(camera.manager.positionTransition.progress >= 1.f && camera.manager.mode == 0,
+            "Vehicle exit camera transition stays active.");
 }
 
 void verifyStayBetween()
@@ -3741,42 +3952,6 @@ void verifyMissionConditions()
             !retailProtectionPasses(Target::vehicle, true, true), "Vehicle protection used the wrong explosion rule.");
     require(formatRetailMissionTimer(62199) == "01:02:1" && formatRetailMissionTimer(0) == "00:00:0",
             "Mission timer lost its retail format.");
-}
-
-void verifyVehicleCamera()
-{
-    const CityVehicleCamera offsets{820, 290, 250, 0, 600};
-    CityVehiclePose car{{0, 0, 0}, 0};
-    car.occupied = true;
-    car.updateCamera(offsets, 0);
-    require(car.camera && car.camera->eye == std::array<float, 3>{0, 820, 290},
-            "Vehicle camera did not initialize behind the car.");
-
-    car.yaw = 15;
-    car.speed = 1000;
-    car.updateCamera(offsets, 100);
-    require(std::abs(car.camera->setback - 817.84f) < 0.001f && car.camera->eye[0] < 0,
-            "Forward acceleration did not shorten and steer the trailing camera.");
-    require(car.camera->eye[0] > -150,
-            "Vehicle camera snapped to the new heading.");
-
-    car.yaw = 170;
-    car.speed = -1800;
-    const float oldX = car.camera->eye[0];
-    car.updateCamera(offsets, 100);
-    require(car.camera->setback == offsets.setback && car.camera->eye[0] > oldX,
-            "Reverse acceleration did not restore the setback and rotate the camera.");
-
-    car.yaw = 15;
-    car.speed = 8000;
-    car.camera->setback = 601;
-    car.updateCamera(offsets, 100);
-    require(car.camera->setback == offsets.minimumSetback,
-            "Vehicle camera crossed the minimum setback.");
-
-    car.occupied = false;
-    car.updateCamera(offsets, 0);
-    require(!car.camera, "Vehicle camera state survived leaving the car.");
 }
 
 void verifyMissionConditionOrder()
@@ -4367,92 +4542,6 @@ static void checkCityFrustum()
             "Frustum accepted a box outside the Vulkan clip planes.");
 }
 
-void verifyGameplayMovementAxes()
-{
-    CityOpening world;
-    world.walkSpeed = 140;
-    world.runSpeed = 420;
-    world.followCameraMs = 0;
-    const CityCamera shot{{0, 450, 150}, {0, 0, 0}, 2000, 60, 1};
-    world.cameras.push_back({shot, shot, 0, 0});
-    CityActor actor{};
-    actor.name = "Player";
-    actor.scale = {1, 1, 1};
-    world.actors.push_back(actor);
-    const auto terrain = flatTerrain();
-    for (const float yaw : {0.f, 90.f, 180.f, 270.f}) {
-        for (const auto input : {std::array{1.f, 0.f}, std::array{-1.f, 0.f},
-                                 std::array{0.f, 1.f}, std::array{0.f, -1.f}}) {
-            CityPlayback playback;
-            playback.player = CityPlayerPose{{0, 0, 0}, yaw};
-            playback.player->followCameraYaw = yaw;
-            const auto camera = cityCameraMatrix(world, 1.5f, 1000, &*playback.player);
-            playback.walk(world, terrain, input, 50);
-            const auto& displacement = playback.player->position;
-            require(std::abs(std::hypot(displacement[0], displacement[1]) - 21.f) < 0.001f,
-                    "Interactive movement uses cinematic walking speed instead of authored running speed.");
-            const auto projectDirection = [&](size_t row) {
-                return camera[row][0] * displacement[0] + camera[row][1] * displacement[1];
-            };
-            require(input[0] == 0 || projectDirection(0) * input[0] > 0,
-                    "Gameplay left/right input moves opposite the rendered camera right axis.");
-            require(input[1] == 0 || projectDirection(3) * input[1] > 0,
-                    "Gameplay forward/backward input moves opposite the rendered camera forward axis.");
-        }
-    }
-}
-
-void verifyVehicleCameraAfterOpening()
-{
-    CityOpening world;
-    world.durationMs = 1000;
-    world.followCameraMs = 0;
-    world.checkpoint.emplace();
-    world.vehicleActor = 0;
-    const CityCamera shot{{0, 450, 150}, {0, 0, 0}, 2000, 60, 1};
-    world.cameras.push_back({shot, shot, 0, 0});
-    CityActor car{};
-    car.vehicleCamera = CityVehicleCamera{450, 200, 0, 0, 450};
-    world.actors.push_back(car);
-    CityActor actor{};
-    actor.name = "Player";
-    actor.scale = {1, 1, 1};
-    world.actors.push_back(actor);
-    const auto terrain = flatTerrain();
-    CityPlayback playback;
-    playback.elapsedMs = world.durationMs;
-    playback.player = CityPlayerPose{{100, 0, 0}, 0};
-    playback.timeAfterCheckpointMs = 0;
-    playback.drive(world, terrain, {}, 0, true);
-    require(playback.vehicle && playback.vehicle->occupied && playback.cameraTransition,
-            "Gameplay camera fixture did not enter its vehicle.");
-    const auto entryEye = playback.vehicle->camera->eye;
-    for (int i = 0; i < 10; ++i) {
-        playback.advance(world, 50, false);
-        playback.drive(world, terrain, {0, 1}, 50, false);
-    }
-    require(!playback.cameraTransition->active(playback.elapsedMs),
-            "Vehicle entry camera transition stays active after the opening timeline ends.");
-    require(playback.vehicle->camera->eye != entryEye,
-            "Vehicle camera eye remains at the entry position after driving.");
-    const auto matrix = cityCameraMatrix(world, 1.5f, playback.elapsedMs, &*playback.player,
-                                         &*playback.vehicle, playback.cameraTransition);
-    const auto project = [&](size_t row) {
-        const auto& position = playback.vehicle->position;
-        return matrix[row][0] * position[0] + matrix[row][1] * position[1] +
-               matrix[row][2] * position[2] + matrix[row][3];
-    };
-    require(std::abs(project(0)) < 0.001f && std::abs(project(1)) < 0.001f && project(3) > 0,
-            "Gameplay camera projection does not track the occupied vehicle position.");
-    playback.vehicle->speed = 0;
-    playback.drive(world, terrain, {}, 0, true);
-    require(!playback.vehicle->occupied && playback.cameraTransition->durationMs == 300,
-            "Gameplay camera fixture did not begin its original exit handoff.");
-    for (int i = 0; i < 7; ++i) playback.advance(world, 50, false);
-    require(!playback.cameraTransition->active(playback.elapsedMs),
-            "Vehicle exit camera transition stays active after the opening timeline ends.");
-}
-
 int wmain(int argc, wchar_t** argv)
 {
     if (argc > 2) {
@@ -4510,7 +4599,7 @@ int wmain(int argc, wchar_t** argv)
         verifyDoorSounds();
         verifyPayphonePursuit();
         verifyExplosionCameraShake();
-        verifyScriptedCameraHandoff();
+        verifyProductionCameraManager();
         verifyStayBetween();
         verifyStayWithin();
         verifyMissionConditions();
