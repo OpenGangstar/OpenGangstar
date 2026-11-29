@@ -5393,13 +5393,19 @@
       "dependencies": [],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-128/OG-128.patch (base fd67d82)",
+        "review": "Orchestrator 2026-11-30: clean apply; root Release+Debug 85/85 incl retail_text_assets, 0 warnings/errors; smoke exit0. Test data digests/counts only, no retail text.",
+        "evidence": "66 sheets x 6 languages, 10668 strings, 14 styles, 39984 formatAmount calls identical to unicorn oracle.",
+        "limitations": "city_assets resolves ids directly and vulkan.cpp caption renderer handles \u0000/\u0001 itself and keeps \n (original drops it) -- OG-146; readRetailStrings stays in filesystem.cpp; style unknownN fields unnamed."
+      }
     },
     {
       "id": "OG-129",
@@ -5867,6 +5873,25 @@
       ],
       "baseline": null,
       "status": "BLOCKED"
+    },
+    {
+      "id": "OG-146",
+      "description": "Route all production string lookups (city_assets id&0xfff lookups, vulkan.cpp caption renderer) through RetailStringManager; drop non-original \n newline handling; move readRetailStrings into retail_text if cleaner; draw slot-9 Message text via styles.",
+      "resources": [
+        "port/city_assets.*",
+        "port/vulkan.cpp (caption/text code)",
+        "port/retail_text.*",
+        "port/filesystem.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-128",
+        "OG-123"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [
