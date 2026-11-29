@@ -828,3 +828,20 @@ order (`testScriptManagerUpdate`). It has no oracle run.
 `CityStartupPlayback::advance` still applies the 4 to 5 and 6 to 0 transitions
 itself. Production does not drive `RetailScriptManager` yet, because
 city_view/vulkan own the frame loop.
+
+**OG-147 production.** Production runs steps 1, 6, 7 (`Mission::update` only)
+and 10 of the list above through `RetailMissionManager`
+(retail_mission_production.h), on every retail game update. The per-site
+`RetailScriptExecution` runs remain the script loop. MISSIONS.md
+"Production" lists the hosts.
+
+With `RetailMissionHooks::mission` bound, the condition wrappers also reach
+the Mission:
+
+- `missionRegisterCondition` 0x33e869 runs `Mission::registerCondition`, then
+  adds the condition to `conditions`. A ninth condition is added to neither.
+- `missionClearConditions` 0x33e855 runs `Mission::clearConditions`. Its
+  deletes reach the list through `RetailMissionConditionSlots`.
+
+Production binds the Mission only at the VM sites that do not bind
+`conditions`. `CityPlayback::updateMission` still evaluates those lists itself.

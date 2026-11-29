@@ -13,6 +13,8 @@
 #include "retail_sprite.h"
 #include "retail_hud.h"
 #include "retail_minimap.h"
+#include "retail_mission_lifecycle.h"
+#include "retail_mission_production.h"
 #include "retail_radio.h"
 #include "retail_save.h"
 #include "startup_logo.h"
@@ -33,6 +35,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -582,8 +585,6 @@ struct CityRender {
         destroyTexture(failureTitle);
         for (const auto& texture : missionCompleteObjectives) destroyTexture(texture);
         for (const auto& texture : missionRewardCash) destroyTexture(texture);
-        for (const auto& animation : missionObjectiveAnimations)
-            for (const auto& frame : animation.textures) destroyTexture(frame);
         for (const auto& frame : missionRewardFrames) destroyTexture(frame);
         for (const auto& frame : hudMessageFrames) destroyTexture(frame.texture);
         destroyTexture(failurePrompt);
@@ -754,10 +755,8 @@ struct CityRender {
     int32_t displayedCash = -1;
     std::string cashLabel;
     uint32_t missionTitleLabelVertex = 0;
-    std::optional<double> missionTitleMs;
-    std::optional<double> missionRevealMs;
+    // OG-147: the slot-9 completion text (Mission::end's message172 request) of each title.
     std::array<CityTexture, 13> missionCompleteObjectives;
-    std::array<HudAnimation, 2> missionObjectiveAnimations;
     uint32_t missionCompleteObjectiveVertex = 0;
     // OG-123: CHudManager::message172 (retail_hud Message port), fed by scriptMissionText.hud. Its
     // draw2d paints whole huds.bsprite frames at (0, 0); each frame is uploaded as a full-screen layer.
@@ -768,31 +767,15 @@ struct CityRender {
     std::optional<RetailSprite> hudSprite;
     RetailHudMessage hudMessage{9, 12, 14};
     uint32_t hudMessageRequests = 0;
+    uint32_t hudMessageClears = 0;   // OG-147: Message::clearMessage calls already presented
     double hudMessageStepMs = 0;
     std::vector<HudSpriteFrame> hudMessageFrames;
     uint32_t hudMessageVertex = 0;
+    // OG-147: the MISSION_END steps of huds.bsprite (Reward animation 13, one texture per AFrame)
+    // and the rasterised Cash::SetCash amount of each title's reward.
     std::vector<CityTexture> missionRewardFrames;
-    std::vector<uint32_t> missionRewardFrameEnds;
-    std::optional<double> missionRewardMs;
     std::array<CityTexture, 13> missionRewardCash;
-    size_t missionRewardIndex = 0;
-    static constexpr double missionCompleteMessageMs = 3000;
-    double hudAnimationMs(const std::vector<uint32_t>& frameEnds) const
-    {
-        return frameEnds.empty() ? 0. : frameEnds.back() * 2000. / retailFrameRate;
-    }
-    double missionObjectiveHoldEndMs() const
-    {
-        return hudAnimationMs(missionObjectiveAnimations[0].frameEnds) + missionCompleteMessageMs;
-    }
-    double missionObjectiveEndMs() const
-    {
-        return missionObjectiveHoldEndMs() + hudAnimationMs(missionObjectiveAnimations[1].frameEnds);
-    }
-    double missionCashRewardEndMs() const
-    {
-        return hudAnimationMs(missionRewardFrameEnds) + missionCompleteMessageMs;
-    }
+    size_t missionRewardIndex = 0; // the title whose PlayerTest::addCash the reward shows
     CityTexture failureTitle;
     CityTexture failurePrompt;
     std::vector<uint32_t> failureFrameEnds;
@@ -871,6 +854,9 @@ struct CityRender {
     std::optional<CityTerrain::VehicleFootprint> vanFootprint, lincolnFootprint, pickupFootprint;
     std::optional<CityTerrain::VehicleFootprint> nextVehicleFootprint, postBasketballVehicleFootprint;
     std::array<std::vector<CityCheckpointMesh>, 37> checkpointMeshes;
+    // OG-147: the Checkpoint level object of each marker (LevelObject +4 bit 2: shown), updated by
+    // Checkpoint::Update while the marker is enabled.
+    std::array<RetailCheckpoint, 37> checkpointMarkers;
     uint32_t vehicleFirstVertex = 0;
     CityTerrain terrain;
     CityOpening opening{};
@@ -884,6 +870,40 @@ struct CityRender {
     // OG-115: the one Mission's message/objective state and the one PlayerTest's +312/+368, shared
     // by every script execution (the original singletons).
     RetailMissionTextState scriptMissionText;
+    // OG-147: the one Mission (ScriptManager::loadMissions over Missions.gmap) and its host, the
+    // ScriptManager::update statements that reach it, the intro animation, the MenuManager text
+    // slots, CHudManager::reward (+180, Reward(huds, 13)) and the Revive in progress (MISSIONS.md).
+    RetailMission mission{scriptMissionText};
+    RetailMissionManager missionManager;
+    std::optional<RetailMissionClock> missionClock;
+    RetailMissionIntro missionIntro;
+    RetailMenuTexts menuTexts;
+    std::array<const CityMissionTitle*, 13> missionTitleSources{};
+    std::unique_ptr<RetailMissionHost> missionHost;
+    RetailMissionManagerHost* missionManagerHost = nullptr; // the same CityMissionHost object
+    RetailMissionConditionSlots missionConditionSlots{playback.missionConditions};
+    struct MissionDraw {            // what this frame's Mission::draw issued
+        std::optional<uint8_t> rectangleAlpha; // draw2DRectangle(SColor(alpha, 0, 0, 0), screen)
+        std::optional<int32_t> introFrame;     // introAnimation.Draw's AFrame
+    } missionDraw;
+    bool missionScreenPressed = false; // ScriptManager::checkScreenPress of the current game update
+    bool scriptInCutscene = false;     // ScriptManager::bIsInCutscene (store)
+    bool touchScreenInputs = true;     // CameraManager::touchScreenInputs (store)
+    bool hudVisible = true;            // CHudManager::isVisible (store)
+    bool weaponSwitchLocked = false;   // PlayerTest weapon-switch lock (store)
+    bool playerDeathFailure = false;   // PlayerTest flags240 0x4000 as production detects death
+    RetailReward reward{13};
+    RetailAnimObject rewardAnimation;  // Reward::animation over huds.bsprite
+    struct HudCash {                   // a Cash widget: SetCash/GetCash and show/hide
+        int32_t amount = 0;
+        bool visible = false;
+    } rewardCash, reviveCash;
+    std::unique_ptr<RetailRewardHost> rewardHost;
+    std::optional<RetailRevive> revive;
+    std::unique_ptr<RetailReviveHost> reviveHost;
+    std::array<RetailAnimObject, 2> reviveAnimations; // Revive::cashLost, Revive::cashRemaining
+    // Host callees without a production backend, by original callee (MISSIONS.md lists them).
+    std::map<std::string, uint32_t, std::less<>> missionUnboundCalls;
     RetailPlayerScriptState scriptPlayer;
     // OG-140: the one PlayerTest's car-interaction state (+372), fed by the native door animation.
     RetailPlayer scriptPlayerCar;
@@ -1577,12 +1597,22 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         if (!title) continue;
         const std::unique_ptr<IFileStream> stream(assets.openResource(title->sprite.c_str()));
         if (!stream) throw std::runtime_error("Missing retail mission title sprite.");
-        const auto sprite = readRetailSprite(*stream);
-        titleFrames[i] = rasterRetailSpriteAnimation(assets, title->sprite,
-            sprite.animations.at(title->animation).name, 568, 320);
+        auto sprite = readRetailSprite(*stream);
+        const auto& animation = sprite.animations.at(title->animation);
+        titleFrames[i] = rasterRetailSpriteAnimation(assets, title->sprite, animation.name, 568, 320);
         if (titleFrames[i].empty()) throw std::runtime_error("Empty retail mission title animation.");
+        // OG-147: the textures are drawn by AFrame index of Mission's intro animation, so the
+        // rasterised steps must be that animation's AFrames (the first animation of its name).
+        const auto named = std::find_if(sprite.animations.begin(), sprite.animations.end(),
+                                        [&](const auto& entry) { return entry.name == animation.name; });
+        if (size_t(named - sprite.animations.begin()) != title->animation || titleFrames[i].size() != animation.count)
+            throw std::runtime_error("Retail mission title steps are not the intro animation's AFrames.");
         titleTextures += titleFrames[i].size() + 1;
+        city.missionIntro.sprites.try_emplace(title->sprite, std::move(sprite));
     }
+    city.missionTitleSources = titles;
+    // ScriptManager::loadMissions: Mission::load over Missions.gmap (loadCityMissions, OG-119).
+    city.mission.load(loadCityMissions(assets));
     const bool hasFailureTitle = city.opening.vehicleProtection &&
                                  !city.opening.vehicleProtection->failureTitle.empty();
     const bool hasFailurePrompt = city.opening.vehicleProtection &&
@@ -1601,13 +1631,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         return title && title->cashReward > 0;
     });
     std::vector<RetailSpriteRasterStep> rewardFrames;
-    std::array<std::vector<RetailSpriteRasterStep>, 2> objectiveFrames;
     if (cashLabels)
         rewardFrames = rasterRetailSpriteAnimation(assets, "huds.bsprite", "MISSION_END", 480, 320, true);
-    if (completionLabels) {
-        objectiveFrames[0] = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE", 480, 320, true);
-        objectiveFrames[1] = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE_END", 480, 320, true);
-    }
     // OG-123: message172's frames are the OBJECTIVE steps (60..65); OBJECTIVE_END reuses them.
     std::vector<RetailSpriteRasterStep> hudMessageSteps;
     {
@@ -1619,6 +1644,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         const auto& closing = sprite.animations.at(size_t(city.hudMessage.defaultAnimation));
         if (message.name != "OBJECTIVE" || closing.name != "OBJECTIVE_END")
             throw std::runtime_error("Unexpected retail HUD message animations.");
+        // OG-147: CHudManager::reward is Reward(huds, 13); its steps are the MISSION_END AFrames.
+        if (sprite.animations.at(size_t(city.reward.rewardAnimation)).name != "MISSION_END" ||
+            (!rewardFrames.empty() && rewardFrames.size() != sprite.animations[size_t(city.reward.rewardAnimation)].count))
+            throw std::runtime_error("Unexpected retail HUD reward animation.");
         for (size_t i = 0; i < message.count; ++i)
             city.hudMessageFrames.push_back({sprite.animationFrames.at(message.first + i).frame, {}});
         for (size_t i = 0; i < size_t(message.count) + closing.count; ++i) {
@@ -1639,7 +1668,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
                                              failure.size() + hasFailureTitle + hasFailurePrompt +
                                              rewardFrames.size() + cashLabels + completionLabels +
-                                             objectiveFrames[0].size() + objectiveFrames[1].size() +
                                              hudMessageSteps.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const VkDescriptorPoolSize sizes[]{
@@ -1766,28 +1794,10 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         if (title->cashReward > 0)
             upload(city.missionRewardCash[i], rasterRetailMissionCash(assets, title->cashReward, language));
     }
-    if (completionLabels) {
-        for (size_t i = 0; i < objectiveFrames.size(); ++i) {
-            auto& animation = city.missionObjectiveAnimations[i];
-            animation.textures.resize(objectiveFrames[i].size());
-            uint32_t ticks = 0;
-            for (size_t frame = 0; frame < objectiveFrames[i].size(); ++frame) {
-                const auto& step = objectiveFrames[i][frame];
-                upload(animation.textures[frame], step.image);
-                ticks += step.duration;
-                animation.frameEnds.push_back(ticks);
-            }
-        }
-    }
     for (size_t i = 0; i < hudMessageSteps.size(); ++i) upload(city.hudMessageFrames.at(i).texture, hudMessageSteps[i].image);
     if (!rewardFrames.empty()) {
         city.missionRewardFrames.resize(rewardFrames.size());
-        uint32_t ticks = 0;
-        for (size_t i = 0; i < rewardFrames.size(); ++i) {
-            upload(city.missionRewardFrames[i], rewardFrames[i].image);
-            ticks += rewardFrames[i].duration;
-            city.missionRewardFrameEnds.push_back(ticks);
-        }
+        for (size_t i = 0; i < rewardFrames.size(); ++i) upload(city.missionRewardFrames[i], rewardFrames[i].image);
     }
     for (size_t titleIndex = 0; titleIndex < titles.size(); ++titleIndex) {
         const auto& frames = titleFrames[titleIndex];
@@ -2951,22 +2961,439 @@ void saveOpeningCheckpoint(CityRender& city, const ResourceFileSystem& assets, i
     }
 }
 
+// ---- OG-147: the production Mission, Reward, Revive and Checkpoint hosts (MISSIONS.md) ----
+
+std::optional<size_t> missionTitleIndexOf(const CityRender& city, int32_t missionId)
+{
+    for (size_t i = 0; i < city.missionTitleSources.size(); ++i)
+        if (city.missionTitleSources[i] && static_cast<int32_t>(city.missionTitleSources[i]->id) == missionId) return i;
+    return std::nullopt;
+}
+
+// Mission states 1 (fade to black) and 2 (intro): the title card. Production holds the opening
+// playback and the route updates while it shows, as the blocking MissionStart holds the script.
+bool missionTitleActive(const CityRender& city)
+{
+    const auto state = city.mission.getState();
+    return state == 1 || state == 2;
+}
+
+// ScriptManager::isInCinematic (ScriptManager +16 != 0) as production plays the scripts'
+// cinematic sections: the startup cinematic, the payphone cinematic and the mission cinematics.
+bool cityInCinematic(const CityRender& city)
+{
+    return city.startup.has_value() || city.payphoneCinematic.has_value() || city.postFightCinematic.has_value();
+}
+
+void cityMissionAudio(CityRender& city, const std::function<void(RetailAudio&)>& call)
+{
+    if (!city.audio) return;
+    try {
+        call(*city.audio);
+    } catch (const std::runtime_error& error) {
+        std::cerr << error.what() << '\n';
+    }
+}
+
+// RetailMissionHost and the ScriptManager::update host over the production state. Each method
+// names the CityRender/CityPlayback field it reads or writes. A callee without a production
+// backend is counted in CityRender::missionUnboundCalls (MISSIONS.md, "Still unbound").
+class CityMissionHost final : public RetailMissionHost, public RetailMissionManagerHost {
+public:
+    explicit CityMissionHost(CityRender& owner) : city(owner) {}
+
+    // ---- Mission.cpp callees ----
+    void clearInCutscene() override { city.scriptInCutscene = false; }
+    // The Windows checkpoint writer stores route checkpoints only (saveOpeningCheckpoint); there
+    // is no SaveGame::SampleAndSave of the whole game state.
+    void sampleAndSave() override { unbound("SaveGame::SampleAndSave"); }
+    void setText(int32_t slot, int32_t textId) override { city.menuTexts.setId(slot, textId); }
+    void setTouchScreenInputs(bool enabled) override { city.touchScreenInputs = enabled; }
+    void loadIntroSprite(const std::string& name) override { city.missionIntro.load(name); }
+    void setIntroAnimation(int32_t animation) override { city.missionIntro.setAnim(animation); }
+    void restartIntroAnimation() override { city.missionIntro.restart(); }
+    int32_t introAnimation() override { return city.missionIntro.current(); }
+    bool introAnimationOver() override { return city.missionIntro.over(); }
+    void updateIntroAnimation(int32_t) override { city.missionIntro.update(); } // AnimObject::Update ignores elapsed
+    void drawIntroAnimation() override { city.missionDraw.introFrame = city.missionIntro.drawnFrame(); }
+    void soundStop(int32_t sound) override
+    {
+        cityMissionAudio(city, [&](RetailAudio& audio) { audio.stop(static_cast<unsigned>(sound)); });
+    }
+    void playPriorityAudio(int32_t sound) override
+    {
+        cityMissionAudio(city, [&](RetailAudio& audio) { audio.playPriority(static_cast<unsigned>(sound), false); });
+    }
+    void playSound(int32_t sound, bool loop) override
+    {
+        // SoundManager::playEx with +140 set is RetailAudio::play (AUDIO.md).
+        cityMissionAudio(city, [&](RetailAudio& audio) { audio.play(static_cast<unsigned>(sound), loop); });
+    }
+    bool hudVisible() override { return city.hudVisible; }
+    void hideHud() override { city.hudVisible = false; }
+    void showHud() override
+    {
+        // CHudManager::show 0x3235b1: bIsInCutscene = false; activeHud->show().
+        city.scriptInCutscene = false;
+        city.hudVisible = true;
+    }
+    // WantedLevelManager::resetWantedLevel 0x342f7d: level (+8) 0, which RetailWantedState::setLevel(0)
+    // stores with its phase inactive.
+    void resetWantedLevel() override { city.wanted.setLevel(0); }
+    // ScriptManager::checkScreenPress 0x33f4c9: isRegionPressed(whole screen), then touch->clear():
+    // the production press of this frame, taken by the first game update that asks.
+    bool screenPressed() override { return std::exchange(city.missionScreenPressed, false); }
+    // ScriptManager::areBlockingCommandsSkipped 0x33d03d. The only production cutscene skip is
+    // CityStartupPlayback's, and the startup playback has ended before any Mission::start; no
+    // production script execution is skipping while a mission runs.
+    bool blockingCommandsSkipped() override { return false; }
+    bool inCinematic() override { return cityInCinematic(city); }
+    void unloadAllSounds() override { unbound("nativeUnloadAllSounds 0x2d232d"); }
+    void clearPhotoTargets() override { unbound("PlayerTest::clearPhotoTargets 0x301061"); }
+    void addCash(int32_t amount, int32_t durationMs) override
+    {
+        // PlayerTest::addCash 0x301389: if (richAsCroesusEnabled && amount <= 0) return;
+        // CHudManager::reward->setMessage(amount, maximum); cash += amount. Production has no
+        // rich-as-Croesus state (richAsCroesusEnabled stays false).
+        city.reward.setMessage(*city.rewardHost, amount, durationMs);
+        const auto index = missionTitleIndexOf(city, city.mission.fields().currentMissionId);
+        if (index) {
+            city.missionRewardIndex = *index;
+            // CityPlayback::creditOpeningMission adds the cash and marks the route's mission paid.
+            if (city.playback.creditOpeningMission(*index, amount)) return;
+        }
+        city.playback.playerCash += std::min(amount, std::numeric_limits<int32_t>::max() - city.playback.playerCash);
+    }
+    void recordMissionCash(int32_t amount) override
+    {
+        if (city.achievements) city.achievements->recordMissionCash(amount);
+    }
+    void recordMissionEnded() override
+    {
+        if (city.achievements) city.achievements->recordMissionEnded();
+    }
+    // PlayerTest::getAmbientSound 0x300e0d for context 0, the only production player context.
+    int32_t ambientSound() override { return 101; }
+    bool evaluateCondition(int32_t index, int32_t elapsed) override
+    {
+        return city.missionConditionSlots.evaluate(index, elapsed);
+    }
+    int32_t conditionCause(int32_t index) override { return city.missionConditionSlots.cause(index); }
+    void drawCondition(int32_t index) override { city.missionConditionSlots.draw(index); }
+    void deleteCondition(int32_t index) override { city.missionConditionSlots.remove(index); }
+    // Application::GetScreenDimensions: the 480x320 HUD space production draws the overlays in.
+    std::array<int32_t, 2> screenDimensions() override { return {480, 320}; }
+    void drawRectangle(uint8_t alpha, int32_t width, int32_t height) override
+    {
+        if (width != 480 || height != 320) throw std::logic_error("Mission::draw rectangle is not the screen.");
+        city.missionDraw.rectangleAlpha = alpha;
+    }
+
+    // ---- ScriptManager::update 0x33f511 callees (RetailMissionManager) ----
+    // flags240 0x4000 (dead): production marks the player dead where it detects the death failure.
+    uint32_t playerFlags() override { return city.playerDeathFailure ? 0x4000u : 0u; }
+    // PlayerTest +424 (busted): production has no arrest, so the busted path is never entered.
+    bool playerUnknown424() override { return false; }
+    void enterFailure() override
+    {
+        // ScriptManager::update's s_failure handling. setState(0), popAll(false) and the camera
+        // shake reset are the production failure acknowledgement's resets (CityPlayback and the
+        // route state), hideDialogArrow and the character SetAnim(-1) have no production widget.
+        city.mission.idle(*this);
+        city.menuTexts.setId(2, -1);
+        // pushState<GSFailure>: production's failure screen (CityPlayback::missionFailure, set by
+        // the failure source), whose GSFailure::ctor 0x2e1fd5 statements reaching this state are:
+        hideHud();
+        city.missionManager.pause();
+        setTouchScreenInputs(false);
+        retailFailureEnterMission(city.mission, *this);
+    }
+    // ScriptManager::rewindRunningScripts: the production failure acknowledgement resets the
+    // per-site script executions itself (presentImages' acknowledgeFailure branch).
+    void rewindRunningScripts() override {}
+    bool updateRevive(int32_t elapsed) override
+    {
+        if (!city.revive || !city.revive->update(*city.reviveHost, elapsed)) return false;
+        city.revive.reset();
+        return true;
+    }
+
+private:
+    void unbound(const char* callee) { ++city.missionUnboundCalls[callee]; }
+    CityRender& city;
+};
+
+// CHudManager::reward (Reward(huds.bsprite, 13)) over production state.
+class CityRewardHost final : public RetailRewardHost {
+public:
+    explicit CityRewardHost(CityRender& owner) : city(owner) {}
+    bool inCinematic() override { return cityInCinematic(city); }
+    void setAnimation(int32_t id) override { city.rewardAnimation.setAnim(id); }
+    void updateAnimation(int32_t) override { city.rewardAnimation.update(sprite()); }
+    bool animationOver() override { return city.rewardAnimation.isAnimOver(sprite()); }
+    void setCash(int32_t amount) override { city.rewardCash.amount = amount; }
+    void showCash() override { city.rewardCash.visible = true; }
+    void hideCash() override { city.rewardCash.visible = false; }
+
+private:
+    const RetailSprite& sprite() const
+    {
+        if (!city.hudSprite) throw std::logic_error("CHudManager::reward has no huds.bsprite.");
+        return *city.hudSprite;
+    }
+    CityRender& city;
+};
+
+// ScriptManager::respawnFromBustedOrDie's Revive over production state.
+class CityReviveHost final : public RetailReviveHost {
+public:
+    explicit CityReviveHost(CityRender& owner) : city(owner) {}
+    int32_t wantedLevel() override { return city.wanted.level(); }
+    int32_t playerCash() override { return city.playback.playerCash; }
+    void setCash(int32_t amount) override { city.reviveCash.amount = amount; }
+    void placeCash() override {} // Cash::AlignLeft and SetPosition(8, 152): Revive::draw2d is unported
+    void subCash(int32_t amount) override
+    {
+        // PlayerTest::subCash: cash -= amount; AchievementManager::recordCashSpent(amount).
+        city.playback.playerCash -= amount;
+        if (city.achievements) city.achievements->recordCashSpent(amount);
+    }
+    void setPlayerCash(int32_t amount) override { city.playback.playerCash = amount; }
+    void lockAllWeapons() override { unbound("WeaponManager::lockAllWeapons 0x3319a1"); }
+    void clearContextArmor() override { city.playback.playerArmor = 0; }
+    // ScriptManager::isSkipButtonVisible: the production skip control is the startup cinematic's.
+    bool skipButtonVisible() override { return city.startup.has_value() && city.startup->canSkip(); }
+    void hideSkipButton() override { unbound("ScriptManager::hideSkipButton 0x33d195"); }
+    int32_t scriptState(int32_t script) override
+    {
+        // findScript(id)->getState(): production has no ScriptManager script table. Scripts 90
+        // and 91 (the busted and death cutscenes GSFailure starts) and 17 are not run by
+        // production, so none is in Script::State2.
+        unbound(script == 17 ? "Script 17 state" : script == 90 ? "Script 90 state" : "Script 91 state");
+        return 0;
+    }
+    void lockSwitchWeapon() override { city.weaponSwitchLocked = true; }
+    void unlockSwitchWeapon() override { city.weaponSwitchLocked = false; }
+    void switchHudWeapon() override { unbound("CHudManager::switchWeapon 0x3238ad"); }
+    int32_t cash() override { return city.reviveCash.amount; } // Cash::GetCash (Cash::update is unported)
+    void showCash() override { city.reviveCash.visible = true; }
+    int32_t animation(Animation which) override { return anim(which).animation; }
+    void setAnimation(Animation which, int32_t id) override { anim(which).setAnim(id); }
+    bool animationOver(Animation which) override { return anim(which).isAnimOver(sprite()); }
+    void updateAnimation(Animation which, int32_t) override { anim(which).update(sprite()); }
+    void clearTextString(int32_t slot) override { city.menuTexts.set({slot, false, -1, std::nullopt}); }
+    int32_t keepWeaponsCost() override
+    {
+        throw std::logic_error("unbound host: WeaponManager::getKeepWeaponsWhenBustedCost 0x331a09 (no busted path)");
+    }
+    bool richAsCroesus() override
+    {
+        throw std::logic_error("unbound host: PlayerTest::isRichAsCroesus 0x300de5 (no busted path)");
+    }
+    void pushBustedMenu() override
+    {
+        throw std::logic_error("unbound host: StateMachine::pushState<GSBustedMenu> (GSBustedMenu is unported)");
+    }
+
+private:
+    void unbound(const char* callee) { ++city.missionUnboundCalls[callee]; }
+    RetailAnimObject& anim(Animation which) { return city.reviveAnimations[which == cashLost ? 0 : 1]; }
+    const RetailSprite& sprite() const
+    {
+        // Revive's AnimObjects use CHudManager::reviveSprite, the huds.bsprite HUD sprite.
+        if (!city.hudSprite) throw std::logic_error("Revive has no huds.bsprite.");
+        return *city.hudSprite;
+    }
+    CityRender& city;
+};
+
+// Checkpoint (LevelObject) callees of one production marker.
+class CityCheckpointHost final : public RetailCheckpointHost {
+public:
+    CityCheckpointHost(RetailCheckpoint& marker, std::array<float, 3> position, std::array<float, 3> camera)
+        : marker(marker), where(position), eye(camera) {}
+    std::array<float, 3> position() override { return where; }
+    std::array<float, 3> cameraPosition() override { return eye; }
+    void show() override { marker.show(*this); }
+    void hide() override { marker.hide(*this); }
+    // LevelObject::Update: the marker's animated mesh is posed by poseCityCheckpoint.
+    void levelObjectUpdate(int32_t) override {}
+    // The marker mesh is the checkpoint's scene node, always loaded (city_assets checkpoint meshes):
+    // show/hide grab or drop it, which is whether the marker surfaces are drawn (bit 2).
+    bool hasSceneNodePool() override { return true; }
+    void grabSceneNode() override {}
+    void dropSceneNode() override {}
+    // GameObjectManager lists: production keeps no GameObjectManager lists for markers.
+    void removeFromObjectList() override {}
+    void addToGameObjects(int32_t) override {}
+    void levelObjectEnable() override { throw std::logic_error("unbound host: LevelObject::enable (Checkpoint::enable)"); }
+    bool tutorialsEnabled() override { throw std::logic_error("unbound host: Checkpoint::enable is not bound"); }
+    int32_t metatype() override { throw std::logic_error("unbound host: Checkpoint::enable is not bound"); }
+    int32_t missionFailureCount() override { throw std::logic_error("unbound host: Checkpoint::enable is not bound"); }
+    bool inCinematic() override { throw std::logic_error("unbound host: Checkpoint::enable is not bound"); }
+    void setTutorialIds(int32_t, int32_t) override { throw std::logic_error("unbound host: Checkpoint::enable is not bound"); }
+    int32_t menuDepth() override { throw std::logic_error("unbound host: Checkpoint::enable is not bound"); }
+    void menuPopAll() override { throw std::logic_error("unbound host: Checkpoint::enable is not bound"); }
+    void menuPushTutorial() override { throw std::logic_error("unbound host: Checkpoint::enable is not bound"); }
+
+private:
+    RetailCheckpoint& marker;
+    std::array<float, 3> where, eye;
+};
+
+void bindCityMission(CityRender& city)
+{
+    if (!city.missionHost) {
+        auto host = std::make_unique<CityMissionHost>(city);
+        city.missionManagerHost = host.get();
+        city.missionHost = std::move(host);
+        city.rewardHost = std::make_unique<CityRewardHost>(city);
+        city.reviveHost = std::make_unique<CityReviveHost>(city);
+    }
+    if (!city.missionClock) city.missionClock.emplace(city.retailFrameRate);
+}
+
+// RetailMissionHooks::mission/missionHost for a Script VM site whose conditions are not bound.
+void bindMissionLifecycle(CityRender& city, RetailMissionHooks& hooks)
+{
+    bindCityMission(city);
+    hooks.mission = &city.mission;
+    hooks.missionHost = city.missionHost.get();
+}
+
+// ScriptManager::missionStart 0x33e8e9 (id, -1) of the title missionTitleIndex: Mission::start
+// 0x3363d1 (states 1-3 are the title card). The first Mission::update follows in the next game
+// update, as the MissionStart command runs after Mission::update in ScriptManager::update.
+void beginMissionTitle(CityRender& city)
+{
+    bindCityMission(city);
+    const auto* title = city.missionTitleSources.at(city.missionTitleIndex);
+    if (!title) throw std::runtime_error("Missing retail mission title " + std::to_string(city.missionTitleIndex) + ".");
+    if (!city.mission.start(*city.missionHost, static_cast<int32_t>(title->id), -1))
+        throw std::runtime_error("Mission::start rejected retail mission " + std::to_string(title->id) + ".");
+}
+
+// MissionOver: ScriptManager::missionOver 0x33e889 -> Mission::end 0x336961 (state 5: the
+// completion message in slot 9, PlayerTest::addCash -> CHudManager::reward, the achievements,
+// priority audio 25 and the ambient loop), then bIsInCutscene = false. These sites are the
+// MissionOver commands of the cinematic tracks (missionOverMs); the Script VM sites reach
+// Mission::end through RetailMissionHooks::mission.
 void completeOpeningMission(CityRender& city, size_t mission, const CityMissionTitle& title)
 {
-    if (!city.playback.creditOpeningMission(mission, title.cashReward)) return;
-    city.missionRewardIndex = mission;
-    city.missionRewardMs = 0;
-    if (city.achievements) {
-        city.achievements->recordMissionCash(title.cashReward);
-        city.achievements->recordMissionEnded();
+    bindCityMission(city);
+    const auto current = city.mission.fields().currentMissionId;
+    if (current >= 0 && current != static_cast<int32_t>(title.id))
+        std::cerr << "MissionOver of title " << mission << " (mission " << title.id << ") ends the running mission "
+                  << current << ".\n";
+    city.mission.end(*city.missionHost);
+    city.missionHost->clearInCutscene();
+}
+
+// OG-123/OG-147: the message172 calls Mission and Revive made (RetailMissionTextState), presented
+// through the Message port in call order: Message::setMessage(id, duration, slot) 0x329189 for a
+// new request and Message::clearMessage(bool) 0x328e7d for a new clear. stepCityMission feeds after
+// every game update, so at most one of the two is new between feeds there.
+void feedCityHudMessage(CityRender& city)
+{
+    if (!city.hudSprite) return;
+    const auto& text = city.scriptMissionText;
+    if (text.hudRequests != city.hudMessageRequests) {
+        city.hudMessageRequests = text.hudRequests;
+        city.hudMessage.setMessage(text.hud.textId, text.hud.durationMs, text.hud.slot);
     }
-    if (city.audio) {
-        try {
-            city.audio->playMissionCompletion(0);
-        } catch (const std::runtime_error& error) {
-            std::cerr << error.what() << '\n';
-        }
+    if (text.hudClears != city.hudMessageClears) {
+        city.hudMessageClears = text.hudClears;
+        city.hudMessage.clearMessage(text.hudClearAnimation);
     }
+}
+// OG-123/OG-147: the CHudManager::update components production presents, one retail HUD update per
+// 1000 / retailFrameRate ms: message172 (Message::update) and reward (Reward::update), in
+// regUpdatableComponents order. Message::update's MenuManager::setText calls land in menuTexts.
+void updateCityHud(CityRender& city, double deltaMs)
+{
+    if (!city.hudSprite) return;
+    feedCityHudMessage(city);
+    const double step = 1000.0 / city.retailFrameRate;
+    city.hudMessageStepMs += std::clamp(deltaMs, 0., 250.);
+    std::vector<RetailHudText> texts;
+    for (; city.hudMessageStepMs >= step; city.hudMessageStepMs -= step) {
+        // Message::update clears the message while ScriptManager::isInCinematic.
+        city.hudMessage.update(*city.hudSprite, step, cityInCinematic(city), texts);
+        if (city.rewardHost) city.reward.update(*city.rewardHost, step);
+    }
+    for (const auto& text : texts) city.menuTexts.set(text);
+}
+
+// Opening smoke fixtures: the Mission, HUD and player state a fixture's MissionStart or MissionOver
+// changes, so the fixture can present it and then put the walkthrough state back.
+struct CityMissionSnapshot {
+    RetailMission::Fields mission;
+    RetailMissionTextState text;
+    RetailMissionIntro intro;
+    RetailMenuTexts menuTexts;
+    RetailReward reward;
+    RetailAnimObject rewardAnimation;
+    CityRender::HudCash rewardCash;
+    RetailHudMessage hudMessage;
+    uint32_t hudMessageRequests, hudMessageClears;
+    double hudMessageStepMs;
+    std::optional<RetailMissionClock> clock;
+    int32_t playerCash;
+    std::array<bool, 13> paid;
+    std::optional<RetailAchievementState> achievements;
+    RetailWantedState wanted;
+    size_t rewardIndex;
+    bool hudVisible, touchScreenInputs, inCutscene;
+};
+
+CityMissionSnapshot snapshotCityMission(const CityRender& city)
+{
+    return {city.mission.fields(), city.scriptMissionText, city.missionIntro, city.menuTexts, city.reward,
+            city.rewardAnimation, city.rewardCash, city.hudMessage, city.hudMessageRequests, city.hudMessageClears,
+            city.hudMessageStepMs, city.missionClock, city.playback.playerCash, city.playback.openingMissionsPaid,
+            city.achievements, city.wanted, city.missionRewardIndex, city.hudVisible, city.touchScreenInputs,
+            city.scriptInCutscene};
+}
+
+void restoreCityMission(CityRender& city, const CityMissionSnapshot& saved)
+{
+    city.mission.setFields(saved.mission);
+    city.scriptMissionText = saved.text;
+    city.missionIntro = saved.intro;
+    city.menuTexts = saved.menuTexts;
+    city.reward = saved.reward;
+    city.rewardAnimation = saved.rewardAnimation;
+    city.rewardCash = saved.rewardCash;
+    city.hudMessage = saved.hudMessage;
+    city.hudMessageRequests = saved.hudMessageRequests;
+    city.hudMessageClears = saved.hudMessageClears;
+    city.hudMessageStepMs = saved.hudMessageStepMs;
+    city.missionClock = saved.clock;
+    city.playback.playerCash = saved.playerCash;
+    city.playback.openingMissionsPaid = saved.paid;
+    city.achievements = saved.achievements;
+    city.wanted = saved.wanted;
+    city.missionRewardIndex = saved.rewardIndex;
+    city.hudVisible = saved.hudVisible;
+    city.touchScreenInputs = saved.touchScreenInputs;
+    city.scriptInCutscene = saved.inCutscene;
+}
+// One production frame of the ScriptManager::update statements that reach Mission, the intro
+// animation and Revive, one call per retail game update. Returns true when the title card ended
+// (Mission left state 2) in this frame.
+bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
+{
+    bindCityMission(city);
+    city.missionScreenPressed = pressed;
+    bool titleEnded = false;
+    for (const auto elapsed : city.missionClock->advance(deltaMs)) {
+        const bool intro = city.mission.getState() == 2;
+        city.missionManager.update(city.mission, *city.missionHost, *city.missionManagerHost, elapsed);
+        feedCityHudMessage(city);
+        titleEnded |= intro && city.mission.getState() != 2;
+    }
+    city.missionScreenPressed = false;
+    return titleEnded;
 }
 
 // OG-140: the production answers to the PlayerTest car-interaction callees. The native door
@@ -3582,6 +4009,72 @@ const CityCheckpoint& vanDriveCheckpoint(const CityPostFightScene::MissionCheckp
     const std::array checkpoints{&route.vanDriveCheckpoint, &route.vanSecondDriveCheckpoint,
                                  &route.vanThirdDriveCheckpoint, &route.vanFourthDriveCheckpoint};
     return checkpoints.at(leg)->value();
+}
+
+// OG-147: the Checkpoint level object behind each marker mesh (CityRender::checkpointMeshes order),
+// the same checkpoint presentCity poses. Its position is LevelObject::GetPosition.
+const CityCheckpoint* cityCheckpointOf(const CityCheckpoint& checkpoint) { return &checkpoint; }
+const CityCheckpoint* cityCheckpointOf(const std::optional<CityCheckpoint>& checkpoint)
+{
+    return checkpoint ? &*checkpoint : nullptr;
+}
+
+std::optional<std::array<float, 3>> cityMarkerPosition(const CityRender& city, size_t index,
+    const std::optional<std::array<float, 3>>& vehicleObjective, const std::array<float, 3>* raceWaypoint)
+{
+    const auto& opening = city.opening;
+    const CityCheckpoint* checkpoint = nullptr;
+    if (index == 0) checkpoint = cityCheckpointOf(opening.checkpoint);
+    else if (index == 1) checkpoint = opening.payphone ? &opening.payphone->destination : nullptr;
+    else if (index == 2) return vehicleObjective; // poseCityVehicleObjective's position
+    else if (opening.payphone && opening.payphone->postFight.nextCheckpoint) {
+        const auto& route = *opening.payphone->postFight.nextCheckpoint;
+        switch (index) {
+        case 3: checkpoint = cityCheckpointOf(route.marker); break;
+        case 4: checkpoint = cityCheckpointOf(route.vehicleCheckpoint); break;
+        case 5: checkpoint = cityCheckpointOf(route.weaponShopDriveCheckpoint); break;
+        case 6: checkpoint = cityCheckpointOf(route.weaponShopApproach); break;
+        case 7: checkpoint = cityCheckpointOf(route.weaponShopEntranceMarker); break;
+        case 8: checkpoint = cityCheckpointOf(route.returnToLcCheckpoint); break;
+        case 9: checkpoint = cityCheckpointOf(route.postLcDriveCheckpoint); break;
+        case 10: case 11: case 12: checkpoint = cityCheckpointOf(route.postLcWalkCheckpoints[index - 10]); break;
+        case 13: checkpoint = cityCheckpointOf(route.cooperNextDriveCheckpoint); break;
+        case 14: checkpoint = cityCheckpointOf(route.basketballCheckpoint); break;
+        case 15: checkpoint = cityCheckpointOf(route.postBasketballDestination); break;
+        case 16: checkpoint = cityCheckpointOf(route.repairDriveCheckpoint); break;
+        case 17: checkpoint = cityCheckpointOf(route.repairShopApproach); break;
+        case 18: checkpoint = cityCheckpointOf(route.deliveryCheckpoint); break;
+        case 19: checkpoint = cityCheckpointOf(route.elToroCheckpoint); break;
+        case 20: checkpoint = cityCheckpointOf(route.elToroDestination); break;
+        case 21: checkpoint = cityCheckpointOf(route.elToroDriveCheckpoint); break;
+        case 22: case 23: case 24: case 25: checkpoint = &vanDriveCheckpoint(route, unsigned(index - 22)); break;
+        case 26: checkpoint = cityCheckpointOf(route.script19DriveCheckpoint); break;
+        case 27: checkpoint = cityCheckpointOf(route.script19ReturnCheckpoint); break;
+        case 28: checkpoint = cityCheckpointOf(route.script20DriveCheckpoint); break;
+        case 29: checkpoint = cityCheckpointOf(route.script32Checkpoint); break;
+        case 30: checkpoint = cityCheckpointOf(route.script33Checkpoint); break;
+        case 31: checkpoint = cityCheckpointOf(route.script33DriveCheckpoint); break;
+        case 32:
+            if (raceWaypoint) return *raceWaypoint; // the posed race waypoint
+            checkpoint = cityCheckpointOf(route.script33RaceMarker);
+            break;
+        case 33: case 34: checkpoint = cityCheckpointOf(route.script33UnlockedCheckpoints[index - 33]); break;
+        case 35: checkpoint = cityCheckpointOf(route.script36TravelCheckpoint); break;
+        case 36: checkpoint = cityCheckpointOf(route.script37Checkpoint); break;
+        default: break;
+        }
+    }
+    if (!checkpoint) return std::nullopt;
+    return checkpoint->position;
+}
+
+// The marker index of surface i: its checkpoint mesh is the last one whose first surface is at or
+// before i (the meshes are appended in index order).
+std::optional<size_t> cityMarkerIndex(const std::array<std::optional<size_t>, 37>& firstSurfaces, size_t surface)
+{
+    for (size_t index = firstSurfaces.size(); index-- > 0;)
+        if (firstSurfaces[index] && surface >= *firstSurfaces[index]) return index;
+    return std::nullopt;
 }
 
 void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const CityBounds& query,
@@ -4477,14 +4970,21 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         }
         VK_CALL(vkUnmapMemory)(vk.device, city.geometryMemory);
     }
-    const auto sceneBrightness = city.missionTitleMs ? 0.f :
-        city.startup ? city.startup->brightness() :
+    // OG-147: Mission::draw 0x33620d. States 1 and 3 draw the black screen rectangle with alpha
+    // unknown8 * 255 / unknown12 (inverted while fading to black), state 2 the opaque rectangle and
+    // the intro animation, state 5 sets text slot 10, and the other states draw the conditions.
+    city.missionDraw = {};
+    if (city.missionHost) {
+        city.missionConditionSlots.beginDraw();
+        city.mission.draw(*city.missionHost);
+    }
+    const float missionCover = city.missionDraw.rectangleAlpha ? *city.missionDraw.rectangleAlpha / 255.f : 0.f;
+    const auto sceneBrightness = city.startup ? city.startup->brightness() :
         postFightMs ? cityTrackBrightness(missionScene->fades, *postFightMs) :
         city.postLcTailMs ? cityTrackBrightness(actorScene->fades, *city.postLcTailMs) :
         payphoneMs ? cityTrackBrightness(city.opening.payphone->cinematicFades, *payphoneMs) :
         cityOpeningBrightness(city.opening, elapsedMs);
-    const auto brightness = sceneBrightness *
-        (city.missionRevealMs ? retailMissionRevealBrightness(*city.missionRevealMs) : 1.f) *
+    const auto brightness = sceneBrightness * (1.f - missionCover) *
         (city.nextMissionFadeMs ? 1.f - static_cast<float>(*city.nextMissionFadeMs /
             nextMissionFadeDuration(city)) : 1.f) *
         (city.returnToLcFadeMs ? 1.f - static_cast<float>(std::clamp(*city.returnToLcFadeMs /
@@ -4676,6 +5176,59 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     auto regularSurfaceCount = city.vehicleLights.empty() ? spawnSurfaceStart
         : city.vehicleLights.front().firstSurface;
     if (city.staticBatches) regularSurfaceCount = std::min(regularSurfaceCount, city.staticBatches->firstSurface());
+    // OG-147: the enabled markers in checkpointMeshes order (each mesh's draw condition), and one
+    // Checkpoint::Update 0x2f76f1 per enabled marker: shown within 100 m of the camera, hidden
+    // beyond. A marker that is not enabled is not in the GameObjectManager lists and starts hidden.
+    const std::array<std::optional<size_t>, 37> markerFirstSurfaces{
+        city.checkpointFirstSurface, city.payphoneFirstSurface, city.vehicleObjectiveFirstSurface,
+        city.nextMissionFirstSurface, city.hummerRouteFirstSurface, city.weaponShopDriveFirstSurface,
+        city.weaponShopApproachFirstSurface, city.weaponShopEntranceFirstSurface, city.returnToLcFirstSurface,
+        city.postLcDriveFirstSurface, city.postLcWalkFirstSurfaces[0], city.postLcWalkFirstSurfaces[1],
+        city.postLcWalkFirstSurfaces[2], city.cooperNextDriveFirstSurface, city.basketballFirstSurface,
+        city.postBasketballFirstSurface, city.repairDriveFirstSurface, city.repairShopFirstSurface,
+        city.deliveryFirstSurface, city.elToroFirstSurface, city.elToroDestinationFirstSurface,
+        city.elToroDriveFirstSurface, city.vanDriveFirstSurface, city.vanSecondDriveFirstSurface,
+        city.vanThirdDriveFirstSurface, city.vanFourthDriveFirstSurface, city.script19DriveFirstSurface,
+        city.script19ReturnFirstSurface, city.script20DriveFirstSurface, city.script32FirstSurface,
+        city.script33FirstSurface, city.script33DriveFirstSurface, city.script33RaceFirstSurface,
+        city.script33UnlockedFirstSurfaces[0], city.script33UnlockedFirstSurfaces[1],
+        city.script36TravelFirstSurface, city.script37FirstSurface};
+    const std::array<bool, 37> markerOn{
+        !city.playback.timeAfterCheckpointMs,
+        city.playback.payphoneActive && !city.playback.payphoneReached,
+        updateVehicleMarker,
+        footMarkerIndex == 3 && city.nextMissionMarker,
+        !city.weaponShopDrive && !city.returningToLc && !city.postLcIntroFinished && !cooperNextDrive && city.hummerRouteMarker,
+        city.weaponShopDrive && !city.returningToLc && !city.postLcIntroFinished && city.hummerRouteMarker,
+        city.weaponShopApproach && !city.weaponShopUnlocked && city.nextMissionMarker,
+        city.weaponShopUnlocked && (city.nextMissionMarker || postLc),
+        city.returningToLc && city.hummerRouteMarker,
+        city.postLcIntroFinished && !cooperNextDrive && city.hummerRouteMarker,
+        walkMarker && walkMarker->index == 0, walkMarker && walkMarker->index == 1,
+        walkMarker && walkMarker->index == 2,
+        updateCooperNextMarker,
+        city.basketballMarker.has_value() && !postFightMs,
+        updatePostBasketballMarker, updateRepairDriveMarker, updateRepairShopMarker, updateDeliveryMarker,
+        footMarkerIndex == 19 && updateNextMissionMarker,
+        updateElToroDestination, updateElToroDrive,
+        updateVanDrive && vanMarkerIndex == 22, updateVanDrive && vanMarkerIndex == 23,
+        updateVanDrive && vanMarkerIndex == 24, updateVanDrive && vanMarkerIndex == 25,
+        updateScript19Drive, updateScript19Return, updateScript20Drive,
+        footMarkerIndex == 29 && updateNextMissionMarker, footMarkerIndex == 30 && updateNextMissionMarker,
+        updateScript33Drive, raceWaypoint != nullptr,
+        showRaceUnlocks && !script36Completed, showRaceUnlocks,
+        city.script36Travel && updateNextMissionMarker, showRaceUnlocks && script36Completed};
+    for (size_t index = 0; index < markerOn.size(); ++index) {
+        auto& checkpoint = city.checkpointMarkers[index];
+        const auto position = markerOn[index] && markerFirstSurfaces[index]
+            ? cityMarkerPosition(city, index, vehicleObjective, raceWaypoint) : std::nullopt;
+        if (!position) {
+            checkpoint = {};
+            continue;
+        }
+        CityCheckpointHost host(checkpoint, *position, cameraPose.eye);
+        checkpoint.update(host, static_cast<int32_t>(spawnElapsedMs));
+    }
     for (size_t i = city.districtSurfaceCount; i < regularSurfaceCount; ++i) {
         const auto& surface = city.surfaces[i];
         const bool cooperSurface = city.cooperActor && surface.payphoneActor == city.cooperActor &&
@@ -4685,89 +5238,13 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             cooperSurface ? cooperPose.has_value() && !surface.vehicleInterior :
             citySurfaceVisible(surface, city.opening, city.playback, actorSceneMs, actorMissionMs, actorScene);
         if (!visible || (surface.bounds && !cityBoundsVisible(*surface.bounds, frustum))) continue;
-        const auto atOrAfter = [i](std::optional<size_t> first) { return first && i >= *first; };
         std::optional<bool> marker;
-        bool vehicleMarker = false;
-        bool arrowMarker = false;
-        if (atOrAfter(city.script37FirstSurface))
-            marker = showRaceUnlocks && script36Completed;
-        else if (atOrAfter(city.script36TravelFirstSurface))
-            marker = city.script36Travel && updateNextMissionMarker;
-        else if (atOrAfter(city.script33UnlockedFirstSurfaces[1]))
-            marker = showRaceUnlocks;
-        else if (atOrAfter(city.script33UnlockedFirstSurfaces[0]))
-            marker = showRaceUnlocks && !script36Completed;
-        else if (atOrAfter(city.script33RaceFirstSurface))
-            marker = raceWaypoint != nullptr;
-        else if (atOrAfter(city.script33DriveFirstSurface))
-            marker = updateScript33Drive;
-        else if (atOrAfter(city.script33FirstSurface))
-            marker = footMarkerIndex == 30 && updateNextMissionMarker;
-        else if (atOrAfter(city.script32FirstSurface))
-            marker = footMarkerIndex == 29 && updateNextMissionMarker;
-        else if (atOrAfter(city.script20DriveFirstSurface))
-            marker = updateScript20Drive;
-        else if (atOrAfter(city.script19ReturnFirstSurface))
-            marker = updateScript19Return;
-        else if (atOrAfter(city.script19DriveFirstSurface))
-            marker = updateScript19Drive;
-        else if (atOrAfter(city.vanFourthDriveFirstSurface))
-            marker = updateVanDrive && vanMarkerIndex == 25;
-        else if (atOrAfter(city.vanThirdDriveFirstSurface))
-            marker = updateVanDrive && vanMarkerIndex == 24;
-        else if (atOrAfter(city.vanSecondDriveFirstSurface))
-            marker = updateVanDrive && vanMarkerIndex == 23;
-        else if (atOrAfter(city.vanDriveFirstSurface))
-            marker = updateVanDrive && vanMarkerIndex == 22;
-        else if (atOrAfter(city.elToroDriveFirstSurface))
-            marker = updateElToroDrive;
-        else if (atOrAfter(city.elToroDestinationFirstSurface))
-            marker = updateElToroDestination;
-        else if (atOrAfter(city.elToroFirstSurface))
-            marker = footMarkerIndex == 19 && updateNextMissionMarker;
-        else if (atOrAfter(city.deliveryFirstSurface))
-            marker = updateDeliveryMarker;
-        else if (atOrAfter(city.repairShopFirstSurface))
-            marker = updateRepairShopMarker;
-        else if (atOrAfter(city.repairDriveFirstSurface))
-            marker = updateRepairDriveMarker;
-        else if (atOrAfter(city.postBasketballFirstSurface))
-            marker = updatePostBasketballMarker;
-        else if (atOrAfter(city.basketballFirstSurface))
-            marker = city.basketballMarker.has_value() && !postFightMs;
-        else if (atOrAfter(city.cooperNextDriveFirstSurface))
-            marker = updateCooperNextMarker;
-        else if (atOrAfter(city.postLcWalkFirstSurfaces[2]))
-            marker = walkMarker && walkMarker->index == 2;
-        else if (atOrAfter(city.postLcWalkFirstSurfaces[1]))
-            marker = walkMarker && walkMarker->index == 1;
-        else if (atOrAfter(city.postLcWalkFirstSurfaces[0]))
-            marker = walkMarker && walkMarker->index == 0;
-        else if (atOrAfter(city.postLcDriveFirstSurface))
-            marker = city.postLcIntroFinished && !cooperNextDrive && city.hummerRouteMarker;
-        else if (atOrAfter(city.returnToLcFirstSurface))
-            marker = city.returningToLc && city.hummerRouteMarker;
-        else if (atOrAfter(city.weaponShopEntranceFirstSurface))
-            marker = city.weaponShopUnlocked && (city.nextMissionMarker || postLc);
-        else if (atOrAfter(city.weaponShopApproachFirstSurface)) {
-            marker = city.weaponShopApproach && !city.weaponShopUnlocked && city.nextMissionMarker;
-            arrowMarker = true;
-        } else if (atOrAfter(city.weaponShopDriveFirstSurface))
-            marker = city.weaponShopDrive && !city.returningToLc && !city.postLcIntroFinished && city.hummerRouteMarker;
-        else if (atOrAfter(city.hummerRouteFirstSurface))
-            marker = !city.weaponShopDrive && !city.returningToLc && !city.postLcIntroFinished && !cooperNextDrive && city.hummerRouteMarker;
-        else if (atOrAfter(city.nextMissionFirstSurface))
-            marker = footMarkerIndex == 3 && city.nextMissionMarker;
-        else if (atOrAfter(city.vehicleObjectiveFirstSurface)) {
-            marker = updateVehicleMarker;
-            vehicleMarker = true;
-        } else if (atOrAfter(city.payphoneFirstSurface))
-            marker = city.playback.payphoneActive && !city.playback.payphoneReached;
-        else if (atOrAfter(city.checkpointFirstSurface)) {
-            marker = !city.playback.timeAfterCheckpointMs;
-            arrowMarker = true;
-        }
-        if (marker && (failed || !*marker)) continue;
+        const auto markerIndex = cityMarkerIndex(markerFirstSurfaces, i);
+        if (markerIndex) marker = markerOn[*markerIndex];
+        const bool vehicleMarker = markerIndex == size_t(2);
+        const bool arrowMarker = markerIndex == size_t(0) || markerIndex == size_t(6);
+        // OG-147: a marker draws while its Checkpoint is shown (LevelObject +4 bit 2, Checkpoint::Update).
+        if (marker && (failed || !*marker || !(city.checkpointMarkers[*markerIndex].flags & 2u))) continue;
         auto fragment = cityFragment(surface, brightness);
         if (surface.vehicle && surface.payphoneActor.has_value() == city.playback.nextMissionVehicleActive &&
             vehicle && vehicle->exploded) {
@@ -4916,13 +5393,26 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         }
         overlay(city.minimapTextures[2].descriptor, screen, city.minimapVertices[2], 6);
     }
-    if (city.missionTitleMs && *city.missionTitleMs >= 500) {
-        const auto& title = city.missionTitles[city.missionTitleIndex];
-        const double tick = (*city.missionTitleMs - 500) * city.retailFrameRate / 2000;
-        const auto frame = std::upper_bound(title.frameEnds.begin(), title.frameEnds.end(), tick);
-        const auto index = std::min<size_t>(frame - title.frameEnds.begin(), title.textures.size() - 1);
-        overlay(title.textures[index].descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
-        overlay(title.label.descriptor, screen, city.missionTitleLabelVertex, 6, VK_NULL_HANDLE, 1);
+    const auto currentMission = city.mission.fields().currentMissionId;
+    const auto currentTitle = missionTitleIndexOf(city, currentMission);
+    const CityTexture* completionText = nullptr;
+    if (const auto slot9 = city.menuTexts.id(9); slot9 && *slot9 != -1)
+        for (size_t i = 0; i < city.missionTitleSources.size(); ++i) {
+            const auto* source = city.missionTitleSources[i];
+            const auto* record = source ? city.mission.mission(static_cast<int32_t>(source->id)) : nullptr;
+            if (record && record->completionTextId == *slot9 && city.missionCompleteObjectives[i].descriptor)
+                completionText = &city.missionCompleteObjectives[i];
+        }
+    if (city.missionDraw.introFrame && currentTitle) {
+        // OG-147: Mission::draw state 2's introAnimation.Draw (the AFrame of the intro animation,
+        // whose steps are this title's textures) and MenuManager text slot 11, which message172
+        // publishes once its OBJECTIVE animation ends (the title text, Mission field28).
+        const auto& title = city.missionTitles[*currentTitle];
+        const auto frame = static_cast<size_t>(*city.missionDraw.introFrame);
+        if (frame >= title.textures.size()) throw std::logic_error("Mission intro AFrame outside the title steps.");
+        overlay(title.textures[frame].descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
+        if (city.menuTexts.id(11) == city.mission.mission(currentMission)->field28)
+            overlay(title.label.descriptor, screen, city.missionTitleLabelVertex, 6, VK_NULL_HANDLE, 1);
     } else if (failed) {
         // AnimObject advances by half a sprite tick per retail game update.
         const auto failureTime = city.playback.failureElapsedMs;
@@ -4957,22 +5447,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             }
         }
         if (caption) overlay(city.captions[*caption].descriptor, screen, captionVertex, 6);
-        else if (city.missionRewardMs && *city.missionRewardMs < city.missionObjectiveEndMs() &&
-                 !postFightMs && !city.weaponShopOpen &&
-                 city.missionCompleteObjectives[city.missionRewardIndex].descriptor) {
-            const double elapsed = *city.missionRewardMs;
-            const auto holdEnd = city.missionObjectiveHoldEndMs();
-            const bool closing = elapsed >= holdEnd;
-            const auto& animation = city.missionObjectiveAnimations[closing ? 1 : 0];
-            const auto tick = (elapsed - (closing ? holdEnd : 0.)) * city.retailFrameRate / 2000;
-            const auto end = std::upper_bound(animation.frameEnds.begin(), animation.frameEnds.end(), tick);
-            const auto frame = std::min<size_t>(end - animation.frameEnds.begin(), animation.textures.size() - 1);
-            overlay(animation.textures[frame].descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
-            if (!closing && end == animation.frameEnds.end())
-                overlay(city.missionCompleteObjectives[city.missionRewardIndex].descriptor,
-                        screen, city.missionCompleteObjectiveVertex, 6,
-                        VK_NULL_HANDLE, 1);
-        }
+        else if (completionText && !city.weaponShopOpen)
+            // OG-147: MenuManager text slot 9 holding a mission's completion text: Mission::end's
+            // message172 request, published once the OBJECTIVE animation ends.
+            overlay(completionText->descriptor, screen, city.missionCompleteObjectiveVertex, 6, VK_NULL_HANDLE, 1);
         else if (city.hummerTutorialVisible && city.hummerTutorial.descriptor)
             overlay(city.hummerTutorial.descriptor, screen, city.captionVertex, 6);
         else if (city.weaponShopTutorialVisible && city.weaponShopTutorial.descriptor)
@@ -5122,13 +5600,18 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             overlay(found->texture.descriptor, screen, city.hudMessageVertex, 6, VK_NULL_HANDLE, 1);
         }
     }
-    if (city.missionRewardMs && *city.missionRewardMs < city.missionCashRewardEndMs() &&
-        !failed && !postFightMs && !city.weaponShopOpen && city.missionRewardCash[city.missionRewardIndex].descriptor) {
-        const double tick = *city.missionRewardMs * city.retailFrameRate / 2000;
-        const auto end = std::upper_bound(city.missionRewardFrameEnds.begin(), city.missionRewardFrameEnds.end(), tick);
-        const auto frame = std::min<size_t>(end - city.missionRewardFrameEnds.begin(), city.missionRewardFrames.size() - 1);
-        overlay(city.missionRewardFrames[frame].descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
-        if (end == city.missionRewardFrameEnds.end())
+    // OG-147: CHudManager::reward. Reward::draw2d: if (!isInCinematic && active) { animation->Draw();
+    // cash->draw2d(); } — the AFrame's MISSION_END step at (0, 0) and the Cash widget's amount while
+    // it is shown (the rasterised reward of the title PlayerTest::addCash credited).
+    if (city.hudSprite && !failed && !city.weaponShopOpen && city.reward.active && !cityInCinematic(city)) {
+        if (city.rewardAnimation.animation >= 0 && !city.missionRewardFrames.empty()) {
+            const auto step = static_cast<size_t>(retailSpriteAnimationFrameAt(*city.hudSprite,
+                city.rewardAnimation.animation, static_cast<int32_t>(city.rewardAnimation.frame)));
+            overlay(city.missionRewardFrames.at(step).descriptor, screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
+        }
+        const auto* source = city.missionTitleSources[city.missionRewardIndex];
+        if (city.rewardCash.visible && source && source->cashReward == city.rewardCash.amount &&
+            city.missionRewardCash[city.missionRewardIndex].descriptor)
             overlay(city.missionRewardCash[city.missionRewardIndex].descriptor,
                     screen, city.cinematicBarsVertex, 6, VK_NULL_HANDLE, 1);
     }
@@ -5356,10 +5839,60 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 presentCity(*cityRender, info.imageExtent);
                 return false;
             }
-            if (cityRender->missionRevealMs) {
-                *cityRender->missionRevealMs += delta;
-                if (retailMissionRevealBrightness(*cityRender->missionRevealMs) == 1.f)
-                    cityRender->missionRevealMs.reset();
+            // OG-147: ScriptManager::update's Mission, intro animation and Revive statements, one
+            // call per retail game update; the title card is Mission states 1-3.
+            const bool titleEnded = stepCityMission(*cityRender, delta, pressed);
+            if (titleEnded && cityRender->missionTitleIndex != 0) {
+                // The script after the blocking MissionStart: the mission's opening cinematic and
+                // its vehicle, while Mission state 3 fades the screen back in.
+                const auto& next = *cityRender->opening.payphone->postFight.nextCheckpoint;
+                if (cityRender->missionTitleIndex == 12) {
+                    cityRender->activeMissionCinematic = &next.script36Intro;
+                } else if (cityRender->missionTitleIndex == 11) {
+                    const auto& actor = bindMissionVehicle(*cityRender, "aLincoln_00",
+                        cityRender->lincolnGeometry, cityRender->lincolnFootprint, next.lincolnSeated, next.lincolnClips);
+                    const auto staged = cityStagedVehiclePose(next.script33Intro, actor.name, cityRender->terrain, 0);
+                    if (!staged || !playback.spawnVehicle(actor, cityRender->terrain, staged->position, staged->yaw))
+                        throw std::runtime_error("Missing Script 33 Lincoln placement.");
+                    playback.nextMissionVehicleActive = playback.postLcVehicleActive = true;
+                    cityRender->activeMissionCinematic = &next.script33Intro;
+                } else if (cityRender->missionTitleIndex == 9 || cityRender->missionTitleIndex == 10) {
+                    const auto& scene = cityRender->missionTitleIndex == 10 ? next.script20Intro : next.script19Intro;
+                    const auto& actor = bindMissionVehicle(*cityRender, next.postBasketballVehicle,
+                        cityRender->postBasketballVehicleGeometry, cityRender->postBasketballVehicleFootprint,
+                        next.postBasketballVehicleSeated, next.postBasketballVehicleClips);
+                    const auto staged = cityStagedVehiclePose(scene, actor.name, cityRender->terrain, 0);
+                    if (!staged || !playback.spawnVehicle(actor, cityRender->terrain, staged->position, staged->yaw))
+                        throw std::runtime_error("Missing Script 19 cinematic vehicle placement.");
+                    playback.nextMissionVehicleActive = playback.postLcVehicleActive = true;
+                    cityRender->activeMissionCinematic = &scene;
+                } else if (cityRender->missionTitleIndex == 8) {
+                    cityRender->activeMissionCinematic = &next.vanMissionIntro;
+                } else if (cityRender->missionTitleIndex == 7) {
+                    cityRender->activeMissionCinematic = &next.elToroIntro;
+                } else if (cityRender->missionTitleIndex == 6) {
+                    cityRender->activeMissionCinematic = &next.postBasketballIntro;
+                } else if (cityRender->missionTitleIndex == 5) {
+                    cityRender->activeMissionCinematic = &next.brawlNextIntro;
+                } else if (cityRender->missionTitleIndex >= 3) {
+                    const auto& scene = cityRender->missionTitleIndex == 4 ? next.cooperNextIntro : next.locoNextIntro;
+                    cityRender->activeMissionCinematic = &scene;
+                    cityRender->hummerRemovalPending = cityRender->hummerRemovalReady = false;
+                    cityRender->locoCooper.reset();
+                    cityRender->cooperRemovalPending = false;
+                    const auto& actor = bindHummerGeometry(*cityRender);
+                    const auto placement = std::find_if(scene.placements.begin(), scene.placements.end(),
+                        [&](const auto& cue) {
+                            return cue.visible && cue.actor == next.targetVehicle;
+                        });
+                    if (placement == scene.placements.end() ||
+                        !playback.spawnVehicle(actor, cityRender->terrain, placement->position,
+                                               placement->rotationDegrees[2]))
+                        throw std::runtime_error("Missing retail mission Hummer placement.");
+                    playback.postLcVehicleActive = true;
+                } else cityRender->activeMissionCinematic =
+                    cityRender->missionTitleIndex == 2 ? &next.postLcIntro : &next.cinematic;
+                cityRender->postFightCinematic.emplace();
             }
             if (cityRender->payphoneRevealMs) {
                 *cityRender->payphoneRevealMs += delta;
@@ -5381,18 +5914,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (previousFade < exitMs && *cityRender->returnToLcFadeMs >= exitMs)
                     playback.scriptedVehicleExit = true;
             }
-            if (cityRender->missionRewardMs && !cityRender->postFightCinematic) {
-                *cityRender->missionRewardMs += delta;
-                if (*cityRender->missionRewardMs >=
-                    std::max(cityRender->missionCashRewardEndMs(), cityRender->missionObjectiveEndMs()))
-                    cityRender->missionRewardMs.reset();
-            }
             if (cityRender->nextMissionFadeMs) {
                 *cityRender->nextMissionFadeMs += delta;
                 const auto fadeMs = nextMissionFadeDuration(*cityRender);
                 if (*cityRender->nextMissionFadeMs >= fadeMs) {
                     cityRender->nextMissionFadeMs.reset();
-                    cityRender->missionTitleMs = -delta;
+                    beginMissionTitle(*cityRender);
                 }
             }
             const auto playCue = [&](const CityAudioCue& cue) {
@@ -5420,73 +5947,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (opening.missionTitle) {
                         if (cityRender->startup->beginMission(opening.nextScript) != opening.missionTitle->id)
                             throw std::runtime_error("Opening script selected a different mission title.");
-                        cityRender->missionTitleMs = 0;
+                        beginMissionTitle(*cityRender);
                     }
                     cityRender->startup.reset();
                     touch->stopMenuPointer();
                 }
-            } else if (cityRender->missionTitleMs) {
-                *cityRender->missionTitleMs += delta;
-                const auto completeMs = 500 + std::min(3000.,
-                    cityRender->missionTitles[cityRender->missionTitleIndex].frameEnds.back() *
-                        2000. / cityRender->retailFrameRate);
-                if (*cityRender->missionTitleMs >= completeMs) {
-                    cityRender->missionTitleMs.reset();
-                    if (cityRender->missionTitleIndex != 0) {
-                        const auto& next = *cityRender->opening.payphone->postFight.nextCheckpoint;
-                        if (cityRender->missionTitleIndex == 12) {
-                            cityRender->activeMissionCinematic = &next.script36Intro;
-                        } else if (cityRender->missionTitleIndex == 11) {
-                            const auto& actor = bindMissionVehicle(*cityRender, "aLincoln_00",
-                                cityRender->lincolnGeometry, cityRender->lincolnFootprint, next.lincolnSeated, next.lincolnClips);
-                            const auto staged = cityStagedVehiclePose(next.script33Intro, actor.name, cityRender->terrain, 0);
-                            if (!staged || !playback.spawnVehicle(actor, cityRender->terrain, staged->position, staged->yaw))
-                                throw std::runtime_error("Missing Script 33 Lincoln placement.");
-                            playback.nextMissionVehicleActive = playback.postLcVehicleActive = true;
-                            cityRender->activeMissionCinematic = &next.script33Intro;
-                        } else if (cityRender->missionTitleIndex == 9 || cityRender->missionTitleIndex == 10) {
-                            const auto& scene = cityRender->missionTitleIndex == 10 ? next.script20Intro : next.script19Intro;
-                            const auto& actor = bindMissionVehicle(*cityRender, next.postBasketballVehicle,
-                                cityRender->postBasketballVehicleGeometry, cityRender->postBasketballVehicleFootprint,
-                                next.postBasketballVehicleSeated, next.postBasketballVehicleClips);
-                            const auto staged = cityStagedVehiclePose(scene, actor.name, cityRender->terrain, 0);
-                            if (!staged || !playback.spawnVehicle(actor, cityRender->terrain, staged->position, staged->yaw))
-                                throw std::runtime_error("Missing Script 19 cinematic vehicle placement.");
-                            playback.nextMissionVehicleActive = playback.postLcVehicleActive = true;
-                            cityRender->activeMissionCinematic = &scene;
-                        } else if (cityRender->missionTitleIndex == 8) {
-                            cityRender->activeMissionCinematic = &next.vanMissionIntro;
-                        } else if (cityRender->missionTitleIndex == 7) {
-                            cityRender->activeMissionCinematic = &next.elToroIntro;
-                        } else if (cityRender->missionTitleIndex == 6) {
-                            cityRender->activeMissionCinematic = &next.postBasketballIntro;
-                        } else if (cityRender->missionTitleIndex == 5) {
-                            cityRender->activeMissionCinematic = &next.brawlNextIntro;
-                        } else if (cityRender->missionTitleIndex >= 3) {
-                            const auto& scene = cityRender->missionTitleIndex == 4 ? next.cooperNextIntro : next.locoNextIntro;
-                            cityRender->activeMissionCinematic = &scene;
-                            cityRender->hummerRemovalPending = cityRender->hummerRemovalReady = false;
-                            cityRender->locoCooper.reset();
-                            cityRender->cooperRemovalPending = false;
-                            const auto& actor = bindHummerGeometry(*cityRender);
-                            const auto placement = std::find_if(scene.placements.begin(), scene.placements.end(),
-                                [&](const auto& cue) {
-                                    return cue.visible && cue.actor == next.targetVehicle;
-                                });
-                            if (placement == scene.placements.end() ||
-                                !playback.spawnVehicle(actor, cityRender->terrain, placement->position,
-                                                       placement->rotationDegrees[2]))
-                                throw std::runtime_error("Missing retail mission Hummer placement.");
-                            playback.postLcVehicleActive = true;
-                        } else cityRender->activeMissionCinematic =
-                            cityRender->missionTitleIndex == 2 ? &next.postLcIntro : &next.cinematic;
-                        cityRender->postFightCinematic.emplace();
-                    } else cityRender->missionRevealMs = 0;
-                }
+            } else if (missionTitleActive(*cityRender)) {
+                // Mission states 1 and 2: the blocking MissionStart holds the opening playback.
             } else if (playback.missionFailure) {
                 const auto& opening = cityRender->opening;
                 const bool animationFinished = cityRender->failureAnimationFinished(playback.failureElapsedMs + delta);
                 if (playback.acknowledgeFailure(opening, delta, pressed, animationFinished)) {
+                    // OG-147: GSFailure::update 0x2e20dd on the press. A dead or busted player gets
+                    // ScriptManager::respawnFromBustedOrDie(unknown424) 0x33e7ed (a new Revive) unless
+                    // achievement 3 is complete and 4 is not, then PlayerTest::Respawn; popState
+                    // resumes the ScriptManager that GSFailure::ctor paused.
+                    if (cityRender->playerDeathFailure) {
+                        const auto& achievements = cityRender->achievements;
+                        if (!achievements || !achievements->completed(3) || achievements->completed(4)) {
+                            cityRender->revive.reset();
+                            cityRender->revive.emplace(*cityRender->reviveHost, cityRender->scriptMissionText, false);
+                        }
+                        cityRender->playerDeathFailure = false;
+                    }
+                    cityRender->missionManager.resume();
                     if (cityRender->audio) cityRender->audio->stopAll();
                     cityRender->fireSoundActive = false;
                     if (cityRender->missionTitleIndex >= 4) {
@@ -5551,6 +6035,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     else {
                         cityRender->nextAudio = std::lower_bound(opening.audio.begin(), opening.audio.end(), opening.handoffMs,
                             [](const CityAudioCue& cue, uint32_t time) { return cue.timeMs < time; }) - opening.audio.begin();
+                        // The rewound opening script runs its MissionStart again at the handoff.
+                        if (opening.missionTitle) {
+                            cityRender->missionTitleIndex = 0;
+                            beginMissionTitle(*cityRender);
+                        }
                     }
                     cityRender->restoreVehicleGeometry = !cityRender->vehicleVertices.empty();
                     cityRender->lastMinimapTarget.reset();
@@ -5560,7 +6049,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
             } else playback.advance(cityRender->opening, delta, pressed);
-            if (cityRender->audio && !cityRender->missionTitleMs) {
+            if (cityRender->audio && !missionTitleActive(*cityRender)) {
                 const auto& cues = cityRender->opening.audio;
                 while (cityRender->nextAudio < cues.size() &&
                        cues[cityRender->nextAudio].timeMs <= playback.elapsedMs) {
@@ -5614,6 +6103,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     cityRender->payphoneTargetLocked = !cityRender->payphoneTargetLocked;
                 if (cityRender->payphoneLockScript) {
                     RetailMissionHooks mission;
+                    bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
                     mission.actorLocked = [&](std::string_view) { return cityRender->payphoneTargetLocked; };
                     mission.actorKilled = [&](std::string_view target) {
                         return target == cityRender->payphoneLockTarget->actor && playback.payphoneOpponentHealth == 0;
@@ -5764,7 +6254,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->activeMissionCinematic == &route.script36Intro) {
                         cityRender->missionTitleIndex = cityRender->activeMissionCinematic == &route.script36Intro ? 12 : 11;
                         cityRender->activeMissionCinematic = nullptr;
-                        cityRender->missionTitleMs = 0;
+                        beginMissionTitle(*cityRender);
                     } else {
                         cityRender->postFightCinematic.emplace();
                     }
@@ -6408,7 +6898,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 (cityRender->missionTitleIndex >= 4 && cityRender->pendingHummerCinematic);
             const auto input = scriptedArrival ? std::array<float, 2>{} : touch->movement(occupied);
             if (walking && !playback.missionFailure && !cinematic && !postFight &&
-                !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && cityRender->missionTitleMs)) {
+                !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
                 const bool reached = playback.timeAfterCheckpointMs.has_value();
                 if (!scriptedArrival && !cityRender->hummerTutorialVisible && !occupied &&
                     playback.playerHealth > 0 && !playback.playerPunchMs &&
@@ -6489,6 +6979,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (cityRender->script20RetreatScript && playback.player) {
                     RetailTravelHooks travel;
                     RetailMissionHooks mission;
+                    bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
                     mission.actorAttack = [&](const CityActorAttack& attack) {
                         playback.locoOpponents.at(attack.attacker).rangedTarget = attack.target;
                     };
@@ -6512,6 +7003,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     RetailTravelHooks travel;
                     RetailMissionHooks mission;
+                    bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
                     mission.disableActor = [&](std::string_view name, bool immediate) {
                         auto& enemy = playback.locoOpponents.at(std::string(name));
                         enemy.disabled = immediate;
@@ -6537,6 +7029,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto& scene = route.postLcFightIntro;
                     RetailTravelHooks travel;
                     RetailMissionHooks fight;
+                    bindMissionLifecycle(*cityRender, fight); // OG-147: ScriptManager's mission wrappers run Mission
                     fight.actorAttack = [&](const CityActorAttack& attack) {
                         const auto placement = std::find_if(scene.placements.rbegin(), scene.placements.rend(),
                             [&](const auto& cue) { return cue.actor == attack.attacker; });
@@ -6556,7 +7049,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.scriptedVehicleExit = true;
                     };
                     fight.finishMission = [&] {
-                        completeOpeningMission(*cityRender, 2, *route.postLcTitle);
+                        // OG-147: MissionOver already ran Mission::end (RetailMissionHooks::mission).
                         if (route.locoUnlockedScript == windowsPostLocoCheckpointScript) {
                             activatePostLcCheckpoint(*cityRender);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostLocoCheckpointScript);
@@ -6570,6 +7063,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 }
                 if (cityRender->locoGuardScript) {
                     RetailMissionHooks guard;
+                    bindMissionLifecycle(*cityRender, guard); // OG-147: ScriptManager's mission wrappers run Mission
                     guard.actorKilled = [&](std::string_view name) {
                         const auto found = playback.locoOpponents.find(name);
                         return found != playback.locoOpponents.end() && found->second.health == 0;
@@ -6686,6 +7180,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         juan.pose.clipTimeMs += delta;
                     }
                     RetailMissionHooks mission;
+                    bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
                     mission.actorKilled = [&](std::string_view target) {
                         return target == "aPickup_00" && playback.vehicle && playback.vehicle->health <= 0;
                     };
@@ -6712,13 +7207,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         ? playback.vehicle->position : playback.player->position;
                     RetailTravelHooks travel;
                     RetailMissionHooks escape;
+                    bindMissionLifecycle(*cityRender, escape); // OG-147: ScriptManager's mission wrappers run Mission
                     escape.disableActor = [&](std::string_view name, bool) {
                         if (name == cityRender->opening.actors.at(*cityRender->cooperActor).name)
                             cityRender->cooperRemovalPending = true;
                         else if (name == route.targetVehicle) cityRender->hummerRemovalPending = true;
                     };
                     escape.finishMission = [&] {
-                        completeOpeningMission(*cityRender, 3, *route.locoNextTitle);
+                        // OG-147: MissionOver already ran Mission::end (RetailMissionHooks::mission).
                         if (route.cooperUnlockedScript == windowsPostCooperCheckpointScript) {
                             activatePostLcCheckpoint(*cityRender);
                             if (!smokeTest) saveOpeningCheckpoint(*cityRender, *assets, windowsPostCooperCheckpointScript);
@@ -6757,6 +7253,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     };
                     auto& script = *cityRender->nextMissionScript;
                     RetailMissionHooks shop;
+                    bindMissionLifecycle(*cityRender, shop); // OG-147: ScriptManager's mission wrappers run Mission
                     shop.tutorialsEnabled = [] { return true; };
                     shop.showTutorial = [&](const CityScriptTutorial&) { cityRender->weaponShopTutorialVisible = true; };
                     shop.hideTutorial = [&] { cityRender->weaponShopTutorialVisible = false; };
@@ -6793,7 +7290,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                 playback.openingMissionsPaid[3] ? 4 :
                                 playback.openingMissionsPaid[2] ? 3 : 2;
                             if (nextMissionFadeDuration(*cityRender)) cityRender->nextMissionFadeMs = 0;
-                            else cityRender->missionTitleMs = 0;
+                            else beginMissionTitle(*cityRender);
                         } else if (cityRender->weaponShopUnlocked) {
                             cityRender->weaponShopOpen = true;
                             touch->startMenuPointer();
@@ -6803,7 +7300,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (next.fadeMs) cityRender->nextMissionFadeMs = 0;
                             else {
                                 cityRender->missionTitleIndex = 1;
-                                cityRender->missionTitleMs = 0;
+                                beginMissionTitle(*cityRender);
                             }
                         }
                     }
@@ -6948,6 +7445,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     };
                     travel.trackVehicle = [&](std::string_view, bool tracked) { playback.nextMissionVehicleAcquired = !tracked; };
                     RetailMissionHooks mission;
+                    bindMissionLifecycle(*cityRender, mission); // OG-147: ScriptManager's mission wrappers run Mission
                     mission.wantedLevel = [&] { return cityRender->wanted.level(); };
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     mission.showObjective = [&](uint32_t id) {
@@ -7320,8 +7818,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 playback.playerHealth == 0) {
                 playback.missionFailure = -1;
                 ++playback.missionFailureCount;
+                // OG-147: PlayerTest flags240 0x4000: ScriptManager::update's s_failure 5 path.
+                cityRender->playerDeathFailure = true;
             }
             if (!missionAlreadyFailed && playback.missionFailure) {
+                // OG-147: a failed condition or a lost race fails the running Mission (Mission::fail
+                // 0x335d8d: state 4 -> 6, failures + 1), which the next ScriptManager::update turns
+                // into the s_failure 1 path. A death takes the s_failure 5 path instead.
+                if (!cityRender->playerDeathFailure && cityRender->missionHost)
+                    cityRender->mission.fail(*cityRender->missionHost);
                 if (cityRender->radio) cityRender->radio->stop();
                 try {
                     if (cityRender->audio) cityRender->audio->play(22, false);
@@ -7335,21 +7840,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->healthBlink.update(playback.playerHealth, delta);
                 cityRender->wantedBlink.update(cityRender->wanted.beingPursued());
             }
-            if (cityRender->hudSprite) {
-                // OG-123: Mission::message's message172 request through the Message port, with one
-                // Message::update per retail HUD update (1000 / retailFrameRate ms each).
-                auto& hud = *cityRender;
-                if (hud.scriptMissionText.hudRequests != hud.hudMessageRequests) {
-                    hud.hudMessageRequests = hud.scriptMissionText.hudRequests;
-                    const auto& request = hud.scriptMissionText.hud;
-                    hud.hudMessage.setMessage(request.textId, request.durationMs, request.slot);
-                }
-                const double step = 1000.0 / hud.retailFrameRate;
-                hud.hudMessageStepMs += std::clamp(delta, 0., 250.);
-                std::vector<RetailHudText> texts;
-                for (; hud.hudMessageStepMs >= step; hud.hudMessageStepMs -= step)
-                    hud.hudMessage.update(*hud.hudSprite, step, false, texts);
-            }
+            updateCityHud(*cityRender, delta);
             presentCity(*cityRender, info.imageExtent, nullptr, static_cast<uint32_t>(std::clamp(delta, 0., 250.)));
             if (previous < cityRender->opening.handoffMs && playback.elapsedMs >= cityRender->opening.handoffMs)
                 std::cout << "Started the visual track of retail script " << cityRender->opening.nextScript
@@ -7798,7 +8289,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.missionTitleIndex != 2 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 25 marker did not start its retail fade.");
                         update(mission.postLcFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[2].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[2].label.descriptor)
                             throw std::runtime_error("Script 25 did not prepare its retail mission title.");
                         update(1000);
                         update(4000);
@@ -7928,7 +8419,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (!playback.openingMissionsPaid[2] || playback.playerCash != cashBeforeReward + 200 ||
                             !render.missionRewardCash[2].descriptor || !render.missionCompleteObjectives[2].descriptor ||
-                            !render.missionRewardMs || render.missionRewardIndex != 2 || !render.nextMissionMarker ||
+                            !render.reward.active || render.missionRewardIndex != 2 || !render.nextMissionMarker ||
                             (render.achievements && render.achievements->stat(49) != 3))
                             throw std::runtime_error("Script 25 did not award the retail reward once or activate script 26.");
                     }
@@ -7940,7 +8431,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.missionTitleIndex != 3 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 26 did not start at the retail LC checkpoint.");
                         update(route.locoNextFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[3].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[3].label.descriptor)
                             throw std::runtime_error("Script 26 did not present its authored title.");
                         update(4000);
                         if (render.activeMissionCinematic != &route.locoNextIntro || !render.postFightCinematic)
@@ -7996,7 +8487,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.locoCooperScript || !playback.openingMissionsPaid[3] ||
                             playback.playerCash != cashBeforeEscape + 300 ||
                             !render.missionRewardCash[3].descriptor || !render.missionCompleteObjectives[3].descriptor ||
-                            !render.missionRewardMs || render.missionRewardIndex != 3 || !render.nextMissionMarker ||
+                            !render.reward.active || render.missionRewardIndex != 3 || !render.nextMissionMarker ||
                             (render.achievements && render.achievements->stat(49) != 4))
                             throw std::runtime_error("Script 26 did not pay the retail escape reward once.");
                     }
@@ -8009,7 +8500,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.missionTitleIndex != 4 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 27 did not start at the LC checkpoint.");
                         update(route.cooperNextFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[4].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[4].label.descriptor)
                             throw std::runtime_error("Script 27 did not present its retail title.");
                         update(4000);
                         if (render.activeMissionCinematic != &route.cooperNextIntro || !render.postFightCinematic)
@@ -8081,7 +8572,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || !playback.openingMissionsPaid[4] ||
                             playback.playerCash != cashBeforeClosing + 400 ||
                             !render.missionRewardCash[4].descriptor || !render.missionCompleteObjectives[4].descriptor ||
-                            !render.missionRewardMs || render.missionRewardIndex != 4 || !render.nextMissionMarker ||
+                            !render.reward.active || render.missionRewardIndex != 4 || !render.nextMissionMarker ||
                             (render.achievements && render.achievements->stat(49) != 5))
                             throw std::runtime_error("Script 27 did not award its retail payout once and hand off to script 28.");
                     }
@@ -8094,7 +8585,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.missionTitleIndex != 5 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 28 did not start at the retail LC checkpoint.");
                         update(route.brawlNextFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[5].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[5].label.descriptor)
                             throw std::runtime_error("Script 28 did not present its retail title.");
                         update(4000);
                         if (render.activeMissionCinematic != &route.brawlNextIntro || !render.postFightCinematic)
@@ -8169,7 +8660,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.missionTitleIndex != 6 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 29 did not start at the retail LC checkpoint.");
                         update(route.postBasketballFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[6].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[6].label.descriptor)
                             throw std::runtime_error("Script 29 did not present its retail title.");
                         update(4000);
                         if (render.activeMissionCinematic != &route.postBasketballIntro ||
@@ -8317,7 +8808,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.missionTitleIndex != 7 || !render.nextMissionFadeMs || render.nextMissionMarker)
                             throw std::runtime_error("Script 30 did not start at the retail El Toro checkpoint.");
                         update(route.elToroFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[7].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[7].label.descriptor)
                             throw std::runtime_error("Script 30 did not present its retail title.");
                         update(4000);
                         if (render.activeMissionCinematic != &route.elToroIntro ||
@@ -8429,7 +8920,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.missionTitleIndex != 8 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 31 did not start at El Toro after Continue.");
                         update(route.vanEntranceFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[8].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[8].label.descriptor)
                             throw std::runtime_error("Script 31 did not present its retail title.");
                         update(4000);
                         if (render.activeMissionCinematic != &route.vanMissionIntro || !render.postFightCinematic ||
@@ -8724,7 +9215,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             route.script19EntranceFadeMs != 200 || route.script19Title->id != 2)
                             throw std::runtime_error("Script 19 did not start at the El Toro checkpoint.");
                         update(route.script19EntranceFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[9].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[9].label.descriptor)
                             throw std::runtime_error("Script 19 did not prepare the retail title.");
                         update(4000);
                         if (render.activeMissionCinematic != &route.script19Intro || !render.postFightCinematic ||
@@ -8899,7 +9390,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             route.script20EntranceFadeMs != 250 || route.script20Title->id != 3)
                             throw std::runtime_error("Script 20 did not start at El Toro's checkpoint.");
                         update(route.script20EntranceFadeMs);
-                        if (!render.missionTitleMs || !render.missionTitles[10].label.descriptor)
+                        if (!missionTitleActive(render) || !render.missionTitles[10].label.descriptor)
                             throw std::runtime_error("Script 20 did not present the retail title.");
                         update(4000);
                         if (!render.postFightCinematic || render.activeMissionCinematic != &route.script20Intro ||
@@ -9094,9 +9585,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script33Intro)
                             throw std::runtime_error("Script 33 did not start at its retail mission marker.");
                         update(499);
-                        if (render.missionTitleMs) throw std::runtime_error("Script 33 skipped its entrance fade.");
+                        if (missionTitleActive(render)) throw std::runtime_error("Script 33 skipped its entrance fade.");
                         update(1);
-                        if (render.missionTitleIndex != 11 || !render.missionTitleMs ||
+                        if (render.missionTitleIndex != 11 || !missionTitleActive(render) ||
                             route.script33Title->id != 17 || !render.missionTitles[11].label.descriptor)
                             throw std::runtime_error("Script 33 did not prepare its retail title.");
                         update(4000);
@@ -9195,9 +9686,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script36Intro)
                             throw std::runtime_error("Script 36 did not trigger at CheckpointMission_C3M2.");
                         update(499);
-                        if (render.missionTitleMs) throw std::runtime_error("Script 36 skipped its entrance fade.");
+                        if (missionTitleActive(render)) throw std::runtime_error("Script 36 skipped its entrance fade.");
                         update(1);
-                        if (render.missionTitleIndex != 12 || !render.missionTitleMs ||
+                        if (render.missionTitleIndex != 12 || !missionTitleActive(render) ||
                             route.script36Title->id != 20 || !render.missionTitles[12].label.descriptor)
                             throw std::runtime_error("Script 36 did not present its retail title.");
                         update(4000);
@@ -9436,16 +9927,22 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Opening smoke test did not present the bars and reach the script handoff via Skip.");
                 std::cout << "Presented the opening cinematic bars and reached the script handoff via Skip.\n" << std::flush;
                 std::cout << "Opening cinematic frame timing: " << cityFrameTimingSummary(*cityRender) << ".\n";
+                // OG-147: the title card is Mission states 1-3 (Mission::start(id, -1): 500 ms fade
+                // to black, 3000 ms intro, 1000 ms fade back in).
                 update(500);
-                if (!cityRender->missionTitleMs || !cityRender->missionTitles[0].label.descriptor)
+                if (cityRender->mission.getState() != 2 || !cityRender->missionDraw.introFrame ||
+                    !cityRender->missionTitles[0].label.descriptor)
                     throw std::runtime_error("Opening smoke test did not present the mission title.");
                 std::cout << "Presented the retail mission title through Vulkan.\n" << std::flush;
-                for (unsigned frame = 0; frame < 16 && cityRender->missionTitleMs; ++frame)
+                unsigned introFrames = 0;
+                for (; introFrames < 16 && missionTitleActive(*cityRender); ++introFrames)
                     update(250);
-                if (!cityRender->missionRevealMs || *cityRender->missionRevealMs != 0)
+                if (cityRender->mission.getState() != 3 || introFrames != 12)
                     throw std::runtime_error("Opening smoke test did not reach the mission reveal.");
                 update(500);
-                if (!cityRender->missionRevealMs || *cityRender->missionRevealMs != 500 ||
+                const auto fadeMs = cityRender->scriptMissionText.unknown8;
+                if (cityRender->mission.getState() != 3 || fadeMs <= 0 || fadeMs > 500 ||
+                    !cityRender->missionDraw.rectangleAlpha ||
                     cityOpeningBrightness(cityRender->opening, cityRender->playback.elapsedMs) <= 0)
                     throw std::runtime_error("Opening smoke test did not present the mission reveal.");
                 std::cout << "Presented the retail mission reveal through Vulkan.\n" << std::flush;
@@ -9464,7 +9961,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Opening smoke test did not load the vehicle objective.");
                 auto& playback = render.playback;
                 const auto& car = opening.actors.at(*opening.vehicleActor);
-                render.missionRevealMs.reset();
+                stepCityMission(render, 1000, false); // Mission state 3 -> 4: the fade-in ends
+                if (render.mission.getState() != 4)
+                    throw std::runtime_error("Opening smoke test did not enter Mission state 4.");
                 playback.activeDialogue.reset();
                 playback.elapsedMs = opening.durationMs;
                 playback.vehicle = CityVehiclePose{car.position, car.rotationDegrees[2]};
@@ -9539,17 +10038,31 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 render.activeMissionCinematic = nullptr;
                 std::cout << "Submitted the post-fight camera, actors, and dialogue through Vulkan.\n" << std::flush;
                 if (!render.missionCompleteObjectives[0].descriptor || render.missionRewardFrames.size() != 6 ||
-                    render.missionObjectiveAnimations[0].textures.size() != 6 ||
-                    render.missionObjectiveAnimations[1].textures.size() != 3 ||
                     !render.missionRewardCash[0].descriptor)
                     throw std::runtime_error("Mission reward smoke frame did not prepare the retail presentation.");
-                render.missionRewardMs = 0;
-                presentCity(render, info.imageExtent);
-                render.missionRewardMs = 1000;
-                presentCity(render, info.imageExtent);
-                render.missionRewardMs = render.missionObjectiveHoldEndMs() + 100;
-                presentCity(render, info.imageExtent);
-                render.missionRewardMs.reset();
+                {
+                    // OG-147: the opening mission's MissionOver (Mission::end, state 5): message172
+                    // shows the completion text in slot 9 and CHudManager::reward the cash. The
+                    // fixture restores the mission, HUD and player state afterwards.
+                    const auto saved = snapshotCityMission(render);
+                    completeOpeningMission(render, 0, *opening.missionTitle);
+                    const auto* record = render.mission.mission(static_cast<int32_t>(opening.missionTitle->id));
+                    if (render.mission.getState() != 5 || !render.reward.active || render.missionRewardIndex != 0 ||
+                        !record || render.scriptMissionText.hud.textId != record->completionTextId)
+                        throw std::runtime_error("Mission::end did not start the completion message and reward.");
+                    updateCityHud(render, 100);
+                    presentCity(render, info.imageExtent);
+                    for (int step = 0; step < 8; ++step) updateCityHud(render, 250);
+                    presentCity(render, info.imageExtent);
+                    if (render.menuTexts.id(9) != record->completionTextId || !render.rewardCash.visible ||
+                        render.rewardCash.amount != opening.missionTitle->cashReward)
+                        throw std::runtime_error("Mission completion did not publish its text and reward cash.");
+                    for (int step = 0; step < 12; ++step) updateCityHud(render, 250);
+                    presentCity(render, info.imageExtent);
+                    if (render.reward.active || render.menuTexts.id(9) == record->completionTextId)
+                        throw std::runtime_error("Mission completion message or reward did not close.");
+                    restoreCityMission(render, saved);
+                }
                 std::cout << "Submitted the opening mission completion message and reward through Vulkan.\n" << std::flush;
                 if (!route.postFight.nextCheckpoint || !render.nextMissionFirstSurface ||
                     render.checkpointMeshes[3].empty())
@@ -9559,11 +10072,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 render.nextMissionMarker.reset();
                 if (!render.missionTitles[1].label.descriptor)
                     throw std::runtime_error("Next mission smoke frame did not load the retail title.");
-                render.missionTitleIndex = 1;
-                render.missionTitleMs = 750;
-                presentCity(render, info.imageExtent);
-                render.missionTitleIndex = 0;
-                render.missionTitleMs.reset();
+                {
+                    // OG-147: the LC mission's MissionStart, 750 ms in (250 ms into Mission state 2).
+                    const auto saved = snapshotCityMission(render);
+                    render.missionTitleIndex = 1;
+                    beginMissionTitle(render);
+                    stepCityMission(render, 750, false);
+                    presentCity(render, info.imageExtent);
+                    if (render.mission.getState() != 2 || !render.missionDraw.introFrame)
+                        throw std::runtime_error("Next mission smoke frame did not draw Mission's intro animation.");
+                    render.missionTitleIndex = 0;
+                    restoreCityMission(render, saved);
+                }
                 const auto& nextScene = route.postFight.nextCheckpoint->cinematic;
                 render.activeMissionCinematic = &nextScene;
                 auto& nextPlayback = render.postFightCinematic.emplace();
@@ -9714,6 +10234,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!lcPlayback.activeDialogue() || !render.missionCaptionBases.count(&closing))
                     throw std::runtime_error("LC closing smoke frame did not prepare the first dialogue.");
                 presentCity(render, info.imageExtent);
+                // OG-147: the LC mission runs (its MissionStart and title card) before its closing
+                // scene's MissionOver; the fixture skipped them, so they run here.
+                render.missionTitleIndex = 1;
+                beginMissionTitle(render);
+                stepCityMission(render, 4600, false);
+                if (render.mission.getState() != 4)
+                    throw std::runtime_error("LC closing smoke test did not run the LC mission to state 4.");
                 const auto beforeCash = render.playback.playerCash;
                 const auto beforeMissions = render.achievements ? render.achievements->stat(49) : 0;
                 bool closingFinished = false;
@@ -9778,6 +10305,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     throw std::runtime_error("Opening checkpoint did not restore the next mission marker and player.");
                 std::cout << "Restored the opening checkpoint and presented the next objective through Vulkan.\n"
                           << std::flush;
+                std::cout << "Mission host callees without a production backend:";
+                for (const auto& [callee, calls] : render.missionUnboundCalls) std::cout << " " << callee << " x" << calls << ";";
+                std::cout << "\n" << std::flush;
                 std::cout << "Opening smoke frame timing: " << cityFrameTimingSummary(render) << ".\n" << std::flush;
             }
         }

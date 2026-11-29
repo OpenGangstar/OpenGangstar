@@ -831,6 +831,9 @@ public:
     }
     void missionClearConditions() override
     {
+        // OG-147: ScriptManager::missionClearConditions 0x0033e855 -> Mission::clearConditions
+        // 0x335c65, whose deletes reach the conditions through the host (RetailMissionConditionSlots).
+        if (auto* mission = lifecycle()) return mission->clearConditions(*m().missionHost);
         if (!m().conditions) unbound("ScriptManager::missionClearConditions 0x0033e855");
         m().conditions->clear();
     }
@@ -846,8 +849,16 @@ public:
     }
     void missionRegisterCondition(const RetailScriptCondition&) override
     {
-        if (!m().conditions || !m().conditions->apply(raw()))
-            unbound("ScriptManager::missionRegisterCondition 0x0033e869");
+        if (!m().conditions) unbound("ScriptManager::missionRegisterCondition 0x0033e869");
+        if (auto* mission = lifecycle()) {
+            // OG-147: ScriptManager::missionRegisterCondition 0x0033e869 -> Mission::registerCondition
+            // 0x335c4d. A ninth condition is not stored (the original leaks the object), so it is
+            // not added to the list either; slot i stays list entry i.
+            if (!mission->registerCondition()) return;
+            if (!m().conditions->apply(raw())) unbound("ScriptManager::missionRegisterCondition 0x0033e869");
+            return;
+        }
+        if (!m().conditions->apply(raw())) unbound("ScriptManager::missionRegisterCondition 0x0033e869");
     }
     int32_t cinematicState() override
     {
@@ -1429,38 +1440,111 @@ void RetailMissionConditions::targetRemoved(std::string_view name)
     }
 }
 
+bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic,
+                                            const std::array<float, 3>& playerPosition,
+                                            const RetailMissionTargetLookup& findTarget,
+                                            RetailMissionConditionUpdate& result)
+{
+    if (auto* timer = std::get_if<RetailBeQuick>(&entry.condition)) {
+        const auto state = timer->evaluate(elapsedMs, cinematic);
+        result.timerMs = state.timerMs;
+        return state.passes;
+    }
+    if (const auto* distance = std::get_if<RetailStayBetween>(&entry.condition)) {
+        const auto target = findTarget(entry.target);
+        result.spyGauge = target && !target->dead ? distance->gauge(playerPosition, target->position) : std::nullopt;
+        return result.spyGauge.has_value();
+    }
+    const auto target = findTarget(entry.target);
+    if (!target) throw std::runtime_error("Missing retail mission condition target " + entry.target);
+    if (auto* photo = std::get_if<RetailPhotographQuickly>(&entry.condition)) {
+        const auto state = photo->evaluate(elapsedMs, target->photographed);
+        result.timerMs = state.timerMs;
+        result.clearPhotoTargets |= state.clearPhotoTargets;
+        return state.passes;
+    }
+    if (auto* distance = std::get_if<RetailStayWithin>(&entry.condition)) {
+        const bool passes = distance->evaluate(playerPosition, target->position, elapsedMs);
+        result.warningText = distance->warningText();
+        result.timerMs = result.warningText ? std::optional{distance->remainingMs()} : std::nullopt;
+        return passes;
+    }
+    const auto kind = std::get<RetailProtectionTarget>(entry.condition);
+    return retailProtectionPasses(kind, target->dead, target->exploded);
+}
+
+RetailMissionConditions::Entry& RetailMissionConditions::entry(size_t slot)
+{
+    if (slot >= conditions.size())
+        throw std::out_of_range("Mission condition slot " + std::to_string(slot) + " is not registered.");
+    return conditions[slot];
+}
+
+bool RetailMissionConditions::evaluate(size_t slot, int32_t elapsedMs, bool cinematic,
+                                       const std::array<float, 3>& playerPosition,
+                                       const RetailMissionTargetLookup& findTarget,
+                                       RetailMissionConditionUpdate& presentation)
+{
+    return evaluateEntry(entry(slot), elapsedMs, cinematic, playerPosition, findTarget, presentation);
+}
+
+int32_t RetailMissionConditions::cause(size_t slot) const
+{
+    return const_cast<RetailMissionConditions*>(this)->entry(slot).failureCause;
+}
+
+size_t RetailMissionConditionSlots::checked(int32_t slot) const
+{
+    if (slot < 0 || static_cast<size_t>(slot) >= list.size())
+        throw std::out_of_range("Mission condition slot " + std::to_string(slot) + " has no registered condition.");
+    return static_cast<size_t>(slot);
+}
+
+bool RetailMissionConditionSlots::evaluate(int32_t slot, int32_t elapsedMs)
+{
+    const auto index = checked(slot);
+    if (last.size() < list.size()) last.resize(list.size());
+    last[index] = {};
+    if (!frame.findTarget) throw std::logic_error("RetailMissionConditionSlots::evaluate before setFrame.");
+    return list.evaluate(index, elapsedMs, frame.cinematic, frame.playerPosition, frame.findTarget, last[index]);
+}
+
+int32_t RetailMissionConditionSlots::cause(int32_t slot) const
+{
+    return list.cause(checked(slot));
+}
+
+void RetailMissionConditionSlots::draw(int32_t slot)
+{
+    const auto index = checked(slot);
+    if (index >= last.size()) return; // not evaluated yet: the condition has nothing to present
+    const auto& shown = last[index];
+    if (shown.timerMs) presented.timerMs = shown.timerMs;
+    if (shown.warningText) presented.warningText = shown.warningText;
+    if (shown.spyGauge) presented.spyGauge = shown.spyGauge;
+    presented.clearPhotoTargets |= shown.clearPhotoTargets;
+}
+
+void RetailMissionConditionSlots::remove(int32_t slot)
+{
+    const auto index = checked(slot);
+    if (index != deleted)
+        throw std::logic_error("Mission::clearConditions deletes its slots in order; slot " + std::to_string(slot) +
+                               " was deleted out of order.");
+    if (++deleted == list.size()) {
+        list.clear();
+        last.clear();
+        deleted = 0;
+    }
+}
+
 RetailMissionConditionUpdate RetailMissionConditions::update(
     int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
-    const std::function<std::optional<RetailMissionTargetState>(std::string_view)>& findTarget)
+    const RetailMissionTargetLookup& findTarget)
 {
     RetailMissionConditionUpdate result;
     for (auto& entry : conditions) {
-        bool passes;
-        if (auto* timer = std::get_if<RetailBeQuick>(&entry.condition)) {
-            const auto state = timer->evaluate(elapsedMs, cinematic);
-            result.timerMs = state.timerMs;
-            passes = state.passes;
-        } else if (const auto* distance = std::get_if<RetailStayBetween>(&entry.condition)) {
-            const auto target = findTarget(entry.target);
-            result.spyGauge = target && !target->dead ? distance->gauge(playerPosition, target->position) : std::nullopt;
-            passes = result.spyGauge.has_value();
-        } else {
-            const auto target = findTarget(entry.target);
-            if (!target) throw std::runtime_error("Missing retail mission condition target " + entry.target);
-            if (auto* photo = std::get_if<RetailPhotographQuickly>(&entry.condition)) {
-                const auto state = photo->evaluate(elapsedMs, target->photographed);
-                result.timerMs = state.timerMs;
-                result.clearPhotoTargets |= state.clearPhotoTargets;
-                passes = state.passes;
-            } else if (auto* distance = std::get_if<RetailStayWithin>(&entry.condition)) {
-                passes = distance->evaluate(playerPosition, target->position, elapsedMs);
-                result.warningText = distance->warningText();
-                result.timerMs = result.warningText ? std::optional{distance->remainingMs()} : std::nullopt;
-            } else {
-                const auto kind = std::get<RetailProtectionTarget>(entry.condition);
-                passes = retailProtectionPasses(kind, target->dead, target->exploded);
-            }
-        }
+        const bool passes = evaluateEntry(entry, elapsedMs, cinematic, playerPosition, findTarget, result);
         if (!passes) {
             result.failureCause = entry.failureCause;
             result.timerMs.reset();

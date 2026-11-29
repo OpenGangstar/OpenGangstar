@@ -5385,8 +5385,8 @@
         "OG-122"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "69c8d74",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -5934,7 +5934,13 @@
       ],
       "blockers": [],
       "baseline": "bb3c9f4",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-147/OG-147.patch (base bb3c9f4)",
+        "review": "Orchestrator 2026-11-30: verified no existing save call removed (Windows checkpoint writer intact; SampleAndSave never previously called); CMake conflict resolved (130/130); root Release+Debug 92/92, 0 warnings/errors; city_collision retail pass; smoke exit0 with one added line listing unbacked callees.",
+        "replaced": "title-card timers -> Mission states 1-3; completeOpeningMission -> Mission::end state 5 + addCash/Reward; reward timers -> RetailReward(13); missionFailure -> Mission::fail state 6 / flags240 0x4000 via RetailMissionManager; Revive flow on death; checkpoint markers via Checkpoint::Update; RetailMissionConditionSlots adapter; hudClears -> Message::clearMessage.",
+        "limitations": "CityPlayback::updateMission (city_view) still evaluates conditions so conditionCount 0/failureCause -1; busted path never entered (no arrest state); counted unbacked: SampleAndSave, nativeUnloadAllSounds, clearPhotoTargets, Revive lockAllWeapons/hideSkipButton/switchWeapon, findScript(17/90/91) answered not running; busted-only callees and Checkpoint::enable callees throw unbound; Cash::update and Revive/Cash draws unported; Continue smoke branch not run."
+      }
     },
     {
       "id": "OG-148",
@@ -5953,6 +5959,28 @@
       "blockers": [],
       "baseline": null,
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-149",
+      "description": "Mission production follow-ups: move CityPlayback::updateMission condition evaluation onto RetailMissionConditionSlots so Mission conditionCount/failureCause are genuine; bind SampleAndSave (OG-127), nativeUnloadAllSounds (RetailAudio), clearPhotoTargets, Revive weapon/HUD callees, findScript via production script manager; Cash::update and Revive/Cash draws; arrest/busted state.",
+      "resources": [
+        "port/city_view.* (mission)",
+        "port/vulkan.cpp (mission host)",
+        "port/retail_mission*.*",
+        "port/retail_hud.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-147",
+        "OG-127",
+        "OG-148"
+      ],
+      "blockers": [
+        "city_view.* held by OG-148; SampleAndSave by OG-127."
+      ],
+      "baseline": null,
+      "status": "BLOCKED"
     }
   ],
   "orchestrator_resources": [

@@ -52,9 +52,14 @@ callee. There are no default implementations.
 - **Conditions**: Mission holds up to 8 `IMissionCondition` pointers at
   +0xc4. The port counts them in `conditionCount`, and the host answers
   `evaluate` (vt+8), `cause` (vt+0x10), `draw` (vt+0xc) and `delete` (vt+4) by
-  slot. The existing `RetailMissionConditions` (retail_mission.cpp) is a
-  different abstraction: it evaluates all conditions in one call and has no
-  per-slot `cause`. No adapter between the two exists yet.
+  slot. OG-147: `RetailMissionConditionSlots` (retail_mission.h) adapts
+  `RetailMissionConditions` to those calls. Slot i is list entry i, because
+  `ScriptManager::missionRegisterCondition` 0x33e869 with the Mission bound
+  runs `Mission::registerCondition` and then adds the condition to the list (a
+  ninth condition goes to neither). `RetailMissionConditions::evaluate(slot)` is
+  the per-condition test `update()` applies, without `update()`'s
+  clear-on-failure. `missionClearConditions` runs `Mission::clearConditions`,
+  whose in-order deletes clear the list.
 - **Checkpoint::Load**: `retailCheckpointLoad(record)` takes the
   `RetailCheckpointRecord` that the OG-116 `Structs::Checkpoint::Read` 0x315585
   reader produced (`RetailGameObjectManager::loadGameObject`). It is a template
@@ -226,51 +231,181 @@ unicorn.
   the intro. After that the objective's sound 224 plays, `end` pays the reward
   with `addCash(100, 3000)`, and `missionOver` clears `bIsInCutscene`.
 
-## Production (vulkan.cpp): not integrated
+## Production (vulkan.cpp, OG-147)
 
-None of the vulkan.cpp mission approximations below matches the original
-closely enough to swap in the ported code, so vulkan.cpp is unchanged. Each one
-reproduces part of the lifecycle with route-specific code:
+Production runs the one ported Mission over Missions.gmap. `CityRender::mission`
+is loaded by `Mission::load` over `loadCityMissions` in `prepareCityTextures`,
+and it shares `scriptMissionText` with every Script VM execution. Its hosts
+are `CityMissionHost` (`RetailMissionHost` and the ScriptManager subset),
+`CityRewardHost`, `CityReviveHost` and `CityCheckpointHost`. Each method names
+the CityRender or CityPlayback field it reads or writes. The renderer-independent
+pieces are in `retail_mission_production.h/.cpp`, which
+`tests/retail_mission_production.cpp` tests.
 
-- **Mission start.** `CityStartupPlayback::beginMission` (city_view.cpp) binds
-  `missionState` to 0 and records the requested id. The title card and reveal
-  are timers (`missionTitleMs`, `missionRevealMs`) over rasterised captions,
-  not Mission states 1 to 3:
-  - a 500 ms fade-in;
-  - a 3000 ms intro animation and slot-11 message;
-  - a 1000 ms fade-out.
+### What replaced each approximation
 
-  The intro sprite, `SaveGame::SampleAndSave`, touch inputs, HUD hide/show and
-  priority audio 14 are not driven by Mission.
-- **Mission complete.** `completeOpeningMission` runs from per-route
-  conditions, not from MissionOver. It credits `cashReward` once through
-  `creditOpeningMission`, records the achievements and plays the completion
-  audio. Its `missionCompleteMessageMs = 3000` equals `end`'s timers, but the
-  box is a fixed caption (`missionCompleteObjectives`), not slot 9 with
-  `completionTextId` plus the state-5 `setText(10, 0x3049)`.
-- **Reward.** `missionRewardFrames`/`missionRewardFrameEnds` plus
-  `missionCashRewardEndMs` stand in for the Reward animation and the 3000 ms
-  count-down. `RetailReward` is not fed.
-- **Failure.** `playback.missionFailure` and `missionFailureCount` are set by
-  `RetailMissionConditions::update`, by the race result and by player death on
-  some routes. None of these goes through `Mission::fail`, state 6, or the
-  `ScriptManager` s_failure/GSFailure path.
-- **Revive.** There is no death or busted revive flow in production.
-- **Checkpoints.** The checkpoint markers are drawn from fixed route state.
-  No production level object runs `Checkpoint::Update`, the 100 m show/hide,
-  or `enable`.
-- **HUD clears.** `RetailMissionTextState::hudClears` (clearMessage) is
-  recorded but not yet presented by the HUD feed in vulkan.cpp, which only
-  forwards `hudRequests`.
+- **Title card: Mission states 1 to 3.** These timers are gone:
+  `missionTitleMs`, `missionRevealMs` and the
+  `500 + min(3000, animation)` completion.
+  - Every production mission start calls `beginMissionTitle`, which is
+    `Mission::start(title id, -1)`. The start sites are the opening handoff,
+    the end of the next-mission fade, the Script 33/36 arrivals, the post-LC
+    marker and the LC mission. A rewound opening after a failure also starts
+    again, because the script's MissionStart runs again.
+  - `stepCityMission` runs the ScriptManager::update statements once per retail
+    game update. `RetailMissionClock` splits the frame into
+    1000 / FramePerSecond ms steps with integer elapsed times.
+  - Mission states drive the presentation:
+    - Mission::draw's rectangle alpha multiplies the scene brightness. State 1
+      fades to black over 500 ms, state 2 is opaque and state 3 fades in over
+      1000 ms.
+    - State 2's `introAnimation.Draw` selects the title step by AFrame.
+      `RetailMissionIntro` is the AnimObject over the title sprite that
+      production loaded. The steps are checked to be that animation's AFrames.
+    - The title label is drawn while MenuManager text slot 11 holds the
+      record's `field28`. That is message172's `setMessage(field28, -1, 11)`,
+      published when OBJECTIVE ends.
+  - Production holds the opening playback and the route while Mission is in
+    state 1 or 2 (`missionTitleActive`).
+  - The route's mission cinematic starts when Mission leaves state 2, so it runs
+    under the state 3 fade.
+- **Mission complete: MissionOver, state 5.** `completeOpeningMission` is now
+  `Mission::end` followed by `bIsInCutscene = false`. This covers the cinematic
+  `missionOverMs` sites. The Script VM sites reach `Mission::end` through
+  `RetailMissionHooks::mission`, and their `finishMission` hooks keep only the
+  route work.
+  - `end` calls `PlayerTest::addCash` 0x301389, which is
+    `CHudManager::reward->setMessage` plus the cash.
+    `CityPlayback::creditOpeningMission` adds the cash and marks the route
+    mission paid.
+  - It also records the achievements, stops sound 14, plays priority audio 25,
+    loops ambient sound 101 and resets the wanted level.
+  - The completion box is message172's `setMessage(completionTextId, 3000, 9)`.
+    The completion caption is drawn while text slot 9 holds a record's
+    `completionTextId`.
+  - The `missionObjectiveAnimations` (OBJECTIVE/OBJECTIVE_END) and
+    `missionCompleteMessageMs` are removed.
+- **Reward.** `missionRewardFrameEnds`, `missionRewardMs` and
+  `missionCashRewardEndMs` are removed.
+  - `CityRender::reward` is `RetailReward(13)`, the same as
+    `Reward(huds.bsprite, 13)`. `updateCityHud` updates it after message172 in
+    every HUD update.
+  - Its AnimObject plays MISSION_END. The load checks that animation 13 is
+    MISSION_END and that the steps are its AFrames.
+  - Drawing follows Reward::draw2d: while active and not in a cinematic, draw
+    the AFrame's step, then the Cash amount while Cash is shown.
+- **Failure: `Mission::fail`, state 6, and the s_failure path.**
+  - A failed condition or a lost race (`CityPlayback::missionFailure`) calls
+    `Mission::fail`, so state 4 becomes 6 and `failures` increases by 1.
+  - A death sets PlayerTest flags240 0x4000 (`playerDeathFailure`).
+  - `RetailMissionManager`, the ScriptManager::update 0x33f511 subset, then
+    takes s_failure 1 or 5 and calls `enterFailure`. That runs `Mission::idle`,
+    clears text slot 2 and then the GSFailure::ctor 0x2e1fd5 statements: HUD
+    hide, ScriptManager pause, touch inputs off, and `missionIdle` (state 5) or
+    `missionFail`.
+  - The next update after the resume rewinds the scripts.
+- **Revive.** The acknowledgement press of a death failure is GSFailure::update
+  0x2e20dd.
+  - The press creates `RetailRevive(busted = false)` unless achievement 3 is
+    complete and 4 is not. This is `ScriptManager::respawnFromBustedOrDie`
+    0x33e7ed. The press also resumes the ScriptManager.
+  - `RetailMissionManager` calls `Revive::update` on every game update until it
+    returns true.
+  - The constructor's penalty goes through `PlayerTest::subCash` (cash and
+    `recordCashSpent`). Its animations 12, 13 and 14 are AnimObjects over
+    huds.bsprite, the same sprite as `CHudManager::reviveSprite`.
+  - The busted path is genuine state flow in `RetailRevive`, but production
+    never enters it. Production has no PlayerTest +424 (arrest), so
+    `playerUnknown424` is false. `keepWeaponsCost`, `richAsCroesus` and
+    `pushBustedMenu` throw "unbound host", because GSBustedMenu is unported.
+- **Checkpoint markers.** `CityRender::checkpointMarkers` holds one
+  `RetailCheckpoint` per marker mesh.
+  - presentCity builds each marker's enable condition (the draw condition of
+    its surfaces) as `markerOn`.
+  - `Checkpoint::Update` 0x2f76f1 runs for every enabled marker against the
+    frame's camera eye. The marker is shown within 100 m and hidden beyond.
+  - A marker's surfaces are drawn only while bit 2 is set. A marker that is not
+    enabled is reset to hidden.
+  - `cityMarkerPosition` returns the posed checkpoint's position (the vehicle
+    objective position or the race waypoint for those two markers).
+- **Condition adapter.** `RetailMissionConditionSlots` (see "Composition")
+  answers Mission's per-slot `evaluateCondition`, `conditionCause`,
+  `drawCondition` and `deleteCondition`.
+- **HUD clears.** `feedCityHudMessage` presents new
+  `RetailMissionTextState::hudClears` through `Message::clearMessage`
+  0x328e7d (`hudClearAnimation`), as well as new `hudRequests`.
+  `stepCityMission` feeds after every game update, so requests and clears stay
+  in call order. Message::update's MenuManager::setText calls are kept in
+  `CityRender::menuTexts`, and Message::update receives
+  `ScriptManager::isInCinematic`.
 
-Binding `RetailMissionHooks::mission` at the vulkan.cpp script sites requires
-`RetailMissionHost` backends for the callees listed above. The opening smoke
-test reaches none of the new code paths.
+### Host methods without a genuine production backend
+
+The callees in the first list are counted in `CityRender::missionUnboundCalls`.
+The opening smoke test prints that list.
+
+- `SaveGame::SampleAndSave` (`Mission::start`). The Windows checkpoint writer
+  stores route checkpoints only.
+- `nativeUnloadAllSounds` 0x2d232d (`Mission::end` and `fail`).
+- `PlayerTest::clearPhotoTargets` 0x301061. Production has no photo targets.
+- Revive: `WeaponManager::lockAllWeapons`, `ScriptManager::hideSkipButton`,
+  `CHudManager::switchWeapon`, and `findScript(17/90/91)->getState()`.
+  Production has no ScriptManager script table and never runs the death or
+  busted cutscene scripts 91 and 90, so the state is answered as not running.
+- Revive busted path: `getKeepWeaponsWhenBustedCost`, `isRichAsCroesus` and
+  `pushState<GSBustedMenu>`. These throw.
+- `Checkpoint::enable` (the "call your contact" tutorial) is not bound. Its
+  `CityCheckpointHost` methods throw.
+
+These are answered from production facts rather than a dedicated system:
+
+- `areBlockingCommandsSkipped` is false. The only production cutscene skip is
+  CityStartupPlayback's, and it ends before any Mission::start.
+- `PlayerTest +424` is false (no arrest).
+- `getAmbientSound` is 101 (context 0).
+- `GetScreenDimensions` is 480x320, the HUD space.
+- `rewindRunningScripts` is done by the failure acknowledgement's per-site
+  resets.
+- Checkpoint `LevelObject::Update` is `poseCityCheckpoint`.
+- The scene-node pool, grab, drop and GameObjectManager lists are the marker
+  mesh's drawn or not drawn state.
+
+These are stores with no production reader:
+
+- `bIsInCutscene`, `CameraManager::touchScreenInputs` and `CHudManager`
+  visibility.
+- The weapon-switch lock.
+- Revive's `Cash::AlignLeft`/`SetPosition`.
+- Text slots other than 9 and 11.
+
+### Production limitations
+
+- **Conditions stay outside Mission::update.** `CityPlayback::updateMission`
+  (city_view.cpp, outside OG-147's write scope) and vulkan.cpp's tail branch
+  still evaluate `CityPlayback::missionConditions` through
+  `RetailMissionConditions::update`. The Script VM sites that bind `conditions`
+  therefore do not bind the Mission, so Mission's `conditionCount` stays 0 in
+  production. Their failure enters Mission through `Mission::fail`, and
+  `Mission::failureCause` stays -1 there.
+- **The Script VM sites bind the Mission** (`bindMissionLifecycle`). These are
+  `missionStart/Over/Fail/Idle`, `message`, `missionObjective`, `missionState`
+  and `missionUpdate`.
+- **Unported draws.** `Cash::update` (the count-down) and the Revive and Cash
+  draw2d are unported. The Revive's Cash value is the constructor's penalty,
+  so the Revive ends through animation 14.
+- **Per-site scripts.** Production has no single ScriptManager. The vehicle
+  name banner, the cinematic bars, the achievement widget and the weapon
+  tutorial of ScriptManager::update stay with the per-site executions and
+  CityStartupPlayback.
+- **The Continue walkthrough** branch of the opening smoke test (taken only with
+  a saved checkpoint) was updated for the Mission state and Reward fields, but
+  it was not run.
 
 ## Limitations
 
-- The Mission's condition objects are host slots. No adapter from
-  `RetailMissionConditions` to per-slot `evaluate`/`cause` exists.
+- The Mission's condition objects are host slots. `RetailMissionConditionSlots`
+  presents a condition's timer, warning and gauge from its last `evaluate`; the
+  original condition objects compute their own draw state in `draw`.
 - `introSpriteName` is a `std::string`. The original copies the name with
   `strcpy` into a 64-byte buffer, so a name of 64 characters or more would
   overflow there, and the port does not reproduce that.

@@ -414,6 +414,8 @@ struct RetailMissionConditionUpdate {
     std::optional<float> spyGauge;
 };
 
+using RetailMissionTargetLookup = std::function<std::optional<RetailMissionTargetState>(std::string_view)>;
+
 class RetailMissionConditions {
 public:
     bool add(RetailMissionCondition condition, std::string target = {}, int32_t failureCause = -1);
@@ -422,7 +424,16 @@ public:
     void clear() { conditions.clear(); }
     void targetRemoved(std::string_view name);
     RetailMissionConditionUpdate update(int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
-        const std::function<std::optional<RetailMissionTargetState>(std::string_view)>& findTarget);
+        const RetailMissionTargetLookup& findTarget);
+
+    // OG-147: one condition object of Mission +0xc4 (slot = registration order). evaluate is the
+    // condition's IMissionCondition::evaluate (vt+8): the same per-condition test update() applies,
+    // writing what the condition presents (timer, warning, gauge) into `presentation`, and without
+    // update()'s clear-on-failure (Mission::fail deletes the conditions itself).
+    size_t size() const { return conditions.size(); }
+    bool evaluate(size_t slot, int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
+                  const RetailMissionTargetLookup& findTarget, RetailMissionConditionUpdate& presentation);
+    int32_t cause(size_t slot) const; // IMissionCondition::cause (vt+0x10): the registered failure cause
 
 private:
     struct Entry {
@@ -430,5 +441,44 @@ private:
         std::string target;
         int32_t failureCause;
     };
+    static bool evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic,
+                              const std::array<float, 3>& playerPosition, const RetailMissionTargetLookup& findTarget,
+                              RetailMissionConditionUpdate& result);
+    Entry& entry(size_t slot);
     std::vector<Entry> conditions;
+};
+
+// OG-147: the adapter from RetailMissionConditions to the per-slot IMissionCondition calls of
+// RetailMissionHost (Mission::update state 4 evaluate/cause, Mission::draw's condition loop,
+// Mission::clearConditions' deletes). Slot i is the i-th registered condition, which is the
+// RetailMissionConditions entry i because ScriptManager::missionRegisterCondition fills the next
+// Mission slot and the list in the same order. setFrame supplies the world values the condition
+// objects read themselves in the original (cinematic flag, player position, targets).
+class RetailMissionConditionSlots {
+public:
+    explicit RetailMissionConditionSlots(RetailMissionConditions& conditions) : list(conditions) {}
+    struct Frame {
+        bool cinematic = false;
+        std::array<float, 3> playerPosition{};
+        RetailMissionTargetLookup findTarget;
+    };
+    void setFrame(Frame value) { frame = std::move(value); }
+    bool evaluate(int32_t slot, int32_t elapsedMs); // IMissionCondition::evaluate (vt+8)
+    int32_t cause(int32_t slot) const;              // IMissionCondition::cause (vt+0x10)
+    // IMissionCondition::draw (vt+0xc): adds what the slot's condition presents (from its last
+    // evaluate) to drawn(). beginDraw clears drawn() before Mission::draw's loop.
+    void beginDraw() { presented = {}; }
+    void draw(int32_t slot);
+    const RetailMissionConditionUpdate& drawn() const { return presented; }
+    // delete conditions[slot] (vt+4). Mission::clearConditions deletes slots 0..n-1 in order and
+    // then sets its count to 0; the list is cleared when the last registered slot is deleted.
+    void remove(int32_t slot);
+
+private:
+    size_t checked(int32_t slot) const;
+    RetailMissionConditions& list;
+    Frame frame;
+    std::vector<RetailMissionConditionUpdate> last; // per slot, from its last evaluate
+    RetailMissionConditionUpdate presented;
+    size_t deleted = 0;
 };
