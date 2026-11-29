@@ -24,9 +24,9 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-151",
+      "assignment": "OG-155",
       "status": "IN_PROGRESS",
-      "baseline": "a3849bd"
+      "baseline": "551c3bf"
     },
     {
       "slot": 3,
@@ -6067,11 +6067,20 @@
         "OG-136",
         "OG-142",
         "OG-143",
-        "OG-149"
+        "OG-149",
+        "OG-155",
+        "OG-156",
+        "OG-157",
+        "OG-158",
+        "OG-159",
+        "OG-153"
       ],
-      "blockers": [],
+      "blockers": [
+        "OG-151 worker 2026-11-30 (no code changed): production load cannot complete without fabrication. Step 5 needs canonical Item/Transformation/SceneCamera/Checkpoint/Path/Shop LevelObjects (3025 objects); pooled Vehicle/NPC need setupSceneNode 0x309a4d/0x2fd8bd, loadExplosion, CarSounds init, NPC pool-255 bindAnimation; step 9 PlayerTest(b2World*) ctor + WeaponManager init; step 10 createWeapon(0) Fists Weapon LevelObject; steps 7/8/11-13 session owners (sky, scripts loadMissions/loadScript/GameContinue, highlights, blood objects, TrailMgr, fog/orientation, WantedLevelManager, SoundManager allocBuffers, CControlManager)."
+      ],
       "baseline": "a3849bd",
-      "status": "IN_PROGRESS"
+      "status": "BLOCKED",
+      "evidence": "port/build/reviews/OG-151/native_world_load.trace (22909 lines; 6297 objects: SpawnPoint 3133, Transformation 1529, SceneCamera 950, Checkpoint 359, NPC 118, Item 92, Path 84, Vehicle 21, Shop 11)."
     },
     {
       "id": "OG-152",
@@ -6118,6 +6127,81 @@
       "blockers": [],
       "baseline": "948a7f3",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-155",
+      "description": "Canonical LevelObject kinds A: Item, Checkpoint, Shop, Path (ctor/Load/WarmUp/Update/derived destructor; Checkpoint composes OG-119 RetailCheckpoint; Shop composes OG-130 retailShop*; Path composes retail_npc_path); GOM factory creators.",
+      "resources": [
+        "port/retail_level_object_kinds.h/.cpp (new)",
+        "port/retail_world_load.* (factory creators)",
+        "tests"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-136",
+        "OG-119",
+        "OG-130"
+      ],
+      "blockers": [],
+      "baseline": "551c3bf",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-156",
+      "description": "Canonical LevelObject kinds B: Transformation, SceneCamera (compose OG-126 SceneCamera::Load); GOM creators.",
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-136",
+        "OG-126"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-157",
+      "description": "Pooled Vehicle/NPC scene setup: Vehicle::setupSceneNode 0x309a4d, NPC::setupSceneNode 0x2fd8bd, NPC pool-255 bindAnimation/sceneNodeFromUID/setColor, Vehicle loadExplosion, CarSounds init binding.",
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-136",
+        "OG-145"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-158",
+      "description": "PlayerTest: constructor PlayerTest(b2World*), canonical Player over RetailCharacter composing retail_player (+372), WeaponManager init/setPlayer, Fists Weapon LevelObject for createWeapon(0).",
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-111",
+        "OG-140",
+        "OG-153"
+      ],
+      "blockers": [
+        "OG-153 WeaponManager in progress."
+      ],
+      "baseline": null,
+      "status": "BLOCKED"
+    },
+    {
+      "id": "OG-159",
+      "description": "World-load steps 7/8/11-13 session owners: sky (OG-132), ScriptManager loadMissions/loadScript/GameContinue in GS3DStuff form, LevelObject::loadHighlights, loadBloodObjects, TrailMgr (OG-152), fog/orientation, WantedLevelManager (OG-121), SoundManager allocBuffers, CControlManager init/isLocked/unlock (OG-125).",
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-121",
+        "OG-125",
+        "OG-152"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [
