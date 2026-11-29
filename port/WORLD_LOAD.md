@@ -1178,8 +1178,9 @@ The production side also has missing structure, which is not fabrication but fol
 unported calls above. The renderer keeps its own `CityStaticBatches`, sky and CityAssets district
 geometry, built directly in vulkan.cpp, instead of the step-3/4 `loadCityVisual` / `buildCity`
 and the step-7 `RetailSkyBox`. No production `RetailLevelObjectFactory` (CGameFactory /
-CCarFactory over `loadRetailActorSceneSource`) or `RetailScenePoolManager` timer exists. No
-renderer path draws a `RetailActorScene`. The ~380 world-host methods that gameplay reaches
+CCarFactory over `loadRetailActorSceneSource`) or `RetailScenePoolManager` timer exists. Since
+OG-172 a renderer path draws `RetailActorScene`s (`CityRender::retailActors`,
+ACTOR_RENDERING.md), but production adds no scene to it. The ~380 world-host methods that gameplay reaches
 (`RetailVehicleHost`, `RetailNpcHost`, `RetailPlayerObjectHost`, `RetailCharacterHost`,
 `RetailLevelObjectKindsHost`, `RetailWeaponHost`, `RetailExplosionHost`, `RetailRocketObjectHost`,
 `RetailSpawnPointHost`, `RetailControlHost`, `RetailWantedHost`, `RetailCameraHost`) have no
@@ -1193,6 +1194,20 @@ decoding, `CitySpawnScheduler` and the approximate actor / vehicle playback stay
 canonical object replaces them in production. Each row of the table is a porting task with its
 own original-execution evidence. After those tasks, the production host can bind it as WORLD_LOAD.md
 "Host bindings" specifies.
+
+## RetailActorScene renderer path (OG-172)
+
+| Production piece | Original | Native owner | State |
+| --- | --- | --- | --- |
+| Drawing canonical NPC / vehicle / Player scenes | `CSceneManager::collectAllNodes` 0x219535 and `OnRegisterSceneNode` 0x219ac5, `CColladaMeshSceneNode::OnRegisterSceneNode` 0x2a2a09, `CColladaMeshSceneNode::render` 0x2a2f5d, `irr::collada::CSkinnedMeshSceneNode::render` 0x2b26c9, `CCustomSceneManager::drawAll` 0x2d87a9, material renderers by registry id (OG-168) | `retailActorSceneDrawList` (retail_actor_scene_draw.h) into vulkan.cpp `CityRender::retailActors` through the existing city material pipelines | **ported, not switched**. The draw inputs equal city_view's for both Players and all 21 vehicle models (ACTOR_RENDERING.md "Equivalence evidence"). Production adds no scene until a production world host owns the actors (this section's blockers). city_view draws every current actor. |
+
+The production host must do three things for each canonical actor it owns. First, append
+`{scene, deformation pipeline, driver registry}` to `CityRender::retailActors`. Second, remove
+that actor's city_view surfaces. Third, perform the owner writes that the city path performs
+itself: the shadow's first-child `setRenderingLayer(1)` (Character via
+`RetailActorGraph::registerShadow`, Vehicle `setupSceneNode`), animation and damage weights.
+Back-face culling (`GS3DStuff::SetCulling`, step 9) and camera culling are not applied by the
+actor path.
 
 ## Collada animator, root record and Item glow setup (OG-169)
 

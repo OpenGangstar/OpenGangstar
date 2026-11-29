@@ -18,21 +18,21 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-181 review",
+      "assignment": "OG-181 rev2",
       "status": "IN_PROGRESS",
-      "baseline": "95cc2f5"
+      "baseline": "f224f79"
     },
     {
       "slot": 2,
-      "assignment": "OG-184",
+      "assignment": "OG-185",
       "status": "IN_PROGRESS",
-      "baseline": "9e371f9"
+      "baseline": "f224f79"
     },
     {
       "slot": 3,
-      "assignment": "OG-172 rev2",
+      "assignment": "OG-186 (K01)",
       "status": "IN_PROGRESS",
-      "baseline": "95cc2f5"
+      "baseline": "f224f79"
     },
     {
       "slot": 4,
@@ -6108,7 +6108,6 @@
         "OG-153"
       ],
       "blockers": [
-        "OG-172",
         "OG-186..OG-230 host clusters (1176 open host methods; port/HOST_INVENTORY.md)"
       ],
       "baseline": "068cf2a",
@@ -6534,9 +6533,10 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": "c2bad23",
-      "status": "NEEDS_REVISION",
-      "review": "Minor revision: registration walks the collectAllNodes list (skips emty/dmmy/daen/smgr), docs wrongly cite 0x272871; pass cache +0x174/+0x155; zero-weight NaN test exactness. Rebasing onto 95cc2f5."
+      "baseline": "f224f79",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-172/ (draw_assets*.log, review/, review/rev2/). retailActorSceneDrawList over the original collectAllNodes 0x219535 list, OnRegisterSceneNode 0x2a2a09, render 0x2a2f5d / skin render 0x2b26c9, drawAll solid then transparent; materials via the OG-168 registry. Equivalent to city_view for 2 players + 21 vehicles except city_view defects (OG-185); 339 retail scenes draw without failure. Production retailActors empty until OG-151. 130/130 Release+Debug, smoke exit 0, static digest unchanged.",
+      "follow_ups": "Camera culling (isCulled / root box 0x29c495) and SetCulling back-face state not applied on the new path; snapshot recollect (+0x3d4) not modelled; ReadOnlyMaterials, registration result 5 and disabled-skin branch throw; a material-type setter must model +0x155/+0x174 (GS3DStuff::SetMaterialType 0x2dc0a5 -> notifyMaterialChanged 0x2a26c1)."
     },
     {
       "id": "OG-173",
@@ -6693,7 +6693,7 @@
       ],
       "blockers": [],
       "baseline": "0f9d3d7",
-      "status": "REVIEW"
+      "status": "NEEDS_REVISION"
     },
     {
       "id": "OG-182",
@@ -6742,8 +6742,8 @@
         "OG-172"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "f224f79",
+      "status": "IN_PROGRESS",
       "note": "Dispatched then stopped immediately (would have been a fifth concurrent worker); next free slot."
     },
     {
@@ -6771,8 +6771,8 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "f224f79",
+      "status": "IN_PROGRESS",
       "cluster": "K01"
     },
     {

@@ -7,6 +7,8 @@
 #include "menu_runtime.h"
 #include "menu_swf.h"
 #include "retail_achievements.h"
+#include "retail_actor_deformation.h"
+#include "retail_actor_scene_draw.h"
 #include "retail_audio.h"
 #include "retail_batch_grid.h"
 #include "retail_material_renderer.h"
@@ -600,6 +602,8 @@ struct CityRender {
         if (geometryMemory) VK_CALL(vkFreeMemory)(vk.device, geometryMemory, nullptr);
         if (batchIndexBuffer) VK_CALL(vkDestroyBuffer)(vk.device, batchIndexBuffer, nullptr);
         if (batchIndexMemory) VK_CALL(vkFreeMemory)(vk.device, batchIndexMemory, nullptr);
+        if (actorBuffer) VK_CALL(vkDestroyBuffer)(vk.device, actorBuffer, nullptr);
+        if (actorMemory) VK_CALL(vkFreeMemory)(vk.device, actorMemory, nullptr);
     }
 
     Vulkan& context;
@@ -805,6 +809,20 @@ struct CityRender {
     // index lists live in batchIndexBuffer (one region per batch, persistently mapped).
     size_t districtSurfaceCount = 0;
     std::unique_ptr<CityStaticBatches> staticBatches;
+    // OG-172: actors whose state lives in RetailActorScene, drawn each frame through the city
+    // material pipelines from retailActorSceneDrawList (ACTOR_RENDERING.md). Production adds
+    // none yet: no production owner constructs a RetailActorScene before the session world load
+    // (OG-151), so every current actor stays on city_view's path (CityOpening/CitySkinRange).
+    struct RetailActorDraw {
+        std::shared_ptr<RetailActorScene> scene;
+        std::shared_ptr<RetailActorDeformationPipeline> deformation;
+        std::shared_ptr<const RetailMaterialRendererRegistry> registry;
+    };
+    std::vector<RetailActorDraw> retailActors;
+    RetailActorDrawList actorFrame; // This frame's combined lists; queued draws point into it.
+    VkBuffer actorBuffer = VK_NULL_HANDLE; // Host-visible vertices then 32-bit indices.
+    VkDeviceMemory actorMemory = VK_NULL_HANDLE;
+    VkDeviceSize actorCapacity = 0;
     VkBuffer batchIndexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory batchIndexMemory = VK_NULL_HANDLE;
     uint16_t* batchIndices = nullptr;
@@ -5726,6 +5744,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     VK_CALL(vkCmdBindIndexBuffer)(vk.command, city.geometry, city.indexOffset, VK_INDEX_TYPE_UINT32);
     auto boundPipeline = city.pipeline;
     bool batchIndicesBound = false;
+    bool actorBuffersBound = false;
+    VkDeviceSize actorIndexOffset = 0;
     struct SurfaceDraw {
         const CitySurface* surface;
         CityFragmentConstants fragment;
@@ -5735,6 +5755,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         bool batch = false;
         uint32_t firstIndex = 0, indexCount = 0;
         int32_t vertexOffset = 0;
+        // OG-172: a RetailActorScene surface; its vertices and u32 indices are in city.actorBuffer.
+        bool actor = false;
     };
     std::vector<SurfaceDraw> transparentSurfaces;
     const auto emitSurface = [&](const SurfaceDraw& draw) {
@@ -5757,7 +5779,15 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                                          0, 1, &descriptor, 0, nullptr);
         VK_CALL(vkCmdPushConstants)(vk.command, city.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                     sizeof camera, sizeof fragment, &fragment);
-        if (draw.batch != batchIndicesBound) {
+        if (draw.actor != actorBuffersBound) {
+            const VkDeviceSize origin = 0;
+            VK_CALL(vkCmdBindVertexBuffers)(vk.command, 0, 1, draw.actor ? &city.actorBuffer : &city.geometry, &origin);
+            if (draw.actor)
+                VK_CALL(vkCmdBindIndexBuffer)(vk.command, city.actorBuffer, actorIndexOffset, VK_INDEX_TYPE_UINT32);
+            actorBuffersBound = draw.actor;
+            if (!draw.actor) batchIndicesBound = !draw.batch; // The actor indices were bound: rebind below.
+        }
+        if (!draw.actor && draw.batch != batchIndicesBound) {
             if (draw.batch) VK_CALL(vkCmdBindIndexBuffer)(vk.command, city.batchIndexBuffer, 0, VK_INDEX_TYPE_UINT16);
             else VK_CALL(vkCmdBindIndexBuffer)(vk.command, city.geometry, city.indexOffset, VK_INDEX_TYPE_UINT32);
             batchIndicesBound = draw.batch;
@@ -5769,11 +5799,12 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         else VK_CALL(vkCmdDraw)(vk.command, draw.surface->indexCount, 1, draw.surface->firstIndex, 0);
     };
     const auto queueSurface = [&](const CitySurface& surface, const CityFragmentConstants& fragment,
-                                  bool cull = false, bool indexed = true) {
+                                  bool cull = false, bool indexed = true, bool actor = false) {
         const auto mode = static_cast<size_t>(surface.materialMode);
         const auto pipeline = city.materialPipelines.at(mode).at(cull ? 1 : 0);
         if (!pipeline) throw std::runtime_error("Missing native pipeline for original material mode " + std::to_string(mode));
-        const SurfaceDraw draw{&surface, fragment, pipeline, indexed};
+        SurfaceDraw draw{&surface, fragment, pipeline, indexed};
+        draw.actor = actor;
         if (cityMaterialTransparent(surface.materialMode)) transparentSurfaces.push_back(draw);
         else emitSurface(draw);
     };
@@ -5986,6 +6017,61 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         queueSurface(surface, fragment, citySurfaceCullBackfaces(surface, city.playback));
         drewVehicleMarker |= vehicleMarker && surface.indexCount != 0;
     }
+    // OG-172: RetailActorScene actors, each in its drawAll order (retail_actor_scene_draw.h),
+    // through the same queueSurface/emitSurface/flushTransparent as the city path's actor
+    // surfaces. Back-face culling is not applied: GS3DStuff::SetCulling state is not modelled by
+    // RetailActorScene (WORLD_LOAD.md step 9); the city path culls only its vehicle exteriors.
+    city.actorFrame = {};
+    for (const auto& actor : city.retailActors) {
+        if (!actor.scene || !actor.registry) throw std::logic_error("Unbound RetailActorScene draw.");
+        auto list = retailActorSceneDrawList(*actor.scene, actor.deformation.get(), *actor.registry);
+        auto& frame = city.actorFrame;
+        const auto vertexBase = static_cast<uint32_t>(frame.vertices.size());
+        const auto indexBase = static_cast<uint32_t>(frame.indices.size());
+        frame.vertices.insert(frame.vertices.end(), list.vertices.begin(), list.vertices.end());
+        for (const auto index : list.indices) frame.indices.push_back(vertexBase + index);
+        for (auto& surface : list.surfaces) {
+            surface.firstIndex += indexBase;
+            frame.surfaces.push_back(std::move(surface));
+        }
+        for (auto registration : list.registrations) {
+            registration.vertexBase += vertexBase;
+            frame.registrations.push_back(registration);
+        }
+    }
+    if (!city.actorFrame.surfaces.empty()) {
+        const auto& frame = city.actorFrame;
+        const VkDeviceSize vertexBytes = frame.vertices.size() * sizeof(CityVertex);
+        const VkDeviceSize bytes = vertexBytes + frame.indices.size() * sizeof(uint32_t);
+        if (bytes > city.actorCapacity) {
+            // Earlier frames' submissions read the previous allocation.
+            VK_CALL(vkDeviceWaitIdle)(vk.device);
+            if (city.actorBuffer) VK_CALL(vkDestroyBuffer)(vk.device, city.actorBuffer, nullptr);
+            if (city.actorMemory) VK_CALL(vkFreeMemory)(vk.device, city.actorMemory, nullptr);
+            city.actorBuffer = VK_NULL_HANDLE;
+            city.actorMemory = VK_NULL_HANDLE;
+            city.actorCapacity = 0;
+            VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            info.size = bytes;
+            info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+            check(VK_CALL(vkCreateBuffer)(vk.device, &info, nullptr, &city.actorBuffer), "vkCreateBuffer (actor scenes)");
+            VkMemoryRequirements memory{};
+            VK_CALL(vkGetBufferMemoryRequirements)(vk.device, city.actorBuffer, &memory);
+            city.actorMemory = allocate(vk, memory, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            check(VK_CALL(vkBindBufferMemory)(vk.device, city.actorBuffer, city.actorMemory, 0),
+                  "vkBindBufferMemory (actor scenes)");
+            city.actorCapacity = bytes;
+        }
+        // finishFrame waits for the graphics queue before this allocation is written again.
+        void* mapped = nullptr;
+        check(VK_CALL(vkMapMemory)(vk.device, city.actorMemory, 0, bytes, 0, &mapped), "vkMapMemory (actor scenes)");
+        std::memcpy(mapped, frame.vertices.data(), static_cast<size_t>(vertexBytes));
+        std::memcpy(static_cast<char*>(mapped) + vertexBytes, frame.indices.data(), frame.indices.size() * sizeof(uint32_t));
+        VK_CALL(vkUnmapMemory)(vk.device, city.actorMemory);
+        actorIndexOffset = vertexBytes;
+        for (const auto& surface : frame.surfaces)
+            queueSurface(surface, cityFragment(surface, brightness), false, true, true);
+    }
     if (!city.spawnPoses.empty() && city.payphoneGameplayMs && !failed && !postFightMs && !payphoneMs) {
         for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
             if (!city.spawnPoses[slot]) continue;
@@ -6021,6 +6107,14 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     if (city.sunGlow) transparentSurfaces.push_back({&city.sunGlowSurface, cityFragment(city.sunGlowSurface, brightness),
                                                      city.sunGlowPipeline, true});
     flushTransparent();
+    if (actorBuffersBound) {
+        // OG-172: the overlays below draw from the city geometry buffer.
+        const VkDeviceSize origin = 0;
+        VK_CALL(vkCmdBindVertexBuffers)(vk.command, 0, 1, &city.geometry, &origin);
+        VK_CALL(vkCmdBindIndexBuffer)(vk.command, city.geometry, city.indexOffset, VK_INDEX_TYPE_UINT32);
+        actorBuffersBound = false;
+        batchIndicesBound = false;
+    }
     const auto* dialogueLine = captions.dialogue;
     const auto overlay = [&](VkDescriptorSet descriptor, const CityCameraMatrix& screen,
                              uint32_t firstVertex, uint32_t vertexCount, VkPipeline pipeline = VK_NULL_HANDLE,

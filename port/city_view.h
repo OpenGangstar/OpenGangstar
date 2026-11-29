@@ -542,6 +542,12 @@ private:
 };
 
 CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening);
+// OG-172: the existing city path's draw inputs for one actor model placed at the identity
+// (appendScene with the actor, as prepareCityView appends it). A character's skins are then
+// posed by poseCityActors' skinning at the rest pose (a clip with no channels); a vehicle keeps
+// the static node-transformed vertices the city path draws outside door animations. Used to
+// prove the RetailActorScene draw list (retail_actor_scene_draw.h) against this path.
+CityDrawData prepareCityActorModel(const CityAssets& city, const CityActor& actor, bool vehicle);
 struct CitySpawnMesh {
     size_t firstVertex, firstSurface, surfaceCount;
     std::shared_ptr<const CityActor> actor;

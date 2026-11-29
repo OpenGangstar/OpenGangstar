@@ -1039,6 +1039,20 @@ bool cityBoundsVisible(const CityBounds& bounds, const CityFrustum& frustum)
     return true;
 }
 
+CityDrawData prepareCityActorModel(const CityAssets& city, const CityActor& actor, bool vehicle)
+{
+    CityDrawData draw;
+    appendScene(draw, city, actor.model, identity, 0, &actor, 0, vehicle ? &draw : nullptr);
+    if (vehicle) return draw;
+    // poseCityActors' skinning step over a clip with no channels: the authored rest pose.
+    const CityAnimationClip rest{};
+    const auto transforms = animatedSkeleton(actor.model, rest, 0, false);
+    for (const auto& range : draw.skins)
+        poseSkinnedMesh(actor.model, actor.skins.at(range.skin), transforms, identity, nullptr,
+                        draw.vertices.data() + range.firstVertex);
+    return draw;
+}
+
 CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
 {
     CityDrawData draw;

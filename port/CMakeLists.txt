@@ -1093,6 +1093,20 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-172 RetailActorScene draw list for the Vulkan city pipelines (ACTOR_RENDERING.md).
+target_sources(opengangstar_physics PRIVATE retail_actor_scene_draw.cpp)
+if(MSVC)
+    set_source_files_properties(retail_actor_scene_draw.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_actor_scene_draw_test tests/retail_actor_scene_draw.cpp city_view.cpp)
+    target_link_libraries(retail_actor_scene_draw_test PRIVATE opengangstar_physics opengangstar_assets)
+    add_test(NAME retail_actor_scene_draw COMMAND retail_actor_scene_draw_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_actor_scene_draw_assets COMMAND retail_actor_scene_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-156 canonical Rocket LevelObject (the remaining world-load creators).
 target_sources(opengangstar_physics PRIVATE retail_rocket_object.cpp)
 if(MSVC)
