@@ -18,7 +18,7 @@ Character vtable `_ZTV9Character` at `0x4aa030`.
 | LevelObject base: flags4, scene, list hook, name, PhysicAttributes*, tables | `RetailLevelObject` (OG-106) |
 | Character+260 target, raw `SetTarget` 0x2f147d | the one `RetailCharacterTarget`, bound to `*this` |
 | flags240 (+236), destination, turn (+272..+288), animation clock (+124..) | one `RetailDirectPlayerState`, shared with the Player controller and the binding |
-| `setAnimation(int,..)` 0x2f1d91 | the attached `RetailActorAnimationBinding::select` (OG-018/OG-036), over this Character's own clock and flags |
+| `setAnimation(int,..)` 0x2f1d91 | `selectRetailActorAnimation` (the guards, reload and commit shared with `RetailActorAnimationBinding::select`, OG-018/OG-036) over this Character's own clock and flags, with the accepted interval read from `Character::s_timelineController` (OG-145); no bound animator is required |
 | `getSpecificAnimation` 0x2f1a31 | `retailCharacterSpecificAnimation`, the mapping shared with `RetailDirectPlayerController` |
 | `turnToward(point)` 0x2f3e99, `turnToward(dir,step)` 0x2f22d5 | `retailActorTurnTowardPoint/Direction` (heading component) |
 | `checkForWeaponReload` 0x2f207d | `checkRetailCharacterWeaponReload` (CHARACTER_RELOAD.md) |
@@ -206,3 +206,38 @@ Native-only tests cover:
 * **Combat and animation**: shoot, attack, punch, kick, nextPunch, nextKick, switchAnimation, switchMoveAnimation, switchCombatAnimation, goToCombatIdle, ready, showBloodSplash, isFacingTarget, both turnTowardTargets, isTargetInRange and runToTarget are now ported by OG-143 as free functions over `RetailCharacterCombat` (COMBAT.md). `RetailCharacter` gained the combat words +156, +228, +244 and +252 with the ctor values. Still unported: block, updateAnimation, goFromCombatToIdle, switchWeapon, set/getCameraOffset and debug.
 * **Setup**: initPhysic is a producer boundary. The body itself is RetailActorPhysics::initializeLive, and the vehicle PhysicInfo copy is unported. bindAnimation is the existing host/binding. loadBloodObjects and freeBloodObjects are unported.
 * **Owners**: no production NPC or Player class derives from RetailCharacter yet. Wiring it into the factory, world loader and the PlayerTest Update order is separate work.
+
+## OG-145: setAnimation without a bound animator
+
+`Character::setAnimation(int, float, bool, bool, bool)` 0x2f1d91 never reads the
+object's own animator. After the guards (+0xec bit 0x800, clear on -1, repeat,
+the non-interruptible deferral through vt+0x98 `setNextAnimation`) and the
+rocket reload when leaving 67 with weapon type 7, the accepted path stores
+`+0xf4 = -1` and `+0x7c = id`. It then reads GOT+0x4570, which is
+`Character::s_timelineController` (0x4b7db4), and stores vt+0x20
+`getClipStart(id)` at +0x80, vt+0x24 `getClipEnd(id)` at +0x84 and vt+0x28
+`getClipLength(id)` at +0x88. Finally it stores `rate = float(+0x98) * speed`,
+the three option bytes and `cursor = 0`. A pooled NPC at world-load step 10
+(NPC::init) has no `bindAnimation` and still selects through this global
+controller, which the Player's first `bindAnimation` (switchContext, step 9)
+retained.
+
+Native:
+
+* `RetailCharacterGlobals::animation` points at the application's
+  `RetailActorAnimationGlobals`. Its `sharedTimeline()` is
+  `s_timelineController` (retained by `RetailActorAnimationHost::retainAnimatorTimeline`).
+* `RetailCharacter::setAnimation` runs `selectRetailActorAnimation` over
+  `movementState()` with `RetailCharacterTimelineIntervals` (clipStart and
+  clipEnd of the shared timeline; length is end - start). The binding's own
+  `select` is the same function over its catalogue.
+* The interval source is resolved only on an accepted change. A NULL
+  controller there throws (the original NULL dereference at 0x2f1dea). The
+  clear, repeat, reject and defer paths need neither a controller nor a binding.
+* Native adaptation: when `RetailCharacterGlobals::animation` is unset, an
+  attached binding's catalogue supplies the interval (the same clips the first
+  retained timeline aliases). Without either, the accepted path throws.
+
+Evidence: the OG-145 world-load comparison (WORLD_LOAD.md) executes the real
+NPC::init, Character::init, SetWeapon, getSpecificAnimation, setAnimation and
+the real CTimelineController getters for all 118 retail NPCs.

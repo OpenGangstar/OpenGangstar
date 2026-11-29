@@ -43,7 +43,10 @@ vtable `_ZTV3NPC` at `0x4aad80` (slots 0x00..0xe0), object size 456.
 * **WarmUp 0x2fe395**: `LevelObject::WarmUp`, then `SceneNodeManager::manage(pool, this, 6)` when pooled.
 * **init 0x2fdaad**: `Character::init` (direct), `SetWeapon(weaponType)`, `initPhysic` when flags4
   bit 0 or 0x80, `setAnimation(specific(165), 1, true, false, false)`, then targeting/lastHit/flags240/
-  waitDuration/+340/+344 = 0, waitElapsed = -1, flags356 = 0.
+  waitDuration/+340/+344 = 0, waitElapsed = -1, flags356 = 0. OG-145: targetingCharacter (+312) is
+  now cleared natively, and the setAnimation of a pooled NPC (no `bindAnimation`) selects through
+  `Character::s_timelineController` (CHARACTER.md). The real body runs for all 118 retail NPCs in
+  the world-load comparison (WORLD_LOAD.md).
 * **SetWeapon 0x2fda11**, **enable 0x2fda85**, **clean 0x2fd869** (removeAI, cleanTimer -5000,
   SetAlpha(255)/SetMaterialType(0) with a scene, Character::clean, flags356 = 0, +320 = 0) and
   **D2 0x2fdb79** (RemoveAndDestroy weapon, then NPC::clean).

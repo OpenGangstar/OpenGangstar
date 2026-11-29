@@ -30,7 +30,7 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-145",
+      "assignment": "OG-152",
       "status": "IN_PROGRESS",
       "baseline": "5108e02"
     },
@@ -5920,7 +5920,13 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-145/OG-145-full.patch (base 5108e02)",
+        "review": "Orchestrator 2026-11-30: clean apply; root Release 100/100; Debug first link hit LNK1163 COMDAT on stale retail_character.obj (transient), deleted object and rebuilt: 100/100, 0 warnings/errors; root rerun of retail_world_load_test against og145_original.trace matches 22909 projected lines both configs (full digest eb853de63925a1ed); smoke exit0.",
+        "findings": "Character::setAnimation 0x2f1d91 reads Character::s_timelineController (retained by first bindAnimation, Player switchContext step 9) for clip start/end/length; NPC::init 0x2fdaad order recovered; retail world load completes steps 0..13.",
+        "limitations": "Player bindAnimation timeline configured from original getter output in oracle; WeaponManager::createWeapon endpoint both sides; highlights/scripts/sound host calls unported; production loader not constructed (OG-151)."
+      }
     },
     {
       "id": "OG-146",
@@ -6029,6 +6035,46 @@
       ],
       "blockers": [],
       "baseline": "b-pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-151",
+      "description": "Production world load: construct the application session per WORLD_LOAD.md integration spec -- RetailLoadingState driving GSLoading steps 0..13 with loading splash, GOM with canonical creators (Vehicle/NPC + SpawnPoint system), visibility world/octree, physics world/contact listener, AI manager, player; remove city_view duplicate object decoding; spawn/despawn via SpawnPoint system; Vehicle/NPC per-frame updates in original GS3DStuff::update order.",
+      "resources": [
+        "port/city_view.*",
+        "port/vulkan.cpp",
+        "port/main.cpp",
+        "port/retail_world_load.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-145",
+        "OG-117",
+        "OG-136",
+        "OG-142",
+        "OG-143",
+        "OG-149"
+      ],
+      "blockers": [
+        "city_view.*/vulkan.cpp mission regions held by OG-149; vulkan.cpp menu region by OG-150."
+      ],
+      "baseline": null,
+      "status": "BLOCKED"
+    },
+    {
+      "id": "OG-152",
+      "description": "Particles and trails: original particle systems (CParticle*/emitters/affectors used by retail BRES particle scenes, explosion/smoke/fire pools) and Trail/TrailMgr (Trail::Update 0x3485f1, AllocTrail, tire trails), consolidating city_particles.cpp.",
+      "resources": [
+        "port/city_particles.*",
+        "port/retail_particles.*",
+        "port/retail_trail.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "pending",
       "status": "IN_PROGRESS"
     }
   ],

@@ -22,6 +22,15 @@ void RetailActorAnimationGlobals::clearSharedTimeline()
     timeline.reset();
 }
 
+std::array<std::int32_t, 2> RetailCharacterTimelineIntervals::clipInterval(std::int32_t animation) const
+{
+    const auto& controller = globals.sharedTimeline();
+    if (!controller)
+        throw std::runtime_error("Character::setAnimation reads a NULL Character::s_timelineController "
+                                 "(original NULL deref at 0x2f1dea): no bindAnimation has retained a timeline.");
+    return {controller->clipStart(animation), controller->clipEnd(animation)};
+}
+
 RetailActorAnimationHost::RetailActorAnimationHost(std::shared_ptr<RetailActorScene> scene,
     RetailActorGraph& manager, RetailActorAnimationGlobals& resources)
     : actor(std::move(scene)), graph(manager), globals(resources)

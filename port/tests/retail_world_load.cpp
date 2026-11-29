@@ -1,15 +1,17 @@
 // OG-136 world-load driver. Synthetic checks always run: the GSLoading /
 // GS3DStuff::load step machine over in-memory files, SpawnGameObject,
 // InitWorld, the canonical Vehicle/NPC creators. With `--assets <dir>` the
-// native driver runs GSLoading::update over the retail data until its first
-// unported boundary and the projected trace is compared with the digest of the
-// ORIGINAL ARM execution (port/build/reviews/OG-136/og136_world.py); with
-// `--assets <dir> <og136_original.trace>` it is compared line by line, and
+// native driver runs GSLoading::update over the retail data to completion
+// (steps 0..13, NPC::init on every NPC, OG-145) and the complete trace is
+// compared with the digest of the projected ORIGINAL ARM execution
+// (port/build/reviews/OG-145/og145_world.py); with
+// `--assets <dir> <og145_original.trace>` it is compared line by line, and
 // `--dump <dir> <out>` writes the native trace.
 #include "retail_world_load.h"
 
 #include "IFileStream.h"
 #include "filesystem.h"
+#include "retail_actor_animation_host.h"
 #include "retail_actor_graph.h"
 #include "retail_scene.h"
 
@@ -427,12 +429,29 @@ struct NpcHost final : RetailNpcHost {
                    " count=" + std::to_string(count));
     }
     // Step 10 NPC::init: SetWeapon's first call is WeaponManager::createWeapon(0).
+    // Configured exactly as og145_world.py: createWeapon(0) yields a Weapon of
+    // metatype `fists` (retail 50 "Fists", the metatype its case 0 creates)
+    // with the decoded Fists values getWeaponType 0 and isTwoHanded false; it
+    // performs LevelObject::Load's first-load s_type[fists] = 4 (the record's
+    // objectType) and its own AddGameObjectOfType(s_type[fists]).
+    RetailLevelObjectTables *tables = nullptr;
+    const RetailWorldLoader *loader = nullptr;
+    int fists = 50;
     RetailWeapon *createWeapon(std::int32_t type) override {
         trace.line("weapon " + std::to_string(type));
-        weapons.push_back(std::make_unique<RetailWeapon>(CityWeaponMetatype{}));
+        auto &category = tables->category[static_cast<std::size_t>(fists)];
+        if (category == -1)
+            category = 4;
+        loader->manager()->lists().addGameObjectOfType(category);
+        CityWeaponMetatype values{};
+        values.name = "Fists";
+        values.weaponType = 0;
+        values.twoHanded = false;
+        weapons.push_back(std::make_unique<RetailWeapon>(values));
         return weapons.back().get();
     }
-    std::int32_t weaponCategory(RetailWeapon &) override { return 4; }
+    // SetWeapon's AddGameObjectOfType(s_type[weapon byte 36]).
+    std::int32_t weaponCategory(RetailWeapon &) override { return tables->category[static_cast<std::size_t>(fists)]; }
     void removeAI(RetailNpc &) override { TEARDOWN("RetailNpcHost::removeAI"); }
     void removeAndDestroy(RetailWeapon &) override { TEARDOWN("RetailNpcHost::removeAndDestroy"); }
     void detect(RetailNpc &) override { unreached("RetailNpcHost::detect"); }
@@ -697,7 +716,23 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
     void setWeaponManagerPlayer() override { c("_ZN13WeaponManager9setPlayerEP9Character"); }
     bool hasMinimap() override { return true; }
     void followPlayerOnMinimap() override {}
-    void switchPlayerContext0() override { c("_ZN10PlayerTest13switchContextENS_8eContextEb"); }
+    // PlayerTest::switchContext's bindAnimation0x2f23fd effect that step 10
+    // reads: the first animator's timeline becomes Character::s_timelineController.
+    // The existing scene host performs the binding's timeline statements in
+    // order (construct, retain when none, detach, release). The Player itself
+    // (its actor binding and context scene) is unported.
+    RetailActorAnimationGlobals *animation = nullptr;
+    RetailActorGraph *graph = nullptr;
+    std::shared_ptr<RetailActorScene> playerActor;
+    void switchPlayerContext0() override {
+        c("_ZN10PlayerTest13switchContextENS_8eContextEb");
+        RetailActorAnimationHost bind(playerActor, *graph, *animation);
+        bind.constructAnimator("./anim_ingame.bdae");
+        if (!bind.hasSharedTimeline())
+            bind.retainAnimatorTimeline({144, 94, 92, 93, 95, 90, 91});
+        bind.clearAnimatorTimeline();
+        bind.releaseAnimatorReference();
+    }
     std::int32_t itemValue88(RetailLevelObject &) override { return item88; }
     void registerForMapTracking(RetailLevelObject &o, bool flag) override {
         c("MiniMap::registerForMapTracking " + std::to_string(registry.of(&o)) + " " + (flag ? "1" : "0"));
@@ -714,8 +749,17 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
     }
     void loadScript(const char *, bool) override { c("_ZN13ScriptManager10loadScriptEPKcb"); }
     // LevelObject::loadHighlights0x316a85 lies in the oracle's real LevelObject.cpp
-    // region, so it leaves no landmark (its own reads and pools are not compared).
-    void loadHighlights(const char *) override {}
+    // region, so it leaves no call landmark. OG-145 (complete retail
+    // comparison): its observable line is its ResStream of the path (its two
+    // findOrCreatePool requests are dropped by the projection, like every
+    // `pool` line). The test host opens the same resource; the highlight
+    // loading itself stays unported.
+    FileSystemBase *files = nullptr;
+    void loadHighlights(const char *path) override {
+        IFileStream *stream = files->openResource(path);
+        require(stream != nullptr, "Highlights resource");
+        files->closeFile(stream);
+    }
     void loadBloodObjects(const char *, const char *) override { c("_ZN9Character16loadBloodObjectsEPKcS1_"); }
     void setScriptPlayer() override {}
     void cameraEnterPlayerMode() override {
@@ -779,6 +823,27 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
 };
 
 // ------------------------------------------------------------------ rig
+// Character's application animation owners (RetailActorAnimationGlobals). The
+// retail run loads anim_ingame.bdae from the disk directly (it is a resource
+// of the Player's switchContext, not a ResStream of GS3DStuff::load); the
+// synthetic run uses an indexed fixture library.
+std::unique_ptr<RetailActorAnimationGlobals> animationGlobals(FileSystemBase *disk) {
+    if (disk)
+        return std::make_unique<RetailActorAnimationGlobals>(*disk);
+    std::vector<CityAnimationClip> clips;
+    for (std::uint32_t i = 0; i < 213; ++i) {
+        CityAnimationClip clip{"clip" + std::to_string(i), 100 + i, {}};
+        clip.source = CityAnimationSource{i, std::int32_t(i * 1000), std::int32_t(i * 1000 + 100 + i)};
+        clips.push_back(std::move(clip));
+    }
+    auto library = std::make_shared<CityAnimationLibrary>();
+    library->path = "./anim_ingame.bdae";
+    library->tracks.push_back({0, "source", "Bip01-node", CityAnimationTransform::translation, 1, 0, 1,
+                               {{0, {0, 0, 0, 0}}, {100, {1, 0, 0, 0}}}});
+    return std::make_unique<RetailActorAnimationGlobals>(
+        std::make_shared<const RetailActorAnimationCatalog>(std::move(clips)), std::move(library));
+}
+
 struct Rig {
     Trace trace;
     Registry registry;
@@ -807,7 +872,18 @@ struct Rig {
     RetailWorldLoader loader{RetailWorldLoadOwners{files, tables, pools, graph, targets, targets, gameFactory,
                                                    creators, physics, host}};
     RetailLoadingState loading;
-    explicit Rig(FileSystemBase *disk) : files(trace, disk) { host.tables = &tables; }
+    std::unique_ptr<RetailActorAnimationGlobals> animation;
+    explicit Rig(FileSystemBase *disk) : files(trace, disk), animation(animationGlobals(disk)) {
+        host.tables = &tables;
+        host.files = &files;
+        npcHost.tables = &tables;
+        npcHost.loader = &loader;
+        npcHost.fists = disk ? 50 : 5;
+        characterGlobals.animation = animation.get(); // s_timelineController stays NULL until step 9
+        host.animation = animation.get();
+        host.graph = &graph;
+        host.playerActor = std::make_shared<RetailActorScene>(sourceFixture());
+    }
     ~Rig() { trace.teardown = true; }
     Rig(const Rig &) = delete;
     Rig &operator=(const Rig &) = delete;
@@ -845,6 +921,37 @@ struct Rig {
             trace.line("poolsummary " + std::to_string(i) + " " + hex(pools.pool(i).name()) +
                        " min=" + std::to_string(pools.pool(i).minimum()));
     }
+    // OG-145: after step 10, the type counts and every NPC's words that
+    // NPC::init writes (og145_world.py `npcStates`, same order and format).
+    void npcStates() {
+        std::string counts = "after-init";
+        for (int i = 0; i < 17; ++i)
+            counts += " " + std::to_string(loader.manager()->lists().typeCount(i));
+        trace.line(counts);
+        for (std::size_t n = 0; n < registry.byOrdinal.size(); ++n) {
+            auto *npc = dynamic_cast<RetailNpc *>(registry.byOrdinal[n]);
+            if (!npc)
+                continue;
+            const auto &m = npc->movementState();
+            const auto &k = m.animation;
+            const auto weaponType = npc->weaponTypeValue();
+            trace.line("npc " + std::to_string(n) + " anim=" + std::to_string(k.animation) +
+                       " start=" + std::to_string(k.startMs) + " end=" + std::to_string(k.endMs) +
+                       " len=" + std::to_string(std::int64_t(k.endMs) - k.startMs) + " cursor=" + bits(k.cursor) +
+                       " rate=" + bits(k.rate) + " loop=" + std::to_string(int(k.loop)) +
+                       " root=" + std::to_string(int(k.rootMotion)) + " dir=" + std::to_string(int(k.directionalMotion)) +
+                       " mul=" + std::to_string(k.speedMultiplier) + " next=" + std::to_string(k.nextAnimation) +
+                       " flags240=" + hexWord(m.movementFlags) + " health=" + std::to_string(npc->healthField()) +
+                       " max=" + std::to_string(npc->maxHealthField()) + " flags=" + hexWord(npc->flags()) +
+                       " weaponType=" + (weaponType ? std::to_string(*weaponType) : std::string("unset")) +
+                       " weapon=" + std::to_string(int(npc->getWeapon() != nullptr)) +
+                       " w312=" + std::to_string(int(npc->targetingCharacterValue() != nullptr)) +
+                       " w340=" + std::to_string(npc->attackTimeWord()) + " w344=" + std::to_string(npc->attackDelayWord()) +
+                       " w348=" + std::to_string(npc->waitDurationValue()) +
+                       " w352=" + std::to_string(npc->waitElapsedValue()) +
+                       " w356=" + std::to_string(npc->flags356Value()));
+        }
+    }
     // The GSLoading::update loop; returns the exception that stopped it, if any.
     std::string run(int maxUpdates = 100) {
         for (int updates = 0; updates < maxUpdates; ++updates) {
@@ -867,6 +974,8 @@ struct Rig {
                            hexWord(static_cast<std::uint32_t>(w.flags)));
                 finalState();
             }
+            if (step == 10)
+                npcStates();
             if (step == 9) {
                 std::string line = "after-player";
                 for (int i = 0; i < 17; ++i)
@@ -941,8 +1050,11 @@ void syntheticFiles(Files &files, bool withNpc) {
         Writer().basic(0, "player", 0, 0).out,
         Writer().basic(15, "Item", 0, 0, "item.bdae", "", 1).i(0).i(0).i(0).i(0).i(0).out,
         Writer().basic(9, "spawn", 0, 0).i(1).i(2).i(7).i(8).i(11).i(0).out,
+        // 5: the createWeapon(0) Weapon metatype (retail 50 "Fists").
+        Writer().basic(4, "Fists", 3, 0).i(-1).i(25).i(12).i(-1).i(0).s("").b(false).b(false).i(150).i(-1).i(0).out,
     });
     files.memory["cityparts.array"] = Writer().i(2).s("./a.array").s("./b.array").out;
+    files.memory["Highlights.array"] = Writer().i(0).out;
     files.memory["a.array"] = Writer().i(1).s("a_gameplay.gmap").s("./a.bdae").s("./a_low.bdae").i(50).s("").out;
     files.memory["b.array"] = Writer().i(4).s("b_gameplay.gmap").s("./b.bdae").s("").i(50).s("").out;
     std::vector<Bytes> a{
@@ -965,8 +1077,9 @@ void synthetic() {
     syntheticFiles(rig.files, true);
     const auto stop = rig.run();
     // NPC::init (step 10) reaches Character::setAnimation without a
-    // bindAnimation binding (the OG-111 boundary): the driver stops there.
-    require(stop.find("bindAnimation") != std::string::npos, "Step 10 stops at the NPC animation binding: " + stop);
+    // bindAnimation binding: it selects through Character::s_timelineController
+    // (retained by the Player's switchContext at step 9) and the load completes.
+    require(stop.empty(), "Complete GSLoading run with an unbound NPC: " + stop);
     const auto &t = rig.trace.lines;
     const auto has = [&](const std::string &line) { return std::find(t.begin(), t.end(), line) != t.end(); };
     const auto index = [&](const std::string &line) {
@@ -1016,6 +1129,40 @@ void synthetic() {
             "Step 5 deletes s_cityParts");
     // Step 10: list 0 (pooled Vehicle: CleanNode(NULL)) precedes list 1 (NPC init).
     require(index("call 10 GS3DStuff::CleanNode null") < index("weapon 0"), "Step 10 list order");
+    // NPC::init over the unbound NPC: SetWeapon (Fists: createWeapon's and SetWeapon's\n    // AddGameObjectOfType(4)), then
+    // setAnimation(getSpecificAnimation(165), 1, true) committed into the NPC's
+    // own clock with the s_timelineController interval.
+    {
+        const auto &k = npc->movementState().animation;
+        const auto idle = npc->getSpecificAnimation(165);
+        require(!npc->hasAnimationBinding() && rig.animation->sharedTimeline() && idle >= 0 && k.animation == idle &&
+                    k.startMs == idle * 1000 && k.endMs == idle * 1000 + 100 + idle && k.loop && !k.rootMotion &&
+                    k.cursor == 0.f && k.rate == 1.f && npc->getWeapon() && gom.lists().typeCount(4) == 2,
+                "Step 10 NPC::init selects through Character::s_timelineController");
+    }
+    // Before step 9 no bindAnimation has retained a timeline: the accepted
+    // change is the original NULL s_timelineController dereference (checked),
+    // while the clear path (setAnimation(-1)) never reads the controller.
+    {
+        Rig early(nullptr);
+        syntheticFiles(early.files, true);
+        std::int32_t s = 0, p = 0;
+        while (s < 9)
+            s = early.loader.load(s, p);
+        auto *unbound = dynamic_cast<RetailNpc *>(early.registry.byOrdinal[3]);
+        require(unbound && !early.animation->sharedTimeline() &&
+                    !unbound->setAnimation(-1, 1.f, false, false, false) &&
+                    unbound->movementState().animation.animation == -1,
+                "Clear selection needs no timeline controller");
+        bool nullController = false;
+        try {
+            unbound->init();
+        } catch (const std::exception &error) {
+            nullController = std::string(error.what()).find("s_timelineController") != std::string::npos;
+        }
+        require(nullController && unbound->movementState().animation.animation == -1,
+                "NPC::init before any bindAnimation is the original NULL s_timelineController dereference");
+    }
     require(rejected([&] {
                 std::int32_t p = 0;
                 rig.loader.load(14, p);
@@ -1111,8 +1258,8 @@ Lines tailLandmarks(const Lines &lines) {
 }
 
 struct Digest {
-    std::size_t prefixLines;
-    std::uint64_t prefix;
+    std::size_t fullLines;
+    std::uint64_t full;
     std::size_t tailLines;
     std::uint64_t tail;
 };
@@ -1157,11 +1304,16 @@ Lines project(const Lines &original, const std::map<int, std::string> &kinds) {
         (void)inLoad;
         if (line.rfind("call ", 0) == 0 && ported(line))
             continue;
-        if (line.rfind("init ", 0) == 0) {
-            // The first NPC::init: the native NPC's SetWeapon reaches
-            // WeaponManager::createWeapon(0); native stops right after it.
+        // OG-145: NPC::init runs for real on both sides. Its entry marker has
+        // no native host call; its WeaponManager::createWeapon(0) endpoint is
+        // the native NpcHost::createWeapon(0) line.
+        if (line.rfind("init ", 0) == 0)
+            continue;
+        static const std::string createWeapon = " _ZN13WeaponManager12createWeaponEi";
+        if (line.rfind("ext ", 0) == 0 && line.size() > createWeapon.size() &&
+            line.compare(line.size() - createWeapon.size(), createWeapon.size(), createWeapon) == 0) {
             out.push_back("weapon 0");
-            break;
+            continue;
         }
         if (line.rfind("add ", 0) == 0 || line.rfind("base-", 0) == 0 || line.rfind("pool ", 0) == 0 ||
             line.rfind("rec ", 0) == 0 || line.rfind("manage ", 0) == 0 || line.rfind("deep ", 0) == 0)
@@ -1222,16 +1374,19 @@ std::uint64_t fnv(const Lines &lines) {
 void retail(const std::filesystem::path &directory, const std::filesystem::path *tracePath) {
     std::string stop;
     const auto actual = nativeTrace(directory, stop);
-    // The native driver stops at the first NPC::init (OG-111 animation binding).
-    require(!actual.empty() && actual.back().rfind("stopped ", 0) == 0 &&
-                stop.find("bindAnimation") != std::string::npos,
-            "Native retail world load stops only at the NPC animation-binding boundary: " + stop);
-    const Lines prefix(actual.begin(), actual.end() - 1);
-    // Steps 11..13 and the GSLoading tail: the complete synthetic run.
+    // OG-145: the native driver runs every step 0..13 over the retail data,
+    // including NPC::init on every loaded NPC, and switches state.
+    require(stop.empty() && !actual.empty() && actual.back() == "done updates=34 step=17 percent=101",
+            "Native retail world load completes GSLoading (34 updates, 101 percent): " + stop);
+    // Steps 11..13 and the GSLoading tail of the complete synthetic run (data independent).
     Rig full(nullptr);
     syntheticFiles(full.files, false);
     require(full.run().empty(), "Synthetic complete run");
     const auto tail = tailLandmarks(full.trace.lines);
+    require(tail == tailLandmarks(actual), "Retail and synthetic step 11..13 landmarks agree");
+    std::size_t npcInits = 0;
+    for (const auto &line : actual)
+        npcInits += line == "weapon 0";
     if (tracePath) {
         std::ifstream input(*tracePath);
         require(bool(input), "Original trace input");
@@ -1240,7 +1395,7 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
             if (!line.empty())
                 original.push_back(line);
         std::map<int, std::string> kinds;
-        std::size_t creates = 0, canonical = 0, adds = 0, landmarks = 0;
+        std::size_t creates = 0, canonical = 0, adds = 0, landmarks = 0, inits = 0, states = 0;
         for (const auto &line : original) {
             if (line.rfind("create ", 0) == 0) {
                 std::istringstream in(line.substr(7));
@@ -1253,36 +1408,35 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
             }
             adds += line.rfind("add ", 0) == 0;
             landmarks += line.rfind("call ", 0) == 0;
+            inits += line.rfind("init ", 0) == 0;
+            states += line.rfind("npc ", 0) == 0;
         }
         const auto expected = project(original, kinds);
-        for (std::size_t i = 0; i < std::min(expected.size(), prefix.size()); ++i)
-            if (expected[i] != prefix[i])
+        for (std::size_t i = 0; i < std::min(expected.size(), actual.size()); ++i)
+            if (expected[i] != actual[i])
                 throw std::runtime_error("Trace line " + std::to_string(i) + " differs:\n original: " + expected[i] +
-                                         "\n native:   " + prefix[i]);
-        require(expected.size() == prefix.size(), "Trace lengths differ: original " + std::to_string(expected.size()) +
-                                                      " native " + std::to_string(prefix.size()));
+                                         "\n native:   " + actual[i]);
+        require(expected.size() == actual.size(), "Trace lengths differ: original " + std::to_string(expected.size()) +
+                                                      " native " + std::to_string(actual.size()));
+        require(inits == npcInits && states == inits, "Every original NPC::init has its native counterpart");
         const auto originalTail = tailLandmarks(withoutPrologue(original));
-        for (std::size_t i = 0; i < std::min(originalTail.size(), tail.size()); ++i)
-            if (originalTail[i] != tail[i])
-                throw std::runtime_error("Step 11..13 landmark " + std::to_string(i) + " differs:\n original: " +
-                                         originalTail[i] + "\n native:   " + tail[i]);
-        require(originalTail == tail, "Steps 11..13 landmark count differs from the original");
-        require(std::find(original.begin(), original.end(), "done updates=34 step=17 percent=101") != original.end(),
-                "Original GSLoading completion line");
-        std::cout << expected.size() << " projected lines match the original up to the first NPC::init (" << creates
-                  << " creations, " << canonical << " real Vehicle/NPC, " << adds << " original Add calls, "
-                  << landmarks << " original landmark calls); " << tail.size()
+        require(originalTail == tail, "Steps 11..13 landmarks differ from the original");
+        std::cout << original.size() << " original lines; " << expected.size()
+                  << " projected lines match the complete native run (" << creates << " creations, " << canonical
+                  << " real Vehicle/NPC, " << adds << " original Add calls, " << landmarks << " original landmark calls, "
+                  << inits << " real NPC::init with " << states << " NPC states); " << tail.size()
                   << " step 11..13 landmarks match\n";
-        std::printf("digest prefix=%zu:%016llx tail=%zu:%016llx\n", expected.size(),
+        std::printf("digest full=%zu:%016llx tail=%zu:%016llx\n", expected.size(),
                     static_cast<unsigned long long>(fnv(expected)), originalTail.size(),
                     static_cast<unsigned long long>(fnv(originalTail)));
     } else {
-        require(prefix.size() == originalDigest.prefixLines && fnv(prefix) == originalDigest.prefix,
-                "Native retail world-load trace differs from the original digest (" + std::to_string(prefix.size()) +
+        require(actual.size() == originalDigest.fullLines && fnv(actual) == originalDigest.full,
+                "Native retail world-load trace differs from the original digest (" + std::to_string(actual.size()) +
                     " lines)");
         require(tail.size() == originalDigest.tailLines && fnv(tail) == originalDigest.tail,
                 "Steps 11..13 differ from the original digest");
-        std::cout << prefix.size() << " native lines match the original world-load digest; " << tail.size()
+        std::cout << actual.size() << " native lines (" << npcInits
+                  << " NPC::init) match the complete original world-load digest; " << tail.size()
                   << " step 11..13 landmarks match\n";
     }
 }

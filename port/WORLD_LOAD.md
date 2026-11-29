@@ -1,11 +1,13 @@
-# Original world-load driver (OG-136)
+# Original world-load driver (OG-136, OG-145)
 
 Status: **implemented** in `retail_world_load.h/.cpp`, with
 `tests/retail_world_load.cpp`. The native driver runs the original
 `GSLoading::update` / `GS3DStuff::load` step machine. It is checked against
-original ARM execution of the same step machine over the retail data.
+original ARM execution of the same step machine over the retail data, and it
+completes every step 0..13 there, including NPC::init on the 118 pooled NPCs
+(OG-145).
 `city_view.cpp` and `vulkan.cpp` are **not** changed. See "Production
-integration plan".
+integration task specification".
 
 | Original (Thumb) | Native |
 | --- | --- |
@@ -48,7 +50,7 @@ percent, and then runs the step:
 | 7 | Sky box | host |
 | 8 | Sun glow billboard | host |
 | 9 | `new PlayerTest(s_world)`, `AddGameObjectOfType(s_type[player+40])`, WeaponManager init/setPlayer, minimap follow, `switchContext(0, false)` | host, native `addGameObjectOfType`, host |
-| 10 | For lists 0, 1, 2: category 5 `init()`, category 15 with `Item+88 == 3` minimap tracking, category 4 `addWeapon`; then `CleanNode(sceneNode)` | native traversal and `RetailCharacter::init`; host for the rest |
+| 10 | For lists 0, 1, 2: category 5 `init()`, category 15 with `Item+88 == 3` minimap tracking, category 4 `addWeapon`; then `CleanNode(sceneNode)` | native traversal and `RetailNpc::init` (OG-145: Character::init, SetWeapon, setAnimation through `s_timelineController`); host for the rest |
 | 11 | `setGameLoaded(true)`, scripts (missions, `GameContinue`, `loadScript`), highlights, blood objects, Player script/camera mode | native flag; host |
 | 12 | Bullet manager, `TrailMgr` (4, 60, 0, 600, 25, 0.15), fog, orientation, WantedLevelManager | host |
 | 13 | Sound buffers, touch inputs `!isInCinematic`, `SetDrawAll(true)`, controls init/unlock, iPod playlist when > -2 | host with the original branches natively |
@@ -154,16 +156,52 @@ default**:
     0x309a4d is unported). Otherwise the empty LevelObject body would run.
   * The only other implementer, `tests/retail_vehicle.cpp`'s Host, gets that
     method and throws "not reached".
-* No change to `retail_npc.*`, `retail_character.*` or `retail_level_object.*`.
+* OG-136 changed none of `retail_npc.*`, `retail_character.*` or `retail_level_object.*`.
+  OG-145 changes `retail_character.*`, `retail_npc.cpp` and `retail_actor_animation*`
+  (see "Pooled NPC animation at step 10").
   SpawnGameObject's name delete uses the existing `friend` access.
+
+## Pooled NPC animation at step 10 (OG-145)
+
+Step 10 calls `NPC::init` 0x2fdaad (vtable 0x7c) on every NPC of lists 0..2.
+In retail that is 118 pooled NPCs, none of which has run `bindAnimation`
+(only the pool-255 Load tail binds). The original body:
+
+1. `Character::init` 0x2f1715: health = max, flags4 &= ~0x10, flags240 = 0.
+2. `NPC::SetWeapon(+392)` 0x2fda11: store the type. With no weapon (+308),
+   `WeaponManager::createWeapon(0)` (its case 0 is
+   `CreateGameObjectFromMetatype(50)`, "Fists"), store it, then
+   `AddGameObjectOfType(s_type[weapon byte 36])`.
+3. `Character::initPhysic` when flags4 bit 0 or 0x80 (no retail NPC reaches it).
+4. vt+0xa0 `Character::setAnimation(getSpecificAnimation(165), 1, true, false, false)`.
+5. +312, +196, flags240, +348, +340, +344 = 0, +352 = -1, +356 = 0.
+
+`Character::setAnimation` 0x2f1d91 does not use the object's animator. On an
+accepted change it reads `Character::s_timelineController` (GOT+0x4570 =
+0x4b7db4) and stores its `getClipStart` / `getClipEnd` / `getClipLength`
+(vt+0x20/+0x24/+0x28) into the Character's own clock (+0x80/+0x84/+0x88).
+The rest of the selection runs over the Character's own fields (CHARACTER.md,
+"OG-145"). That controller is the timeline of the first `bindAnimation`, which
+in the world load is the Player's (`PlayerTest::switchContext`, step 9).
+
+Native: `RetailCharacterGlobals::animation` names the application
+`RetailActorAnimationGlobals`, whose `sharedTimeline()` is
+`s_timelineController`. `RetailCharacter::setAnimation` is
+`selectRetailActorAnimation` (shared with `RetailActorAnimationBinding::select`)
+with `RetailCharacterTimelineIntervals`. No binding is needed. Before any
+timeline is retained, an accepted change throws (the original NULL dereference);
+the clear path does not. `RetailNpc::init` now also clears +312
+(targetingCharacter). The world-load driver itself is unchanged: it runs every
+step 0..13 over the retail data and switches state after 34 updates at 101
+percent.
 
 ## Evidence (original execution)
 
-Ignored and reproducible: `port/build/reviews/OG-136/`. `og136_world.py`
-builds on the copied OG-116 harness (`og116_gom.py`, `og099_*.py`). It
-executes the original `GSLoading::update` in a loop until `switchState<GS3DStuff>`.
-Every step of the original `GS3DStuff::load` runs, with the real code of the
-following:
+Ignored and reproducible: `port/build/reviews/OG-145/`. `og145_world.py`
+extends the copied OG-136 harness (`og136_world.py`, `og116_gom.py`,
+`og099_*.py`). It executes the original `GSLoading::update` in a loop until
+`switchState<GS3DStuff>`. Every step of the original `GS3DStuff::load` runs,
+with the real code of the following:
 
 * GOM `Setup`, ctor, `LoadMetatypes` and the GameObjectList ctor;
 * `LevelObject::setup`, `loadCityDesc` and `loadCityGameObjects`;
@@ -171,29 +209,51 @@ following:
 * GOM `Load`, `LoadSpawnPoints`, `LoadGameObject`, `GetFirst`, `Add` and
   `AddGameObjectOfType`;
 * every typed reader, and BufferStream, DataStream and Stream;
-* the LevelObject ctor, Load and WarmUp;
-* **the real Vehicle ctor, `Vehicle::Load` and `Vehicle::WarmUp`, and the real
-  NPC ctor (with the Character ctor), `NPC::Load` and `NPC::WarmUp`.**
+* the LevelObject ctor, Load and WarmUp (and, at step 11, `loadHighlights`);
+* the real Vehicle ctor, `Vehicle::Load` and `Vehicle::WarmUp`, and the real
+  NPC ctor (with the Character ctor), `NPC::Load` and `NPC::WarmUp`;
+* **OG-145: the real `NPC::init`, `Character::init`, `NPC::SetWeapon`,
+  `Character::getSpecificAnimation`, `Character::setAnimation`
+  (`canAnimationBeInterrupted`, `setNextAnimation`), `NPC::getWeapon`,
+  `Weapon::getWeaponType` / `isTwoHanded`, and the real
+  `CTimelineController::getClipStart` / `getClipEnd` / `getClipLength`.**
 
 The other derived kinds stay OG-116 captures: a real base ctor, a real base
 Load and a proxy WarmUp. Every other callee is a recording endpoint. That is
 either a symbol entry with a configured return value (constructors receive a
 recording vtable and return `this`), or a vtable slot of a recording fake
-engine object. Any other PC fails the run.
+engine object. Any other PC fails the run. The soft-float helpers
+`__aeabi_fcmplt` and `__aeabi_f2iz` that setAnimation can reach are IEEE
+endpoints, like the existing `i2f` / `fmul`. A guard rejects a run whose
+recording stubs would reach the harness continuation stub (each fake object
+takes 128 stubs of a 64 KiB page, so the 118 weapons share one vtable).
 
 Configured endpoint state, stated in the script:
 
 * `PlayerTest(b2World*)` writes its two effects that step 9 reads:
   `objectType = 254` and `s_type[254] = 8` (PlayerTest.cpp).
+* `PlayerTest::switchContext` (step 9) performs the effect of its
+  `bindAnimation` that step 10 reads: `s_timelineController` = the first
+  retained `CTimelineController`. Its library holds 213 records
+  `{name, start, end}` with the values that the ORIGINAL getters returned over
+  the ORIGINAL-loaded `anim_ingame.bdae` (`OG-082-original-clips.json`). The
+  real getters read them.
+* `WeaponManager::createWeapon(0)` returns a Weapon of metatype 50 (byte 36)
+  with the decoded Fists values `getWeaponType` = 0 (+0x34) and
+  `isTwoHanded` = 0 (+0x58 bit 2). It performs `LevelObject::Load`'s
+  first-load `s_type[50] = 4` (retail has no loaded Fists object, so the
+  entry is -1 before) and its own `AddGameObjectOfType(s_type[50])`. Its
+  `setVisible` is not reached, because Fists has no model.
 * The one retail Item has `+88 = 3`.
 * `isLocked` returns 1, `getPlaylist` returns 3, and `isInCinematic` and
   `GameContinue` return 0.
 
-The native test configures the same values.
-
-`NPC::init` (vtable 0x7c at step 10) is recorded and returns. Natively it is
-the real `RetailNpc::init`, which stops at the OG-111 boundary (see
-Limitations).
+The native test configures the same values. Its `switchPlayerContext0` runs
+the timeline statements of the binding through the existing
+`RetailActorAnimationHost` (construct the animator, retain its timeline when
+none is retained, detach, release) over `RetailActorAnimationGlobals` loaded
+from the retail `anim_ingame.bdae`. The native clip intervals therefore come
+from the native decoder, and the original ones from the original getters.
 
 ### Comparison projection
 
@@ -215,118 +275,182 @@ The C++ comparator (`project` in the test) applies these rules:
 * ResStream names are compared without `./`.
 * The World words compared are `+8`, `+0xc` and `+0x10` (unknown8, unknown12
   and flags).
-* The first `init n` becomes the native `weapon 0` (NPC SetWeapon's
-  `createWeapon(0)`), and the comparison of the retail run stops there.
-* Steps 11..13 and the state switch: their landmark sequence is compared with
-  a complete native run of the synthetic world. It is independent of the
-  data.
+* `ext` calls inside the real ctor/Load to natively ported callees
+  (Character/Vehicle virtuals, `@plt` helpers, owner singletons) are dropped.
+* **OG-145:** each `init n` entry marker is dropped (NPC::init has no host
+  call). Each `ext n WeaponManager::createWeapon` becomes the native
+  `weapon 0` line of `RetailNpcHost::createWeapon(0)`. No other line inside
+  `NPC::init` reaches an endpoint. The `after-init` type counts and the 118
+  `npc` state lines are compared verbatim: animation id, start, end, length,
+  cursor and rate bits, the three option bytes, speed multiplier, next
+  animation, flags240, health, max health, flags4, weapon type, weapon
+  presence, +312, +340, +344, +348, +352 and +356.
+* **OG-145:** steps 11..13 and the state switch are now compared line by line
+  in the retail run itself. The test host's `loadHighlights` opens the same
+  resource, which stands for the original's ResStream of
+  `./Highlights.array`. Its two `findOrCreatePool` requests are `pool` lines
+  and are dropped.
 
 ### Results
 
 The original run finished `GSLoading` in 34 updates at 101 percent and wrote
-40,781 trace lines, including:
+40,900 trace lines. These are the 40,781 OG-136 lines, with 118 recorded
+`Character::setAnimation` ext lines of the Character ctor removed (that code
+now runs for real and the projection dropped them before), 118
+`createWeapon` ext lines added inside the real `NPC::init`, and the 119
+state lines after step 10 added. The trace includes:
 
 * 6,297 creations: 3,133 SpawnPoints, plus 3,164 Load objects;
 * 139 real Vehicle/NPC objects: 21 Vehicles and 118 NPCs, each with its real
   ctor, Load and WarmUp;
+* **118 real `NPC::init`, each followed by its state: 103 NPCs at animation
+  36 (context 1) and 15 at animation 42 (context 2), each with the original
+  interval, rate 1.0 and loop, weapon type 0 (Fists) and `after-init`
+  type count 236 for category 4 (two per NPC);**
 * 3,164 original Add calls and 12,594 framed records;
-* 745 calls inside the real Vehicle/NPC ctor and Load, and 139 `manage` calls
-  that expand to 65 pool node setups;
 * 3,587 landmark calls of the driver.
 
 The native driver (`retail_world_load_test --assets <dir>
-og136_original.trace`, Release and Debug) matches the original projection on
-all **19,551 lines**, up to the first `NPC::init`. These lines cover:
+og145_original.trace`, Release and Debug) completes GSLoading over the
+retail data. It matches the original projection on **all 22,909 lines**, from
+the first percent text to `done updates=34 step=17 percent=101`, including:
 
-* every percent text and every step 0..9 landmark, in order;
-* the 18 step-3 calls in two passes (9 `loadCityVisual`, then 9
-  `LoadSpawnPoints`);
-* every ResStream, in order, with its size (48 resources);
-* all 6,297 creation and typed-record dumps;
-* the Vehicle Load tails (`loadExplosion`, `CarSounds`,
-  `CarSoundParameters`, `Init*Sounds` by type) and every Vehicle/NPC pool
-  setup;
-* the state after step 5: the World words, 3,164 object lines (name, flags,
-  selector, byte 36), the exact order of lists 0, 1 and 2, the 17 type counts,
-  95 table entries and 65 pool summaries;
+* every percent text and every step 0..13 landmark, in order;
+* every ResStream, in order, with its size;
+* all 6,297 creation and typed-record dumps, and the step-5 state;
 * the step-9 type counts after the PlayerTest add;
-* step 10 up to its first category-5 object: the Item minimap registration
-  and the `CleanNode` of every preceding object of list 0 and list 1.
+* all of step 10: every `CleanNode`, the Item minimap registration, the 118
+  NPC inits and their 118 states;
+* steps 11..13 and the state switch.
 
-The 48 landmarks of steps 11..13 and the state switch also match. CTest
-`retail_world_load_assets` replays the FNV-1a digests of both sequences
-(`tests/retail_world_load_original.inc`). A negative control, with two list-2
-entries swapped in the original trace, fails the comparison.
+The 48 landmarks of steps 11..13 also match those of the complete synthetic
+run. CTest `retail_world_load_assets` replays the FNV-1a digests of both
+sequences (`tests/retail_world_load_original.inc`). Negative controls: two
+list-2 entries swapped (OG-136), and one NPC clip end changed by 1 ms
+(`og145_negative.trace`), both fail the comparison. The synthetic test covers
+an unbound NPC that completes the load, and NPC::init before step 9 (the NULL
+`s_timelineController` rejects; the clear path does not need it).
 
-## Production integration plan (city_view.cpp / vulkan.cpp, not done here)
+## Production integration task specification (OG-145; not done here)
 
-1. **Ownership.** One application-level `RetailWorldSession` constructed
-   before the GSLoading state. It holds, in declaration order (destroyed in
-   reverse):
-   1. the shared `RetailActorGraph`, `RetailScenePoolManager` (with the
-      device timer) and `RetailLevelObjectTables`;
-   2. `RetailPhysicAttributesWorld`, which replaces the current
-      city_view/test-built `b2World`s, and the `RetailContactFilter` and
-      `RetailContactListener` (retail_contacts) bound to it;
-   3. the CGameFactory and CCarFactory implementations over the existing
-      CityAssets/DefaultFactory scene construction (`RetailLevelObjectFactory`);
-   4. the canonical NPC/Character owners (globals, host, `RetailRandom48`
-      stream, `RetailWeaponAmmo`) and the vehicle host;
-   5. a production subclass of `RetailCanonicalGameObjectFactory`. Until a
-      kind is ported, its remaining creators must be real implementations or
-      throw. They must not return placeholders.
-   6. `RetailWorldLoader` and `RetailLoadingState`.
+city_view.cpp and vulkan.cpp belong to another worker. This section is the
+task to hand over. Its acceptance test is that a production build reaches
+`RetailLoadingState::update() == true` over the retail data, with no host
+method that throws or is stubbed.
 
-   The manager is owned by the loader. Its objects borrow the catalogue the
-   loader keeps.
-2. **Frame loop (vulkan.cpp).** While loading, call
-   `RetailLoadingState::update` once per frame (the original one step per
-   GSLoading update). Draw the existing loading splash with `percent()` (the
-   original GSLoading::draw frame `percent / 5 + 2`). When it returns true,
-   enter the existing gameplay state.
-3. **Host bindings, step by step.**
-   * Step 0/1: the performance-profile loader, the material renderer and the
-     device clock. `realTime` must be the same integer millisecond clock that
-     `RetailWorldUpdate` uses (WORLD_UPDATE.md).
-   * Step 3 `loadCityVisual` and step 4 `buildCity`: the
-     `retailVisibilityCityWorld` / `RetailVisibilityOctTree` construction
-     from VISIBILITY.md, over the descriptor's `scenePath`. The renderer keeps
-     the CityAssets district scenes. `_low.bdae` (`unknown12`) is not loaded,
-     as in the original.
-   * Step 5 `createAllSpawnInstances`: the SpawnPoint registry (unported;
-     today `CitySpawnScheduler`) over `spawnGameObject` /
-     `createGameObjectFromMetatype`.
-   * Step 6: `createNeighborTris` / `loadArrays` are the existing
-     `RetailHeightController` / navigation (`city_assets` CityNavigation)
-     construction. `contactListener` / `contactFilter` are the session's
-     retail_contacts objects.
-   * Step 9: the Player construction, which must perform PlayerTest's
-     `objectType = 254` and `s_type[254] = 8`. Steps 7, 8 and 11..13 go to
-     their existing or future owners (sky box, sun glow, ScriptManager,
-     HUD/minimap, sound, controls).
-4. **Remove duplicates after integration.** city_view's direct
-   `CityDistrict::objects` decoding for vehicles, spawn points and scripts
-   becomes reads of the manager's objects. The tests' private `b2World`
-   constructions are replaced by `RetailPhysicAttributesWorld`.
-5. **Prerequisite.** Step 10 calls `NPC::init` on every loaded NPC (118 in
-   retail), and `RetailCharacter::setAnimation` currently requires a
-   `bindAnimation` binding that pooled NPCs do not have at that point. The
-   original uses the global `s_timelineController`. Production cannot
-   complete GSLoading over the retail data until that Character boundary is
-   ported (OG-111 owner). Do not catch and skip it.
+### 1. Ownership
+
+One application-level `RetailWorldSession`, constructed before the GSLoading
+state. It holds the following, in declaration order (destroyed in reverse):
+
+1. the shared `RetailActorGraph`, the `RetailScenePoolManager` (with the
+   device timer) and the `RetailLevelObjectTables`;
+2. **`RetailActorAnimationGlobals` (anim_ingame catalogue, full library and
+   `s_timelineController`), loaded once from the resources. It must outlive
+   every Character and binding.** The session's `RetailCharacterGlobals`
+   points `animation` at it.
+3. `RetailPhysicAttributesWorld`, which replaces the current
+   city_view/test-built `b2World`s, and the `RetailContactFilter` and
+   `RetailContactListener` (retail_contacts) bound to it;
+4. the CGameFactory and CCarFactory implementations over the existing
+   CityAssets/DefaultFactory scene construction (`RetailLevelObjectFactory`);
+5. the canonical NPC/Character owners (`RetailCharacterGlobals`, a
+   `RetailCharacterHost`, the `RetailRandom48` stream, `RetailWeaponAmmo`,
+   `RetailNpcGlobals`, a `RetailNpcHost`) and the vehicle host;
+6. a production subclass of `RetailCanonicalGameObjectFactory`. Until a kind
+   is ported, each remaining creator must be a real implementation or throw.
+   None may return a placeholder.
+7. `RetailWorldLoader` and `RetailLoadingState`.
+
+The manager is owned by the loader. Its objects borrow the catalogue that the
+loader keeps.
+
+### 2. Frame loop (vulkan.cpp)
+
+While loading, call `RetailLoadingState::update` once per frame (one step per
+GSLoading update, as in the original). Draw the existing loading splash with
+`percent()` (the original GSLoading::draw frame is `percent / 5 + 2`). When
+the call returns true, enter the existing gameplay state. Exceptions are
+fatal load errors. Do not catch and skip them.
+
+### 3. Host bindings, step by step
+
+* Step 0/1: the performance-profile loader, the material renderer and the
+  device clock. `realTime` must be the same integer millisecond clock that
+  `RetailWorldUpdate` uses (WORLD_UPDATE.md).
+* Step 3 `loadCityVisual` and step 4 `buildCity`: the
+  `retailVisibilityCityWorld` / `RetailVisibilityOctTree` construction from
+  VISIBILITY.md, over the descriptor's `scenePath`. The renderer keeps the
+  CityAssets district scenes. `_low.bdae` (`unknown12`) is not loaded, as in
+  the original.
+* Step 5 `createAllSpawnInstances`: the SpawnPoint registry (unported; today
+  `CitySpawnScheduler`) over `spawnGameObject` /
+  `createGameObjectFromMetatype`.
+* Step 6: `createNeighborTris` / `loadArrays` are the existing
+  `RetailHeightController` / navigation (`city_assets` CityNavigation)
+  construction. `contactListener` / `contactFilter` are the session's
+  retail_contacts objects.
+* Step 9: the Player construction, which must perform PlayerTest's
+  `objectType = 254` and `s_type[254] = 8`. **`switchPlayerContext0` must
+  bind the Player through `RetailActorAnimationBinding` over a
+  `RetailActorAnimationHost(playerScene, graph, animationGlobals)` (the
+  `char_pthug.bdae` actor, root `Bip01-node`). That first binding retains
+  `s_timelineController`. Step 10 throws if it has not happened.**
+* Step 10 (the OG-145 boundary, now native):
+  * `RetailNpcHost::createWeapon(0)` is `WeaponManager::createWeapon(0)`:
+    `createGameObjectFromMetatype(50)` (Fists), hide its scene when it has
+    one, `addGameObjectOfType(s_type[50])`, and return the `RetailWeapon`
+    of that object. Its `LevelObject::Load` performs the first-load
+    `s_type[50]` write that SetWeapon reads next. `weaponCategory` returns
+    `s_type[weapon metatype]`.
+  * `RetailNpcHost::initPhysic` is `Character::initPhysic` (reached only by
+    NPCs with flags4 bit 0 or 0x80; none in retail).
+  * `RetailCharacterHost::inCinematic` is `ScriptManager::isInCinematic`.
+  * `itemValue88`, `registerForMapTracking`, `addWeapon` and `cleanNode` are
+    the Item field, the MiniMap, WeaponManager::addWeapon and
+    GS3DStuff::CleanNode.
+* Steps 7, 8 and 11..13 go to their existing or future owners: sky box, sun
+  glow, ScriptManager (missions, `GameContinue`, `loadScript`),
+  `LevelObject::loadHighlights` (opens `./Highlights.array`, pools
+  `target_thug.bdae` / `target_car.bdae` with minimum 6),
+  `loadBloodObjects`, HUD/minimap, sound and controls.
+
+### 4. Remove duplicates after integration
+
+city_view's direct `CityDistrict::objects` decoding for vehicles, spawn
+points and scripts becomes reads of the manager's objects. The tests' private
+`b2World` constructions are replaced by `RetailPhysicAttributesWorld`. Any
+second anim_ingame catalogue or timeline in city_view is replaced by the
+session's `RetailActorAnimationGlobals`.
+
+### 5. Acceptance
+
+* A production run over the retail data ends `GSLoading` after 34 updates
+  at 101 percent.
+* After step 10, each of the 118 NPCs holds the state the comparison proves
+  (animation 36 or 42 with its original interval, Fists weapon), and the
+  category-4 count is 236.
+* `retail_world_load_assets` stays green. A production host trace recorded
+  in the same format matches the projection above.
 
 ## Limitations (not claimed)
 
-* The native retail run stops, by design, at the first `NPC::init` of step
-  10 (see the prerequisite above). Steps 10..13 are compared over the
-  synthetic world, and their landmarks are compared with the original.
 * Unported callees are host methods. Their own behaviour (scene build, sky,
-  player, scripts, sound) is not ported or claimed. Only their call order is
-  compared, through the landmark expansions in the test host.
+  player, scripts, highlights, sound, WeaponManager) is not ported or
+  claimed. Only their call order and the configured effects stated above
+  are compared.
+* The Player's `bindAnimation` is not executed in the oracle. Its
+  `s_timelineController` effect is configured from original getter output
+  (OG-082). Natively only the timeline statements of the binding run, over a
+  fixture actor; the Player actor binding is unported.
+* `WeaponManager::createWeapon` is an endpoint on both sides. The real
+  Fists `Weapon` ctor/Load is not executed. Its returned fields are the
+  decoded Fists record values.
 * `Vehicle::setupSceneNode`, the Vehicle Load sound/explosion tail and the NPC
   pool-255 tail are host calls. The derived Load *fields* of Vehicle (OG-108)
   and NPC (OG-112) are covered by those tasks' fixtures. Here they run
   natively, and their object, list, pool and host-call effects are compared.
-* The `NPC::init` body and Character animation state at step 10 are not
-  executed in the oracle.
-* No production caller constructs the loader yet.
+* Only the NPC::init words listed in the projection are compared. +196
+  (lastHitVehicle) is a native weak pointer that is reset, not dumped.
+* No production caller constructs the loader yet (see the specification
+  above).

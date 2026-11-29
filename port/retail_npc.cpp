@@ -159,8 +159,10 @@ void RetailNpc::init() {
     setWeapon(*weaponType);
     if ((flags() & 1) || (flags() & 0x80))
         npcOwners.host.initPhysic(*this);
+    // Virtual vt+0xa0 (Character::setAnimation0x2f1d91): pooled NPCs have no
+    // bound animator here; the interval comes from Character::s_timelineController.
     setAnimation(getSpecificAnimation(165), 1.f, true, false, false);
-    // targetingCharacter (+312) = 0 is not modeled (no ported reader).
+    targetingCharacter = nullptr; // +312
     lastHit.reset();
     lastHitKnown = false;
     movementState().movementFlags = 0;

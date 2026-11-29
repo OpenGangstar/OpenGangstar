@@ -51,6 +51,24 @@ class RetailActorAnimationWeaponHost {
     virtual void reloadRocket() = 0;
 };
 
+// The interval source of an accepted Character::setAnimation0x2f1d91 commit:
+// signed {getClipStart, getClipEnd} of the requested clip
+// (CTimelineController vt+0x20 / +0x24; vt+0x28 getClipLength is end - start).
+class RetailActorAnimationIntervals {
+  public:
+    virtual ~RetailActorAnimationIntervals() = default;
+    virtual std::array<std::int32_t, 2> clipInterval(std::int32_t animation) const = 0;
+};
+
+// Character::setAnimation(int, float, bool, bool, bool)0x2f1d91 over the live
+// clock/flags: the verified guards, the live rocket reload when leaving 67
+// with weapon type 7, then the accepted commit with the interval read from
+// `intervals` (the original reads Character::s_timelineController, never the
+// object's own animator). Shared by the binding and by unbound Characters.
+RetailAnimationSelection selectRetailActorAnimation(RetailAnimationClock&, std::uint32_t& movementFlags,
+    const RetailAnimationRequest&, bool inCinematic, RetailActorAnimationWeaponHost&,
+    const RetailActorAnimationIntervals&);
+
 // The original Player passes Bip01-node; NPC callers may pass their proved UID.
 // Binding does not clear the constructor's cached root, reset the clock, or
 // select an initial animation. It preserves the host's setup side effects.
@@ -75,6 +93,7 @@ class RetailActorAnimationBinding {
     const void* meshInstance() const { return mesh; }
     std::size_t rootSourceNode() const { return rootNode; }
     const CityScene& sourceModel() const { return model; }
+    const RetailActorAnimationCatalog& clips() const { return catalog; }
 
   private:
     const RetailActorAnimationCatalog& catalog;

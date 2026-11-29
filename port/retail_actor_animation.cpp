@@ -83,15 +83,30 @@ const CityAnimationChannel& RetailActorAnimationBinding::rootChannel(int32_t ani
         throw std::runtime_error("Actor root track does not cover the original clip interval.");
     return *result;
 }
-RetailAnimationSelection RetailActorAnimationBinding::select(const RetailAnimationRequest& request,
-    bool cinematic, RetailActorAnimationWeaponHost& weapon) {
+RetailAnimationSelection selectRetailActorAnimation(RetailAnimationClock& clock, uint32_t& flags,
+    const RetailAnimationRequest& request, bool cinematic, RetailActorAnimationWeaponHost& weapon,
+    const RetailActorAnimationIntervals& intervals) {
     // Guards do not compute a rate: reload can change its live multiplier.
     const auto decision = guardRetailAnimationSelection(clock, request, flags, cinematic);
     if (decision != RetailAnimationSelection::accepted) return decision;
     if (clock.animation == 67 && weapon.weaponType() == 7) weapon.reloadRocket();
-    const auto& selected = catalog.at(request.animation);
-    commitAcceptedRetailAnimation(clock, request, selected.source->startMs, selected.source->endMs, flags);
+    const auto interval = intervals.clipInterval(request.animation);
+    commitAcceptedRetailAnimation(clock, request, interval[0], interval[1], flags);
     return RetailAnimationSelection::accepted;
+}
+namespace {
+struct CatalogIntervals final : RetailActorAnimationIntervals {
+    const RetailActorAnimationCatalog& catalog;
+    explicit CatalogIntervals(const RetailActorAnimationCatalog& c) : catalog(c) {}
+    std::array<int32_t, 2> clipInterval(int32_t animation) const override {
+        const auto& selected = catalog.at(animation);
+        return {selected.source->startMs, selected.source->endMs};
+    }
+};
+}
+RetailAnimationSelection RetailActorAnimationBinding::select(const RetailAnimationRequest& request,
+    bool cinematic, RetailActorAnimationWeaponHost& weapon) {
+    return selectRetailActorAnimation(clock, flags, request, cinematic, weapon, CatalogIntervals(catalog));
 }
 RetailAnimationStep RetailActorAnimationBinding::advance(float elapsed,
     const std::array<float, 16>& matrix, bool body, std::optional<std::array<float, 2>> direction,

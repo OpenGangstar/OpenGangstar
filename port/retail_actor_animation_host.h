@@ -29,6 +29,21 @@ private:
     std::array<std::int32_t, 7> fists{};
 };
 
+// Character::s_timelineController (.bss 0x4b7db4) as Character::setAnimation
+// 0x2f1d91 reads it on an accepted change: getClipStart0x2b2855 (vt+0x20) and
+// getClipEnd0x2b2865 (vt+0x24) of the FIRST retained timeline
+// (RetailActorAnimationGlobals::sharedTimeline). A NULL controller is the
+// original NULL dereference at 0x2f1dea and throws; it is resolved at each
+// call, so a later first bindAnimation is observed.
+class RetailCharacterTimelineIntervals final : public RetailActorAnimationIntervals {
+public:
+    explicit RetailCharacterTimelineIntervals(const RetailActorAnimationGlobals& g) : globals(g) {}
+    std::array<std::int32_t, 2> clipInterval(std::int32_t animation) const override;
+
+private:
+    const RetailActorAnimationGlobals& globals;
+};
+
 // Concrete Character scene host, using the genuine retained actor and global
 // graph. The owner constructs this before the existing Binding, which borrows
 // its canonical clock/flags. No clock, clipped-track copy or binding is added.

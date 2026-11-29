@@ -1,5 +1,6 @@
 #include "retail_character.h"
 
+#include "retail_actor_animation_host.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_scene.h"
@@ -166,11 +167,34 @@ std::int32_t RetailCharacter::getSpecificAnimation(std::int32_t request) {
     return retailCharacterSpecificAnimation(request, adapters->specific);
 }
 
+namespace {
+// The interval source of setAnimation0x2f1d91: Character::s_timelineController.
+// Resolved only on an accepted change (the clear, repeat, reject and defer
+// paths never read it, as in the original).
+struct CharacterIntervals final : RetailActorAnimationIntervals {
+    const RetailCharacterGlobals &globals;
+    const RetailActorAnimationBinding *binding;
+    CharacterIntervals(const RetailCharacterGlobals &g, const RetailActorAnimationBinding *b) : globals(g), binding(b) {}
+    std::array<std::int32_t, 2> clipInterval(std::int32_t id) const override {
+        if (globals.animation)
+            return RetailCharacterTimelineIntervals(*globals.animation).clipInterval(id);
+        if (binding) {
+            const auto &clip = binding->clips().at(id);
+            return {clip.source->startMs, clip.source->endMs};
+        }
+        throw std::runtime_error("Character::setAnimation reads a NULL Character::s_timelineController "
+                                 "(original NULL deref at 0x2f1dea): no timeline owner and no binding.");
+    }
+};
+} // namespace
+
 bool RetailCharacter::setAnimation(std::int32_t id, float speed, bool loop, bool rootMotion, bool directional) {
-    if (!animation)
-        throw std::logic_error("Character::setAnimation requires its bindAnimation0x2f23fd binding.");
-    const auto selection = animation->select({id, speed, loop, rootMotion, directional},
-                                             owners.host.inCinematic(), adapters->weapon);
+    // The original never consults this object's own animator: pooled NPCs
+    // (no bindAnimation yet, NPC::init at world-load step 10) select through
+    // the global timeline controller over their own clock and flags.
+    const auto selection =
+        selectRetailActorAnimation(movement.animation, movement.movementFlags, {id, speed, loop, rootMotion, directional},
+                                   owners.host.inCinematic(), adapters->weapon, CharacterIntervals(owners.globals, animation));
     return selection == RetailAnimationSelection::accepted;
 }
 

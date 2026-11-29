@@ -23,6 +23,7 @@
 #include <stdexcept>
 
 class RetailCharacter;
+class RetailActorAnimationGlobals;
 
 // Original Character statics plus the PhysicAttributes material constant that
 // Update reads. ONE application-owned instance shared by every Character.
@@ -33,6 +34,14 @@ struct RetailCharacterGlobals {
     // PhysicAttributes::MATERIAL_TYPE_DEATH_WATER (.data 7). LoadArrays reads it
     // from the navigation file: CityNavigation::materialBuffers[deathWater].
     std::int32_t deathWaterBuffer = 7;
+    // Owner of Character::s_timelineController (.bss 0x4b7db4, NULL until the
+    // first bindAnimation0x2f23fd retains its animator's timeline; in the
+    // world load that is the Player's switchContext at step 9). setAnimation
+    // 0x2f1d91 reads every accepted interval from it, also for pooled NPCs
+    // that have no bound animator (OG-145). Unset (NULL), a Character with an
+    // attached binding reads the binding's catalogue, the same clips the first
+    // retained timeline aliases (ACTOR_ANIMATION_BINDING.md).
+    const RetailActorAnimationGlobals *animation = nullptr;
 };
 
 // Vehicle (owned by OG-108). Every operation is the named original; a
