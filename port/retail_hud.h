@@ -1,0 +1,284 @@
+#pragma once
+
+// OG-123: the original HUD manager as a renderer-independent component. It ports CHudManager
+// (CHudManager.cpp), CWalkingHud/CDrivingHud show and hide, HudElement::draw2d, the Gauge
+// family (HealthBar, ArmorBar, CarBar), Ammo::draw2d, TargetMarker::draw and the Message widget
+// with its AnimObject. Every draw is the original ASprite::PaintFrame call with the global
+// colour, clip rectangle and transform it is issued under; the sprite tables come from
+// retail_sprite (readRetailSprite). HUD.md records the original-execution evidence.
+
+#include "retail_sprite.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// One call the original makes while drawing the HUD, in issue order.
+struct RetailHudCommand {
+    enum class Op : uint8_t {
+        paintFrame,          // ASprite::PaintFrame(frame, x, y, flags) 0x34a0f1
+        resetWorldTransform, // IVideoDriver::setTransform(ETS_WORLD, identity) (Ammo::draw2d)
+        external,            // a registered drawable whose own draw2d is outside this port
+    };
+    Op op = Op::paintFrame;
+    int32_t frame = 0, x = 0, y = 0, flags = 0;
+    bool tinted = false;                        // ASprite::s_global_color is set
+    std::array<uint32_t, 4> color{};            // its four ARGB corners
+    std::array<int32_t, 4> clip{0, 0, -1, -1};  // ASprite clip rectangle (+36..+48)
+    bool transformed = false;                   // ASprite::s_global_transform is not the identity
+    std::array<float, 16> transform{};          // irr::core::matrix4 column-major M[0..15]
+    uint16_t component = 0;                     // external: CHudManager byte offset of the component
+};
+bool operator==(const RetailHudCommand& a, const RetailHudCommand& b); // floats compare bitwise
+inline bool operator!=(const RetailHudCommand& a, const RetailHudCommand& b) { return !(a == b); }
+using RetailHudDrawList = std::vector<RetailHudCommand>;
+
+// MenuManager::setText(eText, int, int*) 0x2e564d or setText(eText, const char*, int*) 0x2e51fd.
+struct RetailHudText {
+    int32_t slot = 9;
+    bool byId = true;
+    int32_t id = -1;                 // byId
+    std::optional<std::string> text; // !byId; empty is the null string pointer
+};
+bool operator==(const RetailHudText& a, const RetailHudText& b);
+
+// ASprite::GetFrameWidth 0x2d4551, GetAnimDuration 0x349d81 and GetAFrame(int, int) 0x3499dd over
+// the retail_sprite tables.
+int32_t retailSpriteFrameWidth(const RetailSprite& sprite, int32_t frame);
+int32_t retailSpriteAnimationDuration(const RetailSprite& sprite, int32_t animation);
+int32_t retailSpriteAnimationFrameAt(const RetailSprite& sprite, int32_t animation, int32_t time);
+// GetModule(GetFModule(GetFrame(frame)->firstModule)->module): the first part's module.
+const RetailSpriteModule& retailSpriteFirstModule(const RetailSprite& sprite, int32_t frame);
+
+// HudElement (HudElement.cpp, 56 bytes). flags: 1 visible, 2 used, 4 hand, 8 default, 16 blinking.
+class RetailHudElement {
+public:
+    RetailHudElement(int32_t frame, bool hand); // HudElement::HudElement 0x32894d
+    virtual ~RetailHudElement() = default;
+
+    void hide() { flags &= ~3u; wasInRegionLastFrame = false; } // 0x325dfd
+    void show() { flags |= 1; }                                 // 0x325e0d
+    bool isVisible() const { return flags & 1; }
+    bool isBlinking() const { return (flags >> 4) & 1; }
+    void reset() { flags &= ~2u; blinkTimer = 0; }              // 0x325e29
+    void setHand(bool value) { flags = value ? flags | 8 : flags & ~8u; }
+    bool isUsed() const { return (flags >> 1) & 1; }
+    void setUsed(bool value) { flags = value ? flags | 2 : flags & ~2u; }
+    void blink(bool enabled, bool force);                       // 0x328819
+    void updateBlinkTimer(int32_t elapsed) { blinkTimer += elapsed; }
+    virtual void processTouch(int32_t) {}                       // HudElement defaults
+    virtual void processTouchRelease() {}
+    void draw2d(RetailHudDrawList& out) const;                  // HudElement::draw2d 0x3288a1
+
+    uint32_t flags;
+    std::array<float, 4> touchRegion{}; // SetElemRegion: left, top, right, bottom
+    bool wasInRegionLastFrame = false;
+    int32_t frame;
+    int32_t blinkTimer = 0; // unknown52
+};
+
+// VirtualButton::VirtualButton 0x32c4d1: HudElement(sprite, frame, hand) plus the touch region of
+// the frame's first module. Its draw2d is HudElement::draw2d (vtable 0x4ac8b0).
+RetailHudElement retailHudVirtualButton(const RetailSprite& sprite, int32_t frame, bool hand);
+
+// Gauge (Gauge.cpp) with the HealthBar, ArmorBar and CarBar updates and draws.
+class RetailHudBar : public RetailHudElement {
+public:
+    RetailHudBar(const RetailSprite& sprite, int32_t frame, int32_t fillFrame, int32_t overlayFrame); // 0x3280d1
+    void drawGauge(RetailHudDrawList& out) const;                          // Gauge::draw2d 0x327ff9
+    void drawBar(RetailHudDrawList& out) const { if (flags & 1) drawGauge(out); } // HealthBar/ArmorBar::draw2d
+    void drawCarBar(bool playerPresent, bool inVehicle, RetailHudDrawList& out) const; // CarBar::draw2d 0x3279b5
+    void updateHealth(int32_t health, int32_t maxHealth, double elapsedMs); // HealthBar::update 0x328221
+    // ArmorBar::update 0x32728d: no armor value means PlayerTest::GetPlayer() returned null.
+    void updateArmor(std::optional<int32_t> contextArmor, bool drivingHudActive);
+    // CarBar::update 0x327735, with the player's +240 bit 10 and vehicle checks done by the caller.
+    void updateCar(int32_t vehicleHealth, int32_t vehicleMaxHealth);
+
+    int32_t fillWidth = 0, fillLeft = 0, fillRight = -1;
+    double blinkElapsed = 0;
+    bool hideFill = false;
+    int32_t fillFrame, overlayFrame;
+};
+
+// Ammo (Ammo.cpp): reserve and clip counters at the top right.
+struct RetailHudWeaponAmmo {
+    int32_t ammoType = -1; // Weapon::getAmmoType
+    int32_t reserve = 0;   // WeaponManager::getAmmo(ammoType, -1)
+    int32_t clip = 0;      // Weapon::getClip
+};
+class RetailHudAmmo : public RetailHudElement {
+public:
+    explicit RetailHudAmmo(int32_t firstFrame = 38); // Ammo::Ammo 0x326125
+    // Ammo::draw2d 0x325f95; no weapon means Ammo::weapon is null.
+    void draw2d(const RetailSprite& sprite, const std::optional<RetailHudWeaponAmmo>& weapon,
+                RetailHudDrawList& out) const;
+
+    std::array<int32_t, 10> reserveDigits{}; // +64, drawn at spacing -7
+    std::array<int32_t, 10> clipDigits{};    // +104, drawn at spacing -4
+    int32_t separatorFrame = 0;              // +144
+};
+
+// TargetMarker (TargetMarker.cpp), the pause-map player arrow MiniMap initialises with frames 6/7.
+struct RetailTargetMarker {
+    int32_t markerFrame = 6, targetFrame = 7;
+    float angle = 0;     // the +12 rotation (radians about z)
+    int32_t x = 0, y = 0;
+    bool enabled = true;
+    void draw(const RetailSprite& sprite, RetailHudDrawList& out) const; // TargetMarker::draw 0x32be75
+};
+
+// AnimObject (AnimObject.cpp).
+struct RetailAnimObject {
+    float x = 0, y = 0, z = 0;
+    int32_t animation = -1;
+    float frame = 0;
+    int32_t frameLimit = 0;
+    float speed = 1;
+    float frameStep = 0.5f;
+    void setAnim(int32_t id);                                  // SetAnim(int) 0x3493d9
+    void update(const RetailSprite& sprite);                   // Update 0x349639 -> UpdateFrame 0x3495b1
+    bool isAnimOver(const RetailSprite& sprite) const;         // IsAnimOver 0x349445
+    void draw(const RetailSprite& sprite, RetailHudDrawList& out) const; // Draw 0x34950d
+};
+
+// Message (Message.cpp, 120 bytes): CHudManager::message172 (eText 9, animations 12 OBJECTIVE and
+// 14 OBJECTIVE_END) and message176 (eText 10, -2/-3).
+class RetailHudMessage {
+public:
+    RetailHudMessage(int32_t textSlot, int32_t messageAnimation, int32_t defaultAnimation); // 0x329101
+    void setMessage(int32_t textId, int32_t durationMs, int32_t slot); // setMessage(int, int, eText) 0x329189
+    void setMessage(std::string_view text, int32_t durationMs);        // setMessage(const char*, int) 0x328e9d
+    void setTimer(int32_t durationMs);                                 // 0x328e25
+    void setAnim(int32_t animation);                                   // 0x328e6d
+    void clearMessage(bool clearAnimation);                            // 0x328e7d
+    void update(const RetailSprite& sprite, double elapsedMs, bool inCinematic,
+                std::vector<RetailHudText>& texts);                    // Message::update 0x328f15
+    void draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const; // Message::draw2d 0x328ef9
+    bool isDisplayed() const;                                          // 0x328df9
+
+    RetailAnimObject animation;
+    int32_t messageAnimation, defaultAnimation, textSlot;
+    int32_t timer = -1;
+    int32_t animationId = -1;
+    int32_t textId = -1; // unknown80: -1 none, -2 the string below
+    std::string messageText;
+    bool timedDisplay = false, untimed = false, pendingMessage = false;
+};
+
+// CHudManager component table: the byte offset of each component pointer in the retail object.
+enum RetailHudSlot : uint16_t {
+    hudAnalogStick = 36, hudWheel = 40, hudButton44 = 44, hudButton48 = 48, hudButton52 = 52,
+    hudButton56 = 56, hudButton60 = 60, hudButton64 = 64, hudEnterCar = 68, hudEnterShop = 72,
+    hudAttack = 76, hudSlide80 = 80, hudSlide84 = 84, hudButton88 = 88, hudButton92 = 92,
+    hudButton96 = 96, hudButton100 = 100, hudRadioToggle = 104, hudRadio = 108, hudSniperSight = 112,
+    hudBackground = 116, hudButton120 = 120, hudButton124 = 124, hudRadioButton = 128,
+    hudRetroEffect = 132, hudMinimap = 136, hudHealth = 140, hudArmor = 144, hudCarBar = 148,
+    hudSpyGauge = 152, hudAmmo = 156, hudCash = 160, hudWanted = 164, hudHitWarning = 168,
+    hudMessage = 172, hudMessage176 = 176, hudReward = 180, hudWeaponSelector = 184,
+    hudWeaponSelectorExtra = 188,
+};
+
+struct RetailHudComponent {
+    uint16_t slot;
+    const char* className;
+    std::array<int32_t, 6> args; // constructor arguments after the ASprite*
+    uint8_t argCount;
+};
+// CHudManager::CHudManager 0x324c85, in construction order (after the four IHud objects and the
+// "./huds.bsprite" ASprite, MakeImage(0, 0), unknown33 = false).
+extern const std::array<RetailHudComponent, 39> retailHudComponents;
+extern const std::array<uint16_t, 28> retailHudResetElements; // resetElements push order
+extern const std::array<uint16_t, 39> retailHudDrawables;     // regDrawableComponents 0x323be9
+extern const std::array<uint16_t, 16> retailHudUpdatables;    // regUpdatableComponents 0x32399d
+inline constexpr uint32_t retailWalkingHudInitialFlags = 0x3000f1c1; // CWalkingHud::CWalkingHud
+inline constexpr uint32_t retailDrivingHudInitialFlags = 0x19c0e198; // CDrivingHud::CDrivingHud
+inline constexpr int32_t retailHudInitialSteeringMode = 0x800000;
+inline constexpr int32_t retailHudInitialThrottleMode = 0x30004;
+const char* retailHudSpritePath(int32_t windowWidth); // sWindowWidth > 800 ? huds : huds_2
+const RetailHudComponent& retailHudComponent(uint16_t slot);
+
+// IHud::show/hide component calls, in call order.
+std::vector<uint16_t> retailWalkingHudShow(uint32_t flags); // CWalkingHud::show 0x3256dd
+std::vector<uint16_t> retailWalkingHudHide();               // CWalkingHud::hide 0x325809
+struct RetailDrivingHudVisibility {
+    std::vector<uint16_t> components;
+    bool queriesVehicle = false;    // bit 4: PlayerTest vehicle metatype test for the radio button
+    bool accelerometer = false;     // bit 23: drivingHandler +16 = true / disableAccelerometer
+};
+// CDrivingHud::show 0x3230ad. vehicleMetatype is the occupied vehicle's metatype, if any.
+RetailDrivingHudVisibility retailDrivingHudShow(uint32_t flags, std::optional<int32_t> vehicleMetatype);
+RetailDrivingHudVisibility retailDrivingHudHide(uint32_t flags); // CDrivingHud::hide 0x323301
+
+// CHudManager::update 0x324399.
+uint32_t retailHudRadioFlags(bool radioToggled, uint32_t radioFlags); // radio +84 bit 0
+// The driving-HUD menu rule (activeHud == drivingHud && visible). reshow: hide() then show().
+struct RetailDrivingMenuFlags {
+    uint32_t flags;
+    bool reshow;
+};
+RetailDrivingMenuFlags retailDrivingHudMenuFlags(uint32_t flags, int32_t menuDepth, bool blockingTutorialCurrent);
+struct RetailHudTouchScreen {
+    virtual ~RetailHudTouchScreen() = default;
+    virtual int32_t touchInitiatedIn(const std::array<float, 4>& region) = 0; // -1: none
+    virtual int32_t touchIn(const std::array<float, 4>& region) = 0;
+    virtual std::vector<int32_t> touchIds() = 0;
+};
+struct RetailHudTouchReceiver {
+    virtual ~RetailHudTouchReceiver() = default;
+    virtual void processTouch(int32_t id) = 0;
+    virtual void processTouchRelease() = 0;
+    virtual bool isUsed() const = 0;
+};
+// The unlocked touch-routing pass over resetElements, in order.
+void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, RetailHudTouchScreen& screen,
+                           RetailHudTouchReceiver* defaultReceiver, double elapsedMs);
+
+// The HUD components this port draws, in CHudManager's registration order, with the visibility the
+// IHud objects drive. Components whose draw2d is unported stay in the list as external commands.
+class RetailHud {
+public:
+    explicit RetailHud(const RetailSprite& sprite);
+    struct Frame {
+        int32_t health = 200, maxHealth = 200;
+        std::optional<int32_t> contextArmor;              // null: no player
+        bool playerPresent = true;
+        bool inVehicle = false;                           // PlayerTest +240 bit 10 and a vehicle
+        int32_t vehicleHealth = 0, vehicleMaxHealth = 1;
+        std::optional<RetailHudWeaponAmmo> weapon;
+        bool inCinematic = false;
+        double elapsedMs = 0;
+    };
+    void show(std::optional<int32_t> vehicleMetatype = std::nullopt); // CHudManager::show 0x3235b1
+    void hide();                                                      // CHudManager::hide 0x323d69
+    void walking(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b01
+    void driving(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b35
+    bool drivingActive() const { return active == &drivingHud; }
+    // The per-frame updatables this port covers: HealthBar, ArmorBar, CarBar, message172 and
+    // message176, in regUpdatableComponents order.
+    void update(const Frame& frame, std::vector<RetailHudText>& texts);
+    RetailHudDrawList draw(const Frame& frame) const; // Application's HUD pass over regDrawableComponents
+    RetailHudMessage& message() { return message172; }
+    const RetailHudMessage& message() const { return message172; }
+    bool componentVisible(uint16_t slot) const;
+
+    RetailHudBar health, armor, carBar;
+    RetailHudAmmo ammo;
+    RetailHudMessage message172, message176;
+
+private:
+    struct HudState {
+        uint32_t flags;
+        bool visible = false;
+    };
+    void setVisible(const std::vector<uint16_t>& slots, bool visible);
+    void showActive(std::optional<int32_t> vehicleMetatype);
+    void hideActive();
+    const RetailSprite* sprite;
+    std::array<std::optional<RetailHudElement>, 192 / 4> buttons; // VirtualButton family and HudElement
+    std::array<bool, 192 / 4> externalVisible{};
+    HudState walkingHud{retailWalkingHudInitialFlags}, drivingHud{retailDrivingHudInitialFlags};
+    HudState* active = &walkingHud;
+};

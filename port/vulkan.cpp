@@ -9,6 +9,7 @@
 #include "retail_achievements.h"
 #include "retail_audio.h"
 #include "retail_sprite.h"
+#include "retail_hud.h"
 #include "retail_minimap.h"
 #include "retail_radio.h"
 #include "retail_save.h"
@@ -556,6 +557,7 @@ struct CityRender {
         for (const auto& animation : missionObjectiveAnimations)
             for (const auto& frame : animation.textures) destroyTexture(frame);
         for (const auto& frame : missionRewardFrames) destroyTexture(frame);
+        for (const auto& frame : hudMessageFrames) destroyTexture(frame.texture);
         destroyTexture(failurePrompt);
         destroyTexture(cinematicBars);
         destroyTexture(cinematicSkip);
@@ -727,6 +729,18 @@ struct CityRender {
     std::array<CityTexture, 13> missionCompleteObjectives;
     std::array<HudAnimation, 2> missionObjectiveAnimations;
     uint32_t missionCompleteObjectiveVertex = 0;
+    // OG-123: CHudManager::message172 (retail_hud Message port), fed by scriptMissionText.hud. Its
+    // draw2d paints whole huds.bsprite frames at (0, 0); each frame is uploaded as a full-screen layer.
+    struct HudSpriteFrame {
+        int32_t frame = -1;
+        CityTexture texture;
+    };
+    std::optional<RetailSprite> hudSprite;
+    RetailHudMessage hudMessage{9, 12, 14};
+    uint32_t hudMessageRequests = 0;
+    double hudMessageStepMs = 0;
+    std::vector<HudSpriteFrame> hudMessageFrames;
+    uint32_t hudMessageVertex = 0;
     std::vector<CityTexture> missionRewardFrames;
     std::vector<uint32_t> missionRewardFrameEnds;
     std::optional<double> missionRewardMs;
@@ -1537,6 +1551,28 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         objectiveFrames[0] = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE", 480, 320, true);
         objectiveFrames[1] = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE_END", 480, 320, true);
     }
+    // OG-123: message172's frames are the OBJECTIVE steps (60..65); OBJECTIVE_END reuses them.
+    std::vector<RetailSpriteRasterStep> hudMessageSteps;
+    {
+        const std::unique_ptr<IFileStream> file(assets.openResource("huds.bsprite"));
+        if (!file) throw std::runtime_error("Missing retail HUD sprite.");
+        city.hudSprite = readRetailSprite(*file);
+        const auto& sprite = *city.hudSprite;
+        const auto& message = sprite.animations.at(size_t(city.hudMessage.messageAnimation));
+        const auto& closing = sprite.animations.at(size_t(city.hudMessage.defaultAnimation));
+        if (message.name != "OBJECTIVE" || closing.name != "OBJECTIVE_END")
+            throw std::runtime_error("Unexpected retail HUD message animations.");
+        for (size_t i = 0; i < message.count; ++i)
+            city.hudMessageFrames.push_back({sprite.animationFrames.at(message.first + i).frame, {}});
+        for (size_t i = 0; i < size_t(message.count) + closing.count; ++i) {
+            const auto& step = sprite.animationFrames.at(i < message.count ? message.first + i : closing.first + i - message.count);
+            if (step.parameters.back() & 15) throw std::runtime_error("Unexpected flipped retail HUD message frame.");
+            if (std::none_of(city.hudMessageFrames.begin(), city.hudMessageFrames.end(),
+                             [&](const auto& frame) { return frame.frame == step.frame; }))
+                throw std::runtime_error("OBJECTIVE_END uses a frame outside OBJECTIVE.");
+        }
+        hudMessageSteps = rasterRetailSpriteAnimation(assets, "huds.bsprite", "OBJECTIVE", 480, 320, true);
+    }
     const auto count = static_cast<uint32_t>(city.textures.size() + city.materialBindings.size() + city.opening.dialogue.size() +
                                              tutorialCount + payphoneCount + postFightCount + missionLineCount + pierLineCount +
                                              shopLineCount + closingLineCount + postLcLineCount + ambushLineCount + confrontationLineCount + phoneLineCount + fightIntroLineCount + locoNextLineCount + cooperLineCount + cooperNextLineCount + cooperArrivalLineCount + cooperClosingLineCount + brawlNextLineCount + basketballLineCount + basketballClosingLineCount + postBasketballLineCount + ambush29LineCount + briefing29LineCount + repairArrivalLineCount + deliveryLineCount + elToroLineCount + elToroArrivalLineCount + elToroInterludeLineCount + elToroDepartureLineCount + elToroClosingLineCount + vanIntroLineCount + vanBriefingLineCount + vanArrivalLineCount + vanReentryLineCount + vanSecondArrivalLineCount + vanHandshakeLineCount + vanHandshakeBriefingLineCount + vanPoliceLineCount + vanEscapeLineCount + vanFourthArrivalLineCount + vanClosingLineCount + script19LineCount + script19ArrivalLineCount + script19InterludeLineCount + script19SecondDebriefLineCount + script19ClosingLineCount + script20LineCount + script20ArrivalLineCount + script20InterludeLineCount + script20RetreatLineCount + script20ClosingLineCount + script32LineCount + script33LineCount + script33ClosingLineCount + script36LineCount + script36ArrivalLineCount + script36DebriefLineCount + script36ReinforcementLineCount + script36ClosingLineCount +
@@ -1547,7 +1583,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                                              failure.size() + hasFailureTitle + hasFailurePrompt +
                                              rewardFrames.size() + cashLabels + completionLabels +
                                              objectiveFrames[0].size() + objectiveFrames[1].size() +
-                                             titleTextures + city.portraits.size() +
+                                             hudMessageSteps.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const VkDescriptorPoolSize sizes[]{
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2},
@@ -1683,6 +1719,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             }
         }
     }
+    for (size_t i = 0; i < hudMessageSteps.size(); ++i) upload(city.hudMessageFrames.at(i).texture, hudMessageSteps[i].image);
     if (!rewardFrames.empty()) {
         city.missionRewardFrames.resize(rewardFrames.size());
         uint32_t ticks = 0;
@@ -4421,6 +4458,20 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         }
         drawCash(city.cashLabel, 6, city.weaponShopOpen ? 8.f : 97.f);
     }
+    if (city.hudSprite && !failed) {
+        // OG-123: message172's Message::draw2d, registered after Cash and before Reward. Every
+        // command is a whole OBJECTIVE frame painted at (0, 0) without tint, clip or transform.
+        RetailHudDrawList draws;
+        city.hudMessage.draw2d(*city.hudSprite, draws);
+        for (const auto& command : draws) {
+            const auto found = std::find_if(city.hudMessageFrames.begin(), city.hudMessageFrames.end(),
+                                            [&](const auto& frame) { return frame.frame == command.frame; });
+            if (found == city.hudMessageFrames.end() || command.op != RetailHudCommand::Op::paintFrame ||
+                command.x || command.y || command.flags || command.tinted || command.transformed)
+                throw std::runtime_error("Unexpected retail HUD message draw.");
+            overlay(found->texture.descriptor, screen, city.hudMessageVertex, 6, VK_NULL_HANDLE, 1);
+        }
+    }
     if (city.missionRewardMs && *city.missionRewardMs < city.missionCashRewardEndMs() &&
         !failed && !postFightMs && !city.weaponShopOpen && city.missionRewardCash[city.missionRewardIndex].descriptor) {
         const double tick = *city.missionRewardMs * city.retailFrameRate / 2000;
@@ -6617,6 +6668,21 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 cityRender->healthBlink.update(playback.playerHealth, delta);
                 cityRender->wantedBlink.update(cityRender->wanted.beingPursued());
             }
+            if (cityRender->hudSprite) {
+                // OG-123: Mission::message's message172 request through the Message port, with one
+                // Message::update per retail HUD update (1000 / retailFrameRate ms each).
+                auto& hud = *cityRender;
+                if (hud.scriptMissionText.hudRequests != hud.hudMessageRequests) {
+                    hud.hudMessageRequests = hud.scriptMissionText.hudRequests;
+                    const auto& request = hud.scriptMissionText.hud;
+                    hud.hudMessage.setMessage(request.textId, request.durationMs, request.slot);
+                }
+                const double step = 1000.0 / hud.retailFrameRate;
+                hud.hudMessageStepMs += std::clamp(delta, 0., 250.);
+                std::vector<RetailHudText> texts;
+                for (; hud.hudMessageStepMs >= step; hud.hudMessageStepMs -= step)
+                    hud.hudMessage.update(*hud.hudSprite, step, false, texts);
+            }
             presentCity(*cityRender, info.imageExtent, nullptr, static_cast<uint32_t>(std::clamp(delta, 0., 250.)));
             if (previous < cityRender->opening.handoffMs && playback.elapsedMs >= cityRender->opening.handoffMs)
                 std::cout << "Started the visual track of retail script " << cityRender->opening.nextScript
@@ -6728,6 +6794,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     };
                     if (render->startup || !opening.dialogue.empty() || opening.vehicleProtection)
                         render->cinematicBarsVertex = appendOverlay(-1, 1, -1, 1);
+                    render->hudMessageVertex = appendOverlay(-1, 1, -1, 1);
                     render->cinematicSkipVertex = appendOverlay(2.f * skipLeft / 480 - 1, 1, -1,
                                                                 2.f * skipHeight / 320 - 1);
                     if (opening.missionTitle)
@@ -8925,6 +8992,27 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 render.playback.playerArmor = 0;
                 render.playback.playerHealth = CityPlayback::playerMaxHealth;
                 std::cout << "Submitted the retail armor and blinking health gauges through Vulkan.\n" << std::flush;
+                if (!render.hudSprite || render.hudMessageFrames.size() != 6)
+                    throw std::runtime_error("HUD message smoke frame did not prepare the retail Message frames.");
+                {
+                    // OG-123: open, hold and close message172 through the Message port.
+                    const auto saved = render.hudMessage;
+                    std::vector<RetailHudText> texts;
+                    render.hudMessage.setMessage(0x3021, 100, 9);
+                    for (int update = 0; update < 6; ++update) render.hudMessage.update(*render.hudSprite, 33, false, texts);
+                    presentCity(render, info.imageExtent);
+                    while (!render.hudMessage.timedDisplay) render.hudMessage.update(*render.hudSprite, 33, false, texts);
+                    presentCity(render, info.imageExtent);
+                    for (int update = 0; update < 6; ++update) render.hudMessage.update(*render.hudSprite, 33, false, texts);
+                    presentCity(render, info.imageExtent);
+                    const auto published = std::find_if(texts.begin(), texts.end(),
+                                                        [](const auto& text) { return text.id == 0x3021; });
+                    if (published == texts.end() || render.hudMessage.animationId != 14 ||
+                        std::none_of(published, texts.end(), [](const auto& text) { return text.id == -1; }))
+                        throw std::runtime_error("HUD message smoke frame did not publish its slot-9 text.");
+                    render.hudMessage = saved;
+                }
+                std::cout << "Submitted the retail Message box open, hold and close frames through Vulkan.\n" << std::flush;
                 if (!render.returnToLcFirstSurface || render.checkpointMeshes[8].empty() ||
                     !render.returnToLcObjectives[0].descriptor || !render.returnToLcObjectives[1].descriptor)
                     throw std::runtime_error("LC return smoke frame did not prepare the objectives and destination.");

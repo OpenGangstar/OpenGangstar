@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-123",
+      "assignment": "OG-136",
       "status": "IN_PROGRESS",
-      "baseline": "86f443a"
+      "baseline": "d5f2953"
     }
   ],
   "unavailable_worker": null,
@@ -5238,14 +5238,20 @@
       "dependencies": [],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
       ],
-      "notes": "OG-115: Mission::message/objective state is ported (RetailMissionTextState::hud = message172 Message::setMessage(id, duration, eText 9) request, live in CityRender::scriptMissionText). Draw it: Message::setMessage(int,int,eText) 0x329189, Message::update 0x328f15, Message::draw2d 0x328ef9 and slot-9 MenuManager text."
+      "notes": "OG-115: Mission::message/objective state is ported (RetailMissionTextState::hud = message172 Message::setMessage(id, duration, eText 9) request, live in CityRender::scriptMissionText). Draw it: Message::setMessage(int,int,eText) 0x329189, Message::update 0x328f15, Message::draw2d 0x328ef9 and slot-9 MenuManager text.",
+      "submission": {
+        "patch": "port/build/reviews/OG-123/OG-123.patch (base 86f443a)",
+        "review": "Orchestrator 2026-11-29: fixture is generated oracle numeric cases; CMake conflict resolved (99/99); root Release+Debug 75/75, 0 warnings/errors; smoke exit0, only diff is the added Message box line.",
+        "evidence": "397 no-asset + 800 asset checks vs unicorn oracle; composite 21 frames/631 draw commands through real CHudManager.",
+        "limitations": "slot-9 MenuManager/SWF message text not drawn (setText requests only); gauges/cash/objective captions/mission-complete box remain approximations (not exact); no live cinematic flag; requests collapsed per rendered frame; message176 unported; MiniMap, Cash, Wanted, SpyGauge, HitWarning, Reward, AnimatedButton, sticks/sliders, Radio/Toggle draw2d unported; VirtualButton press unported."
+      }
     },
     {
       "id": "OG-124",
@@ -5617,8 +5623,8 @@
         "OG-116"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "d5f2953",
+      "status": "IN_PROGRESS",
       "validation": [
         "Original execution comparison",
         "x64 R+D CTest",
@@ -5716,6 +5722,26 @@
       "dependencies": [
         "OG-115",
         "OG-109"
+      ],
+      "blockers": [],
+      "baseline": null,
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-141",
+      "description": "Remaining HUD components and HUD replacement in production: MiniMap/Cash/Wanted/SpyGauge/HitWarning/Reward/AnimatedButton/sticks/sliders/Radio/Toggle draw2d, VirtualButton press, exact gauges/cash/objective captions/mission-complete box; slot-9 MenuManager text drawing.",
+      "resources": [
+        "port/retail_hud.*",
+        "port/retail_minimap.*",
+        "port/vulkan.cpp (HUD code)",
+        "port/menu_runtime.*"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-123",
+        "OG-124",
+        "OG-130"
       ],
       "blockers": [],
       "baseline": null,

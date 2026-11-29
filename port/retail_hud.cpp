@@ -1,0 +1,756 @@
+#include "retail_hud.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+namespace {
+uint32_t bits(float value)
+{
+    uint32_t out;
+    std::memcpy(&out, &value, sizeof out);
+    return out;
+}
+
+RetailHudCommand paint(int32_t frame, int32_t x, int32_t y, int32_t flags = 0)
+{
+    RetailHudCommand command;
+    command.frame = frame;
+    command.x = x;
+    command.y = y;
+    command.flags = flags;
+    return command;
+}
+
+const RetailSpriteFrame& spriteFrame(const RetailSprite& sprite, int32_t frame)
+{
+    if (frame < 0 || size_t(frame) >= sprite.frames.size()) throw std::out_of_range("Retail HUD sprite frame is out of range.");
+    return sprite.frames[size_t(frame)];
+}
+
+const RetailSpriteFrame& spriteAnimation(const RetailSprite& sprite, int32_t animation)
+{
+    // ASprite reads the animation table without a bound; negative or past-the-end ids read other
+    // sprite data (message176's -2/-3), which this port does not reproduce.
+    if (animation < 0 || size_t(animation) >= sprite.animations.size())
+        throw std::out_of_range("Retail HUD sprite animation is out of range.");
+    return sprite.animations[size_t(animation)];
+}
+
+uint32_t stepDuration(const RetailSpriteAnimationFrame& step)
+{
+    return uint32_t(step.parameters[0]) | (uint32_t(step.parameters[1]) << 8);
+}
+
+// HudDrawColor.h setHudColor: b = g = 255.
+std::array<uint32_t, 4> hudColor(uint32_t alpha, uint32_t red)
+{
+    const uint32_t argb = alpha << 24 | red << 16 | 0xffffu;
+    return {argb, argb, argb, argb};
+}
+}
+
+bool operator==(const RetailHudCommand& a, const RetailHudCommand& b)
+{
+    if (a.op != b.op || a.frame != b.frame || a.x != b.x || a.y != b.y || a.flags != b.flags ||
+        a.tinted != b.tinted || a.clip != b.clip || a.transformed != b.transformed || a.component != b.component)
+        return false;
+    if (a.tinted && a.color != b.color) return false;
+    if (a.transformed)
+        for (size_t i = 0; i < a.transform.size(); ++i)
+            if (bits(a.transform[i]) != bits(b.transform[i])) return false;
+    return true;
+}
+
+bool operator==(const RetailHudText& a, const RetailHudText& b)
+{
+    return a.slot == b.slot && a.byId == b.byId && (a.byId ? a.id == b.id : a.text == b.text);
+}
+
+int32_t retailSpriteFrameWidth(const RetailSprite& sprite, int32_t frame)
+{
+    const auto& bounds = spriteFrame(sprite, frame).bounds;
+    return bounds.right - bounds.left;
+}
+
+int32_t retailSpriteAnimationDuration(const RetailSprite& sprite, int32_t animation)
+{
+    const auto& entry = spriteAnimation(sprite, animation);
+    int32_t total = 0;
+    for (size_t i = 0; i < entry.count; ++i) total += int32_t(stepDuration(sprite.animationFrames.at(entry.first + i)));
+    return total;
+}
+
+int32_t retailSpriteAnimationFrameAt(const RetailSprite& sprite, int32_t animation, int32_t time)
+{
+    const auto& entry = spriteAnimation(sprite, animation);
+    int32_t total = 0;
+    for (size_t i = 0; i < entry.count; ++i) {
+        total += int32_t(stepDuration(sprite.animationFrames.at(entry.first + i)));
+        if (time < total) return int32_t(i);
+    }
+    return int32_t(entry.count) - 1;
+}
+
+const RetailSpriteModule& retailSpriteFirstModule(const RetailSprite& sprite, int32_t frame)
+{
+    const auto& entry = spriteFrame(sprite, frame);
+    return sprite.modules.at(sprite.parts.at(entry.first).index);
+}
+
+// ---------------------------------------------------------------- HudElement
+RetailHudElement::RetailHudElement(int32_t frameIndex, bool hand) : flags(hand ? 4u : 8u), frame(frameIndex) {}
+
+void RetailHudElement::blink(bool enabled, bool force)
+{
+    blinkTimer = 0;
+    if ((isVisible() || force) && enabled) flags |= 16;
+    else flags &= ~16u;
+}
+
+void RetailHudElement::draw2d(RetailHudDrawList& out) const
+{
+    if (!(flags & 1)) return;
+    auto command = paint(frame, 0, 0);
+    if ((flags & 16) && (blinkTimer & 256)) {
+        command.tinted = true;
+        command.color = hudColor(191, 51);
+    } else if (!(flags & 2) && (flags & 4)) {
+        command.tinted = true;
+        command.color = hudColor(128, 255);
+    }
+    out.push_back(command);
+}
+
+RetailHudElement retailHudVirtualButton(const RetailSprite& sprite, int32_t frame, bool hand)
+{
+    RetailHudElement button(frame, hand);
+    const auto& entry = spriteFrame(sprite, frame);
+    const auto& part = sprite.parts.at(entry.first);
+    const auto& module = sprite.modules.at(part.index);
+    const float left = float(part.x), top = float(part.y);
+    button.touchRegion = {left, top, left + float(int16_t(module.width)), top + float(int16_t(module.height))};
+    return button;
+}
+
+// ---------------------------------------------------------------- Gauge family
+RetailHudBar::RetailHudBar(const RetailSprite& sprite, int32_t frameIndex, int32_t fill, int32_t overlay)
+    : RetailHudElement(frameIndex, false), fillFrame(fill), overlayFrame(overlay)
+{
+    fillWidth = int16_t(retailSpriteFirstModule(sprite, frameIndex).width);
+}
+
+void RetailHudBar::drawGauge(RetailHudDrawList& out) const
+{
+    RetailHudElement::draw2d(out);
+    if (!hideFill) {
+        auto fill = paint(fillFrame, 0, 0);
+        fill.clip = {fillLeft, 0, fillRight, -1};
+        out.push_back(fill);
+    }
+    out.push_back(paint(overlayFrame, 0, 0));
+}
+
+void RetailHudBar::drawCarBar(bool playerPresent, bool inVehicle, RetailHudDrawList& out) const
+{
+    // The retail short-circuit only reaches the vehicle test with a null player.
+    if ((flags & 1) && (playerPresent || inVehicle)) drawGauge(out);
+}
+
+void RetailHudBar::updateHealth(int32_t health, int32_t maxHealth, double elapsedMs)
+{
+    if (health > 149) {
+        hideFill = false;
+    } else {
+        blinkElapsed += elapsedMs;
+        if (blinkElapsed >= 1000.0) {
+            hideFill = false;
+            blinkElapsed = 0.0;
+        } else if (blinkElapsed >= 500.0) {
+            hideFill = true;
+        }
+    }
+    if (!maxHealth) throw std::domain_error("HealthBar::update divides by a zero maximum health.");
+    fillLeft = fillWidth - fillWidth * health / maxHealth;
+}
+
+void RetailHudBar::updateArmor(std::optional<int32_t> contextArmor, bool drivingHudActive)
+{
+    if (contextArmor) {
+        fillLeft = fillWidth - fillWidth * *contextArmor / 200;
+        if (*contextArmor > 0 && !drivingHudActive) {
+            flags |= 1;
+            return;
+        }
+    }
+    flags &= ~1u;
+}
+
+void RetailHudBar::updateCar(int32_t vehicleHealth, int32_t vehicleMaxHealth)
+{
+    if (!vehicleMaxHealth) throw std::domain_error("CarBar::update divides by a zero vehicle maximum health.");
+    fillLeft = fillWidth - fillWidth * vehicleHealth / vehicleMaxHealth;
+}
+
+// ---------------------------------------------------------------- Ammo
+RetailHudAmmo::RetailHudAmmo(int32_t firstFrame) : RetailHudElement(firstFrame, false)
+{
+    for (int32_t digit = 1; digit <= 9; ++digit) {
+        clipDigits[size_t(digit)] = firstFrame + digit - 1;
+        reserveDigits[size_t(digit)] = firstFrame + 10 + digit;
+    }
+    clipDigits[0] = firstFrame + 9;
+    separatorFrame = firstFrame + 10;
+    reserveDigits[0] = firstFrame + 20;
+}
+
+namespace {
+// Ammo::drawNumber 0x325edd: sprintf("%i") into a five-byte buffer, painted right to left.
+void drawNumber(const RetailSprite& sprite, int32_t value, const std::array<int32_t, 10>& digits, int32_t& x,
+                int32_t y, int32_t spacing, RetailHudDrawList& out)
+{
+    // A negative count indexes the table with '-' and six or more digits overflow the retail
+    // buffer; neither is a reachable ammo count.
+    if (value < 0 || value > 99999) throw std::out_of_range("Ammo::drawNumber count outside 0..99999.");
+    const auto text = std::to_string(value);
+    for (auto it = text.rbegin(); it != text.rend(); ++it) {
+        const auto frame = digits[size_t(*it - '0')];
+        x -= spacing + retailSpriteFrameWidth(sprite, frame);
+        out.push_back(paint(frame, x, y));
+    }
+}
+}
+
+void RetailHudAmmo::draw2d(const RetailSprite& sprite, const std::optional<RetailHudWeaponAmmo>& weapon,
+                           RetailHudDrawList& out) const
+{
+    if (!weapon || !(flags & 1)) return;
+    RetailHudCommand reset;
+    reset.op = RetailHudCommand::Op::resetWorldTransform;
+    out.push_back(reset);
+    if (weapon->ammoType <= -1 || weapon->ammoType == 6) return;
+    int32_t x = 470;
+    drawNumber(sprite, weapon->reserve, reserveDigits, x, 55, -7, out);
+    x = x + 9 - retailSpriteFrameWidth(sprite, separatorFrame);
+    out.push_back(paint(separatorFrame, x, 55));
+    x -= 3;
+    drawNumber(sprite, weapon->clip, clipDigits, x, 55, -4, out);
+}
+
+// ---------------------------------------------------------------- TargetMarker
+void RetailTargetMarker::draw(const RetailSprite& sprite, RetailHudDrawList& out) const
+{
+    if (!enabled) return;
+    // irr::core::CMatrix4<float>::setRotationRadians(0, 0, angle) in double, stored as float.
+    const double cr = std::cos(0.0), sr = std::sin(0.0), cp = std::cos(0.0), sp = std::sin(0.0);
+    const double cy = std::cos(double(angle)), sy = std::sin(double(angle));
+    std::array<float, 16> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    m[0] = float(cp * cy);
+    m[1] = float(cp * sy);
+    m[2] = float(-sp);
+    const double srsp = sr * sp, crsp = cr * sp;
+    m[4] = float(srsp * cy - cr * sy);
+    m[5] = float(srsp * sy + cr * cy);
+    m[6] = float(sr * cp);
+    m[8] = float(crsp * cy + sr * sy);
+    m[9] = float(crsp * sy - sr * cy);
+    m[10] = float(cr * cp);
+    // Rotate (-x, -y, 0) by the matrix and add (x, y, 0): rotation about the marker position.
+    const float vx = float(-x), vy = float(-y), vz = 0.0f;
+    const float tx = vx * m[0] + vy * m[4] + vz * m[8];
+    const float ty = vx * m[1] + vy * m[5] + vz * m[9];
+    const float tz = vx * m[2] + vy * m[6] + vz * m[10];
+    m[12] = tx + float(x);
+    m[13] = ty + float(y);
+    m[14] = tz + 0.0f;
+    const bool identity = m == std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const auto place = [&](int32_t frame, int32_t offset) {
+        const auto& module = retailSpriteFirstModule(sprite, frame);
+        auto command = paint(frame, x + offset - (int16_t(module.width) >> 1), y + offset - (int16_t(module.height) >> 1));
+        command.transformed = !identity;
+        if (!identity) command.transform = m;
+        out.push_back(command);
+    };
+    place(targetFrame, 2);
+    place(markerFrame, 0);
+}
+
+// ---------------------------------------------------------------- AnimObject
+void RetailAnimObject::setAnim(int32_t id)
+{
+    if (id != animation || id + 1 <= 0) {
+        animation = id;
+        frame = 0.0f;
+        frameLimit = 0x00ffffff;
+    }
+}
+
+void RetailAnimObject::update(const RetailSprite& sprite)
+{
+    if (animation < 0) return;
+    const float duration = float(retailSpriteAnimationDuration(sprite, animation));
+    const float next = frameStep * speed + frame;
+    if (frameLimit) {
+        // PlayPolicy_Loop(0, duration, next)
+        const float span = duration - 0.0f;
+        if (next >= 0.0f) {
+            frame = std::fmod(next, span);
+        } else {
+            const float wrapped = std::fmod(next + span, span);
+            frame = wrapped + (wrapped >= 0.0f ? 0.0f : span);
+        }
+    } else {
+        frame = next; // PlayPolicy_Onetime
+    }
+    if (duration <= frame) frame = duration - 1.0f;
+    else if (frame < 0.0f) frame = 0.0f;
+}
+
+bool RetailAnimObject::isAnimOver(const RetailSprite& sprite) const
+{
+    const int32_t duration = retailSpriteAnimationDuration(sprite, animation);
+    if (duration > 1) {
+        const float end = float(duration);
+        const float next = speed * frameStep + frame;
+        if (speed < 0.0f && next <= 0.0f) return true;
+        if (speed > 0.0f) return next >= end;
+    }
+    return false;
+}
+
+void RetailAnimObject::draw(const RetailSprite& sprite, RetailHudDrawList& out) const
+{
+    if (animation < 0) return;
+    const auto step = retailSpriteAnimationFrameAt(sprite, animation, int32_t(frame));
+    const auto& entry = spriteAnimation(sprite, animation);
+    const auto& record = sprite.animationFrames.at(entry.first + size_t(step));
+    // ASprite::PaintAFrame 0x34a145: PaintFrame(record frame, x, y, flags ^ ((record[8] & 15) << 4)).
+    out.push_back(paint(record.frame, int32_t(x), int32_t(y), (record.parameters.back() & 15) << 4));
+}
+
+// ---------------------------------------------------------------- Message
+RetailHudMessage::RetailHudMessage(int32_t slot, int32_t message, int32_t fallback)
+    : messageAnimation(message), defaultAnimation(fallback), textSlot(slot)
+{
+    animation.setAnim(animationId);
+}
+
+void RetailHudMessage::setTimer(int32_t durationMs)
+{
+    if (durationMs == -1) {
+        untimed = true;
+    } else {
+        timer = durationMs;
+        untimed = false;
+    }
+}
+
+void RetailHudMessage::setAnim(int32_t id)
+{
+    animationId = id;
+    animation.setAnim(id);
+}
+
+void RetailHudMessage::clearMessage(bool clearAnimation)
+{
+    setAnim(clearAnimation ? -1 : defaultAnimation);
+    timedDisplay = false;
+}
+
+void RetailHudMessage::setMessage(int32_t id, int32_t durationMs, int32_t slot)
+{
+    if (timedDisplay && textId != id) {
+        textId = id;
+        setTimer(durationMs);
+        textSlot = slot;
+        clearMessage(false);
+        pendingMessage = true;
+    } else {
+        textId = id;
+        setTimer(durationMs);
+        textSlot = slot;
+        setAnim(textId != -1 ? messageAnimation : -1);
+    }
+}
+
+void RetailHudMessage::setMessage(std::string_view text, int32_t durationMs)
+{
+    if (text.size() >= 32) throw std::length_error("Message::setMessage copies into a 32-byte buffer.");
+    messageText = std::string(text);
+    textId = -2;
+    setTimer(durationMs);
+    if (timedDisplay) {
+        clearMessage(false);
+        pendingMessage = true;
+    } else if (textId != -1) {
+        setAnim(messageAnimation);
+    }
+}
+
+void RetailHudMessage::update(const RetailSprite& sprite, double elapsedMs, bool inCinematic,
+                              std::vector<RetailHudText>& texts)
+{
+    const auto setId = [&](int32_t id) { texts.push_back({textSlot, true, id, std::nullopt}); };
+    const auto setString = [&](std::optional<std::string> value) { texts.push_back({textSlot, false, -1, std::move(value)}); };
+    if (inCinematic) clearMessage(true);
+    if (timedDisplay) {
+        if (!untimed) {
+            timer = int32_t(double(timer) - elapsedMs);
+            if (timer <= 0) {
+                setAnim(defaultAnimation);
+                timedDisplay = false;
+            }
+        }
+    } else if (animationId == -1) {
+        setId(-1);
+    } else {
+        animation.update(sprite);
+        if (animationId == messageAnimation) {
+            if (animation.isAnimOver(sprite) || animationId == -2) {
+                if (textId == -2) setString(messageText);
+                else if (textId != -1) setId(textId);
+                timedDisplay = true;
+            }
+        } else if (defaultAnimation != 0) {
+            if (textId == -2) {
+                setString(std::nullopt);
+                textId = -1;
+            } else if (textId != -1) {
+                setId(-1);
+            }
+            if (animation.isAnimOver(sprite) || animationId == -3) setAnim(-1);
+            if (pendingMessage) {
+                pendingMessage = false;
+                setAnim(textId != -1 ? messageAnimation : -1);
+            }
+        }
+    }
+}
+
+void RetailHudMessage::draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const
+{
+    if (animationId != -1 && textId != -1) animation.draw(sprite, out);
+}
+
+bool RetailHudMessage::isDisplayed() const
+{
+    return (timedDisplay && !untimed && timer > 0) || animationId != -1;
+}
+
+// ---------------------------------------------------------------- CHudManager tables
+const std::array<RetailHudComponent, 39> retailHudComponents{{
+    {hudAnalogStick, "AnalogStick", {0, 1}, 2},
+    {hudWheel, "Wheel", {115}, 1},
+    {hudButton44, "VirtualButton", {105, 2, 1}, 3},
+    {hudButton48, "VirtualButton", {104, 0, 1}, 3},
+    {hudButton52, "VirtualButton", {106, 4, 1}, 3},
+    {hudButton56, "VirtualButton", {107, 5, 1}, 3},
+    {hudButton60, "VirtualButton", {175, 4, 1}, 3},
+    {hudButton64, "VirtualButton", {176, 5, 1}, 3},
+    {hudSlide80, "SlideControl", {100, 101, 1}, 3},
+    {hudSlide84, "SlideControl", {102, 103, 0}, 3},
+    {hudButton88, "VirtualButton", {98, 2, 1}, 3},
+    {hudButton92, "VirtualButton", {99, 0, 1}, 3},
+    {hudButton96, "VirtualButton", {174, 2, 1}, 3},
+    {hudButton100, "VirtualButton", {173, 0, 1}, 3},
+    {hudEnterShop, "VirtualButton", {111, 3, 1}, 3},
+    {hudEnterCar, "VirtualButton", {2, 2, 1}, 3},
+    {hudAttack, "VirtualButton", {3, 0, 1}, 3},
+    {hudWeaponSelectorExtra, "AnimatedButton", {0, 6}, 2},
+    {hudRadioButton, "AnimatedButton", {42, 11}, 2},
+    {hudRetroEffect, "RetroEffect", {}, 0},
+    {hudMinimap, "MiniMap", {5, 6, 7, 22}, 4},
+    {hudHealth, "HealthBar", {23, 24, 25}, 3},
+    {hudArmor, "ArmorBar", {26, 27, 28}, 3},
+    {hudCarBar, "CarBar", {112, 113, 114}, 3},
+    {hudSpyGauge, "SpyGauge", {140, 141, 143, 109, 177}, 5},
+    {hudAmmo, "Ammo", {38}, 1},
+    {hudCash, "Cash", {87, 86, 97, 172, -1}, 5},
+    {hudWanted, "WantedMeter", {1}, 1},
+    {hudRadioToggle, "ToggleButton", {145, 147}, 2},
+    {hudRadio, "Radio", {144, 26, 32, 37, 146, 31}, 6},
+    {hudWeaponSelector, "AnimatedButton", {15, -1}, 2},
+    {hudHitWarning, "HitWarning", {116}, 1},
+    {hudSniperSight, "HudElement", {130, 0}, 2},
+    {hudButton120, "VirtualButton", {133, 10, 1}, 3},
+    {hudButton124, "VirtualButton", {132, 0, 1}, 3},
+    {hudBackground, "Background", {131}, 1},
+    {hudMessage, "Message", {9, 12, 14}, 3},
+    {hudMessage176, "Message", {10, -2, -3}, 3},
+    {hudReward, "Reward", {13}, 1},
+}};
+
+const std::array<uint16_t, 28> retailHudResetElements{
+    hudMinimap, hudRetroEffect, hudSniperSight, hudBackground, hudAnalogStick, hudWheel, hudButton44, hudButton48,
+    hudButton52, hudButton56, hudButton60, hudButton64, hudSlide80, hudSlide84, hudButton88, hudButton92,
+    hudButton96, hudButton100, hudEnterCar, hudEnterShop, hudAttack, hudWeaponSelectorExtra, hudRadioToggle,
+    hudRadio, hudWeaponSelector, hudButton120, hudButton124, hudRadioButton};
+
+const std::array<uint16_t, 39> retailHudDrawables = [] {
+    std::array<uint16_t, 39> order{};
+    std::copy(retailHudResetElements.begin(), retailHudResetElements.end(), order.begin());
+    const std::array<uint16_t, 11> tail{hudHealth, hudArmor, hudCarBar, hudAmmo, hudCash, hudWanted, hudSpyGauge,
+                                        hudHitWarning, hudMessage, hudMessage176, hudReward};
+    std::copy(tail.begin(), tail.end(), order.begin() + retailHudResetElements.size());
+    return order;
+}();
+
+const std::array<uint16_t, 16> retailHudUpdatables{
+    hudMinimap, hudHealth, hudArmor, hudCarBar, hudAmmo, hudCash, hudWanted, hudSpyGauge, hudHitWarning,
+    hudButton120, hudButton124, hudBackground, hudRadioButton, hudMessage, hudMessage176, hudReward};
+
+const char* retailHudSpritePath(int32_t windowWidth)
+{
+    return windowWidth > 800 ? "./huds.bsprite" : "./huds_2.bsprite";
+}
+
+const RetailHudComponent& retailHudComponent(uint16_t slot)
+{
+    for (const auto& component : retailHudComponents)
+        if (component.slot == slot) return component;
+    throw std::out_of_range("Not a CHudManager component slot.");
+}
+
+// ---------------------------------------------------------------- CWalkingHud / CDrivingHud
+std::vector<uint16_t> retailWalkingHudShow(uint32_t flags)
+{
+    std::vector<uint16_t> shown;
+    const auto when = [&](unsigned bit, std::initializer_list<uint16_t> slots) {
+        if (flags & (1u << bit)) shown.insert(shown.end(), slots);
+    };
+    when(0, {hudAnalogStick});
+    when(5, {hudEnterCar});
+    when(26, {hudEnterShop});
+    when(6, {hudAttack});
+    when(7, {hudMinimap});
+    when(12, {hudHealth});
+    when(29, {hudArmor});
+    when(27, {hudCarBar});
+    when(13, {hudAmmo});
+    when(15, {hudCash});
+    when(14, {hudWanted});
+    when(8, {hudWeaponSelector, hudWeaponSelectorExtra});
+    when(25, {hudSpyGauge});
+    when(28, {hudHitWarning});
+    return shown;
+}
+
+std::vector<uint16_t> retailWalkingHudHide()
+{
+    return {hudAnalogStick, hudEnterCar, hudEnterShop, hudAttack, hudMinimap, hudHealth, hudArmor, hudCarBar,
+            hudAmmo, hudCash, hudWanted, hudWeaponSelector, hudWeaponSelectorExtra, hudSpyGauge, hudHitWarning};
+}
+
+RetailDrivingHudVisibility retailDrivingHudShow(uint32_t flags, std::optional<int32_t> vehicleMetatype)
+{
+    RetailDrivingHudVisibility result;
+    auto& shown = result.components;
+    const auto when = [&](unsigned bit, std::initializer_list<uint16_t> slots) {
+        if (flags & (1u << bit)) shown.insert(shown.end(), slots);
+    };
+    when(0, {hudAnalogStick});
+    when(1, {hudWheel});
+    when(2, {hudButton52, hudButton56});
+    when(3, {hudButton60, hudButton64});
+    when(16, {hudButton44});
+    when(17, {hudButton48});
+    when(22, {hudButton96, hudButton100});
+    when(20, {hudSlide80});
+    when(21, {hudSlide84});
+    when(18, {hudButton88});
+    when(19, {hudButton92});
+    when(7, {hudMinimap});
+    when(8, {hudWeaponSelector, hudWeaponSelectorExtra});
+    when(14, {hudWanted});
+    when(12, {hudHealth});
+    when(29, {hudArmor});
+    when(27, {hudCarBar});
+    when(13, {hudAmmo});
+    when(15, {hudCash});
+    when(24, {hudRadioToggle, hudRadio});
+    when(25, {hudSpyGauge});
+    when(28, {hudHitWarning});
+    if (flags & (1u << 4)) {
+        result.queriesVehicle = vehicleMetatype.has_value();
+        if (vehicleMetatype && (*vehicleMetatype == 39 || *vehicleMetatype == 153 || *vehicleMetatype == 5))
+            shown.push_back(hudRadioButton);
+    }
+    result.accelerometer = flags & (1u << 23);
+    return result;
+}
+
+RetailDrivingHudVisibility retailDrivingHudHide(uint32_t flags)
+{
+    RetailDrivingHudVisibility result;
+    result.components = {hudAnalogStick, hudButton44, hudButton48, hudWheel, hudButton52, hudButton60, hudButton64,
+                         hudButton56, hudSlide80, hudSlide84, hudButton88, hudButton92, hudButton96, hudButton100,
+                         hudMinimap, hudWeaponSelector, hudWeaponSelectorExtra, hudWanted, hudHealth, hudArmor,
+                         hudCarBar, hudAmmo, hudCash, hudRadioToggle, hudRadio, hudSpyGauge, hudHitWarning,
+                         hudRadioButton};
+    result.accelerometer = flags & (1u << 23);
+    return result;
+}
+
+// ---------------------------------------------------------------- CHudManager::update
+uint32_t retailHudRadioFlags(bool radioToggled, uint32_t radioFlags)
+{
+    return radioToggled ? radioFlags & ~1u : radioFlags | 1u;
+}
+
+RetailDrivingMenuFlags retailDrivingHudMenuFlags(uint32_t flags, int32_t menuDepth, bool blockingTutorialCurrent)
+{
+    const uint32_t old = flags;
+    if (menuDepth == 0) flags |= 0x1000000u | 16u;
+    else if (!blockingTutorialCurrent) flags &= ~(0x1000000u | 16u);
+    return {flags, ((old >> 24) & 1u) != ((flags >> 24) & 1u)};
+}
+
+void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, RetailHudTouchScreen& screen,
+                           RetailHudTouchReceiver* defaultReceiver, double elapsedMs)
+{
+    std::vector<int32_t> used;
+    for (auto* element : elements) {
+        const auto touch = screen.touchInitiatedIn(element->touchRegion);
+        if (touch != -1) {
+            if (element->isVisible()) {
+                element->blink(false, false);
+                element->processTouch(touch);
+                used.push_back(touch);
+            }
+        } else if (element->isUsed()) {
+            element->blink(false, false);
+            element->processTouchRelease();
+        }
+        if (element->isVisible() && element->isBlinking()) element->updateBlinkTimer(int32_t(elapsedMs));
+        element->wasInRegionLastFrame = screen.touchIn(element->touchRegion) != -1;
+    }
+    std::sort(used.begin(), used.end());
+    const auto ids = screen.touchIds();
+    if (!defaultReceiver) return;
+    if (used.size() < ids.size()) {
+        // The first touch, in list order, that differs from the sorted used list position by position.
+        for (size_t i = 0; i < ids.size(); ++i) {
+            if (i >= used.size() || ids[i] != used[i]) {
+                defaultReceiver->processTouch(ids[i]);
+                break;
+            }
+        }
+    } else if (defaultReceiver->isUsed()) {
+        defaultReceiver->processTouchRelease();
+    }
+}
+
+// ---------------------------------------------------------------- composite HUD
+RetailHud::RetailHud(const RetailSprite& spriteTables)
+    : health(spriteTables, 23, 24, 25), armor(spriteTables, 26, 27, 28), carBar(spriteTables, 112, 113, 114),
+      ammo(38), message172(9, 12, 14), message176(10, -2, -3), sprite(&spriteTables)
+{
+    for (const auto& component : retailHudComponents) {
+        if (std::string_view(component.className) == "VirtualButton")
+            buttons[component.slot / 4] = retailHudVirtualButton(spriteTables, component.args[0], component.args[2] != 0);
+        else if (std::string_view(component.className) == "HudElement")
+            buttons[component.slot / 4] = RetailHudElement(component.args[0], component.args[1] != 0);
+    }
+}
+
+void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
+{
+    for (const auto slot : slots) {
+        RetailHudElement* element = nullptr;
+        if (slot == hudHealth) element = &health;
+        else if (slot == hudArmor) element = &armor;
+        else if (slot == hudCarBar) element = &carBar;
+        else if (slot == hudAmmo) element = &ammo;
+        else if (buttons[slot / 4]) element = &*buttons[slot / 4];
+        if (visible) {
+            // ArmorBar::show 0x327231 is empty; Radio::show is unported, so its state is not tracked.
+            if (slot == hudArmor) continue;
+            if (element) element->show();
+            else if (slot != hudRadio) externalVisible[slot / 4] = true;
+        } else {
+            if (element) element->hide();
+            else externalVisible[slot / 4] = false;
+        }
+    }
+}
+
+void RetailHud::showActive(std::optional<int32_t> vehicleMetatype)
+{
+    active->visible = true;
+    if (active == &walkingHud) setVisible(retailWalkingHudShow(active->flags), true);
+    else setVisible(retailDrivingHudShow(active->flags, vehicleMetatype).components, true);
+}
+
+void RetailHud::hideActive()
+{
+    active->visible = false;
+    setVisible(active == &walkingHud ? retailWalkingHudHide() : retailDrivingHudHide(active->flags).components, false);
+}
+
+void RetailHud::show(std::optional<int32_t> vehicleMetatype) { showActive(vehicleMetatype); }
+
+void RetailHud::hide()
+{
+    for (const auto slot : retailHudResetElements)
+        if (buttons[slot / 4]) buttons[slot / 4]->reset();
+    hideActive();
+}
+
+void RetailHud::walking(std::optional<int32_t> vehicleMetatype)
+{
+    const bool wasVisible = active->visible;
+    hideActive();
+    active = &walkingHud;
+    if (wasVisible) showActive(vehicleMetatype);
+}
+
+void RetailHud::driving(std::optional<int32_t> vehicleMetatype)
+{
+    const bool wasVisible = active->visible;
+    hideActive();
+    active = &drivingHud;
+    if (wasVisible) showActive(vehicleMetatype);
+}
+
+bool RetailHud::componentVisible(uint16_t slot) const
+{
+    if (slot == hudHealth) return health.isVisible();
+    if (slot == hudArmor) return armor.isVisible();
+    if (slot == hudCarBar) return carBar.isVisible();
+    if (slot == hudAmmo) return ammo.isVisible();
+    if (slot == hudMessage) return message172.isDisplayed();
+    if (slot == hudMessage176) return message176.isDisplayed();
+    if (slot / 4 < buttons.size() && buttons[slot / 4]) return buttons[slot / 4]->isVisible();
+    return slot / 4 < externalVisible.size() && externalVisible[slot / 4];
+}
+
+void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
+{
+    if (frame.playerPresent) health.updateHealth(frame.health, frame.maxHealth, frame.elapsedMs);
+    armor.updateArmor(frame.playerPresent ? frame.contextArmor : std::nullopt, drivingActive());
+    if (frame.playerPresent && frame.inVehicle) carBar.updateCar(frame.vehicleHealth, frame.vehicleMaxHealth);
+    message172.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
+    message176.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
+}
+
+RetailHudDrawList RetailHud::draw(const Frame& frame) const
+{
+    RetailHudDrawList out;
+    for (const auto slot : retailHudDrawables) {
+        if (slot == hudHealth) health.drawBar(out);
+        else if (slot == hudArmor) armor.drawBar(out);
+        else if (slot == hudCarBar) carBar.drawCarBar(frame.playerPresent, frame.inVehicle, out);
+        else if (slot == hudAmmo) ammo.draw2d(*sprite, frame.weapon, out);
+        else if (slot == hudMessage) message172.draw2d(*sprite, out);
+        else if (slot == hudMessage176) message176.draw2d(*sprite, out);
+        else if (buttons[slot / 4]) buttons[slot / 4]->draw2d(out);
+        else {
+            RetailHudCommand external;
+            external.op = RetailHudCommand::Op::external;
+            external.component = slot;
+            out.push_back(external);
+        }
+    }
+    return out;
+}
