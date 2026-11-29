@@ -1,0 +1,348 @@
+#pragma once
+
+// OG-130: original in-game menu logic of libsanangeles.so. See MENUS.md.
+//   RenderFX (menufx.cpp, the Gameloft layer between the game and GameSWF):
+//     Load 0x3edde5, Update 0x3f0041, UpdateCursor 0x3ef511, UpdateInput 0x3efced, SetFocus 0x3ef201,
+//     ResetFocus 0x3ef365, SendEvent 0x3ef139, GotoFrame 0x3ec219, PlayAnim 0x3ec261,
+//     SetEnabled 0x3ec271, CanHandleMouseEvent 0x3eca0d, GetLocalPosition 0x3eccd9.
+//   MenuManager (MenuManager.cpp): update 0x2e4e7d, updateWidgetVisibility 0x2e49ad, getTextId 0x2e3f31,
+//     getText 0x2e3f49, setText 0x2e51fd / 0x2e564d, setMenuFXText 0x2e45c5, getDepth 0x2e465d,
+//     push 0x2e64bd, pop 0x2e6371, popTo 0x2e6419, popAll 0x2e6461, switchTo 0x2e62cd,
+//     initMap 0x2e7165, updateMap 0x2e6fe1, _positionMapOnPoint 0x2e6731, _scrollMap 0x2e6865,
+//     _zoomMap 0x2e6db1, updateMarkers 0x2e6949, Map::getScaledSize 0x2e6565.
+//   Shop (Shop.cpp): trigger 0x305e29, Update 0x305f5d.
+// Everything the original reaches through another subsystem (GameSWF, the touch screen, the player,
+// StringManager, sound, state machine) is a host call, so the same logic runs over the pinned GameSWF
+// fork in production and over recorded endpoints in tests/retail_menu.cpp.
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+class RetailMenuError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// ---------------------------------------------------------------- RenderFX
+
+struct RetailFxObject;                 // a gameswf::character (opaque to this layer)
+using RetailFxRef = RetailFxObject*;
+
+// gameswf::matrix m_[2][3], row-major: sx, shx, tx, shy, sy, ty.
+using RetailFxMatrix = std::array<float, 6>;
+
+// RenderFX::Cursor (16 bytes): x, y, rotation, pressed.
+struct RetailFxCursor {
+    float x = 0, y = 0, rotation = 0;
+    int32_t pressed = 0;
+};
+bool operator==(const RetailFxCursor& a, const RetailFxCursor& b);  // floats compare bitwise
+
+// RenderFX::Event as SendEvent dispatches it. Types: 0 focus in, 1 focus out, 2 clicked, 3 key,
+// 4 press, 5 drag, 6 release, 7 release outside, 8 roll over, 9 roll out.
+struct RetailFxEvent {
+    RetailFxRef character = nullptr;
+    std::string name;                  // the character's tu_string name
+    int32_t type = 0;
+    float x = 0, y = 0, z = 0;
+    int32_t pressed = 0, keys = 0, controller = 0;
+    bool handled = false;
+};
+
+// RenderFX::Controller (0x28 bytes at RenderFX +0x24 + 0x28 * index).
+struct RetailFxController {
+    RetailFxCursor last;               // +0x00 previous cursor
+    RetailFxRef focus = nullptr;       // +0x10
+    RetailFxRef hover = nullptr;       // +0x14
+    RetailFxRef cursorSprite = nullptr;// +0x18
+    RetailFxRef pressed = nullptr;     // +0x1c (released button waiting for its animation)
+    RetailFxRef drag = nullptr;        // +0x20
+    bool enabled = false;              // +0x24
+};
+
+// Root geometry UpdateCursor reads: root +0x24/+0x28 viewport origin, +0x2c/+0x30 viewport size,
+// movie definition +0xb4/+0xb8/+0xbc/+0xc0 frame rectangle (twips).
+struct RetailFxGeometry {
+    int32_t viewportX = 0, viewportY = 0, viewportWidth = 0, viewportHeight = 0;
+    float frameXMin = 0, frameXMax = 0, frameYMin = 0, frameYMax = 0;
+};
+
+class RetailRenderFXHost {
+public:
+    virtual ~RetailRenderFXHost() = default;
+    // gameswf
+    virtual int32_t orientation() = 0;                                    // render_handler vt+0xa4
+    virtual RetailFxGeometry geometry() = 0;
+    virtual RetailFxRef rootMovie() = 0;                                  // root +0x10
+    virtual void notifyMouseState(int32_t x, int32_t y, int32_t buttons) = 0;
+    virtual RetailFxRef topmostEntity(RetailFxRef target, float x, float y) = 0; // character vt+0x60
+    virtual RetailFxMatrix worldMatrix(RetailFxRef character) = 0;
+    virtual bool isSprite(RetailFxRef character) = 0;                     // is(2)
+    virtual bool gotoLabeledFrame(RetailFxRef character, const char* label) = 0; // vt+0x90
+    virtual void gotoFrame(RetailFxRef character, int32_t frame) = 0;    // vt+0x13c
+    virtual void setPlayState(RetailFxRef character, int32_t state) = 0;  // vt+0x88, 0 play 1 stop
+    virtual int32_t playState(RetailFxRef character) = 0;                 // vt+0x8c
+    virtual bool spriteEnabled(RetailFxRef sprite) = 0;                   // sprite +0x2a4
+    virtual void setSpriteEnabled(RetailFxRef sprite, bool enabled) = 0;
+    virtual bool characterMouseFlag(RetailFxRef character) = 0;           // character +0x133
+    virtual std::string name(RetailFxRef character) = 0;                  // +0x88 tu_string
+    virtual void setCursorMatrix(RetailFxRef sprite, const RetailFxMatrix& matrix) = 0; // +0xe0, +0xf8
+    virtual std::vector<RetailFxRef> findCharacters(RetailFxRef root, const char* pattern, int32_t depth) = 0;
+    virtual void invokeASCallback(RetailFxRef character, const char* callback) = 0;
+    virtual void advance(float seconds, bool paused) = 0;                 // root::advance
+    // RenderFX::EventListener (RenderFX +0xc8)
+    virtual void onEvent(RetailFxEvent& event) = 0;                       // vt+0x0
+    virtual bool canHandleEvent(RetailFxEvent& event) = 0;                // vt+0x8
+};
+
+// RenderFX::SetInputBehavior flags (+0xc4): 1 keep focus outside, 4 hit-test the root movie,
+// 8 focus only on press, 0x10 hold input while a release animation plays.
+class RetailRenderFX {
+public:
+    explicit RetailRenderFX(RetailRenderFXHost& host) : host(host) {}
+
+    // Load 0x3edde5's work directory: the path up to and including the last '/' or '\'.
+    static std::optional<std::string> loadWorkdir(const std::string& path);
+
+    void update(int32_t milliseconds, bool paused);          // 0x3f0041
+    void updateCursor(const RetailFxCursor& cursor, int32_t index); // 0x3ef511
+    void updateInput(int32_t keys, int32_t index);           // 0x3efced
+    void setFocus(RetailFxRef character, int32_t index);     // 0x3ef201
+    void resetFocus(int32_t index) { setFocus(nullptr, index); } // 0x3ef365
+    void sendEvent(RetailFxEvent& event);                    // 0x3ef139
+    bool gotoFrame(RetailFxRef character, const char* label, bool play); // 0x3ec219
+    bool playAnim(RetailFxRef character, const char* label) { return gotoFrame(character, label, true); }
+    void setEnabled(RetailFxRef character, bool enabled);    // 0x3ec271
+    bool canHandleMouseEvent(RetailFxRef character);         // 0x3eca0d
+    std::array<float, 2> localPosition(RetailFxRef character, float x, float y); // 0x3eccd9
+
+    std::array<RetailFxController, 4> controllers{};
+    RetailFxRef context = nullptr;                           // +0x20 (SetContext)
+    int32_t inputBehavior = 0;                               // +0xc4
+    bool listenerPresent = true;                             // +0xc8 != nullptr
+
+private:
+    RetailRenderFXHost& host;
+    RetailFxEvent characterEvent(RetailFxRef character, int32_t type, int32_t index);
+};
+
+// gameswf::matrix arithmetic RenderFX applies (set_inverse, transform, concatenate_translation,
+// set_scale_rotation), in the operation order of the retail GameSWF build.
+RetailFxMatrix retailFxInverse(const RetailFxMatrix& m);
+std::array<float, 2> retailFxTransform(const RetailFxMatrix& m, float x, float y);
+RetailFxMatrix retailFxCursorMatrix(float x, float y, float rotation);
+
+// ---------------------------------------------------------------- MenuManager
+
+// MenuManager::eText (17 slots): 0 txtCarName ... 9 txtMissionObjective (the HUD Message text) ... 16 txtWarning.
+inline constexpr int32_t retailMenuTextSlots = 17;
+extern const std::array<const char*, retailMenuTextSlots> retailMenuTextFields; // "Texts.txt..." paths
+
+struct RetailMenuZone { float left, top, right, bottom; };
+// MenuManager::s_cheatActivationZones (static initializer 0x2e6c59) and s_cheatActivationSequence 0x419230.
+extern const std::array<RetailMenuZone, 2> retailMenuCheatZones;
+extern const std::array<int32_t, 8> retailMenuCheatSequence;
+
+// TouchScreen vt+0x40 (x, y: current position) and vt+0x44 (originX, originY) of one touch id.
+struct RetailMenuTouch { int32_t id; int16_t x, y, originX, originY; };
+
+class RetailMenuHost {
+public:
+    virtual ~RetailMenuHost() = default;
+    virtual int32_t depth() = 0;                                // MenuFX +0xe4
+    virtual double timeStamp() = 0;                             // StateMachine::getTimeStamp
+    virtual std::vector<int32_t> touches() = 0;                 // TouchScreen vt+0x54 (ids)
+    virtual RetailMenuTouch touch(int32_t id) = 0;              // TouchScreen vt+0x40
+    virtual bool touchInZone(const RetailMenuZone& zone) = 0;   // TouchScreen vt+0x34
+    virtual void clearTouches() = 0;                            // TouchScreenBase::clear
+    virtual void updateCursor(const RetailFxCursor& cursor, int32_t index) = 0; // RenderFX::UpdateCursor
+    virtual void updateMenuFX(int32_t milliseconds) = 0;        // MenuFX vt+0x10 (Update(int, false))
+    virtual int32_t widgetCount() = 0;                          // +0x1a8
+    virtual bool widgetPresent(int32_t index) = 0;              // widgets[index] != nullptr
+    virtual bool widgetVisible(int32_t index) = 0;              // MenuWidget::IsVisible (+0x10)
+    virtual bool widgetCharacterVisible(int32_t index) = 0;     // character vt+0x148
+    virtual int32_t widgetCharacterPlayState(int32_t index) = 0;// character vt+0x8c
+    virtual void hideWidgetCharacter(int32_t index) = 0;        // character vt+0x144(false)
+    virtual bool tutorialCursorPressed(int32_t index) = 0;      // Widgets::Tutorial +0x20
+    virtual int32_t optionSettingsDepth() = 0;                  // getState(...)->GetDepth()
+    virtual void refreshOptionSettings() = 0;                   // Menus::OptionGameSettings::Refresh
+    virtual void playSound(int32_t id) = 0;                     // SoundManager::playEx(id, 0, 0, 1.0, 0, 1, 1.0, 0)
+    // MenuFX state stack
+    virtual void pushState(const char* name) = 0;               // MenuFX vt+0x24
+    virtual void switchState(const char* name) = 0;             // MenuFX vt+0x28
+    virtual void popState() = 0;                                // MenuFX vt+0x2c
+    virtual std::string currentStateName() = 0;                 // GetCurrentState()+8
+    virtual void refreshCurrentState() = 0;                     // GetCurrentState() vt+0x30
+    // texts
+    virtual RetailFxRef findText(const char* path) = 0;        // RenderFX::Find
+    virtual bool textVisible(RetailFxRef field) = 0;            // vt+0x148
+    virtual void setTextVisible(RetailFxRef field, bool visible) = 0; // vt+0x144
+    virtual void setMenuText(RetailFxRef field, const char* text, bool html) = 0; // RenderFX::SetText
+    virtual std::optional<int32_t> textHeight(RetailFxRef field) = 0; // get_member("textHeight")
+    virtual std::optional<int32_t> textY(RetailFxRef field) = 0;      // get_member("_y")
+    virtual void setTextY(RetailFxRef field, double y) = 0;           // set_member("_y")
+    virtual int32_t screenHeight() = 0;                          // Application::GetScreenDimensions
+    virtual const char* string(int32_t id) = 0;                  // StringManager::getString
+};
+
+class RetailMenuManager {
+public:
+    explicit RetailMenuManager(RetailMenuHost& host);
+
+    void update();                                     // 0x2e4e7d
+    bool updateWidgetVisibility();                     // 0x2e49ad: true when no widget is visible
+    int32_t getTextId(int32_t slot) const;             // 0x2e3f31
+    const char* getText(int32_t slot) const;           // 0x2e3f49
+    bool setText(int32_t slot, const char* text, int32_t* height); // 0x2e51fd
+    bool setText(int32_t slot, int32_t id, int32_t* height);       // 0x2e564d
+    void setMenuFXText(RetailFxRef field, const char* text, bool html, bool shrink); // 0x2e45c5
+    void push(const char* name, bool silent);          // 0x2e64bd
+    void pop(bool silent);                             // 0x2e6371
+    void popTo(const char* name, bool inclusive, bool silent); // 0x2e6419
+    void popAll(bool silent);                          // 0x2e6461
+    void switchTo(const char* name, bool silent);      // 0x2e62cd
+    void consumeCursor() { ++consumedCursorCount; }    // 0x2e3f21
+
+    // state, by original offset
+    int32_t mapView = 0;                               // +0x44 (depth of the "Map" state, isInGameMenu)
+    int32_t repairCost = 0;                            // +0x50
+    std::array<RetailFxCursor, 4> cursors{};           // +0x68
+    std::array<int32_t, 4> cursorIds{-1, -1, -1, -1};  // +0xa8
+    int32_t cursorCount = 0;                           // +0xb8
+    int32_t menuTimeMs = 0;                            // +0xc0
+    bool allWidgetsHidden = false;                     // +0xc4 (widgetVisibility)
+    std::array<int32_t, retailMenuTextSlots> textIds{};         // +0xc8
+    std::array<const char*, retailMenuTextSlots> texts{};       // +0x10c
+    std::array<RetailFxRef, retailMenuTextSlots> textFields{};  // +0x150
+    int32_t visibleTextCount = 0;                      // +0x194
+    bool asianFont = false;                            // +0x198
+    bool cheatsUnlocked = false;                       // +0x19a
+    bool cheatsUnlockAllowed = false;                  // +0x19b
+    int32_t consumedCursorCount = 0;                   // +0x19c
+    int32_t dialogBottom = -1;                         // +0x1a0 (-1 until read from txtCutsceneDialog)
+    int32_t cheatSequenceIndex = 0;                    // s_currentSequenceId
+    std::string htmlBuffer;                            // setMenuFXText's static buffer
+
+private:
+    RetailMenuHost& host;
+};
+
+// ---------------------------------------------------------------- pause map
+
+// Map (Map.cpp singleton) fields the menu map code reads and writes.
+struct RetailMapState {
+    int32_t textureWidth = 0, textureHeight = 0;       // +0x0 texture vt+0xc getSize
+    float rotation = 0;                                // +0x4
+    float scale = 1;                                   // +0x8
+    float offsetX = 0, offsetY = 0;                    // +0xc, +0x10
+    int32_t viewX = 0, viewY = 0;                      // +0x14, +0x18
+    std::array<int32_t, 4> source{};                   // +0x1c..+0x28 left, top, right, bottom
+    float worldMinX = 0, worldMinY = 0, worldMaxX = 0, worldMaxY = 0; // +0x2c..+0x38
+};
+
+// MenuManager's map fields (+0x4..+0x40).
+struct RetailMenuMap {
+    int32_t viewWidth = 0, viewHeight = 0;             // +0x4, +0x8
+    int32_t left = 0, top = 0, right = 0, bottom = 0;  // +0xc..+0x18
+    int32_t screenOffset = 0;                          // +0x1c
+    float zoom = 0, maxZoom = 0, minZoom = 0;          // +0x20, +0x24, +0x28
+    int32_t lastX = 0, lastY = 0;                      // +0x30, +0x34
+    int32_t pinch = 0;                                 // +0x38
+    int32_t mode = 0;                                  // +0x3c (getMapMode: touches last update)
+    float zoomSpeed = 0;                               // +0x40
+};
+
+struct RetailMapMarker {                               // TargetMarker
+    float heading = 0;                                 // +0xc
+    int32_t x = 0, y = 0;                              // +0x10, +0x14
+    bool visible = false;                              // +0x18
+};
+
+struct RetailMapVector { float x, y, z; };
+
+class RetailMenuMapHost {
+public:
+    virtual ~RetailMenuMapHost() = default;
+    virtual void screenDimensions(int32_t& width, int32_t& height) = 0;
+    virtual RetailMapVector playerPosition() = 0;      // player +4 vt+0x30
+    virtual RetailMapVector playerDirection() = 0;     // player +4 vt+0x3c
+    virtual bool playerInVehicle() = 0;                // player vt+0x1c != nullptr
+    virtual RetailMapVector vehiclePosition() = 0;
+    virtual RetailMapVector vehicleDirection() = 0;
+    virtual std::vector<RetailMenuTouch> touches() = 0;// TouchScreen vt+0x54 / vt+0x44
+    virtual std::vector<std::pair<int32_t, bool>> trackedObjects() = 0; // MiniMap +0x3c list: AnimObject, +0x10
+    virtual void updateTrackedFrame(int32_t object) = 0; // AnimObject::UpdateFrame
+};
+
+// Map::getScaledSize 0x2e6565.
+std::array<int32_t, 2> retailMapScaledSize(const RetailMapState& map);
+
+class RetailMenuMapView {
+public:
+    RetailMenuMapView(RetailMenuMapHost& host, RetailMapState& map, RetailMapMarker& marker)
+        : host(host), map(map), marker(marker) {}
+    void initMap();                                    // 0x2e7165
+    void updateMap();                                  // 0x2e6fe1
+    void updateMarkers();                              // 0x2e6949
+    void positionMapOnPoint(float x, float y);         // 0x2e6731
+
+    RetailMenuMap view;
+
+private:
+    struct TouchPoint { int16_t x, y; };
+    void scrollMap(const TouchPoint& first);                       // 0x2e6865
+    void zoomMap(const TouchPoint& first, const TouchPoint& last); // 0x2e6db1
+    void publishSource();
+    RetailMenuMapHost& host;
+    RetailMapState& map;
+    RetailMapMarker& marker;
+};
+
+// ---------------------------------------------------------------- Shop
+
+// Shop object state (Checkpoint subclass, 0x6c bytes).
+struct RetailShop {
+    uint32_t flags = 0;                // LevelObject +4: bit 1 active
+    int32_t radius = 0;                // +0x54 (CheckpointShop +0x58)
+    int32_t id = 0;                    // +0x64 (s_numShopRental / s_numShopWeapon)
+    bool triggered = false;            // +0x68
+};
+
+class RetailShopHost {
+public:
+    virtual ~RetailShopHost() = default;
+    virtual void checkpointUpdate(int32_t elapsed) = 0;         // Checkpoint::Update 0x2f76f1
+    virtual int32_t metatype() = 0;                             // LevelObject::GetMetatype
+    virtual RetailMapVector shopPosition() = 0;                 // vt+0x30
+    virtual bool playerClosestShopIsThis() = 0;                 // PlayerTest +0x140 == this
+    virtual RetailMapVector playerPosition() = 0;               // player +4 vt+0x30
+    virtual void setClosestShop() = 0;                          // PlayerTest::setClosestShop(this)
+    virtual uint32_t playerFlags() = 0;                         // PlayerTest +0xf0
+    virtual bool playerDriving() = 0;                           // player +4 vt+0xbc
+    virtual bool playerHasVehicle() = 0;                        // player vt+0x1c
+    virtual RetailMapVector vehiclePosition() = 0;
+    virtual int32_t vehicleHealth() = 0;                        // vehicle vt+0x50
+    virtual int32_t vehicleMaxHealth() = 0;                     // vehicle vt+0x4c
+    virtual int32_t vehicleRepairPrice() = 0;                   // vehicle +0xc0
+    virtual bool richAsCroesus() = 0;                           // PlayerTest::isRichAsCroesus
+    virtual int32_t playerCash() = 0;                           // PlayerTest +0x1a4
+    virtual void setRepairCost(int32_t cost) = 0;               // MenuManager::setRepairCost
+    virtual void pushCarRentalMenu() = 0;                       // pushState<GSCarRentalMenu>
+    virtual void pushWeaponShopMenu() = 0;                      // pushState<GSWeaponShopMenu>
+    virtual void pushCarRepairMenu() = 0;                       // pushState<GSCarRepairMenu>
+    virtual void recordShopCarRental(int32_t id) = 0;           // AchievementManager
+    virtual void recordShopWeapon(int32_t id) = 0;
+    virtual void scriptMessage(int32_t id) = 0;                 // ScriptManager::message
+};
+
+inline constexpr int32_t retailShopCarRentalMetatype = 0x1f;
+inline constexpr int32_t retailShopCarRepairMetatype = 0x20;
+inline constexpr int32_t retailShopWeaponMetatype = 0x21;
+
+void retailShopTrigger(RetailShop& shop, RetailShopHost& host, bool triggered); // 0x305e29
+void retailShopUpdate(RetailShop& shop, RetailShopHost& host, int32_t elapsed); // 0x305f5d

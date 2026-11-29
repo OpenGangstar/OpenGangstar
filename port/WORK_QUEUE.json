@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-130",
+      "assignment": "OG-131",
       "status": "IN_PROGRESS",
-      "baseline": "6fec4bb"
+      "baseline": "5108e02"
     }
   ],
   "unavailable_worker": null,
@@ -5483,13 +5483,19 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "6fec4bb",
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-130/OG-130-full.patch (regenerated --full-index from worker worktree; base 6fec4bb)",
+        "review": "Orchestrator 2026-11-30: original patch lacked 3-way blobs, regenerated; CMake conflict resolved (137/137); root Release+Debug 95/95, 0 warnings/errors; smoke exit0, production unchanged. Fixtures numeric plus synthetic strings only.",
+        "evidence": "243 steps / 661 endpoint events bit-exact vs unicorn (Shop 30, MenuManager update 30, Texts 20, stack 23, Map 42, RenderFX 98); retail newmenu.swf has all 17 MenuManager text fields.",
+        "limitations": "No production wiring: blocked by six GameSWF extension gaps (OG-131); slot-9 text not drawn; Shop not wired (PlayerTest +0xf0 bit 0x400 and player+4 vt+0xbc undecoded); MenuFX states, widget OnEvent handlers, GS*Menu states unported; null widget deref throws RetailMenuError."
+      }
     },
     {
       "id": "OG-131",
@@ -5510,8 +5516,8 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "5108e02",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
