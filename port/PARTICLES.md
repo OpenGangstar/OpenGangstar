@@ -94,6 +94,23 @@ to `hint`; the incoming hint and color are not read. `cityParticleSystem` theref
 `sampleRetailColorTrack(track, timeMs, true, track.baseWord)` on the scene's
 `__irrlicht_Diffuse_color` track and throws for a relocated base word (a heap address).
 
+Scene node (OG-231, ACTOR_SCENE.md): `RetailActorScene` now constructs the
+`collada::CParticleSystemSceneNode` of every SInstanceEmitter, with type `daep` and UID = SEmitter
+name. It is a `RetailActorParticleSystem` over `cityParticleSystem` and the prepareMaterial'd root
+library material. `RetailActorSceneNode::onAnimate` drives `update` with the node absolute as
+world matrix (OnAnimate 0x2a7189). `retailActorSceneDrawList(..., activeCameraView)` registers
+and draws it. The node's particle words and render vertices equal this port's (`cityParticleSystem`
+and `poseCityParticles`) for the same inputs:
+
+* 4 force-free scenes x 90 frames;
+* 74,708 particle words;
+* 65 draws, 3,004 vertices.
+
+It is still the host's job to set `settings.birthRate` (and any other animated parameter): the
+scene animator is not attached. The gravity forces of `p_sand_00`/`p_sand_01` are constructed
+and bound (CForceSceneNode, attach 0x2a7c31), but their application is unported, so animating
+those nodes throws.
+
 ## Evidence
 
 `port/build/og152/` (ignored): `emu.py` runs the retail Thumb code under unicorn with all of
@@ -127,8 +144,11 @@ oracle); the behavioural change is the integer time argument.
 ## Limitations
 
 * Sphere and cylinder domains, the zero-Direction random direction, `TextureTransformTrack`
-  (UV animation) and PForce/PSpin forces are not reached by retail particle data; the port throws
-  (domains, zero direction) or has no hook (UV animation, forces) rather than guess.
+  (UV animation) and PSpin are not reached by retail particle data; the port throws (domains,
+  zero direction) or has no hook (UV animation; the OG-231 actor scene node rejects a
+  channel-0x100 animation at construction) rather than guess. PForce gravity IS reached
+  (`p_sand_00`/`p_sand_01`, SForce type 0, OG-231); it has no hook, and the actor scene node
+  throws when such a system is animated.
 * libm (`sin`, `cos`, `sinf`, `cosf`, `sqrtf`) is the host CRT on both sides; bionic ulp behaviour
   is not established. The SParticle words +0x4c..+0x4f and trail vertex normals are never written
   by the original and are not compared.

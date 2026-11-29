@@ -20,12 +20,6 @@ std::string withoutDot(const char *path) {
     return withoutDot(std::string(path));
 }
 
-// CGameFactory::createNode 0x2dbf59 / CCarFactory::createNode 0x30a6a1: GS3DStuff::getProperty
-// (SNode +0x48, "billboard") then atoi == 1 selects CustomBillboardSceneNode.
-bool billboardNode(const CityNode &node) {
-    const auto value = retailVisibilityProperty(node.userProperties, "billboard");
-    return value && std::atoi(value->c_str()) == 1;
-}
 } // namespace
 
 // ---------------------------------------------------------------- device clock
@@ -68,22 +62,13 @@ std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructScene(cons
     auto &resource = loaded[name];
     if (!resource)
         resource = RetailActorLoadedResource::load(files, name);
-    for (const auto &node : resource->source()->model.nodes) {
-        // SInstanceEmitter (instance kind 9): collada::CParticleSystemSceneNode (PARTICLES.md). The
-        // native RetailParticleSystem has no node inside a RetailActorScene.
-        if (!node.particleEmitters.empty())
-            throw std::logic_error("CColladaDatabase::constructScene(\"" + name + "\"): the SInstanceEmitter of SNode '" +
-                                   node.name + "' is a collada::CParticleSystemSceneNode, which an actor scene has "
-                                               "no native node for.");
-        if (billboardNode(node))
-            throw std::logic_error(std::string(factoryKind == Kind::carFactory ? "CCarFactory::createNode 0x30a6a1"
-                                                                               : "CGameFactory::createNode 0x2dbf59") +
-                                   ": the billboard SNode '" + node.name + "' of " + name +
-                                   " is a CustomBillboardSceneNode, which an actor scene has no native node for.");
-    }
     std::shared_ptr<RetailActorScene> scene;
     try {
-        scene = std::make_shared<RetailActorScene>(resource);
+        // CGameFactory::createNode 0x2dbf59 / CCarFactory::createNode 0x30a6a1 (billboard SNodes), and the
+        // shared CColladaFactory particle/force/light creators (OG-231).
+        scene = std::make_shared<RetailActorScene>(resource, factoryKind == Kind::carFactory
+                                                                 ? RetailActorNodeFactory::carFactory
+                                                                 : RetailActorNodeFactory::gameFactory);
     } catch (const std::exception &e) {
         throw std::runtime_error("CColladaDatabase::constructScene(\"" + name + "\"): " + e.what());
     }

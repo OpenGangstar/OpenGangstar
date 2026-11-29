@@ -558,6 +558,23 @@ RetailVisibilityRootBuild retailVisibilityBuildRoots(const std::vector<RetailVis
     return out;
 }
 
+int retailBionicAtoi(const std::string& value) {
+    // libsanangeles imports atoi (atoi@plt 0x1c4880). Bionic's is (int)strtol(s, NULL, 10) with a
+    // 32-bit long: leading isspace, optional sign, decimal digits, saturating at LONG_MIN/LONG_MAX.
+    // The getProperty copy leaves value[length] uninitialised; it is taken as a non-digit.
+    size_t i = 0;
+    while (i < value.size() && (value[i] == ' ' || (value[i] >= '\t' && value[i] <= '\r')))
+        ++i;
+    bool negative = false;
+    if (i < value.size() && (value[i] == '-' || value[i] == '+'))
+        negative = value[i++] == '-';
+    const long long limit = negative ? 2147483648LL : 2147483647LL;
+    long long result = 0;
+    while (i < value.size() && value[i] >= '0' && value[i] <= '9')
+        result = std::min(result * 10 + (value[i++] - '0'), limit);
+    return static_cast<int>(negative ? -result : result);
+}
+
 std::optional<std::string> retailVisibilityProperty(const std::string& text, const char* name) {
     const auto found = text.find(name);
     if (found == std::string::npos)
@@ -575,20 +592,6 @@ std::optional<std::string> retailVisibilityProperty(const std::string& text, con
 }
 
 namespace {
-int originalAtoi(const std::string& value) {
-    // bionic atoi: leading whitespace, optional sign, decimal digits. The
-    // original leaves value[length] uninitialised; it is taken as a non-digit.
-    size_t i = 0;
-    while (i < value.size() && (value[i] == ' ' || (value[i] >= '\t' && value[i] <= '\r')))
-        ++i;
-    bool negative = false;
-    if (i < value.size() && (value[i] == '-' || value[i] == '+'))
-        negative = value[i++] == '-';
-    long long result = 0;
-    while (i < value.size() && value[i] >= '0' && value[i] <= '9')
-        result = result * 10 + (value[i++] - '0');
-    return static_cast<int>(negative ? -result : result);
-}
 
 constexpr std::uint32_t rootType = 0x72656164;      // 'daer' CRootSceneNode
 constexpr std::uint32_t containerType = 0x6e656164; // 'daen' CSceneNode (colladaSceneNode)
@@ -693,7 +696,7 @@ class CityGraph {
     }
     bool billboard(int node) const {
         const auto value = retailVisibilityProperty(properties(node), "billboard");
-        return value && originalAtoi(*value) == 1;
+        return value && retailBionicAtoi(*value) == 1;
     }
 
     // CColladaDatabase::constructScene with DefaultFactory or CGameFactory.
@@ -811,7 +814,7 @@ class CityGraph {
         if (const auto value = retailVisibilityProperty(props, "lod")) {
             if (lod < 0)
                 lod = newLod();
-            addLOD(lod, node, static_cast<float>(originalAtoi(*value) * 100));
+            addLOD(lod, node, static_cast<float>(retailBionicAtoi(*value) * 100));
         }
         if (retailVisibilityProperty(props, "lodmax")) {
             if (lod < 0) {

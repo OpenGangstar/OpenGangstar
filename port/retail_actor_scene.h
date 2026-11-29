@@ -3,7 +3,10 @@
 #include "retail_scene.h"
 #include "retail_skin_bounds.h"
 #include "retail_actor_material.h"
+#include "retail_billboard.h"
+#include "retail_particles.h"
 
+#include <functional>
 #include <list>
 #include <memory>
 #include <optional>
@@ -26,6 +29,77 @@ struct RetailActorGraphState;
 enum class RetailActorSkinNodeVariant : std::uint8_t {
   colladaSkinned,
   carCustomSkinned,
+};
+
+// OG-231: getType tags of the non-mesh runtime nodes constructNode 0x29692d builds.
+inline constexpr std::uint32_t retailActorRootType = 0x72656164;      // 'daer' CRootSceneNode 0x29c319 (also CustomBillboardSceneNode)
+inline constexpr std::uint32_t retailActorContainerType = 0x6e656164; // 'daen' collada::CSceneNode 0x2aed7d
+inline constexpr std::uint32_t retailActorParticleType = 0x70656164;  // 'daep' collada::CParticleSystemSceneNode 0x2a6255
+inline constexpr std::uint32_t retailActorForceType = 0x66656164;     // 'daef' particle_system::CForceSceneNode 0x29c325
+inline constexpr std::uint32_t retailActorLightType = 0x7468676c;     // 'lght' scene::CLightSceneNode 0x258c3d
+
+// The composing factory's createNode (factory vt+0x20), fixed at construction. DefaultFactory
+// (CColladaFactory::createNode 0x29d25d) always builds collada::CSceneNode. CGameFactory::createNode
+// 0x2dbf59 and CCarFactory::createNode 0x30a6a1 build CustomBillboardSceneNode for an SNode whose
+// `billboard` property (GS3DStuff::getProperty 0x2db741) atoi's to 1. The three never differ in
+// createParticleSystem / createLight / the force creators (all inherit CColladaFactory's).
+enum class RetailActorNodeFactory : std::uint8_t {
+  colladaDefault,
+  gameFactory,
+  carFactory,
+};
+
+// CameraManager's camera as CustomBillboardSceneNode::OnAnimate 0x2f800d reads it:
+// getAbsolutePosition() and getTarget().
+struct RetailActorBillboardCamera {
+  RetailBillboardPoint position{}, target{};
+};
+
+// collada::CParticleSystemSceneNode (CColladaFactory::createParticleSystem 0x29cfe5, 0x1bc bytes)
+// over the existing irr::ps port (retail_particles.h / city_particles.h, PARTICLES.md).
+class RetailActorParticleSystem {
+public:
+  RetailActorParticleSystem(const RetailActorParticleSystem &) = delete;
+  RetailActorParticleSystem &operator=(const RetailActorParticleSystem &) = delete;
+  // getUID 0x2a6291: the SEmitter name (+0x164 -> +0). Index into source().model.particleEmitters.
+  const std::string &emitterName() const { return name; }
+  std::size_t emitterIndex() const { return emitter; }
+  RetailParticleSystem &system() { return particles; }
+  const RetailParticleSystem &system() const { return particles; }
+  // getMaterialCount 0x2a7c05 / getMaterial 0x2a7c0d are the node's materialCount/materialOwner:
+  // the CMaterial array (+0x184) prepareMaterial filled from the SInstanceEmitter bind_material
+  // list (root library materials, shared by UID).
+  // SInstanceEmitter+0x18 force-node UIDs (kept with their leading '#', as authored), and the
+  // force nodes CParticleSystemSceneNode::attach 0x2a7c31 bound (root onPostLoad 0x293da9).
+  const std::vector<std::string> &forceNames() const { return forces; }
+  const std::vector<RetailActorSceneNode *> &boundForces() const { return bound; }
+  // OnAnimate 0x2a7189 stores its time argument at +0x15c.
+  std::uint32_t lastAnimateTime() const { return lastTime; }
+
+private:
+  friend class RetailActorScene;
+  friend class RetailActorSceneNode;
+  explicit RetailActorParticleSystem(RetailParticleSystem system) : particles(std::move(system)) {}
+  void animate(const RetailSceneMatrix &absolute, std::uint32_t timeMs);
+  std::string name;
+  std::size_t emitter = 0;
+  RetailParticleSystem particles;
+  std::vector<std::string> forces;
+  std::vector<RetailActorSceneNode *> bound;
+  std::uint32_t lastTime = 0;
+};
+
+// particle_system::CForceSceneNode (createParticleSystemGravity/Wind/DeflectorForce, SForce+8 0/1/2).
+struct RetailActorForce {
+  std::string name;       // SForce+0 (the node's own getUID is ISceneNode's, empty here)
+  std::uint32_t type = 0; // SForce+8: 0 gravity, 1 wind, 2 deflector
+  std::size_t sourceIndex = 0; // SCollada+100 table row
+};
+
+// collada::CLightSceneNode (CColladaFactory::createLight 0x29d375, ctor 0x2a00f1).
+struct RetailActorLight {
+  std::string name;            // getUID 0x2a00e5: SLight+0
+  std::size_t sourceIndex = 0; // SCollada+44 table row
 };
 
 // Ordinary frame dispatch and target-retention are separate original lists.
@@ -205,11 +279,36 @@ public:
   std::array<float, 3> &
       animationScale(std::shared_ptr<RetailActorSceneAnimator>);
 
+  // OG-231 node-kind state; each is null for every other kind.
+  RetailActorParticleSystem *particleSystem() const { return particleState.get(); }
+  const RetailActorForce *force() const { return forceState.get(); }
+  const RetailActorLight *light() const { return lightState.get(); }
+  // CustomBillboardSceneNode game state (+0x1f8..+0x20c). Its visibility is this node's.
+  const RetailCustomBillboard *customBillboard() const {
+    return billboardState ? &billboardState->state : nullptr;
+  }
+  // CustomBillboardSceneNode::setParent 0x2f79e5 (ISceneNode::setVisible through this node).
+  // The parent is borrowed; OnAnimate reads its getPosition() while it stays set.
+  void setBillboardParent(RetailActorSceneNode *);
+  RetailActorSceneNode *billboardParent() const { return billboardState ? billboardState->parent : nullptr; }
+  // setLength 0x2f7a55 (clipLength: the first animator's timeline clip, see RetailCustomBillboard).
+  void setBillboardLength(std::uint32_t length, std::optional<std::uint32_t> clipLength = std::nullopt);
+  void setBillboardParentOffsetZ(int offset);
+  void activateBillboardAnimation();
+
 private:
   friend class RetailActorScene;
   friend class RetailActorGraph;
   friend class RetailActorSubtree;
+  struct BillboardState {
+    RetailCustomBillboard state;
+    RetailActorSceneNode *parent = nullptr;
+    const std::function<RetailActorBillboardCamera()> *camera = nullptr; // Scene-owned.
+  };
   RetailActorSceneNode() = default;
+  RetailCustomBillboard &billboard();
+  void animateBase(std::uint32_t timeMs);
+  void animateBillboard(std::uint32_t timeMs);
   void notifyVisibilityChanged(bool);
   void detachAnimators() noexcept;
   void clearOrdinaryAnimators(bool destroying);
@@ -237,6 +336,10 @@ private:
   bool defaultSkinBoundsObserved = false;
   std::list<std::shared_ptr<RetailActorSceneAnimator>> animators,
       boundAnimators;
+  std::unique_ptr<RetailActorParticleSystem> particleState;
+  std::unique_ptr<RetailActorForce> forceState;
+  std::unique_ptr<RetailActorLight> lightState;
+  std::unique_ptr<BillboardState> billboardState;
 };
 
 // Owns stable mutable records/resources. Source stays shared and immutable.
@@ -250,6 +353,9 @@ public:
   // Supply the actual physical load once. Instances share its stream bank,
   // while each construction owns fresh resources/materials/weights/palettes.
   explicit RetailActorScene(std::shared_ptr<RetailActorLoadedResource>);
+  // OG-231: the same construction composed by `factory`'s createNode (billboard selection).
+  RetailActorScene(std::shared_ptr<const RetailActorSceneSource>, RetailActorNodeFactory factory);
+  RetailActorScene(std::shared_ptr<RetailActorLoadedResource>, RetailActorNodeFactory factory);
   ~RetailActorScene();
   RetailActorScene(const RetailActorScene &) = delete;
   RetailActorScene &operator=(const RetailActorScene &) = delete;
@@ -270,6 +376,14 @@ public:
   const std::vector<std::shared_ptr<RetailActorMaterial>> &materialLibrary() const {
     return materials;
   }
+  RetailActorNodeFactory nodeFactory() const { return factoryKind; }
+  // The root's particle-system list (CParticleSystemSceneNode ctor appends to root+0x10, which
+  // attachParticleSystems 0x292469 walks) and light list (constructLight 0x293ec5, root+0x58).
+  const std::vector<RetailActorSceneNode *> &particleSystems() const { return particleNodes; }
+  const std::vector<RetailActorSceneNode *> &lights() const { return lightNodes; }
+  // Binds the CameraManager camera every CustomBillboardSceneNode of this scene reads in
+  // OnAnimate; animating a visible billboard without it throws.
+  void setBillboardCamera(std::function<RetailActorBillboardCamera()>);
 
 private:
   friend class RetailActorGraph;
@@ -288,7 +402,13 @@ private:
   void requireUnobservedSkinNodes() const;
   void useCarSkinNodes() noexcept;
   void bindMaterials(RetailActorSceneNode &, const CityGeometryRef &, uint32_t instanceKind);
+  RetailActorSceneNode *constructEmitter(RetailActorSceneNode &container, const CityNodeInstance &instance);
+  RetailActorSceneNode *constructForce(RetailActorSceneNode &container, const CityNodeInstance &instance);
+  void attachParticleSystems();
   std::shared_ptr<const RetailActorSceneSource> decoded;
+  RetailActorNodeFactory factoryKind = RetailActorNodeFactory::colladaDefault;
+  std::vector<RetailActorSceneNode *> particleNodes, lightNodes;
+  std::function<RetailActorBillboardCamera()> billboardCamera;
   std::shared_ptr<RetailActorLoadedResource> loaded;
   std::weak_ptr<RetailActorDeformationPipeline> activeDeformation;
   std::vector<std::unique_ptr<RetailActorSceneNode>> liveNodes;

@@ -259,6 +259,9 @@ int retailVisibilityCountRenderable(const std::vector<RetailVisibilityGraphNode>
 // GS3DStuff::getProperty 0x2db741: strstr(name) (so "lod" also matches
 // "lodmax"), value from the next '=' to the next ';' (else '\n', else end).
 std::optional<std::string> retailVisibilityProperty(const std::string& properties, const char* name);
+// The original atoi over a getProperty value (bionic strtol, 32-bit saturating): CGameFactory /
+// CCarFactory createNode's billboard test and BuildRootNodes' billboard/lod values.
+int retailBionicAtoi(const std::string& value);
 
 // ---------------------------------------------------------------------------
 // Reconstruction of the loaded city graph that BuildRootNodes walks: load steps

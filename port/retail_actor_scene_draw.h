@@ -57,9 +57,11 @@
 #include "city_view.h"
 #include "retail_material_renderer.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class RetailActorScene;
@@ -82,6 +84,8 @@ struct RetailActorDrawList {
         // are the mesh's current-stream vertices [sourceFirst, sourceEnd).
         uint32_t vertexBase;
         std::size_t sourceFirst, sourceEnd;
+        // A particle node's registration: buffer 0, worldIdentity, both flags 0, and the
+        // getRenderData vertices [0, 4N) as its source range.
     };
     std::vector<Registration> registrations; // Parallel to surfaces.
 };
@@ -93,3 +97,22 @@ struct RetailActorDrawList {
 RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
                                              const RetailActorDeformationPipeline* deformation,
                                              const RetailMaterialRendererRegistry& registry);
+
+// OG-231: the same list with the scene manager's active camera for collada::CParticleSystemSceneNode
+// (render 0x2ab179 copies the camera's view matrix (+0x84 of vt+0x150's result) to the
+// PRenderDataBillboardModel, or the identity matrix when there is no active camera: nullopt).
+// The three-argument form throws when a particle node has particles to draw.
+//   OnRegisterSceneNode 0x2a6261: every collected particle node, with no visibility test,
+//     registerNodeForRendering(this, getMaterial(0), 0, pass 6); CSceneManager's pass-6 case
+//     0x219724 (after isCulled, the caller's) always appends to the transparent list (+0x1c4),
+//     whatever the material type.
+//   render: setTransform(WORLD, identity), setMaterial(getMaterial(0)), and for N > 0 particles
+//     drawVertexPrimitiveList of getRenderData's 4N vertices / 6N indices (2N triangles).
+//   Collected 'daer' CustomBillboardSceneNode and 'daef' force nodes register nothing (CRootSceneNode
+//   0x29c495 with +0x1d8 == 1, ISceneNode 0x272871). A 'lght' node throws: CLightSceneNode's
+//   OnRegisterSceneNode 0x259335 (doLightRecalc, ESNRP_LIGHT) and render 0x2596e1 (the driver's
+//   dynamic light) have no port or city Vulkan path.
+RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
+                                             const RetailActorDeformationPipeline* deformation,
+                                             const RetailMaterialRendererRegistry& registry,
+                                             const std::optional<std::array<float, 16>>& activeCameraView);

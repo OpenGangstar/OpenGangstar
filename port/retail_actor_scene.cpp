@@ -3,9 +3,13 @@
 #include "retail_actor_pose.h"
 #include "retail_actor_resource.h"
 #include "retail_morph.h"
+#include "retail_visibility.h"
+#include "city_particles.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <set>
 #include <stdexcept>
@@ -25,6 +29,11 @@ void addOriginalBox(RetailSkinBoundingBox &output, const RetailSkinBoundingBox &
     if (minimum[i] > output[1][i]) output[1][i] = minimum[i];
   for (std::size_t i = 0; i < 3; ++i)
     if (minimum[i] < output[0][i]) output[0][i] = minimum[i];
+}
+std::string withoutFragmentMark(std::string url) {
+  // The original passes url + 1 unconditionally (constructEmitter 0x296367, constructForce 0x29644b).
+  if (url.empty()) throw std::runtime_error("Empty actor instance URL.");
+  return url.substr(1);
 }
 bool originalIdentity(const RetailSceneMatrix &matrix) {
   constexpr float epsilon = 0.000001f;
@@ -114,6 +123,10 @@ const RetailSkinBoundingBox &RetailActorSceneNode::boundingBox() {
     return runtimeMesh->boundingBox();
   if (runtimeType == 0x72656164 || runtimeType == 0x6e656164)
     return emptyNodeBox; // Real CEmptySceneNode box; no child aggregation.
+  // CParticleSystemSceneNode::getBoundingBox 0x2a72e9 and CForceSceneNode::getBoundingBox
+  // 0x29cc0d: one function-static (-1,-1,-1)..(1,1,1) box each, never changed.
+  if (runtimeType == retailActorParticleType || runtimeType == retailActorForceType)
+    return emptyNodeBox;
   else
     throw std::logic_error(
         "Unsupported original actor node local bounding-box type.");
@@ -233,6 +246,82 @@ void RetailActorSceneNode::setVisible(bool visible) {
       byte = 0;
 }
 void RetailActorSceneNode::onAnimate(std::uint32_t time) {
+  if (billboardState) {
+    // CustomBillboardSceneNode::OnAnimate 0x2f800d (it never reaches the mesh-node tail below).
+    animateBillboard(time);
+    return;
+  }
+  // collada::CParticleSystemSceneNode::OnAnimate 0x2a7189: after ISceneNode::OnAnimate returns,
+  // unconditionally (also when the base returned early for an invisible node).
+  if (particleState) {
+    animateBase(time);
+    particleState->animate(cachedAbsolute, time);
+    return;
+  }
+  if (!effectiveVisible)
+    return;
+  animateBase(time);
+  // Ordinary CColladaMesh uses literal empty IColladaMesh::onAnimate0x2b2e0d.
+  // Skin onAnimate calls that base then marks cache dirty. Both mesh node
+  // overrides call mesh onAnimate after base returns, even with option1 set.
+  if (runtimeMesh && runtimeMesh->sourceSkin)
+    runtimeMesh->dirty = true;
+}
+void RetailActorParticleSystem::animate(const RetailSceneMatrix &absolute, std::uint32_t time) {
+  lastTime = time; // +0x15c
+  if (!bound.empty())
+    throw std::logic_error("CParticleSystemSceneNode '" + name + "' has a bound particle_system force node "
+                           "(CGravityForceSceneNode::bind 0x29c41d / bindForce<PGravity> 0x29c3c5): "
+                           "PForcesModel::applyPForces is not ported in RetailParticleSystem.");
+  // getWorldMatrixPtr: the node AbsoluteTransformation, as ISceneNode::OnAnimate left it.
+  particles.worldMatrix = &absolute;
+  // IParticleSystem::update(ui2f(ms) / 1000) through the port's onAnimate.
+  particles.onAnimate(time);
+}
+RetailCustomBillboard &RetailActorSceneNode::billboard() {
+  if (!billboardState)
+    throw std::logic_error("Actor scene node is not a CustomBillboardSceneNode.");
+  return billboardState->state;
+}
+void RetailActorSceneNode::setBillboardParent(RetailActorSceneNode *parent) {
+  auto &state = billboard();
+  // setParent 0x2f79e5: a new non-NULL parent arms the animation and setVisible(true); the same
+  // parent changes nothing; NULL clears it and setVisible(false). setVisible is this node's.
+  const bool changes = !parent || parent != billboardState->parent;
+  state.setParent(parent ? reinterpret_cast<std::uintptr_t>(parent) : 0);
+  billboardState->parent = parent;
+  if (changes) setVisible(state.visible());
+}
+void RetailActorSceneNode::setBillboardLength(std::uint32_t length, std::optional<std::uint32_t> clipLength) {
+  billboard().setLength(length, clipLength);
+}
+void RetailActorSceneNode::setBillboardParentOffsetZ(int offset) { billboard().setParentOffsetZ(offset); }
+void RetailActorSceneNode::activateBillboardAnimation() { billboard().activateAnimation(); }
+void RetailActorSceneNode::animateBillboard(std::uint32_t time) {
+  auto &state = billboardState->state;
+  // The +0x1fc..+0x20c logic reads ISceneNode::isVisible (the hierarchical +0x12c).
+  state.setVisible(effectiveVisible);
+  RetailCustomBillboard::AnimateInput input;
+  input.time = time;
+  if (effectiveVisible) {
+    if (!billboardState->camera || !*billboardState->camera)
+      throw std::logic_error("CustomBillboardSceneNode::OnAnimate 0x2f800d reads the CameraManager camera, "
+                             "which is not bound to this actor scene (RetailActorScene::setBillboardCamera).");
+    const auto camera = (*billboardState->camera)();
+    input.cameraPosition = camera.position;
+    input.cameraTarget = camera.target;
+    if (billboardState->parent) input.parentPosition = billboardState->parent->position();
+  }
+  const auto result = state.onAnimate(input);
+  if (!result.ran)
+    return; // Invisible: only the last time was stored.
+  setRotation(result.rotation);
+  if (result.position) setPosition(*result.position);
+  // CRootSceneNode::OnAnimate 0x29c541: +0x1d8 is 1 from the CRootSceneNode ctor 0x29d1ba (no
+  // ported writer changes it), so it is ISceneNode::OnAnimate at the billboard's time.
+  animateBase(result.rootAnimateTime);
+}
+void RetailActorSceneNode::animateBase(std::uint32_t time) {
   if (!effectiveVisible)
     return;
   if (!option(1)) {
@@ -256,11 +345,6 @@ void RetailActorSceneNode::onAnimate(std::uint32_t time) {
       child->onAnimate(time);
     flags &= ~0x40u;
   }
-  // Ordinary CColladaMesh uses literal empty IColladaMesh::onAnimate0x2b2e0d.
-  // Skin onAnimate calls that base then marks cache dirty. Both mesh node
-  // overrides call mesh onAnimate after base returns, even with option1 set.
-  if (runtimeMesh && runtimeMesh->sourceSkin)
-    runtimeMesh->dirty = true;
 }
 RetailActorSceneNode *RetailActorSceneNode::findUid(std::string_view wanted) {
   wanted = wanted.substr(0, wanted.find('\0'));
@@ -558,6 +642,133 @@ RetailActorScene::RetailActorScene(std::shared_ptr<RetailActorLoadedResource> re
     : decoded(resource ? resource->source() : nullptr), loaded(std::move(resource)) {
   construct();
 }
+RetailActorScene::RetailActorScene(std::shared_ptr<const RetailActorSceneSource> source,
+                                   RetailActorNodeFactory factory)
+    : decoded(std::move(source)), factoryKind(factory) {
+  construct();
+}
+RetailActorScene::RetailActorScene(std::shared_ptr<RetailActorLoadedResource> resource,
+                                   RetailActorNodeFactory factory)
+    : decoded(resource ? resource->source() : nullptr), loaded(std::move(resource)), factoryKind(factory) {
+  construct();
+}
+void RetailActorScene::setBillboardCamera(std::function<RetailActorBillboardCamera()> camera) {
+  billboardCamera = std::move(camera);
+}
+
+// CColladaDatabase::constructNode 0x29692d, instance kind 9 (jump table 0x40ea90 -> 0x296aba):
+// constructEmitter(SInstanceEmitter*) 0x29634d, then setRenderingLayer(+0x14) (vt+0xec) and
+// prepareMaterial (vt+0x110), then the container's addChild.
+RetailActorSceneNode *RetailActorScene::constructEmitter(RetailActorSceneNode &container,
+                                                        const CityNodeInstance &instance) {
+  const auto &model = decoded->model;
+  // constructEmitter(url + 1) 0x296331 -> getEmitter 0x29630d (strcmp over SCollada+92/96) ->
+  // constructEmitter(SEmitter*) 0x292519, which returns NULL for a missing emitter.
+  const auto name = withoutFragmentMark(instance.target);
+  const auto &emitters = model.particleEmitters;
+  const auto found = std::find_if(emitters.begin(), emitters.end(), [&](const auto &e) { return e.name == name; });
+  if (found == emitters.end())
+    return nullptr;
+  const auto index = static_cast<std::size_t>(found - emitters.begin());
+  // prepareMaterial looks the DiffuseColorTrack up by the bound material's animation name; the
+  // existing port (cityParticleSystem) establishes it only for a scene's single emitter.
+  if (emitters.size() != 1 || index != 0)
+    throw std::runtime_error("Actor scene with several SEmitters: the per-material DiffuseColorTrack selection of "
+                             "prepareMaterial 0x2ac8f5 is not established.");
+  // createParticleSystem 0x29cfe5: CParticleSystemSceneNode ctor 0x2a7f15 (ISceneNode(-1, 0, identity
+  // rotation, unit scale), SEmitter at +0x164, appended to the root's particle list) and
+  // initParticleSystem 0x2acb41 (vt+0x124) = retailParticleSettings + RetailParticleSystem::init.
+  auto &node = add(retailActorParticleType, &container, found->name);
+  node.particleState.reset(new RetailActorParticleSystem(cityParticleSystem(model)));
+  auto &state = *node.particleState;
+  state.name = found->name;
+  state.emitter = index;
+  particleNodes.push_back(&node);
+  // SInstanceEmitter+0x18: the force-node UID vector the ctor stores at +0x168 (attach reads it).
+  state.forces = instance.forceUrls;
+  // constructEmitter 0x29637e: each bind_material record (20 bytes, +0x10 table, +0xc count)
+  // pushes getMaterial(record+8) (SCollada+72 row, 64 bytes) onto +0x170.
+  std::vector<std::uint32_t> boundMaterials;
+  for (const auto &binding : instance.materials) {
+    if (!binding.sourceIndex || *binding.sourceIndex >= model.materialCatalog.size())
+      throw std::runtime_error("Missing original particle material source index.");
+    boundMaterials.push_back(*binding.sourceIndex);
+  }
+  // vt+0xec ISceneNode::setRenderingLayer 0x272acd(SInstanceEmitter+0x14).
+  node.layer = instance.renderingLayer;
+  // prepareMaterial's getAnimation(material effect name, channel 0x100, 0xff) is the
+  // TextureTransformTrack: found, it sets +0x1ac (render 0x2ab2a4 then sets the material's
+  // dirty |= 0x10 and an identity layer-0 texture matrix) and PColorModel's UV animation, which
+  // RetailParticleSystem does not port. getAnimation 0x2973a9 matches (type & 0x100) and the
+  // target; the material effect name is not decoded, so any such channel is rejected.
+  for (const auto &channel : model.animationChannels)
+    if (channel && (channel->type & 0x100))
+      throw std::runtime_error("CParticleSystemSceneNode::prepareMaterial 0x2ac8f5: a channel-0x100 animation "
+                               "(TextureTransformTrack, render 0x2ab2a4) is not ported.");
+  // prepareMaterial 0x2ac8f5, per bound SMaterial: root hasLibraryMaterial(uid) 0x1b68, else
+  // addLibraryMaterial (0x109c) whose new CMaterial's type 14/16/17/26 becomes 25 with dirty |= 1
+  // (cityParticleMaterialMode); push_back onto +0x184, the render model's material (+0xc) and
+  // SMaterial::setFlag(2, false) on CMaterial::get().
+  for (const auto materialIndex : boundMaterials) {
+    std::string_view uid = model.materialCatalog[materialIndex].uid;
+    uid = uid.substr(0, uid.find('\0'));
+    const auto existing = std::find_if(materials.begin(), materials.end(),
+                                       [&](const auto &library) { return library->uid() == uid; });
+    std::shared_ptr<RetailActorMaterial> owner;
+    if (existing != materials.end())
+      owner = *existing;
+    else {
+      owner = std::shared_ptr<RetailActorMaterial>(new RetailActorMaterial(decoded, materialIndex));
+      auto &prepared = owner->prepared;
+      const auto converted = cityParticleMaterialMode(prepared.mode);
+      if (converted != prepared.mode) {
+        prepared.mode = converted;
+        prepared.state.dirtyFlags |= 1;
+      }
+      materials.push_back(owner);
+    }
+    owner->state().setFlag(2, false);
+    node.materials.push_back(std::move(owner));
+  }
+  // render 0x2ab179 draws with getMaterial(0) and the render model holds the last bound material;
+  // only one is established (every retail SInstanceEmitter binds exactly one).
+  if (node.materials.size() != 1)
+    throw std::runtime_error("CParticleSystemSceneNode with other than one bound material is not established.");
+  return &node;
+}
+
+// constructNode kind 10 (0x29699a): constructForce(SInstanceForce*) 0x296445 -> getForce(url + 1)
+// 0x296405 (SCollada+100/104, 16-byte rows) -> constructForce(SForce*) 0x292541 by SForce+8:
+// 0 gravity (factory vt+0x48), 1 wind (vt+0x4c), 2 deflector (vt+0x50), otherwise NULL.
+RetailActorSceneNode *RetailActorScene::constructForce(RetailActorSceneNode &container,
+                                                      const CityNodeInstance &instance) {
+  const auto &forces = decoded->model.forces;
+  const auto name = withoutFragmentMark(instance.target);
+  for (std::size_t i = 0; i < forces.size(); ++i) {
+    if (forces[i].name != name) continue;
+    if (forces[i].type > 2) return nullptr;
+    auto &node = add(retailActorForceType, &container);
+    node.forceState.reset(new RetailActorForce{name, forces[i].type, i});
+    return &node;
+  }
+  return nullptr;
+}
+
+// CRootSceneNode::attachParticleSystems 0x292469: every root-listed particle system's
+// attach(root) 0x2a7c31: for each +0x168 UID, getSceneNodeFromUID(uid + 1) 0x273021 from the root,
+// then every child of that node whose getType is 'daef' gets vt+0x108 (bind) with the system.
+// CForceSceneNode::bind 0x29c321 is `bx lr`; the gravity/wind/deflector binds add a PForce.
+void RetailActorScene::attachParticleSystems() {
+  for (auto *node : particleNodes) {
+    auto &state = *node->particleState;
+    for (const auto &uid : state.forces) {
+      auto *target = rootNode->findUid(withoutFragmentMark(uid));
+      if (!target) continue;
+      for (auto *child : target->childNodes)
+        if (child->runtimeType == retailActorForceType) state.bound.push_back(child);
+    }
+  }
+}
 void RetailActorScene::construct() {
   if (!decoded || decoded->model.path.empty())
     throw std::invalid_argument(
@@ -603,14 +814,37 @@ void RetailActorScene::construct() {
           if (authored.factorySelector)
             throw std::runtime_error(
                 "Unsupported alternate actor node factory selector.");
-          auto &container = add(0x6e656164, &parent, authored.name,
-                                authored.jointName, authored.displayName);
+          // Factory vt+0x20 createNode. CGameFactory 0x2dbf59 / CCarFactory 0x30a6a1:
+          // getProperty(SNode+0x48, "billboard") and atoi == 1 -> CustomBillboardSceneNode, a
+          // CRootSceneNode whose getUID 0x29c2f9 is the database's (not the SNode's) and which
+          // keeps no SNode scope. Its ctor 0x2f7bf1 ends in setParent(NULL): setVisible(false).
+          bool customBillboard = false;
+          if (factoryKind != RetailActorNodeFactory::colladaDefault)
+            if (const auto value = retailVisibilityProperty(authored.userProperties, "billboard"))
+              customBillboard = retailBionicAtoi(*value) == 1;
+          auto &container = customBillboard
+              ? add(retailActorRootType, &parent, model.path, {}, authored.displayName)
+              : add(0x6e656164, &parent, authored.name, authored.jointName, authored.displayName);
+          if (customBillboard) {
+            container.billboardState.reset(new RetailActorSceneNode::BillboardState);
+            container.billboardState->camera = &billboardCamera;
+            container.setVisible(false);
+          }
           container.authoredIndex = i;
           container.setPosition(authored.translation);
           container.setRotation(authored.rotation);
           container.setScale(authored.scale);
           std::vector<bool> bound(authored.geometry.size());
-          for (const auto &instance : authored.instances) {
+          for (std::size_t j = 0; j < authored.instances.size(); ++j) {
+            const auto &instance = authored.instances[j];
+            if (instance.kind == 9) { // SInstanceEmitter (OG-231)
+              constructEmitter(container, instance);
+              continue;
+            }
+            if (instance.kind == 10) { // SInstanceForce (OG-231)
+              constructForce(container, instance);
+              continue;
+            }
             if (loaded && (instance.kind < 2 || instance.kind > 4))
               throw std::runtime_error("Unsupported actual loaded actor instance/animator attachment.");
             if (loaded && !instance.sourcePath.empty())
@@ -639,12 +873,17 @@ void RetailActorScene::construct() {
                 throw std::runtime_error(
                     "Missing actor ordinary geometry instance.");
             } else if (instance.kind == 4) {
-              if (std::find(model.lightUids.begin(), model.lightUids.end(),
-                            instance.target) != model.lightUids.end())
-                throw std::runtime_error("Resolved actor light requires its "
-                                         "original light runtime owner.");
-            } else if (instance.kind == 1 || instance.kind == 2 ||
-                       (instance.kind >= 9 && instance.kind <= 11))
+              // constructLight(url + 1) 0x29689d -> getLight (SCollada+44 rows) -> NULL when
+              // unresolved; otherwise createLight 0x29d375 (collada::CLightSceneNode ctor 0x2a00f1)
+              // appended to the root light list (0x293eee) and added to the container (OG-231).
+              const auto light = std::find(model.lightUids.begin(), model.lightUids.end(), instance.target);
+              if (light != model.lightUids.end()) {
+                auto &node = add(retailActorLightType, &container, *light);
+                node.lightState.reset(new RetailActorLight{
+                    *light, static_cast<std::size_t>(light - model.lightUids.begin())});
+                lightNodes.push_back(&node);
+              }
+            } else if (instance.kind == 1 || instance.kind == 2 || instance.kind == 11)
               throw std::runtime_error(
                   "Unsupported actor instance factory kind.");
           }
@@ -679,6 +918,9 @@ void RetailActorScene::construct() {
     }
     mesh->matrices.resize(mesh->jointPointers.size(), retailSceneIdentity);
   }
+  // onPostLoad: attachSkin (above), attachCameras (no camera node is constructed here), then
+  // attachParticleSystems; the root's +0x1d4 byte is then set.
+  attachParticleSystems();
 }
 RetailActorScene::~RetailActorScene() {
   RetailActorGraph::detachOwnedRoot(*rootNode);
@@ -722,6 +964,10 @@ RetailActorScene::extractOrdinarySubtree(RetailActorSceneNode &root, RetailActor
     if (!node.animators.empty())
       throw std::logic_error(
           "Ordinary frame-animator subtree transfer is unsupported.");
+    // The root particle/light lists, the scene-owned billboard camera and force bindings would
+    // all leave with such a node (OG-231).
+    if (node.particleState || node.forceState || node.lightState || node.billboardState)
+      throw std::logic_error("Subtree transfer of particle, force, light or billboard nodes is unported.");
     if (!node.boundAnimators.empty()) {
       if (!allowedPose || std::any_of(node.boundAnimators.begin(), node.boundAnimators.end(),
                                      [&](const auto &entry) { return entry.get() != allowedPose; }))

@@ -325,14 +325,24 @@ void synthetic(bool dump) {
   invalid->model.lightUids.push_back("actual-light");
   invalid->model.nodes[0].instances.push_back(
       {4, std::nullopt, {}, "actual-light", false});
-  rejected = false;
-  try {
-    RetailActorScene bad(invalid);
-  } catch (const std::runtime_error &) {
-    rejected = true;
+  // OG-231: a resolved SLight constructs a collada::CLightSceneNode under its container (root
+  // light list); an unresolved one stays NULL. Its registration is unported (draw list throws).
+  {
+    RetailActorScene lit(invalid);
+    require(lit.lights().size() == 1 && lit.lights()[0]->type() == retailActorLightType &&
+                lit.lights()[0]->uid() == "actual-light" && lit.lights()[0]->light()->sourceIndex == 0 &&
+                lit.lights()[0]->parent()->sourceIndex() == std::optional<std::size_t>(0),
+            "Resolved original light constructs its CLightSceneNode");
+    rejected = false;
+    try {
+      lit.lights()[0]->transformedBoundingBox();
+    } catch (const std::logic_error &) {
+      rejected = true;
+    }
+    require(rejected, "CLightSceneNode's doLightRecalc box is not fabricated");
   }
-  require(rejected, "Resolved original lights require a real runtime "
-                    "implementation; missing lookup remains NULL");
+  invalid->model.lightUids.clear();
+  require(RetailActorScene(invalid).lights().empty(), "Missing light lookup remains NULL");
 }
 void repeatedResources() {
   // The actual factory constructs a resource for each instance, including a

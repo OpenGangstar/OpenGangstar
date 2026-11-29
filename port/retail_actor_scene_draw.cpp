@@ -2,6 +2,7 @@
 
 #include "retail_actor_deformation.h"
 #include "retail_actor_scene.h"
+#include "retail_material.h"
 
 #include <cmath>
 #include <cstring>
@@ -67,11 +68,22 @@ struct Builder {
     const RetailActorDeformationPipeline* deformation;
     const RetailMaterialRendererRegistry& registry;
     RetailActorDrawList list;
+    // Null: the caller gave no active-camera information (particle draws throw).
+    const std::optional<RetailSceneMatrix>* cameraView = nullptr;
 
     // The node material's renderer and its city surface fields (registry selection by type id).
     CitySurface surface(const RetailActorSceneNode& node, const CityMesh& geometry, size_t buffer,
                         uint32_t firstIndex, uint32_t indexCount, bool normalsPresent)
     {
+        return surface(node, &geometry, buffer, firstIndex, indexCount, normalsPresent, !geometry.colors.empty());
+    }
+    // geometry is null for a particle node (CPSQuadMeshBuffer: positions, normals, one UV set and
+    // a vertex color stream, which getRenderData always writes).
+    CitySurface surface(const RetailActorSceneNode& node, const CityMesh* mesh, size_t buffer, uint32_t firstIndex,
+                        uint32_t indexCount, bool normalsPresent, bool primaryStream)
+    {
+        static const CityMesh noGeometry{};
+        const auto& geometry = mesh ? *mesh : noGeometry;
         if (buffer >= node.materialCount())
             throw std::runtime_error("Actor mesh buffer has no node material (ReadOnlyMaterials is not modelled).");
         const auto& material = node.materialOwner(buffer)->current();
@@ -96,7 +108,7 @@ struct Builder {
             {1, 1, 1, state.alphaTest ? bitsFloat(state.alphaRefBits) : 0.f}, 0, UINT32_MAX, false};
         result.materialMode = material.mode;
         result.material = material.state;
-        result.primaryStreamPresent = !geometry.colors.empty();
+        result.primaryStreamPresent = primaryStream;
         const auto& absolute = node.absolute();
         result.node = std::make_shared<CitySurfaceNode>(
             CitySurfaceNode{{absolute[12], absolute[13], absolute[14]}, node.renderingLayer(), 0});
@@ -192,6 +204,36 @@ struct Builder {
         }
     }
 
+    // collada::CParticleSystemSceneNode::render 0x2ab179 (OG-231): the PRenderDataBillboardModel
+    // quads (RetailParticleSystem::renderData) over the active camera's view, WORLD = identity,
+    // drawn with getMaterial(0) (its SMaterial+0x54 color is getRenderData's material color).
+    void particle(const RetailActorSceneNode& node)
+    {
+        const auto& state = *node.particleSystem();
+        if (state.system().particles().empty()) return; // Only the transform/material are set.
+        if (!cameraView)
+            throw std::runtime_error("Actor particle node drawn without the active camera view "
+                                     "(retailActorSceneDrawList's activeCameraView).");
+        const auto view = cameraView->value_or(retailSceneIdentity);
+        const auto& material = node.materialOwner(0)->current();
+        std::vector<RetailParticleVertex> quads;
+        std::vector<uint16_t> quadIndices;
+        state.system().renderData(view, material.state.diffuse, quads, quadIndices);
+        const auto base = static_cast<uint32_t>(list.vertices.size());
+        for (const auto& source : quads) {
+            CityVertex vertex{source.position, source.uv, retailMaterialRgba(source.color)};
+            vertex.normal = source.normal;
+            list.vertices.push_back(vertex);
+        }
+        const auto firstIndex = static_cast<uint32_t>(list.indices.size());
+        for (const auto index : quadIndices) list.indices.push_back(base + index);
+        auto drawn = surface(node, nullptr, 0, firstIndex, static_cast<uint32_t>(quadIndices.size()), true, true);
+        if (reflectionMode(drawn.materialMode))
+            throw std::runtime_error("Actor particle reflection material is not ported.");
+        list.surfaces.push_back(std::move(drawn));
+        list.registrations.push_back({&node, 0, true, 0, 0, base, 0, quads.size()});
+    }
+
     struct Pending {
         RetailActorSceneNode* node;
         size_t buffer;
@@ -229,8 +271,22 @@ struct Builder {
         const bool skin = node.type() == retailSceneSkinnedMeshType;
         if (!skin && node.type() != retailSceneMeshType) {
             // CRootSceneNode::OnRegisterSceneNode 0x29c495 (camera box test, OnAnimate) is the
-            // caller's (header). No other collected type occurs in a RetailActorScene.
-            if (node.type() == 0x72656164) return;
+            // caller's (header). CustomBillboardSceneNode inherits it (OG-231).
+            if (node.type() == retailActorRootType) return;
+            // particle_system::CForceSceneNode: ISceneNode::OnRegisterSceneNode 0x272871 (`bx lr`).
+            if (node.type() == retailActorForceType) return;
+            if (node.type() == retailActorParticleType) {
+                // CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6261: no visibility test;
+                // registerNodeForRendering(node, getMaterial(0), 0, 6): CSceneManager 0x2196fc's
+                // pass-6 case 0x219724 tests isCulled (vt+0x174; culling is the caller's) and then
+                // (0x219896 -> 0x21980e) pushes a TransparentNodeEntry onto +0x1c4 with no material
+                // test. Only pass 3 (0x2197d0) consults isTransparent.
+                transparent.push_back({&node, 0, 0});
+                return;
+            }
+            if (node.type() == retailActorLightType)
+                throw std::runtime_error("CLightSceneNode::OnRegisterSceneNode 0x259335 (doLightRecalc, ESNRP_LIGHT "
+                                         "registration) and render 0x2596e1 (driver dynamic light) are not ported.");
             throw std::runtime_error("Unsupported collected actor scene-node type.");
         }
         if (!node.visible()) return;
@@ -270,7 +326,9 @@ struct Builder {
         for (const auto* pass : {&solid, &transparent})
             for (const auto& entry : *pass) {
                 registerFlags = entry.flags;
-                if (entry.node->type() == retailSceneSkinnedMeshType)
+                if (entry.node->type() == retailActorParticleType)
+                    particle(*entry.node);
+                else if (entry.node->type() == retailSceneSkinnedMeshType)
                     skinned(*entry.node, *entry.node->mesh(), entry.buffer);
                 else
                     ordinary(*entry.node, *entry.node->mesh(), entry.buffer);
@@ -286,7 +344,20 @@ RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
 {
     if (deformation && &deformation->scene() != &scene)
         throw std::invalid_argument("Actor deformation pipeline belongs to another scene.");
-    Builder builder{deformation, registry, {}, {}, {}, 0};
+    Builder builder{deformation, registry, {}, nullptr, {}, {}, 0};
+    builder.registerNodes(scene.root());
+    builder.render();
+    return std::move(builder.list);
+}
+
+RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
+                                             const RetailActorDeformationPipeline* deformation,
+                                             const RetailMaterialRendererRegistry& registry,
+                                             const std::optional<std::array<float, 16>>& activeCameraView)
+{
+    if (deformation && &deformation->scene() != &scene)
+        throw std::invalid_argument("Actor deformation pipeline belongs to another scene.");
+    Builder builder{deformation, registry, {}, &activeCameraView, {}, {}, 0};
     builder.registerNodes(scene.root());
     builder.render();
     return std::move(builder.list);

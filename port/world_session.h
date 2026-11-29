@@ -36,12 +36,8 @@
 //     0x2dbef9), which has no native owner (OG-151 owns the application loop).
 //   * RetailLevelObjectFactory::constructNode: CColladaDatabase::constructNode 0x2971c9 builds a
 //     scene from one SNode subtree; RetailActorScene only constructs whole scenes.
-//   * CGameFactory / CCarFactory createNode of a `billboard` SNode (CustomBillboardSceneNode inside
-//     an actor scene) has no native node class.
-//   * CColladaDatabase::constructScene of a particle scene: an SInstanceEmitter SNode is a
-//     collada::CParticleSystemSceneNode (PARTICLES.md); RetailActorScene has no emitter node, so the
-//     native RetailParticleSystem has no scene-node owner. The retail load reaches it at step 5
-//     (Vehicle::setupSceneNode's ./p_smoke_00.bdae / ./p_fire_00.bdae pools, CGameFactory).
+//   * The particle, force, light and billboard node limits of RetailActorScene (ACTOR_SCENE.md,
+//     OG-231): a bound PForce or a light throws when animated / drawn, not at construction.
 //   * CCommonGLDriver::setOption(0x80, false)'s GL branch (not reached by the load).
 //
 // The owners of other clusters (the world hosts, the session boundary, the control host) and the

@@ -110,6 +110,18 @@ struct CityNodeInstance {
     std::optional<size_t> geometry; // Index into this node's decoded geometry, when constructed.
     std::string sourcePath, target;
     bool localSpline = false; // Geometry kind1 returns NULL from original constructGeometry.
+    // OG-231. Kind 9 (SInstanceEmitter): target = raw emitter URL (+4, with its '#'),
+    // bind_material rows (+0xc/+0x10, 20 bytes, sourceIndex = +8), rendering layer (+0x14) and
+    // the force-node URLs (+0x18/+0x1c, raw with '#'). Kind 10 (SInstanceForce): target = raw URL (+4).
+    std::vector<CityGeometryRef::MaterialRef> materials;
+    int32_t renderingLayer = 0;
+    std::vector<std::string> forceUrls;
+};
+
+// OG-231: SCollada+100/104 SForce rows (16 bytes): +0 name, +8 type (0 gravity, 1 wind, 2 deflector).
+struct CityForce {
+    std::string name;
+    uint32_t type = 0;
 };
 
 struct CityNode {
@@ -203,6 +215,15 @@ struct CityScene {
     std::vector<CityMorphController> morphControllers;
     std::vector<CityVisualSceneInstance> visualScenes;
     std::vector<std::string> lightUids; // SCollada+44, 24-byte SLight records.
+    std::vector<CityForce> forces;      // SCollada+100/104 (OG-231).
+    // OG-231: SCollada+16/20 SAnimation rows (36 bytes), the channel at SAnimation+0x18 that
+    // CColladaDatabase::getAnimation 0x2973a9 matches: SChannel+4 target, +8 type, +0xc index byte.
+    struct AnimationChannel {
+        std::string target;
+        uint32_t type = 0;
+        uint8_t index = 0;
+    };
+    std::vector<std::optional<AnimationChannel>> animationChannels; // nullopt: NULL +0x18
     bool hasSceneAnimations = false; // Static scene binding rejects unported animator behavior.
     std::vector<CityMaterialSource> materialCatalog;
 };

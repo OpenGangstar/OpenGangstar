@@ -99,7 +99,23 @@ Vehicle exteriors cull back faces (`citySurfaceCullBackfaces`).
   register until +0x3d4 is set again. That manager byte is not modelled. Apart from
   `RetailActorGraph` subtree extraction, RetailActorScene's graph does not change after
   construction. The listed root (`CRootSceneNode::OnRegisterSceneNode` 0x29c495) is left to
-  the caller. Any other listed non-mesh type throws.
+  the caller. OG-231 adds the following listed non-mesh types (ACTOR_SCENE.md); any other
+  listed non-mesh type throws.
+  * A `CustomBillboardSceneNode` (`daer`) inherits the root's registration. With +0x1d8 == 1
+    that is the `ISceneNode` no-op. Its mesh children register on their own and are hidden
+    until `setBillboardParent`.
+  * A `daef` force node registers nothing (0x272871).
+  * A `daep` particle node registers through 0x2a6261 **without a visibility test**, with
+    `registerNodeForRendering(this, getMaterial(0), 0, 6)`. The pass-6 case of
+    `CSceneManager::registerNodeForRendering` (0x219724) calls `isCulled` and then always pushes
+    a transparent entry (+0x1c4), whatever the material type; only pass 3 (0x2197d0) tests
+    `isTransparent`. `isCulled` is the caller's, like all culling here. render 0x2ab179 does `setTransform(WORLD, identity)` and `setMaterial(getMaterial(0))`.
+    For N > 0 particles it draws `RetailParticleSystem::renderData` (4N vertices, 6N indices).
+    The view is the active camera's view matrix, or identity with no active camera. That is
+    the 4-argument `retailActorSceneDrawList(..., activeCameraView)`; the 3-argument form
+    throws for a particle draw. The vertices are the city vertices `poseCityParticles` builds
+    (`primaryStreamPresent`), and the material is the node's (`material` state).
+  * A `lght` node throws. `CLightSceneNode` registration and render are unported.
 * **Registration phase.** For each listed mesh node with `visible()` (the hierarchical
   +0x12c), it sets `RetailActorSceneMesh::setBufferByte9(i, 1)` per buffer and makes the real
   step-0 `RetailDeformationMesh::prepare(0, i)` call. A plain mesh returns the literal 16.

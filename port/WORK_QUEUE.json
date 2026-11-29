@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-231 rev2",
+      "assignment": "OG-201 (K22)",
       "status": "IN_PROGRESS",
-      "baseline": "dece44d"
+      "baseline": "d57c63b+OG-231"
     }
   ],
   "unavailable_worker": null,
@@ -7040,8 +7040,8 @@
         "OG-197"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "d57c63b+OG-231",
+      "status": "IN_PROGRESS",
       "cluster": "K22"
     },
     {
@@ -7549,8 +7549,10 @@
         "OG-172"
       ],
       "blockers": [],
-      "baseline": "b2a5815",
-      "status": "NEEDS_REVISION"
+      "baseline": "d57c63b",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-231/ (tools/, review/, review/rev2/). RetailActorScene particle (daep), billboard (daer), force (daef), light (lght) nodes per CGameFactory/CCarFactory createNode 0x2dbf59/0x30a6a1 and constructNode jump table 0x40ea90; particles always to the transparent list (0x219724); instance/force/animation-channel fields decoded in city_assets (raw BRES cross-check over 359 scenes); one retailBionicAtoi. Particle output bit-identical to the existing port (360 frames). World session now passes the vehicle smoke/fire/blood scenes; stops at K22 RetailSpawnPointHost::releaseName. 140/140 Release+Debug, smoke exit 0, static/visibility digests unchanged.",
+      "follow_ups": "PForce application unported (p_sand throws); light nodes throw at register/draw (blood_puddle); multi-emitter scenes throw; TextureTransformTrack rejected by type bit only; vulkan.cpp retailActors caller must pass the camera view when actors switch (OG-151)."
     },
     {
       "id": "OG-232",

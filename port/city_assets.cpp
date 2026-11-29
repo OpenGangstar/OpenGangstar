@@ -991,8 +991,33 @@ void readNodes(const BresReader& bres, CityScene& scene, uint32_t count, uint32_
             }
             if (kind == 9) { // SInstanceEmitter
                 const auto reference = bres.word(instance + 4);
-                bres.checkSpan(reference, 1, 8);
+                bres.checkSpan(reference, 1, 0x20);
                 result.particleEmitters.push_back(readFragment(bres, bres.word(reference + 4)));
+                // OG-231: the record fields constructEmitter 0x29634d and the CParticleSystemSceneNode
+                // ctor read; the URLs stay raw (the original passes url + 1).
+                if (const auto url = bres.word(reference + 4)) authoredInstance.target = bres.string(url);
+                const auto materialCount = bres.word(reference + 0xc);
+                const auto materialTable = bres.word(reference + 0x10);
+                bres.checkSpan(materialTable, materialCount, 20);
+                for (uint32_t k = 0; k < materialCount; ++k) {
+                    const auto material = materialTable + k * 20;
+                    const auto source = bres.word(material);
+                    const auto url = bres.word(material + 4);
+                    authoredInstance.materials.push_back({source ? bres.string(source) : std::string{},
+                        url ? readFragment(bres, url) : std::string{}, bres.word(material + 8)});
+                }
+                authoredInstance.renderingLayer = static_cast<int32_t>(bres.word(reference + 0x14));
+                const auto forceCount = bres.word(reference + 0x18);
+                const auto forceTable = bres.word(reference + 0x1c);
+                bres.checkSpan(forceTable, forceCount, 4);
+                for (uint32_t k = 0; k < forceCount; ++k)
+                    authoredInstance.forceUrls.push_back(bres.string(bres.word(forceTable + k * 4)));
+                continue;
+            }
+            if (kind == 10) { // SInstanceForce (OG-231): constructForce 0x296445 reads only +4.
+                const auto reference = bres.word(instance + 4);
+                bres.checkSpan(reference, 1, 8);
+                if (const auto url = bres.word(reference + 4)) authoredInstance.target = bres.string(url);
                 continue;
             }
             if (kind != 3 && (kind != 2 || controllers.empty())) continue;
@@ -1379,6 +1404,24 @@ CityScene loadScene(FileSystemBase& assets, const std::string& path, bool includ
     const auto lightCount = bres.word(scene.rootOffset + 44), lights = bres.word(scene.rootOffset + 48);
     bres.checkSpan(lights, lightCount, 24);
     for (uint32_t i = 0; i < lightCount; ++i) scene.lightUids.push_back(bres.string(bres.word(lights + i * 24)));
+    // OG-231: SCollada+100/104, the SForce table getForce 0x296405 searches (16-byte rows).
+    bres.checkSpan(scene.rootOffset, 1, 108);
+    const auto forceCount = bres.word(scene.rootOffset + 100), forces = bres.word(scene.rootOffset + 104);
+    bres.checkSpan(forces, forceCount, 16);
+    for (uint32_t i = 0; i < forceCount; ++i)
+        scene.forces.push_back({bres.string(bres.word(forces + i * 16)), bres.word(forces + i * 16 + 8)});
+    // OG-231: the SAnimation+0x18 channel getAnimation 0x2973a9 compares (prepareMaterial's lookups).
+    const auto animationCount = bres.word(scene.rootOffset + 16), animations = bres.word(scene.rootOffset + 20);
+    bres.checkSpan(animations, animationCount, 36);
+    for (uint32_t i = 0; i < animationCount; ++i) {
+        const auto channel = bres.word(animations + i * 36 + 24);
+        if (!channel) { scene.animationChannels.push_back(std::nullopt); continue; }
+        bres.checkSpan(channel, 1, 16);
+        const auto target = bres.word(channel + 4);
+        scene.animationChannels.push_back(CityScene::AnimationChannel{
+            target ? bres.string(target) : std::string{}, bres.word(channel + 8),
+            static_cast<uint8_t>(bres.word(channel + 12) & 0xff)});
+    }
     readMaterials(bres, scene);
     readParticleEmitters(bres, scene);
     if (includeNodes) readVisualScenes(bres, scene, includeControllers, splines);

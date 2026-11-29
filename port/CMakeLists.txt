@@ -1105,6 +1105,16 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_actor_scene_draw_assets COMMAND retail_actor_scene_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+    # OG-231 particle/force/light/billboard nodes of RetailActorScene.
+    add_executable(retail_actor_scene_particles_test tests/retail_actor_scene_particles.cpp city_view.cpp)
+    target_link_libraries(retail_actor_scene_particles_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_actor_scene_particles_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_actor_scene_particles COMMAND retail_actor_scene_particles_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_actor_scene_particles_assets COMMAND retail_actor_scene_particles_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()
 
 # OG-156 canonical Rocket LevelObject (the remaining world-load creators).

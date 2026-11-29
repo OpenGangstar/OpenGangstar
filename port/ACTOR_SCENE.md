@@ -220,10 +220,10 @@ the same physical load are shared. See ACTOR_DEFORMATION.md.
 The loaded domain permits unattached global animation definitions: the original
 constant scene constructor does not attach that library. All 23 actual completed
 factories have empty ordinary and bound animator lists. Loaded construction
-explicitly accepts only authored instance kinds 2/3/4, with the existing local
-light lookup behavior. Alternate SNode selectors, external references, duplicate
-unsupported identities, other instance kinds and genuinely resolved lights
-remain errors. This does not accept actual attached scene animators. The
+explicitly accepts only authored instance kinds 2/3/4/9/10 (OG-231 adds the
+emitter and force kinds and constructs resolved lights, see below). Alternate
+SNode selectors, external references, duplicate unsupported identities and other
+instance kinds remain errors. This does not accept actual attached scene animators. The
 metadata-only legacy ignored-kind behavior remains unchanged. The skin decoder
 supports all 83 supplied controllers, including car_limo's empty-influence rows;
 decoder coverage alone does not extend the bounded actor factory.
@@ -272,3 +272,85 @@ including both Players, keep the mesh-aliasing CSkinnedMeshSceneNode getters.
 
 Release/Debug builds, full CTest and retail audit results are recorded in the
 submission report. No manual gameplay or mission progression was used.
+
+## Particle, force, light and billboard nodes (OG-231)
+
+`RetailActorScene(resource, RetailActorNodeFactory)` records the composing factory's
+createNode. The old constructors are `colladaDefault`. Evidence (disassembly dumps, `scan.py`,
+`vt.py`) is in ignored `port/build/reviews/OG-231/tools/`. The instance fields come from
+`loadCityScene`: CityNodeInstance `materials` / `renderingLayer` / `forceUrls` / raw-URL `target`
+for kinds 9 and 10, plus `CityScene::forces` and `animationChannels`. The assets test compares
+them with raw record reads for every retail scene.
+
+`CColladaDatabase::constructNode` 0x29692d dispatches each instance through the jump table
+at 0x40ea90. The kinds are 0 skip, 1 camera, 2 controller, 3 geometry, 4 light, 5..8 skip,
+9 emitter, 10 force and 11 modular skin. The native constructor ports kinds 9, 10 and the
+resolved kind 4 as follows.
+
+| Node (tag) | Original | Native |
+| --- | --- | --- |
+| `CustomBillboardSceneNode` (`daer`) | factory vt+0x20: `CGameFactory::createNode` 0x2dbf59 and `CCarFactory::createNode` 0x30a6a1 call `GS3DStuff::getProperty(SNode+0x48, "billboard")` then `atoi == 1`. DefaultFactory 0x29d25d never selects it. The ctor 0x2f7bf1 ends in `setParent(NULL)`. `getUID` is `CRootSceneNode::getUID` 0x29c2f9, which returns the database UID. | The container is replaced by a `daer` node with UID = scene path, an empty scope and display name SNode+4. It is hidden (`setVisible(false)`) and carries a `RetailCustomBillboard` (retail_billboard.h). The SNode TRS and children follow as for a container. |
+| `collada::CParticleSystemSceneNode` (`daep`) | Kind 9 calls `constructEmitter(SInstanceEmitter*)` 0x29634d, which does getEmitter(url+1). `createParticleSystem` 0x29cfe5 runs ctor 0x2a7f15 and initParticleSystem 0x2acb41 (vt+0x124). The node is appended to the root particle list. Each bind_material (+0xc/+0x10, 20-byte rows, getMaterial(+8)) is pushed onto +0x170. `setRenderingLayer(+0x14)` (vt+0xec) and `prepareMaterial` 0x2ac8f5 (vt+0x110) follow, then addChild. | A child of the container with UID = SEmitter name. Its `RetailActorParticleSystem` holds `cityParticleSystem(model)` (retailParticleSettings and the DiffuseColorTrack hook). prepareMaterial is modelled as follows. The root library material is found by UID (hasLibraryMaterial), else created (addLibraryMaterial); only a created one has its type converted (`cityParticleMaterialMode`, 14/16/17/26 to 25, dirty \|= 1). `setFlag(2, false)` is then applied. The node owns that one `RetailActorMaterial` as its material 0. |
+| `particle_system::CForceSceneNode` (`daef`) | Kind 10 calls `constructForce` 0x296445, then getForce(url+1) over SCollada+100/104 (16-byte rows). SForce+8 selects 0 gravity, 1 wind or 2 deflector (factory vt+0x48/0x4c/0x50); other types return NULL. | A child of the container. It has an empty UID and holds `RetailActorForce` (name, type, row). |
+| `collada::CLightSceneNode` (`lght`) | Kind 4 with a resolved SLight calls `createLight` 0x29d375 (ctor 0x2a00f1) and appends it to the root light list (0x293eee). | A child of the container with UID = SLight name. `RetailActorScene::lights()` lists it. |
+
+`onPostLoad` 0x293da9 runs `attachSkin`, `attachCameras` and `attachParticleSystems`
+0x292469. For each particle system, `attach` 0x2a7c31 looks up each SInstanceEmitter+0x18
+UID (+1) with getSceneNodeFromUID from the root. It then binds every child of that node
+whose tag is `daef` (vt+0x108). The native `boundForces()` records these bindings.
+
+Runtime behaviour:
+
+* **Particle OnAnimate** (0x2a7189). `ISceneNode::OnAnimate` runs first. Then, unconditionally,
+  +0x15c = time and `IParticleSystem::update(ms / 1000)` runs, with the world matrix set to the
+  node's absolute. A hidden particle node therefore keeps updating. Below a hidden ancestor it
+  is never reached. A bound force throws, because `PForcesModel::applyPForces` is not ported.
+* **Billboard OnAnimate** (0x2f800d). This is `RetailCustomBillboard::onAnimate`, with the
+  node's hierarchical visibility, the camera bound by `RetailActorScene::setBillboardCamera`
+  (CameraManager) and the borrowed parent's `position()`. The result goes through
+  `setRotation`/`setPosition`. `CRootSceneNode::OnAnimate` 0x29c541 then runs. Its +0x1d8 is 1
+  from the ctor 0x29d1ba, so it is `ISceneNode::OnAnimate` at the billboard's time. A visible
+  billboard without a camera throws. Invisible: only the last time is stored.
+* **Billboard setters.** `setBillboardParent` applies setParent 0x2f79e5 through this node's
+  `setVisible`. The others are `setBillboardLength`, `setBillboardParentOffsetZ` and
+  `activateBillboardAnimation`.
+* **Bounding boxes.** Particle and force nodes return the function-static (-1)..(1) boxes
+  (0x2a72e9, 0x29cc0d). A light box throws, because doLightRecalc is unported.
+* **Subtree extraction** of any of these nodes throws.
+
+Retail coverage (`retail_actor_scene_particles_assets`):
+
+* 351 of 359 `.bdae` load with each of the three factories.
+* The six `p_*` scenes have one emitter node each. `p_sand_00` and `p_sand_01` also have one
+  gravity force each, which is bound.
+* `blood_puddle` has one light node.
+* The 11 `billboard=1` SNodes of the 10 CGameFactory libraries each become a
+  CustomBillboardSceneNode under the Game and Car factories, and none does under Default.
+
+The eight scenes that still fail are beverly_hills, downtown, harbor, hollywood, prison,
+santa_monica, santa_monica_lite and suburbs. They are district/city-part scenes whose SNodes
+carry external instance references (a library path in the instance record; the xref
+libraries, AddXRef/BATCH_GRID.md). They
+are rejected by the existing "External loaded actor instance requires its genuine resource
+factory" check, and they are drawn through the batch grid, not as actor scenes.
+
+Unresolved (explicit, documented):
+
+* **PForce application.** Gravity, wind and deflector forces are not applied in
+  RetailParticleSystem, so a particle node with a bound force throws when animated.
+* **CLightSceneNode.** The ctor's SLight to video::SLight conversion, `setLightData` and
+  `doLightRecalc` are not modelled. Registration (0x259335) and render (0x2596e1) throw in the
+  draw list.
+* **Several emitters or several bound materials** throw. The per-material DiffuseColorTrack
+  selection is not established.
+* **TextureTransformTrack.** prepareMaterial's `getAnimation(effect, 0x100, 0xff)` sets +0x1ac,
+  after which render 0x2ab2a4 sets dirty \|= 0x10 and an identity layer-0 texture matrix on
+  getMaterial(0), and PColorModel animates the UVs. That is not ported: construction throws when
+  any decoded SAnimation+0x18 channel has type bit 0x100. The material effect name is not
+  decoded, so the check is wider than getAnimation's target match. No retail scene has such a
+  channel.
+* **Emitter parameter animations.** The scene animator that animates BirthRate and the other
+  emitter parameters is unattached, as for every loaded scene. The authored SEmitter values
+  apply until a host sets `system().settings`.
+* **Unmodelled CRootSceneNode state.** The CustomBillboardSceneNode's own CRootSceneNode
+  lists and its +0x1d8 writers are not modelled.

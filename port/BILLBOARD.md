@@ -35,6 +35,14 @@ The native inventory in `retail_billboard_assets` decodes all 359 retail
   therefore stays rejected, as `ACTOR_DEFORMATION.md` describes. When it does
   run, it builds the same `CustomBillboardSceneNode` this file ports.
 
+OG-231: `RetailActorScene(resource, RetailActorNodeFactory::gameFactory or carFactory)` builds
+the CustomBillboardSceneNode in a constructed scene. The 11 SNodes become `daer` nodes holding a
+`RetailCustomBillboard`. They are hidden by the ctor's setParent(NULL), and the node's
+setVisible is the billboard's. OnAnimate reads the camera through
+`RetailActorScene::setBillboardCamera`. ACTOR_SCENE.md documents the binding.
+CCarFactory::createNode 0x30a6a1 has the same getProperty/atoi/CustomBillboardSceneNode
+sequence as CGameFactory's.
+
 ## CustomBillboardSceneNode
 
 These vtable entries were read from `_ZTV24CustomBillboardSceneNode` 0x4aa228.

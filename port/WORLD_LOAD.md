@@ -1546,10 +1546,10 @@ Native details found while binding:
   CHudManager::show, K11; TouchScreenBase::clear). The application state machine is OG-151's.
 * `RetailLevelObjectFactory::constructNode`: CColladaDatabase::constructNode 0x2971c9 constructs the
   scene of one SNode subtree; `RetailActorScene` only constructs whole scenes.
-* CGameFactory / CCarFactory `constructScene` of a scene with an SInstanceEmitter (a
-  collada::CParticleSystemSceneNode, PARTICLES.md) or a `billboard` SNode (CustomBillboardSceneNode,
-  CGameFactory::createNode 0x2dbf59 / CCarFactory::createNode 0x30a6a1): `RetailActorScene` has no
-  such node, so the native `RetailParticleSystem` / `RetailCustomBillboard` have no scene-node owner.
+* CGameFactory / CCarFactory `constructScene` passes `RetailActorNodeFactory::gameFactory` /
+  `carFactory` (OG-231): emitter, force, light and `billboard` SNodes construct; their unported
+  runtime parts (PForce application, CLightSceneNode) throw when animated or drawn (ACTOR_SCENE.md).
+  The retail load then stops in step 5 at the strict K22 `RetailSpawnPointHost::releaseName`.
 * The ContactFilter's jump-surface branch calls the borrowed SetCurrentJumpShape 0x31ccf1 handler;
   no production actor owns a `RetailJumpController` yet (not reached during the load).
 

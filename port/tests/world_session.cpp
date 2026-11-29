@@ -461,11 +461,10 @@ void retail(const std::filesystem::path &directory) {
     std::cout << "stop: " << (stop.empty() ? std::string("none") : stop) << '\n';
 
     // K01 state of every step that completed.
-    // The retail load stops inside step 5 at the K01 CGameFactory blocker (the first vehicle's
-    // p_smoke_00.bdae pool, Vehicle::setupSceneNode); update these expectations when it falls.
-    require(lastCompleted == 4 && loading.step() == 5 && stop.find("p_smoke_00.bdae") != std::string::npos &&
-                stop.find("SInstanceEmitter") != std::string::npos,
-            "The world session stops at step 5's particle-scene blocker after steps 0..4: " + stop);
+    // The retail load stops inside step 5 at the strict K22 SpawnPoint name release (after every
+    // vehicle's p_smoke/p_fire/p_blood scene pools, OG-231); update these expectations when it falls.
+    require(lastCompleted == 4 && loading.step() == 5 && stop == "K22 RetailSpawnPointHost::releaseName",
+            "The world session stops at step 5's K22 SpawnPoint releaseName after steps 0..4: " + stop);
     require(!log.entries.empty() && log.entries.front().method == "RetailMenuHost::findText" &&
                 log.entries.front().step == 0,
             "The first other-cluster method is GSLoading's MenuManager::setText (RenderFX::Find, K42)");
@@ -580,7 +579,7 @@ void retail(const std::filesystem::path &directory) {
     std::cout << "direct step 10 over the loaded objects: " << items << " Items, " << tracked
               << " itemType-3 registrations (MiniMap " << trackedBefore << " -> " << app->minimap.tracked.size()
               << "), " << weaponsSeen << " Weapons\n";
-    require(items == 91 && tracked == 52 && app->minimap.tracked.size() == trackedBefore + 52,
+    require(items == 92 && tracked == 52 && app->minimap.tracked.size() == trackedBefore + 52,
             "Step 10: Item +88 and MiniMap::registerForMapTracking over the loaded Items");
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }), "GSLoading: enterGame is the blocker");
     (void)app;
