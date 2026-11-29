@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -121,9 +122,49 @@ struct RetailCameraBase {  // Camera: +4 position, +0x10 lookAt
     RetailCameraVector position{0, 0, 0}, lookAt{0, 0, 0};
 };
 
+class RetailHeightController;
+class RetailHeightTerrain;
+class b2World;
+struct RetailHeightState;
+
+// OG-173: FollowCamera +0x24, the private `new PhysicAttributes(1, NULL)` 0x31b29d of
+// FollowCamera::FollowCamera0x333975: a one-slot PhysicAttributes with no body (and no jump
+// state: its +0x70 byte is the ctor's 0), built over the native height controller in the
+// terrain context and world of the owner it measures. Its pool slot is taken when it is
+// constructed.
+class RetailFollowCameraPhysics {
+  public:
+    RetailFollowCameraPhysics(RetailHeightTerrain&, b2World&);
+    ~RetailFollowCameraPhysics();
+    RetailFollowCameraPhysics(const RetailFollowCameraPhysics&) = delete;
+    RetailFollowCameraPhysics& operator=(const RetailFollowCameraPhysics&) = delete;
+    // FollowCamera::init0x333789 at 0x3337c4..0x3337ea: SetPhysicInfo0x31eb15(ownerInfo, 0)
+    // (ownerInfo is *owner->getPhysicAttributes()->info, the owner's PhysicInfo[0]), then
+    // GetHeight0x31ff49(position, 0, false).
+    float ownerHeight(const RetailHeightState& ownerInfo, const RetailCameraVector& position);
+    void setIsOnGround(bool value);  // SetIsOnGround0x319889(0, value)
+    const RetailHeightState& info() const;  // PhysicInfo[0]
+    int groupIndex() const;                 // pool index + 1
+    // Whether these attributes were built in the terrain context and world of `owner`.
+    bool inContext(const RetailHeightController& owner) const;
+
+  private:
+    std::unique_ptr<RetailHeightController> attributes;
+};
+
 struct RetailFollowCamera : RetailCameraBase {  // FollowCamera (0x34 bytes)
     RetailCameraObject owner = retailCameraNull;  // +0x1c
     bool resynchronize = false;                   // +0x20 (flag32)
+    // +0x24: bound by RetailCameraManager::bindFollowPhysics. When it is bound, init performs the
+    // original tail SetIsOnGround(0, false) on it; the host's followPhysicsHeight answers
+    // SetPhysicInfo + GetHeight (RetailPlayerCameraHost does so on this object). A manager
+    // without it (city_view's CityCameraHost answers GetHeight from production terrain) holds the
+    // tail in groundTailPending; nothing reads the ground flags there.
+    std::shared_ptr<RetailFollowCameraPhysics> physics;
+    // Native representation: an init tail SetIsOnGround(0, false) that ran before the attributes
+    // were bound (enterMode(0, NULL) with GS3DStuff::playerTest NULL); bindFollowPhysics applies
+    // it after the ctor's tail, so the bound PhysicInfo[0] holds the original ground flags.
+    bool groundTailPending = false;
     float previousHeight = 0;                     // +0x28 (uninitialized until init with an owner)
     float yawRate = 0, pitchRate = 0;             // +0x2c, +0x30
     void init(RetailCameraHost&, RetailCameraObject owner, int32_t mode);  // 0x333789
@@ -266,6 +307,17 @@ class RetailCameraManager {
     void processTouch(const RetailCameraTouchInput&);       // 0x332bf1
     RetailCameraReleaseAction processTouchRelease(const RetailCameraReleaseInput&);  // 0x333095 decision
     void setSceneCamera(const std::optional<RetailSceneCamera>& scene) { sceneCamera = scene; }
+    // OG-173: the CameraManager ctor's FollowCamera +0x24 (FollowCamera::FollowCamera0x333975:
+    // new PhysicAttributes(1, NULL), then init(target 0), whose tail is SetIsOnGround(0, false)).
+    // The native manager is constructed without a height context, so the owner of the world binds
+    // the attributes once (the tail runs here); a second bind throws.
+    void bindFollowPhysics(std::shared_ptr<RetailFollowCameraPhysics>);
+    // CameraManager::clean0x332011, called by GS3DStuff::unload 0x2de9f4 at world teardown: the
+    // cameras are deleted (~FollowCamera deletes +0x24: ~PhysicAttributes frees its pool slot), the
+    // manager is deleted and s_instance = NULL, so the next getInstance constructs a new one. The
+    // native manager returns to the ctor state; the FollowCamera attributes are released here, so
+    // this must run while the world's terrain context is alive (CAMERA.md "OG-173" lifetime).
+    void clean();
     void setTouchScreenInputs(bool enabled) { touchScreenInputs = enabled; }
     bool isUsed() const { return used; }
     const RetailCameraVector& position() const { return current().position; }  // 0x331ff1

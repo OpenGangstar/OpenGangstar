@@ -20,8 +20,8 @@
 //            getPlaylist (Widgets::Volumes::s_playlist) and the SoundManager iPod bodies.
 //
 // Every other RetailWorldLoadHost method is bound to `frontier`, the host of the rest of steps 0..6, 9 and
-// 10 and of the step-11 callee that has no native owner, CameraManager::enterMode (WORLD_LOAD.md
-// "OG-159" and "OG-151"). OG-151 owns MainMenu::GameContinue (RetailMainMenuState) and
+// 10 (WORLD_LOAD.md "OG-159" and "OG-151"). OG-173 owns step 11's CameraManager::enterMode
+// (RetailPlayerCameraHost over GS3DStuff::playerTest). OG-151 owns MainMenu::GameContinue (RetailMainMenuState) and
 // ScriptManager::s_playerTest here; OG-168 owns step 0's addMaterialRenderer (the driver's
 // RetailMaterialRendererRegistry, MATERIAL_RENDERERS.md). OG-170: the step-10 GS3DStuff::CleanNode
 // is retailCleanNode here (the step-9 PlayerTest ctor's _SetTarget / Factions::init and
@@ -37,6 +37,7 @@
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_performance_profile.h"
+#include "retail_player_camera.h"
 #include "retail_script_vm.h"
 #include "retail_sky.h"
 #include "retail_trail.h"
@@ -182,10 +183,18 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     void addWeapon(RetailLevelObject &x) override { o.frontier.addWeapon(x); }
     // ---- owned: step 10 (OG-170)
     void cleanNode(RetailActorScene *scene) override { retailCleanNode(scene); } // GS3DStuff::CleanNode 0x2dc2cd
-    // The step-11 callee without a native owner (WORLD_LOAD.md "OG-159", "OG-151"):
-    // CameraManager::enterMode(0, player, 0, 0) needs a RetailCameraHost over the Player and its
-    // context scene, which no world-load owner provides.
-    void cameraEnterPlayerMode() override { o.frontier.cameraEnterPlayerMode(); }
+    // ---- owned: step 11 (OG-173)
+    // CameraManager::getInstance, enterMode0x3322bd(0, GS3DStuff::playerTest, 0, 0) on the
+    // application RetailCameraManager over the Player's context scene and PhysicAttributes
+    // (RetailPlayerCameraHost, retail_player_camera.h).
+    void cameraEnterPlayerMode() override { playerCamera->enterPlayerMode(); }
+    // The RetailCameraHost over GS3DStuff::playerTest that the session's camera calls use.
+    RetailPlayerCameraHost &playerCameraHost() { return *playerCamera; }
+    // GS3DStuff::unload 0x2de9f4: CameraManager::getInstance()->clean() (RetailCameraManager::clean,
+    // releasing the FollowCamera +0x24 attributes in this world's terrain context). The session's
+    // destructor runs it too: the session ends with the world it loaded, and the attributes must
+    // be released before that world's terrain and b2World (CAMERA.md "OG-173" lifetime).
+    void unloadCamera() { o.camera.clean(); }
 
     // ---- owned: step 11 (OG-151)
     // MenuManager::getInstance, getState("MainMenu"), MainMenu::GameContinue 0x2e738d: the +0x68 byte.
@@ -287,4 +296,5 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     bool wantedBuilt = false;
     std::unique_ptr<WantedHost> wantedHost;
     std::unique_ptr<WantedReceiver> receiver;
+    std::unique_ptr<RetailPlayerCameraHost> playerCamera; // OG-173, over o.camera / o.playerTest
 };

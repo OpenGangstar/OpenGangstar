@@ -24,21 +24,21 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-170 review",
+      "assignment": "OG-179 review",
       "status": "IN_PROGRESS",
-      "baseline": "2105a02"
+      "baseline": "c2bad23"
     },
     {
       "slot": 3,
-      "assignment": "OG-173",
+      "assignment": "OG-172",
       "status": "IN_PROGRESS",
-      "baseline": "d3b5e0d"
+      "baseline": "c2bad23"
     },
     {
       "slot": 4,
-      "assignment": "OG-171",
+      "assignment": "OG-171 review",
       "status": "IN_PROGRESS",
-      "baseline": "30973b9"
+      "baseline": "c2bad23"
     }
   ],
   "unavailable_worker": null,
@@ -6110,7 +6110,6 @@
       "blockers": [
         "OG-171",
         "OG-172",
-        "OG-173",
         "~380 gameplay host methods listed in WORLD_LOAD.md"
       ],
       "baseline": "068cf2a",
@@ -6520,7 +6519,7 @@
       ],
       "blockers": [],
       "baseline": "30973b9",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-172",
@@ -6535,8 +6534,8 @@
         "OG-151"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "c2bad23",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-173",
@@ -6550,8 +6549,10 @@
         "OG-148"
       ],
       "blockers": [],
-      "baseline": "d3b5e0d",
-      "status": "IN_PROGRESS"
+      "baseline": "c2bad23",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-173/ (oracle/og173_oracle.py, review/, review/rev2/). World-load CameraManager::enterMode(0, player, 0, 0) 0x3322bd native on RetailCameraManager via RetailPlayerCameraHost; FollowCamera init tail 0x33388c, SetPhysicInfo 0x31eb15, NULL playerTest owner-NULL branch, CameraManager::clean 0x332011 lifetime; oracle 879 words over 7 cases incl. post-clean slot reuse. Session/world digests unchanged. 124/124 Release+Debug, smoke exit 0, Continue pursuit exit 0.",
+      "follow_ups": "Lock camera (mode 1) throws for NPC targets until an NPC camera identity exists; clean-before-terrain rule documented, not enforced; no native counterpart of PhysicAttributes::Clean 0x2de9fc (pool lives in terrain); OG-170 targetWorld camera() binding to the session camera still to wire in production."
     },
     {
       "id": "OG-174",
@@ -6652,8 +6653,8 @@
         "OG-176"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "c2bad23",
+      "status": "REVIEW"
     },
     {
       "id": "OG-180",

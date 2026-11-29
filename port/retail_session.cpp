@@ -68,13 +68,19 @@ struct RetailSessionHost::WantedHost final : RetailWantedHost {
 };
 
 RetailSessionHost::RetailSessionHost(const RetailSessionOwners &owners)
-    : o(owners), wantedHost(std::make_unique<WantedHost>(*this)), receiver(std::make_unique<WantedReceiver>()) {
+    : o(owners), wantedHost(std::make_unique<WantedHost>(*this)), receiver(std::make_unique<WantedReceiver>()),
+      playerCamera(std::make_unique<RetailPlayerCameraHost>(o.camera, o.playerTest)) {
     // Application start: CControlManager::CControlManager 0x32d235 (handlers, init).
     controls = std::make_unique<RetailControlManager>(o.controlHost, eventManager);
     wantedState.bindHost(wantedHost.get());
 }
 
-RetailSessionHost::~RetailSessionHost() = default;
+RetailSessionHost::~RetailSessionHost() {
+    // GS3DStuff::unload's CameraManager::clean when FollowCamera +0x24 is still bound (its
+    // enterPlayerMode bound it in this session's world, whose terrain context must outlive it).
+    if (o.camera.follow.physics)
+        unloadCamera();
+}
 
 RetailEventReceiver &RetailSessionHost::wantedReceiver() { return *receiver; }
 

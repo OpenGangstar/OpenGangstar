@@ -131,12 +131,22 @@ class RetailHeightController {
     // it may alias target vertices/cache overwritten by this partial transfer.
     float heightFrom(std::size_t source, const RetailHeightPoint&, std::size_t target);
     float height(const RetailHeightPoint&, std::size_t slot = 0, bool detailed = true);
+    // OG-173: original PhysicAttributes::SetPhysicInfo0x31eb15(info, slot), in its store order:
+    // the PhysicInfo vertices (+0x0c..+0x2c), the selected node (+0x04), the triangle buffer
+    // (+0x00) and index offset (+0x08), the normal (+0x30..+0x38), changed (+0x3c) = 1 and the
+    // cached position (+0x40..+0x48); then UpdateEdgesCollisions(slot). The ground flags, the
+    // random-edge cursor and the bodies are not copied.
+    void setPhysicInfo(const RetailHeightState& info, std::size_t slot);
     void setGroundState(std::size_t slot, bool value);
     void updateEdges(std::size_t slot);
     void reset();
     const RetailHeightState& state(std::size_t slot) const { return states.at(slot); }
     const std::vector<b2Body*>& bodies(std::size_t slot) const { return owned.at(slot).bodies; }
     int groupIndex() const { return poolIndex + 1; }
+    // OG-173: the shared terrain context and world this controller queries, so another
+    // PhysicAttributes of the same world (the FollowCamera's) is built in the same context.
+    RetailHeightTerrain& terrainContext() const { return terrain; }
+    b2World& physicsWorld() const { return world; }
 
   private:
     friend class RetailRandomPosition;

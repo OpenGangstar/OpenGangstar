@@ -1086,6 +1086,21 @@ if(BUILD_TESTING)
     add_test(NAME retail_player_object COMMAND retail_player_object_test)
 endif()
 
+# OG-173 the RetailCameraHost over the canonical Player: the world load's
+# CameraManager::enterMode(0, player, 0, 0) (CAMERA.md "OG-173").
+target_sources(opengangstar_physics PRIVATE retail_player_camera.cpp)
+if(MSVC)
+    set_source_files_properties(retail_player_camera.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_player_camera_test tests/retail_player_camera.cpp)
+    target_link_libraries(retail_player_camera_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_player_camera_test PRIVATE /fp:strict /we4302 /we4311 /we4312 /bigobj)
+    endif()
+    add_test(NAME retail_player_camera COMMAND retail_player_camera_test)
+endif()
+
 # OG-159 session host (GS3DStuff::load steps 7, 8 and 11..13 on their ported owners) and the
 # step-11 resource loaders (LevelObject::loadHighlights, Character::loadBloodObjects). The session
 # composes RetailControlManager (the Win32 TouchScreenBase), so it is part of opengangstar_session

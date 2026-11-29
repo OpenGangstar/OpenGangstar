@@ -1752,7 +1752,24 @@ struct Tracing final : RetailWorldLoadHost {
         s.loadBloodObjects(a, b);
     }
     void setScriptPlayer() override { s.setScriptPlayer(); }
-    void cameraEnterPlayerMode() override { s.cameraEnterPlayerMode(); }
+    // OG-173: the session owns CameraManager::enterMode(0, player, 0, 0); the two landmarks
+    // GS3DStuff::load makes (og159_world.py records enterMode as an endpoint). This rig's step-9
+    // switchPlayerContext0 runs only the binding's timeline statements, so the Player has no
+    // context scene: the native enterMode stops at LevelObject::GetPosition's scene read, where the
+    // original dereferences +0x10. The enterMode over a Player with its context scene is
+    // retail_player_camera_test (original execution, OG-173).
+    void cameraEnterPlayerMode() override {
+        c("_ZN13CameraManager11getInstanceEv");
+        c("_ZN13CameraManager9enterModeEiP11LevelObjectfi");
+        std::string message;
+        try {
+            s.cameraEnterPlayerMode();
+        } catch (const std::runtime_error &e) {
+            message = e.what();
+        }
+        require(message == "LevelObject position requires its current scene.",
+                "The session's enterMode reaches the Player's GetPosition (" + message + ")");
+    }
     void createBulletManager() override {
         c("_ZN18BulletTraceManagerC1Ev");
         s.createBulletManager();

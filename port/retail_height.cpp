@@ -389,6 +389,18 @@ float RetailHeightController::setHeightAttributesFromPoint(size_t slot, const Po
             return noHeight;
     }
 }
+void RetailHeightController::setPhysicInfo(const RetailHeightState& info, size_t slot) {
+    auto& to = states.at(slot);
+    to.vertices = info.vertices;
+    to.selectedNode = info.selectedNode;
+    to.hasHeightmap = info.hasHeightmap; // Native representation of the copied +0x04 node.
+    to.triangle.buffer = info.triangle.buffer;
+    to.triangle.indexOffset = info.triangle.indexOffset;
+    to.normal = info.normal;
+    to.changed = true;
+    to.cached = info.cached;
+    updateEdges(slot);
+}
 void RetailHeightController::setGroundState(size_t slot, bool value) {
     auto& s = states.at(slot);
     s.wasOnGround = s.onGround;

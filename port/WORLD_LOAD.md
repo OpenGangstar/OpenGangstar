@@ -53,7 +53,7 @@ percent, and then runs the step:
 | 8 | Sun glow billboard | host; OG-159 session: `retailCreateSunGlow` |
 | 9 | `new PlayerTest(s_world)`, `AddGameObjectOfType(s_type[player+40])`, WeaponManager init/setPlayer, minimap follow, `switchContext(0, false)` | host, native `addGameObjectOfType`, host |
 | 10 | For lists 0, 1, 2: category 5 `init()`, category 15 with `Item+88 == 3` minimap tracking, category 4 `addWeapon`; then `CleanNode(sceneNode)` | native traversal and `RetailNpc::init` (OG-145: Character::init, SetWeapon, setAnimation through `s_timelineController`); host for the rest |
-| 11 | `setGameLoaded(true)`, scripts (missions, `GameContinue`, `loadScript`), highlights, blood objects, Player script/camera mode | native flag; host; OG-159 session: all but `GameContinue`, `s_playerTest` and `enterMode` |
+| 11 | `setGameLoaded(true)`, scripts (missions, `GameContinue`, `loadScript`), highlights, blood objects, Player script/camera mode | native flag; host; OG-159 session: all but `GameContinue` and `s_playerTest`; `enterMode` is the session's since OG-173 (`RetailPlayerCameraHost`) |
 | 12 | Bullet manager, `TrailMgr` (4, 60, 0, 600, 25, 0.15), fog, orientation, WantedLevelManager | host; OG-159 session: all |
 | 13 | Sound buffers, touch inputs `!isInCinematic`, `SetDrawAll(true)`, controls init/unlock, iPod playlist when > -2 | host with the original branches natively; OG-159 session: all |
 
@@ -728,7 +728,7 @@ original callee it stands for.
 | `hasMinimap`, `registerForMapTracking` (10) | the HUD's `RetailMiniMap` (`registerForMapTracking`) |
 | `itemValue88` (10) | `RetailItem::itemType()` of the canonical Item (OG-155) |
 | `loadScript` (11), `inCinematic` (13) | `RetailScriptVm` (`loadScript`, `isInCinematic`; SCRIPT_VM.md) |
-| `cameraEnterPlayerMode` (11), `setCameraTouchScreenInputs` (13) | `RetailCameraManager::enterMode(0, player, 0, 0)` / `setTouchScreenInputs` |
+| `cameraEnterPlayerMode` (11), `setCameraTouchScreenInputs` (13) | `RetailCameraManager::enterMode(0, player, 0, 0)` / `setTouchScreenInputs`; both are `RetailSessionHost`'s (OG-159 / OG-173: `RetailPlayerCameraHost::enterPlayerMode`) |
 | `createTrailManager` (12) | `RetailTrailManager::init(4, 60, 0, 600, 25, 0.15)` (retail_trail.h) |
 | `createBulletManager` (12) | `RetailBulletTraceManager` (OG-143 state; its scene node is the renderer's) |
 | `setLoadingText` (GSLoading) | the menu runtime's `MenuManager::setText(8, ...)` (retail_menu.h) |
@@ -754,9 +754,12 @@ original callee it stands for.
   * `setScriptPlayer` (`ScriptManager::s_playerTest = GS3DStuff::playerTest`:
     a store of the OG-158 Player pointer into an unported ScriptManager
     static);
-  * `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`:
-    `RetailCameraManager::enterMode` exists, but its `RetailCameraHost` is the
-    Player / scene binding that no world-load owner provides yet).
+  * `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`):
+    native since OG-173, `RetailSessionHost::cameraEnterPlayerMode` runs
+    `RetailCameraManager::enterMode` with `RetailPlayerCameraHost` over
+    `GS3DStuff::playerTest` (CAMERA.md "OG-173"). It needs the Player's step-9
+    context scene (`switchPlayerContext0` must run the real
+    `RetailPlayerObject::switchContext`).
 * GSLoading: `clearTouchScreen` (`TouchScreenBase::clear`), `enterGame`
   (`switchState<GS3DStuff>`).
 * The new OG-156 owner hosts are not reached by the retail world load (no
@@ -947,9 +950,13 @@ owned steps that belong to the renderer or to unported owners are the required
 
 ### Host methods that still have no owner
 
-* `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`: its
-  `RetailCameraHost` is a Player / scene binding nobody provides yet). The
-  session binds it to its frontier. OG-151 moved `mainMenuGameContinue`
+* `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`) has an
+  owner since OG-173: the session's `RetailPlayerCameraHost` (CAMERA.md
+  "OG-173"). The session test rig's Player has no context scene (its
+  `switchPlayerContext0` runs only the binding's timeline statements), so there the
+  native enterMode stops at `LevelObject::GetPosition`'s scene read, and the rig
+  checks exactly that; `retail_player_camera_test` runs it over a Player with its
+  context scene against original execution. OG-151 moved `mainMenuGameContinue`
   (`Menus::MainMenu::GameContinue`, the MainMenu +0x68 byte, now
   `RetailMainMenuState`) and `setScriptPlayer` (`ScriptManager::s_playerTest`)
   into the session.
@@ -1165,7 +1172,7 @@ values on both sides of the comparison. In production they would need real behav
 | 9 | `RetailPlayerObjectHost::targetWorld` (reached by the real PlayerTest ctor's `_SetTarget(0, false)`) | `CameraManager::getInstance` 0x332539 (mode +0x10), `Lock::getInstance` 0x2fd1cd / `Lock::setTarget` 0x2fd205 (the Lock billboard's `CustomBillboardSceneNode::setParent`) | OG-170 ported `_SetTarget` and `Factions::init` (section "OG-170"). The production host must return the application `RetailCameraManager` (its `mode`) and a Lock owner; no native Lock (its ctor 0x2fd079 builds the lock billboard) exists. |
 | 9 | `switchPlayerContext0` | `PlayerTest::switchContext`: `constructContextScene`, `bindContextAnimation`, `setContextMaterialFiltering` (`GS3DStuff::SetMaterialFiltering` 0x2dc4a9), `setContextCulling` (`GS3DStuff::SetCulling` 0x2dc079), `bindBodyUserData` (Box2DUserInfo) | OG-170 runs the rest of the new scene's preparation natively (SetMaterialFlag x3, SetColor x4, CleanNode). Texture-layer filtering and automatic culling are renderer state that `RetailActorScene` does not model; the body user data needs a `RetailActorPhysics` metadata rebind. The session rig runs only the timeline statements of the binding, over a fixture actor. |
 | 11 | `RetailSessionBoundary::loadGame` | `ScriptManager::loadGame` 0x33ef25: `PlayerTest::GetPlayer`, `SaveGame` ctor / `GetDefaultFilename` / `LoadAndApply`, `ScriptManager::resetGame` 0x33ed95 (400 B: PlayerTest, WeaponManager, Shop, AchievementManager, the Script reset loop) | unported |
-| 11 | `cameraEnterPlayerMode` | `CameraManager::enterMode(0, player, 0, 0)` 0x3322bd | `RetailFollowCamera::init` reads the Player's `GetPosition` / `GetFront` (its context scene node) and `PhysicAttributes::GetHeight`, then writes `setCameraOffset`. The `RetailCameraHost` over the canonical Player needs the step-9 context scene (row above). The vehicle, FPS, touch, sound-listener and camera-shake methods are needed once the camera updates. |
+| 11 | `cameraEnterPlayerMode` | `CameraManager::enterMode(0, player, 0, 0)` 0x3322bd | **ported (OG-173)**: `RetailSessionHost::cameraEnterPlayerMode` is `RetailPlayerCameraHost::enterPlayerMode` (retail_player_camera.h) on the application `RetailCameraManager`: `GetPosition` / `GetFront` of the Player's context scene, `SetPhysicInfo` + `GetHeight` on the FollowCamera's own PhysicAttributes (`RetailFollowCameraPhysics`, bound from the Player's height context on the first call), `setCameraOffset` into `RetailPlayerObject::cameraOffset`. It needs the step-9 context scene (row above). The vehicle, FPS, touch, sound-listener, lrand48 and camera-shake callees of `CameraManager::update` have no owner in this host (they throw); see CAMERA.md "OG-173". |
 
 The production side also has missing structure, which is not fabrication but follows the
 unported calls above. The renderer keeps its own `CityStaticBatches`, sky and CityAssets district

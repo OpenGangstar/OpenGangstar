@@ -1,5 +1,6 @@
 #include "retail_camera.h"
 
+#include "retail_height.h"
 #include "retail_scene.h"
 #include "retail_vehicle.h"
 
@@ -155,6 +156,23 @@ void RetailCameraTransition::update(float elapsed) {
 }
 
 // ---------------------------------------------------------------------------
+// FollowCamera +0x24 (OG-173)
+RetailFollowCameraPhysics::RetailFollowCameraPhysics(RetailHeightTerrain& terrain, b2World& world)
+    : attributes(std::make_unique<RetailHeightController>(terrain, world, 1, nullptr, nullptr)) {}
+RetailFollowCameraPhysics::~RetailFollowCameraPhysics() = default;
+float RetailFollowCameraPhysics::ownerHeight(const RetailHeightState& ownerInfo, const V& position) {
+    attributes->setPhysicInfo(ownerInfo, 0);
+    return attributes->height(position, 0, false);
+}
+void RetailFollowCameraPhysics::setIsOnGround(bool value) { attributes->setGroundState(0, value); }
+const RetailHeightState& RetailFollowCameraPhysics::info() const { return attributes->state(0); }
+int RetailFollowCameraPhysics::groupIndex() const { return attributes->groupIndex(); }
+bool RetailFollowCameraPhysics::inContext(const RetailHeightController& owner) const {
+    return &attributes->terrainContext() == &owner.terrainContext() &&
+           &attributes->physicsWorld() == &owner.physicsWorld();
+}
+
+// ---------------------------------------------------------------------------
 // FollowCamera
 void RetailFollowCamera::init(RetailCameraHost& host, RetailCameraObject object, int32_t mode) {
     owner = object;
@@ -175,7 +193,10 @@ void RetailFollowCamera::init(RetailCameraHost& host, RetailCameraObject object,
         host.setCameraOffset(owner, upCross(getFacing(host)));
     }
     resynchronize = false;
-    // physics->SetIsOnGround(0, false): FollowCamera's private PhysicAttributes.
+    if (physics)
+        physics->setIsOnGround(false);  // physics->SetIsOnGround(0, false) 0x33388c
+    else
+        groundTailPending = true;
 }
 
 void RetailFollowCamera::goBehind(RetailCameraHost& host, RetailCameraObject object) {
@@ -693,6 +714,24 @@ void RetailCameraManager::enterMode(RetailCameraHost& host, int32_t newMode, Ret
     currentInit(host, flags);
     positionTransition.begin(from, current().position, transition);
     targetTransition.begin(fromLook, current().lookAt, transition);
+}
+
+void RetailCameraManager::bindFollowPhysics(std::shared_ptr<RetailFollowCameraPhysics> value) {
+    require(value != nullptr, "CameraManager: FollowCamera +0x24 PhysicAttributes is required");
+    require(follow.physics == nullptr, "CameraManager: FollowCamera +0x24 PhysicAttributes is already bound");
+    follow.physics = std::move(value);
+    // The ctor's FollowCamera(target 0) runs init(NULL): its owner NULL and resynchronize 0 are
+    // the default-constructed follow words; its tail is this SetIsOnGround(0, false).
+    follow.physics->setIsOnGround(false);
+    if (follow.groundTailPending) {
+        follow.physics->setIsOnGround(false);
+        follow.groundTailPending = false;
+    }
+}
+
+void RetailCameraManager::clean() {
+    follow.physics.reset();      // ~FollowCamera: ~PhysicAttributes (the pool slot) first
+    *this = RetailCameraManager(); // the next getInstance: CameraManager(50, 8000, fov, 0)
 }
 
 bool RetailCameraManager::updateTransition(RetailCameraHost& host, float elapsed) {

@@ -523,6 +523,144 @@ original code:
 - **No 3D listener.** `SoundManager::setListenerPos` is recorded in
   `CityCameraWorld` only; production audio has no 3D listener.
 
+## World-load Player camera host (OG-173)
+
+GS3DStuff::load step 11 calls `CameraManager::enterMode(0, playerTest, 0, 0)`.
+Since OG-173 it runs natively on the application `RetailCameraManager`:
+`RetailSessionHost::cameraEnterPlayerMode` is
+`RetailPlayerCameraHost::enterPlayerMode` (retail_player_camera.h/.cpp).
+
+- **Host.** `RetailPlayerCameraHost` is a `RetailCameraHost` over the
+  `GS3DStuff::playerTest` slot (`RetailSessionOwners::playerTest`). The
+  Player's camera identity is `retailPlayerCameraObject` (0);
+  `identity(RetailTargetEntity&)` maps the Player to it and rejects every
+  other object. FollowCamera::init 0x333789 reaches, on the PlayerTest
+  LevelObject subobject (PlayerTest vtable 0x4aaf6c):
+  - vt+0x30 `LevelObject::GetPosition` 0x31684d and vt+0x3c
+    `LevelObject::GetFront` 0x31782d: `RetailLevelObject::getPosition` /
+    `getFront`, the cached absolute matrix of the Player's current context
+    scene (+0x10, stored by `PlayerTest::switchContext`). No position is
+    cached or substituted; without a scene the native call throws where the
+    original dereferences NULL.
+  - `owner->+0x18->+8` (PhysicInfo[0]), then `SetPhysicInfo` 0x31eb15 and
+    `GetHeight(position, 0, false)` 0x31ff49 on FollowCamera +0x24:
+    `RetailFollowCameraPhysics::ownerHeight` over the Player's
+    `RetailCharacterPhysics` height controller state.
+  - vt+0xc8 `Character::setCameraOffset` 0x2f1771: `RetailPlayerObject::cameraOffset`
+    (Character +0x50), the field movement reads.
+
+  The other Player reads of the cameras are answered from the same owner:
+  `GetRight`, the scene node and its absolute Z axis, Character +0x9c
+  (`height156Value`), `getCameraOffset` and `PlayerTest::_GetTarget` (+264;
+  a target other than the Player has no identity and throws). The Vehicle,
+  FPSCamera enter/exit, MenuManager, touch, `SoundManager::setListenerPos`,
+  `lrand48` and `Explosion::s_cameraShakeTimer` callees have no owner in this
+  host and throw `std::logic_error` naming the original callee. enterMode(0)
+  reaches none of them; `CameraManager::update` does.
+- **FollowCamera +0x24.** `RetailFollowCameraPhysics` is the FollowCamera's
+  private `new PhysicAttributes(1, NULL)` 0x31b29d: one slot, no body, no jump
+  state (+0x70 is 0). It is a native `RetailHeightController` in the terrain
+  context and world of the Player's own PhysicAttributes
+  (`RetailHeightController::terrainContext` / `physicsWorld`), the one height
+  context of the world. `RetailHeightController::setPhysicInfo` is the new port
+  of `SetPhysicInfo` 0x31eb15 (vertices, node, triangle, normal, changed = 1,
+  cached position, then UpdateEdgesCollisions). `RetailFollowCamera::init`
+  now performs its tail `SetIsOnGround(0, false)` 0x33388c on the bound
+  attributes.
+- **Binding time (native adaptation).** The original allocates the
+  attributes in the CameraManager ctor, at the first `getInstance` (world-load
+  step 5, `setCameraFarValue`). The native manager has no height context
+  there: the terrain is built later and belongs to the world. The first
+  `enterPlayerMode` therefore binds them (`RetailCameraManager::bindFollowPhysics`,
+  which also runs the ctor's init(NULL) tail) before enterMode; later calls
+  keep them. The only difference is the pool slot order: the FollowCamera's
+  slot is taken after the Player's instead of before. Pool slots only give
+  collision groups (index + 1) to the bodies a PhysicAttributes creates, and
+  the FollowCamera's creates none (its slot 0 is never on ground, so
+  UpdateEdgesCollisions returns at once). Its own group differs from the
+  Player's, as in the original.
+- **NULL `playerTest`.** GS3DStuff::load NULL-guards the PlayerTest to
+  LevelObject adjustment (0x2e035a..0x2e0362; 0x2e04b4 passes r2 = 0), so it
+  calls `enterMode(0, NULL, 0, 0)`, and FollowCamera::init takes its owner-NULL
+  branch (0x33379c to 0x333880): owner NULL, resynchronize 0, the tail
+  `SetIsOnGround(0, false)`, no other read. `enterPlayerMode` does the same
+  with `retailCameraNull`. Without a Player there is no height context, so
+  attributes that are not bound yet stay unbound; the tail is held
+  (`RetailFollowCamera::groundTailPending`) and applied by `bindFollowPhysics`
+  after the ctor's tail, which gives the original ground flags.
+- **Lifetime.** The original PhysicAttributes pool is a global static array
+  of 50 bytes (`new[]` on first use) and the CameraManager a singleton, but the
+  manager is per world: GS3DStuff::unload 0x2de9f4 calls
+  `CameraManager::getInstance()->clean()` 0x332011, which deletes the cameras
+  (`~FollowCamera` 0x3332c1 deletes +0x24, and `~PhysicAttributes` 0x321325
+  frees its pool slot), deletes the manager and clears `s_instance`. The next
+  world load's `getInstance` constructs a new manager, whose FollowCamera
+  takes the freed slot again. Natively the pool belongs to the world's
+  `RetailHeightTerrain`, so the contract is:
+  - `RetailCameraManager::clean` is that call: it releases the FollowCamera
+    attributes (the controller returns its slot to the terrain pool) and puts
+    the manager back in its ctor state. It must run while the world's terrain
+    and `b2World` are alive.
+  - `RetailSessionHost::unloadCamera` performs it, and the session's
+    destructor does so when the attributes are still bound: a session ends
+    with the world it loaded and must be destroyed before that world's
+    terrain.
+  - Destroying the manager while the world is alive is also safe (its
+    attributes return the slot to the living pool).
+  - `enterPlayerMode` with attributes bound in another world's terrain context
+    (no clean at that world's teardown) throws instead of reusing them.
+- **Managers without the attributes.** city_view's `CityCameraHost` answers
+  `followPhysicsHeight` from production terrain and binds no attributes; its
+  `RetailFollowCamera::init` holds the SetIsOnGround tail in `groundTailPending` instead of
+  running it (it stays pending there, since nothing binds); nothing reads the ground flags
+  there. The OG-126 fixtures (no attributes) are unchanged.
+
+Evidence. `port/build/reviews/OG-173/oracle/og173_oracle.py` (OG-118
+harness) runs the original `CameraManager::getInstance` 0x332539: the real
+ctor 0x3323d1, the real FollowCamera, LockCamera, VehicleCamera and FPSCamera
+ctors, the FollowCamera's real `PhysicAttributes(1, NULL)` with
+`PhysicInfo::PhysicInfo` / `Reset`, and `init(NULL)`. It then runs the real
+`enterMode(0, player, t, flags)` six times and `enterMode(0, NULL, 0, 0)` once,
+then the real `CameraManager::clean` (all camera destructors, `~PhysicAttributes`)
+and a new `getInstance`, checking that the new FollowCamera takes the freed
+pool slot. The Player's vtable slots are the
+real `GetPosition`, `GetFront` and `Character::set/getCameraOffset`, its +0x18
+is a real `PhysicAttributes(1, NULL)` prepared by the real `GetHeight`, and
+its scene node getters return the absolute matrix of the native context scene
+(`retail_player_camera_test --absolute`). Only the soft-float PLT,
+`operator new` / `delete` / `delete[]`, `Application::GetInstance`, the scene manager's
+`addCameraSceneNode` and the camera node setters it receives are endpoints.
+The cases cover the world-load call (t 0, flags 0, four times: a fresh
+PhysicInfo cache, a prepared cache, a tilted scene and a rotation past 180
+degrees), the NULL-owner call, flags 1 and flags 2 with a 0.5 s transition.
+
+`retail_player_camera_test` replays them on the canonical Player of
+`tests/retail_player_object.cpp` (constructor and `switchContext(Context0,
+false)`), through `enterPlayerMode` for the world-load cases (a host over an
+empty `playerTest` slot for the NULL one). It matches 879 words: the camera
+node, the manager words and both transitions, the follow words, the Player's
+PhysicInfo[0], the Player camera offset and the FollowCamera's PhysicInfo[0],
+after the ctor, after every case and after `clean`. Skipping the init tail
+SetIsOnGround fails it at case 0, word 102. Native-only checks cover the
+heightmap path (the copied state and the height on the fixture triangle), the
+single binding, the identities, the throwing callees, the NULL-owner call
+before any binding (the held tail), a Player before `switchContext`, and the
+lifetime: two worlds loaded in sequence on one manager with `clean` at each
+teardown, the rejected reuse of a previous world's attributes, and both
+destruction orders (world after its clean, manager before its world), also
+under the Debug heap and iterator checks.
+
+The session test rig records the two original landmarks (`getInstance`,
+`enterMode`; og159_world.py has enterMode as an endpoint). Its Player has no
+context scene, so it checks that the native enterMode stops at
+`LevelObject::GetPosition`'s scene read. The attributes were bound by then; the
+rig's session destructor releases them before the rig's terrain is destroyed.
+
+Not covered by original execution: the heightmap branch of `GetHeight` (the
+oracle's PhysicInfo has no selected node; the native core is the
+HEIGHT_SEARCH.md one). The pool index words are not compared (see binding
+time).
+
 ## Limitations
 
 - The oracle's libm results (`sinf`, `cosf`, `acosf`, `sin`, `cos`) are
