@@ -30,8 +30,8 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-160",
-      "status": "IN_PROGRESS",
+      "assignment": null,
+      "status": "AVAILABLE",
       "baseline": "5108e02"
     },
     {
@@ -6244,7 +6244,13 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-160/OG-160-full.patch (base a661467)",
+        "review": "Orchestrator 2026-11-30: clean apply; SKY.md stale sampleCityDiffuseColor note updated; root Release+Debug 109/109, 0 warnings/errors; city_collision retail pass; smoke exit0, only diff the new explosion-burst line.",
+        "evidence": "Particle colors via sampleRetailColorTrack (CAnimationTrackEx::getValue 0x28e5f9) 5796 words identical on all 5 color scenes; emitter-parameter tracks 12028 samples identical; OG-152 91382/149904 words still identical; production particle vertices from RetailParticleSystem::renderData.",
+        "limitations": "No production RetailExplosionHost (weapon explosions test-only); tire trails await vehicle host (OG-157) -- binding documented in PARTICLES.md; BirthRate time = effect clock truncated to int ms (scene animator time unverified); explosion properties 29/30/32/43 sampled but not applied; diffuse-track selection and color84 animation for p_fire_00 unverified."
+      }
     }
   ],
   "orchestrator_resources": [

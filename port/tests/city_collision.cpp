@@ -2,7 +2,9 @@
 #include "city_particles.h"
 #include "city_view.h"
 #include "filesystem.h"
+#include "retail_animation.h"
 #include "retail_events.h"
+#include "retail_material.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
 #include "retail_achievements.h"
@@ -988,16 +990,23 @@ void simulateParticles()
     require(system.particles().empty(), "Fractional particle birth was rounded up.");
     system.update(0.1f);
     require(system.particles().size() == 1, "Original fractional birth accumulation changed.");
-    auto particles = cityParticles(system);
-    particles.front().position = {0, 0, 50.5f};
-    particles.front().size = 5;
-    constexpr CityCameraMatrix camera{{{2, 0, 0, 0}, {0, 3, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    const auto particles = cityParticles(system);
+    require(particles.size() == 1, "City particle view lost the live particle.");
+    // OG-160: getRenderData quads expanded through their indices {0, 1, 2, 0, 2, 3}; the view
+    // matrix's first two columns span the billboard (Irrlicht CMatrix4 element order).
+    constexpr std::array<float, 16> view{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    std::vector<RetailParticleVertex> source;
+    std::vector<uint16_t> indices;
+    system.renderData(view, 0xff102030u, source, indices);
     std::array<CityVertex, 6> quad{};
-    poseCityParticles(particles, camera, quad.data());
-    require(quad[0].position == std::array<float, 3>{-2.5f, -2.5f, 50.5f} &&
-            quad[5].position == std::array<float, 3>{2.5f, 2.5f, 50.5f} &&
-            quad[0].uv == std::array<float, 2>{0, 0} && quad[5].uv == std::array<float, 2>{1, 1},
-            "Particle billboard was stretched by the camera projection or lost its UVs.");
+    require(poseCityParticles(system, view, 0xff102030u, quad.data()) == 6 && indices.size() == 6,
+            "Particle billboard did not expand to two triangles.");
+    for (size_t i = 0; i < quad.size(); ++i)
+        require(quad[i].position == source[indices[i]].position && quad[i].uv == source[indices[i]].uv &&
+                quad[i].normal == source[indices[i]].normal &&
+                quad[i].color == retailMaterialRgba(source[indices[i]].color),
+                "Particle billboard vertex did not come from the original render data.");
+    require(quad[0].color == retailMaterialRgba(0xff102030u), "Untracked particle lost the material color.");
     system.update(0.4f);
     require(system.particles().size() == 2, "Particle limit was exceeded.");
     system.settings.birthRate = 0;
@@ -2112,9 +2121,15 @@ void poseRetailDoor(const std::filesystem::path& root)
             car.model.nodes.at(car.lights->mountNodes[1]).name == "dummy_light_02-node",
             "Retail Lincoln light mounts did not resolve.");
     for (const auto& effect : car.lights->effects) {
+        // OG-160: sampled with the verified OG-132 color-track sampler (sampleCityDiffuseColor
+        // was removed); the alpha byte is independent of the relocated base word.
+        const auto lightTracks = readCityColorAnimationTracks(effect);
+        const auto alpha = [&](int32_t ms) {
+            return sampleRetailColorTrack(lightTracks.front(), ms, true, lightTracks.front().baseWord).color >> 24;
+        };
         require(effect.diffuseColors.size() == 6 && effect.diffuseColors.back().timeMs == 166 &&
-                sampleCityDiffuseColor(effect, 0)[3] == 0 && sampleCityDiffuseColor(effect, 166)[3] == 1 &&
-                std::abs(sampleCityDiffuseColor(effect, 49.5f)[3] - 57.5f / 255) < 0.0001f,
+                lightTracks.size() == 1 && lightTracks.front().property == 25 &&
+                alpha(0) == 0 && alpha(166) == 255 && alpha(49) > 0 && alpha(49) < 255,
                 "Retail light opacity keys did not decode and interpolate.");
         size_t surfaces = 0;
         for (const auto& node : effect.nodes) for (const auto& geometry : node.geometry) {
@@ -3150,14 +3165,15 @@ void poseRetailDoor(const std::filesystem::path& root)
         const bool explosion = definition.name == "dirt02-emitter";
         require(effect.diffuseColors.size() == (fire ? 31 : explosion ? 34 : 101),
                 "Particle material track did not retain its retail key count.");
-        CityParticle colorSample{};
-        const auto startColor = cityParticleColor(effect, colorSample, 0);
-        require(startColor == (fire || explosion ? std::array<float, 4>{1, 1, 1, 1}
-                                                : std::array<float, 4>{0, 0, 0, 1}),
-                "Particle material initial color changed.");
-        colorSample.colorTimeMs = static_cast<int32_t>(effect.diffuseColors.back().timeMs * 0.95f);
-        const auto lateColor = cityParticleColor(effect, colorSample, 0);
-        require(lateColor[3] < 1 && lateColor[3] > 0, "Particle material opacity did not fade with age.");
+        // OG-160: the bound DiffuseColorTrack is the original getValue (retail_particles_test
+        // compares it with original execution); alpha-only tracks keep the copied base word 4.
+        const auto colorSystem = cityParticleSystem(effect);
+        require(static_cast<bool>(colorSystem.diffuseColorTrack), "Particle material track was not bound.");
+        const auto lateColor = colorSystem.diffuseColorTrack(
+            static_cast<int32_t>(effect.diffuseColors.back().timeMs * 0.95f), 0, 0);
+        require((lateColor >> 24) < 255 && (lateColor >> 24) > 0, "Particle material opacity did not fade with age.");
+        if (fire) require((colorSystem.diffuseColorTrack(0, 0, 0) & 0xffffff) == 4,
+                          "Particle alpha track lost the original copied base word.");
         require(definition.direction == std::array<float, 3>{0, 0, fire ? 0.5f : 1.f} &&
                 definition.directionVariation == (explosion ? 0.3f : fire ? 0.25f : 0.1f),
                 "Retail particle direction or direction variation changed.");

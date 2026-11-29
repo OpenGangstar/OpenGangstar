@@ -195,17 +195,6 @@ void retail(const std::filesystem::path& assets, std::ostream* dump, size_t& che
                 std::cout << "  material " << name << " mode " << int(material.mode) << " word0 " << material.state.vertexColorControl
                           << " flags40 0x" << std::hex << material.state.flags << " current 0x" << material.state.diffuse << std::dec
                           << " stream selected when present " << material.state.usesVertexColors(true) << "\n";
-            // The existing particle/vehicle-light sampler (city_particles) against the original
-            // alpha byte at integer milliseconds; reported, not required.
-            if (!scene.diffuseColors.empty()) {
-                size_t differ = 0, total = 0;
-                for (int32_t t = track.keys.front().timeMs; t <= track.keys.back().timeMs; ++t, ++total) {
-                    const auto original = sampleRetailColorTrack(track, t, true, retailColorTrackBaseWord(track, oracleLoadAddress));
-                    if (sampleCityDiffuseColor(scene, float(t))[3] != float(original.color >> 24) / 255.f) ++differ;
-                }
-                std::cout << "  sampleCityDiffuseColor alpha differs from the original byte at " << differ << " of "
-                          << total << " integer ms\n";
-            }
             const auto times = sampleTimes(track);
             samples += times.size();
             const auto base = retailColorTrackBaseWord(track, oracleLoadAddress);

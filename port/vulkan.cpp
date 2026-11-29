@@ -1429,8 +1429,9 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
                                              burst ? vehicleRoot : anchor.value_or(vehicleRoot));
         effect.surface.node->origin = frame.origin;
         effect.world = cityParticleWorld(frame);
+        // The original track takes integer ms (CAnimationTrack::applyValue(int, ...), OG-160).
         effect.simulation->settings.birthRate =
-            emit ? cityParticleBirthRate(effect.scene.particleEmitters.front(), animation) : 0.f;
+            emit ? cityParticleBirthRate(effect.scene.particleEmitters.front(), static_cast<int32_t>(animation)) : 0.f;
         // collada::CParticleSystemSceneNode::OnAnimate 0x2a7189: update((float)timeMs / 1000).
         effect.clockMs += ms;
         effect.simulation->worldMatrix = &effect.world;
@@ -5083,13 +5084,28 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                             vertices, mesh.source.size() * sizeof(CityVertex));
             }
         }
+        // OG-160: getRenderData over the driver ETS_VIEW matrix (the CameraManager node's lookAt,
+        // OnRegisterSceneNode 0x256fbd) and the node material's SMaterial+0x54 color.
+        std::optional<std::array<float, 16>> particleView;
         for (const auto& effect : city.vehicleEffects) {
-            const auto& particles = effect.particles;
-            if (particles.empty()) continue;
+            if (effect.particles.empty()) continue;
+            if (!particleView) {
+                RetailVisibilityCamera retailCamera;
+                retailCamera.position = cameraNode.position;
+                retailCamera.target = cameraNode.target;
+                retailCamera.up = cameraNode.up;
+                retailCamera.fovRadians = cameraNode.fov;
+                retailCamera.nearValue = cameraNode.nearValue;
+                retailCamera.farValue = cameraNode.farValue;
+                retailCamera.aspect = aspect;
+                particleView = retailVisibilityFrustum(retailCamera).view;
+            }
             auto* vertices = city.vertices.data() + effect.firstVertex;
-            poseCityParticles(particles, camera, vertices, &effect.scene, effect.elapsedMs);
+            const auto written = poseCityParticles(*effect.simulation, *particleView,
+                                                   effect.scene.materials.begin()->second.state.diffuse, vertices);
+            if (written != effect.particles.size() * 6) throw std::runtime_error("Particle render data changed size.");
             std::memcpy(static_cast<char*>(mapped) + effect.firstVertex * sizeof(CityVertex), vertices,
-                        particles.size() * 6 * sizeof(CityVertex));
+                        written * sizeof(CityVertex));
         }
         for (const auto& range : city.skins) {
             const auto count = city.opening.actors[range.actor].skins[range.skin].vertices.size();
@@ -10526,6 +10542,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 presentCity(render, info.imageExtent, &lightDraws);
                 if (lightDraws != 0) throw std::runtime_error("Vehicle lights were drawn on the wreck.");
                 std::cout << "Presented the retail explosion with additive blending.\n" << std::flush;
+                // OG-160: the first explosion frame has only newborn (size 0) particles; present the
+                // burst again 12 frames later, once applyPSize has grown them, for frame review.
+                for (unsigned frame = 0; frame < 12; ++frame) updateVehicleEffects(render, 16);
+                if (explosion.particles.empty()) throw std::runtime_error("The retail explosion burst ended early.");
+                presentCity(render, info.imageExtent, &lightDraws);
+                std::cout << "Presented the retail explosion burst with " << explosion.particles.size()
+                          << " grown particles.\n" << std::flush;
                 auto& payphone = render.payphoneCinematic.emplace();
                 const auto& route = *opening.payphone;
                 payphone.advance(route, route.cinematicDialogue.front().startMs, false, {});

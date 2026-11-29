@@ -493,7 +493,7 @@ void auditParticleSimulation(const CityScene& scene, const CityParticleEmitter& 
     float seconds = 0;
     for (unsigned frame = 0; frame < 600; ++frame) {
         const auto elapsedMs = frame * step * 1000;
-        simulation.settings.birthRate = cityParticleBirthRate(emitter, elapsedMs);
+        simulation.settings.birthRate = cityParticleBirthRate(emitter, static_cast<int32_t>(elapsedMs));
         seconds += step;
         simulation.update(seconds);
         const auto particles = cityParticles(simulation);
@@ -502,7 +502,7 @@ void auditParticleSimulation(const CityScene& scene, const CityParticleEmitter& 
             throw std::runtime_error("Particle emitter exceeded its authored limit.");
         const auto finite = [](float component) { return std::isfinite(component); };
         for (const auto& particle : particles) {
-            const auto color = cityParticleColor(scene, particle, elapsedMs);
+            const auto color = retailMaterialRgba(particle.color);
             if (particle.age >= particle.lifetime || particle.size < 0 || !finite(particle.size) ||
                 !std::all_of(particle.position.begin(), particle.position.end(), finite) ||
                 !std::all_of(particle.velocity.begin(), particle.velocity.end(), finite) ||

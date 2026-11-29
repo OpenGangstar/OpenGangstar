@@ -329,24 +329,22 @@ std::optional<CityParticleFrame> cityVehicleSmokeFrame(const CityActor& actor, c
     return vehicleAttachmentFrame(actor, vehicle, *marker);
 }
 
-void poseCityParticles(const std::vector<CityParticle>& particles, const CityCameraMatrix& camera,
-                       CityVertex* vertices, const CityScene* scene, float emitterTimeMs)
+size_t poseCityParticles(const RetailParticleSystem& system, const std::array<float, 16>& view,
+                         uint32_t materialColor, CityVertex* vertices)
 {
-    const auto axis = [&](size_t row) {
-        const Vec3 vector{camera[row][0], camera[row][1], camera[row][2]};
-        return scale(vector, 1 / std::sqrt(dot(vector, vector)));
-    };
-    const auto right = axis(0), down = axis(1);
-    for (const auto& particle : particles) {
-        const auto x = scale(right, particle.size * 0.5f);
-        const auto y = scale(down, particle.size * 0.5f);
-        const auto upper = add(particle.position, scale(y, -1));
-        const auto lower = add(particle.position, y);
-        const auto rgba = scene ? cityParticleColor(*scene, particle, emitterTimeMs) : std::array<float, 4>{1, 1, 1, 1};
-        const CityVertex a{add(upper, scale(x, -1)), {0, 0}, rgba}, b{add(upper, x), {1, 0}, rgba};
-        const CityVertex c{add(lower, scale(x, -1)), {0, 1}, rgba}, d{add(lower, x), {1, 1}, rgba};
-        for (const auto& vertex : {a, b, c, c, b, d}) *vertices++ = vertex;
+    // OG-160: the original PRenderDataBillboardModel::getRenderData 0x2aa7a1 quads over the
+    // driver ETS_VIEW matrix, expanded through its index list into the city's nonindexed
+    // triangle list (6 vertices per particle).
+    std::vector<RetailParticleVertex> quads;
+    std::vector<uint16_t> indices;
+    system.renderData(view, materialColor, quads, indices);
+    for (const auto index : indices) {
+        const auto& source = quads.at(index);
+        CityVertex vertex{source.position, source.uv, retailMaterialRgba(source.color)};
+        vertex.normal = source.normal;
+        *vertices++ = vertex;
     }
+    return indices.size();
 }
 
 float retailMissionRevealBrightness(double elapsedMs)

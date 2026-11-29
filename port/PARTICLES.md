@@ -20,7 +20,10 @@ smoke/fire pool: vehicle smoke/fire and the weapon explosion are the same BRES p
 | `PSRandom` in `RetailParticleSystem::rand` | `PSRandom::Rand` 0x209bc9 (seed 123456789, reset by `init`) |
 | `retail_trail.*` `RetailTrail` | `Trail::Init` 0x348ef1 / `CreateMeshSceneNode` 0x348cfd (index pattern), `Update(v,v,bool)` 0x348ba5, `AddPoint` 0x348a61, `BuildPoint` 0x348735, `Update()` 0x3485f1, `ModifyLife` 0x348491, `SetSegmentWidth` 0x348489, `SetLastAddedPoint` 0x3484e5, `CleanUp` 0x3484f5 |
 | `RetailTrailManager` | `TrailMgr::Init` 0x349189, `AllocTrail` 0x349231, `FreeTrail` 0x349051, `Update` 0x3490f9, `SetSegmentWidth` 0x349121, `CleanUp` 0x349149 |
-| `city_particles.*` | city adapter only: `cityParticleSystem`, `cityParticleWorld`, `cityParticleBirthRate`, `cityParticles`, `cityParticleColor`. The old approximate `CityParticleSimulation` is removed. |
+| `city_particles.*` | city adapter only: `cityParticleSystem`, `cityParticleWorld`, `cityParticleParameter`, `cityParticleBirthRate`, `cityParticles`. The old approximate `CityParticleSimulation`, `sampleCityDiffuseColor` and `cityParticleColor` are removed (OG-160). |
+| `cityParticleSystem` DiffuseColorTrack hook | `CAnimationTrackEx::getValue(SAnimation const&, int, void*, int&, bool)` 0x28e5f9 (track vt+0x3c as `applyPColor` calls it): `sampleRetailColorTrack(track, timeMs, true, baseWord)` over `readCityColorAnimationTracks` (OG-160) |
+| `cityParticleParameter` / `cityParticleBirthRate` | CFloat track (`constructAnimation` 0x297495, vtable 0x4996c4) through `CAnimationTrack::applyValue(int, void*, bool)` 0x28dc6d (OG-160) |
+| city_view `poseCityParticles` | `RetailParticleSystem::renderData` over the ETS_VIEW matrix, expanded through its indices into 6 nonindexed vertices per particle (OG-160) |
 
 Model order and RNG consumption follow the traced call order of the original `update`: all new
 particles' color offsets/lengths, then sizes, then positions (three draws each), then motion
@@ -50,6 +53,10 @@ Vehicle (`RetailVehicleHost`, retail_vehicle.* owner):
 
 * `GS3DStuff::load`: one `RetailTrailManager` with `init(4, 60, 0, 600, 25.f, 0.15f)`;
   `GS3DStuff::update`: `manager.update()` once per frame (after the vehicles step).
+* Status (OG-160): there is no production `RetailVehicleHost` yet (only test fakes implement it),
+  so no trail is bound or drawn. The owner of the production vehicle host (OG-157) binds the
+  items below; city side, a trail is drawn like a `CityVehicleEffect` (own vertex range sized for
+  `RetailTrail` capacity, `CitySurface` with `cull = false`) except that it is indexed.
 * `updateTireTrail(vehicle, wheel, alpha, p)`: `auto*& t = trails[wheel]; if (!t) t = manager.allocTrail();
   if (!t) return; t->setColor(0, 0, 0, alpha); t->update(p, {0, 0, 1}, false);`
 * `stopTrails`: `t->stop()` on every present wheel trail. `freeTrails` (and `stopDriving` 0x3091c2):
@@ -67,12 +74,22 @@ Weapon effects (`RetailExplosionHost`, retail_weapon_effects.* owner):
   `onAnimate(sceneManagerTimeMs)`. `restartExplosionTimeline` only restarts the scene timeline;
   the particle clock is the scene-manager time.
 * Draw with `renderData(view, materialColor, vertices, indices)` (view = driver ETS_VIEW).
+* Status (OG-160): no production `RetailExplosionHost` exists (`RetailRocket` and
+  `retailDrawExplosion` are only reached from tests), so nothing in retail_weapon_effects.* is
+  bound. The one production explosion is the vehicle wreck effect in vulkan.cpp
+  (`CityVehicleEffect` slot 2, `p_explosion_00.bdae`), which follows the contract above:
+  `cityParticleSystem`, the BirthRate track at the integer timeline ms, `onAnimate` on the
+  effect clock, and `poseCityParticles` (renderData) over the CameraManager node's ETS_VIEW
+  matrix (`retailVisibilityFrustum(...).view`) with the scene material's color84.
 
-Color: the DiffuseColorTrack hook must be OG-132's `sampleRetailColorTrack` (retail_animation.*,
-verified against constructAnimation 0x297495) once it is on main; on this base it is bound to
-the older `sampleCityDiffuseColor`, which OG-132 found differs at integer ms. The oracle here
-records the exact `(timeMs, frameHint)` arguments for all five color-track scenes, so binding the
-verified sampler completes the chain without new evidence.
+Color (OG-160): `applyPColor` calls the DiffuseColorTrack's track object (SAnimation+0x1c, from
+`getAnimationTrackEx` 0x2949f9) at vt+0x3c = `CAnimationTrackEx::getValue` 0x28e5f9 with
+`((int)ms, out = &particle.color, &hint, true)`. It runs the same bracket search as `applyValue`,
+writes the whole SColor word (the copied `*(SAnimation+0x20)` base word with the key bytes, so
+an alpha track yields `0xAA000004` for the retail base word 4) and stores the selected key index
+to `hint`; the incoming hint and color are not read. `cityParticleSystem` therefore binds
+`sampleRetailColorTrack(track, timeMs, true, track.baseWord)` on the scene's
+`__irrlicht_Diffuse_color` track and throws for a relocated base word (a heap address).
 
 ## Evidence
 
@@ -92,6 +109,18 @@ word and index); Trail/TrailMgr 4 sequences / 1,040 steps, 149,904 words identic
 trail: used flag, 13 state words, FNV-1a of all point and vertex words, and every word at every
 64th and the last step).
 
+OG-160 (`port/build/reviews/OG-160/`, ignored): `tools/color_gen.py` reruns the `ps_gen.py`
+schedule with the scene's real relocated SAnimation (postLoadProcess fixup) as the
+DiffuseColorTrack instead of the recording stub; `og132/br_gen.py` runs the original
+`constructAnimation` and `applyValue(int, void*, true)` over all 10 emitter parameter
+animations (properties 28, 29, 30, 32, 43) of the six particle scenes at every integer ms from
+first-40 to last+40 plus the int32 extremes. `retail_particles_test --assets`: 5 color-track
+scenes x 75 frames, 5,796 words identical (every particle color word, an FNV-1a of all 19
+particle words per frame, every billboard vertex color word on every 5th frame); 12,028 emitter
+parameter samples identical. By inspection the previous float-time BirthRate sampler used the
+same bracket and `a + (b - a) * t`, so it agreed at integer ms (not separately run against the
+oracle); the behavioural change is the integer time argument.
+
 ## Limitations
 
 * Sphere and cylinder domains, the zero-Direction random direction, `TextureTransformTrack`
@@ -100,9 +129,15 @@ trail: used flag, 13 state words, FNV-1a of all point and vertex words, and ever
 * libm (`sin`, `cos`, `sinf`, `cosf`, `sqrtf`) is the host CRT on both sides; bionic ulp behaviour
   is not established. The SParticle words +0x4c..+0x4f and trail vertex normals are never written
   by the original and are not compared.
-* The animated BirthRate value is host-supplied on both sides; its track sampling
-  (`cityParticleBirthRate`, the existing decoder) is not part of this evidence.
-* vulkan.cpp now runs the original simulation for the vehicle smoke/fire/explosion effects, but
-  the vertices still come from city_view's `poseCityParticles` billboard (not writable here); the
-  city_view owner should build them with `RetailParticleSystem::renderData` over the view matrix.
+* The BirthRate track sampling is verified (OG-160), but the timeline time it is sampled at is
+  the city effect clock truncated to integer ms; the original scene animator's own time
+  computation is not established. The explosion's other animated parameters (properties 29, 30,
+  32, 43: `cityParticleParameter` matches the original for them) are not applied to
+  `RetailParticleSettings`, because the property-to-parameter binding of the scene animator is
+  not established.
+* `prepareMaterial`'s lookup of the diffuse animation by name is assumed to select the scene's
+  only `__irrlicht_Diffuse_color` track (each retail particle scene has exactly one). The
+  billboard material color is the decoded material's color84; whether the scene timeline also
+  animates that material color is not established (it only matters for `p_fire_00`, whose
+  AnimOffset/AnimLength are 0).
 * Trails are not drawn yet: the vehicle host must bind them (above).

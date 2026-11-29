@@ -238,17 +238,11 @@ A negative control with 2 flipped words reported exactly 2. Digests:
   established, so the native sampler is unchanged.
 - **Context1:** no production PlayerTest switches context, so `setSkyColor` and the NULL
   texture are not wired into vulkan.cpp. Shader mode 28 supports the disabled stage.
-- **Particles:** `city_particles` (`sampleCityDiffuseColor`) is outside this task. Against
-  the original track bytes at integer milliseconds, its alpha differs at:
-  - `p_explosion` 174 of 1,101;
-  - `p_fire` 255 of 1,001;
-  - `p_sand_00` 248 of 667;
-  - `p_sand_01` 426 of 667;
-  - `p_smoke` 1,516 of 3,334.
-
-  The native sampler interpolates in float without truncation and uses RGB (1,1,1), where the
-  original uses base-word bytes. The original particle consumer of these tracks was not
-  traced, so they are reported, not changed.
+- **Particles:** resolved by OG-160. The former `sampleCityDiffuseColor` path differed from
+  the original track bytes on all five particle colour tracks (for example `p_smoke` at
+  1,516 of 3,334 integer milliseconds). `city_particles` now feeds the particle
+  DiffuseColorTrack through `sampleRetailColorTrack`, matching the original
+  `CAnimationTrackEx::getValue` 0x28e5f9 consumer (see PARTICLES.md).
 - **Car-light RGB:** the RGB of the car-light current color is address-dependent and is not
   reproduced. Only the alpha byte is applied.
 - **Rasterization:** GPU rasterization and the CPU sky transform are not claimed bit-identical

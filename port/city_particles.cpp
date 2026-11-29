@@ -1,27 +1,11 @@
 #include "city_particles.h"
 #include "city_assets.h"
+#include "retail_animation.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
-
-namespace {
-float sample(const CityParticleEmitter& emitter, CityParticleParameter parameter, float ms, float fallback)
-{
-    const auto track = emitter.tracks.find(parameter);
-    if (track == emitter.tracks.end() || track->second.empty()) return fallback;
-    const auto& keys = track->second;
-    const auto next = std::upper_bound(keys.begin(), keys.end(), ms,
-        [](float time, const CityParticleKey& key) { return time < key.timeMs; });
-    if (next == keys.begin()) return next->value;
-    const auto& previous = *(next - 1);
-    if (next == keys.end()) return previous.value;
-    const auto fraction = (ms - previous.timeMs) / (next->timeMs - previous.timeMs);
-    return previous.value + fraction * (next->value - previous.value);
-}
-
-uint8_t channel(float value) { return static_cast<uint8_t>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f); }
-}
 
 std::string cityParticleTexture(const CityScene& scene)
 {
@@ -30,28 +14,6 @@ std::string cityParticleTexture(const CityScene& scene)
     // The retail explosion effect animates diffuse color and lists one image separately.
     if (scene.images.size() == 1) return scene.images.front();
     return {};
-}
-
-std::array<float, 4> sampleCityDiffuseColor(const CityScene& scene, float ms)
-{
-    const auto& keys = scene.diffuseColors;
-    if (keys.empty()) return {1, 1, 1, 1};
-    const auto next = std::upper_bound(keys.begin(), keys.end(), ms,
-        [](float time, const CityDiffuseColorKey& key) { return time < key.timeMs; });
-    if (next == keys.begin()) return next->rgba;
-    const auto& previous = *(next - 1);
-    if (next == keys.end()) return previous.rgba;
-    const auto fraction = (ms - previous.timeMs) / (next->timeMs - previous.timeMs);
-    auto rgba = previous.rgba;
-    for (size_t c = 0; c < rgba.size(); ++c) rgba[c] += fraction * (next->rgba[c] - rgba[c]);
-    return rgba;
-}
-
-std::array<float, 4> cityParticleColor(const CityScene& scene, const CityParticle& particle, float)
-{
-    // The original evaluates the DiffuseColorTrack at the applyPColor time (PARTICLES.md).
-    if (scene.diffuseColors.empty() || scene.particleEmitters.empty()) return {1, 1, 1, 1};
-    return sampleCityDiffuseColor(scene, static_cast<float>(particle.colorTimeMs));
 }
 
 std::array<float, 16> cityParticleWorld(const CityParticleFrame& frame)
@@ -67,20 +29,53 @@ std::array<float, 16> cityParticleWorld(const CityParticleFrame& frame)
 RetailParticleSystem cityParticleSystem(const CityScene& scene)
 {
     RetailParticleSystem system(retailParticleSettings(scene, 0));
-    if (!scene.diffuseColors.empty()) {
-        const auto* source = &scene;
-        system.diffuseColorTrack = [source](int32_t timeMs, int32_t, uint32_t) {
-            const auto rgba = sampleCityDiffuseColor(*source, static_cast<float>(timeMs));
-            return uint32_t(channel(rgba[0])) | uint32_t(channel(rgba[1])) << 8 |
-                   uint32_t(channel(rgba[2])) << 16 | uint32_t(channel(rgba[3])) << 24;
+    // prepareMaterial 0x2ac8f5 looks the material's diffuse color animation up by name
+    // (getAnimation 0x2973a9); the retail particle scenes carry at most one.
+    std::vector<CityColorAnimationTrack> diffuse;
+    for (auto& track : readCityColorAnimationTracks(scene))
+        if (track.sourceUid == "__irrlicht_Diffuse_color") diffuse.push_back(std::move(track));
+    if (diffuse.size() > 1) throw std::runtime_error("Particle scene has more than one diffuse color track.");
+    if (!diffuse.empty()) {
+        // getValue copies the word at *(SAnimation+0x20) before writing the key bytes. A relocated
+        // word is a runtime heap address, which is not reproducible here (OG-132).
+        if (diffuse.front().baseRelocated)
+            throw std::runtime_error("Particle color track base word is a runtime address.");
+        system.diffuseColorTrack = [track = std::move(diffuse.front())](int32_t timeMs, int32_t, uint32_t) {
+            return sampleRetailColorTrack(track, timeMs, true, track.baseWord).color;
         };
     }
     return system;
 }
 
-float cityParticleBirthRate(const CityParticleEmitter& emitter, float animationMs)
+float cityParticleParameter(const CityParticleEmitter& emitter, CityParticleParameter parameter,
+                            int32_t time, float authored)
 {
-    return sample(emitter, CityParticleParameter::birthRate, animationMs, emitter.birthRate);
+    const auto found = emitter.tracks.find(parameter);
+    if (found == emitter.tracks.end() || found->second.empty()) return authored;
+    const auto& keys = found->second;
+    // applyValue 0x28dc6d: binary search for the last key not after time (else key 0); the key
+    // alone at an exact or last key, otherwise CFloat interpolation with the int32-wrapped time
+    // differences and the bracket amount clamped to [0, 1].
+    const auto next = std::upper_bound(keys.begin(), keys.end(), time,
+        [](int32_t ms, const CityParticleKey& key) { return int64_t(ms) < int64_t(key.timeMs); });
+    const size_t index = next == keys.begin() ? 0 : size_t(next - keys.begin()) - 1;
+    const auto& first = keys[index];
+    if (int64_t(time) == int64_t(first.timeMs) || index + 1 == keys.size()) return first.value;
+    const auto& second = keys[index + 1];
+    const auto difference = [](uint32_t a, uint32_t b) {
+        const uint32_t bits = a - b;
+        int32_t value;
+        std::memcpy(&value, &bits, 4);
+        return value;
+    };
+    const float amount = std::clamp(float(difference(uint32_t(time), first.timeMs)) /
+                                    float(difference(second.timeMs, first.timeMs)), 0.f, 1.f);
+    return first.value + (second.value - first.value) * amount;
+}
+
+float cityParticleBirthRate(const CityParticleEmitter& emitter, int32_t timeMs)
+{
+    return cityParticleParameter(emitter, CityParticleParameter::birthRate, timeMs, emitter.birthRate);
 }
 
 std::vector<CityParticle> cityParticles(const RetailParticleSystem& system)
@@ -89,6 +84,6 @@ std::vector<CityParticle> cityParticles(const RetailParticleSystem& system)
     out.reserve(system.particles().size());
     for (const auto& p : system.particles())
         out.push_back({p.position, p.velocity, p.age, p.life, p.targetSize, p.size,
-                       static_cast<int32_t>(system.colorTimeMs(p))});
+                       static_cast<int32_t>(system.colorTimeMs(p)), p.color});
     return out;
 }

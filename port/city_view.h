@@ -744,5 +744,8 @@ void poseCityVehicleLight(const CityVehicleLightMesh& mesh, const CityParticleFr
                           float opacity, CityVertex* vertices);
 CityParticleFrame cityParticleFrame(const CityScene& scene, size_t node, const CityAnimationClip& clip,
                                     double elapsedMs, const CityParticleFrame& parent);
-void poseCityParticles(const std::vector<CityParticle>& particles, const CityCameraMatrix& camera,
-                       CityVertex* vertices, const CityScene* scene = nullptr, float emitterTimeMs = 0);
+// RetailParticleSystem::renderData (getRenderData 0x2aa7a1) over the ETS_VIEW matrix as six
+// nonindexed vertices per particle; materialColor is the node SMaterial+0x54 word. Returns the
+// vertex count written.
+size_t poseCityParticles(const RetailParticleSystem& system, const std::array<float, 16>& view,
+                         uint32_t materialColor, CityVertex* vertices);

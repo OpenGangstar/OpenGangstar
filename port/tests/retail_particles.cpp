@@ -3,8 +3,10 @@
 #include "retail_particles.h"
 #include "retail_trail.h"
 #include "city_assets.h"
+#include "city_particles.h"
 #include "filesystem.h"
 
+#include <array>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -13,6 +15,9 @@
 
 #include "retail_particles_original.inc"
 #include "retail_trail_original.inc"
+// OG-160 (port/build/reviews/OG-160/tools/color_gen.py, og132/br_gen.py).
+#include "retail_particle_colors_original.inc"
+#include "retail_particle_emitter_tracks_original.inc"
 
 namespace {
 size_t compared = 0;
@@ -87,6 +92,69 @@ void particleScene(FileSystemBase& assets, const char* path, const uint32_t* dat
     if (in.at != size) throw std::runtime_error(std::string(path) + ": fixture not consumed");
 }
 
+// OG-160: cityParticleSystem's DiffuseColorTrack hook against the original applyPColor calling
+// the scene's real SAnimation (CAnimationTrackEx::getValue 0x28e5f9), same schedule as above.
+void particleColors(FileSystemBase& assets, const char* path, const uint32_t* data, size_t size)
+{
+    const auto scene = loadCityScene(assets, path);
+    auto system = cityParticleSystem(scene);
+    if (!system.diffuseColorTrack) throw std::runtime_error(std::string(path) + ": no color track bound");
+    system.worldMatrix = &world;
+    Reader in{data, size};
+    in.next(); // base rate (encoded in each frame's rate word)
+    const auto frames = in.next();
+    std::vector<RetailParticleVertex> vertices;
+    std::vector<uint16_t> indices;
+    for (uint32_t f = 0; f < frames; ++f) {
+        const std::string where = std::string(path) + " color frame " + std::to_string(f);
+        const float time = fromBits(in.next());
+        system.settings.birthRate = fromBits(in.next());
+        system.update(time);
+        expect(static_cast<uint32_t>(system.particles().size()), in.next(), where + " count");
+        uint32_t hash = 0x811c9dc5u;
+        for (const auto& p : system.particles()) {
+            expect(p.color, in.next(), where + " particle color");
+            uint32_t words[19];
+            std::memcpy(words, &p, 76);
+            for (const auto w : words) hash = (hash ^ w) * 0x01000193u;
+        }
+        expect(hash, in.next(), where + " particle word hash");
+        if (f % 5 != 4) continue;
+        system.renderData(view, material, vertices, indices);
+        for (const auto& v : vertices) expect(v.color, in.next(), where + " vertex color");
+    }
+    if (in.at != size) throw std::runtime_error(std::string(path) + ": color fixture not consumed");
+}
+
+// OG-160: cityParticleParameter against the original CFloat applyValue over every emitter
+// parameter animation of the retail particle scenes.
+void emitterTracks(FileSystemBase& assets)
+{
+    constexpr std::array<const char*, 6> scenes{"p_smoke_00.bdae", "p_fire_00.bdae", "p_explosion_00.bdae",
+                                                "p_blood_00.bdae", "p_sand_00.bdae", "p_sand_01.bdae"};
+    Reader in{original_emitter_tracks, sizeof(original_emitter_tracks) / 4};
+    const auto tracks = in.next();
+    for (uint32_t t = 0; t < tracks; ++t) {
+        const auto sceneIndex = in.next();
+        const auto property = in.next();
+        in.next(); // first key time
+        in.next(); // last key time
+        const auto samples = in.next();
+        const auto scene = loadCityScene(assets, scenes.at(sceneIndex));
+        if (scene.particleEmitters.size() != 1) throw std::runtime_error("emitter count");
+        const auto& emitter = scene.particleEmitters.front();
+        const auto parameter = static_cast<CityParticleParameter>(property);
+        if (!emitter.tracks.count(parameter)) throw std::runtime_error("emitter track not decoded");
+        const std::string where = std::string(scenes[sceneIndex]) + " property " + std::to_string(property);
+        for (uint32_t s = 0; s < samples; ++s) {
+            const auto time = static_cast<int32_t>(in.next());
+            expect(bits(cityParticleParameter(emitter, parameter, time, -1.f)), in.next(),
+                   where + " at " + std::to_string(time));
+        }
+    }
+    if (in.at != in.size) throw std::runtime_error("emitter track fixture not consumed");
+}
+
 void trailCases()
 {
     Reader in{original_trail, sizeof(original_trail) / 4};
@@ -159,6 +227,19 @@ int main(int argc, char** argv)
             particleScene(assets, "p_sand_01.bdae", original_p_sand_01, sizeof(original_p_sand_01) / 4);
             std::cout << "Particles: 6 retail scenes x 75 frames, " << compared - trailWords
                       << " words identical to original execution.\n";
+            const auto particleWords = compared;
+            particleColors(assets, "p_smoke_00.bdae", original_color_p_smoke_00, sizeof(original_color_p_smoke_00) / 4);
+            particleColors(assets, "p_fire_00.bdae", original_color_p_fire_00, sizeof(original_color_p_fire_00) / 4);
+            particleColors(assets, "p_explosion_00.bdae", original_color_p_explosion_00,
+                           sizeof(original_color_p_explosion_00) / 4);
+            particleColors(assets, "p_sand_00.bdae", original_color_p_sand_00, sizeof(original_color_p_sand_00) / 4);
+            particleColors(assets, "p_sand_01.bdae", original_color_p_sand_01, sizeof(original_color_p_sand_01) / 4);
+            const auto colorWords = compared - particleWords;
+            std::cout << "Particle color tracks: 5 retail scenes x 75 frames, " << colorWords
+                      << " words identical to original execution.\n";
+            emitterTracks(assets);
+            std::cout << "Emitter parameter tracks: 10 retail tracks, " << compared - particleWords - colorWords
+                      << " samples identical to original execution.\n";
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
