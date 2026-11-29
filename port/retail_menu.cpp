@@ -588,7 +588,7 @@ void RetailMenuManager::popAll(bool silent) // 0x2e6461
 
 // ---------------------------------------------------------------- pause map
 
-std::array<int32_t, 2> retailMapScaledSize(const RetailMapState& map) // Map::getScaledSize 0x2e6565
+std::array<int32_t, 2> retailMapScaledSize(const RetailMenuMapState& map) // Map::getScaledSize 0x2e6565
 {
     const float inverse = 1.f / map.scale;
     return {static_cast<int32_t>(static_cast<float>(map.textureWidth) * inverse),

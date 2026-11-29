@@ -123,6 +123,45 @@ std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createNpc(R
     return npc;
 }
 
+RetailLevelObjectKindsWorld &RetailCanonicalGameObjectFactory::kindsWorld(RetailLevelObjectWorld &level) {
+    if (!kindOwners) {
+        kindOwners.reset(new RetailLevelObjectKindsWorld{level, owners.gameFactory, owners.kindGlobals, owners.kindHost});
+        kindsLevel = &level;
+    } else if (kindsLevel != &level) {
+        throw std::logic_error("Canonical Item/Checkpoint/Shop/Path creators serve exactly one GameObjectManager world.");
+    }
+    return *kindOwners;
+}
+
+// OG-155: new Checkpoint(6) / Shop(13) / Path(14) / Item(15), then the kind's own Load.
+std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createCheckpoint(RetailLevelObjectWorld &world,
+                                                                                      RetailCheckpointRecord record) {
+    auto object = std::make_shared<RetailCheckpointObject>(kindsWorld(world));
+    object->load(std::move(record));
+    return object;
+}
+
+std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createShop(RetailLevelObjectWorld &world,
+                                                                                RetailCheckpointRecord record) {
+    auto object = std::make_shared<RetailShopObject>(kindsWorld(world));
+    object->load(std::move(record));
+    return object;
+}
+
+std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createPath(RetailLevelObjectWorld &world,
+                                                                                RetailPathRecord record) {
+    auto object = std::make_shared<RetailPath>(kindsWorld(world));
+    object->load(std::move(record));
+    return object;
+}
+
+std::shared_ptr<RetailLevelObject> RetailCanonicalGameObjectFactory::createItem(RetailLevelObjectWorld &world,
+                                                                                RetailItemRecord record) {
+    auto object = std::make_shared<RetailItem>(kindsWorld(world));
+    object->load(std::move(record));
+    return object;
+}
+
 // ---------------------------------------------------------------- the driver
 RetailWorldLoader::RetailWorldLoader(const RetailWorldLoadOwners &value) : owners(value) {}
 

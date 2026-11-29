@@ -124,6 +124,16 @@ wrapper.
   built on the first call and bound to the manager's world. A second manager
   world rejects.
 
+* **OG-155** `createCheckpoint`, `createShop`, `createPath` and `createItem`:
+  `RetailCheckpointObject` / `RetailShopObject` / `RetailPath` / `RetailItem`
+  (`retail_level_object_kinds.h`, LEVEL_OBJECT.md "Derived kinds (OG-155)")
+  over the kinds world, then the kind's own Load (`Checkpoint::Load` 0x2f7601,
+  `Shop::Load` 0x305d81, `Path::Load` 0x300bc5, `Item::Load` 0x2fc6bd). The
+  kinds world (the manager's world, `CGameFactory`, the class statics
+  `RetailLevelObjectKindsGlobals` and the required `RetailLevelObjectKindsHost`)
+  is built on the first call and bound to the manager's world, like the NPC
+  worlds. `RetailCanonicalCreatorOwners` gains `kindGlobals` and `kindHost`.
+
 The base LevelObject (tag 0 and every unknown tag) stays the GOM's own
 `RetailLevelObject` path from OG-116.
 
@@ -131,14 +141,14 @@ The following creators remain explicit pure virtual methods with **no
 default**:
 
 * `createWeapon` (Weapon 0x330549 / 0x330665)
-* `createCheckpoint` (0x2f76bd / 0x2f7601)
-* `createShop` (0x305d55 / 0x305d81)
 * `createSceneCamera` (0x334fa1 / 0x334fe9)
-* `createTransformation` (0x3079ed / 0x30785d)
+* `createTransformation` (0x3079ed / 0x30785d; `RetailTransformation` exists as
+  the kinds' base, but the Transformation kind itself is not created here)
 * `createRocket` (0x32fd91 / 0x32fb19)
-* `createPath` (0x300c8d / 0x300bc5)
-* `createItem` (0x2fc3e5 / 0x2fc6bd)
 * `createSpawnPoint` (0x306df1 / 0x306b11)
+
+OG-151 step 5 therefore still needs `createWeapon`, `createSceneCamera`,
+`createTransformation`, `createRocket` and `createSpawnPoint`.
 
 ## Changes outside this module (minimal)
 
@@ -160,6 +170,10 @@ default**:
   OG-145 changes `retail_character.*`, `retail_npc.cpp` and `retail_actor_animation*`
   (see "Pooled NPC animation at step 10").
   SpawnGameObject's name delete uses the existing `friend` access.
+* OG-155: `retail_level_object.h` gains the protected `releaseName()` (Item::Load's
+  `delete[] name`). `retail_mission_lifecycle.*` and `retail_menu.*` are unchanged;
+  `RetailCheckpoint`, `retailCheckpointLoad`, `retailShopUpdate` and
+  `retailShopTrigger` are composed as they are.
 
 ## Pooled NPC animation at step 10 (OG-145)
 
@@ -195,7 +209,43 @@ the clear path does not. `RetailNpc::init` now also clears +312
 step 0..13 over the retail data and switches state after 34 updates at 101
 percent.
 
+## Item / Checkpoint / Shop / Path at steps 5 and 10 (OG-155)
+
+Step 5 now constructs and loads every retail object of these kinds
+canonically (92 Items, 359 Checkpoints, 11 Shops, 84 Paths). What the loader
+observes:
+
+* Item names are deleted by `Item::Load` (the `object` lines show `name=null`).
+* `Item::WarmUp` 0x2fc2b1 manages the Item pool with count 2 (`setup Item n`
+  lines, the pool's `setupSceneNode` reaching the required
+  `setupItemSceneNode`). Checkpoint, Shop and Path keep the empty
+  `LevelObject::WarmUp`, so no `warm` line exists for them on either side.
+* Each type-3 Item (52 badges) reads the wanted level
+  (`WantedLevelManager::getInstance`, configured 0): `lock()` (flags have
+  neither 0x100 nor 2: only +96 = 0), then +96 = +92 - 1.
+* Each Shop registers with the MiniMap (`registerForMapTracking(this, false)`,
+  icons 45 / 49 / 51), and metatypes 31 / 33 take `s_numShopRental` /
+  `s_numShopWeapon` ids.
+* At step 10, `itemValue88` is the canonical Item's `itemType` (before OG-155,
+  a configured 3 on every Item). Only the 52 badges register for map tracking,
+  instead of all 92.
+
 ## Evidence (original execution)
+
+**OG-155:** `port/build/reviews/OG-155/og155_world.py` extends
+`og145_world.py` (copied unchanged with `og136_world.py`, `og116_gom.py` and
+`og099_*.py`): the REAL Item, Checkpoint, Shop and Path ctor and Load (with the
+real Transformation ctor / Load / SetPosition / SetRotation, Checkpoint /
+Item SetPosition, `Item::lock` / `unlock`, `LevelObject::setAnimation`,
+`irr::core::quaternion::set` 0x2185c9 and `quaternion::normalize` 0x1c8d11)
+run for every retail object of these kinds, and the real `Item::WarmUp`. The
+soft-float helpers are IEEE endpoints; `sin` / `cos` are the host C library.
+Configured: `WantedLevelManager::getInstance` returns +8 = 0. After step 5 it
+writes one `kind` line per object (Transformation position and rotation bits,
+material / triangle ids, the Checkpoint words, the Shop id and trigger, the
+Item words, the Path transform, count and every converted waypoint), the
+ordered `minimap` registrations and the class `statics`. The run wrote 41,060
+lines (`og155_original.trace`).
 
 Ignored and reproducible: `port/build/reviews/OG-145/`. `og145_world.py`
 extends the copied OG-136 harness (`og136_world.py`, `og116_gom.py`,
@@ -291,6 +341,11 @@ The C++ comparator (`project` in the test) applies these rules:
   `./Highlights.array`. Its two `findOrCreatePool` requests are `pool` lines
   and are dropped.
 
+* **OG-155:** `ext n MiniMap::registerForMapTracking` lines inside Shop::Load
+  are dropped; the registrations are compared by the after-load `minimap`
+  line against the native `RetailMiniMap` registry. `Application::GetInstance`
+  ext lines were already dropped. The canonical kinds have no `warm` line.
+
 ### Results
 
 The original run finished `GSLoading` in 34 updates at 101 percent and wrote
@@ -322,6 +377,14 @@ the first percent text to `done updates=34 step=17 percent=101`, including:
 * all of step 10: every `CleanNode`, the Item minimap registration, the 118
   NPC inits and their 118 states;
 * steps 11..13 and the state switch.
+
+**OG-155:** over `og155_original.trace` (41,060 lines), the native driver
+matches the projection on **all 22,926 lines**, including the 546
+Item/Checkpoint/Shop/Path `kind` state lines (every rotation bit pattern and
+every Path waypoint), the 11 Shop MiniMap registrations, the class statics
+(30 health crates, 10 armor vests, 3 rental and 3 weapon shops), the 52
+step-10 badge registrations and the Item pool setups. The digest in
+`tests/retail_world_load_original.inc` is regenerated from this trace.
 
 The 48 landmarks of steps 11..13 also match those of the complete synthetic
 run. CTest `retail_world_load_assets` replays the FNV-1a digests of both
@@ -454,3 +517,7 @@ session's `RetailActorAnimationGlobals`.
   (lastHitVehicle) is a native weak pointer that is reset, not dumped.
 * No production caller constructs the loader yet (see the specification
   above).
+* OG-155: `sin` / `cos` inside the original `quaternion::set` are host C
+  library endpoints in the oracle, as in the native `retailSceneEulerQuaternion`;
+  the Android libm results are not claimed. The wanted level at step 5 is a
+  configured 0.

@@ -169,6 +169,8 @@ class RetailLevelObject : public RetailTargetEntity,
     // (Character::cleanPhysic deletes it and stores NULL).
     void setFlags(std::uint32_t);
     void releasePhysics() noexcept;
+    // Derived `delete[] name; name = 0` (Item::Load0x2fc6bd, OG-155).
+    void releaseName() noexcept { ownedName.reset(); }
 
   private:
     // GameObjectManager::CreateGameObjectFromMetatype0x315969 stores the indexed

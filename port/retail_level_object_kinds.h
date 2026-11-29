@@ -1,0 +1,284 @@
+#pragma once
+
+// Canonical LevelObject kinds Item, Checkpoint, Shop and Path (OG-155), with
+// their common base Transformation (Transformation.cpp). Each class is ONE
+// object derived from RetailLevelObject; the verified components are composed,
+// not duplicated: RetailCheckpoint (Checkpoint::Update / show / hide / enable,
+// OG-119), retailShopUpdate / retailShopTrigger (OG-130), RetailNpcPath
+// (Path::Load conversion, getSize / getWaypoint), RetailMiniMap tracking and
+// retailDisplayOnMinimap (MINIMAP.md), and RetailScenePoolManager (manage /
+// grab / drop). Every unported callee is a required RetailLevelObjectKindsHost
+// method named after its original call, with no default. See LEVEL_OBJECT.md,
+// "Derived kinds (OG-155)".
+//
+// This header includes neither retail_menu.h nor retail_minimap.h. Shop::Update /
+// Shop::trigger live in retail_level_object_kinds_shop.cpp (retail_menu.h) and the
+// rest in retail_level_object_kinds.cpp (retail_minimap.h). The menu's map state is
+// RetailMenuMapState, distinct from the minimap's RetailMapState.
+
+#include "retail_game_object_manager.h"
+#include "retail_mission_lifecycle.h"
+#include "retail_npc_path.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+class RetailItem;
+class RetailMiniMap;
+class RetailCheckpointObject;
+class RetailShopObject;
+
+// Class statics of the four kinds. One instance per application, borrowed by
+// every object (the original .bss words); resetAchievementCounters is not ported.
+struct RetailLevelObjectKindsGlobals {
+    std::int32_t numHealthCrate = 0; // Item::s_numHealthCrate 0x4b7f70
+    std::int32_t numArmorVest = 0;   // Item::s_numArmorVest 0x4b7f74
+    std::int32_t numShopWeapon = 0;  // Shop::s_numShopWeapon 0x4b8194
+    std::int32_t numShopRental = 0;  // Shop::s_numShopRental 0x4b8198
+    bool tutoCallContact = false;    // Checkpoint::s_bTutoCallContact
+};
+
+// Unported callees of the four kinds, in the order their callers reach them.
+// No defaults: an unimplemented boundary must throw.
+class RetailLevelObjectKindsHost {
+  public:
+    virtual ~RetailLevelObjectKindsHost() = default;
+    // ---- shared
+    // CameraManager::getInstance0x332539, getCamera0x331dd5, camera vt+0xb0 getPosition
+    // (Checkpoint::Update 0x2f76f1, Item::Update 0x2fc749).
+    virtual std::array<float, 3> cameraPosition() = 0;
+    // Application::GetInstance0x2d528d, Application +0x4c (HudManager), HudManager +0x88:
+    // the MiniMap, or null when there is none. Read fresh on every call.
+    virtual RetailMiniMap *minimap() = 0;
+    // ---- Checkpoint
+    // Checkpoint::grabSceneNode 0x2f763d after Transformation::grabSceneNode:
+    // ISceneNode::getAnimators0x272915; when there is one, the first animator's
+    // setAnimationClip(0) (vt+0x30), then getTimelineCtrl (vt+0x44)->setLoop(true) (vt+0x40).
+    virtual void loopCheckpointAnimation(RetailActorScene &) = 0;
+    // Checkpoint::enable 0x2f7569 callees (RetailCheckpointHost).
+    virtual bool tutorialsEnabled() = 0;                           // ScriptManager +0x4e
+    virtual std::int32_t missionFailureCount() = 0;                // getMission0x33d08d, Mission::failureCount0x335ca5
+    virtual bool inCinematic() = 0;                                // ScriptManager::isInCinematic0x33d04d
+    virtual void setTutorialIds(std::int32_t title, std::int32_t text) = 0; // MenuManager::setTutorialIds0x2e3e8d
+    virtual std::int32_t menuDepth() = 0;                          // MenuManager::getDepth0x2e465d
+    virtual void menuPopAll() = 0;                                 // MenuManager::popAll(false)0x2e6461
+    virtual void menuPushTutorial() = 0;                           // MenuManager::push("Tutorial", true)0x2e64bd
+    // ---- Shop::Update 0x305f5d / Shop::trigger 0x305e29 player and vehicle callees (RetailShopHost).
+    virtual bool playerClosestShopIs(const RetailShopObject &) = 0; // PlayerTest +0x140 == this
+    virtual std::array<float, 3> playerPosition() = 0;                  // player +4 vt+0x30
+    virtual void setClosestShop(RetailShopObject &) = 0;           // PlayerTest::setClosestShop(this)
+    virtual std::uint32_t playerFlags() = 0;                       // PlayerTest +0xf0
+    virtual bool playerDriving() = 0;                              // player +4 vt+0xbc
+    virtual bool playerHasVehicle() = 0;                           // player vt+0x1c
+    virtual std::array<float, 3> vehiclePosition() = 0;                 // vehicle GetPosition
+    virtual std::int32_t vehicleHealth() = 0;                      // vehicle vt+0x50
+    virtual std::int32_t vehicleMaxHealth() = 0;                   // vehicle vt+0x4c
+    virtual std::int32_t vehicleRepairPrice() = 0;                 // vehicle +0xc0
+    virtual bool richAsCroesus() = 0;                              // PlayerTest::isRichAsCroesus
+    virtual std::int32_t playerCash() = 0;                         // PlayerTest +0x1a4
+    virtual void setRepairCost(std::int32_t) = 0;                  // MenuManager::setRepairCost
+    virtual void pushCarRentalMenu() = 0;                          // StateMachine::pushState<GSCarRentalMenu>
+    virtual void pushWeaponShopMenu() = 0;                         // StateMachine::pushState<GSWeaponShopMenu>
+    virtual void pushCarRepairMenu() = 0;                          // StateMachine::pushState<GSCarRepairMenu>
+    virtual void recordShopCarRental(std::int32_t id) = 0;         // AchievementManager::recordShopCarRental
+    virtual void recordShopWeapon(std::int32_t id) = 0;            // AchievementManager::recordShopWeapon
+    virtual void scriptMessage(std::int32_t id) = 0;               // ScriptManager::message
+    // ---- Item
+    virtual std::int32_t wantedLevel() = 0; // WantedLevelManager::getInstance0x2dba05 +8
+    // Item::setupSceneNode 0x2fc2e5 after the empty LevelObject::setupSceneNode:
+    // getSceneNodeFromUID("collectible_glow_dummy-node"), else "badge_glow_dummy-node",
+    // and SceneNodeManager::findOrCreatePool of "./collectible_glow.bdae" (minimum
+    // s_nodePoolMinimumSize[type] * 2) or "./badge_glow.bdae" (minimum) with the
+    // CGameBillboardFactory. It writes parameters[0] = the glow dummy node identity
+    // and parameters[1] = the billboard pool id (an integer).
+    virtual void setupItemSceneNode(RetailItem &, int poolID, RetailActorScene &, int count, void **parameters) = 0;
+    // Item::animate(true, true, true)0x2fcb9d over the main scene's first animator timeline
+    // (setLoop(loop), jumpTo(startTime)).
+    virtual void animateItem(RetailItem &, RetailActorScene &main) = 0;
+    // Item::grabSceneNode 0x2fcc2c..0x2fcca4: billboard setScale(glow->getScale()),
+    // setPosition(main->getPosition() + glow->getPosition()), updateAbsolutePosition(false).
+    virtual void placeItemBillboard(RetailItem &, RetailActorScene &billboard, const void *glowNode,
+                                    RetailActorScene &main) = 0;
+    // Item::show 0x2fc56d: the billboard's ISceneNode setVisible(true) (CSceneNode +0x64, vt+0x50).
+    virtual void showItemBillboard(RetailItem &, RetailActorScene &billboard) = 0;
+};
+
+// Genuine owners borrowed by every object of the four kinds; all outlive them.
+struct RetailLevelObjectKindsWorld {
+    RetailLevelObjectWorld &level;
+    RetailLevelObjectFactory &gameFactory; // CGameFactory::getInstance0x2db9a9
+    RetailLevelObjectKindsGlobals &globals;
+    RetailLevelObjectKindsHost &host;
+};
+
+// Transformation (Transformation.cpp; 84 bytes): the stored transform the kinds
+// use instead of the scene's. Not created by the factory here (createTransformation
+// stays a required creator).
+class RetailTransformation : public RetailLevelObject {
+  public:
+    // Transformation(int)0x3079ed: LevelObject ctor, then position (0,0,0) and the identity
+    // rotation (0,0,0,1). +0x50 materialID / +0x52 triangleID are NOT written (unset).
+    explicit RetailTransformation(RetailLevelObjectKindsWorld &);
+    // ~Transformation D2 0x30792d: only the LevelObject D2.
+    ~RetailTransformation() override = default;
+
+    // Transformation::Load(const Structs::Marker&, factory)0x30785d: LevelObject::Load with
+    // CGameFactory::getInstance (the incoming factory is ignored), then the u16 stores of
+    // unknown72 / unknown76; a materialID above 59999 clears both.
+    void load(RetailMarkerRecord);
+
+    RetailActorScene *grabSceneNode(std::int32_t id, void ***params) override; // 0x3078b1
+    void dropSceneNode() override;                                            // 0x3078a5
+    RetailActorHeadingPoint getPosition() override;                           // 0x30783d: stored position
+    const RetailSceneQuaternion &getRotation() const { return rotation; }    // 0x307805
+    // GetRight0x307809 / GetFront0x30794d use the unported quaternion operator*; they throw.
+    RetailActorHeadingPoint getRight() override;
+    RetailActorHeadingPoint getFront() override;
+    void setPosition(const std::array<float, 3> &) override;         // 0x30784d
+    void setRotationEuler(const std::array<float, 3> &deg) override; // 0x307981: quaternion::set(deg * 0.017453292f)
+    void setRotation(const RetailSceneQuaternion &) override;        // 0x3077f1
+    std::optional<std::uint16_t> materialID() const { return matID; } // GetMatID (vt+0x28)
+    std::optional<std::uint16_t> triangleID() const { return triID; } // GetTriID (vt+0x2c)
+
+  protected:
+    RetailLevelObjectKindsWorld &kinds() const { return kindOwners; }
+    // The Transformation part of Load alone (Path::Load calls LevelObject::Load instead).
+    void loadLevelObject(CityGameObjectBasic);
+
+  private:
+    RetailLevelObjectKindsWorld &kindOwners;
+    std::array<float, 3> position{};                 // +0x34
+    RetailSceneQuaternion rotation{0.f, 0.f, 0.f, 1.f}; // +0x40
+    std::optional<std::uint16_t> matID, triID;       // +0x50 / +0x52
+};
+
+// Checkpoint (Checkpoint.cpp; Transformation + 0x14 bytes).
+class RetailCheckpointObject : public RetailTransformation {
+  public:
+    // Checkpoint(int)0x2f76bd: +0x58 = -1, +0x5c = -1, radius = 0, +0x60 = false.
+    explicit RetailCheckpointObject(RetailLevelObjectKindsWorld &);
+    ~RetailCheckpointObject() override = default; // D2 0x2f769d: only ~Transformation.
+
+    // Checkpoint::Load0x2f7601: Transformation::Load (CGameFactory), then retailCheckpointLoad.
+    void load(RetailCheckpointRecord);
+
+    RetailActorScene *grabSceneNode(std::int32_t id, void ***params) override; // 0x2f763d
+    void setPosition(const std::array<float, 3> &) override;                  // 0x2f7539
+    void update(std::int32_t elapsed) override;                               // 0x2f76f1 (RetailCheckpoint)
+    void enable() override;                                                   // 0x2f7569 (RetailCheckpoint)
+    virtual void show();                                                      // vt+0xa0 0x2f7809
+    virtual void hide();                                                      // vt+0xa4 0x2f77b9
+
+    std::int32_t radius() const { return fields.radius; } // +0x54
+    const RetailScriptCheckpointFields &checkpointFields() const { return fields; }
+
+  protected:
+    void setRadius(std::int32_t value) { fields.radius = value; }
+
+  private:
+    friend class RetailCheckpointBridge;
+    RetailScriptCheckpointFields fields{0, -1, -1, false};
+};
+
+// Shop (Shop.cpp; Checkpoint + 8 bytes).
+class RetailShopObject final : public RetailCheckpointObject {
+  public:
+    // Shop(int)0x305d55: Checkpoint ctor, triggerActive (+0x68) = false. shopId (+0x64) is not written.
+    explicit RetailShopObject(RetailLevelObjectKindsWorld &);
+    // Shop D2 0x305df1: MiniMap::deregisterForMapTracking(this) when there is a MiniMap, then
+    // the Checkpoint D2.
+    ~RetailShopObject() override;
+
+    // Shop::Load(const Structs::CheckpointShop&)0x305d81: Checkpoint::Load; radius = unknown88;
+    // vt+0x90 setAnimation(0, 1, true, false, false) (LevelObject::setAnimation 0x2f1445, an empty
+    // body: no effect); MiniMap::registerForMapTracking(this, false)0x329679 when there is a MiniMap;
+    // metatype 31 takes s_numShopRental++, metatype 33 s_numShopWeapon++.
+    void load(RetailCheckpointRecord);
+    void update(std::int32_t elapsed) override; // 0x305f5d (retailShopUpdate)
+    void trigger(bool);                         // 0x305e29 (retailShopTrigger)
+
+    std::optional<std::int32_t> id() const { return shopId; }
+    bool triggered() const { return triggerActive; }
+
+  private:
+    friend class RetailShopBridge;
+    std::optional<std::int32_t> shopId;
+    bool triggerActive = false;
+};
+
+// Item (Item.cpp; Transformation + 0x1c bytes).
+class RetailItem final : public RetailTransformation {
+  public:
+    // Item(int)0x2fc3e5: billboard 0, itemType -1, +92 = 0, +96 = 0xffffffff, glow node 0,
+    // +104 = 0, billboard pool -1, id -1.
+    explicit RetailItem(RetailLevelObjectKindsWorld &);
+    ~RetailItem() override = default; // D2 0x2fc3c5: only ~Transformation (the billboard is not returned).
+
+    // Item::Load0x2fc6bd: Transformation::Load (CGameFactory); itemType = unknown80, +92 = unknown88,
+    // +104 = (short)unknown84; itemType 3 with wanted level 0: lock() then +96 = +92 - 1, else
+    // unlock(); delete[] name; name = 0; itemType 1 takes s_numArmorVest++, 2 s_numHealthCrate++.
+    void load(RetailItemRecord);
+
+    RetailActorScene *grabSceneNode(std::int32_t id, void ***params) override; // 0x2fcbdd
+    void dropSceneNode() override;                                            // 0x2fc371
+    void setupSceneNode(int poolID, RetailActorScene &, int count, void **parameters) override; // 0x2fc2e5
+    void warmUp() override;                                                   // 0x2fc2b1
+    void setPosition(const std::array<float, 3> &) override;                  // 0x2fc299
+    void update(std::int32_t elapsed) override;                               // 0x2fc749
+
+    void unlock();        // 0x2fc125: +96 = +92
+    bool unlocked() const; // 0x2fc12d: +96 >= +92 (unsigned)
+    void lock();          // 0x2fc67d
+    void hide();          // 0x2fc519
+    void show();          // 0x2fc56d
+
+    std::int32_t itemType() const { return type; }       // +88
+    std::uint32_t unlockDelay() const { return unknown92; } // +92
+    std::uint32_t unlockTimer() const { return unknown96; } // +96
+    std::int16_t amount() const { return unknown104; }   // +104
+    std::int16_t billboardPool() const { return glowPool; } // +106
+    std::int32_t id() const { return itemId; }           // +108
+    RetailActorScene *billboard() const { return billboardNode; } // +84
+    const void *glowNode() const { return attachedNode; } // +100
+
+  private:
+    void lockThenRearm();
+    RetailActorScene *billboardNode = nullptr; // +84
+    std::int32_t type = -1;                    // +88
+    std::uint32_t unknown92 = 0;               // +92
+    std::uint32_t unknown96 = 0xffffffffu;     // +96
+    const void *attachedNode = nullptr;        // +100
+    std::int16_t unknown104 = 0;               // +104
+    std::int16_t glowPool = -1;                // +106
+    std::int32_t itemId = -1;                  // +108
+};
+
+// Path (Path.cpp; Transformation + 0x24 bytes).
+class RetailPath final : public RetailTransformation {
+  public:
+    // Path(int)0x300c8d: Transformation ctor, pathPosition (0,0,0), pathRotation identity.
+    // waypointCount (+0x70) and waypoints (+0x74) are NOT written until Load.
+    explicit RetailPath(RetailLevelObjectKindsWorld &);
+    // Path D2 0x300b99: delete[] waypoints, then ~Transformation (the member is released first).
+    ~RetailPath() override = default;
+
+    // Path::Load0x300bc5: LevelObject::Load with CGameFactory (not Transformation::Load), then the
+    // RetailNpcPath conversion of count / 3 signed XYZ triples, then delete[] of the record array.
+    void load(RetailPathRecord);
+
+    std::int32_t getSize() const;                                     // Path::getSize
+    bool getWaypoint(std::int32_t, RetailNpcPathPoint &) const;       // Path::getWaypoint
+    const RetailNpcPath *waypoints() const { return points ? &*points : nullptr; }
+    const std::array<float, 3> &pathPosition() const { return pathPos; }
+    const RetailSceneQuaternion &pathRotation() const { return pathRot; }
+
+  private:
+    std::array<float, 3> pathPos{};                    // +0x54
+    RetailSceneQuaternion pathRot{0.f, 0.f, 0.f, 1.f}; // +0x60
+    std::optional<RetailNpcPath> points;               // +0x70 / +0x74
+};
+
+// MiniMap object identity of a LevelObject (the original LevelObject*): its native address.
+std::uint64_t retailMinimapObjectId(const RetailLevelObject &);

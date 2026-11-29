@@ -235,7 +235,7 @@ private:
 // ---------------------------------------------------------------- pause map
 
 // Map (Map.cpp singleton) fields the menu map code reads and writes.
-struct RetailMapState {
+struct RetailMenuMapState {
     int32_t textureWidth = 0, textureHeight = 0;       // +0x0 texture vt+0xc getSize
     float rotation = 0;                                // +0x4
     float scale = 1;                                   // +0x8
@@ -280,11 +280,11 @@ public:
 };
 
 // Map::getScaledSize 0x2e6565.
-std::array<int32_t, 2> retailMapScaledSize(const RetailMapState& map);
+std::array<int32_t, 2> retailMapScaledSize(const RetailMenuMapState& map);
 
 class RetailMenuMapView {
 public:
-    RetailMenuMapView(RetailMenuMapHost& host, RetailMapState& map, RetailMapMarker& marker)
+    RetailMenuMapView(RetailMenuMapHost& host, RetailMenuMapState& map, RetailMapMarker& marker)
         : host(host), map(map), marker(marker) {}
     void initMap();                                    // 0x2e7165
     void updateMap();                                  // 0x2e6fe1
@@ -299,7 +299,7 @@ private:
     void zoomMap(const TouchPoint& first, const TouchPoint& last); // 0x2e6db1
     void publishSource();
     RetailMenuMapHost& host;
-    RetailMapState& map;
+    RetailMenuMapState& map;
     RetailMapMarker& marker;
 };
 

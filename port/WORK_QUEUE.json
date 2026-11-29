@@ -24,7 +24,7 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-155",
+      "assignment": "OG-156",
       "status": "IN_PROGRESS",
       "baseline": "551c3bf"
     },
@@ -6164,11 +6164,18 @@
       ],
       "blockers": [],
       "baseline": "551c3bf",
-      "status": "IN_PROGRESS"
+      "status": "MERGED",
+      "submission": {
+        "patch": "port/build/reviews/OG-155/OG-155-full.patch (base 4376948)",
+        "review": "Orchestrator 2026-11-30: integration fixes -- renamed retail_menu's RetailMapState to RetailMenuMapState (two distinct global RetailMapState structs linked into one binary = ODR violation; minimap/HUD/vulkan keep RetailMapState) and updated the stale comments; CMake conflict resolved (160/160); root Release+Debug 109/109, 0 warnings/errors; retail_world_load_test vs og155_original.trace passes both configs; smoke exit0.",
+        "evidence": "92 Items, 359 Checkpoints, 11 Shops, 84 Paths over 41060-line original trace (22926 projected lines match, 546 per-object state lines); 46 lifecycle cases; negative control fails as expected.",
+        "findings": "Checkpoint::Load does not grabSceneNode (grab in show/enable/LevelObject::Update); Item destructor does not return its billboard to the pool.",
+        "limitations": "Transformation GetRight/GetFront throw (quaternion multiply exists in retail_actor_heading -- bind in OG-156); host sin/cos; step-5 wanted level configured 0; freed-Item store with flags 0x100 not reproduced; createTransformation/createWeapon/createSceneCamera/createRocket/createSpawnPoint still required (OG-156)."
+      }
     },
     {
       "id": "OG-156",
-      "description": "Canonical LevelObject kinds B: Transformation, SceneCamera (compose OG-126 SceneCamera::Load); GOM creators.",
+      "description": "Remaining world-load creators: createTransformation (RetailTransformation base from OG-155; bind GetRight/GetFront via the existing quaternion multiply), createSceneCamera (compose OG-126 SceneCamera::Load), createRocket (OG-143 RetailRocket), createSpawnPoint (OG-117 RetailSpawnPointSystem), createWeapon (OG-153 retailCreateWeaponObject).",
       "priority": 1,
       "complexity": "high",
       "dependencies": [
@@ -6176,8 +6183,8 @@
         "OG-126"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE"
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-157",

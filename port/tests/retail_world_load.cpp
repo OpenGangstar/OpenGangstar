@@ -13,6 +13,7 @@
 #include "filesystem.h"
 #include "retail_actor_animation_host.h"
 #include "retail_actor_graph.h"
+#include "retail_minimap.h"
 #include "retail_scene.h"
 
 #include <algorithm>
@@ -487,6 +488,69 @@ struct ReloadSound final : RetailWeaponReloadSound {
 
 // The canonical Vehicle/NPC creators (decorated only to log their record and
 // identity) plus OG-116 captures for every kind that is not yet ported.
+// OG-155: the Item / Checkpoint / Shop / Path host. Loading reaches only the
+// wanted level (Item::Load of itemType 3), the MiniMap (Shop::Load) and the Item
+// pool setup (Item::WarmUp's manage); everything else is unreached.
+RetailSprite minimapSprite() {
+    RetailSprite sprite;
+    sprite.modules.push_back({0, 0, 0, 64, 64});
+    sprite.parts.push_back({0, 0, 0, 0, 0});
+    for (int i = 0; i < 23; ++i)
+        sprite.frames.push_back({0, 1, "", {}});
+    return sprite;
+}
+struct KindsHost final : RetailLevelObjectKindsHost {
+    Trace &trace;
+    Registry &registry;
+    RetailSprite sprite = minimapSprite();
+    RetailTargetMarker marker;
+    RetailMiniMap map{sprite, marker};
+    KindsHost(Trace &t, Registry &r) : trace(t), registry(r) {}
+    std::array<float, 3> cameraPosition() override { unreached("RetailLevelObjectKindsHost::cameraPosition"); }
+    RetailMiniMap *minimap() override { return &map; }
+    void loopCheckpointAnimation(RetailActorScene &) override { unreached("RetailLevelObjectKindsHost::loopCheckpointAnimation"); }
+    bool tutorialsEnabled() override { unreached("RetailLevelObjectKindsHost::tutorialsEnabled"); }
+    std::int32_t missionFailureCount() override { unreached("RetailLevelObjectKindsHost::missionFailureCount"); }
+    bool inCinematic() override { unreached("RetailLevelObjectKindsHost::inCinematic"); }
+    void setTutorialIds(std::int32_t, std::int32_t) override { unreached("RetailLevelObjectKindsHost::setTutorialIds"); }
+    std::int32_t menuDepth() override { unreached("RetailLevelObjectKindsHost::menuDepth"); }
+    void menuPopAll() override { unreached("RetailLevelObjectKindsHost::menuPopAll"); }
+    void menuPushTutorial() override { unreached("RetailLevelObjectKindsHost::menuPushTutorial"); }
+    bool playerClosestShopIs(const RetailShopObject &) override { unreached("RetailLevelObjectKindsHost::playerClosestShopIs"); }
+    std::array<float, 3> playerPosition() override { unreached("RetailLevelObjectKindsHost::playerPosition"); }
+    void setClosestShop(RetailShopObject &) override { unreached("RetailLevelObjectKindsHost::setClosestShop"); }
+    std::uint32_t playerFlags() override { unreached("RetailLevelObjectKindsHost::playerFlags"); }
+    bool playerDriving() override { unreached("RetailLevelObjectKindsHost::playerDriving"); }
+    bool playerHasVehicle() override { unreached("RetailLevelObjectKindsHost::playerHasVehicle"); }
+    std::array<float, 3> vehiclePosition() override { unreached("RetailLevelObjectKindsHost::vehiclePosition"); }
+    std::int32_t vehicleHealth() override { unreached("RetailLevelObjectKindsHost::vehicleHealth"); }
+    std::int32_t vehicleMaxHealth() override { unreached("RetailLevelObjectKindsHost::vehicleMaxHealth"); }
+    std::int32_t vehicleRepairPrice() override { unreached("RetailLevelObjectKindsHost::vehicleRepairPrice"); }
+    bool richAsCroesus() override { unreached("RetailLevelObjectKindsHost::richAsCroesus"); }
+    std::int32_t playerCash() override { unreached("RetailLevelObjectKindsHost::playerCash"); }
+    void setRepairCost(std::int32_t) override { unreached("RetailLevelObjectKindsHost::setRepairCost"); }
+    void pushCarRentalMenu() override { unreached("RetailLevelObjectKindsHost::pushCarRentalMenu"); }
+    void pushWeaponShopMenu() override { unreached("RetailLevelObjectKindsHost::pushWeaponShopMenu"); }
+    void pushCarRepairMenu() override { unreached("RetailLevelObjectKindsHost::pushCarRepairMenu"); }
+    void recordShopCarRental(std::int32_t) override { unreached("RetailLevelObjectKindsHost::recordShopCarRental"); }
+    void recordShopWeapon(std::int32_t) override { unreached("RetailLevelObjectKindsHost::recordShopWeapon"); }
+    void scriptMessage(std::int32_t) override { unreached("RetailLevelObjectKindsHost::scriptMessage"); }
+    // WantedLevelManager::getInstance (configured +8 = 0, as og155_world.py).
+    std::int32_t wantedLevel() override {
+        trace.ext("_ZN18WantedLevelManager11getInstanceEv");
+        return 0;
+    }
+    void setupItemSceneNode(RetailItem &item, int poolID, RetailActorScene &, int count, void **) override {
+        trace.line("setup Item " + std::to_string(registry.of(static_cast<RetailLevelObject *>(&item))) +
+                   " pool=" + std::to_string(poolID) + " count=" + std::to_string(count));
+    }
+    void animateItem(RetailItem &, RetailActorScene &) override { unreached("RetailLevelObjectKindsHost::animateItem"); }
+    void placeItemBillboard(RetailItem &, RetailActorScene &, const void *, RetailActorScene &) override {
+        unreached("RetailLevelObjectKindsHost::placeItemBillboard");
+    }
+    void showItemBillboard(RetailItem &, RetailActorScene &) override { unreached("RetailLevelObjectKindsHost::showItemBillboard"); }
+};
+
 struct Creators final : RetailCanonicalGameObjectFactory {
     Trace &trace;
     Registry &registry;
@@ -555,15 +619,19 @@ struct Creators final : RetailCanonicalGameObjectFactory {
     static void checkpointTail(Tail &t, const RetailCheckpointRecord &r) {
         t.i(r.marker.unknown72).i(r.marker.unknown76).i(r.unknown80).i(r.unknown84).i(r.unknown88).b(r.unknown92);
     }
+    // OG-155: Checkpoint, Shop, Path and Item are canonical (retail_level_object_kinds.h).
     std::shared_ptr<RetailLevelObject> createCheckpoint(RetailLevelObjectWorld &w, RetailCheckpointRecord r) override {
         Tail t;
         checkpointTail(t, r);
-        return make<CapturedObject>(w, "Checkpoint", 6, std::move(r.marker.basic), t);
+        begin("Checkpoint", 6, r.marker.basic, t);
+        return canonical("Checkpoint",
+                         [&] { return RetailCanonicalGameObjectFactory::createCheckpoint(w, std::move(r)); });
     }
     std::shared_ptr<RetailLevelObject> createShop(RetailLevelObjectWorld &w, RetailCheckpointRecord r) override {
         Tail t;
         checkpointTail(t, r);
-        return make<CapturedObject>(w, "Shop", 13, std::move(r.marker.basic), t);
+        begin("Shop", 13, r.marker.basic, t);
+        return canonical("Shop", [&] { return RetailCanonicalGameObjectFactory::createShop(w, std::move(r)); });
     }
     std::shared_ptr<RetailLevelObject> createSceneCamera(RetailLevelObjectWorld &w, RetailSceneCameraRecord r) override {
         Tail t;
@@ -588,12 +656,14 @@ struct Creators final : RetailCanonicalGameObjectFactory {
         t.i(static_cast<std::int32_t>(r.values.size()));
         for (auto v : r.values)
             t.i(v);
-        return make<CapturedObject>(w, "Path", 14, std::move(r.basic), t);
+        begin("Path", 14, r.basic, t);
+        return canonical("Path", [&] { return RetailCanonicalGameObjectFactory::createPath(w, std::move(r)); });
     }
     std::shared_ptr<RetailLevelObject> createItem(RetailLevelObjectWorld &w, RetailItemRecord r) override {
         Tail t;
         t.i(r.marker.unknown72).i(r.marker.unknown76).i(r.unknown80).i(r.unknown84).i(r.unknown88);
-        return make<CapturedObject>(w, "Item", 15, std::move(r.marker.basic), t);
+        begin("Item", 15, r.marker.basic, t);
+        return canonical("Item", [&] { return RetailCanonicalGameObjectFactory::createItem(w, std::move(r)); });
     }
     void createSpawnPoint(RetailLevelObjectWorld &, RetailSpawnPointRecord r) override {
         Tail t;
@@ -615,7 +685,6 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
     Registry &registry;
     b2ContactListener listener;
     b2ContactFilter filter;
-    std::int32_t item88 = 3;
     LoadHost(Trace &t, Registry &r) : trace(t), registry(r) {}
     void c(const std::string &s) { trace.call(s); }
     // GSLoading::update
@@ -733,7 +802,13 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
         bind.clearAnimatorTimeline();
         bind.releaseAnimatorReference();
     }
-    std::int32_t itemValue88(RetailLevelObject &) override { return item88; }
+    // Item+88 is the canonical Item's itemType (OG-155; before, a configured 3).
+    std::int32_t itemValue88(RetailLevelObject &o) override {
+        auto *item = dynamic_cast<RetailItem *>(&o);
+        if (!item)
+            throw std::logic_error("Category 15 object that is not an Item.");
+        return item->itemType();
+    }
     void registerForMapTracking(RetailLevelObject &o, bool flag) override {
         c("MiniMap::registerForMapTracking " + std::to_string(registry.of(&o)) + " " + (flag ? "1" : "0"));
     }
@@ -864,9 +939,12 @@ struct Rig {
     RetailWeaponAmmo ammo{playerContext};
     RetailCharacterGlobals characterGlobals;
     RetailNpcGlobals npcGlobals;
+    RetailLevelObjectKindsGlobals kindGlobals;
+    KindsHost kindHost{trace, registry}; // its MiniMap outlives the manager (~Shop deregisters)
     Creators creators{RetailCanonicalCreatorOwners{physics.world(), vehicleHost, carFactory, gameFactory,
                                                    RetailNpcCreatorOwners{characterGlobals, characterHost, random,
-                                                                          ammo, reloadSound, npcGlobals, npcHost}},
+                                                                          ammo, reloadSound, npcGlobals, npcHost},
+                                                   kindGlobals, kindHost},
                       trace, registry, gameFactory};
     LoadHost host{trace, registry};
     RetailWorldLoader loader{RetailWorldLoadOwners{files, tables, pools, graph, targets, targets, gameFactory,
@@ -921,6 +999,68 @@ struct Rig {
             trace.line("poolsummary " + std::to_string(i) + " " + hex(pools.pool(i).name()) +
                        " min=" + std::to_string(pools.pool(i).minimum()));
     }
+    // OG-155: after step 5, every Item / Checkpoint / Shop / Path state (og155_world.py
+    // `kindStates`, same order and format), the MiniMap registrations and the class statics.
+    static std::string floats(const float *v, std::size_t n) {
+        std::string out;
+        for (std::size_t i = 0; i < n; ++i)
+            out += (i ? "," : "") + bits(v[i]);
+        return out;
+    }
+    void kindStates() {
+        std::map<std::uint64_t, int> byId;
+        for (std::size_t n = 0; n < registry.byOrdinal.size(); ++n)
+            if (registry.byOrdinal[n])
+                byId[retailMinimapObjectId(*registry.byOrdinal[n])] = static_cast<int>(n);
+        for (std::size_t n = 0; n < registry.byOrdinal.size(); ++n) {
+            auto *t = dynamic_cast<RetailTransformation *>(registry.byOrdinal[n]);
+            if (!t)
+                continue;
+            const auto &kind = registry.kinds[n];
+            const auto position = t->getPosition();
+            std::string line = "kind " + std::to_string(n) + " " + kind + " pos=" + floats(position.data(), 3) +
+                               " rot=" + floats(t->getRotation().data(), 4);
+            if (kind != "Path")
+                line += " mat=" + std::to_string(t->materialID().value()) +
+                        " tri=" + std::to_string(t->triangleID().value());
+            if (auto *c = dynamic_cast<RetailCheckpointObject *>(t)) {
+                const auto &f = c->checkpointFields();
+                line += " radius=" + std::to_string(f.radius) + " u88=" + std::to_string(f.minimumWanted) +
+                        " u92=" + std::to_string(f.maximumWanted) + " u96=" + std::to_string(int(f.stopsPlayer));
+            }
+            if (auto *shop = dynamic_cast<RetailShopObject *>(t))
+                line += " id=" + (shop->id() ? std::to_string(*shop->id()) : std::string("unset")) +
+                        " triggered=" + std::to_string(int(shop->triggered()));
+            if (auto *item = dynamic_cast<RetailItem *>(t))
+                line += " billboard=" + std::to_string(int(item->billboard() != nullptr)) +
+                        " itemType=" + std::to_string(item->itemType()) +
+                        " u92=" + std::to_string(std::int32_t(item->unlockDelay())) +
+                        " u96=" + std::to_string(std::int32_t(item->unlockTimer())) +
+                        " attached=" + std::to_string(int(item->glowNode() != nullptr)) +
+                        " u104=" + std::to_string(item->amount()) +
+                        " billboardPool=" + std::to_string(item->billboardPool()) + " id=" + std::to_string(item->id());
+            if (auto *path = dynamic_cast<RetailPath *>(t)) {
+                std::vector<float> points;
+                for (std::int32_t i = 0; i < path->getSize(); ++i) {
+                    RetailNpcPathPoint p{};
+                    path->getWaypoint(i, p);
+                    points.insert(points.end(), p.begin(), p.end());
+                }
+                line += " pathPos=" + floats(path->pathPosition().data(), 3) +
+                        " pathRot=" + floats(path->pathRotation().data(), 4) +
+                        " count=" + std::to_string(path->getSize()) + " points=" + floats(points.data(), points.size());
+            }
+            trace.line(line);
+        }
+        std::string map = "minimap";
+        for (const auto &entry : kindHost.map.tracked)
+            map += " " + std::to_string(byId.at(entry.object)) + ":" + std::to_string(int(entry.animate));
+        trace.line(map);
+        trace.line("statics healthCrate=" + std::to_string(kindGlobals.numHealthCrate) +
+                   " armorVest=" + std::to_string(kindGlobals.numArmorVest) +
+                   " shopRental=" + std::to_string(kindGlobals.numShopRental) +
+                   " shopWeapon=" + std::to_string(kindGlobals.numShopWeapon));
+    }
     // OG-145: after step 10, the type counts and every NPC's words that
     // NPC::init writes (og145_world.py `npcStates`, same order and format).
     void npcStates() {
@@ -973,6 +1113,7 @@ struct Rig {
                            hexWord(static_cast<std::uint32_t>(w.unknown12)) + " " +
                            hexWord(static_cast<std::uint32_t>(w.flags)));
                 finalState();
+                kindStates();
             }
             if (step == 10)
                 npcStates();
@@ -1048,7 +1189,7 @@ void syntheticFiles(Files &files, bool withNpc) {
         Writer().basic(5, "npc", 0x200, 0, "n.bdae", "npc-node", 0).i(1).i(2).i(3).i(4).i(5).i(6).i(70).i(8).i(9)
             .i(10).i(11).out,
         Writer().basic(0, "player", 0, 0).out,
-        Writer().basic(15, "Item", 0, 0, "item.bdae", "", 1).i(0).i(0).i(0).i(0).i(0).out,
+        Writer().basic(15, "Item", 0, 0, "item.bdae", "", 1).i(0).i(0).i(3).i(0).i(0).out,
         Writer().basic(9, "spawn", 0, 0).i(1).i(2).i(7).i(8).i(11).i(0).out,
         // 5: the createWeapon(0) Weapon metatype (retail 50 "Fists").
         Writer().basic(4, "Fists", 3, 0).i(-1).i(25).i(12).i(-1).i(0).s("").b(false).b(false).i(150).i(-1).i(0).out,
@@ -1066,7 +1207,7 @@ void syntheticFiles(Files &files, bool withNpc) {
                         .i(8).i(9).i(10).i(11).out);
     files.memory["a_gameplay.gmap"] = frames(a);
     files.memory["b_gameplay.gmap"] = frames({
-        Writer().basic(15, "Item_01", 0, 0, "item.bdae", "", 1).i(0).i(0).i(0).i(0).i(0).out, // list 2
+        Writer().basic(15, "Item_01", 0, 0, "item.bdae", "", 1).i(0).i(0).i(3).i(0).i(0).out, // list 2, itemType 3
         Writer().basic(9, "spawn_b", 0, 0).i(2).i(0).i(5).i(6).out,
     });
 }
@@ -1098,11 +1239,13 @@ void synthetic() {
     require(v0 < v1 && v1 < s0 && has("update 7 step=4 percent=20"), "Step 3 pass order and count");
     require(rig.creators.spawnNames == std::vector<std::string>{"spawn_a", "spawn_b"}, "LoadSpawnPoints over parts");
     require(rig.loader.world().flags == 5 && rig.loader.world().unknown8 == 1, "World flags OR and unknown8");
-    // Step 5 Load: SpawnPoints skipped, Vehicle/NPC canonical, Item captured.
+    // Step 5 Load: SpawnPoints skipped, Vehicle/NPC/Item canonical.
     auto &gom = *rig.loader.manager();
     auto *car = dynamic_cast<RetailVehicle *>(rig.registry.byOrdinal[2]);
     auto *npc = dynamic_cast<RetailNpc *>(rig.registry.byOrdinal[3]);
-    require(car && npc && rig.registry.kinds[4] == "Item", "Canonical Vehicle and NPC, captured Item");
+    auto *syntheticItem = dynamic_cast<RetailItem *>(rig.registry.byOrdinal[4]);
+    require(car && npc && syntheticItem && syntheticItem->itemType() == 3 && !syntheticItem->name(),
+            "Canonical Vehicle, NPC and Item (Item::Load deletes its name)");
     require(car->cachedMetatype() == 0 && npc->cachedMetatype() == 1, "LevelObject::Load metatype lookups");
     require(has("ext 2 _ZN7Vehicle13loadExplosionEPKc") && has("ext 2 _ZN9CarSoundsC2Ev") &&
                 has("ext 2 _ZN7Vehicle17InitV6TurboSoundsEv") && rig.vehicleHost.lastSoundType == 2 &&
@@ -1318,6 +1461,10 @@ Lines project(const Lines &original, const std::map<int, std::string> &kinds) {
         if (line.rfind("add ", 0) == 0 || line.rfind("base-", 0) == 0 || line.rfind("pool ", 0) == 0 ||
             line.rfind("rec ", 0) == 0 || line.rfind("manage ", 0) == 0 || line.rfind("deep ", 0) == 0)
             continue;
+        // OG-155: Shop::Load's MiniMap::registerForMapTracking endpoint is compared through the
+        // native RetailMiniMap registry (the after-load `minimap` line).
+        if (line.rfind("ext ", 0) == 0 && line.find(" MiniMap::registerForMapTracking ") != std::string::npos)
+            continue;
         if (line.rfind("ext ", 0) == 0) {
             // Inside the real Vehicle/NPC ctor and Load: callees ported natively
             // (Character / Vehicle virtuals, soft-float helpers) and owner lookups
@@ -1395,7 +1542,8 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
             if (!line.empty())
                 original.push_back(line);
         std::map<int, std::string> kinds;
-        std::size_t creates = 0, canonical = 0, adds = 0, landmarks = 0, inits = 0, states = 0;
+        std::size_t creates = 0, canonical = 0, kindObjects = 0, kindStates = 0, adds = 0, landmarks = 0, inits = 0,
+                    states = 0;
         for (const auto &line : original) {
             if (line.rfind("create ", 0) == 0) {
                 std::istringstream in(line.substr(7));
@@ -1405,11 +1553,13 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
                 kinds[n] = kind;
                 ++creates;
                 canonical += kind == "Vehicle" || kind == "NPC";
+                kindObjects += kind == "Item" || kind == "Checkpoint" || kind == "Shop" || kind == "Path";
             }
             adds += line.rfind("add ", 0) == 0;
             landmarks += line.rfind("call ", 0) == 0;
             inits += line.rfind("init ", 0) == 0;
             states += line.rfind("npc ", 0) == 0;
+            kindStates += line.rfind("kind ", 0) == 0;
         }
         const auto expected = project(original, kinds);
         for (std::size_t i = 0; i < std::min(expected.size(), actual.size()); ++i)
@@ -1419,11 +1569,13 @@ void retail(const std::filesystem::path &directory, const std::filesystem::path 
         require(expected.size() == actual.size(), "Trace lengths differ: original " + std::to_string(expected.size()) +
                                                       " native " + std::to_string(actual.size()));
         require(inits == npcInits && states == inits, "Every original NPC::init has its native counterpart");
+        require(kindObjects == 546 && kindStates == kindObjects,
+                "Every original Item/Checkpoint/Shop/Path (92 + 359 + 11 + 84) has its state line");
         const auto originalTail = tailLandmarks(withoutPrologue(original));
         require(originalTail == tail, "Steps 11..13 landmarks differ from the original");
         std::cout << original.size() << " original lines; " << expected.size()
                   << " projected lines match the complete native run (" << creates << " creations, " << canonical
-                  << " real Vehicle/NPC, " << adds << " original Add calls, " << landmarks << " original landmark calls, "
+                  << " real Vehicle/NPC, " << kindObjects << " real Item/Checkpoint/Shop/Path, " << adds << " original Add calls, " << landmarks << " original landmark calls, "
                   << inits << " real NPC::init with " << states << " NPC states); " << tail.size()
                   << " step 11..13 landmarks match\n";
         std::printf("digest full=%zu:%016llx tail=%zu:%016llx\n", expected.size(),

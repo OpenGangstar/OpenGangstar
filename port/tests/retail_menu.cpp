@@ -456,7 +456,7 @@ struct MapHost : RetailMenuMapHost {
     void updateTrackedFrame(int32_t object) override { events.push_back({60, object}); }
 };
 
-std::vector<int64_t> mapState(const RetailMenuMapView& v, const RetailMapState& m, const RetailMapMarker& k)
+std::vector<int64_t> mapState(const RetailMenuMapView& v, const RetailMenuMapState& m, const RetailMapMarker& k)
 {
     const auto& w = v.view;
     const auto u = [](int64_t x) { return static_cast<int64_t>(static_cast<uint32_t>(x)); };
@@ -475,7 +475,7 @@ void testMap()
     const auto scenes = s.i();
     for (int32_t n = 0; n < scenes; ++n) {
         MapHost host;
-        RetailMapState map;
+        RetailMenuMapState map;
         RetailMapMarker marker;
         map.textureWidth = s.i(); map.textureHeight = s.i();
         host.width = s.i(); host.height = s.i();

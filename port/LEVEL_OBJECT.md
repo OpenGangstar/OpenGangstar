@@ -335,11 +335,110 @@ destroy paths with no mutation, the missing automatic target clearing,
 `readCityGameObjectBasic` over an encoded payload, re-Load release, the GOM
 `update` dispatch and the checked domains.
 
+## Derived kinds (OG-155): Transformation, Checkpoint, Shop, Item, Path
+
+Status: **implemented** in `retail_level_object_kinds.h/.cpp` (Shop::Update and
+Shop::trigger in `retail_level_object_kinds_shop.cpp`; the menu's map state is
+`RetailMenuMapState`, distinct from the minimap's `RetailMapState`), with `tests/retail_level_object_kinds.cpp`. The
+creators are in `retail_world_load.*` (WORLD_LOAD.md, "Canonical creators").
+
+Each object is ONE C++ object derived from `RetailLevelObject`. The verified
+components are composed, not copied:
+
+| Original | Native | Composed component |
+| --- | --- | --- |
+| Transformation ctor 0x3079ed, D2 0x30792d | `RetailTransformation` | |
+| Transformation::Load 0x30785d | `RetailTransformation::load(RetailMarkerRecord)` | `RetailLevelObject::load` with CGameFactory |
+| GetPosition 0x30783d, GetRotation 0x307805, SetPosition 0x30784d, SetRotation(euler) 0x307981, SetRotation(quat) 0x3077f1 | overrides of `getPosition`, `setPosition`, `setRotationEuler`, `setRotation`; `getRotation` | `retailSceneEulerQuaternion` (quaternion::set 0x2185c9) |
+| grabSceneNode 0x3078b1, dropSceneNode 0x3078a5 | overrides | `RetailLevelObject` grab / drop |
+| GetRight 0x307809, GetFront 0x30794d | throw (quaternion operator* not ported) | |
+| Checkpoint ctor 0x2f76bd, Load 0x2f7601 | `RetailCheckpointObject` | `retailCheckpointLoad` (OG-119) |
+| Checkpoint::Update 0x2f76f1, show 0x2f7809, hide 0x2f77b9, enable 0x2f7569 | `update`, virtual `show` / `hide`, `enable` | `RetailCheckpoint` (OG-119) through `RetailCheckpointBridge` |
+| Checkpoint::grabSceneNode 0x2f763d, SetPosition 0x2f7539 | overrides | host `loopCheckpointAnimation` |
+| Shop ctor 0x305d55, Load 0x305d81, D2 0x305df1 | `RetailShopObject` | `RetailMiniMap::registerForMapTracking` / `deregisterForMapTracking` (MINIMAP.md) |
+| Shop::Update 0x305f5d, trigger 0x305e29 | `update`, `trigger` | `retailShopUpdate` / `retailShopTrigger` (OG-130) through `RetailShopBridge` |
+| Item ctor 0x2fc3e5, Load 0x2fc6bd, D2 0x2fc3c5 | `RetailItem` | |
+| Item::WarmUp 0x2fc2b1, setupSceneNode 0x2fc2e5 | `warmUp`, `setupSceneNode` | `RetailScenePoolManager::manage(pool, this, 2)`; host `setupItemSceneNode` |
+| Item::Update 0x2fc749, lock 0x2fc67d, unlock 0x2fc125, unlocked 0x2fc12d, hide 0x2fc519, show 0x2fc56d | same names | `retailDisplayOnMinimap` (ScriptManager::displayOnMinimap) |
+| Item::grabSceneNode 0x2fcbdd, dropSceneNode 0x2fc371, SetPosition 0x2fc299 | overrides | pool grab / drop of the billboard; hosts `animateItem`, `placeItemBillboard`, `showItemBillboard` |
+| Path ctor 0x300c8d, Load 0x300bc5, D2 0x300b99 | `RetailPath` | `RetailNpcPath` (its load host runs `LevelObject::Load`) |
+
+The class statics (`s_numHealthCrate`, `s_numArmorVest`, `s_numShopWeapon`,
+`s_numShopRental`, `s_bTutoCallContact`) are one
+`RetailLevelObjectKindsGlobals`. Every unported callee is a required
+`RetailLevelObjectKindsHost` method naming its original call; none has a
+default.
+
+### Executed facts (from the disassembly and the oracles)
+
+* No kind overrides OnSpawn, OnDespawn or disable; only Checkpoint overrides
+  enable (Shop inherits it); Item and Checkpoint override Update; only Item
+  overrides WarmUp and setupSceneNode. Shop's `setAnimation(0, 1, true, false,
+  false)` (vt+0x90) resolves to `LevelObject::setAnimation` 0x2f1445, `bx lr`.
+* Transformation stores its own position and rotation. Its `SetRotation(euler)`
+  never touches the scene, so a loaded Checkpoint scene keeps its pool pose;
+  Transformation::grabSceneNode applies the stored transform to a grabbed node.
+* Transformation::Load stores `unknown72` / `unknown76` as halfwords and clears
+  both when the material id is above 59999. The ctor writes neither (native
+  `std::optional`, unset). Path::Load calls `LevelObject::Load` directly, so a
+  Path never writes them.
+* Checkpoint::Load in the original is `Transformation::Load` plus four stores.
+  It does not call grabSceneNode: the grab (with its animator loop) happens
+  in show, enable or `LevelObject::Update`.
+* Shop D2 deregisters from the MiniMap **before** the Checkpoint / Transformation
+  / LevelObject D2 (which returns the pooled scene). Item D2 is only
+  ~Transformation: the billboard is **not** returned (the case oracle keeps
+  the billboard pool used). Path D2 deletes the waypoints first; natively the
+  `RetailNpcPath` member is released before `~RetailTransformation`.
+* Item::Load runs `lock()` for an itemType-3 Item at wanted level 0, then
+  `+96 = +92 - 1`; `lock()` with flags 0x100 calls `dropSceneNode` and
+  `GameObjectManager::RemoveAndDestroy(this)` (GOM vt+0xc).
+
+### Checked native deviations
+
+* Item `lock()` with flags 0x100 destroys the object; the original then still
+  stores +96 into the freed object (Load and Update). That store is not
+  reproduced.
+* The original NULL dereferences reject: Transformation::grabSceneNode without
+  a scene, Item::grabSceneNode without pool parameters or billboard, Item::show
+  without a billboard.
+* Reading an unset Shop id (metatype 31 / 33 before Load) and Path::getSize /
+  getWaypoint before Load reject (the original reads unwritten words).
+* The MiniMap identity of a LevelObject is its native address
+  (`retailMinimapObjectId`).
+* `RetailNpcPathSource::sourceIndex` is 0: no catalogue index reaches Path::Load.
+
+### Verification
+
+* World load (WORLD_LOAD.md, OG-155): every retail object of the four kinds
+  (92 Items, 359 Checkpoints, 11 Shops, 84 Paths) is created by the real ctor
+  and Load in the original world-load run and compared state line by state
+  line.
+* `og155_cases.py` executes 46 ORIGINAL lifecycle cases: Checkpoint::Update
+  (shown bit x pool x the 1e8 distance boundary, hide of a scene), the
+  Checkpoint::enable tutorial branches, base disable / OnSpawn / OnDespawn
+  through the Checkpoint vtable, Checkpoint D0, Shop::Update's closest-shop
+  branch (radius boundary) and Shop D0 with and without a MiniMap, and
+  Item::Update (lock timer, wanted gate, lock with hide, show and hide at the
+  25e6 boundary, billboard grab / drop) and Item D0. The fixture
+  (`tests/retail_level_object_kinds_original.inc`, numeric only) holds each
+  case's inputs, the projected host-call tokens and the after-state (flags,
+  scene, list, pool use of the main and billboard pools, MiniMap entries,
+  `s_bTutoCallContact`, the Item words, the Shop trigger). The native test
+  reaches every starting state through the native Load, `lock` and
+  `grabSceneNode`, runs the native function and compares both.
+* Shop::Update's repair branch and Shop::trigger are the OG-130 functions,
+  verified there; this task does not run them again.
+
+
 ## Remaining boundaries
 
 * Derived overrides (Character, NPC, Vehicle and others) of slots 0, 4, 0x20,
-  0x24, 0x40, 0x44 and 0x64, and derived destructor order, are *unverified*.
-  Only the base vtable was executed.
+  0x24, 0x40, 0x44 and 0x64, and derived destructor order, are *unverified*
+  except for the OG-155 kinds above (Transformation, Checkpoint, Shop, Item,
+  Path), whose vtables and destructors were executed.
+* Derived `delete[] name; name = 0` (Item::Load) uses the new protected
+  `releaseName()` (OG-155, the only change to `retail_level_object.*`).
 * Not ported: showHighlight(icon >= 0), the nested highlight attach,
   `CColladaDatabase` construction, `PhysicAttributes` construction and
   teardown, and the Lock and Player owners. These remain required host

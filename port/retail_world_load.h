@@ -5,13 +5,15 @@
 // (GameObjectManager::Setup0x315edd, LevelObject::setup0x3167e1,
 // GS3DStuff::loadCityDesc0x2db62d, WorldDescriptor(const char*)0x322afd,
 // World::AddFromDescriptor0x3228dd, PhysicAttributes::InitWorld0x31a951), and
-// the canonical RetailGameObjectFactory creators (Vehicle, NPC). Every
+// the canonical RetailGameObjectFactory creators (Vehicle, NPC; OG-155 Item,
+// Checkpoint, Shop, Path). Every
 // unported callee is a required host method named after its original call;
 // there are no defaults. See WORLD_LOAD.md.
 
 #include "Box2D.h"
 #include "FileSystemBase.h"
 #include "retail_game_object_manager.h"
+#include "retail_level_object_kinds.h"
 #include "retail_npc.h"
 #include "retail_vehicle.h"
 
@@ -90,6 +92,9 @@ struct RetailCanonicalCreatorOwners {
     RetailLevelObjectFactory &carFactory;  // CCarFactory::getInstance (Vehicle::Load)
     RetailLevelObjectFactory &gameFactory; // CGameFactory::getInstance (NPC::Load)
     RetailNpcCreatorOwners npc;
+    // OG-155: the class statics and unported callees of Item / Checkpoint / Shop / Path.
+    RetailLevelObjectKindsGlobals &kindGlobals;
+    RetailLevelObjectKindsHost &kindHost;
 };
 
 // The RetailGameObjectFactory creators that have canonical classes. The other
@@ -107,24 +112,33 @@ class RetailCanonicalGameObjectFactory : public RetailGameObjectFactory {
     // new NPC(5)0x2fe3c9 = RetailNpc(npcWorld); NPC::Load0x2fdcfd with CGameFactory.
     // The NPC/Character worlds are built once and bound to the manager's world.
     std::shared_ptr<RetailLevelObject> createNpc(RetailLevelObjectWorld &, RetailNpcRecord) override;
+    // OG-155 (retail_level_object_kinds.h). Each binds the kinds world (the manager's world,
+    // CGameFactory, the class statics and the kinds host) once, like the NPC worlds.
+    // new Checkpoint(6)0x2f76bd; Checkpoint::Load0x2f7601.
+    std::shared_ptr<RetailLevelObject> createCheckpoint(RetailLevelObjectWorld &, RetailCheckpointRecord) override;
+    // new Shop(13)0x305d55; Shop::Load(const Structs::CheckpointShop&)0x305d81.
+    std::shared_ptr<RetailLevelObject> createShop(RetailLevelObjectWorld &, RetailCheckpointRecord) override;
+    // new Path(14)0x300c8d; Path::Load0x300bc5.
+    std::shared_ptr<RetailLevelObject> createPath(RetailLevelObjectWorld &, RetailPathRecord) override;
+    // new Item(15)0x2fc3e5; Item::Load0x2fc6bd.
+    std::shared_ptr<RetailLevelObject> createItem(RetailLevelObjectWorld &, RetailItemRecord) override;
 
     // Not yet ported (each listed, each required):
     std::shared_ptr<RetailLevelObject> createWeapon(RetailLevelObjectWorld &, RetailWeaponRecord) override = 0;
-    std::shared_ptr<RetailLevelObject> createCheckpoint(RetailLevelObjectWorld &, RetailCheckpointRecord) override = 0;
-    std::shared_ptr<RetailLevelObject> createShop(RetailLevelObjectWorld &, RetailCheckpointRecord) override = 0;
     std::shared_ptr<RetailLevelObject> createSceneCamera(RetailLevelObjectWorld &, RetailSceneCameraRecord) override = 0;
     std::shared_ptr<RetailLevelObject> createTransformation(RetailLevelObjectWorld &, RetailMarkerRecord) override = 0;
     std::shared_ptr<RetailLevelObject> createRocket(RetailLevelObjectWorld &, RetailRocketRecord) override = 0;
-    std::shared_ptr<RetailLevelObject> createPath(RetailLevelObjectWorld &, RetailPathRecord) override = 0;
-    std::shared_ptr<RetailLevelObject> createItem(RetailLevelObjectWorld &, RetailItemRecord) override = 0;
     void createSpawnPoint(RetailLevelObjectWorld &, RetailSpawnPointRecord) override = 0;
 
   private:
     RetailNpcWorld &npcWorld(RetailLevelObjectWorld &);
+    RetailLevelObjectKindsWorld &kindsWorld(RetailLevelObjectWorld &);
     RetailCanonicalCreatorOwners owners;
     RetailLevelObjectWorld *boundLevel = nullptr;
     std::unique_ptr<RetailCharacterWorld> characterWorld;
     std::unique_ptr<RetailNpcWorld> npcOwners;
+    RetailLevelObjectWorld *kindsLevel = nullptr;
+    std::unique_ptr<RetailLevelObjectKindsWorld> kindOwners;
 };
 
 // ---------------------------------------------------------------- the driver
