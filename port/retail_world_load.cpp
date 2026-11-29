@@ -2,7 +2,10 @@
 
 #include "IFileStream.h"
 
+#include "retail_actor_graph.h"
+
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <utility>
 
@@ -29,6 +32,37 @@ b2AABB initWorldBounds() { // PhysicAttributes::InitWorld0x31a951
     return bounds;
 }
 } // namespace
+
+// ---- GS3DStuff::CleanNode 0x2dc2cd (OG-170) ----------------------------------------------------
+void retailCleanNode(RetailActorSceneNode &node) {
+    // The child list is walked through each child's saved next link (0x2dc2e0: r4 = child->next
+    // before the recursive call); a copy of the pointers keeps that order when a child removes
+    // itself.
+    const std::vector<RetailActorSceneNode *> children = node.children();
+    for (auto *child : children)
+        retailCleanNode(*child);
+    if (!std::strstr(node.name().c_str(), "_PIVOT")) // strstr(getName(), pivotNodeMarker)
+        return;
+    if (!node.children().empty())
+        return;
+    // ISceneNode::remove(): `if (Parent) Parent->removeChild(this)`.
+    auto *parent = node.parent();
+    if (!parent)
+        return;
+    auto *graph = node.sceneManager();
+    if (graph && parent == &graph->root()) {
+        graph->removeChild(&node);
+        return;
+    }
+    throw std::logic_error("GS3DStuff::CleanNode: ISceneNode::remove of the \"_PIVOT\" node '" + node.name() +
+                           "' inside an actor scene has no native owner.");
+}
+
+void retailCleanNode(RetailActorScene *scene) {
+    if (!scene)
+        return;
+    retailCleanNode(scene->root());
+}
 
 std::vector<unsigned char> retailReadResource(FileSystemBase &files, const std::string &path) {
     const std::unique_ptr<IFileStream> file(files.openResource(path.c_str()));

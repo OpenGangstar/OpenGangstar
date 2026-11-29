@@ -1,11 +1,13 @@
 #include "retail_player_object.h"
 
 #include "retail_actor_heading.h"
+#include "retail_actor_material.h"
 #include "retail_actor_position.h"
 #include "retail_actor_scene.h"
 #include "retail_actor_graph.h"
 #include "retail_scene.h"
 #include "retail_vehicle.h"
+#include "retail_world_load.h"
 
 #include <cmath>
 #include <cstdio>
@@ -93,7 +95,7 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
     }
     void rotateSceneToVehicle(const std::string &v) override { h.rotateSceneToVehicle(v); }
     void copyVehiclePhysicInfo(const std::string &v) override { h.copyVehiclePhysicInfo(v); }
-    void setTarget(bool camera) override { h.setTarget(camera); }
+    void setTarget(bool camera) override { p.setPlayerTarget(nullptr, camera); } // _SetTarget(0, camera)
     std::int32_t ambientSound() override { return p.getAmbientSound(); }
     void showWeapon(bool visible) override {
         // getWeapon()->show() / hide() on the current WeaponManager weapon.
@@ -160,7 +162,7 @@ struct RetailPlayerObject::ControllerHost final : RetailDirectPlayerHost {
         p.note("Character::checkForWeaponReload");
         p.checkForWeaponReload();
     }
-    void clearTarget() override { p.host.setTarget(false); } // _SetTarget(0, false)
+    void clearTarget() override { p.setPlayerTarget(nullptr, false); } // _SetTarget(0, false)
     void setAnimatedRootTranslation(const RetailHeightPoint &) override {
         throw std::logic_error("The Player's animation step is Character::updateAnimation (host).");
     }
@@ -187,7 +189,7 @@ RetailPlayerObject::RetailPlayerObject(RetailPlayerWorld &world, b2World &box2d)
     m.animation.animation = 999999;
     unknown332 = 0;
     adoptCharacterPhysics(host.createPhysicAttributes(owners.owner)); // new PhysicAttributes(1, 0)
-    host.setTarget(false);                                            // _SetTarget(0, false)
+    setPlayerTarget(nullptr, false);                                  // _SetTarget(0, false)
     auto *physics = characterPhysics();
     if (!physics || &physics->actor().physicsWorld() != &box2d)
         throw std::invalid_argument("PlayerTest PhysicAttributes must use the constructor's b2World.");
@@ -208,7 +210,7 @@ RetailPlayerObject::RetailPlayerObject(RetailPlayerWorld &world, b2World &box2d)
     setFlags(3);            // unknown4 = 3
     storeObjectType(254);   // objectType = 254
     world.character.level.tables.category[254] = 8; // LevelObject::s_type[254] = 8
-    host.initFactions();    // Factions::init
+    world.factions.init();  // Factions::init 0x2fbf79
     controller = std::make_unique<RetailDirectPlayerController>(box2d, physics->actor(), owners.owner, m,
                                                                 *controllerHost, &owners.owner);
 }
@@ -350,7 +352,7 @@ void RetailPlayerObject::stop() {
     host.vehicleStop(*car.vehicle);
     body().SetLinearVelocity(b2Vec2(0.f, 0.f));
     body().SetAngularVelocity(0.f);
-    host.setTarget(false);
+    setPlayerTarget(nullptr, false);
 }
 void RetailPlayerObject::walkToLocation(const Point &point) {
     // PlayerTest::walkToLocation 0x301535 through the composed controller (Character body 0x2f400d).
@@ -595,6 +597,36 @@ void RetailPlayerObject::updateSceneNode() {
                               physics->actor().heightController().state(0), rotation);
 }
 
+// ---- _SetTarget 0x301261 (OG-170) -------------------------------------------------------------
+void RetailPlayerObject::setPlayerTarget(const std::shared_ptr<RetailLevelObject> &replacement, bool changeCamera) {
+    // The lock bytes +353 / +354 / +355; the PlayerTest ctor stores false in all three before
+    // its _SetTarget(0, false) call.
+    RetailPlayerTargetBytes bytes{std::uint8_t(lockRequested), std::uint8_t(targetLocked),
+                                  std::uint8_t(lockUpdatePending)};
+    setRetailPlayerTarget(target(), replacement, changeCamera, movementState().movementFlags, bytes,
+                          host.targetWorld());
+    lockRequested = bytes.byte353.value_or(0) != 0;
+    targetLocked = bytes.byte354.value_or(0) != 0;
+    lockUpdatePending = bytes.byte355.value_or(0) != 0;
+}
+
+// ---- switchContext's new-scene preparation (0x301b5e..0x301c0a, OG-170) -----------------------
+void RetailPlayerObject::prepareContextScene(RetailActorScene &constructed) {
+    auto &root = constructed.root();
+    setRetailActorMaterialFlag(root, 16, true);              // GS3DStuff::SetMaterialFlag 0x2dc0ed
+    setRetailActorMaterialFlag(root, 2, true);
+    setRetailActorMaterialFlag(root, 4, true);
+    host.setContextMaterialFiltering(constructed, false, true); // SetMaterialFiltering 0x2dc4a9
+    // GS3DStuff::SetColor 0x2ded05: SColor(255, 63, 63, 63) Color3, white Color0 / Color1,
+    // SColor(255, 229, 229, 229) Color2.
+    setRetailActorColor(root, 0xff3f3f3fu, 3);
+    setRetailActorColor(root, 0xffffffffu, 0);
+    setRetailActorColor(root, 0xffffffffu, 1);
+    setRetailActorColor(root, 0xffe5e5e5u, 2);
+    host.setContextCulling(constructed, 2);                   // SetCulling 0x2dc079
+    retailCleanNode(&constructed);                            // CleanNode 0x2dc2cd
+}
+
 // ---- switchContext 0x301a75 -----------------------------------------------------------------
 void RetailPlayerObject::switchContext(std::int32_t next, bool save) {
     const auto previous = contextWord;
@@ -625,7 +657,7 @@ void RetailPlayerObject::switchContext(std::int32_t next, bool save) {
             throw std::logic_error("bindAnimation produced no animator binding.");
         attachAnimation(*animation.binding, *animation.shadow);
         contextAnimations[std::size_t(next)] = animation;
-        host.prepareContextScene(*constructed);
+        prepareContextScene(*constructed);
         world().graph.attachActor(constructed); // root->addChild(sceneNode)
     } else {
         storeSceneNode(contextNodes[std::size_t(next)]);
@@ -727,18 +759,18 @@ void RetailPlayerObject::update() {
             auto t = targetObject();
             if (t->isDead()) {
                 host.onObjectKilled(t.get());
-                host.setTarget(!host.isInCinematic());
+                setPlayerTarget(nullptr, !host.isInCinematic());
             } else if (t->sceneNode() && t->sceneNode()->root().locallyVisible()) {
                 if (!(m.movementFlags & 0xfeu))
                     lockUpdatePending = host.orientTowards(sub(getPosition(), t->getPosition()));
             } else {
-                host.setTarget(!host.isInCinematic());
+                setPlayerTarget(nullptr, !host.isInCinematic());
             }
             if (auto again = targetObject()) {
                 const auto normal = retailSceneNormalizeVector(sub(again->getPosition(), getPosition()));
                 const float dot = normal[0] * 0.f + normal[1] * 0.f + normal[2] * 1.f;
                 if (std::fabs(dot) > std::cos(0.2617994f))
-                    host.setTarget(true);
+                    setPlayerTarget(nullptr, true);
             }
         }
         if (script.moveToTarget) {

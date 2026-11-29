@@ -17,6 +17,8 @@
 #include "retail_actor_controller.h"
 #include "retail_actor_floor.h"
 #include "retail_character.h"
+#include "retail_character_target.h"
+#include "retail_factions.h"
 #include "retail_player.h"
 #include "retail_weapon_manager.h"
 
@@ -87,8 +89,15 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     virtual bool vehicleIsDead(const std::string &vehicle) = 0;  // Vehicle vt+0x54 isDead
     virtual bool moveTo(const std::string &vehicle) = 0;         // PlayerTest::moveTo 0x302361
     virtual void onObjectKilled(RetailLevelObject *target) = 0;  // PlayerTest::onObjectKilled 0x304c05
-    // PlayerTest::_SetTarget 0x301261 with a non-NULL replacement (setTarget(bool) is the NULL one).
-    virtual void setTargetObject(RetailLevelObject *target, bool changeCamera) = 0;
+    // The callees of PlayerTest::_SetTarget 0x301261 (OG-170: ported as RetailPlayerObject::
+    // setPlayerTarget over setRetailPlayerTarget, retail_character_target.h): NPC::notifyTargeted
+    // 0x2fedad, CameraManager::getInstance 0x332539 (its mode +0x10 and enterMode 0x3322bd),
+    // Character::goToCombatIdle 0x2f2581 on this Player (OG-143 retailCharacterGoToCombatIdle over
+    // the Player's combat view in production) and Lock::getInstance 0x2fd1cd / Lock::setTarget
+    // 0x2fd205. Each call resolves the current singleton, as the original does.
+    // RetailPlayerHost::setTarget(bool) (the OG-140 `_SetTarget(0, camera)`) is answered by the
+    // Player itself and never reaches this host.
+    virtual RetailPlayerTargetHost &targetWorld() = 0;
     virtual bool orientTowards(const RetailActorHeadingPoint &direction) = 0; // 0x302241
     virtual void vehicleStop(const std::string &vehicle) = 0;    // Vehicle vt+0x70 Stop
     // The Vehicle object of a name (and back): the Character +188 field for Character code.
@@ -108,7 +117,7 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     // ---- ctor 0x303701
     // new PhysicAttributes(1, 0) 0x31b29d with this Character's height owner.
     virtual std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &) = 0;
-    virtual void initFactions() = 0;                             // Factions::init
+    // (Factions::init 0x2fbf79 is RetailFactions::init on RetailPlayerWorld::factions, OG-170.)
     // ---- switchContext 0x301a75
     virtual void freezeRunningScripts(std::int32_t context) = 0; // ScriptManager::freezeRunningScripts(0, context)
     virtual void unlockFrozenScripts() = 0;                      // ScriptManager::unlockFrozenScripts
@@ -118,9 +127,16 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     virtual std::shared_ptr<RetailActorScene> constructContextScene(const char *filename) = 0;
     // Character::bindAnimation0x2f23fd("Bip01-node", AnimationInfo, 0) over the new scene.
     virtual RetailPlayerContextAnimation bindContextAnimation(RetailActorScene &, const char *bone) = 0;
-    // GS3DStuff::SetMaterialFlag(16/2/4), SetMaterialFiltering(false, true), SetColor x4,
-    // SetCulling(2), CleanNode.
-    virtual void prepareContextScene(RetailActorScene &) = 0;
+    // OG-170: the new context scene's preparation runs natively in switchContext
+    // (setRetailActorMaterialFlag 16/2/4, setRetailActorColor x4, retailCleanNode) except these two
+    // renderer callees, whose state (texture-layer filtering, automatic culling) RetailActorScene
+    // does not model:
+    // GS3DStuff::SetMaterialFiltering 0x2dc4a9(sceneNode, bilinear, trilinear): every node's
+    // materials' texture layers (filter bytes +0x24 / +0x25, LOD bias +0x2c), recursively.
+    virtual void setContextMaterialFiltering(RetailActorScene &, bool bilinear, bool trilinear) = 0;
+    // GS3DStuff::SetCulling 0x2dc079(sceneNode, type): ISceneNode::setAutomaticCulling on the node
+    // and, recursively, every child.
+    virtual void setContextCulling(RetailActorScene &, std::int32_t type) = 0;
     // delete collisionBody->data; data = new Box2DUserInfo(this, GS3DStuff::FindAMesh(scene)).
     virtual void bindBodyUserData(RetailActorScene &) = 0;
     virtual void hudSwitchWeapon(std::int32_t id) = 0;           // CHudManager::switchWeapon(int) 0x323d19
@@ -145,6 +161,7 @@ struct RetailPlayerWorld {
     // PlayerTest +428 (context): the ONE word RetailWeaponAmmo borrows (character.ammo).
     std::int32_t &context;
     RetailPhysicsOwnerState &owner; // this Player's physics identity (the contact filter's player)
+    RetailFactions &factions;       // Factions::s_factions (the ctor runs Factions::init, OG-170)
 };
 
 class RetailPlayerObject : public RetailCharacter {
@@ -169,6 +186,10 @@ class RetailPlayerObject : public RetailCharacter {
     bool isFacingTarget();                             // 0x3025cd
     std::int32_t getAmbientSound() const;              // 0x300e0d
     void setClosestShop(RetailPlayerShop *);           // 0x301091
+    // PlayerTest::_SetTarget 0x301261 (OG-170): setRetailPlayerTarget over the common Character
+    // target (+264), flags240, the lock bytes lockRequested +353 / targetLocked +354 /
+    // lockUpdatePending +355 and RetailPlayerObjectHost::targetWorld. NULL is `_SetTarget(0, ...)`.
+    void setPlayerTarget(const std::shared_ptr<RetailLevelObject> &replacement, bool changeCamera);
     // PlayerTest::startDriving 0x303ab9 (OG-140 RetailPlayer::startDriving over this Player): what
     // CControlManager::enterCar calls; RetailPlayerObjectHost::enterCar must call it.
     void startDriving();
@@ -236,6 +257,7 @@ class RetailPlayerObject : public RetailCharacter {
     friend struct CarHost;
     friend struct ControllerHost;
     void switchAnimCombatCase(std::int32_t animation);
+    void prepareContextScene(RetailActorScene &); // switchContext's new-scene preparation
     void note(std::string_view callee) {
         if (observer)
             observer->call(callee);

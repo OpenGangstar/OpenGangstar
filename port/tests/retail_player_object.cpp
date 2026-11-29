@@ -8,6 +8,7 @@
 
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
+#include "retail_world_load.h"
 
 #include <algorithm>
 #include <cmath>
@@ -316,7 +317,34 @@ struct PlayerHost final : RetailPlayerObjectHost {
     bool vehicleIsDead(const std::string &) override { notReached("vehicle isDead"); }
     bool moveTo(const std::string &) override { notReached("moveTo"); }
     void onObjectKilled(RetailLevelObject *) override { notReached("onObjectKilled"); }
-    void setTargetObject(RetailLevelObject *, bool) override { notReached("_SetTarget(object)"); }
+    // _SetTarget's callees (OG-170): the CameraManager (mode +0x10 = 0, the ctor's store), the
+    // Lock, NPC::notifyTargeted and Character::goToCombatIdle.
+    struct TargetWorld final : RetailPlayerTargetHost, RetailPlayerTargetCamera, RetailPlayerTargetLock {
+        PlayerHost &h;
+        std::int32_t cameraMode = 0;
+        explicit TargetWorld(PlayerHost &host) : h(host) {}
+        void notifyNpcTargeted(RetailTargetEntity &, bool targeted, RetailTargetEntity &) override {
+            h.log("NPC::notifyTargeted(" + std::to_string(targeted) + ")");
+        }
+        RetailPlayerTargetCamera &camera() override {
+            h.log("CameraManager::getInstance");
+            return *this;
+        }
+        void combatIdle(RetailTargetEntity &) override { h.log("Character::goToCombatIdle"); }
+        RetailPlayerTargetLock &lock() override {
+            h.log("Lock::getInstance");
+            return *this;
+        }
+        std::int32_t mode() override { return cameraMode; }
+        void enterMode(std::int32_t mode, RetailTargetEntity &, float transition, bool flag) override {
+            h.log("CameraManager::enterMode(" + std::to_string(mode) + "," + fb(transition) + "," + std::to_string(flag) +
+                  ")");
+        }
+        void setTarget(const std::shared_ptr<RetailTargetEntity> &t) override {
+            h.log(std::string("Lock::setTarget(") + (t ? "object" : "null") + ")");
+        }
+    } targets{*this};
+    RetailPlayerTargetHost &targetWorld() override { return targets; }
     bool orientTowards(const RetailActorHeadingPoint &) override { notReached("orientTowards"); }
     void vehicleStop(const std::string &) override { notReached("Vehicle::Stop"); }
     std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override { notReached("vehicleObject"); }
@@ -333,7 +361,6 @@ struct PlayerHost final : RetailPlayerObjectHost {
     }
     void releaseRentedVehicle(const std::string &) override {} // flags344 bit 0x10000 clear: no rent
     std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &owner) override;
-    void initFactions() override { log("Factions::init"); }
     void freezeRunningScripts(std::int32_t context) override {
         log("ScriptManager::freezeRunningScripts(" + std::to_string(context) + ")");
     }
@@ -341,7 +368,12 @@ struct PlayerHost final : RetailPlayerObjectHost {
     void resetWantedLevel() override { log("WantedLevelManager::resetWantedLevel"); }
     std::shared_ptr<RetailActorScene> constructContextScene(const char *filename) override;
     RetailPlayerContextAnimation bindContextAnimation(RetailActorScene &, const char *bone) override;
-    void prepareContextScene(RetailActorScene &) override { log("GS3DStuff::prepareContextScene"); }
+    void setContextMaterialFiltering(RetailActorScene &, bool bilinear, bool trilinear) override {
+        log("GS3DStuff::SetMaterialFiltering(" + std::to_string(bilinear) + "," + std::to_string(trilinear) + ")");
+    }
+    void setContextCulling(RetailActorScene &, std::int32_t type) override {
+        log("GS3DStuff::SetCulling(" + std::to_string(type) + ")");
+    }
     void bindBodyUserData(RetailActorScene &) override { log("Box2DUserInfo(FindAMesh)"); }
     void hudSwitchWeapon(std::int32_t id) override { log("CHudManager::switchWeapon(" + std::to_string(id) + ")"); }
     void hudShowCash(bool show) override { log("CHudManager::showCash(" + std::to_string(show) + ")"); }
@@ -398,7 +430,7 @@ struct PlayerHost final : RetailPlayerObjectHost {
     void alignRotationToSceneUp() override { notReached("align"); }
     void rotateSceneToVehicle(const std::string &) override { notReached("rotate"); }
     void copyVehiclePhysicInfo(const std::string &) override { notReached("physic info"); }
-    void setTarget(bool camera) override { log("PlayerTest::_SetTarget(null," + std::to_string(camera) + ")"); }
+    void setTarget(bool) override { notReached("_SetTarget(0, camera) (answered by the Player)"); }
     std::int32_t ambientSound() override { notReached("self"); }
     void showWeapon(bool) override { notReached("self"); }
     bool weaponUsableFromVehicle() override { notReached("self"); }
@@ -470,7 +502,8 @@ struct World {
     ManagerHost managerHost;
     RetailWeaponManager weapons{ammo, weaponObjects, weaponHost, managerHost};
     RetailPhysicsOwnerState owner{5, 0, 0, 0};
-    RetailPlayerWorld playerWorld{character, playerGlobals, host, weapons, playerContext, owner};
+    RetailFactions factions;
+    RetailPlayerWorld playerWorld{character, playerGlobals, host, weapons, playerContext, owner, factions};
     RetailActorAnimationCatalog catalog{clips()};
     std::vector<std::shared_ptr<RetailActorScene>> shadowScenes;
     std::vector<std::unique_ptr<AnimationScene>> animationScenes;
@@ -644,9 +677,15 @@ void nativeChecks() {
     auto player = std::make_shared<TestPlayer>(w.playerWorld, w.physicsWorld, w.lines);
     w.player = player.get();
     w.charHost.playerCharacter = player.get();
-    require((w.lines == Lines{"new PhysicAttributes(1,0)", "PlayerTest::_SetTarget(null,0)", "realTime",
-                              "Factions::init"}),
+    // _SetTarget(0, false) (OG-170: native): CameraManager mode 0 and changeCamera false, so no
+    // enterMode; Lock::setTarget(NULL). Factions::init is native (no host call).
+    require((w.lines == Lines{"new PhysicAttributes(1,0)", "CameraManager::getInstance", "Lock::getInstance",
+                              "Lock::setTarget(null)", "realTime"}),
             "ctor host calls");
+    require((w.factions.relations() == std::array<std::int32_t, 6>{0, 1, 2, 0, 0, 0}), "ctor Factions::init");
+    require(!player->lockRequested && !player->targetLocked && !player->lockUpdatePending &&
+                !player->target().entity(),
+            "ctor _SetTarget(0, false) words");
     require(player->cachedMetatype() == 254 && w.tables.category[254] == 8 && player->flags() == 3 &&
                 player->healthField() == 300 && player->maxHealthField() == 300 &&
                 player->currentAnimationId() == 999999 && (player->flags240() & 0xff) == 1 &&
@@ -658,13 +697,33 @@ void nativeChecks() {
             "ctor body");
     const Lines first{"ScriptManager::freezeRunningScripts(-1)", "ScriptManager::unlockFrozenScripts",
                       "WantedLevelManager::resetWantedLevel", "constructScene(./char_pthug.bdae)",
-                      "Character::bindAnimation(Bip01-node)", "GS3DStuff::prepareContextScene",
+                      "Character::bindAnimation(Bip01-node)", "GS3DStuff::SetMaterialFiltering(0,1)",
+                      "GS3DStuff::SetCulling(2)",
                       "Box2DUserInfo(FindAMesh)", "CHudManager::switchWeapon(0)", "CHudManager::showCash(1)",
                       "GS3DStuff::sky(0)", "Map::setMap(0)", "CHudManager::retroEffect(0)"};
     w.lines.clear();
     player->switchContext(0, false);
     require(w.lines == first && w.playerContext == 0 && player->currentAnimationId() == 165, "switchContext(0) first");
     auto *normal = player->sceneNode();
+    // The native part of the new scene's preparation (OG-170): SetMaterialFlag 16/2/4 and the four
+    // SetColor calls on the scene's one mesh material; CleanNode leaves the scene (no "_PIVOT").
+    {
+        const auto &material = normal->materialLibrary().at(0)->state();
+        RetailMaterialState expected;
+        expected.setFlag(16, true);
+        expected.setFlag(2, true);
+        expected.setFlag(4, true);
+        expected.setColor(0xff3f3f3fu, 3);
+        expected.setColor(0xffffffffu, 0);
+        expected.setColor(0xffffffffu, 1);
+        expected.setColor(0xffe5e5e5u, 2);
+        require(material.flags == expected.flags && material.vertexColorControl == expected.vertexColorControl &&
+                    material.emissive == 0xff3f3f3fu && material.diffuse == 0xffffffffu &&
+                    material.ambient == 0xffffffffu && material.specular == 0xffe5e5e5u &&
+                    material.dirtyFlags == expected.dirtyFlags,
+                "switchContext scene materials");
+        require(normal->root().parent() == &w.graph.root(), "switchContext scene root addChild after CleanNode");
+    }
     w.lines.clear();
     player->switchContext(0, true);
     require(w.lines.empty(), "switchContext to the current context returns at once");
@@ -685,6 +744,113 @@ void nativeChecks() {
     player->applyDamage(10, nullptr, true);
     require(player->healthField() == 270, "applyDamage bypassing armor");
 }
+
+// OG-170: Factions (0x2fbf79..0x2fc02d), PlayerTest::_SetTarget 0x301261 with a replacement and
+// back to NULL, and GS3DStuff::CleanNode 0x2dc2cd.
+struct TargetObject final : RetailLevelObject {
+    std::int32_t category;
+    TargetObject(RetailLevelObjectWorld &w, std::int32_t c) : RetailLevelObject(w), category(c) {}
+    std::int32_t levelCategory() override { return category; }
+};
+std::shared_ptr<const RetailActorSceneSource> pivotSource(bool pivotLeaf) {
+    auto result = std::make_shared<RetailActorSceneSource>();
+    auto &m = result->model;
+    m.path = "pivot.bdae";
+    const auto node = [](const char *uid, const char *display, std::int32_t parent) {
+        CityNode n{};
+        n.name = uid;
+        n.displayName = display;
+        n.parent = parent;
+        n.rotation = {0, 0, 0, 1};
+        n.scale = {1, 1, 1};
+        return n;
+    };
+    m.nodes.push_back(node("a", "door_PIVOT", -1)); // a pivot with a child: kept
+    m.nodes.push_back(node("b", "door", 0));
+    m.nodes.push_back(node("c", pivotLeaf ? "x_PIVOT_y" : "x_pivot", -1)); // strstr is case-sensitive
+    m.visualScenes.push_back({"visual", "visual", 0, 3});
+    return result;
+}
+void og170Checks() {
+    // ---- Factions
+    RetailFactions factions;
+    require((factions.relations() == std::array<std::int32_t, 6>{}), "Factions::s_factions is .bss zero");
+    factions.setFactionAsEnemy(4);
+    factions.init();
+    require((factions.relations() == std::array<std::int32_t, 6>{0, 1, 2, 0, 0, 0}), "Factions::init");
+    factions.setFactionAsEnemy(1);
+    factions.setFactionAsFriendly(5);
+    factions.setFactionAsNeutral(2);
+    require(factions.isFactionEnemy(1) && !factions.isFactionFriendly(1) && factions.isFactionFriendly(5) &&
+                factions.isFactionNeutral(2) && !factions.isFactionEnemy(2),
+            "Factions setters / predicates");
+    bool threw = false;
+    try {
+        (void)factions.isFactionNeutral(6);
+    } catch (const std::out_of_range &) {
+        threw = true;
+    }
+    require(threw, "Factions index outside 0..5");
+
+    // ---- _SetTarget
+    World w;
+    w.weapons.init();
+    auto player = std::make_shared<TestPlayer>(w.playerWorld, w.physicsWorld, w.lines);
+    w.player = player.get();
+    w.charHost.playerCharacter = player.get();
+    auto npc = std::make_shared<TargetObject>(w.level, 5);
+    auto car = std::make_shared<TargetObject>(w.level, 3);
+    player->lockRequested = true;
+    player->lockUpdatePending = true;
+    w.lines.clear();
+    player->setPlayerTarget(npc, true);
+    require((w.lines == Lines{"NPC::notifyTargeted(1)", "CameraManager::getInstance",
+                              "CameraManager::enterMode(1,3e99999a,0)", "Character::goToCombatIdle",
+                              "Lock::getInstance", "Lock::setTarget(object)"}),
+            "_SetTarget(npc, true) calls");
+    require(player->target().entity() == npc && player->targetLocked && !player->lockUpdatePending &&
+                player->lockRequested,
+            "_SetTarget(npc, true) words");
+    w.lines.clear();
+    player->setPlayerTarget(car, false); // the previous NPC is released; no camera change
+    require((w.lines == Lines{"NPC::notifyTargeted(0)", "Character::goToCombatIdle", "Lock::getInstance",
+                              "Lock::setTarget(object)"}),
+            "_SetTarget(car, false) calls");
+    w.lines.clear();
+    player->setPlayerTarget(nullptr, true); // flags240 & 0xfe == 0: enterMode(0)
+    require((w.lines == Lines{"CameraManager::getInstance", "CameraManager::getInstance",
+                              "CameraManager::enterMode(0,3e99999a,0)", "Lock::getInstance", "Lock::setTarget(null)"}),
+            "_SetTarget(0, true) calls");
+    require(!player->target().entity() && !player->targetLocked && !player->lockRequested, "_SetTarget(0, true) words");
+    w.lines.clear();
+    player->movementState().movementFlags |= 0x2u; // a movement mode other than 0/1
+    player->setPlayerTarget(nullptr, true);
+    require((w.lines == Lines{"CameraManager::getInstance", "Lock::getInstance", "Lock::setTarget(null)"}),
+            "_SetTarget(0, true) while moving");
+    w.lines.clear();
+    w.host.targets.cameraMode = 1; // the lock camera returns to the follow camera
+    player->setPlayerTarget(nullptr, false);
+    require((w.lines == Lines{"CameraManager::getInstance", "CameraManager::getInstance",
+                              "CameraManager::enterMode(0,3e99999a,0)", "Lock::getInstance", "Lock::setTarget(null)"}),
+            "_SetTarget(0, false) in lock mode");
+
+    // ---- CleanNode
+    retailCleanNode(static_cast<RetailActorScene *>(nullptr)); // CleanNode(NULL) returns
+    auto kept = std::make_shared<RetailActorScene>(pivotSource(false));
+    auto &visual = *kept->root().children().at(0);
+    const auto before = visual.children();
+    retailCleanNode(kept.get());
+    require(visual.children() == before && before.size() == 2 && before[0]->children().size() == 1,
+            "CleanNode keeps a \"_PIVOT\" node with a child and non-pivot leaves");
+    auto leaf = std::make_shared<RetailActorScene>(pivotSource(true));
+    threw = false;
+    try {
+        retailCleanNode(leaf.get());
+    } catch (const std::logic_error &) {
+        threw = true;
+    }
+    require(threw, "CleanNode removal inside an actor scene has no native owner");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -697,6 +863,12 @@ int main(int argc, char **argv) {
         nativeChecks();
     } catch (const std::exception &e) {
         std::cerr << "native check: " << e.what() << '\n';
+        ++failures;
+    }
+    try {
+        og170Checks();
+    } catch (const std::exception &e) {
+        std::cerr << "OG-170 check: " << e.what() << '\n';
         ++failures;
     }
     std::size_t index = 0, lineTotal = 0;

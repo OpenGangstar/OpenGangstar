@@ -515,13 +515,89 @@ Projection: inside the constructor the Box2D calls and the device getters are dr
 native body is the ported `RetailActorPhysics` body; its result is the `player` line), as is
 `Application::GetInstance` (an existing rule). The remaining `ext player` lines and the
 `player` line are compared verbatim: the native host records `PhysicAttributes` ctor, `_SetTarget`,
-`timer.vt+0x8` and `Factions::init` in that order.
+`timer.vt+0x8` and `Factions::init` in that order. (OG-170 replaced the `_SetTarget` and
+`Factions::init` endpoints by the real functions; see "OG-170".)
 
 WeaponManager `init` / `setPlayer` and `switchContext` stay step-9 landmarks in this
 comparison (endpoints on both sides; switchContext keeps its configured
 `s_timelineController` effect). Their native ports are `RetailWeaponManager::init` /
 `setPlayer` (OG-153) and `RetailPlayerObject::switchContext` (OG-158); their binding is in
 PLAYER.md.
+
+## Step-9 target and factions, the context scene preparation and CleanNode (OG-170)
+
+Ported:
+
+| Original | Native |
+| --- | --- |
+| `PlayerTest::_SetTarget` 0x301261 | `RetailPlayerObject::setPlayerTarget(replacement, changeCamera)` over the existing `setRetailPlayerTarget` (retail_character_target, CHARACTER_TARGET.md) with the common Character target (+264), flags240 and the lock bytes `lockRequested` +353 / `targetLocked` +354 / `lockUpdatePending` +355. Its callees are `RetailPlayerObjectHost::targetWorld()` (a `RetailPlayerTargetHost`): NPC::notifyTargeted 0x2fedad, CameraManager::getInstance 0x332539 (mode +0x10, enterMode 0x3322bd), Character::goToCombatIdle 0x2f2581, Lock::getInstance 0x2fd1cd / setTarget 0x2fd205. Every former `host.setTarget(...)` of the Player (ctor, Stop, Update's target checks, the OG-140 car state machine and the OG-018 controller's `_SetTarget(0, ...)`) now calls it; `RetailPlayerObjectHost::setTargetObject` is removed. |
+| `Factions::init` 0x2fbf79 and the five other Factions functions | `RetailFactions` (new retail_factions.h/.cpp): `Factions::s_factions` (.bss zero), `init` stores [0], [3], [4], [5] = 0, [1] = 1, [2] = 2 in that order. `RetailPlayerWorld::factions` is the one application instance; the PlayerTest ctor runs `init` (the `initFactions` host method is removed). An index outside 0..5 (undefined in the original) throws. `RetailCharacterHost::isFactionFriendly` (0x2fc009) is `RetailFactions::isFactionFriendly` in production. |
+| `GS3DStuff::CleanNode` 0x2dc2cd | `retailCleanNode(RetailActorScene *)` / `(RetailActorSceneNode &)` (retail_world_load.h): NULL returns; children first (saved next link); then a node whose `getName()` contains `_PIVOT` and has no child left is `remove()`d. A parentless node is left alone (Irrlicht `remove`), a scene root on the global root is `RetailActorGraph::removeChild`. Removing a node inside an actor scene throws: `RetailActorScene` cannot destroy one of its nodes. No retail scene reaches that case (below). `RetailSessionHost::cleanNode` is now `retailCleanNode` (step 10 no longer goes to the frontier). |
+| switchContext's new-scene preparation 0x301b5e..0x301c0a | `RetailPlayerObject::prepareContextScene`: `setRetailActorMaterialFlag(root, 16 / 2 / 4, true)`, `RetailPlayerObjectHost::setContextMaterialFiltering(scene, false, true)` (SetMaterialFiltering 0x2dc4a9), `setRetailActorColor(root, 0xff3f3f3f, Color3)`, white Color0 / Color1, `0xffe5e5e5` Color2, `setContextCulling(scene, 2)` (SetCulling 0x2dc079), `retailCleanNode`. The `prepareContextScene` host method is removed. |
+
+Retail reach. Every step-10 CleanNode over the retail data is `CleanNode(NULL)` (3,164 calls in
+the oracle trace; the pooled objects hold no scene at step 10), whose body returns at 0x2dc2d6.
+A byte scan of the extracted retail data finds `_PIVOT` in 52 `.bdae` files (buildings, the
+`car_*` bodies, checkpoints, guns, `target_*`), but not in `char_pthug.bdae` or
+`char_pthug_jail.bdae`, the two scenes switchContext prepares. The `_PIVOT` removal inside an
+actor scene is therefore not reached by the world load.
+
+Evidence: `port/build/reviews/OG-170/stack/og170_world.py` is a separable mixin
+`OG170` (`install170()`, `targetLine()`) over the copied, unmodified OG-167 stack
+(`port/build/reviews/OG-167/stack`), so one combined stack carries the OG-167 and OG-170 mixins:
+`World170(OG170, World158)` writes `og170_world_load.trace` and `Session170(OG170, World167)`
+writes `og170_session.trace` (the world variant imports neither og159_world.py nor og167_world.py, whose
+module-level real-code ranges World158 is not configured for; the test host has no OG-159 /
+OG-167 steps). The REAL `_SetTarget` (0x301260..0x301358) and `Factions::init`
+(0x2fbf78..0x2fbf94) now execute inside the real PlayerTest ctor. Their callees are recording
+endpoints: `ext player _ZN13CameraManager11getInstanceEv`, `_ZN4Lock11getInstanceEv`,
+`_ZN4Lock9setTargetEP11LevelObject` replace the old `_SetTarget` line, and the old
+`Factions::init` line is gone. Configured: the CameraManager's mode word +0x10 is 0 (the
+CameraManager ctor 0x3323d1 stores 0 there at 0x332424); `Lock::getInstance` / `Lock::setTarget`
+keep their og099_lifecycle endpoints (its 16-byte Lock object); called from `_SetTarget` they also
+write their landmark and the setTarget argument is recorded (every other caller is unchanged);
+`NPC::notifyTargeted`, `enterMode` and `goToCombatIdle` fail the run if `_SetTarget` reaches them
+(step 11's own `enterMode` landmark is unchanged). After step 9 an `og170` line holds the Player target
+(+0x108), the three lock bytes, the Lock::setTarget argument and `s_factions[0..5]`:
+`og170 player target=null locks=0,0,0 lock=null factions=0,1,2,0,0,0`. The native test hosts
+record the same callees (their `targetWorld`), write the same line, and run `retailCleanNode` after
+each step-10 landmark (the session decorator writes the landmark the frontier used to write).
+
+Results (Release and Debug): the regenerated original traces differ from OG-158's / OG-159's only in
+these lines (`_SetTarget` and `Factions::init` endpoint lines replaced by the three callee lines,
+plus the `og170` line): `og170_world_load.trace` has 48,863 lines (OG-158: 48,861) and
+`og170_session.trace` 50,892 (OG-167's `og167_original.trace`: 50,890). The native runs match the
+projection on all **30,668 lines** with the test host (digest `0x07e706bddac8cef9`; OG-158:
+30,666, `0x4e0121030ecb5fac`) and on all **30,954 lines** with the session (digest
+`0xde28574c618b2be0`; OG-167: 30,952, `0x8750f8a874749a89`). The step 11..13 tail digests are unchanged (48 /
+`0x4ca6cd1cde6a30b5`, 41 / `0x1df4533a668806d7`). `tests/retail_world_load_original.inc` and
+`tests/retail_session_original.inc` carry the new numbers, generated only from these original
+traces. Before regenerating, a copy of the OG-159 stack reproduced `og159_original.trace` byte
+for byte; the combined stack's world trace is byte-identical to the one first generated over the
+OG-159 copy. Four negative controls (`negatives170.py`: one `factions` value and one Lock landmark in the
+world trace, one `factions` value and the CameraManager landmark in the session trace) each fail
+at their line.
+
+Native checks (`retail_player_object_test`): the ctor's calls and the factions / lock words;
+`_SetTarget` with an NPC replacement (notify, enterMode(1, 0.3), goToCombatIdle, Lock), a second
+replacement (the previous NPC released), NULL with changeCamera and flags240 mode 1 (enterMode(0)),
+NULL while moving (no camera call), NULL in lock-camera mode; every Factions function and the
+out-of-range index; switchContext's native material and colour state on the new scene and its
+`SetMaterialFiltering(0,1)` / `SetCulling(2)` host calls; CleanNode(NULL), a kept `_PIVOT` node with
+a child, case-sensitive matching, and the rejected removal inside an actor scene. The 17 original
+PlayerTest cases still match (880 projected lines): none of them reaches `_SetTarget`.
+
+### Limitations (OG-170)
+
+* `GS3DStuff::SetMaterialFiltering` and `SetCulling` stay host methods (texture-layer filter
+  bytes and `setAutomaticCulling` are not modelled by `RetailActorScene` / `RetailMaterialState`).
+* `bindBodyUserData` (Box2DUserInfo over `FindAMesh`) stays a host method.
+* No native Lock (billboard) or NPC::notifyTargeted owner exists; `targetWorld` names them.
+* CleanNode's removal of a `_PIVOT` leaf inside an actor scene throws (no retail world-load scene
+  reaches it).
+* The oracle exercises only `_SetTarget(0, false)` (the ctor call); the replacement paths are
+  checked natively against the disassembly (0x301298..0x301300) and the existing
+  `setRetailPlayerTarget` tests.
 
 ## Production integration task specification (OG-145; not done here)
 
@@ -605,7 +681,7 @@ fatal load errors. Do not catch and skip them.
   * `RetailCharacterHost::inCinematic` is `ScriptManager::isInCinematic`.
   * `itemValue88`, `registerForMapTracking`, `addWeapon` and `cleanNode` are
     the Item field, the MiniMap, WeaponManager::addWeapon and
-    GS3DStuff::CleanNode.
+    GS3DStuff::CleanNode (`retailCleanNode`, OG-170; the session binds it).
 * Steps 7, 8 and 11..13 go to their existing or future owners: sky box, sun
   glow, ScriptManager (missions, `GameContinue`, `loadScript`),
   `LevelObject::loadHighlights` (opens `./Highlights.array`, pools
@@ -668,7 +744,7 @@ original callee it stands for.
 * Step 9: `createPlayer` (`PlayerTest(b2World*)`, OG-158),
   `followPlayerOnMinimap` (`MiniMap::setFollowedObject`), `switchPlayerContext0`
   (`PlayerTest::switchContext`, OG-158; the Player animation binding).
-* Step 10: `cleanNode` (`GS3DStuff::CleanNode`).
+* Step 10: `cleanNode` is `retailCleanNode` in the session (OG-170).
 * Steps 7, 8 and 11..13: **OG-159** `RetailSessionHost` (retail_session.h) owns
   every method of these steps except the three below; see "Session host
   (OG-159)". Still without a native owner (the session binds them to its
@@ -1086,9 +1162,8 @@ values on both sides of the comparison. In production they would need real behav
 | 5 | `RetailVehicleHost::constructAnimator` / `animatorTimeline` | `CColladaDatabase::constructAnimator` 0x298069 (`./anim_car_explode.bdae`, `Vehicle::loadExplosion`), animator vt+0x44 | **ported (OG-169)**: `RetailVehicleSceneBindings::constructAnimator` / `animatorTimeline` over `RetailColladaAnimatorDatabase`; see "OG-169" below |
 | 5 | `RetailVehicleHost::rootRecord` | the CRootSceneNode record (node - 100 + 0x28) | **ported (OG-169)**: `RetailVehicleSceneBindings::rootRecord` (`retailRootSceneNodeRecord`); the CarFactory factory registers its composition |
 | 5 | `RetailLevelObjectKindsHost::setupItemSceneNode` | the Item pool `setupSceneNode` (item model, `badge_glow.bdae` with CGameBillboardFactory) | **ported (OG-169)**: `retailItemSetupSceneNode` with `RetailGameBillboardFactory` |
-| 9 | `RetailPlayerObjectHost::setTarget`, `initFactions` (reached by the real PlayerTest ctor) | `PlayerTest::_SetTarget` 0x301261 (248 B), `Factions::init` 0x2fbf78 (36 B) | unported |
-| 9 | `switchPlayerContext0` | `PlayerTest::switchContext`: `constructContextScene`, `bindContextAnimation`, `prepareContextScene` (material / colour / culling / `GS3DStuff::CleanNode`), `bindBodyUserData` (Box2DUserInfo) | CleanNode and the body user data are unported. The session rig runs only the timeline statements of the binding, over a fixture actor. |
-| 10 | `cleanNode` | `GS3DStuff::CleanNode` 0x2dc2cd (96 B, recursive over `getChildren`, with one virtual and one PLT call per child) | unported |
+| 9 | `RetailPlayerObjectHost::targetWorld` (reached by the real PlayerTest ctor's `_SetTarget(0, false)`) | `CameraManager::getInstance` 0x332539 (mode +0x10), `Lock::getInstance` 0x2fd1cd / `Lock::setTarget` 0x2fd205 (the Lock billboard's `CustomBillboardSceneNode::setParent`) | OG-170 ported `_SetTarget` and `Factions::init` (section "OG-170"). The production host must return the application `RetailCameraManager` (its `mode`) and a Lock owner; no native Lock (its ctor 0x2fd079 builds the lock billboard) exists. |
+| 9 | `switchPlayerContext0` | `PlayerTest::switchContext`: `constructContextScene`, `bindContextAnimation`, `setContextMaterialFiltering` (`GS3DStuff::SetMaterialFiltering` 0x2dc4a9), `setContextCulling` (`GS3DStuff::SetCulling` 0x2dc079), `bindBodyUserData` (Box2DUserInfo) | OG-170 runs the rest of the new scene's preparation natively (SetMaterialFlag x3, SetColor x4, CleanNode). Texture-layer filtering and automatic culling are renderer state that `RetailActorScene` does not model; the body user data needs a `RetailActorPhysics` metadata rebind. The session rig runs only the timeline statements of the binding, over a fixture actor. |
 | 11 | `RetailSessionBoundary::loadGame` | `ScriptManager::loadGame` 0x33ef25: `PlayerTest::GetPlayer`, `SaveGame` ctor / `GetDefaultFilename` / `LoadAndApply`, `ScriptManager::resetGame` 0x33ed95 (400 B: PlayerTest, WeaponManager, Shop, AchievementManager, the Script reset loop) | unported |
 | 11 | `cameraEnterPlayerMode` | `CameraManager::enterMode(0, player, 0, 0)` 0x3322bd | `RetailFollowCamera::init` reads the Player's `GetPosition` / `GetFront` (its context scene node) and `PhysicAttributes::GetHeight`, then writes `setCameraOffset`. The `RetailCameraHost` over the canonical Player needs the step-9 context scene (row above). The vehicle, FPS, touch, sound-listener and camera-shake methods are needed once the camera updates. |
 

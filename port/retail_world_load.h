@@ -309,6 +309,19 @@ class RetailWorldLoader {
     std::unique_ptr<RetailGameObjectManager> gom;
 };
 
+// OG-170: GS3DStuff::CleanNode 0x2dc2cd over a native actor scene (its root node). NULL returns.
+// Depth first: each child (the next child pointer is taken before the recursion, so a removed
+// child does not end the walk), then, when getName() (vt+0x24) contains "_PIVOT"
+// (GS3DStuff.cpp pivotNodeMarker) and the node has no child left, ISceneNode::remove() (vt+0x78).
+// remove() of a node without a parent does nothing (Irrlicht). A scene root attached to the
+// global root is removed from it (RetailActorGraph::removeChild). Removing a node INSIDE an actor
+// scene has no native owner (RetailActorScene cannot destroy one of its nodes) and throws
+// std::logic_error. No retail scene that CleanNode reaches has such a node: every step-10 call
+// over the retail data is CleanNode(NULL), and char_pthug.bdae / char_pthug_jail.bdae (the
+// switchContext scenes) contain no "_PIVOT" name (WORLD_LOAD.md "OG-170").
+void retailCleanNode(RetailActorScene *scene);
+void retailCleanNode(RetailActorSceneNode &node);
+
 // GSLoading::update0x2e2c09 callees outside GS3DStuff::load. No defaults.
 class RetailLoadingHost {
   public:

@@ -995,8 +995,35 @@ struct StepNineHost final : RetailPlayerObjectHost {
         e("_ZN16PhysicAttributesC1EiP6b2Body"); // its operator new leaves no line
         return std::make_unique<PlayerPhysics>(terrain, world, owner);
     }
-    void setTarget(bool) override { e("_ZN10PlayerTest10_SetTargetEP11LevelObjectb"); }
-    void initFactions() override { e("_ZN8Factions4initEv"); }
+    // OG-170: the ctor's _SetTarget(0, false) and Factions::init are native; _SetTarget's callees
+    // in the oracle's recorded form (og170_world.py): CameraManager::getInstance (mode +0x10 = 0,
+    // the CameraManager ctor's store) and Lock::getInstance / Lock::setTarget (argument recorded).
+    struct TargetWorld final : RetailPlayerTargetHost, RetailPlayerTargetCamera, RetailPlayerTargetLock {
+        StepNineHost &h;
+        bool lockSet = false;
+        std::shared_ptr<RetailTargetEntity> lockTarget;
+        explicit TargetWorld(StepNineHost &host) : h(host) {}
+        void notifyNpcTargeted(RetailTargetEntity &, bool, RetailTargetEntity &) override {
+            unreached("NPC::notifyTargeted");
+        }
+        RetailPlayerTargetCamera &camera() override {
+            h.e("_ZN13CameraManager11getInstanceEv");
+            return *this;
+        }
+        void combatIdle(RetailTargetEntity &) override { unreached("Character::goToCombatIdle"); }
+        RetailPlayerTargetLock &lock() override {
+            h.e("_ZN4Lock11getInstanceEv");
+            return *this;
+        }
+        std::int32_t mode() override { return 0; }
+        void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override { unreached("CameraManager::enterMode"); }
+        void setTarget(const std::shared_ptr<RetailTargetEntity> &t) override {
+            h.e("_ZN4Lock9setTargetEP11LevelObject");
+            lockSet = true;
+            lockTarget = t;
+        }
+    } targets{*this};
+    RetailPlayerTargetHost &targetWorld() override { return targets; }
 #define OG158_UNREACHED(signature) signature override { unreached(#signature); }
     OG158_UNREACHED(void processWantedLevel())
     OG158_UNREACHED(void controlsUpdate())
@@ -1010,7 +1037,6 @@ struct StepNineHost final : RetailPlayerObjectHost {
     OG158_UNREACHED(bool vehicleIsDead(const std::string &))
     OG158_UNREACHED(bool moveTo(const std::string &))
     OG158_UNREACHED(void onObjectKilled(RetailLevelObject *))
-    OG158_UNREACHED(void setTargetObject(RetailLevelObject *, bool))
     OG158_UNREACHED(bool orientTowards(const RetailActorHeadingPoint &))
     OG158_UNREACHED(void vehicleStop(const std::string &))
     OG158_UNREACHED(std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &))
@@ -1026,7 +1052,8 @@ struct StepNineHost final : RetailPlayerObjectHost {
     OG158_UNREACHED(void resetWantedLevel())
     OG158_UNREACHED(std::shared_ptr<RetailActorScene> constructContextScene(const char *))
     OG158_UNREACHED(RetailPlayerContextAnimation bindContextAnimation(RetailActorScene &, const char *))
-    OG158_UNREACHED(void prepareContextScene(RetailActorScene &))
+    OG158_UNREACHED(void setContextMaterialFiltering(RetailActorScene &, bool, bool))
+    OG158_UNREACHED(void setContextCulling(RetailActorScene &, std::int32_t))
     OG158_UNREACHED(void bindBodyUserData(RetailActorScene &))
     OG158_UNREACHED(void hudSwitchWeapon(std::int32_t))
     OG158_UNREACHED(void hudShowCash(bool))
@@ -1065,6 +1092,7 @@ struct StepNineHost final : RetailPlayerObjectHost {
     OG158_UNREACHED(void alignRotationToSceneUp())
     OG158_UNREACHED(void rotateSceneToVehicle(const std::string &))
     OG158_UNREACHED(void copyVehiclePhysicInfo(const std::string &))
+    OG158_UNREACHED(void setTarget(bool)) // the OG-140 _SetTarget(0, camera): answered by the Player
     OG158_UNREACHED(std::int32_t ambientSound())
     OG158_UNREACHED(void showWeapon(bool))
     OG158_UNREACHED(bool weaponUsableFromVehicle())
@@ -1253,6 +1281,7 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
     std::unique_ptr<RetailWeaponManager> weaponManager;
     RetailPlayerGlobals playerGlobals;
     RetailPhysicsOwnerState playerOwner{1, 0, 0, 0};
+    RetailFactions factions; // Factions::s_factions (OG-170)
     std::unique_ptr<RetailCharacterWorld> characterWorld;
     std::unique_ptr<RetailPlayerWorld> playerWorld;
     std::shared_ptr<RetailPlayerObject> player;
@@ -1264,7 +1293,7 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
         characterWorld = std::make_unique<RetailCharacterWorld>(RetailCharacterWorld{
             loader->manager()->world(), *characterGlobals, *characterHost, *random, *ammo, *reloadSound});
         playerWorld = std::make_unique<RetailPlayerWorld>(RetailPlayerWorld{
-            *characterWorld, playerGlobals, *playerHost, *weaponManager, *playerContext, playerOwner});
+            *characterWorld, playerGlobals, *playerHost, *weaponManager, *playerContext, playerOwner, factions});
         return retailWorldLoadCreatePlayer(player, *playerWorld, world);
     }
     // The words the constructor wrote and the body it built (og158_world.py `player` line).
@@ -1292,6 +1321,19 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
           << " friction=" << f(shape->GetFriction()) << " restitution=" << f(shape->GetRestitution())
           << " radius=" << f(static_cast<const b2CircleShape *>(shape)->GetRadius()) << " filter=" << filterText
           << " mass=" << f(body->GetMass());
+        return s.str();
+    }
+    // OG-170 (og170_world.py `og170` line): the target, the lock bytes +353 / +354 / +355, the
+    // Lock::setTarget argument and Factions::s_factions.
+    std::string targetLine() const {
+        auto &p = *player;
+        const auto &t = playerHost->targets;
+        std::ostringstream s;
+        s << "og170 player target=" << (p.target().entity() ? "object" : "null") << " locks=" << int(p.lockRequested)
+          << "," << int(p.targetLocked) << "," << int(p.lockUpdatePending)
+          << " lock=" << (!t.lockSet ? "unset" : t.lockTarget ? "object" : "null") << " factions=";
+        for (std::size_t i = 0; i < 6; ++i)
+            s << (i ? "," : "") << factions.relations()[i];
         return s.str();
     }
     void initWeaponManager() override { c("_ZN13WeaponManager4initEv"); }
@@ -1326,7 +1368,11 @@ struct LoadHost final : RetailWorldLoadHost, RetailLoadingHost {
         c("MiniMap::registerForMapTracking " + std::to_string(registry.of(&o)) + " " + (flag ? "1" : "0"));
     }
     void addWeapon(RetailLevelObject &) override { c("_ZN13WeaponManager9addWeaponEP6Weapon"); }
-    void cleanNode(RetailActorScene *scene) override { c(std::string("GS3DStuff::CleanNode ") + (scene ? "scene" : "null")); }
+    // OG-170: the landmark, then the native GS3DStuff::CleanNode (every retail step-10 call is NULL).
+    void cleanNode(RetailActorScene *scene) override {
+        c(std::string("GS3DStuff::CleanNode ") + (scene ? "scene" : "null"));
+        retailCleanNode(scene);
+    }
     void setScriptDebug(bool) override { c("_ZN13ScriptManager11getInstanceEv"); }
     void loadMissions(const char *) override { c("_ZN13ScriptManager12loadMissionsEPKc"); }
     bool mainMenuGameContinue() override {
@@ -1675,7 +1721,11 @@ struct Tracing final : RetailWorldLoadHost {
     std::int32_t itemValue88(RetailLevelObject &o) override { return s.itemValue88(o); }
     void registerForMapTracking(RetailLevelObject &o, bool f) override { s.registerForMapTracking(o, f); }
     void addWeapon(RetailLevelObject &o) override { s.addWeapon(o); }
-    void cleanNode(RetailActorScene *n) override { s.cleanNode(n); }
+    // OG-170: the session owns GS3DStuff::CleanNode (retailCleanNode); its landmark is written here.
+    void cleanNode(RetailActorScene *n) override {
+        c(std::string("GS3DStuff::CleanNode ") + (n ? "scene" : "null"));
+        s.cleanNode(n);
+    }
     void setScriptDebug(bool v) override {
         c("_ZN13ScriptManager11getInstanceEv");
         s.setScriptDebug(v);
@@ -2390,6 +2440,7 @@ struct Rig {
                     line += " " + std::to_string(loader.manager()->lists().typeCount(i));
                 trace.line(line);
                 trace.line(host.playerLine()); // OG-158: the real constructor's words and body
+                trace.line(host.targetLine()); // OG-170: _SetTarget and Factions::init state
             }
 #ifdef RETAIL_WORLD_LOAD_SESSION
             if (parts && step == 0) {

@@ -23,7 +23,10 @@
 // 10 and of the step-11 callee that has no native owner, CameraManager::enterMode (WORLD_LOAD.md
 // "OG-159" and "OG-151"). OG-151 owns MainMenu::GameContinue (RetailMainMenuState) and
 // ScriptManager::s_playerTest here; OG-168 owns step 0's addMaterialRenderer (the driver's
-// RetailMaterialRendererRegistry, MATERIAL_RENDERERS.md). The callees inside the owned steps that are renderer or still unported are the
+// RetailMaterialRendererRegistry, MATERIAL_RENDERERS.md). OG-170: the step-10 GS3DStuff::CleanNode
+// is retailCleanNode here (the step-9 PlayerTest ctor's _SetTarget / Factions::init and
+// switchContext's scene preparation run natively inside RetailPlayerObject, reached through the
+// frontier's createPlayer / switchPlayerContext0). The callees inside the owned steps that are renderer or still unported are the
 // required RetailSessionBoundary methods. Nothing here is a default or a stub.
 
 #include "retail_audio.h"
@@ -155,7 +158,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     void addMaterialRenderer() override {
         retailGS3DStuffAddMaterialRenderer(o.materialRenderers, o.applicationMaterialRenderer);
     }
-    // ---- frontier (the rest of steps 0..6, 9, 10)
+    // ---- frontier (the rest of steps 0..6, 9 and 10 except CleanNode)
     void setDriverOption(std::int32_t option, bool value) override { o.frontier.setDriverOption(option, value); }
     std::uint32_t realTime() override { return o.frontier.realTime(); }
     void setTargetFrameRate(std::int32_t value) override { o.frontier.setTargetFrameRate(value); }
@@ -177,7 +180,8 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::int32_t itemValue88(RetailLevelObject &x) override { return o.frontier.itemValue88(x); }
     void registerForMapTracking(RetailLevelObject &x, bool f) override { o.frontier.registerForMapTracking(x, f); }
     void addWeapon(RetailLevelObject &x) override { o.frontier.addWeapon(x); }
-    void cleanNode(RetailActorScene *scene) override { o.frontier.cleanNode(scene); }
+    // ---- owned: step 10 (OG-170)
+    void cleanNode(RetailActorScene *scene) override { retailCleanNode(scene); } // GS3DStuff::CleanNode 0x2dc2cd
     // The step-11 callee without a native owner (WORLD_LOAD.md "OG-159", "OG-151"):
     // CameraManager::enterMode(0, player, 0, 0) needs a RetailCameraHost over the Player and its
     // context scene, which no world-load owner provides.

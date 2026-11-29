@@ -6108,8 +6108,6 @@
         "OG-153"
       ],
       "blockers": [
-        "OG-168",
-        "OG-170",
         "OG-171",
         "OG-172",
         "OG-173",
@@ -6502,8 +6500,10 @@
         "OG-158"
       ],
       "blockers": [],
-      "baseline": "798096c",
-      "status": "REVIEW"
+      "baseline": "874e115",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-170/ (stack/, review/). _SetTarget 0x301261, Factions::init 0x2fbf78, CleanNode 0x2dc2cd, switchContext prep 0x301d06..0x301d96 checked against disassembly; combined OG-167+OG-170 original-execution stack: session 30,954 lines 0xde28574c618b2be0, test-host world load 30,668 lines 0x07e706bddac8cef9, tails unchanged; 4 negatives fail. 123/123 Release+Debug, smoke exit 0, Continue pursuit exit 0.",
+      "follow_ups": "SetMaterialFiltering 0x2dc4a9 / SetCulling 0x2dc079 / bindBodyUserData remain host methods; no native Lock or NPC::notifyTargeted owner; RetailActorScene _PIVOT removal throws; RetailCombatHost::isFactionFriendly and script setFactionAsEnemy not wired to RetailFactions -> OG-181; CameraManager mode persists across reloads (singleton)."
     },
     {
       "id": "OG-171",
@@ -6667,6 +6667,23 @@
       "complexity": "medium",
       "dependencies": [
         "OG-176"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-181",
+      "description": "Wire RetailCombatHost::isFactionFriendly (retail_character.h:465) and the script VM setFactionAsEnemy (retail_script_vm.h:237; unbound at retail_mission.cpp:665) to RetailFactions (port/retail_factions.*), per the original Factions callers.",
+      "resources": [
+        "port/retail_factions.*",
+        "port/retail_mission.* (faction hook)",
+        "port/retail_character.* (combat host faction)"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-170"
       ],
       "blockers": [],
       "baseline": "pending",
