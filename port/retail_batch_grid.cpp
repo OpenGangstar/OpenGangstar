@@ -1,0 +1,1022 @@
+#include "retail_batch_grid.h"
+
+#include "city_assets.h"
+#include "retail_material.h"
+#include "retail_visibility.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <stdexcept>
+
+namespace {
+
+float bitsFloat(std::uint32_t bits) {
+    float value;
+    std::memcpy(&value, &bits, 4);
+    return value;
+}
+
+// ---------------------------------------------------------------------------
+// Renderer table: COpenGLESDriver::createMaterialRenderers order (0x2d00e1).
+// mask = renderer->vtbl[0x10](), transparent = renderer->vtbl[0xc]().
+struct Renderer { std::uint32_t mask; bool transparent; };
+constexpr Renderer rendererTable[] = {
+    {0x15, false}, // 0  SOLID
+    {0x35, false}, // 1  SOLID_2_LAYER
+    {0x35, false}, // 2  SOLID_2_LAYER_DECAL
+    {0x35, false}, {0x35, false}, {0x35, false}, {0x35, false}, // 3..9 LIGHTMAP family
+    {0x35, false}, {0x35, false}, {0x35, false},
+    {0x35, false}, // 10 DETAIL_MAP
+    {0x17, false}, // 11 SPHERE_MAP
+    {0x37, false}, // 12 REFLECTION_2_LAYER
+    {0x15, true},  // 13 TRANSPARENT_ADD_COLOR
+    {0x15, true},  // 14 TRANSPARENT_ALPHA_CHANNEL
+    {0x15, true},  // 15 TRANSPARENT_ALPHA_CHANNEL_REF
+    {0x15, true},  // 16 TRANSPARENT_VERTEX_ALPHA
+    {0x37, true},  // 17 TRANSPARENT_REFLECTION_2_LAYER
+    {0, false}, {0, false}, {0, false}, {0, false}, {0, false}, {0, false}, // 18..23 UNSUPPORTED
+    {0x15, false}, // 24 ONETEXTURE_BLEND
+    {0x15, true},  // 25 TRANSPARENT_TEXTURE_VERTEX_ALPHA
+    {0x15, true},  // 26 2D_ALPHA
+};
+
+const Renderer& renderer(std::uint32_t type) {
+    if (type >= std::size(rendererTable))
+        throw std::runtime_error("Unsupported batch material renderer " + std::to_string(type));
+    return rendererTable[type];
+}
+
+// ---------------------------------------------------------------------------
+// CMatrix4::isIdentity 0x243bb5 (mutates definitelyIdentity on success).
+bool isIdentity(RetailBatchMatrix& matrix) {
+    if (matrix.identity) return true;
+    constexpr float eps = 0x1.0c6f7ap-20f; // 0x358637bd
+    for (const int i : {0, 5, 10, 15}) {
+        const float v = matrix.m[i];
+        if (!(v + eps >= 1.f) || !(v - eps <= 1.f)) return false;
+    }
+    for (int row = 0; row < 4; ++row)
+        for (int col = 0; col < 4; ++col)
+            if (row != col && !(std::fabs(matrix.m[row * 4 + col]) <= eps)) return false;
+    matrix.identity = true;
+    return true;
+}
+
+bool fcmpeq(std::uint32_t a, std::uint32_t b) { return bitsFloat(a) == bitsFloat(b); }
+
+// SMaterial::setFlag(4, true) through the shared RetailMaterialState leaf.
+void setColorMaterialFlag(RetailBatchMaterial& material) {
+    RetailMaterialState state;
+    state.vertexColorControl = material.word0;
+    state.flags = material.flags;
+    state.ambient = material.ambient;
+    state.emissive = material.emissive;
+    state.specular = material.specular;
+    state.diffuse = material.diffuse;
+    state.dirtyFlags = material.dirty;
+    state.setFlag(4, true);
+    material.word0 = state.vertexColorControl;
+    material.flags = state.flags;
+    material.dirty = state.dirtyFlags;
+}
+
+void addInternalPoint(RetailBatchBox& box, const RetailBatchVector& p) {
+    for (int a = 0; a < 3; ++a)
+        if (p[a] > box.maximum[a]) box.maximum[a] = p[a];
+    for (int a = 0; a < 3; ++a)
+        if (p[a] < box.minimum[a]) box.minimum[a] = p[a];
+}
+void addInternalBox(RetailBatchBox& box, const RetailBatchBox& other) {
+    addInternalPoint(box, other.maximum);
+    addInternalPoint(box, other.minimum);
+}
+
+float readFloat(const std::uint8_t* p) { float v; std::memcpy(&v, p, 4); return v; }
+void writeFloat(std::uint8_t* p, float v) { std::memcpy(p, &v, 4); }
+std::int16_t readShort(const std::uint8_t* p) { std::int16_t v; std::memcpy(&v, p, 2); return v; }
+
+// __aeabi_f2iz: truncation toward zero, NaN -> 0, saturating out of range.
+std::int32_t f2iz(float v) {
+    if (std::isnan(v)) return 0;
+    if (v >= 2147483648.f) return 0x7fffffff;
+    if (v <= -2147483648.f) return std::int32_t(0x80000000u);
+    return static_cast<std::int32_t>(v);
+}
+
+// Driver-owned dynamic CBatchBuffer during compile (driver+0x4d8).
+struct DynamicBuffer {
+    RetailBatchMaterial material;
+    bool materialSet = false;
+    std::uint32_t mask = 1, stride = 12;
+    std::uint32_t normalOffset = 12, colorOffset = 0; // colorOffset 0 = NULL color pointer
+    std::array<std::uint32_t, 4> texOffset{0, 0, 0, 0};
+    std::vector<std::uint8_t> vertices; // capacity bytes
+    std::vector<std::uint8_t> defined;
+    std::uint32_t vertexWrite = 0;
+    std::vector<std::uint16_t> indices;
+    std::uint32_t indexWrite = 0;
+
+    std::uint32_t vertexCount() const { return vertexWrite / stride; }
+    // commitMaterialChanges(u32) 0x2b48b1.
+    void commit(std::uint32_t m) {
+        std::uint32_t off = 12;
+        if (m & 2) { normalOffset = 12; off = 24; }
+        colorOffset = (m & 4) ? off : 0;
+        if (m & 4) off += 4;
+        for (int i = 0; i < 4; ++i)
+            if (m & (0x10u << i)) { texOffset[i] = off; off += 8; }
+        stride = off;
+        mask = m;
+    }
+    // commitMaterialChanges() 0x2b492d.
+    void commitMaterial() {
+        std::uint32_t m = renderer(material.type).mask;
+        if (material.flags & 2) {
+            m |= 2;
+            if (!(material.flags & 4)) m &= ~4u;
+        }
+        for (int i = 0; i < 4; ++i)
+            if ((m & (0x10u << i)) && material.texture[i] == 0) m &= ~(0x10u << i);
+        if (m != mask) commit(m);
+    }
+};
+
+struct Slot { RetailBatchMatrix matrix; };
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+void retailBatchUpdateHash(RetailBatchMaterial& m) {
+    const std::uint32_t d = m.dirty;
+    if (!(d & 7)) return;
+    if (d & 1) {
+        const std::uint32_t t = m.type;
+        const std::uint32_t top = ((t & 15) * 13 + t) << 28;
+        m.word0 = ((m.flags & 0x1e) << 23) | (m.word0 & 0xffffff) | top;
+    }
+    if (d & 2) {
+        std::uint32_t h = 0x7b5;
+        for (int i = 0; i < 4; ++i)
+            for (int b = 0; b < 4; ++b) h = h * 13 + ((m.texture[i] >> (8 * b)) & 0xff);
+        m.word0 = (m.word0 & 0xff000fff) | (((h << 12) >> 20) << 12);
+    }
+    if (d & 4) {
+        std::uint32_t h = 0x7b5;
+        const std::uint32_t f = m.flags & ~0x1fu;
+        for (int b = 0; b < 4; ++b) h = h * 13 + ((f >> (8 * b)) & 0xff);
+        const std::array<std::uint32_t, 10> words{m.word2c, m.ambient, m.emissive, m.specular, m.word3c,
+                                                  m.word40, m.words44[0], m.words44[1], m.words44[2], m.words44[3]};
+        for (const auto w : words)
+            for (int b = 0; b < 4; ++b) h = h * 13 + ((w >> (8 * b)) & 0xff);
+        m.word0 = (m.word0 & 0xfffff001) | ((h >> 8) & 0xffe);
+    }
+    m.dirty = d & ~7u;
+}
+
+bool retailBatchMaterialMatches(RetailBatchMaterial& a, RetailBatchMaterial& b) {
+    retailBatchUpdateHash(a);
+    retailBatchUpdateHash(b);
+    if (a.word0 != b.word0 || a.type != b.type || a.ambient != b.ambient || a.emissive != b.emissive ||
+        a.specular != b.specular)
+        return false;
+    if (!fcmpeq(a.word3c, b.word3c) || !fcmpeq(a.word40, b.word40)) return false;
+    if (a.flags != b.flags || a.word2c != b.word2c) return false;
+    if (!(a.flags & 4) && a.diffuse != b.diffuse) return false;
+    for (int i = 0; i < 4; ++i)
+        if (!fcmpeq(a.words44[i], b.words44[i])) return false;
+    for (int i = 0; i < 4; ++i)
+        if (a.texture[i] != b.texture[i]) return false;
+    return true;
+}
+
+std::uint32_t retailBatchRendererMask(std::uint32_t type) { return renderer(type).mask; }
+bool retailBatchRendererTransparent(std::uint32_t type) { return renderer(type).transparent; }
+
+bool retailBatchFrustumPlanes(const std::array<std::array<float, 4>, 6>& planes, const RetailBatchBox& box) {
+    for (const auto& p : planes) {
+        const float px = p[0] >= 0.f ? box.minimum[0] : box.maximum[0];
+        const float py = p[1] >= 0.f ? box.minimum[1] : box.maximum[1];
+        const float pz = p[2] >= 0.f ? box.minimum[2] : box.maximum[2];
+        const float d = ((px * p[0] + py * p[1]) + pz * p[2]) + p[3];
+        if (d > 0.f) return false;
+    }
+    return true;
+}
+
+bool retailBatchFrustumIntersects(const RetailVisibilityFrustum& f, const RetailBatchBox& box) {
+    const auto& fb = f.boundingBox;
+    for (int a = 0; a < 3; ++a)
+        if (!(fb.minimum[a] <= box.maximum[a])) return false;
+    for (int a = 0; a < 3; ++a)
+        if (!(fb.maximum[a] >= box.minimum[a])) return false;
+    return retailBatchFrustumPlanes(f.planes, box);
+}
+
+std::uint64_t retailBatchVertexDigest(const RetailBatchBuffer& buffer) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < buffer.vertices.size(); ++i) {
+        h = (h ^ buffer.vertices[i]) * 0x100000001b3ull;
+    }
+    return h;
+}
+
+std::uint64_t retailBatchIndexDigest(const std::vector<std::uint16_t>& indices) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (const auto v : indices) {
+        h = (h ^ (v & 0xff)) * 0x100000001b3ull;
+        h = (h ^ (v >> 8)) * 0x100000001b3ull;
+    }
+    return h;
+}
+
+// ---------------------------------------------------------------------------
+namespace {
+
+// The compile-mode driver: CCommonGLDriver state touched by the compile drawAll.
+class CompileDriver {
+  public:
+    std::vector<RetailBatch>& batches;
+    std::vector<RetailBatchSegment>& segments;
+    std::vector<std::uint32_t>& dropped;
+    const std::vector<std::uint32_t>& textureFlags;
+    DynamicBuffer buf;
+    std::array<Slot, 7> slots{};
+    std::int32_t curBatch = -1;
+    std::uint32_t curSegment = 0;
+    std::uint32_t maxSegmentSize = 0, maxVertices = 0; // +0x4dc, +0x4e0
+
+    CompileDriver(std::vector<RetailBatch>& b, std::vector<RetailBatchSegment>& s, std::vector<std::uint32_t>& d,
+                  const std::vector<std::uint32_t>& flags)
+        : batches(b), segments(s), dropped(d), textureFlags(flags) {
+        // beginCompile 0x2c53e9 with CBatchListCompileData(0x500000, 0xa0000):
+        // allocateDynamicBatch clamps the vertex bytes to 0x2bffd4; setVertexBuffer(keep 0)
+        // commits the current mask; setMaxBatchSegmentSize(capacity / 12).
+        buf.vertices.assign(0x2bffd4, 0);
+        buf.defined.assign(buf.vertices.size(), 0);
+        buf.indices.assign(0x50000, 0);
+        buf.commit(buf.mask);
+        maxSegmentSize = static_cast<std::uint32_t>(buf.vertices.size() / 12);
+        maxVertices = maxSegmentSize;
+    }
+
+    std::uint32_t textureFlag(std::uint32_t texture) const {
+        if (!texture) return 0;
+        const auto index = (texture - 0x0A000000u) / 0x40u;
+        return index < textureFlags.size() ? textureFlags[index] : 0;
+    }
+
+    // flush 0x2c5fa1 (compile branch).
+    void flush() {
+        if (buf.indexWrite == 0) return;
+        if (segmentCount(static_cast<std::uint32_t>(curBatch)) != 0) {
+            RetailBatchBuffer copy;
+            copy.material = buf.material;
+            copy.componentMask = buf.mask;
+            copy.stride = buf.stride;
+            copy.position = {6, 0u, buf.stride};
+            copy.normal = {6, (buf.mask & 2) ? std::optional<std::uint32_t>(12) : std::nullopt, buf.stride};
+            copy.color0 = {1, buf.colorOffset ? std::optional<std::uint32_t>(buf.colorOffset) : std::nullopt, buf.stride};
+            for (int i = 0; i < 2; ++i)
+                copy.tex[i] = {6, (buf.mask & (0x10u << i)) ? std::optional<std::uint32_t>(buf.texOffset[i]) : std::nullopt,
+                               buf.stride};
+            copy.vertices.assign(buf.vertices.begin(), buf.vertices.begin() + buf.vertexWrite);
+            copy.undefinedMask.resize(buf.vertexWrite);
+            for (std::uint32_t i = 0; i < buf.vertexWrite; ++i) copy.undefinedMask[i] = buf.defined[i] ? 0 : 1;
+            copy.indices.assign(buf.indices.begin(), buf.indices.begin() + buf.indexWrite);
+            auto& batch = batches.at(static_cast<std::uint32_t>(curBatch));
+            batch.retainedIndices = copy.indices; // SBatch::setBuffer(retain = true)
+            batch.buffer = std::move(copy);
+            curBatch = -1;
+        }
+        buf.vertexWrite = 0;
+        buf.indexWrite = 0;
+    }
+
+    std::uint32_t segmentCount(std::uint32_t batch) const {
+        const auto& b = batches.at(batch);
+        return std::uint32_t(b.endSegment - b.firstSegment);
+    }
+
+    // setTransform 0x2c7689: world slot 1 / texture slots 3..6.
+    void setTransform(std::uint32_t state, RetailBatchMatrix& m) {
+        slots[state].matrix = m;
+        if (state >= 3) {
+            const auto tex = buf.material.texture[state - 3];
+            slots[state].matrix.identity = isIdentity(m) && !(tex && (textureFlag(tex) & 0x200));
+        }
+    }
+
+    // setCurrentMaterial 0x2c7ff1 with option 0x80 enabled.
+    void setMaterial(RetailBatchMaterial& material) {
+        if (!retailBatchMaterialMatches(material, buf.material)) flush();
+        buf.material = material;
+        buf.materialSet = true;
+        buf.commitMaterial();
+        std::uint32_t capacity = static_cast<std::uint32_t>(buf.vertices.size()) / buf.stride;
+        maxVertices = capacity > maxSegmentSize ? maxSegmentSize : capacity;
+        std::uint32_t remaining = buf.mask & 0xf0;
+        static RetailBatchMatrix identity;
+        for (std::uint32_t i = 0; remaining; ++i) {
+            if (i > 3) throw std::runtime_error("Unsupported batch texture unit");
+            auto& layerMatrix = material.textureMatrix[i];
+            if (layerMatrix) {
+                setTransform(3 + i, *layerMatrix);
+            } else if (!slots[3 + i].matrix.identity) {
+                identity = RetailBatchMatrix{};
+                setTransform(3 + i, identity);
+            } else {
+                const auto tex = material.texture[i];
+                if (tex && (textureFlag(tex) & 0x200)) {
+                    identity = RetailBatchMatrix{};
+                    setTransform(3 + i, identity);
+                }
+            }
+            remaining &= ~(0x10u << i);
+        }
+    }
+
+    // CBatchBuffer::append(arrays, indices, ...) 0x2b5881: indices then vertices.
+    std::uint32_t appendIndices(const std::uint16_t* idx, std::uint32_t vS, std::uint32_t primCount,
+                                std::uint32_t pt) {
+        const std::uint32_t n = primCount * 3;
+        const std::uint32_t w = buf.indexWrite;
+        if (n == 0) return w;
+        if (w + n > buf.indices.size()) throw std::runtime_error("Batch index buffer overflow");
+        const std::uint32_t d = buf.vertexCount() - vS;
+        auto* out = buf.indices.data() + w;
+        if (pt == 6) {
+            for (std::uint32_t k = 0; k < n; ++k) out[k] = static_cast<std::uint16_t>(d + idx[k]);
+        } else if (pt == 5) {
+            const auto a = static_cast<std::uint16_t>(d + idx[0]);
+            auto p = static_cast<std::uint16_t>(d + idx[1]);
+            for (std::uint32_t t = 0; t < primCount; ++t) {
+                const auto c = static_cast<std::uint16_t>(d + idx[2 + t]);
+                out[3 * t] = a; out[3 * t + 1] = p; out[3 * t + 2] = c;
+                p = c;
+            }
+        } else if (pt == 4) {
+            auto p0 = static_cast<std::uint16_t>(d + idx[0]);
+            auto p1 = static_cast<std::uint16_t>(d + idx[1]);
+            for (std::uint32_t t = 0; t < primCount; ++t) {
+                const auto c = static_cast<std::uint16_t>(d + idx[2 + t]);
+                out[3 * t] = p0; out[3 * t + 1] = p1; out[3 * t + 2] = c;
+                p0 = p1; p1 = c;
+            }
+        }
+        buf.indexWrite += n;
+        return w;
+    }
+
+    void mark(std::uint32_t at, std::uint32_t size) {
+        std::fill(buf.defined.begin() + at, buf.defined.begin() + at + size, 1);
+    }
+
+    std::uint32_t appendVertices(const RetailBatchVertexArrays& A, std::uint32_t vS, std::uint32_t vE) {
+        const std::uint32_t cnt = static_cast<std::uint16_t>(vE - vS);
+        const std::uint32_t st = buf.stride;
+        const std::uint32_t w = buf.vertexWrite;
+        if (std::uint64_t(w) + std::uint64_t(st) * cnt > buf.vertices.size())
+            throw std::runtime_error("Batch vertex buffer overflow");
+        const auto& src = *A.bytes;
+        auto* base = buf.vertices.data() + w;
+        const auto at = [&](const RetailBatchComponent& c, std::uint32_t k) {
+            const std::uint64_t o = std::uint64_t(*c.offset) + std::uint64_t(c.stride) * (vS + k);
+            if (o >= src.size()) throw std::runtime_error("Batch source component out of range");
+            return src.data() + o;
+        };
+        // Position (no NULL check in the original).
+        {
+            RetailBatchMatrix m = slots[1].matrix;
+            const auto& c = A.position;
+            if (!c.offset) throw std::runtime_error("Batch position array is NULL");
+            if (c.type == 2) {
+                const auto& s = A.positionScale;
+                const auto& b = A.positionBias;
+                if (!m.identity) {
+                    const float t13 = ((b[0] * m.m[1] + b[1] * m.m[5]) + b[2] * m.m[9]) + m.m[13];
+                    const float t14 = ((b[0] * m.m[2] + b[1] * m.m[6]) + b[2] * m.m[10]) + m.m[14];
+                    const float t12 = m.m[12] + ((b[0] * m.m[0] + b[1] * m.m[4]) + b[2] * m.m[8]);
+                    m.m[12] = t12; m.m[13] = t13; m.m[14] = t14;
+                    for (int r : {0, 1, 2}) m.m[r] *= s[0];
+                    for (int r : {4, 5, 6}) m.m[r] *= s[1];
+                    for (int r : {8, 9, 10}) m.m[r] *= s[2];
+                }
+            }
+            for (std::uint32_t k = 0; k < cnt; ++k) {
+                const auto* p = at(c, k);
+                float x, y, z;
+                if (c.type == 6) { x = readFloat(p); y = readFloat(p + 4); z = readFloat(p + 8); }
+                else if (c.type == 2) { x = float(readShort(p)); y = float(readShort(p + 2)); z = float(readShort(p + 4)); }
+                else break;
+                std::uint8_t* d = base + k * st;
+                if (m.identity) {
+                    if (c.type == 2) {
+                        x = x * A.positionScale[0] + A.positionBias[0];
+                        y = y * A.positionScale[1] + A.positionBias[1];
+                        z = z * A.positionScale[2] + A.positionBias[2];
+                    }
+                    writeFloat(d, x); writeFloat(d + 4, y); writeFloat(d + 8, z);
+                } else {
+                    writeFloat(d, ((x * m.m[0] + y * m.m[4]) + z * m.m[8]) + m.m[12]);
+                    writeFloat(d + 4, ((x * m.m[1] + y * m.m[5]) + z * m.m[9]) + m.m[13]);
+                    writeFloat(d + 8, ((x * m.m[2] + y * m.m[6]) + z * m.m[10]) + m.m[14]);
+                }
+                if (c.type == 6 || c.type == 2) mark(w + k * st, 12);
+            }
+        }
+        // Normal.
+        if ((buf.mask & 2) && A.normal.offset) {
+            RetailBatchMatrix m = slots[1].matrix;
+            const auto& c = A.normal;
+            float scale = 0;
+            if (c.type == 0) scale = bitsFloat(0x3c010204);
+            if (c.type == 2) scale = bitsFloat(0x38000100);
+            if (c.type == 0 || c.type == 2) {
+                if (m.identity) {
+                    m.m[0] = m.m[5] = m.m[10] = scale;
+                    m.identity = false;
+                } else {
+                    for (int r : {0, 1, 2, 4, 5, 6, 8, 9, 10}) m.m[r] *= scale;
+                }
+            }
+            if (c.type == 0 || c.type == 2 || c.type == 6) {
+                for (std::uint32_t k = 0; k < cnt; ++k) {
+                    const auto* p = at(c, k);
+                    float x, y, z;
+                    if (c.type == 6) { x = readFloat(p); y = readFloat(p + 4); z = readFloat(p + 8); }
+                    else if (c.type == 2) { x = float(readShort(p)); y = float(readShort(p + 2)); z = float(readShort(p + 4)); }
+                    else { x = float(p[0]); y = float(p[1]); z = float(p[2]); }
+                    std::uint8_t* d = base + k * st + buf.normalOffset;
+                    if (m.identity) {
+                        writeFloat(d, x); writeFloat(d + 4, y); writeFloat(d + 8, z);
+                    } else {
+                        writeFloat(d, (x * m.m[0] + y * m.m[4]) + z * m.m[8]);
+                        writeFloat(d + 4, (x * m.m[1] + y * m.m[5]) + z * m.m[9]);
+                        writeFloat(d + 8, (x * m.m[2] + y * m.m[6]) + z * m.m[10]);
+                    }
+                    mark(w + k * st + buf.normalOffset, 12);
+                }
+            }
+        }
+        // Color.
+        if (buf.mask & 4) {
+            if (!A.color0.offset || ((buf.material.flags & 2) && !(buf.material.word0 & 1))) {
+                setColorMaterialFlag(buf.material);
+                if (buf.colorOffset)
+                    for (std::uint32_t k = 0; k < cnt; ++k) {
+                        std::memcpy(base + k * st + buf.colorOffset, &buf.material.diffuse, 4);
+                        mark(w + k * st + buf.colorOffset, 4);
+                    }
+            } else if (buf.colorOffset) {
+                for (std::uint32_t k = 0; k < cnt; ++k) {
+                    std::memcpy(base + k * st + buf.colorOffset, at(A.color0, k), 4);
+                    mark(w + k * st + buf.colorOffset, 4);
+                }
+            }
+        }
+        // Texture coordinates.
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            if (!(buf.mask & (0x10u << i))) continue;
+            if (i >= 2) throw std::runtime_error("Unsupported batch texture unit");
+            const auto& c = A.tex[i];
+            if (!c.offset) continue;
+            RetailBatchMatrix m = slots[3 + i].matrix;
+            const auto& s = A.texScale[i];
+            const auto& b = A.texBias[i];
+            if (c.type == 2 && !m.identity) {
+                m.m[8] = (b[0] * m.m[0] + b[1] * m.m[4]) + m.m[8];
+                m.m[9] = (b[0] * m.m[1] + b[1] * m.m[5]) + m.m[9];
+                m.m[0] *= s[0]; m.m[1] *= s[0]; m.m[4] *= s[1]; m.m[5] *= s[1];
+            }
+            if (c.type != 2 && c.type != 6) continue;
+            for (std::uint32_t k = 0; k < cnt; ++k) {
+                const auto* p = at(c, k);
+                float u, v;
+                if (c.type == 6) { u = readFloat(p); v = readFloat(p + 4); }
+                else { u = float(readShort(p)); v = float(readShort(p + 2)); }
+                std::uint8_t* d = base + k * st + buf.texOffset[i];
+                if (m.identity) {
+                    if (c.type == 2) { u = u * s[0] + b[0]; v = v * s[1] + b[1]; }
+                    writeFloat(d, u); writeFloat(d + 4, v);
+                } else {
+                    writeFloat(d, (u * m.m[0] + v * m.m[4]) + m.m[8]);
+                    writeFloat(d + 4, (u * m.m[1] + v * m.m[5]) + m.m[9]);
+                }
+                mark(w + k * st + buf.texOffset[i], 8);
+            }
+        }
+        buf.vertexWrite += st * cnt;
+        return w / st;
+    }
+
+    // drawMeshBuffer 0x2c58f1 + drawVertexPrimitiveList 0x2c90f5 (compile branch).
+    void drawMeshBuffer(const RetailBatchCompileDraw& draw, std::uint32_t drawIndex) {
+        const std::uint32_t vS = draw.vertexStart, vE = draw.vertexEnd;
+        const std::uint32_t primCount = static_cast<std::uint32_t>(draw.indices->size() / 3);
+        const std::uint32_t pt = draw.primitiveType;
+        const bool batchable = (vE - vS) < maxVertices && pt != 0 && pt != 10 && pt != 3 && pt != 1 &&
+                               draw.indexType == 0;
+        if (!batchable) {
+            dropped.push_back(drawIndex);
+        } else {
+            // hasEnoughSpace 0x2c446c, then flush (no recheck).
+            const std::uint64_t bytes = std::uint64_t(buf.stride) * (vE - vS);
+            const bool space = bytes <= buf.vertices.size() - buf.vertexWrite &&
+                               buf.vertexWrite + bytes <= std::uint64_t(buf.stride) * 0xffff &&
+                               primCount * 3 <= buf.indices.size() - buf.indexWrite;
+            if (!space) flush();
+            const std::uint32_t outI = appendIndices(draw.indices->data(), static_cast<std::uint16_t>(vS), primCount, pt);
+            const std::uint32_t outV = appendVertices(draw.vertices, static_cast<std::uint16_t>(vS),
+                                                      static_cast<std::uint16_t>(vE));
+            if (curBatch == -1) {
+                // CBatchMesh::addBatch 0x2d7991.
+                RetailBatch batch;
+                batch.firstSegment = batch.endSegment = static_cast<std::uint16_t>(segments.size());
+                batch.originalIndex = static_cast<std::uint32_t>(batches.size());
+                batches.push_back(std::move(batch));
+                curBatch = static_cast<std::int32_t>(batches.size() - 1);
+            }
+            // CBatchMesh::addSegment 0x2d8759.
+            RetailBatchSegment segment;
+            segment.vertexStart = static_cast<std::uint16_t>(outV);
+            segment.vertexEnd = static_cast<std::uint16_t>(static_cast<std::uint16_t>(outV) +
+                                                           static_cast<std::uint16_t>(vE) - static_cast<std::uint16_t>(vS));
+            segment.indexStart = outI;
+            segment.indexEnd = outI + primCount * 3;
+            segment.sourceDraw = drawIndex;
+            segments.push_back(segment);
+            auto& batch = batches[static_cast<std::uint32_t>(curBatch)];
+            curSegment = static_cast<std::uint32_t>(batch.endSegment - batch.firstSegment);
+            ++batch.endSegment;
+        }
+        // setSegmentCompileInfo(curBatch, curSegment, {mb}): only IMeshBuffer byte +8 acts.
+        if (draw.dynamicSegment) {
+            auto& seg = segments.at(batches.at(static_cast<std::uint32_t>(curBatch)).firstSegment + curSegment);
+            seg.dynamicSource = drawIndex;
+            seg.bounds = draw.bufferBounds;
+        }
+    }
+};
+
+// computeBoundingBox<float> over batch positions.
+RetailBatchBox segmentBox(const RetailBatchBuffer& buffer, const RetailBatchSegment& seg) {
+    RetailBatchBox box;
+    const std::uint32_t n = std::uint32_t(seg.vertexEnd - seg.vertexStart);
+    if (buffer.vertices.empty() || buffer.position.type != 6) return box;
+    if (n == 0) return RetailBatchBox{{0, 0, 0}, {0, 0, 0}};
+    const auto point = [&](std::uint32_t k) {
+        const auto* p = buffer.vertices.data() + std::size_t(seg.vertexStart + k) * buffer.stride;
+        return RetailBatchVector{readFloat(p), readFloat(p + 4), readFloat(p + 8)};
+    };
+    const auto p0 = point(0);
+    box.minimum = p0;
+    box.maximum = p0;
+    for (std::uint32_t k = 1; k < n; ++k) {
+        const auto p = point(k);
+        for (int a = 0; a < 3; ++a) {
+            if (p[a] < box.minimum[a]) box.minimum[a] = p[a];
+            if (box.maximum[a] < p[a]) box.maximum[a] = p[a];
+        }
+    }
+    return box;
+}
+
+// CBatchBuffer::quantizeComponents(false, false) 0x2b5f81.
+void quantize(RetailBatchBuffer& buffer) {
+    const std::uint32_t mask = buffer.componentMask;
+    std::uint32_t sz = 12;
+    std::optional<std::uint32_t> normal, color;
+    std::array<std::optional<std::uint32_t>, 4> tex{};
+    if (mask & 2) { normal = sz; sz += 4; }
+    if ((mask & 4) && buffer.color0.offset) { color = sz; sz += 4; }
+    for (int i = 0; i < 4; ++i)
+        if (mask & (0x10u << i)) { tex[i] = sz; sz += 4; }
+    const std::uint32_t vc = buffer.vertexCount();
+    std::vector<std::uint8_t> out(std::size_t(sz) * vc, 0);
+    std::vector<std::uint8_t> undefined(out.size(), 0);
+    const auto& in = buffer.vertices;
+    for (std::uint32_t k = 0; k < vc; ++k) {
+        std::memcpy(out.data() + std::size_t(k) * sz, in.data() + std::size_t(k) * buffer.stride, 12);
+        for (int b = 0; b < 12; ++b)
+            undefined[std::size_t(k) * sz + b] = buffer.undefinedMask[std::size_t(k) * buffer.stride + b];
+        if (normal)
+            for (int b = 0; b < 4; ++b) undefined[std::size_t(k) * sz + *normal + b] = 1;
+        if (color) {
+            std::memcpy(out.data() + std::size_t(k) * sz + *color,
+                        in.data() + std::size_t(k) * buffer.stride + *buffer.color0.offset, 4);
+            for (int b = 0; b < 4; ++b)
+                undefined[std::size_t(k) * sz + *color + b] =
+                    buffer.undefinedMask[std::size_t(k) * buffer.stride + *buffer.color0.offset + b];
+        }
+    }
+    std::array<RetailBatchVector, 2> scale{}, bias{};
+    for (int i = 0; i < 4; ++i) {
+        if (!tex[i]) continue;
+        if (i >= 2) throw std::runtime_error("Unsupported batch texture unit");
+        const auto srcOffset = *buffer.tex[i].offset;
+        const auto uv = [&](std::uint32_t k) {
+            const auto* p = in.data() + std::size_t(k) * buffer.stride + srcOffset;
+            return std::array<float, 2>{readFloat(p), readFloat(p + 4)};
+        };
+        std::array<float, 4> rect{0, 0, 0, 0}; // x0, y0, x1, y1
+        if (vc) {
+            const auto p0 = uv(0);
+            rect = {p0[0], p0[1], p0[0], p0[1]};
+            for (std::uint32_t k = 1; k < vc; ++k) {
+                const auto p = uv(k);
+                if (p[0] < rect[0]) rect[0] = p[0];
+                if (rect[2] < p[0]) rect[2] = p[0];
+                if (p[1] < rect[1]) rect[1] = p[1];
+                if (rect[3] < p[1]) rect[3] = p[1];
+            }
+        }
+        bias[i] = {(rect[0] + rect[2]) * 0.5f, (rect[1] + rect[3]) * 0.5f, 0.f};
+        scale[i] = {(rect[2] - rect[0]) / 65535.0f, (rect[3] - rect[1]) / 65535.0f, 0.f};
+        for (std::uint32_t k = 0; k < vc; ++k) {
+            const auto p = uv(k);
+            const auto u = static_cast<std::int16_t>(f2iz((p[0] - bias[i][0]) / scale[i][0]));
+            const auto v = static_cast<std::int16_t>(f2iz((p[1] - bias[i][1]) / scale[i][1]));
+            std::memcpy(out.data() + std::size_t(k) * sz + *tex[i], &u, 2);
+            std::memcpy(out.data() + std::size_t(k) * sz + *tex[i] + 2, &v, 2);
+            std::uint8_t any = 0;
+            for (int b = 0; b < 8; ++b) any |= buffer.undefinedMask[std::size_t(k) * buffer.stride + srcOffset + b];
+            for (int b = 0; b < 4; ++b) undefined[std::size_t(k) * sz + *tex[i] + b] = any;
+        }
+    }
+    buffer.vertices = std::move(out);
+    buffer.undefinedMask = std::move(undefined);
+    buffer.stride = sz;
+    buffer.position = {6, 0u, sz};
+    buffer.normal = {0, normal, sz};
+    buffer.color0 = {1, color, sz};
+    for (int i = 0; i < 2; ++i) {
+        buffer.tex[i] = {2, tex[i], sz};
+        buffer.texScale[i] = tex[i] ? scale[i] : RetailBatchVector{};
+        buffer.texBias[i] = tex[i] ? bias[i] : RetailBatchVector{};
+    }
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+RetailBatchGrid::RetailBatchGrid(const std::vector<RetailBatchCompileDraw>& streamIn,
+                                 std::vector<std::uint32_t> textureFlags) {
+    std::vector<RetailBatchCompileDraw> stream = streamIn; // materials' hash caches mutate as in the original
+    {
+        CompileDriver driver(batchList, segmentList, dropped, textureFlags);
+        for (std::uint32_t i = 0; i < stream.size(); ++i) {
+            auto& draw = stream[i];
+            if (!draw.indices || !draw.vertices.bytes) throw std::runtime_error("Incomplete batch compile draw");
+            driver.setTransform(1, draw.world);
+            driver.setMaterial(draw.material);
+            driver.drawMeshBuffer(draw, i);
+        }
+        driver.flush(); // endCompile
+    }
+    for (const auto& batch : batchList)
+        if (batch.buffer.vertices.empty() && batch.buffer.indices.empty() && batch.endSegment != batch.firstSegment)
+            throw std::runtime_error("Batch without a flushed buffer");
+
+    // CBatchMeshBase::sort 0x2b6a11: unstable opaque/transparent partition.
+    std::uint32_t n = static_cast<std::uint32_t>(batchList.size());
+    for (std::uint32_t i = 0; i < n;) {
+        if (retailBatchRendererTransparent(batchList[i].buffer.material.type)) {
+            --n;
+            std::swap(batchList[i], batchList[n]);
+        } else {
+            ++i;
+        }
+    }
+    opaque = n;
+    // CBatchMesh::sort 0x2d99fd: no dynamic segments -> static count = segment count.
+    for (auto& batch : batchList) {
+        std::uint16_t staticEnd = 0;
+        const std::uint16_t nseg = std::uint16_t(batch.endSegment - batch.firstSegment);
+        std::uint16_t f = 0, e = nseg;
+        while (f < e) {
+            if (!segmentList[batch.firstSegment + f].dynamicSource) { ++f; continue; }
+            throw std::runtime_error("Dynamic batch segments are not supported (IMeshBuffer byte 8 set)");
+        }
+        staticEnd = e;
+        batch.staticSegments = staticEnd;
+    }
+    // CBatchMesh::updateBoundingBox 0x2d7c35.
+    bool first = true;
+    for (auto& batch : batchList) {
+        RetailBatchBox bb;
+        bool f = true;
+        for (std::uint16_t s = 0; s < batch.staticSegments; ++s) {
+            const auto t = segmentBox(batch.buffer, segmentList[batch.firstSegment + s]);
+            if (f) { bb = t; f = false; }
+            else addInternalBox(bb, t);
+        }
+        batch.staticBounds = bb;
+        batch.buffer.bounds = bb;
+        if (first) meshBounds = bb;
+        else addInternalBox(meshBounds, bb);
+        first = false;
+    }
+    // IBatchSceneNode::compile records and node+0x154.
+    records.assign(batchList.size(), {});
+    std::uint32_t offset = 5 * static_cast<std::uint32_t>(batchList.size());
+    for (std::uint32_t b = 0; b < batchList.size(); ++b) {
+        records[b].offset = offset;
+        offset += std::uint32_t(batchList[b].endSegment - batchList[b].firstSegment);
+        maxIndices = std::max<std::uint32_t>(maxIndices, static_cast<std::uint32_t>(batchList[b].buffer.indices.size()));
+    }
+    words.assign(offset, 0);
+    // CBatchSceneNode::compile: per-segment boxes (all static segments).
+    for (auto& batch : batchList)
+        for (std::uint16_t s = batch.firstSegment; s < batch.endSegment; ++s)
+            if (!segmentList[s].dynamicSource) segmentList[s].bounds = segmentBox(batch.buffer, segmentList[s]);
+    // CBatchGridSceneNode::compile: extents from the mesh box, axes (0,1) for mode 2.
+    gridExtent = {meshBounds.maximum[axis0] - meshBounds.minimum[axis0], meshBounds.maximum[axis1] - meshBounds.minimum[axis1]};
+    gridOrigin = {meshBounds.minimum[axis0], meshBounds.minimum[axis1]};
+    // build 0x2d90c5.
+    cellList.assign(std::size_t(dimX) * dimY, {});
+    if (!batchList.empty())
+        for (std::uint32_t b = 0; b < batchList.size(); ++b) {
+            const auto& batch = batchList[b];
+            for (std::uint32_t s = 0; s < std::uint32_t(batch.endSegment - batch.firstSegment); ++s) {
+                std::array<std::uint32_t, 2> lo, hi;
+                range(segmentList[batch.firstSegment + s].bounds, lo, hi);
+                for (std::uint32_t x = lo[0]; x < hi[0]; ++x)
+                    for (std::uint32_t y = lo[1]; y < hi[1]; ++y)
+                        cellList[std::size_t(x) * dimY + y].push_back({b, s});
+            }
+        }
+    // compileBatch: IBatchList::quantizeComponents(false, false) via CBatchMeshBase.
+    for (auto& batch : batchList)
+        if (batch.staticSegments == batch.endSegment - batch.firstSegment) quantize(batch.buffer);
+    drawnIndices.resize(batchList.size());
+    for (std::uint32_t b = 0; b < batchList.size(); ++b) drawnIndices[b] = batchList[b].buffer.indices;
+}
+
+void RetailBatchGrid::range(const RetailBatchBox& box, std::array<std::uint32_t, 2>& lo,
+                            std::array<std::uint32_t, 2>& hi) const {
+    const auto clampCell = [](std::int32_t v, std::uint32_t dim) {
+        const std::int32_t c = v < 0 ? 0 : v;
+        return std::int32_t(dim) <= c ? dim : std::uint32_t(c);
+    };
+    const float fx = ((box.minimum[axis0] - gridOrigin[0]) * float(dimX)) / gridExtent[0];
+    const float ny = (box.minimum[axis1] - gridOrigin[1]) * float(dimY);
+    lo[0] = clampCell(f2iz(std::floor(fx)), dimX);
+    lo[1] = clampCell(f2iz(std::floor(ny / gridExtent[1])), dimY);
+    const float gx = ((box.maximum[axis0] - gridOrigin[0]) * float(dimX)) / gridExtent[0];
+    const float my = (box.maximum[axis1] - gridOrigin[1]) * float(dimY);
+    hi[0] = clampCell(f2iz(std::ceil(gx)), dimX);
+    hi[1] = clampCell(f2iz(std::ceil(my / gridExtent[1])), dimY);
+}
+
+void RetailBatchGrid::add(std::uint32_t b, std::uint32_t s, std::uint32_t tick) {
+    auto& seg = segmentList[batchList[b].firstSegment + s];
+    auto& rec = records[b];
+    rec.dirty = rec.dirty || seg.lastVisibleTick != rec.tick;
+    seg.lastVisibleTick = tick;
+    words[rec.offset + rec.count] = s;
+    ++rec.count;
+    current.visibleSegments[b].push_back(s);
+}
+
+bool RetailBatchGrid::addTested(std::uint32_t b, std::uint32_t s, std::uint32_t tick, const RetailVisibilityFrustum& f) {
+    auto& seg = segmentList[batchList[b].firstSegment + s];
+    if (seg.lastVisibleTick == tick || !seg.enabled) return false;
+    if (seg.dynamicSource) throw std::runtime_error("Dynamic batch segments are not supported");
+    if (!retailBatchFrustumPlanes(f.planes, seg.bounds)) return false;
+    add(b, s, tick);
+    return true;
+}
+
+std::vector<RetailBatchDraw> RetailBatchGrid::render(std::optional<std::uint32_t> data) {
+    std::vector<RetailBatchDraw> draws;
+    const auto one = [&](std::uint32_t b) {
+        auto& rec = records[b];
+        if (rec.count == 0) { rec.previous = 0; return; }
+        RetailBatchDraw draw;
+        draw.batch = b;
+        if (rec.dirty) {
+            // updateIndices 0x2b73b1 from the retained copy.
+            auto& out = drawnIndices[b];
+            out.clear();
+            const auto& batch = batchList[b];
+            for (std::uint32_t k = 0; k < rec.count; ++k) {
+                const auto& seg = segmentList[batch.firstSegment + words[rec.offset + k]];
+                out.insert(out.end(), batch.retainedIndices.begin() + seg.indexStart,
+                           batch.retainedIndices.begin() + seg.indexStart + (seg.indexEnd - seg.indexStart) / 3 * 3);
+            }
+            rec.dirty = false;
+            draw.rebuilt = true;
+        }
+        draw.indices = drawnIndices[b];
+        draws.push_back(std::move(draw));
+        rec.previous = rec.count;
+    };
+    if (data) one(*data);
+    else for (std::uint32_t b = 0; b < opaque; ++b) one(b);
+    return draws;
+}
+
+void RetailBatchGrid::registerAll(std::uint32_t tick) {
+    std::uint32_t sum = 0;
+    for (std::uint32_t b = 0; b < opaque; ++b) {
+        auto& rec = records[b];
+        const auto c = rec.count;
+        sum += c;
+        if (c) {
+            rec.tick = tick;
+            rec.dirty = rec.dirty || rec.previous != c;
+        }
+    }
+    std::vector<RetailBatchRegistration> regs;
+    if (sum) {
+        RetailBatchRegistration r;
+        r.opaqueGroup = true;
+        regs.push_back(r);
+    }
+    for (std::uint32_t b = opaque; b < batchList.size(); ++b) {
+        auto& rec = records[b];
+        if (!rec.count) continue;
+        RetailBatchRegistration r;
+        r.batch = b;
+        regs.push_back(r);
+        rec.tick = tick;
+        rec.dirty = rec.dirty || rec.previous != rec.count;
+    }
+    // drawAll renders each registered entry with render(data).
+    for (auto& r : regs) r.draws = render(r.opaqueGroup ? std::nullopt : std::optional<std::uint32_t>(r.batch));
+    current.registrations = std::move(regs);
+}
+
+const RetailBatchFrame& RetailBatchGrid::frame(const RetailVisibilityFrustum& f, std::uint32_t tick,
+                                               bool cullingEnabled, bool nodeVisible) {
+    current = {};
+    current.visibleSegments.resize(batchList.size());
+    if (!nodeVisible) return current;
+    for (auto& rec : records) rec.count = 0;
+    if (!cullingEnabled) {
+        // CBatchSceneNode::OnRegisterSceneNode, culling disabled: universe segments.
+        for (std::uint32_t b = 0; b < batchList.size(); ++b)
+            for (std::uint32_t s = 0; s < std::uint32_t(batchList[b].endSegment - batchList[b].firstSegment); ++s) {
+                auto& seg = segmentList[batchList[b].firstSegment + s];
+                if (seg.lastVisibleTick == tick || !seg.enabled) continue;
+                add(b, s, tick);
+            }
+        registerAll(tick);
+        return current;
+    }
+    if (!retailBatchFrustumIntersects(f, meshBounds)) {
+        current.nodeCulled = true;
+        return current;
+    }
+    RetailBatchBox fb{f.boundingBox.minimum, f.boundingBox.maximum};
+    range(fb, current.rangeMin, current.rangeMax);
+    // makeFrustumLocal 0x2d6e65.
+    auto local = f.planes;
+    const float sx = gridExtent[0] / float(dimX);
+    const float sy = gridExtent[1] / float(dimY);
+    for (auto& p : local) {
+        p[3] = p[3] + (p[axis0] * gridOrigin[0] + p[axis1] * gridOrigin[1]);
+        p[axis0] = p[axis0] * sx;
+        p[axis1] = p[axis1] * sy;
+    }
+    RetailBatchBox cell;
+    cell.minimum[axis2] = meshBounds.minimum[axis2];
+    cell.maximum[axis2] = meshBounds.maximum[axis2];
+    cell.maximum[axis0] = float(current.rangeMin[0]);
+    for (std::uint32_t x = current.rangeMin[0]; x < current.rangeMax[0]; ++x) {
+        cell.minimum[axis0] = cell.maximum[axis0];
+        cell.maximum[axis0] = float(x + 1);
+        cell.maximum[axis1] = float(current.rangeMin[1]);
+        for (std::uint32_t y = current.rangeMin[1]; y < current.rangeMax[1]; ++y) {
+            cell.minimum[axis1] = cell.maximum[axis1];
+            cell.maximum[axis1] = float(y + 1);
+            const std::uint32_t index = x * dimY + y;
+            current.testedCells.push_back(index);
+            if (!retailBatchFrustumPlanes(local, cell)) continue;
+            current.passedCells.push_back(index);
+            for (const auto& id : cellList[index]) addTested(id[0], id[1], tick, f);
+        }
+    }
+    registerAll(tick);
+    return current;
+}
+
+// ---------------------------------------------------------------------------
+RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const RetailVisibilityWorld& world) {
+    RetailBatchCityStream out;
+    std::map<std::string, std::uint32_t> textureIds;
+    const auto texture = [&](const std::string& name) -> std::uint32_t {
+        if (name.empty()) return 0;
+        const auto found = textureIds.find(name);
+        if (found != textureIds.end()) return found->second;
+        const std::uint32_t id = 0x0A000000u + 0x40u * static_cast<std::uint32_t>(out.textures.size());
+        out.textures.push_back(name);
+        textureIds.emplace(name, id);
+        return id;
+    };
+    // collectAllNodes 0x219535 from the scene root: the city subtree in preorder, then
+    // (after the lights, which draw nothing) the billboard roots BuildRootNodes moved
+    // under the scene root, each with its subtree.
+    std::vector<bool> billboardRoot(world.graph.size(), false);
+    for (const auto b : world.roots.billboardNodes) billboardRoot[b] = true;
+    std::vector<bool> hidden(world.graph.size(), false);
+    std::vector<std::uint32_t> order;
+    std::function<void(std::uint32_t, bool)> walk = [&](std::uint32_t node, bool top) {
+        if (!top && billboardRoot[node]) return;
+        order.push_back(node);
+        for (const auto child : world.graph[node].children) walk(child, false);
+    };
+    walk(world.cityRoot, true);
+    const std::size_t cityCount = order.size();
+    for (const auto b : world.roots.billboardNodes) walk(b, true);
+    // SetVisibility(city, true) runs after BuildRootNodes; nodes hidden by BuildRootNodes
+    // inside moved billboard subtrees stay hidden.
+    for (const auto h : world.roots.hiddenNodes) hidden[h] = true;
+    struct Pending { std::uint32_t node, buffer; bool transparent; };
+    std::vector<Pending> solid, transparent;
+    std::vector<std::uint32_t> drawNode;
+    for (std::size_t k = 0; k < order.size(); ++k) {
+        const auto node = order[k];
+        const auto& binding = world.meshBindings.at(node);
+        if (!binding.mesh) continue;
+        if (k >= cityCount && hidden[node]) continue;
+        for (std::uint32_t i = 0; i < binding.mesh->buffers.size(); ++i) {
+            const auto material = resolveCityMaterial(city, *binding.scene, *binding.scene, *binding.geometry,
+                                                      *binding.mesh, i);
+            (cityMaterialTransparent(material.mode) ? transparent : solid).push_back({node, i, false});
+        }
+    }
+    const std::array<const char*, 5> filters{"car_light", "light_park", "light_street", "stage_light", "sign"};
+    std::map<std::uint32_t, std::uint32_t> nodeIds;
+    for (const auto* list : {&solid, &transparent})
+        for (const auto& entry : *list) {
+            const auto& binding = world.meshBindings[entry.node];
+            const auto& mesh = *binding.mesh;
+            bool filtered = false;
+            for (const auto* f : filters)
+                if (mesh.name.find(f) != std::string::npos) filtered = true;
+            if (filtered) { ++out.filteredNodes; continue; }
+            if (!mesh.raw) throw std::runtime_error("City mesh without raw streams " + mesh.name);
+            const auto& raw = *mesh.raw;
+            const auto material = resolveCityMaterial(city, *binding.scene, *binding.scene, *binding.geometry, mesh,
+                                                      entry.buffer);
+            RetailBatchCompileDraw draw;
+            const auto id = nodeIds.emplace(entry.node, static_cast<std::uint32_t>(out.nodeNames.size()));
+            if (id.second) out.nodeNames.push_back(world.uids[entry.node]);
+            draw.node = id.first->second;
+            draw.buffer = entry.buffer;
+            for (int i = 0; i < 16; ++i) draw.world.m[i] = binding.absolute[i];
+            draw.world.identity = false;
+            auto& m = draw.material;
+            m.word0 = material.state.vertexColorControl;
+            m.type = static_cast<std::uint32_t>(material.mode);
+            m.flags = material.state.flags;
+            m.ambient = material.state.ambient;
+            m.emissive = material.state.emissive;
+            m.specular = material.state.specular;
+            m.diffuse = material.state.diffuse;
+            m.dirty = material.state.dirtyFlags;
+            m.texture[0] = texture(material.texture);
+            for (std::size_t t = 0; t < material.additionalTextures.size() && t + 1 < 4; ++t)
+                m.texture[t + 1] = texture(material.additionalTextures[t]);
+            for (int t = 0; t < 2; ++t) {
+                const auto& tt = material.textureTransforms[t];
+                if (tt == cityIdentityTextureTransform) continue;
+                RetailBatchMatrix tm;
+                tm.m[0] = tt[0]; tm.m[4] = tt[1]; tm.m[8] = tt[2];
+                tm.m[1] = tt[3]; tm.m[5] = tt[4]; tm.m[9] = tt[5];
+                tm.identity = false;
+                m.textureMatrix[t] = tm;
+                ++out.assumptions.textureMatrices;
+            }
+            ++out.assumptions.materialFromCityMaterial;
+            auto& v = draw.vertices;
+            v.bytes = std::shared_ptr<const std::vector<std::uint8_t>>(std::shared_ptr<void>(), &binding.scene->bytes);
+            const auto component = [&](const CityMesh::RawStreams::Stream& s) {
+                RetailBatchComponent c;
+                c.type = s.type;
+                c.stride = raw.stride;
+                if (s.present) c.offset = raw.data + s.offset;
+                return c;
+            };
+            v.position = component(raw.position);
+            v.normal = component(raw.normal);
+            v.tex[0] = component(raw.texCoord);
+            v.tex[1] = component(raw.auxiliaryTexCoord);
+            v.color0 = component(raw.color);
+            for (int t = 0; t < 2; ++t) {
+                const auto& s = t == 0 ? raw.texCoord : raw.auxiliaryTexCoord;
+                v.texScale[t] = {s.transform[0], s.transform[1], s.transform[2]};
+                v.texBias[t] = {s.transform[3], s.transform[4], s.transform[5]};
+            }
+            draw.indices = std::make_shared<const std::vector<std::uint16_t>>(mesh.buffers[entry.buffer].indices);
+            draw.vertexStart = static_cast<std::uint32_t>(std::int32_t(raw.bufferRange[entry.buffer][0]));
+            draw.vertexEnd = static_cast<std::uint32_t>(std::int32_t(raw.bufferRange[entry.buffer][1]) + 1);
+            draw.bufferBounds = {raw.bufferBounds[entry.buffer][0], raw.bufferBounds[entry.buffer][1]};
+            out.draws.push_back(std::move(draw));
+        }
+    return out;
+}

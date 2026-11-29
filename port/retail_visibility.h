@@ -258,6 +258,16 @@ struct RetailVisibilityWorld {
     std::vector<RetailVisibilityGraphNode> graph; // exported reachable city nodes
     std::uint32_t cityRoot = 0;
     std::vector<std::string> uids;                // per graph node (mesh name / SNode UID)
+    // OG-137: per graph node, the decoded mesh a CColladaMeshSceneNode draws (null for
+    // other node classes), the scene/instance it was constructed from (material lookup)
+    // and the final AbsoluteTransformation (preorder updateAbsolutePosition).
+    struct MeshBinding {
+        const CityMesh* mesh = nullptr;
+        const CityScene* scene = nullptr;
+        const CityGeometryRef* geometry = nullptr;
+        RetailSceneMatrix absolute = retailSceneIdentity;
+    };
+    std::vector<MeshBinding> meshBindings;
     std::vector<RetailVisibilityVector> spawnPositions; // SpawnPoint::s_spawnPoints order
     std::vector<std::uint32_t> lights;            // getSceneNodesFromType(ESNT_LIGHT) order
     RetailVisibilityRootBuild roots;

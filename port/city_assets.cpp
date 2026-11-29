@@ -723,6 +723,39 @@ CityMesh readMesh(const BresReader& bres, uint32_t geometry)
     readColors(colorStream, result.colors, true);
     readColors(secondaryColorStream, result.secondaryColors, false);
 
+    {
+        CityMesh::RawStreams raw;
+        raw.data = data;
+        raw.stride = stride;
+        const auto stream = [&](uint8_t index) {
+            CityMesh::RawStreams::Stream out;
+            if (index == 255) return out;
+            out.present = true;
+            out.offset = bres.word(offsets + index * 4);
+            out.type = bres.word(types + index * 4);
+            if (out.type == 2) {
+                const auto transform = bres.word(bres.word(streams + 24) + index * 4);
+                for (uint32_t k = 0; k < 6; ++k) out.transform[k] = bres.scalar(transform + k * 4);
+            }
+            return out;
+        };
+        raw.position = stream(positionStream);
+        raw.normal = stream(normalStream);
+        raw.texCoord = stream(texCoordStream);
+        raw.auxiliaryTexCoord = stream(auxiliaryStream);
+        raw.color = stream(colorStream);
+        raw.secondaryColor = stream(secondaryColorStream);
+        for (uint32_t i = 0; i < bufferCount; ++i) {
+            const auto buffer = bufferTable + i * 60;
+            raw.bufferRange.push_back({static_cast<int16_t>(bres.half(buffer + 32)), static_cast<int16_t>(bres.half(buffer + 34))});
+            std::array<std::array<float, 3>, 2> box;
+            for (uint32_t side = 0; side < 2; ++side)
+                for (uint32_t axis = 0; axis < 3; ++axis)
+                    box[side][axis] = bres.scalar(buffer + 36 + side * 12 + axis * 4);
+            raw.bufferBounds.push_back(box);
+        }
+        result.raw = std::move(raw);
+    }
     result.buffers.reserve(bufferCount);
     for (uint32_t i = 0; i < bufferCount; ++i) {
         const auto buffer = bufferTable + i * 60;

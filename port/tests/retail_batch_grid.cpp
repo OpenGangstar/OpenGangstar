@@ -1,0 +1,416 @@
+#include "retail_batch_grid.h"
+#include "city_assets.h"
+#include "filesystem.h"
+#include "retail_visibility.h"
+
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+
+void require(bool ok, const std::string& what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+std::uint64_t fnv(std::uint64_t h, std::uint64_t v, int bytes = 4) {
+    for (int i = 0; i < bytes; ++i) h = (h ^ ((v >> (8 * i)) & 0xff)) * 0x100000001b3ull;
+    return h;
+}
+std::uint32_t bits(float f) { std::uint32_t b; std::memcpy(&b, &f, 4); return b; }
+std::uint64_t boxHash(std::uint64_t h, const RetailBatchBox& b) {
+    for (const auto v : b.minimum) h = fnv(h, bits(v));
+    for (const auto v : b.maximum) h = fnv(h, bits(v));
+    return h;
+}
+std::uint64_t materialHash(std::uint64_t h, const RetailBatchMaterial& m) {
+    for (const auto w : {m.word0, m.type, m.texture[0], m.texture[1], m.texture[2], m.texture[3], m.flags, m.word2c,
+                         m.ambient, m.emissive, m.specular, m.word3c, m.word40, m.words44[0], m.words44[1],
+                         m.words44[2], m.words44[3], m.diffuse, m.dirty})
+        h = fnv(h, w);
+    return h;
+}
+
+// Digest of everything batch construction produces (compared with original execution).
+std::uint64_t constructionDigest(const RetailBatchGrid& grid) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    h = fnv(h, grid.batches().size());
+    h = fnv(h, grid.opaqueBatchCount());
+    h = fnv(h, grid.maxIndexCount());
+    h = boxHash(h, grid.bounds());
+    for (const auto& b : grid.batches()) {
+        h = fnv(h, b.originalIndex);
+        h = fnv(h, b.firstSegment);
+        h = fnv(h, b.endSegment);
+        h = fnv(h, b.buffer.stride);
+        h = fnv(h, b.buffer.componentMask);
+        h = fnv(h, retailBatchVertexDigest(b.buffer), 8);
+        h = fnv(h, retailBatchIndexDigest(b.buffer.indices), 8);
+        h = materialHash(h, b.buffer.material);
+        h = boxHash(h, b.staticBounds);
+        for (int i = 0; i < 2; ++i)
+            for (int a = 0; a < 3; ++a) h = fnv(fnv(h, bits(b.buffer.texScale[i][a])), bits(b.buffer.texBias[i][a]));
+    }
+    for (const auto& s : grid.segments()) {
+        h = fnv(h, s.vertexStart);
+        h = fnv(h, s.vertexEnd);
+        h = fnv(h, s.indexStart);
+        h = fnv(h, s.indexEnd);
+        h = boxHash(h, s.bounds);
+    }
+    for (const auto& cell : grid.cells()) {
+        h = fnv(h, cell.size());
+        for (const auto& id : cell) h = fnv(fnv(h, id[0]), id[1]);
+    }
+    return h;
+}
+
+std::uint64_t frameDigest(const RetailBatchFrame& f) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    h = fnv(h, f.nodeCulled);
+    for (const auto v : {f.rangeMin[0], f.rangeMin[1], f.rangeMax[0], f.rangeMax[1]}) h = fnv(h, v);
+    h = fnv(h, f.passedCells.size());
+    for (const auto c : f.passedCells) h = fnv(h, c);
+    for (const auto& list : f.visibleSegments) {
+        h = fnv(h, list.size());
+        for (const auto s : list) h = fnv(h, s);
+    }
+    for (const auto& r : f.registrations) {
+        h = fnv(h, r.opaqueGroup);
+        h = fnv(h, r.batch);
+        h = fnv(h, r.draws.size());
+        for (const auto& d : r.draws) {
+            h = fnv(h, d.batch);
+            h = fnv(h, d.indices.size());
+            h = fnv(h, retailBatchIndexDigest(d.indices), 8);
+        }
+    }
+    return h;
+}
+
+// --- synthetic --------------------------------------------------------------
+RetailBatchCompileDraw quad(std::uint32_t node, float x, float y, std::uint32_t type, std::uint32_t texture,
+                            std::shared_ptr<std::vector<std::uint8_t>> storage) {
+    RetailBatchCompileDraw d;
+    d.node = node;
+    const std::uint32_t base = static_cast<std::uint32_t>(storage->size());
+    // interleaved: pos f3, uv f2, color u32 (stride 24)
+    const float verts[4][5] = {{0, 0, 0, 0, 0}, {100, 0, 0, 1, 0}, {100, 100, 5, 1, 1}, {0, 100, 5, 0, 1}};
+    for (const auto& v : verts) {
+        for (int i = 0; i < 5; ++i) {
+            const float value = i == 0 ? v[0] + x : i == 1 ? v[1] + y : v[i];
+            std::uint8_t b[4];
+            std::memcpy(b, &value, 4);
+            storage->insert(storage->end(), b, b + 4);
+        }
+        const std::uint8_t c[4] = {10, 20, 30, 255};
+        storage->insert(storage->end(), c, c + 4);
+    }
+    d.vertices.bytes = storage;
+    d.vertices.position = {6, base, 24};
+    d.vertices.tex[0] = {6, base + 12, 24};
+    d.vertices.color0 = {1, base + 20, 24};
+    d.vertices.normal = {6, std::nullopt, 24};
+    d.vertices.tex[1] = {6, std::nullopt, 24};
+    d.indices = std::make_shared<const std::vector<std::uint16_t>>(std::vector<std::uint16_t>{0, 1, 2, 0, 2, 3});
+    d.vertexStart = 0;
+    d.vertexEnd = 4;
+    d.material.type = type;
+    d.material.texture[0] = texture;
+    d.world.identity = false;
+    d.world.m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1};
+    return d;
+}
+
+void synthetic() {
+    // Hash and matches.
+    RetailBatchMaterial a, b;
+    require(retailBatchMaterialMatches(a, b), "default materials match");
+    b.texture[0] = 0x0A000040;
+    require(!retailBatchMaterialMatches(a, b), "texture breaks match");
+    RetailBatchMaterial c, d;
+    c.flags = 0x383; // bit2 clear -> diffuse compared
+    d.flags = 0x383;
+    d.diffuse = 0xff00ff00;
+    require(!retailBatchMaterialMatches(c, d), "diffuse compared when flag4 clear");
+    // Grid over four quads, two materials, one transparent.
+    auto storage = std::make_shared<std::vector<std::uint8_t>>();
+    std::vector<RetailBatchCompileDraw> stream;
+    stream.push_back(quad(0, 0, 0, 0, 0x0A000000, storage));
+    stream.push_back(quad(1, 1000, 0, 0, 0x0A000000, storage));
+    stream.push_back(quad(2, 0, 1000, 14, 0x0A000040, storage));
+    stream.push_back(quad(3, 1000, 1000, 0, 0x0A000000, storage));
+    RetailBatchGrid grid(stream);
+    require(grid.batches().size() == 3, "material runs become batches");
+    require(grid.opaqueBatchCount() == 2, "transparent batch partitioned last");
+    require(grid.batches()[0].endSegment - grid.batches()[0].firstSegment == 2, "matching run merged");
+    require(grid.batches()[0].buffer.stride == 24, "quantized layout pos+normal(flag2)+color+tex0");
+    RetailVisibilityCamera cam;
+    cam.position = {1000, 1000, 2000};
+    cam.target = {1000, 1001, 0};
+    const auto f = retailVisibilityFrustum(cam);
+    const auto& frame = grid.frame(f, 1);
+    require(!frame.registrations.empty(), "overhead camera registers batches");
+    require(frame.registrations.front().opaqueGroup, "opaque group registers first");
+    const auto& frame2 = grid.frame(f, 1);
+    require(frame2.registrations.empty(), "same tick does not re-add segments");
+}
+
+// --- retail ------------------------------------------------------------------
+struct Camera {
+    std::string name;
+    RetailVisibilityCamera camera;
+};
+// Identical to the 37 OG-118 cameras (tests/retail_visibility.cpp).
+std::vector<Camera> cameras(const CityAssets& city) {
+    std::vector<Camera> out;
+    for (size_t d = 0; d < city.districts.size(); ++d) {
+        const auto& points = city.districts[d].spawnPoints;
+        if (points.empty() || city.districts[d].scene.path.empty()) continue;
+        for (const size_t index : {size_t(0), points.size() / 2}) {
+            const auto& p = points[index].position;
+            Camera a{"d" + std::to_string(d) + "s" + std::to_string(index) + "x", {}};
+            a.camera.position = {p[0] - 600.f, p[1], p[2] + 300.f};
+            a.camera.target = {p[0] + 400.f, p[1], p[2] + 100.f};
+            out.push_back(a);
+            Camera b{"d" + std::to_string(d) + "s" + std::to_string(index) + "y", {}};
+            b.camera.position = {p[0], p[1] + 600.f, p[2] + 250.f};
+            b.camera.target = {p[0], p[1] - 400.f, p[2] + 120.f};
+            b.camera.aspect = 800.f / 480.f;
+            out.push_back(b);
+        }
+        const auto& p = points.back().position;
+        Camera c{"d" + std::to_string(d) + "high", {}};
+        c.camera.position = {p[0], p[1], p[2] + 5000.f};
+        c.camera.target = {p[0] + 100.f, p[1] + 50.f, p[2]};
+        c.camera.farValue = 8000.f;
+        out.push_back(c);
+    }
+    const auto& p = city.districts.at(2).spawnPoints.at(1).position;
+    Camera v{"vertical", {}};
+    v.camera.position = {p[0], p[1], p[2] + 3000.f};
+    v.camera.target = {p[0], p[1], p[2]};
+    out.push_back(v);
+    Camera r{"rolled", {}};
+    r.camera.position = {p[0] - 500.f, p[1] - 500.f, p[2] + 200.f};
+    r.camera.target = {p[0], p[1], p[2] + 150.f};
+    r.camera.up = {0.25f, -0.1f, 0.96f};
+    r.camera.fovRadians = 60.f * (3.14159265358979323846f / 180.f);
+    out.push_back(r);
+    return out;
+}
+
+#include "retail_batch_grid_fixtures.inc"
+
+void writeFloats(std::ostream& o, const float* v, int n) {
+    o << "[";
+    for (int i = 0; i < n; ++i) o << (i ? "," : "") << bits(v[i]);
+    o << "]";
+}
+void writeBoxBits(std::ostream& o, const RetailBatchBox& b) {
+    o << "[";
+    for (int i = 0; i < 3; ++i) o << bits(b.minimum[i]) << ",";
+    for (int i = 0; i < 3; ++i) o << bits(b.maximum[i]) << (i < 2 ? "," : "");
+    o << "]";
+}
+void writeComponent(std::ostream& o, const RetailBatchComponent& c, std::uint64_t blobBase) {
+    o << "[" << c.type << "," << (c.offset ? std::int64_t(blobBase + *c.offset) : -1) << "," << c.stride << "]";
+}
+
+void retail(const std::filesystem::path& root, const std::filesystem::path& dump) {
+    ResourceFileSystem files(root);
+    const auto city = loadCityAssets(files);
+    const auto world = retailVisibilityCityWorld(city);
+    const auto stream = retailBatchCityStream(city, world);
+    RetailBatchGrid grid(stream.draws);
+    std::uint32_t segments = 0, vertices = 0, indices = 0, undefinedBytes = 0;
+    for (const auto& b : grid.batches()) {
+        segments += b.endSegment - b.firstSegment;
+        vertices += b.buffer.vertexCount();
+        indices += static_cast<std::uint32_t>(b.buffer.indices.size());
+        for (const auto u : b.buffer.undefinedMask) undefinedBytes += u;
+    }
+    std::cout << "Compile stream " << stream.draws.size() << " draws (" << stream.nodeNames.size() << " nodes, "
+              << stream.textures.size() << " textures, " << stream.filteredNodes << " name-filtered), dropped "
+              << grid.droppedDraws().size() << "; batches " << grid.batches().size() << " (opaque "
+              << grid.opaqueBatchCount() << "), segments " << segments << ", vertices " << vertices << ", indices "
+              << indices << ", undefined bytes " << undefinedBytes << "; assumptions: SMaterial from CityMaterial "
+              << stream.assumptions.materialFromCityMaterial << ", texture matrices "
+              << stream.assumptions.textureMatrices << "\n";
+    const auto construction = constructionDigest(grid);
+    std::cout << "Construction digest " << std::hex << construction << std::dec << "\n";
+
+    std::ofstream out;
+    std::ofstream blob;
+    std::map<const std::vector<std::uint8_t>*, std::uint64_t> blobs;
+    std::uint64_t blobSize = 0;
+    if (!dump.empty()) {
+        out.open(dump);
+        blob.open(dump.string() + ".bin", std::ios::binary);
+        out << "{\"draws\":[";
+        for (size_t i = 0; i < stream.draws.size(); ++i) {
+            const auto& d = stream.draws[i];
+            auto found = blobs.find(d.vertices.bytes.get());
+            if (found == blobs.end()) {
+                found = blobs.emplace(d.vertices.bytes.get(), blobSize).first;
+                blob.write(reinterpret_cast<const char*>(d.vertices.bytes->data()), d.vertices.bytes->size());
+                blobSize += d.vertices.bytes->size();
+                while (blobSize % 4) { blob.put(0); ++blobSize; }
+            }
+            const auto base = found->second;
+            const auto& m = d.material;
+            out << (i ? "," : "") << "{\"node\":" << d.node << ",\"world\":";
+            writeFloats(out, d.world.m.data(), 16);
+            out << ",\"wid\":" << d.world.identity << ",\"mat\":[" << m.word0 << "," << m.type << "," << m.texture[0]
+                << "," << m.texture[1] << "," << m.texture[2] << "," << m.texture[3] << "," << m.flags << ","
+                << m.word2c << "," << m.ambient << "," << m.emissive << "," << m.specular << "," << m.word3c << ","
+                << m.word40 << "," << m.words44[0] << "," << m.words44[1] << "," << m.words44[2] << ","
+                << m.words44[3] << "," << m.diffuse << "," << m.dirty << "],\"tm\":[";
+            for (int t = 0; t < 4; ++t) {
+                out << (t ? "," : "");
+                if (m.textureMatrix[t]) writeFloats(out, m.textureMatrix[t]->m.data(), 16);
+                else out << "null";
+            }
+            out << "],\"pos\":";
+            writeComponent(out, d.vertices.position, base);
+            out << ",\"nrm\":";
+            writeComponent(out, d.vertices.normal, base);
+            out << ",\"t0\":";
+            writeComponent(out, d.vertices.tex[0], base);
+            out << ",\"t1\":";
+            writeComponent(out, d.vertices.tex[1], base);
+            out << ",\"col\":";
+            writeComponent(out, d.vertices.color0, base);
+            out << ",\"tsb\":[";
+            for (int t = 0; t < 2; ++t) {
+                writeFloats(out, d.vertices.texScale[t].data(), 3);
+                out << ",";
+                writeFloats(out, d.vertices.texBias[t].data(), 3);
+                out << (t ? "" : ",");
+            }
+            out << "],\"vs\":" << d.vertexStart << ",\"ve\":" << d.vertexEnd << ",\"pt\":" << d.primitiveType
+                << ",\"idx\":\"";
+            for (const auto v : *d.indices) out << std::hex << std::setw(4) << std::setfill('0') << v;
+            out << std::dec << "\",\"bb\":";
+            writeBoxBits(out, d.bufferBounds);
+            out << "}";
+        }
+        out << "],\"textures\":" << stream.textures.size() << ",\"native\":{\"construction\":\"" << std::hex
+            << construction << std::dec << "\",\"opaque\":" << grid.opaqueBatchCount()
+            << ",\"maxIndices\":" << grid.maxIndexCount() << ",\"bounds\":";
+        writeBoxBits(out, grid.bounds());
+        out << ",\"dropped\":" << grid.droppedDraws().size() << ",\"batches\":[";
+        for (size_t i = 0; i < grid.batches().size(); ++i) {
+            const auto& b = grid.batches()[i];
+            out << (i ? "," : "") << "[" << b.originalIndex << "," << b.firstSegment << "," << b.endSegment << ","
+                << b.buffer.stride << "," << b.buffer.componentMask << "," << b.buffer.vertexCount() << ","
+                << b.buffer.indices.size() << ",\"" << std::hex << retailBatchVertexDigest(b.buffer) << "\",\""
+                << retailBatchIndexDigest(b.buffer.indices) << std::dec << "\",";
+            writeBoxBits(out, b.staticBounds);
+            out << ",[" << b.buffer.material.word0 << "," << b.buffer.material.flags << "," << b.buffer.material.dirty
+                << "," << b.buffer.material.type << "," << b.buffer.material.texture[0] << "],";
+            float sb[12];
+            for (int t = 0; t < 2; ++t)
+                for (int a = 0; a < 3; ++a) { sb[t * 6 + a] = b.buffer.texScale[t][a]; sb[t * 6 + 3 + a] = b.buffer.texBias[t][a]; }
+            writeFloats(out, sb, 12);
+            out << "]";
+        }
+        out << "],\"segments\":[";
+        for (size_t i = 0; i < grid.segments().size(); ++i) {
+            const auto& s = grid.segments()[i];
+            out << (i ? "," : "") << "[" << s.vertexStart << "," << s.vertexEnd << "," << s.indexStart << ","
+                << s.indexEnd << ",";
+            writeBoxBits(out, s.bounds);
+            out << "]";
+        }
+        out << "],\"cells\":[";
+        for (size_t i = 0; i < grid.cells().size(); ++i) {
+            out << (i ? "," : "") << "[";
+            for (size_t k = 0; k < grid.cells()[i].size(); ++k)
+                out << (k ? "," : "") << grid.cells()[i][k][0] * 65536 + grid.cells()[i][k][1];
+            out << "]";
+        }
+        out << "]},\"cameras\":[";
+    }
+    const auto list = cameras(city);
+    require(list.size() == 37, "37 OG-118 cameras");
+    std::uint32_t checked = 0, registered = 0, draws = 0, culled = 0;
+    std::uint64_t drawnIndices = 0;
+    for (size_t k = 0; k < list.size(); ++k) {
+        const auto frustum = retailVisibilityFrustum(list[k].camera);
+        const auto tick = static_cast<std::uint32_t>(k + 1);
+        const auto& frame = grid.frame(frustum, tick);
+        culled += frame.nodeCulled;
+        registered += static_cast<std::uint32_t>(frame.registrations.size());
+        for (const auto& r : frame.registrations)
+            for (const auto& d : r.draws) { ++draws; drawnIndices += d.indices.size(); }
+        const auto digest = frameDigest(frame);
+        if (k < originalFrameFixtures.size()) {
+            require(digest == originalFrameFixtures[k], "original-execution frame fixture " + list[k].name);
+            ++checked;
+        }
+        if (out.is_open()) {
+            out << (k ? "," : "") << "{\"name\":\"" << list[k].name << "\",\"tick\":" << tick << ",\"planes\":[";
+            for (int p = 0; p < 6; ++p) {
+                writeFloats(out, frustum.planes[p].data(), 4);
+                out << (p < 5 ? "," : "");
+            }
+            out << "],\"box\":";
+            writeBoxBits(out, {frustum.boundingBox.minimum, frustum.boundingBox.maximum});
+            out << ",\"pos\":";
+            writeFloats(out, frustum.cameraPosition.data(), 3);
+            out << ",\"culled\":" << frame.nodeCulled << ",\"range\":[" << frame.rangeMin[0] << ","
+                << frame.rangeMin[1] << "," << frame.rangeMax[0] << "," << frame.rangeMax[1] << "],\"passed\":[";
+            for (size_t i = 0; i < frame.passedCells.size(); ++i) out << (i ? "," : "") << frame.passedCells[i];
+            out << "],\"visible\":[";
+            for (size_t b = 0; b < frame.visibleSegments.size(); ++b) {
+                out << (b ? "," : "") << "[";
+                for (size_t i = 0; i < frame.visibleSegments[b].size(); ++i)
+                    out << (i ? "," : "") << frame.visibleSegments[b][i];
+                out << "]";
+            }
+            out << "],\"regs\":[";
+            for (size_t i = 0; i < frame.registrations.size(); ++i) {
+                const auto& r = frame.registrations[i];
+                out << (i ? "," : "") << "[" << r.opaqueGroup << "," << r.batch << ",[";
+                for (size_t j = 0; j < r.draws.size(); ++j)
+                    out << (j ? "," : "") << "[" << r.draws[j].batch << "," << r.draws[j].indices.size() << ",\""
+                        << std::hex << retailBatchIndexDigest(r.draws[j].indices) << std::dec << "\"]";
+                out << "]]";
+            }
+            out << "],\"digest\":\"" << std::hex << digest << std::dec << "\"}";
+        }
+    }
+    if (out.is_open()) out << "]}";
+    std::cout << "Cameras " << list.size() << ": culled " << culled << ", registrations " << registered
+              << ", batch draws " << draws << ", drawn indices " << drawnIndices << "; original fixtures checked "
+              << checked << "/" << list.size() << "\n";
+    require(construction == originalConstructionFixture, "original-execution batch construction fixture");
+    require(checked == list.size(), "all original frame fixtures checked");
+    require(grid.batches().size() == 554 && grid.opaqueBatchCount() == 460 && stream.draws.size() == 2468,
+            "retail batch counts");
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    try {
+        synthetic();
+        std::cout << "Synthetic batch-grid checks passed.\n";
+        std::filesystem::path assets, dump;
+        for (int i = 1; i + 1 < argc; ++i) {
+            if (std::wstring(argv[i]) == L"--assets") assets = argv[i + 1];
+            if (std::wstring(argv[i]) == L"--dump") dump = argv[i + 1];
+        }
+        if (!assets.empty()) retail(assets, dump);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "FAILED: " << error.what() << "\n";
+        return 1;
+    }
+}

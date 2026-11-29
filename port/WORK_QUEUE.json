@@ -24,7 +24,7 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-137",
+      "assignment": "OG-138",
       "status": "IN_PROGRESS",
       "baseline": "6824c46"
     },
@@ -5651,11 +5651,17 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "validation": [
         "Original execution comparison of batch construction and per-camera cell/draw selection on retail districts",
         "x64 R+D CTest"
-      ]
+      ],
+      "submission": {
+        "patch": "port/build/reviews/OG-137/OG-137.patch (base 6824c46)",
+        "review": "Orchestrator 2026-11-29: fixtures are digests only; additive city_assets CityMesh::raw and retail_visibility meshBindings accepted; CMake conflict resolved (104/104); root Release+Debug 78/78, 0 warnings/errors; smoke exit0, unchanged.",
+        "comparison": "554 batches/2468 segments/267532 vertices/363825 indices/256 cells exact; 37 cameras: 149 registrations, 679 batch draws exact.",
+        "limitations": "Compile draw stream is reconstructed (pass, name filter string, SMaterial from CityMaterial, billboard subtree order, initial texture slots); culling-disabled branch not exercised; dynamic segments/>2 texture units/material type>26 throw."
+      }
     },
     {
       "id": "OG-138",
@@ -5671,11 +5677,9 @@
         "OG-137",
         "OG-115"
       ],
-      "blockers": [
-        "Waits for OG-137 batch grid."
-      ],
-      "baseline": null,
-      "status": "BLOCKED",
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS",
       "validation": [
         "Smoke test",
         "x64 R+D CTest",

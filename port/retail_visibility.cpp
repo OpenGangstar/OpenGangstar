@@ -612,6 +612,8 @@ class CityGraph {
         std::vector<int> children;
         RetailSceneMatrix relative = retailSceneIdentity;
         const CityMesh* mesh = nullptr;
+        const CityScene* meshScene = nullptr;        // OG-137: scene that constructed `mesh`
+        const CityGeometryRef* geometry = nullptr;   // OG-137: its instance_geometry binding
         const CityNode* source = nullptr; // SNode (container/billboard)
         std::string uid;
         bool visible = true;
@@ -732,6 +734,8 @@ class CityGraph {
                             throw std::runtime_error("Missing city mesh " + ref.meshName);
                         const int child = add(retailSceneMeshRuntimeType(scene.path), container);
                         nodes[child].mesh = &*mesh;
+                        nodes[child].meshScene = &scene;
+                        nodes[child].geometry = &ref;
                         nodes[child].uid = mesh->name;
                         nodes[child].generatedChild = true;
                     } else if (instance.kind == 3) {
@@ -969,6 +973,7 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
     collect(cityNode);
     world.graph.resize(order.size());
     world.uids.resize(order.size());
+    world.meshBindings.resize(order.size());
     for (size_t i = 0; i < order.size(); ++i) {
         const auto& source = g.nodes[order[i]];
         auto& node = world.graph[i];
@@ -978,6 +983,8 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
         node.billboardProperty = g.billboard(order[i]);
         node.collision = source.collision;
         world.uids[i] = source.uid;
+        if (source.mesh)
+            world.meshBindings[i] = {source.mesh, source.meshScene, source.geometry, absolute[order[i]]};
         const bool root = node.billboardProperty || node.type == retailVisibilityMeshType ||
                           node.type == retailVisibilitySkinType || node.type == retailVisibilityLodType;
         if (!root)

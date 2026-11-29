@@ -34,6 +34,17 @@ struct CityMesh {
     // Exact serialized SMesh+20 box, copied by original CColladaMesh construction.
     // Missing on hand-built mesh fixtures; do not substitute vertex extrema for scene binding.
     std::optional<std::array<std::array<float, 3>, 2>> rawBoundsCm;
+    // OG-137: the serialized interleaved stream the original CColladaMeshBuffer points its
+    // S3DVertexComponentArrays at (byte offsets into CityScene::bytes). Empty on fixtures.
+    struct RawStreams {
+        uint32_t data = 0, stride = 0;
+        struct Stream { uint32_t offset = 0, type = 0; bool present = false; std::array<float, 6> transform{}; };
+        Stream position, normal, texCoord, auxiliaryTexCoord, color, secondaryColor;
+        // Per buffer: SMeshBuffer first/last vertex (+32/+34) and its +36 box.
+        std::vector<std::array<int16_t, 2>> bufferRange;
+        std::vector<std::array<std::array<float, 3>, 2>> bufferBounds;
+    };
+    std::optional<RawStreams> raw;
 };
 
 struct CityGeometryRef {
