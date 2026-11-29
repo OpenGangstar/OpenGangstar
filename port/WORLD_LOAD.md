@@ -42,7 +42,7 @@ percent, and then runs the step:
 
 | Step | Original | Native |
 | ---: | --- | --- |
-| 0 | `loadPerformanceProfile("./PhonePerformanceProfiles.gmap")`, `SceneNodeManager::setup`, `addMaterialRenderer` | host (OG-167 session: `retailLoadPerformanceProfile`), `pools.setup()`, host |
+| 0 | `loadPerformanceProfile("./PhonePerformanceProfiles.gmap")`, `SceneNodeManager::setup`, `addMaterialRenderer` | host (OG-167 session: `retailLoadPerformanceProfile`), `pools.setup()`, OG-168 session: `retailGS3DStuffAddMaterialRenderer` |
 | 1 | `setOption(128, true)`, `lastTime = getRealTime()`, `targetFrameRate = 100` | host; `lastTime()` |
 | 2 | `GameObjectManager::Setup` (LoadMetatypes), `LevelObject::setup`, `loadCityDesc("./cityparts.array")`, part/step = 0 | native |
 | 3 | Read the `WorldDescriptor` of the current part. Pass 0 runs `loadCityVisual`; every other pass runs `AddFromDescriptor(spawnPointsOnly=true)` (LoadSpawnPoints). Advance the part; after the last part, reset the part and advance the pass. Return 3 while part < count and pass <= 1, else 4. | host `loadCityVisual`; native LoadSpawnPoints |
@@ -660,8 +660,8 @@ original callee it stands for.
 
 **B. The callee itself is not ported.**
 
-* Step 0: `addMaterialRenderer` (renderer). (`loadPerformanceProfile` is ported
-  since OG-167: "Performance profile (OG-167)".)
+* Step 0: none. (`loadPerformanceProfile` is ported since OG-167: "Performance profile (OG-167)";
+  `addMaterialRenderer` is ported since OG-168, MATERIAL_RENDERERS.md.)
 * Step 1: `setDriverOption`, `realTime` (device timer), `setTargetFrameRate`
   (Application +88).
 * Step 6: `allocateVisibilityArrays` (the five `newPointerArray` allocations).
@@ -843,7 +843,7 @@ bindAnimation) and the pooled Vehicle setup. It also covers the NULL
 
 `retail_session.h/.cpp` adds `RetailSessionHost`, a `RetailWorldLoadHost` that
 runs steps 7, 8 and 11..13 on the ported owners. Since OG-167 it also owns step 0's
-`loadPerformanceProfile`. Every other host method is
+`loadPerformanceProfile`, and since OG-168 step 0's `addMaterialRenderer`. Every other host method is
 bound to its `frontier` host (steps 0..6, 9 and 10, including OG-158's Player
 bindings, which the session does not reimplement). The callees inside the
 owned steps that belong to the renderer or to unported owners are the required
@@ -1082,7 +1082,7 @@ values on both sides of the comparison. In production they would need real behav
 
 | Step | Host method | Original callee | What is missing |
 | ---: | --- | --- | --- |
-| 0 | `addMaterialRenderer` | `Application::GetMaterialRenderer`, `CNullDriver::addMaterialRenderer` 0x2c28cd | the Vulkan renderer has no material-renderer registry (MATERIAL_MODES.md) |
+| 0 | `addMaterialRenderer` | `Application::GetMaterialRenderer`, `CNullDriver::addMaterialRenderer` 0x2c28cd | **ported (OG-168)**: `RetailSessionHost::addMaterialRenderer` registers `RetailSessionOwners::applicationMaterialRenderer` in the driver's `RetailMaterialRendererRegistry` (id 28 after `retailCreateMaterialRenderers` and the GameSWF render handler); production must build that registry at start-up (MATERIAL_RENDERERS.md) |
 | 5 | `RetailVehicleHost::constructAnimator` / `animatorTimeline` | `CColladaDatabase::constructAnimator` 0x298069 (`./anim_car_explode.bdae`, `Vehicle::loadExplosion`), animator vt+0x44 | **ported (OG-169)**: `RetailVehicleSceneBindings::constructAnimator` / `animatorTimeline` over `RetailColladaAnimatorDatabase`; see "OG-169" below |
 | 5 | `RetailVehicleHost::rootRecord` | the CRootSceneNode record (node - 100 + 0x28) | **ported (OG-169)**: `RetailVehicleSceneBindings::rootRecord` (`retailRootSceneNodeRecord`); the CarFactory factory registers its composition |
 | 5 | `RetailLevelObjectKindsHost::setupItemSceneNode` | the Item pool `setupSceneNode` (item model, `badge_glow.bdae` with CGameBillboardFactory) | **ported (OG-169)**: `retailItemSetupSceneNode` with `RetailGameBillboardFactory` |

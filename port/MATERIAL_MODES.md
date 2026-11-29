@@ -84,6 +84,11 @@ nearest-UNORM BMP assumption. Nondefault upload options remain outside this slic
 
 ## Custom renderer registration and unresolved selection
 
+OG-168 update: the registry is now ported and checked against original execution
+(MATERIAL_RENDERERS.md). After start-up and the first load, the custom renderer is id 28 and
+the GameSWF renderer is id 27. The sky box's literal type 28 selects the custom renderer. A
+reload appends the same object again as id 29.
+
 `Application::Init(irr::IrrlichtDevice*)`, at `0x002d5591`, constructs the custom
 renderer in the sequence at `0x002d5742` through `0x002d5798`. Its driver is stored
 at object offset 4, its final vtable is installed at `0x002d5784` through

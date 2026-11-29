@@ -9,6 +9,7 @@
 #include "retail_achievements.h"
 #include "retail_audio.h"
 #include "retail_batch_grid.h"
+#include "retail_material_renderer.h"
 #include "retail_visibility.h"
 #include "retail_sprite.h"
 #include "retail_sky.h"
@@ -423,6 +424,19 @@ struct CityTexture {
     TextureBaseFormat baseFormat = TextureBaseFormat::rgba;
     bool enabled = true;
 };
+
+// OG-168: the glBlendFunc factor an original material renderer sets (retail_material_renderer.h).
+VkBlendFactor glBlendFactor(uint32_t factor) {
+    switch (factor) {
+    case 0: return VK_BLEND_FACTOR_ZERO;
+    case 1: return VK_BLEND_FACTOR_ONE;
+    case 0x300: return VK_BLEND_FACTOR_SRC_COLOR;
+    case 0x301: return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+    case 0x302: return VK_BLEND_FACTOR_SRC_ALPHA;
+    case 0x303: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    default: throw std::runtime_error("Unmapped original glBlendFunc factor " + std::to_string(factor));
+    }
+}
 
 struct CityFragmentConstants {
     std::array<float, 4> tintAndCutoff;
@@ -2330,23 +2344,26 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
         raster.cullMode = VK_CULL_MODE_NONE;
     }
     city.materialPipelines[0] = {city.pipeline, city.vehicleExteriorPipeline};
-    for (const auto mode : {CityMaterialMode::lightmap, CityMaterialMode::reflection,
-                            CityMaterialMode::transparentReflection, CityMaterialMode::additive, CityMaterialMode::alphaChannel,
-                            CityMaterialMode::alphaReference, CityMaterialMode::textureVertexAlpha}) {
+    // OG-168: one pipeline per built-in material type whose original renderer has a city
+    // material path (retail_material_renderer.h); its blend state is the renderer's glBlendFunc.
+    for (uint32_t type = 1; type < city.materialPipelines.size(); ++type) {
+        const auto mode = static_cast<CityMaterialMode>(type);
+        if (!cityMaterialModeSupported(mode)) continue;
+        const auto renderer = RetailMaterialRenderer(retailBuiltInMaterialRendererClass(type)).state(type);
         const bool transparent = cityMaterialTransparent(mode);
+        if (renderer.blend != transparent || renderer.blendFromMaterial)
+            throw std::runtime_error("Original material renderer blend state differs from its transparency");
         // Retail option 0x40 is clear by default: transparent materials do not write depth.
         depth.depthWriteEnable = transparent ? VK_FALSE : VK_TRUE;
         attachment.blendEnable = transparent ? VK_TRUE : VK_FALSE;
-        attachment.srcColorBlendFactor = mode == CityMaterialMode::transparentReflection
-            ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
-        attachment.dstColorBlendFactor = mode == CityMaterialMode::additive
-            ? VK_BLEND_FACTOR_ONE : mode == CityMaterialMode::transparentReflection
-            ? VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        // glBlendFunc applies the same factors to color and alpha.
+        attachment.srcColorBlendFactor = transparent ? glBlendFactor(renderer.blendSrc) : VK_BLEND_FACTOR_SRC_ALPHA;
+        attachment.dstColorBlendFactor = transparent ? glBlendFactor(renderer.blendDst) : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        // glBlendFunc applies the same factors to color and alpha. For the alpha channel
+        // ONE_MINUS_SRC_COLOR is 1 - As, which ONE_MINUS_SRC_ALPHA states directly.
         attachment.srcAlphaBlendFactor = attachment.srcColorBlendFactor;
-        attachment.dstAlphaBlendFactor = mode == CityMaterialMode::transparentReflection
+        attachment.dstAlphaBlendFactor = attachment.dstColorBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR
             ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : attachment.dstColorBlendFactor;
-        auto& pipelines = city.materialPipelines[static_cast<size_t>(mode)];
+        auto& pipelines = city.materialPipelines[type];
         check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipelines[0]),
               "vkCreateGraphicsPipelines (retail material)");
         if (city.vehicleExteriorPipeline) {
@@ -2362,6 +2379,11 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
         // (4, 2, 256, 16 off) keeps GL_DEPTH_TEST/LEQUAL and GL_CULL_FACE(BACK), with depth mask
         // off. The custom renderer (onSetMaterial 0x2d6af1, GL_DECAL) sets no blending and is
         // not transparent. Culling uses the vehicle exterior pipeline's front-face mapping.
+        // OG-168: the custom renderer class has the sky DECAL path and issues no blend call.
+        const RetailMaterialRenderer custom(RetailMaterialRendererClass::customVertexColorAlpha);
+        if (retailVulkanMaterialPath(custom.rendererClass, retailSkyBoxMaterialType) != RetailVulkanMaterialPath::skyDecal ||
+            custom.state(retailSkyBoxMaterialType).blend)
+            throw std::runtime_error("The sky pipeline does not match the custom material renderer");
         depth.depthTestEnable = VK_TRUE;
         depth.depthWriteEnable = VK_FALSE;
         attachment.blendEnable = VK_FALSE;
@@ -2373,9 +2395,11 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
         // depth mask off, glBlendFunc(SRC_ALPHA, ONE) from the trans_add renderer.
         depth.depthTestEnable = VK_FALSE;
         raster.cullMode = VK_CULL_MODE_NONE;
+        const auto additive = RetailMaterialRenderer(RetailMaterialRendererClass::transparentAddColor)
+                                  .state(static_cast<uint32_t>(CityMaterialMode::additive));
         attachment.blendEnable = VK_TRUE;
-        attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = glBlendFactor(additive.blendSrc);
+        attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = glBlendFactor(additive.blendDst);
         check(VK_CALL(vkCreateGraphicsPipelines)(vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &city.sunGlowPipeline),
               "vkCreateGraphicsPipelines (sun glow)");
         depth.depthTestEnable = depth.depthWriteEnable = VK_TRUE;

@@ -90,7 +90,8 @@ Type 28 resolves to the custom renderer by registration order:
    render handler registers index 27.
 3. `GS3DStuff::load` stage 0 registers `Application::s_materialRenderer`, index 28.
 
-This ordering comes from the decompiled call order, not from execution. All three textures
+This ordering came from the decompiled call order. OG-168 confirms it by executing the original
+registration code (MATERIAL_RENDERERS.md). All three textures
 are ATCA DDS files, so they have an RGBA base and DECAL blends by texture alpha.
 
 ## Original-execution comparison (sky)

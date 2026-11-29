@@ -22,13 +22,15 @@
 // Every other RetailWorldLoadHost method is bound to `frontier`, the host of the rest of steps 0..6, 9 and
 // 10 and of the step-11 callee that has no native owner, CameraManager::enterMode (WORLD_LOAD.md
 // "OG-159" and "OG-151"). OG-151 owns MainMenu::GameContinue (RetailMainMenuState) and
-// ScriptManager::s_playerTest here. The callees inside the owned steps that are renderer or still unported are the
+// ScriptManager::s_playerTest here; OG-168 owns step 0's addMaterialRenderer (the driver's
+// RetailMaterialRendererRegistry, MATERIAL_RENDERERS.md). The callees inside the owned steps that are renderer or still unported are the
 // required RetailSessionBoundary methods. Nothing here is a default or a stub.
 
 #include "retail_audio.h"
 #include "retail_camera.h"
 #include "retail_controls.h"
 #include "retail_events.h"
+#include "retail_material_renderer.h"
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_performance_profile.h"
@@ -131,6 +133,10 @@ struct RetailSessionOwners {
     // GS3DStuff::playerTest: the slot the frontier's step-9 createPlayer fills
     // (retailWorldLoadCreatePlayer, OG-158).
     const std::shared_ptr<RetailPlayerObject> &playerTest;
+    // OG-168: the video driver's material-renderer registry (createMaterialRenderers and the
+    // GameSWF render handler have run) and Application::s_materialRenderer (Application::Init).
+    RetailMaterialRendererRegistry &materialRenderers;
+    const std::shared_ptr<RetailMaterialRenderer> &applicationMaterialRenderer;
 };
 
 class RetailSessionHost final : public RetailWorldLoadHost {
@@ -144,8 +150,12 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // ---- owned: step 0 (OG-167)
     // GS3DStuff::loadPerformanceProfile 0x2db549 into GS3DStuff::s_phonePerformanceProfile.
     void loadPerformanceProfile(const char *path) override { retailLoadPerformanceProfile(o.files, path, performance); }
+    // ---- owned: step 0 (OG-168)
+    // step 0's driver->addMaterialRenderer(Application::GetMaterialRenderer(), 0).
+    void addMaterialRenderer() override {
+        retailGS3DStuffAddMaterialRenderer(o.materialRenderers, o.applicationMaterialRenderer);
+    }
     // ---- frontier (the rest of steps 0..6, 9, 10)
-    void addMaterialRenderer() override { o.frontier.addMaterialRenderer(); }
     void setDriverOption(std::int32_t option, bool value) override { o.frontier.setDriverOption(option, value); }
     std::uint32_t realTime() override { return o.frontier.realTime(); }
     void setTargetFrameRate(std::int32_t value) override { o.frontier.setTargetFrameRate(value); }

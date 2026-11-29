@@ -1645,7 +1645,13 @@ struct Tracing final : RetailWorldLoadHost {
         c("_ZN9GS3DStuff22loadPerformanceProfileEPKc");
         s.loadPerformanceProfile(p);
     }
-    void addMaterialRenderer() override { s.addMaterialRenderer(); }
+    // OG-168: the session owns addMaterialRenderer; the three landmarks GS3DStuff::load makes.
+    void addMaterialRenderer() override {
+        c("_ZN11Application11GetInstanceEv");
+        c("_ZN11Application19GetMaterialRendererEv");
+        c("driver.vt+0x150");
+        s.addMaterialRenderer();
+    }
     void setDriverOption(std::int32_t o, bool v) override { s.setDriverOption(o, v); }
     std::uint32_t realTime() override { return s.realTime(); }
     void setTargetFrameRate(std::int32_t v) override { s.setTargetFrameRate(v); }
@@ -1775,13 +1781,25 @@ struct SessionParts {
     // og159_world.py: MenuManager::getState("MainMenu") returns a MainMenu whose GameContinue byte
     // is 0 (a New Game load), the ctor's value.
     RetailMainMenuState mainMenu;
+    // OG-168: the driver after Application::Init (createMaterialRenderers, the GameSWF render
+    // handler) and Application::s_materialRenderer.
+    RetailMaterialRendererRegistry materialRenderers;
+    std::shared_ptr<RetailMaterialRenderer> gameSwfRenderer;
+    std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer = retailCreateApplicationMaterialRenderer();
     RetailSessionHost session;
     Tracing tracing;
+    static RetailMaterialRendererRegistry &started(RetailMaterialRendererRegistry &driver,
+                                                   std::shared_ptr<RetailMaterialRenderer> &handler) {
+        retailCreateMaterialRenderers(driver);
+        require(retailRenderHandlerMaterialRenderer(driver, handler) == 27, "The GameSWF renderer is not id 27");
+        return driver;
+    }
     SessionParts(Trace &trace, FileSystemBase &files, FileSystemBase &disk, RetailScenePoolManager &pools,
                  RetailScenePoolFactory &gameFactory, RetailCharacterGlobals &character, LoadHost &frontier)
         : audio(readRetailSoundIndex(disk), std::make_unique<NullMedia>()), boundary(trace, frontier),
           session(RetailSessionOwners{files, pools, gameFactory, character, combat, audio, camera, controlHost,
-                                      frontier, boundary, mainMenu, frontier.player}),
+                                      frontier, boundary, mainMenu, frontier.player,
+                                      started(materialRenderers, gameSwfRenderer), applicationMaterialRenderer}),
           tracing(trace, session) {
         const auto scene = loadCityScene(disk, "santa_monica.bdae");
         const auto node = std::find_if(scene.nodes.begin(), scene.nodes.end(),
@@ -2770,6 +2788,13 @@ Lines nativeTrace(const std::filesystem::path &directory, std::string &stop) {
 #endif
     // Configured exactly as og136_world.py: PlayerTest (254, s_type 8), Item+88 = 3.
     stop = rig.run();
+#ifdef RETAIL_WORLD_LOAD_SESSION
+    // OG-168: step 0 registered Application::s_materialRenderer once, as the sky box's type 28.
+    require(rig.parts->materialRenderers.getMaterialRendererCount() == 29 &&
+                rig.parts->materialRenderers.getMaterialRenderer(retailSkyBoxMaterialType) ==
+                    rig.parts->applicationMaterialRenderer.get(),
+            "GS3DStuff::load stage 0 did not register the custom renderer as material type 28");
+#endif
     return rig.trace.lines;
 }
 

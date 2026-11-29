@@ -18,20 +18,20 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-176 review",
+      "status": "IN_PROGRESS",
+      "baseline": "2105a02"
     },
     {
       "slot": 2,
-      "assignment": "OG-170",
+      "assignment": "OG-170 review",
       "status": "IN_PROGRESS",
-      "baseline": "798096c"
+      "baseline": "2105a02"
     },
     {
       "slot": 3,
-      "assignment": "OG-168",
-      "status": "IN_PROGRESS",
-      "baseline": "babfc07"
+      "assignment": null,
+      "status": "FREE"
     },
     {
       "slot": 4,
@@ -6464,8 +6464,10 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": "babfc07",
-      "status": "IN_PROGRESS"
+      "baseline": "2105a02",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-168/ (og168_oracle.py, review/). Registry ids 0..28 match original execution (addMaterialRenderer 0x2c28cd, createMaterialRenderers 0x2d00e1, GameSWF search 0x3cb8d4, custom renderer stage 0); Vulkan blend/depth state per used id equal to the original GL state and unchanged; static-city digest 0x51cf5fe1673f877f unchanged. 123/123 Release+Debug, smoke exit 0 unchanged.",
+      "follow_ups": "Production must build the registry before the first load (OG-151); deleteMaterialRenders 0x2c2785 not ported; city_view.cpp alphaReference 0.5 duplicates registry alphaRefBits; GameSWF blend modes -> OG-177."
     },
     {
       "id": "OG-169",
@@ -6500,7 +6502,7 @@
       ],
       "blockers": [],
       "baseline": "798096c",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-171",
@@ -6597,6 +6599,54 @@
       "complexity": "medium",
       "dependencies": [
         "OG-174"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "REVIEW"
+    },
+    {
+      "id": "OG-177",
+      "description": "GameSWF blend modes: MaterialRenderer_GameSWF onSetMaterial 0x3cbc95 picks glBlendFunc by int(MaterialTypeParam) (case 3 DST_COLOR/ONE_MINUS_SRC_ALPHA, case 13 DST_COLOR/ONE, case 4 variants, default lastMaterial); menu_raster.cpp discards bitmap_blend_mode and always draws source-over. Port the blend modes into the native menu raster.",
+      "resources": [
+        "port/menu_raster.*",
+        "port/gameswf_ext*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-168"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-178",
+      "description": "Remaining forced scriptedVehicleExit sites: fadeBeforeExit in the pending-cinematic block (script19Interlude: script 19 commands 61-70 have no Player MoveTo) and the van-drive, van-police, El Toro drive and Hummer route sites (~vulkan.cpp 7849-8210). Check each against the retail scripts as OG-176 did; bind to the original cause or remove.",
+      "resources": [
+        "port/vulkan.cpp (vehicle exit sites)",
+        "port/city_view.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-176"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-179",
+      "description": "RetailPlayer::teleportTo (PlayerTest::teleportTo 0x304895: stopDriving(MovingOut,true), Vehicle::Stop, setAnimation 165, exitCar, weapon show, setVehicle(0), +372=0) and a RetailPlayerDoorFeed teleport transition, so cinematic MoveTo(Player) seats out without running exit-press steps.",
+      "resources": [
+        "port/retail_player*.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-170",
+        "OG-176"
       ],
       "blockers": [],
       "baseline": "pending",

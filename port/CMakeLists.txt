@@ -106,6 +106,7 @@ add_library(opengangstar_assets STATIC
     retail_morph.cpp
     retail_skin_bounds.cpp
     retail_material.cpp
+    retail_material_renderer.cpp
     filesystem.cpp
     retail_audio.cpp
     retail_radio.cpp
@@ -307,6 +308,14 @@ if(BUILD_TESTING)
         target_compile_options(retail_material_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
     endif()
     add_test(NAME retail_material COMMAND retail_material_test)
+
+    # OG-168 material-renderer registry (CNullDriver::addMaterialRenderer 0x2c28cd).
+    add_executable(retail_material_renderer_test tests/retail_material_renderer.cpp)
+    target_link_libraries(retail_material_renderer_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_material_renderer_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_material_renderer COMMAND retail_material_renderer_test)
 
     add_executable(animation_library_test tests/animation_library.cpp)
     target_link_libraries(animation_library_test PRIVATE opengangstar_assets)

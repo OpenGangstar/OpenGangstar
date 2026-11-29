@@ -3,6 +3,7 @@
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
+#include "retail_material_renderer.h"
 #include "texture.h"
 
 #include <algorithm>
@@ -1794,17 +1795,16 @@ void CityMaterialStageState::bind(CityMaterialMode mode)
 
 bool cityMaterialModeSupported(CityMaterialMode mode)
 {
-    return mode == CityMaterialMode::solid || mode == CityMaterialMode::lightmap ||
-        mode == CityMaterialMode::reflection || mode == CityMaterialMode::transparentReflection ||
-        mode == CityMaterialMode::additive ||
-        mode == CityMaterialMode::alphaChannel || mode == CityMaterialMode::alphaReference ||
-        mode == CityMaterialMode::textureVertexAlpha;
+    // OG-168: a built-in material type (COpenGLESDriver::createMaterialRenderers 0x2d00e1) whose
+    // original renderer has a city material pipeline (MATERIAL_RENDERERS.md).
+    return retailBuiltInVulkanMaterialPath(static_cast<uint32_t>(mode)) == RetailVulkanMaterialPath::cityMaterial;
 }
 
 bool cityMaterialTransparent(CityMaterialMode mode)
 {
-    return mode == CityMaterialMode::additive || mode == CityMaterialMode::alphaChannel ||
-        mode == CityMaterialMode::transparentReflection || mode == CityMaterialMode::textureVertexAlpha;
+    // The original renderer's isTransparent (vt+0xc); unsupported modes are not transparent.
+    return cityMaterialModeSupported(mode) &&
+        retailMaterialRendererRecord(retailBuiltInMaterialRendererClass(static_cast<uint32_t>(mode))).transparent;
 }
 
 CityScene loadCityScene(FileSystemBase& assets, const std::string& path)

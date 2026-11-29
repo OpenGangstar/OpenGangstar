@@ -2,6 +2,7 @@
 
 #include "city_assets.h"
 #include "retail_material.h"
+#include "retail_material_renderer.h"
 #include "retail_visibility.h"
 
 #include <algorithm>
@@ -20,33 +21,12 @@ float bitsFloat(std::uint32_t bits) {
 }
 
 // ---------------------------------------------------------------------------
-// Renderer table: COpenGLESDriver::createMaterialRenderers order (0x2d00e1).
-// mask = renderer->vtbl[0x10](), transparent = renderer->vtbl[0xc]().
-struct Renderer { std::uint32_t mask; bool transparent; };
-constexpr Renderer rendererTable[] = {
-    {0x15, false}, // 0  SOLID
-    {0x35, false}, // 1  SOLID_2_LAYER
-    {0x35, false}, // 2  SOLID_2_LAYER_DECAL
-    {0x35, false}, {0x35, false}, {0x35, false}, {0x35, false}, // 3..9 LIGHTMAP family
-    {0x35, false}, {0x35, false}, {0x35, false},
-    {0x35, false}, // 10 DETAIL_MAP
-    {0x17, false}, // 11 SPHERE_MAP
-    {0x37, false}, // 12 REFLECTION_2_LAYER
-    {0x15, true},  // 13 TRANSPARENT_ADD_COLOR
-    {0x15, true},  // 14 TRANSPARENT_ALPHA_CHANNEL
-    {0x15, false}, // 15 TRANSPARENT_ALPHA_CHANNEL_REF (isTransparent 0x2cb1c9 returns 0)
-    {0x15, true},  // 16 TRANSPARENT_VERTEX_ALPHA
-    {0x37, true},  // 17 TRANSPARENT_REFLECTION_2_LAYER
-    {0, false}, {0, false}, {0, false}, {0, false}, {0, false}, {0, false}, // 18..23 UNSUPPORTED
-    {0x15, false}, // 24 ONETEXTURE_BLEND
-    {0x15, true},  // 25 TRANSPARENT_TEXTURE_VERTEX_ALPHA
-    {0x15, true},  // 26 2D_ALPHA
-};
-
-const Renderer& renderer(std::uint32_t type) {
-    if (type >= std::size(rendererTable))
+// Renderer of a built-in type: COpenGLESDriver::createMaterialRenderers order (0x2d00e1),
+// OG-168 registry records. mask = renderer->vtbl[0x10](), transparent = renderer->vtbl[0xc]().
+const RetailMaterialRendererRecord& renderer(std::uint32_t type) {
+    if (type >= retailBuiltInMaterialRendererCount)
         throw std::runtime_error("Unsupported batch material renderer " + std::to_string(type));
-    return rendererTable[type];
+    return retailMaterialRendererRecord(retailBuiltInMaterialRendererClass(type));
 }
 
 // ---------------------------------------------------------------------------
@@ -133,7 +113,7 @@ struct DynamicBuffer {
     }
     // commitMaterialChanges() 0x2b492d.
     void commitMaterial() {
-        std::uint32_t m = renderer(material.type).mask;
+        std::uint32_t m = renderer(material.type).vertexAttributeMask;
         if (material.flags & 2) {
             m |= 2;
             if (!(material.flags & 4)) m &= ~4u;
@@ -192,7 +172,7 @@ bool retailBatchMaterialMatches(RetailBatchMaterial& a, RetailBatchMaterial& b) 
     return true;
 }
 
-std::uint32_t retailBatchRendererMask(std::uint32_t type) { return renderer(type).mask; }
+std::uint32_t retailBatchRendererMask(std::uint32_t type) { return renderer(type).vertexAttributeMask; }
 bool retailBatchRendererTransparent(std::uint32_t type) { return renderer(type).transparent; }
 
 // ---------------------------------------------------------------------------
