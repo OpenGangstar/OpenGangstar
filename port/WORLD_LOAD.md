@@ -867,11 +867,12 @@ owned steps that belong to the renderer or to unported owners are the required
 
 ### Host methods that still have no owner
 
-* `mainMenuGameContinue` (`Menus::MainMenu::GameContinue`, the MainMenu +0x68
-  byte), `setScriptPlayer` (`ScriptManager::s_playerTest`) and
-  `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`: its
+* `cameraEnterPlayerMode` (`CameraManager::enterMode(0, player, 0, 0)`: its
   `RetailCameraHost` is a Player / scene binding nobody provides yet). The
-  session binds them to its frontier.
+  session binds it to its frontier. OG-151 moved `mainMenuGameContinue`
+  (`Menus::MainMenu::GameContinue`, the MainMenu +0x68 byte, now
+  `RetailMainMenuState`) and `setScriptPlayer` (`ScriptManager::s_playerTest`)
+  into the session.
 * Boundary calls without a port: `ScriptManager::loadGame` (SaveGame,
   `resetGame`: PlayerTest, WeaponManager, Shop, AchievementManager and the
   Script reset loop), `GS3DStuff::s_phonePerformanceProfile` +4 (written by the
@@ -966,7 +967,72 @@ colour, one script opcode and one EventManager group id) each fail at their line
   the bullet impact scenes are endpoints on both sides.
 * The WantedLevelManager receiver rejects events (their producers carrying the
   EvPlayer / EvNPC fields are not ported); none is raised during the load.
-* The session's `RetailControlManager` needs the Win32 `TouchScreenBase`, so
-  `retail_session.cpp` is compiled into the session test, not a library; no
-  production caller constructs the session yet (vulkan.cpp / city_view are not
-  changed).
+* The session's `RetailControlManager` needs the Win32 `TouchScreenBase`. Since OG-151,
+  `retail_session.cpp` is part of the `opengangstar_session` library, which gangstar-wch links;
+  see "Production integration (OG-151)". No production caller constructs the session yet.
+
+## Production integration (OG-151)
+
+### Done
+
+* **Win32 TouchScreenBase.** `opengangstar_session` (CMakeLists.txt) is one static library of
+  `retail_controls.cpp`, `win32_touch.cpp`, the original `input/TouchScreenBase.cpp` and
+  `retail_session.cpp`. gangstar-wch, `retail_controls_test` and `retail_session_test` link it
+  instead of each compiling its own copy. Production therefore builds `retail_session.cpp`.
+  `retail_controls.cpp` and `retail_session.cpp` keep `/fp:strict` (with `/bigobj /we4302 /we4311
+  /we4312` for the session, as its test had). The touch sources are compiled as the game
+  compiled them, so the tests now check the game's object code for them.
+* **Two of the three frontier methods have their owner in the session:**
+  * `mainMenuGameContinue` is `RetailMainMenuState::gameContinue` (`RetailSessionOwners::mainMenu`),
+    the `Menus::MainMenu` +0x68 byte. From the disassembly: `GameContinue` 0x2e738d is
+    `ldrb r0, [r0, #0x68]`. The ctor 0x2e7dd0 stores 0. `Notify` 0x2ea478 stores 1 only when
+    `GetPressedButton` is 0 (Continue), just before it starts the load. New Game (button 1)
+    leaves the byte unchanged, and nothing clears it. The session rig configures the og159 value
+    (0, New Game). The decorator writes the three landmarks that the frontier wrote before.
+  * `setScriptPlayer` is `ScriptManager::s_playerTest = GS3DStuff::playerTest`. It is a pointer
+    store from `RetailSessionOwners::playerTest`, the slot that step 9's
+    `retailWorldLoadCreatePlayer` fills, and it is visible as `RetailSessionHost::scriptPlayer()`.
+    The retail session run requires it to be the step-9 Player after step 11.
+  * Both comparisons are unchanged: `retail_session_assets` still matches all 30,950 lines and
+    the 41 tail landmarks.
+
+### Not done: precise blockers
+
+The acceptance of the production integration ("a production build reaches
+`RetailLoadingState::update() == true` over the retail data with no stubbed or throwing host
+method") cannot be met without fabricating results. The retail load reaches the following callees,
+and none of them has a native port. The test hosts make them recording endpoints or configured
+values on both sides of the comparison. In production they would need real behaviour.
+
+| Step | Host method | Original callee | What is missing |
+| ---: | --- | --- | --- |
+| 0 | `loadPerformanceProfile` | `GS3DStuff::loadPerformanceProfile` 0x2db549 (228 B: ResStream / DataStream `ReadInt` / `Skip` over `PhonePerformanceProfiles.gmap`, one virtual and one PLT call) | no decoder or profile selection. Its +4 word is `performanceProfileWord4`, which sets the step-12 fog start and end; the test uses the .bss 0 because the function is unported on both sides. |
+| 0 | `addMaterialRenderer` | `Application::GetMaterialRenderer`, `CNullDriver::addMaterialRenderer` 0x2c28cd | the Vulkan renderer has no material-renderer registry (MATERIAL_MODES.md) |
+| 5 | `RetailVehicleHost::constructAnimator` / `animatorTimeline` | `CColladaDatabase::constructAnimator` 0x298069 (`./anim_car_explode.bdae`, `Vehicle::loadExplosion`), animator vt+0x44 | the Collada animator database. All 21 retail vehicles reach it. |
+| 5 | `RetailVehicleHost::rootRecord` | the CRootSceneNode record (node - 100 + 0x28) | no native record object |
+| 5 | `RetailLevelObjectKindsHost::setupItemSceneNode` | the Item pool `setupSceneNode` (item model, `badge_glow.bdae` with CGameBillboardFactory) | no native body |
+| 9 | `RetailPlayerObjectHost::setTarget`, `initFactions` (reached by the real PlayerTest ctor) | `PlayerTest::_SetTarget` 0x301261 (248 B), `Factions::init` 0x2fbf78 (36 B) | unported |
+| 9 | `switchPlayerContext0` | `PlayerTest::switchContext`: `constructContextScene`, `bindContextAnimation`, `prepareContextScene` (material / colour / culling / `GS3DStuff::CleanNode`), `bindBodyUserData` (Box2DUserInfo) | CleanNode and the body user data are unported. The session rig runs only the timeline statements of the binding, over a fixture actor. |
+| 10 | `cleanNode` | `GS3DStuff::CleanNode` 0x2dc2cd (96 B, recursive over `getChildren`, with one virtual and one PLT call per child) | unported |
+| 11 | `RetailSessionBoundary::loadGame` | `ScriptManager::loadGame` 0x33ef25: `PlayerTest::GetPlayer`, `SaveGame` ctor / `GetDefaultFilename` / `LoadAndApply`, `ScriptManager::resetGame` 0x33ed95 (400 B: PlayerTest, WeaponManager, Shop, AchievementManager, the Script reset loop) | unported |
+| 11 | `cameraEnterPlayerMode` | `CameraManager::enterMode(0, player, 0, 0)` 0x3322bd | `RetailFollowCamera::init` reads the Player's `GetPosition` / `GetFront` (its context scene node) and `PhysicAttributes::GetHeight`, then writes `setCameraOffset`. The `RetailCameraHost` over the canonical Player needs the step-9 context scene (row above). The vehicle, FPS, touch, sound-listener and camera-shake methods are needed once the camera updates. |
+
+The production side also has missing structure, which is not fabrication but follows the
+unported calls above. The renderer keeps its own `CityStaticBatches`, sky and CityAssets district
+geometry, built directly in vulkan.cpp, instead of the step-3/4 `loadCityVisual` / `buildCity`
+and the step-7 `RetailSkyBox`. No production `RetailLevelObjectFactory` (CGameFactory /
+CCarFactory over `loadRetailActorSceneSource`) or `RetailScenePoolManager` timer exists. No
+renderer path draws a `RetailActorScene`. The ~380 world-host methods that gameplay reaches
+(`RetailVehicleHost`, `RetailNpcHost`, `RetailPlayerObjectHost`, `RetailCharacterHost`,
+`RetailLevelObjectKindsHost`, `RetailWeaponHost`, `RetailExplosionHost`, `RetailRocketObjectHost`,
+`RetailSpawnPointHost`, `RetailControlHost`, `RetailWantedHost`, `RetailCameraHost`) have no
+production implementation except city_view's `CityCameraHost`, which is written over the
+approximate playback.
+
+Consequences: vulkan.cpp does not construct the session and does not call
+`RetailLoadingState::update`. Stage 2 (the per-frame `GS3DStuff::update` order) has no loaded
+canonical objects to update. Stage 3 removes nothing: city_view's `CityDistrict::objects`
+decoding, `CitySpawnScheduler` and the approximate actor / vehicle playback stay, because no
+canonical object replaces them in production. Each row of the table is a porting task with its
+own original-execution evidence. After those tasks, the production host can bind it as WORLD_LOAD.md
+"Host bindings" specifies.

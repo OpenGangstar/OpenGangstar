@@ -18,8 +18,9 @@
 //            getPlaylist (Widgets::Volumes::s_playlist) and the SoundManager iPod bodies.
 //
 // Every other RetailWorldLoadHost method is bound to `frontier`, the host of steps 0..6, 9 and
-// 10 and of the step-11/12 callees that have no native owner (WORLD_LOAD.md "OG-159" lists
-// them). The callees inside the owned steps that are renderer or still unported are the
+// 10 and of the step-11 callee that has no native owner, CameraManager::enterMode (WORLD_LOAD.md
+// "OG-159" and "OG-151"). OG-151 owns MainMenu::GameContinue (RetailMainMenuState) and
+// ScriptManager::s_playerTest here. The callees inside the owned steps that are renderer or still unported are the
 // required RetailSessionBoundary methods. Nothing here is a default or a stub.
 
 #include "retail_audio.h"
@@ -98,6 +99,19 @@ class RetailSessionBoundary {
     virtual void attachBulletManager(RetailBulletTraceManager &) = 0; // root addChild(manager), drop
 };
 
+// OG-151: Menus::MainMenu, the MenuManager "MainMenu" state that step 11 reads through
+// MenuManager::getState("MainMenu"). Only its +0x68 byte is read (MainMenu::GameContinue 0x2e738d:
+// `ldrb r0, [r0, #0x68]`). MainMenu::MainMenu 0x2e7dd0 stores 0. MainMenu::Notify 0x2ea478 stores 1
+// when the pressed button (Widgets::MainMenu::GetPressedButton) is 0, the Continue button, and then
+// starts the load. New Game (button 1) leaves the byte unchanged, whether or not the save exists.
+// No original code clears the byte afterwards. The application menu runtime writes it when its
+// Continue entry starts the game.
+struct RetailMainMenuState {
+    bool gameContinue = false; // +0x68
+};
+
+class RetailPlayerObject;
+
 // Owners the session borrows: they outlive it.
 struct RetailSessionOwners {
     FileSystemBase &files;               // ResStream
@@ -110,6 +124,11 @@ struct RetailSessionOwners {
     RetailControlHost &controlHost;      // CControlManager's world callees
     RetailWorldLoadHost &frontier;       // every RetailWorldLoadHost method the session does not own
     RetailSessionBoundary &boundary;
+    // OG-151.
+    const RetailMainMenuState &mainMenu; // MenuManager::getState("MainMenu")
+    // GS3DStuff::playerTest: the slot the frontier's step-9 createPlayer fills
+    // (retailWorldLoadCreatePlayer, OG-158).
+    const std::shared_ptr<RetailPlayerObject> &playerTest;
 };
 
 class RetailSessionHost final : public RetailWorldLoadHost {
@@ -145,10 +164,17 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     void registerForMapTracking(RetailLevelObject &x, bool f) override { o.frontier.registerForMapTracking(x, f); }
     void addWeapon(RetailLevelObject &x) override { o.frontier.addWeapon(x); }
     void cleanNode(RetailActorScene *scene) override { o.frontier.cleanNode(scene); }
-    // Step-11/12 callees without a native owner (WORLD_LOAD.md "OG-159").
-    bool mainMenuGameContinue() override { return o.frontier.mainMenuGameContinue(); }
-    void setScriptPlayer() override { o.frontier.setScriptPlayer(); }
+    // The step-11 callee without a native owner (WORLD_LOAD.md "OG-159", "OG-151"):
+    // CameraManager::enterMode(0, player, 0, 0) needs a RetailCameraHost over the Player and its
+    // context scene, which no world-load owner provides.
     void cameraEnterPlayerMode() override { o.frontier.cameraEnterPlayerMode(); }
+
+    // ---- owned: step 11 (OG-151)
+    // MenuManager::getInstance, getState("MainMenu"), MainMenu::GameContinue 0x2e738d: the +0x68 byte.
+    bool mainMenuGameContinue() override { return o.mainMenu.gameContinue; }
+    // ScriptManager::s_playerTest = GS3DStuff::playerTest (a plain pointer store; GS3DStuff keeps
+    // the ownership).
+    void setScriptPlayer() override { scriptPlayerTest = o.playerTest.get(); }
 
     // ---- owned: step 7 / 8
     void createSkyBox(const char *texturePath) override;
@@ -192,6 +218,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::uint64_t skyBoxTexture() const { return skyBoxTextureValue; } // GS3DStuff::skyBoxTexture
     const std::optional<RetailSunGlow> &sunGlow() const { return glow; }
     bool scriptDebug() const { return debugOn; }
+    RetailPlayerObject *scriptPlayer() const { return scriptPlayerTest; } // ScriptManager::s_playerTest
     const std::optional<RetailRace> &race() const { return raceObject; }
     const RetailMission *mission() const { return missionObject.get(); }
     const RetailMissionTextState &missionText() const { return text; }
@@ -217,6 +244,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::unique_ptr<RetailControlManager> controls; // Application+0x48
     // ScriptManager (ctor 0x33cfb9 values).
     bool debugOn = true;                          // ScriptManager::debugOn (.data 1)
+    RetailPlayerObject *scriptPlayerTest = nullptr; // ScriptManager::s_playerTest (.bss)
     std::int32_t cinematic = 0;                   // +0x10
     std::int32_t unknown92 = 0;                   // +0x5c
     std::optional<RetailRace> raceObject;         // +0x44

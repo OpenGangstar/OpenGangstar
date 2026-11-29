@@ -133,10 +133,8 @@ add_executable(gangstar-wch
     menu_swf.cpp
     startup_logo.cpp
     vulkan.cpp
-    win32_touch.cpp
     ${city_shaders}
     "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp"
-    "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp"
 )
 target_compile_features(gangstar-wch PRIVATE cxx_std_17)
 target_compile_definitions(gangstar-wch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR)
@@ -1019,17 +1017,22 @@ if(BUILD_TESTING)
 endif()
 
 # OG-125 original control manager, control handlers and touch controls (CONTROLS.md).
-target_sources(gangstar-wch PRIVATE retail_controls.cpp)
+# OG-151: the Win32 TouchScreenBase (win32_touch + the original TouchScreenBase), the control
+# manager and the OG-159 session host are one library, compiled once. The game and the control /
+# session tests link it, so production builds retail_session.cpp in the same form the tests check.
+add_library(opengangstar_session STATIC retail_controls.cpp win32_touch.cpp
+    "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
+target_compile_features(opengangstar_session PUBLIC cxx_std_17)
+target_compile_definitions(opengangstar_session PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+target_include_directories(opengangstar_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
+target_link_libraries(opengangstar_session PUBLIC opengangstar_physics opengangstar_assets user32 xinput9_1_0)
+target_link_libraries(gangstar-wch PRIVATE opengangstar_session)
 if(MSVC)
     set_source_files_properties(retail_controls.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
 endif()
 if(BUILD_TESTING)
-    add_executable(retail_controls_test tests/retail_controls.cpp retail_controls.cpp win32_touch.cpp
-        "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
-    target_compile_features(retail_controls_test PRIVATE cxx_std_17)
-    target_compile_definitions(retail_controls_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_include_directories(retail_controls_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
-    target_link_libraries(retail_controls_test PRIVATE opengangstar_physics opengangstar_assets user32 xinput9_1_0)
+    add_executable(retail_controls_test tests/retail_controls.cpp)
+    target_link_libraries(retail_controls_test PRIVATE opengangstar_session)
     if(MSVC)
         target_compile_options(retail_controls_test PRIVATE /fp:strict /bigobj)
     endif()
@@ -1061,16 +1064,17 @@ endif()
 
 # OG-159 session host (GS3DStuff::load steps 7, 8 and 11..13 on their ported owners) and the
 # step-11 resource loaders (LevelObject::loadHighlights, Character::loadBloodObjects). The session
-# composes RetailControlManager, which only gangstar-wch and the control test build (it needs
-# the Win32 TouchScreenBase), so the session test compiles it the same way.
+# composes RetailControlManager (the Win32 TouchScreenBase), so it is part of opengangstar_session
+# (OG-151), which gangstar-wch links.
 target_sources(opengangstar_physics PRIVATE retail_world_resources.cpp)
+target_sources(opengangstar_session PRIVATE retail_session.cpp)
+if(MSVC)
+    set_source_files_properties(retail_session.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
 if(BUILD_TESTING)
-    add_executable(retail_session_test tests/retail_world_load.cpp retail_session.cpp retail_controls.cpp
-        win32_touch.cpp "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
-    target_compile_features(retail_session_test PRIVATE cxx_std_17)
-    target_compile_definitions(retail_session_test PRIVATE RETAIL_WORLD_LOAD_SESSION WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_include_directories(retail_session_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
-    target_link_libraries(retail_session_test PRIVATE opengangstar_physics opengangstar_assets user32 xinput9_1_0)
+    add_executable(retail_session_test tests/retail_world_load.cpp)
+    target_compile_definitions(retail_session_test PRIVATE RETAIL_WORLD_LOAD_SESSION)
+    target_link_libraries(retail_session_test PRIVATE opengangstar_session)
     if(MSVC)
         target_compile_options(retail_session_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()

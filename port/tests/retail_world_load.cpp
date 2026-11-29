@@ -1675,7 +1675,13 @@ struct Tracing final : RetailWorldLoadHost {
         c("_ZN13ScriptManager12loadMissionsEPKc");
         s.loadMissions(p);
     }
-    bool mainMenuGameContinue() override { return s.mainMenuGameContinue(); }
+    // OG-151: the session owns GameContinue; the three landmarks GS3DStuff::load makes.
+    bool mainMenuGameContinue() override {
+        c("_ZN11MenuManager11getInstanceEv");
+        c("_ZNK11MenuManager8getStateEPKc");
+        c("_ZNK5Menus8MainMenu12GameContinueEv");
+        return s.mainMenuGameContinue();
+    }
     void loadScript(const char *p, bool continuing) override {
         c("_ZN13ScriptManager10loadScriptEPKcb");
         s.loadScript(p, continuing);
@@ -1763,13 +1769,16 @@ struct SessionParts {
     RetailCameraManager camera;
     ControlHost controlHost;
     Boundary boundary;
+    // og159_world.py: MenuManager::getState("MainMenu") returns a MainMenu whose GameContinue byte
+    // is 0 (a New Game load), the ctor's value.
+    RetailMainMenuState mainMenu;
     RetailSessionHost session;
     Tracing tracing;
     SessionParts(Trace &trace, FileSystemBase &files, FileSystemBase &disk, RetailScenePoolManager &pools,
                  RetailScenePoolFactory &gameFactory, RetailCharacterGlobals &character, LoadHost &frontier)
         : audio(readRetailSoundIndex(disk), std::make_unique<NullMedia>()), boundary(trace, frontier),
           session(RetailSessionOwners{files, pools, gameFactory, character, combat, audio, camera, controlHost,
-                                      frontier, boundary}),
+                                      frontier, boundary, mainMenu, frontier.player}),
           tracing(trace, session) {
         const auto scene = loadCityScene(disk, "santa_monica.bdae");
         const auto node = std::find_if(scene.nodes.begin(), scene.nodes.end(),
@@ -2223,6 +2232,9 @@ struct Rig {
             }
         }
         if (step == 11) {
+            // OG-151: ScriptManager::s_playerTest is the step-9 Player (GS3DStuff::playerTest).
+            require(host.player && s.scriptPlayer() == host.player.get(),
+                    "ScriptManager::s_playerTest is not GS3DStuff::playerTest after step 11");
             const auto *mission = s.mission();
             const auto f = mission->fields();
             const auto &r = *s.race();

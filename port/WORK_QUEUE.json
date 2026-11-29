@@ -18,27 +18,24 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-150",
+      "assignment": "OG-166",
       "status": "IN_PROGRESS",
-      "baseline": "5108e02"
+      "baseline": "068cf2a+OG-120"
     },
     {
       "slot": 2,
-      "assignment": "OG-156",
-      "status": "IN_PROGRESS",
-      "baseline": "551c3bf"
+      "assignment": null,
+      "status": "FREE"
     },
     {
       "slot": 3,
-      "assignment": "OG-151",
-      "status": "IN_PROGRESS",
-      "baseline": "e07a6eb"
+      "assignment": null,
+      "status": "FREE"
     },
     {
       "slot": 4,
-      "assignment": "OG-162",
-      "status": "IN_PROGRESS",
-      "baseline": "3afb561"
+      "assignment": null,
+      "status": "FREE"
     }
   ],
   "unavailable_worker": null,
@@ -6107,10 +6104,20 @@
         "OG-159",
         "OG-153"
       ],
-      "blockers": [],
-      "baseline": "pending",
-      "status": "IN_PROGRESS",
-      "evidence": "port/build/reviews/OG-151/native_world_load.trace (22909 lines; 6297 objects: SpawnPoint 3133, Transformation 1529, SceneCamera 950, Checkpoint 359, NPC 118, Item 92, Path 84, Vehicle 21, Shop 11)."
+      "blockers": [
+        "OG-167",
+        "OG-168",
+        "OG-169",
+        "OG-170",
+        "OG-171",
+        "OG-172",
+        "OG-173",
+        "~380 gameplay host methods listed in WORLD_LOAD.md"
+      ],
+      "baseline": "068cf2a",
+      "status": "BLOCKED",
+      "evidence": "port/build/reviews/OG-151/native_world_load.trace (22909 lines; 6297 objects: SpawnPoint 3133, Transformation 1529, SceneCamera 950, Checkpoint 359, NPC 118, Item 92, Path 84, Vehicle 21, Shop 11).",
+      "partial_integration": "Session library opengangstar_session (retail_controls, win32_touch, TouchScreenBase, retail_session); session host mainMenuGameContinue and setScriptPlayer on native owners; WORLD_LOAD.md production blocker list. 117/117 Release+Debug, opening smoke exit 0."
     },
     {
       "id": "OG-152",
@@ -6408,6 +6415,148 @@
       "blockers": [],
       "baseline": "068cf2a+OG-120",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-165",
+      "description": "Radio (RadioManager/RadioStation) over the shared Irrlicht Randomizer seed with SpawnPoint; retail_radio over retail_audio; oracle test against the original radio/rand disassembly.",
+      "resources": [
+        "port/retail_radio.*",
+        "port/retail_randomizer.h",
+        "port/retail_audio.*",
+        "port/retail_spawn_point.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-129",
+        "OG-117"
+      ],
+      "blockers": [],
+      "baseline": "3420f26",
+      "status": "REVIEW"
+    },
+    {
+      "id": "OG-167",
+      "description": "PhonePerformanceProfiles / GS3DStuff::loadPerformanceProfile 0x2db549 (includes the fog word) for production world load.",
+      "resources": [
+        "port/retail_performance_profile.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-168",
+      "description": "Vulkan material-renderer registry per CNullDriver::addMaterialRenderer 0x2c28cd.",
+      "resources": [
+        "port/vulkan_material*.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-169",
+      "description": "CColladaDatabase::constructAnimator 0x298069 (anim_car_explode), CRootSceneNode record, Item pool setupSceneNode (badge_glow).",
+      "resources": [
+        "port/retail_collada_animator.*",
+        "port/retail_scene_pool.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-103"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-170",
+      "description": "PlayerTest::_SetTarget 0x301261, Factions::init 0x2fbf78, switchContext scene prep, GS3DStuff::CleanNode 0x2dc2cd.",
+      "resources": [
+        "port/retail_player.*",
+        "port/retail_factions.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-140",
+        "OG-158"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-171",
+      "description": "ScriptManager::loadGame 0x33ef25 / resetGame 0x33ed95.",
+      "resources": [
+        "port/retail_script_vm.*",
+        "port/retail_save.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-114",
+        "OG-127"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-172",
+      "description": "Vulkan renderer path for RetailActorScene (canonical NPC/vehicle drawing) replacing city_view actor decoding.",
+      "resources": [
+        "port/vulkan.cpp (actor draw)",
+        "port/city_view.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-151"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-173",
+      "description": "CameraManager enterMode with the Player context scene.",
+      "resources": [
+        "port/retail_camera.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-148"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-174",
+      "description": "Continue-path regression at the first van entry: CameraManager::goBehind unbound in CityPlayerCarHost; travel.stopObject takes opcode 99 before actorGetOut so the scripted exit never happens; van drive site lacks trackVehicle and mission hooks. Validate with the Continue pursuit self-test from a script-31 checkpoint made in a temp dir from Gangstar2.sav.",
+      "resources": [
+        "port/vulkan.cpp (player car/travel)",
+        "port/retail_mission.* (travel)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-162"
+      ],
+      "blockers": [],
+      "baseline": "OG-162",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [
