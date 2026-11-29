@@ -3,6 +3,8 @@
 // OG-159: the application session host. RetailSessionHost is a RetailWorldLoadHost whose
 // GS3DStuff::load steps 7, 8 and 11..13 run on the ported owners:
 //
+//   step 0   (OG-167) GS3DStuff::loadPerformanceProfile (retail_performance_profile) over the
+//            session's s_perfConfig, which the Android build never changes from its .bss 0
 //   step 7   CustomSkyBoxSceneNode (RetailSkyBox, retail_sky)
 //   step 8   the sun glow billboard (retailCreateSunGlow)
 //   step 11  ScriptManager::debugOn, loadMissions (Race, Mission, Mission::load), loadScript (the
@@ -17,7 +19,7 @@
 //            (RetailControlManager over the session's RetailEventManager), MenuManager::
 //            getPlaylist (Widgets::Volumes::s_playlist) and the SoundManager iPod bodies.
 //
-// Every other RetailWorldLoadHost method is bound to `frontier`, the host of steps 0..6, 9 and
+// Every other RetailWorldLoadHost method is bound to `frontier`, the host of the rest of steps 0..6, 9 and
 // 10 and of the step-11 callee that has no native owner, CameraManager::enterMode (WORLD_LOAD.md
 // "OG-159" and "OG-151"). OG-151 owns MainMenu::GameContinue (RetailMainMenuState) and
 // ScriptManager::s_playerTest here. The callees inside the owned steps that are renderer or still unported are the
@@ -29,6 +31,7 @@
 #include "retail_events.h"
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
+#include "retail_performance_profile.h"
 #include "retail_script_vm.h"
 #include "retail_sky.h"
 #include "retail_trail.h"
@@ -83,7 +86,6 @@ class RetailSessionBoundary {
     virtual std::int32_t playerContext() = 0;                   // PlayerTest::GetPlayer() +428
     // ---- step 12
     virtual void createTrailMesh(const RetailTrail &) = 0;             // Trail::CreateMeshSceneNode 0x348cfd
-    virtual std::int32_t performanceProfileWord4() = 0;          // GS3DStuff::s_phonePerformanceProfile +4
     virtual void applyFog(const RetailSessionFog &) = 0;         // driver->setFog (vt+0xe8)
     virtual void applyOrientation(std::int32_t orientation3D, std::int32_t ortho) = 0; // vt+0x1a4, vt+0x19c
     // ---- WantedLevelManager callees outside WantedLevelManager.cpp and the EventManager /
@@ -139,8 +141,10 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     RetailSessionHost(const RetailSessionHost &) = delete;
     RetailSessionHost &operator=(const RetailSessionHost &) = delete;
 
-    // ---- frontier (steps 0..6, 9, 10)
-    void loadPerformanceProfile(const char *path) override { o.frontier.loadPerformanceProfile(path); }
+    // ---- owned: step 0 (OG-167)
+    // GS3DStuff::loadPerformanceProfile 0x2db549 into GS3DStuff::s_phonePerformanceProfile.
+    void loadPerformanceProfile(const char *path) override { retailLoadPerformanceProfile(o.files, path, performance); }
+    // ---- frontier (the rest of steps 0..6, 9, 10)
     void addMaterialRenderer() override { o.frontier.addMaterialRenderer(); }
     void setDriverOption(std::int32_t option, bool value) override { o.frontier.setDriverOption(option, value); }
     std::uint32_t realTime() override { return o.frontier.realTime(); }
@@ -188,7 +192,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // ---- owned: step 12
     void createBulletManager() override; // new BulletTraceManager 0x2f0d1d -> GS3DStuff::s_bulletManager
     void createTrailManager() override;  // TrailMgr ctor 0x348f95, Init 0x349189
-    void setFog() override;
+    void setFog() override; // reads GS3DStuff::s_phonePerformanceProfile +4 (OG-167)
     void setOrientation() override;
     void wantedLevelManager() override { wantedInstance(); } // WantedLevelManager::getInstance
     // ---- owned: step 13
@@ -231,6 +235,8 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     const RetailTrailManager *trailManager() const { return trails.get(); }
     const RetailBulletTraceManager *bulletManager() const { return bullets.get(); }
     const std::optional<RetailSessionFog> &fog() const { return fogValue; }
+    // GS3DStuff::s_perfConfig / s_phonePerformanceProfile (OG-167).
+    const RetailPerformanceProfileState &performanceProfile() const { return performance; }
     const RetailWantedState &wanted() const { return wantedState; }
     bool wantedConstructed() const { return wantedBuilt; }
     bool drawAllNodes() const { return drawAll; }
@@ -253,6 +259,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::unique_ptr<RetailScriptExecution> scriptExecution; // +0 scripts / +4 count / +8 loaded
     RetailLevelObjectHighlights highlightTables;
     // GS3DStuff statics.
+    RetailPerformanceProfileState performance; // s_perfConfig (.bss 0), s_phonePerformanceProfile
     std::optional<RetailSkyBox> sky;
     RetailSkyTextureState skyTexture;
     std::uint64_t skyBoxTextureValue = 0;

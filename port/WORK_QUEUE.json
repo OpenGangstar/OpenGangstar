@@ -18,9 +18,8 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-167 review",
-      "status": "IN_PROGRESS",
-      "baseline": "2cf777d"
+      "assignment": null,
+      "status": "FREE"
     },
     {
       "slot": 2,
@@ -30,8 +29,9 @@
     },
     {
       "slot": 3,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-168",
+      "status": "IN_PROGRESS",
+      "baseline": "babfc07"
     },
     {
       "slot": 4,
@@ -6107,9 +6107,7 @@
         "OG-153"
       ],
       "blockers": [
-        "OG-167",
         "OG-168",
-        "OG-169",
         "OG-170",
         "OG-171",
         "OG-172",
@@ -6452,8 +6450,9 @@
       "complexity": "medium",
       "dependencies": [],
       "blockers": [],
-      "baseline": "d3ba13b",
-      "status": "IN_PROGRESS"
+      "baseline": "babfc07",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-167/ (og167_oracle.py, stack/og167_world.py, review/). 0x2db549/0x2db525/0x2dbde5 under unicorn; setPerformanceType has no caller (no bl, GOT, data, reloc or dlsym), so s_perfConfig stays 0 and record 0 (8000/18000/\"_low\") gives fog 5000..28000. Session oracle 30952 lines, digest 0x8750f8a874749a89, tail 0x1df4533a668806d7 unchanged. 122/122 Release+Debug, smoke exit 0 unchanged."
     },
     {
       "id": "OG-168",
@@ -6465,8 +6464,8 @@
       "complexity": "high",
       "dependencies": [],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "babfc07",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-169",

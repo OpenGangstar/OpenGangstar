@@ -42,7 +42,7 @@ percent, and then runs the step:
 
 | Step | Original | Native |
 | ---: | --- | --- |
-| 0 | `loadPerformanceProfile("./PhonePerformanceProfiles.gmap")`, `SceneNodeManager::setup`, `addMaterialRenderer` | host, `pools.setup()`, host |
+| 0 | `loadPerformanceProfile("./PhonePerformanceProfiles.gmap")`, `SceneNodeManager::setup`, `addMaterialRenderer` | host (OG-167 session: `retailLoadPerformanceProfile`), `pools.setup()`, host |
 | 1 | `setOption(128, true)`, `lastTime = getRealTime()`, `targetFrameRate = 100` | host; `lastTime()` |
 | 2 | `GameObjectManager::Setup` (LoadMetatypes), `LevelObject::setup`, `loadCityDesc("./cityparts.array")`, part/step = 0 | native |
 | 3 | Read the `WorldDescriptor` of the current part. Pass 0 runs `loadCityVisual`; every other pass runs `AddFromDescriptor(spawnPointsOnly=true)` (LoadSpawnPoints). Advance the part; after the last part, reset the part and advance the pass. Return 3 while part < count and pass <= 1, else 4. | host `loadCityVisual`; native LoadSpawnPoints |
@@ -660,8 +660,8 @@ original callee it stands for.
 
 **B. The callee itself is not ported.**
 
-* Step 0: `loadPerformanceProfile` (`GS3DStuff::loadPerformanceProfile`),
-  `addMaterialRenderer` (renderer).
+* Step 0: `addMaterialRenderer` (renderer). (`loadPerformanceProfile` is ported
+  since OG-167: "Performance profile (OG-167)".)
 * Step 1: `setDriverOption`, `realTime` (device timer), `setTargetFrameRate`
   (Application +88).
 * Step 6: `allocateVisibilityArrays` (the five `newPointerArray` allocations).
@@ -842,7 +842,8 @@ bindAnimation) and the pooled Vehicle setup. It also covers the NULL
 ## Session host (OG-159)
 
 `retail_session.h/.cpp` adds `RetailSessionHost`, a `RetailWorldLoadHost` that
-runs steps 7, 8 and 11..13 on the ported owners. Every other host method is
+runs steps 7, 8 and 11..13 on the ported owners. Since OG-167 it also owns step 0's
+`loadPerformanceProfile`. Every other host method is
 bound to its `frontier` host (steps 0..6, 9 and 10, including OG-158's Player
 bindings, which the session does not reimplement). The callees inside the
 owned steps that belong to the renderer or to unported owners are the required
@@ -851,6 +852,7 @@ owned steps that belong to the renderer or to unported owners are the required
 
 | Step | Original | Session owner |
 | ---: | --- | --- |
+| 0 | `GS3DStuff::loadPerformanceProfile` 0x2db549 (OG-167) | `retailLoadPerformanceProfile` over the session's `RetailPerformanceProfileState` (`s_perfConfig` 0) |
 | 7 | `setOption(16, false)`, `getTexture`, `CustomSkyBoxSceneNode` ctor 0x2f96e9, `skyBoxTexture`, `setOption(16, true)`, root `addChild`, `setRotation`, `drop` | `RetailSkyBox` (retail_sky); the scene statements are `attachSkyBox` |
 | 8 | `addBillboardSceneNode`, glow texture / type 13 / four flags, `setSize(2048)`, `normalize(sun) * 1000`, layer -1, visible, camera `addChild` | `retailCreateSunGlow`; `addSunGlowBillboard` / `attachSunGlow` |
 | 11 | `ScriptManager::debugOn = false` | the session's ScriptManager field |
@@ -860,7 +862,7 @@ owned steps that belong to the renderer or to unported owners are the required
 | 11 | `Character::loadBloodObjects` 0x2f18b5 | `retailLoadBloodObjects` (new): `b_isBloodOn`, two pools of minimum 8 into `s_bloodpuddle` / `s_bloodsplash` |
 | 12 | `new BulletTraceManager` 0x2f0d1d, root `addChild`, `drop` | `RetailBulletTraceManager`; its material and eight `./beretta_flash.bdae` impact scenes are `createBulletImpacts` |
 | 12 | `new TrailMgr` 0x348f95, `Init(4, 60, 0, 600, 25, 0.15)` | `RetailTrailManager` + OG-161's `retailLoadGs3dTrailManager`; each Trail's `CreateMeshSceneNode` is `createTrailMesh` |
-| 12 | `setFog(SColor(255, 255, 218, 160), true, w4 - 13000, w4 + 10000, 1e-5, false, false)`; `setOrientation3D(0)`, `setOrthoOrientation(0)` | `retailSessionFog(w4)` over `performanceProfileWord4()`; `applyFog`, `applyOrientation(0, 0)` |
+| 12 | `setFog(SColor(255, 255, 218, 160), true, w4 - 13000, w4 + 10000, 1e-5, false, false)`; `setOrientation3D(0)`, `setOrthoOrientation(0)` | `retailSessionFog(w4)` over the session's `s_phonePerformanceProfile` +4 (OG-167); `applyFog`, `applyOrientation(0, 0)` |
 | 12 | `WantedLevelManager::getInstance` 0x2dba05 | `RetailWantedState`; the first `getInstance` (Item::Load at step 5 in retail) runs `construct`: `attach(22, 16, 19)` on the session's `RetailEventManager` |
 | 13 | `SoundManager::allocBuffers` 0x353051 | the loop over `RetailAudio`'s classified table; a preload (`mem_`) entry would be `decodePreloadSound` (none in retail) |
 | 13 | `isInCinematic` 0x33d04d, `setTouchScreenInputs` 0x331de5, `SetDrawAll` 0x2d3c95 | ScriptManager +0x10, `RetailCameraManager::setTouchScreenInputs`, Application +0x68 |
@@ -877,8 +879,7 @@ owned steps that belong to the renderer or to unported owners are the required
   into the session.
 * Boundary calls without a port: `ScriptManager::loadGame` (SaveGame,
   `resetGame`: PlayerTest, WeaponManager, Shop, AchievementManager and the
-  Script reset loop), `GS3DStuff::s_phonePerformanceProfile` +4 (written by the
-  unported step-0 `loadPerformanceProfile`), `SoundManager::_getSoundData`, and
+  Script reset loop), `SoundManager::_getSoundData`, and
   the renderer statements (textures, scene insertion, trail mesh nodes, bullet
   impact scenes, fog, orientation) plus the WantedLevelManager's HUD / menu /
   Player / achievement callees.
@@ -973,6 +974,78 @@ colour, one script opcode and one EventManager group id) each fail at their line
   `retail_session.cpp` is part of the `opengangstar_session` library, which gangstar-wch links;
   see "Production integration (OG-151)". No production caller constructs the session yet.
 
+## Performance profile (OG-167)
+
+`retail_performance_profile.h/.cpp` ports step 0's `GS3DStuff::loadPerformanceProfile`
+0x2db549 (with `Structs::PhonePerformanceProfile::Read` 0x2db525) and the selector
+`GS3DStuff::setPerformanceType` 0x2dbde5. `RetailSessionHost` owns step 0's
+`loadPerformanceProfile` (no longer a frontier call) and keeps the GS3DStuff statics
+`s_perfConfig` (0x4b69e0) and `s_phonePerformanceProfile` (0x4b69e4) as a
+`RetailPerformanceProfileState`. Step 12's `setFog` reads its +4 word; the boundary method
+`performanceProfileWord4` is removed.
+
+Original behaviour (disassembly):
+
+* `loadPerformanceProfile(path)`: `ResStream(path, 1)`, `DataStream(stream, BigEndian)`;
+  `ReadInt` (record count, never compared); `s_perfConfig` times `Skip(ReadInt())`
+  (`DataStream::Skip` 0x34e809 is `Seek(n, current)`); `ReadInt` (the selected record's size,
+  unused); `Read`: `+0 = ReadInt`, `+4 = ReadInt`, `+8 = ReadAndAllocateString`; if the
+  suffix's first byte is 0 it is `delete[]`d and `+8 = NULL`; then `Stream::Close`,
+  `BufferStream::Close`, `~DataStream`, `~ResStream`.
+* `setPerformanceType(type)` over `./PhonePerformanceSelector.array`: `s_perfConfig = 0`; for
+  each group (`ReadInt` count) and each of its names (`ReadInt` count, `ReadAndAllocateString`),
+  `strcmp(type, name) == 0` sets `s_perfConfig` to the group index and ends the search.
+* Readers of the profile: only `GS3DStuff::load` step 12 (`+4`: fog start `w4 - 13000`, end
+  `w4 + 10000`). `getTextureNameSuffix` 0x2dad31 returns `+8` but nothing calls it; `+0` has no
+  reader.
+
+**Which profile is selected, and why the PC build uses record 0.** `setPerformanceType` is the
+only writer of `s_perfConfig` besides its .bss 0, and nothing in the Android binary reaches it:
+no `bl` targets 0x2dbde4, and no GOT or data word holds 0x2dbde5 (only the `.symtab` entry). Its
+selector file is an iOS device-model table: group 0 `iPhone1,1` and `iPod1,1iPhone1,2` (one
+16-byte name in the shipped data, so `iPhone1,2` never matches and falls back to 0), group 1
+`iPod2,1`, group 2 `iPhone2,1`. On the shipped Android device class `s_perfConfig` is therefore
+0, and step 0 reads record 0 of `PhonePerformanceProfiles.gmap` (3 records): `+0 = 8000`,
+`+4 = 18000`, suffix `"_low"` (records 1 and 2: 10000 / 20000 / `"_low"` and 10400 / 26000 /
+NULL). The step-12 fog is `5000 .. 28000`. The PC port is the Android build, so the session
+keeps `s_perfConfig` 0 and does not call `setPerformanceType`; no PC-specific selection is
+invented. `retailSetPerformanceType` is available and tested but has no caller, as in the
+original.
+
+Checked domains (the original is unchecked): a missing or empty file, a NULL path or type, and a
+record outside the file (`s_perfConfig` past the data: the original performs a short read) throw.
+A suffix with an embedded NUL throws (the native string reader); the retail data has none.
+`setFog` before step 0 throws in the session (the original would read the .bss 0); the step
+machine always runs step 0 first.
+
+Evidence:
+
+* `port/build/reviews/OG-167/og167_oracle.py` runs the original 0x2db549 and 0x2dbde5 under
+  unicorn (the OG-099 Oracle, with the real BufferStream / DataStream / Stream code and the OG-116
+  ResStream rule) and writes `tests/retail_performance_profile_original.inc`:
+  `retail_performance_profile_test` (CTest `retail_performance_profile`,
+  `retail_performance_profile_assets`) checks 5 synthetic profile rows (non-empty, empty and
+  `"\0"` suffixes, record sizes that cover trailing bytes, an unused selected-record size,
+  a count word that disagrees), 4 synthetic selector rows, the 3 retail profile rows, 8 retail
+  selector names, the checked domains, and the Android fog (5000 / 28000).
+* `port/build/reviews/OG-167/stack/og167_world.py` is a mixin `OG167` stacked as
+  `World167(OG167, World159)` over the copied, unmodified OG-159 stack: the real
+  `loadPerformanceProfile` and `Read` run at step 0 (entry landmark kept), and a `profile` line
+  records `s_perfConfig` and the three fields after step 0. Its trace (`og167_original.trace`,
+  50,890 lines) differs from `og159_original.trace` by exactly three lines: the
+  `PhonePerformanceProfiles.gmap` ResStream, the `profile perfConfig=0 8000 18000 s:5f6c6f77`
+  line, and the step-12 fog (start/end `459c4000 46dac000` instead of the .bss-0
+  `c64b2000 461c4000`).
+* The native session run matches the projection on all **30,952 lines** (digest
+  `0x8750f8a874749a89`; tail 41 landmarks unchanged, `0x1df4533a668806d7`,
+  `tests/retail_session_original.inc`), in Release and Debug. Two negative controls (the profile
+  +4 word, the fog start) each fail at their line. `retail_world_load_assets` (the test host
+  without the session) is unchanged.
+
+Limitations: the native profile has no `delete[]` accounting (the oracle's delete count is
+checked only as the NULL-suffix branch). Production still does not construct the session
+(OG-151 blockers), so the opening smoke is unchanged.
+
 ## Production integration (OG-151)
 
 ### Done
@@ -1003,12 +1076,12 @@ colour, one script opcode and one EventManager group id) each fail at their line
 The acceptance of the production integration ("a production build reaches
 `RetailLoadingState::update() == true` over the retail data with no stubbed or throwing host
 method") cannot be met without fabricating results. The retail load reaches the following callees,
-and none of them has a native port. The test hosts make them recording endpoints or configured
+and none of them has a native port. (OG-167 removed the step-0 `loadPerformanceProfile` row: "Performance
+profile (OG-167)".) The test hosts make them recording endpoints or configured
 values on both sides of the comparison. In production they would need real behaviour.
 
 | Step | Host method | Original callee | What is missing |
 | ---: | --- | --- | --- |
-| 0 | `loadPerformanceProfile` | `GS3DStuff::loadPerformanceProfile` 0x2db549 (228 B: ResStream / DataStream `ReadInt` / `Skip` over `PhonePerformanceProfiles.gmap`, one virtual and one PLT call) | no decoder or profile selection. Its +4 word is `performanceProfileWord4`, which sets the step-12 fog start and end; the test uses the .bss 0 because the function is unported on both sides. |
 | 0 | `addMaterialRenderer` | `Application::GetMaterialRenderer`, `CNullDriver::addMaterialRenderer` 0x2c28cd | the Vulkan renderer has no material-renderer registry (MATERIAL_MODES.md) |
 | 5 | `RetailVehicleHost::constructAnimator` / `animatorTimeline` | `CColladaDatabase::constructAnimator` 0x298069 (`./anim_car_explode.bdae`, `Vehicle::loadExplosion`), animator vt+0x44 | **ported (OG-169)**: `RetailVehicleSceneBindings::constructAnimator` / `animatorTimeline` over `RetailColladaAnimatorDatabase`; see "OG-169" below |
 | 5 | `RetailVehicleHost::rootRecord` | the CRootSceneNode record (node - 100 + 0x28) | **ported (OG-169)**: `RetailVehicleSceneBindings::rootRecord` (`retailRootSceneNodeRecord`); the CarFactory factory registers its composition |

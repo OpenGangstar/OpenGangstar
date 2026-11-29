@@ -1591,9 +1591,6 @@ struct Boundary final : RetailSessionBoundary {
         return frontier.player->context();
     }
     void createTrailMesh(const RetailTrail &) override { x("CreateMeshSceneNode"); }
-    // GS3DStuff::s_phonePerformanceProfile +4: loadPerformanceProfile (step 0) is unported on
-    // both sides, so the word keeps its .bss 0.
-    std::int32_t performanceProfileWord4() override { return 0; }
     void applyFog(const RetailSessionFog &f) override {
         c("driver.vt+0xe8");
         x("fog " + hex8(f.color) + " " + std::to_string(f.fogType) + " " + hex8(wordOf(f.start)) + " " +
@@ -1642,7 +1639,12 @@ struct Tracing final : RetailWorldLoadHost {
     RetailSessionHost &s;
     Tracing(Trace &t, RetailSessionHost &session) : trace(t), s(session) {}
     void c(const std::string &line) { trace.call(line); }
-    void loadPerformanceProfile(const char *p) override { s.loadPerformanceProfile(p); }
+    // OG-167: the session owns GS3DStuff::loadPerformanceProfile; its entry landmark (the call
+    // GS3DStuff::load makes), then the native body (the oracle runs the real one).
+    void loadPerformanceProfile(const char *p) override {
+        c("_ZN9GS3DStuff22loadPerformanceProfileEPKc");
+        s.loadPerformanceProfile(p);
+    }
     void addMaterialRenderer() override { s.addMaterialRenderer(); }
     void setDriverOption(std::int32_t o, bool v) override { s.setDriverOption(o, v); }
     std::uint32_t realTime() override { return s.realTime(); }
@@ -2372,6 +2374,14 @@ struct Rig {
                 trace.line(host.playerLine()); // OG-158: the real constructor's words and body
             }
 #ifdef RETAIL_WORLD_LOAD_SESSION
+            if (parts && step == 0) {
+                // OG-167: GS3DStuff::s_perfConfig and s_phonePerformanceProfile after step 0.
+                const auto &p = parts->session.performanceProfile();
+                const auto &suffix = p.profile.textureNameSuffix;
+                trace.line("profile perfConfig=" + std::to_string(p.perfConfig) + " " +
+                           std::to_string(p.profile.unknown0) + " " + std::to_string(p.profile.unknown4) + " " +
+                           (suffix ? hex(*suffix) : std::string("null")));
+            }
             if (parts && step >= 7 && step <= 13)
                 sessionLines(step);
 #endif

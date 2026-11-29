@@ -164,7 +164,11 @@ void RetailSessionHost::createTrailManager() {
 }
 
 void RetailSessionHost::setFog() {
-    fogValue = retailSessionFog(o.boundary.performanceProfileWord4());
+    // GS3DStuff::s_phonePerformanceProfile +4, written at step 0. The original reads the .bss
+    // word whether or not step 0 ran; the session's load order always runs it first (checked).
+    if (!performance.loaded)
+        throw std::logic_error("GS3DStuff::load step 12 setFog before step 0 loadPerformanceProfile.");
+    fogValue = retailSessionFog(performance.profile.unknown4);
     o.boundary.applyFog(*fogValue);
 }
 

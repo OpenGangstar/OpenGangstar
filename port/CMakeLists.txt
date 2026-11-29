@@ -1098,6 +1098,25 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-167 GS3DStuff::loadPerformanceProfile / setPerformanceType (WORLD_LOAD.md, OG-167): world-load
+# step 0 on the session host, against original ARM execution (tests/retail_performance_profile_original.inc).
+target_sources(opengangstar_physics PRIVATE retail_performance_profile.cpp)
+if(MSVC)
+    set_source_files_properties(retail_performance_profile.cpp PROPERTIES COMPILE_OPTIONS "/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_performance_profile_test tests/retail_performance_profile.cpp)
+    target_link_libraries(retail_performance_profile_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_performance_profile_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_performance_profile COMMAND retail_performance_profile_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_performance_profile_assets COMMAND retail_performance_profile_test
+                 --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-120 original side missions (SIDE_MISSIONS.md): SideMission, Taxi/Ambulance/Delivery,
 # SideMissionManager, GSSideMissionMenu and MissionConditionDriveWell.
 target_sources(opengangstar_assets PRIVATE retail_side_mission.cpp)
