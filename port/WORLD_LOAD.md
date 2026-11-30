@@ -1822,3 +1822,34 @@ K32 (OG-219) is composed by the session too: `RetailWorldWantedHost` over the se
 achievements (built last, after the K13 state that reads the loader's word) is the boundary's
 `wantedWorld` through a per-call forwarder; the session borrows only its K38 / K42 tutorial owners
 (`RetailWorldSessionOwners::wantedTutorial`).
+
+### K14 hosts (OG-210)
+
+`RetailWorldSession` also composes the K14 hosts (world_host_weapon.h, WEAPON.md "OG-210"):
+`RetailWorldWeaponHost` / `weaponHost()`, `RetailWorldWeaponManagerHost` / `weaponManagerHost()` and
+`RetailWorldPlayerWeaponHost` / `playerWeaponHost()`.
+
+* The hosts are built over `files`, the actor graph, the animator database, the CGameFactory, the
+  device clock, `levelTables`, `weaponSound` (K12) and `playerCombat` (K05). The HUD, the
+  achievements, `GS3DStuff::playerTest`, the Player's K03 targets and the session host's
+  BulletTraceManager are resolved at each call.
+* The Weapon host is fed to the canonical creators (the Weapon objects) and to the step-9
+  WeaponManager. The manager host is fed to the WeaponManager, and the Player-weapons host to the
+  K28 script game.
+* The hosts are built before the creators and released after the loader's manager and the
+  WeaponManager.
+* `RetailWorldSessionOwners` loses `weaponHost`, `weaponManagerHost` and `playerWeapons`, and gains
+  `weaponSound` (K12).
+
+New stops in `retail_world_session_assets` and `world_host_player_assets`:
+
+* `initWeaponManager` creates context 0's Fists. It then stops in the Beretta's Weapon::Load at
+  `ISceneNode::addChild 0x273479` of the muzzle flash under `flash_dummy_gun-node`. That is a nested
+  scene edge, which `RetailActorGraph` does not model.
+* `switchPlayerContext0` completes. The Fists' swapWeapon resolves and empties the Player scene's
+  childless hand nodes.
+* K28 resetGame's `PlayerTest::switchWeapon(true)` completes, through Character::switchWeapon
+  0x2f28ed on the Player (goToIdle), and so do the statements after it.
+* `world_host_weapon_assets` also shows the K01 gap. The native CGameFactory scene has no
+  `constructScene(bool)` 0x297d8d animator, so `./gun_camera.bdae`'s Weapon::Load stops at its
+  `getAnimators` blocker.

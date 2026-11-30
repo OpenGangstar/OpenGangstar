@@ -10,7 +10,7 @@
 // answers" below answers with the value the existing world-load rig (tests/retail_world_load.cpp)
 // gives. The run reports the steps that completed, the first other-cluster method reached and where
 // the load stopped. OG-239: the production parts the session composes (K03 / K09 / K11 / K13 / K22 /
-// K28 / K32) are never rig hosts; the facades forward their rows to the session (section "production rows
+// K28 / K32, and K14 since OG-210) are never rig hosts; the facades forward their rows to the session (section "production rows
 // of the facades"), and the application's CHudManager is a real RetailHud over huds.bsprite.
 #include "world_session.h"
 
@@ -172,7 +172,7 @@ struct RigCarSounds final : CarSoundCallbacks {
     void setVolume(int, int, float) override { retailWorldSessionReach("K12", "CarSoundCallbacks::setVolume"); }
 };
 // ------------------------------------------------------------------ production rows of the facades
-// OG-239: the K08 / K14 / K15 / K17 / K27 facades are other clusters' (unported), but some of their
+// OG-239: the K08 / K15 / K17 / K27 facades are other clusters' (unported), but some of their
 // methods now have a production body in the session (K03 lockExplosionTargets, K09 vehiclePhysics,
 // K11 hud, K13 achievements). The facades below forward exactly those rows, as the application's
 // facades do; no rig host answers a method that has a production implementation.
@@ -382,30 +382,16 @@ struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
     }
 };
 
-// OG-239: the K14 / K15 facade rows with a production body in the session.
-struct RigWeaponHost final : StrictWeaponHost {
-    RetailWorldSession *session = nullptr;
-    void recordWeapon(std::int32_t type, bool locked) override { // K13
-        bound(session, "RetailWeaponHost").achievements().recordWeapon(type, locked);
-    }
-    void toggleWeaponSelector(bool show) override { bound(session, "RetailWeaponHost").hud().toggleWeaponSelector(show); } // K11
-};
-struct RigWeaponManagerHost final : StrictWeaponManagerHost {
-    RetailWorldSession *session = nullptr;
-    void toggleWeaponSelector(bool show) override { // K11
-        bound(session, "RetailWeaponManagerHost").hud().toggleWeaponSelector(show);
-    }
+// OG-239: the K15 facade rows with a production body in the session. OG-210: the K14 hosts are the session's
+// production RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost; their K12
+// SoundManager::playEx is strict.
+struct StrictWeaponSound final : RetailWorldWeaponSound {
+    void playWeaponSound(std::int32_t) override { retailWorldSessionReach("K12", "RetailWorldWeaponSound::playWeaponSound"); }
 };
 struct RigExplosionHost final : StrictExplosionHost {
     RetailWorldSession *session = nullptr;
     RetailEffectObject lockTarget() override { return bound(session, "RetailExplosionHost").lockExplosionTargets().lockTarget(); } // K03
     void lockClearTarget() override { bound(session, "RetailExplosionHost").lockExplosionTargets().lockClearTarget(); }    // K03
-};
-// K28's PlayerTest::switchWeapon callees (K14 facade): its two CHudManager rows are the session's HUD.
-struct RigPlayerWeapons final : StrictPlayerWeaponHost {
-    RetailWorldSession *session = nullptr;
-    void hudSwitchWeapon() override { bound(session, "RetailPlayerWeaponHost").hud().switchWeapon(); }              // K11
-    void hudSwitchWeapon(std::int32_t id) override { bound(session, "RetailPlayerWeaponHost").hud().switchWeapon(id); } // K11
 };
 // K28's PlayerTest::Respawn 0x3049e5 (K04, unported).
 struct StrictPlayerRespawn final : RetailPlayerRespawn {
@@ -479,8 +465,7 @@ struct Hosts {
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
     RigKindsHost kinds;
-    RigWeaponHost weapon;
-    RigWeaponManagerHost weaponManager;
+    StrictWeaponSound weaponSound; // K12 (the K14 hosts are the session's, OG-210)
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
     StrictVehicleAttributes vehicleAttributes; // K45
@@ -501,15 +486,13 @@ struct Hosts {
     StrictPlayerCombatSource combat;
     StrictControlHost control;
     // K28 (OG-192, composed by the session since OG-239): its other-cluster callees.
-    RigPlayerWeapons playerWeapons; // K14
     StrictPlayerRespawn respawn;    // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
     StrictMissionHost missionHost;       // K30
     StrictWantedTutorial wantedTutorial; // K32's K38 / K42 tutorial owners
     RigMenuHost menuHost;
     void bind(RetailWorldSession &session) {
-        vehicle.session = npc.session = character.session = kinds.session = weapon.session = weaponManager.session =
-            explosion.session = playerWeapons.session = &session;
+        vehicle.session = npc.session = character.session = kinds.session = explosion.session = &session;
     }
 };
 
@@ -608,8 +591,6 @@ struct Application {
                                         hosts.npc,
                                         hosts.reloadSound,
                                         hosts.kinds,
-                                        hosts.weapon,
-                                        hosts.weaponManager,
                                         hosts.explosion,
                                         hosts.rocket,
                                         hosts.contact,
@@ -617,6 +598,7 @@ struct Application {
                                         ai,
                                         hosts.spawnSeats,
                                         hosts.vehicleAttributes,
+                                        hosts.weaponSound,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none",
                                                                     "PhysicAttributes::SetCurrentJumpShape (no actor "
@@ -627,7 +609,6 @@ struct Application {
                                         hosts.script,
                                         hosts.sound,
                                         hosts.combat,
-                                        hosts.playerWeapons,
                                         hosts.respawn,
                                         driver,
                                         hosts.missionHost,
@@ -695,11 +676,13 @@ void retail(const std::filesystem::path &directory) {
     // K17 rig's NPC::clean run AIManager::getInstance()->removeAI 0x340671 / 0x3407e5 over the
     // production K21 RetailWorldAi (OG-209). Steps 6..8 complete; step 9 builds the PlayerTest and
     // stops in WeaponManager::init 0x3312cd: Weapon::Load's AchievementManager word is the session's
-    // K13 part (OG-239), then the weapon flash scene is the strict K14 facade's.
+    // K13 part (OG-239), then the session's K14 hosts (OG-210) build the Beretta's flash and stop at the
+    // nested scene edge under flash_dummy_gun-node (loadWeaponFlash's addChild, the K14 blocker).
     // Update these expectations when it falls.
-    require(lastCompleted == 8 && loading.step() == 9 && stop == "K14 RetailWeaponHost::constructFlash",
-            "The world session stops at step 9's K14 RetailWeaponHost::constructFlash (WeaponManager::init) after "
-            "steps 0..8: " + stop);
+    require(lastCompleted == 8 && loading.step() == 9 &&
+                stop.find("ISceneNode::addChild 0x273479 on scene node 'flash_dummy_gun-node'") != std::string::npos,
+            "The world session stops at step 9's K14 nested-edge blocker (WeaponManager::init, the Beretta's "
+            "Weapon::Load) after steps 0..8: " + stop);
     require(app->ai.managerBuilt() && app->ai.manager().npcControllers().empty() &&
                 app->ai.manager().vehicleControllers().empty(),
             "K21: the spawn pool's cleans built the AIManager (getInstance) and found no controller to remove");
@@ -900,15 +883,28 @@ void retail(const std::filesystem::path &directory) {
                   << boundary.bulletImpacts()[0]->root().position()[1] << ", "
                   << boundary.bulletImpacts()[0]->root().position()[2] << ")\n";
     }
-    const auto stopsAt = [&](const char *name, const char *cluster, const char *method, auto body) {
+    // A call that stops at a production blocker (it names the unported owner) without reaching another cluster.
+    const auto blockedAt = [&](const char *name, const char *text, auto body) {
         const auto before = log.entries.size();
-        require(!direct(name, body) && log.entries.size() > before && log.entries.back().cluster == cluster &&
-                    log.entries.back().method == method && !log.entries.back().answered,
-                std::string("Step 9 ") + name + " stops at " + cluster + " " + method);
+        const auto error = rejection(body);
+        std::cout << "direct " << name << ": stops: " << error << '\n';
+        require(error.find(text) != std::string::npos && log.entries.size() == before,
+                std::string(name) + " stops at the production blocker '" + text + "': " + error);
+        return error;
     };
-    // WeaponManager::init 0x3312cd creates the context weapons: Weapon::Load's AchievementManager word goes to
-    // the session's K13 part (OG-239), then the weapon flash scene is the K14 facade's.
-    stopsAt("initWeaponManager", "K14", "RetailWeaponHost::constructFlash", [&] { f.initWeaponManager(); });
+    // WeaponManager::init 0x3312cd creates the context weapons on the session's K14 hosts (OG-210): the Fists
+    // (Weapon::unlock's AchievementManager::recordWeapon is the session's K13 part), then the Beretta's
+    // Weapon::Load: constructFlash builds ./beretta_flash.bdae (DefaultFactory, its animator) and
+    // loadWeaponFlash adds it under the gun scene's flash_dummy_gun-node, a nested scene edge the native
+    // actor graph does not model (the K14 blocker).
+    blockedAt("initWeaponManager", "ISceneNode::addChild 0x273479 on scene node 'flash_dummy_gun-node'",
+              [&] { f.initWeaponManager(); });
+    {
+        auto *manager = session->weaponManager();
+        const auto *fists = manager->hasWeaponList(0) ? manager->weapons(0)[0] : nullptr;
+        require(fists && !fists->isLocked() && fists->weaponType() == 0 && !manager->weapons(0)[1],
+                "OG-210: init made context 0's Fists (unlocked), then stopped in the Beretta's Load");
+    }
     require(direct("setWeaponManagerPlayer", [&] { f.setWeaponManagerPlayer(); }), "Step 9: WeaponManager::setPlayer");
     require(direct("followPlayerOnMinimap", [&] { f.followPlayerOnMinimap(); }) &&
                 session->minimapFollowed() == session->player().get(),
@@ -918,11 +914,28 @@ void retail(const std::filesystem::path &directory) {
     // whose WantedMeter calls go through the K02 boundary (production, OG-191) to its K32 wanted world
     // (production, OG-219, the session's since OG-239: the application RetailHud's WantedMeter +80 = 0
     // and +76 = 0). CHudManager::switchWeapon(0) is the session's K11 RetailWorldHud; its
-    // WeaponManager::swapWeapon reaches the Player scene node of the K14 facade (as K28's switchWeapon).
+    // WeaponManager::swapWeapon runs on the session's K14 hosts (OG-210).
     app->hud.wanted.timer = 1;
     app->hud.wanted.wantedLevel = 2;
-    stopsAt("switchPlayerContext0", "K14", "RetailWeaponManagerHost::characterSceneNode",
-            [&] { f.switchPlayerContext0(); });
+    // OG-210: that swapWeapon runs on the session's K14 hosts over the Player's context scene: the Fists have
+    // no scene, so setWeapon's getSceneNodeFromUID(r_h_weapon-node / l_h_weapon-node) and removeAll of the
+    // (childless) hand nodes are the whole of it, and switchContext completes.
+    {
+        const auto before = log.entries.size();
+        require(direct("switchPlayerContext0", [&] { f.switchPlayerContext0(); }),
+                "Step 9 switchPlayerContext0 completes over the production K04 / K11 / K14 hosts");
+        for (auto i = before; i < log.entries.size(); ++i) {
+            std::cout << "  switchPlayerContext0 reach " << log.entries[i].cluster << ' ' << log.entries[i].method
+                      << (log.entries[i].answered ? "" : " (strict)") << '\n';
+            require(log.entries[i].answered && log.entries[i].cluster != "K14",
+                    "switchPlayerContext0 reaches only rig answers (" + log.entries[i].method + ")");
+        }
+        auto *manager = session->weaponManager();
+        require(app->hud.weaponSelector.animation.animation == 15 && app->hud.ammo.weapon == manager->getCurrentWeapon() &&
+                    manager->getCurrentWeapon() == manager->weapons(0)[0] && !manager->getRHWeaponNode() &&
+                    !manager->getLHWeaponNode(),
+                "K14 swapWeapon(0): the Fists (setWeaponAnim 15, Ammo +0x38), no right / left hand weapon node");
+    }
     require(app->hud.wanted.timer == 0 && app->hud.wanted.wantedLevel == 0 &&
                 session->host().wanted().level() == 0,
             "K32: resetWantedLevel's WantedMeter::resetTimer / setWantedLevel(0) on the application WantedMeter");
@@ -987,13 +1000,13 @@ void retail(const std::filesystem::path &directory) {
         for (auto i = before; i < log.entries.size(); ++i)
             std::cout << "  K28 reach " << log.entries[i].cluster << ' ' << log.entries[i].method
                       << (log.entries[i].answered ? "" : " (strict)") << '\n';
-        // PlayerTest::switchWeapon(true) (retailPlayerSwitchWeapon) reaches WeaponManager::swapWeapon's
-        // Player scene node, the K14 facade's; the statements before it ran on their native owners.
-        require(!ok && last == "playerSwitchWeapon" && log.entries.size() == before + 1 &&
-                    log.entries.back().cluster == "K14" &&
-                    log.entries.back().method == "RetailWeaponManagerHost::characterSceneNode" &&
-                    player.healthField() == player.maxHealthField(),
-                "K28 resetGame: setPlayerHealth(getMaxHealth()) on the Player, then switchWeapon stops at K14");
+        // OG-210: PlayerTest::switchWeapon(true) (retailPlayerSwitchWeapon) runs on the session's K14 hosts:
+        // CHudManager::switchWeapon(0) (the Fists' swapWeapon over the Player scene's hand nodes),
+        // Character::switchWeapon 0x2f28ed on the Player (not in a combat animation: goToIdle), no
+        // target, then the Fists' Weapon::show. No other cluster is reached.
+        require(ok && last == "done" && log.entries.size() == before && player.healthField() == player.maxHealthField() &&
+                    app->hud.ammo.weapon == session->weaponManager()->weapons(0)[0],
+                "K28 resetGame: setPlayerHealth(getMaxHealth()), setCash(0), then switchWeapon(true) completes on K14");
         // The statements after switchWeapon, on their owners: PlayerTest's context armor, the seven
         // statics, WeaponManager::lockAllWeapons and AchievementManager::resetNumMissionStat (K13).
         require(direct("K28 resetGame statements after switchWeapon",
@@ -1007,7 +1020,7 @@ void retail(const std::filesystem::path &directory) {
                            k28.resetNumMissionStat();
                            k28.setFlag(RetailSaveFlag::callContactTutorial, false);
                        }) &&
-                    log.entries.size() == before + 1 && !app->failure.die && !app->failure.busted &&
+                    log.entries.size() == before && !app->failure.die && !app->failure.busted &&
                     !app->failure.missionFailed && !session->kindGlobals().tutoCallContact &&
                     !k28.flag(RetailSaveFlag::wantedTutorial) && player.contextArmor.at(0) == 0,
                 "K28 resetGame: the statics cleared on their owners, lockAllWeapons, resetNumMissionStat");

@@ -58,9 +58,12 @@
 //   K22  RetailWorldSpawnHost (OG-201)
 //   K28  RetailWorldScriptGame over RetailWorldSessionScriptGameOwners (the K02 boundary's script game)
 //   K32  RetailWorldWantedHost (OG-219) over the session's K11 / K13 parts (the K02 boundary's wanted world)
-// The facades whose other methods are unported (K08, K14, K15, K17, K23, K25, K27) forward the rows
+// OG-210: K14  RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost (every
+//        RetailWeaponHost / RetailWeaponManagerHost / RetailPlayerWeaponHost row; their K11 / K13 rows
+//        are the session's parts, K12 playSound is the borrowed RetailWorldWeaponSound)
+// The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
 // of these parts to the accessors below. The facades, the unported dependencies of these parts
-// (K05 / K06 / K07 / K12 / K14 / K20 / K21 / K30 / K38 / K45, K04 Respawn) and the application
+// (K05 / K06 / K07 / K12 / K20 / K21 / K30 / K38 / K45, K04 Respawn) and the application
 // owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
@@ -92,6 +95,7 @@
 #include "world_host_targets.h"
 #include "world_host_vehicle_physics.h"
 #include "world_host_wanted.h"
+#include "world_host_weapon.h"
 
 #include <chrono>
 #include <cstdint>
@@ -204,8 +208,6 @@ struct RetailWorldSessionOwners {
     RetailNpcHost &npcHost;                     // K17
     RetailWeaponReloadSound &reloadSound;       // Character::checkForWeaponReload's sound
     RetailLevelObjectKindsHost &kindHost;       // K27
-    RetailWeaponHost &weaponHost;               // K14 (its K11 / K13 parts: hud(), achievements())
-    RetailWeaponManagerHost &weaponManagerHost; // K14
     RetailExplosionHost &explosionHost;         // K15 (its K03 Lock rows: lockExplosionTargets())
     RetailRocketObjectHost &rocketHost;         // K16
     RetailContactHost &contactHost;             // K23 (the ContactListener's game bindings)
@@ -217,6 +219,8 @@ struct RetailWorldSessionOwners {
     RetailWorldAi &ai;
     RetailSpawnSeatVehicles &spawnSeats;             // K20: the Vehicle of the Player's seat (K09, K22)
     RetailVehicleAttributeControllers &vehicleAttributes; // K45: a Vehicle's PhysicAttributes height owner (K09)
+    // K12 (OG-210): SoundManager::playEx of Weapon.cpp's sounds (the RetailWeaponHost::playSound row).
+    RetailWorldWeaponSound &weaponSound;
     // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's
     // jump-surface branch, JUMP_PHYSICS.md). No production actor owns a RetailJumpController yet.
     RetailContactFilter::JumpShapeHandler jumpShape;
@@ -225,9 +229,9 @@ struct RetailWorldSessionOwners {
     RetailPlayerVehiclePart &playerVehicle;     // K06
     RetailPlayerScriptPart &playerScript;       // K07
     RetailPlayerSoundPart &playerSound;         // K12
-    RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (RetailWorldPlayerTargets)
-    // K28 (OG-192): ScriptManager::loadGame / resetGame's other-cluster callees.
-    RetailPlayerWeaponHost &playerWeapons;      // K14: PlayerTest::switchWeapon's callees
+    RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (K03 targets, K14 Character::ready)
+    // K28 (OG-192): ScriptManager::loadGame / resetGame's other-cluster callee. Its K14 PlayerTest::switchWeapon
+    // callees are the session's playerWeaponHost() (OG-210).
     RetailPlayerRespawn &playerRespawn;         // K04: PlayerTest::Respawn 0x3049e5
     // K02 (OG-191): the session builds its RetailWorldSessionBoundary over these.
     RetailVideoDriverState &driver;             // the video driver's textures, fog and orientation
@@ -335,6 +339,11 @@ class RetailWorldSession {
     RetailWorldScriptGame &scriptGame() { return *scriptGamePart; }
     // K32 (OG-219): WantedLevelManager's callees, the K02 boundary's wantedWorld().
     RetailWorldWantedHost &wantedHost() { return *wantedHostObject; }
+    // K14 (OG-210): Weapon.cpp / WeaponManager.cpp's callees (the canonical Weapon objects, the
+    // WeaponManager and K28's PlayerTest::switchWeapon borrow them).
+    RetailWorldWeaponHost &weaponHost() { return *weaponHostPart; }
+    RetailWorldWeaponManagerHost &weaponManagerHost() { return *weaponManagerHostPart; }
+    RetailWorldPlayerWeaponHost &playerWeaponHost() { return *playerWeaponHostPart; }
 
   private:
     struct Frontier;
@@ -383,6 +392,12 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldPlayerHud> playerHudPart;
     // OG-239: K09 (the K22 host borrows it; it reads the session host, the Player and the clock per call).
     std::unique_ptr<RetailWorldVehiclePhysics> vehiclePhysicsPart;
+    // OG-210 (K14): built before the creators that borrow the Weapon host and released after the
+    // loader's manager (whose Weapon objects call it from ~Weapon) and the WeaponManager. The scenes
+    // it holds die before the graph and the animator database above.
+    std::unique_ptr<RetailWorldWeaponHost> weaponHostPart;
+    std::unique_ptr<RetailWorldWeaponManagerHost> weaponManagerHostPart;
+    std::unique_ptr<RetailWorldPlayerWeaponHost> playerWeaponHostPart;
     std::unique_ptr<RetailCanonicalGameObjectFactory> canonicalCreators; // (6)
     // ---- step 1
     // ---- steps 3, 4, 6: the city, its build and the terrain

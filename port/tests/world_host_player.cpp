@@ -162,47 +162,10 @@ struct RigKindsHost final : StrictLevelObjectKindsHost {
     void setupItemSceneNode(RetailItem &, int, RetailActorScene &, int, void **) override {}
 };
 
-// WeaponManager::init's Weapon::Load: the AchievementManager word goes to the session's K13 part
-// (production, OG-239); the K14 scene-node calls of the weapon flashes are rig answers over opaque node
-// and timeline tokens (the switchContext checks below need the context weapons to exist; their
-// nodes are not read).
-struct RigWeaponHost final : StrictWeaponHost {
-    RetailWorldSession *session = nullptr;
-    std::deque<int> tokens;
-    void *token() {
-        tokens.push_back(0);
-        return &tokens.back();
-    }
-    void recordWeapon(std::int32_t type, bool locked) override { session->achievements().recordWeapon(type, locked); }
-    RetailWeaponNode constructFlash(const std::string &) override { return token(); }
-    RetailWeaponNode constructSecondary(const std::string &) override { return token(); }
-    RetailWeaponNode sceneNodeFromUid(RetailWeaponNode, std::string_view) override { return token(); }
-    std::optional<RetailWeaponTimeline> firstTimeline(RetailWeaponNode) override { return token(); }
-    void setMaterialFlag(RetailWeaponNode, std::uint32_t, bool) override {}
-    void addToRoot(RetailWeaponNode) override {}
-    void setVisible(RetailWeaponNode, bool) override {}
-    void addChild(RetailWeaponNode, RetailWeaponNode) override {}
-    void updateAbsolutePosition(RetailWeaponNode, bool) override {}
-    void setLoop(RetailWeaponTimeline, bool) override {}
-    void jumpToStart(RetailWeaponTimeline) override {}
-    void jumpToEnd(RetailWeaponTimeline) override {}
-    void setFlashCallback(RetailWeaponTimeline, RetailWeaponNode) override {}
-    void remove(RetailWeaponNode) override {}
-    void removeAll(RetailWeaponNode) override {}
-    void drop(RetailWeaponNode) override {}
-};
-
-// The WeaponManager's Player reads (K14 rig answers over the session's PlayerTest).
-struct RigWeaponManagerHost final : StrictWeaponManagerHost {
-    RetailWorldSession *session = nullptr;
-    RetailPlayerObject &player() { return *session->player(); }
-    std::uint32_t playerFlags240() override { return player().movementState().movementFlags; }
-    bool playerVehicle() override { return player().hasVehicleName(); }
-    std::int32_t playerContextArmor(std::int32_t context) override {
-        return player().contextArmor.at(static_cast<std::size_t>(context));
-    }
-    RetailWeaponNode playerSceneNode() override { return player().sceneNode(); }
-    RetailWeaponNode characterSceneNode(const void *) override { return player().sceneNode(); }
+// OG-210: the K14 hosts (Weapon.cpp / WeaponManager.cpp's callees) are the session's production
+// RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost; their K12 SoundManager is strict.
+struct StrictWeaponSound final : RetailWorldWeaponSound {
+    void playWeaponSound(std::int32_t) override { retailWorldSessionReach("K12", "RetailWorldWeaponSound::playWeaponSound"); }
 };
 
 // OG-219 / OG-239: the K32 wanted world (the K02 boundary's RetailWantedHost) is the session's
@@ -274,8 +237,7 @@ struct Hosts {
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
     RigKindsHost kinds;
-    RigWeaponHost weapon;
-    RigWeaponManagerHost weaponManager;
+    StrictWeaponSound weaponSound; // K12
     StrictExplosionHost explosion;
     StrictRocketObjectHost rocket;
     StrictVehicleAttributes vehicleAttributes;
@@ -293,8 +255,7 @@ struct Hosts {
     StrictPlayerSoundPart sound;
     StrictPlayerCombatSource combat;
     StrictControlHost control;
-    // K28 (the session's since OG-239): its other-cluster callees.
-    StrictPlayerWeaponHost playerWeapons; // K14
+    // K28 (the session's since OG-239): its other-cluster callee (its K14 callees are the session's, OG-210).
     StrictPlayerRespawn respawn;          // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees.
     StrictMissionHost missionHost;         // K30
@@ -381,8 +342,6 @@ struct Application {
                                         hosts.npc,
                                         hosts.reloadSound,
                                         hosts.kinds,
-                                        hosts.weapon,
-                                        hosts.weaponManager,
                                         hosts.explosion,
                                         hosts.rocket,
                                         hosts.contact,
@@ -390,6 +349,7 @@ struct Application {
                                         ai,
                                         hosts.spawnSeats,
                                         hosts.vehicleAttributes,
+                                        hosts.weaponSound,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },
@@ -398,7 +358,6 @@ struct Application {
                                         hosts.script,
                                         hosts.sound,
                                         hosts.combat,
-                                        hosts.playerWeapons,
                                         hosts.respawn,
                                         driver,
                                         hosts.missionHost,
@@ -540,9 +499,8 @@ void retail(const std::filesystem::path &directory) {
     auto *app = new Application(directory);
     auto *session = new RetailWorldSession(app->owners());
     auto &h = app->hosts;
-    h.vehicle.session = h.npc.session = h.character.session = h.kinds.session = h.weapon.session = session;
+    h.vehicle.session = h.npc.session = h.character.session = h.kinds.session = session;
     h.kinds.map = &app->hud.minimap();
-    h.weaponManager.session = session;
     std::string stop;
     try {
         for (std::int32_t updates = 0; updates < 40 && !session->update(); ++updates)
@@ -583,8 +541,9 @@ void retail(const std::filesystem::path &directory) {
             "PlayerTest ctor: new PhysicAttributes(1, 0) is the production RetailWorldPlayerPhysics");
     require(player.context() == -1 && session->playerContext() == -1, "PlayerTest ctor: context word -1");
     require(session->lock().current() != nullptr, "PlayerTest ctor: _SetTarget(0) reached Lock::getInstance");
-    // WeaponManager::init 0x3312cd stops at the K01 CColladaDatabase::constructNode blocker (the
-    // RPG's gun_rpg-node); the context weapons created before it are the ones switchWeapon(0) reads.
+    // WeaponManager::init 0x3312cd (the session's K14 hosts, OG-210) stops at the K14 nested-edge blocker of the
+    // Beretta's muzzle flash (addChild under flash_dummy_gun-node); the context-0 Fists created before it are the
+    // weapon switchWeapon(0) reads.
     try {
         f.initWeaponManager();
     } catch (const std::exception &e) {
@@ -653,8 +612,8 @@ void retail(const std::filesystem::path &directory) {
                 physics->actor().heightController().bodies(0).empty(),
             "ResetPhysicInfo: PhysicInfo::Reset of slot 0, onGround = wasOnGround = 1");
 
-    // ---- switchContext(Context1, false): the jail scene. WeaponManager::init stopped at the K01
-    // constructNode blocker before the Context1 weapon list, so CHudManager::switchWeapon(0)'s
+    // ---- switchContext(Context1, false): the jail scene. WeaponManager::init stopped at the K14
+    // nested-edge blocker before the Context1 weapon list, so CHudManager::switchWeapon(0)'s
     // getWeaponInList reaches the unbuilt list and throws there (the K04 bodies before it ran).
     hud.wanted.wantedLevel = 3; // resetWantedLevel's WantedMeter calls again
     hud.wanted.timer = 77;

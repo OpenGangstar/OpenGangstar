@@ -1392,6 +1392,26 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-210 (cluster K14, HOST_INVENTORY.md): the production RetailWeaponHost / RetailWeaponManagerHost /
+# RetailPlayerWeaponHost (world_host_weapon.h) over the native scenes, the session's Player and its parts,
+# with Character::switchWeapon 0x2f28ed / goFromCombatToIdle 0x2f27c9. world_host_weapon_test replays
+# original executions (tests/world_host_weapon_original.inc, port/build/og210/og210_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_weapon.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_weapon.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_weapon_test tests/world_host_weapon.cpp)
+    target_link_libraries(world_host_weapon_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_weapon_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_weapon COMMAND world_host_weapon_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_weapon_assets COMMAND world_host_weapon_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-190 (HOST_INVENTORY.md K04): the production Player host (world_host_player.h): RetailWorldPlayerHost,
 # the RetailPlayerObjectHost facade, and RetailWorldPlayerContext, the K04 bodies of PlayerTest(b2World*)
 # and PlayerTest::switchContext 0x301a75 over their native owners (RetailSessionHost, so the session

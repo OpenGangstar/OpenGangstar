@@ -242,8 +242,8 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             throw std::logic_error("GS3DStuff::load step 9 ran twice (the original leaks the first Player).");
         if (!s.weaponGameObjects || !s.heightTerrain)
             throw std::logic_error("PlayerTest before the manager owners (step 2) or the terrain (step 6).");
-        s.weapons = std::make_unique<RetailWeaponManager>(s.weaponAmmo, *s.weaponGameObjects, s.o.weaponHost,
-                                                          s.o.weaponManagerHost);
+        s.weapons = std::make_unique<RetailWeaponManager>(s.weaponAmmo, *s.weaponGameObjects, *s.weaponHostPart,
+                                                          *s.weaponManagerHostPart); // K14 (OG-210)
         // CHudManager reads Application +0x50 (switchWeapon); it exists before any HUD call.
         s.worldHud->bindWeaponManager(s.weapons.get());
         s.playerCharacterWorld.reset(new RetailCharacterWorld{s.worldLoader->manager()->world(), s.character,
@@ -374,10 +374,32 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     cGameFactory = std::make_unique<RetailColladaSceneFactory>(o.files, RetailColladaSceneFactory::Kind::gameFactory);
     cCarFactory = std::make_unique<RetailColladaSceneFactory>(o.files, RetailColladaSceneFactory::Kind::carFactory,
                                                               vehicleBindings.get());
+    // OG-210 (K14): Weapon.cpp / WeaponManager.cpp's callees over the session's owners. The parts built
+    // later (K11 hud, K13 achievements, the step-9 Player and its K03 targets, the step-12
+    // BulletTraceManager) are resolved at each call.
+    const RetailWorldWeaponOwners weaponOwners{
+        o.files, actorGraph, *animators, *cGameFactory, deviceTimer, levelTables, o.weaponSound, o.playerCombat,
+        [this]() -> RetailWorldHud & {
+            if (!worldHud)
+                throw std::logic_error("CHudManager (K11) call of a K14 host before the session's HUD.");
+            return *worldHud;
+        },
+        [this]() -> RetailWorldAchievements & {
+            if (!worldAchievements)
+                throw std::logic_error("AchievementManager (K13) call of a K14 host before the session's achievements.");
+            return *worldAchievements;
+        },
+        // GS3DStuff::s_bulletManager: the session host's own BulletTraceManager (non-const object).
+        [this]() { return const_cast<RetailBulletTraceManager *>(sessionHost ? sessionHost->bulletManager() : nullptr); },
+        [this]() { return playerTest.get(); },
+        [this]() -> RetailPlayerTargetHost * { return playerTargetHost.get(); }};
+    weaponHostPart = std::make_unique<RetailWorldWeaponHost>(weaponOwners);
+    weaponManagerHostPart = std::make_unique<RetailWorldWeaponManagerHost>(weaponOwners);
+    playerWeaponHostPart = std::make_unique<RetailWorldPlayerWeaponHost>(weaponOwners);
     canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
         physicsWorld.world(), o.vehicleHost, *cCarFactory, *cGameFactory,
         RetailNpcCreatorOwners{character, o.characterHost, o.random, weaponAmmo, o.reloadSound, npc, o.npcHost}, kinds,
-        o.kindHost, o.weaponHost, explosion, o.explosionHost, o.rocketHost, &materialTypeTable});
+        o.kindHost, *weaponHostPart, explosion, o.explosionHost, o.rocketHost, &materialTypeTable});
     // Lock::s_lock: the one RetailLockInstance of this world (its Lock is NULL until the first
     // getInstance 0x2fd1cd), shared by every Lock consumer (lock()).
     lockInstance = std::make_unique<RetailLockInstance>(RetailLockWorld{o.files, *animators, actorGraph, deviceTimer, levelTables});
@@ -405,7 +427,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).
     scriptGameOwners = std::make_unique<RetailWorldSessionScriptGameOwners>(*this);
     scriptGamePart = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{
-        *scriptGameOwners, o.files, &o.hud.minimap(), o.playerWeapons, o.playerRespawn, o.failureCutscenes});
+        *scriptGameOwners, o.files, &o.hud.minimap(), *playerWeaponHostPart, o.playerRespawn, o.failureCutscenes});
     wantedWorld = std::make_unique<WantedWorld>(*this);
     boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{
         o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,

@@ -474,30 +474,16 @@ struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
     }
 };
 
-// OG-239: the K14 / K15 facade rows with a production body in the session.
-struct RigWeaponHost final : StrictWeaponHost {
-    RetailWorldSession *session = nullptr;
-    void recordWeapon(std::int32_t type, bool locked) override { // K13
-        bound(session, "RetailWeaponHost").achievements().recordWeapon(type, locked);
-    }
-    void toggleWeaponSelector(bool show) override { bound(session, "RetailWeaponHost").hud().toggleWeaponSelector(show); } // K11
-};
-struct RigWeaponManagerHost final : StrictWeaponManagerHost {
-    RetailWorldSession *session = nullptr;
-    void toggleWeaponSelector(bool show) override { // K11
-        bound(session, "RetailWeaponManagerHost").hud().toggleWeaponSelector(show);
-    }
+// OG-210: the K14 hosts are the session's production RetailWorldWeaponHost / RetailWorldWeaponManagerHost /
+// RetailWorldPlayerWeaponHost; their K12 SoundManager is strict. OG-239: the K15 facade row with a production
+// body in the session.
+struct StrictWeaponSound final : RetailWorldWeaponSound {
+    void playWeaponSound(std::int32_t) override { retailWorldSessionReach("K12", "RetailWorldWeaponSound::playWeaponSound"); }
 };
 struct RigExplosionHost final : StrictExplosionHost {
     RetailWorldSession *session = nullptr;
     RetailEffectObject lockTarget() override { return bound(session, "RetailExplosionHost").lockExplosionTargets().lockTarget(); } // K03
     void lockClearTarget() override { bound(session, "RetailExplosionHost").lockExplosionTargets().lockClearTarget(); }    // K03
-};
-// K28's PlayerTest::switchWeapon callees (K14 facade): its two CHudManager rows are the session's HUD.
-struct RigPlayerWeapons final : StrictPlayerWeaponHost {
-    RetailWorldSession *session = nullptr;
-    void hudSwitchWeapon() override { bound(session, "RetailPlayerWeaponHost").hud().switchWeapon(); }              // K11
-    void hudSwitchWeapon(std::int32_t id) override { bound(session, "RetailPlayerWeaponHost").hud().switchWeapon(id); } // K11
 };
 // K28's PlayerTest::Respawn 0x3049e5 (K04, unported).
 struct StrictPlayerRespawn final : RetailPlayerRespawn {
@@ -543,8 +529,7 @@ struct Application {
     RigVehicleHost vehicle;
     StrictWeaponReloadSound reloadSound;
     RigKindsHost kinds;
-    RigWeaponHost weapon;
-    RigWeaponManagerHost weaponManager;
+    StrictWeaponSound weaponSound; // K12
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
     StrictVehicleAttributes vehicleAttributes;
@@ -562,7 +547,6 @@ struct Application {
     StrictPlayerSoundPart sound;
     StrictPlayerCombatSource combat;
     StrictControlHost control;
-    RigPlayerWeapons playerWeapons;
     StrictPlayerRespawn respawn;
     StrictMissionHost missionHost;
     StrictWantedTutorial wantedTutorial;
@@ -613,20 +597,19 @@ struct Application {
     }
     void bind(RetailWorldSession &s) {
         session = &s;
-        vehicle.session = kinds.session = weapon.session = weaponManager.session = explosion.session =
-            playerWeapons.session = &s;
+        vehicle.session = kinds.session = explosion.session = &s;
         kinds.map = &hud.minimap();
     }
     RetailWorldSessionOwners owners() {
         return RetailWorldSessionOwners{files, 480, driverOptions, targetFrameRate, audio, camera, mainMenu,
                                         materialRenderers, applicationMaterialRenderer, menu, touch, hud, inCutscene,
                                         hudControls, randomizer, random, failure, vehicle, *npcHost, *npcHost,
-                                        reloadSound, kinds, weapon, weaponManager, explosion, rocket, contact, control,
-                                        ai, spawnSeats, vehicleAttributes,
+                                        reloadSound, kinds, explosion, rocket, contact, control,
+                                        ai, spawnSeats, vehicleAttributes, weaponSound,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },
-                                        frame, vehiclePart, script, sound, combat, playerWeapons, respawn, driver,
+                                        frame, vehiclePart, script, sound, combat, respawn, driver,
                                         missionHost, wantedTutorial};
     }
 };

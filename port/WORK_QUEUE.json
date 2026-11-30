@@ -7207,8 +7207,9 @@
       ],
       "blockers": [],
       "baseline": "61f222b+OG-239",
-      "status": "REVIEW",
-      "cluster": "K14"
+      "status": "DONE",
+      "cluster": "K14",
+      "integration_note": "Integrated with 158/158 Release+Debug, smoke 0; world load now stops at ISceneNode::addChild 0x273479 flash_dummy_gun-node (OG-244). constructScene(true) tail copy addSceneAnimator to be converged by OG-235."
     },
     {
       "id": "OG-211",
@@ -7793,7 +7794,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-245",

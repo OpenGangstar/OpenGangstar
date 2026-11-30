@@ -207,3 +207,59 @@ production class supplies the rest:
 * The manager must be initialized before a sample or a load. The target's `switchContext` must
   store the Player context word that the manager's `RetailWeaponAmmo` borrows, because block 13
   resolves context -1 after block 12. Nothing is bound in vulkan.cpp yet.
+
+## OG-210: the production K14 hosts
+
+`world_host_weapon.h` binds every row of `RetailWeaponHost`, `RetailWeaponManagerHost` and
+`RetailPlayerWeaponHost` (HOST_INVENTORY.md K14). `RetailWorldSession` composes the three hosts
+(`weaponHost()`, `weaponManagerHost()`, `playerWeaponHost()`). The canonical Weapon objects (CGameFactory
+creators), the WeaponManager built at step 9 and K28's `PlayerTest::switchWeapon` borrow them.
+
+* Scene identities. A `RetailWeaponNode` is one of three things: a LevelObject +16 scene (the
+  `RetailActorScene`, whose ISceneNode is its root), a scene that `constructFlash` / `constructSecondary`
+  built, or a `RetailActorSceneNode` that `getSceneNodeFromUID` found below one of those. Each call resolves
+  the identity against the live owners: the constructions the host holds and the global root's actor edges.
+  An identity that no live owner knows throws. The host never casts an unknown pointer.
+* `constructFlash` is `CColladaDatabase::constructScene(name, true, DefaultFactory)` 0x297e45. It makes one
+  `RetailActorLoadedResource` per name and a fresh DefaultFactory scene. Then it runs `constructScene(bool)`
+  0x297d8d: `constructAnimator()` const is added to the root. `constructSecondary` is 0x297ddd: the
+  session's CGameFactory scene and the same animator. Each construction holds one reference, which `drop`
+  releases. A parentless scene dies with its last reference.
+* Timelines are the `RetailTimeline` of the animators that the host added. `jumpToEnd` jumps to the clip's
+  end: `RetailTimeline::end` is written only by `init`, which a clip-backed timeline runs only from
+  `setClip`. A raw timeline is refused.
+* Character::switchWeapon 0x2f28ed and goFromCombatToIdle 0x2f27c9 are ported here
+  (`retailCharacterSwitchWeapon` / `retailCharacterGoFromCombatToIdle`) over the Player's native
+  Character fields and calls. Character::ready 0x2f26ad goes through the K05 `RetailPlayerCombatSource`.
+* The K11 rows go to the session's `RetailWorldHud`, the K13 row to `RetailWorldAchievements`, and the K12
+  `playSound` to the borrowed `RetailWorldWeaponSound`.
+
+Precise blockers. Each one throws and names the unported owner:
+
+* A nested scene edge: `addChild` under any node other than the global root, `removeAll` of a node with
+  children, or `remove` of a node whose parent is not the root. `RetailActorGraph` models only root edges
+  (ACTOR_GRAPH.md). This is the world load's K14 stop. WeaponManager::init creates the Fists, then the
+  Beretta's `Weapon::loadWeaponFlash` adds the muzzle flash under `flash_dummy_gun-node`. Swapping in any
+  gun adds its scene under the Player's `r_h_weapon-node`.
+* `getAnimators` of a LevelObject scene root whose resource has an animator. The original 0x297ddd gives
+  the root that animator, but the native CGameFactory construction (`RetailColladaSceneFactory`, K01) does
+  not. Example: `./gun_camera.bdae`.
+* `getAnimators` of a node whose first animator the host did not add (the native list is private).
+* `Weapon::photo`'s CHudManager +0x74 (Background) byte +0x38, which `RetailHud` does not model.
+
+OG-243: the original `WeaponManager::createWeapon` 0x33172d calls only CreateGameObjectFromMetatype,
+setVisible(false) and AddGameObjectOfType. It links the Weapon into no list. `LevelObject::Load` already
+preselected the Weapon's +0x20 list (0x3171ca getObjectList, 0x3171d2 str). So
+`GameObjectManager::RemoveAndDestroy` 0x315f05 reaches that list's RemoveAndDestroy, whose Remove of a
+never-linked entity clears only +0x20, and then deletes it. `RetailWeaponObject` has the same preselection.
+`world_host_weapon_assets` destroys a created weapon through the real manager. `createWeapon` needs no
+change; a throwing NPC teardown comes from a host that does not map the NPC's `RetailWeapon` to its
+`RetailWeaponObject`.
+
+Tests: `world_host_weapon` replays original executions (`tests/world_host_weapon_original.inc`,
+`port/build/og210/og210_oracle.py`):
+
+* 2232 switchWeapon / goFromCombatToIdle rows and 42 createWeapon rows.
+* With assets: the original Weapon::Load trace of every retail weapon record, and three
+  WeaponManager::swapWeapon traces through the production host. Each trace is compared up to the
+  production blocker.
