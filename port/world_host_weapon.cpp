@@ -267,21 +267,11 @@ RetailWeaponNode RetailWorldWeaponHost::sceneNodeFromUid(RetailWeaponNode identi
 
 std::optional<RetailWeaponTimeline> RetailWorldWeaponHost::firstTimeline(RetailWeaponNode identity) {
     auto &self = node(identity, "ISceneNode::getAnimators 0x272915");
-    if (self.animatorCount() == 0) {
-        const auto found = scenes.find(identity);
-        const bool constructedHere = found != scenes.end() && !found->second.scene.expired();
-        // A LevelObject scene's root (LevelObject::Load: CColladaDatabase::constructScene(name, CGameFactory)
-        // 0x297ddd, whose constructScene(bool) 0x297d8d adds constructAnimator()'s animator to the root).
-        // The native CGameFactory construction (RetailColladaSceneFactory, K01) adds none: when the
-        // scene's resource has one, the original list is not empty.
-        const auto at = resolve(identity);
-        if (!constructedHere && at.scene && &self == &at.scene->root() &&
-            o.animators.constructAnimator(at.scene->source().model.path))
-            refuse("ISceneNode::getAnimators 0x272915 on the scene '" + at.scene->source().model.path +
-                   "': CColladaDatabase::constructScene(bool) 0x297d8d gives its root the resource's animator, which "
-                   "the native CGameFactory construction (RetailColladaSceneFactory::constructScene, K01) omits.");
-        return std::nullopt; // an empty list
-    }
+    // Weapon::Load tests the list size (Weapon.cpp `if (animators.size)`): an empty list is no timeline. Every
+    // factory construction (DefaultFactory here, CGameFactory in RetailColladaSceneFactory, OG-246) carries
+    // the constructScene(bool) 0x297d8d animator its resource has.
+    if (self.animatorCount() == 0)
+        return std::nullopt;
     // *getAnimators().begin() (RetailActorSceneNode::firstAnimator, OG-235), then getTimelineCtrl
     // (vt+0x44): the RetailColladaAnimator's timeline (retailFirstAnimatorTimeline), NULL when detached.
     auto *collada = dynamic_cast<RetailColladaAnimator *>(&self.firstAnimator());
@@ -305,16 +295,7 @@ void RetailWorldWeaponHost::jumpToStart(RetailWeaponTimeline identity) {
 
 void RetailWorldWeaponHost::jumpToEnd(RetailWeaponTimeline identity) {
     auto &t = timeline(identity, "ITimelineController::jumpTo (vt+0xc)");
-    // jumpTo(+0x14). The end word is written only by RetailTimeline::init, which a clip-backed
-    // timeline runs only from setClip (setRange keeps the clip's range): its end is the clip's end.
-    std::int32_t end;
-    try {
-        end = t.currentClipEnd();
-    } catch (const std::logic_error &) {
-        refuse("Weapon::Load jumpTo(CTimelineController +0x14): a timeline without clip backing has no native "
-               "accessor for its end word (retail_timeline.h).");
-    }
-    t.jumpTo(end);
+    t.jumpTo(t.endTime()); // jumpTo(+0x14), RetailTimeline::endTime (OG-246)
 }
 
 void RetailWorldWeaponHost::setFlashCallback(RetailWeaponTimeline identity, RetailWeaponNode flash) {
@@ -348,13 +329,11 @@ RetailWeaponNode RetailWorldWeaponHost::constructFlash(const std::string &name) 
 }
 
 RetailWeaponNode RetailWorldWeaponHost::constructSecondary(const std::string &name) {
-    auto scene = o.gameFactory.constructScene(name); // CGameFactory's createNode composition
+    // CGameFactory's createNode composition, including constructScene(bool) 0x297d8d's animator tail
+    // (RetailColladaSceneFactory::constructScene, OG-246).
+    auto scene = o.gameFactory.constructScene(name);
     if (!scene)
         refuse("CColladaDatabase::constructScene(\"" + name + "\", CGameFactory) produced no scene.");
-    // constructScene(bool) 0x297d8d's tail. The native CGameFactory construction does not run it yet
-    // (RetailColladaSceneFactory, WORLD_LOAD.md "Factory animator tail (OG-235)"), so it runs here;
-    // once CGameFactory runs it (OG-246) this call goes, or the root would carry two animators.
-    o.animators.attachSceneAnimator(*scene, name);
     return adopt(std::move(scene));
 }
 

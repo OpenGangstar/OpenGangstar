@@ -4,12 +4,11 @@
 // (tests/world_host_kinds_original.inc, port/build/reviews/OG-195/og195_oracle.py): Checkpoint::grabSceneNode's
 // animator tail, Item::animate, Item::grabSceneNode's billboard placement, MenuManager::setTutorialIds /
 // setRepairCost / getDepth, ScriptManager::getMission + Mission::failureCount, ScriptManager::message; the
-// OG-246 refusal of a CGameFactory scene's empty animator list; the strict dependencies; the Player rows
-// before step 9 (GetPlayer NULL).
+// strict dependencies; the Player rows before step 9 (GetPlayer NULL).
 // --assets: the retail Item glow models through setupItemSceneNode (the host's CGameBillboardFactory pools),
 // placeItemBillboard and showItemBillboard over real billboards; every retail checkpoint / shop model through
 // loopCheckpointAnimation over its DefaultFactory animator, and the same models from the session's CGameFactory
-// refused (OG-246). The session rows (wantedLevel, minimap, Player, Shop objects) are checked over the loaded
+// (OG-246: the same constructScene(true) animator). The session rows (wantedLevel, minimap, Player, Shop objects) are checked over the loaded
 // retail world in tests/world_session.cpp.
 #include "world_host_kinds.h"
 
@@ -175,7 +174,6 @@ struct TestSession final : RetailWorldKindsSession {
     RetailMissionTextState text;
     std::unique_ptr<RetailMission> missionObject;
     RecordingMissionHost missionHostObject;
-    std::set<const RetailActorScene *> pending;
     bool inCinematic() override { return cinematic; }
     bool scriptTutorialsArmed() override { return armed; }
     RetailMission *mission() override { return missionObject.get(); }
@@ -185,7 +183,6 @@ struct TestSession final : RetailWorldKindsSession {
     RetailWorldAchievements &achievements() override {
         throw std::logic_error("AchievementManager (K13) is not part of the unit fixture");
     }
-    bool animatorTailPending(const RetailActorScene &scene) override { return pending.count(&scene) != 0; }
 };
 
 struct TestMenuHost final : StrictMenuHost {
@@ -308,12 +305,6 @@ void checkpointRows(Rig &rig) {
         // The original's empty-list branch makes no animator call (rows: getAnimators only).
         require(count != 0 || rows(section).size() == 3, "checkpointGrab animators=0: no animator call");
     }
-    // OG-246: a CGameFactory scene (its tail not run) with an empty list is refused, not skipped.
-    auto pending = nodeScene();
-    rig.session.pending.insert(pending.get());
-    require(rejects([&] { rig.host.loopCheckpointAnimation(*pending); }),
-            "loopCheckpointAnimation refuses a CGameFactory scene's empty animator list (OG-246)");
-    rig.session.pending.clear();
     // An animator without a timeline controller: setAnimationClip dereferences +8 (NULL).
     auto detached = nodeScene();
     auto animator = clipAnimator(0);
@@ -359,11 +350,6 @@ void animateRows(Rig &rig) {
                     "Item::animate " + section + ": animator " + std::to_string(i));
         }
     }
-    auto pending = nodeScene();
-    rig.session.pending.insert(pending.get());
-    require(rejects([&] { rig.host.animateItem(*rig.item, *pending); }),
-            "animateItem refuses a CGameFactory scene's empty animator list (OG-246)");
-    rig.session.pending.clear();
     std::cout << "animateItem: Item::animate 0x2fcb9d rows checked\n";
 }
 
@@ -570,7 +556,8 @@ void assets(const std::filesystem::path &directory) {
     std::cout << placed << " retail Item glow models through setupItemSceneNode / placeItemBillboard / "
               << "showItemBillboard\n";
     // Checkpoint::grabSceneNode's animator tail over every retail checkpoint / shop model with its DefaultFactory
-    // animator (constructScene(true)'s tail), and the CGameFactory constructions refused (OG-246).
+    // animator (constructScene(true)'s tail), and the same models from the CGameFactory (OG-246: it runs the
+    // same tail, so the root carries the same animator count).
     std::size_t looped = 0, empty = 0;
     RetailColladaSceneFactory gameFactory(rig.files, rig.animators, RetailColladaSceneFactory::Kind::gameFactory);
     for (const auto &entry : std::filesystem::directory_iterator(directory)) {
@@ -590,10 +577,19 @@ void assets(const std::filesystem::path &directory) {
             ++empty;
         }
         auto built = gameFactory.constructScene("./" + name);
-        rig.session.pending.insert(built.get());
-        require(built->root().animatorCount() == 0 && rejects([&] { rig.host.loopCheckpointAnimation(*built); }),
-                name + ": the CGameFactory construction (no animator tail yet) is refused (OG-246)");
-        rig.session.pending.erase(built.get());
+        require(built->root().animatorCount() == (animator ? 1u : 0u),
+                name + ": the CGameFactory construction carries constructScene(true)'s animator (OG-246)");
+        if (animator) {
+            auto *timeline = retailFirstAnimatorTimeline(built->root());
+            require(timeline != nullptr, name + ": the CGameFactory root animator's controller");
+            timeline->setLoop(false);
+        }
+        rig.host.loopCheckpointAnimation(*built);
+        if (animator) {
+            const auto *timeline = retailFirstAnimatorTimeline(built->root());
+            require(timeline->getLoop() && timeline->currentClipIndex() == 0,
+                    name + ": CGameFactory setAnimationClip(0) and setLoop(true) on the first animator");
+        }
     }
     require(looped > 0, "retail checkpoint models with an animator");
     std::cout << looped << " retail checkpoint / shop models looped, " << empty << " without an animator\n";

@@ -13,7 +13,8 @@
 //   * WeaponManager::createWeapon of every retail weapon type through the real GameObjectManager: the
 //     Weapon::Load host calls (the constructFlash path) equal the original Weapon::Load trace of the same
 //     record and scene facts, up to the production host's next blocker (OG-244 implements the nested
-//     scene edges: the stop is the K01 getAnimators blocker of the CGameFactory gun scene);
+//     scene edges, OG-246 the CGameFactory root animator: every gun's Load completes, and the RPG stops
+//     before Load at the K01 constructNode 0x2971c9);
 //   * WeaponManager::swapWeapon over the retail Player scene (./char_pthug.bdae): the original swap trace,
 //     up to the same blocker;
 //   * the scene-identity, construction-reference, timeline and refusal contracts of each method.
@@ -703,6 +704,17 @@ void contracts(World &w) {
             "a dead identity is refused, never dereferenced");
     // getSceneNodeFromUID: the flash_dummy_gun-node of a CGameFactory weapon scene, and NULL for a missing UID.
     auto *gun = h.constructSecondary("./gun_beretta.bdae");
+    // OG-246: the CGameFactory construction ran constructScene(bool) 0x297d8d's tail itself; the host adds
+    // no second animator, and Weapon::Load's getAnimators()->first->getTimelineCtrl() is that animator's.
+    {
+        auto gunScene = h.constructedScene(gun);
+        require(gunScene && gunScene->root().animatorCount() == 1,
+                "constructSecondary: the CGameFactory scene's one constructScene(true) animator");
+        const auto gunTimeline = h.firstTimeline(gun);
+        require(gunTimeline && *gunTimeline &&
+                    h.liveTimeline(*gunTimeline) == retailFirstAnimatorTimeline(gunScene->root()),
+                "firstTimeline of the CGameFactory gun: its root animator's controller");
+    }
     auto *dummy = h.sceneNodeFromUid(gun, "flash_dummy_gun-node");
     require(h.sceneNodeFromUid(gun, "no-such-node") == nullptr, "getSceneNodeFromUID of a missing UID is NULL");
     if (dummy) {

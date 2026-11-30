@@ -1411,7 +1411,7 @@ CGameBillboardFactory all inherit `CColladaFactory::createAnimator` 0x29d395 (vt
 | `RetailColladaAnimatorDatabase::attachSceneAnimator(scene, name)` | the tail: `constructAnimator(name)` (the database's one decoded library per name, a fresh animator and timeline per call), then `root().addAnimator` when non-NULL |
 | `RetailGameBillboardFactory::constructScene` | runs the tail on the borrowed application database (`RetailGameBillboardFactory(files, animators)`) |
 | `RetailColladaSceneFactory::constructScene` (CCarFactory) | runs the tail on the session's `animatorDatabase()` before the CarFactory composition |
-| `RetailColladaSceneFactory::constructScene` (CGameFactory) | **blocker**: does not run the tail (below) |
+| `RetailColladaSceneFactory::constructScene` (CGameFactory) | runs the tail on the session's `animatorDatabase()` (OG-246, below) |
 | `RetailActorSceneNode::firstAnimator()` | `*getAnimators().begin()`: throws on an empty list (the no-size-test callers read the sentinel) |
 | `retailFirstAnimatorTimeline(node)` | its `getTimelineCtrl` (vt+0x44): the `RetailColladaAnimator`'s timeline, NULL when detached |
 
@@ -1423,25 +1423,61 @@ With the retail data (`retail_collada_scene_tail_assets`): `sfx_lock.bdae` carri
 one (`car_bmw`, `car_cop`, `car_delivery`, `car_hummer`, `car_hummer_red`, `car_lincoln`,
 `car_plymouth`, `car_plymouth_flames`, `car_taxi`) and 12 none.
 
-**CGameFactory blocker.** Eight animated CGameFactory pool resources the load reaches
-(`p_smoke_00`, `p_fire_00`, `p_explosion_00`, `p_sand_00`, `p_sand_01`, `p_blood_00`,
-`car_light_00`, `car_light_01`) carry `CColorCommonVirtual` material color tracks (properties
-21..25, SKY.md "Material color tracks") or CFloat emitter-parameter tracks (28..46, PARTICLES.md).
-The native CSceneNodeAnimator core implements only the transform and visibility classes, and
-`readCityAnimationLibrary` rejects the others ("Unsupported full animation track"). Running the
-tail there would stop the world load at step 5's `p_smoke_00` pool. Dropping the unported
-tracks would fabricate an animator. So CGameFactory constructions keep no animator until those
-classes are ported (their `forceBind` targets on the particle emitter and the material, and their
-`applyValue`). The test asserts this state for all eight resources.
+**CGameFactory (OG-246).** The CGameFactory construction runs the tail too. Eight animated pool
+resources the load reaches (`p_smoke_00`, `p_fire_00`, `p_explosion_00`, `p_sand_00`,
+`p_sand_01`, `p_blood_00`, `car_light_00`, `car_light_01`) carry the two classes OG-246 ports
+in `RetailColladaAnimator` (retail_collada_animator.h):
 
-The skip covers every CGameFactory construction, not only those eight. Other CGameFactory
-resources (LevelObject::Load 0x317216 and SceneNodeManager pools) have animations made only of
-implemented classes, and the original gives them an animator: the `checkpoint_*` models (4, 5, 10),
-the pickups (`money`, `health_crate`, `armor_vest`, `badge` and `gun_*`: 5, `gun_camera` 1 and 5),
-`blood_puddle` (10), `target_car` / `target_thug` (4, 5) and `cop_lights` (20). Natively their roots
-have no animator yet (OG-246). Code that reads that list must refuse rather than take the empty
-native list as the original's. K14 `RetailWorldWeaponHost::firstTimeline` does this, and
-`constructSecondary` runs the tail itself until CGameFactory does.
+| Class (constructAnimation 0x297495) | Properties | forceBind 0x2b3614 target | Value application |
+| --- | --- | --- | --- |
+| `CColorCommonVirtual<...CColorMaterialDiffuseApplyValueEx...>` (vtables 0x498438 whole SColor, 0x498560 alpha; red / green / blue components) | 21..25 | 0x2b3690: `IRootSceneNode::getLibraryEffect` 0x2b34a5 (root list +0x40 in insertion order, first CMaterial whose SEffect UID is the target), `CMaterial::get()` 0x2a2625: the `RetailActorMaterial::state()` | `sampleRetailColorTrack` (SColor bytes), `RetailMaterialState::setColor(color, 0)`: the current diffuse +0x54 |
+| `CFloat` (vtable 0x4996b8) | 28..32, 34..38, 40..46 | `IRootSceneNode::getParticleSystem` 0x2b31a5 (root list +0x10, getUID = SEmitter name), then the IParticleContext parameter map entry (`BirthRate` 0x2b39ec, `TargetSize`, `SizeVariation`, `Speed`, `SpeedVariation`, `DirectionVariation`, `AnimOffset`(`Variation`), `AnimLength`(`Variation`), `AnimScaleMultiplier`(`Variation`)) | `CFloat::getKeyBasedValue` 0x29225d / 0x29223d into the emitter's `RetailParticleSettings` field, which the existing `RetailParticleSystem` reads on its next update |
+
+Both take `CAnimationTrack::applyValue(int, void*, int&, bool)` 0x28da89 (vt+0x44; binary search,
+key alone at an exact / last key or without the sampler selector or with mode 1, else the clamped
+bracket) and the weighted 0x28d89d (vt+0x54) whose `applyKeyBasedValue` slots are the empty
+0x28d6a5 / 0x28d6ad. Neither lookup retains in the target's bound list. Still unported and an explicit
+throw at construction: the PSpin parameters 35..38 / 40 (no `RetailParticleSettings` storage;
+`RetailColladaAnimator` names the CFloat class 0x4996b8 and the forceBind case), the CVector3d class
+of 33 / 39, CTransparency (26) and the other material colour classes (47..61, 257..261)
+(`readCityAnimationLibrary`: "Unported constructAnimation 0x297495 track class for SChannel
+property N"). No retail resource carries them. `car_light_0x`'s alpha track copies a relocated word
+(`*(SAnimation+0x20)` is a pointer) into the colour's red / green / blue bytes: the original's are the
+load address plus 0x150, the native ones the address of the same record in the library's retained
+BRES image (`CityAnimationLibrary::image`).
+
+Every other CGameFactory resource (LevelObject::Load 0x317216 and the SceneNodeManager pools) now
+carries its animator as in the original: the `checkpoint_*` models (properties 4, 5, 10), the
+pickups (`money`, `health_crate`, `armor_vest`, `badge`, `gun_*`: 5; `gun_camera` 1 and 5),
+`blood_puddle` (10), `target_car` / `target_thug` (4, 5) and `cop_lights` (20). K14
+`RetailWorldWeaponHost::constructSecondary` no longer runs the tail itself (one animator), and
+`firstTimeline` reads the list as Weapon::Load does (an empty list is no timeline). The K08 / K09
+vehicle rows `timeline` / `jumpTimeline` / `setTimelineScale` / `setTimelineLoop` read the
+pooled `repairGlass` (p_smoke_00) / `repairLight` (p_fire_00) roots' first animator
+(VEHICLE.md).
+
+`retail_collada_scene_tail_assets` constructs all 34 CGameFactory resources (each carries one
+animator; the colour slot is the library effect's SMaterial, the CFloat slot the emitter's parameter)
+and compares the native animator with `port/build/reviews/OG-246/tools/og246_tracks.py`, which runs
+the original `constructAnimation` and `applyValue` 0x28da89 under unicorn over the eight resources
+(`tests/retail_collada_animator_tracks_original.inc`): 17 tracks, 14,394 samples (every 3 ms of the
+period, every key and its neighbours, interpolating and key-only) identical, including the shared
+scratch key.
+
+The relocated `car_light_0x` red / green / blue bytes reach no pixel, in the original or natively:
+these materials keep word0 bit 0 (vertex colour control), so the 0x298f4d / 0x299079 colour-material
+update and `RetailMaterialState::usesVertexColors` select the authored primary colour stream, and
+city.frag takes the vertex colour, not SMaterial +0x54 (city_collision's retail light check, vulkan.cpp
+"OG-132"). Their value is as nondeterministic natively as on the device (a heap address).
+
+New stop in `retail_world_session_assets` (OG-246): steps 0..8 complete. At step 9,
+`initWeaponManager` creates context 0's weapons 0..6 (the Fists and six guns, each `Weapon::Load`
+reading its CGameFactory root's animator), then stops at weapon 7 (metatype 123), whose
+`LevelObject::Load` calls `CColladaDatabase::constructNode("./gun_rpg.bdae", "gun_rpg-node",
+factory)` 0x2971c9: the construction of one SNode subtree has no native owner (K01,
+`RetailColladaSceneFactory::constructNode`). K17 `showBloodPuddle` over the retail
+`./blood_puddle.bdae` pool now completes (setLoop(false), setPosition(0, 0, -13)); a pooled scene
+without an animator reads the empty list's NULL head (`world_host_npc_assets`).
 
 Original execution: `port/build/reviews/OG-235/og235_construct_scene.py` runs 0x297ddc / 0x297d8d /
 0x297c51 under unicorn over fixture resources (animated, a NULL track, static, static images, a
@@ -1568,7 +1604,7 @@ step-4 build; city_view.cpp:3965 `world.manager.node.farValue = 9000.0f` is step
 | GSLoading | `setLoadingText` | the application `RetailMenuManager::setText(8, text, NULL)` 0x2e51fd |
 | GSLoading | `clearTouchScreen` | the application `TouchScreenBase::clear` 0x34c399 |
 | - | `RetailScenePoolTimer::getRealTime` | `RetailDeviceTimer` |
-| - | CGameFactory / CCarFactory `constructScene` | `RetailColladaSceneFactory`: one `RetailActorLoadedResource` per name, a fresh `RetailActorScene` per call; CCarFactory adds the scene's CarFactory `RetailActorDeformationPipeline`, registered with `RetailVehicleSceneBindings` (the returned reference shares the composition's ownership). OG-235: a CCarFactory construction ends with the constructScene(true) 0x297d8d animator tail, `RetailColladaAnimatorDatabase::attachSceneAnimator` over the session's database; CGameFactory does not yet (the blocker in "Factory animator tail (OG-235)") |
+| - | CGameFactory / CCarFactory `constructScene` | `RetailColladaSceneFactory`: one `RetailActorLoadedResource` per name, a fresh `RetailActorScene` per call; CCarFactory adds the scene's CarFactory `RetailActorDeformationPipeline`, registered with `RetailVehicleSceneBindings` (the returned reference shares the composition's ownership). OG-235 / OG-246: both constructions end with the constructScene(true) 0x297d8d animator tail, `RetailColladaAnimatorDatabase::attachSceneAnimator` over the session's database ("Factory animator tail (OG-235)") |
 
 The frontier's session-owned methods (steps 0, 7, 8, CleanNode, 11..13) forward to RetailSessionHost,
 which never calls them through the frontier.

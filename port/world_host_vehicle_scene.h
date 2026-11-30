@@ -25,14 +25,15 @@
 //   displayOnMinimap   retailScriptManagerDisplayOnMinimap over the application MiniMap
 //   startExplosionAnimation / removeExplosionAnimation (K09, closed here)   the vehicle's
 //                      RetailColladaAnimator and its RetailTimeline
+//   timeline (K09, closed here) / jumpTimeline / setTimelineScale / setTimelineLoop   the node's first
+//                      animator's RetailTimeline (retailFirstAnimatorTimeline; OG-246: the pooled
+//                      CGameFactory roots carry their constructScene(true) animator)
 //
 // Other clusters' callees are constructor dependencies: the K12 SoundManager (carSoundCallbacks,
 // stop, radio) and the texture-filter owner of GS3DStuff::SetMaterialFiltering 0x2dc4a9 (the ITexture
 // filter fields K04's RetailWorldPlayerContext keeps by texture name). Precise blockers (they throw,
 // naming the unported original): setMaterialType (RetailActorMaterial has no type setter, and the
-// renderer's +0x155 / +0x174 transparency cache is not modelled), jumpTimeline / setTimelineScale /
-// setTimelineLoop (no native view of a node's first animator; the session factories also omit the
-// constructScene(true) animator, see VEHICLE.md), addPooledChild (RetailActorGraph has no cross-scene
+// renderer's +0x155 / +0x174 transparency cache is not modelled), addPooledChild (RetailActorGraph has no cross-scene
 // parent edge).
 
 #include "retail_vehicle.h"
@@ -131,8 +132,10 @@ class RetailWorldVehicleScene {
     void setColor(RetailVehicle &, RetailVehicleNode, std::uint32_t argb, std::int32_t color);
     void setMaterialFiltering(RetailVehicle &, RetailVehicleNode, bool bilinear, bool trilinear);
     void resetTransform(RetailVehicle &, RetailVehicleNode);                        // vt+0xf8(true)
-    void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t time);       // blocker
-    void setTimelineScale(RetailVehicle &, RetailVehicleNode, float scale);         // blocker
+    // OG-246: the first-animator timeline rows (the pooled repairGlass / repairLight roots' animator).
+    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode); // K09 row closed here
+    void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t time);       // vt+0xc
+    void setTimelineScale(RetailVehicle &, RetailVehicleNode, float scale);         // vt+0x48
     void stopSound(std::int32_t id);                                                // stop(id, -1, 0)
     // _cleanupSounds 0x309124: the vehicle's RetailVehicleRadio::saveAndStopRadio (+196 = radioStation;
     // stopRadio) over the K12 dependency.
@@ -144,7 +147,7 @@ class RetailWorldVehicleScene {
     void destroyCarSounds(RetailVehicle &);  // ~Vehicle 0x311566: delete carSounds / carSoundParameters
     void dropExplosionAnimator(RetailVehicle &); // ~Vehicle 0x3115e6: explosionAnimator->drop()
     void setNodePosition(RetailVehicle &, RetailVehicleNode, const RetailVehiclePoint &); // vt+0xb4
-    void setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool loop);            // blocker
+    void setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool loop);            // vt+0x40
     void addPooledChild(RetailVehicle &, RetailActorSceneNode &mount, RetailActorScene &child); // blocker
 
     // ---- K09 rows closed here (OG-197 open rows that are this part's scene operations)
@@ -162,5 +165,6 @@ class RetailWorldVehicleScene {
   private:
     RetailActorSceneNode &node(RetailVehicle &, RetailVehicleNode, const char *caller);
     RetailTimeline &explosionTimeline(RetailVehicle &, const char *caller);
+    RetailTimeline &firstTimeline(RetailVehicle &, RetailVehicleNode, const char *call);
     RetailWorldVehicleSceneOwners o;
 };

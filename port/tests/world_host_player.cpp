@@ -612,8 +612,9 @@ void retail(const std::filesystem::path &directory) {
     require(player.context() == -1 && session->playerContext() == -1, "PlayerTest ctor: context word -1");
     require(session->lock().current() != nullptr, "PlayerTest ctor: _SetTarget(0) reached Lock::getInstance");
     // WeaponManager::init 0x3312cd (the session's K14 hosts, OG-210) adds the Beretta's muzzle flash under
-    // flash_dummy_gun-node (the OG-244 nested edge) and stops at the gun scene's K01 getAnimators blocker; the
-    // context-0 Fists created before it are the weapon switchWeapon(0) reads.
+    // flash_dummy_gun-node (the OG-244 nested edge), loads weapons 0..6 (OG-246: the CGameFactory roots carry
+    // their animator) and stops at the RPG's K01 constructNode 0x2971c9; the context-0 Fists are the weapon
+    // switchWeapon(0) reads.
     try {
         f.initWeaponManager();
     } catch (const std::exception &e) {

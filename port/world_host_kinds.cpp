@@ -36,11 +36,6 @@ RetailPlayerObject *RetailWorldKindsSessionBinding::player() { return session().
 
 RetailWorldAchievements &RetailWorldKindsSessionBinding::achievements() { return session().achievements(); }
 
-// The session's CGameFactory constructions skip the constructScene(true) tail (world_session.cpp, OG-246).
-bool RetailWorldKindsSessionBinding::animatorTailPending(const RetailActorScene &scene) {
-    return session().gameFactory().owner(scene) != nullptr;
-}
-
 // ---------------------------------------------------------------- PlayerTest +0x140's Shop
 // The Shop PlayerTest::Update 0x304ec9 reads through closestShop (RetailPlayerShop): Shop::getRadius
 // (Checkpoint +0x54), LevelObject vt+0x30 GetPosition and Shop::trigger 0x305e29 of one canonical Shop.
@@ -116,13 +111,8 @@ RetailMiniMap *RetailWorldKindsHost::minimap() { return &o.minimap; }
 // Checkpoint::grabSceneNode 0x2f7646..0x2f766c.
 void RetailWorldKindsHost::loopCheckpointAnimation(RetailActorScene &scene) {
     auto &root = scene.root();
-    if (!root.animatorCount()) {
-        if (o.session.animatorTailPending(scene))
-            throw std::logic_error("Checkpoint::grabSceneNode 0x2f7646: ISceneNode::getAnimators 0x272915 of a "
-                                   "CGameFactory scene whose constructScene(true) animator tail (0x297dac) has not "
-                                   "run (OG-246): its empty animator list is not the original's.");
+    if (!root.animatorCount())
         return; // 0x2f764e: an empty list skips both calls.
-    }
     // (*begin())->setAnimationClip(0) (vt+0x30, ISceneNodeAnimator::setAnimationClip 0x288219: timeline +8
     // vt+0x10 setClip(0)), then getTimelineCtrl (vt+0x44, +8)->setLoop(true) (vt+0x40). Neither checks +8.
     auto *timeline = retailFirstAnimatorTimeline(root);
@@ -226,13 +216,8 @@ void RetailWorldKindsHost::setupItemSceneNode(RetailItem &item, int, RetailActor
 // Item::animate(true, true, true) 0x2fcb9d over the Item's sceneNode (+0x10), which Item::grabSceneNode passes.
 void RetailWorldKindsHost::animateItem(RetailItem &, RetailActorScene &main) {
     auto &root = main.root();
-    if (!root.animatorCount()) {
-        if (o.session.animatorTailPending(main))
-            throw std::logic_error("Item::animate 0x2fcbac: ISceneNode::getAnimators 0x272915 of a CGameFactory scene "
-                                   "whose constructScene(true) animator tail (0x297dac) has not run (OG-246): its "
-                                   "empty animator list is not the original's.");
+    if (!root.animatorCount())
         return; // 0x2fcbb4
-    }
     auto *timeline = retailFirstAnimatorTimeline(root); // (*begin()) vt+0x44 getTimelineCtrl
     if (!timeline)
         return; // 0x2fcbc4

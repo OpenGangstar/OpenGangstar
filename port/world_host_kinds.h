@@ -59,11 +59,6 @@
 //                          (root getPosition + glow getPosition), updateAbsolutePosition(false)
 //   showItemBillboard      Item::show 0x2fc56d: the billboard's ISceneNode setVisible(true) (vt+0x50)
 //
-// OG-246 blocker: CGameFactory constructions (RetailColladaSceneFactory, world_session.h) do not yet run the
-// constructScene(true) animator tail, so a CGameFactory scene's empty animator list is not the original's.
-// loopCheckpointAnimation and animateItem refuse such a scene explicitly (RetailWorldKindsSession::
-// animatorTailPending) instead of taking the original's empty-list branch.
-//
 // The other-cluster callees are dependencies, never defaults: K20 (the Vehicle of the Player's seat),
 // K38 / K42 (setTutorialIds) and K42 (the application StateMachine's shop menus).
 
@@ -112,8 +107,6 @@ class RetailWorldKindsSession {
     virtual std::int32_t wantedLevel() = 0;          // WantedLevelManager::getInstance 0x2dba05 +8
     virtual RetailPlayerObject *player() = 0;        // PlayerTest::s_player (NULL before step 9)
     virtual RetailWorldAchievements &achievements() = 0; // AchievementManager (K13)
-    // OG-246: true for a scene whose construction has not run the constructScene(true) animator tail.
-    virtual bool animatorTailPending(const RetailActorScene &) = 0;
 };
 
 // RetailWorldKindsSession over the production RetailWorldSession, resolved per call (the session builds
@@ -129,7 +122,6 @@ class RetailWorldKindsSessionBinding final : public RetailWorldKindsSession {
     std::int32_t wantedLevel() override;
     RetailPlayerObject *player() override;
     RetailWorldAchievements &achievements() override;
-    bool animatorTailPending(const RetailActorScene &) override;
 
   private:
     std::function<RetailWorldSession &()> session;

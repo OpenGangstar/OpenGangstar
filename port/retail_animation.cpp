@@ -31,7 +31,9 @@ size_t components(CityAnimationTransform transform)
     case CityAnimationTransform::translationX:
     case CityAnimationTransform::translationY:
     case CityAnimationTransform::translationZ:
-    case CityAnimationTransform::visibility: return 1;
+    case CityAnimationTransform::visibility:
+    case CityAnimationTransform::emitterParameter: return 1; // CFloat: one float lane
+    case CityAnimationTransform::materialColor: return 0;    // byte keys live in the color track
     case CityAnimationTransform::translation:
     case CityAnimationTransform::scale: return 3;
     case CityAnimationTransform::rotation: return 4;
@@ -276,6 +278,9 @@ void applyRetailAnimationChannel(RetailAnimationPoseTransform& pose, const CityA
     case CityAnimationTransform::translationX:
     case CityAnimationTransform::translationY:
         throw std::logic_error("A clipped channel never carries a CPositionX / CPositionY track.");
+    case CityAnimationTransform::materialColor:
+    case CityAnimationTransform::emitterParameter:
+        throw std::logic_error("A clipped channel never carries a material color or CFloat emitter track.");
     }
 }
 

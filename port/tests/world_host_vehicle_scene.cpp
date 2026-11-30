@@ -241,7 +241,7 @@ struct Host final : RetailVehicleHost {
     }
     void setBodyTexture(RetailVehicle &, bool) override { unused("setBodyTexture"); }
     void resetTransform(RetailVehicle &v, RetailVehicleNode n) override { k08->resetTransform(v, n); }
-    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode) override { unused("timeline"); }
+    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &v, RetailVehicleNode n) override { return k08->timeline(v, n); }
     void jumpTimeline(RetailVehicle &v, RetailVehicleNode n, std::int32_t t) override { k08->jumpTimeline(v, n, t); }
     void setTimelineScale(RetailVehicle &v, RetailVehicleNode n, float s) override { k08->setTimelineScale(v, n, s); }
     void enableSkinning(RetailVehicle &, bool) override { unused("enableSkinning"); }
@@ -664,11 +664,24 @@ void hostPart() {
     // Blockers.
     for (const auto &blocked :
          {rejection([&] { rig.k08.setMaterialType(v, Node::scene, 25); }),
-          rejection([&] { rig.k08.jumpTimeline(v, Node::repairGlass, 0); }),
-          rejection([&] { rig.k08.setTimelineScale(v, Node::repairGlass, 1); }),
-          rejection([&] { rig.k08.setTimelineLoop(v, Node::repairGlass, false); }),
           rejection([&] { rig.k08.addPooledChild(v, root, foreign); })})
         require(!blocked.empty() && blocked.find("0x") != std::string::npos, "blockers name the original");
+    // OG-246: the first-animator timeline rows. This fixture vehicle has no smoke dummy, so no pooled
+    // repairGlass / repairLight root: the original dereferences the NULL node (the retail pooled roots'
+    // timelines are checked in retail_collada_scene_tail_assets).
+    for (const auto &refused :
+         {rejection([&] { rig.k08.timeline(v, Node::repairGlass); }),
+          rejection([&] { rig.k08.jumpTimeline(v, Node::repairGlass, 0); }),
+          rejection([&] { rig.k08.setTimelineScale(v, Node::repairLight, 1); }),
+          rejection([&] { rig.k08.setTimelineLoop(v, Node::repairGlass, false); })})
+        require(refused.find("the vehicle node is NULL") != std::string::npos, "timeline rows on an absent pooled root");
+    // The scene root's first animator is the vehicle's own constructScene(true) animator, when it has one.
+    if (v.sceneNode()->root().animatorCount()) {
+        const auto *first = retailFirstAnimatorTimeline(v.sceneNode()->root());
+        const auto t = rig.k08.timeline(v, Node::scene);
+        require(first ? t && t->start == first->startTime() && t->end == first->endTime() : !t,
+                "timeline: getTimelineCtrl's +0x10 / +0x14");
+    }
     // Sounds: stopSound(id) = SoundManager::stop(id, -1, 0); updateCarSounds = the sound feed.
     rig.sound.log = &rig.log;
     rig.k08.stopSound(119);

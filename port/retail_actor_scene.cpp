@@ -790,6 +790,7 @@ void RetailActorScene::construct() {
     throw std::runtime_error("Actor morph resources require the original morph "
                              "runtime implementation.");
   rootNode = &add(0x72656164, nullptr, model.path);
+  rootNode->rootOwner = this;
   std::size_t covered = 0;
   for (const auto &visual : model.visualScenes) {
     if (visual.firstNode != covered ||
@@ -929,6 +930,7 @@ void RetailActorScene::construct() {
   attachParticleSystems();
 }
 RetailActorScene::~RetailActorScene() {
+  liveness.reset(); // OG-246: animator material / emitter slots see the records go
   RetailActorGraph::detachOwnedRoot(*rootNode);
   // OG-244: ~ISceneNode 0x274814 starts with removeAll 0x273b4d: a nested scene added under one
   // of these nodes (ISceneNode::addChild 0x273479) loses its Parent and this edge's grab here,

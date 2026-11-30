@@ -10,6 +10,8 @@ RetailActorMaterial::RetailActorMaterial(std::shared_ptr<const RetailActorSceneS
         identity.resize(end);
 }
 
+const std::string &RetailActorMaterial::effectUid() const { return source->model.materialCatalog.at(index).effectUid; }
+
 namespace {
 bool recognized(const RetailActorSceneNode &node) {
     return node.type() == retailSceneMeshType || node.type() == retailSceneSkinnedMeshType;

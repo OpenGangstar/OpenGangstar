@@ -164,9 +164,9 @@ class RetailVideoDriverOptions {
 //     every construction ends with the animator tail on the session's DefaultFactory database
 //     (RetailColladaAnimatorDatabase::attachSceneAnimator: both factories inherit
 //     CColladaFactory::createAnimator 0x29d395): the root carries the resource's
-//     CSceneNodeAnimator when it has one, none otherwise. CCarFactory runs it; CGameFactory does
-//     not yet: its retail pool scenes need the unported color (21..25) and CFloat emitter (28..46)
-//     track classes (the blocker in world_session.cpp and WORLD_LOAD.md).
+//     CSceneNodeAnimator when it has one, none otherwise. Both factories run it (OG-246: the
+//     CGameFactory pool scenes' colour 21..25 and CFloat emitter 28..46 track classes are
+//     RetailColladaAnimator's; WORLD_LOAD.md "Factory animator tail").
 class RetailColladaSceneFactory final : public RetailLevelObjectFactory {
   public:
     enum class Kind { gameFactory, carFactory };

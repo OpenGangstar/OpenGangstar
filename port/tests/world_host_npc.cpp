@@ -21,6 +21,8 @@
 #include "retail_achievements.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
+#include "retail_collada_animator.h"
+#include "retail_timeline.h"
 #include "retail_events.h"
 #include "retail_game_object_manager.h"
 #include "retail_lock.h"
@@ -918,7 +920,7 @@ void retail(const std::filesystem::path &directory) {
     }
 
     // Character::showBloodPuddle 0x2f2cd9 (original cases: blood off hides the shadow only; blood on
-    // grabs, flags, addChild (the OG-244 nested edge), setVisible, then the K01 getAnimators blocker).
+    // grabs, flags, addChild (the OG-244 nested edge), setVisible, then the first animator's timeline).
     {
         auto &globals = session->characterGlobals();
         const bool saved = globals.bloodOn;
@@ -930,22 +932,47 @@ void retail(const std::filesystem::path &directory) {
                 "blood off: shadow->setVisible(false), as the original");
         // Blood on, on a second NPC (no puddle yet): the grab from s_bloodpuddle (here a loaded NPC
         // pool: loadBloodObjects is step 11), the three flags, the nested addChild, setVisible(true), then
-        // the getAnimators blocker.
+        // *getAnimators().begin(): the NPC resource has no animation library, so the CGameFactory root list
+        // is empty and the original reads its NULL head.
         auto &second = dynamic_cast<RetailNpc &>(manager.createGameObjectFromMetatype(npcMetatype));
         second.grabSceneNode(0, nullptr);
         globals.bloodOn = true;
         const auto savedPool = globals.bloodPuddlePool;
         globals.bloodPuddlePool = session->tables().poolId[npcMetatype];
         const auto blocked = rejection([&] { host.showBloodPuddle(second, {0, 0, 0}); });
-        require(blocked.find("getAnimators") != std::string::npos && second.bloodPuddleNode() &&
+        require(blocked.find("*getAnimators().begin()") != std::string::npos &&
+                    blocked.find("NULL dereference") != std::string::npos && second.bloodPuddleNode() &&
                     second.bloodPuddleNode() != second.sceneNode(),
-                "blood on: the grabbed puddle is recorded (+292), then getAnimators is the reported blocker: " +
+                "blood on: the grabbed puddle is recorded (+292), then the empty getAnimators list: " +
                     blocked);
         // OG-244: addChild(puddle) is the nested scene edge under the Character's root, then setVisible(true).
         auto &puddleRoot = second.bloodPuddleNode()->root();
         require(puddleRoot.parent() == &second.sceneNode()->root() && puddleRoot.edgeGrabbed() &&
                     second.sceneNode()->root().children().back() == &puddleRoot && puddleRoot.locallyVisible(),
                 "blood on: the puddle is the Character root's last child (nested edge), locally visible");
+        // OG-246: the retail puddle pool (loadBloodObjects' findOrCreatePool("./blood_puddle.bdae", 8,
+        // CGameFactory)): its root carries the resource's animator, so the timeline's setLoop(false) and
+        // setPosition(0, 0, -13) run and the shadow is hidden.
+        {
+            auto &third = dynamic_cast<RetailNpc &>(manager.createGameObjectFromMetatype(npcMetatype));
+            third.grabSceneNode(0, nullptr);
+            globals.bloodPuddlePool = session->pools().findOrCreatePool("./blood_puddle.bdae", 8, &session->gameFactory());
+            // Pre-grabbed (+292 already set: no second grab) with a looping timeline, so setLoop(false) shows.
+            auto *puddle = session->pools().grab(globals.bloodPuddlePool, nullptr, 0, nullptr);
+            require(puddle && retailFirstAnimatorTimeline(puddle->root()), "the retail puddle pool's scene has a timeline");
+            retailFirstAnimatorTimeline(puddle->root())->setLoop(true);
+            third.recordBloodPuddle(puddle);
+            third.shadowNode()->setVisible(true);
+            host.showBloodPuddle(third, {0, 0, 0});
+            auto &root = third.bloodPuddleNode()->root();
+            const auto *timeline = retailFirstAnimatorTimeline(root);
+            require(third.bloodPuddleNode() == puddle, "the recorded puddle is reused");
+            require(root.animatorCount() == 1 && timeline && !timeline->getLoop() &&
+                        root.position() == std::array<float, 3>{0, 0, -13} && root.parent() == &third.sceneNode()->root() &&
+                        root.locallyVisible() && !third.shadowNode()->visible(),
+                    "blood on (./blood_puddle.bdae): setLoop(false), setPosition(0, 0, -13), shadow hidden");
+            std::cout << "showBloodPuddle ./blood_puddle.bdae: animators " << root.animatorCount() << ", position (0, 0, -13)\n";
+        }
         globals.bloodPuddlePool = savedPool;
         globals.bloodOn = saved;
         const auto &on = strings(og194PuddleCases[2].calls);

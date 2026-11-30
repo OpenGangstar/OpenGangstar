@@ -516,22 +516,20 @@ new. The method table, with addresses, is the header comment; the facts the bodi
     `<GSWeaponShopMenu>` 0x305cd9 and `<GSCarRepairMenu>` 0x305cf9.
   * The Player rows run on `RetailPlayerObject`. Its `getVehicle` reaches the K04 Player host's K07
     `isInCinematic` part (strict in the session test).
-* **OG-246 blocker.** A CGameFactory construction does not run the `constructScene(true)` animator tail
-  yet. For such a scene (`RetailColladaSceneFactory::owner`), `loopCheckpointAnimation` and
-  `animateItem` refuse the empty animator list, naming 0x2f7646 / 0x2fcbac. They do not take the
-  original's empty-list branch. In the loaded retail world every Checkpoint / Shop `show` stops there.
-  A scene from another factory follows the original.
+* **Animator lists (OG-246).** Every factory construction, CGameFactory included, runs the
+  `constructScene(true)` animator tail, so `loopCheckpointAnimation` and `animateItem` read the
+  original's list: an empty list takes the original's empty-list branch (0x2f764e / 0x2fcbb4).
 * **Verification.**
   * world_host_kinds checks the oracle rows over synthetic scenes, the menu manager, a RetailMission,
-    the refusals and the dependencies.
+    the detached-animator refusal and the dependencies.
   * world_host_kinds_assets runs the 11 retail Item glow models through `setupItemSceneNode` (the
     host's billboard pools), `placeItemBillboard` and `showItemBillboard`. It runs every retail
-    checkpoint / shop model through `loopCheckpointAnimation` over its DefaultFactory animator, and
-    checks that their CGameFactory constructions are refused.
+    checkpoint / shop model through `loopCheckpointAnimation` over its DefaultFactory animator and over
+    its CGameFactory construction (the same animator count, setClip(0) / setLoop(true)).
   * retail_world_session_assets checks the session rows: MiniMap, WantedLevelManager, camera, the two
     glow pools, Mission, and the Player rows against the oracle. It runs `setClosestShop` and
-    `playerClosestShopIs` over the 11 retail Shops, and checks the K07 stop of `getVehicle` and the
-    OG-246 stop of a retail Shop's `show`.
+    `playerClosestShopIs` over the 11 retail Shops, and checks the K07 stop of `getVehicle` and a
+    retail Shop's `show`, which completes (its CGameFactory scene loops clip 0).
 
 
 ## Remaining boundaries

@@ -17,6 +17,8 @@ class RetailActorMaterial {
     RetailActorMaterial &operator=(const RetailActorMaterial &) = delete;
     const std::string &uid() const { return identity; }
     uint32_t sourceIndex() const { return index; }
+    // OG-246: the SEffect UID IRootSceneNode::getLibraryEffect 0x2b34a5 compares (empty: a NULL UID).
+    const std::string &effectUid() const;
     const CityMaterial &current() const { return prepared; }
     RetailMaterialState &state() { return prepared.state; }
     const RetailMaterialState &state() const { return prepared.state; }

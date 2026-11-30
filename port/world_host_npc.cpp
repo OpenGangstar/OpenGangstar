@@ -460,10 +460,9 @@ void RetailWorldNpcHost::raisePlayerEvent(std::int32_t code) {
 //   bloodPuddle->setPosition(0, 0, -13).
 // OG-244: the puddle's addChild under the Character's scene is RetailActorGraph's nested scene edge
 // (the pooled puddle moves from the global root under the Character's root, grabbed by that edge),
-// then setVisible(true). getAnimators().first then stops while the pooled scene's native CGameFactory
-// construction has no root animator (constructScene(bool) 0x297d8d's, K01; OG-246). With one, the
-// first animator's timeline (OG-235 retailFirstAnimatorTimeline) runs setLoop(false), then
-// setPosition(0, 0, -13).
+// then setVisible(true). The pooled scene's CGameFactory construction carries its resource's
+// constructScene(bool) 0x297d8d root animator (OG-246): the first animator's timeline (OG-235
+// retailFirstAnimatorTimeline) runs setLoop(false), then setPosition(0, 0, -13).
 void RetailWorldNpcHost::showBloodPuddle(RetailCharacter &character, const RetailActorHeadingPoint &) {
     auto &globals = session.characterGlobals();
     if (globals.bloodOn) {
@@ -482,11 +481,11 @@ void RetailWorldNpcHost::showBloodPuddle(RetailCharacter &character, const Retai
         // 0x2f2d1c sceneNode->addChild(bloodPuddle): the pool's scene, grabbed through its current edge.
         session.graph().addChild(character.sceneNode()->root(), session.graph().retain(puddle->root()));
         puddle->root().setVisible(true);
+        // The CGameFactory construction carries the resource's constructScene(bool) 0x297d8d animator (OG-246);
+        // a pooled scene whose resource has none leaves the list empty, and *begin() reads its NULL head.
         if (puddle->root().animatorCount() == 0)
-            throw std::logic_error("Character::showBloodPuddle getAnimators().first: the pooled puddle scene's root "
-                                   "has no animator; the native CGameFactory construction (RetailColladaSceneFactory, "
-                                   "K01) omits constructScene(bool) 0x297d8d's (an empty original list is a NULL "
-                                   "dereference).");
+            nullDereference("Character::showBloodPuddle: *getAnimators().begin() of the pooled puddle scene's empty "
+                            "animator list");
         // 0x2f2d2a..0x2f2d3e: (*getAnimators().begin())->getTimelineCtrl() (vt+0x44)->setLoop(false)
         // (vt+0x40), the first-animator timeline (retailFirstAnimatorTimeline, OG-235).
         auto *timeline = retailFirstAnimatorTimeline(puddle->root());

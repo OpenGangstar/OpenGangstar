@@ -106,8 +106,13 @@ and `poseCityParticles`) for the same inputs:
 * 74,708 particle words;
 * 65 draws, 3,004 vertices.
 
-It is still the host's job to set `settings.birthRate` (and any other animated parameter): the
-scene animator is not attached. The gravity forces of `p_sand_00`/`p_sand_01` are constructed
+OG-246: the scene's `constructScene(true)` animator (`RetailColladaAnimator`) writes the animated
+parameters. Its CFloat tracks (properties 28..32, 34..38, 40..46) bind the IParticleContext
+parameter of the root particle list's emitter (forceBind 0x2b3614: `BirthRate` 28, `TargetSize`
+29, `SizeVariation` 30, `SpeedVariation` 32, `AnimLength` 43, ...), which natively is that
+`RetailParticleSystem`'s `settings` field: there is no second particle state. Its material colour
+track writes the bound library material's diffuse (the `getRenderData` material colour). The PSpin
+parameters have no settings field and throw at construction (WORLD_LOAD.md "Factory animator tail"). The gravity forces of `p_sand_00`/`p_sand_01` are constructed
 and bound (CForceSceneNode, attach 0x2a7c31), but their application is unported, so animating
 those nodes throws.
 

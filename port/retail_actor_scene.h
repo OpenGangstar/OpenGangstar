@@ -292,6 +292,10 @@ public:
   std::array<float, 3> &
       animationScale(std::shared_ptr<RetailActorSceneAnimator>);
 
+  // OG-246: the scene whose CRootSceneNode this node is (the IRootSceneNode a CSceneNodeAnimator's
+  // forceBind 0x2b363e reaches by casting its bound node); NULL for every other node.
+  RetailActorScene *rootScene() const { return rootOwner; }
+
   // OG-231 node-kind state; each is null for every other kind.
   RetailActorParticleSystem *particleSystem() const { return particleState.get(); }
   const RetailActorForce *force() const { return forceState.get(); }
@@ -338,6 +342,7 @@ private:
   std::shared_ptr<RetailActorScene> edgeActor;
   std::shared_ptr<RetailActorSubtree> edgeSubtree;
   RetailActorSceneMesh *runtimeMesh = nullptr;
+  RetailActorScene *rootOwner = nullptr;
   std::vector<std::shared_ptr<RetailActorMaterial>> materials;
   RetailActorGraph *manager = nullptr;
   std::weak_ptr<RetailActorGraphState> managerState;
@@ -401,6 +406,10 @@ public:
   // attachParticleSystems 0x292469 walks) and light list (constructLight 0x293ec5, root+0x58).
   const std::vector<RetailActorSceneNode *> &particleSystems() const { return particleNodes; }
   const std::vector<RetailActorSceneNode *> &lights() const { return lightNodes; }
+  // OG-246: native liveness of this scene's material and particle records, expiring when the scene is
+  // destroyed. Animator slots bound to them (material colour / CFloat emitter tracks) hold it, because the
+  // original's raw SMaterial / parameter pointers are invalidated by no unbind.
+  std::weak_ptr<const void> recordLifetime() const { return liveness; }
   // Binds the CameraManager camera every CustomBillboardSceneNode of this scene reads in
   // OnAnimate; animating a visible billboard without it throws.
   void setBillboardCamera(std::function<RetailActorBillboardCamera()>);
@@ -428,6 +437,7 @@ private:
   std::shared_ptr<const RetailActorSceneSource> decoded;
   RetailActorNodeFactory factoryKind = RetailActorNodeFactory::colladaDefault;
   std::vector<RetailActorSceneNode *> particleNodes, lightNodes;
+  std::shared_ptr<const void> liveness = std::make_shared<const int>(0);
   std::function<RetailActorBillboardCamera()> billboardCamera;
   std::shared_ptr<RetailActorLoadedResource> loaded;
   std::weak_ptr<RetailActorDeformationPipeline> activeDeformation;

@@ -26,9 +26,8 @@
 //                              `true` (constructScene(bool) 0x297d8d), constructAnimator() const added
 //                              to the root (vt+0x7c)
 //     constructSecondary       CColladaDatabase::constructScene(name, CGameFactory) 0x297ddd: the
-//                              session's CGameFactory scene, then the same 0x297d8d animator tail
-//                              (RetailColladaAnimatorDatabase::attachSceneAnimator, here while the
-//                              native CGameFactory does not run it, OG-235 / OG-246)
+//                              session's CGameFactory scene, whose construction ran the 0x297d8d
+//                              animator tail (RetailColladaSceneFactory, OG-246)
 //     setMaterialFlag          GS3DStuff::SetMaterialFlag 0x2dc0ed (setRetailActorMaterialFlag)
 //     addToRoot                getRootSceneNode()->addChild (RetailActorGraph::attachActor)
 //     setPhotoTaken            CHudManager +0x74 byte +0x38: blocker below
@@ -60,13 +59,7 @@
 //     remove of an authored child): its scene's vectors own it (SCENE_GRAPH.md). Whole scenes (a
 //     construction of these hosts, or a scene an edge holds) move under any parent.
 //   * getAnimators of a node whose first animator (RetailActorSceneNode::firstAnimator) is not a
-//     RetailColladaAnimator (no native getTimelineCtrl), and jumpToEnd of a timeline without clip
-//     backing (RetailTimeline has no accessor for the +0x14 end word; a clip-backed timeline's end is
-//     its clip's end).
-//   * getAnimators of a LevelObject scene root whose resource has an animator: the original
-//     CColladaDatabase::constructScene(name, CGameFactory) 0x297ddd adds it (constructScene(bool)
-//     0x297d8d); the native CGameFactory construction (RetailColladaSceneFactory, K01) does not, so
-//     the empty native list is not the original's.
+//     RetailColladaAnimator (no native getTimelineCtrl).
 //   * Weapon::photo's CHudManager +0x74 (Background) byte +0x38: RetailHud does not model it.
 
 #include "retail_character.h"

@@ -241,6 +241,7 @@ struct RigVehicleHost final : StrictVehicleHost {
         k08().setMaterialFiltering(v, n, b, t);
     }
     void resetTransform(RetailVehicle &v, RetailVehicleNode n) override { k08().resetTransform(v, n); }
+    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &v, RetailVehicleNode n) override { return k08().timeline(v, n); }
     void jumpTimeline(RetailVehicle &v, RetailVehicleNode n, std::int32_t t) override { k08().jumpTimeline(v, n, t); }
     void setTimelineScale(RetailVehicle &v, RetailVehicleNode n, float s) override { k08().setTimelineScale(v, n, s); }
     void startExplosionAnimation(RetailVehicle &v) override { k08().startExplosionAnimation(v); }
@@ -755,14 +756,16 @@ void retail(const std::filesystem::path &directory) {
     // production K21 RetailWorldAi (OG-209). Steps 6..8 complete; step 9 builds the PlayerTest and
     // stops in WeaponManager::init 0x3312cd: Weapon::Load's AchievementManager word is the session's
     // K13 part (OG-239), then the session's K14 hosts (OG-210) build the Beretta's flash and add it
-    // under flash_dummy_gun-node (loadWeaponFlash's addChild: the OG-244 nested scene edge). Load then
-    // stops at the gun scene's getAnimators: the native CGameFactory construction (K01) omits the
-    // constructScene(bool) 0x297d8d root animator. Update these expectations when it falls.
+    // under flash_dummy_gun-node (loadWeaponFlash's addChild: the OG-244 nested scene edge). Since OG-246
+    // the CGameFactory construction (K01) carries the constructScene(bool) 0x297d8d root animator, so the
+    // gun scenes' getAnimators pass; init then stops at the RPG's LevelObject::Load, whose
+    // CColladaDatabase::constructNode 0x2971c9 (one SNode subtree) has no native K01 owner. Update these
+    // expectations when it falls.
     require(lastCompleted == 8 && loading.step() == 9 &&
-                stop.find("ISceneNode::getAnimators 0x272915 on the scene './gun_beretta.bdae'") != std::string::npos &&
-                stop.find("K01") != std::string::npos,
-            "The world session stops at step 9's K01 getAnimators blocker (WeaponManager::init, the Beretta's "
-            "Weapon::Load) after steps 0..8: " + stop);
+                stop.find("CColladaDatabase::constructNode(\"./gun_rpg.bdae\", \"gun_rpg-node\", factory) 0x2971c9: "
+                          "the construction of one SNode subtree has no native owner") != std::string::npos,
+            "The world session stops at step 9's K01 constructNode blocker (WeaponManager::init, the RPG's "
+            "LevelObject::Load) after steps 0..8: " + stop);
     require(app->ai.managerBuilt() && app->ai.manager().npcControllers().empty() &&
                 app->ai.manager().vehicleControllers().empty(),
             "K21: the spawn pool's cleans built the AIManager (getInstance) and found no controller to remove");
@@ -960,15 +963,24 @@ void retail(const std::filesystem::path &directory) {
     // (Weapon::unlock's AchievementManager::recordWeapon is the session's K13 part), then the Beretta's
     // Weapon::Load: constructFlash builds ./beretta_flash.bdae (DefaultFactory, its animator) and
     // loadWeaponFlash adds it under the gun scene's flash_dummy_gun-node (the OG-244 nested scene edge);
-    // the gun scene's own getAnimators then stops (K01: the CGameFactory construction omits the
-    // constructScene(bool) 0x297d8d root animator).
-    blockedAt("initWeaponManager", "ISceneNode::getAnimators 0x272915 on the scene './gun_beretta.bdae'",
+    // the gun scenes' getAnimators read the CGameFactory root animator (OG-246); the RPG's LevelObject::Load
+    // then stops at CColladaDatabase::constructNode 0x2971c9 (K01: no native one-SNode construction).
+    blockedAt("initWeaponManager",
+              "CColladaDatabase::constructNode(\"./gun_rpg.bdae\", \"gun_rpg-node\", factory) 0x2971c9",
               [&] { f.initWeaponManager(); });
     {
         auto *manager = session->weaponManager();
         const auto *fists = manager->hasWeaponList(0) ? manager->weapons(0)[0] : nullptr;
-        require(fists && !fists->isLocked() && fists->weaponType() == 0 && !manager->weapons(0)[1],
-                "OG-210: init made context 0's Fists (unlocked), then stopped in the Beretta's Load");
+        std::size_t made = 0;
+        while (made < 10 && manager->weapons(0)[made])
+            ++made;
+        std::cout << "initWeaponManager: context 0 weapons made " << made;
+        for (std::size_t i = 0; i < made; ++i)
+            std::cout << (i ? ", " : " (types ") << manager->weapons(0)[i]->weaponType();
+        std::cout << (made ? ")\n" : "\n");
+        require(fists && !fists->isLocked() && fists->weaponType() == 0 && made == 7 && !manager->weapons(0)[7],
+                "OG-210 / OG-246: init made context 0's Fists (unlocked) and weapons 1..6 (metatypes 8, 41, 0, 128, 155, 42), then stopped "
+                "in weapon 7's (metatype 123, ./gun_rpg.bdae) LevelObject::Load");
     }
     require(direct("setWeaponManagerPlayer", [&] { f.setWeaponManagerPlayer(); }), "Step 9: WeaponManager::setPlayer");
     require(direct("followPlayerOnMinimap", [&] { f.followPlayerOnMinimap(); }) &&
@@ -1251,19 +1263,15 @@ void retail(const std::filesystem::path &directory) {
                     player.closestShop->position() == b.getPosition(),
                 "K27 setClosestShop: the previous Shop's trigger(false), the Player's view of the new Shop");
         player.closestShop = nullptr;
-        // Checkpoint::show of a retail Shop grabs its CGameFactory pool scene; Checkpoint::grabSceneNode's animator
-        // tail then refuses the scene's empty animator list (OG-246: constructScene(true)'s tail not run yet).
-        std::string showStop;
+        // Checkpoint::show of a retail Shop grabs its CGameFactory pool scene, whose root carries the
+        // constructScene(true) animator (OG-246): Checkpoint::grabSceneNode's tail setClip(0) / setLoop(true).
         auto &shown = *shops.back();
-        try {
-            shown.show();
-        } catch (const std::logic_error &e) {
-            showStop = e.what();
-        }
-        require(showStop.find("OG-246") != std::string::npos && showStop.find("0x2f7646") != std::string::npos,
-                "K27 loopCheckpointAnimation: a retail Shop's CGameFactory scene is refused until OG-246");
-        std::cout << "K27: Checkpoint::show of a retail Shop (metatype " << shown.metatype() << ") stops: " << showStop
-                  << '\n';
+        shown.show();
+        const auto *shownTimeline = shown.sceneNode() ? retailFirstAnimatorTimeline(shown.sceneNode()->root()) : nullptr;
+        require(shownTimeline && shownTimeline->getLoop() && shownTimeline->currentClipIndex() == 0,
+                "K27 loopCheckpointAnimation: a retail Shop's CGameFactory scene loops its first animator's clip 0");
+        std::cout << "K27: Checkpoint::show of a retail Shop (metatype " << shown.metatype()
+                  << ") completes: clip 0 looping\n";
         std::cout << "K27: " << glowPools << " Item glow pools (" << glowNodes << " billboards), " << shops.size()
                   << " Shops (";
         for (const auto &[metatype, count] : shopKinds)

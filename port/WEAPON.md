@@ -223,11 +223,13 @@ creators), the WeaponManager built at step 9 and K28's `PlayerTest::switchWeapon
 * `constructFlash` is `CColladaDatabase::constructScene(name, true, DefaultFactory)` 0x297e45. It makes one
   `RetailActorLoadedResource` per name and a fresh DefaultFactory scene. Then it runs `constructScene(bool)`
   0x297d8d: `constructAnimator()` const is added to the root. `constructSecondary` is 0x297ddd: the
-  session's CGameFactory scene and the same animator. Each construction holds one reference, which `drop`
+  session's CGameFactory scene, whose construction (`RetailColladaSceneFactory`) already added the same
+  animator (OG-246: the host adds none, so the root carries one). `firstTimeline` tests the list size as
+  Weapon::Load does: an empty list is no timeline. Each construction holds one reference, which `drop`
   releases. A parentless scene dies with its last reference.
-* Timelines are the `RetailTimeline` of the animators that the host added. `jumpToEnd` jumps to the clip's
-  end: `RetailTimeline::end` is written only by `init`, which a clip-backed timeline runs only from
-  `setClip`. A raw timeline is refused.
+* Timelines are the `RetailTimeline` of the scene roots' animators. `jumpToStart` / `jumpToEnd` jump to
+  CTimelineController +0x10 / +0x14 (`RetailTimeline::startTime` / `endTime`, OG-246); an unconfigured
+  range throws.
 * Character::switchWeapon 0x2f28ed and goFromCombatToIdle 0x2f27c9 are ported here
   (`retailCharacterSwitchWeapon` / `retailCharacterGoFromCombatToIdle`) over the Player's native
   Character fields and calls. Character::ready 0x2f26ad goes through the K05 `RetailPlayerCombatSource`.
@@ -241,11 +243,6 @@ Precise blockers. Each one throws and names the unported owner:
   scene edges, SCENE_GRAPH.md): the Beretta's `Weapon::loadWeaponFlash` adds the muzzle flash under
   `flash_dummy_gun-node`, and `WeaponManager::setWeapon` moves a gun's LevelObject scene under the
   Player's `r_h_weapon-node`.
-* `getAnimators` of a LevelObject scene root whose resource has an animator. The original 0x297ddd gives
-  the root that animator, but the native CGameFactory construction (`RetailColladaSceneFactory`, K01) does
-  not. This is the world load's stop since OG-244: the Beretta's `Weapon::Load` reads `./gun_beretta.bdae`'s
-  root animators right after its flash is nested. Every retail gun with a scene stops here
-  (`world_host_weapon_assets`).
 * `getAnimators` of a node whose first animator the host did not add (the native list is private).
 * `Weapon::photo`'s CHudManager +0x74 (Background) byte +0x38, which `RetailHud` does not model.
 
@@ -264,6 +261,7 @@ Tests: `world_host_weapon` replays original executions (`tests/world_host_weapon
 * 2232 switchWeapon / goFromCombatToIdle rows and 42 createWeapon rows.
 * With assets: the original Weapon::Load trace of every retail weapon record, and three
   WeaponManager::swapWeapon traces through the production host. Each trace is compared up to the
-  production blocker. OG-244: every Load trace passes the flash's nested addChild and drop and stops at
-  the K01 `getAnimators`; the three swap traces complete, including setWeapon's removeAll and the gun's
+  production blocker. OG-244: every Load trace passes the flash's nested addChild and drop. OG-246:
+  every gun's Load trace completes (the CGameFactory root carries its animator); the RPG
+  (`createWeapon(7)`) stops before Load, at K01 `constructNode` 0x2971c9. The three swap traces complete, including setWeapon's removeAll and the gun's
   addChild under `r_h_weapon-node`.

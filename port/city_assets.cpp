@@ -941,7 +941,8 @@ void readMaterials(const BresReader& bres, CityScene& scene)
             resolved.state.setFlag(1024, false);
         }
         const auto uid = bres.string(bres.word(material));
-        scene.materialCatalog.push_back({uid, resolved});
+        const auto effectName = bres.word(effectTable + effectIndex * 88);
+        scene.materialCatalog.push_back({uid, resolved, effectName ? bres.string(effectName) : std::string{}});
         scene.materials.emplace(uid, std::move(resolved));
     }
 }
@@ -1942,6 +1943,10 @@ CityAnimationClip readCityParticleClip(const CityScene& scene)
     return readClip(scene, &scene, "AUTO_SceneAnims_Range", true);
 }
 
+namespace {
+CityColorAnimationTrack readColorAnimationTrack(const BresReader& bres, uint32_t index, uint32_t animation);
+}
+
 CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
 {
     const BresReader bres(scene);
@@ -1977,7 +1982,27 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
         bres.checkSpan(channelRecord, 1, 16);
         const auto property = bres.word(channelRecord + 8);
         if (nullClass(property)) continue;
+        // OG-246: constructAnimation cases 21..25 (0x2975b8 / 0x297a66 / 0x297a38 / 0x297b7a / 0x297b4c): the
+        // CColorCommonVirtual material-diffuse classes (whole SColor 21, red / green / blue / alpha components).
+        if (property >= 21 && property <= 25) {
+            auto color = readColorAnimationTrack(bres, i, animation);
+            CityAnimationLibraryTrack track{i, color.sourceUid, color.target, CityAnimationTransform::materialColor,
+                color.interpolationSelector, bres.word(bres.word(animation + 16) + 4),
+                bres.word(bres.word(animation + 16) + 8), {}, property, {}};
+            for (const auto& key : color.keys) track.keys.push_back({key.timeMs, {}});
+            if (color.baseRelocated && !library.image)
+                library.image = std::make_shared<const std::vector<unsigned char>>(scene.bytes);
+            track.color = std::move(color);
+            library.tracks.push_back(std::move(track));
+            continue;
+        }
         auto channel = readAnimationChannel(bres, animation);
+        // OG-246: constructAnimation 0x2978e2, the CFloat class (vtable 0x4996b8) of the IParticleContext
+        // parameters 28..32, 34..38 and 40..46 (33 / 39 take the 0x2978b4 class). One float lane.
+        if ((property >= 28 && property <= 46) && property != 33 && property != 39) {
+            channel.transform = CityAnimationTransform::emitterParameter;
+            channel.components = 1;
+        }
         if (property == 20) {
             channel.transform = CityAnimationTransform::visibility; // CVisibility, one float lane
             channel.components = 1;
@@ -1991,11 +2016,13 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
             channel.components = 1;
         }
         if (!channel.transform)
-            throw std::runtime_error("Unsupported full animation track in " + scene.path);
+            throw std::runtime_error("Unported constructAnimation 0x297495 track class for SChannel property " +
+                                     std::to_string(property) + " (SAnimation " + std::to_string(i) + ") in " +
+                                     scene.path);
         const auto samples = readAnimationSamples(bres, animation, channel.components);
         if (!samples.count) bres.fail();
         CityAnimationLibraryTrack track{i, bres.string(bres.word(animation)), channel.target,
-            *channel.transform, samples.selector, samples.input, samples.output, {}};
+            *channel.transform, samples.selector, samples.input, samples.output, {}, property, {}};
         track.keys.reserve(samples.count);
         for (uint32_t keyIndex = 0; keyIndex < samples.count; ++keyIndex) {
             CityAnimationLibraryKey key{signedBresWord(bres, samples.times + keyIndex * 4), {}};
@@ -2026,6 +2053,39 @@ CityAnimationLibrary loadCityAnimationLibrary(FileSystemBase& assets, const std:
     return readCityAnimationLibrary(loadBres(assets, path));
 }
 
+namespace {
+// One material color SAnimation (properties 21..25) at source index `index`.
+CityColorAnimationTrack readColorAnimationTrack(const BresReader& bres, uint32_t index, uint32_t animation)
+{
+    const auto channel = bres.word(animation + 24);
+    bres.checkSpan(channel, 1, 16);
+    const auto property = bres.word(channel + 8);
+    if (property < 21 || property > 25) bres.fail();
+    // One sampler/channel and no nested records, as for the transform tracks.
+    if (bres.word(animation + 12) != 1 || bres.word(animation + 20) != 1 || bres.word(animation + 28) != 0)
+        bres.fail();
+    const uint32_t bytesPerKey = property == 21 ? 4 : 1;
+    const auto samples = readAnimationSamples(bres, animation, bytesPerKey, 1, 1);
+    if (!samples.count) bres.fail();
+    // constructAnimation keeps the SAnimation; the color key code dereferences +0x20.
+    const auto base = bres.word(animation + 32);
+    if (!base) bres.fail();
+    const auto relocations = bres.word(16);
+    bool relocated = false;
+    for (uint32_t i = 0; i < relocations && !relocated; ++i)
+        relocated = bres.word(32 + i * 4) == base;
+    CityColorAnimationTrack track{index, bres.string(bres.word(animation)), bres.string(bres.word(channel + 4)), property,
+                                  samples.selector, bres.word(base), relocated, {}};
+    for (uint32_t k = 0; k < samples.count; ++k) {
+        CityColorAnimationKey key{signedBresWord(bres, samples.times + k * 4), {}};
+        if (!track.keys.empty() && key.timeMs < track.keys.back().timeMs) bres.fail();
+        for (uint32_t c = 0; c < bytesPerKey; ++c) key.value[c] = bres.byte(samples.values + k * bytesPerKey + c);
+        track.keys.push_back(key);
+    }
+    return track;
+}
+} // namespace
+
 std::vector<CityColorAnimationTrack> readCityColorAnimationTracks(const CityScene& scene)
 {
     const BresReader bres(scene);
@@ -2033,12 +2093,6 @@ std::vector<CityColorAnimationTrack> readCityColorAnimationTracks(const CityScen
     bres.checkSpan(root, 1, 36);
     const auto count = bres.word(root + 16), animations = bres.word(root + 20);
     bres.checkSpan(animations, count, 36);
-    const auto relocations = bres.word(16);
-    const auto relocated = [&](uint32_t field) {
-        for (uint32_t i = 0; i < relocations; ++i)
-            if (bres.word(32 + i * 4) == field) return true;
-        return false;
-    };
     std::vector<CityColorAnimationTrack> tracks;
     for (uint32_t i = 0; i < count; ++i) {
         const auto animation = animations + i * 36;
@@ -2046,24 +2100,7 @@ std::vector<CityColorAnimationTrack> readCityColorAnimationTracks(const CityScen
         bres.checkSpan(channel, 1, 16);
         const auto property = bres.word(channel + 8);
         if (property < 21 || property > 25) continue;
-        // One sampler/channel and no nested records, as for the transform tracks.
-        if (bres.word(animation + 12) != 1 || bres.word(animation + 20) != 1 || bres.word(animation + 28) != 0)
-            bres.fail();
-        const uint32_t bytesPerKey = property == 21 ? 4 : 1;
-        const auto samples = readAnimationSamples(bres, animation, bytesPerKey, 1, 1);
-        if (!samples.count) bres.fail();
-        // constructAnimation keeps the SAnimation; the color key code dereferences +0x20.
-        const auto base = bres.word(animation + 32);
-        if (!base) bres.fail();
-        CityColorAnimationTrack track{i, bres.string(bres.word(animation)), bres.string(bres.word(channel + 4)), property,
-                                      samples.selector, bres.word(base), relocated(base), {}};
-        for (uint32_t k = 0; k < samples.count; ++k) {
-            CityColorAnimationKey key{signedBresWord(bres, samples.times + k * 4), {}};
-            if (!track.keys.empty() && key.timeMs < track.keys.back().timeMs) bres.fail();
-            for (uint32_t c = 0; c < bytesPerKey; ++c) key.value[c] = bres.byte(samples.values + k * bytesPerKey + c);
-            track.keys.push_back(key);
-        }
-        tracks.push_back(std::move(track));
+        tracks.push_back(readColorAnimationTrack(bres, i, animation));
     }
     return tracks;
 }

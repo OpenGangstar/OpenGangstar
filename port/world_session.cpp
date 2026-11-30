@@ -78,17 +78,11 @@ std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructScene(cons
     // constructScene(true) const 0x297dac..0x297dce: constructAnimator() const over the same
     // resource, then root->addAnimator (vt+0x7c) and drop. It runs after constructScene() const,
     // so before the CCarFactory composition below (the composition is the native owner of the
-    // createSkinNode / createMorph state that constructScene() const built).
-    // Blocker (OG-235, WORLD_LOAD.md "Factory animator tail"): the CGameFactory pool scenes the load
-    // reaches (p_smoke_00 / p_fire_00 / p_explosion_00 / p_sand_0x / p_blood_00 / car_light_0x)
-    // carry CColorCommonVirtual (properties 21..25) and CFloat emitter (28..46) tracks, which the
-    // native CSceneNodeAnimator core (RetailColladaAnimator, transform / visibility classes) does not
-    // implement, so the reader rejects them. Until those classes are ported, a CGameFactory
-    // construction does not run the tail: its root carries no animator. That includes resources
-    // whose tracks are all implemented (checkpoint_*, pickups, cop_lights: OG-246), so readers of
-    // a CGameFactory root's animators refuse. Every CCarFactory model uses only the implemented classes.
-    if (factoryKind == Kind::carFactory)
-        animators.attachSceneAnimator(*scene, name);
+    // createSkinNode / createMorph state that constructScene() const built). Both factories run it
+    // (OG-246): the CGameFactory pool scenes' CColorCommonVirtual material tracks (properties 21..25)
+    // and CFloat emitter tracks (28..46) are RetailColladaAnimator classes; a track class that is still
+    // unported throws from the construction (readCityAnimationLibrary / RetailColladaAnimator).
+    animators.attachSceneAnimator(*scene, name);
     if (factoryKind == Kind::gameFactory) {
         built[scene.get()] = scene;
         return scene;

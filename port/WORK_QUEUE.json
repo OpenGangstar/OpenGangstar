@@ -7021,7 +7021,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K12"
     },
     {
@@ -7837,7 +7837,42 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW"
+      "status": "DONE",
+      "integration_note": "Integrated (with OG-195 animatorTailPending removed): 165/165 Release+Debug, smoke 0, digests unchanged. World load now makes context-0 weapons 0..6 and stops at weapon 7 (gun_rpg) CColladaDatabase::constructNode 0x2971c9 (OG-247). Still explicit: PSpin 35..38/40, CVector3d 33/39, CTransparency 26, colour 47..61/257..261 (no retail use)."
+    },
+    {
+      "id": "OG-247",
+      "description": "CColladaDatabase::constructNode 0x2971c9: construct one SNode subtree (e.g. \"./gun_rpg.bdae\" \"gun_rpg-node\") with a factory, as the RPG Weapon (metatype 123, context-0 weapon 7) does in initWeaponManager. Native RetailActorScene only constructs whole scenes (RetailActorSubtree exists?). Single scene/resource owner, nested edges (OG-244), animator tail rules (OG-235/246). This is the world-load stop after OG-246.",
+      "resources": [
+        "port/retail_actor_scene.*",
+        "port/retail_collada_*",
+        "port/world_host_weapon.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-246",
+        "OG-244"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-248",
+      "description": "K08 RetailWorldVehicleScene::addPooledChild: OG-244 nested scene edges now exist; make the pooled-child edge real (and fix the stale world_host_vehicle_scene.h comment \"RetailActorGraph has no cross-scene parent edge\").",
+      "resources": [
+        "port/world_host_vehicle_scene.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-244",
+        "OG-193"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [

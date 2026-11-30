@@ -5,8 +5,8 @@
 //   retail_collada_scene_tail_test                  the original-execution trace's shape
 //   retail_collada_scene_tail_test --assets <dir>   also the Lock / Item glow billboards and every
 //                                                   CCarFactory vehicle model, with and without
-//                                                   animations, and the CGameFactory blocker (its
-//                                                   effect pool libraries need unported track classes)
+//                                                   animations, every CGameFactory resource (OG-246),
+//                                                   and the original colour / CFloat applyValue oracle
 //
 // tests/retail_collada_scene_tail_original.inc is port/build/reviews/OG-235/og235_construct_scene.py's
 // execution of the original 0x297ddc / 0x297d8d / 0x297c51 over fixture resources. The native
@@ -23,6 +23,8 @@
 #include "retail_timeline.h"
 #include "world_session.h"
 
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -34,6 +36,7 @@
 
 namespace {
 #include "retail_collada_scene_tail_original.inc"
+#include "retail_collada_animator_tracks_original.inc"
 
 void require(bool value, const std::string &message) {
     if (!value)
@@ -152,6 +155,80 @@ Projection check(RetailColladaAnimatorDatabase &database, RetailActorScene &scen
     return p;
 }
 
+// OG-246: the original CAnimationTrack::applyValue(int, void*, int&, bool) 0x28da89 of the colour and
+// CFloat classes (port/build/reviews/OG-246/tools/og246_tracks.py) against the native animator of the
+// same CGameFactory scene, detached (time % period, the times are below the period) at weight 1, mode 0
+// (interpolate) and mode 1 (key only). A relocated colour base word is the resource's load address
+// plus the word in both: the low 24 bits are compared relative to each side's address.
+void originalTracks(FileSystemBase &files, RetailColladaAnimatorDatabase &database) {
+    const char *const names[] = {"./p_smoke_00.bdae",     "./p_fire_00.bdae", "./car_light_00.bdae",
+                                 "./p_explosion_00.bdae", "./p_sand_00.bdae", "./p_sand_01.bdae",
+                                 "./p_blood_00.bdae",     "./car_light_01.bdae"};
+    RetailColladaSceneFactory factory(files, database, RetailColladaSceneFactory::Kind::gameFactory);
+    const auto *word = og246_original_tracks;
+    const auto *end = word + sizeof og246_original_tracks / sizeof og246_original_tracks[0];
+    const std::uint32_t load = *word++;
+    const std::uint32_t tracks = *word++;
+    std::map<std::uint32_t, std::shared_ptr<RetailActorScene>> built;
+    std::size_t samples = 0, relocated = 0;
+    for (std::uint32_t n = 0; n < tracks; ++n) {
+        require(end - word >= 8, "original track header");
+        const auto sceneIndex = word[0], sourceIndex = word[1], property = word[2], vptr = word[3];
+        const auto first = static_cast<std::int32_t>(word[4]), last = static_cast<std::int32_t>(word[5]);
+        const auto period = word[6], count = word[7];
+        word += 8;
+        auto &scene = built[sceneIndex];
+        if (!scene)
+            scene = factory.constructScene(names[sceneIndex]);
+        const std::string name = names[sceneIndex];
+        auto &animator = dynamic_cast<RetailColladaAnimator &>(scene->root().firstAnimator());
+        require(animator.periodMs() == period && animator.commonCache(), name + ": the original period and cache");
+        const auto &library = animator.source().tracks;
+        std::size_t slot = library.size();
+        for (std::size_t i = 0; i < library.size(); ++i)
+            if (library[i].sourceIndex == sourceIndex)
+                slot = i;
+        require(slot < library.size(), name + ": the native library has the original track");
+        const auto &track = library[slot];
+        const bool colour = property < 28;
+        require(track.property == property && track.keys.front().timeMs == first && track.keys.back().timeMs == last &&
+                    track.transform == (colour ? CityAnimationTransform::materialColor
+                                               : CityAnimationTransform::emitterParameter) &&
+                    vptr == (colour ? (property == 21 ? 0x498444u : 0x49856cu) : 0x4996c4u),
+                name + ": the original class and keys");
+        const bool lastTrack = slot + 1 == library.size();
+        const bool moved = colour && track.color->baseRelocated;
+        const auto nativeLoad =
+            moved ? static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(animator.source().image->data())) : 0;
+        animator.setTimeline(nullptr);
+        animator.setWeight(1);
+        for (std::uint32_t s = 0; s < count; ++s, word += 4) {
+            const auto t = word[0];
+            animator.setMode(word[1] ? 0 : 1);
+            animator.applyAnimationValues(t);
+            std::uint32_t value;
+            if (colour)
+                value = animator.materialTarget(slot)->diffuse;
+            else
+                std::memcpy(&value, animator.parameterTarget(slot), 4);
+            const bool same = moved ? (value >> 24) == (word[2] >> 24) &&
+                                          ((value - nativeLoad) & 0xffffffu) == ((word[2] - load) & 0xffffffu)
+                                    : value == word[2];
+            require(same, name + ": track " + std::to_string(sourceIndex) + " at " + std::to_string(t) +
+                              (word[1] ? " interpolated" : " key") + ": native " + std::to_string(value) +
+                              " original " + std::to_string(word[2]));
+            // The shared (common-cache) scratch is the last applied slot's selected key.
+            if (lastTrack)
+                require(static_cast<std::uint32_t>(animator.keyIndex(0)) == word[3], name + ": scratch key");
+            ++samples;
+        }
+        relocated += moved ? 1 : 0;
+    }
+    require(word == end, "original track words consumed");
+    std::cout << "OG-246 original applyValue 0x28da89: " << tracks << " tracks, " << samples << " samples identical ("
+              << relocated << " relocated colour base words)\n";
+}
+
 void assets(const std::filesystem::path &directory) {
     ResourceFileSystem files(directory);
     RetailColladaAnimatorDatabase database(files);
@@ -170,28 +247,65 @@ void assets(const std::filesystem::path &directory) {
             keep.push_back(std::move(scene));
         }
 
-    // CGameFactory: the GS3DStuff / vehicle effect pools. The blocker (WORLD_LOAD.md "Factory
-    // animator tail (OG-235)"): each of these resources carries color (21..25) or CFloat emitter
-    // (28..46) tracks the native core does not implement, so the reader rejects its library, and
-    // the CGameFactory construction does not run the tail (its root carries no animator).
-    std::size_t blocked = 0;
+    // CGameFactory (OG-246): every LevelObject / pickup / weapon / effect-pool resource constructed
+    // through 0x297ddc, including the particle and light pools whose material colour (21..25) and CFloat
+    // emitter (28..46) tracks are now RetailColladaAnimator classes.
+    Census game;
     RetailColladaSceneFactory gameFactory(files, database, RetailColladaSceneFactory::Kind::gameFactory);
-    for (const char *name : {"./p_smoke_00.bdae", "./p_fire_00.bdae", "./p_explosion_00.bdae", "./car_light_00.bdae",
-                             "./car_light_01.bdae", "./p_blood_00.bdae", "./p_sand_00.bdae", "./p_sand_01.bdae"}) {
+    for (const char *name :
+         {"./checkpoint_arrow.bdae", "./checkpoint_breifcase.bdae", "./checkpoint_drive.bdae",
+          "./checkpoint_mission.bdae", "./checkpoint_race.bdae", "./checkpoint_race_start.bdae",
+          "./checkpoint_store_candy.bdae", "./checkpoint_store_gun.bdae", "./checkpoint_store_rental.bdae",
+          "./checkpoint_store_repair.bdae", "./checkpoint_walk.bdae", "./money.bdae", "./health_crate.bdae",
+          "./armor_vest.bdae", "./badge.bdae", "./gun_ak47.bdae", "./gun_beretta.bdae", "./gun_camera.bdae",
+          "./gun_customized_pgs.bdae", "./gun_rpg.bdae", "./gun_sniper.bdae", "./gun_uzi.bdae",
+          "./blood_puddle.bdae", "./target_car.bdae", "./target_thug.bdae", "./cop_lights.bdae",
+          "./p_smoke_00.bdae", "./p_fire_00.bdae", "./p_explosion_00.bdae", "./car_light_00.bdae",
+          "./car_light_01.bdae", "./p_blood_00.bdae", "./p_sand_00.bdae", "./p_sand_01.bdae"}) {
         auto scene = gameFactory.constructScene(name);
-        require(scene->root().animatorCount() == 0, std::string(name) + ": CGameFactory runs no tail yet");
-        std::string why;
-        try {
-            database.library(name);
-        } catch (const std::exception &error) {
-            why = error.what();
+        const auto p = check(database, *scene, name, game, previous);
+        require(p.attached == 1, std::string(name) + ": the CGameFactory root carries its resource's animator");
+        // The slots of the two OG-246 classes: the library effect's material and the emitter parameter.
+        auto &animator = dynamic_cast<RetailColladaAnimator &>(scene->root().firstAnimator());
+        std::size_t colour = 0, emitter = 0;
+        for (std::size_t i = 0; i < animator.source().tracks.size(); ++i) {
+            const auto &track = animator.source().tracks[i];
+            if (track.transform == CityAnimationTransform::materialColor) {
+                const RetailMaterialState *expected = nullptr;
+                for (const auto &material : scene->materialLibrary())
+                    if (!expected && material->effectUid() == track.target)
+                        expected = &material->state();
+                require(expected && animator.materialTarget(i) == expected,
+                        std::string(name) + ": the colour track binds the library effect's SMaterial");
+                ++colour;
+            } else if (track.transform == CityAnimationTransform::emitterParameter) {
+                const auto *parameter = retailEmitterParameter(track.property);
+                require(scene->particleSystems().size() == 1 &&
+                            animator.parameterTarget(i) ==
+                                &(scene->particleSystems().front()->particleSystem()->system().settings.*
+                                  (parameter->field)),
+                        std::string(name) + ": the CFloat track binds its emitter's " + parameter->name);
+                ++emitter;
+            }
         }
-        require(why.find("Unsupported") != std::string::npos,
-                std::string(name) + ": its animation library needs an unported track class");
-        std::cout << "CGameFactory " << name << " blocked: " << why << '\n';
-        ++blocked;
+        // The K08 / K09 vehicle timeline rows on the repairGlass (p_smoke_00) / repairLight (p_fire_00)
+        // pool roots: getTimelineCtrl's +0x10 / +0x14 are the clip's range, then jumpTo / setScale.
+        auto *timeline = retailFirstAnimatorTimeline(scene->root());
+        require(timeline && timeline->startTime() == timeline->currentClipStart() &&
+                    timeline->endTime() == timeline->currentClipEnd(),
+                std::string(name) + ": the first-animator timeline's +0x10 / +0x14 are its clip's range");
+        if (std::string(name) == "./p_smoke_00.bdae" || std::string(name) == "./p_fire_00.bdae") {
+            const auto middle = static_cast<std::int32_t>(
+                static_cast<float>(timeline->startTime() + timeline->endTime()) * 0.5f); // Update 0x313c96
+            timeline->jumpTo(middle);
+            timeline->setScale(1.0f);
+            require(timeline->timeMs() == middle && timeline->getScale() == 1.0f, std::string(name) + ": timelineMiddle");
+        }
+        std::cout << "CGameFactory " << name << " animators " << p.attached << " colour " << colour << " emitter "
+                  << emitter << '\n';
         keep.push_back(std::move(scene));
     }
+    originalTracks(files, database);
 
     // CCarFactory: every vehicle model.
     Census car;
@@ -208,7 +322,7 @@ void assets(const std::filesystem::path &directory) {
     }
 
     std::cout << "billboard " << billboard.animated << " animated / " << billboard.plain << " plain, car "
-              << car.animated << " / " << car.plain << ", CGameFactory blocked " << blocked << '\n';
+              << car.animated << " / " << car.plain << ", CGameFactory " << game.animated << " animated\n";
     require(billboard.animated && billboard.plain, "billboard scenes both with and without animations");
     require(car.animated && car.plain, "CCarFactory scenes both with and without animations");
 

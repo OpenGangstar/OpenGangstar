@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -103,6 +104,9 @@ struct CityMaterial {
 struct CityMaterialSource {
     std::string uid;
     CityMaterial material;
+    // OG-246: the bound SEffect's UID (SMaterial+24 -> SEffect+0), which IRootSceneNode::getLibraryEffect
+    // 0x2b34a5 matches (CMaterial+0x1c -> +0x18 -> +0).
+    std::string effectUid;
 };
 
 struct CityNodeInstance {
@@ -451,7 +455,12 @@ struct CityAnimationKey {
 // one float lane; key value >= 1.0f shows the node). Clipped channels never carry it.
 // translationX / translationY (OG-191): CPositionX / CPositionY (SChannel property 2 / 3), library
 // tracks only (readCityAnimationLibrary); clip readers never produce them.
-enum class CityAnimationTransform { translation, translationZ, rotation, scale, visibility, translationX, translationY };
+// OG-246: materialColor (CColorCommonVirtual diffuse classes, SChannel properties 21..25) and
+// emitterParameter (CFloat, properties 28..32 / 34..38 / 40..46) are library tracks only
+// (readCityAnimationLibrary): the plain animator binds them to a root library material and to an
+// IParticleContext parameter (forceBind 0x2b3614). Clip readers never produce them.
+enum class CityAnimationTransform { translation, translationZ, rotation, scale, visibility, translationX, translationY,
+                                    materialColor, emitterParameter };
 
 struct CityAnimationChannel {
     std::optional<size_t> node;
@@ -470,38 +479,6 @@ struct CityAnimationClip {
     uint32_t durationMs;
     std::vector<CityAnimationChannel> channels;
     std::optional<CityAnimationSource> source; // Original indexed range, not a name-derived identity.
-};
-
-// Unclipped source data for the original plain animator. Times remain signed
-// source milliseconds; neither clip rebasing nor a second animation clock is
-// applied. Source order/UID and target UID are separate identities.
-struct CityAnimationLibraryKey {
-    int32_t timeMs;
-    std::array<float, 4> value;
-};
-
-struct CityAnimationLibraryTrack {
-    uint32_t sourceIndex;
-    std::string sourceUid, target;
-    CityAnimationTransform transform;
-    uint32_t interpolationSelector;
-    uint32_t inputSourceIndex, outputSourceIndex;
-    std::vector<CityAnimationLibraryKey> keys;
-};
-
-struct CityAnimationLibrary {
-    std::string path;
-    // Exact SCollada+12 word. The original plain animator uses nonzero to
-    // select shared key-index scratch; this is not an interpolation selector.
-    uint32_t commonCacheMetadata;
-    std::vector<CityAnimationLibraryTrack> tracks;
-    // OG-169: root+16 SAnimation count, including the records whose class
-    // constructAnimation 0x297495 maps to NULL (those have no track above).
-    uint32_t animationCount = 0;
-    // OG-169: root+28/+32 SLibraryAnimationClips in source order (name, the signed
-    // source range; no channels). The CSceneNodeAnimator ctor attaches them to its
-    // CTimelineController.
-    std::vector<CityAnimationClip> clips;
 };
 
 // OG-132: original Collada material color tracks. CColladaDatabase::constructAnimation
@@ -527,6 +504,48 @@ struct CityColorAnimationTrack {
 };
 // Every material color track (properties 21..25) of the scene, in source order.
 std::vector<CityColorAnimationTrack> readCityColorAnimationTracks(const CityScene& scene);
+
+// Unclipped source data for the original plain animator. Times remain signed
+// source milliseconds; neither clip rebasing nor a second animation clock is
+// applied. Source order/UID and target UID are separate identities.
+struct CityAnimationLibraryKey {
+    int32_t timeMs;
+    std::array<float, 4> value;
+};
+
+struct CityAnimationLibraryTrack {
+    uint32_t sourceIndex;
+    std::string sourceUid, target;
+    CityAnimationTransform transform;
+    uint32_t interpolationSelector;
+    uint32_t inputSourceIndex, outputSourceIndex;
+    std::vector<CityAnimationLibraryKey> keys;
+    // OG-246: SChannel+8 (the constructAnimation 0x297495 / forceBind 0x2b3614 selector).
+    uint32_t property = 0;
+    // OG-246: a materialColor track's byte keys and base word (keys above then carry the same
+    // times with zero values, for the shared key search and addAnimationTrack range).
+    std::optional<CityColorAnimationTrack> color;
+};
+
+struct CityAnimationLibrary {
+    std::string path;
+    // Exact SCollada+12 word. The original plain animator uses nonzero to
+    // select shared key-index scratch; this is not an interpolation selector.
+    uint32_t commonCacheMetadata;
+    std::vector<CityAnimationLibraryTrack> tracks;
+    // OG-169: root+16 SAnimation count, including the records whose class
+    // constructAnimation 0x297495 maps to NULL (those have no track above).
+    uint32_t animationCount = 0;
+    // OG-169: root+28/+32 SLibraryAnimationClips in source order (name, the signed
+    // source range; no channels). The CSceneNodeAnimator ctor attaches them to its
+    // CTimelineController.
+    std::vector<CityAnimationClip> clips;
+    // OG-246: the decoded BRES image, retained only when a materialColor track's base word is a
+    // relocation. CResFileManager relocates it by the resource's load address, so the original
+    // component track copies the low bytes of a pointer into its record; the native counterpart is
+    // the address of the same record in this retained image (retailColorTrackBaseWord).
+    std::shared_ptr<const std::vector<unsigned char>> image;
+};
 
 struct CityActorAnimation {
     uint32_t startMs;

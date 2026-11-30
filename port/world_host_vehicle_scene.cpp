@@ -163,26 +163,36 @@ void RetailWorldVehicleScene::resetTransform(RetailVehicle &vehicle, RetailVehic
     retailVehicleSceneResetTransform(*scene, target, true);
 }
 
-namespace {
-[[noreturn]] void firstAnimatorBlocker(const char *call) {
-    throw std::logic_error(std::string(call) +
-                           " of (*node->getAnimators().begin())->getTimelineCtrl(): RetailActorSceneNode exposes no "
-                           "view of its first animator, and the session factories' constructScene omits the "
-                           "constructScene(true) 0x297e18 animator that the pooled p_smoke_00 / p_fire_00 scenes carry "
-                           "in the original.");
-}
-} // namespace
-
-void RetailWorldVehicleScene::jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t) {
-    firstAnimatorBlocker("ITimelineController::jumpTo 0x2b2975");
+// OG-246: (*node->getAnimators().begin())->getTimelineCtrl() (vt+0x44) with no size test (grabSceneNode
+// 0x3106c4, Update 0x313b3a / 0x313c7e): retailFirstAnimatorTimeline, which throws for the empty list the
+// original dereferences. The pooled p_smoke_00 / p_fire_00 / car_light / cop_lights roots carry their
+// constructScene(true) 0x297e18 animator (RetailColladaSceneFactory, OG-246).
+std::optional<RetailVehicleTimeline> RetailWorldVehicleScene::timeline(RetailVehicle &vehicle, RetailVehicleNode which) {
+    const auto *t = retailFirstAnimatorTimeline(node(vehicle, which, "ISceneNode::getAnimators 0x272915"));
+    if (!t)
+        return std::nullopt;
+    return RetailVehicleTimeline{t->startTime(), t->endTime()}; // +0x10 / +0x14
 }
 
-void RetailWorldVehicleScene::setTimelineScale(RetailVehicle &, RetailVehicleNode, float) {
-    firstAnimatorBlocker("ITimelineController::setScale 0x2b282d");
+RetailTimeline &RetailWorldVehicleScene::firstTimeline(RetailVehicle &vehicle, RetailVehicleNode which,
+                                                       const char *call) {
+    auto *t = retailFirstAnimatorTimeline(node(vehicle, which, call));
+    if (!t)
+        throw std::logic_error(std::string(call) + " through a NULL getTimelineCtrl(): the original dereferences "
+                                                   "it (its caller tests the timeline first).");
+    return *t;
 }
 
-void RetailWorldVehicleScene::setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool) {
-    firstAnimatorBlocker("ITimelineController::setLoop (vt+0x40)");
+void RetailWorldVehicleScene::jumpTimeline(RetailVehicle &vehicle, RetailVehicleNode which, std::int32_t time) {
+    firstTimeline(vehicle, which, "ITimelineController::jumpTo 0x2b2975").jumpTo(time); // vt+0xc
+}
+
+void RetailWorldVehicleScene::setTimelineScale(RetailVehicle &vehicle, RetailVehicleNode which, float scale) {
+    firstTimeline(vehicle, which, "ITimelineController::setScale 0x2b282d").setScale(scale); // vt+0x48
+}
+
+void RetailWorldVehicleScene::setTimelineLoop(RetailVehicle &vehicle, RetailVehicleNode which, bool loop) {
+    firstTimeline(vehicle, which, "ITimelineController::setLoop (vt+0x40)").setLoop(loop);
 }
 
 void RetailWorldVehicleScene::stopSound(std::int32_t id) { o.sound.stop(id, -1, 0); } // 0x309138..0x309140

@@ -50,6 +50,28 @@ class RetailDeformationMesh;
 // weighted applyValue, whose applyKeyBasedValue slots 0x28d6a5 / 0x28d6ad are
 // empty (key search only). CVisibility::applyKeyBasedValue 0x296129 / 0x296141
 // set node->setVisible(key[k] >= 1.0f) for the selected key k.
+//
+// OG-246, the two track classes the CGameFactory particle / light scenes add (constructAnimation
+// 0x297495; both inherit CAnimationTrack::applyValue(int, void*, int&, bool) 0x28da89 at vt+0x44 and the
+// weighted 0x28d89d at vt+0x54, whose weighted applyKeyBasedValue slots are the same empty 0x28d6a5 /
+// 0x28d6ad):
+//  * CColorCommonVirtual<...CColorMaterialDiffuseApplyValueEx...> (properties 21..25; vtables 0x498438
+//    whole SColor, 0x498560 alpha, and the red / green / blue component classes). forceBind 0x2b3690:
+//    IRootSceneNode::getLibraryEffect 0x2b34a5 (the root library list +0x40 in insertion order, the
+//    first CMaterial whose SMaterial's SEffect UID equals the track target) then CMaterial::get()
+//    0x2a2625: the slot is that material's SMaterial (RetailActorMaterial::state()). applyKeyBasedValue
+//    (0x298e41 / 0x298f2d whole, 0x298f4d / 0x299079 alpha) builds the SColor (sampleRetailColorTrack) and
+//    writes it as the current diffuse color (+0x54) with the dirty / color-material update of
+//    RetailMaterialState::setColor(color, 0).
+//  * CFloat (vtable 0x4996b8; properties 28..32, 34..38, 40..46). forceBind 0x2b36c6..0x2b3a28:
+//    IRootSceneNode::getParticleSystem 0x2b31a5 (the root particle list +0x10, the first node whose
+//    getUID, the SEmitter name, equals the target), then the IParticleContext parameter map (+0x10)
+//    entry of the property's name ("BirthRate", ...): the slot is that float. CFloat::getKeyBasedValue
+//    0x29225d / 0x29223d write the key / a + (b - a) * t into it. The native float is the particle
+//    system's RetailParticleSettings field, which RetailParticleSystem reads on its next update. The
+//    parameters without a RetailParticleSettings field (the PSpin ones, 35..38 and 40) throw at
+//    construction.
+// Both lookups are no bound-list retain (no node vt+0x88); a NULL result leaves the slot NULL.
 class RetailColladaAnimator : public RetailActorSceneAnimator,
                               public std::enable_shared_from_this<RetailColladaAnimator> {
   public:
@@ -82,6 +104,9 @@ class RetailColladaAnimator : public RetailActorSceneAnimator,
     bool commonCache() const { return library->commonCacheMetadata != 0; } // byte +0x34
     std::size_t bindingCount() const { return bindings.size(); }           // +0x4c
     const RetailActorSceneNode *target(std::size_t index) const { return bindings.at(index).node; }
+    // OG-246: a materialColor / emitterParameter slot's target (NULL when unbound or another class).
+    const RetailMaterialState *materialTarget(std::size_t index) const { return bindings.at(index).material; }
+    const float *parameterTarget(std::size_t index) const { return bindings.at(index).parameter; }
     std::int32_t keyIndex(std::size_t index) const { return bindings.at(index).keyIndex; }
     const RetailActorSceneNode *boundRoot() const { return root; } // +0x10
 
@@ -105,8 +130,21 @@ class RetailColladaAnimator : public RetailActorSceneAnimator,
         RetailActorSceneNode *node = nullptr;
         std::array<float, 3> *vector = nullptr;
         std::array<float, 4> *quaternion = nullptr;
+        RetailMaterialState *material = nullptr; // CMaterial::get() of the library effect's material
+        float *parameter = nullptr;              // the IParticleContext parameter
+        std::weak_ptr<const void> records;       // RetailActorScene::recordLifetime for the two above
         std::int32_t keyIndex = 0;
+        bool bound() const { return node || material || parameter; }
+        void clear() {
+            node = nullptr;
+            vector = nullptr;
+            quaternion = nullptr;
+            material = nullptr;
+            parameter = nullptr;
+            records.reset();
+        }
     };
+    std::uint32_t colorBaseWord(const CityColorAnimationTrack &) const;
     std::shared_ptr<const CityAnimationLibrary> library;
     std::shared_ptr<RetailTimeline> attachedTimeline;
     RetailActorSceneNode *root = nullptr;
@@ -158,6 +196,17 @@ class RetailColladaAnimatorDatabase {
 // Vehicle::loadExplosion stores it (+956). The animator must be a
 // RetailColladaAnimator; the result is its timeline identity.
 const void *retailColladaAnimatorTimeline(RetailActorSceneAnimator &);
+
+// OG-246: forceBind 0x2b3614's IParticleContext parameter of a CFloat track property (28..32, 34..38,
+// 40..46): its map key, the forceBind case address, and the RetailParticleSettings field (NULL for the
+// PSpin parameters, which have no native storage). NULL entry for any other property.
+struct RetailEmitterParameter {
+    std::uint32_t property;
+    const char *name;
+    std::uint32_t bindCase;
+    float RetailParticleSettings::*field;
+};
+const RetailEmitterParameter *retailEmitterParameter(std::uint32_t property);
 
 // OG-235: `(*node->getAnimators().begin())->getTimelineCtrl()` (vt+0x44), the first-animator
 // timeline that the Vehicle (grabSceneNode 0x3106c4, Update 0x313b3a, getTimeline 0x3097f4),
