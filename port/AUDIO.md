@@ -448,10 +448,12 @@ The vehicle owns a `RetailVehicleRadio`. Initialize it from the vehicle data:
 * on the camera entering the player's car, call
   `vehicle.radio.onCameraEnter(audio, host)`, where the host is the HUD
   hide/show and `ScriptManager::isInCinematic`;
-* on `_cleanupSounds`, call
-  `vehicle.radio.cleanupSounds(audio, host, driver == player)`, where
-  `host.updateCarSounds()` runs `RetailVehicleSoundFeed::stopDriving` and its
-  update.
+* on `_cleanupSounds`, call `RetailVehicle::cleanupSounds` (OG-193, the
+  canonical _cleanupSounds 0x3090e8). It runs the radio pair through
+  `vehicle.radio().saveAndStopRadio` and the other statements through
+  RetailVehicleHost. Do not also call `RetailVehicleRadio::cleanupSounds`:
+  that whole-function copy serves only the OG-151 `RadioPlayback` stand-in,
+  and calling both would run the teardown twice.
 
 Every frame, call `audio.update(elapsedMs)` once instead of the pump-only
 `update()`. This is SoundManager::update: the slot pass, the radio pick and the
@@ -465,6 +467,17 @@ Today `vulkan.cpp` keeps its `RadioPlayback` calls:
 * `stop()` is `_cleanupSounds`;
 * `change(±1)` is `next`/`lastRadioStation`;
 * `update()` is `audio.update(0.0)`.
+
+OG-193: the canonical `RetailVehicle` owns its `RetailVehicleRadio` (`RetailVehicle::radio()`); its
+`savedStation` is the vehicle's +196 word and `defaultStation` its +0x128 (Load stores it). The world
+host's `_cleanupSounds` (`RetailVehicle`'s port over the RetailVehicleHost interface) reaches the radio
+through the K08 `saveAndStopRadio`, which runs `vehicle.radio().saveAndStopRadio(k12)`: the same
+0x309124 statements `RetailVehicleRadio::cleanupSounds` runs, over the `RetailVehicleRadioAudio` pair
+(SoundManager +0x34, `stopRadio`). `onCameraEnter` on that struct then replays the vehicle-owned word.
+`RadioPlayback`'s own `RetailVehicleRadio` (and so its separate `savedStation`) is the stand-in of the
+vulkan.cpp call sites; OG-151 retires it when the application binds the canonical vehicle's radio.
+`enabled` / `started` (flags344 bits 23 / 24) of the vehicle's struct are not yet written by the
+unported OnSpawn / enable.
 
 The integration should replace these calls with the binding above. It should
 also drop the `radio->stop()` before a priority loop: `beginCutscene` already

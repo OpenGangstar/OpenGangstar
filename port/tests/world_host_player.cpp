@@ -104,27 +104,38 @@ struct RigCarSounds final : CarSoundCallbacks {
     void setPitch(int, int, float) override { retailWorldSessionReach("K12", "CarSoundCallbacks::setPitch"); }
     void setVolume(int, int, float) override { retailWorldSessionReach("K12", "CarSoundCallbacks::setVolume"); }
 };
+// OG-193: the session's K08 RetailWorldVehicleScene answers the K08 rows; its K12 callees are the
+// rig's (the CarSounds callbacks object, stored at load) and strict otherwise.
+struct RigVehicleSceneSound final : RetailVehicleSceneSound {
+    RigCarSounds sounds;
+    CarSoundCallbacks &carSoundCallbacks() override { return sounds; }
+    void stop(std::int32_t, std::int32_t, std::int32_t) override { retailWorldSessionReach("K12", "SoundManager::stop (K08)"); }
+    std::int32_t radioStationIndex() override { retailWorldSessionReach("K12", "SoundManager radioStation (K08)"); }
+    void stopRadio() override { retailWorldSessionReach("K12", "SoundManager::stopRadio (K08)"); }
+};
+struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
+    void setMaterialFiltering(RetailActorSceneNode &, bool, bool) override {
+        retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
+    }
+};
 struct RigVehicleHost final : StrictVehicleHost {
     RetailWorldSession *session = nullptr;
-    RigCarSounds sounds;
-    std::deque<int> tokens;
+    RetailWorldVehicleScene &k08() {
+        if (!session)
+            throw std::logic_error("RetailVehicleHost used before the session is bound");
+        return session->vehicleScene();
+    }
     std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
-        return session->vehicleSceneBindings().constructAnimator(resource);
+        return k08().constructAnimator(resource);
     }
-    const void *animatorTimeline(RetailActorSceneAnimator &animator) override {
-        return session->vehicleSceneBindings().animatorTimeline(animator);
+    const void *animatorTimeline(RetailActorSceneAnimator &animator) override { return k08().animatorTimeline(animator); }
+    const void *texture(const std::string &name) override { return k08().texture(name); }
+    void *rootRecord(RetailActorScene &scene) override { return k08().rootRecord(scene); }
+    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &v, RetailActorScene &scene) override {
+        return k08().sceneOperations(v, scene);
     }
-    const void *texture(const std::string &) override {
-        tokens.push_back(0);
-        return &tokens.back();
-    }
-    void *rootRecord(RetailActorScene &scene) override { return session->vehicleSceneBindings().rootRecord(scene); }
-    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &, RetailActorScene &scene) override {
-        return std::make_unique<RetailActorAnimationHost>(builtScene(*session, scene), session->graph(),
-                                                          session->animation());
-    }
-    RetailScenePoolFactory &gameFactory() override { return session->gameFactory(); }
-    CarSoundCallbacks &carSoundCallbacks() override { return sounds; }
+    RetailScenePoolFactory &gameFactory() override { return k08().gameFactory(); }
+    CarSoundCallbacks &carSoundCallbacks() override { return k08().carSoundCallbacks(); }
 };
 
 struct RigNpcHost final : StrictNpcHost {
@@ -246,6 +257,8 @@ struct Hosts {
     StrictAiVehicleAttributes aiAttributes;    // K45
     StrictAiSight aiSight;                     // K10
     StrictAiSound aiSound;                     // K12
+    RigVehicleSceneSound vehicleSceneSound;          // K12 (K08)
+    StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08)
     StrictSpawnSeats spawnSeats;
     StrictContactHost contact;
     StrictPlayerFramePart frame;
@@ -350,6 +363,8 @@ struct Application {
                                         hosts.spawnSeats,
                                         hosts.vehicleAttributes,
                                         hosts.weaponSound,
+                                        hosts.vehicleSceneSound,
+                                        hosts.vehicleSceneFiltering,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },

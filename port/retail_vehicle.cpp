@@ -276,6 +276,7 @@ void RetailVehicle::load(const CityVehicleDefinition &car, std::int32_t objectTy
     tune.skidThreshold = fixed(car, 204);
     tune.maxSpeed = static_cast<float>(word(car, 160)) * 1000.0f / 3600.0f;
     tune.defaultRadioStation = word(car, 96);
+    radioWords.defaultStation = tune.defaultRadioStation; // +0x128, the word onCameraEnter plays first (OG-193)
     tune.sensorWidth = static_cast<std::uint32_t>(word(car, 224));
     tune.sensorLength = static_cast<std::uint32_t>(word(car, 136));
     tune.springRate = fixed(car, 192);

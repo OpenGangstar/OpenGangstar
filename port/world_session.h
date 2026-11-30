@@ -50,6 +50,7 @@
 // instance each, fed to every part that takes them (WORLD_LOAD.md "OG-239"):
 //   K03  RetailWorldLevelObjectTargets (the loader's targets / highlights) and RetailLockExplosionTargets,
 //        both over the session's Lock::s_lock
+//   K08  RetailWorldVehicleScene (OG-193): the K08 rows of the RetailVehicleHost facade
 //   K09  RetailWorldVehiclePhysics: the K22 spawn host's vehicle / physic callees
 //   K11  RetailWorldHud over the application's CHudManager (RetailHud), and its K04 adapter
 //        RetailWorldPlayerHud (the Player host's HUD part)
@@ -94,6 +95,7 @@
 #include "world_host_spawn.h"
 #include "world_host_targets.h"
 #include "world_host_vehicle_physics.h"
+#include "world_host_vehicle_scene.h"
 #include "world_host_wanted.h"
 #include "world_host_weapon.h"
 
@@ -203,7 +205,7 @@ struct RetailWorldSessionOwners {
     RetailRandom48 &random;                   // the application's lrand48 stream
     RetailFailureCutsceneStatics &failureCutscenes; // GSFailure::s_bCutscene* (.bss, K28 setFlag / LoadAndApply)
     // ---- facades of other clusters (HOST_INVENTORY.md); their production parts are the session's
-    RetailVehicleHost &vehicleHost;             // K08 facade (its K09 part: vehiclePhysics())
+    RetailVehicleHost &vehicleHost;             // K08 facade (its K08 / K09 parts: vehicleScene(), vehiclePhysics())
     RetailCharacterHost &characterHost;         // K17 (its K13 part: achievements())
     RetailNpcHost &npcHost;                     // K17
     RetailWeaponReloadSound &reloadSound;       // Character::checkForWeaponReload's sound
@@ -221,6 +223,8 @@ struct RetailWorldSessionOwners {
     RetailVehicleAttributeControllers &vehicleAttributes; // K45: a Vehicle's PhysicAttributes height owner (K09)
     // K12 (OG-210): SoundManager::playEx of Weapon.cpp's sounds (the RetailWeaponHost::playSound row).
     RetailWorldWeaponSound &weaponSound;
+    RetailVehicleSceneSound &vehicleSceneSound;      // K12: SoundManager / CarSounds callbacks (K08, OG-193)
+    RetailVehicleSceneTextureFiltering &vehicleTextureFiltering; // K04 texture filters: SetMaterialFiltering (K08)
     // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's
     // jump-surface branch, JUMP_PHYSICS.md). No production actor owns a RetailJumpController yet.
     RetailContactFilter::JumpShapeHandler jumpShape;
@@ -326,6 +330,8 @@ class RetailWorldSession {
     RetailLockExplosionTargets &lockExplosionTargets() { return *lockExplosionHost; }
     // K09: the K22 spawn callees and the K09 rows of the K08 RetailVehicleHost facade.
     RetailWorldVehiclePhysics &vehiclePhysics() { return *vehiclePhysicsPart; }
+    // K08 (OG-193): the K08 rows of the RetailVehicleHost facade (scene, material, sound teardown).
+    RetailWorldVehicleScene &vehicleScene() { return *vehicleScenePart; }
     // K11: CHudManager over the application's RetailHud. Its WeaponManager (Application +0x50) is
     // bound at step 9 when the session builds it. Native deviation: the WeaponManager dies with the
     // session (see `weapons`), so the application's RetailHud must not draw a weapon of a world
@@ -398,6 +404,9 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldWeaponHost> weaponHostPart;
     std::unique_ptr<RetailWorldWeaponManagerHost> weaponManagerHostPart;
     std::unique_ptr<RetailWorldPlayerWeaponHost> playerWeaponHostPart;
+    // OG-193: K08 (outlives the loader, whose manager's ~Vehicle reaches it; reads the session host,
+    // the factories and the Player per call).
+    std::unique_ptr<RetailWorldVehicleScene> vehicleScenePart;
     std::unique_ptr<RetailCanonicalGameObjectFactory> canonicalCreators; // (6)
     // ---- step 1
     // ---- steps 3, 4, 6: the city, its build and the terrain

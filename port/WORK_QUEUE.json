@@ -6913,8 +6913,9 @@
       ],
       "blockers": [],
       "baseline": "190634a",
-      "status": "REVIEW",
-      "cluster": "K08"
+      "status": "DONE",
+      "cluster": "K08",
+      "integration_note": "rev2 integrated: 159/159 Release+Debug, smoke 0. Vehicle owns RetailVehicleRadio (+196 single owner). Follow-ups for OG-151: duplicate +0x128 (tune.defaultRadioStation vs radioWords.defaultStation), unbound carSoundMode/sound119Playing shadows of +448/+793 on the vehicle radio."
     },
     {
       "id": "OG-194",

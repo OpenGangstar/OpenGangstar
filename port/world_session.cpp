@@ -422,6 +422,16 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         o.ai, o.spawnSeats, o.vehicleAttributes, [this]() -> RetailEventManager & { return sessionHost->events(); },
         [this]() { return sessionHost->trailManager(); }, o.random, [this]() { return playerTest.get(); },
         [this]() -> RetailScenePoolTimer & { return deviceTimer; }});
+    // OG-193 (K08): the OG-169 bindings, the CCarFactory constructions, CGameFactory, the root, the
+    // anim_ingame globals, the session host's EventManager, GetPlayer, the video driver's textures and
+    // the CHudManager MiniMap.
+    vehicleScenePart = std::make_unique<RetailWorldVehicleScene>(RetailWorldVehicleSceneOwners{
+        [this]() -> RetailVehicleSceneBindings & { return *vehicleBindings; },
+        [this](RetailActorScene &scene) { return cCarFactory->owner(scene); },
+        [this]() -> RetailScenePoolFactory & { return *cGameFactory; }, [this]() -> RetailActorGraph & { return actorGraph; },
+        [this]() -> RetailActorAnimationGlobals & { return *animationGlobals; },
+        [this]() -> RetailEventManager & { return sessionHost->events(); }, [this]() { return playerTest.get(); },
+        o.driver.textures, &o.hud.minimap(), o.vehicleSceneSound, o.vehicleTextureFiltering});
     frontierHost = std::make_unique<Frontier>(*this);
     loadingHostObject = std::make_unique<Loading>(*this);
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).

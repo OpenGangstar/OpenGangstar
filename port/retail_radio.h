@@ -88,7 +88,7 @@ private:
 };
 
 // The Vehicle radio fields and the two Vehicle methods that drive the
-// SoundManager radio. The Vehicle owns these words; the port keeps them here.
+// SoundManager radio.
 class RetailVehicleRadioHost {
 public:
     virtual ~RetailVehicleRadioHost() = default;
@@ -98,6 +98,18 @@ public:
     virtual void updateCarSounds() = 0;      // Vehicle::UpdateCarSounds after carSoundMode = 2
 };
 
+// The SoundManager radio calls of Vehicle::_cleanupSounds 0x309124..0x309132 (SoundManager +0x34 and
+// stopRadio 0x353389). RetailAudio answers them for cleanupSounds; the K08 world host part answers them
+// over its K12 SoundManager dependency (world_host_vehicle_scene.h).
+class RetailVehicleRadioAudio {
+public:
+    virtual ~RetailVehicleRadioAudio() = default;
+    virtual int32_t radioStationIndex() = 0;  // SoundManager +0x34 (radioStation)
+    virtual void stopRadio() = 0;             // SoundManager::stopRadio 0x353389
+};
+
+// The Vehicle's radio words. OG-193: RetailVehicle owns one (RetailVehicle::radio()); RadioPlayback's
+// copy is the production stand-in of the vulkan.cpp call sites that OG-151 retires (AUDIO.md).
 struct RetailVehicleRadio {
     bool enabled = false;          // flags344 bit 23 (0x800000); the driving radio toggle sets/clears it
     bool started = false;          // flags344 bit 24 (0x1000000)
@@ -110,6 +122,9 @@ struct RetailVehicleRadio {
     void onCameraEnter(RetailAudio& audio, RetailVehicleRadioHost& host);
     // 0x3090e9: playerDriving is `driver == PlayerTest::GetPlayer()`.
     void cleanupSounds(RetailAudio& audio, RetailVehicleRadioHost& host, bool playerDriving);
+    // 0x309124..0x309132, the player-driving radio statements of cleanupSounds: savedStation =
+    // SoundManager +0x34, then stopRadio.
+    void saveAndStopRadio(RetailVehicleRadioAudio& audio);
 };
 
 // Production adapter for the vulkan.cpp call sites (start/stop/change/update)

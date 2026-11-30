@@ -6,6 +6,7 @@
 #include "retail_level_object.h"
 #include "retail_physic_material_types.h"
 #include "retail_physics.h"
+#include "retail_radio.h"
 #include "retail_skin_bounds.h"
 #include "retail_trail.h"
 
@@ -14,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class RetailActorSceneAnimator;
@@ -256,7 +258,7 @@ class RetailVehicleHost {
     virtual std::int32_t playSound(std::int32_t id, bool loop, bool flag) = 0;
     virtual void stopSound(std::int32_t id) = 0;
     virtual std::int32_t lrand48() = 0;
-    virtual void saveAndStopRadio(RetailVehicle &) = 0; // savedRadioStation = radioStation; stopRadio()
+    virtual void saveAndStopRadio(RetailVehicle &) = 0; // radio().savedStation = radioStation; stopRadio()
     virtual std::int32_t carSoundMode(RetailVehicle &) = 0; // +448 (RetailVehicleSoundFeed::mode)
     virtual void stopCarSounds(RetailVehicle &) = 0;        // carSoundMode = 2 (RetailVehicleSoundFeed::stopDriving)
     // Vehicle::UpdateCarSounds0x30822d inputs: the engine pitch speed and gear
@@ -578,6 +580,20 @@ class RetailVehicle : public RetailLevelObject {
     const RetailVehicleSoundFeed &soundFeed() const { return sounds; }
     RetailVehicleSoundFeed &soundFeed() { return sounds; }
     std::optional<std::int32_t> soundMaximumRpmValue() const { return soundMaximumRpm; }
+    // OG-193 (K08): the Vehicle's radio words, the OG-165 RetailVehicleRadio (retail_radio.h). Its
+    // savedStation is +196 (Vehicle(int) 0x30a9dc stores 0): RetailVehicleRadio::saveAndStopRadio, the
+    // 0x309124 statements of _cleanupSounds (host saveAndStopRadio), stores SoundManager +0x34 into it and
+    // RetailVehicleRadio::onCameraEnter 0x30a379 replays it. defaultStation is +0x128 (Load stores the
+    // record +96 word). Not yet bound: enabled / started are flags344 bits 23 / 24 (OnSpawn / enable are
+    // unported), and carSoundMode / sound119Playing are this vehicle's soundFeed().mode (+448) and
+    // state().skidSoundPlaying (+793), which RetailVehicle's own _cleanupSounds port writes.
+    RetailVehicleRadio &radio() { return radioWords; }
+    const RetailVehicleRadio &radio() const { return radioWords; }
+    // OG-193 (K08): ~Vehicle 0x311566 `delete carSounds` and 0x3115e6 `explosionAnimator->drop()` run in
+    // the host (destroyCarSounds / dropExplosionAnimator); these move the +428 owner and the +952
+    // construction reference out to it (NULL afterwards, so ~Vehicle's own resets release nothing more).
+    std::unique_ptr<RetailCarSounds> takeCarSounds() { return std::move(carSounds); }
+    std::shared_ptr<RetailActorSceneAnimator> takeExplosionAnimator() { return std::move(explosionAnimator); }
 
   private:
     const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
@@ -661,6 +677,7 @@ class RetailVehicle : public RetailLevelObject {
     std::unique_ptr<RetailCarSounds> carSounds;                  // +428
     RetailVehicleSoundFeed sounds;                               // +432..+488
     std::optional<std::int32_t> soundMaximumRpm;                 // soundMaximumRpm, written by Init*Sounds only
+    RetailVehicleRadio radioWords;                               // +196 savedStation, +0x128 (OG-193)
     // OG-161.
     std::array<RetailTrail *, 4> wheelTrails{};                  // +796..+808 (Vehicle(int) NULL)
     RetailVehiclePooledScene pooled;

@@ -751,3 +751,71 @@ host methods above.
 With the session rig composing `RetailWorldVehiclePhysics` as both spawn dependencies, step 5's
 CreateAllSpawnInstances runs `Vehicle::clean` on the first pool Vehicle and stops at its first
 statement: the K21 `AIManager::getInstance` 0x2dbae9.
+
+# Vehicle scene host part (OG-193, HOST_INVENTORY.md K08)
+
+`world_host_vehicle_scene.h` / `.cpp`: `RetailWorldVehicleScene`, the K08 part of `RetailVehicleHost`
+(the scene, material, sound-teardown and timeline callees of Load / loadExplosion / setupSceneNode /
+grabSceneNode / Update / explode / repair / ~Vehicle). The K08 facade forwards each override of the same
+name to it. The session's owners are accessors resolved per call (they exist once the session does);
+the other clusters' callees are constructor dependencies: `RetailVehicleSceneSound` (K12: CarSounds
+callbacks, `SoundManager::stop` 0x353375, radioStation +0x34, `stopRadio` 0x353389) and
+`RetailVehicleSceneTextureFiltering` (the ITexture filter owner of `GS3DStuff::SetMaterialFiltering`
+0x2dc4a9, K04's `RetailTextureFilterState`).
+
+## K08 methods
+
+| Method | Native implementation |
+| --- | --- |
+| `player` | `PlayerTest::GetPlayer` 0x300dc9 as the Character (NULL allowed: `_cleanupSounds` compares it) |
+| `constructAnimator` / `animatorTimeline` / `rootRecord` | `RetailVehicleSceneBindings` (OG-169) |
+| `texture` | `RetailVideoDriverTextures::getTexture` (OG-191); the identity is the driver's `Texture` record (NULL: no file) |
+| `sceneOperations` | `RetailActorAnimationHost` over the CCarFactory construction owning the pooled scene, the graph and the anim_ingame globals |
+| `gameFactory` | the session's CGameFactory |
+| `carSoundCallbacks` | K12 |
+| `hasNode` | the original pointer test (scene root, +672, +328, +816, +896, +416, +324, +884) |
+| `setVisible` / `setNodePosition` | ISceneNode vt+0x50 / vt+0xb4 on that node (NULL throws) |
+| `setMaterialFlag` / `setAlpha` / `setColor` | `setRetailActorMaterialFlag` / `setRetailActorAlpha` / `setRetailActorColor` (GS3DStuff 0x2dc0ed / 0x2df34d / 0x2ded05) |
+| `setMaterialFiltering` | the texture-filter owner, node level |
+| `resetTransform` | `retailVehicleSceneResetTransform`: CSceneNode::resetTransform 0x2aed95 for 'daen' / the scene root (SNode TRS when present, then every child), ISceneNode::resetTransform 0x272ae1 (`bx lr`) for the mesh / skin / particle / light / force classes; a CustomBillboardSceneNode throws (its +0x16c SNode word is not established) |
+| `stopSound` | K12 `stop(id, -1, 0)` |
+| `saveAndStopRadio` | `_cleanupSounds` 0x309124: the vehicle's OG-165 `RetailVehicleRadio::saveAndStopRadio` (+196 `savedStation` = SoundManager +0x34, `stopRadio`) over the K12 dependency (a `RetailVehicleRadioAudio`) |
+| `stopCarSounds` / `updateCarSounds` | `RetailVehicleSoundFeed::stopDriving` / `update` over the vehicle's CarSounds (NULL throws) |
+| `vehicleDestroyed` | EvVehicleDestroyed (id 0x14 = 20, vehicle +8; ~Vehicle 0x311544) on the session's EventManager |
+| `displayOnMinimap` | `retailScriptManagerDisplayOnMinimap` over the application MiniMap |
+| `destroyCarSounds` | ~Vehicle 0x311566: `delete carSounds` = CarSounds D2 0x3502a8 (StopAllSounds 0x34f3a5 first); `delete carSoundParameters` (D2 0x34f154 is `bx lr`) |
+| `dropExplosionAnimator` | ~Vehicle 0x3115e6: the +952 construction reference's drop (NULL throws). First it clears the timeline callback when it is this vehicle's VehicleExplosionAnimCallback: the scene may still list the animator (a vehicle destroyed mid-explosion), and the original's callback would then run `postExplosion` on the freed Vehicle. The clear differs from the original only where the original is that use-after-free |
+| `setMaterialType` | blocker: RetailActorMaterial has no type setter; the +0x155 / +0x174 transparency cache is not modelled |
+| `jumpTimeline` / `setTimelineScale` / `setTimelineLoop` | blocker: no view of a node's first animator. Also, `CColladaDatabase::constructScene(name, factory)` 0x297ddc calls `constructScene(true)` (0x297e18), which adds the scene's animator; the session's `RetailColladaSceneFactory::constructScene` omits it, so the pooled p_smoke_00 / p_fire_00 scenes have none natively (grabSceneNode dereferences `*getAnimators().begin()` with no size test, 0x3106c4) |
+| `addPooledChild` | blocker: RetailActorGraph has no cross-scene parent edge |
+
+K09 rows closed here: `startExplosionAnimation` (explode 0x31312a: addAnimator(+952), setClip(0),
+setLoop(false), jumpTo(startTime), callback = VehicleExplosionAnimCallback(this) =
+`retailVehicleExplosionAnimCallback` -> `postExplosion`) and `removeExplosionAnimation` (repair 0x30ba0a:
+vt+0x80 removeAnimator(+952)). The other OG-197 K09 open rows stay open: `loadScene` / `finishLoadScene` /
+`removeShadow` (the non-pooled Load scene block is unported), `setBodyTexture` (no material texture-layer
+setter), `timeline` (the first-animator view above).
+
+## RetailVehicle additions
+
+* `radio()`: the vehicle's own OG-165 `RetailVehicleRadio` (its `savedStation` is +196, Vehicle(int) 0x30a9dc stores 0; `defaultStation` +0x128, which Load stores). It replaces a separate +196 field: `RetailVehicleRadio::saveAndStopRadio` (shared with `cleanupSounds`) writes it and `onCameraEnter` reads it. Its `enabled` / `started` (flags344 bits 23 / 24) are not yet written (OnSpawn / enable are unported); its `carSoundMode` / `sound119Playing` are the struct's `RadioPlayback` words, the vehicle's being `soundFeed().mode` and the skid byte.
+* `takeCarSounds()` / `takeExplosionAnimator()`: hand ~Vehicle's +428 owner and +952 reference to the host
+  methods that delete / drop them (~Vehicle's own releases then find them empty).
+
+## Evidence
+
+`port/build/og193/og193_oracle.py` runs `Vehicle::_cleanupSounds` 0x3090e9 (5 cases: driver == / != GetPlayer,
+the +793 skid byte) and `collada::CSceneNode::resetTransform` 0x2aed95 (a tree with SNode-less root, CSceneNode
+and ISceneNode classes; recursive and not) under unicorn into `tests/world_host_vehicle_scene_original.inc`.
+`world_host_vehicle_scene_test` compares the natively reachable cleanup cases word for word (stopDriving)
+and the reset TRS bit for bit, and checks every other method over its native owner (the explosion timeline
+runs to its end and calls postExplosion; a vehicle destroyed mid-explosion leaves its animator on the
+scene, and the timeline's end then calls nothing).
+
+`RetailWorldSession` composes the part (`vehicleScene()`, built after `vehiclePhysics()` and outliving the
+loader) over its bindings, factories, graph, anim_ingame globals, session host EventManager, Player
+slot, the application video driver's textures and the CHudManager MiniMap; the K12 and texture-filter
+callees are `RetailWorldSessionOwners::vehicleSceneSound` / `vehicleTextureFiltering`. The rig facades
+of `tests/world_session.cpp` / `tests/world_host_player.cpp` forward the K08 rows to it; the retail step-5
+setupSceneNode / Load reaches (constructAnimator, animatorTimeline, texture, rootRecord,
+sceneOperations, gameFactory, carSoundCallbacks) are production.

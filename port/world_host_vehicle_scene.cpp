@@ -1,0 +1,280 @@
+#include "world_host_vehicle_scene.h"
+
+#include "retail_actor_animation_host.h"
+#include "retail_actor_graph.h"
+#include "retail_actor_material.h"
+#include "retail_actor_scene.h"
+#include "retail_ai.h"
+#include "retail_audio.h"
+#include "retail_collada_animator.h"
+#include "retail_events.h"
+#include "retail_level_object.h"
+#include "retail_player_object.h"
+#include "retail_scene_pool.h"
+#include "retail_timeline.h"
+#include "world_host_boundary.h"
+
+#include <exception>
+#include <stdexcept>
+#include <string>
+
+namespace {
+constexpr std::uint32_t containerType = 0x6e656164; // 'daen' collada::CSceneNode
+} // namespace
+
+// ---------------------------------------------------------------- ported helpers
+void retailVehicleSceneResetTransform(const RetailActorScene &scene, RetailActorSceneNode &node, bool recursive) {
+    const bool root = &node == &scene.root();
+    if (node.type() != containerType && !(node.type() == retailActorRootType && root)) {
+        if (node.type() == retailActorRootType)
+            throw std::logic_error("CSceneNode::resetTransform 0x2aed95 on a CustomBillboardSceneNode: its +0x16c SNode "
+                                   "word (CRootSceneNode layout) is not established natively.");
+        return; // ISceneNode::resetTransform 0x272ae1: `bx lr`
+    }
+    // 0x2aed9c: SNode (+0x16c). Containers keep their authored SNode; the scene root has none.
+    if (const auto index = node.sourceIndex()) {
+        const auto &authored = scene.source().model.nodes.at(*index);
+        node.setPosition(authored.translation); // vt+0xb4 setPosition(SNode +0xc)
+        node.setRotation(authored.rotation);    // vt+0xac setRotation(SNode +0x18)
+        node.setScale(authored.scale);          // vt+0xa4 setScale(SNode +0x28)
+    }
+    if (!recursive)
+        return;
+    // 0x2aedce: the children list (+0xf0) in order, each child vt+0xf8 resetTransform(true).
+    const auto children = node.children();
+    for (auto *child : children)
+        retailVehicleSceneResetTransform(scene, *child, true);
+}
+
+void retailVehicleExplosionAnimCallback(RetailTimeline &, void *vehicle) {
+    if (!vehicle)
+        throw std::invalid_argument("VehicleExplosionAnimCallback with NULL callbackData (the original calls through it).");
+    static_cast<RetailVehicle *>(vehicle)->postExplosion(); // Vehicle::postExplosion 0x30a2ad
+}
+
+// ---------------------------------------------------------------- the part
+RetailWorldVehicleScene::RetailWorldVehicleScene(const RetailWorldVehicleSceneOwners &owners) : o(owners) {
+    if (!o.bindings || !o.sceneOwner || !o.gameFactory || !o.graph || !o.animation || !o.events || !o.player)
+        throw std::invalid_argument("RetailWorldVehicleScene needs every session owner accessor.");
+}
+
+RetailActorSceneNode *RetailWorldVehicleScene::nodePointer(RetailVehicle &vehicle, RetailVehicleNode which) {
+    const auto &p = vehicle.pooledScene();
+    const auto root = [](RetailActorScene *scene) { return scene ? &scene->root() : nullptr; };
+    switch (which) {
+    case RetailVehicleNode::scene: return root(vehicle.sceneNode()); // +16
+    case RetailVehicleNode::shadow: return p.shadow;                 // +672
+    case RetailVehicleNode::interior: return p.interior;             // +328
+    case RetailVehicleNode::repairGlass: return root(p.repairGlass); // +816
+    case RetailVehicleNode::repairLight: return root(p.repairLight); // +896
+    case RetailVehicleNode::repairMaterial: return p.repairMaterial; // +416
+    case RetailVehicleNode::skin: return p.skin;                     // +324
+    case RetailVehicleNode::siren: return root(p.siren);             // +884
+    }
+    throw std::invalid_argument("Unknown RetailVehicleNode.");
+}
+
+RetailActorSceneNode &RetailWorldVehicleScene::node(RetailVehicle &vehicle, RetailVehicleNode which, const char *caller) {
+    auto *result = nodePointer(vehicle, which);
+    if (!result)
+        throw std::logic_error(std::string(caller) + ": the vehicle node is NULL (the original dereferences it).");
+    return *result;
+}
+
+const RetailLevelObject *RetailWorldVehicleScene::player() {
+    // GetPlayer() as the Character (the +4 SavePositionInterface adjustment of _cleanupSounds 0x3090fe
+    // keeps NULL NULL).
+    const RetailPlayerObject *test = o.player();
+    return test ? static_cast<const RetailLevelObject *>(test) : nullptr;
+}
+
+std::shared_ptr<RetailActorSceneAnimator> RetailWorldVehicleScene::constructAnimator(const std::string &resource) {
+    return o.bindings().constructAnimator(resource);
+}
+
+const void *RetailWorldVehicleScene::animatorTimeline(RetailActorSceneAnimator &animator) {
+    return o.bindings().animatorTimeline(animator);
+}
+
+const void *RetailWorldVehicleScene::texture(const std::string &name) {
+    // device->getVideoDriver() vt+0x54 getTexture(name) = CTextureManager::getTexture 0x2b8665.
+    return o.textures.texture(o.textures.getTexture(name.c_str()));
+}
+
+void *RetailWorldVehicleScene::rootRecord(RetailActorScene &scene) { return o.bindings().rootRecord(scene); }
+
+std::unique_ptr<RetailActorAnimationSceneHost> RetailWorldVehicleScene::sceneOperations(RetailVehicle &,
+                                                                                       RetailActorScene &scene) {
+    auto owner = o.sceneOwner(scene);
+    if (!owner)
+        throw std::logic_error("Vehicle::setupSceneNode on a scene the CCarFactory did not construct (no retained "
+                               "construction owner).");
+    return std::make_unique<RetailActorAnimationHost>(std::move(owner), o.graph(), o.animation());
+}
+
+RetailScenePoolFactory &RetailWorldVehicleScene::gameFactory() { return o.gameFactory(); }
+
+CarSoundCallbacks &RetailWorldVehicleScene::carSoundCallbacks() { return o.sound.carSoundCallbacks(); }
+
+bool RetailWorldVehicleScene::hasNode(RetailVehicle &vehicle, RetailVehicleNode which) {
+    return nodePointer(vehicle, which) != nullptr;
+}
+
+void RetailWorldVehicleScene::setVisible(RetailVehicle &vehicle, RetailVehicleNode which, bool visible) {
+    node(vehicle, which, "ISceneNode::setVisible").setVisible(visible); // vt+0x50
+}
+
+void RetailWorldVehicleScene::setMaterialType(RetailVehicle &, RetailVehicleNode, std::int32_t type) {
+    throw std::logic_error("GS3DStuff::SetMaterialType 0x2dc0a5(node, " + std::to_string(type) +
+                           "): RetailActorMaterial has no material-type setter and the renderer's +0x155 / +0x174 "
+                           "transparency cache (CColladaMeshSceneNode::onMaterialChanged 0x2a2dd9) is not modelled.");
+}
+
+void RetailWorldVehicleScene::setMaterialFlag(RetailVehicle &vehicle, RetailVehicleNode which, std::int32_t flag,
+                                              bool value) {
+    setRetailActorMaterialFlag(node(vehicle, which, "GS3DStuff::SetMaterialFlag 0x2dc0ed"),
+                               static_cast<std::uint32_t>(flag), value);
+}
+
+void RetailWorldVehicleScene::setAlpha(RetailVehicle &vehicle, RetailVehicleNode which, std::uint8_t alpha,
+                                       std::int32_t color) {
+    setRetailActorAlpha(node(vehicle, which, "GS3DStuff::SetAlpha 0x2df34d"), alpha, static_cast<std::uint32_t>(color));
+}
+
+void RetailWorldVehicleScene::setColor(RetailVehicle &vehicle, RetailVehicleNode which, std::uint32_t argb,
+                                       std::int32_t color) {
+    setRetailActorColor(node(vehicle, which, "GS3DStuff::SetColor 0x2ded05"), argb, static_cast<std::uint32_t>(color));
+}
+
+void RetailWorldVehicleScene::setMaterialFiltering(RetailVehicle &vehicle, RetailVehicleNode which, bool bilinear,
+                                                   bool trilinear) {
+    o.filtering.setMaterialFiltering(node(vehicle, which, "GS3DStuff::SetMaterialFiltering 0x2dc4a9"), bilinear,
+                                     trilinear);
+}
+
+void RetailWorldVehicleScene::resetTransform(RetailVehicle &vehicle, RetailVehicleNode which) {
+    // repair 0x30bb1e / 0x30bb2a: node vt+0xf8 resetTransform(true) on +16 and +324.
+    auto &target = node(vehicle, which, "ISceneNode::resetTransform");
+    auto *scene = vehicle.sceneNode();
+    if (!scene)
+        throw std::logic_error("ISceneNode::resetTransform on a vehicle without its scene (+16).");
+    if (which != RetailVehicleNode::scene && which != RetailVehicleNode::skin)
+        throw std::logic_error("ISceneNode::resetTransform: Vehicle::repair resets only +16 and +324.");
+    retailVehicleSceneResetTransform(*scene, target, true);
+}
+
+namespace {
+[[noreturn]] void firstAnimatorBlocker(const char *call) {
+    throw std::logic_error(std::string(call) +
+                           " of (*node->getAnimators().begin())->getTimelineCtrl(): RetailActorSceneNode exposes no "
+                           "view of its first animator, and the session factories' constructScene omits the "
+                           "constructScene(true) 0x297e18 animator that the pooled p_smoke_00 / p_fire_00 scenes carry "
+                           "in the original.");
+}
+} // namespace
+
+void RetailWorldVehicleScene::jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t) {
+    firstAnimatorBlocker("ITimelineController::jumpTo 0x2b2975");
+}
+
+void RetailWorldVehicleScene::setTimelineScale(RetailVehicle &, RetailVehicleNode, float) {
+    firstAnimatorBlocker("ITimelineController::setScale 0x2b282d");
+}
+
+void RetailWorldVehicleScene::setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool) {
+    firstAnimatorBlocker("ITimelineController::setLoop (vt+0x40)");
+}
+
+void RetailWorldVehicleScene::stopSound(std::int32_t id) { o.sound.stop(id, -1, 0); } // 0x309138..0x309140
+
+void RetailWorldVehicleScene::saveAndStopRadio(RetailVehicle &vehicle) {
+    // 0x309124: SoundManager::getInstance(); +196 = sound +0x34; getInstance(); stopRadio 0x353389.
+    vehicle.radio().saveAndStopRadio(o.sound);
+}
+
+void RetailWorldVehicleScene::stopCarSounds(RetailVehicle &vehicle) { vehicle.soundFeed().stopDriving(); }
+
+void RetailWorldVehicleScene::updateCarSounds(RetailVehicle &vehicle, float enginePitchSpeed, std::uint32_t gear) {
+    auto *sounds = vehicle.carSoundsObject();
+    if (!sounds)
+        throw std::logic_error("Vehicle::UpdateCarSounds 0x30822d without its CarSounds (+428): the original calls "
+                               "CarSounds::Update on it.");
+    vehicle.soundFeed().update(enginePitchSpeed, gear, *sounds);
+}
+
+void RetailWorldVehicleScene::vehicleDestroyed(RetailVehicle &vehicle) {
+    // EvVehicleDestroyed {vtable GOT+0xd40 + 8, id 0x14, vehicle} on the stack (0x311544..0x31155a), then its D1.
+    o.events().raise(RetailAiEvent(20, 0, &vehicle));
+}
+
+void RetailWorldVehicleScene::displayOnMinimap(RetailVehicle &vehicle, bool visible, bool animate) {
+    retailScriptManagerDisplayOnMinimap(o.minimap, vehicle, visible, animate);
+}
+
+void RetailWorldVehicleScene::destroyCarSounds(RetailVehicle &vehicle) {
+    // 0x311566: `if (carSounds) delete carSounds` = CarSounds D2 0x3502a8 (StopAllSounds 0x34f3a5 first, then
+    // its arrays, native members), then `if (carSoundParameters) delete` (D2 0x34f154 is `bx lr`; the
+    // parameters are the vehicle's RetailVehicleSoundFeed member).
+    if (auto sounds = vehicle.takeCarSounds())
+        sounds->stopAllSounds();
+}
+
+void RetailWorldVehicleScene::dropExplosionAnimator(RetailVehicle &vehicle) {
+    // 0x3115e6: explosionAnimator (+952) vbase IReferenceCounted::drop (no NULL test: a vehicle whose
+    // loadExplosion found no animator drops NULL).
+    auto animator = vehicle.takeExplosionAnimator();
+    if (!animator) {
+        // A vehicle released while an exception unwinds (a failed Load) does not raise a second one from
+        // its destructor: the first exception is the report.
+        if (std::uncaught_exceptions())
+            return;
+        throw std::logic_error("~Vehicle 0x3115ea: explosionAnimator is NULL (the original drops through it).");
+    }
+    // Native lifetime: a scene that still lists the animator (an explosion in progress) must not call
+    // back into this vehicle once it is gone; the original leaves the dangling callbackData.
+    if (auto *collada = dynamic_cast<RetailColladaAnimator *>(animator.get()))
+        if (const auto &timeline = collada->timeline())
+            if (timeline.get() == vehicle.explosionTimelineObject())
+                timeline->setCallback(nullptr, nullptr);
+    animator.reset();
+}
+
+void RetailWorldVehicleScene::setNodePosition(RetailVehicle &vehicle, RetailVehicleNode which,
+                                              const RetailVehiclePoint &position) {
+    node(vehicle, which, "ISceneNode::setPosition 0x2736b9").setPosition(position); // vt+0xb4
+}
+
+void RetailWorldVehicleScene::addPooledChild(RetailVehicle &, RetailActorSceneNode &, RetailActorScene &) {
+    throw std::logic_error("Vehicle::grabSceneNode mount->addChild(pooled scene) (ISceneNode vt+0x6c): RetailActorGraph "
+                           "keeps pooled roots under the global root only (setParent rejects any other parent), so "
+                           "the cross-scene parent edge has no native owner.");
+}
+
+// ---------------------------------------------------------------- K09 explosion animation
+RetailTimeline &RetailWorldVehicleScene::explosionTimeline(RetailVehicle &vehicle, const char *caller) {
+    const auto &animator = vehicle.explosionAnimatorObject();
+    auto *collada = dynamic_cast<RetailColladaAnimator *>(animator.get());
+    if (!collada || !collada->timeline() || collada->timeline().get() != vehicle.explosionTimelineObject())
+        throw std::logic_error(std::string(caller) +
+                               ": explosionTimeline (+956) is not the getTimelineCtrl of explosionAnimator (+952).");
+    return *collada->timeline();
+}
+
+void RetailWorldVehicleScene::startExplosionAnimation(RetailVehicle &vehicle) {
+    auto &timeline = explosionTimeline(vehicle, "Vehicle::explode");
+    // 0x31312a: sceneNode (+16) vt+0x7c addAnimator(+952).
+    node(vehicle, RetailVehicleNode::scene, "Vehicle::explode addAnimator").addAnimator(vehicle.explosionAnimatorObject());
+    timeline.setClip(0);                 // 0x313138 vt+0x10
+    timeline.setLoop(false);             // 0x313142 vt+0x40
+    timeline.jumpTo(timeline.startTime()); // 0x31314c vt+0xc(+0x10)
+    // 0x31315e / 0x313160: callbackData (+0xc) = this, callback (+8) = VehicleExplosionAnimCallback.
+    timeline.setCallback(&retailVehicleExplosionAnimCallback, &vehicle);
+}
+
+void RetailWorldVehicleScene::removeExplosionAnimation(RetailVehicle &vehicle) {
+    const auto &animator = vehicle.explosionAnimatorObject();
+    if (!animator)
+        throw std::logic_error("Vehicle::repair 0x30ba12: removeAnimator(NULL) of an absent explosionAnimator.");
+    // 0x30ba0a: sceneNode (+16) vt+0x80 removeAnimator(+952).
+    node(vehicle, RetailVehicleNode::scene, "Vehicle::repair removeAnimator").removeAnimator(*animator);
+}

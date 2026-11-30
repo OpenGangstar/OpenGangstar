@@ -160,10 +160,8 @@ std::shared_ptr<RetailActorScene> builtScene(RetailWorldSession &s, RetailActorS
     return owner;
 }
 
-// The rig's VehicleHost load answers (OG-157 setupSceneNode / loadExplosion / Init*Sounds). The three
-// OG-169 rows go to the session's RetailVehicleSceneBindings; the scene operations are the
-// existing RetailActorAnimationHost over the session's graph and animation globals, as the rig's
-// SceneOps; textures are opaque tokens, as the rig's labels.
+// The CarSounds callbacks object the K08 part's K12 dependency hands Vehicle::Load (OG-157 Init*Sounds);
+// its calls are K12's (strict).
 struct RigCarSounds final : CarSoundCallbacks {
     bool isSoundPlaying(int, int) override { retailWorldSessionReach("K12", "CarSoundCallbacks::isSoundPlaying"); }
     int play(int, bool, float, float) override { retailWorldSessionReach("K12", "CarSoundCallbacks::play"); }
@@ -184,8 +182,6 @@ RetailWorldSession &bound(RetailWorldSession *session, const char *facade) {
 
 struct RigVehicleHost final : StrictVehicleHost {
     RetailWorldSession *session = nullptr;
-    RigCarSounds sounds;
-    std::deque<int> tokens;
     RetailWorldVehiclePhysics &k09() { return bound(session, "RetailVehicleHost").vehiclePhysics(); }
     RetailWorldAchievements &k13() { return bound(session, "RetailVehicleHost").achievements(); }
     // ---- K09 (RetailWorldVehiclePhysics)
@@ -209,35 +205,67 @@ struct RigVehicleHost final : StrictVehicleHost {
     void recordVehicleSpeed(std::int32_t kph) override { k13().recordVehicleSpeed(kph); }
     void recordDamage(std::int32_t damage) override { k13().recordDamage(damage); }
     void recordDestroyedVehicle(RetailVehicle &v) override { k13().recordDestroyedVehicle(v); }
+    // ---- K08 (RetailWorldVehicleScene, OG-193): the load-reached rows and the scene / sound teardown
+    RetailWorldVehicleScene &k08() { return bound(session, "RetailVehicleHost").vehicleScene(); }
+    const RetailLevelObject *player() override { return k08().player(); }
     std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
-        RIG("K08", "RetailVehicleHost::constructAnimator");
-        return session->vehicleSceneBindings().constructAnimator(resource);
+        return k08().constructAnimator(resource);
     }
-    const void *animatorTimeline(RetailActorSceneAnimator &animator) override {
-        RIG("K08", "RetailVehicleHost::animatorTimeline");
-        return session->vehicleSceneBindings().animatorTimeline(animator);
+    const void *animatorTimeline(RetailActorSceneAnimator &animator) override { return k08().animatorTimeline(animator); }
+    const void *texture(const std::string &name) override { return k08().texture(name); }
+    void *rootRecord(RetailActorScene &scene) override { return k08().rootRecord(scene); }
+    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &v, RetailActorScene &scene) override {
+        return k08().sceneOperations(v, scene);
     }
-    const void *texture(const std::string &) override {
-        RIG("K08", "RetailVehicleHost::texture");
-        tokens.push_back(0);
-        return &tokens.back();
+    RetailScenePoolFactory &gameFactory() override { return k08().gameFactory(); }
+    CarSoundCallbacks &carSoundCallbacks() override { return k08().carSoundCallbacks(); }
+    bool hasNode(RetailVehicle &v, RetailVehicleNode n) override { return k08().hasNode(v, n); }
+    void setVisible(RetailVehicle &v, RetailVehicleNode n, bool on) override { k08().setVisible(v, n, on); }
+    void setMaterialType(RetailVehicle &v, RetailVehicleNode n, std::int32_t t) override { k08().setMaterialType(v, n, t); }
+    void setMaterialFlag(RetailVehicle &v, RetailVehicleNode n, std::int32_t f, bool on) override {
+        k08().setMaterialFlag(v, n, f, on);
     }
-    void *rootRecord(RetailActorScene &scene) override {
-        RIG("K08", "RetailVehicleHost::rootRecord");
-        return session->vehicleSceneBindings().rootRecord(scene);
+    void setAlpha(RetailVehicle &v, RetailVehicleNode n, std::uint8_t a, std::int32_t c) override { k08().setAlpha(v, n, a, c); }
+    void setColor(RetailVehicle &v, RetailVehicleNode n, std::uint32_t a, std::int32_t c) override { k08().setColor(v, n, a, c); }
+    void setMaterialFiltering(RetailVehicle &v, RetailVehicleNode n, bool b, bool t) override {
+        k08().setMaterialFiltering(v, n, b, t);
     }
-    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &, RetailActorScene &scene) override {
-        RIG("K08", "RetailVehicleHost::sceneOperations");
-        return std::make_unique<RetailActorAnimationHost>(builtScene(*session, scene), session->graph(),
-                                                          session->animation());
+    void resetTransform(RetailVehicle &v, RetailVehicleNode n) override { k08().resetTransform(v, n); }
+    void jumpTimeline(RetailVehicle &v, RetailVehicleNode n, std::int32_t t) override { k08().jumpTimeline(v, n, t); }
+    void setTimelineScale(RetailVehicle &v, RetailVehicleNode n, float s) override { k08().setTimelineScale(v, n, s); }
+    void startExplosionAnimation(RetailVehicle &v) override { k08().startExplosionAnimation(v); }
+    void removeExplosionAnimation(RetailVehicle &v) override { k08().removeExplosionAnimation(v); }
+    void stopSound(std::int32_t id) override { k08().stopSound(id); }
+    void saveAndStopRadio(RetailVehicle &v) override { k08().saveAndStopRadio(v); }
+    void stopCarSounds(RetailVehicle &v) override { k08().stopCarSounds(v); }
+    void updateCarSounds(RetailVehicle &v, float pitch, std::uint32_t gear) override { k08().updateCarSounds(v, pitch, gear); }
+    void vehicleDestroyed(RetailVehicle &v) override { k08().vehicleDestroyed(v); }
+    void displayOnMinimap(RetailVehicle &v, bool on, bool animate) override { k08().displayOnMinimap(v, on, animate); }
+    void destroyCarSounds(RetailVehicle &v) override { k08().destroyCarSounds(v); }
+    void dropExplosionAnimator(RetailVehicle &v) override { k08().dropExplosionAnimator(v); }
+    void setNodePosition(RetailVehicle &v, RetailVehicleNode n, const RetailVehiclePoint &p) override {
+        k08().setNodePosition(v, n, p);
     }
-    RetailScenePoolFactory &gameFactory() override {
-        RIG("K08", "RetailVehicleHost::gameFactory");
-        return session->gameFactory();
+    void setTimelineLoop(RetailVehicle &v, RetailVehicleNode n, bool loop) override { k08().setTimelineLoop(v, n, loop); }
+    void addPooledChild(RetailVehicle &v, RetailActorSceneNode &mount, RetailActorScene &child) override {
+        k08().addPooledChild(v, mount, child);
     }
+};
+// OG-193: the K08 part's K12 callees (the CarSounds callbacks object, stored at load, is the rig's) and
+// its texture-filter owner (K04).
+struct RigVehicleSceneSound final : RetailVehicleSceneSound {
+    RigCarSounds sounds;
     CarSoundCallbacks &carSoundCallbacks() override {
-        RIG("K08", "RetailVehicleHost::carSoundCallbacks");
+        RIG("K12", "RetailVehicleSceneSound::carSoundCallbacks");
         return sounds;
+    }
+    void stop(std::int32_t, std::int32_t, std::int32_t) override { retailWorldSessionReach("K12", "SoundManager::stop (K08)"); }
+    std::int32_t radioStationIndex() override { retailWorldSessionReach("K12", "SoundManager radioStation (K08)"); }
+    void stopRadio() override { retailWorldSessionReach("K12", "SoundManager::stopRadio (K08)"); }
+};
+struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
+    void setMaterialFiltering(RetailActorSceneNode &, bool, bool) override {
+        retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
     }
 };
 
@@ -474,6 +502,8 @@ struct Hosts {
     StrictAiVehicleAttributes aiAttributes;    // K45
     StrictAiSight aiSight;                     // K10
     StrictAiSound aiSound;                     // K12
+    RigVehicleSceneSound vehicleSceneSound;          // K12 (K08 part)
+    StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part)
     StrictSpawnSeats spawnSeats;
     StrictContactHost contact;
     StrictHudControls hudControls;
@@ -599,6 +629,8 @@ struct Application {
                                         hosts.spawnSeats,
                                         hosts.vehicleAttributes,
                                         hosts.weaponSound,
+                                        hosts.vehicleSceneSound,
+                                        hosts.vehicleSceneFiltering,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none",
                                                                     "PhysicAttributes::SetCurrentJumpShape (no actor "

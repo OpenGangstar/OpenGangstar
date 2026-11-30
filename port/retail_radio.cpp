@@ -203,12 +203,24 @@ void RetailVehicleRadio::onCameraEnter(RetailAudio& audio, RetailVehicleRadioHos
     if (!host.inCinematic()) host.hudShow();
 }
 
+void RetailVehicleRadio::saveAndStopRadio(RetailVehicleRadioAudio& audio)
+{
+    // 0x309124: getInstance, +0xc4 = SoundManager +0x34; getInstance, stopRadio 0x353389.
+    savedStation = audio.radioStationIndex();
+    audio.stopRadio();
+}
+
 void RetailVehicleRadio::cleanupSounds(RetailAudio& audio, RetailVehicleRadioHost& host, bool playerDriving)
 {
     // 0x3090e9.
     if (playerDriving) {
-        savedStation = audio.radioStationIndex();
-        audio.stopRadio();
+        struct Radio final : RetailVehicleRadioAudio {
+            RetailAudio& audio;
+            explicit Radio(RetailAudio& a) : audio(a) {}
+            int32_t radioStationIndex() override { return audio.radioStationIndex(); }
+            void stopRadio() override { audio.stopRadio(); }
+        } radio(audio);
+        saveAndStopRadio(radio);
         audio.stop(123);
         audio.stop(106);
         carSoundMode = 2;
