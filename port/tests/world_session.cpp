@@ -300,6 +300,32 @@ struct RigPlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Ret
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override { RIG("K03", "RetailPlayerTargetLock::setTarget"); }
 };
 
+// OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
+struct StrictSpawnVehicles final : RetailSpawnVehicleCallees {
+    void clean(RetailVehicle &) override { retailWorldSessionReach("K09", "Vehicle::clean 0x310dcd (K22 spawn pool)"); }
+    void setSpeed(RetailVehicle &) override { retailWorldSessionReach("K09", "Vehicle::setSpeed 0x30bccd (K22 spawn)"); }
+};
+struct StrictSpawnPhysics final : RetailSpawnPhysicCallees {
+    void init(RetailLevelObject &, std::uint16_t, std::uint16_t, const RetailSpawnVector &) override {
+        retailWorldSessionReach("K09", "PhysicAttributes::Init 0x3200f9 (K22 spawn)");
+    }
+    float height(RetailLevelObject &, const RetailSpawnVector &) override {
+        retailWorldSessionReach("K09", "PhysicAttributes::GetHeight 0x31ff49 (K22 spawn)");
+    }
+};
+struct StrictSpawnAi final : RetailSpawnAiBindings {
+    RetailAiManager &manager() override { retailWorldSessionReach("K21", "AIManager::getInstance 0x2dbae9 (K22 spawn)"); }
+    RetailAiNpc &npc(RetailLevelObject &) override { retailWorldSessionReach("K21", "RetailAiNpc view (K22 spawn)"); }
+    RetailAiVehicle &vehicle(RetailLevelObject &) override {
+        retailWorldSessionReach("K21", "RetailAiVehicle view (K22 spawn)");
+    }
+};
+struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
+    RetailVehicle &vehicle(RetailCharacterVehicle &) override {
+        retailWorldSessionReach("K20", "Vehicle of the Player's seat (K22 spawn)");
+    }
+};
+
 struct Hosts {
     StrictLevelObjectTargetHost targets;
     StrictLevelObjectHighlightHost highlights;
@@ -312,7 +338,10 @@ struct Hosts {
     StrictWeaponManagerHost weaponManager;
     StrictExplosionHost explosion;
     StrictRocketObjectHost rocket;
-    StrictSpawnPointHost spawn;
+    StrictSpawnVehicles spawnVehicles;
+    StrictSpawnPhysics spawnPhysics;
+    StrictSpawnAi spawnAi;
+    StrictSpawnSeats spawnSeats;
     StrictContactHost contact;
     RigPlayerHost player;
     StrictControlHost control;
@@ -376,7 +405,7 @@ struct Application {
                                         hosts.weaponManager,
                                         hosts.explosion,
                                         hosts.rocket,
-                                        hosts.spawn,
+                                        {hosts.spawnVehicles, hosts.spawnPhysics, hosts.spawnAi, hosts.spawnSeats},
                                         hosts.contact,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none",
@@ -448,10 +477,11 @@ void retail(const std::filesystem::path &directory) {
     std::cout << "stop: " << (stop.empty() ? std::string("none") : stop) << '\n';
 
     // K01 state of every step that completed.
-    // The retail load stops inside step 5 at the strict K22 SpawnPoint name release (after every
-    // vehicle's p_smoke/p_fire/p_blood scene pools, OG-231); update these expectations when it falls.
-    require(lastCompleted == 4 && loading.step() == 5 && stop == "K22 RetailSpawnPointHost::releaseName",
-            "The world session stops at step 5's K22 SpawnPoint releaseName after steps 0..4: " + stop);
+    // The retail load stops inside step 5's CreateAllSpawnInstances at the first non-Character pool
+    // object's vt+0x80 clean: the session's K22 host (OG-201) released its name and calls the K09
+    // Vehicle::clean dependency; update these expectations when it falls.
+    require(lastCompleted == 4 && loading.step() == 5 && stop == "K09 Vehicle::clean 0x310dcd (K22 spawn pool)",
+            "The world session stops at step 5's K09 Vehicle::clean (K22 spawn pool) after steps 0..4: " + stop);
     require(!log.entries.empty() && log.entries.front().method == "RetailMenuHost::findText" &&
                 log.entries.front().step == 0,
             "The first other-cluster method is GSLoading's MenuManager::setText (RenderFX::Find, K42)");

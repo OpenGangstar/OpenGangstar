@@ -1286,6 +1286,22 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-201 (HOST_INVENTORY.md K22): RetailWorldSpawnHost, the production RetailSpawnPointHost and its
+# RetailSpawnPointActor views (world_host_spawn.h), against original execution
+# (tests/world_host_spawn_original.inc, port/build/og201/og201_spawn_host.py).
+target_sources(opengangstar_physics PRIVATE world_host_spawn.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_spawn.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_spawn_test tests/world_host_spawn.cpp)
+    target_link_libraries(world_host_spawn_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_spawn_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_spawn COMMAND world_host_spawn_test)
+endif()
+
 # OG-188 (HOST_INVENTORY.md K13): RetailWorldAchievements, the AchievementManager callees of the
 # world hosts over RetailAchievementState, against original execution (world_host_achievements_oracle.inc).
 target_sources(opengangstar_physics PRIVATE world_host_achievements.cpp)

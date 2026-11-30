@@ -248,6 +248,87 @@ for an unnamed category 3 or 5 object, the GOM calls:
   `setName` can only store a string.
 
 The production host downcasts to `RetailVehicle` / `RetailNpc` where it needs to.
+OG-201 implements this host as `RetailWorldSpawnHost`; see "OG-201" below, which
+corrects two points of this list (the +672 node and the PhysicAttributes split).
+
+## OG-201: the production host (HOST_INVENTORY.md K22)
+
+`world_host_spawn.h` / `world_host_spawn.cpp`. `RetailWorldSession` owns one
+`RetailWorldSpawnHost` (built in its constructor, after the session host) and binds
+the step-2 `RetailSpawnPointSystem` to it. The session's owners pass only the
+other-cluster callees (`RetailWorldSessionOwners::spawnDependencies`).
+
+| K22 method | Implementation | Original |
+| --- | --- | --- |
+| `RetailSpawnPointActor::getPosition` / `getFront` | `RetailLevelObject::getPosition` / `getFront` (qualified) of the Player or the Vehicle | vt+0x30 0x31684d, vt+0x3c 0x31782d on PlayerTest +4 and on Vehicle |
+| `RetailSpawnPointActor::getSpeed` | Player: 0.0f; Vehicle: `RetailVehicle::getSpeedKmh` | PlayerTest +4 vt+0x58 is `LevelObject::GetSpeed` 0x2f1431 (`ldr r0, =0`); Vehicle vt+0x58 is `Vehicle::GetSpeed` 0x307ba5 |
+| `cameraPosition` / `cameraTarget` | `RetailCameraManager::node.position` / `.target` | `CameraManager::getCamera` 0x331dd5 returns +8; vt+0xb0 / vt+0x11c |
+| `playerVehicle` | `RetailPlayerObject::getVehicle` (0x301231), then the seat's Vehicle (K20 `RetailSpawnSeatVehicles`) | `PlayerTest::GetPlayer()` vt+0x1c |
+| `player` | the session's `GS3DStuff::playerTest` (PlayerTest +4 actor) | `PlayerTest::GetPlayer` 0x300dc9 |
+| `playerWord428` | the session's PlayerTest +428 context word | `GetPlayer()` +428 |
+| `wantedCopLimit` | `RetailSessionHost::wantedInstance().copLimit()` | `WantedLevelManager::getInstance` 0x2dba05 +8 |
+| `physicInit` / `physicHeight` | K09 `RetailSpawnPhysicCallees` | `PhysicAttributes::Init` 0x3200f9, `GetHeight(p, 0, false)` 0x31ff49 |
+| `vehicleNodeRotation` / `vehicleNodePosition` | `RetailVehiclePooledScene::shadow` `setRotation` / `setPosition` (NULL throws) | Vehicle +672 vt+0xac `ISceneNode::setRotation(quaternion)` 0x272a05, vt+0xb4 `setPosition` 0x2736b9 |
+| `vehicleSetSpeed` | K09 `RetailSpawnVehicleCallees::setSpeed` | `Vehicle::setSpeed` 0x30bccd |
+| `addVehicleAI` / `addNpcAI` | `RetailAiManager::addAI(view, 0)` over the K21 `RetailSpawnAiBindings` (manager, NPC / Vehicle view) | `AIManager::getInstance` 0x2dbae9, `addAI` 0x340305 / 0x340455 |
+| `clean` | Vehicle: K09 `RetailSpawnVehicleCallees::clean`; plain `RetailLevelObject`: nothing; anything else throws | vt+0x80: `Vehicle::clean` 0x310dcd; `LevelObject::clean` 0x3168b1 is `bx lr` |
+| `releaseName` | `RetailLevelObject::releaseName` (the public +28 owner; OG-201 review moved it from protected) | inline `if (name) delete[] name; name = NULL` at 0x3066a8 and 0x30690a |
+
+Corrections to the list above:
+
+* The +672 node is `enabledSceneNode`, the shadow node that
+  `Vehicle::grabSceneNode` stores from setupSceneNode word 10
+  (`RetailVehiclePooledScene::shadow`), not the skin. `Vehicle::clean` hides the same node.
+* `physicHeight` is not split into a vehicle / NPC height read:
+  `PhysicAttributes::GetHeight` reads the PhysicInfo state that `PhysicAttributes::Init`
+  writes one call earlier, and Init has no native owner. Both stay with one K09 owner.
+
+The ISceneNode slots were read from the `CEmptySceneNode` vtable (0x48aa80;
+the ISceneNode vptr is at +0x14 of that block): +0xac setRotation(quaternion), +0xb0
+getPosition, +0xb4 setPosition. PlayerTest +4's slots are from the secondary
+vtable of `_ZTV10PlayerTest` (0x4aaf30 + 0x34), Vehicle's from `_ZTV7Vehicle`.
+
+**Dependencies (reported, not stubbed).** `RetailSpawnVehicleCallees` and
+`RetailSpawnPhysicCallees` (K09: Vehicle::clean, Vehicle::setSpeed,
+PhysicAttributes::Init / GetHeight read and write Vehicle / PhysicAttributes state that
+the native RetailVehicle keeps private). `RetailSpawnAiBindings` (K21: no native owner
+holds the AIManager singleton or the per-object `RetailAiNpc` / `RetailAiVehicle` views).
+`RetailSpawnSeatVehicles` (K20: the native Player returns a `RetailCharacterVehicle` seat
+view where the original returns the Vehicle*).
+
+**Evidence.** `port/build/og201/og201_spawn_host.py` runs the original
+`CreateAllSpawnInstances` over a synthetic pool (two groups, a cop metatype, metatype
+161's forced three copies, named and unnamed objects): per object create,
+GetMetatype, `delete[]` only for a named object, the NULL store, then vt+0x80 with
+the name already NULL. It also runs `LevelObject::clean` (no write), `LevelObject::GetSpeed`
+(0x00000000), `Vehicle::GetSpeed` (seven speeds, matching `(v / 1000.0f) * 3600.0f`),
+the `PlayerTest::getVehicle` truth table (NULL only in a cinematic with +376 clear and
+the blocking commands not skipped) and `CameraManager::getCamera`. It writes
+`tests/world_host_spawn_original.inc`. `world_host_spawn_test` checks those facts and
+every K22 method against its native owner or recorded dependency. The addAI calls use
+a real `RetailAiManager` (an invalid AI type, so no controller is built).
+
+**World load.** With the session's host, step 5's CreateAllSpawnInstances passes
+`releaseName`. The load now stops at the first non-Character pool object's clean: K09
+`Vehicle::clean` 0x310dcd (see WORLD_LOAD.md).
+
+**CitySpawnScheduler (city_view, OG-151 consolidation).** `CitySpawnScheduler`
+(city_view.h:70) is a second spawn implementation used by vulkan.cpp. It keeps its own
+groups, timers and pool (`CitySpawnPool`) from `CityAssets::spawnGroups`, advances only
+the points inside a point-in-box query, computes the centers per group
+(`CitySpawnGroup::spawnCenters`), and spawns through a callback into city_view actors.
+`RetailSpawnPointSystem` + `RetailWorldSpawnHost` replace all of it:
+
+* the timers and `canSpawn` / `spawn` with `RetailSpawnPoint::update` from
+  `RetailVisibilityHost::updateSpawnPoint` (the octree spawn roots, duplicates
+  included);
+* the pool with `s_spawnPool` (`createAllSpawnInstances` / `getSpawnObject` /
+  `releaseSpawnObject`);
+* the centers with one `updateSpawnCenters()` per frame;
+* the spawn callback with real GOM objects.
+
+Removing the scheduler needs the frame loop (OG-151) and the K09 / K21 owners above.
+city_view is not edited here.
 
 ## Evidence (original execution)
 

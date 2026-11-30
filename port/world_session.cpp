@@ -348,6 +348,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, o.controlHost, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
+    spawnHostObject = std::make_unique<RetailWorldSpawnHost>(RetailWorldSpawnOwners{
+        o.camera, playerTest, contextWord, [this]() -> RetailWantedLevelManager & { return sessionHost->wantedInstance(); },
+        o.spawnDependencies});
     worldLoader = std::make_unique<RetailWorldLoader>(RetailWorldLoadOwners{
         o.files, levelTables, *scenePools, actorGraph, o.targets, o.highlights, *cGameFactory, *canonicalCreators,
         physicsWorld, *sessionHost});
@@ -368,7 +371,7 @@ void RetailWorldSession::bindManagerOwners() {
         return;
     // After GameObjectManager::Setup (step 2), before LoadSpawnPoints (step 3).
     auto &manager = *worldLoader->manager();
-    spawnSystem = std::make_unique<RetailSpawnPointSystem>(manager, o.spawnHost, o.randomizer, worldNavigation);
+    spawnSystem = std::make_unique<RetailSpawnPointSystem>(manager, *spawnHostObject, o.randomizer, worldNavigation);
     weaponGameObjects = std::make_unique<RetailWeaponGameObjects>(manager);
     canonicalCreators->bindSpawnPoints(*spawnSystem);
     canonicalCreators->bindWeaponObjects(*weaponGameObjects);

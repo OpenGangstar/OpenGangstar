@@ -139,6 +139,9 @@ class RetailLevelObject : public RetailTargetEntity,
     void update(std::int32_t elapsed) override;     // Update0x316cc1
     const char *name() const override { return ownedName ? ownedName->c_str() : nullptr; }
     void setName(std::string_view) override;        // SetName0x316941
+    // `if (name) delete[] name; name = NULL` (LevelObject +28): derived Loads (Item::Load0x2fc6bd,
+    // OG-155) and SpawnPoint's inline release (0x3066a8 / 0x30690a, OG-201).
+    void releaseName() noexcept { ownedName.reset(); }
     std::int32_t metatype() override;               // GetMetatype0x316a51
     bool isDead() override { return true; }         // Base 0x2f74f5 returns 1.
 
@@ -169,8 +172,6 @@ class RetailLevelObject : public RetailTargetEntity,
     // (Character::cleanPhysic deletes it and stores NULL).
     void setFlags(std::uint32_t);
     void releasePhysics() noexcept;
-    // Derived `delete[] name; name = 0` (Item::Load0x2fc6bd, OG-155).
-    void releaseName() noexcept { ownedName.reset(); }
     // OG-158 PlayerTest stores: the ctor's objectType byte (+36 = 254) and switchContext's
     // `sceneNode = constructScene(...)` / `sceneNode = inactiveContextNodes[context]` (+16).
     void storeObjectType(std::uint8_t value) { metatypeByte = value; }

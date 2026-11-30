@@ -1550,6 +1550,9 @@ Native details found while binding:
   `carFactory` (OG-231): emitter, force, light and `billboard` SNodes construct; their unported
   runtime parts (PForce application, CLightSceneNode) throw when animated or drawn (ACTOR_SCENE.md).
   The retail load then stops in step 5 at the strict K22 `RetailSpawnPointHost::releaseName`.
+  OG-201: the session composes the production K22 host (`RetailWorldSpawnHost`, SPAWN_POINT.md
+  "OG-201"); CreateAllSpawnInstances releases the names and now stops at the first non-Character
+  pool object's vt+0x80 clean, the K09 dependency `Vehicle::clean` 0x310dcd.
 * The ContactFilter's jump-surface branch calls the borrowed SetCurrentJumpShape 0x31ccf1 handler;
   no production actor owns a `RetailJumpController` yet (not reached during the load).
 

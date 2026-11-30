@@ -30,13 +30,15 @@
     },
     {
       "slot": 3,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-197 (K09)",
+      "status": "IN_PROGRESS",
+      "baseline": "69623ce"
     },
     {
       "slot": 4,
-      "assignment": null,
-      "status": "FREE"
+      "assignment": "OG-190 review",
+      "status": "IN_PROGRESS",
+      "baseline": "OG-201 commit"
     }
   ],
   "unavailable_worker": null,
@@ -6974,8 +6976,8 @@
         "OG-193"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "69623ce",
+      "status": "IN_PROGRESS",
       "cluster": "K09"
     },
     {
@@ -7042,9 +7044,11 @@
         "OG-197"
       ],
       "blockers": [],
-      "baseline": "d57c63b+OG-231",
-      "status": "REVIEW",
-      "cluster": "K22"
+      "baseline": "69623ce",
+      "status": "DONE",
+      "cluster": "K22",
+      "evidence": "port/build/reviews/OG-201/ (og201_spawn_host.py oracle, review/vt2.py). 18 K22 methods on RetailWorldSpawnHost over native owners (vtable slots verified: Vehicle 0x4ab1f8 +0x30/+0x3c/+0x58/+0x80; Vehicle +672 = shadow node; releaseName inline 0x3066a8/0x30690a, now a public RetailLevelObject accessor); K09/K20/K21 callees as dependency interfaces. World load passes K22 releaseName; stops at K09 Vehicle::clean 0x310dcd. 145/145 Release+Debug, smoke exit 0.",
+      "follow_ups": "city_view CitySpawnScheduler is the OG-151 consolidation target; tools/gen_world_session_strict_hosts.py still generates an unused StrictSpawnPointHost."
     },
     {
       "id": "OG-202",

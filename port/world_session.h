@@ -63,6 +63,7 @@
 #include "retail_visibility.h"
 #include "retail_world_load.h"
 #include "world_host_boundary.h"
+#include "world_host_spawn.h"
 
 #include <chrono>
 #include <cstdint>
@@ -170,7 +171,7 @@ struct RetailWorldSessionOwners {
     RetailWeaponManagerHost &weaponManagerHost; // K14
     RetailExplosionHost &explosionHost;         // K15
     RetailRocketObjectHost &rocketHost;         // K16
-    RetailSpawnPointHost &spawnHost;            // K22
+    RetailWorldSpawnDependencies spawnDependencies; // K22's K09 / K20 / K21 callees (world_host_spawn.h)
     RetailContactHost &contactHost;             // K23 (the ContactListener's game bindings)
     // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's
     // jump-surface branch, JUMP_PHYSICS.md). No production actor owns a RetailJumpController yet.
@@ -244,6 +245,7 @@ class RetailWorldSession {
     RetailContactListener &contactListener() { return *listener; }
     RetailContactFilter &contactFilter() { return *filter; }
     RetailSpawnPointSystem *spawnPoints() { return spawnSystem.get(); }
+    RetailWorldSpawnHost &spawnHost() { return *spawnHostObject; } // K22 (OG-201)
     RetailWeaponGameObjects *weaponObjects() { return weaponGameObjects.get(); }
     RetailWeaponManager *weaponManager() { return weapons.get(); }
     const std::shared_ptr<RetailPlayerObject> &player() const { return playerTest; } // GS3DStuff::playerTest
@@ -307,6 +309,8 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldLoader> worldLoader;
     RetailLoadingState loadingState;
     std::string loadingTextBuffer;
+    // ---- K22 RetailSpawnPointHost (OG-201): outlives the spawn system that borrows it
+    std::unique_ptr<RetailWorldSpawnHost> spawnHostObject;
     // ---- owners over the manager (after step 2): released before the loader's manager
     std::unique_ptr<RetailSpawnPointSystem> spawnSystem;
     std::unique_ptr<RetailWeaponGameObjects> weaponGameObjects;

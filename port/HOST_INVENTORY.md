@@ -299,7 +299,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | B (frame services) | K10 | Vehicle player / mission / event callees (PlayerTest stats, ScriptManager, EventManager, Explosion) | 16 | 0 | 0 | 7 | K08, K13 | port/world_host_vehicle_world.cpp |
 | B (frame services) | K12 | SoundManager / CSound / CarSounds / radio callees across world hosts | 30 | 0 | 1 | 5 | K01 | port/world_host_sound.h, port/world_host_sound.cpp |
 | B (frame services) | K23 | Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost) | 33 | 0 | 0 | 0 | K01 | port/world_host_contacts.cpp, port/world_host_visibility.cpp |
-| B (frame services) | K22 | Spawn points (RetailSpawnPointHost, RetailSpawnPointActor) | 18 | 0 | 0 | 1 | K17, K09 | port/world_host_spawn.cpp |
+| B (frame services) | K22 | Spawn points (RetailSpawnPointHost, RetailSpawnPointActor) | 18 | 2 | 0 | 0 | K09, K20, K21 (OG-201: done, dependencies) | port/world_host_spawn.h, port/world_host_spawn.cpp |
 | B (frame services) | K24 | Camera host: vehicle / FPS / touch / listener / shake callees | 16 | 0 | 0 | 1 | K09, K12 | port/world_host_camera.cpp |
 | C (actors) | K05 | Player object frame host (PlayerTest update callees, observer, shop, direct controller) | 33 | 0 | 0 | 6 | K04 | port/world_host_player_frame.cpp |
 | C (actors) | K06 | Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) | 18 | 0 | 0 | 4 | K04, K09 | port/world_host_player_vehicle.cpp |
@@ -1442,31 +1442,39 @@ Files: `port/world_host_ai.h`, `port/world_host_ai.cpp`. Depends on: K17.
 | `RetailAiNpcBindingHost::getOutOfVehicle` (retail_ai.h:449) | frame | `Character::getOutOfVehicle` 0x2f4ead; `Character::getOutOfVehicle0x2f4ead` | Character | callee not cited natively (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | - | - |
 | `RetailAiNpcBindingHost::raiseNpcEvent` (retail_ai.h:450) | frame | EvNPC(state, npc) | EventManager | no callee named (class port: retail_events.h RetailEventManager) | - | - |
 
-### K22 Spawn points (RetailSpawnPointHost, RetailSpawnPointActor) (18 methods; load 0, teardown 0)
+### K22 Spawn points (RetailSpawnPointHost, RetailSpawnPointActor) (18 methods; load 2, teardown 0)
 
-Files: `port/world_host_spawn.cpp`. Depends on: K17, K09.
-Replaces city_view CitySpawnScheduler.
+Files: `port/world_host_spawn.h`, `port/world_host_spawn.cpp`. Depends on: K09, K20, K21 (constructor dependencies).
+Replaces city_view CitySpawnScheduler (OG-151 consolidation, SPAWN_POINT.md "OG-201").
+OG-201 status: all 18 methods have a production implementation, RetailWorldSpawnHost composed by
+RetailWorldSession over the native RetailSpawnPointSystem. 12 run on native owners only (playerVehicle
+needs K20 for the in-vehicle case); physicInit, physicHeight, vehicleSetSpeed and the Vehicle branch of
+clean call the K09 dependency (Vehicle::clean
+0x310dcd, Vehicle::setSpeed 0x30bccd, PhysicAttributes::Init 0x3200f9 / GetHeight 0x31ff49 have no
+native owner), addVehicleAI / addNpcAI run the native AIManager::addAI over the K21 AIManager and AI
+views, playerVehicle maps the Player's seat to its Vehicle through K20. Load-critical: step 5
+CreateAllSpawnInstances reaches releaseName and clean. Oracle `port/build/og201/og201_spawn_host.py`.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailSpawnPointActor::getPosition` (retail_spawn_point.h:58) | frame | vt+0x30 GetPosition (sret) | (virtual vt+0x30) | no callee named | - | real 1 |
-| `RetailSpawnPointActor::getFront` (retail_spawn_point.h:59) | frame | vt+0x3c GetFront (sret) | (virtual vt+0x3c) | no callee named | - | real 1 |
-| `RetailSpawnPointActor::getSpeed` (retail_spawn_point.h:60) | frame | vt+0x58 GetSpeed | (virtual vt+0x58) | no callee named | - | real 1 |
-| `RetailSpawnPointHost::cameraPosition` (retail_spawn_point.h:71) | frame | `CameraManager::getInstance` 0x332539 | CameraManager | cited: retail_camera.h:26 retailCameraInitialFov; retail_player_camera.h:41 RetailPlayerCameraHost::enterPlayerMode | - | notReached 1; real 1 |
-| `RetailSpawnPointHost::cameraTarget` (retail_spawn_point.h:72) | frame | (no comment) | ? | no callee named | - | notReached 1; real 1 |
-| `RetailSpawnPointHost::playerVehicle` (retail_spawn_point.h:75) | frame | `PlayerTest::GetPlayer` 0x300dc9 | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | - | notReached 1; real 1 |
-| `RetailSpawnPointHost::player` (retail_spawn_point.h:76) | frame | (no comment) | ? | no callee named | - | notReached 1; real 1 |
-| `RetailSpawnPointHost::playerWord428` (retail_spawn_point.h:77) | frame | PlayerTest+428, read by spawn()'s cop choice. | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | notReached 1; real 1 |
-| `RetailSpawnPointHost::wantedCopLimit` (retail_spawn_point.h:78) | frame | `WantedLevelManager::getInstance` 0x2dba05 | WantedLevelManager | cited: retail_session.h:239 RetailSessionHost::wantedInstance | - | notReached 1; real 1 |
-| `RetailSpawnPointHost::physicInit` (retail_spawn_point.h:81) | frame | `PhysicAttributes::Init` 0x3200f9; `PhysicAttributes::GetHeight` 0x31ff49 | PhysicAttributes | cited: retail_camera.h:143 RetailFollowCameraPhysics::ownerHeight; retail_npc.cpp:676 actor | - | notReached 1; recorded 1 |
-| `RetailSpawnPointHost::physicHeight` (retail_spawn_point.h:83) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailSpawnPointHost::vehicleNodeRotation` (retail_spawn_point.h:87) | frame | `Vehicle::setSpeed` 0x30bccd; `AIManager::addAI` 0x340305 | Vehicle | cited: retail_ai.h:344 RetailAiManager::addAI | - | notReached 1; recorded 1 |
-| `RetailSpawnPointHost::vehicleNodePosition` (retail_spawn_point.h:88) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailSpawnPointHost::vehicleSetSpeed` (retail_spawn_point.h:89) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailSpawnPointHost::addVehicleAI` (retail_spawn_point.h:90) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailSpawnPointHost::addNpcAI` (retail_spawn_point.h:92) | frame | `AIManager::addAI` 0x340455 | AIManager | cited: retail_ai.h:343 RetailAiManager::addAI | - | notReached 1; recorded 1 |
-| `RetailSpawnPointHost::clean` (retail_spawn_point.h:96) | frame | `Vehicle::clean` 0x310dcd; `LevelObject::clean` 0x3168b1 | Vehicle | callee not cited natively (class port: retail_vehicle.h RetailVehicle) | - | notReached 1; recorded 1 |
-| `RetailSpawnPointHost::releaseName` (retail_spawn_point.h:98) | frame | `delete[] object->name; object->name = NULL` (LevelObject+28 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | - | notReached 1; real 1 |
+| `RetailSpawnPointActor::getPosition` (retail_spawn_point.h:58) | frame | vt+0x30 `LevelObject::GetPosition` 0x31684d (PlayerTest +4 and Vehicle) | LevelObject | native: world_host_spawn.h (OG-201) | RetailWorldSpawnPlayerActor / RetailWorldSpawnVehicleActor:real (`RetailLevelObject::getPosition`) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointActor::getFront` (retail_spawn_point.h:59) | frame | vt+0x3c `LevelObject::GetFront` 0x31782d (PlayerTest +4 and Vehicle) | LevelObject | native: world_host_spawn.h (OG-201) | RetailWorldSpawnPlayerActor / RetailWorldSpawnVehicleActor:real (`RetailLevelObject::getFront`) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointActor::getSpeed` (retail_spawn_point.h:60) | frame | vt+0x58: PlayerTest +4 `LevelObject::GetSpeed` 0x2f1431 (0.0f); Vehicle `Vehicle::GetSpeed` 0x307ba5 | LevelObject / Vehicle | native: world_host_spawn.h (OG-201) | RetailWorldSpawnPlayerActor:real (0.0f, oracle) / RetailWorldSpawnVehicleActor:real (`RetailVehicle::getSpeedKmh`, oracle) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::cameraPosition` (retail_spawn_point.h:71) | frame | `CameraManager::getInstance` 0x332539, `getCamera` 0x331dd5 (+8), vt+0xb0 getPosition | CameraManager | native: world_host_spawn.h (OG-201) | RetailWorldSpawnHost:real (`RetailCameraManager::node.position`) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::cameraTarget` (retail_spawn_point.h:72) | frame | `getCamera` 0x331dd5, vt+0x11c getTarget | CameraManager | native: world_host_spawn.h (OG-201) | RetailWorldSpawnHost:real (`RetailCameraManager::node.target`) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::playerVehicle` (retail_spawn_point.h:75) | frame | `PlayerTest::GetPlayer` 0x300dc9, vt+0x1c `PlayerTest::getVehicle` 0x301231 | PlayerTest | native: world_host_spawn.h (OG-201) | RetailWorldSpawnHost:real (`RetailPlayerObject::getVehicle`; the seat's Vehicle is a K20 dependency, RetailSpawnSeatVehicles) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::player` (retail_spawn_point.h:76) | frame | `PlayerTest::GetPlayer` 0x300dc9 +4 | PlayerTest | native: world_host_spawn.h (OG-201) | RetailWorldSpawnHost:real (the session's GS3DStuff::playerTest; NULL throws) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::playerWord428` (retail_spawn_point.h:77) | frame | `PlayerTest::GetPlayer` 0x300dc9 +428 | PlayerTest | native: world_host_spawn.h (OG-201) | RetailWorldSpawnHost:real (the session's PlayerTest +428 context word) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::wantedCopLimit` (retail_spawn_point.h:78) | frame | `WantedLevelManager::getInstance` 0x2dba05 +8 | WantedLevelManager | native: world_host_spawn.h (OG-201) | RetailWorldSpawnHost:real (`RetailSessionHost::wantedInstance().copLimit()`) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::physicInit` (retail_spawn_point.h:81) | frame | `PhysicAttributes::Init` 0x3200f9 | PhysicAttributes | dependency K09: RetailSpawnPhysicCallees::init | RetailWorldSpawnHost:dependency (K09) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::physicHeight` (retail_spawn_point.h:83) | frame | `PhysicAttributes::GetHeight(p, 0, false)` 0x31ff49 | PhysicAttributes | dependency K09: RetailSpawnPhysicCallees::height | RetailWorldSpawnHost:dependency (K09) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::vehicleNodeRotation` (retail_spawn_point.h:87) | frame | Vehicle +672 vt+0xac `ISceneNode::setRotation(quaternion)` 0x272a05 | Vehicle | native: world_host_spawn.h (OG-201) | RetailWorldSpawnHost:real (`RetailVehiclePooledScene::shadow` setRotation; NULL throws) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::vehicleNodePosition` (retail_spawn_point.h:88) | frame | Vehicle +672 vt+0xb4 `ISceneNode::setPosition` 0x2736b9 | Vehicle | native: world_host_spawn.h (OG-201) | RetailWorldSpawnHost:real (`RetailVehiclePooledScene::shadow` setPosition; NULL throws) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::vehicleSetSpeed` (retail_spawn_point.h:89) | frame | `Vehicle::setSpeed` 0x30bccd | Vehicle | dependency K09: RetailSpawnVehicleCallees::setSpeed | RetailWorldSpawnHost:dependency (K09) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::addVehicleAI` (retail_spawn_point.h:90) | frame | `AIManager::getInstance` 0x2dbae9, `AIManager::addAI(Vehicle*, 0)` 0x340305 | AIManager | native addAI: retail_ai.h RetailAiManager; manager / view dependency K21: RetailSpawnAiBindings | RetailWorldSpawnHost:real addAI over a K21 dependency | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::addNpcAI` (retail_spawn_point.h:92) | frame | `AIManager::getInstance` 0x2dbae9, `AIManager::addAI(NPC*, 0)` 0x340455 | AIManager | native addAI: retail_ai.h RetailAiManager; manager / view dependency K21: RetailSpawnAiBindings | RetailWorldSpawnHost:real addAI over a K21 dependency | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::clean` (retail_spawn_point.h:96) | load | vt+0x80: `Vehicle::clean` 0x310dcd; `LevelObject::clean` 0x3168b1 (`bx lr`) | Vehicle / LevelObject | Vehicle: dependency K09 RetailSpawnVehicleCallees::clean; LevelObject: native (empty) | RetailWorldSpawnHost:real dispatch (LevelObject empty, oracle) + dependency (K09 Vehicle::clean) | real 1 (world_host_spawn_test) |
+| `RetailSpawnPointHost::releaseName` (retail_spawn_point.h:98) | load | inline `delete[] name; name = NULL` (LevelObject +28; 0x3066a8, 0x30690a) | LevelObject | native: retail_level_object.h RetailLevelObject::releaseName | RetailWorldSpawnHost:real (oracle) | real 1 (world_host_spawn_test) |
 
 ### K23 Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost) (33 methods; load 0, teardown 0)
 
