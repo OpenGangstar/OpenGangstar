@@ -7778,7 +7778,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "note_combined": "Dispatched together with OG-245 (same files) on 0a32d7c."
     },
     {
       "id": "OG-244",
@@ -7813,7 +7814,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-246",
