@@ -26,7 +26,6 @@ class RetailActorGraph;
 class RetailActorMaterial;
 class RetailActorScene;
 class RetailActorSceneNode;
-class RetailColladaAnimator;
 class RetailColladaAnimatorDatabase;
 class RetailCustomBillboard;
 
@@ -42,7 +41,7 @@ class RetailLockError : public std::logic_error {
 // outlive the Lock singleton.
 struct RetailLockWorld {
     FileSystemBase &files;                    // CResFileManager (constructScene's resource load)
-    RetailColladaAnimatorDatabase &animators; // constructScene(true)'s constructAnimator() const
+    RetailColladaAnimatorDatabase &animators; // the CGameBillboardFactory's constructScene(true) animator tail
     RetailActorGraph &graph;                  // device->getSceneManager() vt+0x24 -> getRootSceneNode() vt+0x94
     RetailScenePoolTimer &timer;              // device->getTimer() vt+0x38 -> ITimer::getRealTime() vt+0x8
     RetailLevelObjectTables &tables;          // LevelObject::s_type (setTarget's category read)
@@ -87,9 +86,6 @@ class RetailLock {
     // The ISceneNode the billboard's +0x1f8 parent word designates (NULL when none). Borrowed:
     // it is the root of the target's scene at the setTarget call.
     RetailActorSceneNode *parentNode() const { return parent; }
-    // The animator constructScene(true) attached to the billboard root (NULL when the resource
-    // has none).
-    const std::shared_ptr<RetailColladaAnimator> &animator() const { return rootAnimator; }
     // The SMaterial type (+4) of a billboard material after setChildrenMaterialType(14). The
     // native RetailActorMaterial has no writable type word, so the stored type is kept here
     // (LOCK.md "Material type"); a material the call never reached answers its decoded type.
@@ -105,7 +101,6 @@ class RetailLock {
     std::weak_ptr<RetailActorScene> scene;
     RetailCustomBillboard *billboardState = nullptr;
     RetailActorSceneNode *parent = nullptr;
-    std::shared_ptr<RetailColladaAnimator> rootAnimator;
     std::map<const RetailActorMaterial *, std::uint32_t> types;
 };
 

@@ -256,9 +256,9 @@ RetailWeaponNode RetailWorldWeaponHost::sceneNodeFromUid(RetailWeaponNode identi
 
 std::optional<RetailWeaponTimeline> RetailWorldWeaponHost::firstTimeline(RetailWeaponNode identity) {
     auto &self = node(identity, "ISceneNode::getAnimators 0x272915");
-    const auto found = scenes.find(identity);
-    const bool constructedHere = found != scenes.end() && !found->second.scene.expired();
     if (self.animatorCount() == 0) {
+        const auto found = scenes.find(identity);
+        const bool constructedHere = found != scenes.end() && !found->second.scene.expired();
         // A LevelObject scene's root (LevelObject::Load: CColladaDatabase::constructScene(name, CGameFactory)
         // 0x297ddd, whose constructScene(bool) 0x297d8d adds constructAnimator()'s animator to the root).
         // The native CGameFactory construction (RetailColladaSceneFactory, K01) adds none: when the
@@ -271,15 +271,16 @@ std::optional<RetailWeaponTimeline> RetailWorldWeaponHost::firstTimeline(RetailW
                    "the native CGameFactory construction (RetailColladaSceneFactory::constructScene, K01) omits.");
         return std::nullopt; // an empty list
     }
-    if (constructedHere && found->second.animator && &found->second.scene.lock()->root() == &self) {
-        // constructScene(bool)'s animator is the root's first (it was added at construction).
-        auto *timeline = found->second.animator->timeline().get();
-        if (timeline)
-            timelines[timeline] = found->second.animator->timeline();
-        return timeline;
-    }
-    refuse("ISceneNode::getAnimators 0x272915 on '" + self.uid() +
-           "': its first animator is not one these hosts added (RetailActorSceneNode keeps the list private).");
+    // *getAnimators().begin() (RetailActorSceneNode::firstAnimator, OG-235), then getTimelineCtrl
+    // (vt+0x44): the RetailColladaAnimator's timeline (retailFirstAnimatorTimeline), NULL when detached.
+    auto *collada = dynamic_cast<RetailColladaAnimator *>(&self.firstAnimator());
+    if (!collada)
+        refuse("ISceneNode::getAnimators 0x272915 on '" + self.uid() +
+               "': its first animator is not a CSceneNodeAnimator construction (no native getTimelineCtrl).");
+    const auto &timeline = collada->timeline();
+    if (timeline)
+        timelines[timeline.get()] = timeline;
+    return timeline.get();
 }
 
 void RetailWorldWeaponHost::setLoop(RetailWeaponTimeline identity, bool value) {
@@ -311,24 +312,12 @@ void RetailWorldWeaponHost::setFlashCallback(RetailWeaponTimeline identity, Reta
     t.setCallback(retailWepaonAnimCallback, &node(flash, "Weapon::drawMuzzleFlash callback"));
 }
 
-std::shared_ptr<RetailColladaAnimator> RetailWorldWeaponHost::addSceneAnimator(RetailActorScene &scene,
-                                                                              const std::string &name) {
-    // constructScene(bool) 0x297d8d with true: constructAnimator() const; non-NULL: root vt+0x7c
-    // addAnimator, then drop (the root keeps it).
-    auto animator = o.animators.constructAnimator(name);
-    if (animator)
-        scene.root().addAnimator(animator);
-    return animator;
-}
-
-RetailWeaponNode RetailWorldWeaponHost::adopt(std::shared_ptr<RetailActorScene> scene,
-                                              std::shared_ptr<RetailColladaAnimator> animator) {
+RetailWeaponNode RetailWorldWeaponHost::adopt(std::shared_ptr<RetailActorScene> scene) {
     const void *identity = scene.get();
     auto &entry = scenes[identity];
     entry.scene = scene;
     entry.held = std::move(scene);
     entry.references = 1; // the construction's reference, the caller's to drop
-    entry.animator = std::move(animator);
     for (auto it = nodes.begin(); it != nodes.end();)
         it = it->second == identity || it->first == identity ? nodes.erase(it) : std::next(it);
     return const_cast<void *>(identity);
@@ -343,16 +332,19 @@ RetailWeaponNode RetailWorldWeaponHost::constructFlash(const std::string &name) 
     if (!resource)
         resource = RetailActorLoadedResource::load(o.files, name);
     auto scene = std::make_shared<RetailActorScene>(resource);
-    auto animator = addSceneAnimator(*scene, name);
-    return adopt(std::move(scene), std::move(animator));
+    o.animators.attachSceneAnimator(*scene, name); // constructScene(bool) 0x297d8d's tail (OG-235)
+    return adopt(std::move(scene));
 }
 
 RetailWeaponNode RetailWorldWeaponHost::constructSecondary(const std::string &name) {
     auto scene = o.gameFactory.constructScene(name); // CGameFactory's createNode composition
     if (!scene)
         refuse("CColladaDatabase::constructScene(\"" + name + "\", CGameFactory) produced no scene.");
-    auto animator = addSceneAnimator(*scene, name);
-    return adopt(std::move(scene), std::move(animator));
+    // constructScene(bool) 0x297d8d's tail. The native CGameFactory construction does not run it yet
+    // (RetailColladaSceneFactory, WORLD_LOAD.md "Factory animator tail (OG-235)"), so it runs here;
+    // once CGameFactory runs it (OG-246) this call goes, or the root would carry two animators.
+    o.animators.attachSceneAnimator(*scene, name);
+    return adopt(std::move(scene));
 }
 
 void RetailWorldWeaponHost::setMaterialFlag(RetailWeaponNode identity, std::uint32_t flag, bool value) {

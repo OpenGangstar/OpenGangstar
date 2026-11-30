@@ -451,7 +451,7 @@ struct World {
     RetailScenePoolManager pools{graph, timer};
     RetailLevelObjectTables tables;
     RetailColladaAnimatorDatabase animators{files};
-    RetailColladaSceneFactory gameFactory{files, RetailColladaSceneFactory::Kind::gameFactory};
+    RetailColladaSceneFactory gameFactory{files, animators, RetailColladaSceneFactory::Kind::gameFactory};
     StrictSound sound;
     StrictCombat combat;
     RetailWorldWeaponOwners owners{

@@ -402,6 +402,12 @@ void RetailActorSceneNode::addBoundAnimator(
           [&](const auto &current) { return current.get() == animator.get(); }))
     boundAnimators.push_back(std::move(animator));
 }
+RetailActorSceneAnimator &RetailActorSceneNode::firstAnimator() const {
+  if (animators.empty())
+    throw std::logic_error("*getAnimators().begin() of an empty animator list: the original "
+                           "reads the list sentinel's element word.");
+  return *animators.front();
+}
 void RetailActorSceneNode::removeAnimator(RetailActorSceneAnimator &animator) {
   if (dispatching || detaching)
     throw std::logic_error(

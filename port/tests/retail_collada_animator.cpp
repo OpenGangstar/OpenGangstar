@@ -418,6 +418,35 @@ void synthetic() {
     require(reinterpret_cast<std::intptr_t>(parameters[1]) == 0 && pools.pool(0).size() == 4,
             "an existing pool grows to the larger minimum");
     rejects([&] { retailItemSetupSceneNode(*badge, 3, pools, billboards, 1, parameters); }, "count below two");
+
+    // OG-235: the first-animator view (*getAnimators().begin()) and its getTimelineCtrl.
+    {
+        auto viewScene = probeScene();
+        auto &viewRoot = viewScene->root();
+        rejects([&] { viewRoot.firstAnimator(); }, "empty animator list: the original reads the sentinel");
+        rejects([&] { retailFirstAnimatorTimeline(viewRoot); }, "empty animator list timeline");
+        auto firstAnimator = RetailColladaAnimator::create(syntheticSource(0));
+        auto secondAnimator = RetailColladaAnimator::create(syntheticSource(0));
+        viewRoot.addAnimator(firstAnimator);
+        viewRoot.addAnimator(secondAnimator);
+        require(viewRoot.animatorCount() == 2 && &viewRoot.firstAnimator() == firstAnimator.get() &&
+                    retailFirstAnimatorTimeline(viewRoot) == firstAnimator->timeline().get() &&
+                    retailFirstAnimatorTimeline(viewRoot) != secondAnimator->timeline().get(),
+                "first animator is the first addAnimator, its timeline the vt+0x44 controller");
+        firstAnimator->setTimeline({});
+        require(retailFirstAnimatorTimeline(viewRoot) == nullptr, "a detached first animator has a NULL controller");
+        viewRoot.removeAnimator(*firstAnimator);
+        require(&viewRoot.firstAnimator() == secondAnimator.get(), "removal exposes the next animator");
+        struct Plain final : RetailActorSceneAnimator {
+            void onBind(RetailActorSceneNode &) override {}
+            void onUnbind(RetailActorSceneNode &) noexcept override {}
+            void animateNode(RetailActorSceneNode &, std::uint32_t) override {}
+        };
+        auto plainScene = probeScene();
+        plainScene->root().addAnimator(std::make_shared<Plain>());
+        rejects([&] { retailFirstAnimatorTimeline(plainScene->root()); },
+                "getTimelineCtrl of an animator without a native vt+0x44 owner");
+    }
     std::cout << "synthetic Collada animator, root record and Item glow checks passed\n";
 }
 
@@ -512,7 +541,7 @@ void assets(const std::filesystem::path &directory, const std::string &dumpPath)
     } clock;
     RetailActorGraph graph;
     RetailScenePoolManager pools(graph, clock);
-    RetailGameBillboardFactory billboards(files);
+    RetailGameBillboardFactory billboards(files, database);
     std::map<std::string, std::string> glowModels;
     for (const auto &entry : std::filesystem::directory_iterator(directory)) {
         if (entry.path().extension() != ".bdae")

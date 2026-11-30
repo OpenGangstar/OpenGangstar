@@ -18,25 +18,19 @@ RetailLock::RetailLock(const RetailLockWorld &world, RetailGameBillboardFactory 
     // CIrrDeviceStub::getVideoDriver 0x1dea21, a field read whose result is unused.
     // CColladaDatabase::constructScene(name, &factory) 0x297ddc: CResFileManager::load, then
     // constructScene(true) const 0x297d8d: the scene (CGameBillboardFactory::createScene 0x2fc25d
-    // makes the CustomBillboardSceneNode root, hidden by its setParent(NULL)), then
-    // constructAnimator() const 0x297c51 (CGameBillboardFactory inherits CColladaFactory::
-    // createAnimator 0x29d395) and, when it returns an animator, root->addAnimator (vt+0x7c) and drop.
+    // makes the CustomBillboardSceneNode root, hidden by its setParent(NULL)) and the animator tail
+    // (constructAnimator() const, root->addAnimator, drop), all in the factory (OG-235).
     auto constructed = factory.constructScene(name);
-    rootAnimator = world.animators.constructAnimator(name);
     auto &root = constructed->root();
-    if (rootAnimator)
-        root.addAnimator(rootAnimator);
-    if (root.animatorCount() != (rootAnimator ? 1u : 0u))
-        throw RetailLockError("Lock::Lock: the billboard root has animators constructScene did not attach.");
     billboardState = &factory.billboard(*constructed);
     scene = constructed;
 
-    // setLength(1000) 0x2f7a55: with a first animator whose getTimelineCtrl (vt+0x44) is
-    // non-NULL, timeline->setLoop(+0x1fd) (vt+0x40) and +0x204 = getCurrentClipLength() (vt+0x34);
-    // otherwise +0x204 = 1000.
+    // setLength(1000) 0x2f7a55: with a non-empty animator list (+8, 0x2f7a60) whose first animator's
+    // getTimelineCtrl (vt+0x44) is non-NULL, timeline->setLoop(+0x1fd) (vt+0x40) and +0x204 =
+    // getCurrentClipLength() (vt+0x34); otherwise +0x204 = 1000.
     std::optional<std::uint32_t> clipLength;
-    if (rootAnimator) {
-        if (const auto &timeline = rootAnimator->timeline()) {
+    if (root.animatorCount()) {
+        if (auto *timeline = retailFirstAnimatorTimeline(root)) {
             timeline->setLoop(billboardState->loops());
             clipLength = static_cast<std::uint32_t>(timeline->currentClipLength());
         }
@@ -143,7 +137,7 @@ void RetailLock::setTarget(RetailLevelObject *object) {
     setBillboardParent(targetScene ? &targetScene->root() : nullptr);
 }
 
-RetailLockInstance::RetailLockInstance(const RetailLockWorld &owners) : world(owners), factory(owners.files) {}
+RetailLockInstance::RetailLockInstance(const RetailLockWorld &owners) : world(owners), factory(owners.files, owners.animators) {}
 RetailLockInstance::~RetailLockInstance() = default;
 
 RetailLock &RetailLockInstance::getInstance() {

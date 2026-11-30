@@ -153,10 +153,18 @@ class RetailVideoDriverOptions {
 //     ACTOR_DEFORMATION.md), registered with the session's RetailVehicleSceneBindings
 //     (retail_collada_animator.h) for RetailVehicleHost::rootRecord. The returned reference shares
 //     ownership with that composition, so the scene and its composition die together.
+//   * OG-235: constructScene(name, factory) always passes true to constructScene(bool) 0x297e18, so
+//     every construction ends with the animator tail on the session's DefaultFactory database
+//     (RetailColladaAnimatorDatabase::attachSceneAnimator: both factories inherit
+//     CColladaFactory::createAnimator 0x29d395): the root carries the resource's
+//     CSceneNodeAnimator when it has one, none otherwise. CCarFactory runs it; CGameFactory does
+//     not yet: its retail pool scenes need the unported color (21..25) and CFloat emitter (28..46)
+//     track classes (the blocker in world_session.cpp and WORLD_LOAD.md).
 class RetailColladaSceneFactory final : public RetailLevelObjectFactory {
   public:
     enum class Kind { gameFactory, carFactory };
-    RetailColladaSceneFactory(FileSystemBase &, Kind, RetailVehicleSceneBindings *carBindings = nullptr);
+    RetailColladaSceneFactory(FileSystemBase &, RetailColladaAnimatorDatabase &animators, Kind,
+                              RetailVehicleSceneBindings *carBindings = nullptr);
     ~RetailColladaSceneFactory() override;
     RetailColladaSceneFactory(const RetailColladaSceneFactory &) = delete;
     RetailColladaSceneFactory &operator=(const RetailColladaSceneFactory &) = delete;
@@ -170,6 +178,7 @@ class RetailColladaSceneFactory final : public RetailLevelObjectFactory {
 
   private:
     FileSystemBase &files;
+    RetailColladaAnimatorDatabase &animators;
     Kind factoryKind;
     RetailVehicleSceneBindings *bindings;
     std::map<std::string, std::shared_ptr<RetailActorLoadedResource>> loaded;

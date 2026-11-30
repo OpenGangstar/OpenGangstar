@@ -25,7 +25,9 @@
 //                              `true` (constructScene(bool) 0x297d8d), constructAnimator() const added
 //                              to the root (vt+0x7c)
 //     constructSecondary       CColladaDatabase::constructScene(name, CGameFactory) 0x297ddd: the
-//                              session's CGameFactory scene, then the same 0x297d8d animator
+//                              session's CGameFactory scene, then the same 0x297d8d animator tail
+//                              (RetailColladaAnimatorDatabase::attachSceneAnimator, here while the
+//                              native CGameFactory does not run it, OG-235 / OG-246)
 //     setMaterialFlag          GS3DStuff::SetMaterialFlag 0x2dc0ed (setRetailActorMaterialFlag)
 //     addToRoot                getRootSceneNode()->addChild (RetailActorGraph::attachActor)
 //     setPhotoTaken            CHudManager +0x74 byte +0x38: blocker below
@@ -50,7 +52,7 @@
 // ISceneNode is its root), a scene these hosts constructed, or a RetailActorSceneNode found below
 // one of them by getSceneNodeFromUID. Every call resolves the identity against the live owners (the
 // scenes these hosts hold, the global root's actor children); an identity no live owner knows
-// throws. A RetailWeaponTimeline is the RetailTimeline of an animator these hosts added.
+// throws. A RetailWeaponTimeline is the RetailTimeline of a node's first animator (firstTimeline).
 //
 // Precise blockers (they throw, naming the unported owner; WEAPON.md "OG-210"):
 //   * A nested scene edge: ISceneNode::addChild under a node other than the global root, removeAll
@@ -58,9 +60,10 @@
 //     models only root edges (ACTOR_GRAPH.md: external borrowed parents are a separate prerequisite).
 //     Weapon::loadWeaponFlash 0x3305c9 (the muzzle flash under flash_dummy_gun-node) and
 //     WeaponManager::setWeapon 0x331821 (the gun under r_h_weapon-node) make such edges.
-//   * getAnimators of a node whose first animator these hosts did not add (RetailActorSceneNode keeps
-//     its animator list private), and jumpToEnd of a timeline without clip backing (RetailTimeline
-//     has no accessor for the +0x14 end word; a clip-backed timeline's end is its clip's end).
+//   * getAnimators of a node whose first animator (RetailActorSceneNode::firstAnimator) is not a
+//     RetailColladaAnimator (no native getTimelineCtrl), and jumpToEnd of a timeline without clip
+//     backing (RetailTimeline has no accessor for the +0x14 end word; a clip-backed timeline's end is
+//     its clip's end).
 //   * getAnimators of a LevelObject scene root whose resource has an animator: the original
 //     CColladaDatabase::constructScene(name, CGameFactory) 0x297ddd adds it (constructScene(bool)
 //     0x297d8d); the native CGameFactory construction (RetailColladaSceneFactory, K01) does not, so
@@ -197,7 +200,6 @@ class RetailWorldWeaponHost final : public RetailWeaponHost {
         std::weak_ptr<RetailActorScene> scene;
         std::shared_ptr<RetailActorScene> held; // the construction references (`references` of them)
         std::int32_t references = 0;
-        std::shared_ptr<RetailColladaAnimator> animator; // the 0x297d8d animator (may be NULL)
     };
     struct Resolved {
         RetailActorScene *scene = nullptr; // the owning scene
@@ -208,8 +210,7 @@ class RetailWorldWeaponHost final : public RetailWeaponHost {
     RetailActorSceneNode &node(RetailWeaponNode, const char *call);
     RetailTimeline &timeline(RetailWeaponTimeline, const char *call);
     std::shared_ptr<RetailActorScene> owner(RetailWeaponNode, const char *call);
-    RetailWeaponNode adopt(std::shared_ptr<RetailActorScene>, std::shared_ptr<RetailColladaAnimator>);
-    std::shared_ptr<RetailColladaAnimator> addSceneAnimator(RetailActorScene &, const std::string &name);
+    RetailWeaponNode adopt(std::shared_ptr<RetailActorScene>);
     [[noreturn]] void nestedEdge(const char *call, const RetailActorSceneNode &) const;
 
     RetailWorldWeaponOwners o;

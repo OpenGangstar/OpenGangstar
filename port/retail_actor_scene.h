@@ -274,6 +274,13 @@ public:
   void removeBoundAnimator(RetailActorSceneAnimator &);
   std::size_t animatorCount() const { return animators.size(); }
   std::size_t boundAnimatorCount() const { return boundAnimators.size(); }
+  // OG-235: `*getAnimators().begin()` (ISceneNode::getAnimators 0x272915, list word 0 then the
+  // entry's +8 element), the ordinary list's first animator in insertion order. Callers that
+  // test the list size first (+8: CustomBillboardSceneNode::setLength 0x2f7a60,
+  // Vehicle::getTimeline 0x3097fe) use animatorCount(); the callers without that test
+  // (Vehicle::grabSceneNode 0x3106c4, Vehicle::Update 0x313b3a) read the empty list's sentinel,
+  // which throws here.
+  RetailActorSceneAnimator &firstAnimator() const;
   // Original forceBind retains once in the bound list and sets persistent
   // animation mask1/2/4. Returned references are live local TRS, never source.
   std::array<float, 3> &

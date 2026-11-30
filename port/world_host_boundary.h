@@ -269,7 +269,6 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::vector<RetailTrailMeshNode> trails;
     std::optional<RetailBillboardMaterial> material;
     std::vector<std::shared_ptr<RetailActorScene>> impacts;
-    std::vector<std::shared_ptr<RetailColladaAnimator>> impactAnimators; // each scene's first animator (or NULL)
     std::shared_ptr<RetailActorLoadedResource> impactResource;           // one CResFileManager load
     RetailBulletTraceManager *bullets = nullptr;
     std::vector<std::pair<RetailSessionRootChild, std::size_t>> root;

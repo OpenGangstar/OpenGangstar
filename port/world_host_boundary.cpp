@@ -138,11 +138,10 @@ struct RetailWorldSessionBoundary::BulletHost final : RetailBulletTraceHost {
     // +0xc = impacts[i].
     bool impactRestartTimeline(std::size_t i) override {
         auto &scene = b.impact(i);
-        const auto &animator = b.impactAnimators.at(i);
-        if (!animator || scene.root().animatorCount() == 0)
+        if (scene.root().animatorCount() == 0)
             throw std::logic_error("BulletTraceManager::OnAnimate: impact " + std::to_string(i) +
                                    " has no animator; the original reads the empty list's head.");
-        const auto &timeline = animator->timeline();
+        auto *timeline = retailFirstAnimatorTimeline(scene.root());
         if (!timeline)
             return false;
         timeline->setLoop(false);
@@ -297,13 +296,10 @@ void RetailWorldSessionBoundary::createBulletImpacts() {
         impactResource = RetailActorLoadedResource::load(o.files, retailBulletImpactPath);
     for (std::size_t i = 0; i < retailBulletImpactCount; ++i) {
         auto scene = std::make_shared<RetailActorScene>(impactResource);
-        auto animator = o.animators.constructAnimator(retailBulletImpactPath);
-        if (animator)
-            scene->root().addAnimator(animator);
+        o.animators.attachSceneAnimator(*scene, retailBulletImpactPath); // the constructScene(true) tail (OG-235)
         scene->root().setVisible(false); // vt+0x50
         o.graph.attachActor(scene);      // getRootSceneNode()->addChild (vt+0x6c)
         impacts.push_back(std::move(scene));
-        impactAnimators.push_back(std::move(animator));
     }
 }
 

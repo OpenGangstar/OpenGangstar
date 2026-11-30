@@ -205,6 +205,22 @@ std::shared_ptr<RetailColladaAnimator> RetailColladaAnimatorDatabase::constructA
     return RetailColladaAnimator::create(std::move(source));
 }
 
+std::shared_ptr<RetailColladaAnimator> RetailColladaAnimatorDatabase::attachSceneAnimator(RetailActorScene &scene,
+                                                                                         const std::string &name) {
+    auto animator = constructAnimator(name); // 0x297dae
+    if (animator)                            // 0x297db4: NULL skips the add and the drop
+        scene.root().addAnimator(animator);  // vt+0x7c; the drop leaves the root list's reference
+    return animator;
+}
+
+RetailTimeline *retailFirstAnimatorTimeline(const RetailActorSceneNode &node) {
+    auto *collada = dynamic_cast<RetailColladaAnimator *>(&node.firstAnimator());
+    if (!collada)
+        throw std::invalid_argument("getTimelineCtrl (vt+0x44) of a first animator that is not a "
+                                    "CSceneNodeAnimator construction.");
+    return collada->timeline().get();
+}
+
 const void *retailColladaAnimatorTimeline(RetailActorSceneAnimator &animator) {
     auto *collada = dynamic_cast<RetailColladaAnimator *>(&animator);
     if (!collada)

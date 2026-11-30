@@ -15,7 +15,7 @@ Lock is 12 bytes: +0 a timer value, +4 the target `LevelObject*`, +8 the `Custom
 | `Lock::setTarget(LevelObject*)` 0x2fd205 | `RetailLock::setTarget` |
 | `Lock::clean()` 0x2fd055 | `RetailLockInstance::clean` |
 | `CustomBillboardSceneNode::setParent` 0x2f79e5 / `setLength` 0x2f7a55 (OG-139) | `RetailCustomBillboard`, plus the node `setVisible` that setParent makes |
-| `CColladaDatabase::constructScene(name, factory)` 0x297ddc -> `constructScene(true)` 0x297d8d | `RetailGameBillboardFactory::constructScene`, then `RetailColladaAnimatorDatabase::constructAnimator` + `addAnimator` |
+| `CColladaDatabase::constructScene(name, factory)` 0x297ddc -> `constructScene(true)` 0x297d8d | `RetailGameBillboardFactory::constructScene` (its OG-235 tail `RetailColladaAnimatorDatabase::attachSceneAnimator`) |
 | `ISceneNode::setMaterialType` 0x2729b9 (through `setChildrenMaterialType` 0x2f7c71) | `RetailLock::setChildrenMaterialType` (see "Material type") |
 | `ISceneNode::removeChild` 0x2731f5 | `RetailWorldLevelObjectTargets::removeChild` |
 | `NPC::notifyTargeted(bool, Character*)` 0x2fedad | `retailNpcNotifyTargeted` |
@@ -37,11 +37,15 @@ the name is at .rodata 0x41d8c0. In order, the constructor:
      `RetailColladaAnimator` and its fresh timeline.
    * The factory inherits `CColladaFactory::createAnimator` 0x29d395, so the native DefaultFactory
      `RetailColladaAnimatorDatabase::constructAnimator` is the same construction.
-   * The OG-169 `RetailGameBillboardFactory::constructScene` stops before this animator tail, so
-     `RetailLock` runs it itself. This is an OG-169 gap: all 9 original callers of 0x297ddc run the
-     tail, including the Item glow pools (`Pool::extend` 0x32262a, 0x32240a), which give the same
-     result today only because `badge_glow.bdae` and `collectible_glow.bdae` carry no animation.
-     OG-235 moves the tail into the factories and removes this copy.
+   * Since OG-235 the tail is the factory's: `RetailGameBillboardFactory::constructScene` ends with
+     `RetailColladaAnimatorDatabase::attachSceneAnimator` over the application database
+     (`RetailLockWorld::animators`, which the `RetailLockInstance` factory borrows), as all 9
+     original callers of 0x297ddc run it (Item glow pools `Pool::extend` 0x32262a / 0x32240a
+     included: `badge_glow.bdae` and `collectible_glow.bdae` carry no animation, so their roots
+     stay without one). `RetailLock` no longer constructs or holds an animator; its
+     `setLength(1000)` reads the root through the first-animator view
+     (`root.animatorCount()`, then `retailFirstAnimatorTimeline(root)`, ACTOR_SCENE.md), and the
+     `sfx_lock.bdae` animation library is decoded once, by the database.
 6. Stores +8, the result adjusted from its ISceneNode subobject (+0x64).
 7. Calls `setLength(1000)`. The first animator has a timeline, so the original calls
    `setLoop(+0x1fd = false)` (timeline vt+0x40) and stores `getCurrentClipLength()` (vt+0x34) at +0x204.

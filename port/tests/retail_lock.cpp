@@ -272,11 +272,13 @@ void constructed(const std::string &tag, RetailLock &lock, World &world, const N
 
     auto &scene = lock.billboardScene();
     auto &root = scene.root();
-    // constructScene(true): the resource's animator is on the root, with its fresh timeline.
-    require(lock.animator() && root.animatorCount() == 1 && lock.animator()->timeline(),
+    // constructScene(true) (in CGameBillboardFactory, OG-235): the resource's animator is the root's
+    // only animator, with its fresh timeline.
+    require(root.animatorCount() == 1 && dynamic_cast<RetailColladaAnimator *>(&root.firstAnimator()) &&
+                retailFirstAnimatorTimeline(root),
             "sfx_lock.bdae constructScene(true) attaches its CSceneNodeAnimator");
     // setLength(1000): the first animator's timeline gives the length; setLoop(+0x1fd = false).
-    const auto &timeline = *lock.animator()->timeline();
+    const auto &timeline = *retailFirstAnimatorTimeline(root);
     require(lock.billboard().length() == static_cast<std::uint32_t>(timeline.currentClipLength()) &&
                 !timeline.getLoop() && !lock.billboard().loops(),
             "setLength takes the timeline clip length");

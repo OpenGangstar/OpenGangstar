@@ -46,9 +46,10 @@ void RetailVideoDriverOptions::setOption(std::uint32_t option, bool value) {
 }
 
 // ---------------------------------------------------------------- CGameFactory / CCarFactory
-RetailColladaSceneFactory::RetailColladaSceneFactory(FileSystemBase &resources, Kind kind,
+RetailColladaSceneFactory::RetailColladaSceneFactory(FileSystemBase &resources,
+                                                     RetailColladaAnimatorDatabase &animatorDatabase, Kind kind,
                                                      RetailVehicleSceneBindings *carBindings)
-    : files(resources), factoryKind(kind), bindings(carBindings) {
+    : files(resources), animators(animatorDatabase), factoryKind(kind), bindings(carBindings) {
     if (kind == Kind::carFactory && !bindings)
         throw std::invalid_argument("CCarFactory registers its compositions with the vehicle scene bindings.");
 }
@@ -74,6 +75,20 @@ std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::constructScene(cons
     }
     for (auto it = built.begin(); it != built.end();)
         it = it->second.expired() ? built.erase(it) : std::next(it);
+    // constructScene(true) const 0x297dac..0x297dce: constructAnimator() const over the same
+    // resource, then root->addAnimator (vt+0x7c) and drop. It runs after constructScene() const,
+    // so before the CCarFactory composition below (the composition is the native owner of the
+    // createSkinNode / createMorph state that constructScene() const built).
+    // Blocker (OG-235, WORLD_LOAD.md "Factory animator tail"): the CGameFactory pool scenes the load
+    // reaches (p_smoke_00 / p_fire_00 / p_explosion_00 / p_sand_0x / p_blood_00 / car_light_0x)
+    // carry CColorCommonVirtual (properties 21..25) and CFloat emitter (28..46) tracks, which the
+    // native CSceneNodeAnimator core (RetailColladaAnimator, transform / visibility classes) does not
+    // implement, so the reader rejects them. Until those classes are ported, a CGameFactory
+    // construction does not run the tail: its root carries no animator. That includes resources
+    // whose tracks are all implemented (checkpoint_*, pickups, cop_lights: OG-246), so readers of
+    // a CGameFactory root's animators refuse. Every CCarFactory model uses only the implemented classes.
+    if (factoryKind == Kind::carFactory)
+        animators.attachSceneAnimator(*scene, name);
     if (factoryKind == Kind::gameFactory) {
         built[scene.get()] = scene;
         return scene;
@@ -371,8 +386,10 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         o.jumpShape);
     animators = std::make_unique<RetailColladaAnimatorDatabase>(o.files);
     vehicleBindings = std::make_unique<RetailVehicleSceneBindings>(*animators);
-    cGameFactory = std::make_unique<RetailColladaSceneFactory>(o.files, RetailColladaSceneFactory::Kind::gameFactory);
-    cCarFactory = std::make_unique<RetailColladaSceneFactory>(o.files, RetailColladaSceneFactory::Kind::carFactory,
+    cGameFactory = std::make_unique<RetailColladaSceneFactory>(o.files, *animators,
+                                                               RetailColladaSceneFactory::Kind::gameFactory);
+    cCarFactory = std::make_unique<RetailColladaSceneFactory>(o.files, *animators,
+                                                              RetailColladaSceneFactory::Kind::carFactory,
                                                               vehicleBindings.get());
     // OG-210 (K14): Weapon.cpp / WeaponManager.cpp's callees over the session's owners. The parts built
     // later (K11 hud, K13 achievements, the step-9 Player and its K03 targets, the step-12

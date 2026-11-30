@@ -573,6 +573,21 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-235 the constructScene(name, factory) 0x297ddc animator tail in the native factories
+# (CGameBillboardFactory, CGameFactory, CCarFactory), against original ARM execution
+# (tests/retail_collada_scene_tail_original.inc, port/build/reviews/OG-235/og235_construct_scene.py).
+if(BUILD_TESTING)
+    add_executable(retail_collada_scene_tail_test tests/retail_collada_scene_tail.cpp)
+    target_link_libraries(retail_collada_scene_tail_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_collada_scene_tail_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_collada_scene_tail COMMAND retail_collada_scene_tail_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_collada_scene_tail_assets COMMAND retail_collada_scene_tail_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-104 original BRES image path resolution.
 if(BUILD_TESTING)
     add_executable(texture_resolution_test tests/texture_resolution.cpp)

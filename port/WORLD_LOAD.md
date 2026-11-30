@@ -1396,6 +1396,62 @@ The synthetic run checks the following:
   hosts. No production RetailVehicleHost / RetailLevelObjectKindsHost exists yet; the rows above
   are the bindings it uses.
 
+## Factory animator tail (OG-235)
+
+`CColladaDatabase::constructScene(name, factory)` 0x297ddc always calls `constructScene(true)`
+0x297d8d (`movs r1, #1` at 0x297e18). After a non-NULL `constructScene() const` root, that tail runs
+`constructAnimator() const` 0x297c51 over the same resource with the passed factory (its
+`createAnimator`, vt+0xc at 0x297cb0) and, when an animator comes back, `root->addAnimator`
+(vt+0x7c) and the construction reference's `drop`. CGameFactory, CCarFactory and
+CGameBillboardFactory all inherit `CColladaFactory::createAnimator` 0x29d395 (vtables 0x4a8ae8,
+0x4ab2e8, 0x4aad20), so the DefaultFactory animator construction is theirs too.
+
+| Native piece | What it is |
+| --- | --- |
+| `RetailColladaAnimatorDatabase::attachSceneAnimator(scene, name)` | the tail: `constructAnimator(name)` (the database's one decoded library per name, a fresh animator and timeline per call), then `root().addAnimator` when non-NULL |
+| `RetailGameBillboardFactory::constructScene` | runs the tail on the borrowed application database (`RetailGameBillboardFactory(files, animators)`) |
+| `RetailColladaSceneFactory::constructScene` (CCarFactory) | runs the tail on the session's `animatorDatabase()` before the CarFactory composition |
+| `RetailColladaSceneFactory::constructScene` (CGameFactory) | **blocker**: does not run the tail (below) |
+| `RetailActorSceneNode::firstAnimator()` | `*getAnimators().begin()`: throws on an empty list (the no-size-test callers read the sentinel) |
+| `retailFirstAnimatorTimeline(node)` | its `getTimelineCtrl` (vt+0x44): the `RetailColladaAnimator`'s timeline, NULL when detached |
+
+`RetailLock` no longer has its own copy of the tail: its `setLength(1000)` reads the root through
+`animatorCount()` and `retailFirstAnimatorTimeline` (LOCK.md).
+
+With the retail data (`retail_collada_scene_tail_assets`): `sfx_lock.bdae` carries one animator,
+`collectible_glow.bdae` and `badge_glow.bdae` none. Of the 21 CCarFactory vehicle models, 9 carry
+one (`car_bmw`, `car_cop`, `car_delivery`, `car_hummer`, `car_hummer_red`, `car_lincoln`,
+`car_plymouth`, `car_plymouth_flames`, `car_taxi`) and 12 none.
+
+**CGameFactory blocker.** Eight animated CGameFactory pool resources the load reaches
+(`p_smoke_00`, `p_fire_00`, `p_explosion_00`, `p_sand_00`, `p_sand_01`, `p_blood_00`,
+`car_light_00`, `car_light_01`) carry `CColorCommonVirtual` material color tracks (properties
+21..25, SKY.md "Material color tracks") or CFloat emitter-parameter tracks (28..46, PARTICLES.md).
+The native CSceneNodeAnimator core implements only the transform and visibility classes, and
+`readCityAnimationLibrary` rejects the others ("Unsupported full animation track"). Running the
+tail there would stop the world load at step 5's `p_smoke_00` pool. Dropping the unported
+tracks would fabricate an animator. So CGameFactory constructions keep no animator until those
+classes are ported (their `forceBind` targets on the particle emitter and the material, and their
+`applyValue`). The test asserts this state for all eight resources.
+
+The skip covers every CGameFactory construction, not only those eight. Other CGameFactory
+resources (LevelObject::Load 0x317216 and SceneNodeManager pools) have animations made only of
+implemented classes, and the original gives them an animator: the `checkpoint_*` models (4, 5, 10),
+the pickups (`money`, `health_crate`, `armor_vest`, `badge` and `gun_*`: 5, `gun_camera` 1 and 5),
+`blood_puddle` (10), `target_car` / `target_thug` (4, 5) and `cop_lights` (20). Natively their roots
+have no animator yet (OG-246). Code that reads that list must refuse rather than take the empty
+native list as the original's. K14 `RetailWorldWeaponHost::firstTimeline` does this, and
+`constructSecondary` runs the tail itself until CGameFactory does.
+
+Original execution: `port/build/reviews/OG-235/og235_construct_scene.py` runs 0x297ddc / 0x297d8d /
+0x297c51 under unicorn over fixture resources (animated, a NULL track, static, static images, a
+frame-list image, an events track, a NULL scene, a missing file). It writes
+`tests/retail_collada_scene_tail_original.inc` (65 lines). `retail_collada_scene_tail` checks its
+shape: the passed factory's `createAnimator`, `addAnimator` then `drop` before
+`~CColladaDatabase`, and the CResFileManager byte +0x18 cleared and restored. The asset test checks
+that the native animated and plain billboard constructions equal its "animated" and "static" rows.
+A missing resource returns NULL in the original and throws natively (the pools reject NULL).
+
 ## ScriptManager::loadGame / resetGame in the session (OG-171)
 
 `RetailSessionHost::loadScript` now ends with the session's own `loadGame(!continuing)`:
@@ -1512,7 +1568,7 @@ step-4 build; city_view.cpp:3965 `world.manager.node.farValue = 9000.0f` is step
 | GSLoading | `setLoadingText` | the application `RetailMenuManager::setText(8, text, NULL)` 0x2e51fd |
 | GSLoading | `clearTouchScreen` | the application `TouchScreenBase::clear` 0x34c399 |
 | - | `RetailScenePoolTimer::getRealTime` | `RetailDeviceTimer` |
-| - | CGameFactory / CCarFactory `constructScene` | `RetailColladaSceneFactory`: one `RetailActorLoadedResource` per name, a fresh `RetailActorScene` per call; CCarFactory adds the scene's CarFactory `RetailActorDeformationPipeline`, registered with `RetailVehicleSceneBindings` (the returned reference shares the composition's ownership) |
+| - | CGameFactory / CCarFactory `constructScene` | `RetailColladaSceneFactory`: one `RetailActorLoadedResource` per name, a fresh `RetailActorScene` per call; CCarFactory adds the scene's CarFactory `RetailActorDeformationPipeline`, registered with `RetailVehicleSceneBindings` (the returned reference shares the composition's ownership). OG-235: a CCarFactory construction ends with the constructScene(true) 0x297d8d animator tail, `RetailColladaAnimatorDatabase::attachSceneAnimator` over the session's database; CGameFactory does not yet (the blocker in "Factory animator tail (OG-235)") |
 
 The frontier's session-owned methods (steps 0, 7, 8, CleanNode, 11..13) forward to RetailSessionHost,
 which never calls them through the frontier.

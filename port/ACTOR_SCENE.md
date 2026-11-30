@@ -126,7 +126,14 @@ literally `bx lr`. Skin onAnimate0x2b0de9 calls that base then sets its real mat
 cache dirty. No empty invented host is used for this proved empty operation.
 
 Ordinary `addAnimator`0x274111 retains each entry (duplicates allowed), then calls
-onBind. Bound `addBindedAnimator`0x273511 deduplicates and retains once per node,
+onBind. `firstAnimator()` (OG-235) is `*getAnimators().begin()` (getAnimators 0x272915: list
+word 0, the entry's +8 element), the first ordinary animator in insertion order. Callers that
+test the list's size word (+8) first (`CustomBillboardSceneNode::setLength` 0x2f7a60,
+`Vehicle::getTimeline` 0x3097fe) test `animatorCount()`; the callers without it
+(`Vehicle::grabSceneNode` 0x3106c4, `Vehicle::Update` 0x313b3a, `Vehicle::UpdatePhysic`
+0x30ea78) read the empty list's sentinel, which throws natively. Its `getTimelineCtrl` (vt+0x44)
+is `retailFirstAnimatorTimeline` (retail_collada_animator.h): a `RetailColladaAnimator` first
+animator's timeline (NULL when detached); any other first animator throws. Bound `addBindedAnimator`0x273511 deduplicates and retains once per node,
 and does not add frame dispatch. The typed animation TRS accessors retain in the
 bound list and set persistent mask1/2/4. Both single removal APIs call onUnbind
 before dropping retention (0x2732c5/0x273265). Masks are not silently cleared.

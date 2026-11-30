@@ -3,6 +3,7 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"
 #include "retail_billboard.h"
+#include "retail_collada_animator.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -368,7 +369,9 @@ std::string RetailScenePoolManager::report() const {
 
 // ---- OG-169: CGameBillboardFactory and Item::setupSceneNode 0x2fc2e5.
 
-RetailGameBillboardFactory::RetailGameBillboardFactory(FileSystemBase &resources) : files(resources) {}
+RetailGameBillboardFactory::RetailGameBillboardFactory(FileSystemBase &resources,
+                                                       RetailColladaAnimatorDatabase &animatorDatabase)
+    : files(resources), animators(animatorDatabase) {}
 RetailGameBillboardFactory::~RetailGameBillboardFactory() = default;
 
 std::shared_ptr<RetailActorScene> RetailGameBillboardFactory::constructScene(const std::string &name) {
@@ -387,6 +390,8 @@ std::shared_ptr<RetailActorScene> RetailGameBillboardFactory::constructScene(con
     state->setParent(0);
     scene->root().setVisible(false);
     built[scene.get()] = Built{scene, std::move(state)};
+    // constructScene(true) const 0x297dac..0x297dce: constructAnimator() const, addAnimator, drop.
+    animators.attachSceneAnimator(*scene, name);
     return scene;
 }
 

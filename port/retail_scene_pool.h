@@ -10,6 +10,7 @@ class FileSystemBase;
 class RetailActorGraph;
 class RetailActorLoadedResource;
 class RetailActorScene;
+class RetailColladaAnimatorDatabase;
 class RetailCustomBillboard;
 
 // Original ITimer::getRealTime, reached through device vtable+0x38 then timer
@@ -149,11 +150,16 @@ class RetailScenePoolManager {
 // load per name (the shared RetailActorLoadedResource), one fresh scene per call.
 // The CustomBillboardSceneNode ctor zeroes its game fields and runs setParent(NULL),
 // which hides the root (BILLBOARD.md); `billboard(scene)` is that game state.
+// OG-235: constructScene(name, factory) passes true to constructScene(bool) 0x297e18, so every
+// construction then runs the animator tail on `animators` (the application's DefaultFactory
+// database, RetailColladaAnimatorDatabase::attachSceneAnimator): the root carries the
+// resource's CSceneNodeAnimator when it has one (CGameBillboardFactory inherits
+// CColladaFactory::createAnimator 0x29d395), none otherwise.
 // The billboard's OnAnimate (camera-facing rotation) is the existing
 // RetailCustomBillboard::onAnimate and runs only when its owner animates it.
 class RetailGameBillboardFactory final : public RetailScenePoolFactory {
   public:
-    explicit RetailGameBillboardFactory(FileSystemBase &);
+    RetailGameBillboardFactory(FileSystemBase &, RetailColladaAnimatorDatabase &animators);
     ~RetailGameBillboardFactory() override;
     RetailGameBillboardFactory(const RetailGameBillboardFactory &) = delete;
     RetailGameBillboardFactory &operator=(const RetailGameBillboardFactory &) = delete;
@@ -167,6 +173,7 @@ class RetailGameBillboardFactory final : public RetailScenePoolFactory {
         std::unique_ptr<RetailCustomBillboard> state;
     };
     FileSystemBase &files;
+    RetailColladaAnimatorDatabase &animators;
     std::map<std::string, std::shared_ptr<RetailActorLoadedResource>> loaded;
     std::map<const RetailActorScene *, Built> built;
 };

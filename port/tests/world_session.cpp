@@ -107,8 +107,8 @@ void synthetic() {
     EmptyFiles files;
     RetailColladaAnimatorDatabase animators(files);
     RetailVehicleSceneBindings bindings(animators);
-    RetailColladaSceneFactory game(files, RetailColladaSceneFactory::Kind::gameFactory);
-    require(!rejection([&] { RetailColladaSceneFactory car(files, RetailColladaSceneFactory::Kind::carFactory); })
+    RetailColladaSceneFactory game(files, animators, RetailColladaSceneFactory::Kind::gameFactory);
+    require(!rejection([&] { RetailColladaSceneFactory car(files, animators, RetailColladaSceneFactory::Kind::carFactory); })
                  .empty(),
             "CCarFactory requires the vehicle scene bindings");
     require(!rejection([&] { game.constructScene(""); }).empty(), "constructScene of an empty name is refused");

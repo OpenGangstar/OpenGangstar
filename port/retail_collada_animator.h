@@ -137,6 +137,17 @@ class RetailColladaAnimatorDatabase {
     // NULL for a missing file, or when the root has no SAnimation, no frame-list
     // image and no events track (constructAnimator() const 0x297c9e..0x297d7a).
     std::shared_ptr<RetailColladaAnimator> constructAnimator(const std::string &name);
+    // OG-235: the tail of CColladaDatabase::constructScene(bool) const 0x297d8d that
+    // constructScene(name, factory) 0x297ddc always runs (it passes true, 0x297e18): after a
+    // non-NULL constructScene() const root, constructAnimator() const 0x297c51 over the same
+    // resource and, when it returns an animator, root->addAnimator (vt+0x7c, 0x297dbe) and the
+    // construction reference's drop (0x297dce), so the root list holds the only reference.
+    // constructAnimator() const calls the passed factory's createAnimator (vt+0xc, 0x297cb0);
+    // CGameFactory, CCarFactory and CGameBillboardFactory all inherit CColladaFactory::
+    // createAnimator 0x29d395 (their vtables 0x4a8ae8 / 0x4ab2e8 / 0x4aad20), so the factories
+    // share this DefaultFactory animator construction and this database's one library per name.
+    // Returns the attached animator (NULL when the resource has none).
+    std::shared_ptr<RetailColladaAnimator> attachSceneAnimator(RetailActorScene &, const std::string &name);
 
   private:
     FileSystemBase &files;
@@ -147,6 +158,14 @@ class RetailColladaAnimatorDatabase {
 // Vehicle::loadExplosion stores it (+956). The animator must be a
 // RetailColladaAnimator; the result is its timeline identity.
 const void *retailColladaAnimatorTimeline(RetailActorSceneAnimator &);
+
+// OG-235: `(*node->getAnimators().begin())->getTimelineCtrl()` (vt+0x44), the first-animator
+// timeline that the Vehicle (grabSceneNode 0x3106c4, Update 0x313b3a, getTimeline 0x3097f4),
+// CustomBillboardSceneNode::setLength 0x2f7a55 and Lock reads go through. An empty list throws
+// (RetailActorSceneNode::firstAnimator); the first animator must be a RetailColladaAnimator (the
+// only native vt+0x44 owner, RetailActorPose included); the result may be NULL (a detached
+// animator). Borrowed: the animator retains it.
+RetailTimeline *retailFirstAnimatorTimeline(const RetailActorSceneNode &);
 
 // The CRootSceneNode record Vehicle::setupSceneNode reads as word 0:
 // *(IRootSceneNode +0x28) is the head of the root's morph list, which
