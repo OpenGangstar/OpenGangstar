@@ -1356,3 +1356,19 @@ if(BUILD_TESTING)
         add_test(NAME world_host_player_assets COMMAND world_host_player_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-197 (HOST_INVENTORY.md K09): RetailWorldVehiclePhysics, the K22 spawn callees (Vehicle::clean,
+# Vehicle::setSpeed, PhysicAttributes::Init / GetHeight) and the K09 RetailVehicleHost part
+# (world_host_vehicle_physics.h), against original execution
+# (tests/world_host_vehicle_physics_original.inc, port/build/og197/og197_oracle.py).
+target_sources(opengangstar_physics PRIVATE world_host_vehicle_physics.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_vehicle_physics.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_vehicle_physics_test tests/world_host_vehicle_physics.cpp)
+    target_link_libraries(world_host_vehicle_physics_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_vehicle_physics_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_vehicle_physics COMMAND world_host_vehicle_physics_test)
+endif()

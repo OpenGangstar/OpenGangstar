@@ -139,6 +139,23 @@ class RetailHeightController {
     void setPhysicInfo(const RetailHeightState& info, std::size_t slot);
     void setGroundState(std::size_t slot, bool value);
     void updateEdges(std::size_t slot);
+    // OG-197: original PhysicAttributes::Init0x3200f9(material, triangle, position) on PhysicInfo[0]:
+    // node (+0x04) = s_heightmap (the global heightmap node), buffer (+0x00) = material, index
+    // offset (+0x08) = triangle, the vertices of that s_heightmap triangle plus the node's absolute
+    // translation (+0x0c..+0x2c), the normalized (v2 - v1) x (v0 - v1) normal (+0x30..+0x38), the
+    // cached position (+0x40..+0x48), then UpdateEdgesCollisions(0). changed (+0x3c), the ground
+    // flags, the random-edge cursor and +0x52 / +0x54 are not written.
+    void init(std::uint16_t material, std::uint16_t triangle, const RetailHeightPoint& position);
+    // OG-197: PhysicAttributes::s_neighborsWrongWay[info.buffer][info.indexOffset / 3] of a slot's
+    // selected triangle (Vehicle::setSpeed0x30bccd reads PhysicInfo[0]'s; the original is unchecked).
+    std::uint8_t wrongWay(std::size_t slot) const;
+    // OG-197: the PhysicInfo part of Vehicle::setSpeed0x30bccd (0x30bd8c..0x30bf24) on a slot: the
+    // lane edge of the selected s_heightmap triangle (wrong-way bits 4..5 when nonzero, else bits
+    // 0..1 + 1, modulo 3), its normalized direction, the projection of position minus the edge's
+    // start vertex minus the s_heightmap translation, /500 + 1 converted as __fixunssfsi to the u16
+    // +0x52 lane ordinal, which is then clamped to [1, lane count] (count = wrong-way bits 6..7, 0
+    // counting as 1).
+    void setLaneOrdinalFromPosition(std::size_t slot, const RetailHeightPoint& position);
     void reset();
     const RetailHeightState& state(std::size_t slot) const { return states.at(slot); }
     const std::vector<b2Body*>& bodies(std::size_t slot) const { return owned.at(slot).bodies; }

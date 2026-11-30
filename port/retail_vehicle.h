@@ -19,6 +19,7 @@
 class RetailActorSceneAnimator;
 class RetailActorSceneNode;
 class RetailDeformationMesh;
+class RetailHeightController;
 class RetailNpcPath;
 class RetailVehicle;
 
@@ -418,6 +419,25 @@ class RetailVehicle : public RetailLevelObject {
     // UpdateCarTireTrails' wheelTrails (+796..+808), allocated from trailManager().
     const std::array<RetailTrail *, 4> &tireTrails() const { return wheelTrails; }
     virtual void stop();                      // Vehicle::Stop0x309ead
+    // OG-197 (K09): Vehicle::clean0x310dcd (vt+0x80) after its first statement,
+    // AIManager::getInstance()->removeAI(this)0x340671, which the caller runs first (the AI
+    // manager is not a vehicle owner). With a body (+632): DestroyWheels0x309e69, delete the
+    // body's Box2DUserInfo and NULL it, DestroyBody, body = NULL, node +672 vt+0x50
+    // setVisible(false) (host setVisible(shadow); the original has no NULL test), delete
+    // PhysicAttributes +24, then EventManager::raise(EvVehicleDeactivated(this))
+    // (host vehicleDeactivated). Without a body nothing else runs.
+    void clean();
+    // OG-197 (K09): Vehicle::setSpeed0x30bccd. physicInfo is this vehicle's PhysicAttributes
+    // (+24) as the shared height owner: lanes = s_neighborsWrongWay >> 6 of PhysicInfo[0] (0
+    // counts as 1); kind +240 == 6: speed (+976) = 0, +780 = +776; otherwise +776 = +976 = +780 =
+    // float(lanes) * maxSpeed (+188) / 5. The three bodies' linear velocity = speed * GetFront()
+    // XY (no NULL tests in the original: an absent body throws), the velocity history XY (+116 /
+    // +120) = the body's, then the PhysicInfo[0] lane ordinal from GetPosition()
+    // (RetailHeightController::setLaneOrdinalFromPosition).
+    void setSpeed(RetailHeightController &physicInfo);
+    // OG-197: the vehicle-owned PhysicAttributes (+24, CreateBody's createPhysicAttributes; NULL
+    // before CreateBody and after clean / ~Vehicle). Read-only identity for its owner (K45).
+    RetailVehiclePhysicAttributes *physicAttributesObject() const { return physicAttributes.get(); }
 
     // ---- OG-109 vehicle state machine.
     void update(std::int32_t elapsed) override; // Vehicle::Update0x313b01

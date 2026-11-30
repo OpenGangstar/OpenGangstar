@@ -18,6 +18,7 @@
 #include "win32_touch.h"
 #include "world_host_achievements.h"
 #include "world_host_player_parts.h"
+#include "world_host_vehicle_physics.h"
 #include "world_session_strict_hosts.h"
 
 #include <algorithm>
@@ -258,16 +259,11 @@ struct RigKindsHost final : StrictLevelObjectKindsHost {
 };
 
 // OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
-struct StrictSpawnVehicles final : RetailSpawnVehicleCallees {
-    void clean(RetailVehicle &) override { retailWorldSessionReach("K09", "Vehicle::clean 0x310dcd (K22 spawn pool)"); }
-    void setSpeed(RetailVehicle &) override { retailWorldSessionReach("K09", "Vehicle::setSpeed 0x30bccd (K22 spawn)"); }
-};
-struct StrictSpawnPhysics final : RetailSpawnPhysicCallees {
-    void init(RetailLevelObject &, std::uint16_t, std::uint16_t, const RetailSpawnVector &) override {
-        retailWorldSessionReach("K09", "PhysicAttributes::Init 0x3200f9 (K22 spawn)");
-    }
-    float height(RetailLevelObject &, const RetailSpawnVector &) override {
-        retailWorldSessionReach("K09", "PhysicAttributes::GetHeight 0x31ff49 (K22 spawn)");
+// OG-197: its K09 callees are the production RetailWorldVehiclePhysics (Application below); the K45
+// controller behind a Vehicle's PhysicAttributes is strict.
+struct StrictVehicleAttributes final : RetailVehicleAttributeControllers {
+    RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override {
+        retailWorldSessionReach("K45", "Vehicle PhysicAttributes height owner (K09 spawn)");
     }
 };
 struct StrictSpawnAi final : RetailSpawnAiBindings {
@@ -295,8 +291,7 @@ struct Hosts {
     StrictWeaponManagerHost weaponManager;
     StrictExplosionHost explosion;
     StrictRocketObjectHost rocket;
-    StrictSpawnVehicles spawnVehicles;
-    StrictSpawnPhysics spawnPhysics;
+    StrictVehicleAttributes vehicleAttributes; // K45
     StrictSpawnAi spawnAi;
     StrictSpawnSeats spawnSeats;
     StrictContactHost contact;
@@ -333,6 +328,19 @@ struct Application {
     RetailMiniMap minimap{sprite, marker};
     RetailIrrlichtRandomizer randomizer;
     RetailRandom48 random;
+    // OG-197 (K09): the session's spawn callees; the session owners it reads are resolved per call.
+    RetailWorldSession *session = nullptr;
+    RetailWorldSession &requireSession() {
+        if (!session)
+            throw std::logic_error("RetailWorldVehiclePhysics reached before the session exists");
+        return *session;
+    }
+    RetailWorldVehiclePhysics vehiclePhysics{RetailWorldVehiclePhysicsOwners{
+        hosts.spawnAi, hosts.spawnSeats, hosts.vehicleAttributes,
+        [this]() -> RetailEventManager & { return requireSession().host().events(); },
+        [this]() { return requireSession().host().trailManager(); }, random,
+        [this]() { return requireSession().player().get(); },
+        [this]() -> RetailScenePoolTimer & { return requireSession().timer(); }}};
     RetailVideoDriverOptions driverOptions; // the video driver's option word (CNullDriver ctor 0x12)
     RetailVideoDriverState driver{files};   // the video driver's textures, fog, orientation (K02)
     std::int32_t targetFrameRate = -1;      // Application +0x58 (unset until step 1)
@@ -373,7 +381,7 @@ struct Application {
                                         hosts.weaponManager,
                                         hosts.explosion,
                                         hosts.rocket,
-                                        {hosts.spawnVehicles, hosts.spawnPhysics, hosts.spawnAi, hosts.spawnSeats},
+                                        {vehiclePhysics, vehiclePhysics, hosts.spawnAi, hosts.spawnSeats},
                                         hosts.contact,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none",
@@ -401,6 +409,7 @@ void retail(const std::filesystem::path &directory) {
     // clusters' and are not answered here.
     auto *app = new Application(directory);
     auto *session = new RetailWorldSession(app->owners());
+    app->session = session;
     auto &h = app->hosts;
     h.vehicle.session = h.npc.session = h.character.session = h.kinds.session = session;
     h.kinds.map = &app->minimap;
@@ -449,9 +458,12 @@ void retail(const std::filesystem::path &directory) {
     // K01 state of every step that completed.
     // The retail load stops inside step 5's CreateAllSpawnInstances at the first non-Character pool
     // object's vt+0x80 clean: the session's K22 host (OG-201) released its name and calls the K09
-    // Vehicle::clean dependency; update these expectations when it falls.
-    require(lastCompleted == 4 && loading.step() == 5 && stop == "K09 Vehicle::clean 0x310dcd (K22 spawn pool)",
-            "The world session stops at step 5's K09 Vehicle::clean (K22 spawn pool) after steps 0..4: " + stop);
+    // Vehicle::clean 0x310dcd (OG-197, RetailWorldVehiclePhysics), whose first statement is
+    // AIManager::getInstance()->removeAI(this) 0x340671 over the strict K21 AIManager; update these
+    // expectations when it falls.
+    require(lastCompleted == 4 && loading.step() == 5 && stop == "K21 AIManager::getInstance 0x2dbae9 (K22 spawn)",
+            "The world session stops at step 5's K21 AIManager::getInstance (K09 Vehicle::clean, K22 spawn pool) "
+            "after steps 0..4: " + stop);
     require(!log.entries.empty() && log.entries.front().method == "RetailMenuHost::findText" &&
                 log.entries.front().step == 0,
             "The first other-cluster method is GSLoading's MenuManager::setText (RenderFX::Find, K42)");

@@ -401,6 +401,61 @@ void RetailHeightController::setPhysicInfo(const RetailHeightState& info, size_t
     to.cached = info.cached;
     updateEdges(slot);
 }
+void RetailHeightController::init(uint16_t material, uint16_t triangle, const Point& position) {
+    // PhysicAttributes::Init0x3200f9 writes PhysicInfo[0] (this +8) only.
+    auto& s = states.at(0);
+    const Ref ref{material, triangle};
+    terrain.validate(ref); // The original reads s_heightmap's buffers unchecked.
+    s.selectedNode = terrain.globalNode;
+    s.hasHeightmap = true; // Native representation of the nonnull s_heightmap node (+0x04).
+    s.triangle = ref;
+    s.vertices = terrain.vertices(terrain.mesh, ref, terrain.globalNode->absoluteTranslationCm);
+    s.normal = triangleNormal(s.vertices); // vector3d::normalize0x20a2d1 of the same cross product.
+    s.cached = position;
+    updateEdges(0);
+}
+uint8_t RetailHeightController::wrongWay(size_t slot) const {
+    const auto& s = states.at(slot);
+    terrain.validate(s.triangle);
+    return terrain.navigation.buffers[s.triangle.buffer].roadFlags.at(s.triangle.indexOffset / 3);
+}
+void RetailHeightController::setLaneOrdinalFromPosition(size_t slot, const Point& position) {
+    auto& s = states.at(slot);
+    const auto flags = wrongWay(slot);
+    std::uint32_t lanes = flags >> 6;
+    if (!lanes)
+        lanes = 1;
+    const auto ids = terrain.indices(s.triangle);
+    const auto vertex = [&](size_t corner) { return terrain.mesh.positions.at(ids[corner]); };
+    const std::uint32_t chosen = (flags >> 4) & 3;
+    size_t a = 0, from = 0, to = 0;
+    if (chosen) {
+        a = chosen % 3;
+        from = a;
+        to = (a + 1) % 3; // direction V[a] - V[a+1], start V[a+1]
+    } else {
+        a = ((flags & 3) + 1) % 3;
+        from = (a + 1) % 3;
+        to = a; // direction V[a+1] - V[a], start V[a]
+    }
+    const Point head = vertex(from), start = vertex(to);
+    const auto direction = normalize(subtract(head, start)); // vector3d::normalize0x20a2d1
+    const auto& translation = terrain.globalNode->absoluteTranslationCm;
+    const float dx = (position[0] - start[0]) - translation[0];
+    const float dy = (position[1] - start[1]) - translation[1];
+    const float dz = (position[2] - start[2]) - translation[2];
+    const float projection = (dx * direction[0] + dy * direction[1]) + dz * direction[2];
+    const float lane = projection / 500.0f + 1.0f;
+    // __fixunssfsi0x401034: NaN, negative and below-one values give 0; 2^32 and above saturate.
+    std::uint32_t ordinal = 0;
+    if (lane >= 4294967296.0f)
+        ordinal = 0xffffffffu;
+    else if (lane >= 1.0f)
+        ordinal = static_cast<std::uint32_t>(lane);
+    const std::uint16_t stored = static_cast<std::uint16_t>(ordinal); // strh +0x52
+    const std::uint32_t atLeastOne = stored > 0 ? stored : 1u;
+    s.randomEdge.laneOrdinal = static_cast<std::uint16_t>(lanes > atLeastOne ? atLeastOne : lanes);
+}
 void RetailHeightController::setGroundState(size_t slot, bool value) {
     auto& s = states.at(slot);
     s.wasOnGround = s.onGround;

@@ -4,6 +4,7 @@
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
 #include "retail_deformation.h"
+#include "retail_height.h"
 #include "retail_scene.h"
 #include "retail_steering.h"
 
@@ -632,6 +633,61 @@ void RetailVehicle::stop() {
         b->SetAngularVelocity(0.0f);
     }
     adjustEnginePitch(0);
+}
+
+// Vehicle::clean0x310dcd from 0x310de6 (OG-197); the caller ran removeAI0x340671.
+void RetailVehicle::clean() {
+    if (!collisionBody)
+        return;
+    // DestroyWheels0x309e69: +636 then +640, each DestroyBody and NULL when set.
+    if (leftCollisionBody) {
+        physicsWorld.DestroyBody(leftCollisionBody);
+        leftCollisionBody = nullptr;
+    }
+    if (rightCollisionBody) {
+        physicsWorld.DestroyBody(rightCollisionBody);
+        rightCollisionBody = nullptr;
+    }
+    wheelJoint = rearWheelJoint = nullptr; // Joints die with their bodies inside Box2D.
+    // delete body->userData; userData = NULL (only when set), then s_world->DestroyBody(body).
+    if (collisionBody->GetUserData()) {
+        collisionBody->SetUserData(nullptr);
+        bodyData.reset();
+    }
+    physicsWorld.DestroyBody(collisionBody);
+    collisionBody = nullptr;
+    host.setVisible(*this, RetailVehicleNode::shadow, false); // +672 vt+0x50, no NULL test
+    physicAttributes.reset(); // ~PhysicAttributes0x321325 + delete, +24 = NULL (when set)
+    host.vehicleDeactivated(*this); // EventManager::raise(EvVehicleDeactivated(this)) 0x310e50
+}
+
+// Vehicle::setSpeed0x30bccd (OG-197).
+void RetailVehicle::setSpeed(RetailHeightController &physicInfo) {
+    if (!physicAttributes)
+        throw std::logic_error("Vehicle::setSpeed reads PhysicAttributes +24 (NULL in the original crashes).");
+    std::uint32_t lanes = physicInfo.wrongWay(0) >> 6;
+    if (!lanes)
+        lanes = 1;
+    const auto front = getFront(); // vt+0x3c LevelObject::GetFront0x31782d
+    if (unknown240 == 6) {
+        speed = 0.0f;
+        value780 = unknown776;
+    } else {
+        const float value = static_cast<float>(static_cast<std::int32_t>(lanes)) * tune.maxSpeed / 5.0f;
+        unknown776 = value;
+        speed = value;
+        value780 = value;
+    }
+    const float vx = speed * front[0], vy = speed * front[1];
+    for (b2Body *b : {collisionBody, leftCollisionBody, rightCollisionBody}) {
+        if (!b)
+            throw std::logic_error("Vehicle::setSpeed writes bodies +632 / +636 / +640 (NULL in the original crashes).");
+        b->SetLinearVelocity(b2Vec2(vx, vy)); // +0x40 / +0x44
+    }
+    const b2Vec2 velocity = collisionBody->GetLinearVelocity();
+    motion.velocity[0] = velocity.x; // +116
+    motion.velocity[1] = velocity.y; // +120
+    physicInfo.setLaneOrdinalFromPosition(0, getPosition()); // vt+0x30 GetPosition0x31684d
 }
 
 void RetailVehicle::createBody() {

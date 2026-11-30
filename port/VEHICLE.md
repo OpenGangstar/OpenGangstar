@@ -694,3 +694,60 @@ with the canonical node absolutes, for all 21 models:
 
 Vehicle skins (interior and body) now draw the skinned stream at rest as well as during door
 animations. The body skin's damage morph is skinned each frame.
+
+# Vehicle physics host part and the spawn callees (OG-197, HOST_INVENTORY.md K09)
+
+`world_host_vehicle_physics.h` / `.cpp`: `RetailWorldVehiclePhysics`. It is OG-201's production
+`RetailSpawnVehicleCallees` / `RetailSpawnPhysicCallees` (world_host_spawn.h) and the K09 part of
+`RetailVehicleHost`, whose overrides the K08 facade forwards to it.
+
+## Ported functions
+
+| Original | Native |
+| --- | --- |
+| `Vehicle::clean` 0x310dcd (vt+0x80) | `RetailWorldVehiclePhysics::clean`: `AIManager::getInstance()->removeAI(this)` 0x340671 over the K21 manager and view, then `RetailVehicle::clean` |
+| the rest of `Vehicle::clean`, `Vehicle::DestroyWheels` 0x309e69 | `RetailVehicle::clean`: with a body, DestroyBody +636 / +640, delete the body's Box2DUserInfo (when set) and NULL it, DestroyBody, body = NULL, +672 `setVisible(false)` (host, no NULL test), delete PhysicAttributes +24, `EventManager::raise(EvVehicleDeactivated(this))` (host `vehicleDeactivated`); without a body, nothing |
+| `Vehicle::setSpeed` 0x30bccd | `RetailVehicle::setSpeed(RetailHeightController &)`: lanes = `s_neighborsWrongWay` >> 6 (0 counts as 1); kind 6: +976 = 0, +780 = +776; otherwise +776 = +976 = +780 = float(lanes) * maxSpeed / 5; the three bodies' linear velocity = speed * GetFront XY; +116 / +120 = the body's; then the lane ordinal |
+| the PhysicInfo tail of `setSpeed` (0x30bd8c..0x30bf24) | `RetailHeightController::setLaneOrdinalFromPosition`: the lane edge from wrong-way bits 4..5 (nonzero: e = bits % 3, direction V[e] - V[e+1], start V[e+1]) or bits 0..1 (e = (bits + 1) % 3, direction V[e+1] - V[e], start V[e]) of the s_heightmap triangle; normalize 0x20a2d1; ((p - start) - translation) . direction / 500 + 1 through `__fixunssfsi` 0x401034 (NaN, negative, below 1: 0; 2^32 and above: 0xffffffff) into the u16 +0x52; clamped to [1, lanes] |
+| `PhysicAttributes::Init` 0x3200f9 | `RetailHeightController::init`: PhysicInfo[0] node = `s_heightmap`, buffer = material, offset = triangle, the translated vertices, the normalized normal, cache = position, `UpdateEdgesCollisions(0)`. changed (+0x3c), the ground flags, the random-edge cursor and +0x52 / +0x54 are not written (unlike `initializeSelected`) |
+| `PhysicAttributes::GetHeight(p, 0, false)` 0x31ff49 | the existing `RetailHeightController::height` |
+| `Vehicle::toggleInterior` 0x307e2d, `enableBackfaceCulling` 0x308045, `showWheels` 0x309079 / `hideWheels` 0x3090b1, `GS3DStuff::SetVisibility` 0x2dc039 | `RetailWorldVehiclePhysics` methods and `retailGs3dSetVisibility` (node vt+0x98 `getMaterialCount` != 0: vt+0x50 `setVisible`; then every child) |
+
+The spawn callees resolve LevelObject +24. A Vehicle's PhysicAttributes is the K45
+`RetailVehiclePhysicAttributes`, whose `RetailHeightController` the K45 owner hands out
+(`RetailVehicleAttributeControllers`). A Character's is `RetailCharacterPhysics::actor().heightController()`.
+Anything else, or a NULL +24, throws.
+
+## Accessors added
+
+* `RetailVehicle::physicAttributesObject()`: the vehicle-owned PhysicAttributes (+24), a read-only identity.
+* `RetailHeightController::wrongWay(slot)`: `s_neighborsWrongWay[buffer][offset / 3]` of a slot's triangle.
+
+## K09 RetailVehicleHost methods
+
+Answered on native owners: `playerVehicle` (`RetailPlayerObject::getVehicle` and the K20 seat's Vehicle),
+`hasLightMounts` / `lightMountOffsets` (+848 / +852, +856 / +868: only `grabSceneNode` writes them),
+`toggleInterior`, `enableBackfaceCulling`, `setWheelsVisible`, `lrand48` (`RetailRandom48`),
+`carSoundMode` / `startCarSounds` (`RetailVehicleSoundFeed`), `realTime` (`RetailDeviceTimer`),
+`vehicleDeactivated` (EvVehicleDeactivated 21 on the session's `RetailEventManager`), `setNodeRotation`
+and `trailManager` (`RetailSessionHost::trailManager`). The other 24 are open; HOST_INVENTORY.md K09
+names each blocker: the UpdatePhysic light / siren tail and `_resetLights` (GS3DStuff::SetMaterialType
+has no native setter), the door state and animations, the explosion animator timeline, the non-pooled
+Load scene block, the Player / Character fields of K04 / K17, `playSound` (K12) and `enableSkinning`.
+
+## Evidence
+
+`port/build/og197/og197_oracle.py` runs the original functions under unicorn (the OG-108 framework):
+`PhysicAttributes::Init` over a poisoned PhysicInfo (4 cases: every word and the UpdateEdgesCollisions(0)
+call), `Vehicle::clean` (no body, full, no wheels: the call order and the raised event; two more NULL
+cases of the original are printed as evidence) and `Vehicle::setSpeed` (24 cases over the 4 GetFront /
+GetPosition fixtures that `world_host_vehicle_physics_test --probe` prints: lane counts 0..3, every edge
+selection, kind 6, a negative projection, lane ordinals 1..3). `world_host_vehicle_physics_test`
+compares them bit for bit with the native functions through `RetailWorldVehiclePhysics`, and checks the
+host methods above.
+
+## World load
+
+With the session rig composing `RetailWorldVehiclePhysics` as both spawn dependencies, step 5's
+CreateAllSpawnInstances runs `Vehicle::clean` on the first pool Vehicle and stops at its first
+statement: the K21 `AIManager::getInstance` 0x2dbae9.

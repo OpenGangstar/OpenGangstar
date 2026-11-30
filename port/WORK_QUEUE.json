@@ -6978,9 +6978,11 @@
         "OG-193"
       ],
       "blockers": [],
-      "baseline": "69623ce",
-      "status": "IN_PROGRESS",
-      "cluster": "K09"
+      "baseline": "2c3dfab",
+      "status": "PARTIAL",
+      "cluster": "K09",
+      "evidence": "port/build/reviews/OG-197/ (og197_oracle.py, review/). RetailWorldVehiclePhysics: K22 spawn callees (Vehicle::clean 0x310dcd with DestroyWheels 0x309e69, setSpeed 0x30bccd lane tail, PhysicAttributes::Init 0x3200f9, GetHeight) and 13 of 37 K09 host methods, matched against original execution (Init 176 words, setSpeed 312, clean 39). World load stops at K21 AIManager::getInstance 0x2dbae9. 148/148 Release+Debug, smoke exit 0.",
+      "follow_ups": "24 open K09 methods with blockers in HOST_INVENTORY.md (light/siren tail needs OG-234; door state; Load scene block; textures/timelines; enableSkinning; SoundManager::playEx K12; Player/Character fields K04/K17). RetailHeightController::initializeSelected (test-fixture helper) near-duplicates init: rebuild on init(slot) or retire. Not yet composed into RetailWorldSession (composition lines in OG-197 report)."
     },
     {
       "id": "OG-198",
