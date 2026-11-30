@@ -24,9 +24,9 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-210 (K14)",
+      "assignment": "OG-210 review",
       "status": "IN_PROGRESS",
-      "baseline": "61f222b+OG-239"
+      "baseline": "779f428"
     },
     {
       "slot": 3,
@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-193 review",
+      "assignment": "OG-193 rev2",
       "status": "IN_PROGRESS",
-      "baseline": "d39edf2"
+      "baseline": "779f428"
     }
   ],
   "unavailable_worker": null,
@@ -7207,7 +7207,7 @@
       ],
       "blockers": [],
       "baseline": "61f222b+OG-239",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K14"
     },
     {
@@ -7764,7 +7764,7 @@
     },
     {
       "id": "OG-243",
-      "description": "NPC/weapon teardown terminate risk (OG-194 review): the original createWeapon 0x33172d never links weapons into a GOM list (only designates +0x20 via LevelObject::Load 0x3171ca and counts AddGameObjectOfType 0x314eec); RemoveAndDestroy 0x315f05 -> GameObjectList::RemoveAndDestroy 0x314b64 -> Remove 0x314b28 handles unlinked objects. The port is faithful there, but its native guards throw inside noexcept ~RetailNpc: ~RetailGameObjectManagerLists destroying/requireUsable (retail_game_object_list.cpp:167-175, :203-204), the clearLists clearing guard (:33-34), and RetailWorldNpcHost::removeAndDestroy resolver/NULL/unknown checks (world_host_npc.cpp:391-398). Make the lists accept the original removal of an unlinked designated object during clear and destroy; no AddGameObject.",
+      "description": "NPC/weapon teardown terminate risk (OG-194 review): the original createWeapon 0x33172d never links weapons into a GOM list (only designates +0x20 via LevelObject::Load 0x3171ca and counts AddGameObjectOfType 0x314eec); RemoveAndDestroy 0x315f05 -> GameObjectList::RemoveAndDestroy 0x314b64 -> Remove 0x314b28 handles unlinked objects. The port is faithful there, but its native guards throw inside noexcept ~RetailNpc: ~RetailGameObjectManagerLists destroying/requireUsable (retail_game_object_list.cpp:167-175, :203-204), the clearLists clearing guard (:33-34), and RetailWorldNpcHost::removeAndDestroy resolver/NULL/unknown checks (world_host_npc.cpp:391-398). Make the lists accept the original removal of an unlinked designated object during clear and destroy; no AddGameObject. OG-210 adds: the throw likely comes from the NPC host not mapping a RetailWeapon to its RetailWeaponObject (the session rig createWeapon returns a bare RetailWeapon).",
       "resources": [
         "port/retail_game_object_list.*",
         "port/world_host_npc.cpp (removeAndDestroy)"
@@ -7780,12 +7780,13 @@
     },
     {
       "id": "OG-244",
-      "description": "RetailActorGraph scene-under-scene edge so Character::showBloodPuddle 0x2f2cd9 can addChild the blood puddle (0x2f2d1c) when blood is enabled; currently throws.",
+      "description": "RetailActorGraph nested scene edges (scene/node under a node of another scene): ISceneNode::addChild 0x273479 for weapon flashes under flash_dummy_gun-node / r_h_weapon-node (Weapon::Load, swapWeapon; current native world-load stop in WeaponManager::init per OG-210), the blood puddle under the character scene (Character::showBloodPuddle 0x2f2d1c, OG-194), and K08 addPooledChild (OG-193). Draw/visibility/absolute transforms must follow the parent chain.",
       "resources": [
         "port/retail_actor_graph*.*",
-        "port/world_host_npc.*"
+        "port/retail_actor_scene*.*",
+        "port/retail_actor_scene_draw.*"
       ],
-      "priority": 2,
+      "priority": 1,
       "complexity": "medium",
       "dependencies": [
         "OG-194"
