@@ -1,0 +1,384 @@
+// OG-190 (HOST_INVENTORY.md cluster K04): the production Player host. See world_host_player.h.
+#include "world_host_player.h"
+
+#include "FileSystemBase.h"
+#include "retail_actor_physics.h"
+#include "retail_actor_resource.h"
+#include "retail_scene_pool.h"
+#include "retail_session.h"
+#include "retail_weapon_manager.h"
+#include "world_host_achievements.h"
+#include "world_host_boundary.h"
+#include "world_host_hud.h"
+
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace {
+// Map::setMap 0x328b41's two driver->getTexture names (.rodata 0x424190 / 0x4241a4).
+constexpr const char *cityMapTexture = "./minimap_map.bmp";
+constexpr const char *prisonMapTexture = "./prison_map.bmp";
+
+// SetMaterialFiltering's trilinear LOD bias (literal 0x2dc58c = 0xc0400000).
+constexpr float trilinearLodBias = -3.0f;
+
+[[noreturn]] void playerAnswers(const char *method) {
+    throw std::logic_error(std::string("RetailPlayerHost::") + method +
+                           " is answered by RetailPlayerObject itself (RetailPlayerObject::CarHost) and never "
+                           "reaches the RetailPlayerObjectHost.");
+}
+} // namespace
+
+// ---------------------------------------------------------------- RetailWorldPlayerPhysics
+void RetailWorldPlayerPhysics::resetPhysicInfo() { actor().heightController().reset(); }
+
+// ---------------------------------------------------------------- RetailWorldPlayerContext
+RetailWorldPlayerContext::RetailWorldPlayerContext(const RetailWorldPlayerContextOwners &owners) : o(owners) {}
+
+RetailWorldPlayerContext::~RetailWorldPlayerContext() = default;
+
+RetailPlayerObject &RetailWorldPlayerContext::player() const {
+    if (!o.player)
+        throw std::logic_error("GS3DStuff::playerTest is NULL (the Player host before PlayerTest(b2World*)).");
+    return *o.player;
+}
+
+RetailWorldPlayerContext::Construction &RetailWorldPlayerContext::construction(const RetailActorScene &scene) {
+    for (auto &record : constructions)
+        if (record.scene.get() == &scene)
+            return record;
+    throw std::logic_error("switchContext scene that CColladaDatabase::constructScene (the Player host) did not build.");
+}
+
+std::vector<std::shared_ptr<RetailActorScene>> RetailWorldPlayerContext::scenes() const {
+    std::vector<std::shared_ptr<RetailActorScene>> result;
+    for (const auto &record : constructions)
+        result.push_back(record.scene);
+    return result;
+}
+
+std::int32_t RetailWorldPlayerContext::realTime() { return static_cast<std::int32_t>(o.timer.getRealTime()); }
+
+std::unique_ptr<RetailCharacterPhysics> RetailWorldPlayerContext::createPhysicAttributes(RetailPhysicsOwnerState &owner) {
+    return std::make_unique<RetailWorldPlayerPhysics>(o.terrain, o.world, owner);
+}
+
+void RetailWorldPlayerContext::freezeRunningScripts(std::int32_t context) {
+    o.session.freezeRunningScripts(context, o.context);
+}
+
+void RetailWorldPlayerContext::unlockFrozenScripts() { o.session.unlockFrozenScripts(o.context); }
+
+void RetailWorldPlayerContext::resetWantedLevel() { o.session.resetWantedLevel(); }
+
+std::shared_ptr<RetailActorScene> RetailWorldPlayerContext::constructContextScene(const char *filename) {
+    if (!filename)
+        throw std::logic_error("CColladaDatabase::constructScene(NULL, DefaultFactory) (switchContext of a context "
+                               "outside 0..1): the native resource reader has no NULL name.");
+    const std::string name(filename);
+    if (name.empty() || name.find('\0') != std::string::npos)
+        throw std::invalid_argument("CColladaDatabase::constructScene of an empty name.");
+    auto &resource = loaded[name]; // one CResFileManager load per name
+    if (!resource)
+        resource = RetailActorLoadedResource::load(o.files, name);
+    for (const auto &node : resource->source()->model.nodes)
+        if (!node.particleEmitters.empty())
+            throw std::logic_error("CColladaDatabase::constructScene(\"" + name + "\", DefaultFactory): the "
+                                   "SInstanceEmitter of SNode '" + node.name + "' is a collada::"
+                                   "CParticleSystemSceneNode, which an actor scene has no native node for.");
+    std::shared_ptr<RetailActorScene> scene;
+    try {
+        scene = std::make_shared<RetailActorScene>(resource);
+    } catch (const std::exception &e) {
+        throw std::runtime_error("CColladaDatabase::constructScene(\"" + name + "\", DefaultFactory): " + e.what());
+    }
+    constructions.push_back(Construction{scene, nullptr, nullptr});
+    return scene;
+}
+
+RetailPlayerContextAnimation RetailWorldPlayerContext::bindContextAnimation(RetailActorScene &scene, const char *bone) {
+    auto &record = construction(scene);
+    if (record.binding)
+        throw std::logic_error("Character::bindAnimation ran twice on one context scene (switchContext binds a new "
+                               "scene once).");
+    if (!bone)
+        throw std::invalid_argument("Character::bindAnimation without a root UID.");
+    auto &movement = player().movementState();
+    record.operations = std::make_unique<RetailActorAnimationHost>(record.scene, o.graph, o.animation);
+    record.binding = std::make_unique<RetailActorAnimationBinding>(o.animation.catalog(), *record.operations,
+                                                                   movement.animation, movement.movementFlags, bone);
+    // The shadow node identity is an actual RetailActorSceneNode (the scene-operations contract);
+    // bindAnimation's root addChild moved its subtree out of the scene's own children.
+    auto *shadow = const_cast<RetailActorSceneNode *>(
+        static_cast<const RetailActorSceneNode *>(record.binding->shadowInstance()));
+    return {record.binding.get(), shadow};
+}
+
+void RetailWorldPlayerContext::filterNode(const RetailActorSceneNode &node, bool bilinear, bool trilinear) {
+    for (std::size_t i = 0; i < node.materialCount(); ++i) {
+        const auto &material = node.materialOwner(i);
+        if (!material || material->current().texture.empty())
+            continue; // TextureLayer[0].Texture == NULL
+        auto &texture = filters[material->current().texture];
+        const auto store = [&](std::uint8_t &field, std::uint8_t value, std::uint32_t bit) {
+            if (field != value) {
+                field = value;
+                texture.dirty |= bit;
+            }
+        };
+        if (!bilinear && !trilinear) {
+            store(texture.filter25, 0, 0x2);
+            store(texture.filter24, 0, 0x1);
+            continue;
+        }
+        if (!bilinear && texture.lodBias != trilinearLodBias) { // __aeabi_fcmpeq
+            texture.lodBias = trilinearLodBias;
+            texture.dirty |= 0x20;
+        }
+        store(texture.filter25, 1, 0x2);
+        store(texture.filter24, 1, 0x1);
+    }
+    for (const auto *child : node.children())
+        filterNode(*child, bilinear, trilinear);
+}
+
+void RetailWorldPlayerContext::setContextMaterialFiltering(RetailActorScene &scene, bool bilinear, bool trilinear) {
+    filterNode(scene.root(), bilinear, trilinear);
+}
+
+void RetailWorldPlayerContext::cullNode(RetailActorSceneNode &node, std::int32_t type) {
+    node.setAutomaticCulling(type); // ISceneNode::setAutomaticCulling 0x272a31: +0x120 = type
+    for (auto *child : node.children())
+        cullNode(*child, type);
+}
+
+void RetailWorldPlayerContext::setContextCulling(RetailActorScene &scene, std::int32_t type) {
+    cullNode(scene.root(), type);
+}
+
+RetailTextureFilterState RetailWorldPlayerContext::textureFilter(const std::string &texture) const {
+    const auto found = filters.find(texture);
+    return found == filters.end() ? RetailTextureFilterState{} : found->second;
+}
+
+void RetailWorldPlayerContext::bindBodyUserData(RetailActorScene &scene) {
+    auto &record = construction(scene);
+    auto &p = player();
+    auto *physics = p.characterPhysics();
+    if (!physics || !physics->actor().body())
+        throw std::logic_error("Box2DUserInfo rebind: PlayerTest collisionBody (+0xb8) is NULL (original NULL "
+                               "dereference).");
+    auto *mesh = scene.root().findMesh(); // GS3DStuff::FindAMesh 0x2dc175
+    if (!mesh)
+        throw std::logic_error("Box2DUserInfo(this, FindAMesh(sceneNode)): the context scene has no mesh node; the "
+                               "contact filter dereferences a NULL node.");
+    auto binding = std::make_shared<RetailActorCollisionBinding>(physics->actor().ownerState(),
+                                                                 p.movementState().animation, record.scene,
+                                                                 scene.root(), *mesh);
+    physics->actor().rebindLiveMetadata(std::move(binding));
+}
+
+void RetailWorldPlayerContext::hudSwitchWeapon(std::int32_t id) { retailHudSwitchWeapon(o.weapons, o.hud.weaponHud(), id); }
+
+void RetailWorldPlayerContext::hudShowCash(bool show) { o.hud.showCash(show); }
+
+void RetailWorldPlayerContext::updateContextSky(bool jail) {
+    auto *sky = o.session.skyBoxNode();
+    if (!sky)
+        throw std::logic_error("PlayerTest::switchContext sky block: GS3DStuff::getSkyBox() is NULL before load step "
+                               "7 (original NULL dereference at 0x301bf2).");
+    retailSwitchContextSky(*sky, o.session.skyBoxTexture(), jail);
+}
+
+void RetailWorldPlayerContext::setMap(std::int32_t type) {
+    const bool known = type == 0 || type == 1;
+    if (known) {
+        // `if (+0) driver->removeTexture(+0)` (vt+0x7c, CNullDriver::removeTexture 0x2c071d), then
+        // +0 = driver->getTexture(name) (vt+0x54); the bounds follow in RetailMapState::setMap.
+        if (mapTextureWord)
+            o.driver.removeTexture(mapTextureWord);
+        mapTextureWord = o.driver.getTexture(type == 0 ? cityMapTexture : prisonMapTexture);
+    }
+    // 0x328b88: (+0)->getSize()->Width for the scale words, whatever the type.
+    const auto *texture = o.driver.texture(mapTextureWord);
+    if (!texture)
+        throw std::logic_error("Map::setMap(" + std::to_string(type) +
+                               "): the Map texture (+0) is NULL (original NULL dereference at 0x328b8a).");
+    if (known) {
+        o.map.setMap(type == 0 ? RetailMap::city : RetailMap::prison, texture->image.width, texture->image.height);
+        return;
+    }
+    const float textureSize = static_cast<float>(static_cast<std::int32_t>(texture->image.width));
+    const float extent = o.map.maxX - o.map.minX;
+    o.map.pixelsPerUnit = textureSize / extent;
+    o.map.unitsPerPixel = extent / textureSize;
+}
+
+void RetailWorldPlayerContext::retroEffect(bool enabled) { o.hud.retroEffect(enabled); }
+
+// ---------------------------------------------------------------- RetailWorldPlayerHud (K11)
+bool RetailWorldPlayerHud::isNearShop() { return hud.isNearShop(); }       // CHudManager::isNearShop 0x323a45
+void RetailWorldPlayerHud::nearShop() { hud.nearShop(); }                  // 0x323a75
+void RetailWorldPlayerHud::notNearShop() { hud.notNearShop(); }            // 0x323a5d
+void RetailWorldPlayerHud::switchWeapon() { hud.switchWeapon(); }          // 0x3238ad
+void RetailWorldPlayerHud::walking() { hud.walking(); }                    // 0x323b01
+RetailWeaponHud &RetailWorldPlayerHud::weaponHud() { return hud; }
+void RetailWorldPlayerHud::showCash(bool show) { hud.showCash(show); }     // 0x3237e1
+void RetailWorldPlayerHud::retroEffect(bool enabled) { hud.retroEffect(enabled); } // 0x3235fd
+
+// ---------------------------------------------------------------- RetailWorldPlayerHost
+RetailWorldPlayerHost::RetailWorldPlayerHost(RetailWorldPlayerContext &context, RetailPlayerTargetHost &targetHost,
+                                             RetailWorldAchievements &achievementPart,
+                                             const RetailWorldPlayerParts &otherParts)
+    : k04(context), targets(targetHost), achievements(achievementPart), parts(otherParts) {}
+
+// ---- K04
+std::int32_t RetailWorldPlayerHost::realTime() { return k04.realTime(); }
+RetailPlayerTargetHost &RetailWorldPlayerHost::targetWorld() { return targets; }
+std::unique_ptr<RetailCharacterPhysics> RetailWorldPlayerHost::createPhysicAttributes(RetailPhysicsOwnerState &owner) {
+    return k04.createPhysicAttributes(owner);
+}
+void RetailWorldPlayerHost::freezeRunningScripts(std::int32_t context) { k04.freezeRunningScripts(context); }
+void RetailWorldPlayerHost::unlockFrozenScripts() { k04.unlockFrozenScripts(); }
+void RetailWorldPlayerHost::resetWantedLevel() { k04.resetWantedLevel(); }
+std::shared_ptr<RetailActorScene> RetailWorldPlayerHost::constructContextScene(const char *filename) {
+    return k04.constructContextScene(filename);
+}
+RetailPlayerContextAnimation RetailWorldPlayerHost::bindContextAnimation(RetailActorScene &scene, const char *bone) {
+    return k04.bindContextAnimation(scene, bone);
+}
+void RetailWorldPlayerHost::setContextMaterialFiltering(RetailActorScene &scene, bool bilinear, bool trilinear) {
+    k04.setContextMaterialFiltering(scene, bilinear, trilinear);
+}
+void RetailWorldPlayerHost::setContextCulling(RetailActorScene &scene, std::int32_t type) {
+    k04.setContextCulling(scene, type);
+}
+void RetailWorldPlayerHost::bindBodyUserData(RetailActorScene &scene) { k04.bindBodyUserData(scene); }
+void RetailWorldPlayerHost::hudSwitchWeapon(std::int32_t id) { k04.hudSwitchWeapon(id); }
+void RetailWorldPlayerHost::hudShowCash(bool show) { k04.hudShowCash(show); }
+void RetailWorldPlayerHost::updateContextSky(bool jail) { k04.updateContextSky(jail); }
+void RetailWorldPlayerHost::setMap(std::int32_t type) { k04.setMap(type); }
+void RetailWorldPlayerHost::retroEffect(bool enabled) { k04.retroEffect(enabled); }
+// ---- K13: AchievementManager::recordDamage 0x345881
+void RetailWorldPlayerHost::recordDamage(std::int32_t amount) { achievements.recordDamage(amount); }
+// ---- K05
+void RetailWorldPlayerHost::processWantedLevel() { parts.frame.processWantedLevel(); }
+void RetailWorldPlayerHost::controlsUpdate() { parts.frame.controlsUpdate(); }
+RetailActorHeadingPoint RetailWorldPlayerHost::cameraPosition() { return parts.frame.cameraPosition(); }
+bool RetailWorldPlayerHost::updateAnimation(float elapsed) { return parts.frame.updateAnimation(elapsed); }
+RetailActorHeadingPoint RetailWorldPlayerHost::rootBonePosition() { return parts.frame.rootBonePosition(); }
+void RetailWorldPlayerHost::raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &vehicle) {
+    parts.frame.raiseNpcVehicleEvent(id, vehicle);
+}
+bool RetailWorldPlayerHost::vehicleIsDead(const std::string &vehicle) { return parts.frame.vehicleIsDead(vehicle); }
+bool RetailWorldPlayerHost::moveTo(const std::string &vehicle) { return parts.frame.moveTo(vehicle); }
+void RetailWorldPlayerHost::onObjectKilled(RetailLevelObject *target) { parts.frame.onObjectKilled(target); }
+bool RetailWorldPlayerHost::orientTowards(const RetailActorHeadingPoint &direction) {
+    return parts.frame.orientTowards(direction);
+}
+void RetailWorldPlayerHost::vehicleStop(const std::string &vehicle) { parts.frame.vehicleStop(vehicle); }
+std::shared_ptr<RetailCharacterVehicle> RetailWorldPlayerHost::vehicleObject(const std::string &vehicle) {
+    return parts.frame.vehicleObject(vehicle);
+}
+std::optional<std::string> RetailWorldPlayerHost::vehicleName(const RetailCharacterVehicle *vehicle) {
+    return parts.frame.vehicleName(vehicle);
+}
+void RetailWorldPlayerHost::ready(float speed) { parts.frame.ready(speed); }
+void RetailWorldPlayerHost::exitSniping(bool changeCamera) { parts.frame.exitSniping(changeCamera); }
+void RetailWorldPlayerHost::vehicleApplyDamage(const std::string &vehicle, std::int32_t amount,
+                                               RetailLevelObject *source, bool bypassArmor) {
+    parts.frame.vehicleApplyDamage(vehicle, amount, source, bypassArmor);
+}
+void RetailWorldPlayerHost::retypeUsedVehicle(const std::string &vehicle) { parts.frame.retypeUsedVehicle(vehicle); }
+void RetailWorldPlayerHost::releaseRentedVehicle(const std::string &previous) {
+    parts.frame.releaseRentedVehicle(previous);
+}
+void RetailWorldPlayerHost::sampleAndSave() { parts.frame.sampleAndSave(); }
+bool RetailWorldPlayerHost::switchCombatAnimation() { return parts.frame.switchCombatAnimation(); }
+// ---- K11
+bool RetailWorldPlayerHost::hudIsNearShop() { return parts.hud.isNearShop(); }
+void RetailWorldPlayerHost::hudNearShop() { parts.hud.nearShop(); }
+void RetailWorldPlayerHost::hudNotNearShop() { parts.hud.notNearShop(); }
+void RetailWorldPlayerHost::switchHudWeapon() { parts.hud.switchWeapon(); }
+void RetailWorldPlayerHost::hudWalking() { parts.hud.walking(); }
+// ---- K12
+void RetailWorldPlayerHost::playSound(std::int32_t sound, bool loop) { parts.sound.playSound(sound, loop); }
+void RetailWorldPlayerHost::stopSound(std::int32_t sound) { parts.sound.stopSound(sound); }
+// ---- K06
+void RetailWorldPlayerHost::setDoorVehicle(const std::string &vehicle) { parts.vehicle.setDoorVehicle(vehicle); }
+void RetailWorldPlayerHost::clearDoorVehicle() { parts.vehicle.clearDoorVehicle(); }
+void RetailWorldPlayerHost::moveToDoor(const std::string &vehicle, RetailPlayerDoor door) {
+    parts.vehicle.moveToDoor(vehicle, door);
+}
+void RetailWorldPlayerHost::syncBodyToPosition() { parts.vehicle.syncBodyToPosition(); }
+void RetailWorldPlayerHost::faceAwayFromVehicleRight(const std::string &vehicle) {
+    parts.vehicle.faceAwayFromVehicleRight(vehicle);
+}
+void RetailWorldPlayerHost::rotateSceneToVehicle(const std::string &vehicle) { parts.vehicle.rotateSceneToVehicle(vehicle); }
+void RetailWorldPlayerHost::copyVehiclePhysicInfo(const std::string &vehicle) {
+    parts.vehicle.copyVehiclePhysicInfo(vehicle);
+}
+std::int32_t RetailWorldPlayerHost::metatype(const std::string &object) { return parts.vehicle.metatype(object); }
+void RetailWorldPlayerHost::immobilize(const std::string &vehicle) { parts.vehicle.immobilize(vehicle); }
+void RetailWorldPlayerHost::mobilize(const std::string &vehicle) { parts.vehicle.mobilize(vehicle); }
+void RetailWorldPlayerHost::openDoor(const std::string &vehicle, bool left) { parts.vehicle.openDoor(vehicle, left); }
+void RetailWorldPlayerHost::openDoorFromInside(const std::string &vehicle, bool left) {
+    parts.vehicle.openDoorFromInside(vehicle, left);
+}
+void RetailWorldPlayerHost::closeDoor(const std::string &vehicle, bool left) { parts.vehicle.closeDoor(vehicle, left); }
+RetailPlayerDoor RetailWorldPlayerHost::nearestDoor(const std::string &vehicle) {
+    return parts.vehicle.nearestDoor(vehicle);
+}
+void RetailWorldPlayerHost::setDriverToPlayer(const std::string &vehicle) { parts.vehicle.setDriverToPlayer(vehicle); }
+void RetailWorldPlayerHost::vehicleStartDriving(const std::string &vehicle) {
+    parts.vehicle.vehicleStartDriving(vehicle);
+}
+void RetailWorldPlayerHost::vehicleStopDriving(const std::string &vehicle) { parts.vehicle.vehicleStopDriving(vehicle); }
+float RetailWorldPlayerHost::vehicleSpeed(const std::string &vehicle) { return parts.vehicle.vehicleSpeed(vehicle); }
+// ---- K07
+RetailPlayerVehicleFields RetailWorldPlayerHost::vehicleFields(const std::string &vehicle) {
+    return parts.script.vehicleFields(vehicle);
+}
+bool RetailWorldPlayerHost::isInCinematic() { return parts.script.isInCinematic(); }
+bool RetailWorldPlayerHost::areBlockingCommandsSkipped() { return parts.script.areBlockingCommandsSkipped(); }
+void RetailWorldPlayerHost::playerDrives(const std::optional<std::string> &vehicle) { parts.script.playerDrives(vehicle); }
+void RetailWorldPlayerHost::lockControls() { parts.script.lockControls(); }
+void RetailWorldPlayerHost::unlockControls() { parts.script.unlockControls(); }
+void RetailWorldPlayerHost::enterCar(bool changeCamera) { parts.script.enterCar(changeCamera); }
+void RetailWorldPlayerHost::exitCar(bool restoreCamera) { parts.script.exitCar(restoreCamera); }
+void RetailWorldPlayerHost::cameraFollowPlayer() { parts.script.cameraFollowPlayer(); }
+void RetailWorldPlayerHost::cameraGoBehind(const std::string &vehicle) { parts.script.cameraGoBehind(vehicle); }
+void RetailWorldPlayerHost::cameraGoToSide(bool left) { parts.script.cameraGoToSide(left); }
+void RetailWorldPlayerHost::setTouchScreenInputs(bool enabled) { parts.script.setTouchScreenInputs(enabled); }
+void RetailWorldPlayerHost::raisePlayerEvent(std::int32_t id) { parts.script.raisePlayerEvent(id); }
+void RetailWorldPlayerHost::setAnimation(const std::optional<std::string> &actor, std::int32_t id, float speed,
+                                         bool loop, bool force, bool mirror) {
+    parts.script.setAnimation(actor, id, speed, loop, force, mirror);
+}
+void RetailWorldPlayerHost::positionInVehicle(bool left) { parts.script.positionInVehicle(left); }
+void RetailWorldPlayerHost::justStoleCar(const std::optional<std::string> &vehicle) { parts.script.justStoleCar(vehicle); }
+std::uint32_t RetailWorldPlayerHost::lrand48() { return parts.script.lrand48(); }
+void RetailWorldPlayerHost::initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
+                                                 const std::array<float, 3> &position) {
+    parts.script.initPhysicAttributes(material, triangle, position);
+}
+// ---- answered by RetailPlayerObject::CarHost
+bool RetailWorldPlayerHost::isCurrentAnimation(std::int32_t) { playerAnswers("isCurrentAnimation"); }
+std::int32_t RetailWorldPlayerHost::specificAnimation(std::int32_t) { playerAnswers("specificAnimation"); }
+void RetailWorldPlayerHost::setAnim(std::int32_t, bool, bool, bool, float) { playerAnswers("setAnim"); }
+void RetailWorldPlayerHost::removeCollisions() { playerAnswers("removeCollisions"); }
+void RetailWorldPlayerHost::resetCollisions() { playerAnswers("resetCollisions"); }
+void RetailWorldPlayerHost::alignRotationToSceneUp() { playerAnswers("alignRotationToSceneUp"); }
+void RetailWorldPlayerHost::setTarget(bool) { playerAnswers("setTarget"); }
+std::int32_t RetailWorldPlayerHost::ambientSound() { playerAnswers("ambientSound"); }
+void RetailWorldPlayerHost::showWeapon(bool) { playerAnswers("showWeapon"); }
+bool RetailWorldPlayerHost::weaponUsableFromVehicle() { playerAnswers("weaponUsableFromVehicle"); }
+void RetailWorldPlayerHost::hideMesh() { playerAnswers("hideMesh"); }
+void RetailWorldPlayerHost::showMesh() { playerAnswers("showMesh"); }
+void RetailWorldPlayerHost::setVehicle(const std::optional<std::string> &) { playerAnswers("setVehicle"); }
+void RetailWorldPlayerHost::storeFacingFromFront() { playerAnswers("storeFacingFromFront"); }
+void RetailWorldPlayerHost::setCameraOffset(const std::array<float, 3> &) { playerAnswers("setCameraOffset"); }
+void RetailWorldPlayerHost::setSceneRotation(const std::array<float, 4> &) { playerAnswers("setSceneRotation"); }
+void RetailWorldPlayerHost::setPosition(const std::array<float, 3> &) { playerAnswers("setPosition"); }
+std::array<float, 3> RetailWorldPlayerHost::position() { playerAnswers("position"); }

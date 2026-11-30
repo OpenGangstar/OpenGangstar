@@ -1336,3 +1336,23 @@ if(BUILD_TESTING)
         add_test(NAME retail_world_host_hud_assets COMMAND retail_world_host_hud_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+
+# OG-190 (HOST_INVENTORY.md K04): the production Player host (world_host_player.h): RetailWorldPlayerHost,
+# the RetailPlayerObjectHost facade, and RetailWorldPlayerContext, the K04 bodies of PlayerTest(b2World*)
+# and PlayerTest::switchContext 0x301a75 over their native owners (RetailSessionHost, so the session
+# library). world_host_player_test checks them against the original switchContext call sequence.
+target_sources(opengangstar_session PRIVATE world_host_player_context.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_player_context.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_player_test tests/world_host_player.cpp)
+    target_link_libraries(world_host_player_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_player_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_player COMMAND world_host_player_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_player_assets COMMAND world_host_player_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()

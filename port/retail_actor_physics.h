@@ -63,6 +63,15 @@ class RetailActorPhysics {
     // separately live. Existing-body return precedes validation of new inputs.
     void initializeLive(const RetailHeightPoint&, std::shared_ptr<const RetailActorCollisionBinding>,
                         const RetailPhysicsOwnerState* player);
+    // OG-190: PlayerTest::switchContext 0x301a75's Box2DUserInfo rebind (0x301b58..0x301b8a):
+    // `delete collisionBody->data` (operator delete when non-NULL), then a fresh 28-byte record
+    // {+0 the Character, +4 GS3DStuff::FindAMesh(sceneNode), +8..+0x14 0.0f, +0x18 / +0x19 0}
+    // stored as the body's user data. Natively: the existing record is released and replaced by
+    // {owner, no snapshot bounds, zero heights, jumpSurface false, opaque flag 0} whose live owner
+    // and node reads are `binding` (the new scene's root and its FindAMesh node). No refilter
+    // runs (the original calls none). A body-less actor is the original NULL collisionBody
+    // dereference and throws.
+    void rebindLiveMetadata(std::shared_ptr<const RetailActorCollisionBinding> binding);
     // Leaf body portion of Character::SetPosition, after the caller commits the
     // original scene setPosition/updateAbsolutePosition(false) and synchronizes
     // live owner Z/root Z. It uses the requested XY, preserves body angle and

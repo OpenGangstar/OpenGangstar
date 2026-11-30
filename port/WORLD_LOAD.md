@@ -1581,7 +1581,7 @@ sun / sky statements) let the load continue. Result:
   leaves the driver option word at 0x92;
   `createPlayer` (the real PlayerTest) completes; `initWeaponManager` stops at K13
   `RetailWeaponHost::recordWeapon`; `setWeaponManagerPlayer` and `followPlayerOnMinimap` complete;
-  `switchPlayerContext0` stops at K04 `RetailPlayerObjectHost::freezeRunningScripts`; step 10 over the
+  `switchPlayerContext0` stopped at K04 `RetailPlayerObjectHost::freezeRunningScripts` (since OG-190 it runs the production Player host and stops at K32 `RetailWantedHost::meterResetTimer` through the production K02 boundary, below); step 10 over the
   loaded objects reads 91 Items and registers the 52 of itemType 3 on the MiniMap; `enterGame` throws
   its blocker.
 
@@ -1678,3 +1678,53 @@ The renderer should read the following and delete its own copies:
 updateExternalResources path) is a second, uncached texture path over the same files, and it maps a
 decode failure to getTexture's NULL where `RetailVideoDriverTextures` throws. OG-151 merges the two
 into the driver's texture manager.
+
+## Production Player host (OG-190, cluster K04)
+
+`world_host_player.h` / `world_host_player_context.cpp`. `RetailWorldPlayerHost` is the single
+production `RetailPlayerObjectHost` (HOST_INVENTORY.md: K04 is the facade owner of the Player host
+interface). `RetailWorldSession` composes it at step 9 (`createPlayer`) before `RetailPlayerWorld`:
+
+* `RetailWorldPlayerContext` (the K04 bodies) over the session's device timer, terrain, `s_world`,
+  actor graph, anim_ingame globals, `RetailSessionHost` (ScriptManager, WantedLevelManager, the sky),
+  the WeaponManager, the application `RetailMapState` and the Player's context word;
+* the K03 `RetailWorldPlayerTargets` (the session's one `RetailLockInstance`, Lock::s_lock, built by the
+  `RetailWorldSession` constructor and shared through `lock()` with every Lock consumer; the original
+  frees it with Lock::clean 0x2fd055 at GS3DStuff::unload 0x2dea0c / tearDown 0x2df4c6, natively with the
+  session; and a
+  `RetailWorldTargetCamera` over the application camera and `RetailSessionHost::playerCameraHost`);
+* the K13 `RetailWorldAchievements` part and the K05 / K06 / K07 / K11 / K12 part interfaces
+  (`RetailWorldPlayerParts`, borrowed through `RetailWorldSessionOwners`).
+
+What PlayerTest::switchContext 0x301a75 reaches, with its native body:
+
+| Callee | Native body |
+| --- | --- |
+| ScriptManager::freezeRunningScripts(0, ctx) 0x33e9c1 / unlockFrozenScripts 0x33ecc1 | `RetailSessionHost` -> `RetailScriptExecution` (VM); the +8 loaded count is 0 before loadScript (ctor 0x33cfb9), so both loops run zero times at step 9 |
+| WantedLevelManager::getInstance 0x2dba05 ()->resetWantedLevel 0x342f7d | `RetailSessionHost::resetWantedLevel` |
+| constructScene(name, &DefaultFactory) 0x297ddd | one `RetailActorLoadedResource` per name, a fresh `RetailActorScene` (no billboard selection; emitters throw) |
+| Character::bindAnimation 0x2f23fd | `RetailActorAnimationHost` + `RetailActorAnimationBinding` over the Player's clock / flags |
+| GS3DStuff::SetMaterialFiltering 0x2dc4a9 | ported: per material, the layer-0 ITexture +0x24 / +0x25 / LOD bias +0x2c / dirty +0x38 (ITexture ctor 0x2b81a5 values 1 / 1 / 0.0 / 0xff), recursive |
+| GS3DStuff::SetCulling 0x2dc079 | ported: ISceneNode::setAutomaticCulling 0x272a31 (+0x120), recursive, on `RetailActorSceneNode::setAutomaticCulling` |
+| Box2DUserInfo(this, FindAMesh(scene)) | `RetailActorPhysics::rebindLiveMetadata` with a `RetailActorCollisionBinding` (root, `findMesh`) |
+| CHudManager::switchWeapon(int) 0x323d19 | `retailHudSwitchWeapon` over the K11 weapon view |
+| CHudManager::showCash 0x3237e1 / retroEffect 0x3235fd | the K11 `RetailPlayerHudPart` |
+| the sky block (getSkyBoxTexture 0x2dad1d, getSkyBox 0x2dad09, setSkyColor 0x2dbac9, notifyMaterialChanged 0x217305 = `bx lr`) | `retailSwitchContextSky` (retail_sky.h) |
+| Map::getInstance 0x2dbb59 ()->setMap 0x328b41 | the session video driver: `RetailVideoDriverTextures::removeTexture` (CNullDriver::removeTexture 0x2c071d, vt+0x7c) of the old Map +0, `getTexture` (vt+0x54), then `RetailMapState::setMap` |
+
+The node culling word is `RetailActorSceneNode::automaticCulling` (+0x120; unset until a store, the
+construction value is not modelled). The ITexture filter words belong to the texture object, whose
+native owner is the video driver's `RetailVideoDriverTextures::Texture` (OG-191, world_host_boundary.h);
+until that owner carries them (queued), the K04 part keeps them by texture name (`textureFilter`)
+for the draw path (OG-172) to read.
+
+Evidence: `world_host_player_assets` runs the session to step 9 with rig answers for the other
+clusters and checks the real switchContext 0 -> 1 -> 0: the original callee order, the constructed
+scenes, culling 2 on all 34 nodes of each Player scene, trilinear filtering, the rebound body user
+data (FindAMesh `pthug-mesh-skin` / `pthug_jail-mesh-skin`), the sky texture and colors, the city /
+prison Map. Context1 stops at `CHudManager::switchWeapon(0)`: WeaponManager::init stopped at the K01
+`constructNode` blocker (`gun_rpg-node`) before the Context1 weapon list; the remaining Context1
+bodies are called on the part directly. `retail_world_session_assets` (strict parts): `createPlayer`
+completes with no other-cluster reach (Lock::getInstance and the target camera are production), and
+`switchPlayerContext0` now stops at K32 `RetailWantedHost::meterResetTimer` (the K02 boundary is
+production since OG-191; its wanted world is the K32 dependency).

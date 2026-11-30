@@ -6855,9 +6855,11 @@
         "OG-187"
       ],
       "blockers": [],
-      "baseline": "dece44d",
-      "status": "NEEDS_REVISION",
-      "cluster": "K04"
+      "baseline": "1715302",
+      "status": "DONE",
+      "cluster": "K04",
+      "evidence": "port/build/reviews/OG-190/ (switchContext.s, review/, review/rev2/). Production RetailPlayerObjectHost facade: 17 K04 methods (switchContext 0x301a75 order; SetMaterialFiltering 0x2dc4a9; SetCulling 0x2dc079 into RetailActorSceneNode automatic culling; PhysicInfo reset; Map::setMap 0x328b41 via RetailVideoDriverTextures get/removeTexture 0x2c071d); session-owned Lock::s_lock; HUD adapter over RetailWorldHud. switchPlayerContext0 now stops at K32 RetailWantedHost::meterResetTimer. 147/147 Release+Debug, smoke exit 0.",
+      "follow_ups": "Texture filter state still in the K04 part (owner: RetailVideoDriverTextures::Texture; needs actor materials to load through the driver); culling construction values not modelled; Map ctor setMap(1) left to the Map owner (OG-151)."
     },
     {
       "id": "OG-191",

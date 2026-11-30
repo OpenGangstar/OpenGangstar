@@ -259,6 +259,10 @@ public:
   RetailActorGraph *sceneManager() const;
   std::int32_t renderingLayer() const { return layer; }
   void setRenderingLayer(std::int32_t value) { layer = value; }
+  // ISceneNode::setAutomaticCulling 0x272a31 / getAutomaticCulling 0x272a39: the +0x120 word.
+  // nullopt until a store: the construction value is not modelled (no reader needs it yet).
+  void setAutomaticCulling(std::int32_t type) { culling = type; }
+  std::optional<std::int32_t> automaticCulling() const { return culling; }
   void onAnimate(std::uint32_t timeMs);
   RetailActorSceneNode *findUid(std::string_view);
   RetailActorSceneNode *findScope(std::string_view);
@@ -323,6 +327,7 @@ private:
   RetailActorGraph *manager = nullptr;
   std::weak_ptr<RetailActorGraphState> managerState;
   std::int32_t layer = 0;
+  std::optional<std::int32_t> culling;
   std::array<float, 3> localPosition{}, localScale{1, 1, 1};
   RetailSceneQuaternion localRotation{0, 0, 0, 1};
   RetailSceneMatrix cachedRelative = retailSceneIdentity,

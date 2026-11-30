@@ -125,3 +125,15 @@ struct RetailSunGlow {
     bool visible = true;
 };
 RetailSunGlow retailCreateSunGlow(std::uint64_t glowTexture, const RetailBillboardPoint& anchorPosition);
+
+// OG-190: PlayerTest::switchContext 0x301a75's sky block (0x301bdc..0x301c2a). `loadedTexture`
+// is GS3DStuff::getSkyBoxTexture 0x2dad1d (GS3DStuff::skyBoxTexture), `sky` GS3DStuff::getSkyBox
+// 0x2dad09 (the step-7 node; the original dereferences it unconditionally):
+//   texture = jail ? NULL : loadedTexture;
+//   if (sky->getMaterial(0).TextureLayer[0].Texture != texture) {
+//       GS3DStuff::setSkyColor 0x2dbac9(jail) = CustomSkyBoxSceneNode::setSkyColor(jail);
+//       sky->setMaterialTexture(0, texture);
+//       sky->notifyMaterialChanged();  // vt+0x9c: ISceneNode::notifyMaterialChanged 0x217305,
+//   }                                  // `bx lr` on CustomSkyBoxSceneNode (no state)
+// Returns whether the texture differed (the block ran).
+bool retailSwitchContextSky(RetailSkyBox& sky, std::uint64_t loadedTexture, bool jail);

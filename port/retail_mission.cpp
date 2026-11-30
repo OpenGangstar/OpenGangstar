@@ -1140,6 +1140,14 @@ void RetailScriptExecution::unlockFrozenScripts(int32_t playerContext)
     withHost(call, [&](RetailScriptHost&) { machine->unlockFrozenScripts(); });
 }
 
+void RetailScriptExecution::freezeRunningScripts(std::optional<uint32_t> except, int32_t context,
+                                                 int32_t playerContext)
+{
+    Call call;
+    call.playerContext = playerContext;
+    withHost(call, [&](RetailScriptHost&) { machine->freezeRunningScripts(except, context); });
+}
+
 void RetailScriptExecution::restoreUnlocks(const std::vector<SaveBlock>& blocks, int32_t resetContext)
 {
     // SaveGame applies script records to an already reset world.

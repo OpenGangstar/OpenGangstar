@@ -142,6 +142,19 @@ RetailWantedLevelManager &RetailSessionHost::wantedInstance() {
     return wantedState.manager();
 }
 
+// ---------------------------------------------------------------- OG-190: switchContext callees
+void RetailSessionHost::freezeRunningScripts(std::int32_t context, std::int32_t playerContext) {
+    if (scriptExecution) // +8 (loaded count) is 0 until loadScript: the loop runs zero times
+        scriptExecution->freezeRunningScripts(std::nullopt, context, playerContext);
+}
+
+void RetailSessionHost::unlockFrozenScripts(std::int32_t playerContext) {
+    if (scriptExecution) // as above: zero iterations before loadScript
+        scriptExecution->unlockFrozenScripts(playerContext);
+}
+
+void RetailSessionHost::resetWantedLevel() { wantedInstance().resetWantedLevel(*wantedHost); }
+
 // ---------------------------------------------------------------- step 7: the sky box
 void RetailSessionHost::createSkyBox(const char *texturePath) {
     o.frontier.setDriverOption(16, false);

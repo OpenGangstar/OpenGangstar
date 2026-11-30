@@ -13,8 +13,11 @@
 #include "world_session.h"
 
 #include "filesystem.h"
+#include "retail_achievements.h"
 #include "retail_actor_deformation.h"
 #include "win32_touch.h"
+#include "world_host_achievements.h"
+#include "world_host_player_parts.h"
 #include "world_session_strict_hosts.h"
 
 #include <algorithm>
@@ -254,52 +257,6 @@ struct RigKindsHost final : StrictLevelObjectKindsHost {
     }
 };
 
-// The rig's StepNineHost load answers for the real PlayerTest(b2World*) (OG-158 / OG-170): the
-// device clock, the Player's PhysicAttributes over the session's terrain and b2World, and the
-// _SetTarget world (CameraManager mode = the application camera's +0x10; Lock::setTarget recorded,
-// there is no native Lock).
-struct RigPlayerPhysics final : RetailCharacterPhysics {
-    using RetailCharacterPhysics::RetailCharacterPhysics;
-    void resetPhysicInfo() override { retailWorldSessionReach("K04", "PhysicAttributes::ResetPhysicInfo"); }
-};
-struct RigPlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, RetailPlayerTargetCamera,
-                             RetailPlayerTargetLock {
-    RetailWorldSession *session = nullptr;
-    RetailCameraManager *cameraManager = nullptr;
-    std::int32_t realTime() override {
-        RIG("K04", "RetailPlayerObjectHost::realTime");
-        return static_cast<std::int32_t>(session->timer().getRealTime());
-    }
-    std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &owner) override {
-        RIG("K04", "RetailPlayerObjectHost::createPhysicAttributes");
-        return std::make_unique<RigPlayerPhysics>(*session->terrain(), session->physics().world(), owner);
-    }
-    RetailPlayerTargetHost &targetWorld() override {
-        RIG("K04", "RetailPlayerObjectHost::targetWorld");
-        return *this;
-    }
-    void notifyNpcTargeted(RetailTargetEntity &, bool, RetailTargetEntity &) override {
-        retailWorldSessionReach("K03", "RetailPlayerTargetHost::notifyNpcTargeted");
-    }
-    RetailPlayerTargetCamera &camera() override {
-        RIG("K03", "RetailPlayerTargetHost::camera");
-        return *this;
-    }
-    void combatIdle(RetailTargetEntity &) override { retailWorldSessionReach("K03", "RetailPlayerTargetHost::combatIdle"); }
-    RetailPlayerTargetLock &lock() override {
-        RIG("K03", "RetailPlayerTargetHost::lock");
-        return *this;
-    }
-    std::int32_t mode() override {
-        RIG("K03", "RetailPlayerTargetCamera::mode");
-        return cameraManager->mode;
-    }
-    void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {
-        retailWorldSessionReach("K03", "RetailPlayerTargetCamera::enterMode");
-    }
-    void setTarget(const std::shared_ptr<RetailTargetEntity> &) override { RIG("K03", "RetailPlayerTargetLock::setTarget"); }
-};
-
 // OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
 struct StrictSpawnVehicles final : RetailSpawnVehicleCallees {
     void clean(RetailVehicle &) override { retailWorldSessionReach("K09", "Vehicle::clean 0x310dcd (K22 spawn pool)"); }
@@ -343,7 +300,14 @@ struct Hosts {
     StrictSpawnAi spawnAi;
     StrictSpawnSeats spawnSeats;
     StrictContactHost contact;
-    RigPlayerHost player;
+    // The K04 Player host is the session's production RetailWorldPlayerHost (OG-190); its other-cluster
+    // parts are strict.
+    StrictPlayerFramePart frame;
+    StrictPlayerVehiclePart vehiclePart;
+    StrictPlayerScriptPart script;
+    StrictPlayerHudPart hud;
+    StrictPlayerSoundPart sound;
+    StrictPlayerCombatSource combat;
     StrictControlHost control;
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
     StrictScriptGameWorld scriptGameWorld; // K28
@@ -372,6 +336,10 @@ struct Application {
     RetailVideoDriverOptions driverOptions; // the video driver's option word (CNullDriver ctor 0x12)
     RetailVideoDriverState driver{files};   // the video driver's textures, fog, orientation (K02)
     std::int32_t targetFrameRate = -1;      // Application +0x58 (unset until step 1)
+    // AchievementManager (K13 RetailWorldAchievements over the retail catalogue) and the Map singleton.
+    RetailAchievementState achievementState{readRetailAchievements(files)};
+    RetailWorldAchievements achievements{achievementState};
+    RetailMapState map;
     explicit Application(const std::filesystem::path &directory)
         : files(directory), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
         // Application::Init: createMaterialRenderers and the GameSWF render handler (OG-168).
@@ -412,7 +380,11 @@ struct Application {
                                                                     "PhysicAttributes::SetCurrentJumpShape (no actor "
                                                                     "jump controller)");
                                         },
-                                        hosts.player,
+                                        RetailWorldPlayerParts{hosts.frame, hosts.vehiclePart, hosts.script, hosts.hud,
+                                                               hosts.sound},
+                                        hosts.combat,
+                                        achievements,
+                                        map,
                                         hosts.control,
                                         driver,
                                         hosts.scriptGameWorld,
@@ -432,8 +404,6 @@ void retail(const std::filesystem::path &directory) {
     auto &h = app->hosts;
     h.vehicle.session = h.npc.session = h.character.session = h.kinds.session = session;
     h.kinds.map = &app->minimap;
-    h.player.session = session;
-    h.player.cameraManager = &app->camera;
     std::int32_t updates = 0, lastCompleted = -1;
     bool switched = false;
     std::string stop;
@@ -660,7 +630,10 @@ void retail(const std::filesystem::path &directory) {
     require(direct("followPlayerOnMinimap", [&] { f.followPlayerOnMinimap(); }) &&
                 session->minimapFollowed() == session->player().get(),
             "Step 9: MiniMap +0x44 = the Player");
-    stopsAt("switchPlayerContext0", "K04", "RetailPlayerObjectHost::freezeRunningScripts",
+    // OG-190: the production K04 Player host runs switchContext's freezeRunningScripts /
+    // unlockFrozenScripts (no Script table before loadScript) and WantedLevelManager::resetWantedLevel,
+    // whose WantedMeter calls go through the K02 boundary (production, OG-191) to its K32 wanted world.
+    stopsAt("switchPlayerContext0", "K32", "RetailWantedHost::meterResetTimer",
             [&] { f.switchPlayerContext0(); });
     // Step 10 over the objects loaded so far (category 15 Items; no retail level object is a Weapon).
     std::size_t items = 0, tracked = 0, weaponsSeen = 0;

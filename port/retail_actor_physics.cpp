@@ -86,6 +86,21 @@ void RetailActorPhysics::initializeLive(const RetailHeightPoint& position,
     initializeBody(position, std::nullopt, player, std::move(binding));
 }
 
+void RetailActorPhysics::rebindLiveMetadata(std::shared_ptr<const RetailActorCollisionBinding> binding) {
+    if (!actorBody)
+        throw std::logic_error("Box2DUserInfo rebind without a collision body (original NULL collisionBody dereference).");
+    if (!binding || &binding->ownerIdentity() != &owner)
+        throw std::invalid_argument("Box2DUserInfo rebind requires the canonical owner binding.");
+    auto metadata = std::make_unique<RetailPhysicsBodyData>(
+        RetailPhysicsBodyData{&owner, std::nullopt, {0, 0, 0, 0}, false});
+    metadata->liveOwner = binding;
+    metadata->liveNode = std::move(binding);
+    // The original deletes the old record before allocating the new one; natively the body
+    // points at the new record before the old one is released, so no callback sees freed data.
+    actorBody->SetUserData(metadata.get());
+    bodyData = std::move(metadata);
+}
+
 void RetailActorPhysics::initializeBody(const RetailHeightPoint& position,
     std::optional<RetailPhysicsZBounds> skinNodeBounds, const RetailPhysicsOwnerState* player,
     std::shared_ptr<const RetailActorCollisionBinding> binding) {

@@ -25,6 +25,10 @@
 //            HudManager->minimap            the application RetailMiniMap; its +0x44 followed object
 //                                          is held by the session (RetailMiniMap has no such field)
 //            PlayerTest::switchContext(0, false)  RetailPlayerObject::switchContext
+//            the Player's RetailPlayerObjectHost  RetailWorldPlayerHost (K04, OG-190, world_host_player.h)
+//                                          over RetailWorldPlayerContext, the K03 RetailWorldPlayerTargets
+//                                          (Lock::s_lock = the session's RetailLockInstance) and the
+//                                          borrowed K05/K06/K07/K11/K12/K13 parts
 //   step 10  Item +88, MiniMap::registerForMapTracking, WeaponManager::addWeapon
 //                                          RetailItem::itemType, RetailMiniMap, RetailWeaponManager
 //   GSLoading MenuManager::setText(8, ...) the application RetailMenuManager
@@ -64,6 +68,8 @@
 #include "retail_world_load.h"
 #include "world_host_boundary.h"
 #include "world_host_spawn.h"
+#include "world_host_player.h"
+#include "world_host_targets.h"
 
 #include <chrono>
 #include <cstdint>
@@ -176,7 +182,12 @@ struct RetailWorldSessionOwners {
     // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's
     // jump-surface branch, JUMP_PHYSICS.md). No production actor owns a RetailJumpController yet.
     RetailContactFilter::JumpShapeHandler jumpShape;
-    RetailPlayerObjectHost &playerHost;         // K04 facade (its createPhysicAttributes uses terrain())
+    // K04 (OG-190): the session composes the production Player host (RetailWorldPlayerHost over
+    // RetailWorldPlayerContext, world_host_player.h) at step 9; these are its borrowed parts.
+    RetailWorldPlayerParts playerParts;         // K05 / K06 / K07 / K11 / K12
+    RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (RetailWorldPlayerTargets)
+    RetailWorldAchievements &achievements;      // K13: AchievementManager (recordDamage)
+    RetailMapState &map;                        // Map::getInstance 0x2dbb59 (the application's Map)
     RetailControlHost &controlHost;             // K25 facade
     // K02 (OG-191): the session builds its RetailWorldSessionBoundary over these.
     RetailVideoDriverState &driver;             // the video driver's textures, fog and orientation
@@ -253,6 +264,16 @@ class RetailWorldSession {
     // MiniMap +0x44 (followedObject). RetailMiniMap takes it as an update() argument, so the
     // session holds it for the minimap's owner.
     const RetailLevelObject *minimapFollowed() const { return followed; }
+    // OG-190: Lock::s_lock, the world's one K03 RetailLockInstance (built by the constructor over the
+    // session's owners). Every Lock consumer shares it: the Player's RetailWorldPlayerTargets, and the
+    // K03 RetailWorldLevelObjectTargets / K15 RetailLockExplosionTargets the application composes.
+    // The original deletes s_lock with Lock::clean 0x2fd055 at GS3DStuff::unload (call 0x2dea0c) and
+    // GS3DStuff::tearDown (0x2df4c6), the world's teardown; natively it dies with the session.
+    RetailLockInstance &lock() { return *lockInstance; }
+    // The rest of the step-9 Player host composition (null before step 9's createPlayer).
+    RetailWorldPlayerContext *playerContextHost() { return playerContextPart.get(); }
+    RetailWorldPlayerHost *playerHost() { return playerHostFacade.get(); }
+    RetailWorldPlayerTargets *playerTargets() { return playerTargetHost.get(); }
     const std::string &loadingText() const { return loadingTextBuffer; }
 
   private:
@@ -288,6 +309,9 @@ class RetailWorldSession {
     std::unique_ptr<RetailColladaAnimatorDatabase> animators;
     std::unique_ptr<RetailVehicleSceneBindings> vehicleBindings;
     std::unique_ptr<RetailColladaSceneFactory> cGameFactory, cCarFactory;
+    // Lock::s_lock (OG-190): borrows the animators, graph, timer and tables above; released after the
+    // Player and the hosts that borrow it (Lock::clean at the world's teardown, see lock()).
+    std::unique_ptr<RetailLockInstance> lockInstance;
     std::unique_ptr<RetailCanonicalGameObjectFactory> canonicalCreators; // (6)
     // ---- step 1
     // ---- steps 3, 4, 6: the city, its build and the terrain
@@ -319,6 +343,12 @@ class RetailWorldSession {
     // RetailWeaponObjects (the step-2 manager's), so the session builds it at step 9 and it lives
     // as long as this world.
     std::unique_ptr<RetailWeaponManager> weapons;
+    // OG-190 (K04): the Player host of step 9, composed over the owners above (they borrow the
+    // WeaponManager, the session host and the terrain) and released after the Player.
+    std::unique_ptr<RetailWorldTargetCamera> targetCamera;
+    std::unique_ptr<RetailWorldPlayerTargets> playerTargetHost;
+    std::unique_ptr<RetailWorldPlayerContext> playerContextPart;
+    std::unique_ptr<RetailWorldPlayerHost> playerHostFacade;
     std::unique_ptr<RetailCharacterWorld> playerCharacterWorld;
     std::unique_ptr<RetailPlayerWorld> playerWorld;
     // GS3DStuff::playerTest (step 9): released first (it borrows the owners above and the manager's

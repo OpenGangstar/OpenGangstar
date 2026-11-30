@@ -287,6 +287,10 @@ public:
                   const RetailTravelHooks* travel = nullptr);
     void unlock(uint32_t id, int32_t context, int32_t playerContext);
     void unlockFrozenScripts(int32_t playerContext);
+    // OG-190: ScriptManager::freezeRunningScripts(except, context) 0x33e9c1 (RetailScriptVm::
+    // freezeRunningScripts) with Script::setState and the AnyContext target reading
+    // PlayerTest::GetPlayer() +428 = playerContext.
+    void freezeRunningScripts(std::optional<uint32_t> except, int32_t context, int32_t playerContext);
     void restoreUnlocks(const std::vector<SaveBlock>& blocks, int32_t resetContext);
     // ScriptManager::update 0x0033f511 script loop. `dispatch` is retained for source
     // compatibility and is never called: the VM interprets every opcode. A true

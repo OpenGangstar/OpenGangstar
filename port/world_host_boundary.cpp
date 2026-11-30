@@ -43,6 +43,14 @@ std::uint64_t RetailVideoDriverTextures::getTexture(const char *path) {
     return identity;
 }
 
+void RetailVideoDriverTextures::removeTexture(std::uint64_t identity) {
+    if (identity == 0 || identity > loaded.size() || !loaded[static_cast<std::size_t>(identity - 1)])
+        return; // NULL, or not found in the manager's array: no effect
+    auto &slot = loaded[static_cast<std::size_t>(identity - 1)];
+    byName.erase(slot->name);
+    slot.reset(); // drop() of the manager's reference, then the array erase
+}
+
 const RetailVideoDriverTextures::Texture *RetailVideoDriverTextures::texture(std::uint64_t identity) const {
     if (identity == 0 || identity > loaded.size())
         return nullptr;

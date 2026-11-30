@@ -247,7 +247,19 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         s.playerCharacterWorld.reset(new RetailCharacterWorld{s.worldLoader->manager()->world(), s.character,
                                                               s.o.characterHost, s.o.random, s.weaponAmmo,
                                                               s.o.reloadSound});
-        s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, s.o.playerHost, *s.weapons,
+        // OG-190 (K04): the production Player host over the step-9 owners. PlayerTest::_SetTarget
+        // reaches the K03 RetailWorldPlayerTargets (EventManager, WeaponManager, CameraManager,
+        // Lock::s_lock) through targetWorld().
+        s.targetCamera = std::make_unique<RetailWorldTargetCamera>(s.o.camera, s.sessionHost->playerCameraHost());
+        s.playerTargetHost = std::make_unique<RetailWorldPlayerTargets>(s.sessionHost->events(), *s.weapons,
+                                                                        *s.targetCamera, s.o.playerCombat,
+                                                                        *s.lockInstance);
+        s.playerContextPart = std::make_unique<RetailWorldPlayerContext>(RetailWorldPlayerContextOwners{
+            s.o.files, s.o.driver.textures, s.deviceTimer, *s.heightTerrain, s.physicsWorld.world(), s.actorGraph, *s.animationGlobals,
+            *s.sessionHost, *s.weapons, s.o.map, s.playerTest, s.contextWord, s.o.playerParts.hud});
+        s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(*s.playerContextPart, *s.playerTargetHost,
+                                                                     s.o.achievements, s.o.playerParts);
+        s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, *s.playerHostFacade, *s.weapons,
                                                   s.contextWord, s.playerPhysicsOwner, s.factionTable});
         const auto type = retailWorldLoadCreatePlayer(s.playerTest, *s.playerWorld, world);
         if (s.levelTables.category[type] != s.playerPhysicsOwner.levelCategory)
@@ -340,6 +352,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         physicsWorld.world(), o.vehicleHost, *cCarFactory, *cGameFactory,
         RetailNpcCreatorOwners{character, o.characterHost, o.random, weaponAmmo, o.reloadSound, npc, o.npcHost}, kinds,
         o.kindHost, o.weaponHost, explosion, o.explosionHost, o.rocketHost, &materialTypeTable});
+    // Lock::s_lock: the one RetailLockInstance of this world (its Lock is NULL until the first
+    // getInstance 0x2fd1cd), shared by every Lock consumer (lock()).
+    lockInstance = std::make_unique<RetailLockInstance>(RetailLockWorld{o.files, *animators, actorGraph, deviceTimer, levelTables});
     frontierHost = std::make_unique<Frontier>(*this);
     loadingHostObject = std::make_unique<Loading>(*this);
     boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{

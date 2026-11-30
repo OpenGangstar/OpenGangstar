@@ -86,7 +86,13 @@ class RetailVideoDriverTextures {
         std::string name; // the absolute (opened) name findTexture compares
         Image image;
     };
-    // NULL for 0 or an identity this driver never returned.
+    // CNullDriver::removeTexture 0x2c071d (IVideoDriver vt+0x7c) = CTextureManager::removeTexture
+    // 0x2b7ee9 on +8: NULL or a texture not in the manager's array returns; otherwise the manager's
+    // reference is dropped (IReferenceCounted::drop: the manager holds the only one natively, so the
+    // texture is released) and the entry erased, so a later getTexture of its name loads it anew.
+    // Identities are never reused: a removed identity reads NULL.
+    void removeTexture(std::uint64_t identity);
+    // NULL for 0, an identity this driver never returned, or a removed one.
     const Texture *texture(std::uint64_t identity) const;
     std::size_t size() const { return loaded.size(); }
 

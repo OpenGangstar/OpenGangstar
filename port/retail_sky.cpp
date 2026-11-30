@@ -156,3 +156,13 @@ RetailSunGlow retailCreateSunGlow(std::uint64_t glowTexture, const RetailBillboa
     glow.position = retailSunOffset(anchorPosition);
     return glow;
 }
+
+bool retailSwitchContextSky(RetailSkyBox& sky, std::uint64_t loadedTexture, bool jail)
+{
+    const std::uint64_t texture = jail ? 0 : loadedTexture;
+    if (sky.material().textures[0] == texture)
+        return false;
+    sky.setSkyColor(jail);
+    sky.setMaterialTexture(0, texture);
+    return true;
+}

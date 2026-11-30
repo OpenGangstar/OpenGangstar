@@ -247,6 +247,19 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     void loadGame(bool reset);
     void resetGame(bool skipAutomaticScripts, std::int32_t scriptId);
 
+    // OG-190: the session-owner calls of PlayerTest::switchContext 0x301a75 (K04,
+    // world_host_player.h). ScriptManager::freezeRunningScripts(0, context) 0x33e9c1 and
+    // unlockFrozenScripts 0x33ecc1 on the session's ScriptManager: both loop over its loaded
+    // count (+8), which the ctor 0x33cfb9 zeroes and loadScript sets, so before loadScript the
+    // loops run zero times. `playerContext` is PlayerTest::GetPlayer() +428, which the AnyContext
+    // target (freeze) and Script::setState / the unlock filter read.
+    void freezeRunningScripts(std::int32_t context, std::int32_t playerContext);
+    void unlockFrozenScripts(std::int32_t playerContext);
+    // WantedLevelManager::getInstance 0x2dba05 ()->resetWantedLevel 0x342f7d.
+    void resetWantedLevel();
+    // GS3DStuff::getSkyBox 0x2dad09: s_skyBox (NULL before step 7's createSkyBox).
+    RetailSkyBox *skyBoxNode() { return sky ? &*sky : nullptr; }
+
     // ---- state views
     RetailEventManager &events() { return eventManager; }
     RetailControlManager &controlManager() { return *controls; }
