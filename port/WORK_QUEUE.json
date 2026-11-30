@@ -18,9 +18,9 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-194 review",
+      "assignment": "OG-194 rebase onto 5e7d775",
       "status": "IN_PROGRESS",
-      "baseline": "e6fb606"
+      "baseline": "5e7d775"
     },
     {
       "slot": 2,
@@ -30,9 +30,9 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-209 rev2 (K21)",
+      "assignment": "OG-209 re-review",
       "status": "IN_PROGRESS",
-      "baseline": "e6fb606"
+      "baseline": "5e7d775"
     },
     {
       "slot": 4,
@@ -6930,7 +6930,7 @@
       ],
       "blockers": [],
       "baseline": "d1e833b",
-      "status": "REVIEW",
+      "status": "ACCEPTED_REBASING",
       "cluster": "K17"
     },
     {
@@ -7759,11 +7759,10 @@
     },
     {
       "id": "OG-243",
-      "description": "NPC teardown terminate risk: ~RetailNpc calls host.removeAndDestroy(weapon) for weapons made by WeaponManager::createWeapon that are in no GOM list; the original 0x315f05 does objectList(+0x20)->vt+0x10. Determine whether the original adds created weapons to a GOM list (port missing AddGameObject) and fix so teardown after step 10 cannot throw inside a destructor.",
+      "description": "NPC/weapon teardown terminate risk (OG-194 review): the original createWeapon 0x33172d never links weapons into a GOM list (only designates +0x20 via LevelObject::Load 0x3171ca and counts AddGameObjectOfType 0x314eec); RemoveAndDestroy 0x315f05 -> GameObjectList::RemoveAndDestroy 0x314b64 -> Remove 0x314b28 handles unlinked objects. The port is faithful there, but its native guards throw inside noexcept ~RetailNpc: ~RetailGameObjectManagerLists destroying/requireUsable (retail_game_object_list.cpp:167-175, :203-204), the clearLists clearing guard (:33-34), and RetailWorldNpcHost::removeAndDestroy resolver/NULL/unknown checks (world_host_npc.cpp:391-398). Make the lists accept the original removal of an unlinked designated object during clear and destroy; no AddGameObject.",
       "resources": [
-        "port/retail_weapon_manager.*",
-        "port/retail_npc.*",
-        "port/retail_game_object_manager.*"
+        "port/retail_game_object_list.*",
+        "port/world_host_npc.cpp (removeAndDestroy)"
       ],
       "priority": 1,
       "complexity": "medium",
@@ -7785,6 +7784,24 @@
       "complexity": "medium",
       "dependencies": [
         "OG-194"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-245",
+      "description": "Per-object view coherence (OG-194 review): one owner for per-NPC/Vehicle AI views (OG-209 RetailWorldAi weak_from_this map with retirement); RetailWorldNpcHost::aiBinding delegates to it; host combat/random records use the same retirement; move the PhysicAttributes owner identity into RetailNpc (as RetailPlayerObject owners.owner) to remove the use-after-free on host destruction and the stale physicsOwner for reused addresses; Character::updateAnimation 0x2f3489 returns true when +168 root is NULL (0x2f349a) instead of throwing, and dereferences the scene node only on the velocity path.",
+      "resources": [
+        "port/world_host_npc.*",
+        "port/world_host_ai.*",
+        "port/retail_npc.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-194",
+        "OG-209"
       ],
       "blockers": [],
       "baseline": "pending",
