@@ -552,6 +552,13 @@ class RetailVehicle : public RetailLevelObject {
         std::string leftDoorAnimation, rightDoorAnimation; // init768 / init772 (record +132 / +172)
     };
     const Tuning &tuning() const { return tune; }
+    // OG-209: Vehicle::setDriver 0x308e49's stores for a non-Player driver: +968 = GetMetatype()
+    // (0x308e72) and +972 = Character +240 (0x308e7c), the words Load writes as driverMetatype /
+    // driverBehavior (0x310410..0x31045c). retailVehicleSetDriver (world_host_ai.h) calls it.
+    void setDriverRecord(std::int32_t metatype, std::int32_t behavior) {
+        tune.driverMetatype = metatype;
+        tune.driverBehavior = behavior;
+    }
     // Original setDriver identity (Character) compared with the host player, and
     // the same Character's physics owner identity (the contact record's +696).
     void setDriver(const RetailLevelObject *value, RetailPhysicsOwnerState *identity) {

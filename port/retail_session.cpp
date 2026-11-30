@@ -134,6 +134,8 @@ RetailSessionHost::~RetailSessionHost() {
 
 RetailEventReceiver &RetailSessionHost::wantedReceiver() { return *receiver; }
 
+void RetailSessionHost::processWantedLevel() { wantedInstance().processWantedLevel(*wantedHost); }
+
 RetailWantedLevelManager &RetailSessionHost::wantedInstance() {
     if (!wantedBuilt) {
         wantedBuilt = true; // the guard is released after the ctor; the ctor does not re-enter

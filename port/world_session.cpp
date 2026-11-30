@@ -397,7 +397,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // OG-239 (K09): Application +0x38 EventManager and GS3DStuff::s_TrailMgr are the session host's,
     // GetPlayer the step-9 slot, the device clock this session's.
     vehiclePhysicsPart = std::make_unique<RetailWorldVehiclePhysics>(RetailWorldVehiclePhysicsOwners{
-        o.spawnAi, o.spawnSeats, o.vehicleAttributes, [this]() -> RetailEventManager & { return sessionHost->events(); },
+        o.ai, o.spawnSeats, o.vehicleAttributes, [this]() -> RetailEventManager & { return sessionHost->events(); },
         [this]() { return sessionHost->trailManager(); }, o.random, [this]() { return playerTest.get(); },
         [this]() -> RetailScenePoolTimer & { return deviceTimer; }});
     frontierHost = std::make_unique<Frontier>(*this);
@@ -415,7 +415,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
     spawnHostObject = std::make_unique<RetailWorldSpawnHost>(RetailWorldSpawnOwners{
         o.camera, playerTest, contextWord, [this]() -> RetailWantedLevelManager & { return sessionHost->wantedInstance(); },
-        RetailWorldSpawnDependencies{*vehiclePhysicsPart, *vehiclePhysicsPart, o.spawnAi, o.spawnSeats}});
+        RetailWorldSpawnDependencies{*vehiclePhysicsPart, *vehiclePhysicsPart, o.ai, o.spawnSeats}});
     worldLoader = std::make_unique<RetailWorldLoader>(RetailWorldLoadOwners{
         o.files, levelTables, *scenePools, actorGraph, *levelTargetHost, *levelTargetHost, *cGameFactory,
         *canonicalCreators, physicsWorld, *sessionHost});
@@ -432,6 +432,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
 }
 
 RetailWorldSession::~RetailWorldSession() {
+    // GS3DStuff::unload 0x2de944 / tearDown 0x2df426: AIManager::getInstance()->clean() 0x3406a9
+    // before GameObjectManager::Clear (the session ends with the world it loaded).
+    o.ai.clean();
     // The Player borrows the manager's level world and the step-9 owners. The members then go in
     // reverse order: the manager owners, the loader (its manager), the session host (whose
     // destructor releases the FollowCamera attributes in this world's terrain), the terrain.

@@ -83,6 +83,7 @@
 #include "retail_visibility.h"
 #include "retail_world_load.h"
 #include "world_host_achievements.h"
+#include "world_host_ai.h"
 #include "world_host_boundary.h"
 #include "world_host_hud.h"
 #include "world_host_player.h"
@@ -210,7 +211,10 @@ struct RetailWorldSessionOwners {
     RetailContactHost &contactHost;             // K23 (the ContactListener's game bindings)
     RetailControlHost &controlHost;             // K25 facade
     // ---- unported dependencies of the session's parts
-    RetailSpawnAiBindings &spawnAi;                  // K21: AIManager and the AI views (K09, K22)
+    // K21 (OG-209): the AIManager::getInstance 0x2dbae9 owner and the AI views (the K09 / K22 spawn
+    // bindings). Built by the application before the session (it outlives the session's
+    // EventManager); the session runs its GS3DStuff::unload clean.
+    RetailWorldAi &ai;
     RetailSpawnSeatVehicles &spawnSeats;             // K20: the Vehicle of the Player's seat (K09, K22)
     RetailVehicleAttributeControllers &vehicleAttributes; // K45: a Vehicle's PhysicAttributes height owner (K09)
     // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's

@@ -18,7 +18,7 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-194 rebase onto 5e7d775",
+      "assignment": "OG-194 rebase",
       "status": "IN_PROGRESS",
       "baseline": "5e7d775"
     },
@@ -30,15 +30,15 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-209 re-review",
+      "assignment": "OG-235",
       "status": "IN_PROGRESS",
-      "baseline": "5e7d775"
+      "baseline": "55b6800"
     },
     {
       "slot": 4,
-      "assignment": "OG-193 (K08)",
+      "assignment": "OG-193 rebase",
       "status": "IN_PROGRESS",
-      "baseline": "190634a"
+      "baseline": "55b6800"
     }
   ],
   "unavailable_worker": null,
@@ -6913,7 +6913,7 @@
       ],
       "blockers": [],
       "baseline": "190634a",
-      "status": "IN_PROGRESS",
+      "status": "REBASING",
       "cluster": "K08"
     },
     {
@@ -7184,9 +7184,11 @@
         "OG-194"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "NEEDS_REVISION",
-      "cluster": "K21"
+      "baseline": "55b6800",
+      "status": "DONE",
+      "cluster": "K21",
+      "evidence": "port/build/reviews/OG-209/ (og209_oracle.py, review/, review/rev2/). RetailWorldAi: AIManager getInstance 0x2dbae9 / ctor 0x340129 (attach 17/18/20/21) / clean 0x3406a9 / removeAI; 38 K21 methods; spawnNPC 0x316215, spawnNPCInVehicle 0x316331 (end-to-end on the retail catalogue), Vehicle::setDriver 0x308e49 via RetailVehicle::setDriverRecord. Composed into RetailWorldSession (owners ai; ~session calls ai.clean). Native world load completes steps 0..8 and stops at step 9 K14 RetailWeaponHost::constructFlash. 154/154 Release+Debug, smoke exit 0.",
+      "follow_ups": "canSeeLevelObject 0x317381 (IntersectSegmentWithHeightMap 0x31da29/0x31b9a9 unported) stays a K10 dependency; OG-245 per-object view coherence with K17."
     },
     {
       "id": "OG-210",
@@ -7620,20 +7622,21 @@
     },
     {
       "id": "OG-235",
-      "description": "Move the CColladaDatabase::constructScene(name, factory) 0x297ddc constructScene(true) animator tail (constructAnimator + addAnimator) into RetailGameBillboardFactory and RetailColladaSceneFactory (all 9 original callers run it); remove the per-caller copy in retail_lock.cpp and the double sfx_lock.bdae load.",
+      "description": "Move the CColladaDatabase::constructScene(name, factory) 0x297ddc constructScene(true) animator tail (constructAnimator + addAnimator) into RetailGameBillboardFactory and RetailColladaSceneFactory (all 9 original callers run it); remove the per-caller copy in retail_lock.cpp and the double sfx_lock.bdae load. OG-193 confirms RetailColladaSceneFactory::constructScene (world_session.cpp) also skips the 0x297e18 constructScene(true) animator tail, so pooled scenes (p_smoke_00, p_fire_00, car scenes) have no animator natively; this blocks the K08/K09 timeline rows (jumpTimeline, setTimelineScale, setTimelineLoop, timeline: grab derefs *getAnimators().begin() at 0x3106c4).",
       "resources": [
         "port/retail_scene_pool.*",
-        "port/world_session.cpp (factory)",
-        "port/retail_lock.cpp"
+        "port/world_session.cpp (RetailColladaSceneFactory)",
+        "port/retail_lock.cpp",
+        "port/retail_actor_scene*.* (first-animator view)"
       ],
-      "priority": 2,
+      "priority": 1,
       "complexity": "low",
       "dependencies": [
         "OG-187"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "55b6800",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-236",

@@ -226,6 +226,72 @@ braking, cop pursuit with siren, target loss, wait and resume).
   (+696) and `GetNextRandomPos` 0x31cf75 remain binding-host calls.
 * SWAT and gang-member tables exist but no controller constructs them in
   retail (`addAI` has no such arm).
-* No production world constructs `RetailAiManager` yet; the Script VM's
-  `aiAddNpc`/`aiAddVehicle`/`aiRemoveNpc`/`aiRemoveVehicle` host calls
-  (SCRIPT_VM.md) map one-to-one onto `addAI`/`removeAI`.
+* OG-209 (below): `RetailWorldAi` is the production AIManager owner; the Script
+  VM's `aiAddNpc`/`aiAddVehicle`/`aiRemoveNpc`/`aiRemoveVehicle` host calls
+  (SCRIPT_VM.md) map one-to-one onto its `manager()` `addAI`/`removeAI` over
+  its `npc` / `vehicle` views.
+
+## Production owner and hosts (OG-209, HOST_INVENTORY.md K21)
+
+`world_host_ai.h` composes the AI into the world:
+
+* `RetailWorldAi` owns the AIManager. `AIManager::getInstance` 0x2dbae9 is a
+  guarded function static (`_ZZN9AIManager11getInstanceEvE3aim`): the first call
+  runs `AIManager()` 0x340129 (attach 17, 18, 20, 21 on
+  `Application::GetInstance()->GetEventManager()`) and registers its D1 at exit;
+  later calls return it. `manager()` reproduces that (lazy construction, one
+  instance, the attaches in order). `GS3DStuff::unload` 0x2de944 and
+  `GS3DStuff::tearDown` 0x2df426 call `getInstance()->clean()` 0x3406a9 before
+  `GameObjectManager::Clear`; `clean()` is that call (the instance stays
+  detached afterwards, as in the original). Native lifetime: the EventManager
+  is the world session's (`RetailSessionHost::events`), so the owner is built
+  before the session and destroyed after it.
+* It is OG-201's `RetailSpawnAiBindings` (the K22 spawn host and OG-197's
+  `Vehicle::clean` use it) and owns one `RetailAiNpcBinding` /
+  `RetailAiVehicleBinding` per live object (keyed by identity, checked with the
+  object's `weak_from_this`; a view of a dead object is retired, never reused,
+  and dropped by `clean()`).
+* `RetailWorldAiWorld`, `RetailWorldAiVehicleHost`, `RetailWorldAiNpcHost`,
+  `RetailWorldAiCombatSfx` and `RetailWorldAiDetect` implement the 38 K21
+  methods (HOST_INVENTORY.md lists the owner of each).
+
+Ported here (`world_host_ai.cpp`):
+
+* `GameObjectManager::spawnNPC(int, int, int)` 0x316215: metatype -1 draws
+  variant (`lrand48() % 2`, only when -1), chance (`lrand48() % 100`, only when
+  -1) and a roll (`lrand48() % 100`) and maps them to metatypes 54..168 or -1
+  (the unsigned `roll - base` compares of the original), then
+  `SpawnGameObject` 0x315a15 (`RetailGameObjectManager::spawnGameObject`).
+* `GameObjectManager::spawnNPCInVehicle` 0x316331: `spawnNPC(metatype,
+  behavior, -1)`, vt+0x18 `OnSpawn`, `Character::initInVehicle` 0x2f48b1 (the
+  Vehicle's K20 seat view), `AddGameObjectOfType(s_type[npc +36])`.
+* `Vehicle::setDriver` 0x308e49: `+696 = driver`; for a non-NULL driver that is
+  not the Player (`Character::isPlayer` 0x2f1999), `+968 = GetMetatype()` and
+  `+972 = Character +240`. The +696 store is `RetailVehicle::setDriver` (with the
+  driver's physics identity); +968 / +972 are `RetailVehicle::setDriverRecord`
+  (Tuning `driverMetatype` / `driverBehavior`, the words Vehicle::Load writes).
+
+Dependencies (`RetailWorldAiDependencies`, each the named original call): K17
+NPC combat context, `Character::show` 0x2f4659, `Character::getOutOfVehicle`
+0x2f4ead; K20 the Vehicle as an NPC's seat (`RetailNpcVehicle`) and OG-201's
+`RetailSpawnSeatVehicles`; K04 `RetailPlayerObjectHost::vehicleObject` (PlayerTest
++312 / +368 hold vehicle names natively); K45 the RetailHeightController behind a
+Vehicle's PhysicAttributes; `LevelObject::canSeeLevelObject` 0x317381 (shared
+with K10's `RetailVehicleHost::canSeeLevelObject`; its
+`PhysicAttributes::IntersectSegmentWithHeightMap` 0x31da29 / 0x31b9a9 has no
+native owner); K12 the combat SFX `playEx`. `WantedLevelManager::
+_processWantedLevel` 0x342e05 needs the session's private WantedHost, so it is
+an owner accessor (`RetailWorldAiOwners::processWantedLevel`).
+
+Evidence: `port/build/og209/og209_oracle.py` runs the original getInstance,
+addAI (both overloads, every kind / category, states 0 and 4), removeAI, spawnNPC
+(403 cases), spawnNPCInVehicle, Vehicle::setDriver, Character::isPlayer,
+ScriptManager::isInCinematic and ISceneNode::isVisible under unicorn and writes
+`tests/world_host_ai_original.inc` (468 rows); `world_host_ai_test` runs the
+production owner and hosts against it. With OG-197 the retail world load
+(`retail_world_session_assets`) passes step 5's spawn-pool cleans over this
+owner (the K17 rig answers NPC::clean's removeAI over it), and runs
+spawnNPCInVehicle(48, -1) end to end over the retail metatype catalogue (SpawnGameObject through the
+session's creators, OnSpawn before initInVehicle's seat calls, AddGameObjectOfType(s_type[48] = 5)
+after them, against the oracle's order) and stops at step 9's
+K13 `RetailWeaponHost::recordWeapon` (WeaponManager::init).

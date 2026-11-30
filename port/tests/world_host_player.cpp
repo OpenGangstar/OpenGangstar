@@ -25,6 +25,7 @@
 #include "IFileStream.h"
 #include "retail_sprite.h"
 #include "world_host_achievements.h"
+#include "world_host_ai.h"
 #include "world_host_hud.h"
 #include "world_host_player_parts.h"
 #include "world_host_wanted.h"
@@ -220,12 +221,29 @@ struct StrictVehicleAttributes final : RetailVehicleAttributeControllers {
         retailWorldSessionReach("K45", "Vehicle PhysicAttributes height owner (K09 spawn)");
     }
 };
-struct StrictSpawnAi final : RetailSpawnAiBindings {
-    RetailAiManager &manager() override { retailWorldSessionReach("K21", "AIManager::getInstance 0x2dbae9 (K22 spawn)"); }
-    RetailAiNpc &npc(RetailLevelObject &) override { retailWorldSessionReach("K21", "RetailAiNpc view (K22 spawn)"); }
-    RetailAiVehicle &vehicle(RetailLevelObject &) override {
-        retailWorldSessionReach("K21", "RetailAiVehicle view (K22 spawn)");
+// K21 (OG-209): the session's RetailWorldAi with every owner strict: its first getInstance (the
+// EventManager read) is the K21 reach this test stops at, as before OG-209's composition.
+[[noreturn]] void strictAi(const char *what) { retailWorldSessionReach("K21", what); }
+struct StrictAiCharacters final : RetailWorldAiCharacterCallees {
+    RetailNpcCombatContext combat(RetailNpc &) override { strictAi("NPC combat context (K21 AI binding)"); }
+    void show(RetailNpc &) override { strictAi("Character::show 0x2f4659 (K21 AI binding)"); }
+    void getOutOfVehicle(RetailNpc &, bool, bool) override { strictAi("Character::getOutOfVehicle 0x2f4ead (K21 AI binding)"); }
+};
+struct StrictAiSeats final : RetailWorldAiSeats {
+    std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailVehicle &) override { strictAi("Vehicle +188 seat (K21 AI binding)"); }
+};
+struct StrictAiVehicleAttributes final : RetailWorldAiVehicleAttributes {
+    RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override {
+        strictAi("Vehicle PhysicAttributes height owner (K21 GetNextRandomPos)");
     }
+};
+struct StrictAiSight final : RetailWorldAiSight {
+    bool canSeeLevelObject(RetailLevelObject &, RetailLevelObject &, RetailAiPoint &) override {
+        strictAi("LevelObject::canSeeLevelObject 0x317381 (K21 AI binding)");
+    }
+};
+struct StrictAiSound final : RetailWorldAiSound {
+    void playCombatSfx(std::int32_t) override { strictAi("SoundManager::playEx 0x352b69 (NPC::triggerCombatSFX)"); }
 };
 struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
     RetailVehicle &vehicle(RetailCharacterVehicle &) override {
@@ -261,7 +279,11 @@ struct Hosts {
     StrictExplosionHost explosion;
     StrictRocketObjectHost rocket;
     StrictVehicleAttributes vehicleAttributes;
-    StrictSpawnAi spawnAi;
+    StrictAiCharacters aiCharacters;           // K17
+    StrictAiSeats aiSeats;                     // K20
+    StrictAiVehicleAttributes aiAttributes;    // K45
+    StrictAiSight aiSight;                     // K10
+    StrictAiSound aiSound;                     // K12
     StrictSpawnSeats spawnSeats;
     StrictContactHost contact;
     StrictPlayerFramePart frame;
@@ -313,6 +335,20 @@ struct Application {
     RetailFailureCutsceneStatics failure;
     RetailIrrlichtRandomizer randomizer;
     RetailRandom48 random;
+    // K21 (OG-209): the AIManager owner over strict accessors (the first getInstance stops at K21).
+    RetailWorldAi ai{RetailWorldAiOwners{
+        []() -> RetailEventManager & { strictAi("AIManager::getInstance 0x2dbae9 (K22 spawn)"); },
+        []() -> RetailPlayerObject * { strictAi("PlayerTest::GetPlayer (K21)"); },
+        []() -> RetailWantedLevelManager & { strictAi("WantedLevelManager::getInstance (K21)"); },
+        []() { strictAi("WantedLevelManager::_processWantedLevel (K21)"); },
+        []() -> bool { strictAi("ScriptManager::isInCinematic (K21)"); },
+        []() -> RetailGameObjectManager * { strictAi("GameObjectManager::s_gom (K21)"); },
+        []() -> RetailLevelObjectTables & { strictAi("LevelObject::s_type (K21)"); },
+        []() -> RetailHeightTerrain * { strictAi("PhysicAttributes::s_heightmap (K21)"); },
+        []() -> RetailScenePoolTimer & { strictAi("device timer (K21)"); }, random,
+        {hosts.aiCharacters, hosts.aiSeats, hosts.spawnSeats,
+         []() -> RetailPlayerObjectHost & { strictAi("the Player host (K21)"); }, hosts.aiAttributes, hosts.aiSight,
+         hosts.aiSound}}};
     RetailVideoDriverOptions driverOptions;
     RetailVideoDriverState driver{files}; // the video driver's textures, fog, orientation (K02)
     std::int32_t targetFrameRate = -1;
@@ -351,7 +387,7 @@ struct Application {
                                         hosts.rocket,
                                         hosts.contact,
                                         hosts.control,
-                                        hosts.spawnAi,
+                                        ai,
                                         hosts.spawnSeats,
                                         hosts.vehicleAttributes,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {

@@ -1320,6 +1320,23 @@ if(BUILD_TESTING)
     add_test(NAME world_host_spawn COMMAND world_host_spawn_test)
 endif()
 
+# OG-209 (HOST_INVENTORY.md K21): RetailWorldAi, the AIManager owner (AIManager::getInstance
+# 0x2dbae9) and the production AI hosts (world_host_ai.h), with the ported GameObjectManager::spawnNPC
+# / spawnNPCInVehicle and Vehicle::setDriver, against original execution
+# (tests/world_host_ai_original.inc, port/build/og209/og209_oracle.py).
+target_sources(opengangstar_physics PRIVATE world_host_ai.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_ai.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_ai_test tests/world_host_ai.cpp)
+    target_link_libraries(world_host_ai_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_ai_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_ai COMMAND world_host_ai_test)
+endif()
+
 # OG-188 (HOST_INVENTORY.md K13): RetailWorldAchievements, the AchievementManager callees of the
 # world hosts over RetailAchievementState, against original execution (world_host_achievements_oracle.inc).
 target_sources(opengangstar_physics PRIVATE world_host_achievements.cpp)
