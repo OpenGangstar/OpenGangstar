@@ -7638,7 +7638,7 @@
       ],
       "blockers": [],
       "baseline": "55b6800",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-236",
@@ -7808,6 +7808,24 @@
       "dependencies": [
         "OG-194",
         "OG-209"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-246",
+      "description": "Port the two animation track classes the CGameFactory pool scenes need so constructScene(true) can attach their animators: material colour tracks (properties 21..25; p_smoke_00, p_fire_00, p_explosion_00, p_sand_00/01, car_light_00/01) and CFloat particle-emitter tracks (properties 28..43; p_smoke, p_fire, p_explosion, p_sand, p_blood_00), including their bind targets (material, emitter) and value application; then enable the tail for CGameFactory (OG-235 gap) and the K08/K09 timeline rows (repairGlass/repairLight pools).",
+      "resources": [
+        "port/retail_collada_animator.*",
+        "port/city_assets.* (animation library reader)",
+        "port/retail_particles.*",
+        "port/retail_actor_material*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-235"
       ],
       "blockers": [],
       "baseline": "pending",
