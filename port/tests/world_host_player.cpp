@@ -7,7 +7,9 @@
 // stop and the step-6..9 frontier calls in original order (as tests/world_session.cpp), then the
 // REAL RetailPlayerObject::switchContext over the session's production RetailWorldPlayerHost:
 // Context0 (load step 9), Context1 (jail) and Context0 again (the stored-scene branch). The
-// other-cluster callees are test rig answers recorded in reach order; the check is the original
+// other-cluster callees are test rig answers recorded in reach order (OG-239: the CHudManager calls
+// go to the session's production K11 RetailWorldHud and are checked on the application RetailHud's
+// state; AchievementManager is the session's K13 part); the check is the original
 // switchContext call sequence (0x301a75, disassembled: freezeRunningScripts, unlockFrozenScripts,
 // WantedLevelManager::resetWantedLevel, [constructScene, bindAnimation, SetMaterialFlag x3,
 // SetMaterialFiltering(false, true), SetColor x4, SetCulling(2), CleanNode, addChild], the
@@ -21,9 +23,11 @@
 #include "retail_actor_physics.h"
 #include "win32_touch.h"
 #include "IFileStream.h"
+#include "retail_sprite.h"
 #include "world_host_achievements.h"
 #include "world_host_hud.h"
 #include "world_host_player_parts.h"
+#include "world_host_wanted.h"
 #include "world_session.h"
 #include "world_session_strict_hosts.h"
 
@@ -33,6 +37,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <process.h>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -78,15 +83,6 @@ struct RigMedia final : StrictMediaBackend {
     void pump() override {}
     void stopAll() override {}
 };
-
-RetailSprite minimapSprite() {
-    RetailSprite sprite;
-    sprite.modules.push_back({0, 0, 0, 64, 64});
-    sprite.parts.push_back({0, 0, 0, 0, 0});
-    for (int i = 0; i < 23; ++i)
-        sprite.frames.push_back({0, 1, "", {}});
-    return sprite;
-}
 
 struct RigMenuHost final : StrictMenuHost {
     RetailFxRef findText(const char *) override { return nullptr; }
@@ -165,18 +161,18 @@ struct RigKindsHost final : StrictLevelObjectKindsHost {
     void setupItemSceneNode(RetailItem &, int, RetailActorScene &, int, void **) override {}
 };
 
-// WeaponManager::init's Weapon::Load: the AchievementManager word goes to the K13 part
-// (production); the K14 scene-node calls of the weapon flashes are rig answers over opaque node
+// WeaponManager::init's Weapon::Load: the AchievementManager word goes to the session's K13 part
+// (production, OG-239); the K14 scene-node calls of the weapon flashes are rig answers over opaque node
 // and timeline tokens (the switchContext checks below need the context weapons to exist; their
 // nodes are not read).
 struct RigWeaponHost final : StrictWeaponHost {
-    RetailWorldAchievements *achievements = nullptr;
+    RetailWorldSession *session = nullptr;
     std::deque<int> tokens;
     void *token() {
         tokens.push_back(0);
         return &tokens.back();
     }
-    void recordWeapon(std::int32_t type, bool locked) override { achievements->recordWeapon(type, locked); }
+    void recordWeapon(std::int32_t type, bool locked) override { session->achievements().recordWeapon(type, locked); }
     RetailWeaponNode constructFlash(const std::string &) override { return token(); }
     RetailWeaponNode constructSecondary(const std::string &) override { return token(); }
     RetailWeaponNode sceneNodeFromUid(RetailWeaponNode, std::string_view) override { return token(); }
@@ -208,44 +204,20 @@ struct RigWeaponManagerHost final : StrictWeaponManagerHost {
     RetailWeaponNode characterSceneNode(const void *) override { return player().sceneNode(); }
 };
 
-// The K32 wanted world (the K02 boundary's RetailWantedHost since OG-191) of
-// WantedLevelManager::resetWantedLevel: the CHudManager +164 WantedMeter calls (recorded in order);
-// every other wanted-world call is strict.
-struct RigWantedWorld final : RetailWantedHost {
-    void raise(std::int32_t) override { retailWorldSessionReach("K32", "RetailWantedHost::raise"); }
-    void attach(std::int32_t) override { retailWorldSessionReach("K32", "RetailWantedHost::attach"); }
-    void detach(std::int32_t) override { retailWorldSessionReach("K32", "RetailWantedHost::detach"); }
-    void meterSetWantedLevel(std::uint32_t level) override {
-        RIG("K11", ("WantedMeter::setWantedLevel(" + std::to_string(level) + ")").c_str());
+// OG-219 / OG-239: the K32 wanted world (the K02 boundary's RetailWantedHost) is the session's
+// production RetailWorldWantedHost over its K11 RetailWorldHud (the application RetailHud's +164
+// WantedMeter, checked below); its tutorial owners (K38 / K42) are strict.
+struct StrictWantedTutorial final : RetailWorldWantedTutorial {
+    void setTutorialIds(std::int32_t, std::int32_t) override {
+        retailWorldSessionReach("K38", "RetailWorldWantedTutorial::setTutorialIds");
     }
-    void meterResetTimer() override { RIG("K11", "WantedMeter::resetTimer"); }
-    void meterSetTimer(std::uint32_t) override { retailWorldSessionReach("K11", "WantedMeter::setTimer"); }
-    bool inCinematic() override { retailWorldSessionReach("K32", "RetailWantedHost::inCinematic"); }
-    bool scriptTutorialsArmed() override { retailWorldSessionReach("K32", "RetailWantedHost::scriptTutorialsArmed"); }
-    void showWantedTutorial(std::int32_t, std::int32_t) override {
-        retailWorldSessionReach("K32", "RetailWantedHost::showWantedTutorial");
-    }
-    std::int32_t playerContextWord() override { retailWorldSessionReach("K32", "RetailWantedHost::playerContextWord"); }
-    void recordWantedLevel(std::int32_t) override { retailWorldSessionReach("K32", "RetailWantedHost::recordWantedLevel"); }
-    void recordBadgesEscaped(std::int32_t) override {
-        retailWorldSessionReach("K32", "RetailWantedHost::recordBadgesEscaped");
-    }
-    void copCountMessage(std::int32_t, std::int32_t) override {
-        retailWorldSessionReach("K32", "RetailWantedHost::copCountMessage");
-    }
+    void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
 };
 
-// OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
-struct StrictSpawnVehicles final : RetailSpawnVehicleCallees {
-    void clean(RetailVehicle &) override { retailWorldSessionReach("K09", "Vehicle::clean 0x310dcd (K22 spawn pool)"); }
-    void setSpeed(RetailVehicle &) override { retailWorldSessionReach("K09", "Vehicle::setSpeed 0x30bccd (K22 spawn)"); }
-};
-struct StrictSpawnPhysics final : RetailSpawnPhysicCallees {
-    void init(RetailLevelObject &, std::uint16_t, std::uint16_t, const RetailSpawnVector &) override {
-        retailWorldSessionReach("K09", "PhysicAttributes::Init 0x3200f9 (K22 spawn)");
-    }
-    float height(RetailLevelObject &, const RetailSpawnVector &) override {
-        retailWorldSessionReach("K09", "PhysicAttributes::GetHeight 0x31ff49 (K22 spawn)");
+// OG-201 / OG-239: the K22 host and its K09 callees are the session's; their other-cluster callees are strict.
+struct StrictVehicleAttributes final : RetailVehicleAttributeControllers {
+    RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override {
+        retailWorldSessionReach("K45", "Vehicle PhysicAttributes height owner (K09 spawn)");
     }
 };
 struct StrictSpawnAi final : RetailSpawnAiBindings {
@@ -261,23 +233,16 @@ struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
     }
 };
 
-// CHudManager as switchContext reaches it (K11): switchWeapon(int)'s AnimatedButton / Ammo views,
-// showCash and retroEffect, recorded with their arguments.
-struct RigWeaponHud final : RetailWeaponHud {
-    void setWeaponAnim(std::int32_t type) override {
-        RIG("K11", ("AnimatedButton::setWeaponAnim(" + std::to_string(type) + ")").c_str());
-    }
-    void setAmmoWeapon(RetailWeaponState *weapon) override {
-        RIG("K11", weapon ? "Ammo::setWeapon(weapon)" : "Ammo::setWeapon(NULL)");
-    }
+// CHudManager as switchContext reaches it (K11) is the session's production RetailWorldHud over the
+// application RetailHud (OG-239); its HUD-transition control objects (K25) are strict.
+struct StrictHudControls final : RetailWorldHudControls {
+    void analogStickMode(std::int32_t) override { retailWorldSessionReach("K25", "AnimatedButton::switchMode (K11)"); }
+    void enableAccelerometer() override { retailWorldSessionReach("K25", "CDrivingHud::show drivingHandler +16 (K11)"); }
+    void disableAccelerometer() override { retailWorldSessionReach("K25", "CDrivingControlHandler::disableAccelerometer (K11)"); }
 };
-struct RigHudPart final : StrictPlayerHudPart {
-    RigWeaponHud weapons;
-    RetailWeaponHud &weaponHud() override { return weapons; }
-    void showCash(bool show) override { RIG("K11", show ? "CHudManager::showCash(1)" : "CHudManager::showCash(0)"); }
-    void retroEffect(bool on) override {
-        RIG("K11", on ? "CHudManager::retroEffect(1)" : "CHudManager::retroEffect(0)");
-    }
+// K28's PlayerTest::Respawn (K04, unported).
+struct StrictPlayerRespawn final : RetailPlayerRespawn {
+    void respawn() override { retailWorldSessionReach("K04", "PlayerTest::Respawn 0x3049e5 (K28 LoadAndApply)"); }
 };
 
 // The Player's own observable callee notes (RetailPlayerObserver) in the same reach log.
@@ -286,8 +251,6 @@ struct PlayerNotes final : RetailPlayerObserver {
 };
 
 struct Hosts {
-    StrictLevelObjectTargetHost targets;
-    StrictLevelObjectHighlightHost highlights;
     RigVehicleHost vehicle;
     RigCharacterHost character;
     RigNpcHost npc;
@@ -297,24 +260,40 @@ struct Hosts {
     RigWeaponManagerHost weaponManager;
     StrictExplosionHost explosion;
     StrictRocketObjectHost rocket;
-    StrictSpawnVehicles spawnVehicles;
-    StrictSpawnPhysics spawnPhysics;
+    StrictVehicleAttributes vehicleAttributes;
     StrictSpawnAi spawnAi;
     StrictSpawnSeats spawnSeats;
     StrictContactHost contact;
     StrictPlayerFramePart frame;
     StrictPlayerVehiclePart vehiclePart;
     StrictPlayerScriptPart script;
-    RigHudPart hud;
+    StrictHudControls hudControls;
     StrictPlayerSoundPart sound;
     StrictPlayerCombatSource combat;
     StrictControlHost control;
+    // K28 (the session's since OG-239): its other-cluster callees.
+    StrictPlayerWeaponHost playerWeapons; // K14
+    StrictPlayerRespawn respawn;          // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees.
-    StrictScriptGameWorld scriptGameWorld; // K28
     StrictMissionHost missionHost;         // K30
-    RigWantedWorld wantedWorld;            // K32
+    StrictWantedTutorial wantedTutorial;   // K32's K38 / K42 tutorial owners
     RigMenuHost menuHost;
 };
+
+// CHudManager's sprite (huds.bsprite, as the application loads it).
+RetailSprite hudSprite(ResourceFileSystem &files) {
+    const std::unique_ptr<IFileStream> file(files.openResource("huds.bsprite"));
+    require(file != nullptr, "huds.bsprite");
+    return readRetailSprite(*file);
+}
+
+// A fresh save directory (SaveGame::GetDefaultFilename of the K28 world reads nothing of the user's).
+std::filesystem::path freshSaves() {
+    auto path = std::filesystem::temp_directory_path() / ("og239_world_host_player_" + std::to_string(_getpid()));
+    std::filesystem::remove_all(path);
+    std::filesystem::create_directories(path);
+    return path;
+}
 
 struct Application {
     ResourceFileSystem files;
@@ -327,23 +306,21 @@ struct Application {
     std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer = retailCreateApplicationMaterialRenderer();
     RetailMenuManager menu{hosts.menuHost};
     Win32TouchInput touch{480, 320};
-    RetailSprite sprite = minimapSprite();
-    RetailTargetMarker marker;
-    RetailMiniMap minimap{sprite, marker};
+    // CHudManager (Application::Init) over huds.bsprite: its MiniMap and Map; bIsInCutscene.
+    RetailSprite hudSprites = hudSprite(files);
+    RetailHud hud{hudSprites};
+    bool inCutscene = false;
+    RetailFailureCutsceneStatics failure;
     RetailIrrlichtRandomizer randomizer;
     RetailRandom48 random;
     RetailVideoDriverOptions driverOptions;
     RetailVideoDriverState driver{files}; // the video driver's textures, fog, orientation (K02)
     std::int32_t targetFrameRate = -1;
-    RetailAchievementState achievementState{readRetailAchievements(files)};
-    RetailWorldAchievements achievements{achievementState};
-    RetailMapState map;
     explicit Application(const std::filesystem::path &directory)
-        : files(directory), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
+        : files(directory, freshSaves()), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
         retailCreateMaterialRenderers(materialRenderers);
         require(retailRenderHandlerMaterialRenderer(materialRenderers, gameSwfRenderer) == 27,
                 "The GameSWF renderer is not id 27");
-        hosts.weapon.achievements = &achievements;
     }
     RetailWorldSessionOwners owners() {
         return RetailWorldSessionOwners{files,
@@ -357,11 +334,12 @@ struct Application {
                                         applicationMaterialRenderer,
                                         menu,
                                         touch,
-                                        &minimap,
+                                        hud,
+                                        inCutscene,
+                                        hosts.hudControls,
                                         randomizer,
                                         random,
-                                        hosts.targets,
-                                        hosts.highlights,
+                                        failure,
                                         hosts.vehicle,
                                         hosts.character,
                                         hosts.npc,
@@ -371,21 +349,24 @@ struct Application {
                                         hosts.weaponManager,
                                         hosts.explosion,
                                         hosts.rocket,
-                                        {hosts.spawnVehicles, hosts.spawnPhysics, hosts.spawnAi, hosts.spawnSeats},
                                         hosts.contact,
+                                        hosts.control,
+                                        hosts.spawnAi,
+                                        hosts.spawnSeats,
+                                        hosts.vehicleAttributes,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },
-                                        RetailWorldPlayerParts{hosts.frame, hosts.vehiclePart, hosts.script, hosts.hud,
-                                                               hosts.sound},
+                                        hosts.frame,
+                                        hosts.vehiclePart,
+                                        hosts.script,
+                                        hosts.sound,
                                         hosts.combat,
-                                        achievements,
-                                        map,
-                                        hosts.control,
+                                        hosts.playerWeapons,
+                                        hosts.respawn,
                                         driver,
-                                        hosts.scriptGameWorld,
                                         hosts.missionHost,
-                                        hosts.wantedWorld};
+                                        hosts.wantedTutorial};
     }
 };
 
@@ -523,8 +504,8 @@ void retail(const std::filesystem::path &directory) {
     auto *app = new Application(directory);
     auto *session = new RetailWorldSession(app->owners());
     auto &h = app->hosts;
-    h.vehicle.session = h.npc.session = h.character.session = h.kinds.session = session;
-    h.kinds.map = &app->minimap;
+    h.vehicle.session = h.npc.session = h.character.session = h.kinds.session = h.weapon.session = session;
+    h.kinds.map = &app->hud.minimap();
     h.weaponManager.session = session;
     std::string stop;
     try {
@@ -533,8 +514,9 @@ void retail(const std::filesystem::path &directory) {
     } catch (const std::exception &e) {
         stop = e.what();
     }
-    require(session->loading().step() == 5 && stop == "K09 Vehicle::clean 0x310dcd (K22 spawn pool)",
-            "GSLoading stops at step 5's K09 Vehicle::clean (K22 spawn pool, as tests/world_session.cpp): " + stop);
+    require(session->loading().step() == 5 && stop == "K21 AIManager::getInstance 0x2dbae9 (K22 spawn)",
+            "GSLoading stops at step 5's K09 Vehicle::clean K21 AIManager (K22 spawn pool, as tests/world_session.cpp): " +
+                stop);
     // Steps 5..9 on the frontier, in original order.
     log.step = -2;
     auto &f = session->frontier();
@@ -580,6 +562,19 @@ void retail(const std::filesystem::path &directory) {
     f.followPlayerOnMinimap();
     PlayerNotes notes;
     player.setObserver(&notes);
+    // The CHudManager state switchContext(0) writes (OG-239: the session's RetailWorldHud over the
+    // application RetailHud): AnimatedButton::setWeaponAnim, Ammo::setWeapon, showCash(1), retroEffect(0).
+    auto &hud = app->hud;
+    const auto cashBit = [&] { return (hud.activeFlags() >> 15) & 1u; };
+    const auto prepareHud = [&](bool cash, bool retro) {
+        hud.wanted.wantedLevel = 3; // resetWantedLevel's WantedMeter::setWantedLevel(0) / resetTimer
+        hud.wanted.timer = 77;
+        hud.weaponSelector.animation.animation = -1;
+        hud.ammo.setWeapon(nullptr);
+        hud.showCash(cash);
+        hud.retroEffect(retro);
+    };
+    prepareHud(false, true);
 
     // ---- switchContext(Context0, false): load step 9's switchPlayerContext0
     before = log.entries.size();
@@ -587,17 +582,17 @@ void retail(const std::filesystem::path &directory) {
     const auto context0 = reachedSince(before);
     std::cout << "switchPlayerContext0 completes; other-cluster / native callee order:\n" << joined(context0);
     // The original order (0x301a75): resetWantedLevel (the K32 wanted world's WantedMeter resetTimer, setWantedLevel(0);
-    // _processWantedLevel returns at level == previous), the Player's Character::resetCollisions,
-    // CHudManager::switchWeapon(0) (setWeaponAnim, WeaponManager::swapWeapon, Ammo::setWeapon),
-    // showCash(1), retroEffect(0). No sampleAndSave (save false).
-    const std::vector<std::string> expected0{"K11 WantedMeter::resetTimer",
-                                             "K11 WantedMeter::setWantedLevel(0)",
-                                             "native Character::resetCollisions",
-                                             "K11 AnimatedButton::setWeaponAnim(0)",
-                                             "K11 Ammo::setWeapon(weapon)",
-                                             "K11 CHudManager::showCash(1)",
-                                             "K11 CHudManager::retroEffect(0)"};
-    require(context0 == expected0, "switchContext(0) callee order:\n" + joined(context0));
+    // _processWantedLevel returns at level == previous), the Player's Character::resetCollisions, then
+    // the production CHudManager: switchWeapon(0) (setWeaponAnim, WeaponManager::swapWeapon,
+    // Ammo::setWeapon), showCash(1), retroEffect(0). No sampleAndSave (save false).
+    // OG-239: the WantedMeter calls are the session's production K32 host (checked on the HUD state).
+    const std::vector<std::string> expected0{"native Character::resetCollisions"};
+    const auto meterReset = [&] { return hud.wanted.wantedLevel == 0 && hud.wanted.timer == 0; };
+    require(context0 == expected0 && meterReset(), "switchContext(0) callee order:\n" + joined(context0));
+    const auto *swapped = session->weaponManager()->getCurrentWeapon();
+    require(hud.weaponSelector.animation.animation == 15 && swapped && hud.ammo.weapon == swapped && cashBit() == 1 &&
+                !hud.retroEffectElement.isVisible(),
+            "switchContext(0): setWeaponAnim(Fists: 15), Ammo +0x38 = the current weapon, showCash(1), retroEffect(0)");
     auto &k04 = *session->playerContextHost();
     require(player.context() == 0 && session->playerContext() == 0, "switchContext stores Context0 (+428)");
     require(k04.scenes().size() == 1 && player.contextNodes[0] == k04.scenes()[0] && !player.contextNodes[1],
@@ -610,9 +605,9 @@ void retail(const std::filesystem::path &directory) {
             "Context0 with the loaded sky texture: the sky block changes nothing");
     const auto *cityMap = app->driver.textures.texture(k04.mapTexture());
     const auto cityMapIdentity = k04.mapTexture();
-    require(cityMap && cityMap->name == "minimap_map.bmp" && app->map.minX == -80000.f && app->map.maxX == 80000.f &&
-                app->map.textureWidth == cityMap->image.width &&
-                app->map.pixelsPerUnit == static_cast<float>(cityMap->image.width) / 160000.f,
+    require(cityMap && cityMap->name == "minimap_map.bmp" && app->hud.map().minX == -80000.f && app->hud.map().maxX == 80000.f &&
+                app->hud.map().textureWidth == cityMap->image.width &&
+                app->hud.map().pixelsPerUnit == static_cast<float>(cityMap->image.width) / 160000.f,
             "Map::setMap(0): ./minimap_map.bmp and the city bounds");
     require(session->host().wantedInstance().level == 0, "resetWantedLevel: level 0");
     // PhysicAttributes::ResetPhysicInfo on the production attributes: slot 0 reset, ground true.
@@ -625,6 +620,8 @@ void retail(const std::filesystem::path &directory) {
     // ---- switchContext(Context1, false): the jail scene. WeaponManager::init stopped at the K01
     // constructNode blocker before the Context1 weapon list, so CHudManager::switchWeapon(0)'s
     // getWeaponInList reaches the unbuilt list and throws there (the K04 bodies before it ran).
+    hud.wanted.wantedLevel = 3; // resetWantedLevel's WantedMeter calls again
+    hud.wanted.timer = 77;
     before = log.entries.size();
     std::string jailStop;
     try {
@@ -634,10 +631,8 @@ void retail(const std::filesystem::path &directory) {
     }
     const auto context1 = reachedSince(before);
     std::cout << "switchContext(1) callee order (stops at switchWeapon(0): " << jailStop << "):\n" << joined(context1);
-    const std::vector<std::string> expected1{"K11 WantedMeter::resetTimer",
-                                             "K11 WantedMeter::setWantedLevel(0)",
-                                             "native Character::resetCollisions"};
-    require(context1 == expected1 && jailStop.find("weapon list") != std::string::npos,
+    const std::vector<std::string> expected1{"native Character::resetCollisions"};
+    require(context1 == expected1 && meterReset() && jailStop.find("weapon list") != std::string::npos,
             "switchContext(1) callee order up to switchWeapon(0):\n" + joined(context1) + jailStop);
     require(k04.scenes().size() == 2 && player.contextNodes[1] == k04.scenes()[1] && player.context() == 1,
             "Context1 constructs ./char_pthug_jail.bdae into inactiveContextNodes[1]");
@@ -650,8 +645,8 @@ void retail(const std::filesystem::path &directory) {
     k04.updateContextSky(true);
     k04.setMap(1);
     k04.retroEffect(true);
-    require(reachedSince(before) == std::vector<std::string>{"K11 CHudManager::showCash(0)", "K11 CHudManager::retroEffect(1)"},
-            "Context1 HUD calls");
+    require(reachedSince(before).empty() && cashBit() == 0 && hud.retroEffectElement.isVisible(),
+            "Context1 HUD calls: showCash(0), retroEffect(1) on the production CHudManager");
     RetailSkyTextureState referenceState;
     RetailSkyBox reference(loadedSky, referenceState, 0, {0.f, 0.f, 0.f});
     reference.setSkyColor(true);
@@ -661,19 +656,22 @@ void retail(const std::filesystem::path &directory) {
     const auto *prisonMap = app->driver.textures.texture(k04.mapTexture());
     // driver->removeTexture(old): the city map left the video driver's texture manager.
     require(prisonMap && prisonMap->name == "prison_map.bmp" && !app->driver.textures.texture(cityMapIdentity) &&
-                app->map.minX == 184700.f && app->map.maxY == 12000.f && app->map.textureWidth == prisonMap->image.width,
+                app->hud.map().minX == 184700.f && app->hud.map().maxY == 12000.f && app->hud.map().textureWidth == prisonMap->image.width,
             "Map::setMap(1): ./prison_map.bmp and the prison bounds");
     // Map::setMap of another type: only the scale words, from the current texture and bounds.
-    const auto ppu = app->map.pixelsPerUnit;
-    app->map.pixelsPerUnit = 0;
+    const auto ppu = app->hud.map().pixelsPerUnit;
+    app->hud.map().pixelsPerUnit = 0;
     k04.setMap(2);
-    require(app->map.pixelsPerUnit == ppu && app->driver.textures.texture(k04.mapTexture()) == prisonMap,
+    require(app->hud.map().pixelsPerUnit == ppu && app->driver.textures.texture(k04.mapTexture()) == prisonMap,
             "Map::setMap(2) recomputes the scale only");
     // ---- switchContext(Context0, false) again: the stored scene and animation
     before = log.entries.size();
+    prepareHud(false, true);
     player.switchContext(0, false);
     const auto again = reachedSince(before);
-    require(again == expected0, "switchContext(0) from Context1 callee order:\n" + joined(again));
+    require(again == expected0 && meterReset() && hud.weaponSelector.animation.animation == 15 && hud.ammo.weapon &&
+                cashBit() == 1 && !hud.retroEffectElement.isVisible(),
+            "switchContext(0) from Context1 callee order:\n" + joined(again));
     require(k04.scenes().size() == 2 && player.sceneNode() == k04.scenes()[0].get() &&
                 player.shadowNode() == player.contextAnimations[0].shadow,
             "Context0 again reuses inactiveContextNodes[0] and its AnimationInfo (no constructScene)");
@@ -683,7 +681,7 @@ void retail(const std::filesystem::path &directory) {
             "Context0 again: the loaded sky texture and setSkyColor(false)");
     const auto *cityAgain = app->driver.textures.texture(k04.mapTexture());
     require(cityAgain && cityAgain->name == "minimap_map.bmp" && k04.mapTexture() != cityMapIdentity &&
-                !app->driver.textures.texture(app->driver.textures.size() - 1) && app->map.minX == -80000.f,
+                !app->driver.textures.texture(app->driver.textures.size() - 1) && app->hud.map().minX == -80000.f,
             "Map::setMap(0) again");
     player.setObserver(nullptr);
     std::cout << "switchContext 0 -> 1 -> 0 over the production Player host: original order and state\n";

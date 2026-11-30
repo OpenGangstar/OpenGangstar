@@ -545,6 +545,7 @@ struct Owners final : RetailScriptGameOwners {
     RetailWeaponManager *weapons = nullptr;
     bool *loaded = nullptr; // GSLoading::s_bGameLoaded
     bool *callContact = nullptr, *wanted = nullptr;
+    RetailWorldAchievements *achievementManager = nullptr; // K13 (resolved per call, OG-239)
     RetailGameObjectManagerLists *gameObjectLists() override { return gom; }
     RetailLevelObjectTables &levelTables() override { return *tables; }
     RetailPlayerObject *player() override { return playerObject; }
@@ -552,6 +553,7 @@ struct Owners final : RetailScriptGameOwners {
     bool gameLoaded() override { return *loaded; }
     bool &tutoCallContact() override { return *callContact; }
     bool &tutoWantedLevel() override { return *wanted; }
+    RetailWorldAchievements &achievements() override { return *achievementManager; }
 };
 
 std::filesystem::path scratch(const std::string &name) {
@@ -644,8 +646,9 @@ struct Rig {
         owners.weapons = &weapons;
         owners.callContact = &kindGlobals.tutoCallContact;
         owners.wanted = &wantedTutorial;
+        owners.achievementManager = &achievements;
         world = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{
-            owners, files, &kindHost.map, achievements, playerWeapons, respawn, failure});
+            owners, files, &kindHost.map, playerWeapons, respawn, failure});
     }
     ~Rig() {
         world.reset();

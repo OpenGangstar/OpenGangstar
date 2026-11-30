@@ -22,13 +22,14 @@
 //            the visibility arrays            RetailVisibilityPass (its five arrays)
 //   step 9   PlayerTest(b2World*)          retailWorldLoadCreatePlayer (RetailPlayerObject, OG-158)
 //            WeaponManager::init / setPlayer  RetailWeaponManager
-//            HudManager->minimap            the application RetailMiniMap; its +0x44 followed object
-//                                          is held by the session (RetailMiniMap has no such field)
+//            HudManager->minimap            the application RetailHud's RetailMiniMap; its +0x44 followed
+//                                          object is held by the session (RetailMiniMap has no such field)
 //            PlayerTest::switchContext(0, false)  RetailPlayerObject::switchContext
 //            the Player's RetailPlayerObjectHost  RetailWorldPlayerHost (K04, OG-190, world_host_player.h)
 //                                          over RetailWorldPlayerContext, the K03 RetailWorldPlayerTargets
-//                                          (Lock::s_lock = the session's RetailLockInstance) and the
-//                                          borrowed K05/K06/K07/K11/K12/K13 parts
+//                                          (Lock::s_lock = the session's RetailLockInstance), the session's
+//                                          K11 RetailWorldPlayerHud and K13 RetailWorldAchievements, and the
+//                                          borrowed K05/K06/K07/K12 parts
 //   step 10  Item +88, MiniMap::registerForMapTracking, WeaponManager::addWeapon
 //                                          RetailItem::itemType, RetailMiniMap, RetailWeaponManager
 //   GSLoading MenuManager::setText(8, ...) the application RetailMenuManager
@@ -45,12 +46,27 @@
 //   * CCommonGLDriver::setOption(0x80, false)'s GL branch (not reached by the load).
 //
 // The session boundary (K02, OG-191) is the session's RetailWorldSessionBoundary (world_host_boundary.h).
-// The owners of other clusters (the world hosts, the boundary's K28 / K30 / K32 callees, the control host) and the
-// application owners (audio, camera, menus, HUD minimap, touch screen, random streams, the material
-// renderers) are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
+// OG-239: the session also composes the finished production parts of the other clusters, one
+// instance each, fed to every part that takes them (WORLD_LOAD.md "OG-239"):
+//   K03  RetailWorldLevelObjectTargets (the loader's targets / highlights) and RetailLockExplosionTargets,
+//        both over the session's Lock::s_lock
+//   K09  RetailWorldVehiclePhysics: the K22 spawn host's vehicle / physic callees
+//   K11  RetailWorldHud over the application's CHudManager (RetailHud), and its K04 adapter
+//        RetailWorldPlayerHud (the Player host's HUD part)
+//   K13  RetailAchievementState (bound to the loader's GSLoading::s_bGameLoaded word) and
+//        RetailWorldAchievements (the K04 Player host's and the K28 world's AchievementManager)
+//   K22  RetailWorldSpawnHost (OG-201)
+//   K28  RetailWorldScriptGame over RetailWorldSessionScriptGameOwners (the K02 boundary's script game)
+//   K32  RetailWorldWantedHost (OG-219) over the session's K11 / K13 parts (the K02 boundary's wanted world)
+// The facades whose other methods are unported (K08, K14, K15, K17, K23, K25, K27) forward the rows
+// of these parts to the accessors below. The facades, the unported dependencies of these parts
+// (K05 / K06 / K07 / K12 / K14 / K20 / K21 / K30 / K38 / K45, K04 Respawn) and the application
+// owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
 #include "city_assets.h"
+#include "filesystem.h"
+#include "retail_achievements.h"
 #include "retail_actor_animation_host.h"
 #include "retail_actor_graph.h"
 #include "retail_batch_grid.h"
@@ -66,10 +82,15 @@
 #include "retail_session.h"
 #include "retail_visibility.h"
 #include "retail_world_load.h"
+#include "world_host_achievements.h"
 #include "world_host_boundary.h"
-#include "world_host_spawn.h"
+#include "world_host_hud.h"
 #include "world_host_player.h"
+#include "world_host_script_game.h"
+#include "world_host_spawn.h"
 #include "world_host_targets.h"
+#include "world_host_vehicle_physics.h"
+#include "world_host_wanted.h"
 
 #include <chrono>
 #include <cstdint>
@@ -149,8 +170,13 @@ class RetailColladaSceneFactory final : public RetailLevelObjectFactory {
 };
 
 // ---------------------------------------------------------------- borrowed owners
+// OG-239: what the session borrows. The application owners are application-lifetime state of the
+// original (Application::Init, class statics); the rest are the facades and the parts of the
+// clusters that have no production owner yet, each a constructor dependency (no defaults). The
+// production parts of K03 / K09 / K11 / K13 / K22 / K28 are the session's own (see the class).
 struct RetailWorldSessionOwners {
-    FileSystemBase &files; // ResStream / CResFileManager
+    // ResStream / CResFileManager, and SaveGame::GetDefaultFilename's save directory (K28 LoadAndApply).
+    ResourceFileSystem &files;
     // ---- application owners
     std::int32_t windowWidth;                 // sWindowWidth at step 4 (retailBatchCityStream)
     RetailVideoDriverOptions &driverOptions;  // the video driver's CNullDriver +0x100 option word
@@ -162,38 +188,48 @@ struct RetailWorldSessionOwners {
     const std::shared_ptr<RetailMaterialRenderer> &applicationMaterialRenderer;
     RetailMenuManager &menu;                  // MenuManager::getInstance
     TouchScreenBase &touchScreen;             // Application::GetTouchScreen (Application +0x2c)
-    RetailMiniMap *minimap;                   // Application +0x4c (CHudManager) +0x88; may be null
+    // CHudManager (Application +0x4c, Application::Init): its MiniMap (+0x88) and the Map singleton
+    // (Map::getInstance 0x2dbb59) are RetailHud::minimap() / map(). The session's K11 RetailWorldHud
+    // binds it (hud()).
+    RetailHud &hud;
+    bool &hudInCutscene;                      // bIsInCutscene 0x4b67b0 (CHudManager::show clears it)
+    RetailWorldHudControls &hudControls;      // CHudManager +36 AnalogStick / CControlManager +8 (K25)
     RetailIrrlichtRandomizer &randomizer;     // the application's irr::os::Randomizer
     RetailRandom48 &random;                   // the application's lrand48 stream
-    // ---- owners of other clusters (HOST_INVENTORY.md)
-    RetailLevelObjectTargetHost &targets;       // K03
-    RetailLevelObjectHighlightHost &highlights; // K03
-    RetailVehicleHost &vehicleHost;             // K08 facade
-    RetailCharacterHost &characterHost;         // K17
+    RetailFailureCutsceneStatics &failureCutscenes; // GSFailure::s_bCutscene* (.bss, K28 setFlag / LoadAndApply)
+    // ---- facades of other clusters (HOST_INVENTORY.md); their production parts are the session's
+    RetailVehicleHost &vehicleHost;             // K08 facade (its K09 part: vehiclePhysics())
+    RetailCharacterHost &characterHost;         // K17 (its K13 part: achievements())
     RetailNpcHost &npcHost;                     // K17
     RetailWeaponReloadSound &reloadSound;       // Character::checkForWeaponReload's sound
     RetailLevelObjectKindsHost &kindHost;       // K27
-    RetailWeaponHost &weaponHost;               // K14
+    RetailWeaponHost &weaponHost;               // K14 (its K11 / K13 parts: hud(), achievements())
     RetailWeaponManagerHost &weaponManagerHost; // K14
-    RetailExplosionHost &explosionHost;         // K15
+    RetailExplosionHost &explosionHost;         // K15 (its K03 Lock rows: lockExplosionTargets())
     RetailRocketObjectHost &rocketHost;         // K16
-    RetailWorldSpawnDependencies spawnDependencies; // K22's K09 / K20 / K21 callees (world_host_spawn.h)
     RetailContactHost &contactHost;             // K23 (the ContactListener's game bindings)
+    RetailControlHost &controlHost;             // K25 facade
+    // ---- unported dependencies of the session's parts
+    RetailSpawnAiBindings &spawnAi;                  // K21: AIManager and the AI views (K09, K22)
+    RetailSpawnSeatVehicles &spawnSeats;             // K20: the Vehicle of the Player's seat (K09, K22)
+    RetailVehicleAttributeControllers &vehicleAttributes; // K45: a Vehicle's PhysicAttributes height owner (K09)
     // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's
     // jump-surface branch, JUMP_PHYSICS.md). No production actor owns a RetailJumpController yet.
     RetailContactFilter::JumpShapeHandler jumpShape;
-    // K04 (OG-190): the session composes the production Player host (RetailWorldPlayerHost over
-    // RetailWorldPlayerContext, world_host_player.h) at step 9; these are its borrowed parts.
-    RetailWorldPlayerParts playerParts;         // K05 / K06 / K07 / K11 / K12
+    // K04 (OG-190): the Player host's other-cluster parts (its K11 part is the session's HUD adapter).
+    RetailPlayerFramePart &playerFrame;         // K05
+    RetailPlayerVehiclePart &playerVehicle;     // K06
+    RetailPlayerScriptPart &playerScript;       // K07
+    RetailPlayerSoundPart &playerSound;         // K12
     RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (RetailWorldPlayerTargets)
-    RetailWorldAchievements &achievements;      // K13: AchievementManager (recordDamage)
-    RetailMapState &map;                        // Map::getInstance 0x2dbb59 (the application's Map)
-    RetailControlHost &controlHost;             // K25 facade
+    // K28 (OG-192): ScriptManager::loadGame / resetGame's other-cluster callees.
+    RetailPlayerWeaponHost &playerWeapons;      // K14: PlayerTest::switchWeapon's callees
+    RetailPlayerRespawn &playerRespawn;         // K04: PlayerTest::Respawn 0x3049e5
     // K02 (OG-191): the session builds its RetailWorldSessionBoundary over these.
     RetailVideoDriverState &driver;             // the video driver's textures, fog and orientation
-    RetailScriptGameWorld &scriptGameWorld;     // K28
     RetailMissionHost &missionHost;             // K30
-    RetailWantedHost &wantedWorld;              // K32
+    // K32 (OG-219): the session composes RetailWorldWantedHost; these are its tutorial owners.
+    RetailWorldWantedTutorial &wantedTutorial;  // K38 / K42: setTutorialIds + GSBlockingTutorial
 };
 
 class RetailWorldSession {
@@ -266,7 +302,7 @@ class RetailWorldSession {
     const RetailLevelObject *minimapFollowed() const { return followed; }
     // OG-190: Lock::s_lock, the world's one K03 RetailLockInstance (built by the constructor over the
     // session's owners). Every Lock consumer shares it: the Player's RetailWorldPlayerTargets, and the
-    // K03 RetailWorldLevelObjectTargets / K15 RetailLockExplosionTargets the application composes.
+    // K03 RetailWorldLevelObjectTargets / RetailLockExplosionTargets the session composes (OG-239).
     // The original deletes s_lock with Lock::clean 0x2fd055 at GS3DStuff::unload (call 0x2dea0c) and
     // GS3DStuff::tearDown (0x2df4c6), the world's teardown; natively it dies with the session.
     RetailLockInstance &lock() { return *lockInstance; }
@@ -275,10 +311,31 @@ class RetailWorldSession {
     RetailWorldPlayerHost *playerHost() { return playerHostFacade.get(); }
     RetailWorldPlayerTargets *playerTargets() { return playerTargetHost.get(); }
     const std::string &loadingText() const { return loadingTextBuffer; }
+    // ---- OG-239: the session's production parts (built by the constructor)
+    // K03 over lock(): the RetailLevelObjectWorld targets / highlights of the world loader, and the
+    // RetailExplosionHost Lock rows (lockTarget / lockClearTarget) the K15 facade forwards.
+    RetailWorldLevelObjectTargets &levelObjectTargets() { return *levelTargetHost; }
+    RetailLockExplosionTargets &lockExplosionTargets() { return *lockExplosionHost; }
+    // K09: the K22 spawn callees and the K09 rows of the K08 RetailVehicleHost facade.
+    RetailWorldVehiclePhysics &vehiclePhysics() { return *vehiclePhysicsPart; }
+    // K11: CHudManager over the application's RetailHud. Its WeaponManager (Application +0x50) is
+    // bound at step 9 when the session builds it. Native deviation: the WeaponManager dies with the
+    // session (see `weapons`), so the application's RetailHud must not draw a weapon of a world
+    // that is gone (Ammo +0x38 keeps the last RetailWeaponState switchWeapon stored).
+    RetailWorldHud &hud() { return *worldHud; }
+    RetailWorldPlayerHud &playerHud() { return *playerHudPart; } // the K04 Player host's K11 part
+    // K13: AchievementManager (one state for the world; it reads the loader's s_bGameLoaded word).
+    RetailWorldAchievements &achievements() { return *worldAchievements; }
+    RetailAchievementState &achievementState() { return *achievementStatePart; }
+    // K28: the K02 boundary's RetailScriptGameWorld.
+    RetailWorldScriptGame &scriptGame() { return *scriptGamePart; }
+    // K32 (OG-219): WantedLevelManager's callees, the K02 boundary's wantedWorld().
+    RetailWorldWantedHost &wantedHost() { return *wantedHostObject; }
 
   private:
     struct Frontier;
     struct Loading;
+    struct WantedWorld;
     void bindManagerOwners();
 
     RetailWorldSessionOwners o;
@@ -312,6 +369,16 @@ class RetailWorldSession {
     // Lock::s_lock (OG-190): borrows the animators, graph, timer and tables above; released after the
     // Player and the hosts that borrow it (Lock::clean at the world's teardown, see lock()).
     std::unique_ptr<RetailLockInstance> lockInstance;
+    // OG-239: the K03 parts over Lock::s_lock (the loader's level world borrows the targets).
+    std::unique_ptr<RetailWorldLevelObjectTargets> levelTargetHost;
+    std::unique_ptr<RetailLockExplosionTargets> lockExplosionHost;
+    // OG-239: K11 CHudManager over the application's RetailHud. Its Player read resolves the step-9
+    // Player host at the read (the host borrows the K04 adapter below).
+    std::unique_ptr<RetailWorldHudSessionPlayer> hudPlayer;
+    std::unique_ptr<RetailWorldHud> worldHud;
+    std::unique_ptr<RetailWorldPlayerHud> playerHudPart;
+    // OG-239: K09 (the K22 host borrows it; it reads the session host, the Player and the clock per call).
+    std::unique_ptr<RetailWorldVehiclePhysics> vehiclePhysicsPart;
     std::unique_ptr<RetailCanonicalGameObjectFactory> canonicalCreators; // (6)
     // ---- step 1
     // ---- steps 3, 4, 6: the city, its build and the terrain
@@ -328,9 +395,23 @@ class RetailWorldSession {
     // ---- the session host and its frontier, the loader (7)
     std::unique_ptr<Frontier> frontierHost;
     std::unique_ptr<Loading> loadingHostObject;
+    // OG-239: K28, the boundary's script game (outlives the boundary). Its owners resolve the
+    // session's owners per call, including the K13 part built after the loader.
+    std::unique_ptr<RetailWorldSessionScriptGameOwners> scriptGameOwners;
+    std::unique_ptr<RetailWorldScriptGame> scriptGamePart;
+    std::unique_ptr<WantedWorld> wantedWorld; // K32: the boundary's wantedWorld (resolves wantedHostObject)
     std::unique_ptr<RetailWorldSessionBoundary> boundaryHost; // K02 (OG-191): outlives the session host
     std::unique_ptr<RetailSessionHost> sessionHost;
     std::unique_ptr<RetailWorldLoader> worldLoader;
+    // OG-239: K13 AchievementManager. The state reads GSLoading::s_bGameLoaded at each completion
+    // (RetailWorldLoader::gameLoadedWord), so it is built after, and released before, the loader.
+    std::unique_ptr<RetailAchievementState> achievementStatePart;
+    std::unique_ptr<RetailWorldAchievements> worldAchievements;
+    // OG-239 (K32, OG-219): RetailWorldWantedHost over the session's HUD and achievements, built
+    // after them and released before them. The boundary (built before the loader, which the K13
+    // state reads) borrows it through `wantedWorld`, which resolves it per call.
+    std::unique_ptr<RetailWorldWantedSessionBinding> wantedSessionPart;
+    std::unique_ptr<RetailWorldWantedHost> wantedHostObject;
     RetailLoadingState loadingState;
     std::string loadingTextBuffer;
     // ---- K22 RetailSpawnPointHost (OG-201): outlives the spawn system that borrows it

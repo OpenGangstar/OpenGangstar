@@ -612,3 +612,12 @@ struct StrictWantedHost : RetailWantedHost {
     void recordBadgesEscaped(int32_t count) override { retailWorldSessionReach("K32", "RetailWantedHost::recordBadgesEscaped"); }
     void copCountMessage(int32_t kind, int32_t count) override { retailWorldSessionReach("K32", "RetailWantedHost::copCountMessage"); }
 };
+
+struct StrictPlayerWeaponHost : RetailPlayerWeaponHost {
+    void hudSwitchWeapon() override { retailWorldSessionReach("K11", "RetailPlayerWeaponHost::hudSwitchWeapon"); }
+    void hudSwitchWeapon(std::int32_t id) override { retailWorldSessionReach("K11", "RetailPlayerWeaponHost::hudSwitchWeapon"); }
+    void characterSwitchWeapon() override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::characterSwitchWeapon"); }
+    RetailLevelObject *target() override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::target"); }
+    std::int32_t category(RetailLevelObject *) override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::category"); }
+    void notifyTargeted(RetailLevelObject *npc) override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::notifyTargeted"); }
+};

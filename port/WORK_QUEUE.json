@@ -24,9 +24,9 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-239 review",
+      "assignment": "OG-210 (K14)",
       "status": "IN_PROGRESS",
-      "baseline": "e6fb606"
+      "baseline": "61f222b+OG-239"
     },
     {
       "slot": 3,
@@ -7202,8 +7202,8 @@
         "OG-189"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "61f222b+OG-239",
+      "status": "IN_PROGRESS",
       "cluster": "K14"
     },
     {
@@ -7701,8 +7701,10 @@
         "OG-197"
       ],
       "blockers": [],
-      "baseline": "35a3c71",
-      "status": "REVIEW"
+      "baseline": "61f222b",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-239/ (rig_check.py, review/). RetailWorldSession owns one instance each of K03 targets (over the session Lock), K11 RetailWorldHud + K04 HUD adapter, K13 achievement state bound to the loader game-loaded word, K09 vehicle physics, K28 script game world and K32 wanted host (reviewer edit, via a WantedWorld forwarder breaking the boundary/achievements/loader cycle). hasMinimap verified (CHudManager ctor always builds the MiniMap, 0x324f16). Stops: GSLoading K21 AIManager::getInstance; loadScript K30 setText; initWeaponManager and switchPlayerContext0 K14. 153/153 Release+Debug, smoke exit 0.",
+      "follow_ups": "K42 RetailMenuHost::findText still rig-answered though menu_runtime has a production body; RetailHud Ammo +0x38 points into the session WeaponManager after session destruction (documented)."
     },
     {
       "id": "OG-240",

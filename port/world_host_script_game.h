@@ -35,7 +35,9 @@
 //   RetailPlayerWeaponHost (K14 facade, K11 parts)  PlayerTest::switchWeapon's CHudManager /
 //                                                   Character / NPC callees
 //   RetailPlayerRespawn (K04)                       PlayerTest::Respawn 0x3049e5 (SaveGame block 4)
-//   RetailWorldAchievements (K13)                   the AchievementManager state
+// The K13 RetailWorldAchievements (the AchievementManager state) is resolved per call through
+// RetailScriptGameOwners (OG-239: the session's state binds the world loader's s_bGameLoaded word,
+// so it exists only after the loader the session builds after this world).
 //
 // RetailScriptObject is the original LevelObject*: the address of the GameObjectManager-owned
 // RetailLevelObject (zero is NULL): firstGameObject / nextGameObject produce them.
@@ -79,13 +81,15 @@ class RetailScriptGameOwners {
     virtual bool gameLoaded() = 0;                            // GSLoading::isGameLoaded 0x2e2b19
     virtual bool &tutoCallContact() = 0;                      // Checkpoint::s_bTutoCallContact 0x4b7e54
     virtual bool &tutoWantedLevel() = 0;                      // WantedLevelManager::s_bTutoWantedLevel 0x4baa6c
+    virtual RetailWorldAchievements &achievements() = 0;      // K13: AchievementManager (s_achievementManager)
 };
 
 // The production owners over the world session (K01): s_gom is the loader's manager, s_type the
 // session's tables, GetPlayer the step-9 Player, Application +0x50 the session's WeaponManager,
 // s_bGameLoaded the loader's, s_bTutoCallContact RetailLevelObjectKindsGlobals::tutoCallContact
 // and s_bTutoWantedLevel the session's WantedLevelManager state (RetailWantedLevelManager::
-// tutorialShown, a class static: no getInstance). The session's owners (RetailWorldSessionOwners,
+// tutorialShown, a class static: no getInstance) and AchievementManager the session's K13
+// RetailWorldAchievements (RetailWorldSession::achievements, OG-239). The session's owners (RetailWorldSessionOwners,
 // through the K02 boundary) borrow this world before the session exists, so the session is bound
 // after its construction (bind); its first use is world-load step 11's loadScript. A call before
 // bind throws.
@@ -101,6 +105,7 @@ class RetailWorldSessionScriptGameOwners final : public RetailScriptGameOwners {
     bool gameLoaded() override;
     bool &tutoCallContact() override;
     bool &tutoWantedLevel() override;
+    RetailWorldAchievements &achievements() override;
 
   private:
     RetailWorldSession &s();
@@ -121,7 +126,6 @@ struct RetailScriptGameWorldOwners {
     RetailScriptGameOwners &world;
     const ResourceFileSystem &files;          // SaveGame::GetDefaultFilename: the save directory
     RetailMiniMap *minimap;                   // Application +0x4c (CHudManager) +0x88; may be null
-    RetailWorldAchievements &achievements;    // K13: AchievementManager
     RetailPlayerWeaponHost &playerWeapons;    // K14: PlayerTest::switchWeapon's callees
     RetailPlayerRespawn &respawn;             // K04: PlayerTest::Respawn
     RetailFailureCutsceneStatics &failure;    // GSFailure::s_bCutscene*

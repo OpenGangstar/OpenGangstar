@@ -38,8 +38,10 @@
 #include "retail_weapon_manager.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 class RetailAnalogStick;
 class RetailDrivingControlHandler;
@@ -91,12 +93,18 @@ class RetailWorldHudPlayer {
 class RetailWorldHudSessionPlayer final : public RetailWorldHudPlayer {
   public:
     RetailWorldHudSessionPlayer(const std::shared_ptr<RetailPlayerObject> &player, RetailPlayerHost &host)
-        : player(player), host(host) {}
+        : player(player), host([&host]() -> RetailPlayerHost & { return host; }) {}
+    // OG-239: the Player's host resolved at the read. The world session builds its HUD before the
+    // step-9 Player host (RetailWorldPlayerHost borrows this HUD's K11 adapter), so it passes the
+    // host's lookup; the read happens only with a Player, after step 9.
+    RetailWorldHudSessionPlayer(const std::shared_ptr<RetailPlayerObject> &player,
+                                std::function<RetailPlayerHost &()> host)
+        : player(player), host(std::move(host)) {}
     std::optional<std::int32_t> vehicleMetatype() override;
 
   private:
     const std::shared_ptr<RetailPlayerObject> &player;
-    RetailPlayerHost &host;
+    std::function<RetailPlayerHost &()> host;
 };
 
 class RetailWorldHud final : public RetailWeaponHud {

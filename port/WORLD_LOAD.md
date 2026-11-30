@@ -1728,3 +1728,97 @@ bodies are called on the part directly. `retail_world_session_assets` (strict pa
 completes with no other-cluster reach (Lock::getInstance and the target camera are production), and
 `switchPlayerContext0` now stops at K32 `RetailWantedHost::meterResetTimer` (the K02 boundary is
 production since OG-191; its wanted world is the K32 dependency).
+
+## Production composition (OG-239)
+
+`RetailWorldSession` now owns one instance of each finished production part of the other clusters and
+feeds it to every part that takes it. Before OG-239 the session borrowed these parts (or rig instances
+of them) through `RetailWorldSessionOwners`.
+
+| Cluster | Session member / accessor | Built over | Fed to |
+| --- | --- | --- | --- |
+| K03 (OG-187) | `RetailWorldLevelObjectTargets` / `levelObjectTargets()` | the K17 facade's `player()`, `lock()` (Lock::s_lock) | the world loader's `targets` and `highlights` (RetailLevelObjectWorld) |
+| K03 (OG-187) | `RetailLockExplosionTargets` / `lockExplosionTargets()` | `lock()` | the K15 facade's `lockTarget` / `lockClearTarget` rows |
+| K11 (OG-189) | `RetailWorldHud` / `hud()`, `RetailWorldPlayerHud` / `playerHud()` | the application `RetailHud`, `hudInCutscene` (bIsInCutscene 0x4b67b0), `hudControls` (K25); a `RetailWorldHudSessionPlayer` over `GS3DStuff::playerTest` and the step-9 Player host | the K04 Player host's HUD part and `RetailWorldPlayerContext`; the WeaponManager is bound at step 9 (`bindWeaponManager`); the K14 facades' `toggleWeaponSelector` and `RetailPlayerWeaponHost::hudSwitchWeapon` rows |
+| K11 | `RetailHud::minimap()` / `map()` | - | step 9 / 10 MiniMap calls (`hasMinimap` is true: RetailHud builds its MiniMap), the K28 world's `displayOnMinimap`, the K04 `Map::setMap` |
+| K13 (OG-188) | `RetailAchievementState` / `achievementState()`, `RetailWorldAchievements` / `achievements()` | `readRetailAchievements(files)`, `RetailWorldLoader::gameLoadedWord()` | the K04 Player host (`recordDamage`), the K28 world (per call), the K08 / K14 / K17 / K27 facades' K13 rows |
+| K09 (OG-197) | `RetailWorldVehiclePhysics` / `vehiclePhysics()` | `spawnAi` (K21), `spawnSeats` (K20), `vehicleAttributes` (K45), the session host's EventManager and TrailMgr, `playerTest`, the device clock, `random` | the K22 host's vehicle and physic callees; the K08 facade's 13 K09 rows |
+| K22 (OG-201) | `RetailWorldSpawnHost` / `spawnHost()` | (unchanged) | `RetailSpawnPointSystem` |
+| K28 (OG-192) | `RetailWorldScriptGame` / `scriptGame()` | a bound `RetailWorldSessionScriptGameOwners`, `files` (the save directory), the HUD MiniMap, `failureCutscenes`, `playerWeapons` (K14), `playerRespawn` (K04) | the K02 boundary's `scriptGameWorld()` |
+
+### RetailWorldSessionOwners
+
+Removed: `targets`, `highlights` (K03), `minimap`, `map`, `playerParts` (with its K11 `hud`),
+`achievements` (K13), `spawnDependencies` (K09 / K20 / K21), `scriptGameWorld` (K28).
+
+Added: `hud`, `hudInCutscene`, `hudControls` (the application's CHudManager), `failureCutscenes`
+(GSFailure::s_bCutscene*), `spawnAi` (K21), `spawnSeats` (K20), `vehicleAttributes` (K45),
+`playerFrame` / `playerVehicle` / `playerScript` / `playerSound` (K05 / K06 / K07 / K12, the former
+`playerParts` without its HUD part), `playerWeapons` (K14) and `playerRespawn` (K04 Respawn). `files`
+is a `ResourceFileSystem` (SaveGame::GetDefaultFilename reads its save directory).
+
+What the owners still carry: the application owners, the facades whose other methods are unported
+(K08 vehicle, K14 weapon / weapon manager, K15 explosion, K16 rocket, K17 character / NPC, K23 contact,
+K25 control, K27 kinds, the weapon reload sound) and the unported dependencies of the session's parts
+(K05 / K06 / K07 / K12 Player parts and combat view, K14 Player weapons, K20, K21, K30, K32, K45, K04
+Respawn, the jump-shape handler). Each is a constructor dependency; nothing is defaulted.
+
+### Order and lifetimes
+
+* The K13 state reads the loader's `s_bGameLoaded` word, so it is built after (and declared after) the
+  `RetailWorldLoader`. The K28 world is built before the K02 boundary, which is built before the session
+  host and the loader. K28 therefore resolves AchievementManager per call:
+  `RetailScriptGameOwners::achievements()` (production: `RetailWorldSession::achievements()`), and
+  `RetailScriptGameWorldOwners::achievements` is gone.
+* The HUD is built in the constructor, before the step-9 Player host borrows its K04 adapter. Its
+  vehicle-metatype read (CDrivingHud::show) resolves the Player host at the read (a new
+  `RetailWorldHudSessionPlayer` constructor that takes the host lookup).
+* The K03 parts and the K09 part are built over `lock()` and before the K22 host / loader that borrow them.
+* Native deviation (as before): the WeaponManager dies with the session; the application RetailHud's
+  Ammo +0x38 keeps the last weapon `switchWeapon` stored, so the HUD must not draw a dead world's weapon.
+
+### Header adjustments of the composed parts
+
+* `world_host_script_game.h/.cpp`: `RetailScriptGameOwners::achievements()` (pure),
+  `RetailWorldSessionScriptGameOwners::achievements()`, `RetailScriptGameWorldOwners::achievements`
+  removed (the K28 bodies read `o.world.achievements()`).
+* `world_host_hud.h/.cpp`: `RetailWorldHudSessionPlayer(player, std::function<RetailPlayerHost &()>)`;
+  the reference constructor wraps it.
+
+### Evidence (`retail_world_session_assets`, `world_host_player_assets`)
+
+The world-session rig (tests/world_session.cpp) has no rig host for a method with a production body:
+the K08 / K14 / K15 / K17 / K27 facades forward their K03 / K09 / K11 / K13 rows to the session's parts
+(section "production rows of the facades"); the K03, K22 and K28 interfaces are no longer rig objects;
+the application CHudManager is a real `RetailHud` over huds.bsprite and the save directory is a fresh
+temporary one. The remaining rig answers are the K08 scene / texture / sound rows, the K17 NPC scene and
+Fists weapon, K17 `inCinematic`, K27 `minimap` / `wantedLevel` / `setupItemSceneNode` (no production
+facade), K42 `findText` and the null media backend (application seams).
+
+* GSLoading: 22 updates, steps 0..4 complete, 81 percent; the load stops in step 5's
+  CreateAllSpawnInstances at the first pool Vehicle's `Vehicle::clean` (the session's K09) at its first
+  statement, the K21 `AIManager::getInstance` 0x2dbae9.
+* Direct calls in original order: steps 5..8 complete; `createPlayer` completes; `createBulletManager`,
+  `createTrailManager`, `setFog`, `setOrientation`, `loadMissions`, `allocSoundBuffers` complete;
+  `loadScript` runs the production K28 `loadGame` (the Player's setAnimation("move_idle"), LoadAndApply
+  of the empty save directory) and stops at resetGame's first statement, `ScriptManager::missionIdle`
+  (Mission::idle), at K30 `RetailMissionHost::setText`; `initWeaponManager` passes Weapon::Load's
+  AchievementManager row (K13, the session's) and stops at K14 `RetailWeaponHost::constructFlash`;
+  `setWeaponManagerPlayer`, `followPlayerOnMinimap` complete; `switchPlayerContext0` passes
+  resetWantedLevel on the session's K32 `RetailWorldWantedHost` (the application WantedMeter +80 / +76 = 0)
+  and CHudManager::switchWeapon(0) on the session's K11 HUD, and stops at WeaponManager::swapWeapon's K14
+  `RetailWeaponManagerHost::characterSceneNode`; step 10 registers 52 itemType-3 Items on the HUD MiniMap; the
+  K28 world statements of resetGame after missionIdle run on the session's script game until
+  `PlayerTest::switchWeapon(true)` reaches K14 `RetailWeaponManagerHost::characterSceneNode`, and the
+  statements after it (context armor, the statics, lockAllWeapons, resetNumMissionStat) complete;
+  `enterGame` throws its blocker.
+* `world_host_player_assets`: switchContext 0 -> 1 -> 0 with the production CHudManager: the callee
+  order loses the former K11 rig answers, and the HUD state (setWeaponAnim 15, Ammo +0x38 = the current
+  weapon, showCash bit 15, RetroEffect) is checked on the application RetailHud.
+
+Where it stops for OG-151: GSLoading (step 5, K21 AIManager), and the direct calls at K30
+(Mission::idle), K14 (constructFlash, characterSceneNode) and the enterGame blocker.
+K32 (OG-219) is composed by the session too: `RetailWorldWantedHost` over the session's K11 HUD and K13
+achievements (built last, after the K13 state that reads the loader's word) is the boundary's
+`wantedWorld` through a per-call forwarder; the session borrows only its K38 / K42 tutorial owners
+(`RetailWorldSessionOwners::wantedTutorial`).

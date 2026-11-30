@@ -15,7 +15,7 @@ std::optional<std::int32_t> RetailWorldHudSessionPlayer::vehicleMetatype()
     // PlayerTest::getVehicle 0x301231 is the Character vehicle (+0xbc), the RetailPlayer name store.
     const auto &vehicle = player->carState().vehicle;
     if (!vehicle) return std::nullopt;
-    return host.metatype(*vehicle); // LevelObject::GetMetatype 0x316a51
+    return host().metatype(*vehicle); // LevelObject::GetMetatype 0x316a51
 }
 
 // ---------------------------------------------------------------- the control objects

@@ -595,6 +595,11 @@ Teardown (reached when the loaded world is destroyed; the rig marks them `TEARDO
 
 Files: `port/world_session.h`, `port/world_session.cpp (new RetailWorldSession: owners, RetailWorldLoadHost frontier, RetailLoadingHost)`. Depends on: none.
 Bind-only for most: WORLD_LOAD.md "Remaining host methods" table A. Owns the production CGameFactory/CCarFactory (RetailLevelObjectFactory) and the RetailScenePoolTimer (device clock).
+OG-239 status: `RetailWorldSession` composes one instance of each finished production part (K03
+`RetailWorldLevelObjectTargets` / `RetailLockExplosionTargets`, K09 `RetailWorldVehiclePhysics`, K11
+`RetailWorldHud` + `RetailWorldPlayerHud`, K13 `RetailAchievementState` + `RetailWorldAchievements`, K22
+`RetailWorldSpawnHost`, K28 `RetailWorldScriptGame`) and borrows only the application owners, the
+unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production composition (OG-239)").
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -726,6 +731,10 @@ Load-critical: PlayerTest ctor _SetTarget(0,false) reaches Lock::getInstance / s
 OG-187 status: all 13 methods have a production implementation over the native Lock (`retail_lock.h`:
 Lock::Lock 0x2fd079, getInstance 0x2fd1cd, setTarget 0x2fd205, clean 0x2fd055) and the hosts of
 `world_host_targets.h`. See LOCK.md (original-execution oracle `port/build/og187/og187_lock.py`).
+OG-239 status: `RetailWorldSession` composes `RetailWorldLevelObjectTargets` (the world loader's
+targets / highlights; `RetailWorldSessionOwners::targets` / `highlights` are gone) and
+`RetailLockExplosionTargets` (`lockExplosionTargets()`, the K15 facade's two Lock rows) over its
+`RetailLockInstance`.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -918,6 +927,9 @@ VehicleHost scene callees: texture/rootRecord/sceneOperations/gameFactory are th
 ### K09 Vehicle physics, lights, damage, doors (Vehicle-owned callees + PhysicAttributes) (37 methods; load 0, teardown 0)
 
 Files: `port/world_host_vehicle_physics.h`, `port/world_host_vehicle_physics.cpp`, `port/world_host_world_vehicles.cpp (RetailWorldVehicles over the GOM list)`. Depends on: K08 (facade); K20, K21, K45 (constructor dependencies).
+OG-239 status: `RetailWorldSession` owns the `RetailWorldVehiclePhysics` (`vehiclePhysics()`, built before
+the K22 host) over `RetailWorldSessionOwners::spawnAi` (K21), `spawnSeats` (K20) and `vehicleAttributes`
+(K45); `spawnDependencies` is gone. The K08 facade forwards the 13 answered rows to `vehiclePhysics()`.
 OG-197 status: `RetailWorldVehiclePhysics` (VEHICLE.md "OG-197") answers 13 of the 37 methods on native owners
 (the K08 facade forwards them) and is the production K22 `RetailSpawnVehicleCallees` /
 `RetailSpawnPhysicCallees`: `Vehicle::clean` 0x310dcd (removeAI over K21, then the ported
@@ -995,6 +1007,10 @@ Files: `port/world_host_vehicle_world.cpp`. Depends on: K08, K13.
 
 Files: `port/world_host_hud.h`, `port/world_host_hud.cpp`. Depends on: K01.
 Binds the native RetailHud (retail_hud.h); vulkan.cpp CityRender owns wantedMeter / hudMessage: consolidation.
+OG-239 status: `RetailWorldSession` owns one `RetailWorldHud` (`hud()`) over the application's `RetailHud`,
+bIsInCutscene word and control objects (`RetailWorldSessionOwners::hud` / `hudInCutscene` / `hudControls`),
+binds its WeaponManager at step 9, and feeds its `RetailWorldPlayerHud` adapter to the K04 Player host;
+`playerParts.hud`, `minimap` and `map` are gone (the MiniMap and Map are `RetailHud::minimap()` / `map()`).
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1101,6 +1117,11 @@ Binds RetailAudio (retail_audio.h) owned by vulkan.cpp CityRender::audio: consol
 
 Files: `port/world_host_achievements.h`, `port/world_host_achievements.cpp`. Depends on: K01.
 Binds RetailAchievementState; vulkan.cpp CityRender::achievements is the duplicate owner.
+OG-239 status: `RetailWorldSession` owns the world's `RetailAchievementState` (the retail catalogue,
+bound to `RetailWorldLoader::gameLoadedWord()`) and its `RetailWorldAchievements` (`achievements()`), fed
+to the K04 Player host and, per call through `RetailScriptGameOwners::achievements`, to K28;
+`RetailWorldSessionOwners::achievements` is gone. menu_runtime's main-menu instance and
+`CityRender::achievements` stay separate owners (OG-151).
 
 **OG-188 status.** `RetailWorldAchievements` in world_host_achievements.h is the K13 facade part:
 it holds the body of each method below over one `RetailAchievementState`.
@@ -1467,6 +1488,8 @@ Files: `port/world_host_ai.h`, `port/world_host_ai.cpp`. Depends on: K17.
 
 Files: `port/world_host_spawn.h`, `port/world_host_spawn.cpp`. Depends on: K09, K20, K21 (constructor dependencies).
 Replaces city_view CitySpawnScheduler (OG-151 consolidation, SPAWN_POINT.md "OG-201").
+OG-239 status: its K09 callees are the session's own RetailWorldVehiclePhysics (no longer borrowed); the
+retail load still stops at the first pool Vehicle's Vehicle::clean, at its K21 AIManager::getInstance.
 OG-201 status: all 18 methods have a production implementation, RetailWorldSpawnHost composed by
 RetailWorldSession over the native RetailSpawnPointSystem. 12 run on native owners only (playerVehicle
 needs K20 for the in-vehicle case); physicInit, physicHeight, vehicleSetSpeed and the Vehicle branch of
@@ -1658,6 +1681,10 @@ Load-reached: wantedLevel, minimap, setupItemSceneNode.
 ### K28 Script game world (ScriptManager::loadGame / resetGame callees) and script game manager (23 methods; load 11, teardown 0)
 
 Files: `port/world_host_script_game.cpp`. Depends on: K04, K13.
+OG-239 status: `RetailWorldSession` owns `RetailWorldScriptGame` (`scriptGame()`, the K02 boundary's script
+game) over a bound `RetailWorldSessionScriptGameOwners`, the HUD MiniMap, the application
+`RetailFailureCutsceneStatics` and the K14 `playerWeapons` / K04 `playerRespawn` dependencies;
+`RetailWorldSessionOwners::scriptGameWorld` is gone. K13 is resolved per call (RetailScriptGameOwners::achievements).
 Load-reached by loadScript -> loadGame(!continuing) at step 11.
 
 **OG-192 status.** `RetailWorldScriptGame` (world_host_script_game.h) is the production
@@ -1846,8 +1873,10 @@ methods are RetailDriveWellSlot::State (retail_mission.cpp, OG-166) over RetailW
 (RetailTravelHooks::driveWellVehicle). OG-219 ported the Vehicle +511 store (RetailVehicle::setStopFlags).
 Duplicates: vulkan.cpp CityWantedHost duplicates RetailWorldWantedHost over CityRender copies (OG-151). The
 retail_mission.h RetailWantedState::NativeHost fallback is removed: an unbound state throws, tests bind
-tests/retail_wanted_test_host.h. Step 9 switchPlayerContext0 passes resetWantedLevel and stops at K11
-RetailPlayerHudPart::weaponHud.
+tests/retail_wanted_test_host.h. OG-239: the world session composes RetailWorldWantedHost over its K11
+RetailWorldHud and K13 RetailWorldAchievements (RetailWorldSession::wantedHost); step 9 switchPlayerContext0
+passes resetWantedLevel and CHudManager::switchWeapon(0) and stops at K14
+RetailWeaponManagerHost::characterSceneNode.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |

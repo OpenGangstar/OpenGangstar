@@ -244,6 +244,8 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             throw std::logic_error("PlayerTest before the manager owners (step 2) or the terrain (step 6).");
         s.weapons = std::make_unique<RetailWeaponManager>(s.weaponAmmo, *s.weaponGameObjects, s.o.weaponHost,
                                                           s.o.weaponManagerHost);
+        // CHudManager reads Application +0x50 (switchWeapon); it exists before any HUD call.
+        s.worldHud->bindWeaponManager(s.weapons.get());
         s.playerCharacterWorld.reset(new RetailCharacterWorld{s.worldLoader->manager()->world(), s.character,
                                                               s.o.characterHost, s.o.random, s.weaponAmmo,
                                                               s.o.reloadSound});
@@ -256,9 +258,11 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
                                                                         *s.lockInstance);
         s.playerContextPart = std::make_unique<RetailWorldPlayerContext>(RetailWorldPlayerContextOwners{
             s.o.files, s.o.driver.textures, s.deviceTimer, *s.heightTerrain, s.physicsWorld.world(), s.actorGraph, *s.animationGlobals,
-            *s.sessionHost, *s.weapons, s.o.map, s.playerTest, s.contextWord, s.o.playerParts.hud});
-        s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(*s.playerContextPart, *s.playerTargetHost,
-                                                                     s.o.achievements, s.o.playerParts);
+            *s.sessionHost, *s.weapons, s.o.hud.map(), s.playerTest, s.contextWord, *s.playerHudPart});
+        // OG-239: the K11 / K13 parts are the session's (hud(), achievements()).
+        s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(
+            *s.playerContextPart, *s.playerTargetHost, *s.worldAchievements,
+            RetailWorldPlayerParts{s.o.playerFrame, s.o.playerVehicle, s.o.playerScript, *s.playerHudPart, s.o.playerSound});
         s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, *s.playerHostFacade, *s.weapons,
                                                   s.contextWord, s.playerPhysicsOwner, s.factionTable});
         const auto type = retailWorldLoadCreatePlayer(s.playerTest, *s.playerWorld, world);
@@ -270,13 +274,11 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
     void setWeaponManagerPlayer() override {                                        // 0x331141
         weapons().setPlayer(static_cast<const RetailCharacter *>(&player()));
     }
-    bool hasMinimap() override { return s.o.minimap != nullptr; } // CHudManager +0x88 != NULL
+    // CHudManager +0x88 != NULL: RetailHud builds its MiniMap(sprite, 5, 6, 7, 22) in its constructor
+    // (retail_hud.cpp), so the application's HUD always has one.
+    bool hasMinimap() override { return true; }
     // 0x2e026e..0x2e0276: `if (hud->minimap) minimap->followedObject (+0x44) = player`.
-    void followPlayerOnMinimap() override {
-        if (!s.o.minimap)
-            throw std::logic_error("MiniMap followed-object store without a MiniMap (the caller tests it).");
-        s.followed = &player();
-    }
+    void followPlayerOnMinimap() override { s.followed = &player(); }
     void switchPlayerContext0() override { player().switchContext(0, false); } // 0x301a75
 
     // ---- K01: step 10
@@ -288,9 +290,7 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
     }
     // MiniMap::registerForMapTracking 0x329679(object, flag): icon = LevelObject +44.
     void registerForMapTracking(RetailLevelObject &object, bool animate) override {
-        if (!s.o.minimap)
-            throw std::logic_error("MiniMap::registerForMapTracking without a MiniMap (the caller tests it).");
-        s.o.minimap->registerForMapTracking(retailMinimapObjectId(object), object.highlightIcon(), animate);
+        s.o.hud.minimap().registerForMapTracking(retailMinimapObjectId(object), object.highlightIcon(), animate);
     }
     // WeaponManager::addWeapon 0x3315c5 of the category-4 Weapon.
     void addWeapon(RetailLevelObject &object) override {
@@ -313,6 +313,32 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
 };
 
 // ---------------------------------------------------------------- GSLoading::update callees
+// K32 (OG-219): the boundary's RetailWantedHost. The boundary is built before the loader whose
+// s_bGameLoaded word the K13 state reads, so the session's RetailWorldWantedHost (over that K13
+// part) is built last and every row resolves it at the call.
+struct RetailWorldSession::WantedWorld final : RetailWantedHost {
+    RetailWorldSession &s;
+    explicit WantedWorld(RetailWorldSession &session) : s(session) {}
+    RetailWantedHost &host() {
+        if (!s.wantedHostObject)
+            throw std::logic_error("WantedLevelManager callee before the session's K32 host.");
+        return *s.wantedHostObject;
+    }
+    void raise(std::int32_t id) override { host().raise(id); }
+    void attach(std::int32_t id) override { host().attach(id); }
+    void detach(std::int32_t id) override { host().detach(id); }
+    void meterSetWantedLevel(std::uint32_t level) override { host().meterSetWantedLevel(level); }
+    void meterResetTimer() override { host().meterResetTimer(); }
+    void meterSetTimer(std::uint32_t timer) override { host().meterSetTimer(timer); }
+    bool inCinematic() override { return host().inCinematic(); }
+    bool scriptTutorialsArmed() override { return host().scriptTutorialsArmed(); }
+    void showWantedTutorial(std::int32_t title, std::int32_t text) override { host().showWantedTutorial(title, text); }
+    std::int32_t playerContextWord() override { return host().playerContextWord(); }
+    void recordWantedLevel(std::int32_t level) override { host().recordWantedLevel(level); }
+    void recordBadgesEscaped(std::int32_t count) override { host().recordBadgesEscaped(count); }
+    void copCountMessage(std::int32_t kind, std::int32_t count) override { host().copCountMessage(kind, count); }
+};
+
 struct RetailWorldSession::Loading final : RetailLoadingHost {
     RetailWorldSession &s;
     explicit Loading(RetailWorldSession &session) : s(session) {}
@@ -355,20 +381,54 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // Lock::s_lock: the one RetailLockInstance of this world (its Lock is NULL until the first
     // getInstance 0x2fd1cd), shared by every Lock consumer (lock()).
     lockInstance = std::make_unique<RetailLockInstance>(RetailLockWorld{o.files, *animators, actorGraph, deviceTimer, levelTables});
+    // OG-239 (K03): GetPlayer()'s target (the K17 facade's player()) and Lock::getInstance for the
+    // level objects; the Explosion Lock rows.
+    levelTargetHost = std::make_unique<RetailWorldLevelObjectTargets>(o.characterHost, *lockInstance);
+    lockExplosionHost = std::make_unique<RetailLockExplosionTargets>(*lockInstance);
+    // OG-239 (K11): CHudManager. CDrivingHud::show's Player read is GS3DStuff::playerTest and, for its
+    // vehicle metatype, the step-9 Player host (built after this HUD, read only with a Player).
+    hudPlayer = std::make_unique<RetailWorldHudSessionPlayer>(playerTest, [this]() -> RetailPlayerHost & {
+        if (!playerHostFacade)
+            throw std::logic_error("CDrivingHud::show's LevelObject::GetMetatype before the step-9 Player host.");
+        return *playerHostFacade;
+    });
+    worldHud = std::make_unique<RetailWorldHud>(o.hud, o.hudInCutscene, *hudPlayer, o.hudControls);
+    playerHudPart = std::make_unique<RetailWorldPlayerHud>(*worldHud);
+    // OG-239 (K09): Application +0x38 EventManager and GS3DStuff::s_TrailMgr are the session host's,
+    // GetPlayer the step-9 slot, the device clock this session's.
+    vehiclePhysicsPart = std::make_unique<RetailWorldVehiclePhysics>(RetailWorldVehiclePhysicsOwners{
+        o.spawnAi, o.spawnSeats, o.vehicleAttributes, [this]() -> RetailEventManager & { return sessionHost->events(); },
+        [this]() { return sessionHost->trailManager(); }, o.random, [this]() { return playerTest.get(); },
+        [this]() -> RetailScenePoolTimer & { return deviceTimer; }});
     frontierHost = std::make_unique<Frontier>(*this);
     loadingHostObject = std::make_unique<Loading>(*this);
+    // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).
+    scriptGameOwners = std::make_unique<RetailWorldSessionScriptGameOwners>(*this);
+    scriptGamePart = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{
+        *scriptGameOwners, o.files, &o.hud.minimap(), o.playerWeapons, o.playerRespawn, o.failureCutscenes});
+    wantedWorld = std::make_unique<WantedWorld>(*this);
     boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{
         o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,
-        o.scriptGameWorld, o.missionHost, o.wantedWorld});
+        *scriptGamePart, o.missionHost, *wantedWorld});
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, o.controlHost, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
     spawnHostObject = std::make_unique<RetailWorldSpawnHost>(RetailWorldSpawnOwners{
         o.camera, playerTest, contextWord, [this]() -> RetailWantedLevelManager & { return sessionHost->wantedInstance(); },
-        o.spawnDependencies});
+        RetailWorldSpawnDependencies{*vehiclePhysicsPart, *vehiclePhysicsPart, o.spawnAi, o.spawnSeats}});
     worldLoader = std::make_unique<RetailWorldLoader>(RetailWorldLoadOwners{
-        o.files, levelTables, *scenePools, actorGraph, o.targets, o.highlights, *cGameFactory, *canonicalCreators,
-        physicsWorld, *sessionHost});
+        o.files, levelTables, *scenePools, actorGraph, *levelTargetHost, *levelTargetHost, *cGameFactory,
+        *canonicalCreators, physicsWorld, *sessionHost});
+    // OG-239 (K13): AchievementManager over the retail catalogue, reading the loader's
+    // GSLoading::s_bGameLoaded at each completion (addCompletedAchievement 0x34520d).
+    achievementStatePart =
+        std::make_unique<RetailAchievementState>(readRetailAchievements(o.files), worldLoader->gameLoadedWord());
+    worldAchievements = std::make_unique<RetailWorldAchievements>(*achievementStatePart);
+    // OG-219 (K32): WantedLevelManager's callees over the session (events, cinematic, the Player
+    // context), its K11 CHudManager WantedMeter and its K13 AchievementManager.
+    wantedSessionPart = std::make_unique<RetailWorldWantedSessionBinding>([this]() -> RetailWorldSession & { return *this; });
+    wantedHostObject = std::make_unique<RetailWorldWantedHost>(
+        RetailWorldWantedOwners{*wantedSessionPart, *worldHud, *worldAchievements, o.wantedTutorial, {}});
 }
 
 RetailWorldSession::~RetailWorldSession() {

@@ -32,6 +32,7 @@ RetailWeaponManager *RetailWorldSessionScriptGameOwners::weaponManager() { retur
 bool RetailWorldSessionScriptGameOwners::gameLoaded() { return s().loader().gameLoaded(); }
 bool &RetailWorldSessionScriptGameOwners::tutoCallContact() { return s().kindGlobals().tutoCallContact; }
 bool &RetailWorldSessionScriptGameOwners::tutoWantedLevel() { return s().host().wantedTutorialShown(); }
+RetailWorldAchievements &RetailWorldSessionScriptGameOwners::achievements() { return s().achievements(); }
 
 // ---------------------------------------------------------------- SaveGame::LoadAndApply's world
 // The world callees of SaveGame::LoadAndApply 0x34425d (retailLoadAndApply). The WeaponManager
@@ -61,13 +62,13 @@ class RetailWorldScriptGame::SaveWorld final : public RetailWeaponSaveTarget {
     // Block 8: AchievementManager::s_statCount, then s_stats[id].value = value; updateStat(id)
     // 0x3457d9 (RetailAchievementState::setStat).
     std::int32_t statCount() override {
-        const auto count = w.o.achievements.state().statCount();
+        const auto count = w.o.world.achievements().state().statCount();
         return static_cast<std::int32_t>(std::min<std::size_t>(count, std::numeric_limits<std::int32_t>::max()));
     }
     void setStat(std::int32_t id, std::int32_t value) override {
         if (id < 0)
             throw std::out_of_range("AchievementManager s_stats[" + std::to_string(id) + "]: before the array.");
-        w.o.achievements.state().setStat(static_cast<std::size_t>(id), value);
+        w.o.world.achievements().state().setStat(static_cast<std::size_t>(id), value);
     }
     // Block 16: AchievementManager::completeAchievement 0x345255 (the original indexes
     // s_achievements unchecked; an ID outside the catalogue throws).
@@ -75,7 +76,7 @@ class RetailWorldScriptGame::SaveWorld final : public RetailWeaponSaveTarget {
         if (id < 0)
             throw std::out_of_range("AchievementManager::completeAchievement(" + std::to_string(id) +
                                     "): before s_achievements.");
-        w.o.achievements.state().complete(static_cast<std::size_t>(id));
+        w.o.world.achievements().state().complete(static_cast<std::size_t>(id));
     }
     // Block 12: PlayerTest::switchContext(context, false) 0x301a75.
     void switchContext(std::int32_t context) override { w.player().switchContext(context, false); }
@@ -85,8 +86,8 @@ class RetailWorldScriptGame::SaveWorld final : public RetailWeaponSaveTarget {
     void setActiveContextArmor(std::int32_t value) override { w.storeActiveContextArmor(value); }
     // The drain after the blocks: hasNewCompletedAchievements 0x34505d / popCompletedAchievement
     // 0x345c1d on s_completedAchievements (RetailAchievementState's queue).
-    bool hasNewCompletedAchievements() override { return w.o.achievements.state().hasNewCompletedAchievements(); }
-    void popCompletedAchievement() override { w.o.achievements.state().popCompletedAchievement(); }
+    bool hasNewCompletedAchievements() override { return w.o.world.achievements().state().hasNewCompletedAchievements(); }
+    void popCompletedAchievement() override { w.o.world.achievements().state().popCompletedAchievement(); }
 
   private:
     [[noreturn]] static void notScriptManager(const char *callee) {
@@ -237,7 +238,7 @@ bool RetailWorldScriptGame::flag(RetailSaveFlag value) { return flagWord(value);
 void RetailWorldScriptGame::lockAllWeapons() { weapons().lockAllWeapons(); }
 
 // AchievementManager::resetNumMissionStat 0x344ff1 (s_achievementManager; `this` is unread).
-void RetailWorldScriptGame::resetNumMissionStat() { o.achievements.state().resetNumMissionStat(); }
+void RetailWorldScriptGame::resetNumMissionStat() { o.world.achievements().state().resetNumMissionStat(); }
 
 // (PlayerTest::GetPlayer() +4) vt+0x8c: Character::setAnimation(const char*, int, bool, bool, bool)
 // 0x2f14f9 (PlayerTest's secondary vtable slot 0x8c, 0x4aaff8).

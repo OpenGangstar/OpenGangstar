@@ -12,7 +12,9 @@ ifs = ['RetailLevelObjectTargetHost', 'RetailLevelObjectHighlightHost', 'RetailV
        'RetailWeaponManagerHost', 'RetailExplosionHost', 'RetailRocketObjectHost', 'RetailSpawnPointHost',
        'RetailContactHost', 'RetailPlayerObjectHost', 'RetailControlHost', 'RetailMenuHost', 'RetailMediaBackend',
        # OG-191: the session builds the K02 boundary; its other-cluster callees are borrowed.
-       'RetailScriptGameWorld', 'RetailMissionHost', 'RetailWantedHost']
+       'RetailScriptGameWorld', 'RetailMissionHost', 'RetailWantedHost',
+       # OG-239: the session builds the K28 script game; its K14 PlayerTest::switchWeapon callees are borrowed.
+       'RetailPlayerWeaponHost']
 bases = {'RetailPlayerObjectHost': ['RetailPlayerHost']}
 by = {}
 for m in d['methods']:
