@@ -7798,7 +7798,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-245",
@@ -7820,7 +7820,7 @@
     },
     {
       "id": "OG-246",
-      "description": "Port the two animation track classes the CGameFactory pool scenes need so constructScene(true) can attach their animators: material colour tracks (properties 21..25; p_smoke_00, p_fire_00, p_explosion_00, p_sand_00/01, car_light_00/01) and CFloat particle-emitter tracks (properties 28..43; p_smoke, p_fire, p_explosion, p_sand, p_blood_00), including their bind targets (material, emitter) and value application; then enable the tail for CGameFactory (OG-235 gap) and the K08/K09 timeline rows (repairGlass/repairLight pools). OG-235 review: CGameFactory scenes built through 0x297ddc whose animations use only implemented classes (checkpoint_*, money, health_crate, armor_vest, badge, gun_*, gun_camera, blood_puddle, target_car/target_thug, cop_lights) also lack their animator today; enable the tail for all CGameFactory scenes, with the unported classes as an explicit blocker, and remove the explicit attachSceneAnimator in RetailWeaponHost::constructSecondary at the same time (else two animators).",
+      "description": "Port the two animation track classes the CGameFactory pool scenes need so constructScene(true) can attach their animators: material colour tracks (properties 21..25; p_smoke_00, p_fire_00, p_explosion_00, p_sand_00/01, car_light_00/01) and CFloat particle-emitter tracks (properties 28..43; p_smoke, p_fire, p_explosion, p_sand, p_blood_00), including their bind targets (material, emitter) and value application; then enable the tail for CGameFactory (OG-235 gap) and the K08/K09 timeline rows (repairGlass/repairLight pools). OG-235 review: CGameFactory scenes built through 0x297ddc whose animations use only implemented classes (checkpoint_*, money, health_crate, armor_vest, badge, gun_*, gun_camera, blood_puddle, target_car/target_thug, cop_lights) also lack their animator today; enable the tail for all CGameFactory scenes, with the unported classes as an explicit blocker, and remove the explicit attachSceneAnimator in RetailWeaponHost::constructSecondary at the same time (else two animators). OG-244: world load now stops at ISceneNode::getAnimators 0x272915 on ./gun_beretta.bdae (CGameFactory root without animator); this task is the world-load blocker.",
       "resources": [
         "port/retail_collada_animator.*",
         "port/city_assets.* (animation library reader)",
