@@ -18,21 +18,21 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-194 (K17)",
+      "assignment": "OG-194 review",
       "status": "IN_PROGRESS",
-      "baseline": "d1e833b"
+      "baseline": "e6fb606"
     },
     {
       "slot": 2,
-      "assignment": "OG-239 composition",
+      "assignment": "OG-239 review",
       "status": "IN_PROGRESS",
-      "baseline": "35a3c71"
+      "baseline": "e6fb606"
     },
     {
       "slot": 3,
-      "assignment": "OG-209 review",
+      "assignment": "OG-209 rev2 (K21)",
       "status": "IN_PROGRESS",
-      "baseline": "190634a"
+      "baseline": "e6fb606"
     },
     {
       "slot": 4,
@@ -6930,7 +6930,7 @@
       ],
       "blockers": [],
       "baseline": "d1e833b",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K17"
     },
     {
@@ -7185,7 +7185,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "NEEDS_REVISION",
       "cluster": "K21"
     },
     {
@@ -7603,13 +7603,13 @@
     },
     {
       "id": "OG-234",
-      "description": "RetailActorMaterial type setter modelling CColladaMeshSceneNode +0x155 dirty / +0x174 per-buffer pass cache (GS3DStuff::SetMaterialType 0x2dc0a5 -> ISceneNode::setMaterialType 0x2729b9 + notifyMaterialChanged 0x2a26c1); then delete RetailLock::types / materialType() and draw the lock billboard as type 14.",
+      "description": "RetailActorMaterial type setter modelling CColladaMeshSceneNode +0x155 dirty / +0x174 per-buffer pass cache (GS3DStuff::SetMaterialType 0x2dc0a5 -> ISceneNode::setMaterialType 0x2729b9 + notifyMaterialChanged 0x2a26c1); then delete RetailLock::types / materialType() and draw the lock billboard as type 14. Now also needed by OG-194 (RetailWorldNpcHost keeps NPC material types in its own map, so setMaterialType has no visual effect).",
       "resources": [
         "port/retail_actor_material.*",
         "port/retail_actor_scene_draw.*",
         "port/retail_lock.*"
       ],
-      "priority": 2,
+      "priority": 1,
       "complexity": "medium",
       "dependencies": [
         "OG-187"
@@ -7702,7 +7702,7 @@
       ],
       "blockers": [],
       "baseline": "35a3c71",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-240",
@@ -7750,6 +7750,39 @@
       "dependencies": [
         "OG-189",
         "OG-219"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-243",
+      "description": "NPC teardown terminate risk: ~RetailNpc calls host.removeAndDestroy(weapon) for weapons made by WeaponManager::createWeapon that are in no GOM list; the original 0x315f05 does objectList(+0x20)->vt+0x10. Determine whether the original adds created weapons to a GOM list (port missing AddGameObject) and fix so teardown after step 10 cannot throw inside a destructor.",
+      "resources": [
+        "port/retail_weapon_manager.*",
+        "port/retail_npc.*",
+        "port/retail_game_object_manager.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-194"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-244",
+      "description": "RetailActorGraph scene-under-scene edge so Character::showBloodPuddle 0x2f2cd9 can addChild the blood puddle (0x2f2d1c) when blood is enabled; currently throws.",
+      "resources": [
+        "port/retail_actor_graph*.*",
+        "port/world_host_npc.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-194"
       ],
       "blockers": [],
       "baseline": "pending",
