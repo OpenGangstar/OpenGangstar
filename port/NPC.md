@@ -307,3 +307,58 @@ World-load evidence: WORLD_LOAD.md, "OG-157".
     fixtures byte for byte.
   * Native-only checks: every grab rebinds to the grabbing NPC (6 grabs);
     every drop returns the binding; a grab with a scene present rejects.
+
+## OG-194: the production NPC / Character host (HOST_INVENTORY.md K17)
+
+`port/world_host_npc.h` / `.cpp`: `RetailWorldNpcHost` is the production `RetailNpcHost` and
+`RetailCharacterHost` (it derives from `RetailAiBoundNpcHost`, whose AI / combat bodies run over the
+K21 owners and the per-NPC `RetailAiNpcBinding` / `RetailNpcCombatBinding` the host owns). The
+session's owners are read per call through `RetailWorldNpcSession` (`RetailWorldSessionNpcView`
+over a `RetailWorldSession`); the other clusters are constructor parts (`RetailWorldNpcParts`: K21,
+K19, K20 `RetailNpcSeatPart`, K29 `RetailNpcScriptPart`, K12 `RetailNpcSoundPart`, K13
+`RetailWorldAchievements`). The file header maps every method to its body.
+
+Ported here (no previous native owner):
+  * `Character::updateAnimation` 0x2f3489 (`retailCharacterUpdateAnimation`): the binding's
+    `advance` with the pose evaluator of its `RetailActorAnimationHost`, then WakeUp / linear velocity,
+    +156 and the root's local (0, 0, 0). The byte +150 directional branch reads +56 / +60 (no native
+    owner) and is rejected by `advance`.
+  * `Character::initPhysic` 0x2f4465: `new PhysicAttributes(1, 0)` (`RetailWorldPlayerPhysics`, the
+    same class the Player's K04 part uses), the K20 `SetPhysicInfo` for a Character in a vehicle, then
+    `RetailActorPhysics::initializeLive` (category 2 for GetPlayer() + 4 == this, else 4).
+  * `GameObjectManager::despawn` 0x316579 (`retailGameObjectDespawn`), the body of
+    `GS3DStuff::forceDespawn(LevelObject*)` 0x2db721.
+  * `GS3DStuff::SetMaterialType` 0x2dc0a5: `RetailActorMaterial` has no type word, so the stored type
+    is kept by the host (`materialType`), as `RetailLock` keeps its billboard's (LOCK.md); the native
+    draw pass still reads the decoded type (queued with LOCK.md's).
+  * `Character::showBloodPuddle` 0x2f2cd9: blood off hides the shadow; blood on grabs and flags the
+    puddle, then `sceneNode->addChild(bloodPuddle)` (0x2f2d1c) throws: `RetailActorGraph` has no
+    nested scene edge.
+  * The LevelObject vt+0x58 `GetSpeed` slots (`retailLevelObjectGetSpeed`).
+
+`RetailNpc` gained `storeFlags4` (displayOnMinimap's +4 store) and `ownAnimationScene` (the pool-255
+Load tail's scene operations, read by updateAnimation for the pose evaluator).
+`RetailNpcPathHost` is `RetailNpc::PathHost` (retail_npc.cpp) over this host's `randomPosition`.
+
+Tests (`tests/world_host_npc.cpp`, `tests/world_host_npc_original.inc` from
+`port/build/og194/og194_oracle.py`, original ARM execution under unicorn): displayOnMinimap 0x33e975
+(32 cases), notifyTargeted 0x2fedad's EvNPC (12), the GetSpeed slots (8), initPhysic 0x2f4465 (4:
+body definition, circle, filter, user data), showBloodPuddle 0x2f2cd9 (4) and despawn 0x316579 (16;
+the 12 named / non-5-3 cases are replayed natively). With `--assets`, the world session runs with this
+host as its NPC / Character host: the step-5 load binds every pooled AnimationInfo through the
+production `animationScene` (31) and stops where the rig run stops (K21 AIManager, K22 spawn).
+
+Composition into `RetailWorldSession` (OG-239 owners; `world_session.*` is not edited by OG-194):
+  * `RetailWorldSessionOwners::characterHost` and `npcHost` stay; the application passes ONE
+    `RetailWorldNpcHost` for both, built before the session over
+    `RetailWorldSessionNpcView([&] { return session; }, &hud.minimap(), random)` (the CHudManager
+    MiniMap is `RetailHud::minimap()` since OG-239) and `RetailWorldNpcParts` (K21 AIManager over the
+    session's EventManager, `RetailAiEventManagerBinding(session.host().events())`; K19; K20; K29; K12;
+    K13). The K13 part is the session's `achievements()` once the session composes the host itself:
+    the session-internal form adds `RetailWorldNpcParts npcParts` (K21 / K19 / K20 / K29 / K12) to the
+    owners, builds `npcView` / `npcHost` before `canonicalCreators` (`[this] { return this; }`,
+    `&o.hud.minimap()`, `o.random`, K13 = `achievements()`), and replaces `o.characterHost` /
+    `o.npcHost` with it in `RetailNpcCreatorOwners` and the Player's `RetailCharacterWorld`; both must
+    outlive the loader (NPC D2 reaches the host).
+  * `tests/world_host_npc.cpp` uses the first form; its K13 part is a facade-owned
+    `RetailWorldAchievements` over the retail catalogue (the host exists before the session).

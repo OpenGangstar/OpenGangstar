@@ -215,6 +215,12 @@ class RetailNpc : public RetailCharacter {
     void setCleanTimer(std::int32_t v) { cleanTimer = v; }
     void setUnknown448(std::int32_t v) { unknown448 = v; }
     void setWaitState(std::int32_t duration, std::int32_t elapsed) { waitDuration = duration, waitElapsed = elapsed; }
+    // OG-194: the LevelObject +4 store of ScriptManager::displayOnMinimap 0x33e975 (bit 0x20 set
+    // or cleared on this NPC, RetailNpcHost::displayOnMinimap's producer).
+    void storeFlags4(std::uint32_t value) { setFlags(value); }
+    // OG-194: the scene operations of this NPC's own AnimationInfo (+164) bound by the pool-255
+    // Load tail (NULL for a pooled NPC, whose operations are grabbedAnimation()->scene).
+    RetailActorAnimationSceneHost *ownAnimationScene() const { return animationSceneHost.get(); }
 
     // ---- State.
     std::uint32_t flags356Value() const { return flags356; }

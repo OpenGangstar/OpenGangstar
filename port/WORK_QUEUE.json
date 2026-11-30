@@ -18,9 +18,9 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-194 rebase",
+      "assignment": "OG-217 (K30)",
       "status": "IN_PROGRESS",
-      "baseline": "5e7d775"
+      "baseline": "d39edf2"
     },
     {
       "slot": 2,
@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-193 rebase",
+      "assignment": "OG-193 review",
       "status": "IN_PROGRESS",
-      "baseline": "55b6800"
+      "baseline": "d39edf2"
     }
   ],
   "unavailable_worker": null,
@@ -6913,7 +6913,7 @@
       ],
       "blockers": [],
       "baseline": "190634a",
-      "status": "REBASING",
+      "status": "REVIEW",
       "cluster": "K08"
     },
     {
@@ -6929,9 +6929,11 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "d1e833b",
-      "status": "ACCEPTED_REBASING",
-      "cluster": "K17"
+      "baseline": "d39edf2",
+      "status": "DONE",
+      "cluster": "K17",
+      "evidence": "port/build/reviews/OG-194/ (tools/og194_oracle.py, review/, rebased/). RetailWorldNpcHost: 40 K17 methods; ported Character::updateAnimation 0x2f3489, initPhysic 0x2f4465, GameObjectManager::despawn 0x316579, GS3DStuff::SetMaterialType 0x2dc0a5, showBloodPuddle 0x2f2cd9, GetSpeed variants; oracle checks (displayOnMinimap 32, EvNPC 12, GetSpeed 8, initPhysic 4, despawn 12/16). Orchestrator adapted the assets test to the OG-209 RetailWorldAi owner at integration. 156/156 Release+Debug, smoke exit 0.",
+      "follow_ups": "OG-234 (material type map), OG-243 (list guards in ~RetailNpc), OG-244 (blood puddle scene edge), OG-245 (per-object view coherence, updateAnimation root-NULL return); not yet composed into RetailWorldSession (session-internal form in NPC.md)."
     },
     {
       "id": "OG-195",
@@ -7326,8 +7328,8 @@
         "OG-189"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "d39edf2",
+      "status": "IN_PROGRESS",
       "cluster": "K30"
     },
     {
