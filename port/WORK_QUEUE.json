@@ -18,15 +18,15 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-192 (K28)",
+      "assignment": "OG-192 rev2 (K28)",
       "status": "IN_PROGRESS",
-      "baseline": "362604e"
+      "baseline": "13f115a"
     },
     {
       "slot": 2,
-      "assignment": "OG-237",
+      "assignment": "OG-237 rev2",
       "status": "IN_PROGRESS",
-      "baseline": "6ddcc88"
+      "baseline": "13f115a"
     },
     {
       "slot": 3,
@@ -36,9 +36,9 @@
     },
     {
       "slot": 4,
-      "assignment": "OG-190 review",
+      "assignment": "OG-190 rev2 (K04)",
       "status": "IN_PROGRESS",
-      "baseline": "OG-201 commit"
+      "baseline": "13f115a"
     }
   ],
   "unavailable_worker": null,
@@ -6856,7 +6856,7 @@
       ],
       "blockers": [],
       "baseline": "dece44d",
-      "status": "REVIEW",
+      "status": "NEEDS_REVISION",
       "cluster": "K04"
     },
     {
@@ -6892,7 +6892,7 @@
       ],
       "blockers": [],
       "baseline": "362604e",
-      "status": "IN_PROGRESS",
+      "status": "NEEDS_REVISION",
       "cluster": "K28"
     },
     {
@@ -7657,7 +7657,23 @@
       ],
       "blockers": [],
       "baseline": "6ddcc88",
-      "status": "IN_PROGRESS"
+      "status": "NEEDS_REVISION"
+    },
+    {
+      "id": "OG-238",
+      "description": "Fog gaps: Explosion::loadExplosion 0x32f698 sets material flag 16 on p_explosion_00 (via s_explosion recursion) but the port draws vehicleEffects[2] unfogged; city_view preview surfaces (legacy vehicle, marker, payphone) are LevelObjects in the original (LevelObject::Load/grabSceneNode set 16) but draw unfogged; confirm p_smoke/p_fire pool scenes are unfogged in the original (findOrCreatePool sets no 16).",
+      "resources": [
+        "port/vulkan.cpp (vehicle effects)",
+        "port/city_view.* (preview surfaces)"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-237"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [
