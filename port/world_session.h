@@ -57,6 +57,9 @@
 //   K13  RetailAchievementState (bound to the loader's GSLoading::s_bGameLoaded word) and
 //        RetailWorldAchievements (the K04 Player host's and the K28 world's AchievementManager)
 //   K22  RetailWorldSpawnHost (OG-201)
+//   K27  RetailWorldKindsHost (OG-195) over the application's CameraManager / CHudManager MiniMap /
+//        MenuManager, the session's ScriptManager, Mission, WantedLevelManager, Player and K13 part (the
+//        canonical creators' RetailLevelObjectKindsHost)
 //   K28  RetailWorldScriptGame over RetailWorldSessionScriptGameOwners (the K02 boundary's script game)
 //   K30  RetailWorldMissionHost (OG-217) over the session's K11 HUD, ScriptManager, WantedLevelManager,
 //        Player and K13 state (the K02 boundary's missionHost)
@@ -64,7 +67,7 @@
 // OG-210: K14  RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost (every
 //        RetailWeaponHost / RetailWeaponManagerHost / RetailPlayerWeaponHost row; their K11 / K13 rows
 //        are the session's parts, K12 playSound is the borrowed RetailWorldWeaponSound)
-// The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
+// The facades whose other methods are unported (K08, K15, K17, K23, K25) forward the rows
 // of these parts to the accessors below. The facades, the unported dependencies of these parts
 // (K05 / K06 / K07 / K12 / K20 / K21 / K31 / K33 / K38 / K41 / K45, K04 Respawn) and the application
 // owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
@@ -92,6 +95,7 @@
 #include "world_host_ai.h"
 #include "world_host_boundary.h"
 #include "world_host_hud.h"
+#include "world_host_kinds.h"
 #include "world_host_mission.h"
 #include "world_host_player.h"
 #include "world_host_script_game.h"
@@ -221,7 +225,6 @@ struct RetailWorldSessionOwners {
     RetailCharacterHost &characterHost;         // K17 (its K13 part: achievements())
     RetailNpcHost &npcHost;                     // K17
     RetailWeaponReloadSound &reloadSound;       // Character::checkForWeaponReload's sound
-    RetailLevelObjectKindsHost &kindHost;       // K27
     RetailExplosionHost &explosionHost;         // K15 (its K03 Lock rows: lockExplosionTargets())
     RetailRocketObjectHost &rocketHost;         // K16
     RetailContactHost &contactHost;             // K23 (the ContactListener's game bindings)
@@ -257,6 +260,9 @@ struct RetailWorldSessionOwners {
     RetailWorldMissionDependencies mission;
     // K32 (OG-219): the session composes RetailWorldWantedHost; these are its tutorial owners.
     RetailWorldWantedTutorial &wantedTutorial;  // K38 / K42: setTutorialIds + GSBlockingTutorial
+    // K27 (OG-195): the session composes RetailWorldKindsHost (its setTutorialIds is wantedTutorial's, its
+    // Vehicle seat view spawnSeats); Shop::trigger's StateMachine pushState<GS*Menu> are these.
+    RetailWorldKindsMenus &kindsMenus;          // K42
 };
 
 class RetailWorldSession {
@@ -367,6 +373,8 @@ class RetailWorldSession {
     RetailWorldPlayerWeaponHost &playerWeaponHost() { return *playerWeaponHostPart; }
     // K30 (OG-217): Mission.cpp's callees, the K02 boundary's missionHost().
     RetailWorldMissionHost &missionHost() { return *missionHostObject; }
+    // K27 (OG-195): the Item / Checkpoint / Shop / Path callees, the host of every canonical kind object.
+    RetailWorldKindsHost &kindsHost() { return *kindsHostPart; }
 
   private:
     struct Frontier;
@@ -424,6 +432,10 @@ class RetailWorldSession {
     // OG-193: K08 (outlives the loader, whose manager's ~Vehicle reaches it; reads the session host,
     // the factories and the Player per call).
     std::unique_ptr<RetailWorldVehicleScene> vehicleScenePart;
+    // OG-195 (K27): built before the creators whose kind objects call it, released after the loader's manager
+    // (~Shop reaches its MiniMap). Its session rows resolve the session per call.
+    std::unique_ptr<RetailWorldKindsSessionBinding> kindsSessionPart;
+    std::unique_ptr<RetailWorldKindsHost> kindsHostPart;
     std::unique_ptr<RetailCanonicalGameObjectFactory> canonicalCreators; // (6)
     // ---- step 1
     // ---- steps 3, 4, 6: the city, its build and the terrain

@@ -490,29 +490,12 @@ struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
     }
 };
 
-// The rig's KindsHost load answers: the MiniMap (the application CHudManager's), WantedLevelManager::getInstance
-// (the session's) and the Item pool setup (recorded only, as the rig).
-struct RigKindsHost final : StrictLevelObjectKindsHost {
-    RetailWorldSession *session = nullptr;
-    RetailMiniMap *map = nullptr;
-    RetailMiniMap *minimap() override {
-        RIG("K27", "RetailLevelObjectKindsHost::minimap");
-        return map;
-    }
-    // K13
-    void recordShopCarRental(std::int32_t id) override {
-        bound(session, "RetailLevelObjectKindsHost").achievements().recordShopCarRental(id);
-    }
-    void recordShopWeapon(std::int32_t id) override {
-        bound(session, "RetailLevelObjectKindsHost").achievements().recordShopWeapon(id);
-    }
-    std::int32_t wantedLevel() override {
-        RIG("K27", "RetailLevelObjectKindsHost::wantedLevel");
-        return session->host().wantedInstance().level;
-    }
-    void setupItemSceneNode(RetailItem &, int, RetailActorScene &, int, void **) override {
-        RIG("K27", "RetailLevelObjectKindsHost::setupItemSceneNode");
-    }
+// OG-195 (K27): the session's RetailWorldKindsHost is production; Shop::trigger's StateMachine shop menus are
+// the application state machine's (K42), strict here.
+struct StrictKindsMenus final : RetailWorldKindsMenus {
+    void pushCarRentalMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRentalMenu"); }
+    void pushWeaponShopMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushWeaponShopMenu"); }
+    void pushCarRepairMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRepairMenu"); }
 };
 
 // OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
@@ -654,7 +637,7 @@ struct Application {
     ResourceFileSystem files;
     RigVehicleHost vehicle;
     StrictWeaponReloadSound reloadSound;
-    RigKindsHost kinds;
+    StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     StrictWeaponSound weaponSound; // K12
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
@@ -731,14 +714,13 @@ struct Application {
     }
     void bind(RetailWorldSession &s) {
         session = &s;
-        vehicle.session = kinds.session = explosion.session = &s;
-        kinds.map = &hud.minimap();
+        vehicle.session = explosion.session = &s;
     }
     RetailWorldSessionOwners owners() {
         return RetailWorldSessionOwners{files, 480, driverOptions, targetFrameRate, audio, camera, mainMenu,
                                         materialRenderers, applicationMaterialRenderer, menu, touch, hud, inCutscene,
                                         hudControls, randomizer, random, failure, vehicle, *npcHost, *npcHost,
-                                        reloadSound, kinds, explosion, rocket, contact, control,
+                                        reloadSound, explosion, rocket, contact, control,
                                         ai, spawnSeats, vehicleAttributes, weaponSound, vehicleSceneSound, vehicleSceneFiltering,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
@@ -747,7 +729,7 @@ struct Application {
                                         RetailWorldMissionDependencies{missionSound, missionSave, reward,
                                                                        missionReward, missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; }},
-                                        wantedTutorial};
+                                        wantedTutorial, kindsMenus};
     }
 };
 

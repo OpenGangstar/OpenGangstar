@@ -55,6 +55,10 @@ const AiOracleLine aiOracle[] = {
 const AiOracleLine missionOracle[] = {
 #include "world_host_mission_original.inc"
 };
+// OG-195: the original K27 callee rows (port/build/reviews/OG-195/og195_oracle.py).
+const AiOracleLine kindsOracle[] = {
+#include "world_host_kinds_original.inc"
+};
 void require(bool value, const std::string &message) {
     if (!value)
         throw std::runtime_error(message);
@@ -346,29 +350,12 @@ struct RigCharacterHost final : StrictCharacterHost {
     }
 };
 
-// The rig's KindsHost load answers: the MiniMap (the application CHudManager's), WantedLevelManager::getInstance
-// (the session's) and the Item pool setup (recorded only, as the rig).
-struct RigKindsHost final : StrictLevelObjectKindsHost {
-    RetailWorldSession *session = nullptr;
-    RetailMiniMap *map = nullptr;
-    RetailMiniMap *minimap() override {
-        RIG("K27", "RetailLevelObjectKindsHost::minimap");
-        return map;
-    }
-    // K13
-    void recordShopCarRental(std::int32_t id) override {
-        bound(session, "RetailLevelObjectKindsHost").achievements().recordShopCarRental(id);
-    }
-    void recordShopWeapon(std::int32_t id) override {
-        bound(session, "RetailLevelObjectKindsHost").achievements().recordShopWeapon(id);
-    }
-    std::int32_t wantedLevel() override {
-        RIG("K27", "RetailLevelObjectKindsHost::wantedLevel");
-        return session->host().wantedInstance().level;
-    }
-    void setupItemSceneNode(RetailItem &, int, RetailActorScene &, int, void **) override {
-        RIG("K27", "RetailLevelObjectKindsHost::setupItemSceneNode");
-    }
+// OG-195 (K27): the session's RetailWorldKindsHost is production; Shop::trigger's StateMachine shop menus are
+// the application state machine's (K42), strict here.
+struct StrictKindsMenus final : RetailWorldKindsMenus {
+    void pushCarRentalMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRentalMenu"); }
+    void pushWeaponShopMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushWeaponShopMenu"); }
+    void pushCarRepairMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRepairMenu"); }
 };
 
 // OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
@@ -545,7 +532,7 @@ struct Hosts {
     RigCharacterHost character;
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
-    RigKindsHost kinds;
+    StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     StrictWeaponSound weaponSound; // K12 (the K14 hosts are the session's, OG-210)
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
@@ -579,7 +566,7 @@ struct Hosts {
     StrictWantedTutorial wantedTutorial; // K32's K38 / K42 tutorial owners
     RigMenuHost menuHost;
     void bind(RetailWorldSession &session) {
-        vehicle.session = npc.session = character.session = kinds.session = explosion.session = &session;
+        vehicle.session = npc.session = character.session = explosion.session = &session;
     }
 };
 
@@ -678,7 +665,6 @@ struct Application {
                                         hosts.character,
                                         hosts.npc,
                                         hosts.reloadSound,
-                                        hosts.kinds,
                                         hosts.explosion,
                                         hosts.rocket,
                                         hosts.contact,
@@ -704,7 +690,8 @@ struct Application {
                                         RetailWorldMissionDependencies{hosts.missionSound, hosts.missionSave, reward,
                                                                        hosts.missionReward, hosts.missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; }},
-                                        hosts.wantedTutorial};
+                                        hosts.wantedTutorial,
+                                        hosts.kindsMenus};
     }
 };
 
@@ -718,7 +705,6 @@ void retail(const std::filesystem::path &directory) {
     auto *session = new RetailWorldSession(app->owners());
     auto &h = app->hosts;
     h.bind(*session);
-    h.kinds.map = &app->hud.minimap();
     app->session = session;
     h.npc.ai = &app->ai;
     std::int32_t updates = 0, lastCompleted = -1;
@@ -1178,6 +1164,111 @@ void retail(const std::filesystem::path &directory) {
         std::cout << "K30: inCinematic " << k30.inCinematic() << " (state " << cinematic << "), blockingCommandsSkipped "
                   << k30.blockingCommandsSkipped() << ", ambientSound " << k30.ambientSound() << " (context " << context
                   << ")\n";
+    }
+    // OG-195 (K27): the canonical creators' RetailLevelObjectKindsHost is the session's RetailWorldKindsHost; its
+    // rows over the loaded retail world against the original callee bodies (tests/world_host_kinds_original.inc).
+    {
+        auto &k27 = session->kindsHost();
+        const auto kindsRow = [](const char *section, const std::string &key) {
+            for (const auto &row : kindsOracle)
+                if (std::string(row.section) == section && std::string(row.line).rfind(key, 0) == 0)
+                    return std::string(row.line).substr(key.size());
+            throw std::runtime_error(std::string("no ") + section + " row " + key);
+        };
+        require(k27.minimap() == &app->hud.minimap() &&
+                    k27.wantedLevel() == static_cast<std::int32_t>(session->host().wantedInstance().level) &&
+                    k27.cameraPosition() == app->camera.node.position,
+                "K27: CHudManager +0x88, WantedLevelManager +8 and the CameraManager camera are the session's owners");
+        // Item::setupSceneNode (step 5): the glow pools of the host's Item::s_billboardFactory.
+        std::size_t glowPools = 0, glowNodes = 0;
+        for (std::size_t i = 0; i < session->pools().poolCount(); ++i) {
+            const auto &pool = session->pools().pool(i);
+            if (pool.name() != "./collectible_glow.bdae" && pool.name() != "./badge_glow.bdae")
+                continue;
+            require(pool.factory() == &k27.billboardFactory(), "K27: an Item glow pool of the host's CGameBillboardFactory");
+            ++glowPools;
+            glowNodes += pool.size();
+        }
+        require(glowPools > 0, "K27: Item::setupSceneNode created the retail glow pools");
+        // ScriptManager / Mission rows over the loaded Missions.gmap.
+        require(session->host().mission() && k27.missionFailureCount() == session->host().mission()->failureCount() &&
+                    k27.inCinematic() == session->host().inCinematic() && k27.tutorialsEnabled(),
+                "K27: ScriptManager::getMission / Mission::failureCount, isInCinematic and +0x4e");
+        // The Player rows over step 9's PlayerTest.
+        auto &player = *session->player();
+        for (const bool rich : {false, true}) {
+            const auto saved = player.weaponState().richAsCroesus;
+            player.weaponState().richAsCroesus = rich;
+            const auto value = k27.richAsCroesus();
+            player.weaponState().richAsCroesus = saved;
+            require(std::to_string(value ? 1 : 0) == kindsRow("isRichAsCroesus", "rich=" + std::to_string(rich ? 1 : 0) + " -> "),
+                    "K27 richAsCroesus: PlayerTest::isRichAsCroesus 0x300de5");
+        }
+        require(k27.playerCash() == player.weaponState().cash && k27.playerFlags() == player.flags240() &&
+                    k27.playerPosition() == player.getPosition(),
+                "K27: PlayerTest +0x1a4, +0xf0 and GetPosition of the session's Player");
+        // playerDriving / playerHasVehicle and the vehicle rows are PlayerTest::getVehicle 0x301231 on the session's
+        // Player (RetailPlayerObject::getVehicle): its first statement, ScriptManager::isInCinematic, is the K04 Player
+        // host's K07 script part, strict here, so each of these rows stops there (a dependency, not a K27 body).
+        require(kindsRow("getVehicle", "cinematic=0 visible=0 skipped=0 vehicle=0 -> ") == "null" && !player.hasVehicleName(),
+                "K27: the session's Player has no vehicle");
+        std::size_t k07 = 0;
+        for (const auto &read : {std::function<void()>([&] { k27.playerDriving(); }),
+                                 std::function<void()>([&] { k27.playerHasVehicle(); }),
+                                 std::function<void()>([&] { k27.vehiclePosition(); }),
+                                 std::function<void()>([&] { k27.vehicleHealth(); }),
+                                 std::function<void()>([&] { k27.vehicleMaxHealth(); }),
+                                 std::function<void()>([&] { k27.vehicleRepairPrice(); })}) {
+            try {
+                read();
+            } catch (const RetailOtherClusterReached &reached) {
+                k07 += reached.clusterId == "K07" && reached.method == "RetailPlayerScriptPart::isInCinematic";
+            }
+        }
+        require(k07 == 6, "K27 PlayerTest::getVehicle rows: the K04 Player host's K07 isInCinematic dependency");
+        // The retail Shops: PlayerTest::setClosestShop 0x301091 / +0x140 (rows "setClosestShop ...").
+        std::vector<RetailShopObject *> shops;
+        std::map<std::int32_t, std::size_t> shopKinds;
+        for (std::int32_t list = 0; list < 3; ++list)
+            for (auto *entry = manager.lists().first(list); entry; entry = entry->next())
+                if (auto *shop = dynamic_cast<RetailShopObject *>(entry)) {
+                    shops.push_back(shop);
+                    ++shopKinds[shop->metatype()];
+                }
+        require(shops.size() >= 2 && player.closestShop == nullptr, "K27: the retail Shops, no closest Shop at load");
+        auto &a = *shops[0], &b = *shops[1];
+        k27.setClosestShop(a);
+        require(kindsRow("setClosestShop current=- shop=A", "= closest ") == "A" && player.closestShop == k27.playerShop(a) &&
+                    k27.playerClosestShopIs(a) && !k27.playerClosestShopIs(b),
+                "K27 setClosestShop: PlayerTest +0x140 holds the Shop");
+        k27.setClosestShop(a);
+        require(kindsRow("setClosestShop current=A shop=A", "= closest ") == "A" && k27.playerClosestShopIs(a),
+                "K27 setClosestShop of the same Shop");
+        // current=A shop=B: A's Shop::trigger(false) (its +0x68 cleared), then B.
+        k27.setClosestShop(b);
+        require(kindsRow("setClosestShop current=A shop=B", "trigger ") == "A 0" && !a.triggered() &&
+                    k27.playerClosestShopIs(b) && !k27.playerClosestShopIs(a) && player.closestShop->radius() == b.radius() &&
+                    player.closestShop->position() == b.getPosition(),
+                "K27 setClosestShop: the previous Shop's trigger(false), the Player's view of the new Shop");
+        player.closestShop = nullptr;
+        // Checkpoint::show of a retail Shop grabs its CGameFactory pool scene; Checkpoint::grabSceneNode's animator
+        // tail then refuses the scene's empty animator list (OG-246: constructScene(true)'s tail not run yet).
+        std::string showStop;
+        auto &shown = *shops.back();
+        try {
+            shown.show();
+        } catch (const std::logic_error &e) {
+            showStop = e.what();
+        }
+        require(showStop.find("OG-246") != std::string::npos && showStop.find("0x2f7646") != std::string::npos,
+                "K27 loopCheckpointAnimation: a retail Shop's CGameFactory scene is refused until OG-246");
+        std::cout << "K27: Checkpoint::show of a retail Shop (metatype " << shown.metatype() << ") stops: " << showStop
+                  << '\n';
+        std::cout << "K27: " << glowPools << " Item glow pools (" << glowNodes << " billboards), " << shops.size()
+                  << " Shops (";
+        for (const auto &[metatype, count] : shopKinds)
+            std::cout << "metatype " << metatype << " x" << count << ' ';
+        std::cout << "), failureCount " << k27.missionFailureCount() << ", wanted " << k27.wantedLevel() << '\n';
     }
     // OG-209: GameObjectManager::spawnNPCInVehicle 0x316331 end to end over the retail metatype
     // catalogue: spawnNPC(48, -1, -1) = SpawnGameObject(48) through the session's creators, vt+0x18

@@ -278,6 +278,9 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     RetailPlayerObject *scriptPlayer() const { return scriptPlayerTest; } // ScriptManager::s_playerTest
     const std::optional<RetailRace> &race() const { return raceObject; }
     const RetailMission *mission() const { return missionObject.get(); }
+    // OG-195: ScriptManager::getMission 0x33d08d (+0x3c) for the callers that run Mission code on it
+    // (ScriptManager::message 0x33e8c1).
+    RetailMission *mission() { return missionObject.get(); }
     const RetailMissionTextState &missionText() const { return text; }
     const RetailScriptExecution *scripts() const { return scriptExecution.get(); }
     std::int32_t scriptUnknown92() const { return unknown92; } // ScriptManager +0x5c

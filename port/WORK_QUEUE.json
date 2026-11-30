@@ -6951,8 +6951,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K27"
+      "status": "DONE",
+      "cluster": "K27",
+      "integration_note": "Integrated: 165/165 Release+Debug, smoke 0. animatorTailPending binding (world_host_kinds.h:62-65,:115-116,:132; .cpp:39-42,:120-123,:230-233; tests) must be deleted when OG-246 lands. Follow-ups: ShopView could use RetailObjectViews (OG-245); vehicle rows not run end to end (K07 isInCinematic strict); shop menu pushes K42 dependency (OG-151)."
     },
     {
       "id": "OG-196",

@@ -167,12 +167,12 @@ struct RigCharacterHost final : StrictCharacterHost {
     bool inCinematic() override { return session->host().inCinematic(); }
 };
 
-struct RigKindsHost final : StrictLevelObjectKindsHost {
-    RetailWorldSession *session = nullptr;
-    RetailMiniMap *map = nullptr;
-    RetailMiniMap *minimap() override { return map; }
-    std::int32_t wantedLevel() override { return session->host().wantedInstance().level; }
-    void setupItemSceneNode(RetailItem &, int, RetailActorScene &, int, void **) override {}
+// OG-195 (K27): the session's RetailWorldKindsHost is production; Shop::trigger's StateMachine shop menus are
+// the application state machine's (K42), strict here.
+struct StrictKindsMenus final : RetailWorldKindsMenus {
+    void pushCarRentalMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRentalMenu"); }
+    void pushWeaponShopMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushWeaponShopMenu"); }
+    void pushCarRepairMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRepairMenu"); }
 };
 
 // OG-210: the K14 hosts (Weapon.cpp / WeaponManager.cpp's callees) are the session's production
@@ -296,7 +296,7 @@ struct Hosts {
     RigCharacterHost character;
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
-    RigKindsHost kinds;
+    StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     StrictWeaponSound weaponSound; // K12
     StrictExplosionHost explosion;
     StrictRocketObjectHost rocket;
@@ -408,7 +408,6 @@ struct Application {
                                         hosts.character,
                                         hosts.npc,
                                         hosts.reloadSound,
-                                        hosts.kinds,
                                         hosts.explosion,
                                         hosts.rocket,
                                         hosts.contact,
@@ -432,7 +431,8 @@ struct Application {
                                         RetailWorldMissionDependencies{hosts.missionSound, hosts.missionSave, reward,
                                                                        hosts.missionReward, hosts.missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; }},
-                                        hosts.wantedTutorial};
+                                        hosts.wantedTutorial,
+                                        hosts.kindsMenus};
     }
 };
 
@@ -570,8 +570,7 @@ void retail(const std::filesystem::path &directory) {
     auto *app = new Application(directory);
     auto *session = new RetailWorldSession(app->owners());
     auto &h = app->hosts;
-    h.vehicle.session = h.npc.session = h.character.session = h.kinds.session = session;
-    h.kinds.map = &app->hud.minimap();
+    h.vehicle.session = h.npc.session = h.character.session = session;
     std::string stop;
     try {
         for (std::int32_t updates = 0; updates < 40 && !session->update(); ++updates)

@@ -413,10 +413,18 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     weaponHostPart = std::make_unique<RetailWorldWeaponHost>(weaponOwners);
     weaponManagerHostPart = std::make_unique<RetailWorldWeaponManagerHost>(weaponOwners);
     playerWeaponHostPart = std::make_unique<RetailWorldPlayerWeaponHost>(weaponOwners);
+    // OG-195 (K27): the kind objects' callees over the application's CameraManager, CHudManager MiniMap,
+    // MenuManager and tutorial owner, and (per call) the session's ScriptManager / Mission / WantedLevelManager /
+    // Player / K13 part; Item::s_billboardFactory over the DefaultFactory animator database.
+    kindsSessionPart =
+        std::make_unique<RetailWorldKindsSessionBinding>([this]() -> RetailWorldSession & { return *this; });
+    kindsHostPart = std::make_unique<RetailWorldKindsHost>(RetailWorldKindsOwners{
+        *kindsSessionPart, o.files, *animators, levelTables, *scenePools, o.camera, o.hud.minimap(), o.menu, o.wantedTutorial, o.spawnSeats,
+        o.kindsMenus});
     canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
         physicsWorld.world(), o.vehicleHost, *cCarFactory, *cGameFactory,
         RetailNpcCreatorOwners{character, o.characterHost, o.random, weaponAmmo, o.reloadSound, npc, o.npcHost}, kinds,
-        o.kindHost, *weaponHostPart, explosion, o.explosionHost, o.rocketHost, &materialTypeTable});
+        *kindsHostPart, *weaponHostPart, explosion, o.explosionHost, o.rocketHost, &materialTypeTable});
     // Lock::s_lock: the one RetailLockInstance of this world (its Lock is NULL until the first
     // getInstance 0x2fd1cd), shared by every Lock consumer (lock()).
     lockInstance = std::make_unique<RetailLockInstance>(RetailLockWorld{o.files, *animators, actorGraph, deviceTimer, levelTables});

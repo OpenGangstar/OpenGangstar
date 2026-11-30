@@ -1455,6 +1455,28 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-195 (cluster K27, HOST_INVENTORY.md): the production RetailLevelObjectKindsHost (RetailWorldKindsHost, the
+# Item / Checkpoint / Shop / Path callees over the application CameraManager / CHudManager MiniMap /
+# MenuManager, the session's ScriptManager, Mission, WantedLevelManager, Player and K13 part, and the K20 /
+# K38 / K42 dependencies; world_host_kinds.h). world_host_kinds replays the original callee bodies
+# (tests/world_host_kinds_original.inc, port/build/reviews/OG-195/og195_oracle.py) through it;
+# world_host_kinds_assets runs it over the retail Item / Checkpoint / Shop models (LEVEL_OBJECT.md "OG-195").
+target_sources(opengangstar_session PRIVATE world_host_kinds.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_kinds.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_kinds_test tests/world_host_kinds.cpp)
+    target_link_libraries(world_host_kinds_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_kinds_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_kinds COMMAND world_host_kinds_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_kinds_assets COMMAND world_host_kinds_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-190 (HOST_INVENTORY.md K04): the production Player host (world_host_player.h): RetailWorldPlayerHost,
 # the RetailPlayerObjectHost facade, and RetailWorldPlayerContext, the K04 bodies of PlayerTest(b2World*)
 # and PlayerTest::switchContext 0x301a75 over their native owners (RetailSessionHost, so the session

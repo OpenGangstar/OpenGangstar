@@ -458,6 +458,81 @@ default.
   the real GetRight / GetFront run on all 3,025 Transformation-derived
   objects; both are compared bit for bit (WORLD_LOAD.md, "OG-156").
 
+### OG-195: the production kinds host (K27)
+
+`RetailWorldKindsHost` (world_host_kinds.h) is the production `RetailLevelObjectKindsHost`. The world
+session composes one (`RetailWorldSession::kindsHost`) and hands it to the canonical creators, so every
+Item / Checkpoint / Shop / Path / Transformation / SceneCamera the world load creates calls it. The
+session no longer borrows a K27 facade: `RetailWorldSessionOwners::kindHost` is gone, `kindsMenus` (K42) is
+new. The method table, with addresses, is the header comment; the facts the bodies rest on:
+
+* **Executed (og195_oracle.py, unicorn over the original).** The oracle rows are
+  tests/world_host_kinds_original.inc, 159 rows.
+  * `Checkpoint::grabSceneNode` 0x2f763d. With an animator, only the first one is touched:
+    * `ISceneNodeAnimator::setAnimationClip` 0x288219 is timeline +8 vt+0x10, `CTimelineController::setClip(0)`;
+    * then `getTimelineCtrl` 0x288289 (+8) vt+0x40 `setLoop(1)`;
+    * neither checks +8, and an empty list makes no call.
+  * `Item::animate` 0x2fcb9d checks the list size and the controller, then runs `setLoop(loop)` and
+    `jumpTo(controller +0x10)`, the clip start.
+  * `Item::grabSceneNode` 0x2fcc2c..0x2fcca4: the billboard's `setScale(glow getScale)`, then
+    `setPosition(root getPosition + glow getPosition)` (float adds, local positions), then
+    `updateAbsolutePosition(0)`.
+  * `Item::show` 0x2fc56d calls the billboard's `ISceneNode::setVisible(1)`: the
+    CustomBillboardSceneNode secondary vtable slot 0x50 is the plain 0x27305d.
+  * `PlayerTest::setClosestShop` 0x301091 runs the previous Shop's `trigger(false)` only when it is
+    non-NULL and different.
+  * Single loads and stores:
+    * `isRichAsCroesus` 0x300de5: the +0x1a0 byte.
+    * `MenuManager::setTutorialIds` 0x2e3e8d / `setRepairCost` 0x2e3eb5: +0x48 / +0x4c / +0x50.
+    * `getDepth` 0x2e465d: +0xbc ->+0xe4.
+    * `ScriptManager::getMission` 0x33d08d (+0x3c) and `Mission::failureCount` 0x335ca5 (+0xec).
+  * `ScriptManager::message` 0x33e8c1 calls `Mission::message` only with a Mission.
+  * `PlayerTest::getVehicle` 0x301231 returns NULL in a cinematic unless the +0x178 byte is set or the
+    blocking commands are skipped.
+  * `Vehicle::getMaxHealth` 0x307b61 / `getHealth` 0x307b69 read +0x394 / +0x398.
+  * `Shop::Update` (metatype 32) and `Shop::trigger` over those real bodies: 10 cases (trigger, the full
+    health and poor messages, rich as Croesus, the range, the 0x400 flag, no vehicle, a cinematic).
+* **Read from the disassembly.**
+  * PlayerTest +4 vt+0xbc (the Character part's vtable inside PlayerTest's group) is the non-virtual
+    thunk 0x30121c to `PlayerTest::getVehicle`. So `playerDriving` and `playerHasVehicle` are the
+    same body.
+  * PlayerTest +0xf0 is Character +0xec, `RetailCharacter::flags240`.
+  * `Vehicle::Load` stores Car +0x80 at +0x398 (health), Car +0x9c at +0x394 (max health) and Car +0x5c
+    at +0xc0 (repair price) (0x31005e, 0x310092, 0x31009c): `RetailVehicle::Tuning`.
+* **Native owners.** No state is copied.
+  * The application's: the CameraManager camera node, the CHudManager MiniMap, the MenuManager
+    (`getDepth` added to `RetailMenuManager`: the MenuFX depth its host answers) and the tutorial owner
+    (`RetailWorldWantedTutorial`, the one K32 uses).
+  * The session's: the ScriptManager (`RetailSessionHost::mission()` gained a non-const overload for
+    `Mission::message`), the WantedLevelManager, K13 `RetailWorldAchievements`, K30 mission host,
+    `GS3DStuff::playerTest`, scene pools and tables.
+  * PlayerTest +0x140 holds the host's `RetailPlayerShop` view of the Shop. A view outlives its Shop
+    and refuses once the Shop is gone (the original reads the freed Shop).
+  * `Item::s_billboardFactory` is the host's `RetailGameBillboardFactory`.
+* **Dependencies (no defaults).**
+  * K20 `RetailSpawnSeatVehicles`: the Vehicle of the Player's seat.
+  * K38 / K42: `setTutorialIds`.
+  * K42 `RetailWorldKindsMenus`: `StateMachine::pushState<GSCarRentalMenu>` 0x305d35,
+    `<GSWeaponShopMenu>` 0x305cd9 and `<GSCarRepairMenu>` 0x305cf9.
+  * The Player rows run on `RetailPlayerObject`. Its `getVehicle` reaches the K04 Player host's K07
+    `isInCinematic` part (strict in the session test).
+* **OG-246 blocker.** A CGameFactory construction does not run the `constructScene(true)` animator tail
+  yet. For such a scene (`RetailColladaSceneFactory::owner`), `loopCheckpointAnimation` and
+  `animateItem` refuse the empty animator list, naming 0x2f7646 / 0x2fcbac. They do not take the
+  original's empty-list branch. In the loaded retail world every Checkpoint / Shop `show` stops there.
+  A scene from another factory follows the original.
+* **Verification.**
+  * world_host_kinds checks the oracle rows over synthetic scenes, the menu manager, a RetailMission,
+    the refusals and the dependencies.
+  * world_host_kinds_assets runs the 11 retail Item glow models through `setupItemSceneNode` (the
+    host's billboard pools), `placeItemBillboard` and `showItemBillboard`. It runs every retail
+    checkpoint / shop model through `loopCheckpointAnimation` over its DefaultFactory animator, and
+    checks that their CGameFactory constructions are refused.
+  * retail_world_session_assets checks the session rows: MiniMap, WantedLevelManager, camera, the two
+    glow pools, Mission, and the Player rows against the oracle. It runs `setClosestShop` and
+    `playerClosestShopIs` over the 11 retail Shops, and checks the K07 stop of `getVehicle` and the
+    OG-246 stop of a retail Shop's `show`.
+
 
 ## Remaining boundaries
 
