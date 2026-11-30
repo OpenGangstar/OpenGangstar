@@ -11,6 +11,12 @@ layout(location = 2) out vec4 tint;
 layout(location = 3) out vec3 worldNormal;
 layout(location = 4) out vec2 auxiliaryUv;
 layout(location = 5) out vec2 reflectionUv;
+// OG-237: the GL ES 1.1 linear fog factor (section 3.8), evaluated per vertex as the original's
+// GL_FOG_HINT GL_FASTEST permits (CCommonGLDriver::setFog 0x2c54d1, port/FOG.md). The start and
+// end are the GL state retailWorldLoadGlFog computes, passed as specialization constants.
+layout(location = 6) out float fogFactor;
+layout(constant_id = 0) const float fogStart = 0.0;
+layout(constant_id = 1) const float fogEnd = 1.0;
 layout(push_constant) uniform Camera {
     vec4 x;
     vec4 y;
@@ -25,6 +31,9 @@ void main()
     vec4 world = vec4(position, 1.0);
     gl_Position = vec4(dot(camera.x, world), dot(camera.y, world), dot(camera.z, world), dot(camera.w, world));
     worldPosition = position;
+    // The camera's w row is the unit view axis with -dot(eye, axis) (cityCameraMatrix), so w is
+    // the eye-space depth |z_e|, the distance GL ES fog uses without range fog.
+    fogFactor = clamp((fogEnd - abs(gl_Position.w)) / (fogEnd - fogStart), 0.0, 1.0);
     uv = texCoord;
     tint = vertexColor;
     worldNormal = vertexNormal;

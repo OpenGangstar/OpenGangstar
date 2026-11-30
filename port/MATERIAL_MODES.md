@@ -59,8 +59,9 @@ mesh buffers. The audit still fails on the same 111 missing texture paths and
 two district bindings to missing light_parking.tga; all 98 supplied images decode.
 This is not full visual parity. The subsequent OG-027 update implements the
 texture-stage slice for modes3/12/17 described in REMAINING_MATERIALS.md. Custom
-GL_DECAL selection, full primary lighting, fog, animated materials, arbitrary
+GL_DECAL selection, full primary lighting, animated materials, arbitrary
 option changes and complete node transforms remain unimplemented or unverified.
+OG-237 implements the fog (FOG.md).
 
 ## Native texture-stage update: OG-027
 

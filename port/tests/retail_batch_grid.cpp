@@ -455,12 +455,13 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
     require(construction == originalConstructionFixture, "original-execution batch construction fixture");
     // OG-144: sWindowWidth > 800 heapsorts drawAll's lists. The original compile traversal
     // with ITexture objects placed at the native texture ids (og144_compile.py, OG144_TEXIDS)
-    // produced this stream; its batch construction digest is fixed here.
+    // produced this stream; its batch construction digest is fixed here. OG-237 reran the control
+    // with loadCityPart's SetMaterialFlag 2/4/16 executed (port/build/reviews/OG-237/oracle).
     if (width == 480) {
         const auto sorted = retailBatchCityStream(city, world, 854);
         RetailBatchGrid sortedGrid(sorted.draws);
         require(sorted.draws.size() == 1354 && sortedGrid.batches().size() == 110 &&
-                    sortedGrid.opaqueBatchCount() == 81 && constructionDigest(sortedGrid) == 0x32c184729e353000ull,
+                    sortedGrid.opaqueBatchCount() == 81 && constructionDigest(sortedGrid) == 0xaeabec9bc7a07470ull,
                 "sorted (sWindowWidth 854) compile stream");
         std::cout << "Sorted compile (sWindowWidth 854): " << sortedGrid.batches().size() << " batches ("
                   << sortedGrid.opaqueBatchCount() << " opaque)\n";

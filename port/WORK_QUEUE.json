@@ -24,9 +24,9 @@
     },
     {
       "slot": 2,
-      "assignment": "OG-237 re-review",
+      "assignment": "OG-239 composition",
       "status": "IN_PROGRESS",
-      "baseline": "d1e833b"
+      "baseline": "35a3c71"
     },
     {
       "slot": 3,
@@ -7662,8 +7662,10 @@
         "OG-191"
       ],
       "blockers": [],
-      "baseline": "6ddcc88",
-      "status": "REVIEW"
+      "baseline": "35a3c71",
+      "status": "DONE",
+      "evidence": "port/build/reviews/OG-237/ (elf/, oracle/, logs/compare/*.png, review/rev2/). Vulkan linear fog from the single RetailVideoDriverFog (setFog 0x2c54d1: 5000..28000, GL colour (0.627,0.855,1,1), FASTEST -> per-vertex); per-material GL_FOG from flags40 0x10 (setBasicRenderStates 0x2c6661); loadCityPart flags 2/4/16 applied in retailBatchCityStream, verified against original execution (1,354 draws, every SMaterial word); sky, sun glow and 2D unfogged. Draw-list digest unchanged; 152/152 Release+Debug, smoke exit 0 (pixel checks 48->52).",
+      "follow_ups": "OG-238 explosion and city_view preview fog; smoke/fire pool scenes unconfirmed."
     },
     {
       "id": "OG-238",
@@ -7680,6 +7682,25 @@
       "blockers": [],
       "baseline": "pending",
       "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-239",
+      "description": "Compose finished host parts (K28 OG-192, K09 OG-197, K13/K11 single instances + OG-190 HUD adapter, K03 targets over the session Lock) into RetailWorldSession and update the strict rig.",
+      "resources": [
+        "port/world_session.*",
+        "port/tests/world_session.cpp",
+        "port/tests/world_session_strict_hosts.h",
+        "port/tools/gen_world_session_strict_hosts.py"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-192",
+        "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "35a3c71",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

@@ -32,7 +32,9 @@ mission playthroughs for discovery or verification.
   CTests, retail fixture, opening and six checkpoint smokes passed.
   OG-027 also implements texture stages for modes 3/12/17, indexed sampler/image
   bindings, static texture matrices, raw-normal reflection texgen and persistent
-  stage alpha state. Lighting/fog, custom GL_DECAL selection, animated materials
+  stage alpha state. OG-237 adds the original GL ES linear fog (FOG.md): the
+  step-12 setFog state, per-material GL_FOG (flags40 0x10) and per-vertex fog in
+  the city pipeline. Lighting, custom GL_DECAL selection, animated materials
   and complete child transforms remain open; see REMAINING_MATERIALS.md.
   Exact-distance native material ordering deliberately avoids original
   pointer hashes and non-strict signed wrapped comparison. See MATERIAL_MODES.md.

@@ -5,7 +5,12 @@ layout(location = 2) in vec4 tint;
 layout(location = 3) in vec3 worldNormal;
 layout(location = 4) in vec2 auxiliaryUv;
 layout(location = 5) in vec2 reflectionUv;
+layout(location = 6) in float fogFactor;
 layout(location = 0) out vec4 color;
+// OG-237: GL_FOG_COLOR as CCommonGLDriver::setFog 0x2c54d1 sends it (retailWorldLoadGlFog).
+layout(constant_id = 2) const float fogRed = 0.0;
+layout(constant_id = 3) const float fogGreen = 0.0;
+layout(constant_id = 4) const float fogBlue = 0.0;
 layout(set = 0, binding = 0) uniform sampler2D diffuseTexture;
 layout(set = 0, binding = 1) uniform sampler2D secondTexture;
 layout(set = 0, binding = 2) uniform TextureMatrices {
@@ -55,7 +60,7 @@ vec4 combineMaterial(vec4 diffuse, vec4 primary)
     return vec4(clamp(result.rgb + second.rgb, 0.0, 1.0), combinedAlpha);
 }
 
-void main()
+void shade()
 {
     vec3 coordinates = vec3(uv, 1.0);
     vec2 firstUv = vec2(dot(textureMatrices.firstU.xyz, coordinates), dot(textureMatrices.firstV.xyz, coordinates));
@@ -84,4 +89,14 @@ void main()
     // The retail alpha-reference material binds stage zero and uses its texture alpha.
     if (material.tintAndCutoff.a > 0.0 && diffuse.a <= material.tintAndCutoff.a) discard;
     color = combineMaterial(diffuse, vec4(material.tintAndCutoff.rgb * tint.rgb * material.brightness, primaryAlpha));
+}
+
+void main()
+{
+    shade();
+    // OG-237: stageState 64 is GL_FOG, which setBasicRenderStates 0x2c6661 enables from the
+    // material's flags40 bit 0x10. GL ES 1.1 section 3.8 blends the clamped texture-environment
+    // color: C' = f * C + (1 - f) * Cf for RGB; fog leaves alpha unchanged.
+    if ((material.stageState & 64u) != 0u)
+        color.rgb = mix(vec3(fogRed, fogGreen, fogBlue), clamp(color.rgb, 0.0, 1.0), fogFactor);
 }

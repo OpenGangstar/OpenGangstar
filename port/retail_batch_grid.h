@@ -19,6 +19,8 @@
 // BATCH_GRID.md documents the evidence, the original-execution comparison and the
 // boundary between the ported code and the compile draw stream the host supplies.
 
+#include "retail_material.h"
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -302,6 +304,14 @@ struct RetailBatchCityStream {
         std::uint32_t textureIdentityOrder = 0;      // sorted compile: texture ids stand in for ITexture*
     } assumptions;
 };
+// OG-237: GS3DStuff::loadCityPart 0x2df1f5 ends each city part, after AddXRef, with
+// GS3DStuff::SetMaterialFlag(node, 2, true), (4, true), (16, true) (0x2df262..0x2df27c);
+// SetMaterialFlag 0x2dc0ed recurses into every child, so every material of the part (district
+// meshes, AddXRef libraries, billboard meshes) receives the three SMaterial::setFlag calls, in
+// that order. Flag 16 is GL_FOG (FOG.md). retailBatchCityStream applies it to each compile draw's
+// material; the billboard mesh surfaces CityStaticBatches resolves take it from here too.
+void retailLoadCityPartMaterialFlags(RetailMaterialState&);
+
 // windowWidth is sWindowWidth at load step 4 (the GL surface width).
 RetailBatchCityStream retailBatchCityStream(const CityAssets&, const RetailVisibilityWorld&,
                                             std::int32_t windowWidth = 480);

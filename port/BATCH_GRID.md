@@ -255,7 +255,7 @@ OG-138's stream had 2,468 draws. The differences:
 `port/build/reviews/OG-144/og137_oracle.py` then reran the full OG-137 comparison on the new
 stream: 715 batches, 1,354 segments, 256 cells and 38 cameras, with 0 mismatches.
 `tests/retail_batch_grid_fixtures.inc` holds the regenerated construction digest
-(0x50b4abcaf69d36dc) and the 38 frame digests. The opening camera digest is now
+(0x50b4abcaf69d36dc; OG-237 changed it, see "loadCityPart material flags") and the 38 frame digests. The opening camera digest is now
 0x51cf5fe1673f877f: 1 registration, 16 batch draws, 3,132 indices.
 
 | | OG-138 | OG-144 |
@@ -332,9 +332,35 @@ The sorted compile depends on ITexture addresses: the hash bits come from the te
 pointer and operator< compares pointers. OG-144 checked the port in a control run, with the
 oracle's texture objects placed at the native texture ids. At sWindowWidth 854 the
 original stream equals the native one (1,354 draws, order and SMaterial words). CTest
-fixes that stream's construction digest, 0x32c184729e353000: 110 batches, 81 opaque. On a
+fixes that stream's construction digest, 0x32c184729e353000 (OG-237: 0xaeabec9bc7a07470): 110 batches, 81 opaque. On a
 device the order also follows the real texture allocation addresses, which the port cannot
 reproduce. `assumptions.textureIdentityOrder` counts this.
+
+## loadCityPart material flags (OG-237)
+
+`GS3DStuff::loadCityPart` 0x2df1f5 ends each part, after AddXRef, with
+`GS3DStuff::SetMaterialFlag(node, 2, true)`, `(4, true)` and `(16, true)` (0x2df262..0x2df27c);
+SetMaterialFlag 0x2dc0ed recurses into every child. This is load step 3, before compileBatch.
+`retailLoadCityPartMaterialFlags` (`retail_batch_grid.h`) applies the three `setFlag` calls, and
+`retailBatchCityStream` runs it on every compile draw's material. Flag 16 is GL_FOG (FOG.md);
+flags 2 and 4 change none of the decoded materials.
+
+`port/build/reviews/OG-237/oracle` copies the OG-144 oracle and executes SetMaterialFlag 0x2dc0ed
+(2, 4, 16) over the city parts after the SetMaterialTypeCondition calls:
+
+| Run | Result |
+| --- | --- |
+| og144_compile.py, 480 | 1,354 draws, same order; SMaterial words at setMaterial all equal |
+| same, `OG237_NOFLAGS=1` (negative control) | flags40 differs on 1,354 draws, dirty on 950 |
+| og137_oracle.py, 480 | 715 batches, 1,354 segments, 256 cells, 39 cameras: 0 mismatches |
+| og144_compile.py, 854 with `OG144_TEXIDS` | 1,354 draws, same order; SMaterial words all equal |
+| og137_oracle.py, 854 | 110 batches, 1,354 segments, 256 cells, 39 cameras: 0 mismatches |
+
+The batches (715, 701 opaque; sorted 110, 81 opaque), the segments and every frame digest,
+including the opening draw list 0x51cf5fe1673f877f, are unchanged: the flag is set on every
+compiled material, so the equality relation is the same, and frame digests hold no material
+words. The construction digests change with the material words: 0xc477dc28dae76ffd (was
+0x50b4abcaf69d36dc) and, sorted, 0xaeabec9bc7a07470 (was 0x32c184729e353000).
 
 ## Unsupported (throws instead of approximating)
 

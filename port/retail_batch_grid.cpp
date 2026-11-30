@@ -1043,6 +1043,13 @@ static CityMaterialMode placedCityMaterialType(const CityMaterial& material) {
     return material.mode;
 }
 
+void retailLoadCityPartMaterialFlags(RetailMaterialState& state) {
+    // SMaterial::setFlag through the shared RetailMaterialState leaf, in loadCityPart's order.
+    state.setFlag(2, true);
+    state.setFlag(4, true);
+    state.setFlag(16, true);
+}
+
 RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const RetailVisibilityWorld& world,
                                             std::int32_t windowWidth) {
     RetailBatchCityStream out;
@@ -1109,14 +1116,17 @@ RetailBatchCityStream retailBatchCityStream(const CityAssets& city, const Retail
             for (int i = 0; i < 16; ++i) draw.world.m[i] = binding.absolute[i];
             draw.world.identity = false;
             auto& m = draw.material;
-            m.word0 = material.state.vertexColorControl;
+            // loadCityPart's SetMaterialFlag 2/4/16 (load step 3, before compileBatch).
+            auto state = material.state;
+            retailLoadCityPartMaterialFlags(state);
+            m.word0 = state.vertexColorControl;
             m.type = static_cast<std::uint32_t>(material.mode);
-            m.flags = material.state.flags;
-            m.ambient = material.state.ambient;
-            m.emissive = material.state.emissive;
-            m.specular = material.state.specular;
-            m.diffuse = material.state.diffuse;
-            m.dirty = material.state.dirtyFlags;
+            m.flags = state.flags;
+            m.ambient = state.ambient;
+            m.emissive = state.emissive;
+            m.specular = state.specular;
+            m.diffuse = state.diffuse;
+            m.dirty = state.dirtyFlags;
             // GS3DStuff::SetMaterialTypeCondition 0x2dc41d (MATERIAL_MODES.md), applied by loadCityPart,
             // AddXRef and load step 4 before compileBatch: a changed type is stored and dirties bit 0.
             if (const auto placed = static_cast<std::uint32_t>(placedCityMaterialType(material)); placed != m.type) {

@@ -12,6 +12,7 @@
 #include "retail_audio.h"
 #include "retail_batch_grid.h"
 #include "retail_factions.h"
+#include "retail_fog.h"
 #include "retail_material_renderer.h"
 #include "retail_visibility.h"
 #include "retail_sprite.h"
@@ -449,6 +450,11 @@ struct CityFragmentConstants {
     uint32_t stageState = 0;
 };
 
+// OG-237: city.frag stageState bit for GL_FOG (setBasicRenderStates from flags40 & 0x10).
+constexpr uint32_t cityFogStageBit = 64u;
+// The stageState bits cityFragment derives from the material; the draw paths add the texture bits.
+constexpr uint32_t cityMaterialStageBits = 48u | cityFogStageBit;
+
 CityFragmentConstants cityFragment(const CitySurface& surface, float brightness,
                                    const RetailMaterialState* replacement = nullptr)
 {
@@ -458,7 +464,8 @@ CityFragmentConstants cityFragment(const CitySurface& surface, float brightness,
         const auto rgba = retailMaterialRgba(material->diffuse);
         std::copy_n(rgba.begin(), 3, result.tintAndCutoff.begin());
         result.diffuseAlpha = rgba[3];
-        result.stageState = 32u | (material->usesVertexColors(surface.primaryStreamPresent) ? 0u : 16u);
+        result.stageState = 32u | (material->usesVertexColors(surface.primaryStreamPresent) ? 0u : 16u) |
+                            (retailMaterialFogEnabled(*material) ? cityFogStageBit : 0u);
     }
     return result;
 }
@@ -869,6 +876,9 @@ struct CityRender {
     CitySurface skySurface{};
     std::optional<RetailSunGlow> sunGlow;
     uint32_t sunGlowFirstVertex = 0;
+    // OG-237: the driver fog after GS3DStuff::load step 12 (RetailVideoDriverFog, OG-191; FOG.md);
+    // the city pipelines take its GL start, end and color as specialization constants.
+    std::optional<RetailVideoDriverFog> fog;
     CitySurface sunGlowSurface{};
     VkPipeline skyPipeline = VK_NULL_HANDLE, sunGlowPipeline = VK_NULL_HANDLE;
     std::array<CityVehicleEffect, 3> vehicleEffects;
@@ -2307,11 +2317,22 @@ void prepareCityPipeline(CityRender& city, VkExtent2D size)
     code.codeSize = sizeof fragmentCode;
     code.pCode = fragmentCode;
     check(VK_CALL(vkCreateShaderModule)(vk.device, &code, nullptr, &modules.handles[1]), "vkCreateShaderModule (fragment)");
+    // OG-237: the step-12 GL fog state as city.vert constants 0/1 (GL_FOG_START / GL_FOG_END) and
+    // city.frag constants 2..4 (GL_FOG_COLOR RGB). The shader has the GL_LINEAR equation only.
+    if (!city.fog) throw std::logic_error("The city pipeline needs the GS3DStuff::load step-12 fog state.");
+    if (city.fog->glMode != RetailVideoDriverFog::glLinear) throw std::runtime_error("The original fog state is not GL_LINEAR.");
+    const std::array<float, 5> fogConstants{city.fog->glStart, city.fog->glEnd,
+                                            city.fog->glColor[0], city.fog->glColor[1], city.fog->glColor[2]};
+    const VkSpecializationMapEntry fogEntries[]{
+        {0, 0, sizeof(float)}, {1, sizeof(float), sizeof(float)},
+        {2, 2 * sizeof(float), sizeof(float)}, {3, 3 * sizeof(float), sizeof(float)}, {4, 4 * sizeof(float), sizeof(float)}};
+    const VkSpecializationInfo vertexFog{2, fogEntries, 2 * sizeof(float), fogConstants.data()};
+    const VkSpecializationInfo fragmentFog{3, fogEntries + 2, sizeof fogConstants, fogConstants.data()};
     const VkPipelineShaderStageCreateInfo stages[]{
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
-         modules.handles[0], "main", nullptr},
+         modules.handles[0], "main", &vertexFog},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-         modules.handles[1], "main", nullptr}
+         modules.handles[1], "main", &fragmentFog}
     };
     const VkVertexInputBindingDescription vertices{0, sizeof(CityVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     const VkVertexInputAttributeDescription coordinates[]{
@@ -2632,7 +2653,13 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
     enum class StageCase { legacy, rgba, rgb, disabledFirst, disabledSecond, firstTransform,
                            secondTransform, rotatedView, missingNormal, inheritedAlpha, interveningOneStage, carryAlpha, ui };
     enum class PrimaryCase { legacy, stream, current, noLighting, vertexFlag, trackedCurrent, noStream, oppositeNormal,
-                             wreckStream, wreckCurrent };
+                             wreckStream, wreckCurrent, fogNear, fogMiddle, fogFar, fogOff };
+    // OG-237: the eye distance (camera w) of a fog case; the flag-16 material state enables GL_FOG
+    // except in fogOff.
+    const auto fogDistance = [](PrimaryCase primary) {
+        return primary == PrimaryCase::fogNear ? 4000.f : primary == PrimaryCase::fogMiddle ? 16500.f :
+               primary == PrimaryCase::fogFar || primary == PrimaryCase::fogOff ? 30000.f : 0.f;
+    };
     struct Case {
         const char* name;
         Mode mode;
@@ -2685,7 +2712,11 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
         {"mode25 stream alpha", Mode::textureVertexAlpha, false, false, false, StageCase::legacy, PrimaryCase::stream},
         {"mode25 current alpha", Mode::textureVertexAlpha, false, false, false, StageCase::legacy, PrimaryCase::current},
         {"wreck flag2 false keeps authored stream", Mode::solid, false, false, false, StageCase::legacy, PrimaryCase::wreckStream},
-        {"wreck current literal byte25 25 35", Mode::solid, false, false, false, StageCase::legacy, PrimaryCase::wreckCurrent}
+        {"wreck current literal byte25 25 35", Mode::solid, false, false, false, StageCase::legacy, PrimaryCase::wreckCurrent},
+        {"fog flag16 inside GL_FOG_START keeps the color", Mode::solid, false, false, false, StageCase::legacy, PrimaryCase::fogNear},
+        {"fog flag16 linear factor 0.5", Mode::solid, false, false, false, StageCase::legacy, PrimaryCase::fogMiddle},
+        {"fog flag16 beyond GL_FOG_END is the fog color", Mode::solid, false, false, false, StageCase::legacy, PrimaryCase::fogFar},
+        {"fog flag16 off leaves a distant draw unfogged", Mode::solid, false, false, false, StageCase::legacy, PrimaryCase::fogOff}
     };
     constexpr std::array<float, 4> background{0.125f, 0.25f, 0.375f, 0.75f};
     const bool bgra = colorFormat == VK_FORMAT_B8G8R8A8_UNORM || colorFormat == VK_FORMAT_B8G8R8A8_SRGB;
@@ -2721,7 +2752,10 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
                 first ? 0 : test.lowAlpha ? 1 : 0];
             VK_CALL(vkCmdBindDescriptorSets)(command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.layout,
                                              0, 1, &descriptor, 0, nullptr);
-            const CityCameraMatrix camera{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, equal ? -0.25f : 0}, {0, 0, 0, 1}}};
+            // A fog case scales every row by its eye distance d: the same NDC quad with w = d.
+            const float scale = first == 30 && fogDistance(test.primary) > 0 ? fogDistance(test.primary) : 1.f;
+            const CityCameraMatrix camera{{{scale, 0, 0, 0}, {0, scale, 0, 0}, {0, 0, scale, equal ? -0.25f : 0},
+                                           {0, 0, 0, scale}}};
             CityFragmentConstants fragment{{first == 6 ? 1.f : 0.6f, 1, 1, mode == Mode::alphaReference ? 0.5f : 0},
                                                   1, static_cast<uint32_t>(mode), first == 6 ? 1.f : 0.4f};
             if (test.stages == StageCase::ui) fragment = {{0, 1, 1, -1}, 0.8f};
@@ -2739,6 +2773,9 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
                 if (test.primary == PrimaryCase::noLighting) surface.material->setFlag(2, false);
                 if (test.primary == PrimaryCase::vertexFlag) surface.material->setFlag(4, true);
                 if (test.primary == PrimaryCase::trackedCurrent) surface.material->setColor(0xb31a4dcc, 1);
+                if (test.primary == PrimaryCase::fogNear || test.primary == PrimaryCase::fogMiddle ||
+                    test.primary == PrimaryCase::fogFar)
+                    surface.material->setFlag(retailMaterialFogFlag, true);
                 fragment = cityFragment(surface, 1);
                 if (test.primary == PrimaryCase::wreckStream || test.primary == PrimaryCase::wreckCurrent) {
                     auto wreck = *surface.material;
@@ -2860,6 +2897,11 @@ void verifyCityMaterialPixels(CityRender& city, VkFormat colorFormat, VkExtent2D
                 for (size_t channel = 0; channel < 4; ++channel)
                     expected[channel] = expected[channel] * alpha + background[channel] *
                         (test.mode == Mode::additive ? 1.f : 1 - alpha);
+            // OG-237: the shader's per-vertex fog against the CPU statement of GL ES 1.1 3.8
+            // (retail_fog.h, itself checked against the specification by retail_fog_test).
+            if (test.primary == PrimaryCase::fogNear || test.primary == PrimaryCase::fogMiddle ||
+                test.primary == PrimaryCase::fogFar)
+                expected = retailGlFogBlend(*city.fog, expected, retailGlLinearFogFactor(*city.fog, fogDistance(test.primary)));
         }
         if (test.behind && (test.equalDepth || cityMaterialTransparent(test.mode))) expected = {0, 0, 1, 128.f / 255};
         for (size_t channel = 0; channel < expected.size(); ++channel) {
@@ -5774,7 +5816,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             ? city.textures.at(draw.surface->texture).descriptor : binding->second.descriptor;
         auto fragment = draw.fragment;
         vk.materialStages.bind(draw.surface->materialMode);
-        fragment.stageState = (fragment.stageState & 48u) |
+        fragment.stageState = (fragment.stageState & cityMaterialStageBits) |
             (city.textures.at(draw.surface->texture).baseFormat == TextureBaseFormat::rgb ? 1u : 0u) |
             (!std::get<1>(key).empty() && city.textures.at(std::get<1>(key)).enabled ? 2u : 0u) |
             (vk.materialStages.alpha == CityStageOneAlpha::previousSquared ? 4u : 0u) |
@@ -5853,7 +5895,7 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         const auto& texture = city.textures.at(city.skySurface.texture);
         auto fragment = cityFragment(city.skySurface, brightness);
         fragment.materialMode = retailSkyBoxMaterialType;
-        fragment.stageState = (fragment.stageState & 48u) | (texture.baseFormat == TextureBaseFormat::rgb ? 1u : 0u) |
+        fragment.stageState = (fragment.stageState & cityMaterialStageBits) | (texture.baseFormat == TextureBaseFormat::rgb ? 1u : 0u) |
                               (texture.enabled ? 8u : 0u);
         VK_CALL(vkCmdBindPipeline)(vk.command, VK_PIPELINE_BIND_POINT_GRAPHICS, city.skyPipeline);
         boundPipeline = city.skyPipeline;
@@ -8883,6 +8925,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                     prepareVehicleEffects(*render, *assets, geometry);
                     prepareCitySky(*render, *assets, geometry);
+                    {
+                        // OG-237: load step 0 (loadPerformanceProfile, record s_perfConfig 0 on the
+                        // Android build, OG-167) and step 12's setFog through CCommonGLDriver.
+                        RetailPerformanceProfileState profile;
+                        retailLoadPerformanceProfile(*assets, "./PhonePerformanceProfiles.gmap", profile);
+                        render->fog = retailWorldLoadGlFog(profile);
+                    }
                     render->vehicleLights = std::move(geometry.vehicleLights);
                     if (opening.vehicleActor && opening.actors[*opening.vehicleActor].lights)
                         for (const auto& effect : opening.actors[*opening.vehicleActor].lights->effects) {
@@ -8894,6 +8943,26 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // OG-138: GS3DStuff::load step 4 compileBatch and the visibility octree.
                     render->staticBatches = std::make_unique<CityStaticBatches>(city, geometry,
                         static_cast<int32_t>(info.imageExtent.width));
+                    // OG-237: the batch materials carry loadCityPart's SetMaterialFlag 2/4/16 from
+                    // retailBatchCityStream. CityStaticBatches resolves the billboard mesh surfaces
+                    // from the decoded materials itself (city_view), so they receive the same
+                    // retailLoadCityPartMaterialFlags here (SetMaterialFlag 0x2dc0ed recurses into
+                    // the billboard subtrees before BuildRootNodes moves them; FOG.md).
+                    {
+                        std::vector<bool> batchSurface(geometry.surfaces.size());
+                        for (const auto& batch : render->staticBatches->batches()) {
+                            batchSurface.at(batch.surface) = true;
+                            const auto& material = geometry.surfaces.at(batch.surface).material;
+                            if (!material || !retailMaterialFogEnabled(*material))
+                                throw std::runtime_error("A static city batch material lacks loadCityPart's flag 16.");
+                        }
+                        for (size_t i = render->staticBatches->firstSurface(); i < render->staticBatches->endSurface(); ++i) {
+                            if (batchSurface[i]) continue;
+                            auto& material = geometry.surfaces.at(i).material;
+                            if (!material) throw std::runtime_error("Billboard surface without its resolved material state.");
+                            retailLoadCityPartMaterialFlags(*material);
+                        }
+                    }
                     render->districtSurfaceCount = geometry.districtSurfaceCount;
                     {
                         const auto& summary = render->staticBatches->summary();

@@ -5,7 +5,11 @@
 // original's. The 38th camera is the OG-138 production opening camera. OG-148 added the 39th
 // (the first frame of the original CameraManager's opening SceneCamera) and reran og137_oracle.py
 // over all 39 cameras (port/build/reviews/OG-148/oracle).
-const std::uint64_t originalConstructionFixture = 0x50b4abcaf69d36dcull;
+// OG-237: the stream now carries loadCityPart's SetMaterialFlag 2/4/16; port/build/reviews/OG-237/oracle
+// reran og144_compile.py with GS3DStuff::SetMaterialFlag 0x2dc0ed executed (per-draw SMaterial words all
+// equal) and og137_oracle.py (715 batches, 1,354 segments, 256 cells, 39 cameras, 0 mismatches). The
+// frame digests are unchanged (they hold no material words).
+const std::uint64_t originalConstructionFixture = 0xc477dc28dae76ffdull;
 const std::array<std::uint64_t, 39> originalFrameFixtures{
     0x7daaafa2ea92a62ull, 0xb2f1e346eee24871ull, 0x28cc83186d22b208ull,
     0x1b0ee5503025ecc8ull, 0x1d96f3bbe91bcf70ull, 0xb56c1232035bc179ull,

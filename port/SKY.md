@@ -78,6 +78,9 @@ child of the camera (`retailCreateSunGlow`).
 - **Sky material:** depth test on (LEQUAL), depth mask off, `glCullFace(BACK)` enabled,
   lighting off.
 - **Glow material:** depth test off, depth mask off, culling off.
+- **Fog (OG-237, FOG.md):** the sky ctor turns material flag 16 off, so setBasicRenderStates
+  disables GL_FOG for the sky box; the glow keeps the default (bit clear) and is not fogged
+  either. Both draws keep stageState bit 64 clear in city.frag.
 
 The custom renderer's `getVertexAttributeMask` 0x2d6abd returns 0x15. Its `onSetMaterial`
 0x2d6af1 binds stage 0, applies the basic states and selects `GL_DECAL`. It issues no blend

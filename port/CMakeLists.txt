@@ -1216,6 +1216,24 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-237 fixed-function fog (FOG.md): CCommonGLDriver::setFog 0x2c54d1 over the step-12 setFog,
+# the GL ES 1.1 linear fog equation the city shaders evaluate and the material GL_FOG flag.
+target_sources(opengangstar_session PRIVATE retail_fog.cpp)
+if(MSVC)
+    set_source_files_properties(retail_fog.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_fog_test tests/retail_fog.cpp)
+    target_link_libraries(retail_fog_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_fog_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_fog COMMAND retail_fog_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_fog_assets COMMAND retail_fog_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-120 original side missions (SIDE_MISSIONS.md): SideMission, Taxi/Ambulance/Delivery,
 # SideMissionManager, GSSideMissionMenu and MissionConditionDriveWell.
 target_sources(opengangstar_assets PRIVATE retail_side_mission.cpp)
