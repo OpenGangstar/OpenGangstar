@@ -253,6 +253,13 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_actor_graph COMMAND retail_actor_graph_test)
 
+    add_executable(retail_scene_graph_test tests/retail_scene_graph.cpp)
+    target_link_libraries(retail_scene_graph_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_scene_graph_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_scene_graph COMMAND retail_scene_graph_test)
+
     add_executable(retail_vertex_streams_test tests/retail_vertex_streams.cpp)
     target_link_libraries(retail_vertex_streams_test PRIVATE opengangstar_physics opengangstar_assets)
     if(MSVC)

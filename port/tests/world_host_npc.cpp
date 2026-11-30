@@ -855,7 +855,7 @@ void retail(const std::filesystem::path &directory) {
     }
 
     // Character::showBloodPuddle 0x2f2cd9 (original cases: blood off hides the shadow only; blood on
-    // grabs, flags, then addChild, the native graph's nested-edge blocker).
+    // grabs, flags, addChild (the OG-244 nested edge), setVisible, then the K01 getAnimators blocker).
     {
         auto &globals = session->characterGlobals();
         const bool saved = globals.bloodOn;
@@ -866,16 +866,23 @@ void retail(const std::filesystem::path &directory) {
                                                    std::vector<std::string>{"shadow.setVisible(0)"},
                 "blood off: shadow->setVisible(false), as the original");
         // Blood on, on a second NPC (no puddle yet): the grab from s_bloodpuddle (here a loaded NPC
-        // pool: loadBloodObjects is step 11), the three flags, then the nested-edge blocker.
+        // pool: loadBloodObjects is step 11), the three flags, the nested addChild, setVisible(true), then
+        // the getAnimators blocker.
         auto &second = dynamic_cast<RetailNpc &>(manager.createGameObjectFromMetatype(npcMetatype));
         second.grabSceneNode(0, nullptr);
         globals.bloodOn = true;
         const auto savedPool = globals.bloodPuddlePool;
         globals.bloodPuddlePool = session->tables().poolId[npcMetatype];
         const auto blocked = rejection([&] { host.showBloodPuddle(second, {0, 0, 0}); });
-        require(blocked.find("0x2f2d1c") != std::string::npos && second.bloodPuddleNode() &&
+        require(blocked.find("getAnimators") != std::string::npos && second.bloodPuddleNode() &&
                     second.bloodPuddleNode() != second.sceneNode(),
-                "blood on: the grabbed puddle is recorded (+292), then addChild is the reported blocker: " + blocked);
+                "blood on: the grabbed puddle is recorded (+292), then getAnimators is the reported blocker: " +
+                    blocked);
+        // OG-244: addChild(puddle) is the nested scene edge under the Character's root, then setVisible(true).
+        auto &puddleRoot = second.bloodPuddleNode()->root();
+        require(puddleRoot.parent() == &second.sceneNode()->root() && puddleRoot.edgeGrabbed() &&
+                    second.sceneNode()->root().children().back() == &puddleRoot && puddleRoot.locallyVisible(),
+                "blood on: the puddle is the Character root's last child (nested edge), locally visible");
         globals.bloodPuddlePool = savedPool;
         globals.bloodOn = saved;
         const auto &on = strings(og194PuddleCases[2].calls);

@@ -5,6 +5,7 @@
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
 #include "retail_actor_target.h"
+#include "retail_collada_animator.h"
 #include "retail_events.h"
 #include "retail_game_object_manager.h"
 #include "retail_level_object_kinds.h"
@@ -435,10 +436,14 @@ void RetailWorldNpcHost::raisePlayerEvent(std::int32_t code) {
 //   if (b_isBloodOn) { if (!bloodPuddle) bloodPuddle = SceneNodeManager::grab(s_bloodpuddle, 0, 0, 0);
 //     SetMaterialFlag(bloodPuddle, 2 / 4 / 16, true); sceneNode->addChild(bloodPuddle); ... }
 //   shadowNode->setVisible(false).
-// The puddle's addChild under the Character's scene is a nested scene edge, which the native
-// RetailActorGraph does not have (only scene-root children; the K03 removeChild has the same
-// limit): with blood on, the grab and the three flags run, then the addChild throws. The setVisible,
-// timeline setLoop(false) and setPosition(0, 0, -13) that follow it are not reached.
+//   bloodPuddle->setVisible(true); getAnimators().first->animator->getTimelineCtrl()->setLoop(false);
+//   bloodPuddle->setPosition(0, 0, -13).
+// OG-244: the puddle's addChild under the Character's scene is RetailActorGraph's nested scene edge
+// (the pooled puddle moves from the global root under the Character's root, grabbed by that edge),
+// then setVisible(true). getAnimators().first then stops while the pooled scene's native CGameFactory
+// construction has no root animator (constructScene(bool) 0x297d8d's, K01; OG-246). With one, the
+// first animator's timeline (OG-235 retailFirstAnimatorTimeline) runs setLoop(false), then
+// setPosition(0, 0, -13).
 void RetailWorldNpcHost::showBloodPuddle(RetailCharacter &character, const RetailActorHeadingPoint &) {
     auto &globals = session.characterGlobals();
     if (globals.bloodOn) {
@@ -454,8 +459,21 @@ void RetailWorldNpcHost::showBloodPuddle(RetailCharacter &character, const Retai
         setRetailActorMaterialFlag(puddle->root(), 16, true);
         if (!character.sceneNode())
             nullDereference("Character::showBloodPuddle: sceneNode (+16) addChild");
-        throw std::logic_error("Character::showBloodPuddle 0x2f2d1c: sceneNode->addChild(bloodPuddle) is a nested "
-                               "scene edge, which RetailActorGraph has no node for.");
+        // 0x2f2d1c sceneNode->addChild(bloodPuddle): the pool's scene, grabbed through its current edge.
+        session.graph().addChild(character.sceneNode()->root(), session.graph().retain(puddle->root()));
+        puddle->root().setVisible(true);
+        if (puddle->root().animatorCount() == 0)
+            throw std::logic_error("Character::showBloodPuddle getAnimators().first: the pooled puddle scene's root "
+                                   "has no animator; the native CGameFactory construction (RetailColladaSceneFactory, "
+                                   "K01) omits constructScene(bool) 0x297d8d's (an empty original list is a NULL "
+                                   "dereference).");
+        // 0x2f2d2a..0x2f2d3e: (*getAnimators().begin())->getTimelineCtrl() (vt+0x44)->setLoop(false)
+        // (vt+0x40), the first-animator timeline (retailFirstAnimatorTimeline, OG-235).
+        auto *timeline = retailFirstAnimatorTimeline(puddle->root());
+        if (!timeline)
+            nullDereference("Character::showBloodPuddle: getTimelineCtrl() of a detached animator, setLoop(false)");
+        timeline->setLoop(false);
+        puddle->root().setPosition({0, 0, -13}); // 0x2f2d40..0x2f2d54 vt+0xb4 (0, 0, 0xc1500000)
     }
     if (!character.shadowNode())
         nullDereference("Character::showBloodPuddle: shadowNode (+176) setVisible");

@@ -2,7 +2,7 @@
 
 #include "retail_actor_scene.h"
 
-#include <map>
+#include <memory>
 
 // Native lifetime guard for the original borrowed scene-manager pointer.
 // This is the manager's actual hierarchy-dirty state, not a second graph.
@@ -66,9 +66,31 @@ class RetailActorGraph {
     RetailActorSubtree &registerShadow(std::shared_ptr<RetailActorScene>, RetailActorSceneNode &actualShadow,
                                       RetailActorPose &);
     RetailActorGraphReference retain(RetailActorSceneNode &) const;
+    // The addChild grab of `node`'s parent edge, or an empty reference for a node without one
+    // (an authored node, or a parentless scene root).
+    static RetailActorGraphReference edgeReference(const RetailActorSceneNode &);
+    // A caller-held whole-scene owner as a reference addChild can grab.
+    static RetailActorGraphReference reference(std::shared_ptr<RetailActorScene>);
     void addChild(RetailActorSceneNode *);
     void addChild(const RetailActorGraphReference &);
     bool removeChild(RetailActorSceneNode *);
+    // OG-244 nested scene edges (SCENE_GRAPH.md): the ISceneNode operations on ANY parent node,
+    // the global root included (the root-only forms above are these with parent = root()).
+    //   addChild 0x273479: grab, child->remove(), append, setParent 0x273415 (parent pointer,
+    //     flag 0x80, scene manager from the parent), the parent's manager notified, then
+    //     child->notifyVisibilityChanged(parent->isVisible()). A NULL child or the parent itself
+    //     changes nothing. The child must be a reference (whole scene or moved subtree root).
+    //   removeChild 0x2731f5: the child's Parent and SceneManager cleared, its grab dropped, the
+    //     entry erased, the parent's manager notified; false (no change) for a non-child.
+    //   removeAll 0x273b4d: every child's Parent / SceneManager cleared and grab dropped in list
+    //     order, the list cleared, the parent's manager notified (also for an empty list).
+    //   remove 0x2728fd: Parent->removeChild(this) when Parent is set.
+    // Dropping the last reference of an AUTHORED node (its scene's vectors own it) is unported:
+    // removeChild / removeAll of such a child throw before any change.
+    void addChild(RetailActorSceneNode &parent, const RetailActorGraphReference &child);
+    bool removeChild(RetailActorSceneNode &parent, RetailActorSceneNode *child);
+    void removeAll(RetailActorSceneNode &parent);
+    void remove(RetailActorSceneNode &node);
     // Literal pointer-only setParent: removes old link, never appends to new.
     // The explicit retained reference and new parent must stay alive.
     void setParent(const RetailActorGraphReference &, RetailActorSceneNode *);
@@ -90,16 +112,23 @@ class RetailActorGraph {
     static void assignParent(RetailActorSceneNode &, RetailActorSceneNode *);
     static void inheritManager(RetailActorSceneNode &, RetailActorGraph *ignored);
     static void detachOwnedRoot(RetailActorSceneNode &) noexcept;
-    void append(const RetailActorGraphReference &);
+    // ~ISceneNode 0x274814's removeAll for a dying scene's nodes: every grabbed (foreign) child
+    // edge below `root` is unlinked and dropped; authored children die with their owner vectors.
+    // Every visited node with a live SceneManager notifies it (removeAll's unconditional 0x273bb4).
+    static void releaseForeignChildren(RetailActorSceneNode &root) noexcept;
+    static RetailActorGraphReference takeGrab(RetailActorSceneNode &) noexcept;
+    void append(RetailActorSceneNode &parent, const RetailActorGraphReference &);
+    // Sets the mutation guard of this graph and of every distinct live manager in `others`.
+    class MutationScope;
     RetailActorSubtree &registerShadowImpl(std::shared_ptr<RetailActorScene>, RetailActorSceneNode &,
                                          RetailActorPose *);
     void checkMutation() const;
     void collect(RetailActorSceneNode &);
     std::shared_ptr<RetailActorGraphState> state;
     std::unique_ptr<RetailActorSceneNode> rootNode;
-    // Real parent-edge ownership, keyed only for retaining/dropping the owner.
-    // Hierarchy, order, lookup and frame dispatch use rootNode->childNodes.
-    std::map<RetailActorSceneNode *, RetailActorGraphReference> ownership;
+    // Real parent-edge ownership is each grabbed child's own edgeActor / edgeSubtree (the
+    // reference its parent's Children entry holds, for every parent). Hierarchy, order, lookup
+    // and frame dispatch use the nodes' childNodes.
     std::vector<RetailActorSceneNode *> collected, animated;
     bool framing = false, mutating = false;
 };

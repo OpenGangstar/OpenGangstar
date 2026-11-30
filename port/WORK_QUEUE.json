@@ -7780,7 +7780,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "note_combined": "Dispatched together with OG-245 (same files) on 0a32d7c."
     },
     {
@@ -7798,7 +7798,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW"
+      "status": "DONE",
+      "integration_note": "Integrated: 163/163 Release+Debug, smoke 0, digests unchanged. World load now stops at ISceneNode::getAnimators 0x272915 on ./gun_beretta.bdae (OG-246). Notes: sceneNodeFromUid innermost walk ignores subtree edges (unreached); RPG stops earlier at constructNode 0x2971c9."
     },
     {
       "id": "OG-245",
@@ -7816,7 +7817,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-246",

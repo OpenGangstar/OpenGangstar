@@ -98,9 +98,10 @@ class RetailWorldLevelObjectTargets final : public RetailLevelObjectTargetHost,
     RetailCharacterTarget &player() override;
     RetailLevelObjectLock &lock() override; // Lock::getInstance 0x2fd1cd
     // ISceneNode::removeChild 0x2731f5 on the main scene's root: the highlight root is looked up
-    // among its children; not found returns with no effect (the original's false). The native
-    // graph has no nested scene edge (showHighlight(icon >= 0), the only producer of one, is not
-    // ported), so a found child throws instead of being detached.
+    // among its children; not found returns with no effect (the original's false). The edge's only
+    // producer, showHighlight(icon >= 0), is not ported, and this host does not borrow the graph whose
+    // RetailActorGraph::removeChild(parent, child) (OG-244, SCENE_GRAPH.md) detaches nested edges, so a
+    // found child throws instead of being detached.
     void removeChild(RetailActorScene &main, RetailActorScene &highlight) override;
 
   private:

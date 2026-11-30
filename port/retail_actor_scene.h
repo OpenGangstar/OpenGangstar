@@ -267,6 +267,8 @@ public:
   RetailActorSceneNode *findUid(std::string_view);
   RetailActorSceneNode *findScope(std::string_view);
   RetailActorSceneNode *findMesh(); // Original FindAMesh: no visibility filter.
+  // OG-244: whether this node's parent edge holds an addChild grab (a whole scene / subtree root).
+  bool edgeGrabbed() const { return edgeActor || edgeSubtree; }
   void addAnimator(std::shared_ptr<RetailActorSceneAnimator>);
   void addBoundAnimator(std::shared_ptr<RetailActorSceneAnimator>);
   void removeAnimator(RetailActorSceneAnimator &);
@@ -329,6 +331,12 @@ private:
   std::optional<std::size_t> authoredIndex;
   RetailActorSceneNode *parentNode = nullptr;
   std::vector<RetailActorSceneNode *> childNodes;
+  // OG-244: the reference ISceneNode::addChild 0x273479 grabbed for this node's entry in its
+  // parent's Children list (any parent: the global root or a node of another scene). Only a whole
+  // scene root or a moved subtree root carries one; removeChild 0x2731f5 / removeAll 0x273b4d drop
+  // it. Authored nodes have none: their scene's vectors own them. See SCENE_GRAPH.md.
+  std::shared_ptr<RetailActorScene> edgeActor;
+  std::shared_ptr<RetailActorSubtree> edgeSubtree;
   RetailActorSceneMesh *runtimeMesh = nullptr;
   std::vector<std::shared_ptr<RetailActorMaterial>> materials;
   RetailActorGraph *manager = nullptr;

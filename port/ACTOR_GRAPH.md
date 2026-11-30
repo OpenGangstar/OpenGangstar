@@ -8,9 +8,11 @@ the full SceneNodeManager pool, or a second animation sampler.
 
 `RetailActorGraph` owns an actual global node with original scene-manager type
 0x72676d73. Its child list is the authoritative hierarchy for lookup, visibility,
-collection and late OnAnimate. The accompanying typed root-edge ownership map
-holds the actual actor scene or moved subtree lifetime, not callbacks or copies
-of their geometry. `retain` supplies an explicit extra owning reference for
+collection and late OnAnimate. Each grabbed child node carries its parent edge's
+reference (OG-244: `edgeActor` / `edgeSubtree`, the addChild grab), which holds
+the actual actor scene or moved subtree lifetime, not callbacks or copies of
+their geometry. The same edges exist under any node of a scene (nested scene
+edges, SCENE_GRAPH.md). `retain` supplies an explicit extra owning reference for
 original grab-style inspection/reparenting. A shadow reference owns only the
 moved subtree plus immutable decoded source, never its former ActorScene.
 
@@ -103,7 +105,7 @@ does not claim legacy allocation-failure parity.
 This implements only supported default ordinary-shadow extraction and root
 attachment. It does not run complete Character::bindAnimation or install a
 complete animation/material/render host. Cameras, generic skinned or animator-
-bound subtree transfers, external borrowed parents, the true OnUpdateTime pass,
+bound subtree transfers, authored-node reparenting, the true OnUpdateTime pass,
 Timer conversion, full node-pool eviction and rendered-shadow submission remain
 separate prerequisites. Explicit caller-held pool references may reuse the same
 actor and shadow identities without keeping a dead actor alive via its shadow.

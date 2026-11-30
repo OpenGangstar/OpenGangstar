@@ -612,9 +612,9 @@ void retail(const std::filesystem::path &directory) {
             "PlayerTest ctor: new PhysicAttributes(1, 0) is the production RetailWorldPlayerPhysics");
     require(player.context() == -1 && session->playerContext() == -1, "PlayerTest ctor: context word -1");
     require(session->lock().current() != nullptr, "PlayerTest ctor: _SetTarget(0) reached Lock::getInstance");
-    // WeaponManager::init 0x3312cd (the session's K14 hosts, OG-210) stops at the K14 nested-edge blocker of the
-    // Beretta's muzzle flash (addChild under flash_dummy_gun-node); the context-0 Fists created before it are the
-    // weapon switchWeapon(0) reads.
+    // WeaponManager::init 0x3312cd (the session's K14 hosts, OG-210) adds the Beretta's muzzle flash under
+    // flash_dummy_gun-node (the OG-244 nested edge) and stops at the gun scene's K01 getAnimators blocker; the
+    // context-0 Fists created before it are the weapon switchWeapon(0) reads.
     try {
         f.initWeaponManager();
     } catch (const std::exception &e) {
@@ -683,8 +683,8 @@ void retail(const std::filesystem::path &directory) {
                 physics->actor().heightController().bodies(0).empty(),
             "ResetPhysicInfo: PhysicInfo::Reset of slot 0, onGround = wasOnGround = 1");
 
-    // ---- switchContext(Context1, false): the jail scene. WeaponManager::init stopped at the K14
-    // nested-edge blocker before the Context1 weapon list, so CHudManager::switchWeapon(0)'s
+    // ---- switchContext(Context1, false): the jail scene. WeaponManager::init stopped at the K01
+    // getAnimators blocker (OG-244) before the Context1 weapon list, so CHudManager::switchWeapon(0)'s
     // getWeaponInList reaches the unbuilt list and throws there (the K04 bodies before it ran).
     hud.wanted.wantedLevel = 3; // resetWantedLevel's WantedMeter calls again
     hud.wanted.timer = 77;

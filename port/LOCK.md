@@ -168,8 +168,9 @@ The original walks the main node's children:
 * **Found:** it clears the child's parent and scene manager, drops it, erases it and notifies the
   manager.
 
-The native graph has no nested scene edge, because its only producer, `showHighlight(icon >= 0)`, is
-not ported. A found child therefore throws rather than being detached.
+`RetailActorGraph` has nested scene edges since OG-244 (SCENE_GRAPH.md), but their only producer here,
+`showHighlight(icon >= 0)`, is not ported, and this host borrows no graph. A found child therefore
+throws rather than being detached.
 
 ### Composition requirements
 

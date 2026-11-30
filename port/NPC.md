@@ -332,8 +332,9 @@ Ported here (no previous native owner):
     is kept by the host (`materialType`), as `RetailLock` keeps its billboard's (LOCK.md); the native
     draw pass still reads the decoded type (queued with LOCK.md's).
   * `Character::showBloodPuddle` 0x2f2cd9: blood off hides the shadow; blood on grabs and flags the
-    puddle, then `sceneNode->addChild(bloodPuddle)` (0x2f2d1c) throws: `RetailActorGraph` has no
-    nested scene edge.
+    puddle, adds it under the Character's root (`sceneNode->addChild(bloodPuddle)` 0x2f2d1c, the
+    OG-244 nested scene edge, SCENE_GRAPH.md) and shows it, then `getAnimators().first` throws: the
+    pooled scene's CGameFactory construction has no root animator (K01).
   * The LevelObject vt+0x58 `GetSpeed` slots (`retailLevelObjectGetSpeed`).
 
 `RetailNpc` gained `storeFlags4` (displayOnMinimap's +4 store) and `ownAnimationScene` (the pool-255

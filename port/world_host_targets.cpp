@@ -88,8 +88,8 @@ void RetailWorldLevelObjectTargets::removeChild(RetailActorScene &main, RetailAc
     const auto &children = main.root().children();
     if (std::find(children.begin(), children.end(), &highlight.root()) == children.end())
         return; // ISceneNode::removeChild walks Children without a match: returns false.
-    throw std::logic_error("ISceneNode::removeChild: a nested highlight edge exists, which the native graph "
-                           "cannot detach (showHighlight(icon >= 0) is not ported).");
+    throw std::logic_error("ISceneNode::removeChild: a nested highlight edge exists, which this host cannot "
+                           "detach (showHighlight(icon >= 0) is not ported; the host borrows no RetailActorGraph).");
 }
 
 // ---- Explosion's Lock rows --------------------------------------------------------------------

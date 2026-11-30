@@ -768,12 +768,14 @@ void retail(const std::filesystem::path &directory) {
     // K17 rig's NPC::clean run AIManager::getInstance()->removeAI 0x340671 / 0x3407e5 over the
     // production K21 RetailWorldAi (OG-209). Steps 6..8 complete; step 9 builds the PlayerTest and
     // stops in WeaponManager::init 0x3312cd: Weapon::Load's AchievementManager word is the session's
-    // K13 part (OG-239), then the session's K14 hosts (OG-210) build the Beretta's flash and stop at the
-    // nested scene edge under flash_dummy_gun-node (loadWeaponFlash's addChild, the K14 blocker).
-    // Update these expectations when it falls.
+    // K13 part (OG-239), then the session's K14 hosts (OG-210) build the Beretta's flash and add it
+    // under flash_dummy_gun-node (loadWeaponFlash's addChild: the OG-244 nested scene edge). Load then
+    // stops at the gun scene's getAnimators: the native CGameFactory construction (K01) omits the
+    // constructScene(bool) 0x297d8d root animator. Update these expectations when it falls.
     require(lastCompleted == 8 && loading.step() == 9 &&
-                stop.find("ISceneNode::addChild 0x273479 on scene node 'flash_dummy_gun-node'") != std::string::npos,
-            "The world session stops at step 9's K14 nested-edge blocker (WeaponManager::init, the Beretta's "
+                stop.find("ISceneNode::getAnimators 0x272915 on the scene './gun_beretta.bdae'") != std::string::npos &&
+                stop.find("K01") != std::string::npos,
+            "The world session stops at step 9's K01 getAnimators blocker (WeaponManager::init, the Beretta's "
             "Weapon::Load) after steps 0..8: " + stop);
     require(app->ai.managerBuilt() && app->ai.manager().npcControllers().empty() &&
                 app->ai.manager().vehicleControllers().empty(),
@@ -971,9 +973,10 @@ void retail(const std::filesystem::path &directory) {
     // WeaponManager::init 0x3312cd creates the context weapons on the session's K14 hosts (OG-210): the Fists
     // (Weapon::unlock's AchievementManager::recordWeapon is the session's K13 part), then the Beretta's
     // Weapon::Load: constructFlash builds ./beretta_flash.bdae (DefaultFactory, its animator) and
-    // loadWeaponFlash adds it under the gun scene's flash_dummy_gun-node, a nested scene edge the native
-    // actor graph does not model (the K14 blocker).
-    blockedAt("initWeaponManager", "ISceneNode::addChild 0x273479 on scene node 'flash_dummy_gun-node'",
+    // loadWeaponFlash adds it under the gun scene's flash_dummy_gun-node (the OG-244 nested scene edge);
+    // the gun scene's own getAnimators then stops (K01: the CGameFactory construction omits the
+    // constructScene(bool) 0x297d8d root animator).
+    blockedAt("initWeaponManager", "ISceneNode::getAnimators 0x272915 on the scene './gun_beretta.bdae'",
               [&] { f.initWeaponManager(); });
     {
         auto *manager = session->weaponManager();

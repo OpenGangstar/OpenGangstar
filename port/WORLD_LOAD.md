@@ -1901,7 +1901,7 @@ New stops in `retail_world_session_assets` and `world_host_player_assets`:
 
 * `initWeaponManager` creates context 0's Fists. It then stops in the Beretta's Weapon::Load at
   `ISceneNode::addChild 0x273479` of the muzzle flash under `flash_dummy_gun-node`. That is a nested
-  scene edge, which `RetailActorGraph` does not model.
+  scene edge, which `RetailActorGraph` does not model. (Superseded by OG-244 below.)
 * `switchPlayerContext0` completes. The Fists' swapWeapon resolves and empties the Player scene's
   childless hand nodes.
 * K28 resetGame's `PlayerTest::switchWeapon(true)` completes, through Character::switchWeapon
@@ -1909,3 +1909,29 @@ New stops in `retail_world_session_assets` and `world_host_player_assets`:
 * `world_host_weapon_assets` also shows the K01 gap. The native CGameFactory scene has no
   `constructScene(bool)` 0x297d8d animator, so `./gun_camera.bdae`'s Weapon::Load stops at its
   `getAnimators` blocker.
+
+### Nested scene edges (OG-244)
+
+`RetailActorGraph` now models nested scene edges (SCENE_GRAPH.md). These are
+`ISceneNode::addChild` 0x273479 / `removeChild` 0x2731f5 / `removeAll` 0x273b4d / `remove`
+0x2728fd under any node. The edge's grab is held on the child, and transforms, visibility and
+OnAnimate follow the parent chain. The K14 `RetailWorldWeaponHost` and the K17 blood puddle use
+them.
+
+New stop in `retail_world_session_assets`:
+
+* Steps 0..8 still complete.
+* At step 9, `initWeaponManager` creates context 0's Fists. In the Beretta's `Weapon::Load`, it
+  constructs `./beretta_flash.bdae`, sets its flags, shows the gun, adds the flash under
+  `flash_dummy_gun-node` (the nested edge), drops the construction reference and hides the flash.
+* `Weapon::Load` then stops at `ISceneNode::getAnimators 0x272915 on the scene
+  './gun_beretta.bdae'`. The original `CColladaDatabase::constructScene(name, CGameFactory)`
+  0x297ddd adds the resource's animator to the gun scene's root through `constructScene(bool)`
+  0x297d8d. The native CGameFactory construction (`RetailColladaSceneFactory::constructScene`)
+  does not. This is cluster K01's (CGameFactory), not a scene-graph gap.
+* The other direct step-9 rows are unchanged: `switchPlayerContext0`, K28 resetGame's
+  switchWeapon, `loadScript` (K30) and `enterGame` (StateMachine).
+* In `world_host_weapon_assets`, every retail gun's `Weapon::Load` passes its nested flash edge and
+  stops at the same K01 `getAnimators`. The RPG still stops earlier, at `constructNode` 0x2971c9.
+  The three `WeaponManager::swapWeapon` traces complete, through `setWeapon`'s `removeAll` and the
+  gun's addChild under `r_h_weapon-node`.

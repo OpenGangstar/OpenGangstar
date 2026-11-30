@@ -12,7 +12,8 @@
 // that writes the og153_oracle token of each call:
 //   * WeaponManager::createWeapon of every retail weapon type through the real GameObjectManager: the
 //     Weapon::Load host calls (the constructFlash path) equal the original Weapon::Load trace of the same
-//     record and scene facts, up to the production host's nested-edge blocker;
+//     record and scene facts, up to the production host's next blocker (OG-244 implements the nested
+//     scene edges: the stop is the K01 getAnimators blocker of the CGameFactory gun scene);
 //   * WeaponManager::swapWeapon over the retail Player scene (./char_pthug.bdae): the original swap trace,
 //     up to the same blocker;
 //   * the scene-identity, construction-reference, timeline and refusal contracts of each method.
@@ -401,7 +402,8 @@ struct Recorder final : RetailWeaponHost {
 };
 // A refusal at an original token is the production host's precise blocker for that call.
 bool blockerAt(const Token &t, const std::string &refusal) {
-    const bool nested = refusal.find("nested scene edge") != std::string::npos;
+    // OG-244: scene edges are implemented; only moving / dropping an authored node is refused.
+    const bool nested = refusal.find("authored") != std::string::npos;
     return (t[0] == ADDCHILD || t[0] == REMOVEALL || t[0] == REMOVE) ? nested
            : t[0] == ANIM ? refusal.find("getAnimators") != std::string::npos
                           : false;
@@ -705,11 +707,38 @@ void contracts(World &w) {
     require(h.sceneNodeFromUid(gun, "no-such-node") == nullptr, "getSceneNodeFromUID of a missing UID is NULL");
     if (dummy) {
         require(h.liveNode(dummy) && h.liveNode(dummy)->uid() == "flash_dummy_gun-node", "the dummy node identity");
+        // OG-244: Weapon::loadWeaponFlash's nested scene edge, the muzzle flash under the gun's dummy.
         auto *flash2 = h.constructFlash(flashName);
-        const auto nested = rejection([&] { h.addChild(dummy, flash2); });
-        require(nested.find("nested scene edge") != std::string::npos, "addChild under a scene node: the blocker");
-        std::cout << "  addChild(flash_dummy_gun-node, flash): " << nested << '\n';
+        auto *dummyNode = h.liveNode(dummy);
+        auto *flashRoot = h.liveNode(flash2);
+        h.addChild(dummy, flash2);
+        require(flashRoot->parent() == dummyNode && dummyNode->children().back() == flashRoot &&
+                    flashRoot->edgeGrabbed(),
+                "addChild(flash_dummy_gun-node, flash): a nested edge holding its grab");
+        h.addChild(dummy, nullptr); // 0x273480: NULL changes nothing
+        h.addChild(dummy, dummy);   // 0x273484: itself changes nothing
+        require(dummyNode->children().back() == flashRoot, "addChild(NULL) / addChild(this) change nothing");
         h.drop(flash2);
+        require(h.liveNode(flash2) == flashRoot && h.heldReferences(flash2) == 0,
+                "the nested edge keeps the dropped flash alive");
+        require(h.muzzleOrigin(flash2) == RetailWeaponPoint{dummyNode->absolute()[12], dummyNode->absolute()[13],
+                                                            dummyNode->absolute()[14]},
+                "muzzleOrigin of the nested flash: the dummy's absolute position");
+        h.setVisible(gun, false);
+        require(!flashRoot->visible() && flashRoot->locallyVisible(), "an invisible gun hides its nested flash");
+        h.setVisible(gun, true);
+        require(flashRoot->visible(), "visibility returns through the nested edge");
+        require(!rejection([&] { h.addChild(gun, dummy); }).empty(), "moving an authored node is refused");
+        std::weak_ptr<RetailActorScene> nestedWeak = h.constructedScene(flash2);
+        const auto authoredChildren = dummyNode->children().size() - 1;
+        if (authoredChildren)
+            require(rejection([&] { h.removeAll(dummy); }).find("authored") != std::string::npos &&
+                        flashRoot->parent() == dummyNode,
+                    "removeAll of a dummy with authored children is refused before any change");
+        h.remove(flash2);
+        require(nestedWeak.expired() && dummyNode->children().size() == authoredChildren && !h.liveNode(flash2),
+                "remove: the nested edge's drop frees the flash");
+        std::cout << "  addChild / remove under flash_dummy_gun-node: nested scene edge\n";
     }
     h.addToRoot(gun);
     h.drop(gun); // the root keeps it

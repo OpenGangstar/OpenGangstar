@@ -2,9 +2,47 @@
 #include "retail_actor_pose.h"
 
 #include <algorithm>
+#include <array>
 #include <functional>
+#include <initializer_list>
 #include <set>
 #include <stdexcept>
+
+// OG-244: the mutation guard of this graph and of every distinct live manager an edge operation
+// touches (old parent's, new parent's). Reentrant mutation stays unsupported.
+class RetailActorGraph::MutationScope {
+  public:
+    MutationScope(RetailActorGraph &self, std::initializer_list<RetailActorGraph *> others) {
+        try {
+            add(&self);
+            for (auto *other : others)
+                add(other);
+        } catch (...) {
+            release();
+            throw;
+        }
+    }
+    ~MutationScope() { release(); }
+    MutationScope(const MutationScope &) = delete;
+    MutationScope &operator=(const MutationScope &) = delete;
+
+  private:
+    void add(RetailActorGraph *graph) {
+        if (!graph || std::find(held.begin(), held.begin() + static_cast<std::ptrdiff_t>(count), graph) !=
+                          held.begin() + static_cast<std::ptrdiff_t>(count))
+            return;
+        graph->checkMutation();
+        graph->mutating = true;
+        held[count++] = graph;
+    }
+    void release() noexcept {
+        for (std::size_t i = 0; i < count; ++i)
+            held[i]->mutating = false;
+        count = 0;
+    }
+    std::array<RetailActorGraph *, 3> held{};
+    std::size_t count = 0;
+};
 
 RetailActorSceneNode &RetailActorGraphReference::root() const {
     if (actor)
@@ -17,6 +55,7 @@ RetailActorSubtree::~RetailActorSubtree() {
     if (!rootNode)
         return;
     RetailActorGraph::detachOwnedRoot(*rootNode);
+    RetailActorGraph::releaseForeignChildren(*rootNode);
     for (auto &node : liveNodes)
         node->detachAnimators();
     liveMeshes.clear();
@@ -34,22 +73,37 @@ RetailActorGraph::~RetailActorGraph() {
     // Last edge references die while the real global parent/manager still exist.
     while (!rootNode->childNodes.empty())
         removeLink(*rootNode, rootNode->childNodes.front());
-    ownership.clear();
 }
 void RetailActorGraph::checkMutation() const {
     if (framing || mutating)
         throw std::logic_error("Reentrant graph mutation during frame/ownership transfer is unsupported.");
 }
+RetailActorGraphReference RetailActorGraph::edgeReference(const RetailActorSceneNode &node) {
+    RetailActorGraphReference reference;
+    reference.actor = node.edgeActor;
+    reference.subtree = node.edgeSubtree;
+    return reference;
+}
+RetailActorGraphReference RetailActorGraph::reference(std::shared_ptr<RetailActorScene> actor) {
+    if (!actor)
+        throw std::invalid_argument("A scene reference requires an actual live owner.");
+    RetailActorGraphReference reference;
+    reference.actor = std::move(actor);
+    return reference;
+}
+RetailActorGraphReference RetailActorGraph::takeGrab(RetailActorSceneNode &node) noexcept {
+    RetailActorGraphReference grab;
+    grab.actor = std::move(node.edgeActor);
+    grab.subtree = std::move(node.edgeSubtree);
+    node.edgeActor.reset();
+    node.edgeSubtree.reset();
+    return grab;
+}
 RetailActorGraphReference RetailActorGraph::retain(RetailActorSceneNode &node) const {
-    if (const auto found = ownership.find(&node); found != ownership.end())
-        return found->second;
-    if (node.parentNode) {
-        auto *old = node.parentNode->sceneManager();
-        if (old && node.parentNode == old->rootNode.get()) {
-            if (const auto found = old->ownership.find(&node); found != old->ownership.end())
-                return found->second;
-        }
-    }
+    // The grab of the node's current parent edge (any parent: the global root or a node of
+    // another scene), i.e. a genuine extra reference on the edge's owner.
+    if (auto reference = edgeReference(node))
+        return reference;
     throw std::logic_error("Node is not an actual retained actor/subtree root; extract its ownership first.");
 }
 void RetailActorGraph::inheritManager(RetailActorSceneNode &node, RetailActorGraph *ignored) {
@@ -81,10 +135,10 @@ bool RetailActorGraph::removeLink(RetailActorSceneNode &parent, RetailActorScene
     child->parentNode = nullptr;
     child->manager = nullptr;
     child->managerState.reset();
-    // Original drop precedes linked-record erasure and hierarchy notification.
-    // This may destroy the actual detached resources/actor before this erase.
-    if (manager && &parent == manager->rootNode.get())
-        manager->ownership.erase(child);
+    // Original drop (removeChild 0x2731f5 at 0x273238) precedes linked-record erasure and
+    // hierarchy notification, for every parent. This may destroy the actual detached
+    // resources/actor before this erase; an authored child holds no grab and drops nothing.
+    { const auto dropped = takeGrab(*child); }
     parent.childNodes.erase(found);
     if (manager)
         manager->notifyHierarchyChanged();
@@ -109,50 +163,45 @@ void RetailActorGraph::detachOwnedRoot(RetailActorSceneNode &root) noexcept {
     root.manager = nullptr;
     root.managerState.reset();
 }
-void RetailActorGraph::append(const RetailActorGraphReference &reference) {
+void RetailActorGraph::append(RetailActorSceneNode &parent, const RetailActorGraphReference &reference) {
     if (!reference)
-        return;
+        return; // addChild(NULL) 0x273480
     auto retained = reference; // The original grab BEFORE remove protects identity.
     auto &child = retained.root();
-    if (&child == rootNode.get())
-        return;
+    if (&child == rootNode.get() || &child == &parent)
+        return; // addChild(this) 0x273484
     checkMutation();
     if (child.manager && child.managerState.expired())
         throw std::logic_error("Expired borrowed scene manager before reparent.");
+    if (parent.manager && parent.managerState.expired())
+        throw std::logic_error("Expired borrowed scene manager of the new parent.");
+    // The original links any parent without a test; a cycle (the child an ancestor of its new
+    // parent) is outside the supported domain and refused before any change.
+    for (auto *ancestor = &parent; ancestor; ancestor = ancestor->parentNode)
+        if (ancestor == &child)
+            throw std::logic_error("Cyclic original actor hierarchy is unsupported.");
     auto *old = child.parentNode ? child.parentNode->sceneManager() : nullptr;
-    if (old && old != this)
-        old->checkMutation();
-    rootNode->childNodes.reserve(rootNode->childNodes.size() + 1);
-    // Allocate the prospective owner record before destructive link changes.
-    std::map<RetailActorSceneNode *, RetailActorGraphReference> pending;
-    pending.emplace(&child, retained);
-    mutating = true;
-    if (old && old != this)
-        old->mutating = true;
-    try {
-        if (child.parentNode)
-            removeLink(*child.parentNode, &child);
-        rootNode->childNodes.push_back(&child);
-        ownership.insert(pending.extract(&child));
-        assignParent(child, rootNode.get());
-        notifyHierarchyChanged();
-        child.notifyVisibilityChanged(rootNode->effectiveVisible);
-    } catch (...) {
-        mutating = false;
-        if (old && old != this)
-            old->mutating = false;
-        throw;
-    }
-    mutating = false;
-    if (old && old != this)
-        old->mutating = false;
+    MutationScope scope(*this, {old, parent.sceneManager()});
+    parent.childNodes.reserve(parent.childNodes.size() + 1);
+    // 0x27349c child->remove() (vt+0x78); 0x2734a2..0x2734cc the Children entry appended at the
+    // tail, holding the grab; 0x2734d2 setParent; 0x2734e6 the parent's manager (+0x118) vt+0xc0;
+    // 0x273502 child vt+0x100 with the parent's isVisible (+0x12c).
+    if (child.parentNode)
+        removeLink(*child.parentNode, &child);
+    parent.childNodes.push_back(&child);
+    child.edgeActor = retained.actor;
+    child.edgeSubtree = retained.subtree;
+    assignParent(child, &parent);
+    if (auto *manager = parent.sceneManager())
+        manager->notifyHierarchyChanged();
+    child.notifyVisibilityChanged(parent.effectiveVisible);
 }
 void RetailActorGraph::attachActor(std::shared_ptr<RetailActorScene> actor) {
     if (!actor)
         throw std::invalid_argument("Global actor registration requires an actual live owner.");
     RetailActorGraphReference reference;
     reference.actor = std::move(actor);
-    append(reference);
+    append(*rootNode, reference);
 }
 RetailActorSubtree &RetailActorGraph::registerShadow(RetailActorScene &actor, RetailActorSceneNode &shadow) {
     checkMutation();
@@ -194,26 +243,75 @@ RetailActorSubtree &RetailActorGraph::registerShadowImpl(std::shared_ptr<RetailA
     if (!pose) owned->root().childNodes.front()->setRenderingLayer(1);
     RetailActorGraphReference reference;
     reference.subtree = std::move(owned);
-    append(reference);
+    append(*rootNode, reference);
     return *reference.subtree;
 }
 void RetailActorGraph::addChild(RetailActorSceneNode *child) {
     if (!child || child == rootNode.get())
         return;
-    append(retain(*child));
+    append(*rootNode, retain(*child));
 }
-void RetailActorGraph::addChild(const RetailActorGraphReference &child) { append(child); }
-bool RetailActorGraph::removeChild(RetailActorSceneNode *child) {
+void RetailActorGraph::addChild(const RetailActorGraphReference &child) { append(*rootNode, child); }
+bool RetailActorGraph::removeChild(RetailActorSceneNode *child) { return removeChild(*rootNode, child); }
+void RetailActorGraph::addChild(RetailActorSceneNode &parent, const RetailActorGraphReference &child) {
+    append(parent, child);
+}
+bool RetailActorGraph::removeChild(RetailActorSceneNode &parent, RetailActorSceneNode *child) {
     checkMutation();
-    mutating = true;
-    try {
-        const bool removed = removeLink(*rootNode, child);
-        mutating = false;
-        return removed;
-    } catch (...) {
-        mutating = false;
-        throw;
+    const auto found = std::find(parent.childNodes.begin(), parent.childNodes.end(), child);
+    if (found == parent.childNodes.end())
+        return false; // the Children loop ends without a match: no drop, no notification
+    if (!child->edgeGrabbed())
+        throw std::logic_error("ISceneNode::removeChild 0x2731f5 of the authored node '" + child->uid() +
+                               "': its drop would free a node its scene's vectors own (unported).");
+    MutationScope scope(*this, {parent.sceneManager()});
+    return removeLink(parent, child);
+}
+void RetailActorGraph::removeAll(RetailActorSceneNode &parent) {
+    checkMutation();
+    for (auto *child : parent.childNodes)
+        if (!child->edgeGrabbed())
+            throw std::logic_error("ISceneNode::removeAll 0x273b4d of '" + parent.uid() + "' with the authored child '" +
+                                   child->uid() + "': its drop would free a node its scene's vectors own (unported).");
+    auto *manager = parent.sceneManager();
+    MutationScope scope(*this, {manager});
+    // 0x273b5a..0x273b7e: per entry, Parent (+0xec) and SceneManager (+0x118) cleared, then the
+    // drop; the list freed after the loop (0x273b8a); the manager notified (0x273bb4).
+    for (std::size_t i = 0; i < parent.childNodes.size(); ++i) {
+        auto *child = parent.childNodes[i];
+        child->parentNode = nullptr;
+        child->manager = nullptr;
+        child->managerState.reset();
+        const auto dropped = takeGrab(*child);
     }
+    parent.childNodes.clear();
+    if (manager)
+        manager->notifyHierarchyChanged();
+}
+void RetailActorGraph::remove(RetailActorSceneNode &node) {
+    if (node.parentNode) // 0x272906
+        removeChild(*node.parentNode, &node); // Parent vt+0x70
+}
+void RetailActorGraph::releaseForeignChildren(RetailActorSceneNode &node) noexcept {
+    for (std::size_t i = 0; i < node.childNodes.size();) {
+        auto *child = node.childNodes[i];
+        if (!child->edgeGrabbed()) {
+            releaseForeignChildren(*child);
+            ++i;
+            continue;
+        }
+        child->parentNode = nullptr;
+        child->manager = nullptr;
+        child->managerState.reset();
+        node.childNodes.erase(node.childNodes.begin() + static_cast<std::ptrdiff_t>(i));
+        const auto dropped = takeGrab(*child); // may destroy that scene here, as the original drop
+    }
+    // removeAll 0x273b4d notifies the node's SceneManager (+0x118) unconditionally (0x273bb4),
+    // also for an authored node without nested children: the descendants of a removed scene root
+    // keep the manager removeChild 0x2731f5 cleared only on the root, so a scene that dies after
+    // its removal (a host's last construction reference) marks the manager's hierarchy dirty.
+    if (node.manager && !node.managerState.expired())
+        node.manager->notifyHierarchyChanged();
 }
 void RetailActorGraph::setParent(const RetailActorGraphReference &retained, RetailActorSceneNode *parent) {
     checkMutation();
@@ -235,14 +333,10 @@ void RetailActorGraph::inheritSceneManager(RetailActorSceneNode &node, RetailAct
 void RetailActorGraph::releaseActor(RetailActorScene &actor, RetailActorSceneNode *shadow,
                                     std::uint8_t poolId) {
     checkMutation();
-    const auto found = ownership.find(&actor.root());
-    if (found == ownership.end() || found->second.actor.get() != &actor)
+    if (actor.root().parentNode != rootNode.get() || actor.root().edgeActor.get() != &actor)
         throw std::logic_error("Actor is not attached to this genuine global root.");
-    if (shadow) {
-        const auto registered = ownership.find(shadow);
-        if (registered == ownership.end() || !registered->second.subtree)
-            throw std::logic_error("Actor shadow must be its actual independently retained global subtree.");
-    }
+    if (shadow && (shadow->parentNode != rootNode.get() || !shadow->edgeSubtree))
+        throw std::logic_error("Actor shadow must be its actual independently retained global subtree.");
     if (shadow && poolId == 0xff)
         removeChild(shadow);
     // Do not retain/copy the actor owner here. The last actual parent edge may

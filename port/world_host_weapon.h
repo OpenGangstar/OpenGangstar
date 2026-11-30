@@ -10,10 +10,11 @@
 //                              the session host's RetailBulletTraceManager (NULL before step 12 throws)
 //     muzzleOrigin             ISceneNode::getParent 0x272a91 ->getAbsolutePosition (vt+0xb8)
 //     setVisible               ISceneNode::setVisible 0x27305d (vt+0x50)
-//     addChild                 ISceneNode::addChild 0x273479 (vt+0x6c): the global root's child
-//                              (RetailActorGraph); a nested parent is the blocker below
-//     removeAll / remove       ISceneNode::removeAll 0x273b4d / remove 0x2728fd: a childless node and
-//                              a parentless or root-child node; nested edges are the blocker below
+//     addChild                 ISceneNode::addChild 0x273479 (vt+0x6c) under any parent, the global
+//                              root or a node of a scene (OG-244 nested scene edges, SCENE_GRAPH.md):
+//                              RetailActorGraph::addChild(parent, reference)
+//     removeAll / remove       ISceneNode::removeAll 0x273b4d / remove 0x2728fd: RetailActorGraph's
+//                              removeAll / remove of the same edges
 //     updateAbsolutePosition   ISceneNode::updateAbsolutePosition 0x273141 (vt+0xd0)
 //     drop                     IReferenceCounted::drop 0x1c5499 of a construction reference these
 //                              hosts hold (constructFlash / constructSecondary)
@@ -55,11 +56,9 @@
 // throws. A RetailWeaponTimeline is the RetailTimeline of a node's first animator (firstTimeline).
 //
 // Precise blockers (they throw, naming the unported owner; WEAPON.md "OG-210"):
-//   * A nested scene edge: ISceneNode::addChild under a node other than the global root, removeAll
-//     of a node with children, remove of a node whose parent is not the global root. RetailActorGraph
-//     models only root edges (ACTOR_GRAPH.md: external borrowed parents are a separate prerequisite).
-//     Weapon::loadWeaponFlash 0x3305c9 (the muzzle flash under flash_dummy_gun-node) and
-//     WeaponManager::setWeapon 0x331821 (the gun under r_h_weapon-node) make such edges.
+//   * Moving or dropping an AUTHORED scene node (addChild of a getSceneNodeFromUID node, removeAll /
+//     remove of an authored child): its scene's vectors own it (SCENE_GRAPH.md). Whole scenes (a
+//     construction of these hosts, or a scene an edge holds) move under any parent.
 //   * getAnimators of a node whose first animator (RetailActorSceneNode::firstAnimator) is not a
 //     RetailColladaAnimator (no native getTimelineCtrl), and jumpToEnd of a timeline without clip
 //     backing (RetailTimeline has no accessor for the +0x14 end word; a clip-backed timeline's end is
@@ -82,6 +81,7 @@
 
 class FileSystemBase;
 class RetailActorGraph;
+class RetailActorGraphReference;
 class RetailActorLoadedResource;
 class RetailActorScene;
 class RetailActorSceneNode;
@@ -209,9 +209,8 @@ class RetailWorldWeaponHost final : public RetailWeaponHost {
     Resolved resolve(const void *identity) const;
     RetailActorSceneNode &node(RetailWeaponNode, const char *call);
     RetailTimeline &timeline(RetailWeaponTimeline, const char *call);
-    std::shared_ptr<RetailActorScene> owner(RetailWeaponNode, const char *call);
+    RetailActorGraphReference reference(RetailWeaponNode, const char *call);
     RetailWeaponNode adopt(std::shared_ptr<RetailActorScene>);
-    [[noreturn]] void nestedEdge(const char *call, const RetailActorSceneNode &) const;
 
     RetailWorldWeaponOwners o;
     std::map<const void *, Constructed> scenes;

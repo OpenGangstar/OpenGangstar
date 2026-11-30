@@ -42,8 +42,11 @@
 // The port collects the scene's nodes on every call, which equals the original snapshot when
 // the manager recollected since the scene's last structural change. The original keeps its
 // snapshot until +0x3d4 is set again, so a node added after the last collectAllNodes does not
-// register until then; that manager byte is not modelled (RetailActorScene's graph is fixed
-// after construction except RetailActorGraph subtree extraction).
+// register until then; that manager byte is not modelled (RetailActorScene's graph changes after
+// construction only by RetailActorGraph subtree extraction and nested scene edges, SCENE_GRAPH.md).
+// A scene nested under one of this scene's nodes (ISceneNode::addChild 0x273479) is collected with
+// it, as the original preorder does; a nested skin node needs its own scene's deformation pipeline
+// and throws here (the pipeline argument is this scene's).
 // The pass uses the live isTransparent(): node material types cannot change after
 // RetailActorScene construction (RetailActorMaterial has no type setter; the
 // GS3DStuff::SetMaterialType 0x2dc0a5 callers in retail_npc/retail_vehicle reach host methods

@@ -930,6 +930,10 @@ void RetailActorScene::construct() {
 }
 RetailActorScene::~RetailActorScene() {
   RetailActorGraph::detachOwnedRoot(*rootNode);
+  // OG-244: ~ISceneNode 0x274814 starts with removeAll 0x273b4d: a nested scene added under one
+  // of these nodes (ISceneNode::addChild 0x273479) loses its Parent and this edge's grab here,
+  // while every node of this scene still exists.
+  RetailActorGraph::releaseForeignChildren(*rootNode);
   for (auto &node : liveNodes)
     node->detachAnimators();
   // All target invalidation is complete while every matrix/record is alive.

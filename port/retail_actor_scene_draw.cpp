@@ -244,13 +244,18 @@ struct Builder {
 
     // CSceneManager::collectAllNodes 0x219535: preorder over every child (no visibility test),
     // appending each node whose getType is not emty, dmmy, daen or smgr. Animated nodes also join
-    // a second list (+0x3c0) that registration does not read.
-    static void collect(RetailActorSceneNode& node, std::vector<RetailActorSceneNode*>& nodes)
+    // a second list (+0x3c0) that registration does not read. `nested`: the node is below a nested
+    // scene edge (an ISceneNode::addChild 0x273479 grab, SCENE_GRAPH.md), i.e. of another scene.
+    struct Collected {
+        RetailActorSceneNode* node;
+        bool nested;
+    };
+    static void collect(RetailActorSceneNode& node, std::vector<Collected>& nodes, bool nested)
     {
         const auto type = node.type();
         if (type != retailSceneEmptyType && type != 0x796d6d64 && type != 0x6e656164 && type != 0x72676d73)
-            nodes.push_back(&node);
-        for (auto* child : node.children()) collect(*child, nodes);
+            nodes.push_back({&node, nested});
+        for (auto* child : node.children()) collect(*child, nodes, nested || child->edgeGrabbed());
     }
 
     // CSceneManager::OnRegisterSceneNode 0x219ac5 / CCustomSceneManager 0x2d7a59 call each
@@ -261,12 +266,12 @@ struct Builder {
     // returned 4 or 16. A plain IColladaMesh returns 16 (0x2b2e11).
     void registerNodes(RetailActorSceneNode& root)
     {
-        std::vector<RetailActorSceneNode*> collected;
-        collect(root, collected);
-        for (auto* node : collected) registerNode(*node);
+        std::vector<Collected> collected;
+        collect(root, collected, false);
+        for (const auto& entry : collected) registerNode(*entry.node, entry.nested);
     }
 
-    void registerNode(RetailActorSceneNode& node)
+    void registerNode(RetailActorSceneNode& node, bool nested)
     {
         const bool skin = node.type() == retailSceneSkinnedMeshType;
         if (!skin && node.type() != retailSceneMeshType) {
@@ -293,6 +298,9 @@ struct Builder {
         if (auto* mesh = node.mesh()) {
             if (!skin && mesh->morphRuntime())
                 throw std::runtime_error("Ordinary actor mesh node over a morph resource is not ported.");
+            if (skin && nested)
+                throw std::runtime_error("Nested scene skin node drawn through a parent scene's draw list: it needs its "
+                                         "own scene's RetailActorDeformationPipeline (unported, SCENE_GRAPH.md).");
             if (skin && !deformation)
                 throw std::runtime_error("Actor skin node drawn without its RetailActorDeformationPipeline.");
             const auto buffers = mesh->geometry().buffers.size();

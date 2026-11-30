@@ -236,14 +236,16 @@ creators), the WeaponManager built at step 9 and K28's `PlayerTest::switchWeapon
 
 Precise blockers. Each one throws and names the unported owner:
 
-* A nested scene edge: `addChild` under any node other than the global root, `removeAll` of a node with
-  children, or `remove` of a node whose parent is not the root. `RetailActorGraph` models only root edges
-  (ACTOR_GRAPH.md). This is the world load's K14 stop. WeaponManager::init creates the Fists, then the
-  Beretta's `Weapon::loadWeaponFlash` adds the muzzle flash under `flash_dummy_gun-node`. Swapping in any
-  gun adds its scene under the Player's `r_h_weapon-node`.
+* Moving or dropping an authored scene node: `addChild` of a `getSceneNodeFromUID` node, or `removeAll` /
+  `remove` of a child that its scene's vectors own. Whole scenes move under any parent (OG-244 nested
+  scene edges, SCENE_GRAPH.md): the Beretta's `Weapon::loadWeaponFlash` adds the muzzle flash under
+  `flash_dummy_gun-node`, and `WeaponManager::setWeapon` moves a gun's LevelObject scene under the
+  Player's `r_h_weapon-node`.
 * `getAnimators` of a LevelObject scene root whose resource has an animator. The original 0x297ddd gives
   the root that animator, but the native CGameFactory construction (`RetailColladaSceneFactory`, K01) does
-  not. Example: `./gun_camera.bdae`.
+  not. This is the world load's stop since OG-244: the Beretta's `Weapon::Load` reads `./gun_beretta.bdae`'s
+  root animators right after its flash is nested. Every retail gun with a scene stops here
+  (`world_host_weapon_assets`).
 * `getAnimators` of a node whose first animator the host did not add (the native list is private).
 * `Weapon::photo`'s CHudManager +0x74 (Background) byte +0x38, which `RetailHud` does not model.
 
@@ -262,4 +264,6 @@ Tests: `world_host_weapon` replays original executions (`tests/world_host_weapon
 * 2232 switchWeapon / goFromCombatToIdle rows and 42 createWeapon rows.
 * With assets: the original Weapon::Load trace of every retail weapon record, and three
   WeaponManager::swapWeapon traces through the production host. Each trace is compared up to the
-  production blocker.
+  production blocker. OG-244: every Load trace passes the flash's nested addChild and drop and stops at
+  the K01 `getAnimators`; the three swap traces complete, including setWeapon's removeAll and the gun's
+  addChild under `r_h_weapon-node`.

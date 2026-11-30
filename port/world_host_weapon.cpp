@@ -73,20 +73,30 @@ RetailWorldWeaponHost::RetailWorldWeaponHost(const RetailWorldWeaponOwners &owne
 
 RetailWorldWeaponHost::~RetailWorldWeaponHost() = default;
 
+namespace {
+// The scene of an actor edge anywhere below `node` (a global-root child, or a scene nested under a
+// node of another scene by ISceneNode::addChild 0x273479) whose identity is `identity`.
+RetailActorScene *attachedScene(const RetailActorSceneNode &node, const void *identity) {
+    for (auto *child : node.children()) {
+        if (child->edgeGrabbed())
+            if (auto *scene = RetailActorGraph::edgeReference(*child).actorScene(); scene == identity)
+                return scene;
+        if (auto *scene = attachedScene(*child, identity))
+            return scene;
+    }
+    return nullptr;
+}
+} // namespace
+
 RetailActorScene *RetailWorldWeaponHost::liveScene(const void *identity) const {
     if (!identity)
         return nullptr;
     if (const auto found = scenes.find(identity); found != scenes.end())
         if (const auto scene = found->second.scene.lock())
             return scene.get();
-    // A LevelObject +16 identity: the scene of a global-root actor edge (LevelObject::Load's root
-    // addChild, the Player's switchContext).
-    for (auto *child : o.graph.root().children()) {
-        const auto reference = o.graph.retain(*child);
-        if (reference.actorScene() == identity)
-            return reference.actorScene();
-    }
-    return nullptr;
+    // A LevelObject +16 identity: the scene of an actor edge of the global hierarchy (LevelObject::Load's
+    // root addChild, the Player's switchContext, a gun WeaponManager::setWeapon moved under a hand).
+    return attachedScene(o.graph.root(), identity);
 }
 
 RetailWorldWeaponHost::Resolved RetailWorldWeaponHost::resolve(const void *identity) const {
@@ -140,22 +150,18 @@ RetailTimeline &RetailWorldWeaponHost::timeline(RetailWeaponTimeline identity, c
     return *found;
 }
 
-// The live owner of a scene identity: a construction these hosts hold, or the global root's edge.
-std::shared_ptr<RetailActorScene> RetailWorldWeaponHost::owner(RetailWeaponNode identity, const char *call) {
+// The reference addChild grabs for a child identity: a scene these hosts constructed (alive while a
+// construction reference or an edge holds it), or the grab of the scene's current parent edge.
+RetailActorGraphReference RetailWorldWeaponHost::reference(RetailWeaponNode identity, const char *call) {
+    auto &self = node(identity, call);
     if (auto scene = constructedScene(identity))
-        return scene;
-    for (auto *child : o.graph.root().children()) {
-        const auto reference = o.graph.retain(*child);
-        if (reference.actorScene() == identity)
-            return nullptr; // a root edge: the graph owns it (no further owner to hand over)
-    }
-    refuse(std::string(call) + ": the node is not a whole scene these hosts or the global root own.");
-}
-
-void RetailWorldWeaponHost::nestedEdge(const char *call, const RetailActorSceneNode &node) const {
-    refuse(std::string(call) + " on scene node '" + node.uid() +
-           "': a nested scene edge (a parent other than the global root). RetailActorGraph models only "
-           "global-root edges (ACTOR_GRAPH.md: external borrowed parents are a separate prerequisite).");
+        return RetailActorGraph::reference(std::move(scene));
+    if (self.edgeGrabbed())
+        return RetailActorGraph::edgeReference(self);
+    if (resolve(identity).scene && &resolve(identity).scene->root() != &self)
+        refuse(std::string(call) + " of the authored scene node '" + self.uid() +
+               "': its scene's vectors own it, so moving it to another parent is unported (SCENE_GRAPH.md).");
+    refuse(std::string(call) + ": the scene has no native owner these hosts or a scene edge hold.");
 }
 
 std::uint32_t RetailWorldWeaponHost::realTime() { return o.timer.getRealTime(); }
@@ -202,26 +208,23 @@ void RetailWorldWeaponHost::setVisible(RetailWeaponNode identity, bool visible) 
 
 void RetailWorldWeaponHost::addChild(RetailWeaponNode parent, RetailWeaponNode child) {
     auto &to = node(parent, "ISceneNode::addChild 0x273479");
-    if (&to != &o.graph.root())
-        nestedEdge("ISceneNode::addChild 0x273479", to);
-    addToRoot(child);
+    if (!child)
+        return; // 0x273480: a NULL child changes nothing
+    if (&node(child, "ISceneNode::addChild 0x273479") == &to)
+        return; // 0x273484: the node itself changes nothing
+    // OG-244: any parent, the global root or a node of a scene (the muzzle flash under
+    // flash_dummy_gun-node, the gun under r_h_weapon-node): RetailActorGraph's nested scene edge.
+    o.graph.addChild(to, reference(child, "ISceneNode::addChild 0x273479"));
 }
 
 void RetailWorldWeaponHost::removeAll(RetailWeaponNode identity) {
-    auto &from = node(identity, "ISceneNode::removeAll 0x273b4d");
-    if (from.children().empty())
-        return; // the Children loop runs zero times; clear()
-    nestedEdge("ISceneNode::removeAll 0x273b4d", from);
+    // Every child's Parent / SceneManager cleared and grab dropped, then the manager notified.
+    o.graph.removeAll(node(identity, "ISceneNode::removeAll 0x273b4d"));
 }
 
 void RetailWorldWeaponHost::remove(RetailWeaponNode identity) {
-    auto &self = node(identity, "ISceneNode::remove 0x2728fd");
-    auto *parent = self.parent();
-    if (!parent)
-        return; // `if (Parent)`
-    if (parent != &o.graph.root())
-        nestedEdge("ISceneNode::remove 0x2728fd", self);
-    o.graph.removeChild(&self); // Parent->removeChild(this) 0x2731f5: drops the root's reference
+    // `if (Parent) Parent->removeChild(this)` 0x2731f5: drops that edge's reference.
+    o.graph.remove(node(identity, "ISceneNode::remove 0x2728fd"));
 }
 
 void RetailWorldWeaponHost::updateAbsolutePosition(RetailWeaponNode identity, bool recursive) {
@@ -247,9 +250,17 @@ RetailWeaponNode RetailWorldWeaponHost::sceneNodeFromUid(RetailWeaponNode identi
     auto *found = at.node->findUid(uid);
     if (!found)
         return nullptr;
-    if (found == &at.scene->root())
-        return at.scene; // the scene's ISceneNode keeps the scene identity
-    const void *sceneIdentity = at.scene;
+    // getSceneNodeFromUID also searches scenes nested below (OG-244): the found node's owner is the
+    // innermost scene whose root is at or above it.
+    auto *owner = at.scene;
+    for (auto *n = found; n && n != at.node; n = n->parent())
+        if (auto *nested = RetailActorGraph::edgeReference(*n).actorScene()) {
+            owner = nested;
+            break;
+        }
+    if (found == &owner->root())
+        return owner; // the scene's ISceneNode keeps the scene identity
+    const void *sceneIdentity = owner;
     nodes[found] = sceneIdentity;
     return found;
 }
@@ -352,11 +363,8 @@ void RetailWorldWeaponHost::setMaterialFlag(RetailWeaponNode identity, std::uint
 }
 
 void RetailWorldWeaponHost::addToRoot(RetailWeaponNode identity) {
-    auto &self = node(identity, "getRootSceneNode()->addChild");
-    if (auto scene = owner(identity, "getRootSceneNode()->addChild"))
-        o.graph.attachActor(std::move(scene)); // grab, remove from the old parent, append
-    else
-        o.graph.addChild(&self); // already a root edge: re-appended at the end
+    // grab, remove from the old parent (the root or a nested parent), append at the root's end
+    o.graph.addChild(reference(identity, "getRootSceneNode()->addChild"));
 }
 
 // ---------------------------------------------------------------- RetailWeaponManagerHost
