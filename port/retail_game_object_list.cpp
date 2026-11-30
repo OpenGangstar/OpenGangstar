@@ -1,9 +1,17 @@
 #include "retail_game_object_list.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
+
+void retailTeardownAbort(const char* where, const char* what) noexcept {
+    std::fprintf(stderr, "OpenGangstar teardown failure in %s: %s\n", where ? where : "?", what ? what : "?");
+    std::fflush(stderr);
+    std::abort();
+}
 
 namespace {
 void categoryIndex(std::int32_t category) {
@@ -29,9 +37,23 @@ void RetailGameObjectListEntity::preselectList(RetailGameObjectList* list) {
     hook.list = list;
 }
 RetailGameObjectList::RetailGameObjectList(RetailGameObjectLifetime& owner) : lifetime(owner) {}
-RetailGameObjectList::~RetailGameObjectList() { clear(); }
+RetailGameObjectList::~RetailGameObjectList() {
+    try { clear(); } catch (const std::exception& e) { retailTeardownAbort("~GameObjectList 0x314c09 (Clear 0x314bb9)", e.what()); }
+}
 void RetailGameObjectList::requireUsable() const {
     if (clearing) throw std::runtime_error("Object list query/mutation during still-linked clear.");
+}
+bool RetailGameObjectList::unlinkedDesignated(const Entity& object, const RetailGameObjectList* list) {
+    return !object.hook.linked && object.hook.list == list && !object.hook.previous && !object.hook.next;
+}
+void RetailGameObjectList::requireRemovable(const Entity& object) const {
+    // GameObjectList::Remove 0x314b28 of a never-linked object: previous (+8) and next (+0xc) are 0 and
+    // it is neither the list's first (+4) nor last (+8), so the original's only stores are the object's own
+    // +8 / +0xc / +0x20 = 0 (0x314b50..0x314b54). That is legal while this list is clearing; anything
+    // else would run through the clearing list's links.
+    if (unlinkedDesignated(object, this)) return;
+    requireUsable();
+    if (!object.hook.linked || object.hook.list != this) throw std::runtime_error("Object is not a member of this list.");
 }
 void RetailGameObjectList::requireFresh(const Entity& object) const {
     if (object.hook.linked || object.hook.previous || object.hook.next)
@@ -64,12 +86,11 @@ void RetailGameObjectList::add(Entity& object, bool) {
     else { head = tail = &object; object.hook.list = this; object.hook.linked = true; }
 }
 RetailGameObjectList::Entity* RetailGameObjectList::remove(Entity& object) {
-    requireUsable();
-    if (!object.hook.linked && object.hook.list == this && !object.hook.previous && !object.hook.next) {
+    requireRemovable(object);
+    if (unlinkedDesignated(object, this)) {
         object.hook = {}; // Executed original: only objectList is cleared.
         return nullptr;
     }
-    if (!object.hook.linked || object.hook.list != this) throw std::runtime_error("Object is not a member of this list.");
     auto* next = object.hook.next;
     if (object.hook.previous) object.hook.previous->hook.next = object.hook.next;
     if (head == &object) head = object.hook.next;
@@ -79,7 +100,7 @@ RetailGameObjectList::Entity* RetailGameObjectList::remove(Entity& object) {
     return next;
 }
 RetailGameObjectList::Entity* RetailGameObjectList::removeAndDestroy(Entity& object) {
-    requireUsable(); lifetime.preflightDestroy(object); // Before the unlink.
+    requireRemovable(object); lifetime.preflightDestroy(object); // Before the unlink.
     auto* next = remove(object);
     lifetime.destroy(object);
     return next;
@@ -166,10 +187,18 @@ RetailGameObjectList::Entity* RetailGameObjectList::getGameObjectByName(std::str
 
 RetailGameObjectManagerLists::RetailGameObjectManagerLists(RetailGameObjectLifetime& owner)
     : lifetime(owner), list0(owner), list2(owner), list1(owner) {}
-RetailGameObjectManagerLists::~RetailGameObjectManagerLists() {
+RetailGameObjectManagerLists::~RetailGameObjectManagerLists() { destroyLists(); }
+void RetailGameObjectManagerLists::destroyLists() noexcept {
     destroying = true;
-    list1.clear(); list2.clear(); list0.clear(); // Original embedded member destruction order.
+    try {
+        list1.clear(); list2.clear(); list0.clear(); // Original embedded member destruction order.
+    } catch (const std::exception& e) {
+        retailTeardownAbort("~GameObjectManager embedded lists", e.what());
+    }
 }
+// OG-243: the guard of the operations an object destructor running inside the embedded list
+// destruction must not make (walks, Add, name queries, the factory, clearLists). Remove /
+// RemoveAndDestroy and the category counts stay available: the list guards decide them.
 void RetailGameObjectManagerLists::requireUsable() const {
     if (destroying) throw std::runtime_error("Manager list operation during destruction.");
 }
@@ -183,27 +212,36 @@ RetailGameObjectList& RetailGameObjectManagerLists::getObjectList(std::int32_t s
     return selector == 0 ? list0 : selector == 2 ? list2 : list1;
 }
 RetailGameObjectManagerLists::Entity* RetailGameObjectManagerLists::remove(Entity& object) {
-    requireUsable();
+    // GameObjectManager::Remove: object->objectList->Remove(object) (NULL objectList: the original
+    // NULL dereference).
     if (!object.objectList()) throw std::runtime_error("Object has no current list.");
     return object.objectList()->remove(object);
 }
 void RetailGameObjectManagerLists::addGameObjectOfType(std::int32_t category) {
-    requireUsable(); categoryIndex(category); auto& count = counts[category];
+    categoryIndex(category); auto& count = counts[category];
     if (count == std::numeric_limits<std::int32_t>::max()) throw std::runtime_error("Manager category count overflow.");
     ++count;
 }
 void RetailGameObjectManagerLists::removeGameObjectOfType(std::int32_t category) {
-    requireUsable(); categoryIndex(category); auto& count = counts[category];
+    categoryIndex(category); auto& count = counts[category];
     if (count == std::numeric_limits<std::int32_t>::min()) throw std::runtime_error("Manager category count underflow.");
     --count;
 }
 std::int32_t RetailGameObjectManagerLists::typeCount(std::int32_t category) const {
-    requireUsable(); categoryIndex(category); return counts[category];
+    categoryIndex(category); return counts[category];
 }
+// GameObjectManager::RemoveAndDestroy 0x315f05: NULL returns NULL; RemoveGameObjectOfType(s_type[+36]);
+// object->objectList->RemoveAndDestroy(object). The checked domains (a NULL objectList, a
+// non-member, a linked member of a clearing list, a rejected lifetime preflight) throw before the
+// category decrement.
 RetailGameObjectManagerLists::Entity* RetailGameObjectManagerLists::removeAndDestroy(Entity* object) {
-    requireUsable(); if (!object) return nullptr;
+    if (!object) return nullptr;
     lifetime.preflightDestroy(*object); // Before the category decrement.
+    auto* list = object->objectList();
+    if (!list) throw std::runtime_error("Object has no current list (original NULL objectList dereference).");
+    list->requireRemovable(*object);
     removeGameObjectOfType(object->levelCategory());
+    // The original rereads objectList after the decrement (a levelCategory callee may have moved it).
     if (!object->objectList()) throw std::runtime_error("Object has no current list after category decrement.");
     return object->objectList()->removeAndDestroy(*object);
 }

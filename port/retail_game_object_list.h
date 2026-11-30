@@ -8,6 +8,12 @@
 class RetailGameObjectList;
 class RetailGameObjectManagerLists;
 
+// OG-243: a destructor (or a noexcept destroy) reached a state the original would crash on (a NULL
+// dereference, a list mutation through a clearing list's links, an object no owner can destroy).
+// Reports `where` and the rejection on stderr and aborts: the diagnosis a throw out of a noexcept
+// destructor would lose to a bare std::terminate.
+[[noreturn]] void retailTeardownAbort(const char *where, const char *what) noexcept;
+
 // Orthogonal interface on the SAME canonical entity as RetailTargetEntity.
 // Owns its sole intrusive hook; never a separate registry/snapshot/control block.
 class RetailGameObjectListEntity {
@@ -63,7 +69,12 @@ public:
     explicit RetailGameObjectList(RetailGameObjectLifetime&);
     // Lifetime owner outlives this list; destruction requires all entities are
     // genuinely destroyable. Callbacks must not query/mutate/walk this clearing
-    // list. Current entity objectList()/linked() remain observable for teardown.
+    // list's links. Current entity objectList()/linked() remain observable for
+    // teardown. OG-243: the one mutation a callback may make is the original's
+    // unlinked Remove (GameObjectList::Remove 0x314b28 of a never-linked object
+    // designated to this list writes no list or neighbour word: NPC D2 0x2fdb79's
+    // RemoveAndDestroy of its createWeapon 0x33172d Weapon). A rejection inside
+    // the destructor is reported by retailTeardownAbort.
     ~RetailGameObjectList();
     RetailGameObjectList(const RetailGameObjectList&) = delete;
     RetailGameObjectList& operator=(const RetailGameObjectList&) = delete;
@@ -73,7 +84,8 @@ public:
     void insertAfter(Entity&, Entity& previous);
     // Original Remove0x314b29 on a Load-preselected, never-linked entity of this
     // list (OG-106 executed) writes no list/neighbour link, clears objectList
-    // and returns NULL. Any other non-member still rejects.
+    // and returns NULL, also while this list is clearing (OG-243). Any other
+    // non-member, and a linked entity while this list is clearing, rejects.
     Entity* remove(Entity&);
     Entity* removeAndDestroy(Entity&);
     void clear();
@@ -94,6 +106,10 @@ private:
     void preflightAll() const;
     void requireUsable() const;
     void requireFresh(const Entity&) const;
+    // The checked domain of Remove: a member, or the unlinked designated entity
+    // (allowed while clearing). Throws before any count or list write.
+    void requireRemovable(const Entity&) const;
+    static bool unlinkedDesignated(const Entity&, const RetailGameObjectList*);
     RetailGameObjectLifetime& lifetime;
     Entity *head = nullptr, *tail = nullptr;
     bool clearing = false;
@@ -105,14 +121,26 @@ class RetailGameObjectManagerLists {
 public:
     using Entity = RetailGameObjectListEntity;
     explicit RetailGameObjectManagerLists(RetailGameObjectLifetime&);
+    // Embedded list destruction (order 1, 2, 0). The original runs it on lists
+    // GameObjectManager::Clear 0x314fa0 already emptied; natively the remaining
+    // linked objects are destroyed here. OG-243: their destructors may make the
+    // original's RemoveAndDestroy / Remove / Add/RemoveGameObjectOfType of
+    // UNLINKED objects (the counts outlive the lists); every walk, Add, name
+    // query, factory call and clearLists still rejects. A rejection inside the
+    // destructor is reported by retailTeardownAbort.
     ~RetailGameObjectManagerLists();
+    // The embedded destruction above, run early by the canonical owner
+    // (RetailGameObjectManager's destructor) while its other members live.
+    void destroyLists() noexcept;
     RetailGameObjectManagerLists(const RetailGameObjectManagerLists&) = delete;
     RetailGameObjectManagerLists& operator=(const RetailGameObjectManagerLists&) = delete;
     void add(Entity&, std::int32_t selector);
     Entity* first(std::int32_t selector) const;
     RetailGameObjectList& getObjectList(std::int32_t selector);
     Entity* remove(Entity&);
-    Entity* removeAndDestroy(Entity*); // Original NULL branch returns NULL.
+    // Original NULL branch returns NULL. The list domain (requireRemovable) and
+    // the lifetime preflight run before the category decrement.
+    Entity* removeAndDestroy(Entity*);
     void addGameObjectOfType(std::int32_t category);
     void removeGameObjectOfType(std::int32_t category);
     std::int32_t typeCount(std::int32_t category) const;

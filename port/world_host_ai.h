@@ -36,6 +36,7 @@
 // EventManager) and call clean() where GS3DStuff::unload / tearDown do.
 
 #include "retail_ai.h"
+#include "retail_object_views.h"
 #include "world_host_spawn.h"
 
 #include <cstdint>
@@ -262,7 +263,9 @@ class RetailWorldAi final : public RetailSpawnAiBindings {
 
     // The AI views of a LevelObject (RetailSpawnAiBindings, K22): its RetailAiNpcBinding /
     // RetailAiVehicleBinding. A view lives as long as this owner (the controllers hold it); a view
-    // whose object died is retired (kept, never reused) when another object takes its address.
+    // whose object died is retired (kept, never reused) when another object takes its address, and
+    // the retired views are released by clean(). The lookup answers during the object's own
+    // destruction (NPC D2 -> NPC::clean -> removeAI), as retail_object_views.h describes.
     RetailAiNpc &npc(RetailLevelObject &) override;
     RetailAiVehicle &vehicle(RetailLevelObject &) override;
     RetailAiNpcBinding &npcView(RetailNpc &);
@@ -284,17 +287,6 @@ class RetailWorldAi final : public RetailSpawnAiBindings {
     RetailLevelObject *vehicleObject(RetailCharacterVehicle *seat);
 
   private:
-    template <class View, class Object> struct Views {
-        struct Entry {
-            std::weak_ptr<RetailLevelObject> object;
-            std::unique_ptr<View> view;
-        };
-        std::unordered_map<const RetailLevelObject *, Entry> live;
-        std::vector<std::unique_ptr<View>> retired;
-    };
-    template <class View, class Object, class Host>
-    View &view(Views<View, Object> &, Object &, Host &, const char *kind);
-
     RetailWorldAiOwners o;
     RetailWorldAiWorld worldHost{*this};
     RetailWorldAiVehicleHost vehicleBindingHost{*this};
@@ -302,8 +294,10 @@ class RetailWorldAi final : public RetailSpawnAiBindings {
     RetailWorldAiCombatSfx combatHost{*this};
     RetailWorldAiDetect detectHost{*this};
     RetailAiGlobals aiGlobals;
-    Views<RetailAiNpcBinding, RetailNpc> npcViews;
-    Views<RetailAiVehicleBinding, RetailVehicle> vehicleViews;
+    // OG-245: the one owner of the per-NPC / per-Vehicle AI views (the K17 NPC host's aiBinding
+    // delegates to npcView); see retail_object_views.h for the identity and retirement rules.
+    RetailObjectViews<RetailAiNpcBinding> npcViews;
+    RetailObjectViews<RetailAiVehicleBinding> vehicleViews;
     const RetailHeightTerrain *randomTerrain = nullptr;
     std::unique_ptr<RetailRandomPosition> random;
     std::unique_ptr<RetailAiEventManagerBinding> events;

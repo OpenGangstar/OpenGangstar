@@ -491,6 +491,24 @@ RetailWorldSession::~RetailWorldSession() {
     // GS3DStuff::unload 0x2de944 / tearDown 0x2df426: AIManager::getInstance()->clean() 0x3406a9
     // before GameObjectManager::Clear (the session ends with the world it loaded).
     o.ai.clean();
+    // Documented gap: ScriptManager::getInstance()->unload() 0x33fcb0 (call 0x2de94c) runs between
+    // these two in the original and has no native step here. It sets the four ScriptManager
+    // AnimObjects (+0x2c..+0x38) to animation -1, deletes the static its 0x33fd80 literal names (vt+8),
+    // the Race (+0x44, D0 0x338691: operator delete only), the Mission (+0x3c, D0 0x335f91:
+    // clearConditions' condition D0s, its arrays, +0x78 and two AnimObjects; no GameObjectManager
+    // call) and the script array (+0 / +8). Natively the session host's raceObject / missionObject /
+    // scriptExecution (default destructors) go with that member, after this Clear; the object
+    // destructors Clear runs read none of them.
+    // OG-243: GameObjectManager::Clear 0x314fa0 (call 0x2de958): list0, list2, list1 while s_gom is set
+    // and every session owner is alive (WeaponManager::clean 0x2deab4 and the spawn pools follow it);
+    // the loader then releases the emptied manager.
+    if (auto *gom = worldLoader->manager()) {
+        try {
+            gom->lists().clearLists();
+        } catch (const std::exception &e) {
+            retailTeardownAbort("GS3DStuff::unload GameObjectManager::Clear 0x314fa0", e.what());
+        }
+    }
     // The Player borrows the manager's level world and the step-9 owners. The members then go in
     // reverse order: the manager owners, the loader (its manager), the session host (whose
     // destructor releases the FollowCamera attributes in this world's terrain), the terrain.

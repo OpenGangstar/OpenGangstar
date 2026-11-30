@@ -17,6 +17,7 @@
 #include "retail_vehicle.h"
 #include "retail_weapon_manager.h"
 #include "world_host_achievements.h"
+#include "world_host_ai.h"
 #include "world_host_player.h"
 #include "world_session.h"
 
@@ -49,13 +50,30 @@ bool retailCharacterUpdateAnimation(RetailCharacter &character, RetailActorAnima
                                     float elapsed, RetailAnimationPoseEvaluator *pose, b2Body *body) {
     if (&binding.boundClock() != &character.movementState().animation)
         throw std::logic_error("Character::updateAnimation: the AnimationInfo is not bound to this Character's clock.");
-    auto *scene = character.sceneNode();
-    if (!scene)
-        nullDereference("Character::updateAnimation: sceneNode (+16) getAbsoluteTransformation");
-    // 0x2f349a / 0x2f34a6: an animation of -1 returns true (0x2f3748) with no evaluation; advance
-    // answers it with lastFrame = true and evaluated = false.
-    const auto step = binding.advance(elapsed, scene->root().absolute(), body != nullptr, std::nullopt,
+    // 0x2f349a: AnimationInfo +168 (the animated root) NULL -> return true (0x2f3748), nothing read.
+    auto *root = const_cast<RetailActorSceneNode *>(static_cast<const RetailActorSceneNode *>(binding.rootInstance()));
+    if (!root)
+        return true;
+    // 0x2f34a6: an animation of -1 returns true (0x2f3748) with no evaluation; advance answers it with
+    // lastFrame = true and evaluated = false.
+    // The scene node (+16) is read only on the velocity path (0x2f35de vt+0x38 getAbsoluteTransformation):
+    // elapsed * rate > 0 (0x2f357a), root motion +149 (0x2f3584), not directional +150 (0x2f359a; that
+    // branch reads the stored direction +56 / +60, which advance rejects) and the body +180 (0x2f35b4).
+    // advanceRetailAnimation reads the matrix on exactly that path; elsewhere it is not read.
+    const auto &clock = character.movementState().animation;
+    const bool velocityPath = clock.animation != -1 && elapsed * clock.rate > 0 && clock.rootMotion &&
+                              !clock.directionalMotion && body != nullptr;
+    std::array<float, 16> absolute{};
+    if (velocityPath) {
+        auto *scene = character.sceneNode();
+        if (!scene)
+            nullDereference("Character::updateAnimation 0x2f35de: sceneNode (+16) getAbsoluteTransformation");
+        absolute = scene->root().absolute();
+    }
+    const auto step = binding.advance(elapsed, absolute, body != nullptr, std::nullopt,
                                       RetailAnimationInterpolation::linear, pose);
+    if (step.bodyVelocity && !velocityPath)
+        throw std::logic_error("Character::updateAnimation: a body velocity outside the 0x2f35de velocity path.");
     if (!step.evaluated)
         return step.lastFrame;
     if (step.bodyVelocity) {
@@ -68,9 +86,6 @@ bool retailCharacterUpdateAnimation(RetailCharacter &character, RetailActorAnima
     // RetailCharacter keeps the combat reads of the same word).
     character.setHeight156(character.movementState().animation.rootHeight);
     // 0x2f367a..0x2f368a: root->setPosition(0, 0, 0) (vt+0xb4).
-    auto *root = const_cast<RetailActorSceneNode *>(static_cast<const RetailActorSceneNode *>(binding.rootInstance()));
-    if (!root)
-        nullDereference("Character::updateAnimation: AnimationInfo root (+168) setPosition");
     root->setPosition(step.visualRootTranslation);
     return step.lastFrame;
 }
@@ -165,18 +180,16 @@ RetailNpcPathPoint RetailWorldNpcRandomPosition::getNextRandomPos(std::int32_t s
 }
 
 // ================================================================== the facade
+// The NPC's combat binding and GetNextRandomPos provider. The AI view is the K21 owner's
+// (RetailWorldAi::npcView) and the PhysicAttributes owner identity is the NPC's own
+// (RetailNpc::physicsIdentity), so a record holds no identity that outlives or predates its NPC.
 struct RetailWorldNpcHost::Npc {
     Npc(RetailNpc &npc, RetailWorldNpcHost &host)
-        : ai(npc, host.parts.aiBindings),
-          combat(npc, host, host.parts.combatBindings, host.parts.combatWorld, host.session.characterGlobals(),
+        : combat(npc, host, host.parts.combatBindings, host.parts.combatWorld, host.session.characterGlobals(),
                  host.session.combatGlobals()),
           random(npc, host.session, host.randomSearch) {}
-    RetailAiNpcBinding ai;
     RetailNpcCombatBinding combat;
     RetailWorldNpcRandomPosition random;
-    // The live owner identity of `new PhysicAttributes(1, 0)` and its body (initPhysic).
-    RetailPhysicsOwnerState owner{0, 0, 0, 0};
-    bool ownerBound = false;
 };
 
 RetailWorldNpcHost::RetailWorldNpcHost(RetailWorldNpcSession &s, const RetailWorldNpcParts &p)
@@ -184,30 +197,34 @@ RetailWorldNpcHost::RetailWorldNpcHost(RetailWorldNpcSession &s, const RetailWor
 
 RetailWorldNpcHost::~RetailWorldNpcHost() = default;
 
-// The records are keyed by the NPC's address and never released: the original keeps no per-NPC
-// host state (its NPC is the binding), so a record only adapts the NPC's own fields; an NPC
-// constructed later at the same address reuses it (initPhysic rebinds the owner identity).
+// The original keeps no per-NPC host state (its NPC is the binding), so a record only adapts the
+// NPC's own fields. Records follow the AI views' identity and retirement (retail_object_views.h): an
+// NPC later constructed at a dead NPC's address gets a fresh record, the dead NPC's record is retired
+// (kept for the host's lifetime, never handed out again), and the dying NPC's own destruction
+// (NPC D2 -> NPC::clean) still finds its record.
 RetailWorldNpcHost::Npc &RetailWorldNpcHost::record(RetailNpc &npc) {
-    auto &slot = npcs[&npc];
-    if (!slot)
-        slot = std::make_unique<Npc>(npc, *this);
-    return *slot;
+    return npcs.get(npc, [&] { return std::make_unique<Npc>(npc, *this); }, "K17 NPC record");
 }
 
-RetailAiNpcBinding &RetailWorldNpcHost::aiBinding(RetailNpc &npc) { return record(npc).ai; }
+RetailAiNpcBinding &RetailWorldNpcHost::aiBinding(RetailNpc &npc) { return parts.ai.npcView(npc); }
 RetailNpcCombatContext RetailWorldNpcHost::combat(RetailNpc &npc) { return record(npc).combat.context(); }
 
 // ---- Character::updateAnimation 0x2f3489
 bool RetailWorldNpcHost::updateAnimation(RetailNpc &npc, float elapsed) {
-    // NPC +164: the pool node's AnimationInfo (grabSceneNode) or the pool-255 Load tail's own.
+    // NPC +164: the pool node's AnimationInfo (grabSceneNode) or the pool-255 Load tail's own. Its
+    // +168 root lives in the binding: a Character without an AnimationInfo (the ctor's zeros, or
+    // NPC::dropSceneNode 0x2fdbc5 storing 0 to +164 and +168) has a NULL +168, which 0x2f349a answers
+    // with true before reading +164.
+    const auto *bound = npc.animationBinding();
+    if (!bound || !bound->rootInstance())
+        return true;
     RetailActorAnimationSceneHost *operations = nullptr;
     if (const auto *pooled = npc.grabbedAnimation())
         operations = pooled->scene.get();
     else
         operations = npc.ownAnimationScene();
-    const auto *bound = npc.animationBinding();
-    if (!bound || !operations)
-        nullDereference("Character::updateAnimation without an AnimationInfo (+164)");
+    if (!operations)
+        throw std::logic_error("Character::updateAnimation: the AnimationInfo (+164) has no scene operations.");
     auto *host = dynamic_cast<RetailActorAnimationHost *>(operations);
     if (!host)
         throw std::logic_error("Character::updateAnimation: the AnimationInfo's scene operations are not the "
@@ -258,15 +275,15 @@ void RetailWorldNpcHost::initPhysic(RetailNpc &npc) {
     auto *physics = npc.characterPhysics();
     if (physics && physics->actor().body())
         return; // 0x2f4480: collisionBody (+180) already set
-    auto &rec = record(npc);
     if (!physics) {
-        // 0x2f45ea: +24 = new PhysicAttributes(1, 0) 0x31b29d.
+        // 0x2f45ea: +24 = new PhysicAttributes(1, 0) 0x31b29d, whose owner identity is the NPC's own
+        // (it outlives the PhysicAttributes ~LevelObject deletes; see RetailNpc::physicsIdentity).
         auto *terrain = session.terrain();
         if (!terrain)
             throw std::logic_error("Character::initPhysic before LoadArrays (step 6): PhysicAttributes has no arrays.");
-        rec.owner = RetailPhysicsOwnerState{session.tables().category[npc.cachedMetatype()], 0, 0, 0};
-        rec.ownerBound = true;
-        npc.adoptCharacterPhysics(std::make_unique<RetailWorldPlayerPhysics>(*terrain, session.physicsWorld(), rec.owner));
+        auto &identity = npc.physicsIdentity();
+        identity = RetailPhysicsOwnerState{session.tables().category[npc.cachedMetatype()], 0, 0, 0};
+        npc.adoptCharacterPhysics(std::make_unique<RetailWorldPlayerPhysics>(*terrain, session.physicsWorld(), identity));
         physics = npc.characterPhysics();
     }
     // 0x2f449a: Character +188 set -> SetPhysicInfo(vehicle PhysicAttributes ->info, 0).
@@ -293,11 +310,6 @@ void RetailWorldNpcHost::initPhysic(RetailNpc &npc) {
     if (auto *p = session.player(); p && static_cast<RetailCharacter *>(p) == static_cast<RetailCharacter *>(&npc))
         player = &physics->actor().ownerState();
     physics->actor().initializeLive(npc.getPosition(), std::move(binding), player);
-}
-
-const RetailPhysicsOwnerState *RetailWorldNpcHost::physicsOwner(const RetailNpc &npc) const {
-    const auto found = npcs.find(&npc);
-    return found != npcs.end() && found->second->ownerBound ? &found->second->owner : nullptr;
 }
 
 // ---- NPC::setupSceneNode 0x2fd8bd / the pool-255 Load tail: Character::bindAnimation's scene
@@ -389,14 +401,22 @@ RetailWeaponState &RetailWorldNpcHost::weaponState(RetailWeapon &weapon) {
     throw std::logic_error("Weapon call on a RetailWeapon that is no Weapon object of this world.");
 }
 
+// s_gom vt+0xc = GameObjectManager::RemoveAndDestroy 0x315f05: RemoveGameObjectOfType(s_type[+36]),
+// then objectList->RemoveAndDestroy 0x314b64 (Remove 0x314b28, delete). createWeapon 0x33172d never
+// links a Weapon into a list (LevelObject::Load 0x316fed only designates its objectList: getObjectList
+// at 0x3171ca, the +0x20 store at 0x3171d2), so
+// this is the unlinked Remove (no list or neighbour write), also while that list is being cleared
+// (NPC D2 0x2fdb79 inside GameObjectManager::Clear 0x314fa0). A Weapon this world did not create,
+// and a NULL s_gom, are the original's invalid states (it dereferences them): they throw before any
+// count or list write (a destructor caller reports them; see retailTeardownAbort).
 void RetailWorldNpcHost::removeAndDestroy(RetailWeapon &weapon) {
     auto &state = weaponState(weapon);
     auto *object = state.self().levelObject();
     auto *manager = session.manager();
     if (!manager)
         nullDereference("GameObjectManager::RemoveAndDestroy: s_gom before Setup");
-    created.erase(&weapon);
-    manager->lists().removeAndDestroy(object); // s_gom vt+0xc = RemoveAndDestroy 0x315f05
+    manager->lists().removeAndDestroy(object); // destroys the Weapon object (its RetailWeapon with it)
+    created.erase(&weapon);                    // the address key only
 }
 
 std::int32_t RetailWorldNpcHost::weaponCategory(RetailWeapon &weapon) {

@@ -200,6 +200,59 @@ void manager(bool dump) {
     }
     require(deaths==std::vector<int>{1,3,4,7,6,5},"Embedded manager list destruction order1,2,0");owner.destroying={};
 }
+// OG-243: NPC D2 0x2fdb79 -> RemoveAndDestroy 0x315f05 of its createWeapon 0x33172d Weapon (never
+// linked, objectList designated by Load) inside GameObjectManager::Clear 0x314fa0 and the embedded
+// list destruction: the unlinked Remove 0x314b28 is legal in every list state, a linked sibling's
+// removal through a clearing list is still rejected (before any count write).
+void teardown(bool dump) {
+    for (bool embedded : {false, true}) {
+        Owner owner;
+        std::vector<std::string> trace;
+        auto manager = std::make_unique<Manager>(owner);
+        auto* m = manager.get(); // the callbacks run inside the manager's own destructor too
+        // NPCs 1 (list0), 2 (list2), 3 (list1). Weapon 11 is designated to NPC 1's own list (clearing
+        // when NPC 1 dies), weapon 12 to list0 and weapon 13 to list2: lists already cleared by Clear
+        // (order 0, 2, 1) and not yet destroyed by the embedded order 1, 2, 0.
+        auto& n1 = owner.make(1); auto& n2 = owner.make(2); auto& n3 = owner.make(3);
+        m->add(n1, 0); m->add(n2, 2); m->add(n3, 1);
+        auto& w1 = owner.make(11); auto& w2 = owner.make(12); auto& w3 = owner.make(13);
+        w1.preselectList(&m->getObjectList(0)); w2.preselectList(&m->getObjectList(0));
+        w3.preselectList(&m->getObjectList(2));
+        // createWeapon's AddGameObjectOfType and SetWeapon's second one.
+        for (auto* w : {&w1, &w2, &w3}) { w->category = 4; m->addGameObjectOfType(4); m->addGameObjectOfType(4); }
+        owner.destroying = [&](Object& object) {
+            trace.push_back(std::to_string(object.id));
+            Object* weapon = object.id == 1 ? &w1 : object.id == 2 ? &w2 : object.id == 3 ? &w3 : nullptr;
+            if (!weapon) return;
+            const auto before = m->typeCount(4);
+            require(!weapon->linked() && weapon->objectList(), "The Weapon is unlinked and designated");
+            require(m->removeAndDestroy(weapon) == nullptr, "The unlinked Remove returns NULL"); // NPC D2
+            require(m->typeCount(4) == before - 1, "The unlinked RemoveAndDestroy decrements the weapon category");
+        };
+        if (embedded) manager.reset(); else m->clearLists();
+        require(owner.objects.empty(), "Every NPC and its Weapon are destroyed");
+        const auto expected = embedded ? std::vector<std::string>{"3", "13", "2", "12", "1", "11"}
+                                       : std::vector<std::string>{"1", "11", "2", "12", "3", "13"};
+        require(trace == expected, embedded ? "Embedded destruction order 1,2,0, each NPC before its Weapon"
+                                            : "Clear order 0,2,1, each NPC before its Weapon");
+        if (!embedded) require(m->typeCount(4) == 3, "Each Weapon keeps its second (SetWeapon) count");
+        if (dump) { std::cout << (embedded ? "teardown embedded" : "teardown clear"); for (auto& t : trace) std::cout << ' ' << t; std::cout << '\n'; }
+        owner.destroying = {};
+    }
+    // A linked sibling in the SAME clearing list: its removal is rejected before the count write.
+    {
+        Owner owner; Manager manager(owner);
+        auto& a = owner.make(1); auto& b = owner.make(2); manager.add(a, 0); manager.add(b, 0);
+        manager.addGameObjectOfType(5); manager.addGameObjectOfType(5);
+        bool rejectedLinked = false;
+        owner.destroying = [&](Object& object) {
+            if (&object == &a) rejectedLinked = rejected([&] { manager.removeAndDestroy(&b); }) && manager.typeCount(5) == 2;
+        };
+        manager.clearLists();
+        owner.destroying = {};
+        require(rejectedLinked && owner.objects.empty(), "A linked member's RemoveAndDestroy through its clearing list rejects, counts untouched");
+    }
+}
 void respawn() {
     Owner owner;Manager manager(owner);auto& old=owner.make(1);old.category=3;old.dead=true;old.meta=44;old.setName("vehicle");manager.add(old,2);manager.addGameObjectOfType(3);owner.events.clear();
     // Borrowed input aliases old name; native owns query value before destruction.
@@ -255,7 +308,7 @@ void bodyLifetime() {
 int main(int argc,char** argv) {
     try {
         const bool dump=argc>1&&std::string(argv[1])=="--dump";
-        links(dump);iteration(dump);destruction(dump);manager(dump);respawn();respawnTrace(dump);bodyLifetime();
+        links(dump);iteration(dump);destruction(dump);manager(dump);teardown(dump);respawn();respawnTrace(dump);bodyLifetime();
         std::cout<<"Actual intrusive list/callback/lifetime/selector tests passed\n";
         return 0;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

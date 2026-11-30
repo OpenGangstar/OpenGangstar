@@ -140,37 +140,17 @@ RetailAiManager &RetailWorldAi::manager() {
 void RetailWorldAi::clean() {
     manager().clean(); // getInstance()->clean(): builds the manager first when no call did yet
     // No controller references a view any more; the retired views (of dead objects) go now.
-    npcViews.retired.clear();
-    vehicleViews.retired.clear();
+    npcViews.releaseRetired();
+    vehicleViews.releaseRetired();
 }
 
-template <class View, class Object, class Host>
-View &RetailWorldAi::view(Views<View, Object> &views, Object &object, Host &host, const char *kind) {
-    RetailLevelObject &level = object;
-    auto weak = level.weak_from_this();
-    if (weak.expired())
-        throw std::logic_error(std::string(kind) + " view of an object no shared owner holds (the views follow the "
-                                                   "GameObjectManager's / GS3DStuff's ownership).");
-    const RetailLevelObject *key = &level;
-    auto it = views.live.find(key);
-    if (it != views.live.end()) {
-        if (it->second.object.lock().get() == key)
-            return *it->second.view;
-        // The previous object at this address died: its view stays alive (a controller may still
-        // hold it) and is never handed out again.
-        views.retired.push_back(std::move(it->second.view));
-        views.live.erase(it);
-    }
-    auto &entry = views.live[key];
-    entry.object = std::move(weak);
-    entry.view = std::make_unique<View>(object, host);
-    return *entry.view;
+RetailAiNpcBinding &RetailWorldAi::npcView(RetailNpc &npc) {
+    return npcViews.get(npc, [&] { return std::make_unique<RetailAiNpcBinding>(npc, npcBindingHost); }, "RetailAiNpc");
 }
-
-RetailAiNpcBinding &RetailWorldAi::npcView(RetailNpc &npc) { return view(npcViews, npc, npcBindingHost, "RetailAiNpc"); }
 
 RetailAiVehicleBinding &RetailWorldAi::vehicleView(RetailVehicle &vehicle) {
-    return view(vehicleViews, vehicle, vehicleBindingHost, "RetailAiVehicle");
+    return vehicleViews.get(
+        vehicle, [&] { return std::make_unique<RetailAiVehicleBinding>(vehicle, vehicleBindingHost); }, "RetailAiVehicle");
 }
 
 RetailAiNpc &RetailWorldAi::npc(RetailLevelObject &object) {

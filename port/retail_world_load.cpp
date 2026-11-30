@@ -260,8 +260,20 @@ void RetailCanonicalGameObjectFactory::bindWeaponObjects(RetailWeaponObjects &ob
 // ---------------------------------------------------------------- the driver
 RetailWorldLoader::RetailWorldLoader(const RetailWorldLoadOwners &value) : owners(value) {}
 
-// The manager (its objects borrow the catalogue) is released first.
-RetailWorldLoader::~RetailWorldLoader() { gom.reset(); }
+// The manager (its objects borrow the catalogue) is released first, as GameObjectManager::Clear
+// 0x314fa0 releases s_gom: list0, list2, list1 cleared while s_gom is still the manager (an object's
+// D2 reaches it: NPC D2 0x2fdb79's RemoveAndDestroy of its Weapon), then `delete this; s_gom = 0`.
+// A session runs that Clear earlier, at GS3DStuff::unload's position; then the lists are empty here.
+RetailWorldLoader::~RetailWorldLoader() {
+    if (gom) {
+        try {
+            gom->lists().clearLists();
+        } catch (const std::exception &e) {
+            retailTeardownAbort("GameObjectManager::Clear 0x314fa0 (world loader)", e.what());
+        }
+    }
+    gom.reset();
+}
 
 RetailWorldDescriptor RetailWorldLoader::descriptor(std::size_t part) {
     if (partsReleased)

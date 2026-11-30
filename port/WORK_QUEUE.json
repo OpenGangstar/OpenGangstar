@@ -7780,8 +7780,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "note_combined": "Dispatched together with OG-245 (same files) on 0a32d7c."
+      "status": "DONE",
+      "note_combined": "Dispatched together with OG-245 (same files) on 0a32d7c.",
+      "integration_note": "Integrated with OG-245: 163/163 Release+Debug, smoke 0. Residual: full-world session teardown not yet exercised (blocked by world load); clearLists preflight aborts if a target lease is held at teardown; ScriptManager::unload 0x33fcb0 step documented gap (no behaviour change); RetailObjectViews retains dead-NPC allocations until host death (growth per session); RetailWorldNpcHost::materialTypes keyed by address (OG-234); NPC::OnDespawn 0x2fee69 unported."
     },
     {
       "id": "OG-244",
@@ -7817,7 +7818,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW"
+      "status": "DONE"
     },
     {
       "id": "OG-246",

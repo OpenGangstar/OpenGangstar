@@ -41,7 +41,8 @@
 //     targetVehicleHasDriver Vehicle +696 != NULL
 //     recordRanOverPed       K13 RetailWorldAchievements 0x345a49
 //   RetailAiBoundNpcHost
-//     aiBinding, combat      the NPC's RetailAiNpcBinding / RetailNpcCombatBinding, owned here
+//     aiBinding              the NPC's RetailAiNpcBinding: RetailWorldAi::npcView (the K21 owner, OG-245)
+//     combat                 the NPC's RetailNpcCombatBinding, owned here (same retirement as the AI views)
 //   RetailNpcRandomPosition::getNextRandomPos   RetailWorldNpcRandomPosition (one per NPC)
 //
 // RetailNpcPathHost (physicAttributes, getPosition, goToLocation, goToIdle) is implemented by
@@ -55,6 +56,7 @@
 #include "retail_ai.h"
 #include "retail_character.h"
 #include "retail_npc.h"
+#include "retail_object_views.h"
 
 #include <cstdint>
 #include <functional>
@@ -78,15 +80,21 @@ class RetailSpawnPointSystem;
 class RetailWeaponManager;
 class RetailWeaponState;
 class RetailWorldAchievements;
+class RetailWorldAi;
 class RetailWorldSession;
 
 // ------------------------------------------------------------------ ported free functions
 // Character::updateAnimation(float) 0x2f3489 on `character`, whose AnimationInfo (+164) is
 // `binding` and whose animator is `pose` (the RetailActorAnimationHost's bound animator, the
-// original's whole-animator evaluation at 0x2f3504; null samples the root channel only). The
-// clock step is advanceRetailAnimation (binding.advance, ANIMATION_POSE.md) over the scene node's
-// absolute matrix (+16 vt+0x38 at 0x2f35e2) with `body` (+180 collisionBody) present or not; the
-// application is 0x2f35d2..0x2f368a: WakeUp (flags &= ~8, sleepTime = 0), linear velocity
+// original's whole-animator evaluation at 0x2f3504; null samples the root channel only).
+// 0x2f349a: AnimationInfo +168 (the binding's root) NULL returns true (0x2f3748) before any other
+// read; 0x2f34a6: animation -1 returns true. The clock step is advanceRetailAnimation
+// (binding.advance, ANIMATION_POSE.md) with `body` (+180 collisionBody) present or not. The scene
+// node (+16) is dereferenced only on the velocity path: its absolute matrix (vt+0x38 at 0x2f35de) is
+// read when elapsed * rate > 0 (0x2f357a), byte +149 root motion (0x2f3584), not byte +150
+// directional (0x2f359a) and +180 non-NULL (0x2f35b4); a NULL scene there is the original NULL
+// dereference. (0x2f34f8 passes +16 to the animator's vt+0x10 as an argument; the native pose
+// evaluator takes no node.) The application is 0x2f35d2..0x2f368a: WakeUp (flags &= ~8, sleepTime = 0), linear velocity
 // (+0x40 / +0x44), +156 = the sampled root Z (RetailAnimationClock::rootHeight and the Character's
 // combat copy of the same word), then the root node's local translation set to the step's
 // visualRootTranslation (vt+0xb4). The byte +150 directional branch (0x2f374c) reads the stored
@@ -201,12 +209,13 @@ class RetailNpcSoundPart {
 };
 
 struct RetailWorldNpcParts {
-    // K21: AIManager, NPC::s_combatSXFTimer, the combat-SFX and detection worlds, the AI binding host.
+    // K21: AIManager, NPC::s_combatSXFTimer, the combat-SFX and detection worlds, and the owner of the
+    // per-NPC AI views (OG-245: RetailWorldAi::npcView is every NPC's one RetailAiNpcBinding).
     RetailAiManager &aiManager;
     RetailAiGlobals &aiGlobals;
     RetailAiCombatSfxHost &combatSfx;
     RetailAiDetectHost &detection;
-    RetailAiNpcBindingHost &aiBindings;
+    RetailWorldAi &ai;
     // K19: the NPC combat code's weapon / vehicle views and world.
     RetailNpcCombatBindingHost &combatBindings;
     RetailNpcCombatHost &combatWorld;
@@ -274,18 +283,18 @@ class RetailWorldNpcHost final : public RetailAiBoundNpcHost, public RetailChara
     // The SMaterial type (+4) GS3DStuff::SetMaterialType last stored for `material` (its decoded
     // type until then); see setMaterialType.
     std::uint32_t materialType(const RetailActorMaterial &material) const;
-    // The PhysicAttributes owner identity initPhysic bound for `npc` (null before its initPhysic).
-    const RetailPhysicsOwnerState *physicsOwner(const RetailNpc &npc) const;
 
   private:
-    struct Npc; // the per-NPC objects this host owns
+    struct Npc; // the per-NPC combat / random-position records this host owns
     Npc &record(RetailNpc &);
     RetailWeaponState &weaponState(RetailWeapon &);
     void setNodeMaterialType(RetailActorSceneNode &, std::uint32_t type);
 
     RetailWorldNpcSession &session;
     RetailWorldNpcParts parts;
-    std::map<const RetailNpc *, std::unique_ptr<Npc>> npcs;
+    // OG-245: keyed by the NPC's address and shared-ownership identity with the AI views' retirement
+    // (retail_object_views.h): an NPC constructed later at a dead NPC's address gets a fresh record.
+    RetailObjectViews<Npc> npcs;
     // The Weapon objects createWeapon produced (RetailWeapon is the scalar record inside them).
     std::map<const RetailWeapon *, RetailWeaponState *> created;
     std::unique_ptr<RetailRandomPosition> randomSearch; // PhysicAttributes' GetNextRandomPos tables

@@ -1,5 +1,7 @@
 #include "retail_game_object_manager.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <stdexcept>
 #include <utility>
@@ -175,7 +177,26 @@ RetailGameObjectManager::RetailGameObjectManager(const RetailGameObjectManagerOw
                  owners.graph,  owners.targets,   owners.highlights},
       gom(*this) {}
 
-RetailGameObjectManager::~RetailGameObjectManager() = default;
+// OG-243: the linked objects first (the embedded list destruction, order 1, 2, 0), then the objects
+// no list holds (natively owned here; the original never deletes them through the manager), one at a
+// time while `owned`, the lists and the counts are still alive: an object's D2 may RemoveAndDestroy
+// another unlinked object (NPC D2 0x2fdb79's Weapon), which reaches destroy() below. Weapons
+// (LevelObject::s_type category 4) go last: an unlinked NPC holding one (a pooled NPC) must run its D2
+// RemoveAndDestroy while that Weapon is still alive, never after the map's arbitrary order freed it.
+RetailGameObjectManager::~RetailGameObjectManager() {
+    constexpr std::int32_t weaponCategory = 4;
+    gom.destroyLists();
+    while (!owned.empty()) {
+        auto found = std::find_if(owned.begin(), owned.end(), [&](const auto &entry) {
+            return owners.tables.category[entry.first->cachedMetatype()] != weaponCategory;
+        });
+        if (found == owned.end())
+            found = owned.begin();
+        auto last = std::move(found->second);
+        owned.erase(found);
+        last.reset(); // Genuine D2 when solely owned; a target lease keeps it alive, as before.
+    }
+}
 
 RetailLevelObject &RetailGameObjectManager::adopt(std::shared_ptr<RetailLevelObject> object) {
     if (!object)

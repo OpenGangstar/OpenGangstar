@@ -312,18 +312,22 @@ World-load evidence: WORLD_LOAD.md, "OG-157".
 
 `port/world_host_npc.h` / `.cpp`: `RetailWorldNpcHost` is the production `RetailNpcHost` and
 `RetailCharacterHost` (it derives from `RetailAiBoundNpcHost`, whose AI / combat bodies run over the
-K21 owners and the per-NPC `RetailAiNpcBinding` / `RetailNpcCombatBinding` the host owns). The
+K21 owners, the per-NPC `RetailAiNpcBinding` of `RetailWorldAi::npcView` and the per-NPC
+`RetailNpcCombatBinding` the host owns; OG-245, HOST_INVENTORY.md K17). The
 session's owners are read per call through `RetailWorldNpcSession` (`RetailWorldSessionNpcView`
 over a `RetailWorldSession`); the other clusters are constructor parts (`RetailWorldNpcParts`: K21,
 K19, K20 `RetailNpcSeatPart`, K29 `RetailNpcScriptPart`, K12 `RetailNpcSoundPart`, K13
 `RetailWorldAchievements`). The file header maps every method to its body.
 
 Ported here (no previous native owner):
-  * `Character::updateAnimation` 0x2f3489 (`retailCharacterUpdateAnimation`): the binding's
+  * `Character::updateAnimation` 0x2f3489 (`retailCharacterUpdateAnimation`): a NULL +168 root
+    returns true (0x2f349a), then the binding's
     `advance` with the pose evaluator of its `RetailActorAnimationHost`, then WakeUp / linear velocity,
-    +156 and the root's local (0, 0, 0). The byte +150 directional branch reads +56 / +60 (no native
+    +156 and the root's local (0, 0, 0). The scene node +16 is read only on the velocity path
+    (0x2f35de). The byte +150 directional branch reads +56 / +60 (no native
     owner) and is rejected by `advance`.
-  * `Character::initPhysic` 0x2f4465: `new PhysicAttributes(1, 0)` (`RetailWorldPlayerPhysics`, the
+  * `Character::initPhysic` 0x2f4465: `new PhysicAttributes(1, 0)` over the NPC's own owner identity
+    (`RetailNpc::physicsIdentity`, OG-245) (`RetailWorldPlayerPhysics`, the
     same class the Player's K04 part uses), the K20 `SetPhysicInfo` for a Character in a vehicle, then
     `RetailActorPhysics::initializeLive` (category 2 for GetPlayer() + 4 == this, else 4).
   * `GameObjectManager::despawn` 0x316579 (`retailGameObjectDespawn`), the body of

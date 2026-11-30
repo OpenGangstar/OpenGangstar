@@ -131,14 +131,33 @@ struct RetailNpcWorld {
     RetailNpcHost &host;
 };
 
-class RetailNpc : public RetailCharacter {
+// OG-245: the owner identity of the NPC's PhysicAttributes (+24, `new PhysicAttributes(1, 0)` by
+// Character::initPhysic 0x2f4465), the native stand-in for the LevelObject the original's
+// PhysicsBodyData names. It is the NPC's own (as RetailPlayerObject's owners.owner is the Player's),
+// held by a base declared BEFORE RetailCharacter so it is destroyed after ~LevelObject deletes the
+// PhysicAttributes (LevelObject D2 0x3172e5: `ldr r4, [r5, #0x18]` at 0x31733e, ~PhysicAttributes
+// 0x321325 and operator delete at 0x317346 / 0x31734c, after the scene drop), whose DestroyBody
+// contact Remove still reads it.
+struct RetailNpcPhysicsIdentity {
+    RetailPhysicsOwnerState npcPhysicsIdentity{0, 0, 0, 0};
+};
+
+class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
   public:
     using Point = RetailActorHeadingPoint;
     explicit RetailNpc(RetailNpcWorld &); // NPC(int)0x2fe3c9
     // D2 0x2fdb79: RemoveAndDestroy(weapon) when present, weapon = NULL, then
     // NPC::clean (virtual dispatch resolves to NPC in the original D2), then
-    // Character D2.
+    // Character D2. A rejection on that path (an invalid state the original
+    // dereferences) is reported by retailTeardownAbort, never thrown out of
+    // the destructor.
     ~RetailNpc() override;
+
+    // OG-245: this NPC's PhysicAttributes owner identity (the producer of its
+    // PhysicAttributes binds it), and that identity while the NPC's
+    // PhysicAttributes is bound to it (NULL before initPhysic).
+    RetailPhysicsOwnerState &physicsIdentity() { return npcPhysicsIdentity; }
+    const RetailPhysicsOwnerState *physicsOwner() const;
 
     // NPC::Load0x2fdcfd with the record of Structs::NPC::Read0x3153a5. The
     // factory is CGameFactory::getInstance (GOT+0x1070), not an argument.
