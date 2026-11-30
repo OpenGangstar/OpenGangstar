@@ -19,9 +19,11 @@
 #include "retail_achievements.h"
 #include "retail_actor_deformation.h"
 #include "IFileStream.h"
+#include "retail_save.h"
 #include "retail_sprite.h"
 #include "win32_touch.h"
 #include "world_host_ai.h"
+#include "world_host_mission.h"
 #include "world_host_player_parts.h"
 #include "world_host_wanted.h"
 #include "world_session_strict_hosts.h"
@@ -48,6 +50,10 @@ struct AiOracleLine {
 };
 const AiOracleLine aiOracle[] = {
 #include "world_host_ai_original.inc"
+};
+// OG-217: the original Mission / K30 callee rows (port/build/og217/og217_oracle.py).
+const AiOracleLine missionOracle[] = {
+#include "world_host_mission_original.inc"
 };
 void require(bool value, const std::string &message) {
     if (!value)
@@ -442,6 +448,53 @@ struct StrictWantedTutorial final : RetailWorldWantedTutorial {
     void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
 };
 
+// OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict.
+struct StrictMissionSound final : RetailWorldMissionSound { // K12
+    void stop(std::int32_t) override { retailWorldSessionReach("K12", "RetailWorldMissionSound::stop"); }
+    void playPriorityAudio(std::int32_t) override {
+        retailWorldSessionReach("K12", "RetailWorldMissionSound::playPriorityAudio");
+    }
+    void play(std::int32_t, bool) override { retailWorldSessionReach("K12", "RetailWorldMissionSound::play"); }
+    void unloadAllSounds() override { retailWorldSessionReach("K12", "RetailWorldMissionSound::unloadAllSounds"); }
+};
+struct StrictMissionSaveSource final : RetailSaveSource { // K41
+    bool gameLoaded() override { retailWorldSessionReach("K41", "RetailSaveSource::gameLoaded"); }
+    std::int32_t scriptCount() override { retailWorldSessionReach("K41", "RetailSaveSource::scriptCount"); }
+    std::optional<std::int32_t> savedScript(std::int32_t) override {
+        retailWorldSessionReach("K41", "RetailSaveSource::savedScript");
+    }
+    std::int32_t cash() override { retailWorldSessionReach("K41", "RetailSaveSource::cash"); }
+    std::int32_t ammo(std::int32_t, std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::ammo"); }
+    RetailSaveWeaponState weapon(std::int32_t, std::int32_t) override {
+        retailWorldSessionReach("K41", "RetailSaveSource::weapon");
+    }
+    std::int32_t contextArmor(std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::contextArmor"); }
+    SavePosition position() override { retailWorldSessionReach("K41", "RetailSaveSource::position"); }
+    bool flag(RetailSaveFlag) override { retailWorldSessionReach("K41", "RetailSaveSource::flag"); }
+    std::int32_t statCount() override { retailWorldSessionReach("K41", "RetailSaveSource::statCount"); }
+    std::int32_t stat(std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::stat"); }
+    std::int32_t achievementCount() override { retailWorldSessionReach("K41", "RetailSaveSource::achievementCount"); }
+    bool achievementCompleted(std::int32_t) override {
+        retailWorldSessionReach("K41", "RetailSaveSource::achievementCompleted");
+    }
+    std::int32_t context() override { retailWorldSessionReach("K41", "RetailSaveSource::context"); }
+    std::int32_t weaponLimit() override { retailWorldSessionReach("K41", "RetailSaveSource::weaponLimit"); }
+    std::uint8_t playerFlag383() override { retailWorldSessionReach("K41", "RetailSaveSource::playerFlag383"); }
+};
+struct StrictMissionRewardHost final : RetailRewardHost { // K31
+    bool inCinematic() override { retailWorldSessionReach("K31", "RetailRewardHost::inCinematic"); }
+    void setAnimation(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::setAnimation"); }
+    void updateAnimation(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::updateAnimation"); }
+    bool animationOver() override { retailWorldSessionReach("K31", "RetailRewardHost::animationOver"); }
+    void setCash(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::setCash"); }
+    void showCash() override { retailWorldSessionReach("K31", "RetailRewardHost::showCash"); }
+    void hideCash() override { retailWorldSessionReach("K31", "RetailRewardHost::hideCash"); }
+};
+struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
+    std::optional<RetailMissionTargetState> target(std::string_view) override {
+        retailWorldSessionReach("K33", "RetailWorldMissionTargets::target");
+    }
+};
 // OG-209: the K20 seat of the spawnNPCInVehicle case (Character::initInVehicle's vehicle view):
 // a test RetailNpcVehicle at a fixed pose that records every call, with the GOM state at the call.
 struct TraceSeat final : RetailNpcVehicle {
@@ -518,7 +571,11 @@ struct Hosts {
     // K28 (OG-192, composed by the session since OG-239): its other-cluster callees.
     StrictPlayerRespawn respawn;    // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
-    StrictMissionHost missionHost;       // K30
+    // K30 (OG-217): the session's RetailWorldMissionHost is production; its other-cluster callees are strict.
+    StrictMissionSound missionSound;       // K12
+    StrictMissionSaveSource missionSave;   // K41
+    StrictMissionRewardHost missionReward; // K31
+    StrictMissionTargets missionTargets;   // K33
     StrictWantedTutorial wantedTutorial; // K32's K38 / K42 tutorial owners
     RigMenuHost menuHost;
     void bind(RetailWorldSession &session) {
@@ -556,6 +613,7 @@ struct Application {
     // CHudManager (Application::Init): its MiniMap and Map; bIsInCutscene.
     RetailSprite hudSprites = hudSprite(files);
     RetailHud hud{hudSprites};
+    RetailReward reward{13}; // CHudManager +0xb4 Reward(huds.bsprite, 13)
     bool inCutscene = false;
     RetailIrrlichtRandomizer randomizer;
     RetailRandom48 random;
@@ -643,7 +701,9 @@ struct Application {
                                         hosts.combat,
                                         hosts.respawn,
                                         driver,
-                                        hosts.missionHost,
+                                        RetailWorldMissionDependencies{hosts.missionSound, hosts.missionSave, reward,
+                                                                       hosts.missionReward, hosts.missionTargets,
+                                                                       [] { return std::array<std::int32_t, 2>{480, 320}; }},
                                         hosts.wantedTutorial};
     }
 };
@@ -874,22 +934,6 @@ void retail(const std::filesystem::path &directory) {
     require(direct("setOrientation (step 12)", [&] { session->host().setOrientation(); }) &&
                 app->driver.orientation.orientation3D == 0 && app->driver.orientation.ortho == 0,
             "K02 step 12: setOrientation3D(0), setOrthoOrientation(0)");
-    // Step 11's boundary callees: loadScript's opcode-4 setState reads playerContext; its
-    // loadGame(!continuing) runs on the session's production K28 script game (OG-239): the Player's
-    // setAnimation("move_idle"), then LoadAndApply of the fresh save directory (no Gangstar2.sav), so
-    // resetGame(false, -1), whose first statement ScriptManager::missionIdle (Mission::idle) reaches
-    // the K30 mission host.
-    direct("loadMissions (step 11)", [&] { session->host().loadMissions("Missions.gmap"); });
-    {
-        const auto before = log.entries.size();
-        require(!direct("loadScript (step 11)", [&] { session->host().loadScript("allscripts.gmap", false); }) &&
-                    log.entries.size() > before && log.entries.back().cluster == "K30" &&
-                    log.entries.back().method == "RetailMissionHost::setText" && !log.entries.back().answered,
-                "K02 step 11: loadScript runs the production K28 loadGame and stops at resetGame's K30 missionIdle");
-        for (auto i = before; i < log.entries.size(); ++i)
-            require(log.entries[i].cluster != "K28" && log.entries[i].cluster != "K13" && log.entries[i].cluster != "K11",
-                    "K02 step 11: no K28 / K13 / K11 rig host is reached (" + log.entries[i].method + ")");
-    }
     // Step 13: SoundManager::allocBuffers decodes no retail sound (no 0x100000 entry).
     require(direct("allocSoundBuffers (step 13)", [&] { session->host().allocSoundBuffers(); }),
             "K02 step 13: allocBuffers reaches no decodePreloadSound on the retail data");
@@ -1056,6 +1100,81 @@ void retail(const std::filesystem::path &directory) {
                     !app->failure.missionFailed && !session->kindGlobals().tutoCallContact &&
                     !k28.flag(RetailSaveFlag::wantedTutorial) && player.contextArmor.at(0) == 0,
                 "K28 resetGame: the statics cleared on their owners, lockAllWeapons, resetNumMissionStat");
+    }
+    // Step 11's boundary callees, in GS3DStuff::load order (after step 9's switchContext(0) and step 10):
+    // loadScript's opcode-4 setState reads playerContext; its
+    // loadGame(!continuing) runs on the session's production K28 script game (OG-239): the Player's
+    // setAnimation("move_idle"), then LoadAndApply of the fresh save directory (no Gangstar2.sav), so
+    // resetGame(false, -1), whose first statement ScriptManager::missionIdle (Mission::idle) runs on the
+    // session's production K30 RetailWorldMissionHost (OG-217): MenuManager::setText(10 / 9, -1) on the
+    // application RetailMenuManager (the loading MenuFX finds no text field: K42 rig answers). The
+    // statements after it run on the K28 script game; PlayerTest::switchWeapon(true) runs on the session's
+    // K14 hosts (OG-210, as the direct K28 statements above), so loadScript completes: every other-cluster
+    // reach is a rig answer (no strict refusal).
+    direct("loadMissions (step 11)", [&] { session->host().loadMissions("Missions.gmap"); });
+    {
+        const auto before = log.entries.size();
+        require(direct("loadScript (step 11)", [&] { session->host().loadScript("allscripts.gmap", false); }) &&
+                    log.entries.size() > before,
+                "K02 step 11: loadScript runs the production K28 loadGame, K30 missionIdle and K14 switchWeapon "
+                "to completion");
+        std::size_t menuTexts = 0;
+        for (auto i = before; i < log.entries.size(); ++i) {
+            require(log.entries[i].answered, "K02 step 11: loadScript reaches no strict host (" + log.entries[i].cluster +
+                                                 ' ' + log.entries[i].method + ")");
+            require(log.entries[i].cluster != "K28" && log.entries[i].cluster != "K13" &&
+                        log.entries[i].cluster != "K11" && log.entries[i].cluster != "K30" &&
+                        log.entries[i].cluster != "K14",
+                    "K02 step 11: no K28 / K13 / K11 / K30 / K14 rig host is reached (" + log.entries[i].method + ")");
+            menuTexts += log.entries[i].method == "RetailMenuHost::findText";
+        }
+        require(menuTexts == 2, "K30 Mission::idle: MenuManager::setText(10, -1) and (9, -1) look their fields up");
+        // The only other reach: loadGame's setAnimation("move_idle") guard, ScriptManager::isInCinematic (K17 rig).
+        require(log.entries.size() - before == 3 && log.entries[before].cluster == "K17" &&
+                    log.entries[before].method == "RetailCharacterHost::inCinematic",
+                "K02 step 11: loadScript's other-cluster reaches are K17 inCinematic and the two findText");
+        std::cout << "K02 step 11: loadScript completes after " << (log.entries.size() - before)
+                  << " answered other-cluster reaches (" << menuTexts << " RetailMenuHost::findText)\n";
+    }
+    // OG-217 (K30): the boundary's mission host is the session's RetailWorldMissionHost; its session rows
+    // against the original callee bodies (tests/world_host_mission_original.inc).
+    {
+        auto &k30 = session->missionHost();
+        require(&boundary.missionHost() == &k30, "K30: the boundary's missionHost is the session's");
+        const auto originalRow = [](const char *section, const std::string &key) {
+            for (const auto &row : missionOracle)
+                if (std::string(row.section) == section && std::string(row.line).rfind(key, 0) == 0)
+                    return std::string(row.line).substr(key.size());
+            throw std::runtime_error(std::string("no ") + section + " row " + key);
+        };
+        const auto cinematic = session->host().cinematicState();
+        require(std::to_string(k30.inCinematic() ? 1 : 0) ==
+                    originalRow("isInCinematic", "state=" + std::to_string(cinematic) + " -> "),
+                "K30 inCinematic: ScriptManager::isInCinematic 0x33d04d over the session's +0x10");
+        require(session->host().scripts() && std::to_string(k30.blockingCommandsSkipped() ? 1 : 0) ==
+                                                  originalRow("areBlockingCommandsSkipped", "cursor=0 -> "),
+                "K30 blockingCommandsSkipped: ScriptManager +0x14 of the loaded Script table");
+        const auto context = session->player()->context();
+        require(std::to_string(k30.ambientSound()) ==
+                    originalRow("getAmbientSound", "context=" + std::to_string(context) + " -> "),
+                "K30 ambientSound: PlayerTest::getAmbientSound 0x300e0d of the session's Player");
+        // PlayerTest::getAmbientSound 0x300e0d over every oracle context of the session's Player (+428 is
+        // the session's playerContext(), restored after).
+        for (const std::int32_t c : {0, 1, 2, -1}) {
+            const auto saved = session->playerContext();
+            session->playerContext() = c;
+            const auto sound = k30.ambientSound();
+            session->playerContext() = saved;
+            require(std::to_string(sound) == originalRow("getAmbientSound", "context=" + std::to_string(c) + " -> "),
+                    "K30 ambientSound: PlayerTest::getAmbientSound 0x300e0d for context " + std::to_string(c));
+        }
+        app->inCutscene = true;
+        k30.clearInCutscene();
+        require(!app->inCutscene && k30.hudVisible() == app->hud.isVisible(),
+                "K30: bIsInCutscene and CHudManager::isVisible are the application's");
+        std::cout << "K30: inCinematic " << k30.inCinematic() << " (state " << cinematic << "), blockingCommandsSkipped "
+                  << k30.blockingCommandsSkipped() << ", ambientSound " << k30.ambientSound() << " (context " << context
+                  << ")\n";
     }
     // OG-209: GameObjectManager::spawnNPCInVehicle 0x316331 end to end over the retail metatype
     // catalogue: spawnNPC(48, -1, -1) = SpawnGameObject(48) through the session's creators, vt+0x18

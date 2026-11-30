@@ -58,13 +58,15 @@
 //        RetailWorldAchievements (the K04 Player host's and the K28 world's AchievementManager)
 //   K22  RetailWorldSpawnHost (OG-201)
 //   K28  RetailWorldScriptGame over RetailWorldSessionScriptGameOwners (the K02 boundary's script game)
+//   K30  RetailWorldMissionHost (OG-217) over the session's K11 HUD, ScriptManager, WantedLevelManager,
+//        Player and K13 state (the K02 boundary's missionHost)
 //   K32  RetailWorldWantedHost (OG-219) over the session's K11 / K13 parts (the K02 boundary's wanted world)
 // OG-210: K14  RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost (every
 //        RetailWeaponHost / RetailWeaponManagerHost / RetailPlayerWeaponHost row; their K11 / K13 rows
 //        are the session's parts, K12 playSound is the borrowed RetailWorldWeaponSound)
 // The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
 // of these parts to the accessors below. The facades, the unported dependencies of these parts
-// (K05 / K06 / K07 / K12 / K20 / K21 / K30 / K38 / K45, K04 Respawn) and the application
+// (K05 / K06 / K07 / K12 / K20 / K21 / K31 / K33 / K38 / K41 / K45, K04 Respawn) and the application
 // owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
@@ -90,6 +92,7 @@
 #include "world_host_ai.h"
 #include "world_host_boundary.h"
 #include "world_host_hud.h"
+#include "world_host_mission.h"
 #include "world_host_player.h"
 #include "world_host_script_game.h"
 #include "world_host_spawn.h"
@@ -248,7 +251,10 @@ struct RetailWorldSessionOwners {
     RetailPlayerRespawn &playerRespawn;         // K04: PlayerTest::Respawn 0x3049e5
     // K02 (OG-191): the session builds its RetailWorldSessionBoundary over these.
     RetailVideoDriverState &driver;             // the video driver's textures, fog and orientation
-    RetailMissionHost &missionHost;             // K30
+    // K30 (OG-217): the session composes RetailWorldMissionHost; these are its other-cluster callees
+    // (K12 sound, K31 Reward host, K33 targets, K41 SaveGame source) and the CHudManager Reward and
+    // screen size of the application.
+    RetailWorldMissionDependencies mission;
     // K32 (OG-219): the session composes RetailWorldWantedHost; these are its tutorial owners.
     RetailWorldWantedTutorial &wantedTutorial;  // K38 / K42: setTutorialIds + GSBlockingTutorial
 };
@@ -359,6 +365,8 @@ class RetailWorldSession {
     RetailWorldWeaponHost &weaponHost() { return *weaponHostPart; }
     RetailWorldWeaponManagerHost &weaponManagerHost() { return *weaponManagerHostPart; }
     RetailWorldPlayerWeaponHost &playerWeaponHost() { return *playerWeaponHostPart; }
+    // K30 (OG-217): Mission.cpp's callees, the K02 boundary's missionHost().
+    RetailWorldMissionHost &missionHost() { return *missionHostObject; }
 
   private:
     struct Frontier;
@@ -437,6 +445,10 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldSessionScriptGameOwners> scriptGameOwners;
     std::unique_ptr<RetailWorldScriptGame> scriptGamePart;
     std::unique_ptr<WantedWorld> wantedWorld; // K32: the boundary's wantedWorld (resolves wantedHostObject)
+    // OG-217 (K30): the boundary's missionHost, over the K11 HUD above; its session rows (ScriptManager,
+    // WantedLevelManager, Player, K13 state) resolve the session per call. Outlives the boundary.
+    std::unique_ptr<RetailWorldMissionSessionBinding> missionSessionPart;
+    std::unique_ptr<RetailWorldMissionHost> missionHostObject;
     std::unique_ptr<RetailWorldSessionBoundary> boundaryHost; // K02 (OG-191): outlives the session host
     std::unique_ptr<RetailSessionHost> sessionHost;
     std::unique_ptr<RetailWorldLoader> worldLoader;

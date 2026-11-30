@@ -25,10 +25,12 @@
 #include "retail_game_object_manager.h"
 #include "retail_lock.h"
 #include "IFileStream.h"
+#include "retail_save.h"
 #include "retail_sprite.h"
 #include "retail_vehicle.h"
 #include "win32_touch.h"
 #include "world_host_achievements.h"
+#include "world_host_mission.h"
 #include "world_host_npc_strict_hosts.h"
 #include "world_host_player_parts.h"
 #include "world_host_vehicle_physics.h"
@@ -503,6 +505,53 @@ struct StrictWantedTutorial final : RetailWorldWantedTutorial {
     }
     void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
 };
+// OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict.
+struct StrictMissionSound final : RetailWorldMissionSound { // K12
+    void stop(std::int32_t) override { retailWorldSessionReach("K12", "RetailWorldMissionSound::stop"); }
+    void playPriorityAudio(std::int32_t) override {
+        retailWorldSessionReach("K12", "RetailWorldMissionSound::playPriorityAudio");
+    }
+    void play(std::int32_t, bool) override { retailWorldSessionReach("K12", "RetailWorldMissionSound::play"); }
+    void unloadAllSounds() override { retailWorldSessionReach("K12", "RetailWorldMissionSound::unloadAllSounds"); }
+};
+struct StrictMissionSaveSource final : RetailSaveSource { // K41
+    bool gameLoaded() override { retailWorldSessionReach("K41", "RetailSaveSource::gameLoaded"); }
+    std::int32_t scriptCount() override { retailWorldSessionReach("K41", "RetailSaveSource::scriptCount"); }
+    std::optional<std::int32_t> savedScript(std::int32_t) override {
+        retailWorldSessionReach("K41", "RetailSaveSource::savedScript");
+    }
+    std::int32_t cash() override { retailWorldSessionReach("K41", "RetailSaveSource::cash"); }
+    std::int32_t ammo(std::int32_t, std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::ammo"); }
+    RetailSaveWeaponState weapon(std::int32_t, std::int32_t) override {
+        retailWorldSessionReach("K41", "RetailSaveSource::weapon");
+    }
+    std::int32_t contextArmor(std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::contextArmor"); }
+    SavePosition position() override { retailWorldSessionReach("K41", "RetailSaveSource::position"); }
+    bool flag(RetailSaveFlag) override { retailWorldSessionReach("K41", "RetailSaveSource::flag"); }
+    std::int32_t statCount() override { retailWorldSessionReach("K41", "RetailSaveSource::statCount"); }
+    std::int32_t stat(std::int32_t) override { retailWorldSessionReach("K41", "RetailSaveSource::stat"); }
+    std::int32_t achievementCount() override { retailWorldSessionReach("K41", "RetailSaveSource::achievementCount"); }
+    bool achievementCompleted(std::int32_t) override {
+        retailWorldSessionReach("K41", "RetailSaveSource::achievementCompleted");
+    }
+    std::int32_t context() override { retailWorldSessionReach("K41", "RetailSaveSource::context"); }
+    std::int32_t weaponLimit() override { retailWorldSessionReach("K41", "RetailSaveSource::weaponLimit"); }
+    std::uint8_t playerFlag383() override { retailWorldSessionReach("K41", "RetailSaveSource::playerFlag383"); }
+};
+struct StrictMissionRewardHost final : RetailRewardHost { // K31
+    bool inCinematic() override { retailWorldSessionReach("K31", "RetailRewardHost::inCinematic"); }
+    void setAnimation(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::setAnimation"); }
+    void updateAnimation(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::updateAnimation"); }
+    bool animationOver() override { retailWorldSessionReach("K31", "RetailRewardHost::animationOver"); }
+    void setCash(std::int32_t) override { retailWorldSessionReach("K31", "RetailRewardHost::setCash"); }
+    void showCash() override { retailWorldSessionReach("K31", "RetailRewardHost::showCash"); }
+    void hideCash() override { retailWorldSessionReach("K31", "RetailRewardHost::hideCash"); }
+};
+struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
+    std::optional<RetailMissionTargetState> target(std::string_view) override {
+        retailWorldSessionReach("K33", "RetailWorldMissionTargets::target");
+    }
+};
 
 // CHudManager's sprite (huds.bsprite, as the application loads it).
 RetailSprite hudSprite(ResourceFileSystem &files) {
@@ -548,7 +597,11 @@ struct Application {
     StrictPlayerCombatSource combat;
     StrictControlHost control;
     StrictPlayerRespawn respawn;
-    StrictMissionHost missionHost;
+    // K30 (OG-217): the session's RetailWorldMissionHost is production; its other-cluster callees are strict.
+    StrictMissionSound missionSound;       // K12
+    StrictMissionSaveSource missionSave;   // K41
+    StrictMissionRewardHost missionReward; // K31
+    StrictMissionTargets missionTargets;   // K33
     StrictWantedTutorial wantedTutorial;
     RigMenuHost menuHost;
     RetailAudio audio;
@@ -561,6 +614,7 @@ struct Application {
     Win32TouchInput touch{480, 320};
     RetailSprite hudSprites = hudSprite(files);
     RetailHud hud{hudSprites};
+    RetailReward reward{13}; // CHudManager +0xb4 Reward(huds.bsprite, 13)
     bool inCutscene = false;
     RetailIrrlichtRandomizer randomizer;
     RetailRandom48 random;
@@ -610,7 +664,10 @@ struct Application {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },
                                         frame, vehiclePart, script, sound, combat, respawn, driver,
-                                        missionHost, wantedTutorial};
+                                        RetailWorldMissionDependencies{missionSound, missionSave, reward,
+                                                                       missionReward, missionTargets,
+                                                                       [] { return std::array<std::int32_t, 2>{480, 320}; }},
+                                        wantedTutorial};
     }
 };
 

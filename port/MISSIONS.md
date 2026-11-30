@@ -546,6 +546,82 @@ These are stores with no production reader:
   a saved checkpoint) was updated for the Mission state and Reward fields, but
   it was not run.
 
+## OG-217: the production Mission host (cluster K30)
+
+`RetailWorldMissionHost` (world_host_mission.h) is the production `RetailMissionHost`: the 33
+callees of the ported Mission outside Mission.cpp, over native owners. The world session composes it
+(`RetailWorldSession::missionHost`) and the K02 boundary returns it as `missionHost()`, so
+ScriptManager::missionIdle (resetGame's first statement) runs `Mission::idle` on it during world-load
+step 11. Owners:
+
+| Callee group | Native owner |
+| --- | --- |
+| bIsInCutscene | the application byte (`RetailWorldSessionOwners::hudInCutscene`) |
+| SaveGame::SampleAndSave | `RetailSaveGame` over the save directory and the K41 `RetailSaveSource` |
+| MenuManager::setText | the application `RetailMenuManager` |
+| CameraManager::setTouchScreenInputs | the application `RetailCameraManager` |
+| introSprite / introAnimation (Mission +0x78 / +0x20) | the host: `readRetailSprite` of the record's sprite, a `RetailAnimObject` (Reset / SetPosition / SetAnim / Restart / IsAnimOver / Update / Draw bodies) |
+| SoundManager / nativeUnloadAllSounds | the K12 `RetailWorldMissionSound` dependency |
+| CHudManager isVisible / hide / show | the session's K11 `RetailWorldHud` |
+| WantedLevelManager::resetWantedLevel | the session's WantedLevelManager (`RetailSessionHost::resetWantedLevel`) |
+| ScriptManager checkScreenPress / areBlockingCommandsSkipped / isInCinematic | Application +0x2c `TouchScreenBase` and GetScreenDimensions; ScriptManager +0x14 (the loaded `RetailScriptVm`'s cursor, the ctor's 0 before loadScript); +0x10 (`RetailSessionHost::inCinematic`). checkScreenPress's +0x18 store is held by the host (`lastScreenPress`). |
+| PlayerTest addCash / clearPhotoTargets / getAmbientSound | the session's Player (`RetailPlayerWeaponState`, `photoTargets`, `getAmbientSound`); addCash's CHudManager +0xb4 `RetailReward::setMessage` over the K31 `RetailRewardHost` |
+| AchievementManager recordMissionCash / recordMissionEnded | the session's K13 `RetailAchievementState` |
+| IMissionCondition objects (Mission +0xc4) | the host's `RetailMissionConditions` through `RetailMissionConditionSlots`; each evaluate reads ScriptManager::isInCinematic, the Player's GetPosition and the K33 `RetailWorldMissionTargets` |
+| Application::GetScreenDimensions, IVideoDriver::draw2DRectangle | the application screen size (dependency); the rectangle and the intro `AnimObject::Draw` commands are recorded in issue order (`takeDraws`) for the renderer |
+
+Ported for it: nothing outside world_host_mission.cpp. `PlayerTest::addCash` 0x301389 and
+`clearPhotoTargets` 0x301061 (the +0x1e4 irr::core::array clear, whose +0x1f1 byte is the array's
+is_sorted flag), `ScriptManager::checkScreenPress` 0x33f4c9 and the Mission +0x20 `AnimObject::Reset`
+statements are host bodies; the rest call existing ports.
+
+Evidence: `world_host_mission_assets` replays `tests/world_host_mission_original.inc`
+(port/build/og217/og217_oracle.py: the original Mission::idle / start / update / end and the callee bodies
+under unicorn) through the ported Mission over this host: 33 sections, 348 of the 361 rows (every K30
+call in order and the Mission / message172 / cash / Reward / intro / touch state after). The other 13 are
+callee bodies of session owners: `retail_world_session_assets` compares the isInCinematic row of the
+session's state (0), the areBlockingCommandsSkipped cursor 0 row (also among the 348) and the four
+getAmbientSound rows (every context, over the session's playerContext). Not compared: the isInCinematic
+states 1..7 (no ported statement writes ScriptManager +0x10; the session holds the ctor's 0) and the
+cursor -1 row (no ported Script command makes +0x14 negative). `retail_world_session_assets` checks the
+session's composition: loadScript (called in GS3DStuff::load order, after step 9's switchContext(0))
+runs Mission::idle and, with the session's K14 hosts (OG-210), resetGame's `PlayerTest::switchWeapon`,
+and completes; its only other-cluster reaches are rig answers (K17 RetailCharacterHost::inCinematic and
+the two RetailMenuHost::findText of Mission::idle's setText). inCinematic, blockingCommandsSkipped and
+ambientSound of the session match the original rows.
+
+Not done: the K12 / K31 / K33 / K41 dependencies have no production implementation (the session borrows
+them). The application (OG-151) must pass them and the screen size, and present `takeDraws()` /
+`drawnConditions()`.
+
+### vulkan.cpp CityMissionHost (OG-151 duplicate analysis)
+
+CityMissionHost implements the same 33 methods over CityRender / CityPlayback copies. OG-151 replaces it
+with `RetailWorldSession::missionHost()`. Method by method:
+
+| Method | CityMissionHost | Production | OG-151 consequence |
+| --- | --- | --- | --- |
+| clearInCutscene | `CityRender::scriptInCutscene = false` | `bIsInCutscene` owner | same byte once the application passes scriptInCutscene as `hudInCutscene` |
+| sampleAndSave | counted in `missionUnboundCalls`; nothing saved | RetailSaveGame (Gangstar2.sav when a game is loaded) | needs the K41 source; mission starts begin to save |
+| setText | `CityRender::menuTexts` (RetailMenuTexts) | `RetailMenuManager::setText` (MenuFX fields) | the slot 9 / 11 presentation must read MenuManager |
+| setTouchScreenInputs | `CityRender::touchScreenInputs` | `RetailCameraManager::touchScreenInputs` (+0x98) | delete the CityRender flag |
+| loadIntroSprite .. drawIntroAnimation | `RetailMissionIntro` over title sprites preloaded by name (throws for others); draw records an AFrame index | the record's ASprite read at start; `AnimObject::Draw` paint commands in `takeDraws()` | the title textures come from `introSprite()`; RetailMissionIntro becomes unused |
+| soundStop / playPriorityAudio / playSound / unloadAllSounds | `city.audio`, skipped without audio, `runtime_error` printed and swallowed | K12 dependency, nothing swallowed | K12 binds RetailAudio |
+| hudVisible / hideHud / showHud | `CityRender::hudVisible` (show also clears scriptInCutscene) | K11 RetailWorldHud over RetailHud | delete hudVisible |
+| resetWantedLevel | `CityRender::wanted` (duplicate RetailWantedState) | the session's WantedLevelManager | covered by OG-219's wanted duplicate |
+| screenPressed | `std::exchange(missionScreenPressed, false)` | TouchScreenBase::isRegionPressed(whole screen) + clear, ScriptManager +0x18 | the frame's press flag goes away |
+| blockingCommandsSkipped | constant false | ScriptManager +0x14 | a skipped cutscene now ends the title fade |
+| inCinematic | startup / payphone / post-fight playback present | ScriptManager +0x10 | per-site cinematics must drive the session ScriptManager |
+| clearPhotoTargets | counted unbound | PlayerTest +0x1e4 clear | real |
+| addCash | Reward + `creditOpeningMission` / saturating `playerCash`; no rich-as-Croesus | PlayerTest::addCash (rich test, wrapping add) on the session Player | the route's mission credit must come from the Player's cash |
+| recordMissionCash / recordMissionEnded | `city.achievements` when present (skipped otherwise) | the session's K13 state | covered by the K13 duplicate |
+| ambientSound | constant 101 | getAmbientSound of the Player's context (100 for context 1) | context 1 plays 100 |
+| evaluateCondition .. deleteCondition | `missionConditionSlots` over `CityPlayback::missionConditions`, frame from the playback / post-LC tail actors | the host's list; frame from ScriptManager, the Player and K33 | the Script VM sites register into `missionHost().conditions()`; K33 provides the targets |
+| screenDimensions | constant 480 x 320 | the application screen size | wide screens fade the whole screen |
+| drawRectangle | throws unless 480 x 320; keeps the last alpha | every rectangle recorded in order | the renderer presents takeDraws() |
+
+The `RetailMissionManagerHost` part of CityMissionHost (8 methods) is K31's.
+
 ## Limitations
 
 - The Mission's condition objects are host slots. `RetailMissionConditionSlots`

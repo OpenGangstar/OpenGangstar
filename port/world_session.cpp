@@ -456,9 +456,16 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     scriptGamePart = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{
         *scriptGameOwners, o.files, &o.hud.minimap(), *playerWeaponHostPart, o.playerRespawn, o.failureCutscenes});
     wantedWorld = std::make_unique<WantedWorld>(*this);
+    // OG-217 (K30): Mission.cpp's callees over the application's MenuManager / CameraManager / TouchScreen /
+    // bIsInCutscene, the session's K11 HUD and (per call) its ScriptManager, WantedLevelManager, Player and
+    // K13 state.
+    missionSessionPart =
+        std::make_unique<RetailWorldMissionSessionBinding>([this]() -> RetailWorldSession & { return *this; });
+    missionHostObject = std::make_unique<RetailWorldMissionHost>(RetailWorldMissionOwners{
+        *missionSessionPart, o.files, o.menu, o.camera, o.touchScreen, o.hudInCutscene, *worldHud, o.mission});
     boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{
         o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,
-        *scriptGamePart, o.missionHost, *wantedWorld});
+        *scriptGamePart, *missionHostObject, *wantedWorld});
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, o.controlHost, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});

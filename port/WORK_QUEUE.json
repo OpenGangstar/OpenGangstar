@@ -7331,8 +7331,9 @@
       ],
       "blockers": [],
       "baseline": "d39edf2",
-      "status": "REVIEW",
-      "cluster": "K30"
+      "status": "DONE",
+      "cluster": "K30",
+      "integration_note": "Integrated: 162/162 Release+Debug, smoke 0. loadScript now completes; first session refusal after it is enterGame StateMachine::switchState<GS3DStuff> 0x2e2be9 (no native owner). Uncompared oracle rows: isInCinematic states 1..7, cursor -1 (no ported writer). OG-151: draw takeDraws()/drawnConditions(), retire vulkan.cpp CityMissionHost."
     },
     {
       "id": "OG-218",

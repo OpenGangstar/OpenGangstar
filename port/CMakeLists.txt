@@ -1427,6 +1427,27 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-217 (cluster K30, HOST_INVENTORY.md): the production RetailMissionHost (RetailWorldMissionHost, the
+# Mission.cpp callees over the application MenuManager / CameraManager / TouchScreen, the session's K11 HUD,
+# ScriptManager, WantedLevelManager, Player and K13 state, and the K12 / K31 / K33 / K41 dependencies;
+# world_host_mission.h). world_host_mission_assets replays the original Mission::idle / start / update / end
+# and callee traces (tests/world_host_mission_original.inc, port/build/og217/og217_oracle.py) through it
+# (MISSIONS.md "OG-217").
+target_sources(opengangstar_session PRIVATE world_host_mission.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_mission.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_mission_test tests/world_host_mission.cpp)
+    target_link_libraries(world_host_mission_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_mission_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_mission_assets COMMAND world_host_mission_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-190 (HOST_INVENTORY.md K04): the production Player host (world_host_player.h): RetailWorldPlayerHost,
 # the RetailPlayerObjectHost facade, and RetailWorldPlayerContext, the K04 bodies of PlayerTest(b2World*)
 # and PlayerTest::switchContext 0x301a75 over their native owners (RetailSessionHost, so the session
