@@ -76,7 +76,7 @@ data only. These scripts are scratch files and never a runtime dependency.
 | --- | --- | --- |
 | Manager scripts | 25 scripts, 834 steps: every EvPlayer state 0..9, the crime, assault and mixed ladders, context clear, foot/car cop counts, foreign categories and ids, pursuit-held decay, full decay from 5 at 1000 ms and 333 ms frames, decay at 0 (-1 clamp), crimes during decay, store/reset/lock/restore/unlock/clean, locked decay, out-of-range raw levels, the tutorial gate | `managerScripts`: each step's callee sequence (raise 23/24, attach/detach, tutorial, records, printf), fields +8..+79 (doubles bit-exact), s_bTuto, the meter level/timer and `copLimit()` |
 | RetailWantedState replay | the 5 scripts made only of level stores, updates and category-3 EvNPC 18/19 (561 steps) | `wantedStateScripts`: raised ids, level, pursuit, blink phase, meter, drop result |
-| Bound RetailWantedState (OG-162) | all 25 scripts (834 steps) through `bindHost`, `onEvent`, `update`, `resetWantedLevel` and `setLevel` | `boundStateScripts`: each step's callee sequence reaches the bound host, never `native`; level, +72 and the meter match |
+| Bound RetailWantedState (OG-162) | all 25 scripts (834 steps) through `bindHost`, `onEvent`, `update`, `resetWantedLevel` and `setLevel` | `boundStateScripts`: each step's callee sequence reaches the bound host; level, +72 and the meter match |
 | WantedMeter | 8 cases (hidden/visible x +72 = 0, 1, 3, -1), 464 update+draw frames at levels 0..5 | `meterCases` (assets): ctor flags, frame, touch-region bits, star AnimObjects, star animation and frame bits after each update, 956 PaintFrame commands |
 | HUD slot | walking show/hide, the +164 drawable | `hudIntegration` (assets) |
 
@@ -155,12 +155,81 @@ binds `CityWantedHost` to `CityRender::wanted` and calls `construct`. `~CityRend
 - **Failure retry.** The native route reset (`wanted = {}`) rebinds the host and keeps
   `s_bTutoWantedLevel`, which is a static in the original.
 
+### OG-219: the production K32 hosts (world_host_wanted.h)
+
+`RetailWorldWantedHost` is the world's `RetailWantedHost`: the K02 boundary returns it as
+`wantedWorld()`, and `RetailSessionHost::WantedHost` (retail_session.cpp) forwards the meter,
+tutorial, PlayerTest, achievement and printf callees to it. Its owners are dependencies
+(`RetailWorldWantedOwners`); none is a default.
+
+| Callee | Native owner |
+| --- | --- |
+| `raise(23/24)` | `RetailEventManager::raise(RetailEvent(id))` on the session's EventManager (Application +0x38): `RetailWorldWantedSession::events()` |
+| `attach` / `detach` | `RetailEventManager::attach` / `detach` (22 / 16 / 19) with the WantedLevelManager receiver (`RetailSessionHost::wantedReceiver`) |
+| `meterSetWantedLevel`, `meterResetTimer`, `meterSetTimer` | K11: `RetailWorldHud::hud().wanted`, CHudManager +164 (`setWantedLevel` stores only values <= 5, `resetTimer` is +80 = 0, `meterSetTimer` is the +80 store) |
+| `inCinematic` | `RetailSessionHost::inCinematic` (ScriptManager::isInCinematic 0x33d04d over +0x10) |
+| `scriptTutorialsArmed` | `true`: ScriptManager::ScriptManager 0x33cfb9 stores +0x4e = 1 and nothing else writes it |
+| `showWantedTutorial` | `RetailWorldWantedTutorial::setTutorialIds(0x3080, 0x3081)`, then `pushBlockingTutorial` (MenuManager::setTutorialIds 0x2e3e8d, StateMachine::pushState<GSBlockingTutorial> 0x3391f1). Owner: K38 / K42, a dependency |
+| `playerContextWord` | `RetailWorldSessionBoundary::playerContext()` (PlayerTest::GetPlayer() +428; throws before step 9) |
+| `recordWantedLevel` / `recordBadgesEscaped` | K13: `RetailWorldAchievements::state().recordWantedLevel` (0x345989) / `recordBadgesEscaped` (0x345a59) |
+| `copCountMessage` | `printf` of the four .rodata formats (0x4329e0..0x432a28, `retailWantedCopCountFormats`), or the owners' `print` sink |
+
+`RetailWorldWantedSessionBinding` is the `RetailWorldWantedSession` over a `RetailWorldSession`
+resolved per call. In production `RetailSessionHost::WantedHost` answers raise / attach / detach /
+inCinematic / scriptTutorialsArmed itself over the same owners, so the K32 bodies of those five are
+reached only by a caller that holds the K32 host directly.
+
+`RetailWorldDriveWellVehicles<RetailVehicle>` is the production `RetailTravelHooks::driveWellVehicle`:
+one `RetailDriveWellVehicleOf<RetailVehicle>` per genuine Vehicle, from a script-vehicle lookup that
+is a K34 dependency. The 12 `RetailDriveWellHost` methods are `RetailDriveWellSlot::State`
+(retail_mission.cpp, OG-166): the six Vehicle reads and the +511 store go through the adapter, and
+WantedLevelManager +8 is `RetailWantedState::level()`. OG-219 ported the +511 store:
+`RetailVehicle::setStopFlags`, the `strb` of `MissionConditionDriveWell::evaluate` at 0x3370b6
+(`+511 &= ~2` after `bics` at 0x3370b4). The adapter no longer throws for it. The spy gauge calls
+(showSpyGauge 0x323841, useDriveWellBGInSpyGauge 0x323831, useSpyBGInSpyGauge 0x323811,
+Gauge::setPercentage 0x327f91) stay the slot's `Hud` state, which the renderer reads through
+`RetailMissionConditionUpdate::spyGauge`. `RetailHud` has no CHudManager +152 SpyGauge (a K11 gap).
+
+**Removed fallback.** `RetailWantedState::NativeHost` is gone. `host()` throws
+`unbound host: ...` before `bindHost`. Production always binds a host: the session binds
+`RetailSessionHost::WantedHost` in its constructor, and vulkan.cpp binds `CityWantedHost` in
+`bindCityWanted` and again at the retry reset. Tests that drive a state without a world bind
+`tests/retail_wanted_test_host.h` (`RetailWantedTestHost`, the former NativeHost answers).
+
+**Duplicates (for OG-151).** vulkan.cpp `CityWantedHost` duplicates `RetailWorldWantedHost` over
+CityRender's own copies:
+- `CityRender::wantedMeter` stands in for the K11 `RetailHud::wanted`.
+- `cityInCinematic` stands in for `RetailSessionHost::inCinematic`.
+- `playerContextWord = 0` stands in for PlayerTest +428.
+- `city.achievements->setStat(26 / 22)` stands in for `RetailAchievementState::recordWantedLevel` /
+  `recordBadgesEscaped`, which have the same bodies.
+- Its raise / attach / detach and its tutorial are counted as unbound.
+
+OG-151 replaces `CityRender::wanted` / `wantedHost` / `wantedMeter` with the session's
+`RetailWantedState` and this host. The application then composes the K32 host over its RetailHud,
+achievements and tutorial owners.
+
+**Evidence.** `world_host_wanted_assets` replays the original traces (`retail_wanted_original.inc`)
+through a `RetailWantedState` bound to `RetailWorldWantedHost`. The owners are real:
+- a `RetailEventManager`, with a listener on 23 and 24 and the manager receiver;
+- `RetailWorldHud` over `RetailHud` with the retail `huds.bsprite`;
+- `RetailWorldAchievements` over the retail catalogue.
+
+24 of the 25 scripts replay, 820 steps. The 25th depends on the oracle's zeroed ScriptManager
++78. Each step checks:
+- the ordered raise / tutorial / printf calls;
+- the attached ids after the pending queues apply;
+- stats 26 and 22;
+- WantedMeter +76 / +80;
+- fields +8..+79 and the double timers, bit for bit.
+
+The test also checks the meter-reset sequence and the DriveWell adapter (one adapter per Vehicle,
+evaluate's +511 store through `setStopFlags`). In `retail_world_session_assets`, the rig composes
+the K32 host over the application RetailHud. There `switchPlayerContext0`'s resetWantedLevel sets
+the WantedMeter +80 and +76 to 0. The load then stops at K11 `RetailPlayerHudPart::weaponHud`.
+
 ## Native adaptations (checked)
 
-- `RetailWantedState::NativeHost` is the host for a world with no EventManager, ScriptManager or
-  PlayerTest. It records the raised ids in `raised` and keeps the meter level and timer. Its answers
-  are: not in a cinematic, tutorials not armed (so no tutorial is shown), context word 0. Records
-  and printf go nowhere.
 - `setPursuers(count)` turns the native pursuer count into one category-3 EvNPC 18 or 19 event per
   cop, in the order the count moves.
 - `update()` returns true when the level dropped. The original returns void.
@@ -172,7 +241,7 @@ binds `CityWantedHost` to `CityRender::wanted` and calls `construct`. `~CityRend
   events of their own.
 - Script VM executions that pass no `RetailMissionHooks` (the travel-only sites) still have no
   WantedLevelManager. A wanted read there is the existing unbound error.
-- `NativeHost` remains for tests and for a `RetailWantedState` that has no bound host.
+- A `RetailWantedState` with no bound host throws on its first callee (OG-219 removed `NativeHost`).
 - ORIGINAL_COVERAGE.md is generated and was not regenerated here.
 - **Script 31 Continue smoke (OG-162).** With an OpenGangstar.sav at script 31, the Continue branch
   of the opening smoke test now gets past the El Toro WaitCheckpoint wanted read. It then stops at

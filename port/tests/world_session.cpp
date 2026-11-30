@@ -12,13 +12,17 @@
 // the load stopped.
 #include "world_session.h"
 
+#include "IFileStream.h"
 #include "filesystem.h"
 #include "retail_achievements.h"
 #include "retail_actor_deformation.h"
 #include "win32_touch.h"
+#include "retail_hud.h"
 #include "world_host_achievements.h"
+#include "world_host_hud.h"
 #include "world_host_player_parts.h"
 #include "world_host_vehicle_physics.h"
+#include "world_host_wanted.h"
 #include "world_session_strict_hosts.h"
 
 #include <algorithm>
@@ -279,6 +283,32 @@ struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
     }
 };
 
+// OG-219: the K32 wanted host is production (RetailWorldWantedHost, world_host_wanted.h) over the
+// application RetailHud's K11 RetailWorldHud; the HUD's Player read / control objects and the tutorial
+// owners (K38 / K42) are strict.
+struct StrictHudPlayer final : RetailWorldHudPlayer {
+    std::optional<std::int32_t> vehicleMetatype() override {
+        retailWorldSessionReach("K11", "RetailWorldHudPlayer::vehicleMetatype");
+    }
+};
+struct StrictHudControls final : RetailWorldHudControls {
+    void analogStickMode(std::int32_t) override { retailWorldSessionReach("K11", "RetailWorldHudControls::analogStickMode"); }
+    void enableAccelerometer() override { retailWorldSessionReach("K11", "RetailWorldHudControls::enableAccelerometer"); }
+    void disableAccelerometer() override { retailWorldSessionReach("K11", "RetailWorldHudControls::disableAccelerometer"); }
+};
+struct StrictWantedTutorial final : RetailWorldWantedTutorial {
+    void setTutorialIds(std::int32_t, std::int32_t) override {
+        retailWorldSessionReach("K38", "RetailWorldWantedTutorial::setTutorialIds");
+    }
+    void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
+};
+RetailSprite hudsSprite(ResourceFileSystem &files) { // CHudManager's huds.bsprite
+    const std::unique_ptr<IFileStream> file(files.openResource("huds.bsprite"));
+    if (!file)
+        throw std::runtime_error("Missing huds.bsprite");
+    return readRetailSprite(*file);
+}
+
 struct Hosts {
     StrictLevelObjectTargetHost targets;
     StrictLevelObjectHighlightHost highlights;
@@ -307,7 +337,6 @@ struct Hosts {
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
     StrictScriptGameWorld scriptGameWorld; // K28
     StrictMissionHost missionHost;         // K30
-    StrictWantedHost wantedWorld;          // K32
     RigMenuHost menuHost;
 };
 
@@ -348,6 +377,16 @@ struct Application {
     RetailAchievementState achievementState{readRetailAchievements(files)};
     RetailWorldAchievements achievements{achievementState};
     RetailMapState map;
+    // K11 (the application CHudManager) and K32 (OG-219): the session's wanted world.
+    RetailSprite hudSprite = hudsSprite(files);
+    RetailHud hud{hudSprite};
+    bool hudCutscene = false;
+    StrictHudPlayer hudPlayer;
+    StrictHudControls hudControls;
+    RetailWorldHud worldHud{hud, hudCutscene, hudPlayer, hudControls};
+    RetailWorldWantedSessionBinding wantedSession{[this]() -> RetailWorldSession & { return requireSession(); }};
+    StrictWantedTutorial wantedTutorial;
+    RetailWorldWantedHost wantedWorld{RetailWorldWantedOwners{wantedSession, worldHud, achievements, wantedTutorial, {}}};
     explicit Application(const std::filesystem::path &directory)
         : files(directory), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
         // Application::Init: createMaterialRenderers and the GameSWF render handler (OG-168).
@@ -397,7 +436,7 @@ struct Application {
                                         driver,
                                         hosts.scriptGameWorld,
                                         hosts.missionHost,
-                                        hosts.wantedWorld};
+                                        wantedWorld};
     }
 };
 
@@ -644,9 +683,14 @@ void retail(const std::filesystem::path &directory) {
             "Step 9: MiniMap +0x44 = the Player");
     // OG-190: the production K04 Player host runs switchContext's freezeRunningScripts /
     // unlockFrozenScripts (no Script table before loadScript) and WantedLevelManager::resetWantedLevel,
-    // whose WantedMeter calls go through the K02 boundary (production, OG-191) to its K32 wanted world.
-    stopsAt("switchPlayerContext0", "K32", "RetailWantedHost::meterResetTimer",
-            [&] { f.switchPlayerContext0(); });
+    // whose WantedMeter calls go through the K02 boundary (production, OG-191) to its K32 wanted world
+    // (production, OG-219: the application RetailHud's WantedMeter +80 = 0 and +76 = 0).
+    app->hud.wanted.timer = 1;
+    app->hud.wanted.wantedLevel = 2;
+    stopsAt("switchPlayerContext0", "K11", "RetailPlayerHudPart::weaponHud", [&] { f.switchPlayerContext0(); });
+    require(app->hud.wanted.timer == 0 && app->hud.wanted.wantedLevel == 0 &&
+                session->host().wanted().level() == 0,
+            "K32: resetWantedLevel's WantedMeter::resetTimer / setWantedLevel(0) on the application WantedMeter");
     // Step 10 over the objects loaded so far (category 15 Items; no retail level object is a Weapon).
     std::size_t items = 0, tracked = 0, weaponsSeen = 0;
     const auto trackedBefore = app->minimap.tracked.size();

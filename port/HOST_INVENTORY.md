@@ -199,7 +199,8 @@ State that the session or a host owner also creates:
 * **Sky and glow.** vulkan.cpp `CityRender::sky` / `skyTextureState` / `sunGlow` / `sunAnchor`
   duplicate the session's `RetailSkyBox` / `RetailSunGlow` (K02).
 * **Wanted level.** `CityRender::wanted` / `wantedHost` / `wantedMeter` duplicate the session's
-  `RetailWantedState` and its K32 host. The rig run also binds `RetailWantedState::NativeHost` as a fallback.
+  `RetailWantedState` and its K32 host (RetailWorldWantedHost, OG-219). `RetailWantedState::NativeHost`
+  is removed (OG-219).
 * **Minimap.** `retailMinimap` / `retailMap` duplicate the owner of MiniMap `registerForMapTracking`,
   `setFollowedObject` and `Map::setMap` (K01, K04).
 * **Achievements.** `achievements` duplicates the owner of every AchievementManager callee (K13, K28).
@@ -317,7 +318,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | D (scripts, missions, save) | K29 | ScriptManager host (RetailScriptManagerHost) | 35 | 0 | 0 | 5 | K28 | port/world_host_script_manager.cpp |
 | D (scripts, missions, save) | K30 | Mission host (Mission::idle / update callees) | 33 | 1 | 0 | 9 | K28, K11 | port/world_host_mission.cpp |
 | D (scripts, missions, save) | K31 | Revive / reward / mission manager hosts | 39 | 0 | 0 | 11 | K30 | port/world_host_mission_flow.cpp |
-| D (scripts, missions, save) | K32 | Wanted level and drive-well condition hosts | 25 | 0 | 0 | 0 | K11, K09 | port/world_host_wanted.cpp |
+| D (scripts, missions, save) | K32 | Wanted level and drive-well condition hosts | 25 | 0 | 0 | 0 | K11, K09 (OG-219: done; K13, K38 / K42, K34 dependencies) | port/world_host_wanted.h, port/world_host_wanted.cpp |
 | D (scripts, missions, save) | K33 | Script VM host S1: level objects, GOM, items, shops, paths | 31 | 0 | 0 | 19 | K28 | port/world_host_script_objects.cpp |
 | D (scripts, missions, save) | K34 | Script VM host S2: vehicles | 22 | 0 | 0 | 2 | K33, K09 | port/world_host_script_vehicles.cpp |
 | D (scripts, missions, save) | K35 | Script VM host S3: NPCs, characters, AI | 26 | 0 | 0 | 7 | K33, K17, K21 | port/world_host_script_npcs.cpp |
@@ -395,7 +396,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | `RetailControlHandler` | retail_controls.h | seam | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | RetailDrivingControlHandler, RetailOnFootControlHandler, RetailSniperControlHandler | 0 | - |
 | `RetailControlHost` | retail_controls.h | host | 61 | 0 | 61 | 61 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 3 | K25, K26, K44 |
 | `RetailDirectPlayerHost` | retail_actor_controller.h | host | 9 | 0 | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 1 | K05 |
-| `RetailDriveWellHost` | retail_side_mission.h | host | 12 | 0 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 1 | K32 |
+| `RetailDriveWellHost` | retail_side_mission.h | host | 12 | 0 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | RetailDriveWellSlot::State (OG-166; vehicle RetailWorldDriveWellVehicles, OG-219) | 1 | K32 |
 | `RetailDriveWellVehicle` | retail_mission.h | seam | 6 | 5 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | RetailDriveWellVehicleOf | 1 | - |
 | `RetailEventReceiver` | retail_events.h | seam | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | RetailAiManager, RetailCivAgressiveController, RetailCivPassiveController, RetailCopController, RetailCopVehicleController, RetailDrivingControlHandler, RetailGuardController, RetailNpcController, RetailOnFootControlHandler, RetailSniperControlHandler, RetailVehicleController | 4 | - |
 | `RetailExplosionHost` | retail_weapon_effects.h | host | 18 | 0 | 18 | 18 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 2 | K03, K15 |
@@ -464,7 +465,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | `RetailVehiclePhysicAttributes` | retail_vehicle.h | host | 11 | 0 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 1 | K45 |
 | `RetailVehicleRadioHost` | retail_radio.h | host | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | NoVehicleHost | 1 | K11, K12 |
 | `RetailVisibilityHost` | retail_visibility.h | host | 8 | 0 | 8 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | CityVisibilityHost | 2 | K23 |
-| `RetailWantedHost` | retail_wanted.h | host | 13 | 0 | 13 | 0 | 0 | 9 | 0 | 0 | 4 | 0 | 0 | 0 | CityWantedHost, NativeHost | 2 | K32 |
+| `RetailWantedHost` | retail_wanted.h | host | 13 | 0 | 13 | 0 | 0 | 9 | 0 | 0 | 4 | 0 | 0 | 0 | RetailWorldWantedHost (OG-219), CityWantedHost (vulkan.cpp duplicate, OG-151) | 2 | K32 |
 | `RetailWeaponCombatHost` | retail_character.h | seam | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Combat | 0 | - |
 | `RetailWeaponHost` | retail_weapon_manager.h | host | 24 | 0 | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 4 | K11, K12, K13, K14 |
 | `RetailWeaponHud` | retail_weapon_manager.h | host | 2 | 0 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | 1 | K11 |
@@ -1011,6 +1012,8 @@ Binds the native RetailHud (retail_hud.h); vulkan.cpp CityRender owns wantedMete
 | `RetailPlayerWeaponHost::hudSwitchWeapon` (retail_weapon_manager.h:400) | frame | `CHudManager::switchWeapon` 0x323d19 | CHudManager | cited: retail_weapon_manager.h:8 ? | - | real 1 |
 
 #### K11 status (OG-189)
+
+Open K11 gap (OG-219): `RetailHud` has no CHudManager +152 SpyGauge, so the DriveWell / StayBetween spy-gauge state stays in the mission condition slot (`RetailDriveWellSlot::State`) until the SpyGauge component is ported.
 
 `port/world_host_hud.h/.cpp`: `RetailWorldHud`, the CHudManager part, over the native `RetailHud`
 (retail_hud.h). It borrows `bIsInCutscene`, the driving show's Player read
@@ -1835,36 +1838,44 @@ vulkan.cpp CityReviveHost / CityRewardHost / CityMissionHost: consolidation targ
 
 ### K32 Wanted level and drive-well condition hosts (25 methods; load 0, teardown 0)
 
-Files: `port/world_host_wanted.cpp`. Depends on: K11, K09.
-vulkan.cpp CityWantedHost and retail_mission.h NativeHost fallback: consolidation.
+Files: `port/world_host_wanted.h`, `port/world_host_wanted.cpp`. Depends on: K11, K13, K38 / K42 (tutorial), K34
+(script vehicle lookup), K01 / K02 (session owners), all constructor dependencies.
+OG-219 status: all 25 methods have a production implementation. The 13 RetailWantedHost methods are
+RetailWorldWantedHost, the session boundary's wantedWorld (WANTED.md "OG-219"). The 12 RetailDriveWellHost
+methods are RetailDriveWellSlot::State (retail_mission.cpp, OG-166) over RetailWorldDriveWellVehicles<RetailVehicle>
+(RetailTravelHooks::driveWellVehicle). OG-219 ported the Vehicle +511 store (RetailVehicle::setStopFlags).
+Duplicates: vulkan.cpp CityWantedHost duplicates RetailWorldWantedHost over CityRender copies (OG-151). The
+retail_mission.h RetailWantedState::NativeHost fallback is removed: an unbound state throws, tests bind
+tests/retail_wanted_test_host.h. Step 9 switchPlayerContext0 passes resetWantedLevel and stops at K11
+RetailPlayerHudPart::weaponHud.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailDriveWellHost::vehicleHealth` (retail_side_mission.h:332) | frame | `Vehicle::getHealth` 0x307b69; `Vehicle::getHealth` 0x307b69 | Vehicle | cited: retail_mission.h:467 ?; retail_mission.h:467 ? | - | real 1 |
-| `RetailDriveWellHost::vehicleFlags511` (retail_side_mission.h:333) | frame | Vehicle +511 (bit 2: a pedestrian was run over) | Vehicle | no callee named (class port: retail_vehicle.h RetailVehicle) | - | real 1 |
-| `RetailDriveWellHost::setVehicleFlags511` (retail_side_mission.h:334) | frame | (no comment) | ? | no callee named | - | real 1 |
-| `RetailDriveWellHost::vehicleSpeed` (retail_side_mission.h:335) | frame | `Vehicle::GetSpeed` 0x307ba5; `Vehicle::GetSpeed` 0x307ba5 | Vehicle | cited: city_view.cpp:3621 speed; retail_mission.h:469 RetailDriveWellVehicleOf | - | real 1 |
-| `RetailDriveWellHost::wheelContacts` (retail_side_mission.h:336) | frame | Vehicle +506..+509 | Vehicle | no callee named (class port: retail_vehicle.h RetailVehicle) | - | real 1 |
-| `RetailDriveWellHost::skidAmount` (retail_side_mission.h:337) | frame | Vehicle +648 | Vehicle | no callee named (class port: retail_vehicle.h RetailVehicle) | - | real 1 |
-| `RetailDriveWellHost::wantedLevel` (retail_side_mission.h:338) | frame | WantedLevelManager +8 | WantedLevelManager | no callee named (class port: retail_wanted.h RetailWantedLevelManager (session RetailWantedState)) | - | real 1 |
-| `RetailDriveWellHost::showSpyGauge` (retail_side_mission.h:339) | frame | `CHudManager::showSpyGauge` 0x323841 | CHudManager | cited: retail_mission.h:496 ? | - | real 1 |
-| `RetailDriveWellHost::useDriveWellBackground` (retail_side_mission.h:340) | frame | `CHudManager::useDriveWellBGInSpyGauge` 0x323831 | CHudManager | cited: retail_mission.h:497 ? | - | real 1 |
-| `RetailDriveWellHost::useSpyBackground` (retail_side_mission.h:341) | frame | `CHudManager::useSpyBGInSpyGauge` 0x323811 | CHudManager | cited: retail_mission.h:497 ? | - | real 1 |
-| `RetailDriveWellHost::setSpyGauge` (retail_side_mission.h:342) | frame | `Gauge::setPercentage` 0x327f91 | CHudManager | cited: retail_mission.h:498 void | - | real 1 |
-| `RetailDriveWellHost::log` (retail_side_mission.h:344) | frame | printf(format, value): the evaluate penalty log (`kind` inde | ? | no callee named | - | real 1 |
-| `RetailWantedHost::raise` (retail_wanted.h:32) | frame | `EventManager::raise` 0x35494d | EventManager | cited: retail_events.h:66 RetailEventManager::raise; vulkan.cpp:2996 raise | CityWantedHost:throw; NativeHost:real | notReached 1; recorded 1 |
-| `RetailWantedHost::attach` (retail_wanted.h:34) | frame | `EventManager::attach` 0x354a01 | EventManager | cited: vulkan.cpp:2996 raise | CityWantedHost:throw; NativeHost:empty | notReached 1; recorded 1 |
-| `RetailWantedHost::detach` (retail_wanted.h:35) | frame | (no comment) | ? | no callee named | CityWantedHost:throw; NativeHost:empty | notReached 1; recorded 1 |
-| `RetailWantedHost::meterSetWantedLevel` (retail_wanted.h:38) | frame | CHudManager +164 WantedMeter: setWantedLevel(unsigned) (stor | CHudManager | no callee named (class port: retail_hud.h RetailHud (+ RetailHudWantedMeter, RetailHudAmmo)) | CityWantedHost:real; NativeHost:real | notReached 1; real 1 |
-| `RetailWantedHost::meterResetTimer` (retail_wanted.h:39) | frame | (no comment) | ? | no callee named | CityWantedHost:real; NativeHost:real | notReached 1; real 1 |
-| `RetailWantedHost::meterSetTimer` (retail_wanted.h:40) | frame | (no comment) | ? | no callee named | CityWantedHost:real; NativeHost:real | notReached 1; real 1 |
-| `RetailWantedHost::inCinematic` (retail_wanted.h:42) | frame | `ScriptManager::isInCinematic` 0x33d04d | ScriptManager | cited: retail_mission.cpp:1246 cinematicState; retail_script_vm.h:354 RetailScriptVm::isInCinematic | CityWantedHost:real; NativeHost:real | notReached 1; real 1 |
-| `RetailWantedHost::scriptTutorialsArmed` (retail_wanted.h:43) | frame | (no comment) | ? | no callee named | CityWantedHost:real; NativeHost:real | notReached 1; real 1 |
-| `RetailWantedHost::showWantedTutorial` (retail_wanted.h:46) | frame | `MenuManager::setTutorialIds` 0x2e3e8d; `StateMachine::getInstance` 0x2d44c5 | MenuManager | cited: vulkan.cpp:3015 showWantedTutorial | CityWantedHost:throw; NativeHost:empty | notReached 1; recorded 1 |
-| `RetailWantedHost::playerContextWord` (retail_wanted.h:48) | frame | `PlayerTest::GetPlayer` 0x300dc9 | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | CityWantedHost:real; NativeHost:real | notReached 1; real 1 |
-| `RetailWantedHost::recordWantedLevel` (retail_wanted.h:50) | frame | `AchievementManager::recordWantedLevel` 0x345989; `AchievementManager::recordBadgesEscaped` 0x345a59 | AchievementManager | cited: vulkan.cpp:3025 recordWantedLevel; vulkan.cpp:3030 recordBadgesEscaped | CityWantedHost:real; NativeHost:empty | notReached 1; recorded 1 |
-| `RetailWantedHost::recordBadgesEscaped` (retail_wanted.h:51) | frame | (no comment) | ? | no callee named | CityWantedHost:real; NativeHost:empty | notReached 1; recorded 1 |
-| `RetailWantedHost::copCountMessage` (retail_wanted.h:53) | frame | printf of "%i cops: +1 foot cop\n" (0), "-1 foot cop" (1), " | ? | no callee named | CityWantedHost:real; NativeHost:empty | notReached 1; recorded 1 |
+| `RetailDriveWellHost::vehicleHealth` (retail_side_mission.h:332) | frame | `Vehicle::getHealth` (vt+0x50) 0x307b69 | Vehicle | native: retail_mission.h RetailDriveWellVehicleOf (RetailVehicle::tuning().health) | RetailDriveWellSlot::State:real (`RetailDriveWellVehicle::health`) | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::vehicleFlags511` (retail_side_mission.h:333) | frame | Vehicle +511 (bit 1, value 2: a pedestrian was run over; 0x336e42 ldrb) | Vehicle | native: RetailVehicle::stopFlags | RetailDriveWellSlot::State:real (`RetailDriveWellVehicle::flags511`) | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::setVehicleFlags511` (retail_side_mission.h:334) | frame | Vehicle +511 store: `+511 &= ~2` (0x3370b4 bics, 0x3370b6 strb) | Vehicle | native: RetailVehicle::setStopFlags (OG-219 port) | RetailDriveWellSlot::State:real (`RetailDriveWellVehicle::setFlags511`) | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::vehicleSpeed` (retail_side_mission.h:335) | frame | `Vehicle::GetSpeed` (vt+0x58) 0x307ba5 | Vehicle | native: RetailVehicle::getSpeedKmh | RetailDriveWellSlot::State:real (`RetailDriveWellVehicle::speedKmh`) | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::wheelContacts` (retail_side_mission.h:336) | frame | Vehicle +506..+509 | Vehicle | native: RetailVehicle::wheelContacts | RetailDriveWellSlot::State:real (`RetailDriveWellVehicle::wheelContacts`) | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::skidAmount` (retail_side_mission.h:337) | frame | Vehicle +648 | Vehicle | native: RetailVehicle::skid | RetailDriveWellSlot::State:real (`RetailDriveWellVehicle::skid`) | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::wantedLevel` (retail_side_mission.h:338) | frame | WantedLevelManager +8 | WantedLevelManager | native: RetailWantedState::level (the session's) | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::showSpyGauge` (retail_side_mission.h:339) | frame | `CHudManager::showSpyGauge` 0x323841 | CHudManager | slot state: RetailDriveWellSlot::Hud::shown (RetailHud has no +152 SpyGauge: K11 gap) | RetailDriveWellSlot::State:real (renderer reads RetailMissionConditionUpdate::spyGauge) | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::useDriveWellBackground` (retail_side_mission.h:340) | frame | `CHudManager::useDriveWellBGInSpyGauge` 0x323831 | CHudManager | slot state: RetailDriveWellSlot::Hud::driveWellBackground (K11 gap as above) | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::useSpyBackground` (retail_side_mission.h:341) | frame | `CHudManager::useSpyBGInSpyGauge` 0x323811 | CHudManager | slot state: RetailDriveWellSlot::Hud::driveWellBackground (K11 gap as above) | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::setSpyGauge` (retail_side_mission.h:342) | frame | `Gauge::setPercentage` 0x327f91 (CHudManager +0x98) | CHudManager | slot state: RetailDriveWellSlot::Hud::percentage (K11 gap as above) | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::log` (retail_side_mission.h:344) | frame | printf(retailDriveWellLog[kind], value) | libc | native: std::printf or RetailMissionHooks::driveWellLog | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::raise` (retail_wanted.h:32) | frame | `EventManager::raise` 0x35494d | EventManager | native: RetailEventManager::raise (the session's, RetailWorldWantedSession::events) | RetailWorldWantedHost:real (production calls reach RetailSessionHost::WantedHost first, same owner) | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::attach` (retail_wanted.h:34) | frame | `EventManager::attach` 0x354a01 | EventManager | native: RetailEventManager::attach with RetailSessionHost::wantedReceiver | RetailWorldWantedHost:real (as raise) | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::detach` (retail_wanted.h:35) | frame | EventManager::detach (WantedLevelManager::clean 0x342ad5) | EventManager | native: RetailEventManager::detach with RetailSessionHost::wantedReceiver | RetailWorldWantedHost:real (as raise) | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::meterSetWantedLevel` (retail_wanted.h:38) | frame | CHudManager +164 WantedMeter::setWantedLevel (inline; stores only values <= 5) | CHudManager | K11: RetailWorldHud::hud().wanted (RetailHudWantedMeter::setWantedLevel) | RetailWorldWantedHost:real | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::meterResetTimer` (retail_wanted.h:39) | frame | WantedMeter::resetTimer (inline, +80 = 0; resetWantedLevel 0x342f7d / update 0x342fc9) | CHudManager | K11: RetailHudWantedMeter::resetTimer | RetailWorldWantedHost:real (reached by step 9 switchPlayerContext0) | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::meterSetTimer` (retail_wanted.h:40) | frame | WantedMeter +80 store (update 0x342fc9) | CHudManager | K11: RetailHudWantedMeter::timer | RetailWorldWantedHost:real | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::inCinematic` (retail_wanted.h:42) | frame | `ScriptManager::isInCinematic` 0x33d04d | ScriptManager | native: RetailSessionHost::inCinematic | RetailWorldWantedHost:real | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::scriptTutorialsArmed` (retail_wanted.h:43) | frame | ScriptManager +0x4e (+78), stored 1 by ScriptManager::ScriptManager 0x33cfb9 only | ScriptManager | constant of the original (no other writer) | RetailWorldWantedHost:real | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::showWantedTutorial` (retail_wanted.h:46) | frame | `MenuManager::setTutorialIds` 0x2e3e8d; `StateMachine::getInstance` 0x2d44c5 ->pushState<GSBlockingTutorial> 0x3391f1 | MenuManager | dependency: RetailWorldWantedTutorial (K38 / K42) | RetailWorldWantedHost:real (forwards to the dependency) | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::playerContextWord` (retail_wanted.h:48) | frame | `PlayerTest::GetPlayer` 0x300dc9 +428 | PlayerTest | native: RetailWorldSessionBoundary::playerContext | RetailWorldWantedHost:real | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::recordWantedLevel` (retail_wanted.h:50) | frame | `AchievementManager::recordWantedLevel` 0x345989 | AchievementManager | K13: RetailWorldAchievements::state().recordWantedLevel | RetailWorldWantedHost:real | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::recordBadgesEscaped` (retail_wanted.h:51) | frame | `AchievementManager::recordBadgesEscaped` 0x345a59 | AchievementManager | K13: RetailWorldAchievements::state().recordBadgesEscaped | RetailWorldWantedHost:real | real 1 (world_host_wanted_test) |
+| `RetailWantedHost::copCountMessage` (retail_wanted.h:53) | frame | printf "%i cops: +1 foot cop\n" .. "%i cops: -1 cop car\n" (.rodata 0x4329e0..0x432a28) | libc | native: std::printf (retailWantedCopCountFormats) or the owners' print sink | RetailWorldWantedHost:real | real 1 (world_host_wanted_test) |
 
 ### K33 Script VM host S1: level objects, GOM, items, shops, paths (31 methods; load 0, teardown 0)
 
@@ -2404,7 +2415,7 @@ Front-end.
 | `RetailGameObjectLifetime::preflightDestroy` | partial | RetailGameObjectManager:mixed | Throws to reject destroying this entity (active target lease |
 | `RetailGameObjectFactory::createWeapon` | partial | IndexCreators:throw; RetailCanonicalGameObjectFactory:mixed | `Weapon::Load` 0x330665; `Weapon::Weapon` 0x330549 |
 | `RetailGameObjectFactory::createSpawnPoint` | partial | IndexCreators:throw; RetailCanonicalGameObjectFactory:mixed | `SpawnPoint::Load` 0x306b11; `SpawnPoint::SpawnPoint` 0x306df1 |
-| `RetailDriveWellVehicle::setFlags511` | throws | RetailDriveWellVehicleOf:throw | Vehicle +511 store (evaluate clears bit 2) |
+| `RetailDriveWellVehicle::setFlags511` | native (OG-219) | RetailDriveWellVehicleOf:real (RetailVehicle::setStopFlags) | Vehicle +511 store (evaluate clears bit 1, value 2) |
 | `RetailScenePoolFactory::constructScene` | partial | IndexCreators:throw; RetailGameBillboardFactory:mixed | (no comment) |
 | `RetailWeaponObjects::createWeapon` | partial | RetailWeaponGameObjects:mixed | `GameObjectManager::CreateGameObjectFromMetatype` 0x315969 |
 | `RetailWeaponObjects::addGameObjectOfType` | partial | RetailWeaponGameObjects:mixed | `GameObjectManager::AddGameObjectOfType` 0x314eed; `LevelObject::s_type` |

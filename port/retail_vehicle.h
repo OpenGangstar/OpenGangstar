@@ -525,6 +525,9 @@ class RetailVehicle : public RetailLevelObject {
     bool onJump() const { return init388; }
     std::uint32_t vehicleFlags() const { return flags344; }
     std::uint8_t stopFlags() const { return unknown511; }
+    // OG-219: the +511 byte store of MissionConditionDriveWell::evaluate 0x336e11 (0x3370b4 bics /
+    // 0x3370b6 strb: +511 &= ~2 once a run-over pedestrian is counted).
+    void setStopFlags(std::uint8_t value) { unknown511 = value; }
     const RetailVehiclePoint &previousPosition() const { return previousPos; }
     float yawDegrees() const { return rotationZ; }
     const RetailVehiclePoint &eulerDegrees() const { return euler; }

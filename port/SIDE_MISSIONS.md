@@ -366,7 +366,7 @@ it was reported unbound.
 | --- | --- |
 | `vehicleHealth` | `RetailDriveWellVehicle::health`. `RetailDriveWellVehicleOf<RetailVehicle>` reads `tuning().health`. `Vehicle::getHealth` 0x307b69 is a plain field load (`ldr r0, [r0, r3]`) |
 | `vehicleFlags511` | `RetailVehicle::stopFlags()` (`unknown511`; `RetailVehicle`'s collision sound path sets bit 2 on a type-5/8 contact above 10 km/h, 0x31385c) |
-| `setVehicleFlags511` | **Explicit.** `RetailVehicle` has no `unknown511` store, so the adapter throws `unbound host: Vehicle +511 store` |
+| `setVehicleFlags511` | `RetailVehicle::setStopFlags` (OG-219: the `strb` at 0x3370b6 of evaluate, `+511 &= ~2`) |
 | `vehicleSpeed` | `RetailVehicle::getSpeedKmh()` (`GetSpeed` 0x307ba5) |
 | `wheelContacts` | `RetailVehicle::wheelContacts()` (`unknown506..509`) |
 | `skidAmount` | `RetailVehicle::skid()` (`skidAmount`) |
@@ -395,7 +395,7 @@ it was reported unbound.
 - `RetailDriveWellVehicleOf<RetailVehicle>` is compiled (an explicit instantiation in
   tests/retail_mission_production.cpp), but no test constructs a RetailVehicle for it. The
   oracle comparison uses a vehicle double with the oracle's values.
-- The +511 store and the spy-gauge background have no production owner (see the table above).
+- The spy-gauge background has no production owner (see the table above). The +511 store is `RetailVehicle::setStopFlags` (OG-219).
 - The spy gauge is per slot: a slot presents only its own gauge. In the original, one CHudManager
   gauge is shared, so a DriveWell destructor would also hide a StayBetween gauge. The oracle
   cases have one condition kind only.

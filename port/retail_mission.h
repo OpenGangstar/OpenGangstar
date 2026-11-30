@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -127,8 +128,9 @@ enum class RetailCinematicPhase {
 
 // OG-121: the one wanted-level owner. It holds the ported WantedLevelManager (retail_wanted.h) and
 // drives it with the original calls; its blink phases are the manager's +76 (start), +77 (no-contact
-// timer) and +78 (blinking) flags. Without an external host the calls go to `native`, the
-// adapter for a world that has no EventManager, ScriptManager or PlayerTest (WANTED.md).
+// timer) and +78 (blinking) flags. Every callee goes to the bound RetailWantedHost (WANTED.md); before
+// bindHost a call throws (OG-219 removed the NativeHost fallback: the session binds
+// RetailSessionHost::WantedHost over the K32 RetailWorldWantedHost, vulkan.cpp binds CityWantedHost).
 class RetailWantedState {
 public:
     // Script opcode 96 SetWantedLevel: clamp 0..5, store +8, _processWantedLevel.
@@ -147,29 +149,14 @@ public:
 
     RetailWantedLevelManager& manager() { return manager_; }
     const RetailWantedLevelManager& manager() const { return manager_; }
-    RetailWantedHost& host() { return external ? *external : native; }
+    RetailWantedHost& host()
+    {
+        if (!external) throw std::logic_error("unbound host: WantedLevelManager callee before RetailWantedState::bindHost");
+        return *external;
+    }
     // Production binding: the real EventManager, WantedMeter, ScriptManager, MenuManager,
-    // PlayerTest and AchievementManager. Null selects `native`.
+    // PlayerTest and AchievementManager.
     void bindHost(RetailWantedHost* host) { external = host; }
-
-    struct NativeHost final : RetailWantedHost {
-        std::vector<int32_t> raised;    // EvWantedLevelChanged/EvWantedEscaped ids, in order
-        uint32_t meterLevel = 0;        // WantedMeter +76
-        uint32_t meterTimer = 0;        // WantedMeter +80
-        void raise(int32_t id) override { raised.push_back(id); }
-        void attach(int32_t) override {}
-        void detach(int32_t) override {}
-        void meterSetWantedLevel(uint32_t value) override { if (value <= 5) meterLevel = value; }
-        void meterResetTimer() override { meterTimer = 0; }
-        void meterSetTimer(uint32_t value) override { meterTimer = value; }
-        bool inCinematic() override { return false; }
-        bool scriptTutorialsArmed() override { return false; } // no ScriptManager: tutorial not armed
-        void showWantedTutorial(int32_t, int32_t) override {}
-        int32_t playerContextWord() override { return 0; }      // no PlayerTest context
-        void recordWantedLevel(int32_t) override {}
-        void recordBadgesEscaped(int32_t) override {}
-        void copCountMessage(int32_t, int32_t) override {}
-    } native;
 
 private:
     RetailWantedLevelManager manager_;
@@ -483,16 +470,13 @@ public:
 //   speedKmh      RetailVehicle::getSpeedKmh() (GetSpeed 0x307ba5)
 //   wheelContacts RetailVehicle::wheelContacts() (unknown506..509)
 //   skid          RetailVehicle::skid() (skidAmount)
-// RetailVehicle has no +511 store, so setFlags511 stays explicit: it throws "unbound host".
+//   setFlags511   RetailVehicle::setStopFlags (the +511 store of evaluate 0x3370b6; OG-219)
 template <class Vehicle> class RetailDriveWellVehicleOf final : public RetailDriveWellVehicle {
 public:
     explicit RetailDriveWellVehicleOf(Vehicle& vehicle) : car(vehicle) {}
     int32_t health() override { return car.tuning().health; }
     uint8_t flags511() override { return car.stopFlags(); }
-    void setFlags511(uint8_t) override
-    {
-        throw std::logic_error("unbound host: Vehicle +511 store (RetailVehicle exposes no unknown511 store)");
-    }
+    void setFlags511(uint8_t value) override { car.setStopFlags(value); }
     float speedKmh() override { return car.getSpeedKmh(); }
     std::array<bool, 4> wheelContacts() override { return car.wheelContacts(); }
     float skid() override { return car.skid(); }

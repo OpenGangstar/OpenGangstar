@@ -4,6 +4,7 @@
 #include "retail_wanted.h"
 #include "retail_hud.h"
 #include "retail_mission.h"
+#include "retail_wanted_test_host.h"
 #include "filesystem.h"
 #include "IFileStream.h"
 
@@ -153,14 +154,19 @@ void wantedStateScripts()
                                     (s.op == npc && s.b == 3 && (s.a == 18 || s.a == 19)));
         if (!eligible) continue;
         RetailWantedState state;
+        RetailWantedTestHost host;
+        state.bindHost(&host);
         unsigned pursuers = 0;
         for (size_t i = 0; i < steps.size(); ++i) {
             const auto& s = steps[i];
             const auto w = "wanted state " + where(si, i);
-            state.native.raised.clear();
+            host.raised.clear();
             const auto before = state.level();
             bool dropped = false;
-            if (s.op == ctor) state = RetailWantedState{};
+            if (s.op == ctor) {
+                state = RetailWantedState{};
+                state.bindHost(&host);
+            }
             else if (s.op == tuto) state.manager().tutorialShown = s.a != 0;
             else if (s.op == set) state.setLevel(s.a);
             else if (s.op == update) dropped = state.update(double(s.a));
@@ -168,11 +174,11 @@ void wantedStateScripts()
             std::vector<int32_t> raised;
             for (const auto& c : s.calls)
                 if (c[0] == raise) raised.push_back(c[1]);
-            require(state.native.raised == raised, w + ": raised events differ");
+            require(host.raised == raised, w + ": raised events differ");
             require(state.level() == s.fields[0] && state.beingPursued() == (s.tail[0] > 0) &&
                         state.escaping() == (s.tail[3] != 0),
                     w + ": level, pursuit or blink phase differs");
-            require(state.native.meterLevel == uint32_t(s.tail[6]) && state.native.meterTimer == uint32_t(s.tail[7]),
+            require(host.meterLevel == uint32_t(s.tail[6]) && host.meterTimer == uint32_t(s.tail[7]),
                     w + ": WantedMeter level or timer differs");
             require(dropped == (s.op == update && s.fields[0] < before), w + ": drop result differs");
             ++checks;
@@ -182,9 +188,30 @@ void wantedStateScripts()
     require(replayed >= 4, "too few RetailWantedState replays");
 }
 
+// OG-219: a RetailWantedState without a bound host has no callee owner: every entry point that
+// reaches a WantedLevelManager callee throws instead of answering.
+void unboundState()
+{
+    RetailWantedState state;
+    const auto throwsUnbound = [&](auto body) {
+        try {
+            body();
+        } catch (const std::logic_error& error) {
+            return std::string(error.what()).rfind("unbound host: ", 0) == 0;
+        }
+        return false;
+    };
+    require(throwsUnbound([&] { state.setLevel(1); }), "unbound setLevel did not throw");
+    require(throwsUnbound([&] { state.update(1.0); }), "unbound update did not throw");
+    require(throwsUnbound([&] { state.resetWantedLevel(); }), "unbound resetWantedLevel did not throw");
+    require(throwsUnbound([&] { state.onEvent({retailWantedEvPlayer, 0, 0}); }), "unbound onEvent did not throw");
+    require(state.level() == 0, "an unbound call changed WantedLevelManager +8");
+    checks += 5;
+}
+
 // OG-162: the production binding path. A RetailWantedState bound to an external host (bindHost)
 // replays every original script through its own entry points (onEvent, update, resetWantedLevel,
-// setLevel) and issues the original callee sequence to that host, never to `native`.
+// setLevel) and issues the original callee sequence to that host.
 void boundStateScripts()
 {
     for (size_t si = 0; si < originalWantedScripts.size(); ++si) {
@@ -223,7 +250,6 @@ void boundStateScripts()
             require(state.level() == s.fields[0] && m.copCount == s.tail[0] && int32_t(h.meterLevel) == s.tail[6] &&
                         int32_t(h.meterTimer) == s.tail[7],
                     w + ": level, cops or WantedMeter differ");
-            require(state.native.raised.empty(), w + ": the native host was called");
             ++checks;
         }
     }
@@ -308,6 +334,7 @@ int wmain(int argc, wchar_t** argv)
         managerScripts();
         wantedStateScripts();
         boundStateScripts();
+        unboundState();
         std::cout << "Original WantedLevelManager checks passed (" << checks << ").\n";
         std::filesystem::path assets;
         for (int i = 1; i + 1 < argc; ++i)

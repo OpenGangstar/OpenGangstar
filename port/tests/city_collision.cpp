@@ -7,6 +7,7 @@
 #include "retail_factions.h"
 #include "retail_material.h"
 #include "retail_mission.h"
+#include "retail_wanted_test_host.h"
 #include "retail_script_vm.h"
 #include "retail_achievements.h"
 #include "retail_minimap.h"
@@ -1297,6 +1298,8 @@ void verifyScriptTick()
 void verifyWantedEscape()
 {
     RetailWantedState wanted;
+    RetailWantedTestHost host;
+    wanted.bindHost(&host);
     wanted.setLevel(2);
     wanted.setPursuers(1);
     if (wanted.update(20000) || wanted.escaping())

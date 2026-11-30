@@ -30,15 +30,15 @@
     },
     {
       "slot": 3,
-      "assignment": "OG-209 (K21)",
+      "assignment": "OG-209 review",
       "status": "IN_PROGRESS",
-      "baseline": "1715302"
+      "baseline": "190634a"
     },
     {
       "slot": 4,
-      "assignment": "OG-219 (K32)",
+      "assignment": "OG-193 (K08)",
       "status": "IN_PROGRESS",
-      "baseline": "d1e833b"
+      "baseline": "190634a"
     }
   ],
   "unavailable_worker": null,
@@ -6912,8 +6912,8 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "190634a",
+      "status": "IN_PROGRESS",
       "cluster": "K08"
     },
     {
@@ -7185,7 +7185,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K21"
     },
     {
@@ -7357,9 +7357,11 @@
         "OG-197"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "IN_PROGRESS",
-      "cluster": "K32"
+      "baseline": "190634a",
+      "status": "DONE",
+      "cluster": "K32",
+      "evidence": "port/build/reviews/OG-219/ (review/x4e.txt, cstr.py, derive_tutorial.py). RetailWorldWantedHost: 25 K32 methods (events, K11 WantedMeter, K13 stats, .rodata cop formats 0x4329e0..0x432a28, scriptTutorialsArmed from ScriptManager ctor 0x33cfc6 +0x4e = 1, DriveWell host); RetailVehicle::setStopFlags (+511 &= ~2, 0x3370b4/b6); NativeHost fallback removed (host() throws until bound). Replays og121 traces 24/25 (+0x4e=1 tutorial path derived and replayed in review: 834 steps). 153/153 Release+Debug, smoke and Continue pursuit exit 0.",
+      "follow_ups": "OG-240 (session WantedHost duplicates five methods), OG-241 (production-armed tutorial trace in tree), OG-242 (CHudManager SpyGauge); composition into world_session pending (OG-239 / next composition)."
     },
     {
       "id": "OG-220",
@@ -7701,6 +7703,57 @@
       "blockers": [],
       "baseline": "35a3c71",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-240",
+      "description": "When the K32 RetailWorldWantedHost is composed into RetailWorldSession, make RetailSessionHost::WantedHost forward all 13 RetailWantedHost methods to it (or bind wantedState straight to the boundary wantedWorld) and delete the duplicate raise/attach/detach/inCinematic/scriptTutorialsArmed bodies (retail_session.cpp:53-60).",
+      "resources": [
+        "port/retail_session.*",
+        "port/world_session.*"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-219",
+        "OG-239"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-241",
+      "description": "Land the +0x4e = 1 (production-armed) wanted tutorial trace (OG-219 review derive_tutorial.py, 834 steps) or rerun og121_oracle.py with ScriptManager +0x4e = 1 so the production tutorial path of showWantedTutorial is covered in the tree.",
+      "resources": [
+        "port/tests/retail_wanted_original.inc",
+        "port/tests/world_host_wanted.cpp"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "dependencies": [
+        "OG-219"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-242",
+      "description": "CHudManager +152 SpyGauge component for RetailHud (DriveWell / StayBetween spy gauge), replacing the per-slot gauge state in RetailDriveWellSlot.",
+      "resources": [
+        "port/retail_hud.*",
+        "port/world_host_hud.*",
+        "port/retail_mission.* (spy gauge)"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-189",
+        "OG-219"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [

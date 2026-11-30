@@ -1355,6 +1355,26 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-219 (cluster K32, HOST_INVENTORY.md): the production RetailWantedHost (RetailWorldWantedHost over
+# the session's EventManager / ScriptManager / PlayerTest, the K11 WantedMeter, the K13 achievements and
+# the tutorial owners) and RetailWorldDriveWellVehicles (world_host_wanted.h). world_host_wanted_assets
+# replays the original WantedLevelManager traces (tests/retail_wanted_original.inc, og121_oracle.py)
+# through it (WANTED.md "OG-219").
+target_sources(opengangstar_session PRIVATE world_host_wanted.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_wanted.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_wanted_test tests/world_host_wanted.cpp)
+    target_link_libraries(world_host_wanted_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_wanted_test PRIVATE /fp:strict /bigobj)
+    endif()
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_wanted_assets COMMAND world_host_wanted_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-190 (HOST_INVENTORY.md K04): the production Player host (world_host_player.h): RetailWorldPlayerHost,
 # the RetailPlayerObjectHost facade, and RetailWorldPlayerContext, the K04 bodies of PlayerTest(b2World*)
 # and PlayerTest::switchContext 0x301a75 over their native owners (RetailSessionHost, so the session
