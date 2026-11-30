@@ -13,6 +13,14 @@ std::uint64_t retailMinimapObjectId(const RetailLevelObject &object) {
     return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&object));
 }
 
+// ScriptManager::displayOnMinimap 0x33e975 (OG-192). The MiniMap call reads the object's icon word.
+void retailScriptManagerDisplayOnMinimap(RetailMiniMap *minimap, RetailLevelObject &object, bool visible,
+                                         bool animate) {
+    auto value = object.flags();
+    retailDisplayOnMinimap(minimap, value, retailMinimapObjectId(object), object.highlightIcon(), visible, animate);
+    object.setFlags(value);
+}
+
 // ================================================================ Transformation
 RetailTransformation::RetailTransformation(RetailLevelObjectKindsWorld &world)
     : RetailLevelObject(world.level), kindOwners(world) {}
@@ -168,6 +176,12 @@ RetailShopObject::RetailShopObject(RetailLevelObjectKindsWorld &world) : RetailC
 RetailShopObject::~RetailShopObject() {
     if (auto *map = kinds().host.minimap())
         map->deregisterForMapTracking(retailMinimapObjectId(*this), highlightIcon());
+}
+
+void RetailShopObject::lock() {
+    if (auto *map = kinds().host.minimap())
+        map->deregisterForMapTracking(retailMinimapObjectId(*this), highlightIcon());
+    disable();
 }
 
 void RetailShopObject::load(RetailCheckpointRecord record) {

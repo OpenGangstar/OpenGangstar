@@ -1212,3 +1212,64 @@ empty and over an invalid file, the empty Script table, and resetGame for both f
 0, 2, 3 (a NULL script), 7, 8, 50 and -5, plus NULL `peekCommand(0)` scripts under the skip flag.
 `tests/retail_script_game.cpp` (CTest `retail_script_game`, `retail_script_game_assets`) replays
 each through the port and matches every token digest (`tests/retail_script_game_original.inc`).
+
+## Production script game world (OG-192)
+
+`RetailWorldScriptGame` (`world_host_script_game.h/.cpp`, HOST_INVENTORY.md cluster K28) is the
+production `RetailScriptGameWorld`: the session's `RetailSessionBoundary::scriptGameWorld()` returns
+it. The six `RetailScriptGameManager` methods were already the session's own (OG-171,
+`RetailSessionHost::ScriptGame`). Every world method is the original call over its native owner:
+
+| Method | Original | Native owner |
+| --- | --- | --- |
+| `firstGameObject` / `nextGameObject` | `GameObjectManager::GetFirst(s_gom, 0)` 0x314ff5, LevelObject `+0xc` | `RetailGameObjectManagerLists::first(0)` / `next()` |
+| `objectCategory` | `LevelObject::s_type[+0x24]` | `RetailLevelObjectTables::category[cachedMetatype()]` |
+| `displayOnMinimap` | `ScriptManager::displayOnMinimap` 0x33e975 | `retailScriptManagerDisplayOnMinimap` (flags4 0x20, `RetailMiniMap`) |
+| `setSceneNodeVisible` | LevelObject `+0x10` vt+0x50 | the scene's root `setVisible` |
+| `shopLock` | `Shop::lock` 0x306341 | `RetailShopObject::lock` (deregister, `LevelObject::disable` 0x316e81) |
+| `playerMaxHealth` / `setPlayerHealth` | `(PlayerTest +4)` vt+0x4c `Character::getMaxHealth` 0x2f146d / `+0xe0` | the step-9 `RetailPlayerObject` |
+| `setPlayerCash` / `playerSwitchWeapon` | `PlayerTest::setCash` 0x300ded / `switchWeapon(bool)` 0x3016b5 | `retailPlayerSetCash` / `retailPlayerSwitchWeapon` |
+| `setPlayerActiveContextArmor` | `PlayerTest +0x1fc[+0x1ac]` | `RetailPlayerObject::contextArmor`; a context outside 0..1 throws |
+| `setFlag` | the seven statics | see below |
+| `lockAllWeapons` | `Application +0x50`, `WeaponManager::lockAllWeapons` 0x3319a1 | `RetailWeaponManager` |
+| `resetNumMissionStat` | `AchievementManager::resetNumMissionStat` 0x344ff1 | K13 `RetailWorldAchievements` / `RetailAchievementState` |
+| `playerSetAnimation` | `(PlayerTest +4)` vt+0x8c = `Character::setAnimation(const char*, int, bool, bool, bool)` 0x2f14f9 (PlayerTest secondary vtable slot 0x4aaff8) | `RetailCharacter::setAnimationByName`: `s_timelineController` vt+0x18 `CTimelineController::getClipIndex` 0x2b2a21 (`RetailTimeline::clipIndex`), then vt+0xa0 `setAnimation(id, (float)speed, ...)` |
+| `loadAndApplySave` | `SaveGame::LoadAndApply(GetDefaultFilename())` 0x34425d | `loadAndApplyRetailGame` over the save directory's `Gangstar2.sav` |
+| `saveWorld` | LoadAndApply's world callees | `RetailWorldScriptGame::SaveWorld`: `RetailWeaponSaveTarget` (blocks 2, 3, 13, lockAllWeapons), PlayerTest (setCash, SetPosition + Respawn, switchContext, `+0x17f`, armor), the statics, `RetailAchievementState` (`s_statCount`, setStat / updateStat, completeAchievement 0x345255, the queue drain 0x34505d / 0x345c1d) |
+
+The seven statics have one owner each: `Checkpoint::s_bTutoCallContact` is
+`RetailLevelObjectKindsGlobals::tutoCallContact` (read by `Checkpoint::enable`),
+`WantedLevelManager::s_bTutoWantedLevel` is the session's `RetailWantedLevelManager::tutorialShown`
+(`RetailSessionHost::wantedTutorialShown`, no getInstance), `CControlManager::s_cameraTutorial` /
+`s_sniperTutorial` are `RetailControlManager::cameraTutorialShown` / `sniperTutorialShown`, and
+`GSFailure::s_bCutsceneDie` / `Busted` / `MissionFailed` (no ported reader) are the new
+application-owned `RetailFailureCutsceneStatics`. vulkan.cpp holds a second
+`s_bTutoWantedLevel` in both `CityRender::wanted` copies (and `CityRender::achievements` is a
+second AchievementManager): OG-151 deletes them.
+
+Owners that exist only after world-load steps 2 / 9 (s_gom, GetPlayer, Application +0x50 in the
+native world) and GSLoading's `s_bGameLoaded` are resolved per call through
+`RetailScriptGameOwners`; `RetailWorldSessionScriptGameOwners` is the production one over
+`RetailWorldSession`. Callees of other clusters are constructor dependencies: K14
+`RetailPlayerWeaponHost` (PlayerTest::switchWeapon's CHudManager / Character / NPC callees) and K04
+`RetailPlayerRespawn` (`PlayerTest::Respawn` 0x3049e5, SaveGame block 4).
+
+Evidence: `tests/world_host_script_game.cpp` (CTest `world_host_script_game`,
+`world_host_script_game_assets`) replays the 26 OG-171 `og171_oracle.py` configurations through the
+production world over native owners (GameObjectManager lists of native Checkpoint / Shop /
+Transformation objects, `RetailMiniMap`, the step-9 `RetailPlayerObject` after its real
+`switchContext(0)`, `RetailWeaponManager` after `init`, `RetailAchievementState`, the static owners
+and a temporary save directory). The oracle's tokens are emitted at the interface boundary while the
+production world supplies every value the trace depends on. The 23 cases that do not apply the
+shipped save match the original digests. The 3 that apply it match the raw digests of the OG-192
+review's `og192_real_queue.py` (`tests/world_host_script_game_original.inc`, generated by
+`port/build/og192/oracle/og192_save_cases.py`): the OG-171 oracle with the original
+`completeAchievement` 0x345255 / `addCompletedAchievement` 0x34520d / drain code executed, so the
+save's achievements 15 and 18 are queued and drained on both sides. Its `updateProgressStat`
+endpoint is reached only while `GSLoading::isGameLoaded`: `RetailAchievementState` reads that word
+live (`RetailWorldLoader::gameLoadedWord`), and the test checks stat 0 exactly (the save's value when
+not loaded, the progress after the second completion when loaded). Their native state is also
+compared with the save's blocks. In the oracle, Shop::lock is an endpoint, so the list-0
+Shops of the replay have flags4 bit 0 clear (their `disable` returns at once). A separate case shows
+that an enabled Shop's `disable` moves it to list 2 and the walk continues there, as in the
+original.

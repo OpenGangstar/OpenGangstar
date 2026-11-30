@@ -150,6 +150,13 @@ class RetailCharacter : public RetailLevelObject {
     virtual void shooted(std::int32_t amount, RetailLevelObject *source); // 0x9c 0x2f6b31
     // 0xa0 0x2f1d91 through the attached existing animation binding.
     virtual bool setAnimation(std::int32_t id, float speed, bool loop, bool rootMotion, bool directional);
+    // 0x8c Character::setAnimation(const char*, int, bool, bool, bool) 0x2f14f9 (OG-192; PlayerTest
+    // does not override it): id = Character::s_timelineController vt+0x18 getClipIndex(name)
+    // (CTimelineController::getClipIndex 0x2b2a21, RetailTimeline::clipIndex: -1 when absent),
+    // then vt+0xa0 setAnimation(id, (float)speed, loop, rootMotion, directional). A NULL
+    // controller (no bindAnimation has retained a timeline) is the original NULL dereference at
+    // 0x2f1522 and throws.
+    void setAnimationByName(const char *name, std::int32_t speed, bool loop, bool rootMotion, bool directional);
     virtual void die(bool animate);                                       // 0xa8 0x2f2d95
     virtual void setVehicle(std::shared_ptr<RetailCharacterVehicle>);     // 0xb8 0x2f14ad
     virtual std::shared_ptr<RetailCharacterVehicle> getVehicle();         // 0xbc 0x2f1459

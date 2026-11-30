@@ -1372,3 +1372,22 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_vehicle_physics COMMAND world_host_vehicle_physics_test)
 endif()
+# OG-192 (HOST_INVENTORY.md K28): the production RetailScriptGameWorld (world_host_script_game.h), the
+# ScriptManager::resetGame / loadGame callees over the native owners, replayed against the OG-171
+# original-execution digests (tests/retail_script_game_original.inc) through the production world.
+target_sources(opengangstar_session PRIVATE world_host_script_game.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_game.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_game_test tests/world_host_script_game.cpp)
+    target_link_libraries(world_host_script_game_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_script_game_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_script_game COMMAND world_host_script_game_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_script_game_assets COMMAND world_host_script_game_test
+                 --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()

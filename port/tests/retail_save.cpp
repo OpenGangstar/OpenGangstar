@@ -91,7 +91,8 @@ void verifyAchievementState()
     catalog.missionPercent = 80;
     catalog.rules = {{3, 1, 5}, {1, 2, 6}};
     catalog.achievements = {{0, {0, 1}, 0, 0}, {0, {}, 0, 0}};
-    RetailAchievementState menuState(catalog, false);
+    RetailAchievementState menuState(catalog);
+    menuState.setGameLoaded(false); // the main menu: GSLoading::s_bGameLoaded clear
     menuState.restore({{8, SavePair{0, 33}}, {16, int32_t{1}}});
     if (menuState.stat(0) != 33 || menuState.completedCount() != 1)
         throw std::runtime_error("Main menu recalculated saved progress before game load.");

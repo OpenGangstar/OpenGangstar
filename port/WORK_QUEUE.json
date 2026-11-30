@@ -18,27 +18,27 @@
   "workers": [
     {
       "slot": 1,
-      "assignment": "OG-192 rev2 (K28)",
+      "assignment": "OG-194 (K17)",
       "status": "IN_PROGRESS",
-      "baseline": "13f115a"
+      "baseline": "d1e833b"
     },
     {
       "slot": 2,
-      "assignment": "OG-237 rev2",
+      "assignment": "OG-237 re-review",
       "status": "IN_PROGRESS",
-      "baseline": "13f115a"
+      "baseline": "d1e833b"
     },
     {
       "slot": 3,
-      "assignment": "OG-197 (K09)",
+      "assignment": "OG-209 (K21)",
       "status": "IN_PROGRESS",
-      "baseline": "69623ce"
+      "baseline": "1715302"
     },
     {
       "slot": 4,
-      "assignment": "OG-190 rev2 (K04)",
+      "assignment": "OG-219 (K32)",
       "status": "IN_PROGRESS",
-      "baseline": "13f115a"
+      "baseline": "d1e833b"
     }
   ],
   "unavailable_worker": null,
@@ -6893,9 +6893,11 @@
         "OG-188"
       ],
       "blockers": [],
-      "baseline": "362604e",
-      "status": "NEEDS_REVISION",
-      "cluster": "K28"
+      "baseline": "d1e833b",
+      "status": "DONE",
+      "cluster": "K28",
+      "evidence": "port/build/reviews/OG-192/ (review/og192_real_queue.py, review/rev2/). RetailWorldScriptGame: 17 K28 RetailScriptGameWorld methods on native owners (displayOnMinimap 0x33e975, Shop::lock 0x306341, setAnimation(const char*) 0x2f14f9, statics owners, LoadAndApply world); achievement completion reads the live GSLoading game-loaded word (0x34520d; s_bGameLoaded set 0x2e02fc / cleared 0x2deaba); 26 OG-171 cases replayed (3 shipped-save cases against the real queue code). 150/150 Release+Debug, smoke exit 0.",
+      "follow_ups": "Not yet composed into RetailWorldSession (composition lines in the OG-192 report; production achievement state must bind RetailWorldLoader::gameLoadedWord()); K14 RetailPlayerWeaponHost and K04 RetailPlayerRespawn (PlayerTest::Respawn 0x3049e5) dependencies; vulkan.cpp CityRender::wanted / achievements duplicates (OG-151)."
     },
     {
       "id": "OG-193",
@@ -6927,8 +6929,8 @@
         "OG-186"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "d1e833b",
+      "status": "IN_PROGRESS",
       "cluster": "K17"
     },
     {
@@ -7183,7 +7185,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K21"
     },
     {
@@ -7356,7 +7358,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K32"
     },
     {
@@ -7661,7 +7663,7 @@
       ],
       "blockers": [],
       "baseline": "6ddcc88",
-      "status": "NEEDS_REVISION"
+      "status": "REVIEW"
     },
     {
       "id": "OG-238",

@@ -117,11 +117,23 @@ RetailAchievements readRetailAchievements(FileSystemBase& files)
     return data;
 }
 
-RetailAchievementState::RetailAchievementState(RetailAchievements definitions, bool gameLoaded)
+RetailAchievementState::RetailAchievementState(RetailAchievements definitions, const bool& gameLoaded)
+    : RetailAchievementState(std::move(definitions))
+{
+    gameLoadedSource = &gameLoaded;
+}
+
+void RetailAchievementState::setGameLoaded(bool value)
+{
+    if (gameLoadedSource)
+        throw std::logic_error("RetailAchievementState reads the world's GSLoading::s_bGameLoaded; it has no own word.");
+    ownGameLoaded = value;
+}
+
+RetailAchievementState::RetailAchievementState(RetailAchievements definitions)
     : catalog(std::move(definitions)), statRules(catalog.stats.size()),
       ruleAchievements(catalog.rules.size()), stats(catalog.stats.size()),
-      ruleComplete(catalog.rules.size()), achievementComplete(catalog.achievements.size()),
-      gameLoaded(gameLoaded)
+      ruleComplete(catalog.rules.size()), achievementComplete(catalog.achievements.size())
 {
     if (catalog.missionCount <= 0 || catalog.missionPercent < 0 || catalog.missionPercent > 100)
         throw std::runtime_error("Invalid retail achievement progress constants.");
@@ -402,7 +414,7 @@ void RetailAchievementState::complete(size_t id)
 {
     achievementComplete.at(id) = true;
     notifications.push_back(id);
-    if (gameLoaded) updateProgress();
+    if (gameLoaded()) updateProgress(); // addCompletedAchievement 0x34520d: GSLoading::isGameLoaded at the call
 }
 
 size_t RetailAchievementState::completedCount() const
@@ -422,6 +434,14 @@ void RetailAchievementState::updateProgress()
     stats[0] = static_cast<int32_t>(std::max(progress, double(std::numeric_limits<int32_t>::min())));
 }
 
+std::optional<size_t> RetailAchievementState::popCompletedAchievement()
+{
+    if (notifications.empty()) return std::nullopt;
+    const auto id = notifications.front();
+    notifications.pop_front();
+    return id;
+}
+
 std::deque<size_t> RetailAchievementState::takeNotifications()
 {
     return std::exchange(notifications, {});
@@ -431,13 +451,15 @@ std::optional<RetailAchievementState> loadMenuAchievementState(ResourceFileSyste
                                                                 const RetailSavedState* checkpoint)
 {
     if (checkpoint) {
-        RetailAchievementState state(readRetailAchievements(files), false);
+        RetailAchievementState state(readRetailAchievements(files));
+        state.setGameLoaded(false); // the main menu: GSLoading::s_bGameLoaded clear
         state.restore(sampleRetailSave(*checkpoint, windowsOpeningCheckpointVersion, 0));
         return state;
     }
     const std::unique_ptr<IFileStream> save(files.openSavedFile(retailSaveFilename));
     if (!save || !save->size()) return std::nullopt;
-    RetailAchievementState state(readRetailAchievements(files), false);
+    RetailAchievementState state(readRetailAchievements(files));
+    state.setGameLoaded(false);
     state.restore(readRetailSave(*save));
     return state;
 }

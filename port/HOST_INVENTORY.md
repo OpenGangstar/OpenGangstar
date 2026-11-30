@@ -1128,8 +1128,10 @@ original manager in these ways:
 * **A second, optional instance.** It sits beside menu_runtime's main-menu instance. When
   readRetailAchievements fails it is absent, and every `if (city.achievements)` site drops the stat.
   The original has one static manager for the menu and the game.
-* **A constructor flag for "game loaded".** `gameLoaded` is fixed at construction. The original
-  reads `GSLoading::isGameLoaded` at each addCompletedAchievement.
+* **"Game loaded" (fixed by OG-192).** RetailAchievementState now reads a live GSLoading::s_bGameLoaded
+  word at each completion, as addCompletedAchievement 0x34520d does: the world loader's
+  (`RetailWorldLoader::gameLoadedWord`) when bound, else the state's own standalone word (loaded;
+  `setGameLoaded`). CityRender's standalone instance keeps reading "loaded".
 * **Fed from playback summaries, not from the original call sites:**
   * recordJumpRamps(mask), instead of recordOnJump(bit) at Vehicle::UpdatePhysic 0x30f58c;
   * recordVehicleSpeed and recordDamage from per-frame maxima, instead of Vehicle::Update
@@ -1655,31 +1657,51 @@ Load-reached: wantedLevel, minimap, setupItemSceneNode.
 Files: `port/world_host_script_game.cpp`. Depends on: K04, K13.
 Load-reached by loadScript -> loadGame(!continuing) at step 11.
 
+**OG-192 status.** `RetailWorldScriptGame` (world_host_script_game.h) is the production
+RetailScriptGameWorld: all 17 world methods are bound to native owners (rows below). The six
+RetailScriptGameManager methods were already production in the session (OG-171,
+retail_session.cpp `RetailSessionHost::ScriptGame`). Owners are resolved per call through
+`RetailScriptGameOwners` (production: `RetailWorldSessionScriptGameOwners` over RetailWorldSession).
+Other-cluster callees are constructor dependencies: K14 `RetailPlayerWeaponHost` (PlayerTest::switchWeapon's
+CHudManager / Character / NPC callees), K04 `RetailPlayerRespawn` (PlayerTest::Respawn 0x3049e5, SaveGame
+block 4) and K13 `RetailWorldAchievements`. GSFailure::s_bCutscene* got one owner,
+`RetailFailureCutsceneStatics`. Ported functions added to native owners: RetailCharacter::setAnimationByName
+(0x2f14f9), retailScriptManagerDisplayOnMinimap (0x33e975), RetailShopObject::lock (0x306341),
+RetailAchievementState::statCount / hasNewCompletedAchievements (0x34505d) / popCompletedAchievement
+(0x345c1d), RetailSessionHost::wantedTutorialShown (s_bTutoWantedLevel). The test
+tests/world_host_script_game.cpp replays the 26 OG-171 og171_oracle.py cases through the production
+world over native owners: 23 match the original digests and the 3 shipped-save cases match the raw
+digests of the OG-192 review's og192_real_queue.py (the original AchievementManager queue code
+executed; tests/world_host_script_game_original.inc). RetailAchievementState reads GSLoading::s_bGameLoaded
+live (constructor-flag semantics removed; RetailWorldLoader::gameLoadedWord).
+OG-151 duplicates: vulkan.cpp `CityRender::wanted` (both CityRender structs) holds a second
+WantedLevelManager::s_bTutoWantedLevel and `CityRender::achievements` a second AchievementManager.
+
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailScriptGameManager::missionIdle` (retail_script_vm.h:469) | frame | `ScriptManager::missionIdle` 0x33d2e1; `Mission::idle` 0x3365a5 | ScriptManager | cited: retail_session.cpp:81 missionIdle; retail_mission_lifecycle.h:4 ? | - | real 1 |
-| `RetailScriptGameManager::setWantedLevel` (retail_script_vm.h:470) | frame | `WantedLevelManager::getInstance` 0x2dba05 | WantedLevelManager | cited: retail_session.h:239 RetailSessionHost::wantedInstance | - | real 1 |
-| `RetailScriptGameManager::processWantedLevel` (retail_script_vm.h:471) | frame | `WantedLevelManager::_processWantedLevel` 0x342e05 | WantedLevelManager | cited: retail_mission.cpp:722 wanted; retail_wanted.h:62 RetailWantedLevelManager::processWantedLevel | - | real 1 |
-| `RetailScriptGameManager::resetScripts` (retail_script_vm.h:473) | frame | The Script loop (retailResetGameScriptLoop over the manager' | ScriptManager | no callee named (class port: retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost) | - | real 1 |
-| `RetailScriptGameManager::findScript` (retail_script_vm.h:474) | frame | `ScriptManager::findScript` 0x33d021 | ScriptManager | cited: retail_script_vm.cpp:250 RetailScriptError; retail_script_vm.h:436 retailResetGameScriptLoop | - | real 1 |
-| `RetailScriptGameManager::completeScript` (retail_script_vm.h:475) | frame | `Script::setState` 0x33922d | ScriptManager | cited: retail_script_vm.h:346 RetailScriptVm::setState; retail_script_vm.h:437 retailResetGameScriptLoop | - | real 1 |
-| `RetailScriptGameWorld::firstGameObject` (retail_script_vm.h:485) | load | `GameObjectManager::GetFirst` 0x314ff5 | GameObjectManager | callee not cited natively (class port: retail_game_object_manager.h RetailGameObjectManager) | - | real 2 |
-| `RetailScriptGameWorld::nextGameObject` (retail_script_vm.h:486) | load | (no comment) | ? | no callee named | - | real 2 |
-| `RetailScriptGameWorld::objectCategory` (retail_script_vm.h:487) | load | `LevelObject::s_type` | LevelObject | cited: retail_camera.h:273 RetailCameraClickCandidate::?; retail_level_object.h:19 ? | - | real 2 |
-| `RetailScriptGameWorld::displayOnMinimap` (retail_script_vm.h:488) | frame | `ScriptManager::displayOnMinimap` 0x33e975 | ScriptManager | cited: retail_level_object_kinds.cpp:249 flags; retail_level_object_kinds.cpp:266 flags | - | notReached 1; real 1 |
-| `RetailScriptGameWorld::setSceneNodeVisible` (retail_script_vm.h:489) | frame | LevelObject +0x10, vt+0x50 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | - | notReached 1; real 1 |
-| `RetailScriptGameWorld::shopLock` (retail_script_vm.h:490) | frame | `Shop::lock` 0x306341 | Shop | callee not cited natively (class port: retail_level_object_kinds.h RetailShopObject) | - | notReached 1; real 1 |
-| `RetailScriptGameWorld::playerMaxHealth` (retail_script_vm.h:491) | load | (PlayerTest +4) vt+0x4c (getMaxHealth) | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | real 2 |
-| `RetailScriptGameWorld::setPlayerHealth` (retail_script_vm.h:492) | load | PlayerTest +0xe0 store | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | real 2 |
-| `RetailScriptGameWorld::setPlayerCash` (retail_script_vm.h:493) | load | `PlayerTest::setCash` 0x300ded | PlayerTest | cited: retail_weapon_manager.h:6 ?; retail_weapon_manager.h:408 RetailPlayerWeaponHost::retailPlayerSetCash | - | empty 1; real 1 |
-| `RetailScriptGameWorld::playerSwitchWeapon` (retail_script_vm.h:494) | load | `PlayerTest::switchWeapon` 0x3016b5 | PlayerTest | cited: retail_weapon_manager.h:7 ?; retail_weapon_manager.h:414 RetailPlayerWeaponHost::retailPlayerSwitchWeapon | - | empty 1; real 1 |
-| `RetailScriptGameWorld::setPlayerActiveContextArmor` (retail_script_vm.h:495) | frame | PlayerTest +0x1fc[+0x1ac] raw store | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | - | notReached 1; real 1 |
-| `RetailScriptGameWorld::setFlag` (retail_script_vm.h:496) | load | the seven tutorial / cutscene statics | ? | no callee named | - | empty 1; real 1 |
-| `RetailScriptGameWorld::lockAllWeapons` (retail_script_vm.h:497) | load | `WeaponManager::lockAllWeapons` 0x3319a1 | WeaponManager | cited: retail_weapon_manager.h:335 RetailWeaponManager::lockAllWeapons | - | empty 1; real 1 |
-| `RetailScriptGameWorld::resetNumMissionStat` (retail_script_vm.h:498) | load | `AchievementManager::resetNumMissionSt` 0x344ff1; `AchievementManager::resetNumMissionStat` 0x344ff1 | AchievementManager | callee not cited natively (class port: retail_achievements.h RetailAchievementState) | - | empty 1; real 1 |
-| `RetailScriptGameWorld::playerSetAnimation` (retail_script_vm.h:501) | load | `PlayerTest::GetPlayer` 0x300dc9 | PlayerTest | cited: retail_weapon_manager.h:290 RetailWeaponShopEntry::~RetailWeaponManagerHost | - | empty 1; real 1 |
-| `RetailScriptGameWorld::loadAndApplySave` (retail_script_vm.h:504) | frame | `SaveGame::LoadAndApply` 0x34425d; `SaveGame::LoadAndApply` 0x34425d; `SaveGame::GetDefaultFilename` 0x343f65 | SaveGame | cited: retail_save.h:212 RetailPersistenceReader::retailLoadAndApply; retail_weapon_manager.h:432 RetailWeaponSaveSource::RetailWeaponSaveTarget | - | notReached 1; real 1 |
-| `RetailScriptGameWorld::saveWorld` (retail_script_vm.h:507) | frame | LoadAndApply's callees outside ScriptManager (all of RetailS | ScriptManager | no callee named (class port: retail_script_vm.h RetailScriptExecution / retail_session.h RetailSessionHost) | - | notReached 1; real 1 |
+| `RetailScriptGameManager::missionIdle` (retail_script_vm.h:469) | frame | `ScriptManager::missionIdle` 0x33d2e1; `Mission::idle` 0x3365a5 | ScriptManager | session (OG-171): retail_session.cpp ScriptGame::missionIdle (RetailMission::idle) | retail_session.cpp RetailSessionHost::ScriptGame::missionIdle | real 1 |
+| `RetailScriptGameManager::setWantedLevel` (retail_script_vm.h:470) | frame | `WantedLevelManager::getInstance` 0x2dba05 | WantedLevelManager | session (OG-171): RetailSessionHost::wantedInstance +8 | retail_session.cpp RetailSessionHost::ScriptGame::setWantedLevel | real 1 |
+| `RetailScriptGameManager::processWantedLevel` (retail_script_vm.h:471) | frame | `WantedLevelManager::_processWantedLevel` 0x342e05 | WantedLevelManager | session (OG-171): RetailWantedLevelManager::processWantedLevel | retail_session.cpp RetailSessionHost::ScriptGame::processWantedLevel | real 1 |
+| `RetailScriptGameManager::resetScripts` (retail_script_vm.h:473) | frame | The Script loop (retailResetGameScriptLoop over the manager' | ScriptManager | session (OG-171): RetailScriptExecution::reset (retailResetGameScriptLoop) | retail_session.cpp RetailSessionHost::ScriptGame::resetScripts | real 1 |
+| `RetailScriptGameManager::findScript` (retail_script_vm.h:474) | frame | `ScriptManager::findScript` 0x33d021 | ScriptManager | session (OG-171): RetailScriptVm::scriptCount | retail_session.cpp RetailSessionHost::ScriptGame::findScript | real 1 |
+| `RetailScriptGameManager::completeScript` (retail_script_vm.h:475) | frame | `Script::setState` 0x33922d | ScriptManager | session (OG-171): RetailScriptExecution::unlock (Script::setState(2)) | retail_session.cpp RetailSessionHost::ScriptGame::completeScript | real 1 |
+| `RetailScriptGameWorld::firstGameObject` (retail_script_vm.h:485) | load | `GameObjectManager::GetFirst` 0x314ff5 | GameObjectManager | ported: RetailGameObjectManagerLists::first(0) over GS3DStuff::s_gom (OG-192) | world_host_script_game.h RetailWorldScriptGame::firstGameObject | real 2 |
+| `RetailScriptGameWorld::nextGameObject` (retail_script_vm.h:486) | load | (no comment) | ? | ported: RetailGameObjectListEntity::next (LevelObject +0xc) (OG-192) | world_host_script_game.h RetailWorldScriptGame::nextGameObject | real 2 |
+| `RetailScriptGameWorld::objectCategory` (retail_script_vm.h:487) | load | `LevelObject::s_type` | LevelObject | ported: RetailLevelObjectTables::category[cachedMetatype] (OG-192) | world_host_script_game.h RetailWorldScriptGame::objectCategory | real 2 |
+| `RetailScriptGameWorld::displayOnMinimap` (retail_script_vm.h:488) | frame | `ScriptManager::displayOnMinimap` 0x33e975 | ScriptManager | ported: retail_level_object.h retailScriptManagerDisplayOnMinimap over retailDisplayOnMinimap / RetailMiniMap (OG-192) | world_host_script_game.h RetailWorldScriptGame::displayOnMinimap | notReached 1; real 1 |
+| `RetailScriptGameWorld::setSceneNodeVisible` (retail_script_vm.h:489) | frame | LevelObject +0x10, vt+0x50 | LevelObject | ported: RetailLevelObject::sceneNode root setVisible (OG-192) | world_host_script_game.h RetailWorldScriptGame::setSceneNodeVisible | notReached 1; real 1 |
+| `RetailScriptGameWorld::shopLock` (retail_script_vm.h:490) | frame | `Shop::lock` 0x306341 | Shop | ported: retail_level_object_kinds.h RetailShopObject::lock 0x306341 (OG-192) | world_host_script_game.h RetailWorldScriptGame::shopLock | notReached 1; real 1 |
+| `RetailScriptGameWorld::playerMaxHealth` (retail_script_vm.h:491) | load | (PlayerTest +4) vt+0x4c (getMaxHealth) | PlayerTest | ported: RetailCharacter::getMaxHealth 0x2f146d on the step-9 RetailPlayerObject (OG-192) | world_host_script_game.h RetailWorldScriptGame::playerMaxHealth | real 2 |
+| `RetailScriptGameWorld::setPlayerHealth` (retail_script_vm.h:492) | load | PlayerTest +0xe0 store | PlayerTest | ported: RetailCharacter::setHealth (+0xe0) (OG-192) | world_host_script_game.h RetailWorldScriptGame::setPlayerHealth | real 2 |
+| `RetailScriptGameWorld::setPlayerCash` (retail_script_vm.h:493) | load | `PlayerTest::setCash` 0x300ded | PlayerTest | ported: retail_weapon_manager.h retailPlayerSetCash 0x300ded (OG-192) | world_host_script_game.h RetailWorldScriptGame::setPlayerCash | empty 1; real 1 |
+| `RetailScriptGameWorld::playerSwitchWeapon` (retail_script_vm.h:494) | load | `PlayerTest::switchWeapon` 0x3016b5 | PlayerTest | ported: retailPlayerSwitchWeapon 0x3016b5; its callees are the K14 RetailPlayerWeaponHost dependency (OG-192) | world_host_script_game.h RetailWorldScriptGame::playerSwitchWeapon | empty 1; real 1 |
+| `RetailScriptGameWorld::setPlayerActiveContextArmor` (retail_script_vm.h:495) | frame | PlayerTest +0x1fc[+0x1ac] raw store | PlayerTest | ported: RetailPlayerObject::contextArmor[context()] (contexts outside 0..1 throw) (OG-192) | world_host_script_game.h RetailWorldScriptGame::setPlayerActiveContextArmor | notReached 1; real 1 |
+| `RetailScriptGameWorld::setFlag` (retail_script_vm.h:496) | load | the seven tutorial / cutscene statics | ? | ported: RetailLevelObjectKindsGlobals::tutoCallContact, RetailSessionHost::wantedTutorialShown, RetailFailureCutsceneStatics, RetailControlManager::cameraTutorialShown / sniperTutorialShown (OG-192) | world_host_script_game.h RetailWorldScriptGame::setFlag | empty 1; real 1 |
+| `RetailScriptGameWorld::lockAllWeapons` (retail_script_vm.h:497) | load | `WeaponManager::lockAllWeapons` 0x3319a1 | WeaponManager | ported: RetailWeaponManager::lockAllWeapons 0x3319a1 (OG-192) | world_host_script_game.h RetailWorldScriptGame::lockAllWeapons | empty 1; real 1 |
+| `RetailScriptGameWorld::resetNumMissionStat` (retail_script_vm.h:498) | load | `AchievementManager::resetNumMissionSt` 0x344ff1; `AchievementManager::resetNumMissionStat` 0x344ff1 | AchievementManager | ported: K13 RetailWorldAchievements -> RetailAchievementState::resetNumMissionStat 0x344ff1 (OG-192) | world_host_script_game.h RetailWorldScriptGame::resetNumMissionStat | empty 1; real 1 |
+| `RetailScriptGameWorld::playerSetAnimation` (retail_script_vm.h:501) | load | `PlayerTest::GetPlayer` 0x300dc9 | PlayerTest | ported: retail_character.h RetailCharacter::setAnimationByName 0x2f14f9 (OG-192) | world_host_script_game.h RetailWorldScriptGame::playerSetAnimation | empty 1; real 1 |
+| `RetailScriptGameWorld::loadAndApplySave` (retail_script_vm.h:504) | frame | `SaveGame::LoadAndApply` 0x34425d; `SaveGame::LoadAndApply` 0x34425d; `SaveGame::GetDefaultFilename` 0x343f65 | SaveGame | ported: retail_save.h loadAndApplyRetailGame over the save directory Gangstar2.sav (OG-192) | world_host_script_game.h RetailWorldScriptGame::loadAndApplySave | notReached 1; real 1 |
+| `RetailScriptGameWorld::saveWorld` (retail_script_vm.h:507) | frame | LoadAndApply's callees outside ScriptManager (all of RetailS | ScriptManager | ported: RetailWorldScriptGame::SaveWorld (RetailWeaponSaveTarget + PlayerTest / statics / RetailAchievementState; Respawn is the K04 RetailPlayerRespawn dependency) (OG-192) | world_host_script_game.h RetailWorldScriptGame::saveWorld | notReached 1; real 1 |
 
 ### K29 ScriptManager host (RetailScriptManagerHost) (35 methods; load 0, teardown 0)
 

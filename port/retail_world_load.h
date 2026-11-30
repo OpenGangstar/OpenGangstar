@@ -292,6 +292,8 @@ class RetailWorldLoader {
     const std::vector<std::string> &cityParts() const { return parts; }
     std::uint32_t lastTime() const { return lastTimeValue; }
     bool gameLoaded() const { return loaded; } // GSLoading::s_bGameLoaded
+    // OG-192: the word itself, which RetailAchievementState reads at each completion.
+    const bool &gameLoadedWord() const { return loaded; }
     std::int32_t playerMetatype() const { return player; }
 
   private:

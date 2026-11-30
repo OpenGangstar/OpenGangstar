@@ -4,6 +4,7 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_scene.h"
+#include "retail_timeline.h"
 
 #include <cmath>
 
@@ -201,6 +202,24 @@ bool RetailCharacter::setAnimation(std::int32_t id, float speed, bool loop, bool
         selectRetailActorAnimation(movement.animation, movement.movementFlags, {id, speed, loop, rootMotion, directional},
                                    owners.host.inCinematic(), adapters->weapon, CharacterIntervals(owners.globals, animation));
     return selection == RetailAnimationSelection::accepted;
+}
+
+// Character::setAnimation(const char*, int, bool, bool, bool) 0x2f14f9 (OG-192):
+// `ldr r0, [s_timelineController]; ldr r3, [r0]; ldr r3, [r3, #0x18]; blx r3` with r1 = name,
+// __aeabi_i2f(speed), then `this->vt+0xa0(id, speed, loop, rootMotion, directional)`.
+void RetailCharacter::setAnimationByName(const char *name, std::int32_t speed, bool loop, bool rootMotion,
+                                         bool directional) {
+    if (!owners.globals.animation)
+        throw std::logic_error("Character::setAnimation(const char*): RetailCharacterGlobals::animation, the owner "
+                               "of Character::s_timelineController, is unbound.");
+    const auto &controller = owners.globals.animation->sharedTimeline();
+    if (!controller)
+        throw std::runtime_error("Character::setAnimation(const char*) reads a NULL Character::s_timelineController "
+                                 "(original NULL dereference at 0x2f1522): no bindAnimation has retained a timeline.");
+    if (!name)
+        throw std::invalid_argument("CTimelineController::getClipIndex(NULL): the original strcmp dereferences it.");
+    const auto id = controller->clipIndex(name);
+    setAnimation(id, static_cast<float>(speed), loop, rootMotion, directional);
 }
 
 void RetailCharacter::goToIdle() {

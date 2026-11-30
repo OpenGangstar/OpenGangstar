@@ -15,6 +15,16 @@
 
 class RetailActorGraph;
 class RetailActorScene;
+class RetailLevelObject;
+class RetailMiniMap;
+
+// ScriptManager::displayOnMinimap(LevelObject*, bool, bool) 0x33e975 (OG-192; defined in
+// retail_level_object_kinds.cpp over retailDisplayOnMinimap): visible: return when flags4 & 0x20,
+// else MiniMap::registerForMapTracking(object, animate) when there is a MiniMap, then flags4 |= 0x20;
+// hidden: flags4 &= ~0x20, then MiniMap::deregisterForMapTracking(object) when there is one. The
+// MiniMap is Application +0x4c (CHudManager) +0x88, possibly null.
+void retailScriptManagerDisplayOnMinimap(RetailMiniMap *minimap, RetailLevelObject &object, bool visible,
+                                         bool animate);
 
 // Original LevelObject::s_type / s_nodePoolID / s_nodePoolMinimumSize. ONE
 // world-owned instance borrowed by every LevelObject; no per-object copy.
@@ -181,6 +191,8 @@ class RetailLevelObject : public RetailTargetEntity,
     // GameObjectManager::CreateGameObjectFromMetatype0x315969 stores the indexed
     // metatype ID to byte36 only after LoadGameObject (including WarmUp) returns.
     friend class RetailGameObjectManager;
+    // OG-192: ScriptManager's static stores the flags4 0x20 (shown on the minimap) bit.
+    friend void retailScriptManagerDisplayOnMinimap(RetailMiniMap *, RetailLevelObject &, bool, bool);
     void overwriteMetatype(std::uint8_t index) { metatypeByte = index; }
     std::uint8_t poolId() const { return owners.tables.poolId[metatypeByte]; }
     void releaseConstructedScene() noexcept;

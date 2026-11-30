@@ -203,6 +203,10 @@ class RetailShopObject final : public RetailCheckpointObject {
     void load(RetailCheckpointRecord);
     void update(std::int32_t elapsed) override; // 0x305f5d (retailShopUpdate)
     void trigger(bool);                         // 0x305e29 (retailShopTrigger)
+    // Shop::lock 0x306341 (OG-192; ScriptManager::resetGame's category-13 call):
+    // MiniMap::deregisterForMapTracking(this) when there is a MiniMap, then vt+0x78 disable
+    // (LevelObject::disable 0x316e81, Shop vtable 0x4ab110).
+    void lock();
 
     std::optional<std::int32_t> id() const { return shopId; }
     bool triggered() const { return triggerActive; }

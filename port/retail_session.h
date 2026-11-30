@@ -241,6 +241,9 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // EvPlayer 22, EvNPC 16, EvNPCVehicle 19 on the session's EventManager). Item::Load (step 5)
     // reaches it first in the retail world load.
     RetailWantedLevelManager &wantedInstance();
+    // OG-192: WantedLevelManager::s_bTutoWantedLevel 0x4baa6c, a class static (stored without
+    // getInstance), held by the manager state as RetailWantedLevelManager::tutorialShown.
+    bool &wantedTutorialShown() { return wantedState.manager().tutorialShown; }
 
     // OG-171: ScriptManager::loadGame(reset) 0x33ef25 and ScriptManager::resetGame(bool, int)
     // 0x33ed95 on the session's ScriptManager (loadScript calls loadGame(!continuing)).

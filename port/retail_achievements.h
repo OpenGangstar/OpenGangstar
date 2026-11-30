@@ -36,9 +36,20 @@ struct RetailAchievements {
 
 RetailAchievements readRetailAchievements(FileSystemBase& files);
 
+// GSLoading::s_bGameLoaded (GSLoading::isGameLoaded 0x2e2b19) is read by addCompletedAchievement
+// 0x34520d at every completion: updateProgressStat runs only while the game is loaded (OG-192). In
+// a world the state reads the loader's word (RetailWorldLoader::gameLoadedWord, which world-load
+// step 11 sets). A standalone state (the menus, the city playback, tests) owns its word.
 class RetailAchievementState {
 public:
-    explicit RetailAchievementState(RetailAchievements catalog, bool gameLoaded = true);
+    // Reads gameLoaded at each completion; the word outlives the state.
+    RetailAchievementState(RetailAchievements catalog, const bool& gameLoaded);
+    RetailAchievementState(RetailAchievements catalog, const bool&& gameLoaded) = delete;
+    // Standalone: its own word, loaded (the in-game owners); setGameLoaded changes it.
+    explicit RetailAchievementState(RetailAchievements catalog);
+    // The standalone word's store; a state bound to an external word throws.
+    void setGameLoaded(bool value);
+    bool gameLoaded() const { return gameLoadedSource ? *gameLoadedSource : ownGameLoaded; }
     void reset();
     void restore(const std::vector<SaveBlock>& blocks);
     void capture(RetailSavedState& state) const;
@@ -82,6 +93,12 @@ public:
     // updateProgressStat. Rule latches and the completed-achievement queue are untouched.
     void resetNumMissionStat();
     void complete(size_t id);
+    // OG-192: the SaveGame::LoadAndApply reads of the AchievementManager statics.
+    size_t statCount() const { return stats.size(); }              // AchievementManager::s_statCount
+    // 0x34505d: s_completedAchievements is not empty (the original counts the list nodes).
+    bool hasNewCompletedAchievements() const { return !notifications.empty(); }
+    // 0x345c1d: unlink and free the first node; its Achievement* (NULL for an empty list) as an ID.
+    std::optional<size_t> popCompletedAchievement();
     int32_t stat(size_t id) const { return stats.at(id); }
     bool completed(size_t id) const { return achievementComplete.at(id); }
     size_t completedCount() const;
@@ -99,7 +116,8 @@ private:
     std::vector<int32_t> stats;
     std::vector<bool> ruleComplete, achievementComplete;
     std::deque<size_t> notifications;
-    bool gameLoaded;
+    const bool* gameLoadedSource = nullptr; // the external GSLoading::s_bGameLoaded, or null
+    bool ownGameLoaded = true;              // the standalone word
 };
 
 std::optional<RetailAchievementState> loadMenuAchievementState(ResourceFileSystem& files,
