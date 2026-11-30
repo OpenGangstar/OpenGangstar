@@ -6951,7 +6951,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K27"
     },
     {
@@ -7834,7 +7834,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [
