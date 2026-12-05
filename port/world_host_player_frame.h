@@ -51,8 +51,8 @@
 //
 // The other K05 rows of HOST_INVENTORY.md have production owners already and are not duplicated:
 // RetailDirectPlayerHost (9) is RetailPlayerObject::ControllerHost (retail_player_object.cpp),
-// RetailPlayerShop (3) is RetailWorldKindsHost::ShopView (world_host_kinds.cpp, K27), and
-// RetailPlayerObserver::call (1) is an observation seam production leaves unset.
+// RetailPlayerShop (3) is RetailWorldKindsHost::ShopView (world_host_kinds.cpp, K27). The Player's
+// observer (RetailPlayerObserver) is a test callback, not a host interface (OG-338).
 //
 // Strict stops (explicit throws naming the original):
 //   moveTo                 the body after both Vehicle::isDoorClear calls (0x30245a: the door choice,

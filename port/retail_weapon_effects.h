@@ -203,12 +203,11 @@ class RetailBulletTraceHost {
 class RetailBulletTraceSceneNode {
   public:
     virtual ~RetailBulletTraceSceneNode() = default;
-    // ISceneNode::getAutomaticCulling 0x272a39 / setAutomaticCulling 0x272a31: the node's +0x120 word
-    // (E_CULLING_TYPE: EAC_OFF 0, EAC_BOX 1, EAC_FRUSTUM_BOX 2).
-    virtual std::int32_t automaticCulling() = 0;
-    virtual void setAutomaticCulling(std::int32_t) = 0;
-    // sceneManager (+0x118) vt+0xbc registerNodeForRendering(this, material, data, pass); the
-    // returned unsigned int is not read.
+    // The node's +0x120 word (E_CULLING_TYPE: EAC_OFF 0, EAC_BOX 1, EAC_FRUSTUM_BOX 2).
+    virtual std::int32_t automaticCulling() = 0;            // ISceneNode::getAutomaticCulling 0x272a39
+    virtual void setAutomaticCulling(std::int32_t) = 0;     // ISceneNode::setAutomaticCulling 0x272a31
+    // sceneManager (+0x118) vt+0xbc: CSceneManager::registerNodeForRendering 0x2196fd (this, material,
+    // data, pass); the returned unsigned int is not read.
     virtual void registerNodeForRendering(const void *material, const void *data, std::int32_t pass) = 0;
 };
 

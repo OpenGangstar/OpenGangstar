@@ -25,6 +25,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -61,12 +62,9 @@ class RetailPlayerShop {
 
 // Observation of the natively ported callees the Player reaches (CheckDestination,
 // checkForWeaponReload, resetCollisions, removeCollisions, GetHeight, Weapon::show/hide). It has no
-// effect on behaviour; production leaves it unset.
-class RetailPlayerObserver {
-  public:
-    virtual ~RetailPlayerObserver() = default;
-    virtual void call(std::string_view callee) = 0;
-};
+// effect on behaviour and no original counterpart: a test callback, not a host interface (OG-338);
+// production leaves it empty.
+using RetailPlayerObserver = std::function<void(std::string_view callee)>;
 
 // Every unported world callee, named after the original. The car-interaction callees are the
 // inherited OG-140 RetailPlayerHost methods; the Player answers that interface's self calls
@@ -330,7 +328,7 @@ class RetailPlayerObject : public RetailCharacter {
     RetailPlayerScriptState &scriptState() { return script; }       // +312 / +368
     RetailPlayerWeaponState &weaponState() { return weaponWords; }  // +0x1a0 / +0x1a4 / +0x1f8
     RetailWeaponState *currentWeapon();                              // WeaponManager::getCurrentWeapon
-    void setObserver(RetailPlayerObserver *value) { observer = value; }
+    void setObserver(RetailPlayerObserver value) { observer = std::move(value); }
 
     // ---- PlayerTest words (PlayerTest.h names; Character words are Character offsets)
     std::array<float, 3> facing{};          // Character +0x38 (SaveVector3 facing)
@@ -377,7 +375,7 @@ class RetailPlayerObject : public RetailCharacter {
     void prepareContextScene(RetailActorScene &); // switchContext's new-scene preparation
     void note(std::string_view callee) {
         if (observer)
-            observer->call(callee);
+            observer(callee);
     }
     RetailActorScene &scene() const;
     RetailActorSceneNode &requireShadowNode() const;
@@ -394,7 +392,7 @@ class RetailPlayerObject : public RetailCharacter {
     std::unique_ptr<CarHost> carHost;
     std::unique_ptr<ControllerHost> controllerHost;
     std::unique_ptr<RetailDirectPlayerController> controller;
-    RetailPlayerObserver *observer = nullptr;
+    RetailPlayerObserver observer;
     RetailPlayerObjectWords words;
 };
 

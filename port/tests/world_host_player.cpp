@@ -175,8 +175,8 @@ struct StrictPlayerRespawn final : RetailPlayerRespawn {
 };
 
 // The Player's own observable callee notes (RetailPlayerObserver) in the same reach log.
-struct PlayerNotes final : RetailPlayerObserver {
-    void call(std::string_view callee) override { RIG("native", std::string(callee).c_str()); }
+struct PlayerNotes final {
+    void operator()(std::string_view callee) const { RIG("native", std::string(callee).c_str()); }
 };
 
 struct Hosts {
@@ -497,7 +497,7 @@ void retail(const std::filesystem::path &directory) {
     }
     f.followPlayerOnMinimap();
     PlayerNotes notes;
-    player.setObserver(&notes);
+    player.setObserver(notes);
     // The CHudManager state switchContext(0) writes (OG-239: the session's RetailWorldHud over the
     // application RetailHud): AnimatedButton::setWeaponAnim, Ammo::setWeapon, showCash(1), retroEffect(0).
     auto &hud = app->hud;
@@ -645,7 +645,7 @@ void retail(const std::filesystem::path &directory) {
         filtering.setMaterialFiltering(jail.root(), true, false);
         require(cleared > 0 && filtered(1) == cleared, "the vehicle-scene SetMaterialFiltering reached the textures");
     }
-    player.setObserver(nullptr);
+    player.setObserver({});
     std::cout << "switchContext 0 -> 1 -> 0 over the production Player host: original order and state\n";
     (void)app;
 }

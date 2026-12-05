@@ -146,7 +146,7 @@ std::shared_ptr<TestPlayer> configured(World &w, Observer &observer, const Origi
     player->nextAnimationWord() = 77;                   // +0xf8
     player->photoTargets.push_back(nullptr);
     w.factions.setFactionAsEnemy(4);
-    player->setObserver(&observer);
+    player->setObserver(std::ref(observer));
     w.lines.clear();
     return player;
 }

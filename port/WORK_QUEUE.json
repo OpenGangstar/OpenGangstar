@@ -8722,7 +8722,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "notes": " Dispatched on bc0f12f."
     },
     {
       "id": "OG-289",
@@ -9617,7 +9618,7 @@
     },
     {
       "id": "OG-338",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Resolve the unbound host inventory rows RetailBulletTraceSceneNode::automaticCulling / setAutomaticCulling / registerNodeForRendering and RetailPlayerObserver::call: port or bind to the original owners (verify addresses), or make them explicit strict stops naming the original function; no silent no-ops.",
       "notes": "Dispatched on ad42570. Worker done (vs ad42570): culling rows routed to RetailWorldSessionBoundary::BulletSceneNode; registerNodeForRendering strict stop (CSceneManager::registerNodeForRendering 0x2196fd); RetailPlayerObserver now std::function. unbound 9->5, gate 23->24. Review ACCEPT (final applies on b758238). OG-343 must flip tests/world_host_boundary.cpp:385 automaticCulling()==0 to 1 once restore runs."
     },
@@ -9629,9 +9630,9 @@
     },
     {
       "id": "OG-340",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Checkpoint regression found by OG-315 review: on aa720e2, cp20 / cp29 / cp31 crash with an access violation (cp20 right after \"Entered aPimpCarF_00\") and cp30 exits rc 1 \"Script 30 did not release its destination marker\"; all passed at 499ea14. Bisect 499ea14..main, root-cause and fix faithfully (or convert to a named strict stop if the new behaviour is a legitimate unported path). cp36 \"unbound host: Vehicle::explode 0x003130a1\" is the known OG-323/OG-334 strict stop, not part of this task.",
-      "notes": "From OG-315 review."
+      "notes": "From OG-315 review. Worker done (vs f68280b): root cause OG-313 CityPlayerPhysicAttributes unspecified arg order (null b2World); CityHeightmapContext::create() single builder; regression test in city_collision. cp20/29/31 fixed. cp30 + cp25/26 are a separate OG-324 harness issue (OG-346)."
     },
     {
       "id": "OG-342",
@@ -9647,21 +9648,27 @@
     },
     {
       "id": "OG-343",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Native CSceneManager registration / drawAll owner (registerNodeForRendering 0x2196fd pass lists, drawAll 0x2d87a9) consumed by the Vulkan transparent pass (vulkan.cpp flushTransparent); route BulletTraceManager::OnRegisterSceneNode 0x2f035d / onAnimate / render and takeBulletTraceDraws() in production. Replaces the OG-338 strict stop. Needs OG-284 (vulkan.cpp) landed.",
-      "notes": "From OG-338. Note: flip tests/world_host_boundary.cpp:385 expectation to 1 (restore runs)."
+      "notes": "From OG-338. Note: flip tests/world_host_boundary.cpp:385 expectation to 1 (restore runs). Dispatched on bc0f12f."
     },
     {
       "id": "OG-344",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "CSceneNode::resetTransform 0x2aed95 on a CustomBillboardSceneNode: establish the +0x16c SNode word (CRootSceneNode layout) natively so Vehicle::repair (retail_vehicle.cpp ~2263, host world_host_vehicle_scene.cpp:30) completes for production Vehicle::enable under --retail-session; optionally bind K04 in the world_session test like production (ApplicationWorld::TextureFiltering).",
-      "notes": "From OG-336 review. Dispatched on b758238 + OG-336-final."
+      "notes": "From OG-336 review. Dispatched on b758238 + OG-336-final. Worker done (vs b758238+OG-336): resetTransform 0x2aed95 ported for container/daer nodes (+0x16c SNode word = sourceIndex); pooled-root SNode lookup fixed; billboard oracle; Vehicle::enable completes with production K04 in world_session test."
     },
     {
       "id": "OG-345",
       "status": "AVAILABLE",
       "description": "One application-owned lrand48 stream seeded as Application::Init 0x2d56da..ea (srand48(device->getTimer()->getRealTime())), shared by the CityPlayback camera (CityCameraWorld::random), spawns (minstd_rand spawnRandom) and PlayerTest; remove the separate streams. Coordinate with OG-284 ApplicationWorld random (srand48(GetTickCount())) and OG-332 RetailRandom48. After OG-284/OG-332 land.",
       "notes": "From OG-332 / OG-284 reviews."
+    },
+    {
+      "id": "OG-346",
+      "status": "IN_PROGRESS",
+      "description": "Checkpoint smoke harness placement: the smokes write player->position directly while the PhysicAttributes height state stays from the last real Init, so OG-324's per-frame updatePlayerFloor floors to the wrong triangle (cp30 destination marker Z -51 -> 751: \"Script 30 did not release its destination marker.\"; cp25/26 Z -864 -> -498: \"Script 26 did not wait for the live Cooper escape distance.\"). Add one placement helper doing what teleportTo does (SetPosition then PhysicAttributes::Init on the ground triangle under the position), use it for every direct smoke placement, and compute the Cooper escape boundary from the floored 3D position. Keep the original floor behaviour. vulkan.cpp smoke code.",
+      "notes": "From OG-340. Dispatched on bc0f12f + OG-340."
     }
   ],
   "orchestrator_resources": [

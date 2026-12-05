@@ -25,6 +25,11 @@
 //   bulletTraceHost        the impact scenes, lrand48, render (the driver calls are recorded for the
 //                          renderer: RetailBulletTraceDraw)
 //   attachBulletManager    root addChild(manager), drop
+//   bulletManagerSceneNode the manager's own ISceneNode side (RetailBulletTraceSceneNode, OG-338):
+//                          the +0x120 AutomaticCulling word the ISceneNode ctor 0x274215 stores (1,
+//                          EAC_BOX; BulletTraceManager() 0x2f0f89 keeps it), and the scene manager's
+//                          registerNodeForRendering, a strict stop: CSceneManager's render lists
+//                          have no native owner (drawAll is vulkan.cpp's)
 //
 // The other clusters' callees are constructor dependencies (RetailWorldSessionOwners):
 //   scriptGameWorld  K28 RetailScriptGameWorld (ScriptManager::loadGame / resetGame callees)
@@ -231,6 +236,8 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     void createBulletImpacts() override;
     RetailBulletTraceHost &bulletTraceHost() override;
     void attachBulletManager(RetailBulletTraceManager &) override;
+    // The ISceneNode side BulletTraceManager::OnRegisterSceneNode 0x2f035d reaches (OG-338).
+    RetailBulletTraceSceneNode &bulletManagerSceneNode();
 
     // ---- state views (OG-151's renderer)
     struct SkyBoxNode {
@@ -261,6 +268,7 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
 
   private:
     struct BulletHost;
+    struct BulletSceneNode;
     RetailActorScene &impact(std::size_t i);
     RetailWorldSessionBoundaryOwners o;
     std::optional<SkyBoxNode> sky;
@@ -275,4 +283,5 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::vector<RetailBulletTraceDraw> draws;
     std::optional<RetailBillboardMaterial> pendingMaterial; // the driver's current material (setMaterial)
     std::unique_ptr<BulletHost> bulletHost;
+    std::unique_ptr<BulletSceneNode> bulletNode;
 };

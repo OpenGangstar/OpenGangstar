@@ -27,6 +27,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -370,12 +371,28 @@ void retail(const std::filesystem::path &directory) {
                 draws[0].material.type == 13 && draws[0].world == retailSceneIdentity &&
                 draws[0].vertices[0].position == manager.vertices()[0].position && b.bulletTraceDraws().empty(),
             "render: setMaterial, identity world transform, one triangle");
+    // OG-338: OnRegisterSceneNode 0x2f035d over the manager's ISceneNode side. The ISceneNode ctor's
+    // EAC_BOX word; an active trace reaches the scene manager's pass-6 registration (a strict stop).
+    auto &node = b.bulletManagerSceneNode();
+    require(node.automaticCulling() == 1, "The manager's +0x120 word is the ISceneNode ctor's EAC_BOX");
+    bool registered = false;
+    try {
+        manager.onRegisterSceneNode(node);
+    } catch (const std::logic_error &e) {
+        registered = std::string(e.what()).find("CSceneManager::registerNodeForRendering 0x2196fd") != std::string::npos &&
+                     std::string(e.what()).find("pass 6") != std::string::npos;
+    }
+    require(registered && node.automaticCulling() == 0,
+            "OnRegisterSceneNode sets EAC_OFF, then the unported pass-6 registration throws");
+    node.setAutomaticCulling(1);
     bool restarted = false;
     for (int frame = 0; frame < 16 && manager.active(); ++frame)
         manager.onAnimate();
     auto &impact = *b.bulletImpacts()[0];
     require(manager.active() == 0 && impact.root().visible() && impact.root().position() == RetailEffectPoint{0, 1000, 0},
             "OnAnimate at the trace's end shows impact 0 at its target");
+    manager.onRegisterSceneNode(node); // activeTraces 0: 0x2f036a ble, nothing registers
+    require(node.automaticCulling() == 1, "OnRegisterSceneNode with no trace leaves the culling word");
     restarted = impact.root().animatorCount() > 0;
     if (restarted) {
         // The restarted timeline runs once (setLoop(false)); its end calls WepaonAnimCallback.

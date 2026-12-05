@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -273,10 +274,10 @@ inline std::vector<CityAnimationClip> clips() {
     return result;
 }
 
-struct Observer final : RetailPlayerObserver {
+struct Observer final {
     Lines &lines;
     explicit Observer(Lines &l) : lines(l) {}
-    void call(std::string_view callee) override { lines.emplace_back(callee); }
+    void operator()(std::string_view callee) const { lines.emplace_back(callee); }
 };
 
 // Virtual-slot endpoints of the oracle (die, Stop): recorded, not executed.
@@ -593,7 +594,7 @@ void configureCaseWords(FixtureWorld<Host> &w, TestPlayer &p, Observer &observer
     player->switchContext(0, false);
     require(w.playerContext == 0, "switchContext stores the context word the ammo store borrows");
     w.lines.clear();
-    player->setObserver(&observer);
+    player->setObserver(std::ref(observer));
     // Configured state (the oracle's same words).
     auto &m = player->movementState();
     m.movementFlags = std::uint32_t(q[pFlags240]);

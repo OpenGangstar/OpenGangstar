@@ -171,9 +171,30 @@ struct RetailWorldSessionBoundary::BulletHost final : RetailBulletTraceHost {
     }
 };
 
+// ---------------------------------------------------------------- the manager's ISceneNode side
+// BulletTraceManager::OnRegisterSceneNode 0x2f035d reaches its own ISceneNode words and the scene
+// manager (+0x118) through this node (OG-338).
+struct RetailWorldSessionBoundary::BulletSceneNode final : RetailBulletTraceSceneNode {
+    // ISceneNode ctor 0x274215 (0x27424a movs r0, #1; 0x274338 str at +0x120): EAC_BOX. Neither
+    // BulletTraceManager() 0x2f0f89 nor GS3DStuff::load calls setAutomaticCulling on the manager.
+    std::int32_t culling = 1;
+    std::int32_t automaticCulling() override { return culling; }             // 0x272a39: ldr [this, #0x120]
+    void setAutomaticCulling(std::int32_t type) override { culling = type; } // 0x272a31: str [this, #0x120]
+    // CSceneManager::registerNodeForRendering 0x2196fd, pass 6 (0x219724): isCulled (vt+0x174), then
+    // the transparent list entry (0x219896, +0x1c4) that CCustomSceneManager::drawAll 0x2d87a9 sorts
+    // and renders. The scene manager's render lists have no native owner: the transparent pass is
+    // vulkan.cpp's flushTransparent, and no native drawAll reaches BulletTraceManager::render 0x2f09c5.
+    [[noreturn]] void registerNodeForRendering(const void *, const void *, std::int32_t pass) override {
+        throw std::logic_error("CSceneManager::registerNodeForRendering 0x2196fd (BulletTraceManager::OnRegisterSceneNode "
+                               "0x2f035d, pass " + std::to_string(pass) +
+                               "): the scene manager's transparent render list (+0x1c4, drawAll 0x2d87a9) is not "
+                               "ported natively.");
+    }
+};
+
 // ---------------------------------------------------------------- the boundary
 RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionBoundaryOwners &owners)
-    : o(owners), bulletHost(std::make_unique<BulletHost>(*this)) {}
+    : o(owners), bulletHost(std::make_unique<BulletHost>(*this)), bulletNode(std::make_unique<BulletSceneNode>()) {}
 
 RetailWorldSessionBoundary::~RetailWorldSessionBoundary() = default;
 
@@ -304,6 +325,8 @@ void RetailWorldSessionBoundary::createBulletImpacts() {
 }
 
 RetailBulletTraceHost &RetailWorldSessionBoundary::bulletTraceHost() { return *bulletHost; }
+
+RetailBulletTraceSceneNode &RetailWorldSessionBoundary::bulletManagerSceneNode() { return *bulletNode; }
 
 void RetailWorldSessionBoundary::attachBulletManager(RetailBulletTraceManager &manager) {
     if (bullets)

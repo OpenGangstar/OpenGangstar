@@ -902,7 +902,7 @@ void RetailPlayerObject::update() {
             for (int i = 0; i < 3; ++i)
                 std::memcpy(&bits[i], &q[std::size_t(i)], 4);
             std::snprintf(text, sizeof text, "PhysicAttributes::GetHeight(%08x,%08x,%08x,0,0)", bits[0], bits[1], bits[2]);
-            observer->call(text);
+            observer(text);
         }
         updateRetailActorFloor(floor, scene().root(), physics->actor().heightController(), m.animation);
         if (isCurrentAnimation(-1) && healthField() > 0)
