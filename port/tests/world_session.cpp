@@ -165,22 +165,65 @@ void synthetic() {
 
     // OG-280b (K38 / K42): the session's tutorial owner over the application MenuManager. MenuManager() 0x2e477d
     // stores -1 at +0x48 / +0x4c (0x2e47b2 / 0x2e47b4); setTutorialIds 0x2e3e8d stores its two arguments there
-    // (getTutorialIds 0x2e3e95 reads them back); pushState<GSBlockingTutorial> 0x3391f1 has no native state.
+    // (getTutorialIds 0x2e3e95 reads them back). OG-351: pushState<GSBlockingTutorial> 0x3391f1 pushes the native
+    // GSBlockingTutorial (retail_gs_blocking_tutorial.h, compared with the original in
+    // tests/retail_gs_blocking_tutorial.cpp) on the given StateMachine over the given host; it is popped once the
+    // MenuManager depth is back at the ctor's (the wanted tutorial's K32 route, RetailWorldWantedTutorial).
     {
         StrictMenuHost menuHost; // the stores reach no MenuFX
         RetailMenuManager menu(menuHost);
         std::int32_t first = 0, second = 0;
         menu.getTutorialIds(first, second);
         require(first == -1 && second == -1, "MenuManager() stores -1 at +0x48 / +0x4c");
-        RetailWorldSessionTutorial tutorial(menu);
-        tutorial.setTutorialIds(0x3080, 0x3081); // WantedLevelManager::_processWantedLevel 0x342e05's pair
+        struct Host final : RetailGSBlockingTutorialHost {
+            std::vector<std::string> calls;
+            std::int32_t depth = 0;
+            StateMachine *machine = nullptr;
+            void clearTouchScreen() override { calls.push_back("clear"); }
+            void pauseScripts() override { calls.push_back("pause"); }
+            void resumeScripts() override { calls.push_back("resume"); }
+            void lockHud() override { calls.push_back("lock"); }
+            void unlockHud() override { calls.push_back("unlock"); }
+            void popAllMenus(bool silent) override { calls.push_back(silent ? "popAll 1" : "popAll 0"); }
+            std::int32_t menuDepth() override { return depth; }
+            void hideMenuTexts() override { calls.push_back("hideTexts"); }
+            void showMenuTexts() override { calls.push_back("showTexts"); }
+            void pushMenu(const char *name, bool) override { calls.push_back(std::string("push ") + name); }
+            void popApplicationState() override { machine->popState(); }
+        } host;
+        StateMachine machine;
+        host.machine = &machine;
+        RetailWorldSessionTutorial tutorial(menu, machine, host);
+        RetailWorldWantedTutorial &wanted = tutorial; // the K32 wanted host's tutorial owner
+        wanted.setTutorialIds(0x3080, 0x3081); // WantedLevelManager::_processWantedLevel 0x342e05's pair
         menu.getTutorialIds(first, second);
         require(first == 0x3080 && second == 0x3081 && menu.tutorialIds[0] == 0x3080 && menu.tutorialIds[1] == 0x3081,
                 "RetailWorldSessionTutorial::setTutorialIds is MenuManager::setTutorialIds 0x2e3e8d (+0x48 / +0x4c)");
-        const auto push = rejection([&] { tutorial.pushBlockingTutorial(); });
-        require(push.find("pushState<GSBlockingTutorial> 0x3391f1") != std::string::npos &&
-                    push.find("GSBlockingTutorial::ctor 0x2e0cf5") != std::string::npos,
-                "pushBlockingTutorial throws, naming the unported GSBlockingTutorial state: " + push);
+        host.depth = 1;
+        wanted.pushBlockingTutorial();
+        auto *state = tutorial.blockingTutorialState();
+        require(state && state->entered() && state->depth() == 1 && tutorial.blockingTutorialCount() == 1 &&
+                    host.calls == std::vector<std::string>{"clear", "pause", "lock", "popAll 0", "hideTexts",
+                                                           "push BlockingTutorial"},
+                "pushBlockingTutorial pushes GSBlockingTutorial (GSBlockingTutorial::ctor 0x2e0cf5)");
+        host.calls.clear();
+        host.depth = 2; // the BlockingTutorial menu is above the ctor's depth
+        machine.update(16.0);
+        require(tutorial.blockingTutorialState() == state && host.calls.empty(),
+                "GSBlockingTutorial::update 0x2e0c89 waits while a menu is above it");
+        host.depth = 1; // dismissed
+        machine.update(16.0);
+        require(!tutorial.blockingTutorialState() && tutorial.blockingTutorialCount() == 0 &&
+                    host.calls == std::vector<std::string>{"showTexts", "unlock", "resume"},
+                "GSBlockingTutorial::update pops it (dtor 0x2e0cd1) and the owner's record clears");
+        // The original pushes another state for each call; the record keeps every live one.
+        host.depth = 0;
+        wanted.pushBlockingTutorial();
+        wanted.pushBlockingTutorial();
+        require(tutorial.blockingTutorialCount() == 2, "two pushes, two live GSBlockingTutorial states");
+        machine.popState();
+        machine.popState();
+        require(!tutorial.blockingTutorialState(), "popState clears the records");
     }
     std::cout << "K01 synthetic checks passed\n";
 }
@@ -329,7 +372,12 @@ struct TraceSeat final : RetailNpcVehicle {
     void setDriver(RetailCharacter *c) override {
         note("setDriver");
         calls.back() += (c && (c->flags() & 0x81u) == 0x81u) ? " onSpawn" : " no-onSpawn";
+        driverObject = c;
     }
+    // OG-349: Vehicle +696 as Character::show 0x2f4659 reads it (a field read, not noted).
+    RetailLevelObject *driverObject = nullptr;
+    RetailLevelObject *driver() override { return driverObject; }
+    Point rightDoorAbsolutePosition() override { return note("rightDoorAbsolutePosition"), Point{110.0f, 200.0f, 10.0f}; }
     bool isLowVehicle() override { return note("isLowVehicle"), false; }
     std::int32_t seatedAnimation() override { return note("seatedAnimation"), 0; }
     Point getPosition() override { return note("getPosition"), Point{100.0f, 200.0f, 10.0f}; }
@@ -1091,8 +1139,8 @@ void retailContactsVisibility(RetailWorldSession &session, RetailGameObjectManag
 // through the K31 hook (RetailWorldSession::missionFlowStates) by the ScriptManager s_failure block (K29
 // enterFailure, forwarded to its K31 owner), with the application ScriptManager bound: RetailScriptManager,
 // the K31 RetailWorldMissionManagerHost and the K29 RetailWorldScriptManagerHost over the session and the
-// retail setup sprites. Run last: GSBustedMenu stops at MenuManager::hideTexts (no production owner) and
-// stays on the machine.
+// retail setup sprites. Run last: GSBustedMenu and (OG-351) GSBlockingTutorial stop at MenuManager::hideTexts
+// (the rig's MenuManager host has no +0xbc MenuFX) and stay on the machine.
 void retailFailureStates(Application &app, RetailWorldSession &session) {
     require(session.gameState() && !session.failureState() && !session.bustedMenuState() &&
                 &session.missionFlowStates().machine() == &app.stateMachine,
@@ -1146,19 +1194,32 @@ void retailFailureStates(Application &app, RetailWorldSession &session) {
                 session.hud().isVisible() && session.gameState(),
             "OG-266: popState runs GSFailure::dtor and clears the record; GS3DStuff is the top again");
 
-    // pushState<GSBustedMenu>: its ctor stops at MenuManager::hideTexts (no production owner); the state stays
-    // pushed, owned by the machine and recorded.
+    // pushState<GSBustedMenu>: its ctor reaches MenuManager::hideTexts on the application MenuManager's +0xbc
+    // MenuFX (OG-351); the rig's MenuManager host has none, so it stops there. The state stays pushed, owned by
+    // the machine and recorded.
     const auto busted = rejection([&] { session.missionFlowStates().pushBustedMenu(); });
-    require(busted.find("MenuManager::hideTexts 0x2e4185") != std::string::npos && session.bustedMenuState() &&
-                session.bustedMenuState()->entered() && scriptManager.isPaused() && !session.hud().isVisible(),
-            "OG-266: GSBustedMenu::ctor stops at hideTexts: " + busted);
+    require(busted.find("MenuManager::hideTexts 0x2e4185 (MenuManager +0xbc)") != std::string::npos &&
+                session.bustedMenuState() && session.bustedMenuState()->entered() && scriptManager.isPaused() &&
+                !session.hud().isVisible(),
+            "OG-266: GSBustedMenu::ctor stops at the rig's MenuManager +0xbc: " + busted);
+    // OG-351: the K38 pushBlockingTutorial row (Script::execute's blocking ShowTutorial) pushes the session
+    // tutorial owner's GSBlockingTutorial on the application StateMachine: TouchScreenBase::clear,
+    // ScriptManager::pause, CHudManager::lock, MenuManager::popAll(false), getDepth, then hideTexts, where the
+    // rig's MenuManager host stops it (no MenuFX). It stays pushed above GSBustedMenu, owned and recorded.
+    require(!session.blockingTutorialState() && !session.hud().isLocked(), "OG-351: no GSBlockingTutorial yet");
+    const auto blocking = rejection([&] { session.scriptHost().pushBlockingTutorial(); });
+    require(blocking.find("MenuManager::hideTexts 0x2e4185 (MenuManager +0xbc)") != std::string::npos &&
+                session.blockingTutorialState() && session.blockingTutorialState()->entered() &&
+                session.blockingTutorialState()->depth() == 0 && scriptManager.isPaused() && session.hud().isLocked(),
+            "OG-351: GSBlockingTutorial::ctor stops at the rig's MenuManager +0xbc: " + blocking);
     // Unbound application ScriptManager: GSFailure::ctor's ScriptManager::pause throws, naming the callee.
     session.bindScriptManager(nullptr);
     const auto unbound = rejection([&] { session.missionFlowStates().pushFailure(); });
     require(unbound.find("unbound host: ScriptManager::pause 0x33d105") != std::string::npos && session.failureState(),
             "OG-266: GSFailure without the application ScriptManager: " + unbound);
     std::cout << "OG-266: the s_failure block reaches K31 (stops at the rig's setText(2, -1)); GSFailure pushed, "
-                 "updated, drawn and popped; GSBustedMenu stops at MenuManager::hideTexts\n";
+                 "updated, drawn and popped; GSBustedMenu and GSBlockingTutorial stop at the rig's "
+                 "MenuManager::hideTexts\n";
 }
 
 // OG-254: GS3DStuff::update rows 12 (ScriptManager::update 0x33f511), 14 (WantedLevelManager::update 0x342fc9)
@@ -1216,9 +1277,8 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
         session.scriptHost().setTutorialIds(0x307e, 0x307f); // the K33 facade's world row
         require(app.menu.tutorialIds[0] == 0x307e && app.menu.tutorialIds[1] == 0x307f,
                 "OG-280b: the K33 facade's setTutorialIds reaches the same MenuManager +0x48 / +0x4c");
-        require(rejection([&] { session.scriptHost().pushBlockingTutorial(); }).find("GSBlockingTutorial") !=
-                    std::string::npos,
-                "OG-280b: the K38 pushBlockingTutorial row is the session tutorial owner's strict GSBlockingTutorial");
+        // OG-351: the K38 pushBlockingTutorial row pushes the session tutorial owner's GSBlockingTutorial; it runs
+        // in retailFailureStates (last), with the application ScriptManager bound.
         app.menu.tutorialIds = savedIds;
     }
     // The K33 facade: its K37 rows run on the bound K37 part (no "before bindFlow" stop), its world rows on the
@@ -2341,6 +2401,32 @@ void retail(const std::filesystem::path &directory) {
                 original.emplace_back(row.line);
         require(original == order && npcCategory == 5,
                 "OG-209: the original spawnNPCInVehicle order, s_type[48] = 5 as the oracle's NPC");
+        // OG-349: the spawned driver shown through the production K21 route (RetailWorldSessionAiParts::show,
+        // the AiParts row Vehicle::initializeDriver 0x30a8e4 / AI / side missions reach): Character::show 0x2f4659
+        // on an NPC in its seat. initInVehicle hid it (+4 bit 2 clear, list 2); show sets bit 2, shows the scene,
+        // SetPosition(seat GetPosition), the seat rotation, isLowVehicle (118 / 21), the driver's left door, then
+        // GetRight / GetFront, SetXForm((118 * 1 + 90 + 21 * 0) / 100, (118 * 0 + 200 + 21 * 1) / 100), list 0.
+        require(!(spawned->flags() & 2u) && spawned->linked() &&
+                    spawned->objectList() == &manager.lists().getObjectList(2),
+                "OG-349: initInVehicle hid the spawned NPC (+4 bit 2 clear, list 2) before show");
+        seats.seat->state = nullptr;
+        seats.seat->calls.clear();
+        app->aiParts.show(*spawned);
+        const std::vector<std::string> showCalls{"getPosition", "absoluteTransformation", "isLowVehicle",
+                                                 "leftDoorAbsolutePosition", "getRight", "getFront"};
+        auto *physics = spawned->characterPhysics();
+        auto *body = physics ? physics->actor().body() : nullptr;
+        require(body != nullptr, "OG-349: the spawned NPC's collision body (+180)");
+        const auto p = body->GetPosition();
+        const auto *scene = spawned->sceneNode();
+        require((spawned->flags() & 2u) && spawned->linked() &&
+                    spawned->objectList() == &manager.lists().getObjectList(0) && seats.seat->calls == showCalls &&
+                    p.x == 208.0f / 100.0f && p.y == 221.0f / 100.0f && body->GetAngle() == 0.0f &&
+                    (!scene || scene->root().locallyVisible()),
+                "OG-349: Character::show of the spawned driver (+4 |= 2, scene shown, seat calls, left-door "
+                "SetXForm, GOM list 0)");
+        std::cout << "OG-349: spawned driver shown: list 0, body " << p.x << ',' << p.y << ", seat calls "
+                  << seats.seat->calls.size() << '\n';
     }
     retailVehicleAttributes(*session, manager, direct);
     retailContactsVisibility(*session, manager); // OG-200 (K23), over the Vehicles' K45 bodies
@@ -2350,7 +2436,7 @@ void retail(const std::filesystem::path &directory) {
     // application StateMachine, so the direct enterGame refuses.
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),
             "GSLoading: enterGame refuses without this session's GSLoading on the application StateMachine");
-    retailFailureStates(*app, *session); // OG-266: last (it leaves a GSBustedMenu stopped at hideTexts)
+    retailFailureStates(*app, *session); // OG-266: last (it leaves GSBustedMenu / GSBlockingTutorial stopped at hideTexts)
     (void)app;
 }
 } // namespace

@@ -55,6 +55,13 @@ All of these were executed in the original. "v:" means a virtual self-call.
   1. Clear flags4 bit 2.
   2. If there is a scene, hide it and then the shadow.
   3. If not the Player: Lock (if Lock+4 is this, Lock again and setTarget(0)), then objectList Remove and GOM Add(this, 2).
+* **show 0x2f4659** (OG-349, `RetailCharacter::show`):
+  1. Set flags4 bit 2.
+  2. If there is a scene, show it (vt+0x50 setVisible(true)) and then the shadow (+176).
+  3. Return when Character::isPlayer.
+  4. With a Character +188 Vehicle (read directly): SetPosition(vehicle GetPosition) through vt+0x40, then the scene rotation `quaternion(0,0,1.5707964) * quaternion(vehicle absolute matrix)` (vt+0xac, no NULL test), then isLowVehicle (111/11 low, 118/21 otherwise). When Vehicle +696 (driver) is this Character the point is (leftDoor abs + Right·r) + Front·f; otherwise (rightDoor abs - Right·r) + Front·f (`adds #0x80000000` negates GetRight). Door, then Right, then Front. `body->SetXForm((x/100, y/100), 0)` with no refilter (+180, no NULL test).
+  5. objectList Remove, then GOM Add(this, 0).
+  The seat arithmetic is the shared `retailCharacterSeatRotation` / `retailCharacterSeatPosition` (OG-326). Callers: the K21 AI binding (`RetailWorldSessionAiParts::show`: AI, Vehicle::initializeDriver 0x30a8e4 for NPC drivers), K39 side missions, the sniper '4' development key. `RetailCharacterVehicle` gained `rightDoorAbsolutePosition` (+320 vt+0xb8) and `driver` (+696) for it.
 * **die 0x2f2d95**:
   1. Clear the follow target. If not the Player, call Lock and clear it when it targets this.
   2. With `animate` and the current animation not in {86, 162, 175, 24, 25, 17..21}: call v:setAnimation(175) when bit 0x08000000 is clear, otherwise 86, then set flags240 |= 0x2000. In every other case set flags240 |= 0x4000.
@@ -115,7 +122,7 @@ The `clean` rule means that disable and OnDespawn also wipe LevelObject bits 1, 
 
 ## Required interfaces (no defaults)
 
-* `RetailCharacterVehicle` (owned by OG-108): `setDriver` 0x308e49, `isLowVehicle` 0x308ef1, `getSeatedAnimation` 0x308f1d, vehicle vt+0x30/0x38/0x3c (GetPosition/Right/Front), the sceneNode vt+0x38 absolute matrix and leftDoor vt+0xb8.
+* `RetailCharacterVehicle` (owned by OG-108): `setDriver` 0x308e49, `isLowVehicle` 0x308ef1, `getSeatedAnimation` 0x308f1d, vehicle vt+0x30/0x38/0x3c (GetPosition/Right/Front), the sceneNode vt+0x38 absolute matrix, leftDoor vt+0xb8 and (OG-349, Character::show) rightDoor vt+0xb8 and the +696 driver.
 * `RetailCharacterHost`:
   * `player()` is GetPlayer 0x300dc9 (nullable).
   * `inCinematic()` is ScriptManager 0x33d04d.
@@ -151,6 +158,7 @@ The `clean` rule means that disable and OnDespawn also wipe LevelObject bits 1, 
 | hitByCar | 40 |
 | punched | 33 |
 | initInVehicle (with hide) | 20 |
+| show (OG-349, `og349_oracle.py`, `tests/retail_character_show_original.inc`) | 211 |
 | shooted | 18 |
 | clean (with cleanPhysic and removeBloodPuddle) | 18 |
 | enable | 4 |
@@ -203,7 +211,7 @@ Native-only tests cover:
 
 ## Not ported (remaining boundaries)
 
-* **Vehicle transitions**: getInVehicle, enterVehicle, getOutOfVehicle, ejectFromVehicle, exitVehicle 0x2f6001, open/closeVehicleDoor(FromInside), positionAtDoor, positionInVehicle, show, throwOutDriver, hijacked and goToVehicle. They need the OG-108 Vehicle door/driver/physics API, NPC AI (AIManager, attackTarget) and events. Only the flags240 state they share (0x400, 0x10000, 0x20000, 0x40000, 0x100000, +256, +289) is documented here. The Update exit completion and initInVehicle are the only parts ported.
+* **Vehicle transitions**: getInVehicle, enterVehicle, getOutOfVehicle, ejectFromVehicle, exitVehicle 0x2f6001, open/closeVehicleDoor(FromInside), positionAtDoor, positionInVehicle, throwOutDriver, hijacked and goToVehicle (show 0x2f4659 is ported by OG-349). They need the OG-108 Vehicle door/driver/physics API, NPC AI (AIManager, attackTarget) and events. Only the flags240 state they share (0x400, 0x10000, 0x20000, 0x40000, 0x100000, +256, +289) is documented here. The Update exit completion and initInVehicle are the only parts ported.
 * **Combat and animation**: shoot, attack, punch, kick, nextPunch, nextKick, switchAnimation, switchMoveAnimation, switchCombatAnimation, goToCombatIdle, ready, showBloodSplash, isFacingTarget, both turnTowardTargets, isTargetInRange and runToTarget are now ported by OG-143 as free functions over `RetailCharacterCombat` (COMBAT.md). `RetailCharacter` gained the combat words +156, +228, +244 and +252 with the ctor values. Still unported: block, updateAnimation, goFromCombatToIdle, switchWeapon, set/getCameraOffset and debug.
 * **Setup**: initPhysic is a producer boundary. The body itself is RetailActorPhysics::initializeLive, and the vehicle PhysicInfo copy is unported. bindAnimation is the existing host/binding. loadBloodObjects and freeBloodObjects are unported.
 * **Owners**: OG-112's `RetailNpc` and OG-158's `RetailPlayerObject` (PLAYER.md) derive from

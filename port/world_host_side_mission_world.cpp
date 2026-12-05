@@ -281,9 +281,9 @@ void RetailWorldSideMissionWorld::turnToward(RetailSideMissionObject value, cons
     character(value, "Character::turnToward 0x2f3e99").turnToward(point);
 }
 
-// Character::show 0x2f4659 (K17).
+// Character::show 0x2f4659 (OG-349: RetailCharacter::show).
 void RetailWorldSideMissionWorld::show(RetailSideMissionObject value) {
-    o.characters.show(npc(value, "Character::show 0x2f4659"));
+    character(value, "Character::show 0x2f4659").show();
 }
 
 // Character::hide 0x2f31bd.

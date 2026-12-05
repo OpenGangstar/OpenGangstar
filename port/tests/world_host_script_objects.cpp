@@ -596,6 +596,8 @@ struct View final : RetailNpcVehicle {
     RetailActorHeadingPoint getFront() override { unreached(); }
     RetailSceneMatrix absoluteTransformation() override { unreached(); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { unreached(); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { unreached(); }
+    RetailLevelObject *driver() override { unreached(); }
     bool isEnabled() override { unreached(); }
     bool explosionFlag() override { unreached(); }
     bool explosionFinished() override { unreached(); }

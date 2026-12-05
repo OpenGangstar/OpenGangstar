@@ -59,6 +59,10 @@ class RetailCharacterVehicle {
     virtual RetailActorHeadingPoint getFront() = 0;                   // vehicle vt+0x3c GetFront
     virtual RetailSceneMatrix absoluteTransformation() = 0;           // sceneNode(+16) vt+0x38
     virtual RetailActorHeadingPoint leftDoorAbsolutePosition() = 0;   // leftDoor(+316) vt+0xb8
+    // OG-349 (Character::show 0x2f4659): rightDoor(+320) vt+0xb8, and Vehicle +696 (getDriver) as the
+    // LevelObject identity show compares with the Character (0x2f473c `ldr [vehicle, #0x2b8]; cmp`).
+    virtual RetailActorHeadingPoint rightDoorAbsolutePosition() = 0;  // rightDoor(+320) vt+0xb8
+    virtual RetailLevelObject *driver() = 0;                          // Vehicle +696 (getDriver)
 };
 
 // Required unported owners. Each call resolves the genuine current owner.
@@ -206,6 +210,7 @@ class RetailCharacter : public RetailLevelObject, public RetailCharacterLastHitV
     void cleanPhysic();                               // 0x2f2fe1
     void removeBloodPuddle();                         // 0x2f172d
     void hide();                                      // 0x2f31bd
+    void show();                                      // 0x2f4659 (OG-349)
     // Character base bodies that derived overrides reach directly (OG-112 NPC).
     void setDestination(const RetailActorHeadingPoint &, std::int32_t limit); // 0x2f2105
     void characterWalkToLocation(const RetailActorHeadingPoint &);            // 0x2f400d

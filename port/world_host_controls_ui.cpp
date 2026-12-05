@@ -261,8 +261,10 @@ void RetailWorldControlsUi::debugKey(RetailControlHandlerKind handler, std::int3
     }
     if (handler == RetailControlHandlerKind::sniper && pressed && key == '4') {
         // 0x32f290: PlayerTest::showMesh 0x301595, then Character::show 0x2f4659 (+4).
-        player(handlerName(handler)).showMesh();
-        unported("Character::show 0x2f4659 (SniperControlHandler::onKeyboardEvent 0x32f296, key '4') is unported.");
+        auto &p = player(handlerName(handler));
+        p.showMesh();
+        p.show(); // OG-349: RetailCharacter::show (the Player returns after +4 |= 2 and the scene / shadow)
+        return;
     }
     char keyName[16];
     if (key > 32 && key < 127)

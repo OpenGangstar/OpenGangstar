@@ -197,13 +197,6 @@ struct NpcVehicles final : RetailWorldAiSeats {
         throw std::logic_error("K20 npcVehicle (recorded)");
     }
 };
-struct Characters final : RetailWorldAiCharacterCallees {
-    Log &log;
-    explicit Characters(Log &l) : log(l) {}
-    RetailNpcCombatContext combat(RetailNpc &) override { throw std::logic_error("K17 combat (not reached)"); }
-    void show(RetailNpc &) override { log.push_back("Character::show"); }
-    void getOutOfVehicle(RetailNpc &, bool, bool) override { throw std::logic_error("K21 path (not K39's)"); }
-};
 struct NpcHost final : StrictNpcHost {
     Log &log;
     explicit NpcHost(Log &l) : log(l) {}
@@ -326,6 +319,8 @@ struct Seat final : RetailCharacterVehicle {
     RetailActorHeadingPoint getFront() override { throw std::logic_error("not reached"); }
     RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("not reached"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("not reached"); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { throw std::logic_error("not reached"); }
+    RetailLevelObject *driver() override { throw std::logic_error("not reached"); }
 };
 struct Rig;
 struct PlayerHost final : StrictPlayerObjectHost,
@@ -510,7 +505,6 @@ struct Rig {
     NpcVehicles npcVehicles{log};
     Physics physics{log};
     Bindings bindings{ai, log};
-    Characters characters{log};
     Mission mission{log};
     bool withLists = true;
     RetailGameObjectManager *manager = nullptr; // GameObjectManager::s_gom (NULL unless a test sets it)
@@ -519,7 +513,7 @@ struct Rig {
                                                 [this]() -> RetailLevelObjectTables & { return tables; },
                                                 [this]() { return playerObject; }, random,
                                                 [this]() -> RetailRandomPosition & { return *destinations; }, seats,
-                                                npcVehicles, physics, bindings, characters, npcHost, mission},
+                                                npcVehicles, physics, bindings, npcHost, mission},
               log};
 
     Rig() {
@@ -956,11 +950,14 @@ void rows() {
     rig.log.clear();
     rig.host.setObjectFlags(h(npc), 0x5);
     require(npc.flags() == 0x5u, "LevelObject +4 store on the NPC (RetailNpc::storeFlags4)");
+    // OG-349: Character::show 0x2f4659 is RetailCharacter::show: +4 |= 2, then (not the Player, no +188 seat)
+    // objectList Remove and GameObjectManager::Add(this, 0).
     rig.host.show(h(npc));
+    require(npc.flags() == 0x7u && npc.objectList() == &rig.gom.getObjectList(0), "Character::show (+4 |= 2, list 0)");
     rig.host.getOutOfVehicle(h(npc), false, false);
     rig.host.die(h(npc), true);
-    require(rig.log == Log{"Character::show", "Character::getOutOfVehicle 0 0", "passenger vt+0xa8 1"},
-            "Character::show (K17), Character::getOutOfVehicle (K17), vt+0xa8 NPC::die");
+    require(rig.log == Log{"Character::getOutOfVehicle 0 0", "passenger vt+0xa8 1"},
+            "Character::getOutOfVehicle (K17), vt+0xa8 NPC::die");
     require(mentions(rejection([&] { rig.host.setAnimation(h(npc), 181, 1.0f, true, false, false); }),
                      "s_timelineController"),
             "vt+0xa0 Character::setAnimation reaches the native Character (no timeline in the fixtures)");

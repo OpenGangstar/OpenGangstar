@@ -59,8 +59,8 @@
 //     `v`, `next`), spawn points, the Lock target, items and the vehicle tuning. They throw naming the key's
 //     branch and callees, except the ones whose callees are all native: on-foot F22 / F23 (133 / 134,
 //     Character getHealth / getMaxHealth and the +0xe0 health store) and sniper '3' (PlayerTest::hideMesh
-//     0x300d85, Character::hide 0x2f31bd); sniper '4' runs PlayerTest::showMesh 0x301595 and stops at
-//     Character::show 0x2f4659 (unported).
+//     0x300d85, Character::hide 0x2f31bd) and sniper '4' (PlayerTest::showMesh 0x301595, Character::show
+//     0x2f4659, OG-349).
 
 #include "world_host_controls.h"
 

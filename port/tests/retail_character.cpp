@@ -1070,6 +1070,16 @@ const std::vector<OriginalCase>& originalCases() {
 }
 // @@ORIGINAL_CASES_END@@
 
+// OG-349: Character::show 0x2f4659 run under unicorn (port/build/reviews/OG-349/og349_oracle.py). Events are
+// the native projection (isPlayer's GetPlayer, the Character vt+0x40 SetPosition, the Vehicle calls); the
+// setVisible / setRotation / SetXForm / objectList Remove + GOM Add(this, 0) effects are checked as state.
+const std::vector<OriginalCase> &showCases() {
+    static const std::vector<OriginalCase> cases = {
+#include "retail_character_show_original.inc"
+    };
+    return cases;
+}
+
 using Events = std::vector<std::string>;
 void require(bool value, const std::string &message) {
     if (!value)
@@ -1376,6 +1386,16 @@ struct TestVehicle final : RetailCharacterVehicle {
         log("leftDoor.getAbsolutePosition");
         return cfg.vec("doorPos");
     }
+    // OG-349 (Character::show 0x2f4659).
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override {
+        log("rightDoor.getAbsolutePosition");
+        return cfg.vec("rightDoorPos");
+    }
+    RetailLevelObject *selfObject = nullptr, *otherObject = nullptr;
+    RetailLevelObject *driver() override { // Vehicle +696, a field read (not logged)
+        const auto d = cfg.get("vehicleDriver", "none");
+        return d == "self" ? selfObject : d == "other" ? otherObject : nullptr;
+    }
 };
 
 class TestCharacter;
@@ -1658,6 +1678,9 @@ struct Rig {
         else if (follow == "player")
             c.setFollowTarget(w.share(*other));
         vehicle = std::make_shared<TestVehicle>(w.events, w.recording, cfg);
+        vehicle->selfObject = &c;
+        if (cfg.get("vehicleDriver") == "other")
+            vehicle->otherObject = &w.make<TestCharacter>(cfg, "other");
         if (cfg.num("vehicle"))
             c.RetailCharacter::setVehicle(vehicle);
         if (cfg.num("lock"))
@@ -1741,7 +1764,13 @@ void checkState(Rig &r, const OriginalCase &oc, const std::array<std::int32_t, 1
 void replayOriginal() {
     std::map<std::string, int> counts;
     const bool trace = std::getenv("OG111_TRACE") != nullptr;
-    for (const auto &oc : originalCases()) {
+    std::vector<const OriginalCase *> all;
+    for (const auto &oc : originalCases())
+        all.push_back(&oc);
+    for (const auto &oc : showCases()) // OG-349
+        all.push_back(&oc);
+    for (const auto *ocp : all) {
+        const auto &oc = *ocp;
         if (trace)
             std::cerr << oc.family << " [" << oc.config << "]" << std::endl;
         World w;
@@ -1768,6 +1797,11 @@ void replayOriginal() {
         std::array<std::int32_t, 17> baseline{};
         for (int i = 0; i < 17; ++i)
             baseline[i] = w.gom.typeCount(i);
+        if (family == "show") { // OG-349: hidden before show (the oracle reports the setVisible arguments)
+            if (r.c.sceneNode())
+                r.c.sceneNode()->root().setVisible(false);
+            r.shadowScene->root().setVisible(false);
+        }
         bool destroyed = false;
         w.recording = true;
         auto &c = r.c;
@@ -1779,6 +1813,7 @@ void replayOriginal() {
         else if (family == "hitByCar")
             c.hitByCar(std::int32_t(cfg.num("direction")), float(cfg.real("speed")), nullptr);
         else if (family == "initInVehicle") c.initInVehicle(r.vehicle);
+        else if (family == "show") c.show();
         else if (family == "enable") c.RetailCharacter::enable();
         else if (family == "disable") c.RetailCharacter::disable();
         else if (family == "OnSpawn") c.RetailCharacter::onSpawn();
@@ -1897,6 +1932,16 @@ void checkedDomains() {
                 "initInVehicle without a collision body rejects (original NULL deref)");
     }
     {
+        // OG-349: Character::show 0x2f4659 of an NPC in a vehicle dereferences sceneNode (vt+0xac) and the
+        // collision body (+180) without a NULL test.
+        World w;
+        Rig r(w, "pos=0,0,0;right=1,0,0;front=0,1,0;vehicle=1;vehicleDriver=self");
+        require(rejected([&] { r.c.show(); }), "show in a vehicle without a collision body rejects (original NULL deref)");
+        World w2;
+        Rig r2(w2, "body=1;scene=0;vehicle=1;vehicleDriver=self");
+        require(rejected([&] { r2.c.show(); }), "show in a vehicle without a scene rejects (original NULL deref)");
+    }
+    {
         World w;
         Rig r(w, "pos=0,0,0;right=1,0,0;front=0,1,0;follow=other;followPos=400,0,0");
         // Releasing the follow target's only owner without the Script
@@ -1946,6 +1991,6 @@ int main() {
         std::cerr << "FAILED: " << e.what() << "\n";
         return 1;
     }
-    std::cout << "retail_character: " << originalCases().size() << " original cases passed\n";
+    std::cout << "retail_character: " << originalCases().size() + showCases().size() << " original cases passed\n";
     return 0;
 }

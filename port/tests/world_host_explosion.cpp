@@ -149,6 +149,8 @@ struct Seat final : RetailCharacterVehicle {
     RetailActorHeadingPoint getFront() override { throw std::logic_error("seat: getFront"); }
     RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("seat: absoluteTransformation"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("seat: leftDoor"); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { throw std::logic_error("seat: rightDoor"); }
+    RetailLevelObject *driver() override { throw std::logic_error("seat: driver"); }
 };
 // A LevelObject class with no vt+0x84 / vt+0x50 / Character rows (and a scene store for --assets).
 struct PlainObject final : RetailLevelObject {

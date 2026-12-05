@@ -929,6 +929,8 @@ struct OracleSeat final : RetailNpcVehicle {
         return log->emplace_back("Vehicle sceneNode getAbsoluteTransformation"), matrix;
     }
     Point leftDoorAbsolutePosition() override { no("leftDoorAbsolutePosition"); }
+    Point rightDoorAbsolutePosition() override { no("rightDoorAbsolutePosition"); }
+    RetailLevelObject *driver() override { no("driver"); }
     bool isEnabled() override { no("isEnabled"); }
     bool explosionFlag() override { no("explosionFlag"); }
     bool explosionFinished() override { no("explosionFinished"); }

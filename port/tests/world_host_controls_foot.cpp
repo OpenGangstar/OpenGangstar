@@ -147,6 +147,8 @@ struct CarObject final : RetailCharacterVehicle {
     RetailActorHeadingPoint getFront() override { throw std::logic_error("CarObject::getFront"); }
     RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("CarObject::absoluteTransformation"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("CarObject::leftDoor"); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { throw std::logic_error("CarObject::rightDoor"); }
+    RetailLevelObject *driver() override { throw std::logic_error("CarObject::driver"); }
 };
 // The no-door exit's Player scene (OG-253): switchContext(0, false)'s constructScene and Character::
 // bindAnimation over a fixture actor, as tests/retail_player_object.cpp / tests/world_host_script_game.cpp.

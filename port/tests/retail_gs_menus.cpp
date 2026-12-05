@@ -7,6 +7,7 @@
 // the draw2d fades (alpha, 32-bit wrap, the <= 0 skip), and the RetailApplicationStates routing (K27 / K42
 // shop pushes, K44 in-game menu, K40 fade) with its unbound throw.
 #include "menu_runtime_fx.h"
+#include "retail_gs_busted_menu.h"
 #include "retail_gs_menus.h"
 #include "retail_state_machine.h"
 
@@ -618,6 +619,9 @@ struct FakeMenuFX final : RetailMenuFXHost {
 
 struct FakeMenuHost final : RetailMenuHost {
     std::function<int32_t()> depthOf;
+    // OG-351: MenuManager +0xbc for the callers holding the MenuManager (NULL: the base RetailMenuHost's throw).
+    RetailMenuFX *fx = nullptr;
+    RetailMenuFX &menuFXStack() override { return fx ? *fx : RetailMenuHost::menuFXStack(); }
     int32_t depth() override { return depthOf(); }
     double timeStamp() override { unexpected("timeStamp"); }
     std::vector<int32_t> touches() override { unexpected("touches"); }
@@ -738,6 +742,55 @@ void dialogCallees() {
     require(threw, "Confirmed on NULL throws");
 }
 
+// OG-351: GSBustedMenu's MenuManager calls over a MenuManager whose +0xbc is the MenuFX stack
+// (retail_gs_busted_menu.h): getState("CopBribe") then Menus::Dialog::SetMessage / ConfirmPayment::SetPrice on
+// widget 0x1c (GSBustedMenu::ctor 0x2e0fb5), getState("CopBribe") ->Menus::Confirm::Confirmed (+0x6c, update
+// 0x2e11a5), hideTexts / showTexts (RenderFX::SetVisible("Texts")). The widget rows match the original
+// Menus::CopBribe execution compared in dialogCallees.
+void bustedMenuCalls() {
+    const RetailMenuWidget::Kind plain{"MenuWidget", "plain", 0x14, {}};
+    const auto &kinds = retailMenuWidgetKinds();
+    MenuRig r;
+    r.menuHost.fx = &r.menu;
+    for (int i = 0; i < 0x1d; ++i)
+        r.menu.widgets.push_back(std::make_unique<RetailMenuWidget>(
+            r.menu, i == 0x15 || i == 0x1c ? kinds[static_cast<std::size_t>(i)] : plain));
+    const auto throws = [](const std::function<void()> &f) {
+        try {
+            f();
+        } catch (const RetailMenuError &) {
+            return true;
+        }
+        return false;
+    };
+    // No "CopBribe" state: MenuManager::getState is NULL, which both originals call through.
+    require(throws([&] { retailGSBustedMenuSetBribeDialog(r.manager, 0x305f, 1500); }) &&
+                throws([&] { (void)retailGSBustedMenuBribeConfirmed(r.manager); }),
+            "GSBustedMenu's CopBribe calls without the CopBribe state throw");
+    r.menu.states.push_back(std::make_unique<RetailMenuState>(r.menu, stateKind("Menus::CopBribe")));
+    retailGSBustedMenuSetBribeDialog(r.manager, 0x305f, -7);
+    const auto &dialog = *r.menu.widgets[0x1c];
+    require(dialog.word(0x14) == 0x305f && dialog.word(0x1c) == -7 && r.menu.widgets[0x15]->word(0x14) != 0x305f,
+            "SetMessage(0x305f) and SetPrice(-7) reach CopBribe's widget 0x1c (+0x14 / +0x1c)");
+    auto *bribe = r.menu.getState("CopBribe");
+    for (int byte : {0, 1, 0x80}) {
+        bribe->setByte(0x6c, static_cast<uint8_t>(byte));
+        require(retailGSBustedMenuBribeConfirmed(r.manager) == (byte != 0), "Menus::Confirm::Confirmed is +0x6c != 0");
+    }
+    r.fxHost.logVisible = true;
+    r.world.log.clear();
+    retailMenuHideTexts(r.manager);
+    retailMenuShowTexts(r.manager);
+    require(r.world.log == std::vector<std::string>{"Texts 0", "Texts 1"},
+            "MenuManager::hideTexts / showTexts are RenderFX::SetVisible(\"Texts\", false / true)");
+    // A MenuManager host without the MenuFX stack throws (the base RetailMenuHost::menuFXStack).
+    MenuRig bare;
+    bare.menu.states.push_back(std::make_unique<RetailMenuState>(bare.menu, stateKind("Menus::CopBribe")));
+    require(throws([&] { retailGSBustedMenuSetBribeDialog(bare.manager, 0x305f, 1); }) &&
+                throws([&] { (void)retailGSBustedMenuBribeConfirmed(bare.manager); }),
+            "GSBustedMenu's CopBribe calls without MenuManager +0xbc throw");
+}
+
 void managerCallees() {
     struct Case {
         const char *title;
@@ -820,6 +873,7 @@ int main() {
         applicationStates();
         dialogCallees();
         managerCallees();
+        bustedMenuCalls();
         std::set<std::string> sections;
         for (const auto &row : originalRows)
             sections.insert(row.section);

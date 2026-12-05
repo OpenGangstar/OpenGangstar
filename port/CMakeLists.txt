@@ -1524,6 +1524,22 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_gs_failure COMMAND retail_gs_failure_test)
 endif()
+# OG-351: the GSBlockingTutorial application state (retail_gs_blocking_tutorial.h); retail_gs_blocking_tutorial
+# compares it with original execution (tests/retail_gs_blocking_tutorial_original.inc,
+# port/build/reviews/OG-351/og351_oracle.py).
+target_sources(opengangstar_session PRIVATE retail_gs_blocking_tutorial.cpp)
+if(MSVC)
+    set_source_files_properties(retail_gs_blocking_tutorial.cpp PROPERTIES COMPILE_OPTIONS
+                                "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_gs_blocking_tutorial_test tests/retail_gs_blocking_tutorial.cpp)
+    target_link_libraries(retail_gs_blocking_tutorial_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_gs_blocking_tutorial_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_gs_blocking_tutorial COMMAND retail_gs_blocking_tutorial_test)
+endif()
 # OG-285b: the GSInGameMenu / GSCarRentalMenu / GSWeaponShopMenu / GSCarRepairMenu / GSFade application states
 # (retail_gs_menus.h) and the MenuManager / Menus::Dialog / Menus::Confirm callees they reach
 # (menu_runtime_fx.h); retail_gs_menus compares both with original execution

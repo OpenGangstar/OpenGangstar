@@ -320,6 +320,7 @@ struct Seat final : RetailCharacterVehicle, RetailCombatSeatVehicle {
     RetailActorHeadingPoint getFront() override { no("front"); }
     RetailSceneMatrix absoluteTransformation() override { no("abs"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { no("door"); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { no("door"); }
     bool immobilized() override { no("immobilized"); }
     void mobilize() override { no("mobilize"); }
     RetailCombatObject driver() override { no("driver"); }

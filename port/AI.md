@@ -102,7 +102,8 @@ transitions are:
   0x2fd6c1 (over `combat(RetailNpc&)`) and `goToIdle` 0x2f1cfd
   (`RetailCharacter::goToIdle`). `RetailAiNpcBindingHost` keeps the unported
   callees required: `canSeeLevelObject` 0x317381,
-  `GetNextRandomPos` 0x31cf75, scene visibility, `Character::show` 0x2f4659,
+  `GetNextRandomPos` 0x31cf75, scene visibility, `Character::show` 0x2f4659
+  (production: `RetailCharacter::show`, OG-349),
   `getOutOfVehicle` 0x2f4ead, the Vehicle identity as `RetailNpcVehicle`, and
   EvNPC raising. `disable` reaches `RetailNpc::disable`, which still rejects
   (NPC::disable 0x2fec29 is unported).
@@ -272,7 +273,7 @@ Ported here (`world_host_ai.cpp`):
   (Tuning `driverMetatype` / `driverBehavior`, the words Vehicle::Load writes).
 
 Dependencies (`RetailWorldAiDependencies`, each the named original call): K17
-NPC combat context, `Character::show` 0x2f4659, `Character::getOutOfVehicle`
+NPC combat context, `Character::show` 0x2f4659 (`RetailCharacter::show`, OG-349), `Character::getOutOfVehicle`
 0x2f4ead; K20 the Vehicle as an NPC's seat (`RetailNpcVehicle`) and OG-201's
 `RetailSpawnSeatVehicles`; K04 `RetailPlayerObjectHost::vehicleObject` (PlayerTest
 +312 / +368 hold vehicle names natively); K45 the RetailHeightController behind a

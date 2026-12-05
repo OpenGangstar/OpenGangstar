@@ -94,3 +94,15 @@ class RetailGSBustedMenu final : public StateBase {
 RetailGSBustedMenu &retailPushGSBustedMenu(StateMachine &, RetailGSBustedMenuHost &,
                                            std::function<void()> released = {},
                                            const std::function<void(RetailGSBustedMenu &)> &created = {});
+
+// OG-351: the "CopBribe" MenuManager calls of RetailGSBustedMenuHost over an application MenuManager, whose +0xbc
+// MenuFX is RetailMenuHost::menuFXStack (the menu layer's OG-285b helpers, menu_runtime_fx.h; a host without the
+// MenuFX stack throws, naming it). hideMenuTexts / showMenuTexts are retailMenuHideTexts / retailMenuShowTexts
+// (menu_runtime_fx.h, OG-305) over the same MenuManager.
+class RetailMenuManager;
+// GSBustedMenu::ctor 0x2e0fb5 (bl 0x2e1000 / 0x2e1008 / 0x2e1010): MenuManager::getState("CopBribe") 0x2e4229 once, then
+// Menus::Dialog::SetMessage(message) 0x2e75dd and Menus::ConfirmPayment::SetPrice(price) 0x2e8529 on it.
+void retailGSBustedMenuSetBribeDialog(const RetailMenuManager &, std::int32_t message, std::int32_t price);
+// GSBustedMenu::update 0x2e11a5: MenuManager::getState("CopBribe") 0x2e4229 ->Menus::Confirm::Confirmed 0x2e7385
+// (the byte +0x6c, tested against 0).
+bool retailGSBustedMenuBribeConfirmed(const RetailMenuManager &);

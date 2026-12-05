@@ -35,7 +35,9 @@ Rules (details in HOST_INVENTORY.md "How the inventory was computed" and the gen
   the application files and the fallbacks) do not implement it natively (the OG-184 75% rule).
   Everything else is a *seam*.
 * Status (every method): routed / documented-noop / partial / strict / noop / unbound, from the
-  production overrides.
+  production overrides: the library bodies, else (OG-359) the bodies of the --retail-session application
+  classes (APP_SESSION: vulkan.cpp ApplicationWorld) by the same rules; unbound = no production body the
+  session or that application binds (none, only the CityRender path, a script hook or a fallback adapter).
 * Cluster (every host method): the OG-184 assignment for the baseline interfaces; for newer
   interfaces an explicit entry, else the first `Kxx` named in the interface's doc comment, else the
   cluster that reserves the declaring header.
@@ -457,6 +459,11 @@ FALLBACK = {('retail_mission.h', 'NativeHost'), ('retail_events.cpp', 'IndexCrea
             ('retail_radio.cpp', 'NoVehicleHost')}
 HOST_FILES = ('world_host_', 'world_session')
 NATIVE_KINDS = ('real', 'empty', 'recorded')
+# OG-359: the application classes of the --retail-session production application (vulkan.cpp ApplicationWorld,
+# OG-284 / OG-288). Only these application bodies give an application-only (`app`) method a status; every other
+# application body (the CityRender City* hosts, city_view.cpp / city_assets.cpp) is the old CityRender path that
+# OG-289 / OG-290 retire, binds nothing in RetailWorldSession, and leaves the method `unbound`.
+APP_SESSION = {('vulkan.cpp', 'GSMenuRows'): 'ApplicationWorld::GSMenuRows'}
 
 
 def resolve_impls(P, clf):
@@ -839,6 +846,26 @@ def backing(x, library_only=False):
     return 'none'
 
 
+def status_entries(x, b):
+    """The production bodies a method's status is read from: the library bodies; when backing is `app`
+    (no library body, OG-359), the bodies of the --retail-session application classes (APP_SESSION),
+    classified by the same rules, so an application override that throws stays `strict`. A CityRender-path
+    application body (any other vulkan.cpp / city_view.cpp / city_assets.cpp class) is never one."""
+    if b == 'app':
+        return [e for e in x['production'] if (_file(e), e['cls']) in APP_SESSION]
+    return [e for e in x['production'] if _file(e) not in APP_FILES and (_file(e), e['cls']) not in FALLBACK]
+
+
+def app_backing(entries):
+    """`native` / `partial` / `throws` of application bodies, by backing()'s library rules."""
+    ak = {k for e in entries for k in base_kind(e['kind']).split('/')}
+    if ak & set(NATIVE_KINDS):
+        return 'native'
+    if 'mixed' in ak:
+        return 'partial'
+    return 'throws'
+
+
 def role_of(records):
     """host: an OG-184 host, or an interface the port's library classes (outside world_host_* /
     world_session*) do not implement natively (>= 75% native, or all native / partial)."""
@@ -1166,6 +1193,7 @@ IFACE_CLUSTER = {
     'RetailPlayerRespawnHost': 'K05',          # PlayerTest::Respawn 0x3049e5 callees (OG-275)
     'RetailGSMenusHost': 'K42',                # GSInGameMenu / GSCarRepairMenu / GSFade callees (OG-285b)
     'RetailApplicationWorldRows': 'K42',       # the GS* menu callees' world rows (OG-288)
+    'RetailGSBlockingTutorialHost': 'K38',     # GSBlockingTutorial callees (OG-351; the K38 / K42 tutorial owner)
     'RetailRaycastHost': 'K21',                # canSeeLevelObject / CastRay owners (retail_raycast.h; AI sight)
     'RetailPlayerAttackWorld': 'K05',          # PlayerTest attack / snipe / photo / acquireTarget, Vehicle::shoot (OG-276)
     'RetailPlayerAttackSelf': 'K05',           # the PlayerTest view those rows run over (OG-276)
@@ -1279,7 +1307,7 @@ def build(port, functions, queue_path):
                 if 'empty' in e['kind']:
                     ent['documented'] = documented(port, ent['at'], e['body'])
                 follow = e['kind'] == 'real' or (e['kind'] == 'throw' and not re.search(r'\bthrow\b', e['body'] or ''))
-                if follow and not e['file'].startswith(APP_FILES):
+                if follow:
                     fw = follow_forward(P, clf, e)
                     if fw and fw[0] == 'iface':
                         ent['kind'], ent['via'], ent['via_iface'] = 'real', fw[1], fw[1][0]
@@ -1300,7 +1328,25 @@ def build(port, functions, queue_path):
 
 def status_of(x, b):
     """routed / documented-noop / partial / strict / noop / unbound (+ detail) from the production overrides."""
-    lib = [e for e in x['production'] if _file(e) not in APP_FILES and (_file(e), e['cls']) not in FALLBACK]
+    lib = status_entries(x, b)
+    if b != 'app':
+        return _status(lib, b)
+    # OG-359: an application-only implementation of the --retail-session application (APP_SESSION) is
+    # classified like a library one (`status_detail` names it).
+    if lib:
+        st, detail = _status(lib, app_backing(lib))
+        detail = detail or ('every production body throws' if st == 'strict' else 'implemented')
+        return st, detail + ' (application implementation: ' + ', '.join(
+            sorted({APP_SESSION[(_file(e), e['cls'])] + ' ' + e['at'] for e in lib})) + ')'
+    # Only CityRender-path bodies: still unbound (no RetailWorldSession binding); the detail says what that
+    # body would be, so the CityRender implementation is visible without counting as routed.
+    city = [e for e in x['production'] if _file(e) in APP_FILES]
+    st, _ = _status(city, app_backing(city))
+    return 'unbound', 'only the CityRender path implements it (' + ', '.join(
+        sorted({e['cls'] + ' ' + e['at'] for e in city})) + ': ' + st + ' there); no RetailWorldSession override'
+
+
+def _status(lib, b):
     if b == 'native':
         kinds = {k for e in lib for k in base_kind(e['kind']).split('/')}
         if kinds & {'real', 'recorded'} or (kinds != {'empty'} and any(e['cls'] == 'RetailSessionHost' for e in lib)):
@@ -1316,7 +1362,7 @@ def status_of(x, b):
         return 'partial', 'production body has a throwing branch'
     if b == 'throws':
         return 'strict', None
-    return 'unbound', {'none': 'no production override', 'app': 'only an application duplicate (vulkan.cpp / city_view.cpp)',
+    return 'unbound', {'none': 'no production override',
                        'hook': 'RetailMissionScriptHost std::function hook bound in vulkan.cpp',
                        'fallback': 'only a fallback adapter'}[b]
 
@@ -1330,9 +1376,13 @@ def all_addresses(text):
     return out
 
 
-def strict_stop(x):
-    """(address, message, where, all addresses) of the first throwing production body (followed one hop)."""
+def strict_stop(x, b):
+    """(address, message, where, all addresses) of the first throwing production body (followed one hop).
+    OG-359: application bodies are followed one hop now; an application duplicate that throws only through
+    that forward never names the stop of a method whose status the library bodies decide."""
     for e in x['production']:
+        if b != 'app' and _file(e) in APP_FILES and e.get('via'):
+            continue
         if 'throw' not in e['kind'] and 'mixed' not in e['kind']:
             continue
         body = (e.get('body2') or '') + ' ' + (e.get('body') or '')
@@ -1484,14 +1534,15 @@ def assemble(P, recs, port, queue_path):
             cluster=cid, cluster_rule=rule,
         )
         if st in ('strict', 'partial'):
-            a, msg, at, addrs = strict_stop(x)
+            a, msg, at, addrs = strict_stop(x, b)
             rec['strict_address'] = a
             rec['strict_addresses'] = addrs
             rec['strict_message'] = msg
             rec['strict_at'] = at
         if st == 'routed':
             rec['routed_to'] = sorted({e['cls'] + (' -> ' + ', '.join(e['via']) if e.get('via') else '')
-                                       for e in x['production'] if _file(e) not in APP_FILES})
+                                       for e in (status_entries(x, b) if b == 'app' else
+                                                 [e for e in x['production'] if _file(e) not in APP_FILES])})
         rec['consolidation_target'] = APP_DUP.get(x['interface'])
         out.append(rec)
 
@@ -1502,7 +1553,7 @@ def assemble(P, recs, port, queue_path):
         for r, x in zip(out, recs):
             if r['status'] != 'routed':
                 continue
-            lib = [e for e in x['production'] if _file(e) not in APP_FILES and (_file(e), e['cls']) not in FALLBACK]
+            lib = status_entries(x, r['backing'])
             if not lib or not all(e.get('via_iface') for e in lib):
                 continue
             tgts = [key.get(tuple(e['via_iface'].split('::'))) for e in lib]
@@ -1791,8 +1842,15 @@ def gen_sections(d, notes=None):
     w('  `//` lines directly above) saying why. Not in the gate, but listed in "Documented no-op host methods" so no')
     w('  no-op is hidden under `routed`.')
     w('* `noop`: the same, without a comment (a silent no-op; in the gate).')
-    w('* `unbound`: no production library override (`status_detail`: none / application duplicate only / script')
-    w('  hook / fallback adapter).')
+    w('* `unbound`: no production override that RetailWorldSession or the --retail-session application binds')
+    w('  (`status_detail`: none / only the CityRender path implements it / script hook / fallback adapter).')
+    w('* OG-359: a method with no library override but an override in a --retail-session application class')
+    w('  (backing `app`; the script\'s APP_SESSION table: vulkan.cpp ApplicationWorld::GSMenuRows) takes its status')
+    w('  from those bodies by the same rules (routed / partial / strict / documented-noop / noop; one-hop forwarding')
+    w('  included); `status_detail` ends with "(application implementation: <class> <file:line>)". An application')
+    w('  body that throws stays `strict`. A method only the CityRender path implements (its City* hosts in')
+    w('  vulkan.cpp, city_view.cpp, city_assets.cpp) stays `unbound`; its `status_detail` names that body and what it')
+    w('  would classify as there.')
     w('')
     w('Generator rules (OG-287; they supersede the counts and the role / backing rules quoted in "How the')
     w('inventory was computed", whose interface, implementation, phase and callee rules still apply):\n')
@@ -1809,7 +1867,8 @@ def gen_sections(d, notes=None):
     w('  `documented-noop` when a comment says why, else `noop`. The `RetailSessionHost` exception (a throwing')
     w('  branch there still counts as routed) does not apply to empty bodies.')
     w('* Backing `app` now means only vulkan.cpp / city_view.cpp / city_assets.cpp (menu_runtime*.cpp is the K42 /')
-    w('  K43 production owner); a library body that throws wins over an application duplicate (`throws`).')
+    w('  K43 production owner); a library body that throws wins over an application duplicate (`throws`), and')
+    w('  an application duplicate never changes the status of a method that has a library body.')
     w('* Role: the 71 OG-184 host interfaces stay hosts; another interface is a host unless library classes')
     w('  outside world_host_* / world_session* implement it natively (>= 75%, or every method native or partial).')
     w('* Cluster: OG-184 rules for the 71; otherwise the explicit table in the script, else the first `Kxx` in the')

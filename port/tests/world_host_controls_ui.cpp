@@ -168,6 +168,8 @@ struct CarObject final : RetailCharacterVehicle {
     RetailActorHeadingPoint getFront() override { throw std::logic_error("CarObject::getFront"); }
     RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("CarObject::absoluteTransformation"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("CarObject::leftDoor"); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { throw std::logic_error("CarObject::rightDoor"); }
+    RetailLevelObject *driver() override { throw std::logic_error("CarObject::driver"); }
 };
 // The K20 Vehicle LevelObject behind the seat.
 struct VehicleObject final : RetailLevelObject {
@@ -883,9 +885,13 @@ void strictRows() {
         require((p.flags() & 2u) == 0 && (p.movementState().movementFlags & 0x800u) != 0,
                 fmt("sniper '3': Character::hide clears +4 bit 2, hideMesh sets 0x800 (flags %x movement %x) ", p.flags(), p.movementState().movementFlags) + viaPart);
         const auto showPart = rejection([&] { r->part.debugKey(RetailControlHandlerKind::sniper, '4', true); });
-        const auto showDirect = rejection([&] { q.showMesh(); });
-        require(showDirect.empty() ? contains(showPart, "Character::show 0x2f4659") : showPart == showDirect,
-                "sniper '4': " + showPart);
+        const auto showDirect = rejection([&] {
+            q.showMesh();
+            q.show();
+        });
+        // OG-349: Character::show 0x2f4659 is RetailCharacter::show; on the Player it sets +4 bit 2 and returns.
+        require(showPart.empty() && showPart == showDirect && p.flags() == q.flags() && (p.flags() & 2u) != 0,
+                "sniper '4' as showMesh / show: " + showPart);
         require(p.movementState().movementFlags == q.movementState().movementFlags, "sniper '4' showMesh");
     }
     // The unported development branches name their address; other keys are not development keys.

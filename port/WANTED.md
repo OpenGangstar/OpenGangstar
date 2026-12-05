@@ -169,7 +169,7 @@ for all thirteen callees (OG-240). Its owners are dependencies
 | `meterSetWantedLevel`, `meterResetTimer`, `meterSetTimer` | K11: `RetailWorldHud::hud().wanted`, CHudManager +164 (`setWantedLevel` stores only values <= 5, `resetTimer` is +80 = 0, `meterSetTimer` is the +80 store) |
 | `inCinematic` | `RetailSessionHost::inCinematic` (ScriptManager::isInCinematic 0x33d04d over +0x10) |
 | `scriptTutorialsArmed` | `true`: ScriptManager::ScriptManager 0x33cfb9 stores +0x4e = 1 and nothing else writes it |
-| `showWantedTutorial` | `RetailWorldWantedTutorial::setTutorialIds(0x3080, 0x3081)`, then `pushBlockingTutorial` (MenuManager::setTutorialIds 0x2e3e8d, StateMachine::pushState<GSBlockingTutorial> 0x3391f1). Owner: K38 / K42, a dependency |
+| `showWantedTutorial` | `RetailWorldWantedTutorial::setTutorialIds(0x3080, 0x3081)`, then `pushBlockingTutorial` (MenuManager::setTutorialIds 0x2e3e8d, StateMachine::pushState<GSBlockingTutorial> 0x3391f1). Owner: K38 / K42, the session's `RetailWorldSessionTutorial`; OG-351 pushes the native GSBlockingTutorial (STATE_MACHINE.md) on the application StateMachine |
 | `playerContextWord` | `RetailWorldSessionBoundary::playerContext()` (PlayerTest::GetPlayer() +428; throws before step 9) |
 | `recordWantedLevel` / `recordBadgesEscaped` | K13: `RetailWorldAchievements::state().recordWantedLevel` (0x345989) / `recordBadgesEscaped` (0x345a59) |
 | `copCountMessage` | `printf` of the four .rodata formats (0x4329e0..0x432a28, `retailWantedCopCountFormats`), or the owners' `print` sink |

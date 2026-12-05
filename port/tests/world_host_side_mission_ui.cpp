@@ -317,11 +317,6 @@ struct Bindings final : RetailSpawnAiBindings {
     RetailAiNpc &npc(RetailLevelObject &) override { throw std::logic_error("K21 (not K40)"); }
     RetailAiVehicle &vehicle(RetailLevelObject &) override { throw std::logic_error("K21 (not K40)"); }
 };
-struct Characters final : RetailWorldAiCharacterCallees {
-    RetailNpcCombatContext combat(RetailNpc &) override { throw std::logic_error("K17 (not K40)"); }
-    void show(RetailNpc &) override { throw std::logic_error("K17 (not K40)"); }
-    void getOutOfVehicle(RetailNpc &, bool, bool) override { throw std::logic_error("K17 (not K40)"); }
-};
 
 // ---------------------------------------------------------------- a native LevelObject world
 struct NoLock final : RetailLevelObjectLock {
@@ -415,7 +410,6 @@ struct Rig {
     NpcVehicles npcVehicles;
     Physics physics;
     Bindings ai;
-    Characters characters;
     StrictNpcHost npcHost;
     StrictMissionHost missionHost;
     RetailWorldSideMissionWorldOwners worldOwners{[]() -> RetailGameObjectManager * { return nullptr; },
@@ -430,7 +424,6 @@ struct Rig {
                                                   npcVehicles,
                                                   physics,
                                                   ai,
-                                                  characters,
                                                   npcHost,
                                                   missionHost};
     // The StateMachine is destroyed before the host (its states' dtor calls the host).

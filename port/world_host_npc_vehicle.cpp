@@ -116,6 +116,9 @@ RetailSceneMatrix RetailWorldNpcVehicle::absoluteTransformation() {
 }
 
 RetailWorldNpcVehicle::Point RetailWorldNpcVehicle::leftDoorAbsolutePosition() { return doorAbsolutePosition(leftDoor()); }
+RetailWorldNpcVehicle::Point RetailWorldNpcVehicle::rightDoorAbsolutePosition() {
+    return doorAbsolutePosition(rightDoor());
+}
 
 bool RetailWorldNpcVehicle::isEnabled() { return vehicle().enabled(); } // LevelObject +4 & 1
 bool RetailWorldNpcVehicle::explosionFlag() { return vehicle().state().explosionFlag != 0; }

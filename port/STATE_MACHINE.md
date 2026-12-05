@@ -153,9 +153,41 @@ allocated or pushed and the stack is unchanged.
 | `GSCarRentalMenu` | 0x305d35 (new 4) | 0x2e12dd | 0x2e1329 / 0x2e12f5 / 0x2e12fd |
 
 The K27 host's `RetailWorldKindsMenus` (Shop::trigger, K42) is now the session's `ShopMenus`, which
-forwards to `RetailApplicationStates`; `RetailWorldSessionOwners::kindsMenus` is gone. Other unported
-states with a known constructor: GSBustedMenu 0x2e1030, GSSideMissionMenu 0x2e34b0,
-GSBlockingTutorial 0x2e0c6c, GSFade 0x2e1be0, GSFailure 0x2e233c.
+forwards to `RetailApplicationStates`; `RetailWorldSessionOwners::kindsMenus` is gone. Other states with
+a known constructor: GSBustedMenu 0x2e1030, GSSideMissionMenu 0x2e34b0, GSBlockingTutorial 0x2e0c6c,
+GSFade 0x2e1be0, GSFailure 0x2e233c (each now has a native state: OG-256, OG-281, OG-351, OG-285b).
+
+### OG-351: GSBlockingTutorial and the GSBustedMenu MenuManager calls
+
+`retail_gs_blocking_tutorial.h` ports GSBlockingTutorial (8 bytes: vtable 0x4a8ba0, +4 the MenuManager
+depth). `pushState<GSBlockingTutorial>` 0x3391f1 is `operator new(8)`, `GSBlockingTutorial()` 0x2e0c6d
+(+4 = 0), `_pushState`. Its methods:
+
+| Method | Original |
+| --- | --- |
+| `ctor` 0x2e0cf5 | TouchScreenBase::clear, ScriptManager::pause, CHudManager::lock, MenuManager::popAll(false), +4 = getDepth, hideTexts, push("BlockingTutorial", false) |
+| `update` 0x2e0c89 | `if (+4 >= getDepth()) StateMachine::getInstance()->popState()` (signed; `cmp r4, r0; blt`) |
+| `dtor` 0x2e0cd1 | MenuManager::showTexts, CHudManager::unlock, ScriptManager::resume |
+| `isKindOf` 0x2e0c5d | `kind == 2` |
+
+draw / draw2d / pause / resume / sleep / wakeup / isDrawable are the StateBase slots. Every callee is a
+`RetailGSBlockingTutorialHost` method. `tests/retail_gs_blocking_tutorial.cpp` compares the state with the
+original execution (`tests/retail_gs_blocking_tutorial_original.inc`, `port/build/reviews/OG-351/og351_oracle.py`:
+seven ctor / update cases, the constructor and every slot).
+
+In the world session, `RetailWorldSessionTutorial::pushBlockingTutorial` (the K32 wanted tutorial, the K27
+kinds host, K44, and the K33 / K38 opcode 112 row) pushes it on the application StateMachine over the
+session's `BlockingTutorialStateHost` (touch screen, bound application ScriptManager, the K11 HUD's
+lock / unlock, the application MenuManager; showTexts / hideTexts through the menu layer's
+`retailMenuShowTexts` / `retailMenuHideTexts` over MenuManager +0xbc). The owner records every live state
+(the original pushes one per call); `~RetailWorldSession` pops them with GSBustedMenu / GSFailure.
+
+The session's `BustedMenuStateHost` now routes GSBustedMenu's MenuManager calls to the application
+MenuManager's +0xbc MenuFX: hideTexts / showTexts (`retailMenuHideTexts` / `retailMenuShowTexts`),
+`setBribeDialog` (`retailGSBustedMenuSetBribeDialog`: getState("CopBribe") once, Menus::Dialog::SetMessage,
+Menus::ConfirmPayment::SetPrice) and `bribeConfirmed` (`retailGSBustedMenuBribeConfirmed`:
+getState("CopBribe") ->Menus::Confirm::Confirmed). The helpers are in `retail_gs_busted_menu.h`; the
+menu-layer calls are OG-285b's (menu_runtime_fx.h), not duplicated.
 
 ## World session use
 
@@ -204,7 +236,7 @@ vulkan.cpp (read only for OG-249) still drives its own local `StateMachine machi
    `MenuManager::update`; draw with `StateMachine::draw` / `draw2d` (Application::_Draw), skipping the
    draw on the frame whose update switched states (`update` returns true).
 5. Route the pause menu (K25) to `session.applicationStates().pushInGameMenu()` and the busted flow to
-   the same machine (`pushState<GSBustedMenu>`, unported) once those states exist.
+   the same machine (`pushState<GSBustedMenu>`: OG-256 state, OG-351 MenuManager calls).
 6. At shutdown destroy the session before the machine (the session pops its states, as
    `Application::Quit`), then the machine.
 7. Loading pause / resume: `GSLoading::LoadingPaused` 0x2e2bb4 deletes `m_background` and

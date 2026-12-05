@@ -1,5 +1,8 @@
 #include "retail_gs_busted_menu.h"
 
+#include "menu_runtime_fx.h"
+#include "retail_menu.h"
+
 #include <utility>
 
 namespace {
@@ -63,4 +66,20 @@ RetailGSBustedMenu &retailPushGSBustedMenu(StateMachine &machine, RetailGSBusted
         throw;
     }
     return *state;
+}
+
+namespace {
+// MenuManager +0xbc: the MenuFX state stack the "CopBribe" calls run on.
+RetailMenuFX &bribeMenuFX(const RetailMenuManager &manager) { return manager.renderFx().menuFXStack(); }
+} // namespace
+
+void retailGSBustedMenuSetBribeDialog(const RetailMenuManager &manager, std::int32_t message, std::int32_t price) {
+    auto &fx = bribeMenuFX(manager);
+    auto *bribe = retailMenuGetState(fx, bribeMenu); // 0x2e1000 (one lookup for both calls)
+    retailMenuDialogSetMessage(fx, bribe, message);  // 0x2e1008
+    retailMenuConfirmPaymentSetPrice(fx, price);     // 0x2e1010 (Menus::ConfirmPayment::SetPrice reads no state)
+}
+
+bool retailGSBustedMenuBribeConfirmed(const RetailMenuManager &manager) {
+    return retailMenuConfirmConfirmed(retailMenuGetState(bribeMenuFX(manager), bribeMenu));
 }

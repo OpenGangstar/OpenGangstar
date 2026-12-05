@@ -35,7 +35,6 @@ RetailWorldSideMissions::RetailWorldSideMissions(const RetailWorldSideMissionsOw
         ai.owners().dependencies.npcVehicles,
         session.vehiclePhysics(),
         ai,
-        ai.owners().dependencies.characters,
         o.npcHost,
         session.missionHost()};
     const RetailWorldSideMissionUiOwners ui{sessionBinding,

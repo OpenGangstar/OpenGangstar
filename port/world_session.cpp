@@ -9,6 +9,9 @@
 #include "world_host_npc.h"
 #include "world_host_side_mission_session.h"
 
+#include "menu_runtime_fx.h"
+
+#include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
@@ -351,10 +354,8 @@ RetailWorldAiDependencies RetailWorldSessionAiParts::dependencies() {
 RetailNpcCombatContext RetailWorldSessionAiParts::combat(RetailNpc &npc) {
     return session("NPC combat context").npcHost().combat(npc);
 }
-void RetailWorldSessionAiParts::show(RetailNpc &) {
-    throw std::logic_error("Character::show 0x2f4659 (K21 AI binding) has no native owner (Character.cpp's show is "
-                           "unported).");
-}
+// OG-349: Character::show 0x2f4659 is RetailCharacter::show (the NPC's own +4 / scene / +188 seat / GOM list).
+void RetailWorldSessionAiParts::show(RetailNpc &npc) { npc.show(); }
 void RetailWorldSessionAiParts::getOutOfVehicle(RetailNpc &npc, bool a, bool b) {
     session("Character::getOutOfVehicle 0x2f4ead").npcHost().getOutOfVehicle(npc, a, b);
 }
@@ -1080,29 +1081,39 @@ struct RetailWorldSession::BustedMenuStateHost final : RetailGSBustedMenuHost {
     void hideHud() override { s.worldHud->hide(); }
     void showHud() override { s.worldHud->show(); }
     std::int32_t menuDepth() override { return s.o.menu.getDepth(); } // MenuManager::getDepth 0x2e465d
-    void hideMenuTexts() override {
-        throw std::logic_error("unbound host: MenuManager::hideTexts 0x2e4185 (GSBustedMenu::ctor 0x2e0fb5) has no "
-                               "production owner.");
-    }
-    void showMenuTexts() override {
-        throw std::logic_error("unbound host: MenuManager::showTexts 0x2e4161 (GSBustedMenu::dtor 0x2e0f91) has no "
-                               "production owner.");
-    }
-    void setBribeDialog(std::int32_t, std::int32_t) override {
-        throw std::logic_error("unbound host: MenuManager::getState(\"CopBribe\") 0x2e4229, Menus::Dialog::SetMessage "
-                               "0x2e75dd and Menus::ConfirmPayment::SetPrice 0x2e8529 are unported.");
+    // OG-351: MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161 and the "CopBribe" calls (getState 0x2e4229,
+    // Menus::Dialog::SetMessage 0x2e75dd, Menus::ConfirmPayment::SetPrice 0x2e8529, Menus::Confirm::Confirmed
+    // 0x2e7385) on the application MenuManager's +0xbc MenuFX (the menu layer's helpers, menu_runtime_fx.h).
+    void hideMenuTexts() override { retailMenuHideTexts(s.o.menu); }
+    void showMenuTexts() override { retailMenuShowTexts(s.o.menu); }
+    void setBribeDialog(std::int32_t message, std::int32_t price) override {
+        retailGSBustedMenuSetBribeDialog(s.o.menu, message, price);
     }
     void pushMenu(const char *name, bool silent) override { s.o.menu.push(name, silent); } // MenuManager::push 0x2e64bd
-    bool bribeConfirmed() override {
-        throw std::logic_error("unbound host: MenuManager::getState(\"CopBribe\") 0x2e4229 ->Menus::Confirm::Confirmed "
-                               "0x2e7385 is unported.");
-    }
+    bool bribeConfirmed() override { return retailGSBustedMenuBribeConfirmed(s.o.menu); }
     std::int32_t keepWeaponsWhenBustedCost() override { return s.missionFlowSessionPart->keepWeaponsWhenBustedCost(); }
     void lockAllWeapons() override { s.missionFlowSessionPart->lockAllWeapons(); }
     void playSound(std::int32_t id) override { (void)s.soundPart->playBracketed(id, false); } // +0x8c bracket, playEx
     void subPlayerCash(std::int32_t amount) override { retailWorldPlayerSubCash(*s.missionFlowSessionPart, amount); }
     void clearPlayerContextArmor() override { s.missionFlowSessionPart->playerContextArmor() = 0; }
     void popApplicationState() override { s.o.stateMachine.popState(); }
+};
+
+// OG-351: the GSBlockingTutorial callees (retail_gs_blocking_tutorial.h) over the session's owners.
+struct RetailWorldSession::BlockingTutorialStateHost final : RetailGSBlockingTutorialHost {
+    RetailWorldSession &s;
+    explicit BlockingTutorialStateHost(RetailWorldSession &session) : s(session) {}
+    void clearTouchScreen() override { s.o.touchScreen.clear(); } // Application +0x2c TouchScreenBase::clear
+    void pauseScripts() override { s.scriptManager("ScriptManager::pause 0x33d105").pause(); }
+    void resumeScripts() override { s.scriptManager("ScriptManager::resume 0x33cffd").resume(); }
+    void lockHud() override { s.worldHud->lock(); }     // Application +0x4c CHudManager::lock 0x3235e5
+    void unlockHud() override { s.worldHud->unlock(); } // CHudManager::unlock 0x3235ed
+    void popAllMenus(bool silent) override { s.o.menu.popAll(silent); } // MenuManager::popAll 0x2e6461
+    std::int32_t menuDepth() override { return s.o.menu.getDepth(); }  // MenuManager::getDepth 0x2e465d
+    void hideMenuTexts() override { retailMenuHideTexts(s.o.menu); }    // MenuManager::hideTexts 0x2e4185
+    void showMenuTexts() override { retailMenuShowTexts(s.o.menu); }    // MenuManager::showTexts 0x2e4161
+    void pushMenu(const char *name, bool silent) override { s.o.menu.push(name, silent); } // MenuManager::push 0x2e64bd
+    void popApplicationState() override { s.o.stateMachine.popState(); } // StateMachine::getInstance ->popState
 };
 
 const RetailAnimObject *RetailWorldSession::failureAnimation() const {
@@ -1286,7 +1297,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     shopMenus = std::make_unique<ShopMenus>(appStates); // OG-249: K42 over the application StateMachine
     // OG-280b: MenuManager::setTutorialIds over the application MenuManager (K38 / K42) and the K30 Mission's K33
     // condition targets (resolved per call).
-    tutorialPart = std::make_unique<RetailWorldSessionTutorial>(o.menu);
+    // OG-351: pushState<GSBlockingTutorial> on the application StateMachine over the session's state host.
+    blockingTutorialStateHost = std::make_unique<BlockingTutorialStateHost>(*this);
+    tutorialPart = std::make_unique<RetailWorldSessionTutorial>(o.menu, o.stateMachine, *blockingTutorialStateHost);
     missionTargetsPart = std::make_unique<RetailWorldSessionMissionTargets>(*this);
     kindsSessionPart =
         std::make_unique<RetailWorldKindsSessionBinding>([this]() -> RetailWorldSession & { return *this; });
@@ -1592,11 +1605,14 @@ RetailWorldSession::~RetailWorldSession() {
     // is popped until neither of them is left (every state above them goes first, as in Quit). OG-266: a
     // GSBustedMenu / GSFailure of this session sits above GS3DStuff and is popped first, while every owner its
     // dtor reaches (HUD, ScriptManager binding, CControlManager, Player, MenuManager) is alive. GSBustedMenu::dtor
-    // reaches MenuManager::showTexts, which has no owner (its ctor already stopped at hideTexts): that teardown
-    // aborts loudly. OG-281: a GSSideMissionMenu the side-mission host pushed is popped with them (its dtor 0x2e33f1
-    // reaches MenuManager::showTexts, CHudManager::show and ScriptManager::resume).
+    // reaches MenuManager::showTexts on the application MenuManager's +0xbc MenuFX (OG-351; a MenuManager host
+    // without that MenuFX makes this teardown abort loudly). OG-281: a GSSideMissionMenu the side-mission host
+    // pushed is popped with them (its dtor 0x2e33f1 reaches MenuManager::showTexts, CHudManager::show and
+    // ScriptManager::resume). OG-351: so is every GSBlockingTutorial of the session's tutorial owner (its dtor
+    // 0x2e0cd1 reaches MenuManager::showTexts, CHudManager::unlock and ScriptManager::resume).
     try {
-        while (missionFlowStatesPart->bustedMenuState() || missionFlowStatesPart->failureState() ||
+        while (tutorialPart->blockingTutorialState() || missionFlowStatesPart->bustedMenuState() ||
+               missionFlowStatesPart->failureState() ||
                sideMissionsPart->menuLive() || gsLoading || gs3dStuff)
             o.stateMachine.popState();
     } catch (const std::exception &e) {
@@ -1660,10 +1676,23 @@ void RetailWorldSession::updateScripts(std::int32_t elapsed) {
 void RetailWorldSessionTutorial::setTutorialIds(std::int32_t first, std::int32_t second) {
     manager.setTutorialIds(first, second);
 }
+// StateMachine::getInstance 0x2d44c5 ->pushState<GSBlockingTutorial> 0x3391f1 (retailPushGSBlockingTutorial). The
+// record is set when the state is created, before _pushState, so a ctor exception (the state pushed and owned by
+// the machine) leaves it recorded; the state's destructor clears it (a refused push deletes the state).
 void RetailWorldSessionTutorial::pushBlockingTutorial() {
-    throw std::logic_error("StateMachine::pushState<GSBlockingTutorial> 0x3391f1: the GSBlockingTutorial state "
-                           "(GSBlockingTutorial::ctor 0x2e0cf5 / update 0x2e0c89 / dtor 0x2e0cd1) has no native "
-                           "owner.");
+    const auto record = live;
+    const auto self = std::make_shared<RetailGSBlockingTutorial *>(nullptr); // this push's state
+    (void)retailPushGSBlockingTutorial(
+        sm, stateHost,
+        [record, self] {
+            const auto it = std::find(record->begin(), record->end(), *self);
+            if (it != record->end())
+                record->erase(it);
+        },
+        [record, self](RetailGSBlockingTutorial &state) {
+            *self = &state;
+            record->push_back(&state);
+        });
 }
 
 std::optional<RetailMissionTargetState> RetailWorldSessionMissionTargets::target(std::string_view name) {

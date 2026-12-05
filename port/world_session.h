@@ -137,7 +137,7 @@
 //        host's +0x28 / +0x38 AnimObjects) and K37 RetailWorldScriptFlow (over RetailScriptFlowFacadeWorld,
 //        bindFlow); updateScripts binds it to the Script VM for each ScriptManager::update
 //   K33  RetailWorldSessionMissionTargets: the K30 Mission conditions' targets
-//   K38 / K42  RetailWorldSessionTutorial: MenuManager::setTutorialIds (pushState<GSBlockingTutorial> throws)
+//   K38 / K42  RetailWorldSessionTutorial: MenuManager::setTutorialIds and (OG-351) pushState<GSBlockingTutorial>
 // The facades whose other methods are unported (K15, K23, K27) forward the rows of these parts to the
 // accessors below. The facades, the unported dependencies of these parts (K04 Respawn) and the
 // application owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
@@ -151,6 +151,7 @@
 #include "retail_batch_grid.h"
 #include "retail_collada_animator.h"
 #include "retail_contacts.h"
+#include "retail_gs_blocking_tutorial.h"
 #include "retail_gs_busted_menu.h"
 #include "retail_gs_failure.h"
 #include "retail_height.h"
@@ -397,8 +398,8 @@ class RetailWorldSession;
 // row) and forwards to its part:
 //   characters (K17)      combat: RetailWorldNpcHost::combat (the NPC's RetailNpcCombatBinding);
 //                         getOutOfVehicle: RetailWorldNpcHost (its K20 seat part: Character::getOutOfVehicle
-//                         0x2f4ead has no native owner and throws); show: Character::show 0x2f4659 (no native
-//                         owner, throws)
+//                         0x2f4ead has no native owner and throws); show: Character::show 0x2f4659 is the
+//                         NPC's RetailCharacter::show (OG-349)
 //   npcVehicles / seats   the session's K20 RetailWorldNpcVehicles
 //   playerHost (K04)      the session's step-9 RetailWorldPlayerHost
 //   vehicleAttributes     the session's K45 RetailWorldVehicleAttributes
@@ -436,18 +437,32 @@ class RetailWorldSessionAiParts final : public RetailWorldAiCharacterCallees,
 // the K33 facade's world rows and the K38 script UI part, over the application's MenuManager:
 //   setTutorialIds        MenuManager::setTutorialIds 0x2e3e8d: +0x48 = first, +0x4c = second
 //                         (RetailMenuManager::setTutorialIds)
-//   pushBlockingTutorial  StateMachine::getInstance 0x2d44c5 ->pushState<GSBlockingTutorial> 0x3391f1: the
-//                         GSBlockingTutorial state (ctor 0x2e0cf5: TouchScreenBase::clear, ScriptManager::pause,
-//                         CHudManager::lock, MenuManager popAll / getDepth / hideTexts / push; update 0x2e0c89;
-//                         dtor 0x2e0cd1) is unported: throws, naming it
+//   pushBlockingTutorial  StateMachine::getInstance 0x2d44c5 ->pushState<GSBlockingTutorial> 0x3391f1
+//                         (OG-351 retailPushGSBlockingTutorial, retail_gs_blocking_tutorial.h) on the application
+//                         StateMachine over the GSBlockingTutorial host: ctor 0x2e0cf5 (TouchScreenBase::clear,
+//                         ScriptManager::pause, CHudManager::lock, MenuManager popAll / getDepth / hideTexts /
+//                         push("BlockingTutorial")), update 0x2e0c89 (popState once the menu is dismissed), dtor
+//                         0x2e0cd1 (showTexts, CHudManager::unlock, ScriptManager::resume)
+// It records the live GSBlockingTutorial states (set when a state is created, before _pushState; cleared by its
+// destructor): the session pops the application StateMachine until none is left. The original pushes another
+// state for each call (the host holds no per-state object), so several may be live.
 class RetailWorldSessionTutorial final : public RetailWorldWantedTutorial {
   public:
-    explicit RetailWorldSessionTutorial(RetailMenuManager &menu) : manager(menu) {}
+    RetailWorldSessionTutorial(RetailMenuManager &menu, StateMachine &machine, RetailGSBlockingTutorialHost &host)
+        : manager(menu), sm(machine), stateHost(host) {}
     void setTutorialIds(std::int32_t first, std::int32_t second) override;
     void pushBlockingTutorial() override;
 
+    // The topmost live GSBlockingTutorial of this owner (or NULL) and their count.
+    RetailGSBlockingTutorial *blockingTutorialState() const { return live->empty() ? nullptr : live->back(); }
+    std::size_t blockingTutorialCount() const { return live->size(); }
+
   private:
     RetailMenuManager &manager;
+    StateMachine &sm;
+    RetailGSBlockingTutorialHost &stateHost;
+    std::shared_ptr<std::vector<RetailGSBlockingTutorial *>> live =
+        std::make_shared<std::vector<RetailGSBlockingTutorial *>>();
 };
 
 // OG-280b (K33): the K30 Mission's condition targets (RetailMissionConditionSlots::Frame::findTarget) over this
@@ -718,6 +733,8 @@ class RetailWorldSession {
     RetailWorldMissionFlowStateMachine &missionFlowStates() { return *missionFlowStatesPart; }
     RetailGSFailure *failureState() const { return missionFlowStatesPart->failureState(); }
     RetailGSBustedMenu *bustedMenuState() const { return missionFlowStatesPart->bustedMenuState(); }
+    // OG-351: the topmost live GSBlockingTutorial the session's tutorial owner pushed (or NULL).
+    RetailGSBlockingTutorial *blockingTutorialState() const { return tutorialPart->blockingTutorialState(); }
     // The application ScriptManager rows of the two hosts (ScriptManager::pause / resume / getFailureCause,
     // respawnFromBustedOrDie, getCinematicsHudSprite): the ScriptManager (RetailScriptManager with the K29
     // and K31 hosts) is the application's, not composed by the session (OG-259 follow-up), so the
@@ -741,6 +758,7 @@ class RetailWorldSession {
     struct NpcScriptPart;
     struct FailureStateHost;
     struct BustedMenuStateHost;
+    struct BlockingTutorialStateHost;
     void bindManagerOwners();
     RetailWorldScriptManagerInstance &scriptManager(const char *callee);
 
@@ -750,6 +768,9 @@ class RetailWorldSession {
     std::unique_ptr<ShopMenus> shopMenus;
     // OG-280b: the tutorial owner (borrows the application MenuManager) and the K33 Mission targets (resolve the
     // session per call); released after every part that borrows them (K27, K44, K30, K32, the K33 facade).
+    // OG-351: the GSBlockingTutorial callees over the session's owners (resolved per call); the destructor pops
+    // every live GSBlockingTutorial before the members go.
+    std::unique_ptr<BlockingTutorialStateHost> blockingTutorialStateHost;
     std::unique_ptr<RetailWorldSessionTutorial> tutorialPart;
     std::unique_ptr<RetailWorldSessionMissionTargets> missionTargetsPart;
     // ---- scene graph, pools, tables (WORLD_LOAD.md "Ownership" 1)

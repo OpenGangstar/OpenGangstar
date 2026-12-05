@@ -63,7 +63,7 @@
 //   removeAi / addAi   AIManager::getInstance()->removeAI(NPC*) 0x3407e5 / addAI(NPC*, state) 0x340455:
 //                      the K21 RetailAiManager over the NPC's AI view (RetailSpawnAiBindings)
 //   turnToward         Character::turnToward 0x2f3e99: RetailCharacter::turnToward
-//   show               Character::show 0x2f4659: the K17 RetailWorldAiCharacterCallees::show
+//   show               Character::show 0x2f4659: RetailCharacter::show (OG-349)
 //   hide               Character::hide 0x2f31bd: RetailCharacter::hide
 //   resetCollisions    Character::resetCollisions 0x2f3091: RetailCharacter::resetCollisions
 //   removeCollisions   Character::removeCollisions 0x2f2b69: RetailCharacter::removeCollisions
@@ -90,7 +90,6 @@ class RetailSpawnAiBindings;
 class RetailSpawnPhysicCallees;
 class RetailSpawnSeatVehicles;
 class RetailVehicle;
-class RetailWorldAiCharacterCallees;
 class RetailWorldAiSeats;
 struct RetailLevelObjectTables;
 
@@ -129,7 +128,6 @@ struct RetailWorldSideMissionWorldOwners {
     RetailWorldAiSeats &npcVehicles;                   // K20: a Vehicle as NPC::goToVehicle's RetailNpcVehicle
     RetailSpawnPhysicCallees &physics;                 // K09: PhysicAttributes::Init / GetHeight
     RetailSpawnAiBindings &ai;                         // K21: AIManager::getInstance and the NPC AI views
-    RetailWorldAiCharacterCallees &characters;         // K17: Character::show 0x2f4659
     RetailNpcHost &npcHost;                            // K17: Character::getOutOfVehicle 0x2f4ead
     RetailMissionHost &mission;                        // K30: PlayerTest::addCash 0x301389
 };

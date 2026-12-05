@@ -207,6 +207,8 @@ struct Seat final : RetailCharacterVehicle {
     RetailActorHeadingPoint getFront() override { throw std::logic_error("not reached"); }
     RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("not reached"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("not reached"); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { throw std::logic_error("not reached"); }
+    RetailLevelObject *driver() override { throw std::logic_error("not reached"); }
 };
 struct Seats final : RetailSpawnSeatVehicles {
     RetailVehicle *answer = nullptr;

@@ -353,6 +353,43 @@ void RetailCharacter::hide() {
     world().gom.add(*this, 2);
 }
 
+// ---------------------------------------------------------------- Character::show 0x2f4659 (OG-349)
+void RetailCharacter::show() {
+    setFlags(flags() | std::uint32_t(2)); // 0x2f4666..0x2f4670 +4 |= 2
+    if (sceneNode()) {                    // 0x2f4678: sceneNode (+16) vt+0x50 setVisible(true), then shadow (+176)
+        sceneNode()->root().setVisible(true);
+        requireShadow().setVisible(true);
+    }
+    if (isPlayer()) // 0x2f4692 Character::isPlayer 0x2f1999: the Player returns here
+        return;
+    // 0x2f469c: Character +188 read directly (not vt+0xbc getVehicle); NULL skips the seat placement.
+    if (auto seat = vehicleFieldValue()) {
+        setPosition(seat->getPosition()); // this vt+0x40 SetPosition(vehicle vt+0x30 GetPosition)
+        // Vehicle sceneNode (+16) vt+0x38 copied (GOT +0x2974, EM4CONST_COPY), then GOT +0x33c8 / +0x4130
+        // (0, 0, 0x3fc90fdb) / +0x4964: the initInVehicle / positionInVehicle seat rotation.
+        const auto seatRotation = retailCharacterSeatRotation(seat->absoluteTransformation());
+        if (!sceneNode()) // 0x2f4714 `ldr r0, [r7, #0x10]` vt+0xac with no NULL test
+            throw std::runtime_error("Character::show 0x2f4659 requires its scene in a vehicle (original NULL deref).");
+        sceneNode()->root().setRotation(seatRotation); // sceneNode vt+0xac
+        const bool low = seat->isLowVehicle();          // 0x2f4722 Vehicle::isLowVehicle 0x308ef1: 111 / 11, else 118 / 21
+        // 0x2f473c: Vehicle +696 == this selects the left door (+316, 0x2f4812), otherwise the right door (+320)
+        // with GetRight negated (`adds rN, rN, #0x80000000`). Then door vt+0xb8, GetRight vt+0x38, GetFront vt+0x3c.
+        const bool driving = seat->driver() == static_cast<RetailLevelObject *>(this);
+        const auto door = driving ? seat->leftDoorAbsolutePosition() : seat->rightDoorAbsolutePosition();
+        const auto right = seat->getRight();
+        const auto front = seat->getFront();
+        const auto point = retailCharacterSeatPosition(driving, low, door, right, front); // x and y only
+        auto *body = requirePhysics().actor().body(); // collisionBody (+180), no NULL test
+        if (!body)
+            throw std::runtime_error("Character::show 0x2f4659 requires its collision body in a vehicle (original "
+                                     "NULL deref).");
+        body->SetXForm(b2Vec2(point[0] / 100.f, point[1] / 100.f), 0.f); // 0x2f47dc b2Body::SetXForm, no refilter
+    }
+    // 0x2f47e0: objectList (+32) vt+0xc Remove(this), then GameObjectManager::s_gom->Add(this, 0) 0x31502d.
+    world().gom.remove(*this);
+    world().gom.add(*this, 0);
+}
+
 // ---------------------------------------------------------------- Update 0x2f405d
 void RetailCharacter::update(std::int32_t elapsed) {
     RetailLevelObject::update(elapsed);

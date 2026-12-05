@@ -9673,20 +9673,20 @@
     {
       "id": "OG-347",
       "title": "Lock::render 0x2fd291 native owner (retail_lock, GS3DStuff draw renderLock)",
-      "status": "IMPLEMENTED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailLock::render 0x2fd291, oracle 68 rows, retail_lock_assets; renderLock routed. f2iz modelled with libgcc semantics. Switch-on smoke on 03a9070 had no stop (pre-OG-288 base)."
+      "status": "VERIFIED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailLock::render 0x2fd291, oracle 68 rows, retail_lock_assets; renderLock routed. f2iz modelled with libgcc semantics. Switch-on smoke on 03a9070 had no stop (pre-OG-288 base). Review ACCEPT-WITH-FIXES: RetailWorldNpcCombat::objectHealth now calls retailLevelObjectHealth (dup removed); f2iz positive-saturation row added (69 rows). Final OG-347-final.patch + shared-final.patch. Minor: f2iz helper copied in ~5 files (consolidation follow-up). Land after BATCH42."
     },
     {
       "id": "OG-348",
       "title": "Item pickup callees: Item::isUsable 0x2fc495, add 0x2fca3d, addWeapon 0x2fc941, playPickupSound 0x2fcef9 (K27); routing after OG-339",
-      "status": "IMPLEMENTED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailItem isUsable/add/addWeapon/addAmmo 0x2fc909/playPickupSound; RetailItemPickupHost (24 methods) on RetailWorldKindsHost; oracle 3642 rows. routing.patch (world_host_gs3d ItemPickup) after OG-339, unbuilt."
+      "status": "VERIFIED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailItem isUsable/add/addWeapon/addAmmo 0x2fc909/playPickupSound; RetailItemPickupHost (24 methods) on RetailWorldKindsHost; oracle 3642 rows. routing.patch (world_host_gs3d ItemPickup) after OG-339, unbuilt. Review ACCEPT; final OG-348-final.patch on da3b9d9 (== submitted). routing.patch checked clean vs OG-339.patch; build at OG-339 integration. Minor: context word starts -1 (pickup before first context switch throws)."
     },
     {
       "id": "OG-349",
       "title": "Character::show 0x2f4659 (K17, RetailVehicleDriverCallees::show); gs3d routing after OG-339",
-      "status": "VERIFIED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailCharacter::show 0x2f4659, oracle 211 cases; RetailCharacterVehicle gains rightDoorAbsolutePosition (vt+0xb8) and driver() (+696); K17 gate row routed (gate 23->22); sniper key 4 0x32f296 routed. routing.patch (world_host_gs3d) after OG-339. Coordinate with OG-350 (same two members). Review ACCEPT-WITH-FIXES (stale comment world_session.h:398, dead fwd decl world_host_side_mission.h:93). Final OG-349-final.patch + shared-final.patch on da3b9d9; routing.patch unchanged (after OG-339). Land after BATCH41/42."
+      "status": "DONE",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailCharacter::show 0x2f4659, oracle 211 cases; RetailCharacterVehicle gains rightDoorAbsolutePosition (vt+0xb8) and driver() (+696); K17 gate row routed (gate 23->22); sniper key 4 0x32f296 routed. routing.patch (world_host_gs3d) after OG-339. Coordinate with OG-350 (same two members). Review ACCEPT-WITH-FIXES (stale comment world_session.h:398, dead fwd decl world_host_side_mission.h:93). Final OG-349-final.patch + shared-final.patch on da3b9d9; routing.patch unchanged (after OG-339). Land after BATCH41/42. Landed BATCH42."
     },
     {
       "id": "OG-350",
@@ -9697,14 +9697,14 @@
     {
       "id": "OG-351",
       "title": "Busted menu CopBribe rows (K31) + GSBlockingTutorial 0x2e0cf5/0x2e0c89/0x2e0cd1, pushState 0x3391f1 (K38)",
-      "status": "VERIFIED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): busted rows routed to menu_runtime_fx helpers; GSBlockingTutorial ported (pushState 0x3391f1, vtable 0x4a8ba0); RetailWorldSessionTutorial really pushes. gate 23->18. Assets test busted/K38 now stop at MenuManager::hideTexts 0x2e4185 (rig has no MenuFX). Review ACCEPT (rebased da3b9d9; only host_inventory.py mapping conflict). 0x2e0c6d = C++ ctor, 0x2e0cf5 = enter hook vt+8. N1 follow-up: assets rig could supply synthetic RetailMenuFX. Land after BATCH41."
+      "status": "DONE",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): busted rows routed to menu_runtime_fx helpers; GSBlockingTutorial ported (pushState 0x3391f1, vtable 0x4a8ba0); RetailWorldSessionTutorial really pushes. gate 23->18. Assets test busted/K38 now stop at MenuManager::hideTexts 0x2e4185 (rig has no MenuFX). Review ACCEPT (rebased da3b9d9; only host_inventory.py mapping conflict). 0x2e0c6d = C++ ctor, 0x2e0cf5 = enter hook vt+8. N1 follow-up: assets rig could supply synthetic RetailMenuFX. Land after BATCH41. Landed BATCH42."
     },
     {
       "id": "OG-352",
       "title": "MeshCollision 0x318eed/0x318f01/0x319119 + LevelObject::CastRay detailed path",
-      "status": "IMPLEMENTED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): MeshCollision 0x318eed/0x318f01/0x319119 + CMatrix4::getInverse 0x1c8fcd; CastRay detailed path via castRayDetailedMesh; oracle 194 rows bit-exact."
+      "status": "VERIFIED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): MeshCollision 0x318eed/0x318f01/0x319119 + CMatrix4::getInverse 0x1c8fcd; CastRay detailed path via castRayDetailedMesh; oracle 194 rows bit-exact. Review ACCEPT-WITH-FIXES: oracle boundary rows added (61/115/48), 4 surviving mutants now caught; production unchanged. Final OG-352-final.patch on da3b9d9. Nit: retail_particles.cpp:208 inline transformVect."
     },
     {
       "id": "OG-353",
@@ -9715,8 +9715,8 @@
     {
       "id": "OG-354",
       "title": "ScriptManager::draw 0x33fe71, tearDown 0x33fda9, getAvailableMissionScripts 0x33fc01 (after OG-288 _Draw)",
-      "status": "IMPLEMENTED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 4600103+OG-288-final): ScriptManager::draw 0x33fe71 ported (oracle 115 rows); getAvailableMissionScripts 0x33fc01; tearDown 0x33fda9 documented mapping. Fade/Mission rects/Cash::draw2d/tinted paints still throw. Patches OG-354.patch + vulkan.patch."
+      "status": "VERIFIED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 4600103+OG-288-final): ScriptManager::draw 0x33fe71 ported (oracle 115 rows); getAvailableMissionScripts 0x33fc01; tearDown 0x33fda9 documented mapping. Fade/Mission rects/Cash::draw2d/tinted paints still throw. Patches OG-354.patch + vulkan.patch. Review ACCEPT-WITH-FIXES (CMakeLists final newline; header names callers Menus::ServiceMissions::GotFocus 0x2e8fe9 / Notify 0x2eba4e). Final OG-354-final.patch on da3b9d9. Follow-up: production RetailWorldScriptManagerDraw untested (Revive gate, Mission routing, -999 fallback, clip refusal)."
     },
     {
       "id": "OG-355",
@@ -9733,8 +9733,8 @@
     {
       "id": "OG-357",
       "title": "Smoke harness: script-28 parked-car placements (vulkan.cpp ~11230/11246/11248 direct player->position writes) via placeSmokePlayer; rerun cp matrix",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-346 review N4 after OG-332 landed. Harness-only. Needs make_checkpoint matrix rerun. Dispatched on da3b9d9."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-346 review N4 after OG-332 landed. Harness-only. Needs make_checkpoint matrix rerun. Dispatched on da3b9d9. Worker done (vs da3b9d9): 3 script-28 placements via placeSmokePlayer (seated guard throws); cp matrix rc 0 before/after. Note worker ctest 180/180 (custom WCH_SOURCE config) - review must run full 255."
     },
     {
       "id": "OG-358",
@@ -9745,8 +9745,8 @@
     {
       "id": "OG-359",
       "title": "host_inventory.py: classify vulkan.cpp-implemented interface rows (RetailApplicationWorldRows 18 rows, RetailStageExplodeHost) instead of reporting them unbound",
-      "status": "VERIFIED",
-      "notes": "After BATCH39 inventory reads unbound 23 / strict 33 (was 5 / 53); gate unchanged 23. Records must separate implemented vs unbound accurately. Dispatched on da3b9d9. Worker done (vs da3b9d9): app-backed rows classified by body (status_entries/app_backing); unbound 23->0 (19 routed, 4 partial), gate 23 unchanged. Review must check CityRender-only implementations (K08 explode host) are not hiding missing session bindings (OG-356). Review ACCEPT-WITH-FIXES: APP_SESSION table (only ApplicationWorld GSMenuRows gives app-only rows a status); CityRender-only K08 rows stay unbound (OG-356); strict_stop citation regression fixed; final unbound 23->5. Final port/build/reviews/OG-359/review/OG-359-final.patch. Add ApplicationWorld classes to APP_SESSION as OG-289/290 land."
+      "status": "DONE",
+      "notes": "After BATCH39 inventory reads unbound 23 / strict 33 (was 5 / 53); gate unchanged 23. Records must separate implemented vs unbound accurately. Dispatched on da3b9d9. Worker done (vs da3b9d9): app-backed rows classified by body (status_entries/app_backing); unbound 23->0 (19 routed, 4 partial), gate 23 unchanged. Review must check CityRender-only implementations (K08 explode host) are not hiding missing session bindings (OG-356). Review ACCEPT-WITH-FIXES: APP_SESSION table (only ApplicationWorld GSMenuRows gives app-only rows a status); CityRender-only K08 rows stay unbound (OG-356); strict_stop citation regression fixed; final unbound 23->5. Final port/build/reviews/OG-359/review/OG-359-final.patch. Add ApplicationWorld classes to APP_SESSION as OG-289/290 land. Landed BATCH42."
     },
     {
       "id": "OG-360",
@@ -9769,8 +9769,20 @@
     {
       "id": "OG-363",
       "title": "LevelObject::isVisibleOnScreen scene-node path: CameraManager::getCamera 0x331dd5 getViewFrustum (vt+0x150) session owner; Player/Vehicle getSceneNode (vt+0x5c)",
+      "status": "IN_PROGRESS",
+      "notes": "From OG-350. Dispatched on 4f9c526 (+OG-350 patch for isVisibleOnScreen routing)."
+    },
+    {
+      "id": "OG-364",
+      "title": "Consolidate libgcc __aeabi_f2iz model (saturating, NaN->0) copied in ~5 port sources into one shared helper",
       "status": "AVAILABLE",
-      "notes": "From OG-350."
+      "notes": "From OG-347 review."
+    },
+    {
+      "id": "OG-365",
+      "title": "Tests for production RetailWorldScriptManagerDraw (retail_script_manager_draw.cpp:100-284): Revive state gate, Mission routing, -999 fade fallback, setFadeIntensity, clip refusal",
+      "status": "AVAILABLE",
+      "notes": "From OG-354 review."
     }
   ],
   "orchestrator_resources": [

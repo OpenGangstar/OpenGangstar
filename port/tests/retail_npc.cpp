@@ -6279,6 +6279,8 @@ struct TestVehicle final : RetailNpcVehicle {
     Point getFront() override { return {0, 1, 0}; }
     RetailSceneMatrix absoluteTransformation() override { return {}; }
     Point leftDoorAbsolutePosition() override { return cfg.vec(label + "LeftDoor"); }
+    Point rightDoorAbsolutePosition() override { return cfg.vec(label + "RightDoor"); }
+    RetailLevelObject *driver() override { throw std::logic_error("TestVehicle::driver (Vehicle +696) is not reached"); }
     bool isEnabled() override { return (cfg.num(label + "Flags4", 1) & 1) != 0; }
     bool explosionFlag() override { return cfg.num(label + "Expl") != 0; }
     bool explosionFinished() override { return cfg.num(label + "Fin") != 0; }

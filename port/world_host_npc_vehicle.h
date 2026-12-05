@@ -93,6 +93,7 @@ class RetailWorldNpcVehicle final : public RetailNpcVehicle, public RetailCombat
     Point getFront() override;                                        // vt+0x3c LevelObject::GetFront 0x31782d
     RetailSceneMatrix absoluteTransformation() override;              // sceneNode (+16) vt+0x38
     Point leftDoorAbsolutePosition() override;                        // leftDoor (+316) vt+0xb8
+    Point rightDoorAbsolutePosition() override;                       // rightDoor (+320) vt+0xb8 (OG-349)
     // RetailNpcVehicle.
     bool isEnabled() override;                                        // LevelObject::isEnabled 0x31683d
     bool explosionFlag() override;                                    // +421
@@ -109,7 +110,8 @@ class RetailWorldNpcVehicle final : public RetailNpcVehicle, public RetailCombat
     // RetailCombatSeatVehicle (seatedAnimation is the shared override above).
     bool immobilized() override;                                      // +1006
     void mobilize() override;                                         // Vehicle::mobilize 0x30a3e5
-    RetailCombatObject driver() override;                             // getDriver (+696)
+    // getDriver (+696); also RetailCharacterVehicle::driver (Character::show 0x2f4659, OG-349).
+    RetailCombatObject driver() override;
     bool named() override;                                            // LevelObject +28 != NULL
     void setFlags4Bit80() override;                                   // LevelObject +4 |= 0x80
     void setAiTarget(RetailCombatObject) override;                    // +140

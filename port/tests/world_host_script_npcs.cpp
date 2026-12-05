@@ -180,6 +180,8 @@ struct Seat final : RetailNpcVehicle {
     RetailActorHeadingPoint getFront() override { no("getFront"); }
     RetailSceneMatrix absoluteTransformation() override { no("absoluteTransformation"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { no("leftDoorAbsolutePosition"); }
+    RetailActorHeadingPoint rightDoorAbsolutePosition() override { no("rightDoorAbsolutePosition"); }
+    RetailLevelObject *driver() override { no("driver"); }
     bool isEnabled() override { no("isEnabled"); }
     bool explosionFlag() override { no("explosionFlag"); }
     bool explosionFinished() override { no("explosionFinished"); }
