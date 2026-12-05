@@ -677,6 +677,12 @@ struct CityRender {
     std::optional<RetailScriptExecution> script36PickupScript;
     double script36PickupMs = 0;
     std::optional<RetailScriptExecution> script20RetreatScript;
+    // OG-293: LevelObject +0x14 (the highlight node; showHighlight 0x316d09 icon 0 shows it, -1 hides it)
+    // and +4 bit 0x20 (ScriptManager::displayOnMinimap 0x33e975) of the playback objects a WaitEscape
+    // program (scripts 20, 25, 26, 29) marked. An object without an entry has the state its kill tag
+    // gave it (NPC::tagForKill 0x2fd661 shows both). Kept only while one of those programs runs.
+    struct EscapeMarks { bool highlight = false, minimap = false; };
+    std::map<std::string, EscapeMarks, std::less<>> escapeMarks;
     std::optional<RetailScriptExecution> missionCarDriveScript;
     std::optional<double> missionCarDriveMarker, script19ReturnMarker;
     bool missionCarDriveObjectiveActive = false, script19FightObjectiveActive = false;
@@ -4316,6 +4322,121 @@ void teleportCityPlayer(CityRender& city, const CityCinematicPlacement& cue, boo
     host.initPhysicAttributes(destination.material, destination.triangle, host.position());
 }
 
+// OG-293: the LevelObjects WaitEscape (101, Script::executeCommand 0x33a0a2) reads and marks, as the
+// production playback holds them (it has no RetailLevelObject for them):
+// - a fight opponent (CityFightOpponent): enabled until Disable, on foot (no opponent is seated), dead at
+//   zero health (Character::isDead 0x2f1f1d reads the +0xec death bits 0x4000 / 0x2000, which the playback
+//   does not hold; zero health is the same proxy every WaitKilled site's actorKilled uses);
+// - the Cooper's driver while the staged Cooper is occupied: script 26 VehicleChasePlayer (37, consumed by
+//   the Cooper hand-off) ran Character::initInVehicle 0x2f48b1, which sets Character +0xec bit 0x400 and
+//   the vehicle;
+// - the Cooper: Vehicle::isDead 0x307b71 is health <= 0, and its health is Vehicle::Load's word 128
+//   (actor.vehicleHealth): no production path damages the staged Cooper (its pose has damage disabled);
+// - a level Marker (record type 10): +4 as LevelObject::Load stored it; no native path enables or
+//   disables a Marker.
+// The highlight node and minimap bit are CityRender::escapeMarks. Any other object is not held (nullopt),
+// so the adapter's call stays unbound.
+static void bindCityEscapeObjects(CityRender& city, RetailTravelHooks& travel)
+{
+    if (!city.script20RetreatScript && !city.postLcFightScript && !city.locoCooperScript &&
+        !city.postBasketballEscapeScript) {
+        // Not an original clear point: the original keeps +0x14 / +4 bit 0x20 on the LevelObject. Both
+        // ways a WaitEscape program leaves an object (the release at 0x33c1ca and Script::rewind's
+        // showHighlight(-1) / displayOnMinimap(false)) leave it hidden, which is the fallback below for
+        // every held object except a live, enabled opponent still tagged for kill (NPC::tagForKill
+        // 0x2fd661 shows both). Dropping a hidden entry of such an opponent would re-show it, so that
+        // stays unbound instead.
+        for (const auto& [name, mark] : city.escapeMarks) {
+            const auto found = city.playback.locoOpponents.find(name);
+            if (found == city.playback.locoOpponents.end()) continue;
+            const auto& opponent = found->second;
+            if (!opponent.taggedForKill || opponent.disabled || opponent.disablePending || opponent.health <= 0 ||
+                (mark.highlight && mark.minimap))
+                continue;
+            throw RetailScriptError("unbound host: LevelObject +0x14 / +4 bit 0x20 of the tagged " + name +
+                                    " after its WaitEscape program (NPC::tagForKill 0x2fd661 state)");
+        }
+        city.escapeMarks.clear();
+    }
+    const auto marks = [&city](std::string_view name, bool tagged) {
+        const auto found = city.escapeMarks.find(name);
+        return found != city.escapeMarks.end() ? found->second : CityRender::EscapeMarks{tagged, tagged};
+    };
+    const auto cooper = [&city]() -> std::string_view {
+        return city.locoCooper && city.cooperActor ? std::string_view(city.opening.actors.at(*city.cooperActor).name)
+                                                   : std::string_view{};
+    };
+    const auto driver = [&city]() -> std::string_view {
+        if (!city.locoCooper || !city.locoCooper->occupied || !city.opening.payphone ||
+            !city.opening.payphone->postFight.nextCheckpoint)
+            return {};
+        const auto& placement = city.opening.payphone->postFight.nextCheckpoint->cooperDriverPlacement;
+        return placement ? std::string_view(placement->actor) : std::string_view{};
+    };
+    // A held object, and whether it is known to have the scene node showHighlight(icon >= 0) attaches to.
+    struct Held { RetailPlaybackObject state; bool sceneNode; bool tagged; };
+    const auto held = [&city, marks, cooper, driver](std::string_view name) -> std::optional<Held> {
+        if (!name.empty() && name == driver()) {
+            RetailPlaybackObject object;
+            object.enabled = true;
+            object.inVehicle = true;
+            object.vehicle = std::string(cooper());
+            object.highlightVisible = marks(name, false).highlight;
+            return Held{std::move(object), true, false};
+        }
+        if (!name.empty() && name == cooper()) {
+            if (city.locoCooper->damageEnabled)
+                throw RetailScriptError("unbound host: Vehicle +health of the damageable " + std::string(name));
+            const auto& health = city.opening.actors.at(*city.cooperActor).vehicleHealth;
+            if (!health) throw RetailScriptError("unbound host: Vehicle::Load health of " + std::string(name));
+            RetailPlaybackObject object;
+            object.enabled = true;
+            object.dead = *health <= 0;
+            object.highlightVisible = marks(name, false).highlight;
+            return Held{std::move(object), true, false};
+        }
+        if (const auto found = city.playback.locoOpponents.find(name); found != city.playback.locoOpponents.end()) {
+            const auto& opponent = found->second;
+            RetailPlaybackObject object;
+            object.enabled = !opponent.disabled;
+            object.inVehicle = false;
+            object.dead = opponent.health == 0;
+            object.highlightVisible = object.enabled && marks(name, opponent.taggedForKill).highlight;
+            // A disabled one keeps its scene node only without a node pool (LevelObject::disable 0x316e81).
+            const bool sceneNode = object.enabled;
+            return Held{std::move(object), sceneNode, opponent.taggedForKill};
+        }
+        if (const auto* record = city.scriptObjects ? city.scriptObjects->find(name) : nullptr; record && record->tag == 10) {
+            RetailPlaybackObject object;
+            object.enabled = (record->flags & 1u) != 0;
+            object.highlightVisible = marks(name, false).highlight;
+            return Held{std::move(object), false, false};
+        }
+        return std::nullopt;
+    };
+    travel.playbackObject = [held](std::string_view name) -> std::optional<RetailPlaybackObject> {
+        if (auto found = held(name)) return std::move(found->state);
+        return std::nullopt;
+    };
+    const auto entry = [&city, held, marks](std::string_view name, const char* callee) -> auto& {
+        const auto found = held(name);
+        if (!found) throw RetailScriptError(std::string("unbound host: ") + callee + " (" + std::string(name) + ")");
+        return city.escapeMarks.try_emplace(std::string(name), marks(name, found->tagged)).first->second;
+    };
+    travel.playbackShowHighlight = [held, entry](std::string_view name, int32_t icon) {
+        // LevelObject::showHighlight 0x316d09: icon >= 0 attaches the node to the object's scene node
+        // (without one it returns); -1 hides it.
+        if (const auto found = held(name); icon >= 0 && found && !found->sceneNode)
+            throw RetailScriptError("unbound host: LevelObject::showHighlight 0x00316d09 icon " + std::to_string(icon) +
+                                    " (the scene node of " + std::string(name) + ")");
+        entry(name, "LevelObject::showHighlight 0x00316d09").highlight = icon >= 0;
+    };
+    travel.playbackDisplayOnMinimap = [entry](std::string_view name, bool visible) {
+        // ScriptManager::displayOnMinimap 0x33e975: +4 bit 0x20; presentCity's MiniMap tracking reads it.
+        entry(name, "ScriptManager::displayOnMinimap 0x0033e975").minimap = visible;
+    };
+}
+
 // OG-115: the live playback state the Script VM's world calls read. Each binding is the same
 // CityPlayback/CityRender field the retired interpreter's predicates used.
 void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
@@ -4404,6 +4525,7 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
         }
         throw RetailScriptError("unbound host: LevelObject::Stop 0x00316839 (" + std::string(name) + ")");
     };
+    bindCityEscapeObjects(city, travel);
 }
 
 // OG-178: StopObject (opcode 99, Script.cpp case 99 -> LevelObject::Stop through vtable +0x70; for
@@ -5839,7 +5961,19 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             if (city.taggedFightScript || city.postBasketballEscapeScript || city.vanProtectionScript) {
                 for (const auto& [name, opponent] : city.playback.locoOpponents) {
                     if (!opponent.taggedForKill || opponent.disabled || opponent.health <= 0) continue;
+                    if (city.escapeMarks.count(name)) continue; // OG-293: its +4 bit 0x20 is the entry's
                     trackedPositions.push_back(opponent.pose.position);
+                }
+            }
+            // OG-293: the opponents and Markers a WaitEscape program registered for MiniMap tracking
+            // (ScriptManager::displayOnMinimap, +4 bit 0x20). The Cooper's driver is the fight target above.
+            for (const auto& [name, marks] : city.escapeMarks) {
+                if (!marks.minimap) continue;
+                if (const auto found = city.playback.locoOpponents.find(name); found != city.playback.locoOpponents.end()) {
+                    if (!found->second.disabled && found->second.health > 0) trackedPositions.push_back(found->second.pose.position);
+                } else if (const auto* record = city.scriptObjects ? city.scriptObjects->find(name) : nullptr;
+                           record && record->tag == 10) {
+                    trackedPositions.push_back(record->position);
                 }
             }
             // OG-124: the original MiniMap::update and draw2d. The followed object is the player or
@@ -7908,16 +8042,25 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
             }
+            // OG-297: ScriptManager::update 0x33f511 sets state 0 when the bars animation is over
+            // (0x33f93e..0x33f958), then runs Mission::update and its script loop (0x33f6b2..0x33f6dc): the
+            // cinematic end (16, 0x33b3e6) returns true and the same Script::execute 0x33cf55 call goes on
+            // with the next commands. A program handed off at a scene's end therefore takes its first step
+            // in the scene's last frame (tests/retail_script_scene_end.cpp). The object, PlayerTest and
+            // Vehicle updates precede ScriptManager::update (GSGameplay, STATE_MACHINE.md). In that frame the
+            // native PlayerTest update and the script steps run; the walk, drive, fight, camera, payphone, repair
+            // shop and radio updates stay under the cinematic, as in the scene's earlier frames.
+            const bool sceneEnded = postFight && !cityRender->postFightCinematic;
             const bool walking = movement && playback.elapsedMs >= *movement && !cityRender->terrain.ground.empty();
             const bool occupied = playback.vehicle && playback.vehicle->occupied;
             const bool scriptedArrival = cityRender->returnToLcFadeMs || cityRender->locoCooperPending ||
                 hummerArrivalFadeDuration(*cityRender) != 0 ||
                 (cityRender->missionTitleIndex >= 4 && cityRender->pendingHummerCinematic);
             const auto input = scriptedArrival ? std::array<float, 2>{} : touch->movement(occupied);
-            if (walking && !playback.missionFailure && !cinematic && !postFight &&
+            if (walking && !playback.missionFailure && !cinematic && (!postFight || sceneEnded) &&
                 !cityRender->nextMissionFadeMs && !(cityRender->missionTitleIndex != 0 && missionTitleActive(*cityRender))) {
                 const bool reached = playback.timeAfterCheckpointMs.has_value();
-                if (!scriptedArrival && !cityRender->hummerTutorialVisible && !occupied &&
+                if (!sceneEnded && !scriptedArrival && !cityRender->hummerTutorialVisible && !occupied &&
                     playback.playerHealth > 0 && !playback.playerPunchMs &&
                     !(playback.vehicle && playback.vehicle->doorAction))
                     playback.walk(cityRender->opening, cityRender->terrain, input, delta,
@@ -7925,7 +8068,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto* shopEntrance = cityRender->weaponShopUnlocked
                     ? &*cityRender->opening.payphone->postFight.nextCheckpoint->weaponShopEntranceMarker
                     : nullptr;
-                const bool enterShop = !scriptedArrival && interact && shopEntrance &&
+                const bool enterShop = !sceneEnded && !scriptedArrival && interact && shopEntrance &&
                     playback.canEnterShop(*shopEntrance);
                 if (enterShop && (!cityRender->nextMissionScript || playback.openingMissionsPaid[1])) {
                     cityRender->weaponShopOpen = true;
@@ -7935,20 +8078,24 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto previousRamps = playback.visitedJumpRamps;
                 const auto previousSpeed = playback.highestVehicleSpeedKmh;
                 const auto previousDistance = playback.drivenKilometers;
-                const auto doorSounds = playback.playerHealth > 0 && !playback.playerPunchMs &&
+                const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs &&
                     !cityRender->hummerTutorialVisible
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
                                      interact && !enterShop && !scriptedArrival)
                     : CityDoorSounds{};
-                // OG-140: the door animation drive() advanced feeds PlayerTest +372.
+                // OG-140: the door animation drive() advanced feeds PlayerTest +372. OG-297: PlayerTest::Update
+                // precedes ScriptManager::update, so the scene's last frame updates it too before the program's
+                // first step (a scene's Disable of the player's car leaves the player on foot).
                 feedCityPlayerDoorAnimation(*cityRender, cinematic);
-                playback.pursuePayphoneTarget(cityRender->opening, cityRender->terrain, delta);
-                if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
-                    cityRender->vanProtectionScript || cityRender->script20RetreatScript)
-                    playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed);
-                else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
-                                                   punchPressed, cityRender->payphoneTargetLocked);
-                playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
+                if (!sceneEnded) {
+                    playback.pursuePayphoneTarget(cityRender->opening, cityRender->terrain, delta);
+                    if (cityRender->postLcFightScript || cityRender->locoGuardScript || cityRender->taggedFightScript ||
+                        cityRender->vanProtectionScript || cityRender->script20RetreatScript)
+                        playback.punchLocoOpponent(cityRender->opening, cityRender->terrain, delta, punchPressed, lockPressed);
+                    else playback.punchPayphoneOpponent(cityRender->opening, cityRender->terrain, delta,
+                                                       punchPressed, cityRender->payphoneTargetLocked);
+                    playback.updateLocoFight(cityRender->opening, cityRender->terrain, delta);
+                }
                 if (cityRender->vanProtectionScript) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     auto& time = cityRender->vanProtectionMs;
@@ -8342,7 +8489,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (playback.drivenKilometers > previousDistance)
                         cityRender->achievements->recordKilometerDriven();
                 }
-                if (playback.vehicle) {
+                if (playback.vehicle && !sceneEnded) {
                     if (cityRender->achievements)
                         cityRender->achievements->recordDamage(playback.vehicle->peakCollisionDamage);
                     const auto& actor = cityRender->opening.actors.at(*cityRender->opening.vehicleActor);
@@ -8355,7 +8502,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 // release. Taps arrive as release times; each is a zero-displacement touch and
                 // its release at that time. Gamepad right-stick click performs the double-tap
                 // action. The manager decides tap/double tap/drag with the original's thresholds.
-                {
+                if (!sceneEnded) {
                     auto& world = cityRender->camera;
                     const auto scene = cityCameraScene(*cityRender);
                     const bool cameraCinematic = cinematic || postFight;
@@ -8398,13 +8545,13 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const bool payphoneActive = playback.payphoneActive;
                 const bool payphoneReached = playback.payphoneReached;
                 bindCityMission(*cityRender);
-                playback.advancePayphone(cityRender->opening, delta, cityRender->mission, *cityRender->missionHost);
+                if (!sceneEnded) playback.advancePayphone(cityRender->opening, delta, cityRender->mission, *cityRender->missionHost);
                 // OG-180: script 17 follows the payphone WaitCheckpoint with StopObject(Player) (city_assets
                 // checks it): the bound travel.stopObject (PlayerTest::Stop). It is no exit; the payphone
                 // cinematic's MoveTo(Marker_C2M0_CAR_P, Player) is (teleportCityPlayer).
                 if (!payphoneReached && playback.payphoneReached) stopCityObject(*cityRender, "Player");
                 const bool nowOccupied = playback.vehicle && playback.vehicle->occupied;
-                if (cityRender->repairShop == RepairShop::approach || cityRender->repairShop == RepairShop::entrance) {
+                if (!sceneEnded && (cityRender->repairShop == RepairShop::approach || cityRender->repairShop == RepairShop::entrance)) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;
                     const auto inside = [](const CityCheckpoint& gate, const std::array<float, 3>& position) {
                         return std::hypot(position[0] - gate.position[0], position[1] - gate.position[1],
@@ -8824,7 +8971,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     }
                 }
-                if (cityRender->radio) {
+                if (cityRender->radio && !sceneEnded) {
                     try {
                         if (occupied != nowOccupied) {
                             if (nowOccupied) {
@@ -9907,9 +10054,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !std::all_of(playback.locoOpponents.begin(), playback.locoOpponents.end(),
                                          [](const auto& entry) { return entry.second.taggedForKill; }))
                             throw std::runtime_error("Script 29 ambush did not restore the car and tag its enemies.");
-                        // OG-261: the escape program starts when the ambush scene ends and first executes in
-                        // the next frame, which only loads Wait(300)'s counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
-                        update(0);
+                        // OG-261/OG-297: the escape program took its first step in the ambush scene's last frame, which
+                        // only loaded Wait(300)'s counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
                         update(400);
                         if (!render.postBasketballEscapeScript || render.pendingHummerCinematic)
                             throw std::runtime_error("Script 29 escape advanced before leaving the enemies.");
@@ -10051,9 +10197,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || !render.taggedFightScript ||
                             render.opening.payphone->postFight.nextCheckpoint->elToroFightObjective.empty() || playback.locoOpponents.size() != 2)
                             throw std::runtime_error("Script 30 did not stage the two authored opponents.");
-                        // OG-261: the fight program starts when the arrival scene ends and first executes in
-                        // the next frame, which only loads Wait(1200)'s counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
-                        update(0);
+                        // OG-261/OG-297: the fight program took its first step in the arrival scene's last frame, which
+                        // only loaded Wait(1200)'s counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
                         update(1000);
                         update(201);
                         auto& first = playback.locoOpponents.at("Loco_00");
@@ -10746,7 +10891,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || render.activeMissionCinematic || !render.taggedFightScript ||
                             render.opening.payphone->postFight.nextCheckpoint->script20FightObjective.empty() || playback.locoOpponents.size() != 7)
                             throw std::runtime_error("Script 20 did not start the shootout after arrival.");
-                        update(0);
+                        // OG-297: the fight program took its first steps in the arrival scene's last frame.
                         using Side = CityFightOpponent::Side;
                         unsigned tagged = 0;
                         for (auto& [name, opponent] : playback.locoOpponents) {
@@ -10821,9 +10966,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->script20RetreatObjective.empty() || playback.locoOpponents.size() != 4)
                             throw std::runtime_error("Script 20 did not start the retail escape objective.");
                         auto& firstPursuer = playback.locoOpponents.at("Loco_00");
-                        // OG-261: the retreat program starts when the retreat scene ends and first executes in
-                        // the next frame, which only loads Wait(1000)'s counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
-                        update(0);
+                        // OG-261/OG-297: the retreat program took its first step in the retreat scene's last frame, which
+                        // only loaded Wait(1000)'s counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
                         playback.player->position = firstPursuer.pose.position;
                         update(1000);
                         if (firstPursuer.rangedTarget) throw std::runtime_error("Script 20 attack began before the retail wait.");
@@ -11078,7 +11222,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& juan = playback.locoOpponents.at("Juan_00");
                         auto& first = playback.locoOpponents.at("Loco_01");
                         auto& second = playback.locoOpponents.at("Loco_02");
-                        update(0);
+                        // OG-297: the fight program took its first steps in the arrival scene's last frame.
                         if (playback.missionConditions.wouldFail(false, playback.player->position,
                                 [](std::string_view actor) -> std::optional<RetailMissionTargetState> {
                                     return RetailMissionTargetState{{}, actor == "Juan_00"};
@@ -11135,9 +11279,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // OG-261: script 36 178-184: Wait(1000), MoveTo Juan, objective, Wait(3000),
                         // WaitKilled(aPickup_00), StopObject(Player), Wait(1000). Each Wait's first call only
                         // loads its counter and it ends once the counter drops below zero (Wait 0x33ad06;
-                        // SCRIPT_VM.md, Wait 57). The program starts when the debrief ends and first executes in
-                        // the next frame.
-                        update(0);
+                        // SCRIPT_VM.md, Wait 57). The program took its first step in the debrief's last frame (OG-297).
                         update(1000);
                         update(1);
                         update(3000);

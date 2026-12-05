@@ -33,6 +33,7 @@
 
 #include "StateMachine.h"
 #include "retail_events.h"
+#include "retail_gs_menus.h"
 #include "retail_game_object_list.h"
 #include "retail_sprite.h"
 #include "retail_world_load.h"
@@ -255,19 +256,26 @@ class RetailGS3DStuff final : public StateBase, public RetailEventReceiver {
 };
 
 // ---------------------------------------------------------------- pushState<GS*Menu>
-// StateMachine::pushState<T> for the GS* menu states: operator new(sizeof T), T(), _pushState. Every
-// listed menu state class is unported, so each push throws std::logic_error at T(), naming the push
-// and the constructor; nothing is allocated or pushed and the stack is unchanged.
+// StateMachine::pushState<T> for the GS* menu states (OG-285b, retail_gs_menus.h): operator new(sizeof T),
+// T(), _pushState (the state below pauses, then T::ctor). The states' callees are a RetailGSMenusHost the
+// application binds (bindMenus); unbound, each push throws std::logic_error naming the push and the
+// constructor before anything is allocated or pushed. The application statics the states write
+// (iAdditionMenuDepth 0x4b67ac, GSInGameMenu::s_skipFadeIn 0x4b6e68) are the bound host's statics().
 class RetailApplicationStates {
   public:
     explicit RetailApplicationStates(StateMachine &machine) : sm(machine) {}
     StateMachine &machine() { return sm; }
 
-    [[noreturn]] void pushInGameMenu();     // 0x2d40ad: new(0x14), GSInGameMenu() 0x2e2941
-    [[noreturn]] void pushWeaponShopMenu(); // 0x305cd9: new(4), GSWeaponShopMenu() 0x2e3bfd
-    [[noreturn]] void pushCarRepairMenu();  // 0x305cf9: new(0x18), GSCarRepairMenu() 0x2e16c5
-    [[noreturn]] void pushCarRentalMenu();  // 0x305d35: new(4), GSCarRentalMenu() 0x2e12dd
+    void bindMenus(RetailGSMenusHost &host) { menus = &host; }
+
+    RetailGSInGameMenu &pushInGameMenu();       // 0x2d40ad: new(0x14), GSInGameMenu() 0x2e2941
+    RetailGSShopMenu &pushWeaponShopMenu();     // 0x305cd9: new(4), GSWeaponShopMenu() 0x2e3bfd
+    RetailGSCarRepairMenu &pushCarRepairMenu(); // 0x305cf9: new(0x18), GSCarRepairMenu() 0x2e16c5
+    RetailGSShopMenu &pushCarRentalMenu();      // 0x305d35: new(4), GSCarRentalMenu() 0x2e12dd
+    RetailGSFade &pushFade();                   // 0x346cc1: new(0x14), GSFade() 0x2e1be1
 
   private:
+    RetailGSMenusHost &bound(const char *push);
     StateMachine &sm;
+    RetailGSMenusHost *menus = nullptr;
 };

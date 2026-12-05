@@ -40,11 +40,13 @@
 //                          MenuManager's K42 RetailMenuHost, RetailMenuManager::renderFx):
 //                          retailMenuManagerSetTextsVisible
 //   setConfirmMessage      MenuManager::getState("Confirm") 0x2e4229 (MenuFX::GetState 0x3ecd89) ->
-//                          Menus::Dialog::SetMessage 0x2e75dd: the MenuFX menu states are unported (throws)
+//                          Menus::Dialog::SetMessage 0x2e75dd (OG-285b retailMenuGetState /
+//                          retailMenuDialogSetMessage over RetailMenuHost::menuFXStack)
 //   pushConfirm            MenuManager::push("Confirm", false) 0x2e64bd (RetailMenuManager::push)
-//   confirmed              MenuManager::getState("Confirm") ->Menus::Confirm::Confirmed 0x2e7385 (+0x6c): the
-//                          MenuFX menu states are unported (throws)
-//   pushFade               StateMachine::pushState<GSFade> 0x346cc1: GSFade is unported (throws)
+//   confirmed              MenuManager::getState("Confirm") ->Menus::Confirm::Confirmed 0x2e7385 (+0x6c)
+//                          (OG-285b retailMenuConfirmConfirmed over RetailMenuHost::menuFXStack)
+//   pushFade               StateMachine::pushState<GSFade> 0x346cc1: GSFade is ported (RetailGSFade) but has no
+//                          production RetailGSMenusHost binding (throws)
 //   pushSideMissionMenu    StateMachine::pushState<GSSideMissionMenu> 0x347a31: operator new(0x18),
 //                          GSSideMissionMenu() 0x2e34b1, StateMachine::_pushState 0x2d65dd on the application
 //                          StateMachine; the state is RetailGSSideMissionMenu below

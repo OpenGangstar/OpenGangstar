@@ -68,6 +68,8 @@ RetailScriptObjectIndex buildRetailScriptObjectIndex(const CityAssets& city, con
                 record.tag = tag;
                 record.metatype = metatypes.find(basic.name);
                 record.position = basic.position;
+                // OG-293: LevelObject::Load 0x316fed stores GameObjectBasic::flags (the first word) into +4.
+                record.flags = static_cast<uint32_t>(basic.objectFields[0]);
                 if (tag == 6 || tag == 13) {
                     stream.seek(static_cast<int64_t>(start));
                     try {

@@ -42,6 +42,7 @@
 #include "retail_vehicle.h"
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
+#include "world_host_npc_vehicle.h"
 #include "world_host_sound.h"
 #include "world_session_strict_hosts.h"
 
@@ -79,6 +80,16 @@ template <class F> bool rejected(F f) {
     }
     return false;
 }
+// The message of the exception `f` throws ("" when it returns).
+template <class F> std::string rejection(F f) {
+    try {
+        f();
+    } catch (const std::exception &e) {
+        return e.what();
+    }
+    return {};
+}
+bool contains(const std::string &text, const char *part) { return text.find(part) != std::string::npos; }
 std::string fmt(const char *format, ...) {
     char buffer[512];
     va_list args;
@@ -426,10 +437,18 @@ std::vector<std::string> soundNames() {
         names.push_back(fmt(id < 53 ? "m_track_%03d_wav" : "sfx_%03d_wav", id));
     return names;
 }
-struct Parts final : RetailWorldContactParts {
-    std::map<RetailCharacter *, RetailContactCharacterState> records;
-    RetailContactCharacterState &character(RetailCharacter &c) override {
-        return records.try_emplace(&c, RetailContactCharacterState{nullptr, 0}).first->second;
+// OG-274: Vehicle::notifyHitNPCofDespawn 0x30a311 reaches the K23 words through the K09 rows; this
+// fixture's K08 facade forwards those two rows to the production RetailWorldContactCharacters.
+struct VehicleHost final : StrictVehicleHost {
+    RetailVehicleLastHitCharacters *lastHit = nullptr;
+    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override {
+        return words().npcLastHitVehicles();
+    }
+    RetailPhysicsOwnerState *&playerLastHitVehicle() override { return words().playerLastHitVehicle(); }
+    RetailVehicleLastHitCharacters &words() {
+        if (!lastHit)
+            throw std::logic_error("no K23 Character +196 owner in this fixture");
+        return *lastHit;
     }
 };
 // OnFootControlHandler::releaseKeyboardKeys (CControlManager::lock) clears the four movement keys.
@@ -482,7 +501,7 @@ struct Rig {
     std::unique_ptr<RetailHeightTerrain> terrain;
     b2World *world = new b2World(worldBounds(), b2Vec2(0.0f, 0.0f), true); // outlives the leaked objects
     RetailPhysicsOwnerState npcOwner{5, 0, 0, 0};
-    StrictVehicleHost vehicleHost;
+    VehicleHost vehicleHost;
     // K12: one SoundManager over a recording GLMediaPlayer.
     std::vector<std::string> media;
     Media *backend = nullptr;
@@ -680,11 +699,14 @@ void replayRenderables() {
 // =============================================================== 4. production bindings
 void productionBindings() {
     Rig rig;
-    Parts parts;
     Controls controlHost;
     RetailControlManager controls(controlHost, rig.events);
     RetailSpawnPointSystem *spawn = nullptr;
     bool built = false;
+    RetailWorldNpcVehicles npcVehicles; // K20
+    RetailWorldContactCharacters parts(RetailWorldContactCharacterOwners{
+        [&]() -> RetailGameObjectManagerLists * { return built ? &rig.gom : nullptr; },
+        [&]() { return rig.playerObject; }, npcVehicles});
     RetailWorldContactHost host(RetailWorldContactOwners{
         [&]() -> RetailGameObjectManagerLists * { return built ? &rig.gom : nullptr; }, [&]() { return spawn; },
         [&]() { return rig.playerObject; }, rig.playerOwner,
@@ -727,22 +749,17 @@ void productionBindings() {
     require(rejected([&] { host.npc(v1.ownerIdentity()); }) && rejected([&] { host.vehicle(npc.physicsIdentity()); }) &&
                 rejected([&] { host.rocket(v1.ownerIdentity()); }) && rejected([&] { host.vehicle(rig.playerOwner); }),
             "a role record of an object of another class is rejected");
-    // Character +196 / PlayerTest +372: the K20 / K17 part.
-    auto *npcRecord = &host.character(npc.physicsIdentity());
-    auto *playerRecord = &host.character(rig.playerOwner);
-    require(npcRecord == &parts.records.at(&npc) && playerRecord == &parts.records.at(&player),
-            "character record is RetailWorldContactParts::character of the Character");
+    // Character +196 / PlayerTest +372 (OG-274): RetailWorldContactCharacters over the owners, re-read per call.
+    auto &npcRecord = host.character(npc.physicsIdentity());
+    require(npcRecord.lastHitVehicle == nullptr && npcRecord.playerWord372 == 0, "NPC record: +196 NULL");
+    require(&host.character(npc.physicsIdentity()) == &npcRecord, "one record per Character");
+    player.carState().carState = 4;
+    auto &playerRecord = host.character(rig.playerOwner);
+    require(playerRecord.lastHitVehicle == nullptr && playerRecord.playerWord372 == 4 && &playerRecord != &npcRecord,
+            "Player record: +196 the Character word, +372 RetailPlayer::carState");
+    player.carState().carState = 0;
+    require(host.character(rig.playerOwner).playerWord372 == 0, "PlayerTest +372 is re-read at each call");
     require(rejected([&] { host.character(v1.ownerIdentity()); }), "a Vehicle has no Character record");
-    {
-        StrictWorldContactParts strict;
-        RetailWorldContactHost strictHost(RetailWorldContactOwners{
-            [&]() -> RetailGameObjectManagerLists * { return &rig.gom; }, [&]() { return spawn; },
-            [&]() { return rig.playerObject; }, rig.playerOwner,
-            [&]() -> RetailPlayerObjectHost * { return &rig.playerHost; },
-            [&]() -> RetailControlManager & { return controls; }, [&]() -> RetailEventManager & { return rig.events; },
-            [&]() -> RetailWorldSound & { return *rig.sound; }, rig.random, rig.seats, strict});
-        require(rejected([&] { strictHost.character(npc.physicsIdentity()); }), "character is the strict K20 part");
-    }
 
     // LevelObject / Character reads are the objects' own.
     rig.metatypes.records.resize(51);
@@ -817,6 +834,187 @@ void productionBindings() {
     require(rejected([&] { host.vehicle(unknown); }), "an owner never answered is rejected");
 }
 
+// =============================================================== 5. Character +196 (OG-274)
+// Vehicle::notifyHitNPCofDespawn 0x30a311 against original execution
+// (tests/world_host_contact_characters_original.inc, port/build/reviews/OG-274/og274_oracle.py): the native
+// RetailVehicle body over the K09 rows and the production RetailWorldContactCharacters.
+const char *const characterOracle[] = {
+#include "world_host_contact_characters_original.inc"
+};
+std::size_t replayNotifyHitNpcOfDespawn() {
+    std::size_t matched = 0;
+    for (std::size_t i = 0; i + 1 < sizeof characterOracle / sizeof characterOracle[0]; i += 2) {
+        const std::string head = characterOracle[i];
+        if (head.rfind("notify ", 0) != 0)
+            continue; // the clear rows are tests/world_host_npc_combat.cpp's
+        char kinds[32] = {}, hits[128] = {}, playerHit[8] = {};
+        int despawn = 0;
+        require(std::sscanf(head.c_str(), "notify %31s d=%d hits=%127s player=%7s", kinds, &despawn, hits, playerHit) == 4,
+                head);
+        Rig rig;
+        bool built = true;
+        RetailWorldNpcVehicles npcVehicles;
+        RetailWorldContactCharacters parts(RetailWorldContactCharacterOwners{
+            [&]() -> RetailGameObjectManagerLists * { return built ? &rig.gom : nullptr; },
+            [&]() { return rig.playerObject; }, npcVehicles});
+        rig.vehicleHost.lastHit = &parts;
+        rig.metatypes.records.resize(61);
+        const std::pair<int, const char *> records[] = {{3, "car_40"}, {5, "npc_50"}, {7, "obj_60"}};
+        for (std::size_t r = 0; r < 3; ++r) {
+            auto &record = rig.metatypes.records[40 + 10 * r];
+            record.type = records[r].first;
+            record.name = records[r].second;
+            record.sourceNameLength = 7;
+            rig.tables.category[40 + 10 * r] = records[r].first; // LevelObject::s_type (the oracle's words)
+        }
+        std::vector<RetailLevelObject *> objects;
+        std::vector<RetailVehicle *> vehicles;
+        for (const char *k = kinds; *k; ++k) {
+            RetailLevelObject *object = nullptr;
+            if (*k == 'v') {
+                auto &v = rig.vehicle();
+                v.setName("car_40");
+                vehicles.push_back(&v);
+                object = &v;
+            } else if (*k == 'n') {
+                auto &n = rig.npc();
+                n.setName("npc_50");
+                object = &n;
+            } else {
+                object = rig.plain().get();
+                object->setName("obj_60");
+            }
+            object->metatype(); // the +36 objectType byte (GetMetatype)
+            rig.gom.add(*object, 0);
+            objects.push_back(object);
+        }
+        auto &player = rig.player();
+        const auto hitWords = split(hits, ',');
+        require(hitWords.size() == objects.size(), head);
+        auto vehicleOf = [&](const std::string &word) -> RetailVehicle * {
+            return word == "-" ? nullptr : vehicles.at(std::stoul(word.substr(1)));
+        };
+        for (std::size_t k = 0; k < objects.size(); ++k)
+            if (auto *npc = dynamic_cast<RetailNpc *>(objects[k]))
+                parts.storeLastHitVehicle(*npc, vehicleOf(hitWords[k]));
+        if (auto *v = vehicleOf(playerHit))
+            player.lastHitVehicleWord() = &v->ownerIdentity();
+        vehicles.at(static_cast<std::size_t>(despawn))->notifyHitNPCofDespawn();
+        auto word = [&](RetailPhysicsOwnerState *identity) -> std::string {
+            for (std::size_t v = 0; v < vehicles.size(); ++v)
+                if (&vehicles[v]->ownerIdentity() == identity)
+                    return "v" + std::to_string(v);
+            require(!identity, head + ": a +196 word naming no fixture Vehicle");
+            return "-";
+        };
+        std::string got = "= hits=";
+        for (std::size_t k = 0; k < objects.size(); ++k) {
+            auto *npc = dynamic_cast<RetailNpc *>(objects[k]);
+            got += (k ? "," : "") + (npc ? word(retailNpcLastHitVehicleIdentity(*npc)) : std::string("-"));
+        }
+        got += " player=" + word(player.lastHitVehicleWord());
+        require(got == characterOracle[i + 1], head + "\n   port:     " + got + "\n   original: " + characterOracle[i + 1]);
+        matched += 2;
+    }
+    return matched;
+}
+
+void contactCharacters() {
+    Rig rig;
+    Controls controlHost;
+    RetailControlManager controls(controlHost, rig.events);
+    RetailSpawnPointSystem *spawn = nullptr;
+    bool built = false;
+    RetailWorldNpcVehicles npcVehicles; // K20
+    RetailWorldContactCharacters parts(RetailWorldContactCharacterOwners{
+        [&]() -> RetailGameObjectManagerLists * { return built ? &rig.gom : nullptr; },
+        [&]() { return rig.playerObject; }, npcVehicles});
+    rig.vehicleHost.lastHit = &parts;
+    RetailWorldContactHost host(RetailWorldContactOwners{
+        [&]() -> RetailGameObjectManagerLists * { return built ? &rig.gom : nullptr; }, [&]() { return spawn; },
+        [&]() { return rig.playerObject; }, rig.playerOwner,
+        [&]() -> RetailPlayerObjectHost * { return &rig.playerHost; },
+        [&]() -> RetailControlManager & { return controls; }, [&]() -> RetailEventManager & { return rig.events; },
+        [&]() -> RetailWorldSound & { return *rig.sound; }, rig.random, rig.seats, parts});
+    rig.metatypes.records.resize(51);
+    rig.metatypes.records[40].type = 3;
+    rig.metatypes.records[40].name = "car_40";
+    rig.metatypes.records[40].sourceNameLength = 7;
+    rig.metatypes.records[50].type = 5;
+    rig.metatypes.records[50].name = "npc_50";
+    rig.metatypes.records[50].sourceNameLength = 7;
+    rig.tables.category[40] = 3; // LevelObject::s_type of the fixture metatypes
+    rig.tables.category[50] = 5;
+    auto &v1 = rig.vehicle();
+    auto &v2 = rig.vehicle();
+    auto &a = rig.npc();
+    auto &b = rig.npc();
+    for (auto *v : {&v1, &v2})
+        v->setName("car_40"), v->metatype(); // the +36 objectType byte (GetMetatype)
+    for (auto *n : {&a, &b})
+        n->setName("npc_50"), n->metatype();
+
+    // Vehicle::notifyHitNPCofDespawn 0x30a311 boundaries: GameObjectManager::s_gom (0x30a320) and
+    // GetPlayer() (0x30a35a) are dereferenced.
+    require(contains(rejection([&] { parts.npcLastHitVehicles(); }), "s_gom"), "the walk before step 2");
+    require(contains(rejection([&] { parts.playerLastHitVehicle(); }), "0x30a35a"), "the Player read before step 9");
+    built = true;
+    rig.gom.add(v1, 0);
+    rig.gom.add(a, 0);
+    rig.gom.add(v2, 0);
+    rig.gom.add(b, 0);
+    auto &player = rig.player();
+    require(a.levelCategory() == 5 && b.levelCategory() == 5, "s_type of the NPCs: 5");
+
+    // The listener's +196 store (Add 0x320baa) reaches the owner before Character::hitByCar 0x2f6299.
+    require(contains(rejection([&] { host.hitByCar(a.physicsIdentity(), 1, 20.0f, v1.ownerIdentity()); }), "0x320baa"),
+            "hitByCar without the listener's Character record is rejected");
+    host.character(a.physicsIdentity()).lastHitVehicle = &v1.ownerIdentity();
+    rejection([&] { host.hitByCar(a.physicsIdentity(), 1, 20.0f, v1.ownerIdentity()); }); // the fixture's hitByCar
+    require(a.lastHitVehicle() && &a.lastHitVehicle()->levelObject() == &v1 &&
+                a.lastHitVehicle() == npcVehicles.npcVehicle(v1),
+            "NPC +196 is RetailNpc::lastHitVehicle, the K20 view of the Vehicle");
+    require(host.character(a.physicsIdentity()).lastHitVehicle == &v1.ownerIdentity(), "the record re-reads NPC +196");
+    host.character(rig.playerOwner).lastHitVehicle = &v1.ownerIdentity();
+    rejection([&] { host.hitByCar(rig.playerOwner, 0, 30.0f, v1.ownerIdentity()); });
+    require(player.lastHitVehicleWord() == &v1.ownerIdentity(), "the Player's +196 is the RetailCharacter word");
+    parts.storeLastHitVehicle(b, &v2);
+    require(b.lastHitVehicle() && &b.lastHitVehicle()->levelObject() == &v2, "storeLastHitVehicle on another NPC");
+
+    // notifyHitNPCofDespawn (the native RetailVehicle body over the K09 rows): v1's words are cleared.
+    v1.notifyHitNPCofDespawn();
+    require(!a.lastHitVehicle() && b.lastHitVehicle() && &b.lastHitVehicle()->levelObject() == &v2 &&
+                player.lastHitVehicleWord() == nullptr,
+            "notifyHitNPCofDespawn clears NPC and Player +196 naming the Vehicle only");
+    require(host.character(a.physicsIdentity()).lastHitVehicle == nullptr, "the cleared NPC +196 is re-read");
+    v2.notifyHitNPCofDespawn();
+    require(!b.lastHitVehicle(), "the second Vehicle's NPC word");
+    // The walk's words are closed by the GetPlayer() read (0x30a354), as the original calls them.
+    const auto words = parts.npcLastHitVehicles();
+    require(words.size() == 2, "one word per s_type 5 object of GetFirst(0)");
+    require(contains(rejection([&] { parts.npcLastHitVehicles(); }), "walk"), "an unclosed walk is rejected");
+    parts.playerLastHitVehicle();
+    parts.storeLastHitVehicle(a, &v2);
+    auto opened = parts.npcLastHitVehicles();
+    RetailPhysicsOwnerState stray{3, 0, 0, 0};
+    *opened[0] = &stray;
+    require(contains(rejection([&] { parts.playerLastHitVehicle(); }), "only clears"),
+            "a walk word changed to another Vehicle is rejected");
+
+    // ContactFilter's SetCurrentJumpShape 0x31ccf1 for owners the K45 attributes do not answer.
+    b2BodyDef bodyDef;
+    b2Body *body = rig.world->CreateBody(&bodyDef);
+    b2PolygonDef box;
+    box.SetAsBox(1.0f, 1.0f);
+    b2Shape *surface = body->CreateShape(&box);
+    for (auto *owner : {&a.physicsIdentity(), &rig.playerOwner})
+        require(contains(rejection([&] { host.setCurrentJumpShape(*owner, *surface); }), "0x31ccf1") &&
+                    contains(rejection([&] { host.setCurrentJumpShape(*owner, *surface); }), "Character"),
+                "a Character's PhysicAttributes has no native jump state");
+    require(contains(rejection([&] { host.setCurrentJumpShape(v1.ownerIdentity(), *surface); }), "K45"),
+            "a Vehicle the K45 host did not build");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -831,11 +1029,14 @@ int main(int argc, char **argv) {
             replayHorn(section);
         replayRenderables();
         productionBindings();
+        contactCharacters();
+        const auto despawnRows = replayNotifyHitNpcOfDespawn();
         require(compared + unreached == sizeof oracle / sizeof oracle[0], "every oracle row compared");
         std::cout << "world_host_contacts: " << contacts.size() << " contact scenarios, " << horns.size()
                   << " playHorn cases, " << compared << " original rows matched (" << unreached
                   << " rejected: AddRenderables(s_bulletManager, ESNT_ANY) is never made); production bindings "
-                     "checked\n";
+                     "checked; "
+                  << despawnRows << " notifyHitNPCofDespawn rows matched (OG-274)\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << "world_host_contacts FAILED: " << e.what() << '\n';

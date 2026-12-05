@@ -151,6 +151,8 @@ extern const std::array<int32_t, 8> retailMenuCheatSequence;
 // TouchScreen vt+0x40 (x, y: current position) and vt+0x44 (originX, originY) of one touch id.
 struct RetailMenuTouch { int32_t id; int16_t x, y, originX, originY; };
 
+class RetailMenuFX; // menu_runtime_fx.h: MenuManager +0xbc (OG-285a)
+
 class RetailMenuHost {
 public:
     virtual ~RetailMenuHost() = default;
@@ -202,6 +204,14 @@ public:
     {
         throw RetailMenuError("RetailMenuHost::preloadGlyphs: MenuManager::preloadGlyphs 0x2e5e4d has no owner on "
                               "this host.");
+    }
+    // OG-285b: MenuManager +0xbc, the MenuFX the GS* menu states' MenuManager callees run on
+    // (getState 0x2e4229, topSetVisible 0x2e4669, showTexts / hideTexts, Menus::Dialog::SetMessage 0x2e75dd,
+    // Menus::ConfirmPayment::SetPrice 0x2e8529, Menus::Confirm::Confirmed 0x2e7385; menu_runtime_fx.h).
+    virtual RetailMenuFX& menuFXStack()
+    {
+        throw RetailMenuError("RetailMenuHost::menuFXStack: MenuManager +0xbc (the MenuFX state stack) has no owner "
+                              "on this host.");
     }
 };
 

@@ -41,6 +41,7 @@ struct RetailScriptCheckpointFields {
 struct RetailScriptObjectRecord {
     int32_t tag = -1;            // record type (GameObjectBasic::type)
     int32_t metatype = -1;       // GetMetatypeFromName(name) 0x315a41
+    uint32_t flags = 0;          // GameObjectBasic flags: LevelObject +4 as LevelObject::Load stores it (OG-293)
     std::array<float, 3> position{}; // GameObjectBasic position (cm), as LevelObject::Load stores it
     std::optional<RetailScriptCheckpointFields> checkpoint; // tags 6 and 13
 };
@@ -83,6 +84,18 @@ struct RetailPlayerScriptState {
 struct RetailPlayer;
 class RetailPlayerHost;
 
+// OG-293: the LevelObject state of an object the native playback holds without a RetailLevelObject
+// (a fight opponent, a chase vehicle and its driver, a level Marker), as WaitEscape (101,
+// Script::executeCommand 0x33a0a2) reads it. Each field is the native playback's own state of that
+// original field.
+struct RetailPlaybackObject {
+    bool enabled = false;              // LevelObject::isEnabled 0x31683c (+4 & 1)
+    std::optional<bool> inVehicle;     // Character +0xec bit 0x400 (initInVehicle); nullopt: not a Character
+    std::string vehicle;               // Character::getVehicle (vt+0xbc); empty is NULL
+    std::optional<bool> dead;          // vt+0x54 isDead; nullopt: the playback has no native answer
+    bool highlightVisible = false;     // LevelObject +0x14 non-NULL and its ISceneNode::isVisible (vt+0x48)
+};
+
 struct RetailTravelHooks {
     std::function<void(std::string_view, bool)> setActive;
     std::function<std::string_view()> occupiedVehicle;
@@ -121,6 +134,13 @@ struct RetailTravelHooks {
     // NPC +424 of the named NPC (NPC::Load's record word 88, rewritten by AttackAsGood 44 = 1 and
     // AttackAsBad 45 = 2); unset, every NPC +424 read is unbound.
     std::function<int32_t(std::string_view)> npcFaction;
+    // OG-293: the playback objects WaitEscape (101) reads and marks. `playbackObject` is nullopt for an
+    // object the playback does not hold; `playbackShowHighlight` is LevelObject::showHighlight 0x316d09
+    // (icon 0 / -1) and `playbackDisplayOnMinimap` ScriptManager::displayOnMinimap 0x33e975 (+4 bit 0x20
+    // and the MiniMap tracking) on such an object. Unset, those calls are unbound.
+    std::function<std::optional<RetailPlaybackObject>(std::string_view)> playbackObject;
+    std::function<void(std::string_view, int32_t)> playbackShowHighlight;
+    std::function<void(std::string_view, bool)> playbackDisplayOnMinimap;
 };
 
 enum class RetailCinematicPhase {
@@ -409,9 +429,36 @@ class RetailBeQuick {
 public:
     explicit RetailBeQuick(int32_t durationMs) : remaining(durationMs) {}
     RetailMissionConditionResult evaluate(int32_t elapsedMs, bool cinematic);
+    int32_t remainingMs() const { return remaining; } // MissionConditionBeQuick +4 duration
 
 private:
     int32_t remaining;
+};
+
+// OG-265: MissionConditionSetUsUpTheBomb (vtable 0x4acee0: D1 0x337ba9, D0 0x337b81, evaluate 0x337b65,
+// draw 0x337b59, cause = IMissionCondition::cause 0x336a6d = -1), a MissionConditionBeQuick (+4 duration)
+// with the ctor's Vehicle* at +8 (ctor 0x337bc9, Script opcode 74 SetUsUpTheBomb 0x33a6f0):
+//   - evaluate: MissionConditionBeQuick::evaluate 0x336af9 (the timer); when it fails, Vehicle::explode
+//     0x3130a1 on +8 and false. Every failing evaluate explodes again (the native explode returns at once
+//     while the Vehicle is exploding);
+//   - draw: MissionConditionBeQuick::draw 0x336a8d (empty);
+//   - dtor: ~MissionConditionBeQuick 0x336d85 (MenuManager::setText(15, NULL): the timer text, which the
+//     list presents as RetailMissionConditionUpdate::timerMs, as for a BeQuick).
+// `explode` is Vehicle::explode on that Vehicle, bound by the owner that resolved the Vehicle* (identity,
+// no name lookup: RetailVehicle::explode through the Script VM host's vehicleExplode). An empty one is an
+// unbound host and throws at construction.
+class RetailSetUsUpTheBomb {
+public:
+    using Explode = std::function<void()>;
+    RetailSetUsUpTheBomb(int32_t durationMs, Explode explode);
+    RetailMissionConditionResult evaluate(int32_t elapsedMs, bool cinematic);
+    // The BeQuick base alone (RetailMissionConditions::wouldFail's speculative test: no explode).
+    RetailBeQuick& beQuick() { return quick; }
+    const RetailBeQuick& beQuick() const { return quick; }
+
+private:
+    RetailBeQuick quick;
+    Explode explodeVehicle;
 };
 
 class RetailPhotographQuickly {
@@ -540,7 +587,7 @@ struct RetailMissionTargetState {
 
 using RetailMissionCondition = std::variant<RetailBeQuick, RetailPhotographQuickly,
                                             RetailStayWithin, RetailStayBetween, RetailProtectionTarget,
-                                            RetailDriveWellSlot>;
+                                            RetailDriveWellSlot, RetailSetUsUpTheBomb>;
 
 struct RetailMissionConditionUpdate {
     std::optional<int32_t> failureCause;
@@ -555,6 +602,11 @@ using RetailMissionTargetLookup = std::function<std::optional<RetailMissionTarge
 
 class RetailMissionConditions {
 public:
+    // `target` names the object the condition finds by name at evaluate (ProtectNPC / ProtectCar /
+    // StayWithin / StayBetween / PhotographQuickly: required). BeQuick has none; DriveWell (ctor 0x337151
+    // stores its Vehicle* at +4) and SetUsUpTheBomb (ctor 0x337bc9: Vehicle* at +8) keep their Vehicle by
+    // identity, so their target may be empty (OG-265: opcode 72 passes the player's current car, which can
+    // be an unnamed traffic Vehicle).
     bool add(RetailMissionCondition condition, std::string target = {}, int32_t failureCause = -1);
     bool add(const CityMissionConditionCommand& command);
     bool apply(const CityScriptCommand& command);
@@ -581,7 +633,8 @@ public:
     // elapsed time) that changes nothing: the conditions' copies are evaluated, a StayBetween only tests
     // its range (no Gauge::setPercentage) and no CHudManager call is made. Returns the failure cause of
     // the first condition that would fail, or nullopt. A MissionConditionDriveWell slot throws: its
-    // evaluate mutates the one shared condition object and the gauge.
+    // evaluate mutates the one shared condition object and the gauge. OG-265: a SetUsUpTheBomb copy
+    // tests its BeQuick timer only (no Vehicle::explode).
     std::optional<int32_t> wouldFail(bool cinematic, const std::array<float, 3>& playerPosition,
                                      const RetailMissionTargetLookup& findTarget) const;
 

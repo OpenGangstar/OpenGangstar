@@ -47,8 +47,6 @@ void lightMaterial(RetailActorSceneNode &node) {
     setRetailActorMaterialFlag(node, 2, false);
     setRetailActorMaterialType(node, 13);
 }
-
-[[noreturn]] void unported(const std::string &what) { throw std::logic_error("K09 (OG-197 open): " + what); }
 } // namespace
 
 RetailWorldVehiclePhysics::RetailWorldVehiclePhysics(const RetailWorldVehiclePhysicsOwners &owners) : o(owners) {
@@ -371,12 +369,9 @@ void RetailWorldVehiclePhysics::finishLoadScene(RetailVehicle &vehicle, RetailAc
 
 void RetailWorldVehiclePhysics::removeShadow(RetailVehicle &vehicle) { vehicle.removeUnpooledShadow(); }
 
+// ---- OG-274: Vehicle::notifyHitNPCofDespawn 0x30a311's Character +196 words (the K23 owner).
 std::vector<RetailPhysicsOwnerState **> RetailWorldVehiclePhysics::characterLastHitVehicles() {
-    unported("Vehicle::notifyHitNPCofDespawn 0x30a311: Character +196 lastHitVehicle is the K23 ContactListener "
-             "record (RetailContactHost::character), which has no production owner yet.");
+    return o.lastHit.npcLastHitVehicles();
 }
 
-RetailPhysicsOwnerState *&RetailWorldVehiclePhysics::playerLastHitVehicle() {
-    unported("Vehicle::notifyHitNPCofDespawn 0x30a311: the Player Character +196 lastHitVehicle is the K23 "
-             "ContactListener record (RetailContactHost::character), which has no production owner yet.");
-}
+RetailPhysicsOwnerState *&RetailWorldVehiclePhysics::playerLastHitVehicle() { return o.lastHit.playerLastHitVehicle(); }

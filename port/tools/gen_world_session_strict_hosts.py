@@ -15,13 +15,11 @@ ifs = ['RetailLevelObjectTargetHost', 'RetailLevelObjectHighlightHost', 'RetailV
        # OG-191: the session builds the K02 boundary; its other-cluster callees are borrowed.
        'RetailScriptGameWorld', 'RetailMissionHost', 'RetailWantedHost',
        # OG-239: the session builds the K28 script game; its K14 PlayerTest::switchWeapon callees are borrowed.
-       'RetailPlayerWeaponHost',
-       # OG-200: the session builds the K23 contact / visibility hosts; their other-cluster parts are borrowed.
-       'RetailWorldContactParts', 'RetailWorldVisibilityParts']
+       'RetailPlayerWeaponHost']
+# OG-274: the session builds the K23 contact / visibility parts (RetailWorldContactCharacters,
+# RetailWorldVisibilityNodes); they are no longer borrowed.
 # Interfaces newer than the inventory snapshot: header and per-method cluster.
-extra = {'RetailWorldContactParts': ('world_host_contacts.h', {'character': 'K20'}),
-         'RetailWorldVisibilityParts': ('world_host_visibility.h', {'explosionNode': 'K15',
-                                                                    'bloodSplashNode': 'K18'})}
+extra = {}
 bases = {'RetailPlayerObjectHost': ['RetailPlayerHost']}
 by = {}
 for m in d['methods']:

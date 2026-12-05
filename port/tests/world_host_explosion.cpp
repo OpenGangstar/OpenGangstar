@@ -37,6 +37,7 @@
 #include "retail_weapon_effects.h"
 #include "retail_world_load.h"
 #include "world_host_targets.h"
+#include "world_host_visibility.h"
 #include "world_session_strict_hosts.h"
 
 #include <cstdarg>
@@ -533,6 +534,16 @@ void sceneRows(const std::filesystem::path &root) {
     std::vector<std::string> port;
     const auto &scene = host.explosionScene();
     require(scene && globals.explosion == &scene->root(), "loadExplosion stores s_explosion");
+    {
+        // OG-274: GS3DStuff::updateVisibility's s_explosion read (RetailWorldVisibilityNodes) is this scene's root.
+        RetailWorldVisibilityNodes nodes(RetailWorldVisibilityPartOwners{
+            [&]() { return &host; }, []() -> RetailWorldCharacterCombat * { return nullptr; }});
+        require(&nodes.explosionNode(globals.explosion) == &scene->root(), "s_explosion's node is the K15 scene root");
+        require(!rejection([&] { nodes.explosionNode(scene->root().children().empty() ? nullptr
+                                                                                       : scene->root().children()[0]); })
+                     .empty(),
+                "an s_explosion that is not the loadExplosion scene is refused");
+    }
     auto &node = scene->root();
     if (retailFirstAnimatorTimeline(node))
         port.push_back(std::string("constructScene ") + RetailWorldExplosion::sceneName + " 1 DefaultFactory");

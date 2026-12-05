@@ -1228,7 +1228,7 @@ class (the test passes strict or rig hosts):
 | `GS3DStuff::checkPickableProximity` 0x2deba1 | throws, world_session.cpp:563 | new |
 | `ScriptManager::update` 0x33f511 | routed (OG-254): `RetailSessionHost::updateScripts`, RetailScriptManager::update over the K29 host (K31 Revive slot, K30 Mission); over the retail world it stops at the Script VM loop's unbound `RetailScriptHost` | the K33 facade (OG-270) |
 | `CameraManager::update` | native (K24, OG-202) | - |
-| `WantedLevelManager::update` 0x342fc9 | native (OG-254): `RetailSessionHost::updateWantedLevel` over the K32 host; the session's `WantedReceiver::onEvent` throws for every event (retail_session.cpp) although `RetailWantedLevelManager::onEvent` 0x343141 exists | onEvent: OG-278 |
+| `WantedLevelManager::update` 0x342fc9 | native (OG-254): `RetailSessionHost::updateWantedLevel` over the K32 host; OG-278: the session's receiver is `RetailWantedEventReceiver` (retail_session.h), which runs `RetailWantedLevelManager::onEvent` 0x343141 with `retailWantedEventFields` of the producers' `RetailAiEvent` (EvPlayer 22 +8, EvNPCVehicle 19 +8, EvNPC 16 +8 and the +12 NPC's +428); default ids read no payload | — |
 | `TrailMgr::Update` 0x3490f9 | native | - |
 | `GS3DStuff::updateVisibility` 0x2dd7e1 | routed (OG-254): `RetailWorldSession::updateVisibility`, RetailVisibilityPass::update over the K23 host with the CameraManager node's view-frustum box (screen aspect; computed at the read, documented deviation); over the retail world it stops at the `CreateStaticBodies` 0x2ddf79 bodies (world_host_visibility.cpp) | static bodies: OG-279 |
 | `EventManager::attach(4)` | native | - |

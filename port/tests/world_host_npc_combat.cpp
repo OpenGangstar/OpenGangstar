@@ -33,6 +33,7 @@
 #include "retail_weapon_manager.h"
 #include "world_host_ai.h"
 #include "world_host_spawn.h"
+#include "world_host_visibility.h"
 #include "world_session_strict_hosts.h"
 
 #include <algorithm>
@@ -51,6 +52,10 @@ struct OracleLine {
 };
 const OracleLine oracle[] = {
 #include "world_host_npc_combat_original.inc"
+};
+// OG-274: tests/world_host_contact_characters_original.inc (its "clear" rows are this host's).
+const char *const characterOracle[] = {
+#include "world_host_contact_characters_original.inc"
 };
 
 void require(bool value, const std::string &message) {
@@ -466,6 +471,24 @@ void bloodSplash(Rig &rig, RetailWorldCharacterCombat &host) {
                 !timeline->getLoop() && timeline->getScale() == 1.0f,
             "an existing m_bloodSplash is reused and restarted");
 
+    // OG-274: GS3DStuff::updateVisibility's Character::m_bloodSplash read (RetailWorldVisibilityNodes) is this
+    // host's grabbed scene; anything else, and a missing K15 / K18 owner, throws naming the static.
+    RetailWorldCharacterCombat *combatOwner = &host;
+    RetailWorldVisibilityNodes nodes(RetailWorldVisibilityPartOwners{
+        []() -> RetailWorldExplosion * { return nullptr; }, [&]() { return combatOwner; }});
+    require(&nodes.bloodSplashNode(rig.combatGlobals.bloodSplash) == &root, "m_bloodSplash's node is the grabbed root");
+    {
+        RetailActorScene stray(rig.splashes.source);
+        require(contains(rejection([&] { nodes.bloodSplashNode(&stray); }), "m_bloodSplash") &&
+                    contains(rejection([&] { nodes.bloodSplashNode(nullptr); }), "m_bloodSplash"),
+                "a blood splash identity this host never grabbed is refused");
+    }
+    require(contains(rejection([&] { nodes.explosionNode(&root); }), "s_explosion"),
+            "s_explosion without a K15 RetailWorldExplosion throws naming it");
+    combatOwner = nullptr;
+    require(contains(rejection([&] { nodes.bloodSplashNode(rig.combatGlobals.bloodSplash); }), "0x2f30d5"),
+            "m_bloodSplash without a K18 host throws naming showBloodSplash");
+
     // BloodSplashAnimCallback 0x2f2c35: jumpTo(startTime), setScale(0.0f) on the node's first timeline.
     const auto callback = section("BloodSplashAnimCallback start=250");
     require(callback.size() == 4 && callback[2] == "jumpTo 250" && callback[3] == "setScale " + hex8(0.0f),
@@ -602,8 +625,37 @@ void rows(Rig &rig, RetailWorldCharacterCombat &host) {
     require(host.playerFlags240() == 0x400u && host.playerUnknown372() == 3,
             "playerFlags240 / playerUnknown372 are PlayerTest +240 / +372");
     require(host.playerVehicle() == nullptr, "playerVehicle of a Player on foot is NULL");
-    require(contains(rejection([&] { host.playerClearHitByCar(); }), "0x2f5542"),
-            "playerClearHitByCar stops at the unowned Player Character +196 store");
+    // switchCombatAnimation 0x2f5542..0x2f5552 (OG-274): GetPlayer() +0xc8 (the Player's Character +196)
+    // = 0, then GetPlayer() +0x180 (unknown384[0]) = 0.
+    RetailPhysicsOwnerState hitBy{3, 0, 0, 0};
+    player.lastHitVehicleWord() = &hitBy;
+    player.setPlayerHitByCar();
+    require(player.hitByCar384, "setPlayerHitByCar sets +384");
+    host.playerClearHitByCar();
+    require(player.lastHitVehicleWord() == nullptr && !player.hitByCar384,
+            "playerClearHitByCar clears the Player's Character +196 and +384");
+    host.playerClearHitByCar();
+    require(player.lastHitVehicleWord() == nullptr && !player.hitByCar384, "a second clear stores 0 again");
+    // Against original execution (tests/world_host_contact_characters_original.inc "clear" rows,
+    // port/build/reviews/OG-274/og274_oracle.py): +0xc8 = 0 and +0x180 = 0. The rows' +0x181 (unknown384[1],
+    // untouched) has no native word: RetailPlayerObject holds only unknown384[0] (hitByCar384).
+    std::size_t clearRows = 0;
+    for (std::size_t i = 0; i + 1 < sizeof characterOracle / sizeof characterOracle[0]; i += 2) {
+        const std::string head = characterOracle[i];
+        if (head.rfind("clear ", 0) != 0)
+            continue;
+        unsigned word = 0, byte = 0, wordAfter = 0, byteAfter = 0;
+        require(std::sscanf(head.c_str(), "clear +0xc8=%x +0x180=%u", &word, &byte) == 2, head);
+        require(std::sscanf(characterOracle[i + 1], "= +0xc8=%x +0x180=%u", &wordAfter, &byteAfter) == 2, head);
+        player.lastHitVehicleWord() = word ? &hitBy : nullptr;
+        player.hitByCar384 = byte != 0;
+        host.playerClearHitByCar();
+        require((player.lastHitVehicleWord() != nullptr) == (wordAfter != 0) &&
+                    player.hitByCar384 == (byteAfter != 0),
+                head + ": the original leaves " + characterOracle[i + 1]);
+        clearRows += 2;
+    }
+    require(clearRows == 6, "the three original clear cases");
     std::cout << "Player reads: ok\n";
 
     // LevelObject::CastRay 0x3179d5 (OG-271): the K21 owner's LevelObject sight (here strict).

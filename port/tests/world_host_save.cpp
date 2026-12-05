@@ -30,6 +30,7 @@
 #include "retail_actor_scene.h"
 #include "retail_audio.h"
 #include "retail_controls.h"
+#include "retail_gs3d_orientation.h"
 #include "retail_height.h"
 #include "retail_level_object_kinds.h"
 #include "retail_menu.h"
@@ -42,6 +43,7 @@
 #include "world_host_achievements.h"
 #include "world_host_script_manager.h"
 #include "world_host_hud.h"
+#include "world_host_boundary.h"
 #include "world_session_strict_hosts.h"
 
 #include <process.h>
@@ -967,8 +969,10 @@ struct PreferencesRig {
     StrictMenuHost menuHost;
     RetailMenuManager menu{menuHost};
     ScriptTutorials tutorials;
-    RetailWorldPreferences preferences{
-        RetailWorldPreferencesOwners{strings, audio, menu, [this]() -> RetailScriptManagerTutorials & { return tutorials; }}};
+    RetailVideoDriverOrientation driverOrientation;          // the application video driver (K02)
+    RetailGS3DOrientation orientation{driverOrientation};    // GS3DStuff's orientation statics (OG-283a)
+    RetailWorldPreferences preferences{RetailWorldPreferencesOwners{
+        strings, audio, menu, [this]() -> RetailScriptManagerTutorials & { return tutorials; }, {}, orientation}};
     PreferencesRig(const std::string &name, const std::filesystem::path *assets)
         : root(scratch(name)), files(assets ? *assets : root / "data", root / "saves"), strings(files),
           audio(std::vector<std::string>{}, [this] {
@@ -1011,8 +1015,6 @@ void preferences(const std::filesystem::path *assets) {
     require(unboundHud([&] { p.steeringMode(); }) && unboundHud([&] { p.throttleMode(); }) &&
                 unboundHud([&] { p.setSteeringMode(0x800000); }) && unboundHud([&] { p.setThrottleMode(0x30004); }),
             "the CHudManager rows without a bound RetailWorldHud");
-    require(unowned([&] { p.orientation(); }), "Preferences::SampleAndSave reads without an owner");
-    require(unowned([&] { p.setOrientation(1); }), "Preferences::LoadAndApply calls without an owner");
     // OG-254: ScriptManager +0x4e is the K29 owner's byte: SampleAndSave's ldrb 0x343996, LoadAndApply block 3's
     // strb 1 (0x343c16) / strb 0 (0x343c5c).
     require(p.scriptFlag4e() == 1, "ScriptManager +0x4e: the ScriptManager ctor's 1");
@@ -1021,7 +1023,7 @@ void preferences(const std::filesystem::path *assets) {
     p.setScriptFlag4e(true);
     require(rig.tutorials.byte && p.scriptFlag4e() == 1, "block 3 store 1 (0x343c16)");
     {
-        RetailWorldPreferences unbound{RetailWorldPreferencesOwners{rig.strings, rig.audio, rig.menu, {}}};
+        RetailWorldPreferences unbound{RetailWorldPreferencesOwners{rig.strings, rig.audio, rig.menu, {}, {}, rig.orientation}};
         std::string message;
         try {
             unbound.scriptFlag4e();
@@ -1051,6 +1053,17 @@ void preferences(const std::filesystem::path *assets) {
     file.clear();
     writeRetailBlock(file, 0, std::int32_t{2});
     require(unboundHud([&] { retailPreferencesLoadAndApply(file, p); }), "LoadAndApply block 0 (setSteeringMode)");
+    // OG-283a: block 6 (sampled by GetOrientation 0x2e7355, applied by SetOrientation 0x2e7611) over the
+    // application's RetailGS3DOrientation, from the .data statics (s_orientation 3, b_isAutoOri 1).
+    require(p.orientation() == 2 && rig.orientation.orientation() == 3 && !rig.driverOrientation.ortho,
+            "GetOrientation over the .data statics");
+    file.clear();
+    writeRetailBlock(file, -1, std::int32_t{0x30500});
+    writeRetailBlock(file, 6, std::int32_t{2});
+    require(retailPreferencesLoadAndApply(file, p) && rig.orientation.orientation() == 0 &&
+                !rig.orientation.autoOrientation() && rig.driverOrientation.ortho == 0 &&
+                rig.driverOrientation.orientation3D == 0 && p.orientation() == 1,
+            "LoadAndApply block 6: SetCurrentOrientation(0), b_isAutoOri = 0 (the value 2 is not read)");
 
     if (!assets)
         return;
@@ -1077,7 +1090,7 @@ void preferences(const std::filesystem::path *assets) {
         RetailWorldPreferences hudPreferences{
             RetailWorldPreferencesOwners{bound.strings, bound.audio, bound.menu,
                                          [&]() -> RetailScriptManagerTutorials & { return bound.tutorials; },
-                                         [&]() -> RetailWorldHud & { return world; }}};
+                                         [&]() -> RetailWorldHud & { return world; }, bound.orientation}};
         require(hudPreferences.steeringMode() == retail.steeringMode() &&
                     hudPreferences.throttleMode() == retail.throttleMode(),
                 "the bound rows read CHudManager +0x18 / +0x1c");
@@ -1090,9 +1103,9 @@ void preferences(const std::filesystem::path *assets) {
         hudPreferences.setThrottleMode(0x30004);
         require(retail.throttleMode() == 0x30004 && hudPreferences.throttleMode() == 0x30004,
                 "setThrottleMode stores CHudManager +0x1c");
-        require(unowned([&] { retailPreferencesSampleAndSave(hudPreferences); }),
-                "SampleAndSave reads blocks 0..5 (CHudManager, version, ScriptManager +0x4e, volumes) and stops at "
-                "block 6 (orientation)");
+        // Every owner bound (K11 CHudManager, K29 ScriptManager +0x4e, OG-283a orientation): blocks -1..6.
+        require(!retailPreferencesSampleAndSave(hudPreferences).empty(),
+                "SampleAndSave writes blocks -1..6 over the bound CHudManager, ScriptManager and orientation owners");
     }
     // The retail text packs: StringManager::loadPack then switchPack select pack 0 and 1.
     PreferencesRig real("preferences_assets", assets);

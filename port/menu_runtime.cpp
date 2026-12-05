@@ -311,6 +311,9 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     void refreshOptionSettings() override { retailMenuRefreshOptionSettings(menuFX); } // 0x2e7989
     int32_t stateDepth(const char* name) override { return retailMenuStateDepth(menuFX, name); }
     void preloadGlyphs(bool all) override { retailMenuPreloadGlyphs(menuFX, all); } // 0x2e5e4d
+    // OG-285b: MenuManager +0xbc for the GS* menu states' MenuManager callees (in game; on a main-menu
+    // page the stand-in pages own the screen and it throws like the other stack endpoints).
+    RetailMenuFX& menuFXStack() override { return stack("menuFXStack", "MenuManager +0xbc MenuFX"); }
     // SoundManager::playEx 0x352b69 (id, NULL, false, 1.0f, 0, true, 1.0f, NULL) inside the
     // SoundManager +0x8c bracket (0x2e5198 / 0x2e51b0, push 0x2e652c / 0x2e654a, pop 0x2e63e6 / 0x2e63fe).
     void playSound(int32_t id) override

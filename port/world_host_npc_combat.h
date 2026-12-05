@@ -33,11 +33,11 @@
 //                         the Vehicle LevelObject (the K20 seat owner)
 //   playerUnknown372      PlayerTest +372 (RetailPlayer::carState)
 //   playerFlags240        PlayerTest +240 (Character +236 movementFlags)
-//   playerClearHitByCar   switchCombatAnimation 0x2f5542..0x2f5552: GetPlayer() +0xc8 (Character +196
-//                         lastHitVehicle) = 0, then GetPlayer() +0x180 (unknown384[0]) = 0. The Player's
-//                         Character +196 has no native owner (OG-197 / K04, HOST_INVENTORY.md
-//                         RetailVehicleHost::playerLastHitVehicle) and RetailPlayerObject exposes no
-//                         clear of +384: throws at the first store
+//   playerClearHitByCar   switchCombatAnimation 0x2f5542..0x2f5552: GetPlayer() +0xc8 (the Player's
+//                         Character +196, RetailCharacter::lastHitVehicleWord) = 0 (r7 = 0, 0x2f521c),
+//                         then a second GetPlayer() +0x180 (byte unknown384[0],
+//                         RetailPlayerObject::hitByCar384) = 0 (OG-274). A NULL Player throws at
+//                         each GetPlayer (0x2f5548 / 0x2f5552 dereference it)
 //   cameraPosition        CameraManager::getPosition 0x331ff1 (RetailCameraManager::position)
 //   cameraLookAt          CameraManager::getLookAt 0x332001 (RetailCameraManager::lookAt)
 //   controlUnlock         Application +0x48 CControlManager::unlock 0x32d445 (RetailControlManager)
@@ -175,6 +175,9 @@ class RetailWorldCharacterCombat final : public RetailCharacterCombatHost {
     bool restartBloodSplashTimeline(void *node) override;
 
     const RetailWorldCharacterCombatOwners &owners() const { return o; }
+    // OG-274: Character::m_bloodSplash as a scene: the RetailActorScene this host's grabBloodSplash
+    // returned (NULL or any other pointer throws, naming `caller`). GS3DStuff::updateVisibility's reads.
+    RetailActorScene &bloodSplashScene(void *node, const char *caller) { return splash(node, caller); }
 
   private:
     RetailPlayerObject &requirePlayer(const char *caller);

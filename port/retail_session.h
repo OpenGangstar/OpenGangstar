@@ -51,6 +51,32 @@
 #include <optional>
 #include <vector>
 
+// OG-278: what WantedLevelManager::onEvent 0x343141 reads of the IEvent the EventManager delivers.
+// 0x34314a..0x343156: getEventID (IEvent vt+8). The switch (0x343158 EvNPCVehicle 0x13, 0x34315c
+// EvPlayer 0x16, 0x343160 EvNPC 0x10) then reads, for EvNPCVehicle, the +8 type (0x3431e6); for
+// EvPlayer, the +8 state (0x3431d4); for EvNPC, the NPC at +12 and its +428 word first (0x3431b0..
+// 0x3431b6: `ldr r3, [r5, #0xc]`, `ldr r3, [r3, r2 = 0x1ac]`), then the +8 state (0x343214). Any other
+// id takes the switch default (0x343164) and no payload word is read: only `id` is meaningful then.
+// The native producers raise all three as RetailAiEvent {value +8, subject +12} (retail_ai.h); an
+// EvNPC subject is the raising NPC (NPC::* methods, and Character::* raises guarded by s_type 5 or
+// !isPlayer), whose +428 is RetailCharacter::npcCategory428. A payload that is not a RetailAiEvent,
+// a NULL EvNPC subject or a subject that is not a Character throws.
+RetailWantedEvent retailWantedEventFields(const RetailEvent &event);
+
+// OG-278: the WantedLevelManager singleton as the IEventReceiver it is (vtable slot +8 onEvent
+// 0x343141): its constructor attaches it for EvPlayer 22, EvNPC 16 and EvNPCVehicle 19; every
+// delivery runs RetailWantedLevelManager::onEvent with the fields above over the bound host.
+class RetailWantedEventReceiver final : public RetailEventReceiver {
+  public:
+    explicit RetailWantedEventReceiver(RetailWantedState &state) : wanted(state) {}
+    void onEvent(const RetailEvent &event, RetailEventManager &) override {
+        wanted.onEvent(retailWantedEventFields(event));
+    }
+
+  private:
+    RetailWantedState &wanted;
+};
+
 // The values GS3DStuff::load step 12 passes to IVideoDriver::setFog (vt+0xe8):
 // setFog(SColor(255, 255, 218, 160), EFT_FOG_LINEAR (1), profile+4 - 13000, profile+4 + 10000,
 // 1e-5f, false, false).
@@ -322,7 +348,6 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::int32_t volumes() const { return volumesPlaylist; }
 
   private:
-    struct WantedReceiver;
     struct ScriptGame; // OG-171: the RetailScriptGameManager over the fields below
     RetailSessionOwners o;
     RetailEventManager eventManager;              // Application+0x38
@@ -352,7 +377,7 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     std::int32_t volumesPlaylist = -2;            // Widgets::Volumes::s_playlist (.data -2)
     RetailWantedState wantedState;
     bool wantedBuilt = false;
-    std::unique_ptr<WantedReceiver> receiver;
+    std::unique_ptr<RetailWantedEventReceiver> receiver; // OG-278: the manager's IEventReceiver
     std::unique_ptr<RetailPlayerCameraHost> playerCamera; // OG-173, over o.camera / o.playerTest
     std::unique_ptr<ScriptGame> scriptGame;
 };

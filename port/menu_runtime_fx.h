@@ -216,3 +216,27 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds();
 // widgetRetroEffect MenuWidget, is built right after slot 0x19).
 const std::vector<int32_t>& retailMenuWidgetSetupOrder();
 const std::vector<RetailMenuState::Kind>& retailMenuStateKinds();
+
+// ---------------------------------------------------------------- OG-285b: the GS* menu callees
+// MenuManager::getState(name) 0x2e4229: MenuFX::GetState 0x3ecd89 (+0xbc); NULL when none is registered.
+RetailMenuState* retailMenuGetState(const RetailMenuFX& menu, const char* name);
+// MenuManager::isCurrentState(name) 0x2e4239: GetState(name) == GetCurrentState() (two NULLs are equal).
+bool retailMenuIsCurrentState(const RetailMenuFX& menu, const char* name);
+// MenuManager::topSetVisible(visible) 0x2e4669: when getDepth() > 0, the current state's +0x48
+// character vt+0x144(visible).
+void retailMenuTopSetVisible(RetailMenuFX& menu, bool visible);
+// MenuManager::showTexts 0x2e4161 / hideTexts 0x2e4185: RenderFX::SetVisible("Texts", true / false).
+void retailMenuShowTexts(RetailMenuFX& menu);
+void retailMenuHideTexts(RetailMenuFX& menu);
+// Menus::Dialog::SetMessage(message) 0x2e75dd: this vt+0x3c GetWidget (Menus::Confirm::GetWidget 0x2e7439:
+// widget 0x15 while +0x1a8 > 0x15; Menus::ConfirmPayment::GetWidget 0x2e7415 of ConfirmPayment / CarRepair /
+// CopBribe: widget 0x1c while +0x1a8 > 0x1c; else NULL), then Widgets::Dialog::SetMessage 0x2ebe85 (+0x14 =
+// message). A NULL state, a state whose class has no GetWidget slot, or a NULL widget throws (the original
+// calls through it).
+void retailMenuDialogSetMessage(RetailMenuFX& menu, RetailMenuState* dialog, int32_t message);
+// Menus::ConfirmPayment::SetPrice(price) 0x2e8529: widget 0x1c while +0x1a8 > 0x1c (this is not read), then
+// Widgets::ConfirmPayment::SetPrice 0x2ebe81 (+0x1c = price). A NULL widget throws.
+void retailMenuConfirmPaymentSetPrice(RetailMenuFX& menu, int32_t price);
+// Menus::Confirm::Confirmed 0x2e7385: the byte +0x6c of the state (a NULL state or a class without the
+// field throws).
+bool retailMenuConfirmConfirmed(const RetailMenuState* confirm);

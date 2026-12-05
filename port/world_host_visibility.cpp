@@ -11,6 +11,8 @@
 #include "retail_vehicle.h"
 #include "retail_weapon_effects.h"
 #include "world_host_boundary.h"
+#include "world_host_explosion.h"
+#include "world_host_npc_combat.h"
 
 #include <stdexcept>
 #include <string>
@@ -267,4 +269,32 @@ RetailVisibilityDynamic RetailWorldVisibilityHost::dynamicScene() {
         out.impacts[i] = scene(impacts[i].get());
     out.lights = city->lights; // GS3DStuff::lightsNodes (getSceneNodesFromType(ESNT_LIGHT))
     return out;
+}
+
+// ---------------------------------------------------------------- OG-274: the statics' scene nodes
+RetailWorldVisibilityNodes::RetailWorldVisibilityNodes(const RetailWorldVisibilityPartOwners &owners) : o(owners) {
+    if (!o.explosion || !o.combat)
+        throw std::invalid_argument("RetailWorldVisibilityNodes needs the K15 Explosion and K18 combat owners.");
+}
+
+// Explosion::getExplosionNode 0x32f625 / updateVisibility's s_explosion read: loadExplosion 0x32f68a stored
+// the K15 host's scene root there.
+RetailActorSceneNode &RetailWorldVisibilityNodes::explosionNode(void *explosion) {
+    auto *host = o.explosion();
+    if (!host)
+        throw std::logic_error("Explosion::s_explosion read with no K15 RetailWorldExplosion (Explosion::loadExplosion "
+                               "0x32f668's owner) composed.");
+    const auto &scene = host->explosionScene();
+    if (!scene || explosion != &scene->root())
+        throw std::logic_error("Explosion::s_explosion is not the scene Explosion::loadExplosion 0x32f668 built.");
+    return scene->root();
+}
+
+// Character::m_bloodSplash: showBloodSplash 0x2f30d5's SceneNodeManager grab (the K18 host's).
+RetailActorSceneNode &RetailWorldVisibilityNodes::bloodSplashNode(void *bloodSplash) {
+    auto *host = o.combat();
+    if (!host)
+        throw std::logic_error("Character::m_bloodSplash read with no K18 RetailWorldCharacterCombat "
+                               "(Character::showBloodSplash 0x2f30d5's host) composed.");
+    return host->bloodSplashScene(bloodSplash, "GS3DStuff::updateVisibility 0x2dd7e1 Character::m_bloodSplash").root();
 }

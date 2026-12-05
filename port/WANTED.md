@@ -165,7 +165,7 @@ for all thirteen callees (OG-240). Its owners are dependencies
 | Callee | Native owner |
 | --- | --- |
 | `raise(23/24)` | `RetailEventManager::raise(RetailEvent(id))` on the session's EventManager (Application +0x38): `RetailWorldWantedSession::events()` |
-| `attach` / `detach` | `RetailEventManager::attach` / `detach` (22 / 16 / 19) with the WantedLevelManager receiver (`RetailSessionHost::wantedReceiver`) |
+| `attach` / `detach` | `RetailEventManager::attach` / `detach` (22 / 16 / 19) with the WantedLevelManager receiver (`RetailSessionHost::wantedReceiver`, OG-278: `RetailWantedEventReceiver`, whose `onEvent` reads the producers' `RetailAiEvent` fields with `retailWantedEventFields`; tests/retail_wanted_events.cpp) |
 | `meterSetWantedLevel`, `meterResetTimer`, `meterSetTimer` | K11: `RetailWorldHud::hud().wanted`, CHudManager +164 (`setWantedLevel` stores only values <= 5, `resetTimer` is +80 = 0, `meterSetTimer` is the +80 store) |
 | `inCinematic` | `RetailSessionHost::inCinematic` (ScriptManager::isInCinematic 0x33d04d over +0x10) |
 | `scriptTutorialsArmed` | `true`: ScriptManager::ScriptManager 0x33cfb9 stores +0x4e = 1 and nothing else writes it |

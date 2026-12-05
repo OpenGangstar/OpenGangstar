@@ -270,8 +270,6 @@ struct Hosts {
     SessionAiSound aiSound;                    // K12: the session's RetailWorldSound (OG-199)
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08)
     StrictSpawnSeats spawnSeats;
-    StrictWorldContactParts contactParts;       // OG-200: the K23 hosts' parts
-    StrictWorldVisibilityParts visibilityParts;
     StrictPlayerVehiclePart vehiclePart;
     StrictHudControls hudControls;
     StrictPlayerCombatSource combat;
@@ -368,15 +366,10 @@ struct Application {
                                         hosts.npc,
                                         hosts.reloadSound,
                                         hosts.explosion,
-                                        hosts.contactParts,
-                                        hosts.visibilityParts,
                                         hosts.control,
                                         ai,
                                         hosts.spawnSeats,
                                         hosts.vehicleSceneFiltering,
-                                        [](RetailPhysicsOwnerState &, b2Shape &) {
-                                            retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
-                                        },
                                         hosts.vehiclePart,
                                         hosts.combat,
                                         hosts.respawn,

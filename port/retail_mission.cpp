@@ -129,6 +129,8 @@ public:
         if (contains(e.activeCheckpoints, name(object))) return true;
         // The vehicle the native player occupies is enabled.
         if (t().occupiedVehicle && object == occupiedVehicle()) return true;
+        // OG-293: an object the native playback holds (RetailTravelHooks::playbackObject).
+        if (const auto held = playbackObject(object)) return held->enabled;
         unbound("LevelObject::isEnabled 0x0031683d");
     }
     void enable(Object object) override
@@ -168,12 +170,21 @@ public:
         }
         unbound("LevelObject::disable 0x00316e81");
     }
-    bool isDead(Object object) override { return need(m().actorKilled, "LevelObject::isDead 0x002f74f5")(name(object)); }
+    bool isDead(Object object) override
+    {
+        if (m().actorKilled) return m().actorKilled(name(object));
+        // OG-293: vt+0x54 of a playback object (Character::isDead 0x2f1f1d, Vehicle::isDead 0x307b71).
+        if (const auto held = playbackObject(object); held && held->dead) return *held->dead;
+        unbound("LevelObject::isDead 0x002f74f5");
+    }
     void showHighlight(Object object, int32_t id) override
     {
         const auto& target = name(object);
         switch (opcode()) {
         case 89: case 105: track(target, id != -1); return; // the vehicle "get in" highlight
+        case 101: // OG-293: WaitEscape's highlight 0 (hidden target, its vehicle) and -1 (release, non-NPC)
+            playbackHighlight(object, id);
+            return;
         case 108: need(m().markLockTarget, "LevelObject::showHighlight 0x00316d09 (markLockTarget)")(target, id != -1); return;
         case 87:
             if (id == -1) {
@@ -261,7 +272,12 @@ public:
         if (opcode() == 21) return;
         unbound("PhysicAttributes::Init 0x003200f9");
     }
-    bool sceneNodeVisible(Object) override { unbound("ISceneNode::isVisible (LevelObject +20)"); }
+    bool sceneNodeVisible(Object object) override
+    {
+        // OG-293: WaitEscape 0x33a0cc: LevelObject +0x14 (the highlight node) non-NULL and its vt+0x48.
+        if (const auto held = playbackObject(object)) return held->highlightVisible;
+        unbound("ISceneNode::isVisible (LevelObject +20)");
+    }
     uint32_t objectFlags(Object) override
     {
         const auto op = opcode();
@@ -303,9 +319,20 @@ public:
     Object vehicle(Object character) override
     {
         if (character == player()) return occupiedVehicle();
+        // OG-293: a playback Character's vehicle (Character::initInVehicle stores it with bit 0x400).
+        if (const auto held = playbackObject(character); held && held->inVehicle)
+            return held->vehicle.empty() ? 0 : handle(held->vehicle);
         unbound("Character::getVehicle 0x002f1459");
     }
-    uint32_t movementFlags(Object character) override { return motion(character, "Character +236").flags; }
+    uint32_t movementFlags(Object character) override
+    {
+        // OG-293: WaitEscape reads only bit 0x400 of an NPC's Character +0xec (0x33b73c `ldr r3, [r4, r3]`,
+        // `lsls r0, r3, #0x15`), so the playback's in-vehicle state is the whole value it reads.
+        if (opcode() == 101 && !m().objectMotion)
+            if (const auto held = playbackObject(character); held && held->inVehicle)
+                return *held->inVehicle ? 0x400u : 0u;
+        return motion(character, "Character +236").flags;
+    }
     void walkToLocation(Object, const RetailScriptVec3&) override { moveActor(25, "Character::walkToLocation 0x002f400d"); }
     void runToLocation(Object, const RetailScriptVec3&) override { moveActor(26, "Character::runToLocation 0x002f3fa5"); }
     void setTurnDirection(Object, const RetailScriptVec3&) override
@@ -863,6 +890,7 @@ public:
     {
         if (!m().conditions) unbound("ScriptManager::missionRegisterCondition 0x0033e869");
         if (condition.kind == RetailScriptCondition::Kind::driveWell) return registerDriveWell(condition);
+        if (condition.kind == RetailScriptCondition::Kind::setUsUpTheBomb) return registerSetUsUpTheBomb(condition);
         if (auto* mission = lifecycle()) {
             // OG-147: ScriptManager::missionRegisterCondition 0x0033e869 -> Mission::registerCondition
             // 0x335c4d. A ninth condition is not stored (the original leaks the object), so it is
@@ -901,6 +929,13 @@ public:
     {
         const auto& target = name(object);
         const auto op = opcode();
+        // OG-293: WaitEscape's marker on its target (shown while hidden, hidden at the release). A
+        // Script::rewind of a WaitEscape left mid-wait (mission failure) stays unbound below.
+        if (op == 101) {
+            need(t().playbackDisplayOnMinimap, "ScriptManager::displayOnMinimap 0x0033e975 (playbackDisplayOnMinimap)")(
+                target, visible);
+            return;
+        }
         // The markers of these objects belong to the hook that enable/showHighlight reached.
         if (contains(e.activeCheckpoints, target)) return;
         if ((op == 89 || op == 105) && visible == contains(e.trackedVehicles, target)) return;
@@ -943,6 +978,24 @@ private:
             return;
         }
         m().conditions->add(std::move(slot), car, -1);
+    }
+
+    // OG-265: Script opcode 74 SetUsUpTheBomb 0x0033a6f0: `new MissionConditionSetUsUpTheBomb(duration,
+    // vehicle)` 0x00337bc9 over the named Vehicle (the VM tests s_type == 3), then
+    // ScriptManager::missionRegisterCondition 0x0033e869. Its evaluate 0x00337b65 explodes that Vehicle
+    // through Vehicle::explode 0x003130a1 = RetailMissionHooks::explodeVehicle, copied here because the
+    // condition outlives this script call; unbound, nothing is registered.
+    void registerSetUsUpTheBomb(const RetailScriptCondition& condition)
+    {
+        const std::string car = name(condition.target);
+        auto explode = need(m().explodeVehicle,
+                            "Vehicle::explode 0x003130a1 (MissionConditionSetUsUpTheBomb(int, Vehicle*) 0x00337bc9)");
+        RetailSetUsUpTheBomb bomb(condition.first, [explode, car] { explode(car); });
+        if (auto* mission = lifecycle()) {
+            retailMissionRegisterCondition(*mission, *m().conditions, std::move(bomb), car, -1);
+            return;
+        }
+        m().conditions->add(std::move(bomb), car, -1);
     }
 
     const RetailMissionHooks& m() const { return c.mission ? *c.mission : noMissionHooks; }
@@ -1042,6 +1095,18 @@ private:
     RetailScriptObjectMotion motion(Object object, const char* callee)
     {
         return need(m().objectMotion, callee)(name(object));
+    }
+    // OG-293: the native playback's state of a LevelObject it holds without a RetailLevelObject.
+    std::optional<RetailPlaybackObject> playbackObject(Object object) const
+    {
+        return t().playbackObject ? t().playbackObject(name(object)) : std::nullopt;
+    }
+    void playbackHighlight(Object object, int32_t id)
+    {
+        // LevelObject::showHighlight 0x316d09: WaitEscape shows icon 0 and hides with -1 only.
+        if (id != 0 && id != -1)
+            unbound(("LevelObject::showHighlight 0x00316d09 icon " + std::to_string(id) + " (playbackShowHighlight)").c_str());
+        need(t().playbackShowHighlight, "LevelObject::showHighlight 0x00316d09 (playbackShowHighlight)")(name(object), id);
     }
     Object occupiedVehicle()
     {
@@ -1395,8 +1460,28 @@ RetailMissionConditionResult RetailBeQuick::evaluate(int32_t elapsedMs, bool cin
     if (remaining <= 0) return {false, std::nullopt};
     if (cinematic) return {true, std::nullopt};
     const auto visible = remaining;
-    remaining -= std::max(0, elapsedMs);
+    // MissionConditionBeQuick::evaluate 0x336b86 `subs r3, r3, r2`: the elapsed time as is, no clamp
+    // (int32 wrap). OG-265 review: was max(0, elapsed).
+    remaining = static_cast<int32_t>(static_cast<uint32_t>(remaining) - static_cast<uint32_t>(elapsedMs));
     return {true, visible};
+}
+
+// MissionConditionSetUsUpTheBomb ctor 0x337bc9: MissionConditionBeQuick(duration) 0x336a75, +8 = vehicle.
+RetailSetUsUpTheBomb::RetailSetUsUpTheBomb(int32_t durationMs, Explode explode)
+    : quick(durationMs), explodeVehicle(std::move(explode))
+{
+    if (!explodeVehicle)
+        throw std::invalid_argument("unbound host: Vehicle::explode 0x003130a1 (MissionConditionSetUsUpTheBomb(int, "
+                                    "Vehicle*) 0x00337bc9 needs its Vehicle)");
+}
+
+// MissionConditionSetUsUpTheBomb::evaluate 0x337b65.
+RetailMissionConditionResult RetailSetUsUpTheBomb::evaluate(int32_t elapsedMs, bool cinematic)
+{
+    auto state = quick.evaluate(elapsedMs, cinematic); // MissionConditionBeQuick::evaluate 0x336af9
+    if (state.passes) return state;
+    explodeVehicle(); // ldr r0, [r4, #8]; bl Vehicle::explode 0x3130a1
+    return state;     // false
 }
 
 RetailMissionConditionResult RetailPhotographQuickly::evaluate(int32_t elapsedMs, bool targetPhotographed)
@@ -1566,7 +1651,12 @@ const RetailDriveWellSlot* RetailMissionConditions::driveWell(size_t slot) const
 bool RetailMissionConditions::add(RetailMissionCondition condition, std::string target, int32_t failureCause)
 {
     constexpr size_t capacity = 8;
-    if (!std::holds_alternative<RetailBeQuick>(condition) && target.empty())
+    // OG-265: BeQuick has no target; DriveWell (ctor 0x337151) and SetUsUpTheBomb (ctor 0x337bc9) keep
+    // their Vehicle* and never look it up by name.
+    const bool byIdentity = std::holds_alternative<RetailBeQuick>(condition) ||
+                            std::holds_alternative<RetailDriveWellSlot>(condition) ||
+                            std::holds_alternative<RetailSetUsUpTheBomb>(condition);
+    if (!byIdentity && target.empty())
         throw std::invalid_argument("Retail mission condition requires a target.");
     // OG-242: MissionConditionStayBetween ctor 0x337eb4: useSpyBGInSpyGauge, then showSpyGauge(true).
     if (std::holds_alternative<RetailStayBetween>(condition)) {
@@ -1632,6 +1722,14 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
     }
     if (auto* timer = std::get_if<RetailBeQuick>(&entry.condition)) {
         const auto state = timer->evaluate(elapsedMs, cinematic);
+        result.timerMs = state.timerMs;
+        return state.passes;
+    }
+    // OG-265: SetUsUpTheBomb reads its own timer and Vehicle, not the frame's targets. wouldFail tests the
+    // BeQuick timer of its copy only: no Vehicle::explode.
+    if (auto* bomb = std::get_if<RetailSetUsUpTheBomb>(&entry.condition)) {
+        const auto state =
+            speculative ? bomb->beQuick().evaluate(elapsedMs, cinematic) : bomb->evaluate(elapsedMs, cinematic);
         result.timerMs = state.timerMs;
         return state.passes;
     }

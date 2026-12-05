@@ -213,6 +213,13 @@ class RetailCharacter : public RetailLevelObject {
     // initPhysic0x2f4465 result: PhysicAttributes plus the initialized body.
     void adoptCharacterPhysics(std::unique_ptr<RetailCharacterPhysics>);
     void recordBloodPuddle(RetailActorScene *puddle) { bloodPuddle = puddle; }
+    // Character +196 lastHitVehicle (OG-274; Character(int) 0x2f3231 stores 0 at 0x2f327e): the Box2D
+    // owner identity (RetailVehicle::ownerIdentity) of the Vehicle whose contact last hit this Character.
+    // Writers: ContactListener::Add 0x320baa (K23 RetailWorldContactCharacters), Vehicle::
+    // notifyHitNPCofDespawn 0x30a311 (K09) and Character::switchCombatAnimation 0x2f5542 (K18, the
+    // Player's clear). RetailNpc keeps its own +196 (RetailNpc::lastHitVehicle, the K20 RetailNpcVehicle
+    // view NPC::Update reads): this word is the Player's; an NPC's stays NULL (consolidation target).
+    RetailPhysicsOwnerState *&lastHitVehicleWord() { return lastHitVehicle; }
     // Script VM Follow / StopFollow (Script.cpp unknown264 writes).
     void setFollowTarget(const std::shared_ptr<RetailLevelObject> &);
     void setHealth(std::int32_t value) { currentHealth = value; }
@@ -277,6 +284,7 @@ class RetailCharacter : public RetailLevelObject {
     RetailActorAnimationBinding *animation = nullptr;
     RetailActorSceneNode *shadow = nullptr;      // +176 shadowNode (global-root subtree).
     RetailActorScene *bloodPuddle = nullptr;     // +292 (pool-owned node).
+    RetailPhysicsOwnerState *lastHitVehicle = nullptr; // +196 (the Player's; see lastHitVehicleWord)
     std::int32_t context212 = 0, maximumHealth = 100, currentHealth = 100;
     std::int32_t punchIndex = 0, kickIndex = 5;
     std::int32_t punchLast = 0;                  // +228 (unknown228)

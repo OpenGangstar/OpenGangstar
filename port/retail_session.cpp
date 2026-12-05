@@ -1,6 +1,8 @@
 #include "retail_session.h"
 
 #include "city_assets.h"
+#include "retail_ai.h"
+#include "retail_character.h"
 
 #include <cstring>
 #include <stdexcept>
@@ -39,15 +41,32 @@ RetailSessionFog retailSessionFog(std::int32_t word4) {
 // PlayerTest, achievement and printf calls) goes to the boundary's wanted world, in production the
 // session's K32 RetailWorldWantedHost (world_host_wanted.h) over this session's EventManager,
 // wantedReceiver() and inCinematic(). The session holds no RetailWantedHost of its own.
-struct RetailSessionHost::WantedReceiver final : RetailEventReceiver {
-    // WantedLevelManager::onEvent 0x343141 reads the EvNPC / EvNPCVehicle / EvPlayer fields; their
-    // producers (NPC, cop vehicles, PlayerTest) are not ported, so no event that carries them
-    // exists natively (checked).
-    void onEvent(const RetailEvent &event, RetailEventManager &) override {
-        throw std::logic_error("WantedLevelManager::onEvent: event " + std::to_string(event.eventId()) +
-                               " has no native producer carrying its EvPlayer/EvNPC fields.");
+// OG-278: the session's WantedLevelManager receiver is RetailWantedEventReceiver over wantedState;
+// retailWantedEventFields reads the fields the producers' RetailAiEvent carries.
+RetailWantedEvent retailWantedEventFields(const RetailEvent &event) {
+    RetailWantedEvent fields;
+    fields.id = event.eventId(); // 0x343156: blx IEvent vt+8 getEventID
+    if (fields.id != retailWantedEvNpc && fields.id != retailWantedEvNpcVehicle && fields.id != retailWantedEvPlayer)
+        return fields; // 0x343164: the switch default reads no payload word
+    const auto *payload = dynamic_cast<const RetailAiEvent *>(&event);
+    if (!payload)
+        throw std::logic_error("WantedLevelManager::onEvent 0x343141: event " + std::to_string(fields.id) +
+                               " is not an EvNPC / EvNPCVehicle / EvPlayer payload (RetailAiEvent {+8, +12}).");
+    if (fields.id == retailWantedEvNpc) {
+        // 0x3431b0..0x3431b6: the NPC at +12, then its +428 word, before the +8 state (0x343214).
+        RetailLevelObject *npc = payload->subject();
+        if (!npc)
+            throw std::logic_error("WantedLevelManager::onEvent 0x3431b6: EvNPC +12 is NULL (the original reads "
+                                   "NULL +428).");
+        auto *character = dynamic_cast<RetailCharacter *>(npc);
+        if (!character)
+            throw std::logic_error("WantedLevelManager::onEvent 0x3431b6: EvNPC +12 is not a Character (+428 of a "
+                                   "LevelObject without the NPC word).");
+        fields.npcCategory = character->npcCategory428();
     }
-};
+    fields.word8 = payload->value(); // +8: EvNPC / EvPlayer state, EvNPCVehicle type
+    return fields;
+}
 
 // ---------------------------------------------------------------- OG-171: ScriptManager game reset
 // The ScriptManager, Mission and WantedLevelManager that ScriptManager::resetGame 0x33ed95 and
@@ -99,7 +118,7 @@ void RetailSessionHost::resetGame(bool skipAutomaticScripts, std::int32_t script
 }
 
 RetailSessionHost::RetailSessionHost(const RetailSessionOwners &owners)
-    : o(owners), receiver(std::make_unique<WantedReceiver>()),
+    : o(owners), receiver(std::make_unique<RetailWantedEventReceiver>(wantedState)),
       playerCamera(std::make_unique<RetailPlayerCameraHost>(o.camera, o.playerTest)),
       scriptGame(std::make_unique<ScriptGame>(*this)) {
     // Application start: CControlManager::CControlManager 0x32d235 (handlers, init).

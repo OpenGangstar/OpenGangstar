@@ -38,7 +38,7 @@
 //                          FPSCamera::zoom(int) 0x333f59 (6 <= fov <= 50: CameraManager::setFOV 0x331d8d):
 //                          RetailFpsCamera::zoom on the manager's camera node
 //   fpsIncVerticalAngle    CameraManager +0x28 FPSCamera::incVerticalAngle 0x333db9: RetailFpsCamera
-//   orientation            GS3DStuff::s_orientation 0x4b539c: strict (see below)
+//   orientation            GS3DStuff::s_orientation 0x4b539c: the application RetailGS3DOrientation (OG-283a)
 //   pauseAllSounds         SoundManager::getInstance 0x2d40cd ->pauseAllSounds 0x353349: RetailAudio
 //   pushInGameMenu         StateMachine::getInstance 0x2d44c5 ->pushState<GSInGameMenu> 0x2d40ad: the
 //                          application RetailApplicationStates (K42; it throws: GSInGameMenu is unported)
@@ -55,8 +55,6 @@
 //   * skipCutscene: ScriptManager::skipCutscene 0x33d3f1 has no public native owner (RetailScriptExecution's
 //     private skipCutscene runs only inside tick(skipBlockingCommands) and omits hideSkipButton 0x33d195).
 //     The SoundManager bracket before it runs; the screenPressed store after it is not reached.
-//   * orientation: GS3DStuff::s_orientation 0x4b539c has no native owner (as K41's OptionGameSettings::
-//     GetOrientation).
 //   * debugKey: the original development keys write the handlers' function-local statics (`car`, `path`,
 //     `v`, `next`), spawn points, the Lock target, items and the vehicle tuning. They throw naming the key's
 //     branch and callees, except the ones whose callees are all native: on-foot F22 / F23 (133 / 134,
@@ -72,6 +70,7 @@ class RetailApplicationStates;
 class RetailAudio;
 class RetailCameraManager;
 class RetailCharacterVehicle;
+class RetailGS3DOrientation;
 class RetailLevelObject;
 class RetailMenuManager;
 class RetailPlayerCameraHost;
@@ -114,17 +113,22 @@ class RetailControlsUiOwners {
     // MenuManager::getInstance 0x2e4895 and the owner of its tutorial ids (+0x48 / +0x4c).
     virtual RetailMenuManager &menu() = 0;
     virtual RetailWorldWantedTutorial &tutorial() = 0;
+    // GS3DStuff::s_orientation 0x4b539c (and b_isAutoOri): the application's RetailGS3DOrientation (OG-283a).
+    virtual RetailGS3DOrientation &orientation() = 0;
 };
 
 // The production owners over the world session (K01): GS3DStuff::playerTest, the session host's ScriptManager
 // (cinematic, Race), the K32 +0x4e answer, the session's device timer, K12 sound, K11 HUD and MiniMap followed
 // object, the session host's RetailPlayerCameraHost and RetailApplicationStates, and the application's
-// CameraManager / MenuManager / tutorial owner / K20 seat vehicles (borrowed by the session but not exposed).
+// CameraManager / MenuManager / tutorial owner / K20 seat vehicles (borrowed by the session but not exposed)
+// and GS3DStuff orientation statics (RetailGS3DOrientation, OG-283a).
 class RetailWorldSessionControlsUiOwners final : public RetailControlsUiOwners {
   public:
     RetailWorldSessionControlsUiOwners(RetailWorldSession &session, RetailCameraManager &camera, RetailMenuManager &menu,
-                                       RetailWorldWantedTutorial &tutorial, RetailSpawnSeatVehicles &seats)
-        : s(session), cameraManager(camera), menuManager(menu), tutorialOwner(tutorial), seatVehicles(seats) {}
+                                       RetailWorldWantedTutorial &tutorial, RetailSpawnSeatVehicles &seats,
+                                       RetailGS3DOrientation &orientation)
+        : s(session), cameraManager(camera), menuManager(menu), tutorialOwner(tutorial), seatVehicles(seats),
+          gs3dOrientation(orientation) {}
     RetailPlayerObject *player() override;
     bool inCinematic() override;
     bool scriptTutorialsArmed() override;
@@ -139,6 +143,7 @@ class RetailWorldSessionControlsUiOwners final : public RetailControlsUiOwners {
     RetailApplicationStates &states() override;
     RetailMenuManager &menu() override;
     RetailWorldWantedTutorial &tutorial() override;
+    RetailGS3DOrientation &orientation() override { return gs3dOrientation; }
 
   private:
     RetailWorldSession &s;
@@ -146,6 +151,7 @@ class RetailWorldSessionControlsUiOwners final : public RetailControlsUiOwners {
     RetailMenuManager &menuManager;
     RetailWorldWantedTutorial &tutorialOwner;
     RetailSpawnSeatVehicles &seatVehicles;
+    RetailGS3DOrientation &gs3dOrientation;
 };
 
 class RetailWorldControlsUi final : public RetailControlUiPart {

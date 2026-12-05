@@ -28,7 +28,8 @@
 //                          RetailMissionHost (world_host_mission.h); missionOver stores bIsInCutscene = 0 through
 //                          RetailMissionHost::clearInCutscene; the conditions go through
 //                          retailMissionRegisterCondition / retailMissionClearConditions into the K30 host's
-//                          RetailMissionConditions (MissionConditionSetUsUpTheBomb 0x337bc9 is unported: throws)
+//                          RetailMissionConditions (OG-265: MissionConditionSetUsUpTheBomb 0x337bc9 is
+//                          RetailSetUsUpTheBomb over vehicleExplode; DriveWell / SetUsUpTheBomb need no name)
 //   cinematicState / setManagerState / tutorialsEnabled  ScriptManager +0x10 / setState 0x33f1ed / +0x4e: the K29
 //                          RetailScriptManagerHost (setState throws there: OG-216)
 //   screenPressed          ScriptManager +0x18 (checkScreenPress 0x33f4c9's stored result): the K30 host's
@@ -108,6 +109,8 @@ class RetailScriptFlowWorld {
     virtual void playerTeleportTo(RetailScriptObject target) = 0;            // PlayerTest::teleportTo 0x304895
     // The Vehicle* MissionConditionDriveWell(Vehicle*) 0x337151 keeps (RetailDriveWellVehicleOf<RetailVehicle>).
     virtual RetailDriveWellVehicle &driveWellVehicle(RetailScriptObject vehicle) = 0;
+    // OG-265: Vehicle::explode 0x3130a1 on the Vehicle* MissionConditionSetUsUpTheBomb 0x337bc9 keeps (+8).
+    virtual void vehicleExplode(RetailScriptObject vehicle) = 0;
 };
 
 // RetailScriptFlowWorld in production: the RetailScriptHost methods go to the facade (which owns the sibling
@@ -160,6 +163,7 @@ class RetailScriptFlowFacadeWorld final : public RetailScriptFlowWorld {
     void playerSetVehicle(RetailScriptObject vehicle) override;
     void playerTeleportTo(RetailScriptObject target) override;
     RetailDriveWellVehicle &driveWellVehicle(RetailScriptObject vehicle) override;
+    void vehicleExplode(RetailScriptObject vehicle) override; // the facade's (K34 RetailVehicle::explode)
 
   private:
     RetailScriptHost &h;

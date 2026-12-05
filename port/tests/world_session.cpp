@@ -26,6 +26,7 @@
 #include "world_host_ai.h"
 #include "world_host_mission.h"
 #include "world_host_player_parts.h"
+#include "retail_gs3d_orientation.h"
 #include "world_host_save.h"
 #include "retail_text.h"
 #include "world_host_wanted.h"
@@ -585,8 +586,6 @@ struct Hosts {
     SessionAiSound aiSound;                    // K12: the session's RetailWorldSound (OG-199)
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part)
     StrictSpawnSeats spawnSeats;
-    StrictWorldContactParts contactParts;       // OG-200: the K23 hosts' parts
-    StrictWorldVisibilityParts visibilityParts;
     StrictHudControls hudControls;
     // The K04 Player host is the session's production RetailWorldPlayerHost (OG-190); its other-cluster
     // parts are strict (its K11 HUD part is the session's RetailWorldPlayerHud, OG-239).
@@ -704,17 +703,10 @@ struct Application {
                                         hosts.npc,
                                         hosts.reloadSound,
                                         hosts.explosion,
-                                        hosts.contactParts,
-                                        hosts.visibilityParts,
                                         hosts.control,
                                         ai,
                                         hosts.spawnSeats,
                                         hosts.vehicleSceneFiltering,
-                                        [](RetailPhysicsOwnerState &, b2Shape &) {
-                                            retailWorldSessionReach("none",
-                                                                    "PhysicAttributes::SetCurrentJumpShape (no actor "
-                                                                    "jump controller)");
-                                        },
                                         hosts.vehiclePart,
                                         hosts.combat,
                                         hosts.respawn,
@@ -1345,8 +1337,10 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     // ScriptManager +0x4e: one byte, the K29 host's, read by K32 (directly and through the boundary's
     // wanted world), K27 and K41; Preferences::LoadAndApply block 3 writes it.
     RetailStringManager strings(app.files);
+    RetailGS3DOrientation orientation{app.driver.orientation}; // GS3DStuff's orientation statics (OG-283a)
     RetailWorldPreferences preferences{RetailWorldPreferencesOwners{
-        strings, app.audio, app.menu, [&]() -> RetailScriptManagerTutorials & { return session.scriptManagerHost(); }}};
+        strings, app.audio, app.menu, [&]() -> RetailScriptManagerTutorials & { return session.scriptManagerHost(); },
+        {}, orientation}};
     const auto readers = [&](bool value) {
         return k29.tutorialsEnabled() == value && session.wantedHost().scriptTutorialsArmed() == value &&
                session.boundary().wantedWorld().scriptTutorialsArmed() == value &&

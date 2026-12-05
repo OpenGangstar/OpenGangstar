@@ -2,6 +2,7 @@
 
 #include "retail_achievements.h"
 #include "retail_audio.h"
+#include "retail_gs3d_orientation.h"
 #include "retail_menu.h"
 #include "retail_player_object.h"
 #include "retail_script_vm.h"
@@ -197,10 +198,7 @@ float RetailWorldPreferences::effectsVolume() { return o.audio.effectsVolume(); 
 float RetailWorldPreferences::musicVolume() { return o.audio.musicVolume(); }
 
 // Menus::OptionGameSettings::GetOrientation 0x2e7355 (call 0x3439e6).
-std::int32_t RetailWorldPreferences::orientation() {
-    unowned("Menus::OptionGameSettings::GetOrientation 0x2e7355: GS3DStuff::b_isAutoOri 0x4b53a0 and "
-            "GS3DStuff::s_orientation 0x4b539c have no native owner.");
-}
+std::int32_t RetailWorldPreferences::orientation() { return o.orientation.optionOrientation(); }
 
 // CHudManager::setSteeringMode 0x2ebd29 (Preferences::LoadAndApply block 0).
 void RetailWorldPreferences::setSteeringMode(std::int32_t mode) {
@@ -240,7 +238,4 @@ void RetailWorldPreferences::setSfxVolume(float volume) { o.audio.setSfxVolume(v
 void RetailWorldPreferences::setMusicVolume(float volume) { o.audio.setMusicVolume(volume); }
 
 // Menus::OptionGameSettings::SetOrientation 0x2e7611 (block 6).
-void RetailWorldPreferences::setOrientation(std::int32_t) {
-    unowned("Menus::OptionGameSettings::SetOrientation 0x2e7611: GS3DStuff::SetCurrentOrientation(0) 0x2dc289 and "
-            "the GS3DStuff::b_isAutoOri 0x4b53a0 store have no native owner.");
-}
+void RetailWorldPreferences::setOrientation(std::int32_t value) { o.orientation.setOptionOrientation(value); }

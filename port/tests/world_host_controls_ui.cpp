@@ -26,6 +26,7 @@
 #include "retail_character_target.h"
 #include "retail_controls.h"
 #include "retail_events.h"
+#include "retail_gs3d_orientation.h"
 #include "retail_height.h"
 #include "retail_hud.h"
 #include "retail_menu.h"
@@ -37,6 +38,7 @@
 #include "retail_state_machine.h"
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
+#include "world_host_boundary.h"
 #include "world_host_hud.h"
 #include "world_host_sound.h"
 #include "world_host_wanted.h"
@@ -449,6 +451,10 @@ struct Rig final : RetailControlsUiOwners {
     RetailApplicationStates &states() override { return applicationStates; }
     RetailMenuManager &menu() override { return menuManager; }
     RetailWorldWantedTutorial &tutorial() override { return tutorialOwner; }
+    RetailGS3DOrientation &orientation() override { return gs3dOrientation; }
+    // ---- the application's GS3DStuff orientation statics over its video driver (OG-283a)
+    RetailVideoDriverOrientation driverOrientation;
+    RetailGS3DOrientation gs3dOrientation{driverOrientation};
 };
 
 std::unique_ptr<RetailCharacterPhysics> PlayerHost::createPhysicAttributes(RetailPhysicsOwnerState &owner) {
@@ -832,7 +838,14 @@ void strictRows() {
     auto r = rig();
     auto &p = r->playerTest();
     require(contains(rejection([&] { r->part.hudSniping(); }), "CHudManager::sniping 0x323abd"), "hudSniping");
-    require(contains(rejection([&] { r->part.orientation(); }), "GS3DStuff::s_orientation 0x4b539c"), "orientation");
+    // CDrivingControlHandler::onEvent 0x32dbbc reads GS3DStuff::s_orientation (.data 3; 1 selects the
+    // accelerometer branch): the application's RetailGS3DOrientation (OG-283a).
+    require(r->part.orientation() == 3, "orientation: s_orientation .data 3");
+    r->gs3dOrientation.setCurrentOrientation(1);
+    require(r->part.orientation() == 1 && r->driverOrientation.ortho == 1, "orientation after SetCurrentOrientation(1)");
+    r->gs3dOrientation.setOptionOrientation(2);
+    require(r->part.orientation() == 0 && !r->gs3dOrientation.autoOrientation(),
+            "orientation after OptionGameSettings::SetOrientation");
     {
         StateMachine machine;
         RetailApplicationStates states(machine);

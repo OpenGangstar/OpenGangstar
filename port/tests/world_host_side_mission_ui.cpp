@@ -612,11 +612,13 @@ void menuRows(Rig &r) {
     compare("push Confirm", r.log, {"MenuFX playSound 222", "MenuFX pushState Confirm", "MenuFX refreshCurrentState"});
     r.menuHost.depthValue = 0;
 
-    // The unported MenuFX Confirm state and GSFade.
-    require(mentions(rejection([&] { r.host->setConfirmMessage(0x30e8); }), "Menus::Dialog::SetMessage 0x2e75dd"),
-            "setConfirmMessage throws naming the original");
-    require(mentions(rejection([&] { r.host->confirmed(); }), "Menus::Confirm::Confirmed 0x2e7385"),
-            "confirmed throws naming the original");
+    // The Confirm state's getState / SetMessage / Confirmed run over the host's MenuFX stack (OG-285b
+    // menu_runtime_fx.h; covered by retail_gs_menus): this fake host has none. GSFade has no production
+    // RetailGSMenusHost.
+    require(mentions(rejection([&] { r.host->setConfirmMessage(0x30e8); }), "RetailMenuHost::menuFXStack"),
+            "setConfirmMessage reads the host's MenuFX stack");
+    require(mentions(rejection([&] { r.host->confirmed(); }), "RetailMenuHost::menuFXStack"),
+            "confirmed reads the host's MenuFX stack");
     require(mentions(rejection([&] { r.host->pushFade(); }), "StateMachine::pushState<GSFade> 0x346cc1"),
             "pushFade throws naming the original");
 
@@ -677,7 +679,7 @@ void pushRows(Rig &r) {
     require(standalone.isDrawable(), "GSSideMissionMenu::isDrawable is StateBase's");
 
     // The production push: _pushState pauses the old top, pushes, then runs GSSideMissionMenu::ctor 0x2e3415
-    // through this host; the ctor stops at the unported MenuFX Confirm state (setConfirmMessage), after the
+    // through this host; the ctor stops at setConfirmMessage (this fake host has no MenuFX stack), after the
     // touch clear, ScriptManager::pause, CHudManager::hide, getDepth and hideTexts.
     // GSSideMissionMenu::ctor reads s_currentMission->getStartMessage() (the setConfirmMessage argument):
     // SideMissionManager::update step 0 initMission picks a taxi first.
@@ -689,7 +691,7 @@ void pushRows(Rig &r) {
     r.log.clear();
     r.menuHost.depthValue = 3;
     const auto error = rejection([&] { r.host->pushSideMissionMenu(); });
-    require(mentions(error, "Menus::Dialog::SetMessage 0x2e75dd"), "pushSideMissionMenu stops at the Confirm state: " + error);
+    require(mentions(error, "RetailMenuHost::menuFXStack"), "pushSideMissionMenu stops at the Confirm state: " + error);
     compare("pushSideMissionMenu", r.log, {"probe pause", "RenderFX::Find fx Texts", "Texts vt+0x144 0"});
     require(r.session.manager.isPaused() && !r.hud.isVisible(), "the ctor's pause and hide ran");
     // The pushed state is the top: popState runs GSSideMissionMenu::dtor 0x2e33f1, then resumes the probe.

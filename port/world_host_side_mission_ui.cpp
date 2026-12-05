@@ -1,6 +1,7 @@
 #include "world_host_side_mission_ui.h"
 
 #include "TouchScreenBase.h"
+#include "menu_runtime_fx.h"
 #include "retail_achievements.h"
 #include "retail_hud.h"
 #include "retail_level_object.h"
@@ -167,10 +168,10 @@ void RetailWorldSideMissionHost::hideMenuTexts() { retailMenuManagerSetTextsVisi
 void RetailWorldSideMissionHost::showMenuTexts() { retailMenuManagerSetTextsVisible(u.menu, true); }
 
 // MenuManager::getState("Confirm") 0x2e4229 then Menus::Dialog::SetMessage(int) 0x2e75dd.
+// (OG-285b: menu_runtime_fx.h over MenuManager +0xbc, the host's MenuFX stack.)
 void RetailWorldSideMissionHost::setConfirmMessage(int32_t text) {
-    unported("MenuManager::getState(\"Confirm\") 0x2e4229 (MenuFX::GetState 0x3ecd89) and Menus::Dialog::SetMessage "
-             "0x2e75dd (state vt+0x3c, Widgets::Dialog::SetMessage 0x2ebe85) of text " +
-             std::to_string(text) + ": the MenuFX menu states (Menus::Confirm) have no native owner.");
+    auto &fx = u.menu.renderFx().menuFXStack();
+    retailMenuDialogSetMessage(fx, retailMenuGetState(fx, "Confirm"), text);
 }
 
 // MenuManager::push("Confirm", false) 0x2e64bd.
@@ -178,14 +179,15 @@ void RetailWorldSideMissionHost::pushConfirm() { u.menu.push("Confirm", false); 
 
 // MenuManager::getState("Confirm") 0x2e4229 then Menus::Confirm::Confirmed 0x2e7385 (ldrb +0x6c).
 bool RetailWorldSideMissionHost::confirmed() {
-    unported("MenuManager::getState(\"Confirm\") 0x2e4229 (MenuFX::GetState 0x3ecd89) and Menus::Confirm::Confirmed "
-             "0x2e7385: the MenuFX menu states (Menus::Confirm) have no native owner.");
+    return retailMenuConfirmConfirmed(retailMenuGetState(u.menu.renderFx().menuFXStack(), "Confirm"));
 }
 
 // StateMachine::pushState<GSFade> 0x346cc1 (SideMission::fadeInFadeOut 0x346ce1).
 void RetailWorldSideMissionHost::pushFade() {
-    unported("StateMachine::pushState<GSFade> 0x346cc1: operator new(0x14), GSFade::GSFade 0x2e1be1 (ctor 0x2e1b99, "
-             "update 0x2e1ad9, draw2d 0x2e1a61, dtor 0x2e1b75) has no native owner.");
+    unported("StateMachine::pushState<GSFade> 0x346cc1: operator new(0x14), GSFade::GSFade 0x2e1be1 (ported as "
+             "RetailGSFade, retail_gs_menus.h; RetailApplicationStates::pushFade) runs without a bound "
+             "RetailGSMenusHost: its ctor / update callees (ScriptManager::pause, CHudManager::hide, "
+             "PlayerTest::getVehicle, Vehicle::immobilize / mobilize / UpdateCarSounds) have no production owner.");
 }
 
 // StateMachine::pushState<GSSideMissionMenu> 0x347a31: operator new(0x18), GSSideMissionMenu() 0x2e34b1,

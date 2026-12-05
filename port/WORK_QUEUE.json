@@ -5853,7 +5853,8 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "note": "slice: Radio +0x6c, ToggleButton +0x68 touch, VirtualButton, button120/124; RetailHudInput; spy_gauge test hunk accepted by orchestrator; rest -> OG-141b"
     },
     {
       "id": "OG-142",
@@ -8062,7 +8063,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-256",
@@ -8246,7 +8247,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "DONE",
+      "note": "final base c277e08; BeQuick wrap fix + backwards oracle (48 rows); production opcode 74 has no explodeVehicle binding in vulkan.cpp (scripts 59/62)"
     },
     {
       "id": "OG-266",
@@ -8421,7 +8423,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "final base c277e08+OG-273-final; strict: SetCurrentJumpShape on Character/Rocket, m_bloodSplash (OG-280)"
     },
     {
@@ -8505,7 +8507,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "final base 5440a82+OG-254-final; OG-254 now on main (c277e08)"
     },
     {
@@ -8525,7 +8527,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "note": "RetailGs3dCollisionBodies (444 defs); strict stop: stale transform nodes 962/1450 markers -> OG-279b"
     },
     {
       "id": "OG-282",
@@ -8692,7 +8695,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "note": "slice 1: CityStaticBatches session-fed ctor + draw(); equality proven (draw list 0x51cf5fe1673f877f, renderables 0xd60522cc22989876); vulkan.cpp switch blocked (no production session; CreateStaticBodies OG-279) -> OG-286b"
     },
     {
       "id": "OG-288",
@@ -8774,7 +8778,7 @@
     },
     {
       "id": "OG-292",
-      "status": "VERIFIED",
+      "status": "DONE",
       "depends": [
         "OG-270"
       ],
@@ -8783,14 +8787,15 @@
     },
     {
       "id": "OG-293",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "WaitEscape (101) NPC targets in the mission script host: LevelObject::isEnabled 0x31683c, ISceneNode::isVisible, showHighlight(icon 0) + minimap marker when hidden (0x33a0a2); blocks Continue cp20/cp25/cp26/cp29 (OG-261 Q1)",
       "note": "final base 379945c; cp20 rc0; cp29 stale smoke exit expectation -> OG-301"
     },
     {
       "id": "OG-294",
-      "status": "IN_REVIEW",
-      "description": "cp36 WaitKilled on pickup truck needs Vehicle +901 explosion-finished (RetailVehicle::postExplosion 0x30a2ad): RetailVehicle-backed production mission cars (OG-261 Q2)"
+      "status": "VERIFIED",
+      "description": "cp36 WaitKilled on pickup truck needs Vehicle +901 explosion-finished (RetailVehicle::postExplosion 0x30a2ad): RetailVehicle-backed production mission cars (OG-261 Q2)",
+      "note": "final base c277e08; reviewer added RetailVehicleExplosionStage::startTimeline; conflicts OG-293 in vulkan.cpp (keep both, before bindRetailScriptWorld); explode owner approximate (CityVehiclePose 5000ms, OG-290); immobilizedCar keyed by name; cp36 next stop markLockTarget showHighlight"
     },
     {
       "id": "OG-295",
@@ -8806,13 +8811,13 @@
     },
     {
       "id": "OG-297",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Program started at scene end must continue in the same frame (original), not next frame; post-scene Waits end one frame late (OG-261 Q5, low priority)",
       "note": "final base 379945c; limitation: port skips player/vehicle/fight/camera updates in scene last frame (original runs every frame)"
     },
     {
       "id": "OG-283a",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "GS3DStuff orientation statics (b_isAutoOri 0x4b53a0, s_orientation 0x4b539c, SetCurrentOrientation 0x2dc289) owned natively; route the K41 save orientation rows and the K44 controls-UI orientation strict stop (split from OG-283)",
       "note": "final base c277e08; follow-up: call RetailGS3DOrientation::initWin32() after Application::Init when app start is ported"
     },
@@ -8823,23 +8828,27 @@
     },
     {
       "id": "OG-285b",
-      "status": "IN_REVIEW",
-      "description": "GSInGameMenu/GSWeaponShopMenu/GSCarRepairMenu/GSCarRentalMenu + Dialog/Confirm + GSFade (split from OG-285)"
+      "status": "DONE",
+      "description": "GSInGameMenu/GSWeaponShopMenu/GSCarRepairMenu/GSCarRentalMenu + Dialog/Confirm + GSFade (split from OG-285)",
+      "note": "final patch base tree 4992819 (c277e08+OG-285a resolved); consolidation: retailMenuManagerSetTextsVisible vs retailMenuShowTexts/HideTexts"
     },
     {
       "id": "OG-298",
-      "status": "IN_REVIEW",
-      "description": "Facade strict rows left by OG-292: LevelObject GetSpeed vt+0x58 (0x2f1431 and per-class overrides) and Vehicle::tagForKill 0x30a8f5 (public tag half in RetailVehicle)"
+      "status": "VERIFIED",
+      "description": "Facade strict rows left by OG-292: LevelObject GetSpeed vt+0x58 (0x2f1431 and per-class overrides) and Vehicle::tagForKill 0x30a8f5 (public tag half in RetailVehicle)",
+      "note": "final base c277e08+OG-273-final+OG-282-final+OG-292-final; reviewer fixed retailLevelObjectGetSpeed (Player returns 0.0f), objectSpeed consolidation, TargetHosts::highlights rig; regenerate host_inventory (untagForKill)"
     },
     {
       "id": "OG-299",
-      "status": "IN_REVIEW",
-      "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist — implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour"
+      "status": "VERIFIED",
+      "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist — implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour",
+      "note": "final base c277e08; HOST_INVENTORY hunk: drop and regenerate (OG-287 landed); remaining documented-noop RetailGSFailureHost::bindVideoDriver"
     },
     {
       "id": "OG-283b",
-      "status": "IN_PROGRESS",
-      "description": "PhysicAttributes::Init 0x3200f9 and the K25 no-door vehicle exit (OG-283 remainder after OG-283a)"
+      "status": "IN_REVIEW",
+      "description": "PhysicAttributes::Init 0x3200f9 and the K25 no-door vehicle exit (OG-283 remainder after OG-283a)",
+      "note": "Init + no-door exit already ported (OG-197/OG-253); patch = K25 test through production K09 + oracle; follow-ups: retail_mission.cpp:262 legacy initPhysics (OG-289), city_view.cpp:2670 Init duplicate (OG-290), retail_player_object.h:106 comment (OG-276), ORIGINAL_COVERAGE regen"
     },
     {
       "id": "OG-301",
@@ -8863,8 +8872,174 @@
     },
     {
       "id": "OG-303",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Flaky asset tests under parallel ctest (Debug): world_host_save_assets (BATCH16) and retail_world_session_assets (OG-283a review) fail under -j but pass alone; find shared temp/save paths or global state and make tests independent"
+    },
+    {
+      "id": "OG-304",
+      "description": "RetailPhotographQuickly::evaluate (retail_mission.cpp ~1448) clamps elapsed with max(0, elapsed); original MissionConditionPhotographQuickly 0x337454 does not clamp. Match the original arithmetic (wrapping/signed as disassembly shows), add oracle rows incl. backwards clock.",
+      "resources": [
+        "port/retail_mission.cpp (PhotographQuickly only)",
+        "port/tests/retail_mission*"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [
+        "OG-265"
+      ],
+      "blockers": [],
+      "source": "OG-265 review",
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-305",
+      "description": "Consolidate duplicate menu text visibility helpers: retailMenuManagerSetTextsVisible vs retailMenuShowTexts / retailMenuHideTexts. Keep one implementation matching MenuManager original symbols; route all callers; no behaviour change.",
+      "resources": [
+        "port/retail_menu.*",
+        "port/menu_runtime*.cpp (callers only)"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [],
+      "blockers": [],
+      "source": "orchestrator consolidation list",
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-306",
+      "description": "Production owner for mission.markLockTarget (retail_mission.cpp ~177/184): vehicle kill highlight (LevelObject::showHighlight 0x316d09) + minimap marker for the WaitKilled target, routed through the native LevelObject/HUD owners in vulkan.cpp. cp36 stops here after OG-294.",
+      "resources": [
+        "port/vulkan.cpp (mission pickup hooks)",
+        "port/retail_mission.cpp (markLockTarget)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-294",
+        "OG-282"
+      ],
+      "blockers": [],
+      "source": "OG-294 review",
+      "baseline": "pending",
+      "status": "AVAILABLE",
+      "note": "dispatch after BATCH17 lands (base needs OG-293/297/282)"
+    },
+    {
+      "id": "OG-307",
+      "description": "Bind RetailMissionHooks::explodeVehicle in production vulkan.cpp to the native Vehicle::explode 0x3130a1 path (opcode 74 SetUsUpTheBomb 0x33a6f0, scripts 59/62).",
+      "resources": [
+        "port/vulkan.cpp (mission hooks)",
+        "port/retail_mission.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-265",
+        "OG-294"
+      ],
+      "blockers": [],
+      "source": "OG-265 review",
+      "baseline": "BATCH17 tree + OG-294-final",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-308",
+      "description": "Port Vehicle::disable 0x310fa9 (still throws in K33 facade).",
+      "resources": [
+        "port/retail_vehicle.*",
+        "port/world_host_script_facade.* (disable row)"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "size": "S",
+      "dependencies": [
+        "OG-298"
+      ],
+      "blockers": [],
+      "source": "OG-298 review",
+      "baseline": "06238e2 + BATCH17 tree + OG-298-final",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-286b",
+      "description": "vulkan.cpp builds and drives a production RetailWorldSession: session-fed CityStaticBatches, session.updateVisibility + draw(frame, session.visibilityHost()), sky/sun glow/fog from session.boundary()/host(); expect renderables digest change once dynamic nodes join.",
+      "resources": [
+        "port/vulkan.cpp (renderer feed)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-286",
+        "OG-279",
+        "OG-280"
+      ],
+      "blockers": [
+        "production session owners (WORLD_LOAD.md table A)"
+      ],
+      "source": "OG-286 slice 1",
+      "baseline": "pending",
+      "status": "BLOCKED"
+    },
+    {
+      "id": "OG-279b",
+      "description": "Stale transform nodes in CreateStaticBodies: oracle constructScene + AddXRef dirty-flag state (ISceneNode ctor 0x274215 identity, updateAbsolutePosition 0x273141) to decide matrices for FindAMesh nodes visited after the marker / under LOD (962 of 1450 markers); also revisit octree staleBoundsRisk assumption.",
+      "resources": [
+        "port/retail_visibility.*",
+        "port/world_host_gs3d.* (collision bodies)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "M",
+      "dependencies": [
+        "OG-279"
+      ],
+      "blockers": [],
+      "source": "OG-279",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-141b",
+      "description": "Remaining HUD components: Cash +0xa0 (draw2d 0x327be8, drawCash 0x327a70, update 0x327bbc, ctor 0x327db0; ARM only), Reward draw/update, radioButton +0x80 AnimatedButton::update 0x327034 + draw, RetroEffect draw2d, AnalogStick/Wheel/SlideControl draw2d, production touch routing over RetailHud components (retailHudRouteTouches).",
+      "resources": [
+        "port/retail_hud.*",
+        "port/world_host_hud.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-141"
+      ],
+      "blockers": [],
+      "source": "OG-141 slice",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-309",
+      "description": "Consolidate retail_controls RetailVirtualButton/RetailToggleButton onto RetailHudVirtualButton/RetailHudToggleButton (ScriptManager skip button, tests/retail_controls.cpp).",
+      "resources": [
+        "port/retail_controls.*",
+        "port/tests/retail_controls.cpp"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [
+        "OG-141"
+      ],
+      "blockers": [],
+      "source": "OG-141 slice",
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [

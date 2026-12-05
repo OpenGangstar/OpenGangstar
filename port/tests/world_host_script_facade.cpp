@@ -1,22 +1,53 @@
-// OG-270 (HOST_INVENTORY.md cluster K33): the production RetailScriptHost facade (world_host_script_facade.h).
+// OG-270 / OG-292 (HOST_INVENTORY.md cluster K33): the production RetailScriptHost facade (world_host_script_facade.h).
 //
 // Table-driven routing: the facade template over six recording parts (one per K33..K38 part, each with exactly
-// the methods the real part has, same names and signatures). Every RetailScriptHost row is called once with
+// the methods the real part has, same names and signatures). Every RetailScriptHost part row is called once with
 // distinct arguments; the row must reach its one part exactly once with the same arguments, and the facade must
-// return that part's result unchanged. The 33 strict rows must throw std::logic_error naming the method and its
-// original before reaching any part; the K37 rows before bindFlow are a composition error.
+// return that part's result unchanged; the K37 rows before bindFlow are a composition error.
+// World rows (OG-292): the 33 rows no part owns. Over owners that throw if touched, each of the 31 world rows stops
+// at its first native owner (or the NULL handle) and the 2 strict rows throw std::logic_error naming the method and
+// its original, none reaching a part. Over a rig of native owners (the shared K33 rig, tests/world_host_script_rig.h:
+// a GameObjectManager of native objects, the canonical RetailPlayerObject, native NPCs / Checkpoints /
+// SceneCameras, RetailAudio, RetailWantedLevelManager, RetailMission, RetailCameraManager) each world row reaches
+// its owner, compared against the original ARM bodies run under unicorn
+// (port/build/reviews/OG-292/work/og292_oracle.py -> world_host_script_facade_original.inc).
 // Production: RetailWorldScriptHost over the real K33 / K34 / K35 / K36 / K38 parts (owners that throw if
 // touched): a NULL-handle row of each reaches that part's own NULL-dereference stop. The parts' behaviour is
 // their own tests' (tests/world_host_script_*.cpp).
 //
-// The row lists below are generated from the RetailScriptHost declaration (retail_script_vm.h) and the part
-// classes by port/build/reviews/OG-270/work/gen.py (rows / strictcalls).
+// The part row lists below are generated from the RetailScriptHost declaration (retail_script_vm.h) and the part
+// classes by port/build/reviews/OG-270/work/gen.py (rows).
 #include "world_host_script_facade.h"
+#include "world_host_script_rig.h"
 
+#include "retail_actor_animation_host.h"
+#include "retail_actor_graph.h"
+#include "retail_actor_scene.h"
+#include "retail_audio.h"
+#include "retail_camera.h"
+#include "retail_collada_animator.h"
+#include "retail_height.h"
+#include "retail_level_object_kinds.h"
+#include "retail_lock.h"
+#include "retail_minimap.h"
+#include "retail_mission_lifecycle.h"
+#include "retail_npc.h"
+#include "retail_player_object.h"
+#include "retail_timeline.h"
+#include "retail_vehicle.h"
+#include "retail_wanted.h"
+#include "retail_wanted_test_host.h"
+#include "retail_weapon_manager.h"
+#include "world_host_script_game.h"
 #include "world_host_spawn.h"
+#include "world_host_wanted.h"
+#include "world_session_strict_hosts.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -404,6 +435,32 @@ template <class F, class Tuple> void verify(const char *part, const char *name, 
 #define OG270_VERIFY(PART, NAME, PARAMS, FORWARD, ARGS)                                                               \
     verify(#PART, #NAME, [&] { return host.NAME ARGS; }, std::make_tuple ARGS);
 
+// ---------------------------------------------------------------- owners that throw if touched
+[[noreturn]] void untouched(const char *owner) {
+    throw std::runtime_error(std::string("owner reached: ") + owner);
+}
+std::string thrownAny(const std::function<void()> &f) {
+    try {
+        f();
+    } catch (const std::exception &error) {
+        return error.what();
+    }
+    return {};
+}
+struct StrictOwners final : RetailScriptHostOwners {
+    RetailPlayerObject *scriptPlayer() override { untouched("ScriptManager::s_playerTest"); }
+    RetailPlayerObject *player() override { untouched("PlayerTest::GetPlayer"); }
+    RetailGameObjectManagerLists *gameObjectLists() override { untouched("s_gom"); }
+    RetailLevelObjectTables &levelTables() override { untouched("s_type"); }
+    RetailAudio &soundManager() override { untouched("SoundManager"); }
+    RetailWantedLevelManager &wantedManager() override { untouched("WantedLevelManager"); }
+    RetailWantedHost &wantedHost() override { untouched("wanted host"); }
+    RetailMission *mission() override { untouched("Mission"); }
+    RetailMissionHost &missionHost() override { untouched("mission host"); }
+    RetailCameraManager &camera() override { untouched("CameraManager"); }
+    RetailWorldWantedTutorial &tutorial() override { untouched("tutorial"); }
+};
+
 void routing() {
     RecordingK33 k33;
     RecordingK34 k34;
@@ -411,7 +468,8 @@ void routing() {
     RecordingK36 k36;
     RecordingK37 k37;
     RecordingK38 k38;
-    RecordingHost facade(k33, k34, k35, k36, k38);
+    StrictOwners owners;
+    RecordingHost facade(owners, k33, k34, k35, k36, k38);
     RetailScriptHost &host = facade; // every row through the RetailScriptHost interface
 
     // A K37 row before bindFlow is the composition error, not a part call.
@@ -442,80 +500,93 @@ void routing() {
     require(routedRows.size() == 149, "149 part rows");
 }
 
-// ---------------------------------------------------------------- strict rows
-const std::vector<std::pair<const char *, void (*)(RetailScriptHost &)>> strictCalls = {
-    {"player", [](RetailScriptHost &h) { h.player(); }},
-    {"gameObjectByName", [](RetailScriptHost &h) { h.gameObjectByName(std::string("arg0"), false); }},
-    {"objectCategory", [](RetailScriptHost &h) { h.objectCategory(RetailScriptObject{0x1000}); }},
-    {"objectName", [](RetailScriptHost &h) { h.objectName(RetailScriptObject{0x1000}); }},
-    {"speed", [](RetailScriptHost &h) { h.speed(RetailScriptObject{0x1000}); }},
-    {"movementFlags", [](RetailScriptHost &h) { h.movementFlags(RetailScriptObject{0x1000}); }},
-    {"walkToLocation",
-     [](RetailScriptHost &h) { h.walkToLocation(RetailScriptObject{0x1000}, RetailScriptVec3{2.5f, 3.5f, 4.5f}); }},
-    {"runToLocation",
-     [](RetailScriptHost &h) { h.runToLocation(RetailScriptObject{0x1000}, RetailScriptVec3{2.5f, 3.5f, 4.5f}); }},
-    {"npcFlags", [](RetailScriptHost &h) { h.npcFlags(RetailScriptObject{0x1000}); }},
-    {"npcTagForKill", [](RetailScriptHost &h) { h.npcTagForKill(RetailScriptObject{0x1000}, false); }},
-    {"vehicleTagForKill", [](RetailScriptHost &h) { h.vehicleTagForKill(RetailScriptObject{0x1000}, false); }},
-    {"checkpointRadius", [](RetailScriptHost &h) { h.checkpointRadius(RetailScriptObject{0x1000}); }},
-    {"checkpointMinimumWanted", [](RetailScriptHost &h) { h.checkpointMinimumWanted(RetailScriptObject{0x1000}); }},
-    {"checkpointMaximumWanted", [](RetailScriptHost &h) { h.checkpointMaximumWanted(RetailScriptObject{0x1000}); }},
-    {"checkpointStopsPlayer", [](RetailScriptHost &h) { h.checkpointStopsPlayer(RetailScriptObject{0x1000}); }},
-    {"playerContext", [](RetailScriptHost &h) { h.playerContext(); }},
-    {"setPlayerPendingVehicle", [](RetailScriptHost &h) { h.setPlayerPendingVehicle(RetailScriptObject{0x1000}); }},
-    {"setPlayerCheckpointObject", [](RetailScriptHost &h) { h.setPlayerCheckpointObject(RetailScriptObject{0x1000}); }},
-    {"setSceneCamera", [](RetailScriptHost &h) { h.setSceneCamera(RetailScriptObject{0x1000}); }},
-    {"setTouchScreenInputs", [](RetailScriptHost &h) { h.setTouchScreenInputs(true); }},
-    {"setTutorialIds", [](RetailScriptHost &h) { h.setTutorialIds(std::int32_t(-100), std::int32_t(-101)); }},
-    {"setSoundUnknown140", [](RetailScriptHost &h) { h.setSoundUnknown140(true); }},
-    {"setWantedLevel", [](RetailScriptHost &h) { h.setWantedLevel(std::int32_t(-100)); }},
-    {"processWantedLevel", [](RetailScriptHost &h) { h.processWantedLevel(); }},
-    {"storeWantedLevel", [](RetailScriptHost &h) { h.storeWantedLevel(); }},
-    {"resetWantedLevel", [](RetailScriptHost &h) { h.resetWantedLevel(); }},
-    {"lockWantedLevel", [](RetailScriptHost &h) { h.lockWantedLevel(std::int32_t(-100)); }},
-    {"unlockWantedLevel", [](RetailScriptHost &h) { h.unlockWantedLevel(); }},
-    {"restoreWantedLevel", [](RetailScriptHost &h) { h.restoreWantedLevel(); }},
-    {"missionLastObjectiveText", [](RetailScriptHost &h) { h.missionLastObjectiveText(); }},
-    {"missionMessage", [](RetailScriptHost &h) { h.missionMessage(std::int32_t(-100)); }},
-    {"missionResumeFadeOut", [](RetailScriptHost &h) { h.missionResumeFadeOut(); }},
-    {"missionSkipFadeOut", [](RetailScriptHost &h) { h.missionSkipFadeOut(); }},
+
+// ---------------------------------------------------------------- the 33 rows no part owns
+// Each row with an argument that stops at its first owner (StrictOwners) or at the NULL handle: {method, call,
+// expected stop}. Declaration order.
+const std::vector<std::tuple<const char *, void (*)(RetailScriptHost &), const char *>> worldCalls = {
+    {"player", [](RetailScriptHost &h) { h.player(); }, "owner reached: ScriptManager::s_playerTest"},
+    {"gameObjectByName", [](RetailScriptHost &h) { h.gameObjectByName(std::string("arg0"), false); },
+     "owner reached: s_gom"},
+    {"objectCategory", [](RetailScriptHost &h) { h.objectCategory(0); }, "on a NULL LevelObject"},
+    {"objectName", [](RetailScriptHost &h) { h.objectName(0); }, "on a NULL LevelObject"},
+    {"speed", [](RetailScriptHost &h) { h.speed(0); }, "has no native owner (strict row)"},
+    {"movementFlags", [](RetailScriptHost &h) { h.movementFlags(0); }, "on a NULL LevelObject"},
+    {"walkToLocation", [](RetailScriptHost &h) { h.walkToLocation(0, RetailScriptVec3{2.5f, 3.5f, 4.5f}); },
+     "on a NULL LevelObject"},
+    {"runToLocation", [](RetailScriptHost &h) { h.runToLocation(0, RetailScriptVec3{2.5f, 3.5f, 4.5f}); },
+     "on a NULL LevelObject"},
+    {"npcFlags", [](RetailScriptHost &h) { h.npcFlags(0); }, "on a NULL LevelObject"},
+    {"npcTagForKill", [](RetailScriptHost &h) { h.npcTagForKill(0, false); }, "on a NULL LevelObject"},
+    {"vehicleTagForKill", [](RetailScriptHost &h) { h.vehicleTagForKill(0, false); },
+     "has no native owner (strict row)"},
+    {"checkpointRadius", [](RetailScriptHost &h) { h.checkpointRadius(0); }, "on a NULL LevelObject"},
+    {"checkpointMinimumWanted", [](RetailScriptHost &h) { h.checkpointMinimumWanted(0); }, "on a NULL LevelObject"},
+    {"checkpointMaximumWanted", [](RetailScriptHost &h) { h.checkpointMaximumWanted(0); }, "on a NULL LevelObject"},
+    {"checkpointStopsPlayer", [](RetailScriptHost &h) { h.checkpointStopsPlayer(0); }, "on a NULL LevelObject"},
+    {"playerContext", [](RetailScriptHost &h) { h.playerContext(); }, "owner reached: PlayerTest::GetPlayer"},
+    {"setPlayerPendingVehicle", [](RetailScriptHost &h) { h.setPlayerPendingVehicle(0); },
+     "owner reached: PlayerTest::GetPlayer"},
+    {"setPlayerCheckpointObject", [](RetailScriptHost &h) { h.setPlayerCheckpointObject(0); },
+     "owner reached: PlayerTest::GetPlayer"},
+    {"setSceneCamera", [](RetailScriptHost &h) { h.setSceneCamera(0); }, "owner reached: CameraManager"},
+    {"setTouchScreenInputs", [](RetailScriptHost &h) { h.setTouchScreenInputs(true); },
+     "owner reached: CameraManager"},
+    {"setTutorialIds", [](RetailScriptHost &h) { h.setTutorialIds(1, 2); }, "owner reached: tutorial"},
+    {"setSoundUnknown140", [](RetailScriptHost &h) { h.setSoundUnknown140(true); }, "owner reached: SoundManager"},
+    {"setWantedLevel", [](RetailScriptHost &h) { h.setWantedLevel(1); }, "owner reached: WantedLevelManager"},
+    {"processWantedLevel", [](RetailScriptHost &h) { h.processWantedLevel(); }, "owner reached: WantedLevelManager"},
+    {"storeWantedLevel", [](RetailScriptHost &h) { h.storeWantedLevel(); }, "owner reached: WantedLevelManager"},
+    {"resetWantedLevel", [](RetailScriptHost &h) { h.resetWantedLevel(); }, "owner reached: WantedLevelManager"},
+    {"lockWantedLevel", [](RetailScriptHost &h) { h.lockWantedLevel(0); }, "owner reached: WantedLevelManager"},
+    {"unlockWantedLevel", [](RetailScriptHost &h) { h.unlockWantedLevel(); }, "owner reached: WantedLevelManager"},
+    {"restoreWantedLevel", [](RetailScriptHost &h) { h.restoreWantedLevel(); }, "owner reached: WantedLevelManager"},
+    {"missionLastObjectiveText", [](RetailScriptHost &h) { h.missionLastObjectiveText(); },
+     "owner reached: Mission"},
+    {"missionMessage", [](RetailScriptHost &h) { h.missionMessage(1); }, "owner reached: Mission"},
+    {"missionResumeFadeOut", [](RetailScriptHost &h) { h.missionResumeFadeOut(); }, "owner reached: Mission"},
+    {"missionSkipFadeOut", [](RetailScriptHost &h) { h.missionSkipFadeOut(); }, "owner reached: Mission"},
 };
 
-void strictRows() {
+void worldRowsBoundary() {
     RecordingK33 k33;
     RecordingK34 k34;
     RecordingK35 k35;
     RecordingK36 k36;
     RecordingK37 k37;
     RecordingK38 k38;
-    RecordingHost facade(k33, k34, k35, k36, k38);
+    StrictOwners owners;
+    RecordingHost facade(owners, k33, k34, k35, k36, k38);
     facade.bindFlow(k37);
     RetailScriptHost &host = facade;
 
-    const auto &rows = RetailScriptHostStrictRows::rows();
-    require(rows.size() == 33 && strictCalls.size() == rows.size(), "33 strict rows");
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-        const std::string method = rows[i].method;
-        require(method == strictCalls[i].first, "strict row " + method + " in declaration order");
-        require(!routedRows.count(method), method + " is not also a part row");
-        require(contains(rows[i].original, "0x") || contains(rows[i].original, "+") ||
-                    contains(rows[i].original, "s_type"),
-                method + " names its original address / field");
+    const auto &world = RetailScriptHostWorldRows::worldRows();
+    const auto &strict = RetailScriptHostWorldRows::strictRows();
+    require(world.size() == 31 && strict.size() == 2 && worldCalls.size() == 33, "31 world rows + 2 strict rows");
+    std::size_t w = 0, s = 0;
+    for (const auto &[method, call, stop] : worldCalls) {
+        const bool isStrict = s < strict.size() && std::string(strict[s].method) == method;
+        const auto &row = isStrict ? strict[s++] : world[w++];
+        require(std::string(row.method) == method, std::string("row ") + method + " in declaration order");
+        require(!routedRows.count(method), std::string(method) + " is not also a part row");
+        require(contains(row.original, "0x") || contains(row.original, "+") || contains(row.original, "s_type"),
+                std::string(method) + " names its original address / field");
         calls.clear();
-        const auto message = thrownLogic([&] { strictCalls[i].second(host); });
-        require(contains(message, "RetailScriptHost::" + method + ": ") && contains(message, rows[i].original) &&
-                    contains(message, "no K33..K38 part owner"),
-                method + " throws naming its original (got: " + message + ")");
-        require(calls.empty(), method + " reaches no part");
+        const auto message = thrownAny([&] { call(host); });
+        require(contains(message, stop), std::string(method) + " stops at " + stop + " (got: " + message + ")");
+        if (isStrict)
+            require(contains(message, "RetailScriptHost::" + std::string(method) + ": ") &&
+                        contains(message, row.original),
+                    std::string(method) + " throws naming its original");
+        require(calls.empty(), std::string(method) + " reaches no part");
     }
-    require(routedRows.size() + rows.size() == 182, "149 part rows + 33 strict rows = the 182 RetailScriptHost rows");
+    require(w == world.size() && s == strict.size(), "every world / strict row checked");
+    require(routedRows.size() + world.size() + strict.size() == 182,
+            "149 part rows + 31 world rows + 2 strict rows = the 182 RetailScriptHost rows");
 }
 
 // ---------------------------------------------------------------- production parts
-// Owners that throw if a part reaches them: the NULL-handle rows below stop in the part before any owner call.
-[[noreturn]] void untouched(const char *owner) {
-    throw std::runtime_error(std::string("owner reached: ") + owner);
-}
+// Part owners that throw if a part reaches them: the NULL-handle rows below stop in the part before any owner call.
 struct Objects final : RetailScriptObjectsOwners {
     RetailGameObjectManagerLists *gameObjectLists() override { untouched("s_gom"); }
     RetailActorAnimationGlobals &animation() override { untouched("s_timelineController"); }
@@ -523,7 +594,7 @@ struct Objects final : RetailScriptObjectsOwners {
     RetailMiniMap *minimap() override { untouched("MiniMap"); }
     RetailLock &lock() override { untouched("Lock"); }
     std::int32_t lrand48() override { untouched("lrand48"); }
-    RetailLevelObjectKindsGlobals &kindGlobals() override { untouched("RetailLevelObjectKindsGlobals"); }
+    RetailLevelObjectKindsGlobals &kindGlobals() override { untouched("kind globals"); }
 };
 struct VehicleCallees final : RetailSpawnVehicleCallees {
     void clean(RetailVehicle &) override { untouched("Vehicle::clean"); }
@@ -571,6 +642,7 @@ void production() {
     Npcs npcOwners;
     Player playerOwners;
     Ui uiOwners;
+    StrictOwners worldOwners;
     RetailWorldScriptObjects k33(objectOwners);
     RetailWorldScriptVehicles k34(RetailScriptVehicleOwners{[]() -> RetailGameObjectManagerLists * {
                                                                 untouched("s_gom");
@@ -579,7 +651,7 @@ void production() {
     RetailWorldScriptNpcs k35(npcOwners);
     RetailWorldScriptPlayer k36(playerOwners);
     RetailWorldScriptUi k38(uiOwners);
-    RetailWorldScriptHost facade(k33, k34, k35, k36, k38);
+    RetailWorldScriptHost facade(worldOwners, k33, k34, k35, k36, k38);
     RetailScriptHost &host = facade;
 
     const std::vector<std::tuple<const char *, std::function<void()>, const char *>> rows = {
@@ -599,15 +671,486 @@ void production() {
     // The K37 part is bound by the session (OG-280) over RetailScriptFlowFacadeWorld(facade, session).
     require(contains(thrownLogic([&] { host.raceState(); }), "before bindFlow"),
             "production K37 rows wait for bindFlow");
-    require(contains(thrownLogic([&] { host.player(); }), "PlayerTest::GetPlayer 0x300dc9"),
-            "production strict row player()");
+    require(contains(thrownAny([&] { host.player(); }), "owner reached: ScriptManager::s_playerTest"),
+            "production world row player() reaches RetailScriptHostOwners");
+    require(contains(thrownLogic([&] { host.speed(0); }), "LevelObject vt+0x58 GetSpeed"),
+            "production strict row speed()");
+}
+
+// ---------------------------------------------------------------- OG-292: the world rows over native owners
+// The oracle: the original ARM bodies under unicorn (port/build/reviews/OG-292/work/og292_oracle.py).
+struct OracleLine {
+    const char *section;
+    const char *line;
+};
+const OracleLine oracle[] = {
+#include "world_host_script_facade_original.inc"
+};
+std::vector<std::string> oracleRows(const std::string &section) {
+    std::vector<std::string> out;
+    for (const auto &row : oracle)
+        if (section == row.section)
+            out.emplace_back(row.line);
+    if (out.empty())
+        throw std::runtime_error("no oracle section " + section);
+    return out;
+}
+std::string oracleResult(const std::string &section) {
+    for (const auto &line : oracleRows(section))
+        if (line.rfind("= ", 0) == 0)
+            return line.substr(2);
+    throw std::runtime_error("no oracle result row in " + section);
+}
+std::string hex(std::uint32_t v) {
+    char buffer[16];
+    std::snprintf(buffer, sizeof buffer, v ? "%#x" : "0x0", v);
+    return buffer;
+}
+
+// Fixtures: the shared K33 rig (tests/world_host_script_rig.h).
+using namespace script_rig;
+
+// MenuManager::setTutorialIds' owner: the arguments in call order.
+struct Tutorial final : RetailWorldWantedTutorial {
+    std::vector<std::pair<std::int32_t, std::int32_t>> ids;
+    void setTutorialIds(std::int32_t first, std::int32_t second) override { ids.emplace_back(first, second); }
+    void pushBlockingTutorial() override { throw std::logic_error("pushBlockingTutorial is not a world row"); }
+};
+// The GLMediaPlayer backend (SoundManager +0x8c is RetailAudio's own word; nothing here plays).
+struct SilentMedia final : RetailMediaBackend {
+    void playBig(unsigned, float, bool) override { throw std::logic_error("playBig"); }
+    void setVolumeBig(unsigned, float) override {}
+    void stopBig(unsigned) override {}
+    void stopAll() override {}
+    void setPitch(unsigned, float) override {}
+    bool mediaPlaying(int) const override { return false; }
+    bool playing(unsigned) const override { return false; }
+    float volume(unsigned) const override { return 0.f; }
+    void pump() override {}
+};
+// Mission.cpp's callees: Mission::message's bracketed playEx(224) is recorded; the rest are not reached.
+struct MissionHost final : RetailMissionHost {
+    std::vector<std::string> log;
+    [[noreturn]] static void unreached(const char *name) {
+        throw std::logic_error(std::string("RetailMissionHost::") + name + " is not reached by the world rows");
+    }
+    void clearInCutscene() override { unreached("clearInCutscene"); }
+    void sampleAndSave() override { unreached("sampleAndSave"); }
+    void setText(int32_t, int32_t) override { unreached("setText"); }
+    void setTouchScreenInputs(bool) override { unreached("setTouchScreenInputs"); }
+    void loadIntroSprite(const std::string &) override { unreached("loadIntroSprite"); }
+    void setIntroAnimation(int32_t) override { unreached("setIntroAnimation"); }
+    void restartIntroAnimation() override { unreached("restartIntroAnimation"); }
+    int32_t introAnimation() override { unreached("introAnimation"); }
+    bool introAnimationOver() override { unreached("introAnimationOver"); }
+    void updateIntroAnimation(int32_t) override { unreached("updateIntroAnimation"); }
+    void drawIntroAnimation() override { unreached("drawIntroAnimation"); }
+    void soundStop(int32_t) override { unreached("soundStop"); }
+    void playPriorityAudio(int32_t) override { unreached("playPriorityAudio"); }
+    void playSound(int32_t sound, bool loop) override {
+        log.push_back("playSound " + std::to_string(sound) + " loop=" + std::to_string(loop));
+    }
+    bool hudVisible() override { unreached("hudVisible"); }
+    void hideHud() override { unreached("hideHud"); }
+    void showHud() override { unreached("showHud"); }
+    void resetWantedLevel() override { unreached("resetWantedLevel"); }
+    bool screenPressed() override { unreached("screenPressed"); }
+    bool blockingCommandsSkipped() override { unreached("blockingCommandsSkipped"); }
+    bool inCinematic() override { unreached("inCinematic"); }
+    void unloadAllSounds() override { unreached("unloadAllSounds"); }
+    void clearPhotoTargets() override { unreached("clearPhotoTargets"); }
+    void addCash(int32_t, int32_t) override { unreached("addCash"); }
+    void recordMissionCash(int32_t) override { unreached("recordMissionCash"); }
+    void recordMissionEnded() override { unreached("recordMissionEnded"); }
+    int32_t ambientSound() override { unreached("ambientSound"); }
+    bool evaluateCondition(int32_t, int32_t) override { unreached("evaluateCondition"); }
+    int32_t conditionCause(int32_t) override { unreached("conditionCause"); }
+    void drawCondition(int32_t) override { unreached("drawCondition"); }
+    void deleteCondition(int32_t) override { unreached("deleteCondition"); }
+    std::array<int32_t, 2> screenDimensions() override { unreached("screenDimensions"); }
+    void drawRectangle(uint8_t, int32_t, int32_t) override { unreached("drawRectangle"); }
+};
+
+struct Rig : ScriptRigBase {
+    RetailTransformation &transformation(std::int32_t meta) {
+        RetailMarkerRecord record;
+        record.basic = basic(meta, 0, -1);
+        auto &t = make<RetailTransformation>(kinds);
+        t.load(std::move(record));
+        return t;
+    }
+    RetailCheckpointObject &checkpoint(std::int32_t meta, std::int32_t radius, std::int32_t minimum,
+                                       std::int32_t maximum, bool stops) {
+        RetailCheckpointRecord record;
+        record.marker.basic = basic(meta, 0, -1);
+        record.unknown88 = radius;
+        record.unknown84 = minimum;
+        record.unknown80 = maximum;
+        record.unknown92 = stops;
+        auto &c = make<RetailCheckpointObject>(kinds);
+        c.load(std::move(record));
+        return c;
+    }
+};
+RetailScriptObject handle(const RetailLevelObject &o) { return RetailWorldScriptGame::handle(&o); }
+
+// RetailScriptHostOwners over the rig's native owners.
+struct RigOwners final : RetailScriptHostOwners {
+    Rig &rig;
+    RetailPlayerObject *scriptPlayerTest = nullptr; // ScriptManager::s_playerTest (bound by the test)
+    RetailPlayerObject *playerTest = nullptr;       // PlayerTest::GetPlayer
+    RetailGameObjectManagerLists *gom = nullptr;
+    RetailAudio audio{std::vector<std::string>(8, "sound_wav"), std::make_unique<SilentMedia>()};
+    RetailWantedLevelManager wanted;
+    RetailWantedTestHost wantedWorld;
+    RetailMissionTextState text;
+    std::unique_ptr<RetailMission> missionObject;
+    MissionHost missionWorld;
+    RetailCameraManager cameraManager;
+    Tutorial tutorialOwner;
+    explicit RigOwners(Rig &r) : rig(r) {}
+    RetailPlayerObject *scriptPlayer() override { return scriptPlayerTest; }
+    RetailPlayerObject *player() override { return playerTest; }
+    RetailGameObjectManagerLists *gameObjectLists() override { return gom; }
+    RetailLevelObjectTables &levelTables() override { return rig.tables; }
+    RetailAudio &soundManager() override { return audio; }
+    RetailWantedLevelManager &wantedManager() override { return wanted; }
+    RetailWantedHost &wantedHost() override { return wantedWorld; }
+    RetailMission *mission() override { return missionObject.get(); }
+    RetailMissionHost &missionHost() override { return missionWorld; }
+    RetailCameraManager &camera() override { return cameraManager; }
+    RetailWorldWantedTutorial &tutorial() override { return tutorialOwner; }
+};
+
+// The parts are not reached by the world rows: the recording parts would record them.
+struct WorldRig {
+    Rig rig;
+    RigOwners owners{rig};
+    RecordingK33 k33;
+    RecordingK34 k34;
+    RecordingK35 k35;
+    RecordingK36 k36;
+    RecordingK38 k38;
+    RecordingHost facade{owners, k33, k34, k35, k36, k38};
+    RetailScriptHost &host = facade;
+};
+
+void worldLookup(WorldRig &w) {
+    auto &h = w.host;
+    auto &rig = w.rig;
+    calls.clear();
+    // ScriptManager::findObject 0x33ed19 "Player": NULL s_playerTest stays NULL, else its LevelObject base (+4).
+    require(oracleResult("findObject Player s_playerTest=NULL") == "NULL" && h.player() == 0,
+            "player() with a NULL ScriptManager::s_playerTest");
+    w.owners.scriptPlayerTest = rig.player.get();
+    require(oracleResult("findObject Player s_playerTest=set") == "+4" &&
+                h.player() == handle(static_cast<const RetailLevelObject &>(*rig.player)),
+            "player() is the RetailLevelObject base of ScriptManager::s_playerTest");
+    // GameObjectManager::GetGameObjectByName 0x315069: s_gom NULL is the original NULL dereference.
+    require(contains(thrownLogic([&] { h.gameObjectByName("K40", false); }), "NULL GameObjectManager::s_gom"),
+            "gameObjectByName before GameObjectManager::Setup");
+    w.owners.gom = &rig.gom;
+    // The list order of the original (GameObjectManager::Add names the lists: selector -> embedded list).
+    std::map<std::string, std::string> listOfOffset;
+    for (int selector : {0, 1, 2})
+        listOfOffset[oracleResult("gomAdd selector=" + std::to_string(selector))] = "list" + std::to_string(selector);
+    require(listOfOffset.size() == 3, "GameObjectManager::Add: three distinct lists");
+    std::vector<int> order;
+    for (const auto &line : oracleRows("findObject car01 hit=none respawnDead=0"))
+        if (line.rfind("GameObjectList::GetGameObjectByName list", 0) == 0)
+            order.push_back(line[40] - '0');
+    require(order == std::vector<int>{0, 2, 1}, "the original searches lists 0, 2, 1");
+    require(contains(oracleRows("findObject car01 hit=none respawnDead=1")[0], "flag=1 respawnDead=1"),
+            "the original passes flag true and respawnDead");
+    // Same name in two lists: the first list of the original order wins.
+    std::int32_t meta = 40;
+    for (auto [a, b] : {std::pair{0, 1}, std::pair{0, 2}, std::pair{1, 2}}) {
+        auto &first = rig.transformation(meta);
+        auto &second = rig.transformation(meta);
+        rig.gom.add(first, a);
+        rig.gom.add(second, b);
+        const auto rank = [&](int list) { return std::find(order.begin(), order.end(), list) - order.begin(); };
+        const auto *expected = rank(a) < rank(b) ? &first : &second;
+        char name[8];
+        std::snprintf(name, sizeof name, "K%02d", meta);
+        require(h.gameObjectByName(name, false) == handle(*expected),
+                std::string("gameObjectByName ") + name + " in lists " + std::to_string(a) + " and " +
+                    std::to_string(b) + " returns the original order's first");
+        // A single hit in each list (oracle hit=listN: "= found").
+        for (int hit : {a, b})
+            require(oracleResult("findObject car01 hit=list" + std::to_string(hit) + " respawnDead=0") == "found",
+                    "oracle hit in list" + std::to_string(hit));
+        ++meta;
+    }
+    require(oracleResult("findObject car01 hit=none respawnDead=0") == "NULL" && h.gameObjectByName("K99", false) == 0,
+            "gameObjectByName of an absent name is NULL");
+    // respawnDead on an object that is not a dead Vehicle returns it (GameObjectList::GetGameObjectByName 0x314db9).
+    require(h.gameObjectByName("K40", true) != 0, "gameObjectByName respawnDead of a live object");
+
+    // LevelObject::s_type[+0x24]: the session's tables over the cached metatype byte.
+    // (A metatype no listed object has: the GameObjectManager decrements s_type of listed objects on removal.)
+    auto &marker = rig.transformation(60);
+    auto &category = rig.tables.category[marker.cachedMetatype()];
+    const auto loaded = category;
+    require(h.objectCategory(handle(marker)) == loaded && loaded == 5, "objectCategory is the Load's s_type entry");
+    category = 13;
+    require(h.objectCategory(handle(marker)) == 13, "objectCategory reads s_type[+0x24]");
+    category = -1;
+    require(h.objectCategory(handle(marker)) == -1, "objectCategory of an unset s_type entry");
+    category = loaded;
+    require(h.objectCategory(handle(*rig.player)) == rig.tables.category[rig.player->cachedMetatype()],
+            "objectCategory of the Player (no GameObjectManager list needed)");
+    // LevelObject +0x1c: the Load name; a NULL name is "no name" (WaitStolen 0x33a2ca).
+    require(h.objectName(handle(marker)) == std::optional<std::string>("K60"), "objectName is the +0x1c name");
+    require(h.objectName(handle(*rig.player)) ==
+                (rig.player->name() ? std::optional<std::string>(rig.player->name()) : std::nullopt),
+            "objectName of the Player");
+    require(calls.empty(), "the lookup rows reach no part");
+}
+
+void worldCharacters(WorldRig &w) {
+    auto &h = w.host;
+    auto &rig = w.rig;
+    calls.clear();
+    auto &marker = rig.transformation(42);
+    // Character +0xec (PlayerTest flags240): RetailCharacter::movementState().movementFlags.
+    auto &m = rig.player->movementState();
+    const auto saved = m.movementFlags;
+    m.movementFlags = 0x1401;
+    require(h.movementFlags(handle(*rig.player)) == 0x1401, "movementFlags is Character +0xec");
+    m.movementFlags = saved;
+    require(contains(thrownLogic([&] { h.movementFlags(handle(marker)); }), "not a Character"),
+            "movementFlags of a Transformation throws");
+    // NPC +0x164.
+    auto &npc = rig.make<RetailNpc>(rig.npcWorld);
+    npc.flags356Word() = 0x4000;
+    require(h.npcFlags(handle(npc)) == 0x4000, "npcFlags is NPC +0x164");
+    require(contains(thrownLogic([&] { h.npcFlags(handle(*rig.player)); }), "not a NPC"),
+            "npcFlags of the Player throws");
+    // NPC::tagForKill 0x2fd661 against the original.
+    npc.flags356Word() = 0x00100001;
+    npc.storeFlags4(0x401);
+    rig.npcHost.log.clear();
+    h.npcTagForKill(handle(npc), false);
+    {
+        const auto r = oracleRows("npcTagForKill tag=0");
+        require(r[0] == rig.npcHost.log.at(0) && r[1] == "showHighlight npc -1" && rig.npcHost.log.size() == 1,
+                "npcTagForKill(false): displayOnMinimap(false, true), showHighlight(-1)");
+        require(r[2] == "= +0x164 " + hex(npc.flags356Value()) + " +4 " + hex(npc.flags()),
+                "npcTagForKill(false) words");
+    }
+    // tagForKill(true): the stores and displayOnMinimap(true, true), then showHighlight(0), whose icon path the
+    // native RetailLevelObject rejects (its own explicit stop).
+    npc.flags356Word() = 0x1;
+    rig.npcHost.log.clear();
+    const auto message = thrownAny([&] { h.npcTagForKill(handle(npc), true); });
+    {
+        const auto r = oracleRows("npcTagForKill tag=1");
+        require(!message.empty() && rig.npcHost.log.size() == 1 && r[0] == rig.npcHost.log[0] &&
+                    r[1] == "showHighlight npc 0" && r[2] == "= +0x164 " + hex(npc.flags356Value()) + " +4 " +
+                                                                 hex(npc.flags()),
+                "npcTagForKill(true) words and displayOnMinimap before showHighlight(0)'s stop (got: " + message +
+                    ")");
+    }
+    // Character vt+0xd0 / vt+0xd4: the NPC overrides (0x2fd7c5 / 0x2fd789) write NPC +0x164 first.
+    npc.flags356Word() = 0xffffffffu;
+    thrownAny([&] { h.walkToLocation(handle(npc), {100.f, 200.f, 0.f}); });
+    require(npc.flags356Value() == ((0xffffffffu & 0xffffbfe1u) | 1u), "walkToLocation reaches NPC::walkToLocation");
+    npc.flags356Word() = 0xffffffffu;
+    thrownAny([&] { h.runToLocation(handle(npc), {100.f, 200.f, 0.f}); });
+    require(npc.flags356Value() == ((0xffffffffu & 0xffffbfe2u) | 2u), "runToLocation reaches NPC::runToLocation");
+    require(contains(thrownLogic([&] { h.walkToLocation(handle(marker), {}); }), "not a Character"),
+            "walkToLocation of a Transformation throws");
+    // The two strict rows.
+    require(contains(thrownLogic([&] { h.speed(handle(npc)); }), "has no native owner"), "speed stays strict");
+    require(contains(thrownLogic([&] { h.vehicleTagForKill(handle(npc), true); }), "has no native owner"),
+            "vehicleTagForKill stays strict");
+    require(calls.empty(), "the Character rows reach no part");
+}
+
+void worldCheckpoints(WorldRig &w) {
+    auto &h = w.host;
+    auto &rig = w.rig;
+    // Checkpoint::Load 0x2f7601: radius (+0x54) = unknown88, +0x58 = unknown84, +0x5c = unknown80, +0x60 = unknown92.
+    auto &c = rig.checkpoint(43, 750, 1, 3, true);
+    require(h.checkpointRadius(handle(c)) == 750 && h.checkpointMinimumWanted(handle(c)) == 1 &&
+                h.checkpointMaximumWanted(handle(c)) == 3 && h.checkpointStopsPlayer(handle(c)),
+            "checkpoint rows read the Load fields");
+    auto &d = rig.checkpoint(44, 0, -1, -1, false);
+    require(h.checkpointRadius(handle(d)) == 0 && h.checkpointMinimumWanted(handle(d)) == -1 &&
+                h.checkpointMaximumWanted(handle(d)) == -1 && !h.checkpointStopsPlayer(handle(d)),
+            "checkpoint rows of the -1 / false record");
+    auto &marker = rig.transformation(45);
+    require(contains(thrownLogic([&] { h.checkpointRadius(handle(marker)); }), "not a Checkpoint"),
+            "checkpointRadius of a Transformation throws");
+}
+
+void worldPlayer(WorldRig &w) {
+    auto &h = w.host;
+    auto &rig = w.rig;
+    calls.clear();
+    require(contains(thrownLogic([&] { h.playerContext(); }), "NULL PlayerTest::GetPlayer"),
+            "playerContext with a NULL Player");
+    w.owners.playerTest = rig.player.get();
+    require(h.playerContext() == 0, "playerContext is +0x1ac (context 0)");
+    rig.context = 1;
+    require(h.playerContext() == 1, "playerContext reads the context word");
+    rig.context = 0;
+    auto &car = rig.transformation(46);
+    auto &target = rig.checkpoint(47, 100, -1, -1, false);
+    h.setPlayerPendingVehicle(handle(car));
+    h.setPlayerCheckpointObject(handle(target));
+    auto &state = rig.player->scriptState();
+    require(state.nearVehicle == std::optional<std::string>("K46") &&
+                state.moveToTarget == std::optional<std::string>("K47"),
+            "+0x138 / +0x170 store the objects (by name)");
+    // WaitCheckpoint's tail (0x33b82e / 0x33b836): both NULL.
+    h.setPlayerCheckpointObject(0);
+    h.setPlayerPendingVehicle(0);
+    require(!state.nearVehicle && !state.moveToTarget, "+0x138 / +0x170 NULL stores");
+    require(calls.empty(), "the PlayerTest rows reach no part");
+}
+
+void worldCameraMenuSound(WorldRig &w) {
+    auto &h = w.host;
+    auto &rig = w.rig;
+    auto &camera = w.owners.cameraManager;
+    // CameraManager::setSceneCamera 0x331ddd: +0xac (NULL / the SceneCamera of the object).
+    RetailSceneCameraRecord record;
+    record.basic = basic(48, 0, -1, {10.f, 20.f, 30.f});
+    record.unknown88 = {4, 5, 6};
+    auto &scene = rig.make<RetailSceneCameraObject>(rig.kinds);
+    scene.load(std::move(record));
+    h.setSceneCamera(handle(scene));
+    require(oracleResult("setSceneCamera camera") == "+0xac argument" && camera.sceneCamera &&
+                camera.sceneCamera->position == scene.sceneCamera().position &&
+                camera.sceneCamera->lookAt == scene.sceneCamera().lookAt,
+            "setSceneCamera stores the SceneCamera");
+    h.setSceneCamera(0);
+    require(oracleResult("setSceneCamera NULL") == "+0xac NULL" && !camera.sceneCamera, "setSceneCamera(NULL)");
+    require(contains(thrownLogic([&] { h.setSceneCamera(handle(rig.transformation(49))); }), "not a SceneCamera"),
+            "setSceneCamera of a Transformation throws");
+    for (int enabled : {0, 1}) {
+        h.setTouchScreenInputs(enabled != 0);
+        require(oracleResult("setTouchScreenInputs " + std::to_string(enabled)) ==
+                    "+0x98 " + std::to_string(camera.touchScreenInputs),
+                "setTouchScreenInputs " + std::to_string(enabled));
+    }
+    // MenuManager::setTutorialIds 0x2e3e8d: (first, second) to +0x48 / +0x4c.
+    h.setTutorialIds(0x3074, 0x3075);
+    require(oracleResult("setTutorialIds 0x3074 0x3075") == "+0x48 " + hex(std::uint32_t(w.owners.tutorialOwner.ids.at(0).first)) +
+                                                              " +0x4c " + hex(std::uint32_t(w.owners.tutorialOwner.ids.at(0).second)),
+            "setTutorialIds keeps the argument order");
+    // SoundManager +0x8c.
+    h.setSoundUnknown140(true);
+    require(w.owners.audio.unknown140(), "setSoundUnknown140(true)");
+    h.setSoundUnknown140(false);
+    require(!w.owners.audio.unknown140(), "setSoundUnknown140(false)");
+}
+
+void worldWanted(WorldRig &w) {
+    auto &h = w.host;
+    auto &m = w.owners.wanted;
+    h.setWantedLevel(3);
+    require(m.level == 3, "setWantedLevel is the +8 store");
+    m.previousLevel = 2;
+    m.crimeCount = 7;
+    m.assaultCount = 9;
+    h.storeWantedLevel();
+    require(oracleResult("storeWantedLevel 3 2 7 9") ==
+                "+0x18 " + std::to_string(m.savedLevel) + " " + std::to_string(m.savedPreviousLevel) + " " +
+                    std::to_string(m.savedCrimeCount) + " " + std::to_string(m.savedAssaultCount),
+            "storeWantedLevel");
+    for (int value : {-1, 0, 4}) {
+        m.previousLevel = 2;
+        m.locked = false;
+        h.lockWantedLevel(value);
+        require(oracleResult("lockWantedLevel " + std::to_string(value)) ==
+                    "+0xc " + std::to_string(m.previousLevel) + " +0x4f " + std::to_string(m.locked),
+                "lockWantedLevel " + std::to_string(value));
+    }
+    h.unlockWantedLevel();
+    require(oracleResult("unlockWantedLevel") == "+0x4f " + std::to_string(m.locked), "unlockWantedLevel");
+    // The three calls that take the K32 wanted host: the owner's own body over the same host (a copy run directly
+    // must end in the same words and raise the same events).
+    const auto compare = [&](const char *name, auto row, auto direct) {
+        RetailWantedLevelManager copy = m;
+        RetailWantedTestHost copyHost = w.owners.wantedWorld;
+        row();
+        direct(copy, copyHost);
+        require(copy.level == m.level && copy.previousLevel == m.previousLevel && copy.crimeCount == m.crimeCount &&
+                    copy.locked == m.locked && copyHost.raised == w.owners.wantedWorld.raised &&
+                    copyHost.meterLevel == w.owners.wantedWorld.meterLevel,
+                std::string(name) + " is the WantedLevelManager body over the wanted host");
+    };
+    m.level = 2;
+    compare("processWantedLevel", [&] { h.processWantedLevel(); },
+            [](RetailWantedLevelManager &c, RetailWantedTestHost &x) { c.processWantedLevel(x); });
+    require(w.owners.wantedWorld.meterLevel == 2, "processWantedLevel reached the wanted host's meter");
+    compare("resetWantedLevel", [&] { h.resetWantedLevel(); },
+            [](RetailWantedLevelManager &c, RetailWantedTestHost &x) { c.resetWantedLevel(x); });
+    compare("restoreWantedLevel", [&] { h.restoreWantedLevel(); },
+            [](RetailWantedLevelManager &c, RetailWantedTestHost &x) { c.restoreWantedLevel(x); });
+}
+
+void worldMission(WorldRig &w) {
+    auto &h = w.host;
+    auto &o = w.owners;
+    // ScriptManager +0x3c NULL: message / resume / skip make no call; getLastObjectiveText dereferences NULL.
+    h.missionMessage(0x3021);
+    h.missionResumeFadeOut();
+    h.missionSkipFadeOut();
+    require(oracleResult("message mission=0 id=12321") == "calls 0" &&
+                oracleResult("skipFadeOut mission=0") == "+0xf1 none" && o.missionWorld.log.empty(),
+            "the Mission rows without a Mission");
+    require(contains(thrownLogic([&] { h.missionLastObjectiveText(); }), "NULL ScriptManager +0x3c Mission"),
+            "missionLastObjectiveText without a Mission");
+    o.missionObject = std::make_unique<RetailMission>(o.text);
+    auto fields = o.missionObject->fields();
+    o.text.lastObjectiveText = 0x3059;
+    for (int state : {0, 3, 4, 5}) {
+        fields.state = state;
+        o.missionObject->setFields(fields);
+        require(oracleResult("lastObjectiveText state=" + std::to_string(state)) ==
+                    std::to_string(h.missionLastObjectiveText()),
+                "missionLastObjectiveText state " + std::to_string(state));
+    }
+    // Mission::message 0x336345 (the original passes the id through; the native body sets the text and plays 224).
+    h.missionMessage(0x3021);
+    require(oracleRows("message mission=1 id=12321")[0] == "Mission::message mission 12321" &&
+                o.text.currentMessage == 0x3021 && o.missionWorld.log == std::vector<std::string>{"playSound 224 loop=0"},
+            "missionMessage reaches Mission::message");
+    h.missionMessage(-1);
+    require(oracleRows("message mission=1 id=-1")[0] == "Mission::message mission -1" && o.text.currentMessage == -1 &&
+                o.missionWorld.log.size() == 1,
+            "missionMessage(-1) clears without a sound");
+    h.missionSkipFadeOut();
+    require(oracleResult("skipFadeOut mission=1") == "+0xf1 " + std::to_string(o.missionObject->fields().skipFade),
+            "missionSkipFadeOut");
+    h.missionResumeFadeOut();
+    require(oracleResult("resumeFadeOut mission=1") == "+0xf1 " + std::to_string(o.missionObject->fields().skipFade),
+            "missionResumeFadeOut");
+}
+
+void worldRows() {
+    WorldRig w;
+    calls.clear();
+    worldLookup(w);
+    worldCharacters(w);
+    worldCheckpoints(w);
+    worldPlayer(w);
+    worldCameraMenuSound(w);
+    worldWanted(w);
+    worldMission(w);
+    require(calls.empty(), "no world row reaches a part");
 }
 } // namespace
 
 int main() {
     try {
         routing();
-        strictRows();
+        worldRowsBoundary();
+        worldRows();
         production();
     } catch (const std::exception &e) {
         std::cerr << e.what() << "\n";

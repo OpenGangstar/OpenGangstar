@@ -17,17 +17,26 @@
 //   npc        RetailNpc::contactState(): +296 / +356 are its own fields, +428 / +440 re-read per call
 //   vehicle    RetailVehicle::contactState(): +784 / +792 / +344 / +696 / +924 are its own fields
 //   rocket     a per-Rocket view re-read per call: launcher = Rocket +60's identity, exploded92 = +92
-//   character  the K05 / K20 owner of Character +196 and PlayerTest +372 (RetailWorldContactParts)
+//   character  RetailWorldContactParts: Character +196 (RetailNpc::lastHitVehicle for an NPC, the
+//              RetailCharacter +196 word for the Player) and PlayerTest +372, re-read per call; the
+//              listener's +196 store (Add 0x320baa) reaches its owner in hitByCar (OG-274)
 //
 // Every other method calls the native body of the original callee (see world_host_contacts.cpp).
 // Vehicle::playHorn 0x312fb9 is ported here: it is reached only from the listener.
+//
+// OG-274: RetailWorldContactCharacters is the production RetailWorldContactParts and the K09
+// RetailVehicleLastHitCharacters (Vehicle::notifyHitNPCofDespawn 0x30a311); setCurrentJumpShape is
+// the ContactFilter's PhysicAttributes::SetCurrentJumpShape 0x31ccf1 for an owner the K45 Vehicle
+// attributes do not answer.
 
 #include "retail_contacts.h"
+#include "world_host_vehicle_physics.h"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 #include "retail_object_views.h"
 
@@ -44,18 +53,72 @@ class RetailRocketObject;
 class RetailSpawnPointSystem;
 class RetailSpawnSeatVehicles;
 class RetailVehicle;
+class RetailWorldAiSeats;
 class RetailWorldSound;
+class b2Shape;
 
-// The other clusters' part of the listener's records. Character +196 (lastHitVehicle, written by
-// Add 0x320baa) is the NPC's K20 RetailNpcVehicle view (RetailNpc::lastHitVehicle) and, for the
-// Player, a Character field no native owner holds yet (RetailCharacterHost::playerClearHitByCar,
-// K17); PlayerTest +372 is read with it (Add 0x320764). The record must be the live Character
-// state of `character`; a binding without one throws naming Add 0x320351.
+// The other clusters' part of the listener's Character record. Character +196 (lastHitVehicle) is the
+// NPC's K20 RetailNpcVehicle view (RetailNpc::lastHitVehicle) and, for the Player, the RetailCharacter
+// +196 word (RetailCharacter::lastHitVehicleWord); PlayerTest +372 is read with it (Add 0x320764).
 class RetailWorldContactParts {
   public:
     virtual ~RetailWorldContactParts() = default;
+    // The record of `character`, re-read from its owners at each call (the listener reads it right
+    // after): lastHitVehicle = Character +196's Vehicle identity (RetailVehicle::ownerIdentity),
+    // playerWord372 = PlayerTest +372.
     virtual RetailContactCharacterState &character(RetailCharacter &) = 0;
+    // Add 0x320baa `str r10, [r9, #0xc4]`: the listener's store of the record's lastHitVehicle.
+    // RetailWorldContactHost::hitByCar hands it to the Character's +196 owner before Character::hitByCar
+    // 0x2f6299 (the store's next call). `vehicle` is the Vehicle the stored identity names (NULL: NULL).
+    virtual void storeLastHitVehicle(RetailCharacter &, RetailVehicle *vehicle) = 0;
 };
+
+// ---------------------------------------------------------------- OG-274: the production parts
+struct RetailWorldContactCharacterOwners {
+    std::function<RetailGameObjectManagerLists *()> manager; // GameObjectManager::s_gom (step 2; NULL before)
+    std::function<RetailPlayerObject *()> player;            // PlayerTest::GetPlayer 0x300dc9
+    RetailWorldAiSeats &npcVehicles;                          // K20: an NPC's +196 RetailNpcVehicle view
+};
+
+// Character +196 / PlayerTest +372 over their native owners:
+//   NPC     +196 RetailNpc::lastHitVehicle / setLastHitVehicle (the K20 RetailWorldNpcVehicle of the
+//           Vehicle, RetailWorldAiSeats::npcVehicle); the record's playerWord372 is never read for a
+//           category-5 actor (Add 0x320764 tests it only for s_type 8) and stays 0
+//   Player  +196 RetailCharacter::lastHitVehicleWord; +372 RetailPlayer::carState (PlayerTest +0x174)
+// Any other Character throws naming Add 0x320351.
+//
+// Vehicle::notifyHitNPCofDespawn 0x30a311 (K09, RetailVehicle::notifyHitNPCofDespawn walks the words):
+// npcLastHitVehicles() answers one word per GameObjectManager::GetFirst(0) object whose s_type is 5
+// (0x30a334..0x30a340), loaded with that NPC's +196 identity; playerLastHitVehicle() (the function's
+// next call, 0x30a354) first hands every NPC word the walk cleared to RetailNpc::setLastHitVehicle(NULL)
+// (the walk only clears), then answers GetPlayer() +0xc8 (a NULL Player throws: 0x30a35a dereferences).
+class RetailWorldContactCharacters final : public RetailWorldContactParts, public RetailVehicleLastHitCharacters {
+  public:
+    explicit RetailWorldContactCharacters(const RetailWorldContactCharacterOwners &);
+    RetailWorldContactCharacters(const RetailWorldContactCharacters &) = delete;
+    RetailWorldContactCharacters &operator=(const RetailWorldContactCharacters &) = delete;
+    ~RetailWorldContactCharacters() override;
+
+    RetailContactCharacterState &character(RetailCharacter &) override;
+    void storeLastHitVehicle(RetailCharacter &, RetailVehicle *vehicle) override;
+    std::vector<RetailPhysicsOwnerState **> npcLastHitVehicles() override;
+    RetailPhysicsOwnerState *&playerLastHitVehicle() override;
+
+  private:
+    struct Walked {
+        RetailNpc *npc;
+        RetailPhysicsOwnerState *before;
+        RetailPhysicsOwnerState *word;
+    };
+    RetailWorldContactCharacterOwners o;
+    RetailObjectViews<RetailContactCharacterState> records;
+    std::vector<Walked> walked; // the open notifyHitNPCofDespawn walk (npcLastHitVehicles)
+    bool walkOpen = false;
+};
+
+// Character +196 of an NPC as a Box2D owner identity: RetailNpc::lastHitVehicle's Vehicle
+// (RetailNpcVehicle::levelObject) ownerIdentity, NULL when unset. A view that is not a Vehicle throws.
+RetailPhysicsOwnerState *retailNpcLastHitVehicleIdentity(RetailNpc &);
 
 // What the K23 host reads, resolved at each call (most exist only after GS3DStuff::load steps 2 / 9).
 struct RetailWorldContactOwners {
@@ -106,6 +169,11 @@ class RetailWorldContactHost final : public RetailContactHost {
     void collision(RetailPhysicsOwnerState &, RetailContactVector, int otherCategory) override; // 0x313385
     void raisePlayerEvent4() override; // EventManager::raise 0x35494d (EvPlayer 22, 4)
 
+    // ContactFilter::ShouldCollide's jump-surface branch, owner->+24->SetCurrentJumpShape 0x31ccf1, for
+    // an owner the K45 RetailWorldVehicleAttributes does not answer (the session asks K45 first). Only a
+    // Vehicle's PhysicAttributes has a native RetailJumpController; every other owner throws naming it.
+    void setCurrentJumpShape(RetailPhysicsOwnerState &owner, b2Shape &surface);
+
     // The object answering `owner` (also during its own destruction, see resolve()).
     RetailLevelObject &object(RetailPhysicsOwnerState &owner);
     std::size_t cachedOwners() const { return cache.size(); }
@@ -127,6 +195,8 @@ class RetailWorldContactHost final : public RetailContactHost {
 
     RetailWorldContactOwners o;
     std::unordered_map<const RetailPhysicsOwnerState *, Entry> cache;
+    // The Character record character() last returned per owner (hitByCar hands its +196 store on).
+    std::unordered_map<const RetailPhysicsOwnerState *, RetailContactCharacterState *> characterRecords;
     RetailObjectViews<RetailContactRocketState> rockets;
 };
 

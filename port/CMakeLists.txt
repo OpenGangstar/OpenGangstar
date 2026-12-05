@@ -733,6 +733,13 @@ if(BUILD_TESTING)
         target_compile_options(retail_events_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
     endif()
     add_test(NAME retail_events COMMAND retail_events_test)
+    # OG-297: the cinematic end's same-update continuation against the original ScriptManager::update.
+    add_executable(retail_script_scene_end_test tests/retail_script_scene_end.cpp)
+    target_link_libraries(retail_script_scene_end_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_script_scene_end_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_script_scene_end COMMAND retail_script_scene_end_test)
     # city_collision's retail-data checks build the script object index (OG-115).
     target_link_libraries(city_collision_test PRIVATE opengangstar_physics)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
@@ -935,6 +942,13 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_mission_production_assets COMMAND retail_mission_production_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+    # OG-293 WaitEscape (Script opcode 101) through the production adapter vs the original ARM rows.
+    add_executable(retail_mission_wait_escape_test tests/retail_mission_wait_escape.cpp)
+    target_link_libraries(retail_mission_wait_escape_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_mission_wait_escape_test PRIVATE /fp:strict)
+    endif()
+    add_test(NAME retail_mission_wait_escape COMMAND retail_mission_wait_escape_test)
 endif()
 
 # OG-143 NPC/Character combat and weapon effects (Rocket, Explosion, BulletTraceManager).
@@ -1441,6 +1455,22 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_gs_failure COMMAND retail_gs_failure_test)
 endif()
+# OG-285b: the GSInGameMenu / GSCarRentalMenu / GSWeaponShopMenu / GSCarRepairMenu / GSFade application states
+# (retail_gs_menus.h) and the MenuManager / Menus::Dialog / Menus::Confirm callees they reach
+# (menu_runtime_fx.h); retail_gs_menus compares both with original execution
+# (tests/retail_gs_menus_original.inc, port/build/reviews/OG-285/og285b_oracle.py).
+target_sources(opengangstar_session PRIVATE retail_gs_menus.cpp)
+if(MSVC)
+    set_source_files_properties(retail_gs_menus.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_gs_menus_test tests/retail_gs_menus.cpp)
+    target_link_libraries(retail_gs_menus_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_gs_menus_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_gs_menus COMMAND retail_gs_menus_test)
+endif()
 target_sources(opengangstar_session PRIVATE world_session.cpp)
 if(MSVC)
     set_source_files_properties(world_session.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
@@ -1577,6 +1607,18 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-265: MissionConditionSetUsUpTheBomb (retail_mission.h RetailSetUsUpTheBomb), Script opcode 74 and the
+# identity-kept condition targets (DriveWell / SetUsUpTheBomb). The test replays og265_oracle.py's traces
+# (tests/retail_mission_bomb_original.inc, port/build/reviews/OG-265/work/og265_oracle.py).
+if(BUILD_TESTING)
+    add_executable(retail_mission_bomb_test tests/retail_mission_bomb.cpp)
+    target_link_libraries(retail_mission_bomb_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_mission_bomb_test PRIVATE /fp:strict /bigobj)
+    endif()
+    add_test(NAME retail_mission_bomb COMMAND retail_mission_bomb_test)
+endif()
+
 # OG-219 (cluster K32, HOST_INVENTORY.md): the production RetailWantedHost (RetailWorldWantedHost over
 # the session's EventManager / ScriptManager / PlayerTest, the K11 WantedMeter, the K13 achievements and
 # the tutorial owners) and RetailWorldDriveWellVehicles (world_host_wanted.h). world_host_wanted_assets
@@ -1595,6 +1637,15 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_wanted_assets COMMAND world_host_wanted_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+    # OG-278: the WantedLevelManager's IEventReceiver (RetailWantedEventReceiver, the session's
+    # wantedReceiver) over the EvPlayer / EvNPC / EvNPCVehicle RetailAiEvent payloads the native producers
+    # raise, replaying the same original traces through a real RetailEventManager and RetailNpc +428.
+    add_executable(retail_wanted_events_test tests/retail_wanted_events.cpp)
+    target_link_libraries(retail_wanted_events_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_wanted_events_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_wanted_events COMMAND retail_wanted_events_test)
 endif()
 
 # OG-210 (cluster K14, HOST_INVENTORY.md): the production RetailWeaponHost / RetailWeaponManagerHost /
@@ -2267,4 +2318,20 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_raycast_assets COMMAND retail_raycast_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+
+# OG-283a: RetailGS3DOrientation (retail_gs3d_orientation.h), the application's GS3DStuff::s_orientation /
+# b_isAutoOri owner behind K41 Preferences block 6 and the K44 controls orientation row, against original
+# execution (tests/retail_gs3d_orientation_original.inc, port/build/reviews/OG-283a/og283a_oracle.py).
+target_sources(opengangstar_session PRIVATE retail_gs3d_orientation.cpp)
+if(MSVC)
+    set_source_files_properties(retail_gs3d_orientation.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_gs3d_orientation_test tests/retail_gs3d_orientation.cpp)
+    target_link_libraries(retail_gs3d_orientation_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_gs3d_orientation_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_gs3d_orientation COMMAND retail_gs3d_orientation_test)
 endif()

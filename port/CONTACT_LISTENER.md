@@ -178,8 +178,11 @@ the objects' own fields:
   +440 are re-read on each call);
 - the Vehicle record is `RetailVehicle::contactState()`;
 - the Rocket record re-reads Rocket +60 (the launcher's identity) and +92 on each call;
-- the Character +196 / PlayerTest +372 record comes from the K20 / K17 part
-  `RetailWorldContactParts`, which is strict in the session rigs.
+- the Character +196 / PlayerTest +372 record comes from `RetailWorldContactCharacters` (OG-274),
+  re-read per call: an NPC's +196 is `RetailNpc::lastHitVehicle` (the K20 view of the Vehicle), the
+  Player's is `RetailCharacter::lastHitVehicleWord`, +372 is `RetailPlayer::carState`. The listener's
+  +196 store (Add 0x320baa) reaches that owner in `hitByCar`, before `Character::hitByCar` 0x2f6299.
+  The same owner answers `Vehicle::notifyHitNPCofDespawn` 0x30a311's words (K09).
 
 Every other method calls the native body of the original callee (HOST_INVENTORY.md K23 table).
 `Vehicle::playHorn` 0x312fb9 is ported here as `retailVehiclePlayHorn`, because only the listener

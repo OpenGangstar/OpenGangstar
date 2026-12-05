@@ -43,6 +43,18 @@ class RetailVehicleAttributeControllers {
     virtual RetailHeightController &heightController(RetailVehiclePhysicAttributes &) = 0;
 };
 
+// Character +196 lastHitVehicle for Vehicle::notifyHitNPCofDespawn 0x30a311, which calls
+// npcLastHitVehicles() and then playerLastHitVehicle() (0x30a322..0x30a354) and clears every word equal to
+// the Vehicle's owner identity.
+class RetailVehicleLastHitCharacters {
+  public:
+    virtual ~RetailVehicleLastHitCharacters() = default;
+    // One word per GameObjectManager::GetFirst(0) object whose s_type is 5, in list order.
+    virtual std::vector<RetailPhysicsOwnerState **> npcLastHitVehicles() = 0;
+    // PlayerTest::GetPlayer 0x300dc9 +0xc8 (the Player's Character +196).
+    virtual RetailPhysicsOwnerState *&playerLastHitVehicle() = 0;
+};
+
 struct RetailWorldVehiclePhysicsOwners {
     RetailSpawnAiBindings &ai;                     // K21: AIManager::getInstance 0x2dbae9 and the Vehicle's AI view
     // K21 (OG-197 continuation): the PlayerTest +368 row (RetailAiWorld::playerUnknown368: the moveToTarget
@@ -58,6 +70,9 @@ struct RetailWorldVehiclePhysicsOwners {
     // PlayerTest::GetPlayer 0x300dc9: GS3DStuff::playerTest (NULL before GS3DStuff::load step 9).
     std::function<RetailPlayerObject *()> player;
     std::function<RetailScenePoolTimer &()> timer; // Application::GetDevice()->getTimer()
+    // K23 (OG-274): the Character +196 words of Vehicle::notifyHitNPCofDespawn 0x30a311
+    // (RetailWorldContactCharacters, world_host_contacts.h).
+    RetailVehicleLastHitCharacters &lastHit;
 };
 
 // GS3DStuff::SetVisibility 0x2dc039 (no native owner; ported here): node vt+0x98
@@ -172,9 +187,9 @@ class RetailWorldVehiclePhysics final : public RetailSpawnVehicleCallees, public
     void finishLoadScene(RetailVehicle &, RetailActorScene &);
     void removeShadow(RetailVehicle &);
 
-    // ---- K09 rows whose dependency is unported: each throws, naming the original and its blocker.
-    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles(); // notifyHitNPCofDespawn 0x30a311
-    RetailPhysicsOwnerState *&playerLastHitVehicle();              // the Player Character +196
+    // ---- Vehicle::notifyHitNPCofDespawn 0x30a311 (OG-274): the K23 owner's Character +196 words.
+    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles(); // GetFirst(0) s_type 5 Characters
+    RetailPhysicsOwnerState *&playerLastHitVehicle();              // GetPlayer() +0xc8
 
     // The scene node a RetailVehicleNode names on this vehicle (grabSceneNode's identities and the
     // LevelObject scene root); NULL throws (every K09 caller dereferences it).

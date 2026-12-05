@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 // ---------------------------------------------------------------- GSLoading
@@ -190,25 +191,36 @@ void RetailGS3DStuff::onEvent(const RetailEvent &event, RetailEventManager &) {
 }
 
 // ---------------------------------------------------------------- pushState<GS*Menu>
-void RetailApplicationStates::pushInGameMenu() {
-    throw std::logic_error("StateMachine::pushState<GSInGameMenu> 0x2d40ad: GSInGameMenu::GSInGameMenu 0x2e2941 is "
-                           "unported (the GSInGameMenu state: ctor 0x2e28d5, update 0x2e2725, dtor 0x2e2885).");
+RetailGSMenusHost &RetailApplicationStates::bound(const char *push) {
+    if (!menus)
+        throw std::logic_error(std::string("StateMachine::") + push +
+                               " runs without a bound RetailGSMenusHost (RetailApplicationStates::bindMenus): the "
+                               "state's ctor callees (TouchScreenBase, ScriptManager, CHudManager, MenuManager, "
+                               "SoundManager, CameraManager, PlayerTest) have no owner on these application states.");
+    return *menus;
 }
 
-void RetailApplicationStates::pushWeaponShopMenu() {
-    throw std::logic_error("StateMachine::pushState<GSWeaponShopMenu> 0x305cd9: GSWeaponShopMenu::GSWeaponShopMenu "
-                           "0x2e3bfd is unported (the GSWeaponShopMenu state: ctor 0x2e3c49, update 0x2e3c15, dtor "
-                           "0x2e3c1d).");
+RetailGSInGameMenu &RetailApplicationStates::pushInGameMenu() {
+    return retailPushGSInGameMenu(sm, bound("pushState<GSInGameMenu> 0x2d40ad: GSInGameMenu::GSInGameMenu 0x2e2941"));
 }
 
-void RetailApplicationStates::pushCarRepairMenu() {
-    throw std::logic_error("StateMachine::pushState<GSCarRepairMenu> 0x305cf9: GSCarRepairMenu::GSCarRepairMenu "
-                           "0x2e16c5 is unported (the GSCarRepairMenu state: ctor 0x2e1639, update 0x2e1871, dtor "
-                           "0x2e1615).");
+RetailGSShopMenu &RetailApplicationStates::pushWeaponShopMenu() {
+    return retailPushGSShopMenu(
+        sm, RetailGSShopMenu::Kind::weaponShop,
+        bound("pushState<GSWeaponShopMenu> 0x305cd9: GSWeaponShopMenu::GSWeaponShopMenu 0x2e3bfd"));
 }
 
-void RetailApplicationStates::pushCarRentalMenu() {
-    throw std::logic_error("StateMachine::pushState<GSCarRentalMenu> 0x305d35: GSCarRentalMenu::GSCarRentalMenu "
-                           "0x2e12dd is unported (the GSCarRentalMenu state: ctor 0x2e1329, update 0x2e12f5, dtor "
-                           "0x2e12fd).");
+RetailGSCarRepairMenu &RetailApplicationStates::pushCarRepairMenu() {
+    return retailPushGSCarRepairMenu(
+        sm, bound("pushState<GSCarRepairMenu> 0x305cf9: GSCarRepairMenu::GSCarRepairMenu 0x2e16c5"));
+}
+
+RetailGSShopMenu &RetailApplicationStates::pushCarRentalMenu() {
+    return retailPushGSShopMenu(
+        sm, RetailGSShopMenu::Kind::carRental,
+        bound("pushState<GSCarRentalMenu> 0x305d35: GSCarRentalMenu::GSCarRentalMenu 0x2e12dd"));
+}
+
+RetailGSFade &RetailApplicationStates::pushFade() {
+    return retailPushGSFade(sm, bound("pushState<GSFade> 0x346cc1: GSFade::GSFade 0x2e1be1"));
 }

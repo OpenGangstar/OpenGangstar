@@ -14,11 +14,14 @@
 //                                                                   is Race::getState 0x33864d), events, achievements
 //   K38 RetailWorldScriptUi       (world_host_script_ui.h)        23 rows: MenuManager, CHudManager, AnimObjects,
 //                                                                   sound
-//   RetailScriptHostStrictRows    (this file)                     33 rows: no K33..K38 part owns them; each throws
-//                                                                   std::logic_error naming its original
+//   RetailScriptHostWorldRows     (this file)                     33 rows no K33..K38 part owns (OG-292): 31 are
+//                                                                   the original read / store / call over their
+//                                                                   native owner (RetailScriptHostOwners), 2 throw
+//                                                                   std::logic_error naming their original
 //
 // The facade adds no behaviour: a part row is the part method of the same name and signature (the parts were
-// written as the facade's plain halves, OG-220..OG-225), a strict row is the explicit stop. The K29 ScriptManager
+// written as the facade's plain halves, OG-220..OG-225), a world row is the original over its owner, a strict row
+// is the explicit stop. The K29 ScriptManager
 // host (world_host_script_manager.h) is reached through the K37 part (RetailScriptFlowOwners::scriptManager:
 // cinematicState / setManagerState / tutorialsEnabled) and the K38 part (the +0x28 / +0x38 AnimObjects), never
 // directly from the facade.
@@ -31,7 +34,8 @@
 // sibling rows back through the facade (RetailScriptFlowFacadeWorld(RetailScriptHost &facade, session)), so it
 // is bound after the facade exists:
 //
-//   RetailWorldScriptHost host(k33, k34, k35, k36, k38);
+//   RetailWorldSessionScriptHostOwners owners(session, camera, tutorial);
+//   RetailWorldScriptHost host(owners, k33, k34, k35, k36, k38);
 //   RetailScriptFlowFacadeWorld flowWorld(host, session);
 //   RetailWorldScriptFlow k37(flowOwners, flowWorld);
 //   host.bindFlow(k37);
@@ -58,16 +62,85 @@
 #include <string>
 #include <vector>
 
-// The 33 RetailScriptHost rows no K33..K38 part owns. Each throws std::logic_error naming the method and the
-// original callee / field (with its address where the original makes a call) before any side effect.
-class RetailScriptHostStrictRows : public RetailScriptHost {
+class RetailAudio;
+class RetailCameraManager;
+class RetailGameObjectManagerLists;
+struct RetailLevelObjectTables;
+class RetailMission;
+class RetailMissionHost;
+class RetailPlayerObject;
+class RetailWantedHost;
+class RetailWantedLevelManager;
+class RetailWorldSession;
+class RetailWorldWantedTutorial;
+
+// The world owners of the 33 rows no K33..K38 part owns (OG-292), read at every call: the originals are globals /
+// singletons. Null where the original pointer does not exist yet.
+class RetailScriptHostOwners {
+  public:
+    virtual ~RetailScriptHostOwners() = default;
+    // ScriptManager::s_playerTest 0x4ba584 (ScriptManager::findObject 0x33ed19's "Player"; set by GS3DStuff::load
+    // step 11's ScriptManager::setPlayer, RetailSessionHost::scriptPlayer).
+    virtual RetailPlayerObject *scriptPlayer() = 0;
+    // PlayerTest::GetPlayer 0x300dc9 (PlayerTest::s_player 0x4b80e8; GS3DStuff::playerTest natively): the PlayerTest
+    // field rows, as the K36 part reads them.
+    virtual RetailPlayerObject *player() = 0;
+    // GameObjectManager::s_gom 0x4b88b0 (NULL before GameObjectManager::Setup): its three lists.
+    virtual RetailGameObjectManagerLists *gameObjectLists() = 0;
+    virtual RetailLevelObjectTables &levelTables() = 0;         // LevelObject::s_type
+    virtual RetailAudio &soundManager() = 0;                    // SoundManager::getInstance 0x2d40cd
+    virtual RetailWantedLevelManager &wantedManager() = 0;      // WantedLevelManager::getInstance 0x2dba05
+    virtual RetailWantedHost &wantedHost() = 0;                 // the K32 callees of the WantedLevelManager
+    virtual RetailMission *mission() = 0;                       // ScriptManager +0x3c (getMission 0x33d08d)
+    virtual RetailMissionHost &missionHost() = 0;               // K30: Mission.cpp's callees
+    virtual RetailCameraManager &camera() = 0;                  // CameraManager::getInstance 0x332539
+    virtual RetailWorldWantedTutorial &tutorial() = 0;          // MenuManager::setTutorialIds' owner (K38 / K42)
+};
+
+// The production owners over the world session (K01): ScriptManager::s_playerTest is the session host's
+// scriptPlayer, GetPlayer GS3DStuff::playerTest, s_gom the loader's manager, s_type the session's tables, the
+// SoundManager the session's K12 RetailWorldSound's RetailAudio, the WantedLevelManager the session host's (with its
+// K32 wanted host), the Mission the session host's ScriptManager +0x3c with the K30 RetailWorldMissionHost. The
+// application's RetailCameraManager and the session's tutorial owner (RetailWorldSessionOwners::camera /
+// wantedTutorial) are borrowed: the session does not expose them (as RetailWorldSessionScriptPlayerOwners /
+// RetailWorldSessionScriptUiOwners take them).
+class RetailWorldSessionScriptHostOwners final : public RetailScriptHostOwners {
+  public:
+    RetailWorldSessionScriptHostOwners(RetailWorldSession &session, RetailCameraManager &camera,
+                                       RetailWorldWantedTutorial &tutorial)
+        : s(session), cameraManager(camera), tutorialOwner(tutorial) {}
+    RetailPlayerObject *scriptPlayer() override;
+    RetailPlayerObject *player() override;
+    RetailGameObjectManagerLists *gameObjectLists() override;
+    RetailLevelObjectTables &levelTables() override;
+    RetailAudio &soundManager() override;
+    RetailWantedLevelManager &wantedManager() override;
+    RetailWantedHost &wantedHost() override;
+    RetailMission *mission() override;
+    RetailMissionHost &missionHost() override;
+    RetailCameraManager &camera() override { return cameraManager; }
+    RetailWorldWantedTutorial &tutorial() override { return tutorialOwner; }
+
+  private:
+    RetailWorldSession &s;
+    RetailCameraManager &cameraManager;
+    RetailWorldWantedTutorial &tutorialOwner;
+};
+
+// The 33 RetailScriptHost rows no K33..K38 part owns (OG-270), in RetailScriptHost declaration order. OG-292 routes
+// 31 of them to their native owner over RetailScriptHostOwners (each is the original read, store or call: see
+// world_host_script_facade.cpp); the 2 left (speed, vehicleTagForKill) throw std::logic_error naming the method and
+// the original before any side effect. A NULL handle throws (the original NULL dereference); a handle of the wrong
+// class throws where the original would read another class's word.
+class RetailScriptHostWorldRows : public RetailScriptHost {
   public:
     struct Row {
         const char *method;   // RetailScriptHost method
         const char *original; // the original callee or field it stands for
     };
-    // The strict rows in RetailScriptHost declaration order.
-    static const std::vector<Row> &rows();
+    // The rows answered over RetailScriptHostOwners (31), and the strict rows (2), in declaration order.
+    static const std::vector<Row> &worldRows();
+    static const std::vector<Row> &strictRows();
 
     RetailScriptObject player() override;
     RetailScriptObject gameObjectByName(const std::string &name, bool respawnDead) override;
@@ -104,18 +177,25 @@ class RetailScriptHostStrictRows : public RetailScriptHost {
     void missionSkipFadeOut() override;
 
   protected:
-    RetailScriptHostStrictRows() = default;
-    // Throws std::logic_error "RetailScriptHost::<method>: <original> has no K33..K38 part owner (OG-270 strict
-    // row)".
+    explicit RetailScriptHostWorldRows(RetailScriptHostOwners &owners) : w(owners) {}
+    // Throws std::logic_error "RetailScriptHost::<method>: <original> has no native owner (strict row)".
     [[noreturn]] static void strict(const char *method, const char *original);
+
+  private:
+    RetailPlayerObject &requirePlayer(const char *callee);
+    // A PlayerTest +0x138 / +0x170 LevelObject* store: the native Player keeps those words by object name (the
+    // RetailPlayerScriptState the K06 car interaction reads); NULL clears.
+    std::optional<std::string> storedName(RetailScriptObject object, const char *callee);
+    RetailScriptHostOwners &w;
 };
 
 // The facade: every other row forwards to its one part.
 template <class Objects, class Vehicles, class Npcs, class Player, class Flow, class Ui>
-class RetailScriptHostFacade final : public RetailScriptHostStrictRows {
+class RetailScriptHostFacade final : public RetailScriptHostWorldRows {
   public:
-    RetailScriptHostFacade(Objects &objects, Vehicles &vehicles, Npcs &npcs, Player &player, Ui &ui)
-        : k33(objects), k34(vehicles), k35(npcs), k36(player), k38(ui) {}
+    RetailScriptHostFacade(RetailScriptHostOwners &owners, Objects &objects, Vehicles &vehicles, Npcs &npcs,
+                           Player &player, Ui &ui)
+        : RetailScriptHostWorldRows(owners), k33(objects), k34(vehicles), k35(npcs), k36(player), k38(ui) {}
     RetailScriptHostFacade(const RetailScriptHostFacade &) = delete;
     RetailScriptHostFacade &operator=(const RetailScriptHostFacade &) = delete;
 

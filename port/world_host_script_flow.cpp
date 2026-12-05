@@ -185,6 +185,7 @@ RetailDriveWellVehicle &RetailScriptFlowFacadeWorld::driveWellVehicle(RetailScri
         slot = std::make_unique<RetailDriveWellVehicleOf<RetailVehicle>>(native);
     return *slot;
 }
+void RetailScriptFlowFacadeWorld::vehicleExplode(RetailScriptObject vehicle) { h.vehicleExplode(vehicle); }
 
 // ================================================================ RetailWorldSessionScriptFlowOwners
 
@@ -403,15 +404,27 @@ void RetailWorldScriptFlow::missionRegisterCondition(const RetailScriptCondition
         case Kind::stayWithin:
             target = targetName("MissionConditionStayWithin(LevelObject*, int, int) 0x3381a9");
             return RetailStayWithin(condition.first, condition.second);
-        case Kind::driveWell:
-            // RetailMissionConditions::add requires a target name for every kind but BeQuick, although DriveWell
-            // evaluates its own Vehicle: an unnamed Vehicle (opcode 72's current player car) stops here.
-            target = targetName("MissionConditionDriveWell(Vehicle*) 0x337151");
-            return RetailDriveWellSlot(w.driveWellVehicle(condition.target), o.wantedState(), o.spyGaugeHud());
+        case Kind::driveWell: {
+            // OG-265: MissionConditionDriveWell(Vehicle*) 0x337151 stores the Vehicle* (+4) and makes no name
+            // lookup; opcode 72's current player car may be an unnamed traffic Vehicle (its name, when it has
+            // one, is kept for the list only).
+            const auto vehicle = required(condition.target, "MissionConditionDriveWell(Vehicle*) 0x337151");
+            auto &driven = w.driveWellVehicle(vehicle);
+            if (auto name = w.objectName(vehicle))
+                target = std::move(*name);
+            return RetailDriveWellSlot(driven, o.wantedState(), o.spyGaugeHud());
+        }
         case Kind::beQuick:
             return RetailBeQuick(condition.first);
-        case Kind::setUsUpTheBomb:
-            throw RetailScriptError("MissionConditionSetUsUpTheBomb(int, Vehicle*) 0x337bc9 has no native owner.");
+        case Kind::setUsUpTheBomb: {
+            // OG-265: MissionConditionSetUsUpTheBomb(int, Vehicle*) 0x337bc9 keeps the Vehicle* (+8); its
+            // evaluate 0x337b65 explodes it (Vehicle::explode 0x3130a1 = the facade's vehicleExplode, K34
+            // RetailVehicle::explode) once the BeQuick timer fails.
+            const auto vehicle = required(condition.target, "MissionConditionSetUsUpTheBomb(int, Vehicle*) 0x337bc9");
+            if (auto name = w.objectName(vehicle))
+                target = std::move(*name);
+            return RetailSetUsUpTheBomb(condition.first, [&world = w, vehicle] { world.vehicleExplode(vehicle); });
+        }
         case Kind::stayBetween:
             target = targetName("MissionConditionStayBetween(LevelObject*, float, float) 0x337eb5");
             return RetailStayBetween{exactCentimetres(condition.maximum), exactCentimetres(condition.minimum)};

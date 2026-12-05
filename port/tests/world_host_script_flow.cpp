@@ -210,6 +210,7 @@ class FakeWorld final : public RetailScriptFlowWorld {
         log.push_back("driveWellVehicle " + name(vehicle));
         return car;
     }
+    void vehicleExplode(RetailScriptObject vehicle) override { log.push_back("explode " + name(vehicle)); }
 };
 
 // ---- the owners
@@ -772,9 +773,32 @@ void routing() {
     flow.missionIdle();
     require(!owners.host.log.empty() && owners.host.log.back() == "setText 9 -1", "missionIdle runs Mission::idle");
 
+    // OG-265: SetUsUpTheBomb (opcode 74) keeps its Vehicle; the failing BeQuick timer explodes it through
+    // vehicleExplode, on every failing evaluate (0x337b65), and nothing earlier. Its cause is -1.
+    owners.host.log.clear();
+    w.log.clear();
+    flow.missionRegisterCondition({RetailScriptCondition::Kind::setUsUpTheBomb, w["car"], 30});
+    require(mission.registeredConditions() == 1 && owners.conditionList.size() == 1 &&
+                owners.conditionList.cause(0) == -1 && w.log.empty(),
+            "SetUsUpTheBomb registered, nothing exploded at construction");
+    RetailMissionConditionSlots bombSlots(owners.conditionList);
+    bombSlots.setFrame({false, {}, [](std::string_view) -> std::optional<RetailMissionTargetState> {
+                            throw std::logic_error("SetUsUpTheBomb looked a target up by name");
+                        }});
+    require(bombSlots.evaluate(0, 30) && w.log.empty(), "SetUsUpTheBomb timer running");
+    require(!bombSlots.evaluate(0, 16) && w.log == std::vector<std::string>{"explode car"},
+            "SetUsUpTheBomb expired: Vehicle::explode on its Vehicle");
+    require(!bombSlots.evaluate(0, 16) && w.log.size() == 2 && w.log.back() == "explode car",
+            "every failing evaluate explodes again");
+    flow.missionClearConditions();
+    require(mission.registeredConditions() == 0 && owners.conditionList.size() == 0 && w.log.size() == 2,
+            "clearing the bomb does not explode");
+    owners.host.log.clear();
+    w.log.clear();
+
     // Strict stops.
-    requireThrows([&] { flow.missionRegisterCondition({RetailScriptCondition::Kind::setUsUpTheBomb, w["car"], 30}); },
-                  "MissionConditionSetUsUpTheBomb", "SetUsUpTheBomb has no native owner");
+    requireThrows([&] { flow.missionRegisterCondition({RetailScriptCondition::Kind::setUsUpTheBomb, 0, 30}); },
+                  "NULL", "SetUsUpTheBomb of NULL");
     spy.maximum = 4000.5f;
     requireThrows([&] { flow.missionRegisterCondition(spy); }, "not an integer", "fractional StayBetween");
     requireThrows([&] { flow.missionRegisterCondition({RetailScriptCondition::Kind::protectNpc, 0, 1}); }, "NULL",
@@ -784,9 +808,24 @@ void routing() {
     const auto unnamed = w.add("");
     requireThrows([&] { flow.missionRegisterCondition({RetailScriptCondition::Kind::protectCar, unnamed, 9}); },
                   "has none", "ProtectCar of an unnamed Vehicle");
-    requireThrows([&] { flow.missionRegisterCondition({RetailScriptCondition::Kind::driveWell, unnamed}); },
-                  "has none", "DriveWell of an unnamed Vehicle");
     require(owners.conditionList.size() == 0 && mission.registeredConditions() == 0, "unnamed targets add nothing");
+    // OG-265: DriveWell (ctor 0x337151) and SetUsUpTheBomb (ctor 0x337bc9) keep their Vehicle* with no name
+    // lookup: opcode 72's unnamed traffic car registers.
+    flow.missionRegisterCondition({RetailScriptCondition::Kind::driveWell, unnamed});
+    require(owners.conditionList.size() == 1 && mission.registeredConditions() == 1 &&
+                owners.conditionList.driveWell(0) != nullptr && w.log.back() == "driveWellVehicle ",
+            "DriveWell of an unnamed Vehicle keeps that Vehicle");
+    flow.missionRegisterCondition({RetailScriptCondition::Kind::setUsUpTheBomb, unnamed, 0});
+    require(owners.conditionList.size() == 2 && mission.registeredConditions() == 2, "SetUsUpTheBomb of an unnamed Vehicle");
+    w.log.clear();
+    RetailMissionConditionSlots unnamedSlots(owners.conditionList);
+    unnamedSlots.setFrame({false, {}, [](std::string_view) -> std::optional<RetailMissionTargetState> {
+                               throw std::logic_error("looked an unnamed Vehicle up by name");
+                           }});
+    require(!unnamedSlots.evaluate(1, 16) && w.log == std::vector<std::string>{"explode "},
+            "the unnamed bomb Vehicle explodes by identity");
+    flow.missionClearConditions();
+    require(owners.conditionList.size() == 0 && mission.registeredConditions() == 0, "cleared");
 }
 
 void boundaries() {

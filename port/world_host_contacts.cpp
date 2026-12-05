@@ -10,6 +10,7 @@
 #include "retail_rocket_object.h"
 #include "retail_spawn_point.h"
 #include "retail_vehicle.h"
+#include "world_host_ai.h"
 #include "world_host_npc.h"
 #include "world_host_sound.h"
 #include "world_host_spawn.h"
@@ -190,7 +191,9 @@ RetailContactRocketState &RetailWorldContactHost::rocket(RetailPhysicsOwnerState
 }
 
 RetailContactCharacterState &RetailWorldContactHost::character(RetailPhysicsOwnerState &owner) {
-    return o.parts.character(characterOf(owner, "ContactListener Character record (+196 / PlayerTest +372)"));
+    auto &record = o.parts.character(characterOf(owner, "ContactListener Character record (+196 / PlayerTest +372)"));
+    characterRecords[&owner] = &record;
+    return record;
 }
 
 // ---- the Player
@@ -237,6 +240,15 @@ void RetailWorldContactHost::setTarget(RetailPhysicsOwnerState &owner, RetailPhy
 void RetailWorldContactHost::hitByCar(RetailPhysicsOwnerState &owner, int direction, float amount,
                                       RetailPhysicsOwnerState &vehicleOwner) {
     auto &character = characterOf(owner, "Character::hitByCar 0x2f6299");
+    // Add 0x320baa: the listener stored the record's lastHitVehicle right before this call; the store
+    // reaches the Character's +196 owner first (Character::hitByCar runs after it in the original).
+    const auto record = characterRecords.find(&owner);
+    if (record == characterRecords.end())
+        throw std::logic_error("Character::hitByCar 0x2f6299 without the ContactListener Character record whose "
+                               "+196 store (Add 0x320baa) precedes it.");
+    auto *stored = record->second->lastHitVehicle;
+    o.parts.storeLastHitVehicle(character,
+                                stored ? &vehicleOf(*stored, "ContactListener::Add 0x320baa Character +196 store") : nullptr);
     character.hitByCar(direction, amount, &vehicleOf(vehicleOwner, "Character::hitByCar 0x2f6299 (the Vehicle)"));
 }
 void RetailWorldContactHost::lockPlayerControls() { o.controls().lock(); }
@@ -265,4 +277,131 @@ void RetailWorldContactHost::raisePlayerEvent4() {
     // Add 0x32099e..0x3209cc: Application::GetInstance()->+0x38 EventManager::raise of the stack EvPlayer
     // {type 22, +8 = 4}, then its destructor.
     o.events().raise(RetailAiEvent(22, 4, nullptr));
+}
+
+// ---- ContactFilter::ShouldCollide's jump-surface branch (OG-274)
+void RetailWorldContactHost::setCurrentJumpShape(RetailPhysicsOwnerState &owner, b2Shape &) {
+    // ContactFilter::ShouldCollide 0x31dc7d: owner->+24 (the PhysicAttributes) ->SetCurrentJumpShape(shape)
+    // 0x31ccf1, whose body (the PhysicAttributes jump state) RetailJumpController::setCurrentShape ports.
+    switch (resolve(owner).kind) {
+    case Kind::player:
+    case Kind::npc:
+        throw std::logic_error(
+            "PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on a Character's PhysicAttributes (+24): "
+            "RetailCharacterPhysics builds its RetailActorPhysics height controller without the PhysicAttributes "
+            "jump state (no RetailJumpController; Character::initPhysic's PhysicAttributes carries one), so the "
+            "jump surface has no native store.");
+    case Kind::rocket:
+        throw std::logic_error(
+            "PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on a Rocket's PhysicAttributes (+24, Rocket(int)'s "
+            "new PhysicAttributes(1, 0)): RetailRocketObject has no PhysicAttributes jump state "
+            "(RetailJumpController).");
+    case Kind::vehicle:
+        break;
+    }
+    throw std::logic_error("PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on a Vehicle whose PhysicAttributes (+24) "
+                           "the K45 RetailWorldVehicleAttributes did not build (RetailVehicleHost::"
+                           "createPhysicAttributes).");
+}
+
+// ---------------------------------------------------------------- OG-274: Character +196 / PlayerTest +372
+RetailPhysicsOwnerState *retailNpcLastHitVehicleIdentity(RetailNpc &npc) {
+    const auto view = npc.lastHitVehicle(); // Character +196
+    if (!view)
+        return nullptr;
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&view->levelObject());
+    if (!vehicle)
+        throw std::logic_error("NPC Character +196 names a RetailNpcVehicle whose LevelObject is not a Vehicle.");
+    return &vehicle->ownerIdentity();
+}
+
+RetailWorldContactCharacters::RetailWorldContactCharacters(const RetailWorldContactCharacterOwners &owners)
+    : o(owners) {
+    if (!o.manager || !o.player)
+        throw std::invalid_argument("RetailWorldContactCharacters needs the GameObjectManager and Player owners.");
+}
+
+RetailWorldContactCharacters::~RetailWorldContactCharacters() = default;
+
+RetailContactCharacterState &RetailWorldContactCharacters::character(RetailCharacter &character) {
+    auto &record = records.get(
+        character, [] { return std::make_unique<RetailContactCharacterState>(RetailContactCharacterState{nullptr, 0}); },
+        "ContactListener Character");
+    if (auto *npc = dynamic_cast<RetailNpc *>(&character)) {
+        record.lastHitVehicle = retailNpcLastHitVehicleIdentity(*npc);
+        return record; // playerWord372: never read for s_type 5 (Add 0x320764)
+    }
+    auto *player = o.player();
+    if (player && player == &character) {
+        record.lastHitVehicle = player->lastHitVehicleWord();                          // GetPlayer() +0xc8
+        record.playerWord372 = static_cast<std::uint32_t>(player->carState().carState); // +0x174 (0x32076e)
+        return record;
+    }
+    throw std::logic_error("ContactListener::Add 0x320351 Character record of a Character that is neither an NPC "
+                           "nor PlayerTest::GetPlayer 0x300dc9.");
+}
+
+void RetailWorldContactCharacters::storeLastHitVehicle(RetailCharacter &character, RetailVehicle *vehicle) {
+    if (auto *npc = dynamic_cast<RetailNpc *>(&character)) {
+        // The K20 view of the Vehicle (RetailWorldNpcVehicle, the one per Vehicle NPC::Update reads).
+        npc->setLastHitVehicle(vehicle ? o.npcVehicles.npcVehicle(*vehicle) : nullptr);
+        return;
+    }
+    auto *player = o.player();
+    if (player && player == &character) {
+        player->lastHitVehicleWord() = vehicle ? &vehicle->ownerIdentity() : nullptr;
+        return;
+    }
+    throw std::logic_error("ContactListener::Add 0x320baa Character +196 store on a Character that is neither an "
+                           "NPC nor PlayerTest::GetPlayer 0x300dc9.");
+}
+
+std::vector<RetailPhysicsOwnerState **> RetailWorldContactCharacters::npcLastHitVehicles() {
+    if (walkOpen)
+        throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: a GetFirst(0) walk opened before the "
+                               "previous one's GetPlayer() +0xc8 read (0x30a354) closed it.");
+    auto *manager = o.manager();
+    if (!manager)
+        throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: GameObjectManager::s_gom is NULL (0x30a320 "
+                               "dereferences it).");
+    walked.clear();
+    for (auto *entity = manager->first(0); entity; entity = entity->next()) { // GetFirst(0) 0x314ff5, +12 next
+        auto *object = dynamic_cast<RetailLevelObject *>(entity);
+        if (!object)
+            throw std::logic_error("GameObjectManager list 0 holds an entity that is not a LevelObject.");
+        if (object->levelCategory() != 5) // s_type[+36] (0x30a334..0x30a33e)
+            continue;
+        auto *npc = dynamic_cast<RetailNpc *>(object);
+        if (!npc)
+            throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: an s_type 5 LevelObject that is not an "
+                                   "NPC (its Character +196 has no native owner).");
+        auto *identity = retailNpcLastHitVehicleIdentity(*npc);
+        walked.push_back({npc, identity, identity});
+    }
+    walkOpen = true;
+    std::vector<RetailPhysicsOwnerState **> words;
+    words.reserve(walked.size());
+    for (auto &entry : walked)
+        words.push_back(&entry.word);
+    return words;
+}
+
+RetailPhysicsOwnerState *&RetailWorldContactCharacters::playerLastHitVehicle() {
+    if (walkOpen) {
+        walkOpen = false;
+        for (const auto &entry : walked) {
+            if (entry.word == entry.before)
+                continue;
+            if (entry.word) // 0x30a34a..0x30a34c stores only 0
+                throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: an NPC Character +196 word was "
+                                       "changed to a non-NULL value (the walk only clears it).");
+            entry.npc->setLastHitVehicle(nullptr);
+        }
+        walked.clear();
+    }
+    auto *player = o.player(); // PlayerTest::GetPlayer 0x300dc9 (0x30a354)
+    if (!player)
+        throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: PlayerTest::GetPlayer 0x300dc9 is NULL "
+                               "(0x30a35a reads its +0xc8).");
+    return player->lastHitVehicleWord();
 }

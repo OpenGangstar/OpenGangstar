@@ -1071,3 +1071,80 @@ void retailMenuPreloadGlyphs(RetailMenuFX& menu, bool all)
     throw RetailMenuError("MenuManager::preloadGlyphs 0x2e5e4d: RenderFX::PreloadGlyphs() 0x3edc7d "
                           "(gameswf::glyph_texture_cache::get_glyph_region 0x3b3491) has no native owner.");
 }
+
+// ---------------------------------------------------------------- OG-285b: the GS* menu callees
+
+RetailMenuState* retailMenuGetState(const RetailMenuFX& menu, const char* name)
+{
+    return menu.getState(name); // 0x2e4229: MenuFX::GetState(+0xbc, name)
+}
+
+bool retailMenuIsCurrentState(const RetailMenuFX& menu, const char* name)
+{
+    return menu.getState(name) == menu.getCurrentState(); // 0x2e4239: cmp r6, r0
+}
+
+void retailMenuTopSetVisible(RetailMenuFX& menu, bool visible)
+{
+    if (menu.depth() <= 0) return; // 0x2e4674: MenuManager::getDepth, ble
+    auto* current = menu.getCurrentState();
+    if (!current)
+        throw RetailMenuError("MenuManager::topSetVisible 0x2e4669: MenuFX::GetCurrentState 0x3ecaa9 is NULL "
+                              "with a non-empty stack (the original reads its +0x48).");
+    if (!current->character)
+        throw RetailMenuError("MenuManager::topSetVisible 0x2e4669: the current state \"" + current->name +
+                              "\" has no +0x48 character (the original calls its vt+0x144).");
+    menu.host.setVisible(current->character, visible); // vt+0x144
+}
+
+void retailMenuShowTexts(RetailMenuFX& menu) { menu.setVisible("Texts", true); }  // 0x2e4161
+void retailMenuHideTexts(RetailMenuFX& menu) { menu.setVisible("Texts", false); } // 0x2e4185
+
+namespace {
+// Menus::Confirm::GetWidget 0x2e7439 / Menus::ConfirmPayment::GetWidget 0x2e7415: MenuManager +0x1a4[index]
+// when +0x1a8 > index (signed), else NULL.
+RetailMenuWidget* dialogWidget(const RetailMenuFX& menu, int32_t index)
+{
+    return menu.widgetCount() > index ? menu.widget(index) : nullptr;
+}
+}
+
+void retailMenuDialogSetMessage(RetailMenuFX& menu, RetailMenuState* dialog, int32_t message)
+{
+    if (!dialog)
+        throw RetailMenuError("Menus::Dialog::SetMessage 0x2e75dd on a NULL state (MenuManager::getState found no "
+                              "registered state; the original calls its vt+0x3c).");
+    const std::string cls = dialog->kind.className;
+    RetailMenuWidget* widget = nullptr;
+    const char* getter = nullptr;
+    if (cls == "Menus::Confirm") {
+        getter = "Menus::Confirm::GetWidget 0x2e7439";
+        widget = dialogWidget(menu, 0x15);
+    } else if (cls == "Menus::CarRepair" || cls == "Menus::CopBribe" || cls == "Menus::ConfirmPayment") {
+        getter = "Menus::ConfirmPayment::GetWidget 0x2e7415";
+        widget = dialogWidget(menu, 0x1c);
+    } else {
+        throw RetailMenuError("Menus::Dialog::SetMessage 0x2e75dd on " + cls +
+                              ": its vtable has no Menus::Dialog GetWidget at vt+0x3c.");
+    }
+    if (!widget)
+        throw RetailMenuError(std::string("Menus::Dialog::SetMessage 0x2e75dd: ") + getter +
+                              " is NULL and Widgets::Dialog::SetMessage 0x2ebe85 writes its +0x14.");
+    widget->setWord(0x14, message); // Widgets::Dialog::SetMessage 0x2ebe85: str r1, [r0, #0x14]
+}
+
+void retailMenuConfirmPaymentSetPrice(RetailMenuFX& menu, int32_t price)
+{
+    auto* widget = dialogWidget(menu, 0x1c);
+    if (!widget)
+        throw RetailMenuError("Menus::ConfirmPayment::SetPrice 0x2e8529: MenuManager +0x1a8 has no widget 0x1c and "
+                              "Widgets::ConfirmPayment::SetPrice 0x2ebe81 writes +0x1c of NULL.");
+    widget->setWord(0x1c, price); // Widgets::ConfirmPayment::SetPrice 0x2ebe81: str r1, [r0, #0x1c]
+}
+
+bool retailMenuConfirmConfirmed(const RetailMenuState* confirm)
+{
+    if (!confirm)
+        throw RetailMenuError("Menus::Confirm::Confirmed 0x2e7385 on a NULL state (the original reads +0x6c of it).");
+    return confirm->byte(0x6c) != 0; // ldrb r0, [r0, #0x6c]
+}

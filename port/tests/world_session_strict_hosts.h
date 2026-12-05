@@ -19,8 +19,6 @@
 #include "retail_weapon.h"
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
-#include "world_host_contacts.h"
-#include "world_host_visibility.h"
 #include "world_session_reach.h"
 
 struct StrictLevelObjectTargetHost : RetailLevelObjectTargetHost {
@@ -575,13 +573,4 @@ struct StrictPlayerWeaponHost : RetailPlayerWeaponHost {
     RetailLevelObject *target() override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::target"); }
     std::int32_t category(RetailLevelObject *) override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::category"); }
     void notifyTargeted(RetailLevelObject *npc) override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::notifyTargeted"); }
-};
-
-struct StrictWorldContactParts : RetailWorldContactParts {
-    RetailContactCharacterState &character(RetailCharacter &) override { retailWorldSessionReach("K20", "RetailWorldContactParts::character"); }
-};
-
-struct StrictWorldVisibilityParts : RetailWorldVisibilityParts {
-    RetailActorSceneNode &explosionNode(void *explosion) override { retailWorldSessionReach("K15", "RetailWorldVisibilityParts::explosionNode"); }
-    RetailActorSceneNode &bloodSplashNode(void *bloodSplash) override { retailWorldSessionReach("K18", "RetailWorldVisibilityParts::bloodSplashNode"); }
 };

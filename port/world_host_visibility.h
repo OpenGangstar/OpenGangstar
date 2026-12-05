@@ -37,6 +37,8 @@ class RetailGameObjectManagerLists;
 class RetailLockInstance;
 class RetailPlayerObject;
 class RetailSpawnPointSystem;
+class RetailWorldCharacterCombat;
+class RetailWorldExplosion;
 class RetailWorldSessionBoundary;
 struct RetailBatchCityStream;
 struct RetailCharacterCombatGlobals;
@@ -50,6 +52,27 @@ class RetailWorldVisibilityParts {
     virtual RetailActorSceneNode &explosionNode(void *explosion) = 0;
     // K18: Character::m_bloodSplash.
     virtual RetailActorSceneNode &bloodSplashNode(void *bloodSplash) = 0;
+};
+
+// OG-274: the production parts over the statics' native owners, resolved per call:
+//   explosionNode    K15 RetailWorldExplosion::explosionScene's root (loadExplosion 0x32f68a stores it in
+//                    s_explosion); a pointer that is not that root throws
+//   bloodSplashNode  K18 RetailWorldCharacterCombat::bloodSplashScene's root (showBloodSplash 0x2f30d5's
+//                    grab(s_bloodsplash) scene, m_bloodSplash); a pointer that host never grabbed throws
+// An owner that is not composed answers NULL and throws naming the static.
+struct RetailWorldVisibilityPartOwners {
+    std::function<RetailWorldExplosion *()> explosion;     // K15
+    std::function<RetailWorldCharacterCombat *()> combat; // K18
+};
+
+class RetailWorldVisibilityNodes final : public RetailWorldVisibilityParts {
+  public:
+    explicit RetailWorldVisibilityNodes(const RetailWorldVisibilityPartOwners &);
+    RetailActorSceneNode &explosionNode(void *explosion) override;
+    RetailActorSceneNode &bloodSplashNode(void *bloodSplash) override;
+
+  private:
+    RetailWorldVisibilityPartOwners o;
 };
 
 struct RetailWorldVisibilityOwners {

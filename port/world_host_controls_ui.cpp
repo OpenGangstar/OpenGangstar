@@ -5,6 +5,7 @@
 #include "retail_audio.h"
 #include "retail_camera.h"
 #include "retail_character.h"
+#include "retail_gs3d_orientation.h"
 #include "retail_menu.h"
 #include "retail_player_camera.h"
 #include "retail_player_object.h"
@@ -216,9 +217,7 @@ void RetailWorldControlsUi::fpsZoom(std::int32_t fov) { RetailFpsCamera::zoom(o.
 void RetailWorldControlsUi::fpsIncVerticalAngle(float delta) { o.camera().fps.incVerticalAngle(delta); } // 0x333db9
 
 // CDrivingControlHandler::onEvent 0x32dbb8..0x32dbc0: `ldr r3, [GOT GS3DStuff::s_orientation]; ldr r3, [r3]`.
-std::int32_t RetailWorldControlsUi::orientation() {
-    unported("GS3DStuff::s_orientation 0x4b539c (CDrivingControlHandler::onEvent 0x32dbbc) has no native owner.");
-}
+std::int32_t RetailWorldControlsUi::orientation() { return o.orientation().orientation(); }
 
 // ---------------------------------------------------------------- SoundManager / StateMachine / MenuManager
 // COnFootControlHandler::onEvent 0x32ee20..0x32ee34 (CDrivingControlHandler::onEvent 0x32ddb4 the same):

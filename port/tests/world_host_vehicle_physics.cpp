@@ -314,8 +314,8 @@ struct Host final : RetailVehicleHost {
     void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float, std::int32_t) override {
         unused("applyExplosionDamage");
     }
-    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override { unused("characterLastHitVehicles"); }
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override { unused("playerLastHitVehicle"); }
+    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override { return k09->characterLastHitVehicles(); }
+    RetailPhysicsOwnerState *&playerLastHitVehicle() override { return k09->playerLastHitVehicle(); }
     const RetailVehicle *playerMoveTarget() override { unused("playerMoveTarget"); }
     void playerLeaveDestroyedVehicle() override { unused("playerLeaveDestroyedVehicle"); }
     void playerStopMovingTo() override { unused("playerStopMovingTo"); }
@@ -520,6 +520,24 @@ struct Ai final : RetailSpawnAiBindings {
         return view;
     }
 };
+// OG-274: the K23 owner of the Character +196 words (recorded; the production one is
+// RetailWorldContactCharacters, tests/world_host_contacts.cpp).
+struct LastHit final : RetailVehicleLastHitCharacters {
+    std::vector<RetailPhysicsOwnerState *> npcs;
+    RetailPhysicsOwnerState *player = nullptr;
+    std::vector<std::string> calls;
+    std::vector<RetailPhysicsOwnerState **> npcLastHitVehicles() override {
+        calls.push_back("npcs");
+        std::vector<RetailPhysicsOwnerState **> words;
+        for (auto &w : npcs)
+            words.push_back(&w);
+        return words;
+    }
+    RetailPhysicsOwnerState *&playerLastHitVehicle() override {
+        calls.push_back("player");
+        return player;
+    }
+};
 struct Seats final : RetailSpawnSeatVehicles {
     RetailVehicle &vehicle(RetailCharacterVehicle &) override { unused("seat vehicle"); }
 };
@@ -564,6 +582,7 @@ struct Rig {
     RetailAiManager aiManager{aiEvents, aiWorld};
     Ai ai{aiManager};
     Controllers controllers;
+    LastHit lastHit;
     RetailRandom48 random;
     std::unique_ptr<RetailTrailManager> trails;
     Deactivated deactivated;
@@ -572,7 +591,7 @@ struct Rig {
     RetailWorldVehiclePhysics k09{RetailWorldVehiclePhysicsOwners{
         ai, aiWorld, seats, controllers, [this]() -> RetailEventManager & { return events; },
         [this]() { return trails.get(); }, random, [this]() { return playerObject; },
-        [this]() -> RetailScenePoolTimer & { return timer; }}};
+        [this]() -> RetailScenePoolTimer & { return timer; }, lastHit}};
     Host host;
     std::shared_ptr<RetailVehicle> vehicle;
     std::string leftDoorText, rightDoorText; // Structs::Car +132 / +172 (init768 / init772)
@@ -812,9 +831,19 @@ void hostPart() {
     rejects([&] { v.isDoorClear(false, nullptr); }, "isDoorClear with a NULL +320");
     rig.k09.removeShadow(v); // root->removeChild(NULL): no child matches
     require(!v.pooledScene().shadow, "removeShadow: +672 = 0");
-    // The rows whose original writers are not ported yet stay explicit.
-    rejects([&] { rig.k09.characterLastHitVehicles(); }, "Character +196 is open");
-    rejects([&] { rig.k09.playerLastHitVehicle(); }, "Player Character +196 is open");
+    // Vehicle::notifyHitNPCofDespawn 0x30a311 over the K23 words (OG-274): the s_type 5 words first, then
+    // GetPlayer() +0xc8; only the words naming this Vehicle are cleared.
+    RetailPhysicsOwnerState otherCar{3, 0, 0, 0};
+    rig.lastHit.npcs = {&v.ownerIdentity(), &otherCar, nullptr, &v.ownerIdentity()};
+    rig.lastHit.player = &v.ownerIdentity();
+    v.notifyHitNPCofDespawn();
+    require(rig.lastHit.calls == std::vector<std::string>{"npcs", "player"}, "the K23 words in the original order");
+    require(rig.lastHit.npcs == std::vector<RetailPhysicsOwnerState *>{nullptr, &otherCar, nullptr, nullptr} &&
+                rig.lastHit.player == nullptr,
+            "notifyHitNPCofDespawn clears the words that name the Vehicle");
+    rig.lastHit.player = &otherCar;
+    v.notifyHitNPCofDespawn();
+    require(rig.lastHit.player == &otherCar && rig.lastHit.npcs[1] == &otherCar, "another Vehicle's words stay");
     // The LevelObject scene root is the scene node.
     rig.host.setNodeRotation(v, RetailVehicleNode::scene, {0, 0, 0, 1});
     // GS3DStuff::SetVisibility: material nodes only, the whole subtree.

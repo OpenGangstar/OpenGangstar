@@ -13,6 +13,7 @@
 #include "filesystem.h"
 
 #include <cstdio>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -429,20 +430,22 @@ void transition(bool background) {
         sm.draw();
         require(t.take() == std::vector<std::string>{"Lock::render"}, "GS3DStuff::draw is Lock::render");
     }
-    // The pushState<GS*Menu> of the application: each throws at T() and leaves the stack unchanged.
+    // The pushState<GS*Menu> of the application without a bound RetailGSMenusHost (OG-285b: the states are
+    // retail_gs_menus.h, tested by retail_gs_menus): each throws before T() and leaves the stack unchanged.
     {
         RetailApplicationStates states(sm);
-        const std::pair<void (RetailApplicationStates::*)(), const char *> pushes[] = {
-            {&RetailApplicationStates::pushInGameMenu, "pushState<GSInGameMenu> 0x2d40ad: GSInGameMenu::GSInGameMenu 0x2e2941"},
-            {&RetailApplicationStates::pushWeaponShopMenu,
+        const std::pair<std::function<void()>, const char *> pushes[] = {
+            {[&] { states.pushInGameMenu(); }, "pushState<GSInGameMenu> 0x2d40ad: GSInGameMenu::GSInGameMenu 0x2e2941"},
+            {[&] { states.pushWeaponShopMenu(); },
              "pushState<GSWeaponShopMenu> 0x305cd9: GSWeaponShopMenu::GSWeaponShopMenu 0x2e3bfd"},
-            {&RetailApplicationStates::pushCarRepairMenu,
+            {[&] { states.pushCarRepairMenu(); },
              "pushState<GSCarRepairMenu> 0x305cf9: GSCarRepairMenu::GSCarRepairMenu 0x2e16c5"},
-            {&RetailApplicationStates::pushCarRentalMenu,
+            {[&] { states.pushCarRentalMenu(); },
              "pushState<GSCarRentalMenu> 0x305d35: GSCarRentalMenu::GSCarRentalMenu 0x2e12dd"},
+            {[&] { states.pushFade(); }, "pushState<GSFade> 0x346cc1: GSFade::GSFade 0x2e1be1"},
         };
         for (const auto &push : pushes) {
-            const auto error = rejection([&] { (states.*push.first)(); });
+            const auto error = rejection([&] { push.first(); });
             require(error.find(push.second) != std::string::npos, "Menu push refusal: " + error);
             require(t.take().empty() && t.stack() == "= stack [GS3DStuff]", "A refused push leaves the stack");
         }

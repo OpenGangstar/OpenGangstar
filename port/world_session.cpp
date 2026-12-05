@@ -885,6 +885,13 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     animationGlobals = std::make_unique<RetailActorAnimationGlobals>(o.files);
     character.animation = animationGlobals.get(); // s_timelineController stays NULL until step 9
     character.materialTypes = npc.materialTypes = playerStatics.materialTypes = &materialTypeTable;
+    // OG-274 (K23): Character +196 / PlayerTest +372 over the NPC's K20 view and the Player.
+    contactCharactersPart = std::make_unique<RetailWorldContactCharacters>(RetailWorldContactCharacterOwners{
+        [this]() -> RetailGameObjectManagerLists * {
+            auto *m = worldLoader ? worldLoader->manager() : nullptr;
+            return m ? &m->lists() : nullptr;
+        },
+        [this]() { return playerTest.get(); }, o.ai.owners().dependencies.npcVehicles});
     // OG-200 (K23): the listener's game bindings over the session's objects (resolved per call).
     contactHostPart = std::make_unique<RetailWorldContactHost>(RetailWorldContactOwners{
         [this]() -> RetailGameObjectManagerLists * {
@@ -903,8 +910,12 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                 throw std::logic_error("EventManager::raise 0x35494d before the session host exists.");
             return sessionHost->events();
         },
-        [this]() -> RetailWorldSound & { return *soundPart; }, o.random, o.spawnSeats, o.contactParts});
+        [this]() -> RetailWorldSound & { return *soundPart; }, o.random, o.spawnSeats, *contactCharactersPart});
     listener = std::make_unique<RetailContactListener>(*contactHostPart);
+    // OG-274: s_explosion is the K15 part's scene; no K18 RetailWorldCharacterCombat is composed (OG-280), so a
+    // set m_bloodSplash throws naming it.
+    visibilityNodesPart = std::make_unique<RetailWorldVisibilityNodes>(RetailWorldVisibilityPartOwners{
+        [this]() { return explosionHostPart.get(); }, []() -> RetailWorldCharacterCombat * { return nullptr; }});
     visibilityHostPart = std::make_unique<RetailWorldVisibilityHost>(RetailWorldVisibilityOwners{
         [this]() -> const RetailVisibilityWorld * { return visibility.get(); },
         [this]() -> const RetailBatchCityStream * { return batches.get(); }, [this]() { return spawnSystem.get(); },
@@ -913,17 +924,15 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
             return m ? &m->lists() : nullptr;
         }, [this]() { return playerTest.get(); },
         [this]() { return boundaryHost.get(); }, [this]() -> RetailLockInstance & { return *lockInstance; },
-        explosion, combat, o.visibilityParts});
+        explosion, combat, *visibilityNodesPart});
     // OG-196: the jump-surface branch's owner->+24->SetCurrentJumpShape: a Vehicle's PhysicAttributes
-    // are the K45 part's (resolved per call), any other owner's the borrowed handler's.
+    // are the K45 part's (resolved per call); any other owner is the K23 host's (OG-274, which names it).
     filter = std::make_unique<RetailContactFilter>(
         [this]() -> const RetailPhysicsOwnerState * { return playerTest ? &playerPhysicsOwner : nullptr; },
         [this](RetailPhysicsOwnerState &owner, b2Shape &surface) {
             if (vehicleAttributesPart && vehicleAttributesPart->setCurrentJumpShape(owner, surface))
                 return;
-            if (!o.jumpShape)
-                throw std::logic_error("Retail jump-surface filtering requires a SetCurrentJumpShape binding.");
-            o.jumpShape(owner, surface);
+            contactHostPart->setCurrentJumpShape(owner, surface);
         });
     animators = std::make_unique<RetailColladaAnimatorDatabase>(o.files);
     vehicleBindings = std::make_unique<RetailVehicleSceneBindings>(*animators);
@@ -1033,7 +1042,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         o.ai, o.ai.world(), o.spawnSeats, *vehicleAttributesPart,
         [this]() -> RetailEventManager & { return sessionHost->events(); },
         [this]() { return sessionHost->trailManager(); }, o.random, [this]() { return playerTest.get(); },
-        [this]() -> RetailScenePoolTimer & { return deviceTimer; }});
+        [this]() -> RetailScenePoolTimer & { return deviceTimer; }, *contactCharactersPart});
     // OG-193 (K08): the OG-169 bindings, the CCarFactory constructions, CGameFactory, the root, the
     // anim_ingame globals, the session host's EventManager, GetPlayer, the video driver's textures and
     // the CHudManager MiniMap.

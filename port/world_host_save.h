@@ -52,15 +52,12 @@
 //   setSteeringMode / setThrottleMode  (OG-277) CHudManager::setSteeringMode 0x2ebd29 / setThrottleMode
 //                                      0x2ebc9d: RetailWorldHud::setSteeringMode / setThrottleMode (the word
 //                                      store, the CDrivingHud flag edit and its vt+8 / vt+4 / vt+0 reshow)
-//
-// and the callees with no native owner, which throw RetailSaveHostUnowned:
-//
-//   orientation                        Menus::OptionGameSettings::GetOrientation 0x2e7355:
-//                                      GS3DStuff::b_isAutoOri 0x4b53a0 ? 2 : (GS3DStuff::s_orientation
-//                                      0x4b539c == 3 ? 0 : 1); neither static has a native owner
-//   setOrientation                     Menus::OptionGameSettings::SetOrientation 0x2e7611 -> 0x2e75f0:
-//                                      GS3DStuff::SetCurrentOrientation(0) 0x2dc289, b_isAutoOri = 0
-//                                      (the argument is not read); no native owner
+//   orientation          Menus::OptionGameSettings::GetOrientation 0x2e7355 over GS3DStuff::b_isAutoOri
+//                        0x4b53a0 / s_orientation 0x4b539c (OG-283a RetailGS3DOrientation::optionOrientation)
+//   setOrientation       Menus::OptionGameSettings::SetOrientation 0x2e7611 -> 0x2e75f0:
+//                        GS3DStuff::SetCurrentOrientation(0) 0x2dc289 (the application driver's ortho / 3D
+//                        orientation), b_isAutoOri = 0; the argument is not read
+//                        (RetailGS3DOrientation::setOptionOrientation)
 
 #include "retail_save.h"
 #include "world_host_script_game.h"
@@ -72,6 +69,7 @@
 #include <stdexcept>
 
 class RetailAudio;
+class RetailGS3DOrientation;
 class RetailMenuManager;
 class RetailScriptManagerTutorials;
 class RetailPlayerObject;
@@ -144,6 +142,7 @@ struct RetailWorldPreferencesOwners {
     // OG-277: Application +0x4c CHudManager (the K11 RetailWorldHud over the application RetailHud),
     // resolved per call; an unbound owner throws naming the call.
     std::function<RetailWorldHud &()> hud;
+    RetailGS3DOrientation &orientation; // GS3DStuff::s_orientation / b_isAutoOri (OG-283a)
 };
 
 class RetailWorldPreferences final : public RetailPreferencesSource, public RetailPreferencesTarget {
@@ -157,7 +156,7 @@ class RetailWorldPreferences final : public RetailPreferencesSource, public Reta
     std::uint8_t scriptFlag4e() override;   // ScriptManager +0x4e (K29)
     float effectsVolume() override;
     float musicVolume() override;
-    std::int32_t orientation() override;    // throws (OptionGameSettings::GetOrientation)
+    std::int32_t orientation() override;
     // ---- RetailPreferencesTarget (Preferences::LoadAndApply 0x343a39)
     void setSteeringMode(std::int32_t mode) override;  // CHudManager::setSteeringMode 0x2ebd29
     void setThrottleMode(std::int32_t mode) override;  // CHudManager::setThrottleMode 0x2ebc9d
@@ -168,7 +167,7 @@ class RetailWorldPreferences final : public RetailPreferencesSource, public Reta
     void setScriptFlag4e(bool value) override;         // ScriptManager +0x4e (K29)
     void setSfxVolume(float volume) override;
     void setMusicVolume(float volume) override;
-    void setOrientation(std::int32_t value) override;  // throws
+    void setOrientation(std::int32_t value) override;
 
   private:
     RetailScriptManagerTutorials &scriptManager(const char *callee);

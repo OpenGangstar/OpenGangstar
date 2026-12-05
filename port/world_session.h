@@ -310,11 +310,10 @@ struct RetailWorldSessionOwners {
     RetailNpcHost &npcHost;                     // K17
     RetailWeaponReloadSound &reloadSound;       // Character::checkForWeaponReload's sound
     RetailExplosionHost &explosionHost;         // K15 (its K03 Lock rows: lockExplosionTargets())
-    // K23 (OG-200): the session composes RetailWorldContactHost / RetailWorldVisibilityHost; these are
-    // their other-cluster parts: Character +196 / PlayerTest +372 (K05 / K17 / K20) and the scene nodes
-    // of Explosion::s_explosion (K15) and Character::m_bloodSplash (K18).
-    RetailWorldContactParts &contactParts;
-    RetailWorldVisibilityParts &visibilityParts;
+    // K23 (OG-200): the session composes RetailWorldContactHost / RetailWorldVisibilityHost and (OG-274)
+    // their parts: RetailWorldContactCharacters (Character +196 / PlayerTest +372, also the K09
+    // notifyHitNPCofDespawn words) and RetailWorldVisibilityNodes (Explosion::s_explosion over the K15
+    // part, Character::m_bloodSplash over a K18 host, which the session does not compose yet).
     RetailControlHost &controlHost;             // K25 facade
     // ---- unported dependencies of the session's parts
     // K21 (OG-209): the AIManager::getInstance 0x2dbae9 owner and the AI views (the K09 / K22 spawn
@@ -323,10 +322,6 @@ struct RetailWorldSessionOwners {
     RetailWorldAi &ai;
     RetailSpawnSeatVehicles &spawnSeats;             // K20: the Vehicle of the Player's seat (K09, K22)
     RetailVehicleSceneTextureFiltering &vehicleTextureFiltering; // K04 texture filters: SetMaterialFiltering (K08)
-    // PhysicAttributes::SetCurrentJumpShape 0x31ccf1 on the other body's actor (the ContactFilter's
-    // jump-surface branch, JUMP_PHYSICS.md) for an owner that is not a Vehicle: a Vehicle's is the
-    // session's K45 vehicleAttributes() (OG-196). No other production actor owns a RetailJumpController.
-    RetailContactFilter::JumpShapeHandler jumpShape;
     // K04 (OG-190): the Player host's other-cluster parts (its K11 part is the session's HUD adapter).
     RetailPlayerVehiclePart &playerVehicle;     // K06
     RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (K03 targets, K14 Character::ready)
@@ -423,6 +418,7 @@ class RetailWorldSession {
     // K23 (OG-200): the listener's game bindings and GS3DStuff::updateVisibility's scene host.
     RetailWorldContactHost &contactHost() { return *contactHostPart; }
     RetailWorldVisibilityHost &visibilityHost() { return *visibilityHostPart; }
+    RetailWorldContactCharacters &contactCharacters() { return *contactCharactersPart; } // OG-274
     RetailContactFilter &contactFilter() { return *filter; }
     RetailSpawnPointSystem *spawnPoints() { return spawnSystem.get(); }
     RetailWorldSpawnHost &spawnHost() { return *spawnHostObject; } // K22 (OG-201)
@@ -576,6 +572,8 @@ class RetailWorldSession {
     std::unique_ptr<RetailActorAnimationGlobals> animationGlobals;
     // ---- PhysicAttributes::s_world (3) and its listener / filter (they outlive the b2World)
     RetailPhysicsOwnerState playerPhysicsOwner{8, 0, 0, 0}; // the Player's identity (s_type[254] = 8)
+    // K23 (OG-274): Character +196 / PlayerTest +372; outlives the contact host and the K09 part.
+    std::unique_ptr<RetailWorldContactCharacters> contactCharactersPart;
     std::unique_ptr<RetailWorldContactHost> contactHostPart; // K23: outlives the listener (OG-200)
     std::unique_ptr<RetailContactListener> listener;
     std::unique_ptr<RetailContactFilter> filter;
@@ -651,6 +649,7 @@ class RetailWorldSession {
     std::unique_ptr<RetailBatchGrid> grid;
     std::unique_ptr<RetailVisibilityOctTree> tree;
     std::unique_ptr<RetailVisibilityPass> pass;
+    std::unique_ptr<RetailWorldVisibilityNodes> visibilityNodesPart; // K23 (OG-274): s_explosion / m_bloodSplash
     std::unique_ptr<RetailWorldVisibilityHost> visibilityHostPart; // K23 (OG-200): resolves the session per call
     std::unique_ptr<CityScene> heightmap;
     CityNavigation worldNavigation; // PhysicAttributes' arrays (the spawn system borrows it from step 2)

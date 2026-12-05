@@ -192,10 +192,10 @@ std::uint32_t RetailWorldCharacterCombat::playerFlags240() {
 }
 
 void RetailWorldCharacterCombat::playerClearHitByCar() {
-    requirePlayer("Character::switchCombatAnimation 0x2f5542 GetPlayer()");
-    refuse("Character::switchCombatAnimation 0x2f5542: GetPlayer() +0xc8 (the Player's Character +196 "
-           "lastHitVehicle) = 0 has no native owner (OG-197 / K04: RetailVehicleHost::playerLastHitVehicle), and "
-           "the following GetPlayer() +0x180 (unknown384[0]) = 0 has no RetailPlayerObject store.");
+    // 0x2f5542 GetPlayer(); 0x2f5548 str r7 (0), [r0, #0xc8]: the Player's Character +196 (OG-274).
+    requirePlayer("Character::switchCombatAnimation 0x2f5542 GetPlayer()").lastHitVehicleWord() = nullptr;
+    // 0x2f554a GetPlayer(); 0x2f5552 strb r7 (0), [r0, #0x180]: unknown384[0].
+    requirePlayer("Character::switchCombatAnimation 0x2f554a GetPlayer()").hitByCar384 = false;
 }
 
 const RetailFactions &RetailWorldCharacterCombat::factions() { return o.factions(); }
