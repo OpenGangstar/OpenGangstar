@@ -759,16 +759,27 @@ void retail(const std::filesystem::path &directory) {
     scene.setCameraWorldPosition({0.f, 0.f, 0.f});
     b.bulletManagerOnRegisterSceneNode();
     // OG-366: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the collectAllNodes snapshot of the root's one
-    // list: none taken yet (empty); after a collect, the hidden trail meshes return (0x259c3c) and the first impact
-    // node (an actor node) stops.
+    // list: none taken yet (empty); after a collect, the hidden trail meshes return (0x259c3c). OG-390: the impact
+    // scenes' nodes run their own vt+0x10 (retailActorOnRegisterSceneNode): each CRootSceneNode ('daer', +0x1d8 == 1)
+    // registers nothing, each hidden impact mesh returns at its IsVisible test (0x2a2a26); the walk then reaches the
+    // trailing root children: the active camera (CCameraSceneNode::OnRegisterSceneNode 0x256fbd, ESNRP_CAMERA, not a
+    // recorded Registration) and the bullet manager (an active trace), its pass-6 entry.
     const auto callsBefore = scene.registrationCalls();
     b.sceneDrawAllHost().registerSceneNodes(scene);
+    require(scene.registrationCalls() == callsBefore, "OG-366: the empty snapshot registers nothing");
     w.graph.collectAllNodes();
-    require(w.graph.collectedNodes().size() > 5 && w.graph.collectedNodes()[0]->rootChild() &&
-                rejection([&] { b.sceneDrawAllHost().registerSceneNodes(scene); }).find("RetailActorSceneDraw") !=
-                    std::string::npos &&
-                scene.registrationCalls() == callsBefore,
-            "OG-366: OnRegisterSceneNode walks the collected list in order and stops at an actor node");
+    std::size_t impactNodes = 0;
+    for (const auto *collected : w.graph.collectedNodes())
+        impactNodes += !collected->rootChild() && !collected->visible();
+    const auto walk = rejection([&] { b.sceneDrawAllHost().registerSceneNodes(scene); });
+    const auto &walked = b.registrations();
+    require(w.graph.collectedNodes().size() > 5 && w.graph.collectedNodes()[0]->rootChild() && impactNodes >= 8 &&
+                walk.empty() && scene.registrationCalls() == callsBefore + 2 && scene.cameraList().size() == 1 &&
+                walked.size() == 1 &&
+                walked[0].node == RetailWorldSessionBoundary::RenderNode::bulletManager && walked[0].pass == 6 &&
+                scene.transparentList().size() == 2,
+            "OG-366 / OG-390: OnRegisterSceneNode walks the collected list in order; the hidden impact actor nodes "
+            "register nothing through their own vt+0x10, the bullet manager registers: " + walk);
     struct TestCamera final : RetailSceneActiveCamera {
         RetailBatchVector position;
         void onRegisterSceneNode(RetailSceneManager &) override {}
@@ -780,12 +791,12 @@ void retail(const std::filesystem::path &directory) {
     scene.drawAll(host);
     scene.setActiveCamera(productionCamera);
     draws = b.takeBulletTraceDraws();
-    require(draws.size() == 2 && draws[0].vertexCount == 3 && draws[1].vertexCount == 3 &&
+    require(draws.size() == 3 && draws[0].vertexCount == 3 && draws[1].vertexCount == 3 && draws[2].vertexCount == 3 &&
                 scene.transparentList().empty() && scene.transparentSorted() &&
                 scene.currentRenderPass() == RetailSceneRenderPass::none && scene.drawnAttribute() == 0 &&
                 scene.cameraWorldPosition() == RetailBatchVector{500.f, 0.f, 100.f} && node.automaticCulling() == 1,
-            "drawAll: the drawAll-time registration (distance 260000) sorts before the earlier one; both render "
-            "through BulletTraceManager::render");
+            "drawAll: the drawAll-time registration (distance 260000) sorts before the earlier ones (OG-390: the "
+            "snapshot walk's too); all render through BulletTraceManager::render");
     require(host.calls.size() == 4 && host.calls[0] == "depth 0.000000 0.800000" && host.calls[1] == "option 64 0" &&
                 host.calls[2] == "depth 1.000000 1.000000" && host.calls[3] == "depth 0.000000 0.800000",
             "drawAll's driver calls: setDepthRange(0, 0.8), setOption(0x40, false), the sky-box depth range");
@@ -796,8 +807,9 @@ void retail(const std::filesystem::path &directory) {
     require(manager.active() == 0 && impact.root().visible() && impact.root().position() == RetailEffectPoint{0, 1000, 0},
             "OnAnimate at the trace's end shows impact 0 at its target");
     b.bulletManagerOnRegisterSceneNode(); // activeTraces 0: 0x2f036a ble, nothing registers
-    // Registrations so far: the first trace, the camera (production drawAll), the earlier entry, the drawAll-time one.
-    require(node.automaticCulling() == 1 && scene.transparentList().empty() && scene.registrationCalls() == 4,
+    // Registrations so far: the first trace, the camera (production drawAll), the earlier entry, the snapshot walk's
+    // two (camera and trace; OG-390), the drawAll-time one.
+    require(node.automaticCulling() == 1 && scene.transparentList().empty() && scene.registrationCalls() == 6,
             "OnRegisterSceneNode with no trace leaves the culling word and registers nothing");
     restarted = impact.root().animatorCount() > 0;
     if (restarted) {

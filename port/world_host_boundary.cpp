@@ -2,7 +2,9 @@
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
+#include "retail_actor_deformation.h"
 #include "retail_actor_resource.h"
+#include "retail_actor_scene_draw.h"
 #include "retail_player_object.h"
 #include "retail_visibility.h"
 #include "retail_billboard.h"
@@ -10,6 +12,8 @@
 
 #include <cstring>
 #include <functional>
+#include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -762,6 +766,7 @@ void RetailWorldSessionBoundary::registerSceneNodes() {
     // snapshot (taken before compileBatch: it does not list the grid node), which only the compile drawAll walks in the
     // original (RetailBatchGrid's); OG-387: from the clear on it is GS3DStuff::updateVisibility's renderable list.
     registered.clear();
+    pruneActorRenders();
     registering = true;
     struct Done {
         bool &flag;
@@ -775,12 +780,11 @@ void RetailWorldSessionBoundary::registerSceneNodes() {
         const auto &nodes = o.graph.collectedNodes();
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             auto *child = nodes[i]->rootChild();
+            // OG-390: an actor node's own vt+0x10 (retailActorOnRegisterSceneNode).
             if (!child)
-                throw std::logic_error("OnRegisterSceneNode (vt+0x10, CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) "
-                                       "of an actor scene node (CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, "
-                                       "collada::CParticleSystemSceneNode 0x2a6261): RetailActorSceneDraw registers actor "
-                                       "nodes into its own lists, not onto the session's RetailSceneManager.");
-            child->onRegisterSceneNode();
+                actorOnRegisterSceneNode(*nodes[i], 0);
+            else
+                child->onRegisterSceneNode();
         }
     } else {
         // OG-387: +0x3ac is updateVisibility's list: empty until load step 6's pass first runs (GS3DStuff::update),
@@ -790,11 +794,15 @@ void RetailWorldSessionBoundary::registerSceneNodes() {
             throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: no GS3DStuff::updateVisibility "
                                    "renderable list (+0x3ac) was lent to the session boundary.");
         if (const auto *list = o.renderableNodes())
-            for (std::size_t i = 0; i < list->size(); ++i)
-                registerRenderable((*list)[i], i, list->size());
+            registerRenderables(*list);
     }
     if (gridNode)
         gridNode->visible = true; // 0x2d7aaa setVisible(true)
+}
+
+void RetailWorldSessionBoundary::registerRenderables(const std::vector<RetailVisibilityEntry> &list) {
+    for (std::size_t i = 0; i < list.size(); ++i)
+        registerRenderable(list[i], i, list.size());
 }
 
 void RetailWorldSessionBoundary::clearRenderableList() {
@@ -836,6 +844,88 @@ void RetailWorldSessionBoundary::skyBoxOnRegisterSceneNode(std::uint32_t identit
     if (!sky)
         throw std::logic_error("CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495 before load step 7's sky box.");
     registerNode(RenderNode::skyBox, identity, *skyRender, nullptr, nullptr, 2);
+}
+
+// OG-390: the session's scene manager as an actor node's SceneManager (+0x118).
+struct RetailWorldSessionBoundary::ActorRegistrationHost final : RetailActorRegistrationHost {
+    RetailWorldSessionBoundary &b;
+    std::uint32_t identity;
+    std::shared_ptr<RetailActorDeformationPipeline> pipeline; // held for the call (the scene keeps a weak association)
+    ActorRegistrationHost(RetailWorldSessionBoundary &boundary, std::uint32_t id) : b(boundary), identity(id) {}
+    bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
+    bool isCulled(RetailActorSceneNode &node) override { return b.scene.isCulled(b.actorRender(node)); }
+    const RetailMaterialRendererRegistry &materialRenderers() override {
+        if (!b.scene.materialRenderers())
+            throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged 0x2a2dd9: the session's video driver has "
+                                   "no material renderer registry (getMaterialRenderer vt+0x154).");
+        return *b.scene.materialRenderers();
+    }
+    std::uint32_t registerNodeForRendering(RetailActorSceneNode &node, const RetailActorMaterial &material,
+                                           std::size_t data, std::int32_t pass, std::uint32_t) override {
+        // vt+0xbc: CCustomSceneManager::registerNodeForRendering 0x2d7b99 (not compiling: 0x2196fd).
+        auto *raw = reinterpret_cast<void *>(data);
+        const auto accepted = b.scene.registerNodeForRendering(b.actorRender(node), material, raw, pass);
+        if (b.registering) {
+            Registration record;
+            record.node = RenderNode::actor;
+            record.identity = identity;
+            record.pass = pass;
+            record.data = data;
+            record.accepted = accepted;
+            record.actor = &node;
+            record.actorMaterial = &material;
+            b.registered.push_back(std::move(record));
+        }
+        return accepted;
+    }
+    const RetailActorDeformationPipeline &deformation(RetailActorSceneNode &node) override {
+        // The skin mesh's onPrepareBufferForRendering (vt+0x2c, 0x2a2ad6): the node's scene's live composition.
+        auto *owner = node.rootScene();
+        pipeline = owner ? owner->deformation() : nullptr;
+        if (!pipeline)
+            throw std::logic_error("irr::collada::CSkinnedMeshSceneNode's mesh onPrepareBufferForRendering (vt+0x2c, "
+                                   "CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2ad6) on actor skin node '" +
+                                   node.uid() + "': its scene has no active RetailActorDeformationPipeline.");
+        return *pipeline;
+    }
+};
+
+RetailSceneRenderNode &RetailWorldSessionBoundary::actorRender(RetailActorSceneNode &node) {
+    auto &found = actorRenders[&node];
+    if (!found)
+        found = std::make_unique<RetailActorSceneRenderNode>(node);
+    return *found;
+}
+
+// OG-390 review: an actor node's RetailActorSceneRenderNode holds nothing but the node pointer it is keyed by, so it
+// stands for that pointer exactly as the original's SDefaultNodeEntry / STransparentNodeEntry node word does. It is
+// needed only while one of the scene manager's lists names it (a stopped drawAll keeps its entries until one
+// completes, SCENE_MANAGER.md "Stale entries"); every other one is dropped before a registration walk, so a node
+// destroyed since then leaves no entry behind for a later node at its address.
+void RetailWorldSessionBoundary::pruneActorRenders() {
+    std::set<const RetailSceneRenderNode *> listed;
+    for (const auto &entry : scene.cameraList())
+        listed.insert(entry.node);
+    for (const auto &entry : scene.skyBoxList())
+        listed.insert(entry.node);
+    for (const auto &entry : scene.shadowList())
+        listed.insert(entry.node);
+    for (const auto &entry : scene.solidList())
+        listed.insert(entry.node);
+    for (const auto &entry : scene.transparentList())
+        listed.insert(entry.node);
+    for (auto it = actorRenders.begin(); it != actorRenders.end();)
+        it = listed.count(it->second.get()) ? std::next(it) : actorRenders.erase(it);
+}
+
+RetailSceneRenderNode *RetailWorldSessionBoundary::actorRenderNode(const RetailActorSceneNode &node) const {
+    const auto found = actorRenders.find(&node);
+    return found == actorRenders.end() ? nullptr : found->second.get();
+}
+
+void RetailWorldSessionBoundary::actorOnRegisterSceneNode(RetailActorSceneNode &node, std::uint32_t identity) {
+    ActorRegistrationHost host(*this, identity);
+    retailActorOnRegisterSceneNode(node, host);
 }
 
 void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry &entry, std::size_t i,
@@ -917,16 +1007,20 @@ void RetailWorldSessionBoundary::registerRenderable(const RetailVisibilityEntry 
                                "node: its per-material registration has no native RetailSceneRenderNode.");
     }
     case NodeClass::actor: {
-        const auto *actor = nodes->actorNode(id);
-        std::string tag;
-        for (int k = 0; k < 4; ++k)
-            tag += static_cast<char>((actor->type() >> (8 * k)) & 0xffu);
-        throw std::logic_error("OnRegisterSceneNode (vt+0x10, CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) of "
-                               "an actor scene node ('" + tag + "' " + actor->uid() + ", renderable entry " +
-                               std::to_string(i) + " of " + std::to_string(count) +
-                               "; CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, "
-                               "collada::CParticleSystemSceneNode 0x2a6261): RetailActorSceneDraw registers actor "
-                               "nodes into its own lists, not onto the session's RetailSceneManager.");
+        // OG-390: the entry's own vt+0x10 by its class (retailActorOnRegisterSceneNode), registering onto this
+        // session's scene manager. A stop inside it names the entry.
+        auto *actor = nodes->actorNode(id);
+        try {
+            actorOnRegisterSceneNode(*actor, id);
+        } catch (const std::exception &error) {
+            std::string tag;
+            for (int k = 0; k < 4; ++k)
+                tag += static_cast<char>((actor->type() >> (8 * k)) & 0xffu);
+            throw std::logic_error(std::string(error.what()) + " [OnRegisterSceneNode (vt+0x10, CCustomSceneManager::"
+                                   "OnRegisterSceneNode 0x2d7a8a) of actor scene node '" + tag + "' " + actor->uid() +
+                                   ", renderable entry " + std::to_string(i) + " of " + std::to_string(count) + "]");
+        }
+        return;
     }
     }
     throw std::logic_error("Unknown RetailWorldVisibilityHost node class.");

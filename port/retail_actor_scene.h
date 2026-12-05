@@ -275,7 +275,9 @@ public:
   std::int32_t renderingLayer() const { return layer; }
   void setRenderingLayer(std::int32_t value) { layer = value; }
   // ISceneNode::setAutomaticCulling 0x272a31 / getAutomaticCulling 0x272a39: the +0x120 word.
-  // nullopt until a store: the construction value is not modelled (no reader needs it yet).
+  // OG-390: mesh, skin and particle nodes start at their construction value (geometry mesh and particle 1, the
+  // ISceneNode ctor's; controller mesh / skin 2, constructNode 0x296c60). Every other class: nullopt until a store
+  // (its construction value is not modelled; no reader needs it yet).
   void setAutomaticCulling(std::int32_t type) { culling = type; }
   std::optional<std::int32_t> automaticCulling() const { return culling; }
   void onAnimate(std::uint32_t timeMs);

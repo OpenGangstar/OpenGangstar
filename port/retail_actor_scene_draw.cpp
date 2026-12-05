@@ -6,6 +6,9 @@
 
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <set>
+#include <utility>
 #include <stdexcept>
 #include <string>
 
@@ -234,119 +237,243 @@ struct Builder {
         list.registrations.push_back({&node, 0, true, 0, 0, base, 0, quads.size(), transparentList});
     }
 
-    struct Pending {
-        RetailActorSceneNode* node;
-        size_t buffer;
-        uint32_t flags;
-    };
-    std::vector<Pending> solid, transparent;
     uint32_t registerFlags = 0; // The entry being rendered's step-0 result.
     bool transparentList = false; // The drawAll list of the entry being rendered.
+};
+
+// OG-390: the switch-off draw list's scene manager side. Registration goes through the one
+// retailActorOnRegisterSceneNode onto `manager` (a RetailSceneManager over the registry with no active camera); the
+// render phase is drawAll's list order over that manager's lists, each entry's render(data) building the draw list.
+struct SwitchOffDraw final : RetailActorRegistrationHost, RetailActorSceneRenderNode::Renderer {
+    Builder& builder;
+    RetailSceneManager manager;
+    std::vector<std::unique_ptr<RetailActorSceneRenderNode>> renderNodes;
+    std::map<const RetailActorSceneNode*, RetailActorSceneRenderNode*> byNode;
+    std::map<std::pair<const RetailActorSceneNode*, std::size_t>, uint32_t> prepared; // (node, data): step-0 result
+    std::set<const RetailActorSceneNode*> nestedNodes;
+
+    explicit SwitchOffDraw(Builder& b) : builder(b), manager(&b.registry) {}
+
+    RetailActorSceneRenderNode& renderNode(RetailActorSceneNode& node)
+    {
+        auto& found = byNode[&node];
+        if (!found) {
+            renderNodes.push_back(std::make_unique<RetailActorSceneRenderNode>(node, this));
+            found = renderNodes.back().get();
+        }
+        return *found;
+    }
+
+    bool hasVideoDriver() override { return true; } // the city render's driver
+    bool isCulled(RetailActorSceneNode& node) override { return manager.isCulled(renderNode(node)); }
+    const RetailMaterialRendererRegistry& materialRenderers() override { return builder.registry; }
+    uint32_t registerNodeForRendering(RetailActorSceneNode& node, const RetailActorMaterial& material, std::size_t data,
+                                      std::int32_t pass, uint32_t flags) override
+    {
+        prepared[{&node, data}] = flags;
+        return manager.registerNodeForRendering(renderNode(node), material, reinterpret_cast<void*>(data), pass);
+    }
+    const RetailActorDeformationPipeline& deformation(RetailActorSceneNode& node) override
+    {
+        if (nestedNodes.count(&node))
+            throw std::runtime_error("Nested scene skin node drawn through a parent scene's draw list: it needs its "
+                                     "own scene's RetailActorDeformationPipeline (unported, SCENE_GRAPH.md).");
+        if (!builder.deformation)
+            throw std::runtime_error("Actor skin node drawn without its RetailActorDeformationPipeline.");
+        return *builder.deformation;
+    }
 
     // CSceneManager::collectAllNodes 0x219535: preorder over every child (no visibility test),
     // appending each node whose getType is not emty, dmmy, daen or smgr. Animated nodes also join
     // a second list (+0x3c0) that registration does not read. `nested`: the node is below a nested
     // scene edge (an ISceneNode::addChild 0x273479 grab, SCENE_GRAPH.md), i.e. of another scene.
-    struct Collected {
-        RetailActorSceneNode* node;
-        bool nested;
-    };
-    static void collect(RetailActorSceneNode& node, std::vector<Collected>& nodes, bool nested)
+    void collect(RetailActorSceneNode& node, std::vector<RetailActorSceneNode*>& nodes, bool nested)
     {
         const auto type = node.type();
-        if (type != retailSceneEmptyType && type != 0x796d6d64 && type != 0x6e656164 && type != 0x72676d73)
-            nodes.push_back({&node, nested});
+        if (type != retailSceneEmptyType && type != 0x796d6d64 && type != 0x6e656164 && type != 0x72676d73) {
+            nodes.push_back(&node);
+            if (nested) nestedNodes.insert(&node);
+        }
         for (auto* child : node.children()) collect(*child, nodes, nested || child->edgeGrabbed());
     }
 
     // CSceneManager::OnRegisterSceneNode 0x219ac5 / CCustomSceneManager 0x2d7a59 call each
-    // collected node's vt+0x10 in list order (ISceneNode's own is `bx lr` 0x272871). For a mesh
-    // node that is CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09: hierarchical +0x12c
-    // visibility and a mesh, then (not culled) per buffer: byte9 = 1,
-    // onPrepareBufferForRendering(0, driver, i), and registration in the material's pass when it
-    // returned 4 or 16. A plain IColladaMesh returns 16 (0x2b2e11).
+    // collected node's vt+0x10 in list order.
     void registerNodes(RetailActorSceneNode& root)
     {
-        std::vector<Collected> collected;
+        std::vector<RetailActorSceneNode*> collected;
         collect(root, collected, false);
-        for (const auto& entry : collected) registerNode(*entry.node, entry.nested);
+        for (auto* node : collected) retailActorOnRegisterSceneNode(*node, *this);
     }
 
-    void registerNode(RetailActorSceneNode& node, bool nested)
-    {
-        const bool skin = node.type() == retailSceneSkinnedMeshType;
-        if (!skin && node.type() != retailSceneMeshType) {
-            // CRootSceneNode::OnRegisterSceneNode 0x29c495 (camera box test, OnAnimate) is the
-            // caller's (header). CustomBillboardSceneNode inherits it (OG-231).
-            if (node.type() == retailActorRootType) return;
-            // particle_system::CForceSceneNode: ISceneNode::OnRegisterSceneNode 0x272871 (`bx lr`).
-            if (node.type() == retailActorForceType) return;
-            if (node.type() == retailActorParticleType) {
-                // CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6261: no visibility test;
-                // registerNodeForRendering(node, getMaterial(0), 0, 6): CSceneManager 0x2196fc's
-                // pass-6 case 0x219724 tests isCulled (vt+0x174; culling is the caller's) and then
-                // (0x219896 -> 0x21980e) pushes a TransparentNodeEntry onto +0x1c4 with no material
-                // test. Only pass 3 (0x2197d0) consults isTransparent.
-                transparent.push_back({&node, 0, 0});
-                return;
-            }
-            if (node.type() == retailActorLightType)
-                throw std::runtime_error("CLightSceneNode::OnRegisterSceneNode 0x259335 (doLightRecalc, ESNRP_LIGHT "
-                                         "registration) and render 0x2596e1 (driver dynamic light) are not ported.");
-            throw std::runtime_error("Unsupported collected actor scene-node type.");
-        }
-        if (!node.visible()) return;
-        if (auto* mesh = node.mesh()) {
-            if (!skin && mesh->morphRuntime())
-                throw std::runtime_error("Ordinary actor mesh node over a morph resource is not ported.");
-            if (skin && nested)
-                throw std::runtime_error("Nested scene skin node drawn through a parent scene's draw list: it needs its "
-                                         "own scene's RetailActorDeformationPipeline (unported, SCENE_GRAPH.md).");
-            if (skin && !deformation)
-                throw std::runtime_error("Actor skin node drawn without its RetailActorDeformationPipeline.");
-            const auto buffers = mesh->geometry().buffers.size();
-            if (skin && deformation->process(*mesh).bufferCount() != buffers)
-                throw std::runtime_error("Actor skin process buffer count differs from its geometry.");
-            // 0x2a2a32..0x2a2b74: while +0x155 is set, onMaterialChanged 0x2a2dd9 refills the +0x174
-            // pass cache from the live material types, then +0x155 = 0 (before the driver / isCulled
-            // tests, which pass here).
-            const auto& passes = refreshRetailActorMaterialPasses(node, registry);
-            for (size_t buffer = 0; buffer < buffers; ++buffer) {
-                mesh->setBufferByte9(buffer, 1);
-                const auto flags = skin ? deformation->process(*mesh).prepare(0, buffer) : 16u;
-                if (flags == 5)
-                    throw std::runtime_error("Actor mesh registration result 5 (mesh vt+0xc) is not ported.");
-                if (flags != 4 && flags != 16) continue;
-                if (buffer >= node.materialCount())
-                    throw std::runtime_error("Actor mesh buffer has no node material (ReadOnlyMaterials is not modelled).");
-                // 0x2a2b36..0x2a2b48: registerNodeForRendering in pass 6 when +0x174[i] is set, else 4.
-                // The cache, not the live type: setChildrenMaterialType 0x2f7c71 changes a type
-                // without notifyMaterialChanged, and a material shared with another node changes
-                // under that node's cache (MATERIAL_RENDERERS.md "Material type setter").
-                (passes.transparent.at(buffer) ? transparent : solid).push_back({&node, buffer, flags});
-            }
-        }
-    }
-
-    // CCustomSceneManager::drawAll: the solid list, then the transparent list, each in
-    // registration order (vulkan.cpp applies the sWindowWidth > 800 sorts to the queued surfaces).
+    // CCustomSceneManager::drawAll 0x2d87a9: the solid list, then the transparent list, each read by index in
+    // registration order (vulkan.cpp applies the sWindowWidth > 800 sorts to the queued surfaces), each entry's
+    // render (vt+0x1c).
     void render()
     {
-        for (const auto* pass : {&solid, &transparent})
-            for (const auto& entry : *pass) {
-                registerFlags = entry.flags;
-                transparentList = pass == &transparent;
-                if (entry.node->type() == retailActorParticleType)
-                    particle(*entry.node);
-                else if (entry.node->type() == retailSceneSkinnedMeshType)
-                    skinned(*entry.node, *entry.node->mesh(), entry.buffer);
-                else
-                    ordinary(*entry.node, *entry.node->mesh(), entry.buffer);
-            }
+        builder.transparentList = false;
+        for (std::size_t i = 0; i < manager.solidList().size(); ++i) {
+            const auto entry = manager.solidList()[i];
+            entry.node->render(entry.data);
+        }
+        builder.transparentList = true;
+        for (std::size_t i = 0; i < manager.transparentList().size(); ++i) {
+            const auto entry = manager.transparentList()[i];
+            entry.node->render(entry.data);
+        }
+    }
+
+    void render(RetailActorSceneNode& node, void* data) override
+    {
+        const auto value = reinterpret_cast<std::size_t>(data);
+        builder.registerFlags = prepared.at({&node, value});
+        if (node.type() == retailActorParticleType)
+            builder.particle(node);
+        else if (node.type() == retailSceneSkinnedMeshType)
+            builder.skinned(node, *node.mesh(), value - 1);
+        else
+            builder.ordinary(node, *node.mesh(), value - 1);
     }
 };
 
+// CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 (header).
+void meshOnRegisterSceneNode(RetailActorSceneNode& node, RetailActorRegistrationHost& host)
+{
+    if (!node.visible()) return; // 0x2a2a1a ldr [this, #0x12c]
+    auto* mesh = node.mesh();
+    if (!mesh) return; // 0x2a2a2c ldr [this, #0x14c]
+    const bool skin = node.type() == retailSceneSkinnedMeshType;
+    if (!skin && mesh->morphRuntime())
+        throw std::runtime_error("Ordinary actor mesh node over a morph resource is not ported.");
+    // 0x2a2a32..0x2a2a3a, 0x2a2b68..0x2a2b74: +0x155 set: onMaterialChanged 0x2a2dd9 (vt+0xf4) refills the +0x174 pass
+    // cache from the live material types, then +0x155 = 0.
+    if (node.materialPasses().changed) refreshRetailActorMaterialPasses(node, host.materialRenderers());
+    if (!host.hasVideoDriver()) return; // 0x2a2a44 SceneManager vt+0x1c
+    const auto buffers = mesh->geometry().buffers.size(); // mesh vt+0 getMeshBufferCount
+    if (host.isCulled(node)) { // 0x2a2a5a SceneManager vt+0x174
+        // 0x2a2a6e..0x2a2a8a: from buffer 1 (`cmp r0, #1; bls`), getMeshBuffer (mesh vt+4) byte9 = 0.
+        for (size_t buffer = 1; buffer < buffers; ++buffer) mesh->setBufferByte9(buffer, 0);
+        return; // 0x2a2a8e ISceneNode::OnRegisterSceneNode 0x272871
+    }
+    // 0x2a2aa0..0x2a2aa6: +0x120 saved and set to isCulled's 0 (EAC_OFF) while the buffers register, so the pass-4/6
+    // isCulled of each registration passes; 0x2a2b54..0x2a2b5a restore it.
+    const auto saved = node.automaticCulling();
+    if (!saved)
+        throw std::logic_error("CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2aa0 saves +0x120: the actor node's "
+                               "construction culling value is not modelled.");
+    node.setAutomaticCulling(0);
+    struct Restore {
+        RetailActorSceneNode& node;
+        std::int32_t value;
+        ~Restore() { node.setAutomaticCulling(value); }
+    } restore{node, *saved};
+    const RetailActorDeformationPipeline* pipeline = nullptr;
+    for (size_t buffer = 0; buffer < buffers; ++buffer) {
+        mesh->setBufferByte9(buffer, 1); // 0x2a2b04 (getMeshBuffer, node vt+0x118, is never NULL here)
+        // 0x2a2b06..0x2a2b22: ReadOnlyMaterials (+0x154) is the ctor's 0 (0x2a2c30): CMaterial::get(+0x160[i]).
+        if (buffer >= node.materialCount())
+            throw std::runtime_error("Actor mesh buffer has no node material (ReadOnlyMaterials is not modelled).");
+        const auto& material = *node.materialOwner(buffer);
+        // 0x2a2ad6: the mesh's onPrepareBufferForRendering(0, driver, i) (vt+0x2c); a plain IColladaMesh returns 16
+        // (0x2b2e11).
+        uint32_t flags = 16;
+        if (skin) {
+            if (!pipeline) {
+                pipeline = &host.deformation(node);
+                if (pipeline->process(*mesh).bufferCount() != buffers)
+                    throw std::runtime_error("Actor skin process buffer count differs from its geometry.");
+            }
+            flags = pipeline->process(*mesh).prepare(0, buffer);
+        }
+        if (flags == 5)
+            throw std::runtime_error("CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2b7c: actor mesh registration "
+                                     "result 5 (the mesh's vt+0xc) is not ported.");
+        if (flags != 4 && flags != 16) continue;
+        // 0x2a2b26..0x2a2b48: registerNodeForRendering(this, material, i + 1) in pass 6 when +0x174[i] is set, else 4.
+        // The cache, not the live type: setChildrenMaterialType 0x2f7c71 changes a type without
+        // notifyMaterialChanged, and a material shared with another node changes under that node's cache
+        // (MATERIAL_RENDERERS.md "Material type setter").
+        const auto pass = node.materialPasses().transparent.at(buffer) ? 6 : 4;
+        host.registerNodeForRendering(node, material, buffer + 1, pass, flags);
+    }
+}
+
 } // namespace
+
+void retailActorOnRegisterSceneNode(RetailActorSceneNode& node, RetailActorRegistrationHost& host)
+{
+    const auto type = node.type();
+    if (type == retailSceneMeshType || type == retailSceneSkinnedMeshType || (type == retailSceneEmptyType && node.mesh())) {
+        meshOnRegisterSceneNode(node, host);
+        return;
+    }
+    if (type == retailActorParticleType) {
+        // collada::CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6261: no visibility test;
+        // registerNodeForRendering(this, getMaterial(0) (vt+0x94), 0, 6): CSceneManager 0x2196fd's pass-6 case
+        // 0x219724 tests isCulled and then (0x219896 -> 0x21980e) pushes a TransparentNodeEntry onto +0x1c4 with no
+        // material test. Only pass 3 (0x2197d0) consults isTransparent.
+        if (!node.materialCount())
+            throw std::runtime_error("collada::CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6276: the actor "
+                                     "particle node has no getMaterial(0).");
+        host.registerNodeForRendering(node, *node.materialOwner(0), 0, 6, 0);
+        return;
+    }
+    // CRootSceneNode::OnRegisterSceneNode 0x29c495 with +0x1d8 == 1 (also CustomBillboardSceneNode, OG-231),
+    // collada::CSceneNode, particle_system::CForceSceneNode and CEmptySceneNode: ISceneNode::OnRegisterSceneNode
+    // 0x272871 (`bx lr`). None recurses into its children.
+    if (type == retailActorRootType || type == retailActorContainerType || type == retailActorForceType ||
+        type == retailSceneEmptyType)
+        return;
+    if (type == retailActorLightType)
+        throw std::runtime_error("CLightSceneNode::OnRegisterSceneNode 0x259335 (doLightRecalc, ESNRP_LIGHT "
+                                 "registration) and render 0x2596e1 (driver dynamic light) are not ported.");
+    throw std::runtime_error("Unsupported collected actor scene-node type.");
+}
+
+std::int32_t RetailActorSceneRenderNode::automaticCulling()
+{
+    const auto value = actor->automaticCulling();
+    if (!value)
+        throw std::logic_error("ISceneNode::getAutomaticCulling 0x272a39 (CSceneManager::isCulled 0x219d2d) on actor "
+                               "node '" + actor->uid() + "': its construction culling value is not modelled.");
+    return *value;
+}
+
+RetailBatchVector RetailActorSceneRenderNode::absoluteTranslation()
+{
+    const auto& absolute = actor->absolute();
+    return {absolute[12], absolute[13], absolute[14]};
+}
+
+std::int32_t RetailActorSceneRenderNode::renderingLayer() { return actor->renderingLayer(); }
+
+void RetailActorSceneRenderNode::render(void* data)
+{
+    if (drawer) {
+        drawer->render(*actor, data);
+        return;
+    }
+    const auto type = actor->type();
+    const char* function = type == retailActorParticleType ? "collada::CParticleSystemSceneNode::render 0x2ab179"
+        : type == retailSceneSkinnedMeshType               ? "irr::collada::CSkinnedMeshSceneNode::render 0x2b26c9"
+                                                           : "CColladaMeshSceneNode::render 0x2a2f5d";
+    throw std::logic_error(std::string(function) + " (CCustomSceneManager::drawAll 0x2d87a9, render vt+0x1c) on actor "
+                           "node '" + actor->uid() + "': the session's video driver has no actor draw records "
+                           "(setTransform / setMaterial / drawMeshBuffer); actor nodes are drawn only by the switch-off "
+                           "retailActorSceneDrawList.");
+}
+
+std::int32_t RetailActorSceneRenderNode::renderVertexCount(void*)
+{
+    throw std::logic_error("CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd (SDefaultNodeEntry::operator< "
+                           "0x29f205) on actor node '" + actor->uid() + "' is not ported.");
+}
+
+RetailBatchBox RetailActorSceneRenderNode::transformedBoundingBox()
+{
+    const auto& box = actor->transformedBoundingBox();
+    return {box[0], box[1]};
+}
 
 RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
                                              const RetailActorDeformationPipeline* deformation,
@@ -354,9 +481,10 @@ RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
 {
     if (deformation && &deformation->scene() != &scene)
         throw std::invalid_argument("Actor deformation pipeline belongs to another scene.");
-    Builder builder{deformation, registry, {}, nullptr, {}, {}, 0};
-    builder.registerNodes(scene.root());
-    builder.render();
+    Builder builder{deformation, registry, {}, nullptr};
+    SwitchOffDraw draw{builder};
+    draw.registerNodes(scene.root());
+    draw.render();
     return std::move(builder.list);
 }
 
@@ -367,8 +495,9 @@ RetailActorDrawList retailActorSceneDrawList(RetailActorScene& scene,
 {
     if (deformation && &deformation->scene() != &scene)
         throw std::invalid_argument("Actor deformation pipeline belongs to another scene.");
-    Builder builder{deformation, registry, {}, &activeCameraView, {}, {}, 0};
-    builder.registerNodes(scene.root());
-    builder.render();
+    Builder builder{deformation, registry, {}, &activeCameraView};
+    SwitchOffDraw draw{builder};
+    draw.registerNodes(scene.root());
+    draw.render();
     return std::move(builder.list);
 }

@@ -10040,19 +10040,19 @@
     },
     {
       "id": "OG-390",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "description": "Retail-session drawAll next stop after OG-387 (update 36): actor scene nodes in GS3DStuff's renderable list (+0x3ac, AddRenderables 0x2dc20c) must register onto the session's scene manager via their vt+0x10 OnRegisterSceneNode (CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, collada::CParticleSystemSceneNode 0x2a6261) instead of RetailActorSceneDraw's private lists; decide the single owner. Add coverage for city roots returning and the light-index check (OG-387 review: mutations uncaught because the list starts with an actor).",
-      "notes": ""
+      "notes": "Landed BATCH77: retailActorOnRegisterSceneNode is the single actor registration owner (0x2a2a09 / 0x2a6261 / 0x29c495 / 0x272871); RetailActorSceneDraw private lists retired; construction-time +0x120 culling modelled; retail-session draw stop moves to the sun glow 0x2521f1 (entry 2). Review: row 16 stale-list diagnostic moved after the rows (exact stop required), actorRenders pruned before each walk, oracle extended to 14 rows."
     },
     {
       "id": "OG-391",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "OnRegisterSceneNode for the remaining renderable classes OG-387 leaves strict: CLightSceneNode 0x259335 (doLightRecalc, +0x174 light list), the visible sun glow 0x2521f1 (SMaterial owner, getTransformedBoundingBox 0x272b05), and the sky box render 0x2f9591 through a Vulkan consumer. After OG-390.",
       "notes": ""
     },
     {
       "id": "OG-392",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Port the dialog button presses: Widgets::Dialog::OnEvent 0x2ee061 and Widgets::BlockingTutorial::OnEvent 0x2eebc5 (so GSBustedMenu::update's confirm/refuse branches are reachable without a test writing the widget field), plus Widgets::Volumes::OnEvent 0x2eff19 (only reader of MenuManager +0xc5). After OG-388 (menu_runtime_fx).",
       "notes": ""
     },
@@ -10066,6 +10066,12 @@
       "id": "OG-394",
       "status": "AVAILABLE",
       "description": "StringManager::getString(-1): the port returns NULL while the original indexes past its sheet table; the main-menu push reaches it via OG-342's Tutorial UpdateLocalization (world_host_menu_assets stops if made strict). Establish what the original actually reads for id -1 at that call (disassembly/oracle) and make the path faithful or a documented strict stop; check every getString caller that can pass -1.",
+      "notes": ""
+    },
+    {
+      "id": "OG-395",
+      "status": "AVAILABLE",
+      "description": "Options volume screen: Menus::OptionVolumes::GotFocus 0x2e8cc1, Widgets::Volumes::Show 0x2f01c5 and UpdateLocalization 0x2ef415, plus a production owner for Preferences::SampleAndSave 0x3438e5 on MenuRuntime (RetailWorldPreferences exists but is not instantiated in production). After OG-392 (menu_runtime_fx).",
       "notes": ""
     }
   ],

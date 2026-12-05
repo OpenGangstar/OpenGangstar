@@ -747,6 +747,9 @@ RetailActorSceneNode *RetailActorScene::constructEmitter(RetailActorSceneNode &c
   // rotation, unit scale), SEmitter at +0x164, appended to the root's particle list) and
   // initParticleSystem 0x2acb41 (vt+0x124) = retailParticleSettings + RetailParticleSystem::init.
   auto &node = add(retailActorParticleType, &container, found->name);
+  // OG-390: +0x120 is the ISceneNode ctor's EAC_BOX (0x2a7f7c -> ISceneNode 0x274214, 0x274338); nothing on the
+  // emitter's construction path sets it (the scene manager's pass-6 isCulled reads it).
+  node.setAutomaticCulling(1);
   node.particleState.reset(new RetailActorParticleSystem(cityParticleSystem(model)));
   auto &state = *node.particleState;
   state.name = found->name;
@@ -939,6 +942,13 @@ void RetailActorScene::construct(std::optional<std::size_t> subtree) {
               auto &child = add(type, &container, mesh.uid());
               child.runtimeMesh = &mesh;
               bindMaterials(child, ref, instance.kind);
+              // OG-390: the +0x120 automatic culling word CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 reads.
+              // A geometry instance keeps the ISceneNode ctor's EAC_BOX (0x274250 r10 = 1, stored at 0x274338;
+              // CColladaMeshSceneNode ctor 0x2a2bf6 -> IMeshSceneNode 0x257780 -> ISceneNode 0x274214);
+              // CColladaDatabase::constructNode's geometry branch (0x296b8c prepareMaterial) sets none. A controller
+              // instance gets setAutomaticCulling(EAC_FRUSTUM_BOX) at 0x296c60 (after the skin ctor's own 2 at
+              // 0x2b2660 / 0x2b26be).
+              child.setAutomaticCulling(instance.kind == 2 ? 2 : 1);
             } else if (instance.kind == 3) {
               if (!instance.localSpline || !instance.sourcePath.empty())
                 throw std::runtime_error(

@@ -650,11 +650,14 @@ void retail(const std::filesystem::path &directory) {
                     } catch (const std::logic_error &e) {
                         drawStop = e.what();
                     }
-                    // After the switch, the first GS3DStuff::update's updateVisibility filled +0x3ac: the walk stops at
-                    // its first actor scene node.
-                    require(switchedAt < 0 ? drawStop.empty() : drawStop.find("RetailActorSceneDraw") != std::string::npos,
-                            "OG-387: the session's load drawAll completes; after the switch it stops at an actor node: " +
-                                drawStop);
+                    // After the switch, the first GS3DStuff::update's updateVisibility filled +0x3ac: OG-390: the
+                    // walk registers its actor entries and stops at the visible sun glow (0x2521f1) or a light
+                    // (0x259335).
+                    require(switchedAt < 0 ? drawStop.empty()
+                                           : drawStop.find("0x2521f1") != std::string::npos ||
+                                                 drawStop.find("0x259335") != std::string::npos,
+                            "OG-387 / OG-390: the session's load drawAll completes; after the switch it passes the actor "
+                            "entries and stops at the sun glow or a light: " + drawStop);
                     (void)session->boundary().takeBatchDraws();
                 }
             }

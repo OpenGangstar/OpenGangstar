@@ -344,7 +344,26 @@ billboard, impacts, then the lights):
 * the sun glow: hidden, CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 returns (0x2521fe); visible, it **throws** (no RetailBatchMaterial for the glow's
   SMaterial, no getTransformedBoundingBox 0x272b05);
 * the bullet manager: BulletTraceManager's (below); a hidden trail returns (0x259c31), a visible one **throws**;
-* an actor node **throws** (RetailActorSceneDraw registers actor nodes into its own lists).
+* an actor node (OG-390): its own vt+0x10 through `retailActorOnRegisterSceneNode` (retail_actor_scene_draw.h), the
+  ONE owner of actor registration, onto the session's scene manager (`ActorRegistrationHost`: getVideoDriver,
+  isCulled, registerNodeForRendering 0x2d7b99, the node's scene's deformation pipeline). Per class:
+  CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09 for mesh and skin nodes (IsVisible, mesh, +0x155 refresh,
+  driver, isCulled(this) on the node's +0x120 — culled: byte9 = 0 from buffer 1; otherwise +0x120 = 0 while each
+  buffer registers CMaterial::get's SMaterial with data i + 1 in pass +0x174[i] ? 6 : 4 on a step-0 result of 4 or
+  16, result 5 **throws** (mesh vt+0xc), then +0x120 restored); collada::CParticleSystemSceneNode 0x2a6261
+  (getMaterial(0), data 0, pass 6, no visibility test); CRootSceneNode 0x29c495 with +0x1d8 == 1, collada::CSceneNode,
+  CForceSceneNode and CEmptySceneNode return (0x272871; no recursion); a light **throws** (0x259335). Each actor node
+  is a `RetailActorSceneRenderNode` the boundary keeps (`actorRenderNode`) while a scene manager list names it
+  (registerSceneNodes drops the others first; the wrapper holds only the node pointer it is keyed by, so it stands
+  for that pointer as the original's entry node word does); its entries carry the CMaterial
+  (`actorMaterial`). Its render (CColladaMeshSceneNode::render 0x2a2f5d, CSkinnedMeshSceneNode::render 0x2b26c9,
+  CParticleSystemSceneNode::render 0x2ab179) **throws** on the session path (no actor driver records), and drawAll's
+  sorts **throw** when they would compare a CMaterial SMaterial (SDefaultNodeEntry::operator< 0x29f205 / the
+  STransparentNodeEntry heapsort 0x29f149: no native SMaterial word image). The +0x120 construction values are
+  modelled: geometry mesh 1 (ISceneNode ctor 0x274338), controller mesh / skin 2 (constructNode 0x296c60), particle 1.
+  The switch-off `retailActorSceneDrawList` registers through the same function onto its own RetailSceneManager (no
+  active camera: nothing culled) and renders that manager's solid list, then its transparent list; it keeps no
+  registration lists of its own.
 
 Stale entries: a drawAll that stops inside the walk leaves the entries registered before the stop in the scene
 manager's lists until a drawAll completes. The load's drawAlls now complete (+0x3ac is empty until the first
@@ -380,7 +399,12 @@ retail load: OG-373: every update's root walk completes (34 updates to the GS3DS
 GS3DStuff::update). OG-377: from update 31 each draw also runs drawAll, which stores the camera's ViewArea, (OG-381)
 registers the batch grid (the first drawAll's selection is `RetailBatchGrid::frame`'s at that TickCount, one solid
 grid entry) and, OG-387, completes over the empty +0x3ac; after the first GS3DStuff::update the list holds 18 entries
-(13 actor, the bullet manager, 2 lights, the sky box, the sun glow) and the drawAll stops at entry 0; the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
+(13 actor, the bullet manager, 2 lights, the sky box, the sun glow); OG-390: the drawAll registers the actor entries
+ahead of the visible sun glow (entries 0 and 1) and stops at the sun glow (entry 2); lent lists check that a city root
+returns and that the trailing lightCount() entries stop at 0x259335; row 16's drawAll stops exactly at the load loop's
+last list's first visible sun glow or first light entry (OG-390 review: the K23 dynamicScene check, which restarts the
+host's dynamic identities, runs after the rows, so the walked list never names an identity the host no longer binds);
+the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
 moved it (no billboard root shown), and the row-16 pass after it shows billboard roots the next scene update walks. It also checks the boundary's root children after
 step 7 (city node, the step-4 lights, the 801 billboard roots, OG-381: the grid node, the camera, the sky box).
 `og366_root_children.py` (port/build/reviews/OG-366) runs the original addChild / removeChild / remove /
@@ -394,15 +418,18 @@ manager's drawAll on the session's `RetailSceneManager` when Application +0x68 i
 (OG-284b). drawAll runs setDepthRange, setOption, the camera's registration and (OG-381) the batch grid's
 registration (above), then (OG-387) walks +0x3ac. The load's draws (updates 31 to 33) complete: grid only, one
 solid entry, its render's batch draws. The `--retail-session` smoke's draw stop is at update 36 (the second draw after
-the GS3DStuff switch at update 34; the first GS3DStuff::update's pass filled +0x3ac): `OnRegisterSceneNode (vt+0x10,
-CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) of an actor scene node ('daem' collectible_glow-mesh, renderable
-entry 0 of 18; CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, collada::CParticleSystemSceneNode
-0x2a6261): RetailActorSceneDraw registers actor nodes into its own lists, not onto the session's
-RetailSceneManager.` Blockers:
+the GS3DStuff switch at update 34; the first GS3DStuff::update's pass filled +0x3ac). OG-390: entries 0 and 1 (actor
+nodes, 'daem' collectible_glow-mesh first) register through their own vt+0x10; the stop is entry 2, the visible sun
+glow: `irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow billboard (renderable entry 2):
+its pass-3 registration (registerNodeForRendering(this, +0x168 SMaterial, 1, ESNRP_AUTOMATIC)) needs the glow's
+SMaterial as the scene manager's RetailBatchMaterial and its getTransformedBoundingBox 0x272b05 for isCulled; neither
+is native.` Blockers:
 * The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). Its draw stop is the actor node above (update 36).
-* The 13 actor entries come first in the list; the sun glow (0x2521f1), the sky box (0x2f8495, ported), the bullet
-  manager and the lights (0x259335) follow them.
+  update's root walk completes on each (OG-373, above). Its draw stop is the sun glow above (update 36).
+* The list's order is updateVisibility's push order: billboard subtrees, objects (2 actor entries here), the sun glow
+  (0x2521f1), the sky box (0x2f8495, ported), the bullet manager, the player / lock / impact actor entries, then the
+  lights (0x259335). After the sun glow, the player's skin nodes need their scene's deformation pipeline, and drawAll's
+  render of any actor entry stops at its render (no actor driver records).
 * The batch grid's render (IBatchSceneNode::render 0x2b7975) runs into driver records in the load's draws; no Vulkan
   consumer reads them.
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has

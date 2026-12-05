@@ -423,9 +423,135 @@ void actualAssets(const std::filesystem::path& directory) {
 }
 } // namespace
 
+// ---- OG-390: retailActorOnRegisterSceneNode against the original (og390_actor_registration.py) ----
+
+// The scene manager side as the oracle's recording stubs: isCulled (with the node's +0x120 at the call),
+// registerNodeForRendering (material index, data, pass, +0x120 at the call).
+struct RecordingHost final : RetailActorRegistrationHost {
+    const RetailMaterialRendererRegistry& registry;
+    const RetailActorDeformationPipeline* pipeline = nullptr;
+    bool driver = true, culled = false;
+    std::vector<std::string> log;
+    explicit RecordingHost(const RetailMaterialRendererRegistry& r) : registry(r) {}
+    static std::string culling(const RetailActorSceneNode& node) {
+        return node.automaticCulling() ? std::to_string(*node.automaticCulling()) : "unset";
+    }
+    bool hasVideoDriver() override { return driver; }
+    bool isCulled(RetailActorSceneNode& node) override {
+        log.push_back("isCulled " + culling(node));
+        return culled;
+    }
+    const RetailMaterialRendererRegistry& materialRenderers() override { return registry; }
+    std::uint32_t registerNodeForRendering(RetailActorSceneNode& node, const RetailActorMaterial& material,
+                                           std::size_t data, std::int32_t pass, std::uint32_t) override {
+        std::size_t index = 0;
+        while (index < node.materialCount() && node.materialOwner(index).get() != &material) ++index;
+        log.push_back("register m" + std::to_string(index) + " " + std::to_string(data) + " " + std::to_string(pass) +
+                      " " + culling(node));
+        return 1;
+    }
+    const RetailActorDeformationPipeline& deformation(RetailActorSceneNode&) override {
+        if (!pipeline) throw std::runtime_error("no pipeline");
+        return *pipeline;
+    }
+};
+
+void actorRegistrationOracle() {
+    const auto registry = builtIns();
+    // One geometry mesh node over three buffers with materials solid / additive (transparent) / solid: the +0x174
+    // pass bytes onMaterialChanged computes are 0 / 1 / 0, as the oracle's scripted bytes.
+    auto source = std::make_shared<RetailActorSceneSource>();
+    auto& model = source->model;
+    model.path = "registration.bdae";
+    for (const auto mode : {CityMaterialMode::solid, CityMaterialMode::additive, CityMaterialMode::solid}) {
+        CityMaterial material; material.mode = mode; material.texture = "t.tga";
+        model.materialCatalog.push_back({"material" + std::to_string(model.materialCatalog.size()), material});
+    }
+    CityMesh mesh; mesh.name = "mesh"; mesh.floatNormals = true;
+    for (unsigned i = 0; i < 4; ++i) { mesh.positions.push_back({float(i), 0, 0}); mesh.texCoords.push_back({0, 0}); }
+    for (int b = 0; b < 3; ++b) mesh.buffers.push_back({"", {0, 1, 2}});
+    mesh.rawBoundsCm = RetailSkinBoundingBox{{{0, 0, 0}, {3, 0, 0}}};
+    model.meshes.push_back(std::move(mesh));
+    model.nodes = {node("mesh-node")};
+    model.nodes[0].geometry.push_back({{}, "mesh", {{{}, "material0", 0}, {{}, "material1", 1}, {{}, "material2", 2}}});
+    model.nodes[0].instances.push_back({3, 0, {}, "mesh", false});
+    model.visualScenes.push_back({"visual", "visual", 0, model.nodes.size()});
+    auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+    auto* meshNode = scene->root().findUid("mesh");
+    require(meshNode && meshNode->type() == retailSceneMeshType && meshNode->automaticCulling() == 1,
+            "OG-390: a geometry mesh node's +0x120 is the ISceneNode ctor's EAC_BOX");
+    auto& meshes = *meshNode->mesh();
+    const auto byte9 = [&] {
+        std::vector<int> out;
+        for (const auto& b : meshes.bufferByte9()) out.push_back(b ? int(*b) : -1);
+        return out;
+    };
+    const auto mark = [&] { for (std::size_t b = 0; b < 3; ++b) meshes.setBufferByte9(b, 7); };
+    RecordingHost host(registry);
+    // Row 1: +0x155 set, not culled: buffers 0..2 in order, pass 4 / 6 / 4 from the pass bytes, data i + 1, +0x120 0
+    // at each registration and restored after.
+    mark();
+    require(meshNode->materialPasses().changed, "a new node's +0x155 is set");
+    retailActorOnRegisterSceneNode(*meshNode, host);
+    require(host.log == std::vector<std::string>{"isCulled 1", "register m0 1 4 0", "register m1 2 6 0",
+                                                 "register m2 3 4 0"} &&
+                byte9() == std::vector<int>{1, 1, 1} && !meshNode->materialPasses().changed &&
+                meshNode->automaticCulling() == 1,
+            "OG-390 oracle row 1: registration order and pass assignment");
+    // Row 3: culled: no registration; byte9 = 0 on buffers 1 and 2 only.
+    host.log.clear(); host.culled = true; mark();
+    retailActorOnRegisterSceneNode(*meshNode, host);
+    require(host.log == std::vector<std::string>{"isCulled 1"} && byte9() == std::vector<int>{7, 0, 0} &&
+                meshNode->automaticCulling() == 1,
+            "OG-390 oracle row 3: a culled node clears byte9 from buffer 1");
+    host.culled = false;
+    // Row 4: invisible: nothing, +0x155 kept.
+    host.log.clear(); mark();
+    notifyRetailActorMaterialChanged(*meshNode);
+    meshNode->setVisible(false);
+    retailActorOnRegisterSceneNode(*meshNode, host);
+    require(host.log.empty() && meshNode->materialPasses().changed, "OG-390 oracle row 4: an invisible node returns");
+    meshNode->setVisible(true);
+    // Row 5: no video driver: +0x155's refresh, then return.
+    host.log.clear(); host.driver = false; mark();
+    retailActorOnRegisterSceneNode(*meshNode, host);
+    require(host.log.empty() && !meshNode->materialPasses().changed && byte9() == std::vector<int>{7, 7, 7},
+            "OG-390 oracle row 5: no driver returns after the material refresh");
+    host.driver = true;
+    // Row 7: the root ('daer', +0x1d8 == 1) and the container register nothing and do not recurse.
+    host.log.clear();
+    retailActorOnRegisterSceneNode(scene->root(), host);
+    retailActorOnRegisterSceneNode(*meshNode->parent(), host);
+    require(host.log.empty(), "OG-390 oracle row 7: CRootSceneNode (+0x1d8 == 1) / collada::CSceneNode register nothing");
+    // Row 2 (skin): the controller node's +0x120 is constructNode's 2; the deformation's step-0 result 4 registers
+    // pass 4 with +0x120 0 at the call.
+    auto skinned = std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(fixture(CityMaterialMode::solid)));
+    auto pipeline = RetailActorDeformationPipeline::create(skinned);
+    RetailActorSceneNode* skin = nullptr;
+    for (const auto& live : skinned->nodes())
+        if (live->type() == retailSceneSkinnedMeshType) skin = live.get();
+    require(skin && skin->automaticCulling() == 2, "OG-390: a controller node's +0x120 is constructNode's 2 (0x296c60)");
+    host.log.clear();
+    rejects([&] { retailActorOnRegisterSceneNode(*skin, host); }, "a skin registration without its pipeline");
+    host.pipeline = pipeline.get(); host.log.clear();
+    retailActorOnRegisterSceneNode(*skin, host);
+    require(host.log == std::vector<std::string>{"isCulled 2", "register m0 1 4 0"} && skin->automaticCulling() == 2,
+            "OG-390 oracle row 2: the skin's step-0 result 4 registers pass 4");
+    // The switch-off draw list is the same registration onto its own scene manager: three surfaces, the transparent
+    // one (buffer 1) in the transparent list after the solid ones.
+    const auto list = retailActorSceneDrawList(*scene, nullptr, registry);
+    require(list.registrations.size() == 3 && list.registrations[0].buffer == 0 && list.registrations[1].buffer == 2 &&
+                list.registrations[2].buffer == 1 && !list.registrations[0].transparentList &&
+                !list.registrations[1].transparentList && list.registrations[2].transparentList &&
+                list.registrations[0].registerFlags == 16,
+            "OG-390: the switch-off list renders the scene manager's solid list, then its transparent list");
+    std::cout << "OG-390 actor registration matches the original rows\n";
+}
+
 int main(int argc, char** argv) {
     try {
         contracts();
+        actorRegistrationOracle();
         if (argc == 3 && std::string(argv[1]) == "--assets") actualAssets(argv[2]);
         std::cout << "RetailActorScene draw-list checks passed.\n";
         return 0;

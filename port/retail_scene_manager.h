@@ -39,6 +39,7 @@
 #include <utility>
 #include <vector>
 
+class RetailActorMaterial;
 class RetailMaterialRendererRegistry;
 class RetailSceneManager;
 
@@ -112,10 +113,14 @@ struct RetailSceneUnsortedEntry {    // SUnsortedNodeEntry {node, data}
     RetailSceneRenderNode *node = nullptr;
     void *data = nullptr;
 };
+// OG-390: an entry's SMaterial is either an SMaterial image (`material`: the batch buffers') or a CMaterial's own
+// SMaterial (`actorMaterial`: CMaterial::get 0x2a2625 on an actor node's material, CColladaMeshSceneNode::
+// OnRegisterSceneNode 0x2a2b1a / CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6278). At most one is set.
 struct RetailSceneDefaultEntry {     // SDefaultNodeEntry {node, data, material}
     RetailSceneRenderNode *node = nullptr;
     void *data = nullptr;
     RetailBatchMaterial *material = nullptr;
+    const RetailActorMaterial *actorMaterial = nullptr;
 };
 struct RetailSceneTransparentEntry { // STransparentNodeEntry {node, data, distance, layer, material}
     RetailSceneRenderNode *node = nullptr;
@@ -123,6 +128,7 @@ struct RetailSceneTransparentEntry { // STransparentNodeEntry {node, data, dista
     float distance = 0;
     std::int32_t layer = 0;
     RetailBatchMaterial *material = nullptr;
+    const RetailActorMaterial *actorMaterial = nullptr; // OG-390 (see RetailSceneDefaultEntry)
 };
 
 // CCustomSceneManager::drawAll's list sort gate: the solid list (0x2d88dc..0x2d88ee, 0x2d8ae2..0x2d8b0a,
@@ -177,6 +183,12 @@ class RetailSceneManager {
     // CCustomSceneManager::registerNodeForRendering 0x2d7b99 -> CSceneManager 0x2196fd. Returns 1 when listed.
     std::uint32_t registerNodeForRendering(RetailSceneRenderNode &node, RetailBatchMaterial *material, void *data,
                                            std::int32_t pass);
+    // OG-390: the same call with a CMaterial's SMaterial (an actor node's material, CMaterial::get 0x2a2625). Pass 3
+    // reads its type word (RetailActorMaterial::type, SMaterial +4). drawAll's sorts throw when they would compare
+    // it: SMaterial::operator< over a CMaterial's SMaterial has no native word image (RetailActorMaterial keeps
+    // the decoded material, not the SMaterial words operator< reads).
+    std::uint32_t registerNodeForRendering(RetailSceneRenderNode &node, const RetailActorMaterial &material, void *data,
+                                           std::int32_t pass);
     // CCustomSceneManager::drawAll 0x2d87a9 (not compiling):
     //   no video driver: return
     //   setDepthRange(0, 0.8); Parameters "drawn" = 0; setOption(0x40, getAttributeAsBool(
@@ -224,6 +236,8 @@ class RetailSceneManager {
 
   private:
     template <class Entry> void renderList(std::vector<Entry> &list);
+    std::uint32_t registerEntry(RetailSceneRenderNode &node, RetailBatchMaterial *material,
+                                const RetailActorMaterial *actorMaterial, void *data, std::int32_t pass);
 
     const RetailMaterialRendererRegistry *renderers = nullptr;
     RetailSceneActiveCamera *active = nullptr;

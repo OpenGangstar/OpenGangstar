@@ -26,6 +26,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 namespace {
 void require(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); }
@@ -403,6 +404,35 @@ void nonTransparentParticle(ResourceFileSystem& files, const RetailMaterialRende
                 list.registrations[1].node == particle && list.surfaces[1].materialMode == CityMaterialMode::solid,
             "pass 6 puts the solid particle after the solid mesh (transparent list)");
     std::cout << "non-transparent particle material registers in the transparent list\n";
+    // OG-390 oracle row 6 (og390_actor_registration.py): CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6261 makes
+    // registerNodeForRendering(this, getMaterial(0), 0, 6) with no visibility or driver test of its own; the
+    // particle's +0x120 is the ISceneNode ctor's EAC_BOX.
+    {
+        struct Host final : RetailActorRegistrationHost {
+            const RetailMaterialRendererRegistry& registry;
+            std::vector<std::tuple<const RetailActorMaterial*, std::size_t, std::int32_t>> calls;
+            std::size_t culledCalls = 0;
+            explicit Host(const RetailMaterialRendererRegistry& r) : registry(r) {}
+            bool hasVideoDriver() override { return false; }
+            bool isCulled(RetailActorSceneNode&) override { ++culledCalls; return true; }
+            const RetailMaterialRendererRegistry& materialRenderers() override { return registry; }
+            std::uint32_t registerNodeForRendering(RetailActorSceneNode&, const RetailActorMaterial& material,
+                                                   std::size_t data, std::int32_t pass, std::uint32_t) override {
+                calls.emplace_back(&material, data, pass);
+                return 1;
+            }
+            const RetailActorDeformationPipeline& deformation(RetailActorSceneNode&) override {
+                throw std::logic_error("no particle deformation");
+            }
+        } host(registry);
+        particle->setVisible(false);
+        retailActorOnRegisterSceneNode(*particle, host);
+        particle->setVisible(true);
+        require(host.calls.size() == 1 && std::get<0>(host.calls[0]) == particle->materialOwner(0).get() &&
+                    std::get<1>(host.calls[0]) == 0 && std::get<2>(host.calls[0]) == 6 && !host.culledCalls &&
+                    particle->automaticCulling() == 1,
+                "OG-390 oracle row 6: a hidden particle node with no driver registers getMaterial(0), 0, pass 6");
+    }
     // F4: a channel-0x100 (TextureTransformTrack) animation is rejected at prepareMaterial.
     model.animationChannels.push_back(CityScene::AnimationChannel{"smoke", 0x100, 0});
     const auto error = rejects([&] { RetailActorScene textured(source, RetailActorNodeFactory::gameFactory); },

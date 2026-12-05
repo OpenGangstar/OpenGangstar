@@ -1,5 +1,6 @@
 #include "retail_scene_manager.h"
 
+#include "retail_actor_material.h"
 #include "retail_material_renderer.h"
 #include "retail_virtual_timer.h"
 #include "retail_visibility.h"
@@ -48,6 +49,18 @@ const RetailVisibilityFrustum &RetailSceneActiveCamera::viewFrustum() {
 
 std::uint32_t RetailSceneManager::registerNodeForRendering(RetailSceneRenderNode &node, RetailBatchMaterial *material,
                                                            void *data, std::int32_t renderPass) {
+    return registerEntry(node, material, nullptr, data, renderPass);
+}
+
+std::uint32_t RetailSceneManager::registerNodeForRendering(RetailSceneRenderNode &node,
+                                                           const RetailActorMaterial &material, void *data,
+                                                           std::int32_t renderPass) {
+    return registerEntry(node, nullptr, &material, data, renderPass);
+}
+
+std::uint32_t RetailSceneManager::registerEntry(RetailSceneRenderNode &node, RetailBatchMaterial *material,
+                                                const RetailActorMaterial *actorMaterial, void *data,
+                                                std::int32_t renderPass) {
     // CCustomSceneManager::registerNodeForRendering 0x2d7b99: isCompiling (+0x3ea) is the load-step-4
     // compile's (RetailBatchGrid); outside it the call is the base CSceneManager::registerNodeForRendering
     // 0x2196fd.
@@ -65,6 +78,7 @@ std::uint32_t RetailSceneManager::registerNodeForRendering(RetailSceneRenderNode
         entry.node = &node;
         entry.data = data;
         entry.material = material;
+        entry.actorMaterial = actorMaterial;
         const auto translation = node.absoluteTranslation();
         entry.distance = retailTransparentDistance(translation, cameraPosition, node.cameraOffset());
         entry.layer = node.renderingLayer();
@@ -72,7 +86,7 @@ std::uint32_t RetailSceneManager::registerNodeForRendering(RetailSceneRenderNode
         transparentIsSorted = false;
     };
     const auto solid = [&] { // SDefaultNodeEntry push_back +0x1b0
-        solids.push_back({&node, data, material});
+        solids.push_back({&node, data, material, actorMaterial});
         solidIsSorted = false;
     };
     switch (renderPass) { // 0x219714 cmp r2, #6; bhi: any other pass is rejected
@@ -92,7 +106,7 @@ std::uint32_t RetailSceneManager::registerNodeForRendering(RetailSceneRenderNode
     case 3: { // 0x2197d0 ESNRP_AUTOMATIC
         if (isCulled(node))
             return reject();
-        if (!material) { // 0x21987e
+        if (!material && !actorMaterial) { // 0x21987e
             solid();
             return accept();
         }
@@ -100,7 +114,8 @@ std::uint32_t RetailSceneManager::registerNodeForRendering(RetailSceneRenderNode
             throw std::logic_error("CSceneManager::registerNodeForRendering 0x2196fd pass 3 (0x2197e4): the video "
                                    "driver's getMaterialRenderer (vt+0x154) has no registry bound to this scene "
                                    "manager.");
-        const auto *renderer = renderers->getMaterialRenderer(material->type);
+        // The SMaterial +4 type word (OG-390: an actor material's is RetailActorMaterial::type).
+        const auto *renderer = renderers->getMaterialRenderer(material ? material->type : actorMaterial->type());
         if (renderer && renderer->record().transparent) // renderer vt+0xc isTransparent
             transparent();
         else
@@ -160,8 +175,12 @@ void RetailSceneManager::drawAll(RetailSceneDrawAllHost &host) {
         // irr::core::heapsort<SDefaultNodeEntry> 0x29f32d with SDefaultNodeEntry::operator< 0x29f205:
         // unequal materials by SMaterial::operator<, else getRenderVertexCount (vt+0x20) of a then b.
         retailIrrHeapsort(solids, [](const RetailSceneDefaultEntry &a, const RetailSceneDefaultEntry &b) {
-            if (!a.material || !b.material)
+            if ((!a.material && !a.actorMaterial) || (!b.material && !b.actorMaterial))
                 return false;
+            if (a.actorMaterial || b.actorMaterial) // OG-390
+                throw std::logic_error("SDefaultNodeEntry::operator< 0x29f205 (CCustomSceneManager::drawAll 0x2d88ee "
+                                       "solid sort): SMaterial::operator< on a CMaterial's SMaterial (CMaterial::get "
+                                       "0x2a2625, an actor node's material) has no native SMaterial word image.");
             if (retailBatchMaterialNotEqual(*b.material, *a.material))
                 return retailBatchMaterialLess(*a.material, *b.material);
             const std::int32_t left = a.node->renderVertexCount(a.data);
@@ -188,6 +207,14 @@ void RetailSceneManager::drawAll(RetailSceneDrawAllHost &host) {
     retailDrawAllSortGate(host.windowWidth(), transparentIsSorted, transparents.size(), [this] {
         // irr::core::heapsort<STransparentNodeEntry> 0x29f149 with operator< 0x29f005 (retailHeapsort).
         retailSortTransparentList(transparents, [](const RetailSceneTransparentEntry &e, std::size_t) {
+            // OG-390: operator< 0x29f005 compares the SMaterials of entries at an equal distance and layer; an actor
+            // node's CMaterial SMaterial has no native word image, so a sort over one stops here.
+            if (e.actorMaterial)
+                throw std::logic_error("irr::core::heapsort<STransparentNodeEntry> 0x29f149 (CCustomSceneManager::"
+                                       "drawAll 0x2d8a0c transparent sort) over an entry whose SMaterial is a "
+                                       "CMaterial's (CMaterial::get 0x2a2625, an actor node's material): "
+                                       "STransparentNodeEntry::operator< 0x29f005's SMaterial::operator< has no "
+                                       "native SMaterial word image for it.");
             return RetailTransparentEntry{0, e.distance, e.layer, e.material};
         });
     });

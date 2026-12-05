@@ -37,9 +37,12 @@
 //   CCustomSceneManager::drawAll 0x2d87a9: the solid list, then the transparent list, sorted only
 //     when sWindowWidth > 800 (vulkan.cpp flushTransparent, BATCH_GRID.md "drawAll list sorts").
 //
-// Not applied here (the caller owns them, explicitly): CRootSceneNode::OnRegisterSceneNode
-// 0x29c495's camera box test and CSceneManager::isCulled per mesh node. The list is the
-// registration as if both passed; vulkan.cpp's existing city path also draws actors unculled.
+// OG-390: registration is retailActorOnRegisterSceneNode (below) onto this call's own RetailSceneManager, built over
+// `registry` with no active camera, so its isCulled is false (getActiveCamera vt+0xac NULL) and every root has
+// +0x1d8 == 1;
+// the render phase walks that manager's solid list, then its transparent list (drawAll's order) and runs each
+// entry's render(data). The list is the registration with nothing culled; vulkan.cpp's existing city path also
+// draws actors unculled. The session's drawAll registers the same nodes through the same function (SCENE_MANAGER.md).
 // The port collects the scene's nodes on every call, which equals the original snapshot when
 // the manager recollected since the scene's last structural change. The original keeps its
 // snapshot until +0x3d4 is set again, so a node added after the last collectAllNodes does not
@@ -59,6 +62,7 @@
 
 #include "city_view.h"
 #include "retail_material_renderer.h"
+#include "retail_scene_manager.h"
 
 #include <array>
 #include <cstddef>
@@ -67,9 +71,81 @@
 #include <optional>
 #include <vector>
 
+class RetailActorMaterial;
 class RetailActorScene;
 class RetailActorSceneNode;
 class RetailActorDeformationPipeline;
+
+// OG-390: the ONE owner of an actor node's own OnRegisterSceneNode (vt+0x10), for both the session's scene manager
+// (CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over GS3DStuff's renderable list, world_host_boundary.cpp) and
+// the switch-off draw list below (its own RetailSceneManager: the registrations land in a scene manager's lists in
+// both, not in private lists). Per class (the vtable's vt+0x10):
+//   mesh / skin ('daem', 'emty' over a mesh, 'daes'; collada::CSkinnedMeshSceneNode, CModularSkinnedMeshSceneNode
+//     and CustomSkinnedMeshSceneNode do not override it): CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09:
+//       IsVisible (+0x12c) clear or no mesh (+0x14c): return (0x2a2a26, 0x2a2a30), no ISceneNode call
+//       +0x155 set: onMaterialChanged (vt+0xf4, 0x2a2dd9) refills the +0x174 pass bytes, +0x155 = 0 (0x2a2b68..0x2a2b72)
+//       SceneManager (+0x118) getVideoDriver (vt+0x1c) NULL: return (0x2a2a4c)
+//       SceneManager isCulled(this) (vt+0x174, 0x2a2a5a) true: buffers 1 .. count-1 (from 1, not 0: 0x2a2a6e) get
+//         byte9 = 0; ISceneNode::OnRegisterSceneNode 0x272871; return
+//       otherwise +0x120 is saved and set to isCulled's 0 (0x2a2aa0..0x2a2aa6) for the registrations, then per buffer
+//         i (getMeshBuffer, node vt+0x118; NULL skipped): byte9 = 1; the material (ReadOnlyMaterials +0x154 is the
+//         ctor's 0 (0x2a2c30): CMaterial::get(+0x160[i]) 0x2a2b1a); the mesh's onPrepareBufferForRendering(0,
+//         driver, i) (vt+0x2c, 0x2a2ad6: a plain IColladaMesh returns 16, 0x2b2e11; a skin's is the deformation
+//         pipeline's step 0); 4 or 16: registerNodeForRendering(this, material, i + 1, +0x174[i] ? 6 : 4)
+//         (SceneManager vt+0xbc, 0x2a2b48); 5: mesh vt+0xc (0x2a2b7c, unported: throws); then +0x120 restored
+//         (0x2a2b5a) and ISceneNode::OnRegisterSceneNode 0x272871.
+//   particle ('daep'): collada::CParticleSystemSceneNode::OnRegisterSceneNode 0x2a6261:
+//     registerNodeForRendering(this, getMaterial(0) (vt+0x94), 0, ESNRP_TRANSPARENT) with no visibility, driver or
+//     cull test of its own (the pass-6 case's isCulled is the manager's).
+//   root ('daer', also CustomBillboardSceneNode): CRootSceneNode::OnRegisterSceneNode 0x29c495: +0x1d8 is 1 from the
+//     ctor (0x29d1ba; the billboard ctor 0x2f7af2), so ISceneNode::OnRegisterSceneNode 0x272871 alone (the +0x1d8 == 0
+//     branch's box test and OnAnimate(+0x1dc) never run). It does NOT recurse into children.
+//   container 'daen' (collada::CSceneNode vtable 0x4a06a8), force 'daef' and a mesh-less 'emty' (CEmptySceneNode):
+//     ISceneNode::OnRegisterSceneNode 0x272871 (`bx lr`).
+//   light 'lght': CLightSceneNode::OnRegisterSceneNode 0x259335 throws (doLightRecalc 0x259150, ESNRP_LIGHT).
+class RetailActorRegistrationHost {
+  public:
+    virtual ~RetailActorRegistrationHost() = default;
+    virtual bool hasVideoDriver() = 0;                // SceneManager (+0x118) vt+0x1c getVideoDriver() != NULL
+    virtual bool isCulled(RetailActorSceneNode &) = 0; // SceneManager vt+0x174 CSceneManager::isCulled 0x219d2d
+    // The driver's getMaterialRenderer (vt+0x154), read by onMaterialChanged 0x2a2dd9 while +0x155 is set.
+    virtual const RetailMaterialRendererRegistry &materialRenderers() = 0;
+    // SceneManager vt+0xbc registerNodeForRendering(this, material, (void*)data, pass): material is CMaterial::get's
+    // SMaterial (the node's material), data i + 1 (mesh buffer i) or 0 (particle). `prepared` is native only: the
+    // step-0 onPrepareBufferForRendering result that led to the call (0 for a particle node).
+    virtual std::uint32_t registerNodeForRendering(RetailActorSceneNode &, const RetailActorMaterial &material,
+                                                   std::size_t data, std::int32_t pass, std::uint32_t prepared) = 0;
+    // The skin mesh's vt+0x2c onPrepareBufferForRendering owner: the node's scene's deformation composition.
+    virtual const RetailActorDeformationPipeline &deformation(RetailActorSceneNode &) = 0;
+};
+void retailActorOnRegisterSceneNode(RetailActorSceneNode &, RetailActorRegistrationHost &);
+
+// OG-390: the ISceneNode calls the scene manager makes on a registered actor node (RetailSceneManager's entries point
+// at it). render(data) belongs to a bound Renderer (the switch-off draw list); without one it throws: the session's
+// drawAll has no actor draw records (CColladaMeshSceneNode::render 0x2a2f5d, irr::collada::CSkinnedMeshSceneNode::
+// render 0x2b26c9, collada::CParticleSystemSceneNode::render 0x2ab179 have no video-driver owner there).
+class RetailActorSceneRenderNode final : public RetailSceneRenderNode {
+  public:
+    class Renderer {
+      public:
+        virtual ~Renderer() = default;
+        virtual void render(RetailActorSceneNode &, void *data) = 0;
+    };
+    explicit RetailActorSceneRenderNode(RetailActorSceneNode &node, Renderer *renderer = nullptr)
+        : actor(&node), drawer(renderer) {}
+    RetailActorSceneNode &node() const { return *actor; }
+    std::int32_t automaticCulling() override;          // getAutomaticCulling 0x272a39 (+0x120)
+    RetailBatchVector absoluteTranslation() override;  // AbsoluteTransformation words 12..14
+    float cameraOffset() override { return 0.f; }      // +0x140: the ISceneNode ctor's 0.0 (0x27436c; nothing sets it)
+    std::int32_t renderingLayer() override;            // getRenderingLayer (+0x144)
+    void render(void *data) override;
+    std::int32_t renderVertexCount(void *data) override; // CColladaMeshSceneNode::getRenderVertexCount 0x2a26cd
+    RetailBatchBox transformedBoundingBox() override;  // vt+0x34 (RetailActorSceneNode::transformedBoundingBox)
+
+  private:
+    RetailActorSceneNode *actor;
+    Renderer *drawer;
+};
 
 struct RetailActorDrawList {
     std::vector<CityVertex> vertices;

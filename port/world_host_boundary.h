@@ -460,7 +460,9 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // (the batch grid, then each renderable entry's vt+0x10), in call order: the registering node, its identity (the
     // renderable entry's K23 identity; 0 for the grid and the bullet manager), pass, data, the SMaterial (a copy;
     // unset for NULL) and the result (1 listed, 0 rejected).
-    enum class RenderNode : std::uint8_t { batchGrid, bulletManager, skyBox };
+    // OG-390: an actor node's registrations (RenderNode::actor) name the registering actor node and its CMaterial's
+    // SMaterial (CMaterial::get 0x2a2625: the node's material) instead of a copied SMaterial image.
+    enum class RenderNode : std::uint8_t { batchGrid, bulletManager, skyBox, actor };
     struct Registration {
         RenderNode node = RenderNode::batchGrid;
         std::uint32_t identity = 0;
@@ -468,11 +470,22 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
         std::uintptr_t data = 0;
         std::optional<RetailBatchMaterial> material;
         std::uint32_t accepted = 0;
+        const RetailActorSceneNode *actor = nullptr;            // RenderNode::actor
+        const RetailActorMaterial *actorMaterial = nullptr;     // RenderNode::actor
     };
     // The last registerSceneNodes' registrations (cleared when it starts).
     const std::vector<Registration> &registrations() const { return registered; }
     // OG-387: the step-7 CustomSkyBoxSceneNode as the scene manager's ESNRP_SKY_BOX node (render 0x2f9591).
     RetailSceneRenderNode &skyBoxRenderNode();
+    // OG-390: an actor node as the session's scene manager's node (its entries point here; created at the node's
+    // registration and kept while a scene manager list names it: registerSceneNodes drops the others first). NULL
+    // when it has none.
+    RetailSceneRenderNode *actorRenderNode(const RetailActorSceneNode &) const;
+    // OG-390: the +0x3ac part of CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 (0x2d7a6e..0x2d7a94): each entry's
+    // vt+0x10 in order, the trailing city->lightCount() entries as the step-4 lights. registerSceneNodes runs it over
+    // the lent renderable list (renderableNodes); a rig lends its own list here (the identities must be the visibility
+    // host's). Registrations are recorded only inside registerSceneNodes.
+    void registerRenderables(const std::vector<RetailVisibilityEntry> &list);
 
     // ---- state views (OG-151's renderer)
     struct SkyBoxNode {
@@ -583,4 +596,15 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     bool registering = false;       // inside registerSceneNodes (the registrations it records)
     std::vector<Registration> registered;
     std::unique_ptr<SkyBoxRenderNode> skyRender;
+    // ---- OG-390
+    struct ActorRegistrationHost;
+    // An actor node's vt+0x10 through retailActorOnRegisterSceneNode (the one actor registration owner), onto the
+    // session's scene manager; `identity` is its renderable entry's (0 for a collectAllNodes snapshot entry).
+    void actorOnRegisterSceneNode(RetailActorSceneNode &node, std::uint32_t identity);
+    RetailSceneRenderNode &actorRender(RetailActorSceneNode &node);
+    // The actor nodes' RetailSceneRenderNodes: the scene manager's entries point at them, so each lives while a list
+    // names it (a stopped drawAll keeps its entries until one completes, SCENE_MANAGER.md "Stale entries").
+    // pruneActorRenders (OG-390 review) drops the unlisted ones before each registerSceneNodes walk.
+    void pruneActorRenders();
+    std::map<const RetailActorSceneNode *, std::unique_ptr<RetailSceneRenderNode>> actorRenders;
 };
