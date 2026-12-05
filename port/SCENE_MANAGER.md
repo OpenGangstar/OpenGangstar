@@ -169,17 +169,45 @@ decoded: 0x2dfbd6, 0x2dfc06, 0x2dfc36, 0x2dfc6e, 0x2dfce2, 0x2dfe70, 0x2dff04, 0
 
 | Step | Node | Added at | OnAnimate (vt+0x14) | collectAllNodes | OnRegisterSceneNode (vt+0x10) |
 | --- | --- | --- | --- | --- | --- |
-| 3 | city node, CEmptySceneNode (vtable 0x48aa80) | first loadCityVisual: loadCityPart's addEmptySceneNode(NULL, -1) 0x2df2c8 (`addCityNode`) | ISceneNode 0x273335 over the city parts: **throws** (no live city nodes) | 'emty' not listed; its entry stands for the parts' entries | **throws** |
-| 4 | each city light, collada::CLightSceneNode (0x49c0b0) | root addChild 0x2dfd50, getSceneNodesFromType order (`buildCityRoot`) | ISceneNode 0x273335: **throws** | 'lght' listed; a light with children (the reparent keeps them) stands for their entries too | CLightSceneNode 0x259335: **throws** |
-| 5 | CameraManager camera, CCameraSceneNode (0x489040) | first CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root) (`addCameraNode`) | ISceneNode 0x273335: **throws** | 'cam_' listed; its child (the sun glow, step 8) throws | 0x256fbd: **throws** |
-| 7 | CustomSkyBoxSceneNode (0x4aa988) | root addChild 0x2e0034 (`attachSkyBox`) | ISceneNode 0x273335: **throws** | 'sky_' listed | 0x2f8495: **throws** |
-| 8 | sun glow CBillboardSceneNode (0x486fd0) | addBillboardSceneNode(NULL) 0x2e00a8; removed by the camera's addChild 0x2e019e | ISceneNode 0x273335: **throws** | 'bill' listed | 0x2521f1: **throws** |
+| 3 | city node, CEmptySceneNode (vtable 0x48aa80) | first loadCityVisual whose constructScene is not NULL: loadCityPart's addEmptySceneNode(NULL, -1) 0x2df2c8 (`addCityNode`) | ISceneNode 0x273335 over the live city subtree (`RetailCityScene::animateCity`, below) | 'emty' not listed; its entry stands for the subtree's entries | **throws** |
+| 4 | each city light, collada::CLightSceneNode (0x49c0b0) | root addChild 0x2dfd50, getSceneNodesFromType order (`buildCityRoot`) | ISceneNode 0x273335 (`animateLight`) | 'lght' listed; its listable descendants too | CLightSceneNode 0x259335: **throws** |
+| 4 | each billboard root (CustomBillboardSceneNode, or a DefaultFactory collada::CSceneNode) | OctTreeAABB::BuildRootNodes 0x2dbbc9: setVisible(false) 0x2dbd64, root addChild 0x2dbda8, CleanParents(old parent) 0x2dbdb0, in its preorder, after the lights (`buildCityRoot`) | CustomBillboardSceneNode::OnAnimate 0x2f800d (`animateBillboardRoot`: RetailCustomBillboard, then CRootSceneNode::OnAnimate 0x29c541 over its subtree; visibility from updateVisibility's K23 host) | listed with its listable descendants | **throws** |
+| 5 | CameraManager camera, CCameraSceneNode (0x489040) | first CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root) (`addCameraNode`) | ISceneNode 0x273335: stores +0x24 (`cameraAbsolute`), then its children: the sky-box sun (hidden) and the sun glow (stores its +0x24) | 'cam_' listed; its child (the sun glow, step 8) throws | 0x256fbd: **throws** |
+| 7 | CustomSkyBoxSceneNode (0x4aa988) | root addChild 0x2e0034 (`attachSkyBox`) | ISceneNode 0x273335: stores +0x24 | 'sky_' listed | 0x2f8495: **throws** |
+| 8 | sun glow CBillboardSceneNode (0x486fd0) | addBillboardSceneNode(NULL) 0x2e00a8; removed by the camera's addChild 0x2e019e | ISceneNode 0x273335: **throws** while a root child (no walk reaches it there) | 'bill' listed | 0x2521f1: **throws** |
 | 12 | BulletTraceManager (0x4a9d48) | root addChild 0x2e03a0, after its ctor's 8 impact scenes (actor scenes) | 0x2f064d (ported) | 'unkn' listed | 0x2f035d (ported) |
-| 12 | Trail mesh, CMeshSceneNode (0x48b4c0) | Trail::CreateMeshSceneNode 0x348cfd | ISceneNode 0x273335: returns while hidden (0x273340); visible: **throws** | 'mesh' listed | 0x259c31: returns while hidden; visible: **throws** |
+| 12 | Trail mesh, CMeshSceneNode (0x48b4c0) | Trail::CreateMeshSceneNode 0x348cfd | ISceneNode 0x273335: returns while hidden (0x273340); visible: stores +0x24 | 'mesh' listed | 0x259c31: returns while hidden; visible: **throws** |
 
 Steps 0, 1, 2, 6, 9, 10, 11 and 13 add no root child outside the actor scenes (step 6's heightmap scene is not
-attached; step 9's Player and step 2's pools are actor scenes). OctTreeAABB::BuildRootNodes 0x2dbbc9 (step 4) hides
-the billboard roots (setVisible(false)) but makes no addChild call.
+attached; step 9's Player and step 2's pools are actor scenes). OG-373 correction: OctTreeAABB::BuildRootNodes
+0x2dbbc9 (step 4) does reparent the billboard roots: after setVisible(false) (0x2dbd64) it reads getParent, the
+manager's getRootSceneNode (vt+0x94), calls the root's addChild (0x2dbda8) and CleanParents(old parent) (0x2dbdb0).
+Its mesh / skin / LOD branch hides the root (0x2dbca0) and sets option 1 to `getAnimators().size == 0` (0x2dbcd8)
+before descending. (The OG-366 review's "no addChild" reading was wrong; VISIBILITY.md was right.)
+
+### The city subtree (OG-373)
+
+`RetailCityScene` (retail_visibility.h) keeps the OG-279b reconstruction live from step 3: `loadPart` is
+loadCityPart 0x2df1f5 per part (constructScene, AddXRef, the city node on the first constructed part,
+city->addChild(part) 0x2df2a0); `buildWorld` is step 4 (the lights' reparent and setRelativeTransformation, the
+BuildRootNodes walk and effects, SetVisibility 0x2dc038); `detachCompiled` is compileBatch's CleanParents 0x2d7efd of
+every registered node (the climb continues to the root: an emptied city node would leave the root,
+`releaseCompiledCity`; in the retail city it keeps children). Each node keeps only definitely-known state
+(stored +0x24, dirty bits, 0x40, option word, visibility); an unknown value stays unknown. The node classes and
+their OnAnimate:
+
+| Class (getType) | OnAnimate |
+| --- | --- |
+| CEmptySceneNode 'emty' (the city node), collada::CSceneNode 'daen', CLightSceneNode 'lght' | ISceneNode 0x273335 |
+| collada::CRootSceneNode (part / xref roots) | 0x29c541: +0x1d8 is 1 (ctor 0x29d1ba), so the +0x64 ISceneNode's OnAnimate; then +0x1dc = time |
+| CColladaMeshSceneNode 'daem' (and the database-path 'emty' meshes) | 0x2a2749: hidden returns; else base, then the mesh's vt+0x28 (IColladaMesh::onAnimate 0x2b2e0d, `bx lr`) |
+| LODSceneNode | 0x2d29a9: +0x160 = ui2f(time) only (no LOD node stays in the retail city: AddXRef drops them) |
+| CustomBillboardSceneNode | 0x2f800d: hidden stores +0x208 = time (every one below the city: the ctor hides it); visible only as a step-4 root child |
+| CSkinnedMeshSceneNode | 0x2b25cd: **throws** (no skinned city mesh is reconstructed) |
+
+No city node has an animator: constructScene(bool) 0x297d8d adds constructAnimator's only for a database with an
+SAnimation or a frame-list image, and the city reader rejects both. og373_city_walk.py (port/build/reviews/OG-373)
+runs 0x273335, 0x273141, 0x29c541, 0x2d29a9, 0x2a2749, 0x2f800d (hidden) and 0x2d7efd unmodified under unicorn.
 
 The actor scenes are not a segment of their own: each is appended at its own addChild, so actor scenes and the
 children above interleave in call order, and an actor spawned after the load follows the trail meshes. In the retail
@@ -189,14 +217,13 @@ later actor scenes and children (tests/world_session.cpp prints this as "OG-366 
 
 `RetailWorldSessionBoundary::animateSceneRoot` is `RetailActorGraph::animateRoot`: the root's OnAnimate visits every
 child in list order, each child's own OnAnimate. The first child whose OnAnimate is not ported throws a
-`std::logic_error` naming it; the children before it have run. The city node is the first non-actor root child (step
-3), so from step 3 every walk stops at it, after any actor scene added before it (none in the retail session): its subtree is the city parts' scenes
-(constructScene 0x297ddc calls constructScene(true), so part roots carry their animators), with
-CColladaMeshSceneNode::OnAnimate 0x2a2749, LODSceneNode::OnAnimate 0x2d29a9 and CustomBillboardSceneNode::OnAnimate
-0x2f800d below it, and the session keeps the city as RetailVisibilityWorld's decoded graph, not live scene nodes.
+`std::logic_error` naming it; the children before it have run. OG-373: every root child the retail load adds is
+ported, so the walk completes on every load update and after the switch to GS3DStuff. A visible
+CustomBillboardSceneNode before load step 5 would construct the CameraManager inside the walk: that path **throws**
+(updateVisibility shows none before then in the retail load).
 
 Load step 4 runs CSceneManager::collectAllNodes() 0x2dfdf4 over the list (`buildCityRoot`: the lights first, then
-setBatchRoot 0x2dfde4, then the collect). The game's manager never collects again (its update 0x2d7179 and
+OG-373: BuildRootNodes' billboard roots, then setBatchRoot 0x2dfde4, then the collect). The game's manager never collects again (its update 0x2d7179 and
 OnRegisterSceneNode 0x2d7a59 do not call it), so the +0x3ac list is that snapshot. `registerSceneNodes` (drawAll's
 vt+0x188) runs CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over it: the batch root (set at step 4) **throws**
 (CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 is not composed onto the session's manager), then each listed
@@ -208,8 +235,9 @@ listed above unmodified under unicorn, over the real statics. gettimeofday and t
 `tests/retail_scene_manager.cpp` replays its 42 rows: the sentinel and additive paths, dontAnimate, a negative and a
 NaN time, the 2^24 + 1 ui2f rounding, saturation, speeds 2.5 and -3, nested stop / start, the counter-1 stop,
 LastVirtualTime and real-clock wraps. `tests/world_session.cpp` drives the production `updateScene` over the
-retail load: 3 complete updates (steps 0 to 2), then the strict stop at the city node's OnAnimate at step 3. It also
-checks the boundary's root children after step 7 (city node, the step-4 lights, the camera, the sky box).
+retail load: OG-373: every update's root walk completes (34 updates to the GS3DStuff switch, then one after the first
+GS3DStuff::update with updateVisibility's shown billboard roots). It also checks the boundary's root children after
+step 7 (city node, the step-4 lights, the 801 billboard roots, the camera, the sky box).
 `og366_root_children.py` (port/build/reviews/OG-366) runs the original addChild / removeChild / remove /
 OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode over hand-built nodes;
 `tests/retail_actor_graph.cpp` (`rootChildren`) checks the same order rules on the native list.
@@ -219,10 +247,12 @@ OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode ove
 On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358, above) before the drawAll test and
 the StateMachine draw (OG-284b). drawAll (when Application +0x68 is set) still throws. Blockers:
 * The switch-on smoke stops at `_Draw` update 1 at ScriptManager::draw 0x33fe71 (STATE_MACHINE.md). Behind it,
-  the update's root walk stops from load step 3 on, at the city node's OnAnimate (above).
+  the update's root walk completes (OG-373, above).
 * CCustomSceneManager::OnRegisterSceneNode walks the step-4 collectAllNodes snapshot of the one list; it stops at the
   batch root (CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1) and at actor or city entries (above).
-* The camera's OnRegisterSceneNode 0x256fbd (above).
+* The camera's OnRegisterSceneNode 0x256fbd (above). drawAll throws at setDepthRange 0x2c50d9 before it, so the
+  camera's registration is never reached: OG-369 (store the SViewFrustum there for viewFrustum / visibilityBox)
+  stays open until drawAll gets that far.
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
   no consumer there.
 

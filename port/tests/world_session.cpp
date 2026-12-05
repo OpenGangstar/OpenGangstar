@@ -1754,7 +1754,7 @@ void retail(const std::filesystem::path &directory) {
             session->virtualTimer().tick(); // OG-358: appRun's os::Timer::tick before Application::Update
             const bool now = session->update(33.0);
             // OG-358: Application::_Draw's CCustomSceneManager::update(-123456.0f, false) on the session's scene
-            // manager until its root walk stops (the city node, GS3DStuff::loadCityPart).
+            // manager until its root walk stops (OG-373: it no longer stops during the load).
             if (sceneStop.empty() && !now) {
                 try {
                     session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
@@ -1787,14 +1787,38 @@ void retail(const std::filesystem::path &directory) {
     // (lastTime) to that update: one 33 ms frame per update in between, whatever the load's wall-clock time.
     std::cout << "first GS3DStuff::update elapsed: " << firstElapsed << " ms\n";
     // OG-358: the scene update composes on the session (virtual time from the stepped device clock, the root walk over
-    // RetailActorGraph) until the city node exists, then stops strictly.
+    // RetailActorGraph). OG-373: the root walk passes every root child the load adds (the city node's subtree, the
+    // step-4 lights and billboard roots, the camera and its glow, the sky box, the trail meshes, the impacts and the
+    // bullet manager), so no update stops during the load.
     std::cout << "scene manager updates: " << sceneUpdates << ", stop at step " << sceneStopStep << ": " << sceneStop
               << '\n';
-    require(sceneUpdates >= 1 && sceneStopStep == 3 &&
-                sceneStop.find("GS3DStuff::loadCityPart 0x2df1f5") != std::string::npos &&
-                session->boundary().sceneManager().time() == sceneStopTime &&
+    require(sceneStop.empty() && sceneStopStep == -1 && sceneStopTime < 0.0f && sceneUpdates == updates - 1 &&
+                session->boundary().sceneManager().time() ==
+                    static_cast<float>(session->virtualTimer().getTime()) &&
                 session->virtualTimer().tickCount() == firstSessionTicks + 1 + static_cast<std::uint32_t>(updates),
-            "OG-358: CCustomSceneManager::update runs until GS3DStuff::loadCityPart's city node: " + sceneStop);
+            "OG-373: CCustomSceneManager::update's root walk completes on every load update: " + sceneStop);
+    {
+        // OG-373: one more Application::_Draw scene update after the first GS3DStuff::update (updateVisibility shows
+        // the billboard roots in the camera's box): the walk passes the shown CustomBillboardSceneNodes too.
+        const auto *scene = session->cityScene();
+        require(scene && scene->billboardRootCount() == 801 && scene->lightCount() == 2,
+                "OG-373: load step 4 moved both city lights and the 801 billboard roots to the root");
+        session->boundary().updateScene(-123456.0f, false, session->virtualTimer());
+        std::size_t animated = 0;
+        for (std::size_t i = 0; i < scene->billboardRootCount(); ++i) {
+            const auto node = scene->exportedNode(scene->billboardRootNode(i));
+            animated += node.rootTime.has_value(); // only a shown CustomBillboardSceneNode runs CRootSceneNode::OnAnimate
+        }
+        const auto &camera = session->boundary().cameraAbsolute();
+        std::cout << "OG-373 root walk after GS3DStuff::update: city node "
+                  << (scene->cityNode().attached ? "attached" : "removed by compileBatch") << ", billboard roots animated "
+                  << animated << "/" << scene->billboardRootCount() << '\n';
+        require(camera && (*camera)[12] == app->camera.node.position[0] && (*camera)[13] == app->camera.node.position[1] &&
+                    (*camera)[14] == app->camera.node.position[2] && session->boundary().sunGlowNode().absolute &&
+                    session->boundary().skyBoxNode()->absolute && animated > 0,
+                "OG-373: the camera's +0x24 follows its position; the glow and sky box store theirs; the billboard "
+                "roots updateVisibility shows run CustomBillboardSceneNode::OnAnimate");
+    }
     require(step1Frame >= 0 && firstElapsedFrames > 0 && firstElapsed == 33 * firstElapsedFrames,
             "OG-335: the first GS3DStuff::update's elapsed time comes from the stepped device clock");
     if (!log.entries.empty()) {
@@ -2024,26 +2048,34 @@ void retail(const std::filesystem::path &directory) {
                     std::abs(sun->translation[1] + 88895.8f) < 0.05f && std::abs(sun->translation[2] - 7196.5f) < 0.05f,
                 "K02 step 7: the sky box over getTexture(./backgroundTex.tga) and the city's sun_dummy-node");
         // OG-366: the boundary's root children in the root's one Children list: step 3's city node, step 4's lights
-        // (getSceneNodesFromType order), step 5's camera, then step 7's sky box.
+        // (getSceneNodesFromType order), OG-373: step 4's billboard roots (BuildRootNodes 0x2dbda8, its preorder),
+        // step 5's camera, then step 7's sky box.
         const auto children = boundary.rootChildren();
         const auto lights = session->visibilityWorld()->lights.size();
+        const auto billboards = session->cityScene()->billboardRootCount();
+        const auto city = lights + billboards; // the step-4 root children after the city node
         // (GSLoading may have run later steps already: the step-12 children follow.)
-        bool ordered = children.size() >= lights + 3 && children.front().first == RetailSessionRootChild::cityNode &&
-                       children[lights + 1].first == RetailSessionRootChild::camera &&
-                       children[lights + 2].first == RetailSessionRootChild::skyBox &&
+        bool ordered = billboards == session->visibilityWorld()->roots.billboardNodes.size() &&
+                       children.size() >= city + 3 && children.front().first == RetailSessionRootChild::cityNode &&
+                       children[city + 1].first == RetailSessionRootChild::camera &&
+                       children[city + 2].first == RetailSessionRootChild::skyBox &&
                        std::count_if(children.begin(), children.end(), [](const auto &c) {
                            return c.first == RetailSessionRootChild::skyBox;
                        }) == 1;
         for (std::size_t i = 0; ordered && i < lights; ++i)
             ordered = children[i + 1].first == RetailSessionRootChild::cityLight && children[i + 1].second == i;
+        for (std::size_t i = 0; ordered && i < billboards; ++i)
+            ordered = children[lights + 1 + i].first == RetailSessionRootChild::cityBillboard &&
+                      children[lights + 1 + i].second == i;
         std::cout << "OG-366 boundary root children:";
         for (const auto &c : children)
             std::cout << ' ' << static_cast<int>(c.first) << ':' << c.second;
-        std::cout << " (" << lights << " city lights); root Children list " << session->graph().root().children().size()
-                  << ", collectAllNodes (step 4) " << session->graph().collectedNodes().size() << " listed\n";
+        std::cout << " (" << lights << " city lights, " << billboards << " billboard roots); root Children list "
+                  << session->graph().root().children().size() << ", collectAllNodes (step 4) " << session->graph().collectedNodes().size() << " listed\n";
         // OG-366 review: the actor scenes are not a segment of their own. Step 5's SpawnPoint::CreateAllSpawnInstances
-        // 0x2dfee2 runs before CameraManager::getInstance 0x2dfee6, so its actor scenes sit between the last city light
-        // and the camera in the one list (A = actor scenes, R = a boundary root child).
+        // 0x2dfee2 runs before CameraManager::getInstance 0x2dfee6, so its actor scenes sit between the last step-4
+        // root child (OG-373: the last billboard root) and the camera in the one list (A = actor scenes, R = a
+        // boundary root child).
         // Every non-actor root child here is the boundary's, so the k-th one is children[k].
         std::size_t rootChild = 0, run = 0, actorsBetweenLightsAndCamera = 0;
         std::cout << "OG-366 root Children shape:";
@@ -2054,7 +2086,7 @@ void retail(const std::filesystem::path &directory) {
             }
             if (run)
                 std::cout << " A" << run;
-            if (rootChild == lights + 1 && rootChild < children.size() &&
+            if (rootChild == city + 1 && rootChild < children.size() &&
                 children[rootChild].first == RetailSessionRootChild::camera)
                 actorsBetweenLightsAndCamera = run; // the run right after the last light, before the camera
             run = 0;
@@ -2066,13 +2098,13 @@ void retail(const std::filesystem::path &directory) {
         std::cout << '\n';
         ordered = ordered && rootChild == children.size() && actorsBetweenLightsAndCamera > 0;
         // OG-366 review: load step 4's collectAllNodes 0x2dfdf4 snapshot (never recollected): the city node's entry,
-        // then the lights.
+        // then the lights, then (OG-373) the billboard roots.
         const auto &snapshot = session->graph().collectedNodes();
-        ordered = ordered && snapshot.size() == lights + 1 &&
+        ordered = ordered && snapshot.size() == city + 1 &&
                   snapshot[0] == session->graph().root().children().front() && snapshot[0]->rootChild();
         require(boundary.skyBoxNode()->relative == retailSkyBoxRelative() && ordered,
                 "K02 step 7: root addChild, setRotation(quaternion::set(-pi/2, 0, 0)); OG-366: after the city node, "
-                "the lights and the camera in the root's Children list");
+                "the lights, the billboard roots and the camera in the root's Children list");
     }
     // Step 8.
     require(once(8, "createSunGlow (step 8)", [&] { session->host().createSunGlow("./add-glow.tga"); }) &&

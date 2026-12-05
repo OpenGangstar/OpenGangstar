@@ -9830,7 +9830,7 @@
     {
       "id": "OG-373",
       "title": "Port city subtree scene node kinds (CEmptySceneNode children, light OnAnimate/OnRegister, camera node OnAnimate/OnRegister incl. frustum recalc, sky box, sun glow) so the root walk passes GS3DStuff::load step 3",
-      "status": "IMPLEMENTED",
+      "status": "DONE",
       "notes": "From OG-366. After OG-366 lands. Pairs with OG-369 (stored frustum at camera OnRegisterSceneNode). Worker done: RetailCityScene live city graph; OnAnimate ported for ISceneNode/CRootSceneNode/CColladaMeshSceneNode/LODSceneNode/CustomBillboardSceneNode; billboard roots reparented to root at BuildRootNodes 0x2dbda8; root walk completes; draw stop now drawAll (OG-343) at update 31. OnRegisterSceneNode all strict."
     },
     {
@@ -9842,20 +9842,26 @@
     {
       "id": "OG-375",
       "title": "Explain the Character spawned by retail_world_session_assets row 16 (SpawnPoint pool reuse); OG-339 review changed expectation 1/0 -> 1/1 without finding which landing adds it",
-      "status": "AVAILABLE",
+      "status": "IN_REVIEW",
       "notes": "From OG-339 review. Verify against original SpawnPoint::spawn 0x3067d5 / CreateAllSpawnInstances; if faithful document, else fix."
     },
     {
       "id": "OG-376",
       "title": "Colour animation track path (city_assets.cpp ~2154, retail_animation.cpp ~207) stops on decreasing key times; original CAnimationTrack does not validate - align with OG-374 particle treatment",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-374 review."
     },
     {
       "id": "OG-377",
       "title": "ISceneManager::drawAll on the retail session (Application::_Draw 0x2d4fe1): OnRegisterSceneNode for city/lights/billboards/camera/sky/trails + render passes; camera stores frustum (OG-369); ActiveCamera::absolutePosition / BulletHost::cameraAbsolutePosition read stored camera absolute transform",
       "status": "AVAILABLE",
-      "notes": "From OG-373. Next retail-session draw stop after OG-373 lands. Large: split by pass if needed."
+      "notes": "From OG-373. Next retail-session draw stop after OG-373 lands. Large: split by pass if needed. OG-373 review F2: world_host_boundary.cpp:157/:232 read the camera position on demand instead of stored cameraAbsolute(); fix with the stored transform."
+    },
+    {
+      "id": "OG-378",
+      "title": "CityStaticBatches::draw (city_view.cpp ~3914) is a second owner of billboard OnAnimate state (own clock, placement, root treated as identity, no visibility/option checks below the root); merge with the RetailCityScene OnAnimate path",
+      "status": "AVAILABLE",
+      "notes": "From OG-373 review F1. Paths do not run together today; merge before drawAll (OG-377) makes them meet."
     }
   ],
   "orchestrator_resources": [

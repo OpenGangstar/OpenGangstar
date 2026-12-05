@@ -444,10 +444,15 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             withoutDot(d.scenePath) != withoutDot(part.scene.path) || withoutDot(d.unknown20) != withoutDot(part.additionalPath))
             throw std::runtime_error("GS3DStuff::loadCityVisual: descriptor " + d.objectsPath +
                                      " is not city part " + std::to_string(s.visualPartCount) + " of the decoded city.");
-        // OG-366: the first part's GS3DStuff::city is NULL: addEmptySceneNode(NULL, -1) 0x2df2c8, a root child.
-        if (s.visualPartCount == 0)
-            s.boundaryHost->addCityNode();
+        // OG-373: loadCityPart 0x2df1f5 on the live city scene: constructScene, the material statements and
+        // AddXRef, then, while GS3DStuff::city is NULL, addEmptySceneNode(NULL, -1) 0x2df2c8 (OG-366: a root
+        // child), then city->addChild(part) 0x2df2a0. A part whose constructScene is NULL returns first.
+        if (!s.cityScenePart)
+            s.cityScenePart = std::make_unique<RetailCityScene>(*s.cityAssets);
+        const auto created = s.cityScenePart->loadPart(s.visualPartCount);
         ++s.visualPartCount;
+        if (created)
+            s.boundaryHost->addCityNode(*s.cityScenePart);
     }
 
     // ---- K01: step 4, the city build (VISIBILITY.md, BATCH_GRID.md): the sun node, lights to the
@@ -458,12 +463,26 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             throw std::logic_error("GS3DStuff::load step 4 before every city part's loadCityVisual.");
         if (s.visibility)
             throw std::logic_error("GS3DStuff::load step 4 ran twice.");
-        s.visibility = std::make_unique<RetailVisibilityWorld>(retailVisibilityCityWorld(*s.cityAssets));
-        // OG-366: the lights' root addChild (0x2dfd50), setBatchRoot 0x2dfde4 and collectAllNodes 0x2dfdf4 over the
-        // root's one Children list.
-        s.boundaryHost->buildCityRoot(*s.visibility);
+        if (!s.cityScenePart || !s.cityScenePart->hasCityNode())
+            throw std::runtime_error("No retail city part constructed a scene.");
+        // OG-373: the live city scene's step-4 effects (lights to the root, BuildRootNodes, SetVisibility), under
+        // the root as it is now (its stored absolute matrix and flags; load steps run between root walks).
+        const auto &root = s.actorGraph.root();
+        RetailCityScene::RootParent rootParent;
+        rootParent.absolute = root.absolute();
+        rootParent.changed = (root.transformFlags() & 0x40u) != 0;
+        rootParent.identity = root.absoluteIdentityHint();
+        s.visibility = std::make_unique<RetailVisibilityWorld>(s.cityScenePart->buildWorld(rootParent));
+        // OG-366 / OG-373: the lights' root addChild (0x2dfd50), BuildRootNodes' billboard roots (0x2dbda8),
+        // setBatchRoot 0x2dfde4 and collectAllNodes 0x2dfdf4 over the root's one Children list.
+        s.boundaryHost->buildCityRoot(*s.cityScenePart, *s.visibilityHostPart);
         s.batches = std::make_unique<RetailBatchCityStream>(
             retailBatchCityStream(*s.cityAssets, *s.visibility, s.o.windowWidth));
+        // compileBatch's drawAll releases every registered node: CleanParents 0x2d7efd on the live scene.
+        s.cityScenePart->detachCompiled(s.batches->registeredNodes);
+        // OG-373: when the climb emptied the city node, remove() takes it off the root (the retail city keeps
+        // children after the compile, so there it stays).
+        s.boundaryHost->releaseCompiledCity();
         s.grid = std::make_unique<RetailBatchGrid>(s.batches->draws);
         s.tree = std::make_unique<RetailVisibilityOctTree>(s.visibility->roots.roots, 20);
         // OG-279: the CollisionBodyDefs step 3's CreateStaticBodies 0x2ddf79 calls built (AddXRef).

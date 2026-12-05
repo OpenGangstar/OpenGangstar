@@ -16,6 +16,8 @@
 #include "IFileStream.h"
 #include "filesystem.h"
 #include "retail_player_object.h"
+#include "retail_scene.h"
+#include "retail_visibility.h"
 #include "world_session_strict_hosts.h"
 
 #include <algorithm>
@@ -266,16 +268,54 @@ void synthetic() {
         b.createTrailMesh(trails.trail(i));
     require(b.trailMeshes().size() == 4 && b.rootChildren().size() == 5, "Four TrailMesh root children");
     // OG-366: the city node and the camera join the same list at their addChild; the camera only once.
-    b.addCityNode();
+    // OG-373: the city node is a live RetailCityScene's (one part: a -> b under its visual scene).
+    CityAssets walkCity;
+    walkCity.districts.resize(1);
+    auto &part = walkCity.districts[0].scene;
+    part.path = "part.bdae";
+    part.nodes = {node("a", -1, {10, 0, 0}), node("b", 0, {0, 5, 0})};
+    part.visualScenes.push_back({"scene", "scene", 0, 2});
+    // b instantiates a light (AddXRef removes a childless collada::CSceneNode and CleanParents its parents).
+    part.lightUids = {"light"};
+    part.nodes[1].instances.push_back({});
+    part.nodes[1].instances.back().kind = 4;
+    part.nodes[1].instances.back().target = "light";
+    RetailCityScene cityScene(walkCity);
+    require(!rejection([&] { b.addCityNode(cityScene); }).empty(), "addCityNode needs loadCityPart's city node");
+    require(cityScene.loadPart(0) && cityScene.hasCityNode(), "The first constructed part creates the city node");
+    b.addCityNode(cityScene);
     b.addCameraNode();
     b.addCameraNode();
     require(b.rootChildren().size() == 7 && b.rootChildren()[5].first == RetailSessionRootChild::cityNode &&
                 b.rootChildren()[6].first == RetailSessionRootChild::camera && w.graph.root().children().size() == 7 &&
-                !rejection([&] { b.addCityNode(); }).empty(),
+                !rejection([&] { b.addCityNode(cityScene); }).empty(),
             "OG-366: addEmptySceneNode / addCameraSceneNode root children, appended in order");
-    // The root walk runs each child's own OnAnimate in list order: the sky box (first) is not ported.
-    require(rejection([&] { w.graph.animateRoot(3); }).find("CustomSkyBoxSceneNode") != std::string::npos,
-            "OG-366: the root walk stops at the first unported child (the sky box)");
+    require(b.cameraAbsolute() && (*b.cameraAbsolute())[12] == 0.f && (*b.cameraAbsolute())[13] == 0.f &&
+                (*b.cameraAbsolute())[14] == 0.f && !b.skyBoxNode()->absolute && !b.sunGlowNode().absolute,
+            "OG-373: before the walk the camera's +0x24 is its ctor's (position (0, 0, 0)); no sky / glow value");
+    // OG-373: the root walk runs each child's own OnAnimate in list order and completes: the sky box, the hidden
+    // trail meshes, the city node's subtree (CEmptySceneNode -> CRootSceneNode -> collada::CSceneNode x3), then
+    // the camera (its hidden sky-box sun, its sun glow).
+    w.camera.node.position = {1, 2, 3};
+    w.graph.animateRoot(3);
+    const auto &rootNode = w.graph.root();
+    const auto underRoot = [&](const RetailSceneMatrix &relative) {
+        return rootNode.absoluteIdentityHint() ? relative : retailSceneMultiply(rootNode.absolute(), relative);
+    };
+    CityNode cameraTrs = node("camera", -1, {1, 2, 3});
+    const auto cameraAbsolute = underRoot(retailSceneRelative(cameraTrs));
+    require(b.skyBoxNode()->absolute && *b.skyBoxNode()->absolute == underRoot(retailSkyBoxRelative()),
+            "OG-373: the sky box's updateAbsolutePosition under the root");
+    require(b.cameraAbsolute() && *b.cameraAbsolute() == cameraAbsolute && (*b.cameraAbsolute())[12] == 1.f &&
+                (*b.cameraAbsolute())[13] == 2.f && (*b.cameraAbsolute())[14] == 3.f,
+            "OG-373: the camera's +0x24 is the root's times its position's relative");
+    require(b.sunGlowNode().absolute &&
+                *b.sunGlowNode().absolute == retailCameraChildAbsolute(cameraAbsolute, glow.position),
+            "OG-373: the sun glow's +0x24 follows the camera's");
+    const auto city = cityScene.cityNode();
+    require(cityScene.lastWalk().size() == 6 && city.absolute && *city.absolute == underRoot(retailSceneIdentity) &&
+                !city.changed && city.type == 0x79746d65,
+            "OG-373: the city walk visits the city node, the part's root, its visual scene, both SNodes and the light");
     RetailBillboardMaterial expected;
     expected.setType(25);
     expected.state.setFlag(256, false);

@@ -153,6 +153,76 @@ void syntheticPass() {
     require(second.renderables.front() == RetailVisibilityEntry{3u}, "new billboard first");
 }
 
+// OG-373: RetailCityScene over one hand-built part: SNode a (10, 0, 0) instancing mesh M, under the part's root
+// and visual scene.
+void syntheticCityScene() {
+    CityAssets city;
+    city.districts.resize(2);
+    auto& scene = city.districts[0].scene;
+    scene.path = "part.bdae";
+    CityMesh mesh;
+    mesh.name = "M";
+    mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    mesh.buffers.push_back({"material", {0, 1, 2}});
+    mesh.rawBoundsCm = std::array<std::array<float, 3>, 2>{{{0, 0, 0}, {1, 1, 0}}};
+    scene.meshes.push_back(mesh);
+    CityNode a{};
+    a.name = "a";
+    a.parent = -1;
+    a.translation = {10, 0, 0};
+    a.rotation = {0, 0, 0, 1};
+    a.scale = {1, 1, 1};
+    a.geometry.push_back({"", "M", {}});
+    a.instances.push_back({});
+    a.instances.back().kind = 3;
+    a.instances.back().geometry = 0;
+    scene.nodes.push_back(a);
+    scene.visualScenes.push_back({"scene", "scene", 0, 1});
+    // Part 1's scene path is empty: constructScene returns NULL and loadCityPart returns.
+
+    RetailCityScene live(city);
+    bool early = false;
+    try {
+        live.animateCity(1, {});
+    } catch (const std::logic_error&) {
+        early = true;
+    }
+    require(early && !live.hasCityNode(), "no city node before the first constructed part");
+    require(live.loadPart(0) && live.hasCityNode() && !live.loadPart(1), "part 0 creates the city node; part 1 is NULL");
+    RetailCityScene::RootParent root;
+    root.changed = true;
+    live.animateCity(16, root);
+    // city ('emty'), the part's CRootSceneNode, its visual scene, a, the mesh node.
+    const auto city0 = live.cityNode();
+    require(live.lastWalk().size() == 5 && city0.attached && !city0.changed && city0.absolute &&
+                *city0.absolute == retailSceneIdentity,
+            "the first walk recomputes the city node under the root and clears its 0x40");
+    root.changed = false;
+    const auto world = live.buildWorld(root);
+    std::uint32_t meshNode = 0;
+    for (std::uint32_t i = 0; i < world.meshBindings.size(); ++i)
+        if (world.meshBindings[i].mesh)
+            meshNode = i;
+    const auto meshBefore = live.exportedNode(meshNode);
+    require(world.roots.hiddenNodes.size() == 1 && world.roots.hiddenNodes[0] == meshNode && meshBefore.visible &&
+                (meshBefore.options & 1u) && live.lightCount() == 0 && live.billboardRootCount() == 0,
+            "BuildRootNodes hides the mesh root and sets option 1; SetVisibility shows it again");
+    // A root whose absolute moved (0x40 set): every visible node recomputes below it, except the option-1 mesh root.
+    RetailCityScene::RootParent moved;
+    moved.absolute[14] = 100.f;
+    moved.changed = true;
+    live.animateCity(32, moved);
+    const auto meshAfter = live.exportedNode(meshNode);
+    const auto cityAfter = live.cityNode();
+    require(live.lastWalk().size() == 5 && meshAfter.absolute && (*meshAfter.absolute)[12] == 10.f &&
+                (*meshAfter.absolute)[14] == 0.f && cityAfter.absolute && (*cityAfter.absolute)[14] == 100.f,
+            "the walk reaches the option-1 mesh root, whose ISceneNode::OnAnimate returns at GetOption(1)");
+    // compileBatch registered the mesh: CleanParents climbs to the city node and removes it from the root.
+    live.detachCompiled({meshNode});
+    require(!live.cityNode().attached && !live.exportedNode(meshNode).attached,
+            "CleanParents 0x2d7efd: the emptied city node leaves the root");
+}
+
 void writeBox(std::ostream& o, const RetailVisibilityBox& b);
 template <class T> void writeList(std::ostream& o, const std::vector<T>& v);
 
@@ -599,6 +669,77 @@ void retail(const std::filesystem::path& root, const std::filesystem::path& dump
     std::cout << "Cameras " << list.size() << ", original fixtures checked " << checked << "/"
               << originalFixtures.size() << "\n";
     require(checked == originalFixtures.size(), "every original fixture camera was evaluated");
+
+    // OG-373: the live city scene (RetailCityScene). Load step 3 one part per GSLoading update with a root walk
+    // between them, the step-4 build (equal to the one-shot reconstruction), then walks over the city node, the
+    // step-4 lights and the billboard roots with the last camera's updateVisibility state.
+    RetailCityScene scene(city);
+    RetailCityScene::RootParent rootParent;
+    rootParent.changed = true; // the root's first walk (flags 0x240)
+    std::uint32_t time = 0;
+    for (size_t part = 0; part < city.districts.size(); ++part) {
+        scene.loadPart(part);
+        if (scene.hasCityNode()) {
+            scene.animateCity(time += 16, rootParent);
+            rootParent.changed = false;
+        }
+    }
+    bool reordered = false;
+    try {
+        scene.loadPart(0);
+    } catch (const std::logic_error&) {
+        reordered = true;
+    }
+    require(reordered, "loadCityPart runs once per part, in cityparts.array order");
+    const auto built = scene.buildWorld(rootParent);
+    bool same = built.graph.size() == world.graph.size() && built.roots.roots.size() == world.roots.roots.size() &&
+                built.lights.size() == world.lights.size() && built.roots.billboardNodes == world.roots.billboardNodes;
+    for (size_t i = 0; same && i < world.graph.size(); ++i)
+        same = built.graph[i].type == world.graph[i].type && built.graph[i].children == world.graph[i].children &&
+               built.graph[i].transformedBounds.minimum == world.graph[i].transformedBounds.minimum &&
+               built.graph[i].transformedBounds.maximum == world.graph[i].transformedBounds.maximum;
+    require(same && built.assumptions.staleBoundsRisk == 0, "the incremental build equals the one-shot one");
+    require(scene.lightCount() == world.lights.size() &&
+                scene.billboardRootCount() == world.roots.billboardNodes.size(),
+            "load step 4 moves every light and every billboard root to the root");
+    scene.animateCity(time += 16, rootParent);
+    const auto cityWalk = scene.lastWalk().size();
+    std::size_t meshRootsSkipped = 0, partRoots = 0;
+    for (const auto node : scene.lastWalk()) {
+        const auto state = scene.exportedNode(node);
+        meshRootsSkipped += (state.options & 1u) != 0;
+        partRoots += state.rootTime && *state.rootTime == time; // CRootSceneNode::OnAnimate's +0x1dc
+    }
+    require(partRoots > 0 && meshRootsSkipped > 0, "the city walk reaches the parts' roots and the option-1 roots");
+    std::size_t knownLights = 0;
+    for (size_t i = 0; i < scene.lightCount(); ++i) {
+        scene.animateLight(i, time, rootParent);
+        const auto light = scene.lightNode(i);
+        require(light.attached && !light.changed, "a step-4 light is a root child; OnAnimate clears its 0x40");
+        knownLights += light.absolute.has_value();
+    }
+    const RetailVisibilityCamera camera = list.back().camera;
+    std::size_t shown = 0, ran = 0;
+    for (size_t i = 0; i < scene.billboardRootCount(); ++i) {
+        const auto node = scene.billboardRootNode(i);
+        shown += host.visible(node);
+        scene.animateBillboardRoot(i, time, rootParent, host, [&] {
+            RetailCityScene::BillboardCamera view;
+            view.position = camera.position;
+            view.target = camera.target;
+            return view;
+        });
+        const auto state = scene.exportedNode(node);
+        if (state.rootTime && *state.rootTime == time) {
+            ++ran;
+            require(state.absolute.has_value(), "a visible billboard root's CRootSceneNode::OnAnimate stores +0x24");
+        }
+    }
+    std::cout << "RetailCityScene: city walk " << cityWalk << " nodes (" << meshRootsSkipped
+              << " option-1 roots), lights " << scene.lightCount() << " (" << knownLights
+              << " with a known +0x24), billboard roots " << scene.billboardRootCount()
+              << " (" << shown << " shown, " << ran << " animated)\n";
+    require(ran == shown, "every shown billboard root runs CRootSceneNode::OnAnimate; hidden ones store the time");
 }
 } // namespace
 
@@ -606,7 +747,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         for (const auto& [name, test] : std::vector<std::pair<const char*, void (*)()>>{
                  {"tree", syntheticTree}, {"frustum", syntheticFrustum}, {"pass", syntheticPass},
-                 {"dynamic", dynamicFixtures}}) {
+                 {"dynamic", dynamicFixtures}, {"cityScene", syntheticCityScene}}) {
             try {
                 test();
             } catch (const std::exception& error) {

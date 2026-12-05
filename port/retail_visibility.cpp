@@ -5,7 +5,10 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <memory>
 #include <stdexcept>
+#include <string>
 
 // Every float operation below is a single binary32 operation in the original
 // order (the ARM build calls __aeabi_f* helpers); this translation unit is
@@ -644,7 +647,19 @@ class CityGraph {
             bool boxDirty = false;    // 0x200 definitely set (set by a recompute; cleared by 0x272b05)
             std::optional<std::array<std::array<float, 3>, 2>> box; // +0xd4 cache while 0x200 is clear
         } transform;
+        // OG-373: the live scene-node state RetailCityScene's OnAnimate walk reads and writes.
+        bool rootParent = false;     // a child of the scene manager's root (the city node, step-4 lights /
+                                     // billboard roots); `parent` stays -1 for them
+        bool relativeKnown = true;   // false after setRelativeTransformation of an unknown matrix
+        std::uint32_t options = 0;   // ISceneNode +0x124 (SetOption 0x27283d)
+        std::optional<float> lodTime;          // LODSceneNode +0x160
+        std::optional<std::uint32_t> rootTime; // CRootSceneNode +0x1dc
     };
+    // OG-373: the scene manager root as the parent of the `rootParent` nodes (its stored absolute matrix and
+    // whether its flags have 0x40), set by RetailCityScene before every operation that updates one.
+    RetailSceneMatrix rootAbsolute = retailSceneIdentity;
+    bool rootChanged = false;
+    bool rootIdentity = false; // the root absolute's definitelyIdentity byte (mult34 copies the relative)
     int constructs = 0;
     const CityScene* constructing = nullptr;
     int constructIndex = 0;
@@ -700,12 +715,19 @@ class CityGraph {
     // outcomes agree. Every node class of the city graph uses this ISceneNode implementation
     // (vt+0xd0 resolved for CColladaMeshSceneNode, collada::CSceneNode, CRootSceneNode,
     // CustomBillboardSceneNode, CEmptySceneNode and LODSceneNode).
+    // OG-373: a `rootParent` node's parent is the scene manager's root (rootAbsolute / rootChanged).
     void update(int node) {
         auto& t = nodes[node].transform;
         const int parent = nodes[node].parent;
-        const bool recompute = t.dirty != 0 || (parent >= 0 && nodes[parent].transform.changed);
+        const bool root = nodes[node].rootParent;
+        const bool recompute = t.dirty != 0 || (parent >= 0 && nodes[parent].transform.changed) ||
+                               (root && rootChanged);
         std::optional<RetailSceneMatrix> value;
-        if (parent < 0)
+        if (!nodes[node].relativeKnown)
+            value.reset();
+        else if (root)
+            value = rootIdentity ? nodes[node].relative : retailSceneMultiply(rootAbsolute, nodes[node].relative);
+        else if (parent < 0)
             value = nodes[node].relative;
         else if (nodes[parent].transform.stored)
             value = retailSceneMultiply(*nodes[parent].transform.stored, nodes[node].relative);
@@ -739,11 +761,18 @@ class CityGraph {
         return t.box;
     }
     // CCustomSceneManager::CleanParents 0x2d7efd.
+    // CCustomSceneManager::CleanParents 0x2d7efd: from `node` up through every ancestor (getParent before the
+    // test), each childless one is removed (vt+0x78). OG-373: a root child (the city node) climbs to the root too:
+    // emptied, it leaves the root's Children list (the root, never childless here, ends the climb).
     void cleanParents(int node) {
         while (node >= 0) {
             const int parent = nodes[node].parent;
-            if (nodes[node].children.empty())
-                detach(node);
+            if (nodes[node].children.empty()) {
+                if (nodes[node].rootParent)
+                    nodes[node].rootParent = false;
+                else
+                    detach(node);
+            }
             node = parent;
         }
     }
@@ -1065,23 +1094,224 @@ class CityGraph {
 };
 } // namespace
 
-RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
+// ---------------------------------------------------------------------------
+// OG-373: RetailCityScene, the reconstruction kept live (retail_visibility.h).
+struct RetailCityScene::Impl {
+    const CityAssets& city;
     CityGraph g;
-    RetailVisibilityWorld world;
-    // load step 3: loadCityVisual for every part, then spawn points of every part.
     int cityNode = -1;
-    for (const auto& district : city.districts) {
-        if (district.scene.path.empty())
-            continue; // constructScene returns NULL and loadCityPart returns
-        const int root = g.construct(district.scene, false);
-        g.addXRef(city, root);
-        if (cityNode < 0)
-            cityNode = g.add(emptyType, -1); // addEmptySceneNode(0, -1)
-        g.addChild(cityNode, root);
+    std::size_t parts = 0;
+    bool built = false;
+    std::vector<int> order;    // exported index -> internal identity (buildWorld)
+    std::vector<int> exported; // internal identity -> exported index (-1: not exported)
+    std::vector<int> lights;   // internal identities, step-4 getSceneNodesFromType order
+    std::vector<int> billboards; // internal identities, BuildRootNodes order
+    std::vector<std::uint32_t> billboardExported;
+    std::vector<std::unique_ptr<RetailCustomBillboard>> billboardState; // NULL: DefaultFactory root
+    std::vector<std::uint32_t> walk;
+    // The original's per-call context of the billboard subtree walk.
+    const RetailVisibilityHost* visibility = nullptr;
+
+    explicit Impl(const CityAssets& c) : city(c) {}
+
+    void setRoot(const RetailCityScene::RootParent& root) {
+        g.rootAbsolute = root.absolute;
+        g.rootChanged = root.changed;
+        g.rootIdentity = root.identity;
     }
-    if (cityNode < 0)
+    std::uint32_t identity(int node) const {
+        return static_cast<std::uint32_t>(built && exported[static_cast<std::size_t>(node)] >= 0
+                                              ? exported[static_cast<std::size_t>(node)]
+                                              : node);
+    }
+    // ISceneNode +0x12c of a node the walk reaches. Before load step 4 the model's own flag, except that a
+    // CustomBillboardSceneNode is hidden from its ctor (0x2f7bf1 ends in setParent(NULL) 0x2f79e5, which hides
+    // it; nothing shows one before BuildRootNodes: AddXRef's LOD branch shows level 0 and hides it again for a
+    // billboard). The model's `visible` keeps the AddXRef / LOD / CreateStaticBodies flags only (the OG-144
+    // oracle input, NodeOrigin::visible). After load step 4 a billboard subtree's flags are updateVisibility's.
+    bool visible(int node, bool billboardSubtree) const {
+        if (billboardSubtree) {
+            if (!visibility)
+                throw std::logic_error("RetailCityScene: a billboard subtree walk without the updateVisibility host.");
+            const auto id = exported.at(static_cast<std::size_t>(node));
+            if (id < 0)
+                throw std::logic_error("RetailCityScene: a billboard subtree node outside the exported city graph.");
+            return visibility->visible(static_cast<std::uint32_t>(id));
+        }
+        return g.nodes[node].visible && g.nodes[node].type != billboardType;
+    }
+    bool meshNode(int node) const { return g.nodes[node].mesh != nullptr; }
+    // ISceneNode::OnAnimate 0x273335: +0x12c, GetOption(1) 0x27285d, the animators (+0xfc: none in the city),
+    // updateAbsolutePosition(false) (vt+0xd0, 0x273141), every child's vt+0x14 in Children order (the original
+    // reads `next` after the call: a child's own OnAnimate does not change its parent's list here), then
+    // flags &= ~0x40 (0x273392).
+    void base(int node, std::uint32_t time, bool billboardSubtree) {
+        if (!visible(node, billboardSubtree) || (g.nodes[node].options & 1u))
+            return;
+        g.update(node);
+        const auto children = g.nodes[node].children;
+        for (const auto child : children)
+            animate(child, time, billboardSubtree);
+        g.nodes[node].transform.changed = false;
+    }
+    // The node's own OnAnimate (vt+0x14) by its class.
+    void animate(int node, std::uint32_t time, bool billboardSubtree) {
+        walk.push_back(identity(node));
+        const auto type = g.nodes[node].type;
+        if (meshNode(node)) {
+            // CColladaMeshSceneNode::OnAnimate 0x2a2749 (both 'daem' and the database-path filtered 'emty' mesh
+            // nodes: getType is not the class): +0x12c clear returns; otherwise ISceneNode::OnAnimate, then the
+            // mesh's vt+0x28 (the plain city CColladaMesh: IColladaMesh::onAnimate 0x2b2e0d, `bx lr`).
+            if (type == retailVisibilitySkinType)
+                throw std::logic_error("CSkinnedMeshSceneNode::OnAnimate 0x2b25cd on a city node: no skinned city mesh "
+                                       "is reconstructed.");
+            if (!visible(node, billboardSubtree))
+                return;
+            base(node, time, billboardSubtree);
+            return;
+        }
+        switch (type) {
+        case retailVisibilityLodType:
+            // LODSceneNode::OnAnimate 0x2d29a9: +0x160 = __aeabi_ui2f(time); no visibility test, no base call.
+            g.nodes[node].lodTime = static_cast<float>(time);
+            return;
+        case rootType:
+            // CRootSceneNode::OnAnimate 0x29c541: +0x1d8 is 1 (ctor 0x29d1ba; no other store reaches a city root),
+            // so the +0x64 ISceneNode's OnAnimate runs; then +0x1dc = time.
+            base(node, time, billboardSubtree);
+            g.nodes[node].rootTime = time;
+            return;
+        case billboardType:
+            if (!visible(node, billboardSubtree)) {
+                // CustomBillboardSceneNode::OnAnimate 0x2f800d, hidden (vt+0x48 false): +0x208 = time only.
+                const auto found = std::find(billboards.begin(), billboards.end(), node);
+                if (found != billboards.end() && billboardState[static_cast<std::size_t>(found - billboards.begin())])
+                    animateCustomBillboard(static_cast<std::size_t>(found - billboards.begin()), time, nullptr);
+                else
+                    hiddenBillboardTimes[node] = time;
+                return;
+            }
+            throw std::logic_error("CustomBillboardSceneNode::OnAnimate 0x2f800d on a visible billboard below the city "
+                                   "node: the ctor hides every one before BuildRootNodes moves it to the root.");
+        case lightType:   // irr::collada::CLightSceneNode keeps ISceneNode::OnAnimate 0x273335
+        case containerType: // irr::collada::CSceneNode 0x4a06a8
+        case emptyType:     // CEmptySceneNode 0x48aa80 (the city node)
+            base(node, time, billboardSubtree);
+            return;
+        default:
+            throw std::logic_error("OnAnimate of a city node of unknown class (getType " + std::to_string(type) + ").");
+        }
+    }
+    // +0x208 of CustomBillboardSceneNodes the walk met hidden before load step 4 (no RetailCustomBillboard yet).
+    std::map<int, std::uint32_t> hiddenBillboardTimes;
+
+    // CustomBillboardSceneNode::OnAnimate 0x2f800d on billboard root `i` (RetailCustomBillboard::onAnimate).
+    // Visible: setRotation(camera-facing) (vt+0xac: TRS rotation, flags |= 0x10), no parent (the ctor's
+    // setParent(NULL); nothing sets one on a city billboard), then CRootSceneNode::OnAnimate(time).
+    void animateCustomBillboard(std::size_t i, std::uint32_t time,
+                                const std::function<RetailCityScene::BillboardCamera()>* camera) {
+        auto& state = *billboardState[i];
+        const int node = billboards[i];
+        const bool shown = built && camera ? visible(node, true) : false;
+        state.setVisible(shown);
+        RetailCustomBillboard::AnimateInput input;
+        input.time = time;
+        if (shown) {
+            const auto view = (*camera)();
+            input.cameraPosition = view.position;
+            input.cameraTarget = view.target;
+        }
+        const auto result = state.onAnimate(input);
+        if (!result.ran)
+            return;
+        if (result.position)
+            throw std::logic_error("CustomBillboardSceneNode::OnAnimate 0x2f800d: a city billboard with a parent.");
+        auto& n = g.nodes[node];
+        n.origin.rotation = result.rotation;
+        CityNode trs{};
+        trs.translation = n.origin.translation;
+        trs.rotation = n.origin.rotation;
+        trs.scale = n.origin.scale;
+        n.relative = retailSceneRelative(trs); // getRelativeTransformation 0x2738b1 (mask 0x10: recomposed)
+        n.relativeKnown = true;
+        n.transform.dirty |= 0x10;
+        base(node, result.rootAnimateTime, true); // CRootSceneNode::OnAnimate 0x29c541 (+0x1d8 == 1)
+        n.rootTime = result.rootAnimateTime;
+    }
+
+    RetailCityScene::NodeState state(int node) const {
+        RetailCityScene::NodeState s;
+        const auto& n = g.nodes[static_cast<std::size_t>(node)];
+        s.type = n.type;
+        s.visible = n.visible && n.type != billboardType;
+        s.options = n.options;
+        s.absolute = n.transform.stored;
+        s.changed = n.transform.changed;
+        s.lodTime = n.lodTime;
+        s.rootTime = n.rootTime;
+        s.attached = n.parent >= 0 || n.rootParent;
+        return s;
+    }
+    // collectAllNodes 0x219535's listing below `node`: not 'emty' / 'dmmy' / 'daen' / 'smgr' (a database-path
+    // filtered mesh is 'emty'; a CustomBillboardSceneNode is 'daer').
+    bool lists(int node) const {
+        const auto type = g.nodes[node].type;
+        if (type != emptyType && type != containerType)
+            return true;
+        for (const auto child : g.nodes[node].children)
+            if (lists(child))
+                return true;
+        return false;
+    }
+};
+
+RetailCityScene::RetailCityScene(const CityAssets& city) : impl(std::make_unique<Impl>(city)) {}
+RetailCityScene::~RetailCityScene() = default;
+
+bool RetailCityScene::loadPart(std::size_t part) {
+    auto& s = *impl;
+    if (s.built)
+        throw std::logic_error("GS3DStuff::loadCityPart after load step 4 built the city.");
+    if (part != s.parts || part >= s.city.districts.size())
+        throw std::logic_error("GS3DStuff::loadCityPart out of cityparts.array order.");
+    ++s.parts;
+    const auto& district = s.city.districts[part];
+    if (district.scene.path.empty())
+        return false; // constructScene returns NULL and loadCityPart returns
+    auto& g = s.g;
+    const int root = g.construct(district.scene, false);
+    g.addXRef(s.city, root);
+    bool created = false;
+    if (s.cityNode < 0) {
+        s.cityNode = g.add(emptyType, -1); // addEmptySceneNode(NULL, -1) 0x2df2c8
+        // CEmptySceneNode(int) 0x2588dd: the ISceneNode ctor 0x274215 (TRS 0 / identity / 1, flags 0x38) ends in
+        // updateAbsolutePosition 0x274376, parentless: +0x24 = the recomposed identity relative, flags 0x240; then
+        // addEmptySceneNode 0x2187c5's root addChild (vt+0x6c): setParent 0x273415, flags |= 0x80.
+        auto& city = g.nodes[static_cast<std::size_t>(s.cityNode)];
+        city.rootParent = true;
+        city.transform.stored = retailSceneIdentity;
+        city.transform.dirty = 0x80;
+        city.transform.changed = true;
+        city.transform.boxDirty = true;
+        created = true;
+    }
+    g.addChild(s.cityNode, root); // city->addChild(part) 0x2df2a0
+    return created;
+}
+
+bool RetailCityScene::hasCityNode() const { return impl->cityNode >= 0; }
+
+RetailVisibilityWorld RetailCityScene::buildWorld(const RootParent& rootParent) {
+    auto& s = *impl;
+    if (s.built)
+        throw std::logic_error("GS3DStuff::load step 4 ran twice (RetailCityScene::buildWorld).");
+    if (s.cityNode < 0)
         throw std::runtime_error("No retail city part constructed a scene.");
-    for (const auto& district : city.districts)
+    s.setRoot(rootParent);
+    auto& g = s.g;
+    const int cityNode = s.cityNode;
+    RetailVisibilityWorld world;
+    for (const auto& district : s.city.districts)
         for (const auto& spawn : district.spawnPoints)
             world.spawnPositions.push_back(spawn.position);
     // Absolute transforms (updateAbsolutePosition in preorder) for the final graph.
@@ -1105,8 +1335,17 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
     for (const auto light : lights) {
         const int parent = g.nodes[light].parent;
         g.detach(light);
+        // OG-373: root addChild 0x2dfd50 (setParent: flags |= 0x80), then, after CleanParents,
+        // setRelativeTransformation(getAbsoluteTransformation()) 0x2dfd6e: the relative matrix is the light's
+        // stored +0x24 (unknown when the model does not know it) and flags &= ~0x38.
+        auto& n = g.nodes[light];
+        n.rootParent = true;
+        n.transform.dirty = (n.transform.dirty | 0x80) & ~0x38u;
         if (parent >= 0)
             g.cleanParents(parent);
+        n.relativeKnown = n.transform.stored.has_value();
+        if (n.transform.stored)
+            n.relative = *n.transform.stored;
     }
     {
         // OG-279b staleBoundsRisk: the boxes CreateStaticBodies' Plane branch cached (getTransformedBoundingBox
@@ -1194,10 +1433,149 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
     world.collisionOwners = g.collisions;
     world.removedMarkers = g.removedMarkers;
     world.hiddenMarkers = g.hiddenMarkers;
-    world.staticBodies = std::move(g.staticBodies); // OG-279
+    world.staticBodies = g.staticBodies; // OG-279
     world.assumptions.staleStaticBodyTransforms = g.staleStaticBodyTransforms;
     world.lodGroups = g.lodGroups;
     world.replacedXRefs = g.replaced;
     world.roots = retailVisibilityBuildRoots(world.graph, world.cityRoot, world.spawnPositions);
+
+    // OG-373: BuildRootNodes' scene-graph effects on the live nodes, in its preorder (the export above keeps
+    // the pre-move graph). Mesh / skin / LOD roots: setVisible(false) 0x2dbca0, then SetOption(1,
+    // getAnimators().size == 0) 0x2dbcd8 (no city node has an animator: option 1 set). Billboard roots:
+    // setVisible(false) 0x2dbd64, then the root's addChild 0x2dbda8 (setParent: flags |= 0x80) and
+    // CleanParents(old parent) 0x2dbdb0.
+    s.order = order;
+    s.exported = exported;
+    s.lights = lights;
+    std::size_t nextBillboard = 0;
+    for (const auto hidden : world.roots.hiddenNodes) {
+        const int node = order.at(hidden);
+        auto& n = g.nodes[static_cast<std::size_t>(node)];
+        n.visible = false;
+        if (nextBillboard < world.roots.billboardNodes.size() && world.roots.billboardNodes[nextBillboard] == hidden) {
+            ++nextBillboard;
+            const int parent = n.parent;
+            g.detach(node);
+            n.rootParent = true;
+            n.transform.dirty |= 0x80;
+            if (parent >= 0)
+                g.cleanParents(parent);
+            s.billboards.push_back(node);
+            s.billboardExported.push_back(hidden);
+            if (n.type == billboardType) {
+                auto state = std::make_unique<RetailCustomBillboard>();
+                // The +0x208 time the walk stored while the node was below the city (hidden from the ctor).
+                if (const auto found = s.hiddenBillboardTimes.find(node); found != s.hiddenBillboardTimes.end()) {
+                    RetailCustomBillboard::AnimateInput input;
+                    input.time = found->second;
+                    state->onAnimate(input);
+                }
+                s.billboardState.push_back(std::move(state));
+            } else {
+                s.billboardState.push_back(nullptr);
+            }
+        } else {
+            n.options |= 1u; // SetOption(1, true)
+        }
+    }
+    if (nextBillboard != world.roots.billboardNodes.size())
+        throw std::logic_error("BuildRootNodes: billboard roots out of the hidden-node order.");
+    s.hiddenBillboardTimes.clear();
+    // GS3DStuff::SetVisibility(city, true) 0x2dc038: every node of the city subtree (preorder, the billboard roots
+    // already moved away) whose getMaterialCount (vt+0x98) is not 0 is setVisible(true): the mesh nodes with
+    // buffers (CColladaMeshSceneNode); containers, roots, LOD nodes and the city node keep ISceneNode's 0.
+    std::function<void(int)> show = [&](int node) {
+        auto& n = g.nodes[static_cast<std::size_t>(node)];
+        if (n.mesh && !n.mesh->buffers.empty())
+            n.visible = true;
+        for (const auto child : n.children)
+            show(child);
+    };
+    show(cityNode);
+    s.built = true;
     return world;
+}
+
+void RetailCityScene::detachCompiled(const std::vector<std::uint32_t>& registeredNodes) {
+    auto& s = *impl;
+    if (!s.built)
+        throw std::logic_error("CCustomSceneManager::compileBatch before load step 4 built the city.");
+    for (const auto node : registeredNodes)
+        s.g.cleanParents(s.order.at(node)); // CleanParents 0x2d7efd of the released node
+}
+
+std::size_t RetailCityScene::lightCount() const { return impl->lights.size(); }
+std::size_t RetailCityScene::billboardRootCount() const { return impl->billboards.size(); }
+std::uint32_t RetailCityScene::billboardRootNode(std::size_t i) const { return impl->billboardExported.at(i); }
+
+bool RetailCityScene::lightListsNodes(std::size_t i) const {
+    return impl->lists(impl->lights.at(i)); // 'lght' is listed
+}
+
+bool RetailCityScene::billboardListsNodes(std::size_t i) const { return impl->lists(impl->billboards.at(i)); }
+
+void RetailCityScene::animateCity(std::uint32_t timeMs, const RootParent& root) {
+    auto& s = *impl;
+    if (s.cityNode < 0)
+        throw std::logic_error("ISceneNode::OnAnimate on the city node before loadCityPart created it.");
+    s.setRoot(root);
+    s.walk.clear();
+    s.visibility = nullptr;
+    s.animate(s.cityNode, timeMs, false); // CEmptySceneNode: ISceneNode::OnAnimate 0x273335
+}
+
+void RetailCityScene::animateLight(std::size_t i, std::uint32_t timeMs, const RootParent& root) {
+    auto& s = *impl;
+    s.setRoot(root);
+    s.walk.clear();
+    s.visibility = nullptr;
+    s.animate(s.lights.at(i), timeMs, false); // collada::CLightSceneNode: ISceneNode::OnAnimate 0x273335
+}
+
+void RetailCityScene::animateBillboardRoot(std::size_t i, std::uint32_t timeMs, const RootParent& root,
+                                           const RetailVisibilityHost& visibility,
+                                           const std::function<BillboardCamera()>& camera) {
+    auto& s = *impl;
+    const int node = s.billboards.at(i);
+    s.setRoot(root);
+    s.walk.clear();
+    s.visibility = &visibility;
+    struct Reset {
+        const RetailVisibilityHost*& v;
+        ~Reset() { v = nullptr; }
+    } reset{s.visibility};
+    s.walk.push_back(s.identity(node));
+    if (s.billboardState[i]) {
+        s.animateCustomBillboard(i, timeMs, &camera); // CustomBillboardSceneNode::OnAnimate 0x2f800d
+        return;
+    }
+    s.base(node, timeMs, true); // a DefaultFactory collada::CSceneNode root: ISceneNode::OnAnimate 0x273335
+}
+
+RetailCityScene::NodeState RetailCityScene::exportedNode(std::uint32_t node) const {
+    if (!impl->built)
+        throw std::logic_error("RetailCityScene: exported nodes before load step 4.");
+    return impl->state(impl->order.at(node));
+}
+
+RetailCityScene::NodeState RetailCityScene::lightNode(std::size_t i) const { return impl->state(impl->lights.at(i)); }
+
+const RetailCustomBillboard* RetailCityScene::customBillboard(std::size_t i) const {
+    return impl->billboardState.at(i).get();
+}
+
+RetailCityScene::NodeState RetailCityScene::cityNode() const {
+    if (impl->cityNode < 0)
+        throw std::logic_error("RetailCityScene: no city node.");
+    return impl->state(impl->cityNode);
+}
+
+const std::vector<std::uint32_t>& RetailCityScene::lastWalk() const { return impl->walk; }
+
+RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
+    // load step 3: loadCityVisual for every part; load step 4: the city build.
+    RetailCityScene scene(city);
+    for (std::size_t part = 0; part < city.districts.size(); ++part)
+        scene.loadPart(part);
+    return scene.buildWorld();
 }

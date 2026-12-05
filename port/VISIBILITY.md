@@ -147,7 +147,10 @@ reconstruction counts are also checked.
 ## World-graph reconstruction (not original execution)
 
 `retailVisibilityCityWorld` derives the graph that BuildRootNodes walks from
-the decoded scenes. Its rules come from the matched GS3DStuff/LODSceneNode
+the decoded scenes. OG-373: it is `RetailCityScene` run in one go; the world
+session keeps that scene live (one `loadPart` per load step 3 update, root walks
+in between, `buildWorld` at step 4) so the root walk animates the city subtree
+(SCENE_MANAGER.md "The city subtree"); both orders give the same exported graph. Its rules come from the matched GS3DStuff/LODSceneNode
 sources and the scene-binding evidence in `SCENE_HEIGHT_BINDING.md`,
 `JUMP_SURFACE_PRODUCER.md` and `ACTOR_BOUNDS.md`:
 

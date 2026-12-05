@@ -560,6 +560,8 @@ class RetailWorldSession {
     const CityAssets *city() const { return cityAssets.get(); }
     std::size_t visualParts() const { return visualPartCount; }
     const RetailVisibilityWorld *visibilityWorld() const { return visibility.get(); }
+    // OG-373: the live city scene nodes (step 3's first part on); NULL before.
+    const RetailCityScene *cityScene() const { return cityScenePart.get(); }
     const RetailBatchCityStream *batchStream() const { return batches.get(); }
     const RetailBatchGrid *batchGrid() const { return grid.get(); }
     // OG-286: the renderer's drawAll (CBatchGridSceneNode::OnRegisterSceneNode / render, RetailBatchGrid::frame)
@@ -929,6 +931,9 @@ class RetailWorldSession {
     // ---- steps 3, 4, 6: the city, its build and the terrain
     std::unique_ptr<CityAssets> cityAssets;
     std::size_t visualPartCount = 0;
+    // OG-373: the city scene nodes (GS3DStuff::city and its subtree), live from step 3's first part; it borrows
+    // cityAssets (declared before it) and the boundary (declared after it, released first) borrows it.
+    std::unique_ptr<RetailCityScene> cityScenePart;
     std::unique_ptr<RetailVisibilityWorld> visibility;
     std::unique_ptr<RetailBatchCityStream> batches;
     std::unique_ptr<RetailBatchGrid> grid;

@@ -80,7 +80,9 @@
 #include <vector>
 
 class FileSystemBase;
+class RetailCityScene;
 class RetailPlayerObject;
+class RetailVisibilityHost;
 struct RetailVisibilityWorld;
 
 // ---------------------------------------------------------------- the video driver's textures
@@ -175,6 +177,10 @@ struct RetailTrailMeshNode {
     std::string name;
     RetailBillboardMaterial material; // the mesh node's one material
     std::uint32_t automaticCulling = 0; // setAutomaticCulling(EAC_OFF) (0x348e80)
+    // OG-373: +0x24 after a visible OnAnimate (ISceneNode::OnAnimate 0x273335's updateAbsolutePosition 0x273141):
+    // the root's absolute matrix times the identity relative (addMeshSceneNode's (0,0,0), (0,0,0), (1,1,1); nothing
+    // moves the node), so every recompute stores the same value. Unset until then.
+    std::optional<RetailSceneMatrix> absolute;
 };
 inline constexpr const char *retailTrailTexturePath = "./trail.tga";
 // The node statements over the texture `trailTexture` (the getTexture result, 0 = NULL).
@@ -210,6 +216,7 @@ enum class RetailSessionRootChild : std::uint8_t {
     cityNode,         // load step 3: GS3DStuff::loadCityPart 0x2df1f5's addEmptySceneNode(NULL, -1) 0x2df2c8
     cityLight,        // load step 4: the city's ESNT_LIGHT nodes, root addChild 0x2dfd50 (getSceneNodesFromType order)
     camera,           // load step 5: CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root)
+    cityBillboard,    // load step 4: OctTreeAABB::BuildRootNodes 0x2dbbc9's billboard roots, root addChild 0x2dbda8
 };
 
 // ---------------------------------------------------------------- the boundary
@@ -280,12 +287,20 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     void updateScene(float timeMs, bool dontAnimate, RetailVirtualTimer &timer);
     // ---- OG-366: the root children GS3DStuff::load adds outside the actor scenes (registered in load order)
     // Step 3, the first GS3DStuff::loadCityVisual: loadCityPart 0x2df1f5's addEmptySceneNode(NULL, -1) 0x2df2c8 (a
-    // CEmptySceneNode, root child) that `city` holds; later parts are its children (0x2df2a0).
-    void addCityNode();
-    // Step 4 (0x2dfce2): each ESNT_LIGHT node of the city (getSceneNodesFromType 0x272f8d order, `world.lights`) is
-    // reparented to the root (addChild 0x2dfd50, CleanParents of its old parent); setBatchRoot(city) 0x2dfde4; then
-    // CSceneManager::collectAllNodes 0x2dfdf4 over the root's Children (RetailActorGraph::collectAllNodes).
-    void buildCityRoot(const RetailVisibilityWorld &world);
+    // CEmptySceneNode, root child) that `city` holds; later parts are its children (0x2df2a0). OG-373: `scene` is the
+    // session's live city scene nodes (RetailCityScene, retail_visibility.h), whose OnAnimate the root walk runs.
+    void addCityNode(RetailCityScene &scene);
+    // Step 4 (0x2dfce2), after RetailCityScene::buildWorld: each ESNT_LIGHT node of the city (getSceneNodesFromType
+    // 0x272f8d order) is reparented to the root (addChild 0x2dfd50, CleanParents of its old parent); OG-373: then
+    // OctTreeAABB(city, 20)'s BuildRootNodes 0x2dbbc9 moves every billboard root to the root (addChild 0x2dbda8, in its
+    // preorder); setBatchRoot(city) 0x2dfde4; then CSceneManager::collectAllNodes 0x2dfdf4 over the root's Children
+    // (RetailActorGraph::collectAllNodes). `visibility` is GS3DStuff::updateVisibility's host (K23), which owns the
+    // billboard subtrees' visibility from then on.
+    void buildCityRoot(RetailCityScene &scene, const RetailVisibilityHost &visibility);
+    // OG-373: after load step 4's compileBatch (RetailCityScene::detachCompiled): when its CleanParents 0x2d7efd
+    // climbs emptied the city node, the node's remove() (vt+0x78) took it out of the root's Children list (the
+    // root's drop deletes it: GS3DStuff::city dangles). Returns whether it did.
+    bool releaseCompiledCity();
     // Step 5: the first CameraManager::getInstance 0x2dfee6 constructs the manager, whose addCameraSceneNode
     // (vt+0x44, parent NULL) 0x218a45 makes the camera a root child (0x218aa8). Later calls add nothing.
     void addCameraNode();
@@ -294,11 +309,17 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     struct SkyBoxNode {
         const RetailSkyBox *sky = nullptr;
         RetailSceneMatrix relative = retailSceneIdentity; // after setRotation; the root is the identity
+        // OG-373: +0x24 after an OnAnimate (updateAbsolutePosition 0x273141: the root's absolute matrix times
+        // `relative`). Unset until then.
+        std::optional<RetailSceneMatrix> absolute;
     };
     struct SunGlowNode {
         bool created = false;       // addBillboardSceneNode ran
         const RetailSunGlow *glow = nullptr; // attachSunGlow's values
         bool cameraChild = false;   // the active camera's addChild ran
+        // OG-373: +0x24 after the camera's OnAnimate visited it (retailCameraChildAbsolute of the camera's stored
+        // absolute matrix and the glow position). Unset until then.
+        std::optional<RetailSceneMatrix> absolute;
     };
     const std::optional<SkyBoxNode> &skyBoxNode() const { return sky; }
     const SunGlowNode &sunGlowNode() const { return glow; }
@@ -312,6 +333,10 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::vector<std::pair<RetailSessionRootChild, std::size_t>> rootChildren() const;
     // CCustomSceneManager +0x3d8 (setBatchRoot at load step 4): the batch grid node OnRegisterSceneNode visits first.
     bool batchRootSet() const { return batchRoot; }
+    // OG-373: the CameraManager camera's +0x24 (AbsoluteTransformation) as its last OnAnimate in the root walk stored
+    // it (ISceneNode::OnAnimate 0x273335 -> updateAbsolutePosition 0x273141); unset before the first one.
+    // CustomBillboardSceneNode::OnAnimate 0x2f800d reads its translation (getAbsolutePosition vt+0xb8).
+    const std::optional<RetailSceneMatrix> &cameraAbsolute() const { return cameraStored; }
     // The render calls recorded since the last take (BulletTraceManager::render runs once per frame
     // in which it is registered).
     std::vector<RetailBulletTraceDraw> takeBulletTraceDraws();
@@ -347,6 +372,10 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::vector<std::unique_ptr<RootChild>> rootNodes;
     RootChild *cityNode = nullptr, *cameraNode = nullptr, *sunGlowChild = nullptr;
     bool batchRoot = false;
+    // OG-373: the session's live city scene nodes (addCityNode) and the K23 visibility host (buildCityRoot).
+    RetailCityScene *city = nullptr;
+    const RetailVisibilityHost *cityVisibility = nullptr;
+    std::optional<RetailSceneMatrix> cameraStored; // the camera's +0x24 (cameraAbsolute)
     std::vector<RetailBulletTraceDraw> draws;
     std::optional<RetailBillboardMaterial> pendingMaterial; // the driver's current material (setMaterial)
     std::unique_ptr<BulletHost> bulletHost;

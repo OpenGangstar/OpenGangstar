@@ -11,10 +11,12 @@
 // See VISIBILITY.md for the evidence, the original-execution comparison and the
 // parts of the world graph that remain a documented reconstruction.
 
+#include "retail_billboard.h"
 #include "retail_scene.h"
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -358,3 +360,116 @@ struct RetailVisibilityWorld {
     } assumptions;
 };
 RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets&);
+
+// ---------------------------------------------------------------------------
+// OG-373: the live city scene nodes. The reconstruction above (load steps 3 and 4) kept as the
+// city's ISceneNode state across the session, so that the scene manager root walk
+// (CCustomSceneManager::update 0x2d7179 -> ISceneNode::OnAnimate 0x273335) can run on the city
+// node (load step 3), the step-4 city lights and the step-4 billboard roots. retailVisibilityCityWorld
+// is RetailCityScene's loadPart for every part followed by buildWorld (the same world).
+//
+// Node classes (vtable slot +0x14 of each, libsanangeles.so):
+//   city node        CEmptySceneNode 0x48aa80          ISceneNode::OnAnimate 0x273335
+//   part / xref root irr::collada::CRootSceneNode      CRootSceneNode::OnAnimate 0x29c541: +0x1d8 (1 from the
+//                    0x49aa78                          ctor 0x29d1ba) selects ISceneNode::OnAnimate on the +0x64
+//                                                      ISceneNode; then the time is stored at +0x1dc
+//   SNode container  irr::collada::CSceneNode 0x4a06a8  ISceneNode::OnAnimate 0x273335
+//   billboard        CustomBillboardSceneNode 0x4aa228 OnAnimate 0x2f800d (RetailCustomBillboard), then
+//                                                      CRootSceneNode::OnAnimate 0x29c541
+//   mesh             CColladaMeshSceneNode             OnAnimate 0x2a2749: visible (+0x12c): base OnAnimate,
+//                                                      then the mesh's vt+0x28 (IColladaMesh::onAnimate
+//                                                      0x2b2e0d, `bx lr`, for the plain city meshes)
+//   LOD              LODSceneNode 0x4a5e80             OnAnimate 0x2d29a9: +0x160 = ui2f(time), nothing else
+//   light            irr::collada::CLightSceneNode     ISceneNode::OnAnimate 0x273335
+//                    0x49c0b0
+// Every one keeps ISceneNode::updateAbsolutePosition 0x273141 (vt+0xd0). No city node has an animator:
+// constructScene(true) 0x297d8d adds constructAnimator's only when the database has an SAnimation or a
+// frame-list image, which the city reader rejects (hasSceneAnimations / rejectCityImageFileList).
+//
+// Transform state is the reconstruction's model (every value definitely known, otherwise unknown): a
+// stored AbsoluteTransformation (+0x24) whose value the model cannot determine stays unknown, and so
+// does every later recompute from it. Nothing native reads a city node's absolute matrix after load
+// step 4 (the batch grid baked the compiled nodes; the step-4 octree boxes are load-time values).
+class RetailCityScene {
+  public:
+    explicit RetailCityScene(const CityAssets &);
+    ~RetailCityScene();
+    RetailCityScene(const RetailCityScene &) = delete;
+    RetailCityScene &operator=(const RetailCityScene &) = delete;
+
+    // GS3DStuff::loadCityPart 0x2df1f5 on district `part` (in cityparts.array order): constructScene
+    // (DefaultFactory) 0x2df226 (NULL for a part without a scene: nothing else runs), AddXRef 0x2df25e,
+    // then, when GS3DStuff::city is NULL, addEmptySceneNode(NULL, -1) 0x2df2c8 (the city node, a scene
+    // root child), and city->addChild(part) 0x2df2a0. Returns true when this call created the city node.
+    bool loadPart(std::size_t part);
+    bool hasCityNode() const;
+
+    // The root node a city root child (the city node, a step-4 light, a step-4 billboard root) is a
+    // child of: its stored absolute matrix and whether its flags have 0x40 (the manager's root).
+    struct RootParent {
+        RetailSceneMatrix absolute = retailSceneIdentity;
+        bool changed = false;
+        // The absolute matrix's definitelyIdentity byte (+0x24 + 0x40): CMatrix4::mult34 0x272c0d then
+        // copies the child's relative instead of multiplying (RetailActorSceneNode::absoluteIdentityHint).
+        bool identity = false;
+    };
+    // Load step 4 (0x2dfce2): the lights' root addChild 0x2dfd50 + CleanParents 0x2dfd58 +
+    // setRelativeTransformation(getAbsoluteTransformation()) 0x2dfd6e, OctTreeAABB(city, 20)'s
+    // BuildRootNodes 0x2dbbc9 (updateAbsolutePosition per visited node; billboard roots hidden and moved
+    // to the root 0x2dbda8 with CleanParents 0x2dbdb0; mesh / skin / LOD roots hidden 0x2dbca0 and
+    // SetOption(1, no animators) 0x2dbcd8), SetVisibility(city, true) 0x2dfddc. Returns the exported
+    // world (the reconstruction's graph, exported before the moves: VISIBILITY.md).
+    RetailVisibilityWorld buildWorld(const RootParent &root = {});
+    // The step-4 compile drawAll's CleanParents of every registered CColladaMeshSceneNode
+    // (RetailBatchCityStream::registeredNodes, exported indices, in registration order).
+    void detachCompiled(const std::vector<std::uint32_t> &registeredNodes);
+
+    std::size_t lightCount() const;
+    std::size_t billboardRootCount() const;
+    // The exported graph index of billboard root `i` (world.roots.billboardNodes[i]).
+    std::uint32_t billboardRootNode(std::size_t i) const;
+    // collectAllNodes 0x219535 over a light / billboard root: whether its subtree lists a node
+    // (getType not 'emty' / 'dmmy' / 'daen' / 'smgr'). No city node has animators.
+    bool lightListsNodes(std::size_t i) const;
+    bool billboardListsNodes(std::size_t i) const;
+
+    // ISceneNode::OnAnimate 0x273335 on the city node (a root child).
+    void animateCity(std::uint32_t timeMs, const RootParent &root);
+    // ISceneNode::OnAnimate 0x273335 on load step 4's light `i` (a root child).
+    void animateLight(std::size_t i, std::uint32_t timeMs, const RootParent &root);
+    // The OnAnimate of billboard root `i` (a root child since BuildRootNodes): CustomBillboardSceneNode
+    // 0x2f800d, or ISceneNode 0x273335 for a DefaultFactory collada::CSceneNode root. After load step 4
+    // the billboard subtrees' visibility is GS3DStuff::updateVisibility's (`visibility`, exported
+    // indices: the K23 host). `camera` is read only when a CustomBillboardSceneNode is visible
+    // (CameraManager::getInstance()->getCamera() getAbsolutePosition / getTarget).
+    struct BillboardCamera {
+        RetailBillboardPoint position{}, target{};
+    };
+    void animateBillboardRoot(std::size_t i, std::uint32_t timeMs, const RootParent &root,
+                              const RetailVisibilityHost &visibility,
+                              const std::function<BillboardCamera()> &camera);
+
+    // ---- state views (exported indices; NULL / nullopt when not established)
+    struct NodeState {
+        std::uint32_t type = 0;
+        bool visible = true;             // the node's own flag (the live model's; see animateBillboardRoot)
+        std::uint32_t options = 0;       // ISceneNode +0x124
+        std::optional<RetailSceneMatrix> absolute; // +0x24, when definitely known
+        bool changed = false;            // flags 0x40 definitely set
+        std::optional<float> lodTime;    // LODSceneNode +0x160
+        std::optional<std::uint32_t> rootTime; // CRootSceneNode +0x1dc
+        bool attached = false;           // still in the city subtree, or a root child
+    };
+    NodeState exportedNode(std::uint32_t node) const;
+    NodeState lightNode(std::size_t i) const;
+    const RetailCustomBillboard *customBillboard(std::size_t i) const; // NULL for a DefaultFactory root
+    // The city node's state (before buildWorld its internal identity).
+    NodeState cityNode() const;
+    // Every node the last animateCity visited, in OnAnimate order (exported indices once built; before
+    // that internal identities), for comparison.
+    const std::vector<std::uint32_t> &lastWalk() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
