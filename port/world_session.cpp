@@ -1272,7 +1272,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                                        return manager ? &manager->lists() : nullptr;
                                    },
                                    [this]() { return weapons.get(); },
-                                   [this](void *identity) { return weaponHostPart->constructedScene(identity); }});
+                                   [this](void *identity) { return weaponHostPart->constructedScene(identity); },
+                                   // OG-363: CameraManager::getCamera 0x331dd5 ->getViewFrustum (vt+0x150).
+                                   [this]() { return viewFrustum("LevelObject::isVisibleOnScreen 0x31696d"); }});
     // OG-350: the Character vehicle transitions' owners: K18 (built above), the K17 host and the K20 seat part
     // (built below, resolved per call), the K07 player script (GS3DStuff::load, resolved per call). Character::show
     // 0x2f4659 is RetailCharacter::show (OG-349).
@@ -1731,13 +1733,19 @@ std::optional<RetailMissionTargetState> RetailWorldSessionMissionTargets::target
 
 RetailVisibilityBox RetailWorldSession::visibilityBox() {
     // CameraManager::getInstance 0x332538, getCamera 0x331dd5 (+8, the application CameraManager node), vt+0x150
-    // getViewFrustum, boundingBox +0x6c..+0x80 (0x2dd83e..0x2dd858). The CCameraSceneNode aspect is the screen's.
+    // getViewFrustum, boundingBox +0x6c..+0x80 (0x2dd83e..0x2dd858).
+    return viewFrustum("GS3DStuff::updateVisibility 0x2dd7e1").boundingBox;
+}
+
+RetailVisibilityFrustum RetailWorldSession::viewFrustum(const char *caller) {
+    // CameraManager::getCamera 0x331dd5 (+8, the application CameraManager node) vt+0x150 getViewFrustum. The
+    // CCameraSceneNode aspect is the screen's.
     if (!o.mission.screenDimensions)
-        throw std::logic_error("GS3DStuff::updateVisibility 0x2dd7e1: no Application::GetScreenDimensions 0x2d483d "
-                               "owner for the camera aspect.");
+        throw std::logic_error(std::string(caller) + ": no Application::GetScreenDimensions 0x2d483d owner for the "
+                                                     "camera aspect.");
     const auto screen = o.mission.screenDimensions();
     if (screen[0] <= 0 || screen[1] <= 0)
-        throw std::logic_error("GS3DStuff::updateVisibility 0x2dd7e1: screen " + std::to_string(screen[0]) + "x" +
+        throw std::logic_error(std::string(caller) + ": screen " + std::to_string(screen[0]) + "x" +
                                std::to_string(screen[1]) + " has no camera aspect.");
     const auto &node = o.camera.node;
     RetailVisibilityCamera camera;
@@ -1748,7 +1756,7 @@ RetailVisibilityBox RetailWorldSession::visibilityBox() {
     camera.nearValue = node.nearValue;
     camera.farValue = node.farValue;
     camera.aspect = static_cast<float>(screen[0]) / static_cast<float>(screen[1]);
-    return retailVisibilityFrustum(camera).boundingBox;
+    return retailVisibilityFrustum(camera);
 }
 
 const RetailVisibilityFrame &RetailWorldSession::updateVisibility(std::uint32_t elapsedMs) {

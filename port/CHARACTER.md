@@ -302,8 +302,20 @@ to it.
 
 `LevelObject::isVisibleOnScreen 0x31696d` is `retailLevelObjectIsVisibleOnScreen` (retail_level_object.h): a
 NULL getSkinMesh (vt+0x5c) is false; otherwise `SViewFrustum::intersects` 0x2178cd (`retailBatchFrustumIntersects`)
-of the camera frustum with the node's transformed bounding box. Strict: the camera frustum (CameraManager::getCamera
-->getViewFrustum vt+0x150) and the Player / Vehicle vt+0x5c have no session owner and throw.
+of the camera frustum with the node's transformed bounding box.
+
+OG-363 routes the scene-node path. `retailWorldSkinMesh` (world_host_npc_combat_binding.h) is vt+0x5c getSkinMesh:
+the retail vtables hold LevelObject::getSkinMesh 0x2f74f9 (NULL), Character::getSkinMesh 0x2f1485 (+172; NPC and
+PlayerTest's Character vtable 0x4aaf64) and Vehicle::getSkinMesh 0x307b19 (+324). Native owners: the NPC's +172
+(`RetailNpc::skinMeshNode`), the Player's +172 (`RetailPlayerObject::skinMeshNode`: the attached context binding's
+FindAMesh node, which switchContext copies with +164..+176; NULL before the first switchContext) and the Vehicle's
++324 (`RetailVehiclePooledScene::skin`, written by Vehicle::Load / setupSceneNode). A Character that is neither an NPC
+nor the Player throws. CameraManager::getCamera 0x331dd5 ->getViewFrustum (vt+0x150) is
+`RetailWorldSession::viewFrustum` through `RetailWorldNpcCombatOwners::viewFrustum`: retailVisibilityFrustum of the
+application CameraManager node at the screen aspect, the same read (and the same documented compute-at-read
+deviation) as `visibilityBox`. Evidence: port/build/reviews/OG-363/og363_oracle.py executes the original camera
+recalculation and isVisibleOnScreen 0x31696d (240 cases, tests/retail_level_object_visible_original.inc): call order,
+ViewArea words and results match in world_host_npc_combat_binding_test.
 
 Evidence: `port/build/reviews/OG-350/og350_oracle.py` (OG-217 unicorn harness) runs the real Character.cpp bodies
 and Irrlicht helpers and writes `tests/retail_character_vehicle_original.inc`. 496 cases (enterVehicle 64, the

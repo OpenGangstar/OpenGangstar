@@ -111,9 +111,16 @@ void nativeChecks() {
                       "GS3DStuff::SetCulling(2)",
                       "Box2DUserInfo(FindAMesh)", "CHudManager::switchWeapon(0)", "CHudManager::showCash(1)",
                       "GS3DStuff::sky(0)", "Map::setMap(0)", "CHudManager::retroEffect(0)"};
+    // OG-363: Character +172 (Character::getSkinMesh 0x2f1485) is 0 after Character(int) 0x2f3231.
+    require(player->skinMeshNode() == nullptr, "Character +172 skin mesh is NULL before the first switchContext");
     w.lines.clear();
     player->switchContext(0, false);
     require(w.lines == first && w.playerContext == 0 && player->currentAnimationId() == 165, "switchContext(0) first");
+    // switchContext copies the context's AnimationInfo (+164..+176, 0x301b2e..0x301b3a): +172 is that context's
+    // bindAnimation FindAMesh node (0x2f251a / 0x2f2520).
+    const void *normalMesh = player->skinMeshNode();
+    require(normalMesh && w.bindings.size() == 1 && normalMesh == w.bindings[0]->meshInstance(),
+            "switchContext(0): Character +172 is context 0's bindAnimation FindAMesh node");
     auto *normal = player->sceneNode();
     // The native part of the new scene's preparation (OG-170): SetMaterialFlag 16/2/4 and the four
     // SetColor calls on the scene's one mesh material; CleanNode leaves the scene (no "_PIVOT").
@@ -141,8 +148,13 @@ void nativeChecks() {
     require(w.lines.back() == "SaveGame::SampleAndSave" && w.lines[3] == "constructScene(./char_pthug_jail.bdae)" &&
                 player->sceneNode() != normal && w.playerContext == 1,
             "switchContext(1) first, with the save");
+    require(w.bindings.size() == 2 && player->skinMeshNode() != normalMesh &&
+                static_cast<const void *>(player->skinMeshNode()) == w.bindings[1]->meshInstance(),
+            "switchContext(1): Character +172 is context 1's FindAMesh node");
     w.lines.clear();
     player->switchContext(0, true);
+    require(static_cast<const void *>(player->skinMeshNode()) == normalMesh && w.bindings.size() == 2,
+            "switchContext back to context 0 copies its kept AnimationInfo +172 again (no new bindAnimation)");
     require(player->sceneNode() == normal &&
                 std::find(w.lines.begin(), w.lines.end(), "constructScene(./char_pthug.bdae)") == w.lines.end() &&
                 w.lines.back() == "SaveGame::SampleAndSave",

@@ -22,6 +22,7 @@
 #include "world_host_spawn.h"
 
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -175,7 +176,7 @@ RetailCombatObject retailGetAttackableTarget(RetailAttackableTargetWorld &world,
 // ================================================================== RetailWorldNpcCombat
 RetailWorldNpcCombat::RetailWorldNpcCombat(RetailWorldCharacterCombat &host, const RetailWorldNpcCombatOwners &owners)
     : RetailWorldCharacterCombatForward(host), o(owners) {
-    if (!o.objects || !o.weaponManager || !o.weaponScene)
+    if (!o.objects || !o.weaponManager || !o.weaponScene || !o.viewFrustum)
         throw std::invalid_argument("RetailWorldNpcCombat needs every owner accessor (RetailWorldNpcCombatOwners).");
 }
 
@@ -435,22 +436,33 @@ RetailCombatObject RetailWorldNpcCombat::Targets::player() { return host.charact
 const RetailFactions &RetailWorldNpcCombat::Targets::factions() { return host.characterCombat.factions(); }
 
 bool RetailWorldNpcCombat::Targets::isVisibleOnScreen(RetailCombatObject object) {
-    // OG-350: LevelObject::isVisibleOnScreen 0x31696d is retailLevelObjectIsVisibleOnScreen. getSkinMesh
-    // (vt+0x5c) of an NPC is its Character +172 skin mesh; a LevelObject kind without a scene node answers NULL,
-    // so false. The Player and a Vehicle have no native vt+0x5c owner at this baseline: they throw. A non-NULL
-    // node reads CameraManager::getCamera 0x331dd5 ->getViewFrustum (vt+0x150), the camera node's frustum of its
-    // last OnRegisterSceneNode, which no session part owns: that read throws.
+    // OG-350: LevelObject::isVisibleOnScreen 0x31696d is retailLevelObjectIsVisibleOnScreen. OG-363: vt+0x5c
+    // getSkinMesh is retailWorldSkinMesh below; a non-NULL node reads CameraManager::getCamera 0x331dd5
+    // ->getViewFrustum (vt+0x150), the K19 owner's viewFrustum (RetailWorldSession::viewFrustum), before the
+    // node's getTransformedBoundingBox, as the original (0x31697e..0x316998).
     auto &target = requireObject(object, "LevelObject::isVisibleOnScreen 0x31696d");
-    RetailActorSceneNode *node = nullptr;
-    if (auto *npc = dynamic_cast<RetailNpc *>(&target))
-        node = npc->skinMeshNode();
-    else if (dynamic_cast<RetailCharacter *>(&target) || dynamic_cast<RetailVehicle *>(&target))
-        refuse("LevelObject::isVisibleOnScreen 0x31696d: getSkinMesh (vt+0x5c) of the Player or a Vehicle has "
-               "no native owner.");
-    return retailLevelObjectIsVisibleOnScreen(node, []() -> const RetailVisibilityFrustum & {
-        refuse("LevelObject::isVisibleOnScreen 0x31696d: CameraManager::getCamera 0x331dd5 ->getViewFrustum "
-               "(vt+0x150) has no session owner (the camera node's frustum of its last OnRegisterSceneNode).");
+    std::optional<RetailVisibilityFrustum> frustum;
+    return retailLevelObjectIsVisibleOnScreen(retailWorldSkinMesh(target), [&]() -> const RetailVisibilityFrustum & {
+        return frustum.emplace(host.o.viewFrustum());
     });
+}
+
+RetailActorSceneNode *retailWorldSkinMesh(RetailLevelObject &object) {
+    // LevelObject vt+0x5c getSkinMesh. The retail vtables hold three bodies (llvm-objdump of the _ZTV slots):
+    //   LevelObject::getSkinMesh 0x2f74f9  `movs r0, #0`                  (every other LevelObject kind)
+    //   Character::getSkinMesh   0x2f1485  `ldr r0, [r0, #0xac]` (+172)   (NPC _ZTV3NPC; PlayerTest's Character
+    //                                                                       vtable 0x4aaf64 +0x5c)
+    //   Vehicle::getSkinMesh     0x307b19  `ldr r0, [r0, #0x144]` (+324)
+    if (auto *npc = dynamic_cast<RetailNpc *>(&object))
+        return npc->skinMeshNode(); // NPC::grabSceneNode / dropSceneNode's +172
+    if (auto *player = dynamic_cast<RetailPlayerObject *>(&object))
+        return player->skinMeshNode(); // switchContext's AnimationInfo copy (+164..+176)
+    if (dynamic_cast<RetailCharacter *>(&object))
+        refuse("Character::getSkinMesh 0x2f1485 (LevelObject vt+0x5c): a Character that is neither an NPC nor the "
+               "Player has no native +172 owner.");
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object))
+        return vehicle->pooledScene().skin; // Vehicle::Load / setupSceneNode's +324 (dropSceneNode clears it)
+    return nullptr; // LevelObject::getSkinMesh 0x2f74f9
 }
 
 // ================================================================== RetailWorldNpcCombatBindings

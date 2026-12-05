@@ -1,5 +1,6 @@
 #include "retail_player_object.h"
 
+#include "retail_actor_animation.h"
 #include "retail_actor_heading.h"
 #include "retail_actor_material.h"
 #include "retail_actor_position.h"
@@ -288,6 +289,12 @@ std::int32_t RetailPlayerObject::getAmbientSound() const {
     }
 }
 void RetailPlayerObject::clearPhotoTargets() { photoTargets.clear(); } // 0x301061
+RetailActorSceneNode *RetailPlayerObject::skinMeshNode() const {
+    // Character +172 (Character::getSkinMesh 0x2f1485): the bound AnimationInfo's FindAMesh node. The binding's
+    // mesh is RetailActorAnimationSceneHost::findMesh's RetailActorSceneNode (as NPC::grabSceneNode's +172).
+    const auto *binding = animationBinding();
+    return binding ? static_cast<RetailActorSceneNode *>(const_cast<void *>(binding->meshInstance())) : nullptr;
+}
 void RetailPlayerObject::hideMesh() {
     movementState().movementFlags |= 0x800u;
     requireShadowNode().setVisible(false);

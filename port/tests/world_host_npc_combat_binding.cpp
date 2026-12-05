@@ -26,7 +26,9 @@
 #include "retail_actor_resource.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
+#include "retail_batch_grid.h"
 #include "retail_camera.h"
+#include "retail_collada_animator.h"
 #include "retail_events.h"
 #include "retail_factions.h"
 #include "retail_game_object_list.h"
@@ -64,6 +66,18 @@ const OracleLine oracle[] = {
 };
 const OracleLine seatOracle[] = {
 #include "world_host_npc_combat_binding_seat.inc"
+};
+// OG-363: port/build/reviews/OG-363/og363_oracle.py, the original camera ViewArea and
+// LevelObject::isVisibleOnScreen 0x31696d per case (bit patterns).
+struct VisibleCase {
+    std::uint32_t camera[13]; // position, target, up, fov, aspect, near, far
+    std::uint32_t box[6];     // the node's getTransformedBoundingBox {min, max}
+    int mesh;                 // vt+0x5c non-NULL
+    std::uint32_t frustumBox[6], planes[24];
+    int visible;
+};
+const VisibleCase visibleOracle[] = {
+#include "retail_level_object_visible_original.inc"
 };
 
 void require(bool value, const std::string &message) {
@@ -142,9 +156,55 @@ struct CharacterHost final : StrictCharacterHost {
         return who;
     }
 };
+// The door clips of setDoorAnim 0x30a52d (the Load door animators), as tests/world_host_player_script.cpp.
+std::shared_ptr<CityAnimationLibrary> doorLibrary() {
+    auto library = std::make_shared<CityAnimationLibrary>();
+    library->path = "./door.bdae";
+    library->commonCacheMetadata = 0;
+    library->animationCount = 1;
+    CityAnimationLibraryTrack track{0, "source", "door-node", CityAnimationTransform::translation, 1, 0, 1,
+                                    {{0, {0, 0, 0, 0}}, {300, {1, 0, 0, 0}}}};
+    library->tracks.push_back(track);
+    library->clips.push_back({"car_open_door", 100, {}, CityAnimationSource{0, 0, 100}});
+    library->clips.push_back({"car_close_door", 100, {}, CityAnimationSource{1, 100, 200}});
+    library->clips.push_back({"car_exit_car", 100, {}, CityAnimationSource{2, 200, 300}});
+    return library;
+}
 struct VehicleHost final : StrictVehicleHost {
     const RetailLevelObject *player() override { return nullptr; }
+    // OG-363: the non-pooled Vehicle::Load scene block (RetailVehicle::loadUnpooledScene) over a test scene: real
+    // door animators, no root record and no textures.
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &) override {
+        return RetailColladaAnimator::create(doorLibrary());
+    }
+    const void *texture(const std::string &) override { return nullptr; }
+    void *rootRecord(RetailActorScene &) override { return nullptr; }
 };
+// OG-363: a Vehicle whose LevelObject scene (+16) is a test scene.
+struct TestVehicle final : RetailVehicle {
+    using RetailVehicle::RetailVehicle;
+    void scene(std::shared_ptr<RetailActorScene> value) { storeSceneNode(std::move(value)); }
+};
+// The nodes the non-pooled Vehicle::Load block finds; the skin (+324) at `skin`.
+std::shared_ptr<RetailActorScene> vehicleScene(const std::array<float, 3> &skin) {
+    auto source = std::make_shared<RetailActorSceneSource>();
+    source->model.path = "./og363_car.bdae";
+    const auto add = [&](const std::string &name, int parent, const std::array<float, 3> &t) {
+        CityNode n{};
+        n.name = name;
+        n.parent = parent;
+        n.translation = t;
+        n.rotation = {0, 0, 0, 1};
+        n.scale = {1, 1, 1};
+        source->model.nodes.push_back(n);
+    };
+    add("car_body-node", -1, {0, 0, 0});
+    add("car_body-mesh-morpher-skin", 0, skin);
+    add("shadow-node", -1, {0, 0, 0});
+    add("shadow-child", 2, {0, 0, 0});
+    source->model.visualScenes.push_back({"visual", "visual", 0, source->model.nodes.size()});
+    return std::make_shared<RetailActorScene>(std::shared_ptr<const RetailActorSceneSource>(source));
+}
 struct Receiver final : RetailEventReceiver {
     struct Seen {
         std::int32_t id, value;
@@ -306,8 +366,14 @@ struct Rig {
             [this](void *identity) -> std::shared_ptr<RetailActorScene> {
                 const auto found = constructed.find(identity);
                 return found == constructed.end() ? nullptr : found->second;
+            },
+            [this] {
+                ++frustumReads; // CameraManager::getCamera ->getViewFrustum (vt+0x150)
+                return frustum;
             }};
     }
+    RetailVisibilityFrustum frustum;
+    int frustumReads = 0;
     RetailPlayerObject &player() {
         if (!playerObject) {
             auto *weapons = new RetailWeaponManager(ammo, weaponObjects, weaponHost, weaponManagerHost);
@@ -323,6 +389,9 @@ struct Rig {
     TestNpc &npc() { return **new std::shared_ptr<TestNpc>(std::make_shared<TestNpc>(npcWorld)); }
     RetailVehicle &vehicle() {
         return **new std::shared_ptr<RetailVehicle>(std::make_shared<RetailVehicle>(level, *world, vehicleHost));
+    }
+    TestVehicle &testVehicle() {
+        return **new std::shared_ptr<TestVehicle>(std::make_shared<TestVehicle>(level, *world, vehicleHost));
     }
 };
 
@@ -589,13 +658,40 @@ void productionAttackable(Rig &rig, RetailWorldNpcCombat &host) {
             "NPC +424 (unwritten: nullopt), +356 and Character +260");
     require(contains(rejection([&] { world.faction(&plain); }), "not an NPC"), "+424 of a non-NPC throws");
     require(world.player() == nullptr && &world.factions() == &rig.factions, "GetPlayer / Factions::s_factions");
-    // OG-350: a LevelObject with no scene node (getSkinMesh vt+0x5c NULL) is not visible; an NPC without its Character
-    // +172 skin mesh likewise. The camera frustum is read only for a non-NULL node (no session owner: throws).
-    require(!world.isVisibleOnScreen(&plain), "isVisibleOnScreen of a plain LevelObject (NULL scene node) is false");
-    require(!world.isVisibleOnScreen(&npc), "isVisibleOnScreen of an NPC without a skin mesh is false");
-    require(contains(rejection([&] { world.isVisibleOnScreen(&rig.vehicle()); }),
-                     "LevelObject::isVisibleOnScreen 0x31696d: getSkinMesh"),
-            "isVisibleOnScreen of a Vehicle (no native vt+0x5c owner) throws");
+    // OG-350: a LevelObject with no scene node (getSkinMesh NULL) is not visible; an NPC without its Character
+    // +172 skin mesh likewise. OG-363: the camera frustum (the K19 owner's viewFrustum) is read only for a
+    // non-NULL node.
+    rig.frustumReads = 0;
+    require(retailWorldSkinMesh(plain) == nullptr && !world.isVisibleOnScreen(&plain),
+            "isVisibleOnScreen of a plain LevelObject (LevelObject::getSkinMesh 0x2f74f9 NULL) is false");
+    require(retailWorldSkinMesh(npc) == nullptr && !world.isVisibleOnScreen(&npc),
+            "isVisibleOnScreen of an NPC without a skin mesh is false");
+    auto &vehicle = rig.testVehicle();
+    require(retailWorldSkinMesh(vehicle) == nullptr && !world.isVisibleOnScreen(&vehicle),
+            "isVisibleOnScreen of a Vehicle before Load (+324 NULL) is false");
+    require(rig.frustumReads == 0, "no getViewFrustum read for a NULL getSkinMesh (0x31697c beq)");
+    // A Vehicle's +324 is the skin the non-pooled Vehicle::Load block found (Vehicle::getSkinMesh 0x307b19).
+    const auto scene = vehicleScene({300.f, 200.f, 50.f});
+    vehicle.scene(scene);
+    vehicle.loadUnpooledScene(*scene);
+    auto *skin = scene->root().findUid("car_body-mesh-morpher-skin");
+    require(skin && retailWorldSkinMesh(vehicle) == skin, "Vehicle vt+0x5c is its +324 car_body-mesh-morpher-skin");
+    const auto box = skin->transformedBoundingBox();
+    const std::array<float, 3> centre{(box[0][0] + box[1][0]) * 0.5f, (box[0][1] + box[1][1]) * 0.5f,
+                                      (box[0][2] + box[1][2]) * 0.5f};
+    RetailVisibilityCamera camera;
+    camera.position = {centre[0], centre[1] - 1000.f, centre[2] + 200.f};
+    camera.target = centre;
+    camera.aspect = 480.f / 320.f;
+    rig.frustum = retailVisibilityFrustum(camera);
+    require(retailBatchFrustumIntersects(rig.frustum, RetailBatchBox{box[0], box[1]}) &&
+                world.isVisibleOnScreen(&vehicle) && rig.frustumReads == 1,
+            "a Vehicle whose skin box is in the camera frustum is visible (one getViewFrustum read)");
+    camera.target = {centre[0], centre[1] - 2000.f, centre[2] + 200.f}; // looking away
+    rig.frustum = retailVisibilityFrustum(camera);
+    require(!retailBatchFrustumIntersects(rig.frustum, RetailBatchBox{box[0], box[1]}) &&
+                !world.isVisibleOnScreen(&vehicle) && rig.frustumReads == 2,
+            "a Vehicle whose skin box is behind the camera is not visible");
     require(contains(rejection([&] { world.isVisibleOnScreen(nullptr); }), "LevelObject::isVisibleOnScreen 0x31696d"),
             "isVisibleOnScreen of NULL throws");
     require(contains(rejection([&] { world.weaponRange(&asker); }), "Weapon is NULL"),
@@ -615,7 +711,61 @@ void productionAttackable(Rig &rig, RetailWorldNpcCombat &host) {
     require(contains(rejection([&] { host.attackableTarget(nullptr); }), "0x3160d9"), "a NULL asker throws");
     rig.gom.remove(plain);
     rig.gom.remove(npc);
-    std::cout << "production getAttackableTarget world: list 0, s_type, NPC words, NULL-node isVisibleOnScreen\n";
+    std::cout << "production getAttackableTarget world: list 0, s_type, NPC words, isVisibleOnScreen (getSkinMesh, "
+                 "the camera frustum)\n";
+}
+
+// ------------------------------------------------------------------ OG-363: the original isVisibleOnScreen
+std::uint32_t floatBits(float value) {
+    std::uint32_t u;
+    std::memcpy(&u, &value, sizeof u);
+    return u;
+}
+void originalVisibility() {
+    // Per original case: the CCameraSceneNode ViewArea (recalculateProjectionMatrix 0x25696d / OnRegisterSceneNode
+    // 0x256fbd) is retailVisibilityFrustum of the same camera, bit for bit; LevelObject::isVisibleOnScreen 0x31696d
+    // is retailLevelObjectIsVisibleOnScreen: NULL getSkinMesh false without the frustum read, else
+    // SViewFrustum::intersects 0x2178cd (retailBatchFrustumIntersects) of that frustum and the node box.
+    int visible = 0, words = 0;
+    for (const auto &c : visibleOracle) {
+        RetailVisibilityCamera camera;
+        for (std::size_t i = 0; i < 3; ++i) {
+            camera.position[i] = bitsFloat(c.camera[i]);
+            camera.target[i] = bitsFloat(c.camera[3 + i]);
+            camera.up[i] = bitsFloat(c.camera[6 + i]);
+        }
+        camera.fovRadians = bitsFloat(c.camera[9]);
+        camera.aspect = bitsFloat(c.camera[10]);
+        camera.nearValue = bitsFloat(c.camera[11]);
+        camera.farValue = bitsFloat(c.camera[12]);
+        const auto frustum = retailVisibilityFrustum(camera);
+        for (std::size_t i = 0; i < 3; ++i) {
+            require(floatBits(frustum.boundingBox.minimum[i]) == c.frustumBox[i] &&
+                        floatBits(frustum.boundingBox.maximum[i]) == c.frustumBox[3 + i],
+                    "original ViewArea box word");
+            words += 2;
+        }
+        for (std::size_t p = 0; p < 6; ++p)
+            for (std::size_t k = 0; k < 4; ++k, ++words)
+                require(floatBits(frustum.planes[p][k]) == c.planes[p * 4 + k], "original ViewArea plane word");
+        RetailBatchBox box;
+        for (std::size_t i = 0; i < 3; ++i) {
+            box.minimum[i] = bitsFloat(c.box[i]);
+            box.maximum[i] = bitsFloat(c.box[3 + i]);
+        }
+        bool read = false;
+        const bool answer =
+            c.mesh ? retailBatchFrustumIntersects(frustum, box)
+                   : retailLevelObjectIsVisibleOnScreen(nullptr, [&]() -> const RetailVisibilityFrustum & {
+                         read = true;
+                         return frustum;
+                     });
+        require(!read, "no getViewFrustum read for a NULL getSkinMesh");
+        require(answer == (c.visible != 0), "original LevelObject::isVisibleOnScreen 0x31696d result");
+        visible += answer;
+    }
+    std::cout << "original isVisibleOnScreen: " << std::size(visibleOracle) << " cases (" << visible
+              << " visible), " << words << " ViewArea words bit-identical\n";
 }
 
 // ------------------------------------------------------------------ NPC::_arrest
@@ -1160,6 +1310,14 @@ int main(int argc, char **argv) {
                 }),
                          "every owner"),
                 "RetailWorldNpcCombat requires every owner");
+        require(contains(rejection([&] {
+                    RetailWorldNpcCombatOwners missing = rig.npcOwners();
+                    missing.viewFrustum = nullptr;
+                    RetailWorldNpcCombat bad(k18, missing);
+                }),
+                         "every owner"),
+                "RetailWorldNpcCombat requires the getViewFrustum owner (OG-363)");
+        originalVisibility();
         // The inherited K18 rows forward to the K18 host.
         require(host.playerObject() == nullptr && &host.factions() == &rig.factions, "K18 rows forwarded");
         attackableWorlds(rig);
@@ -1168,6 +1326,15 @@ int main(int argc, char **argv) {
         attachWeapon(rig, k18, host);
         rows(rig, host);
         bindings(rig);
+        // OG-363: the Player's vt+0x5c (Character +172) is NULL before its first switchContext: not visible, no
+        // getViewFrustum read.
+        {
+            auto &player = rig.player();
+            const int reads = rig.frustumReads;
+            require(retailWorldSkinMesh(player) == nullptr && !host.attackableWorld().isVisibleOnScreen(&player) &&
+                        rig.frustumReads == reads,
+                    "isVisibleOnScreen of the Player before switchContext (Character +172 NULL) is false");
+        }
     } catch (const std::exception &e) {
         std::cerr << "FAIL: " << e.what() << "\n";
         return 1;

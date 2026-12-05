@@ -58,10 +58,14 @@
 //   GameObjectManager::getDistanceFromAttackableTarget 0x315f39   retailGetDistanceFromAttackableTarget
 //   GameObjectManager::getAttackableTarget 0x3160d9               retailGetAttackableTarget
 // Their callee LevelObject::isVisibleOnScreen 0x31696d (reached only when the Character asking is the Player) is
-// retailLevelObjectIsVisibleOnScreen (OG-350): a NULL getSkinMesh (vt+0x5c) answers false; the Player / Vehicle
-// vt+0x5c and CameraManager::getCamera ->getViewFrustum (vt+0x150) have no session owner and throw.
+// retailLevelObjectIsVisibleOnScreen (OG-350): a NULL getSkinMesh (vt+0x5c) answers false. OG-363: vt+0x5c is
+// the NPC's Character +172 (RetailNpc::skinMeshNode), the Player's Character +172 (RetailPlayerObject::
+// skinMeshNode; PlayerTest's Character vtable holds Character::getSkinMesh 0x2f1485) and a Vehicle's +324
+// (Vehicle::getSkinMesh 0x307b19, RetailVehiclePooledScene::skin); CameraManager::getCamera ->getViewFrustum
+// (vt+0x150) is RetailWorldNpcCombatOwners::viewFrustum (the session's RetailWorldSession::viewFrustum).
 
 #include "retail_npc.h"
+#include "retail_visibility.h"
 #include "world_host_npc_combat.h"
 
 #include <cstdint>
@@ -130,6 +134,11 @@ RetailCombatObject retailGetAttackableTarget(RetailAttackableTargetWorld &, Reta
 // Item::drop 0x2fc860..0x2fc8f4: 0 -> 1, 8 / 41 -> 9, 42 / 155 -> 156, 123 -> 124, 128 -> 129, 130 -> 131;
 // any other metatype stays.
 std::int32_t retailItemDropMetatype(std::int32_t metatype);
+// OG-363: LevelObject vt+0x5c getSkinMesh on a native object: an NPC's Character +172 (RetailNpc::skinMeshNode),
+// the Player's Character +172 (RetailPlayerObject::skinMeshNode), a Vehicle's +324 (RetailVehiclePooledScene::
+// skin), NULL for any other LevelObject kind (LevelObject::getSkinMesh 0x2f74f9). A RetailCharacter that is
+// neither an NPC nor the Player throws (no native +172 owner).
+RetailActorSceneNode *retailWorldSkinMesh(RetailLevelObject &);
 
 // ------------------------------------------------------------------ RetailNpcCombatHost
 struct RetailWorldNpcCombatOwners {
@@ -139,6 +148,9 @@ struct RetailWorldNpcCombatOwners {
     // K14 RetailWorldWeaponHost::constructedScene: the Weapon scene a constructSecondary built for an
     // identity while it lives (NULL otherwise).
     std::function<std::shared_ptr<RetailActorScene>(void *)> weaponScene;
+    // OG-363: CameraManager::getInstance 0x332539 ->getCamera 0x331dd5 ->getViewFrustum (vt+0x150): the SViewFrustum
+    // LevelObject::isVisibleOnScreen 0x31696d intersects (the session's RetailWorldSession::viewFrustum).
+    std::function<RetailVisibilityFrustum()> viewFrustum;
 };
 
 class RetailWorldNpcCombat final : public RetailWorldCharacterCombatForward<RetailNpcCombatHost> {
@@ -163,7 +175,7 @@ class RetailWorldNpcCombat final : public RetailWorldCharacterCombatForward<Reta
     // The inherited K18 row, for the hand / Weapon scene nodes of attachWeaponToHand.
     void setNodeVisible(void *node, bool) override;
 
-    // The production GameObjectManager::getAttackableTarget world (isVisibleOnScreen throws).
+    // The production GameObjectManager::getAttackableTarget world.
     RetailAttackableTargetWorld &attackableWorld() { return targets; }
 
   private:

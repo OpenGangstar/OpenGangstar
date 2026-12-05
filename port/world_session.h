@@ -670,6 +670,27 @@ class RetailWorldSession {
     // computed at the read from the application CameraManager node (position, target, up, FOV, near, far) and
     // the screen aspect (retailVisibilityFrustum, as city_view.cpp's pass).
     RetailVisibilityBox visibilityBox();
+    // OG-363: CameraManager::getInstance 0x332539 ->getCamera 0x331dd5 (+8) vt+0x150 getViewFrustum, the whole
+    // SViewFrustum (planes and box) of the application CameraManager node at the screen aspect: the same read as
+    // visibilityBox (whose box this is) with the same documented deviation (computed at the read, not stored at
+    // the camera's last OnRegisterSceneNode 0x256fbd). `caller` names the original reading it in the strict
+    // stops (no Application::GetScreenDimensions owner, a zero screen). LevelObject::isVisibleOnScreen 0x31696d
+    // reads it through the K19 RetailWorldNpcCombat owner.
+    // When the deviation is observable (OG-363 review, llvm-objdump): recalculateViewArea 0x256e3d writes +0x178
+    // only from the camera ctors, deserializeAttributes, onChangedSceneManager and OnRegisterSceneNode (draw), so
+    // the original reads the frustum of the previous frame's draw. isVisibleOnScreen's callers (PlayerTest::
+    // acquireTarget via PlayerTest::attack from the on-foot / sniper control handlers and Script::executeCommand;
+    // PlayerTest::getAttackableTarget via Vehicle::shoot from CDrivingControlHandler; GameObjectManager::
+    // getDistanceFromAttackableTarget via NPC::acquireTarget; CameraManager::getClickedTarget) run in input
+    // dispatch or in GS3DStuff::update 0x2e078d before CameraManager::update (0x2e0a5a; RetailStateMachine keeps
+    // that order), so the camera fields there are those the last draw registered and the two agree, unless the
+    // node changed after that draw: CameraManager::updateUpVector 0x332081 (node vt+0x128 setUpVector; from
+    // CDrivingControlHandler::onEvent / ScriptManager::setState), setFOV 0x331d8d (FPSCamera::zoom / exit), or
+    // no draw since the camera was set up. updateVisibility (0x2e0a8e) runs after CameraManager::update moved the
+    // node: the original box lags one frame there; this read does not.
+    // Follow-up: store the frustum at the native camera OnRegisterSceneNode (RetailSceneManager::drawAll, where
+    // 0x256fbd throws today) and read that here.
+    RetailVisibilityFrustum viewFrustum(const char *caller);
     // K14 (OG-210): Weapon.cpp / WeaponManager.cpp's callees (the canonical Weapon objects, the
     // WeaponManager and K28's PlayerTest::switchWeapon borrow them).
     RetailWorldWeaponHost &weaponHost() { return *weaponHostPart; }

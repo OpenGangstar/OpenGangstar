@@ -323,6 +323,13 @@ class RetailPlayerObject : public RetailCharacter {
         return car.vehicle ? host.vehicleObject(car.vehicle) : nullptr;
     }
 
+    // OG-363: Character::getSkinMesh 0x2f1485 (`ldr r0, [r0, #0xac]`, LevelObject vt+0x5c of PlayerTest's Character
+    // vtable) on the Player: Character +172, the AnimationInfo skinMesh word (GS3DStuff::FindAMesh of the context
+    // scene, stored by Character::bindAnimation 0x2f23fd) that switchContext copies with +164..+176. It is the
+    // attached binding's mesh (RetailActorAnimationBinding::meshInstance); NULL before the first switchContext
+    // (Character(int) 0x2f3231 stores 0).
+    RetailActorSceneNode *skinMeshNode() const;
+
     // ---- composed state
     RetailPlayer &carState() { return car; }
     RetailPlayerScriptState &scriptState() { return script; }       // +312 / +368

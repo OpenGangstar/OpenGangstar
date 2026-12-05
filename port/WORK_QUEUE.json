@@ -9770,7 +9770,7 @@
     {
       "id": "OG-363",
       "title": "LevelObject::isVisibleOnScreen scene-node path: CameraManager::getCamera 0x331dd5 getViewFrustum (vt+0x150) session owner; Player/Vehicle getSceneNode (vt+0x5c)",
-      "status": "REVIEWED",
+      "status": "DONE",
       "notes": "From OG-350. Dispatched on 4f9c526 (+OG-350 patch for isVisibleOnScreen routing). Worker done: isVisibleOnScreen 0x31696d routed via RetailWorldSession::viewFrustum + retailWorldSkinMesh (vt+0x5c NPC +172 / Player / Vehicle +324). Oracle 240 cases. Base 4f9c526+OG-349+OG-350. Review ACCEPT-WITH-FIXES (fixes in final patch; base a4015df+OG-350). At commit: HOST_INVENTORY attackableTarget hand note -> \"isVisibleOnScreen 0x31696d routed by OG-363: getSkinMesh owners and the session view frustum\". getClickedTarget candidates must reuse retailWorldSkinMesh/retailLevelObjectIsVisibleOnScreen."
     },
     {
@@ -9794,7 +9794,7 @@
     {
       "id": "OG-367",
       "title": "Move RetailVirtualTimer (os::Timer virtual timer) to application/device scope on the OG-345 device clock; started once at CIrrDeviceStub ctor, not per session",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-358 review F1. Native starts it per RetailWorldSession (world_session.h ~788) and ApplicationWorld passes nullptr device clock (vulkan.cpp ~7689); a second session restarts virtual time at 0. After OG-345 and OG-358 land."
     },
     {

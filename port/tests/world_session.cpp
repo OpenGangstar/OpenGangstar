@@ -1348,6 +1348,14 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     camera.aspect = 480.f / 320.f;
     require(session.visibilityBox() == retailVisibilityFrustum(camera).boundingBox,
             "OG-254 row 16: the updateVisibility box is the CameraManager node's view frustum box");
+    // OG-363: getViewFrustum (vt+0x150) as LevelObject::isVisibleOnScreen 0x31696d reads it: the same frustum.
+    {
+        const auto whole = session.viewFrustum("LevelObject::isVisibleOnScreen 0x31696d");
+        const auto expected = retailVisibilityFrustum(camera);
+        require(whole.planes == expected.planes && whole.boundingBox == expected.boundingBox &&
+                    whole.viewProjection == expected.viewProjection,
+                "OG-363: the session's view frustum is the CameraManager node's SViewFrustum");
+    }
     const auto stopOf = [](const char *name, auto body) {
         std::string stop;
         try {
