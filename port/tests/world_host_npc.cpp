@@ -414,7 +414,19 @@ struct RigMedia final : StrictMediaBackend {
     }
     void pump() override { RIG("native", "RetailMediaBackend::pump"); }
     void stopAll() override { RIG("native", "RetailMediaBackend::stopAll"); }
+    // OG-380: strict before the session's teardown, recorded during it (teardownStopBig, below).
+    void stopBig(unsigned id) override;
 };
+// OG-380: the big-sound stops of the session's teardown (as tests/world_host_player.cpp: a Vehicle left owned in no
+// list and not in s_spawnPool dies with the loader's manager after `delete playerTest`, and its D2's cleanupSounds
+// stops sounds 123 / 106; here those are the Vehicles the GameObjectManager::Clear check unlinks).
+bool teardownMedia = false;
+std::vector<unsigned> teardownStopBig;
+void RigMedia::stopBig(unsigned id) {
+    if (!teardownMedia)
+        StrictMediaBackend::stopBig(id);
+    teardownStopBig.push_back(id);
+}
 
 // The loading screen's MenuFX: RenderFX::Find of the txtLoading field finds nothing, so
 // MenuManager::setText returns at its `!textFields[slot]` test (retail_menu.cpp 0x2e51fd).
@@ -569,13 +581,21 @@ struct Application {
     // step-5 stop); aiEventsBound then binds it to the session's (Application +0x38), as the application does,
     // for the session's NPCs' NPC::clean 0x2fd869 removeAI.
     bool aiEventsBound = false;
+    // OG-380: PlayerTest::GetPlayer 0x300dc9 (GS3DStuff::playerTest) stays strict for the run; the teardown binds
+    // it to the session's Player, as the application does, for the pooled NPCs' destructors that
+    // SpawnPoint::ClearAllSpawnInstances (GS3DStuff::tearDown 0x2df4d4) runs before `delete playerTest`.
+    bool aiPlayerBound = false;
     RetailWorldAi ai{RetailWorldAiOwners{
         [this]() -> RetailEventManager & {
             if (!aiEventsBound || !session)
                 strictAi("AIManager::getInstance 0x2dbae9 (K22 spawn)");
             return session->host().events();
         },
-        []() -> RetailPlayerObject * { strictAi("PlayerTest::GetPlayer (K21)"); },
+        [this]() -> RetailPlayerObject * {
+            if (!aiPlayerBound || !session)
+                strictAi("PlayerTest::GetPlayer (K21)");
+            return session->player().get();
+        },
         []() -> RetailWantedLevelManager & { strictAi("WantedLevelManager::getInstance (K21)"); },
         []() { strictAi("WantedLevelManager::_processWantedLevel (K21)"); },
         []() -> bool { strictAi("ScriptManager::isInCinematic (K21)"); },
@@ -638,8 +658,7 @@ struct DespawnObject final : RetailLevelObject {
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
-    // Leaked on purpose, as tests/world_session.cpp: the partially loaded world's teardown reaches
-    // other clusters' teardown methods.
+    // OG-380: destroyed at the end (the session, then the application, then aiEvents).
     auto *app = new Application(directory);
     // The AIManager attaches to the session's EventManager, which exists only with the session: the
     // facade is built over a session-independent EventManager for its K21 part (the AI events are
@@ -650,6 +669,11 @@ void retail(const std::filesystem::path &directory) {
     auto *session = new RetailWorldSession(app->owners());
     app->bind(*session);
     auto &host = *app->npcHost;
+    // The despawn check's test LevelObjects over this session's world (no GameObjectManager owns them).
+    std::vector<std::shared_ptr<DespawnObject>> despawnObjects;
+    // OG-380 (review): the Vehicles the Clear check below unlinks (owned by the manager, in no list): each stops
+    // 123 / 106 at the teardown.
+    std::size_t unlinkedVehicles = 0;
 
     std::int32_t updates = 0, lastCompleted = -1;
     bool switched = false;
@@ -906,7 +930,7 @@ void retail(const std::filesystem::path &directory) {
         events.attach(session->host().events());
         auto &lock = session->lock();
         auto &tables = session->tables();
-        static std::vector<std::shared_ptr<DespawnObject>> objects; // leaked with the session
+        auto &objects = despawnObjects; // OG-380: released before the session (was a leaked static)
         std::size_t checked = 0;
         for (const auto &c : og194DespawnCases) {
             if (!c.named && (c.category == 5 || c.category == 3))
@@ -1008,11 +1032,15 @@ void retail(const std::filesystem::path &directory) {
                 "NPC D2 destroys its Weapon (one decrement) with the NPC");
 
         // Session teardown order: GameObjectManager::Clear 0x314fa0 (GS3DStuff::unload 0x2de958) with only
-        // armed NPCs linked (the loaded world's objects are unlinked first, leaked with the session): each
+        // armed NPCs linked (the loaded world's objects are unlinked first, destroyed with the
+        // session's manager at its teardown, OG-380): each
         // NPC's D2 removes its Weapon while the NPC's list is clearing.
         for (std::int32_t s = 0; s < 3; ++s)
-            while (auto *e = lists.first(s))
+            while (auto *e = lists.first(s)) {
+                if (dynamic_cast<RetailVehicle *>(e))
+                    ++unlinkedVehicles;
                 lists.remove(*e);
+            }
         for (int i = 0; i < 2; ++i)
             dynamic_cast<RetailNpc &>(manager.spawnGameObject(npcMetatype)).setWeapon(0);
         require(manager.ownedCount() == ownedBefore + 4, "two armed NPCs");
@@ -1025,6 +1053,28 @@ void retail(const std::filesystem::path &directory) {
                   << ", RemoveAndDestroy and Clear ok\n";
     }
     std::cout << "K17 assets checks passed\n";
+    // OG-380: Application::Quit 0x2d4cd1 over the partially loaded world (~RetailWorldSession: the popState loop,
+    // then GS3DStuff::tearDown 0x2df419's steps), then the application (its K17 / K21 owners), then the AI's
+    // EventManager they borrow.
+    app->aiPlayerBound = true;
+    teardownMedia = true;
+    despawnObjects.clear();
+    delete session;
+    app->session = nullptr;
+    delete app;
+    delete aiEvents;
+    // Every Vehicle left owned in no list dies with the loader's manager after `delete playerTest`: here exactly the
+    // Vehicles the GameObjectManager::Clear check above unlinked (the step-5 stop leaves no other NULL-driver
+    // Vehicle outside the lists in this rig). Each D2's cleanupSounds (0x3090e8: NULL driver == NULL GetPlayer())
+    // stops 123 then 106: one pair per unlinked Vehicle (OG-380 review: exact count).
+    bool pairs = unlinkedVehicles > 0 && teardownStopBig.size() == 2 * unlinkedVehicles;
+    for (std::size_t i = 0; pairs && i < teardownStopBig.size(); i += 2)
+        pairs = teardownStopBig[i] == 123 && teardownStopBig[i + 1] == 106;
+    require(pairs, "OG-380: the teardown's stopBig calls are one Vehicle cleanupSounds 123 / 106 pair per unlinked "
+                   "Vehicle (" + std::to_string(teardownStopBig.size()) + " stops, " +
+                   std::to_string(unlinkedVehicles) + " unlinked Vehicles)");
+    std::cout << "OG-380: " << teardownStopBig.size() / 2 << " unlinked Vehicles stopped 123 / 106 at teardown\n";
+    std::cout << "OG-380: the partially loaded session, its application and the AI EventManager destroyed\n";
 }
 } // namespace
 

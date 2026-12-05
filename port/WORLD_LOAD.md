@@ -2118,13 +2118,62 @@ throws naming its constructor).
 | `enterLoading()` | `switchState<GSLoading>` 0x2e7479: `RetailGSLoading` (ctor 0x2e2ce5: TouchScreenBase::disable, m_background, +4 = +8 = 0, setText(7, 0x5000)) |
 | `update(double ms)` | one `StateMachine::update` 0x2d6369 (Application::_Update 0x2d4a38): GSLoading::update 0x2e2c09, then GS3DStuff::update |
 | `RetailLoadingHost::enterGame` | `switchState<GS3DStuff>` 0x2e2be9: `RetailGS3DStuff` (GS3DStuff() 0x2dc6d9), GSLoading::dtor 0x2e2c99, ~GSLoading, GS3DStuff::ctor 0x2dbef9 over the session's owners |
-| `~RetailWorldSession` | Application::Quit 0x2d4cd0's popState loop over the session's states, then GS3DStuff::tearDown 0x2df419's AIManager::getInstance / clean (0x2df424 / 0x2df426), GameObjectManager::Clear (0x2df432) and SpawnPoint::ClearAllSpawnInstances (0x2df4d4) before `delete playerTest` (OG-372) |
+| `~RetailWorldSession` | Application::Quit 0x2d4cd0's popState loop over the session's states, then GS3DStuff::tearDown 0x2df419's AIManager::getInstance / clean (0x2df424 / 0x2df426), GameObjectManager::Clear (0x2df432) and SpawnPoint::ClearAllSpawnInstances (0x2df4d4) before `delete playerTest` (OG-372); OG-380: every tearDown step in its order ("GS3DStuff::tearDown order") |
 
 OG-372: a session that was never loaded tears down too, as Quit's tearDown does whatever the load reached:
 the AIManager is built there if nothing built it (its attaches and the four detaches of clean stay within
 the 200-entry pending queues), Clear skips a NULL s_gom (0x314fae..0x314fb2, 0x314fce), and
 ClearAllSpawnInstances finds an empty pool. The K21 owner resolves Application +0x38 per call (AI.md), so a
 later session's teardown never reaches an earlier session's released EventManager.
+
+#### GS3DStuff::tearDown order (OG-380)
+
+Application::Quit 0x2d4cd1: GSLoading::isGameLoaded (save), stopSoundThread, UnRegisterForUpdate(SoundManager),
+AchievementManager::clear, `popState` while the StateMachine size is positive (0x2d4d0a..0x2d4d1a), then
+GS3DStuff::tearDown (0x2d4d1c), then the Application owners (+0x3c, +0x34, accelerometer, TouchScreen, FileSystem,
+CControlManager, CHudManager, WeaponManager, StringManager, EventManager...). `~RetailWorldSession` is the popState
+loop and tearDown over the session's states and owners; the application owners outlive it.
+
+GS3DStuff::tearDown 0x2df419 (492 bytes, llvm-objdump `--mcpu=arm1136jf-s` of the pinned libsanangeles.so), call by
+call, and where `~RetailWorldSession` runs it:
+
+| Call | Original | Native |
+| --- | --- | --- |
+| 0x2df424 / 0x2df426 | AIManager::getInstance / clean 0x3406a9 | explicit, `o.ai.clean()` (OG-372) |
+| 0x2df432 | GameObjectManager::Clear 0x314fa0 (s_gom) | explicit, the loader manager's `clearLists()` |
+| 0x2df436 / 0x2df43a | SceneNodeManager::getInstance / tearDown 0x3221ad | member destruction: `scenePools` (its destructor 0x322209 runs tearDown) after the loader, the Player and the weapons. Documented gap: each pool Node holds its scene's only construction reference, and native objects destroyed after 0x2df43a reach their pooled scenes from their destructors: the GameObjectManager's owned objects in no list (the original's Clear has emptied every list by then) and the session's WeaponManager weapons (the original's Application +0x50 WeaponManager also outlives tearDown, D2 0x331265 -> clean 0x3311e9, so for the weapons the fault is the native objects' hold on a pooled scene, not the original's order); run explicitly, Debug world_host_npc_assets faults (SIGSEGV) in the member destruction |
+| 0x2df43e / 0x2df442 | ScriptManager::getInstance / tearDown 0x33fda9 (frees only) | member destruction: the K29 host's skip button, AnimObjects, ASprites; the session host's raceObject / missionObject / scriptExecution |
+| 0x2df446 / 0x2df44a | MenuManager::getInstance / tearDown 0x2e6149 | not a session step: the application MenuManager (RetailWorldSessionOwners::menu) outlives the session |
+| 0x2df44e..0x2df484 | lightsNodes: each `remove()` (vt+0x78), free the array | member destruction: `visibility` (light ids, no scene nodes) |
+| 0x2df486..0x2df49a | freeGameData(root) 0x2dbfe5 (CollisionBodyDef game data) | member destruction: `collisionBodiesPart` |
+| 0x2df49e..0x2df4b4 | sunNode->drop() | member destruction: the step-4 sun CityNode (cityScenePart / cityAssets) |
+| 0x2df4b6 / 0x2df4ba | CameraManager::getInstance / clean 0x332011 | explicit and unconditional, `sessionHost->unloadCamera()` (OG-380; before, only while FollowCamera +0x24 was bound, after the Player) |
+| 0x2df4be | PhysicAttributes::Clean 0x31e0c9 (heightmap arrays, s_heightmap->drop) | member destruction: worldNavigation, heightTerrain, heightmap |
+| 0x2df4c2 | Character::cleanTimelineController 0x2f14c1 | explicit, `animationGlobals->clearSharedTimeline()` (OG-380) |
+| 0x2df4c6 | Lock::clean 0x2fd055 | explicit, `lockInstance->clean()` (OG-380) |
+| 0x2df4ca..0x2df4d2 | SafeDelete(sceneOcttree) | member destruction: `tree` (after the `pass` that borrows it) |
+| 0x2df4d4 | SpawnPoint::ClearAllSpawnInstances 0x307029 | explicit (OG-372) |
+| 0x2df4d8..0x2df4e8 | delete playerTest (vt+8), = NULL | explicit, `playerTest.reset()` |
+| 0x2df4ea | PhysicAttributes::CleanWorld 0x319e51 | member destruction: listener, filter, physicsWorld (after every body owner) |
+| 0x2df4ee..0x2df508 | s_TrailMgr->CleanUp 0x349149, delete, = NULL | explicit, `RetailSessionHost::deleteTrailManager()` (OG-380) |
+| 0x2df50a | LevelObject::freeHighlights 0x316909 | member destruction: the session host's highlight tables |
+| 0x2df50e..0x2df522 | Map::clean 0x328b11, CarSounds::Clean 0x35020d, SoundManager::clear 0x352751 | not session steps: application owners |
+| 0x2df526..0x2df590 | the five visibility arrays | member destruction: `pass` |
+
+The test `retailNeverLoadedTeardown` (tests/world_session.cpp) pins the unconditional CameraManager::clean: the
+application CameraManager is back in its ctor state after a never-loaded session is destroyed.
+
+OG-380: tests/world_host_npc.cpp, world_host_player.cpp, world_host_side_mission_session.cpp and
+retail_script_manager_draw.cpp destroy their sessions and applications. The main retail-run session of
+tests/world_session.cpp stays leaked: popState reaches GSBustedMenu::dtor 0x2e0f91 and GSBlockingTutorial::dtor
+0x2e0cd1 (vt+0xc, before the vt+4 D0s 0x2e127d / 0x2e0edd, whose D2s 0x2e12a9 / 0x2e0f09 only store vtables), which
+call MenuManager::showTexts 0x2e4161 (RenderFX::SetVisible("Texts", true) on MenuManager +0xbc, 0x2e4162..0x2e4172)
+and ScriptManager::resume 0x33cffd (strb 0 at +0x4c). The original's +0xbc is the MyMenuFX MenuManager::setup
+0x2e574d builds at Application::Init, so the original always has it. The production MenuFX is MenuRuntime's
+(newmenu.swf), which a test can build (tests/world_host_menu.cpp), but that run's session takes the rig's
+RigMenuHost RetailMenuManager as owners.menu from construction, and its K29 / K31 ScriptManager is a local of
+retailFailureStates, unbound before it returns. Binding the MenuRuntime MenuManager changes every K42 row of the
+run and the hideTexts stops retailFailureStates pins; that is a rig change of its own (follow-up).
 
 `RetailWorldSession::update()` became `update(double ms)`: callers call `enterLoading()` once first.
 GSLoading's +4 / +8 words stay in the session's `RetailLoadingState` (documented deviation, they outlive

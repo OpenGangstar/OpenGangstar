@@ -583,7 +583,7 @@ std::int32_t vmFade(RetailWorldSession &session) { return session.host().scripts
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
-    // Leaked on purpose (as tests/world_session.cpp): the loaded world's teardown reaches the rig's strict hosts.
+    // OG-380: destroyed at the end (the session, then the application).
     auto *app = new Application(directory);
     auto *session = new RetailWorldSession(app->owners());
     app->hosts.bind(*session);
@@ -826,6 +826,12 @@ void retail(const std::filesystem::path &directory) {
         require(gated.thrown.empty() && !gated.painted(), "Revive state 2: +4 Draw is not reached");
     }
     std::cout << "OG-365: production RetailWorldScriptManagerDraw gates match the original\n";
+    // OG-380: Application::Quit 0x2d4cd1 over the loaded world (~RetailWorldSession: the popState loop, then
+    // GS3DStuff::tearDown 0x2df419's steps), then the application.
+    delete session;
+    app->session = nullptr;
+    delete app;
+    std::cout << "OG-380: the loaded session and its application destroyed\n";
 }
 
 } // namespace

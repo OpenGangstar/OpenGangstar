@@ -82,12 +82,25 @@ void synthetic() {
 // ------------------------------------------------------------------ test rig answers
 #define RIG(cluster, name) retailWorldSessionRigAnswer(cluster, name)
 
+// OG-380: the big-sound stops of the session's teardown (RetailMediaBackend::stopBig stays strict before it).
+// The step-5 stop interrupts SpawnPoint::CreateAllSpawnInstances inside a pooled Vehicle's setup, so that Vehicle
+// is owned by the GameObjectManager but in no list and not in s_spawnPool: GameObjectManager::Clear (0x2df432) and
+// ClearAllSpawnInstances (0x2df4d4) leave it, and it dies with the loader's manager after `delete playerTest`. Its
+// D2's cleanupSounds matches its NULL driver with the NULL GetPlayer() and stops sounds 123 / 106
+// (SoundManager::stopSound). The original never interrupts the spawn, so a teardown there never reaches it.
+bool teardownMedia = false;
+std::vector<unsigned> teardownStopBig;
 struct RigMedia final : StrictMediaBackend {
     bool mediaPlaying(int) const override { return false; }
     bool playing(unsigned) const override { return false; }
     float volume(unsigned) const override { return 0; }
     void pump() override {}
     void stopAll() override {}
+    void stopBig(unsigned id) override {
+        if (!teardownMedia)
+            StrictMediaBackend::stopBig(id);
+        teardownStopBig.push_back(id);
+    }
 };
 
 struct RigMenuHost final : StrictMenuHost {
@@ -240,9 +253,21 @@ struct Application {
     RetailIrrlichtRandomizer randomizer;
     RetailRandom48 random;
     // K21 (OG-209): the AIManager owner over strict accessors (the first getInstance stops at K21).
+    // OG-380: the EventManager (Application +0x38) and GetPlayer 0x300dc9 (GS3DStuff::playerTest) stay strict for the
+    // run (its step-5 stop); the teardown binds them to the session's, as the application does, for
+    // GS3DStuff::tearDown's AIManager::getInstance / clean (0x2df424 / 0x2df426).
+    bool aiTeardownBound = false;
     RetailWorldAi ai{RetailWorldAiOwners{
-        []() -> RetailEventManager & { strictAi("AIManager::getInstance 0x2dbae9 (K22 spawn)"); },
-        []() -> RetailPlayerObject * { strictAi("PlayerTest::GetPlayer (K21)"); },
+        [this]() -> RetailEventManager & {
+            if (!aiTeardownBound || !hosts.aiSound.session)
+                strictAi("AIManager::getInstance 0x2dbae9 (K22 spawn)");
+            return hosts.aiSound.session->host().events();
+        },
+        [this]() -> RetailPlayerObject * {
+            if (!aiTeardownBound || !hosts.aiSound.session)
+                strictAi("PlayerTest::GetPlayer (K21)");
+            return hosts.aiSound.session->player().get();
+        },
         []() -> RetailWantedLevelManager & { strictAi("WantedLevelManager::getInstance (K21)"); },
         []() { strictAi("WantedLevelManager::_processWantedLevel (K21)"); },
         []() -> bool { strictAi("ScriptManager::isInCinematic (K21)"); },
@@ -427,8 +452,7 @@ void hudAdapter(const std::filesystem::path &directory) {
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
-    // Leaked on purpose (as tests/world_session.cpp): a partially loaded world's teardown reaches
-    // other clusters' teardown host methods.
+    // OG-380: destroyed at the end (the session, then the application).
     auto *app = new Application(directory);
     auto *session = new RetailWorldSession(app->owners());
     auto &h = app->hosts;
@@ -641,7 +665,17 @@ void retail(const std::filesystem::path &directory) {
     }
     player.setObserver({});
     std::cout << "switchContext 0 -> 1 -> 0 over the production Player host: original order and state\n";
-    (void)app;
+    // OG-380: Application::Quit 0x2d4cd1 over the partially loaded world (~RetailWorldSession: the popState loop,
+    // then GS3DStuff::tearDown 0x2df419's steps), then the application.
+    app->aiTeardownBound = true;
+    teardownMedia = true;
+    delete session;
+    h.aiSound.session = nullptr;
+    delete app;
+    require(teardownStopBig == std::vector<unsigned>{123, 106},
+            "OG-380: only the interrupted spawn's Vehicle D2 (cleanupSounds, NULL driver == NULL GetPlayer) stops "
+            "123 / 106");
+    std::cout << "OG-380: the partially loaded session and its application destroyed\n";
 }
 } // namespace
 

@@ -1797,9 +1797,14 @@ void retailNeverLoadedTeardown(Application &app, std::unique_ptr<RetailWorldSess
     const auto &events = session->host().events();
     require(events.pendingDetachCount() == 10 && events.pendingAttachCount() == 4 && events.groupCount() == 0,
             "OG-372: a never-loaded session's EventManager holds only the CControlManager init registrations");
+    // OG-380: tearDown's CameraManager::getInstance 0x2df4b6 / clean 0x2df4ba run whatever the load reached: the
+    // application CameraManager returns to its ctor state (+0x98 touch-screen inputs false) even with no world.
+    app.camera.setTouchScreenInputs(true);
     session.reset();
     app.session = nullptr;
     require(app.ai.managerBuilt(), "OG-372: GS3DStuff::tearDown 0x2df424 AIManager::getInstance built the manager");
+    require(!app.camera.touchScreenInputsEnabled() && !app.camera.follow.physics,
+            "OG-380: GS3DStuff::tearDown 0x2df4ba CameraManager::clean ran for the never-loaded session");
     std::cout << "OG-372: never-loaded session destroyed (" << (firstTeardown ? "first" : "later")
               << " AIManager teardown)\n";
 }
@@ -1867,7 +1872,17 @@ void retail(const std::filesystem::path &directory) {
     // the application StateMachine, stopped at the rig MenuManager's missing +0xbc MenuFX, and its K29 / K31
     // ScriptManager binding is gone. Their dtors (GSBustedMenu D2 0x2e12a9, GSBlockingTutorial D2 0x2e0f09) reach
     // MenuManager::showTexts 0x2e4161 and ScriptManager::resume 0x33cffd, so the popState loop of ~RetailWorldSession
-    // would abort (retailTeardownAbort), as that destructor documents.
+    // would abort (retailTeardownAbort), as that destructor documents. OG-380 (llvm-objdump): those D2s only store
+    // the vtables; StateMachine::popState 0x2d63f9 reaches the two callees through each state's vt+0xc
+    // GameState::dtor before its vt+4 D0: GSBustedMenu::dtor 0x2e0f91 (MenuManager::showTexts 0x2e4161,
+    // CHudManager::show 0x3235b1, ScriptManager::resume 0x33cffd) and GSBlockingTutorial::dtor 0x2e0cd1
+    // (showTexts, CHudManager::unlock 0x3235ed, resume). showTexts is RenderFX::SetVisible("Texts", true) on
+    // MenuManager +0xbc (0x2e4162..0x2e4172), the MyMenuFX MenuManager::setup 0x2e574d builds at Application::Init:
+    // the original never runs it without one. resume is a strb 0 at ScriptManager +0x4c. The rig cannot supply
+    // that state for this session: its owners.menu is the RigMenuHost RetailMenuManager for the whole run, and the
+    // production MenuFX is MenuRuntime's (menu_runtime.cpp, newmenu.swf; tests/world_host_menu.cpp builds one), so
+    // swapping it changes every K42 row of this run and retailFailureStates' hideTexts stops; the K29 / K31
+    // ScriptManager is a local of retailFailureStates, unbound before it returns. WORLD_LOAD.md "OG-380".
     auto *app = new Application(directory);
     // OG-367: os::Timer's virtual timer is the device's, so two sessions of one process see one continuous virtual
     // time. A first session borrows it for a few appRun ticks; the session below continues from it (the original's

@@ -9894,7 +9894,7 @@
         "OG-372"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-372 worker open items."
     },
     {
@@ -9912,7 +9912,7 @@
         "OG-377"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-377 worker. Next retail-session draw stop. Coordinate with OG-378 (billboard OnAnimate owner)."
     },
     {
@@ -9928,7 +9928,7 @@
         "OG-377"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-377 worker. Retail sets orientation 0."
     },
     {
@@ -9963,7 +9963,7 @@
       ],
       "blockers": [],
       "status": "AVAILABLE",
-      "notes": "From OG-380."
+      "notes": "From OG-380. OG-380 review: the original's WeaponManager (Application +0x50) is deleted after tearDown with the application owners (D0 0x33123c, clean 0x3311e8); the weapon crash comes from native pooled-scene ownership. Also: tests do not observe camera-clean-before-Player, lockInstance->clean, or deleteTrailManager order (mutations M1/M2/M6 survive); deleteTrailManager before member destruction could make freeTireTrails throw from a destructor for an owned-but-unlisted Vehicle with a live trail."
     },
     {
       "id": "OG-385",
@@ -9995,8 +9995,26 @@
         "OG-379"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-379 review."
+    },
+    {
+      "id": "OG-387",
+      "description": "Retail-session drawAll next stop after OG-381: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the city parts' collected nodes (GS3DStuff::loadCityPart 0x2df1f5; CColladaMeshSceneNode::OnRegisterSceneNode 0x2a2a09, collada::CParticleSystemSceneNode 0x2a6261, CustomBillboardSceneNode). Then lights 0x259335, billboard roots, sky box 0x2f8495, sun glow 0x2521f1, trails 0x259c31, actors. Also: drawAll stops mid-registration leave list entries; culling-disabled CBatchSceneNode::OnRegisterSceneNode 0x2d95cd strict; drawVertexPrimitiveList batch branch (allocateDynamicBatch 0x2c5335) and endScene 0x2c5308 flush; batchGrid() lent to session-fed CityStaticBatches (avoid two drivers).",
+      "resources": [
+        "port/world_host_boundary.*",
+        "port/retail_scene_manager.*",
+        "port/world_session.*",
+        "port/city_scene*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-381"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-381 worker."
     }
   ],
   "orchestrator_resources": [

@@ -133,6 +133,13 @@ RetailSessionHost::~RetailSessionHost() {
         unloadCamera();
 }
 
+void RetailSessionHost::deleteTrailManager() {
+    if (!trails)
+        return;
+    trails->cleanUp();
+    trails.reset();
+}
+
 RetailEventReceiver &RetailSessionHost::wantedReceiver() { return *receiver; }
 
 void RetailSessionHost::processWantedLevel() { wantedInstance().processWantedLevel(wantedState.host()); }

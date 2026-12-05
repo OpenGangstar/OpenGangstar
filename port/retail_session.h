@@ -353,6 +353,9 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     // GS3DStuff::s_TrailMgr (GS3DStuff::GetTrailMgr: the vehicles' RetailVehicleHost::trailManager).
     RetailTrailManager *trailManager() { return trails.get(); }
     const RetailTrailManager *trailManager() const { return trails.get(); }
+    // OG-380: GS3DStuff::tearDown 0x2df4ee..0x2df508: when s_TrailMgr is set, TrailMgr::CleanUp 0x349149, delete
+    // (vt+4) and s_TrailMgr = NULL; trailManager() then reads NULL, as GetTrailMgr does.
+    void deleteTrailManager();
     const RetailBulletTraceManager *bulletManager() const { return bullets.get(); }
     const std::optional<RetailSessionFog> &fog() const { return fogValue; }
     // GS3DStuff::s_perfConfig / s_phonePerformanceProfile (OG-167).

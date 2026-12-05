@@ -1690,20 +1690,68 @@ RetailWorldSession::~RetailWorldSession() {
     // clearConditions' condition D0s, its arrays, +0x78 and two AnimObjects; no GameObjectManager
     // call) and the script array (+0 / +8). Natively the session host's raceObject / missionObject /
     // scriptExecution (default destructors) go with that member, after this Clear; the object
-    // destructors Clear runs read none of them.
-    // OG-243: GameObjectManager::Clear 0x314fa0 (call 0x2de958): list0, list2, list1 while s_gom is set
-    // and every session owner is alive (WeaponManager::clean 0x2deab4 and the spawn pools follow it);
-    // the loader then releases the emptied manager.
+    // destructors Clear runs read none of them. OG-380: that order is GS3DStuff::unload 0x2de919's (call 0x2de94c);
+    // GS3DStuff::tearDown 0x2df419, which Application::Quit runs, has no ScriptManager::unload call (its
+    // ScriptManager step is tearDown 0x33fda9, below).
+    // OG-243: GameObjectManager::Clear 0x314fa0 (GS3DStuff::tearDown call 0x2df432 on s_gom, loaded at 0x2df430):
+    // list0, list2, list1 while s_gom is set and every session owner is alive; the loader then releases the
+    // emptied manager with its member.
     if (auto *gom = worldLoader->manager()) {
         try {
             gom->lists().clearLists();
         } catch (const std::exception &e) {
-            retailTeardownAbort("GS3DStuff::unload GameObjectManager::Clear 0x314fa0", e.what());
+            retailTeardownAbort("GS3DStuff::tearDown GameObjectManager::Clear 0x314fa0", e.what());
         }
     }
-    // OG-372: GS3DStuff::tearDown runs SpawnPoint::ClearAllSpawnInstances 0x307029 (call 0x2df4d4) before
-    // `delete playerTest` (0x2df4d8..0x2df4e8), so the pooled objects' destructors still see GetPlayer() (a pooled
-    // Vehicle's cleanupSounds compares its NULL driver with it). Before step 2 builds the spawn system the original's
+    // OG-380: the rest of GS3DStuff::tearDown 0x2df419 (llvm-objdump --mcpu=arm1136jf-s of the pinned
+    // libsanangeles.so), call by call. A step with a native owner runs here, in the original's order; a step whose
+    // native owner is a session member (or an application owner) is named where the original runs it, with the
+    // member that frees it (WORLD_LOAD.md "GS3DStuff::tearDown order").
+    // 0x2df436 / 0x2df43a: SceneNodeManager::getInstance 0x321b21 ->tearDown 0x3221ad deletes every pool (its Nodes
+    // remove and drop their scenes) and clears the vector and the name map. Documented gap: natively each pool Node
+    // holds the only construction reference of its scene, and native objects destroyed after this point reach their
+    // pooled scenes from their destructors: the GameObjectManager's owned objects in no list (released with the
+    // loader's manager; the original's Clear has emptied every list by 0x2df432) and the session's WeaponManager
+    // weapons (OG-380 review: the original's WeaponManager, Application +0x50, also outlives tearDown: Quit deletes
+    // it with the application owners, D2 0x331265 -> clean 0x3311e9, vt+0x10 per weapon, so for the weapons the
+    // fault is the native objects' hold on a pooled scene, not the original's order). Run here, the step frees those
+    // scenes first (OG-380: Debug world_host_npc_assets, SIGSEGV in the member destruction after this body).
+    // The pools go with `scenePools` (RetailScenePoolManager's destructor 0x322209 runs tearDown), declared before
+    // and so released after the loader, the Player and the weapons.
+    // 0x2df43e / 0x2df442: ScriptManager::getInstance ->tearDown 0x33fda9 (retail_script_manager_draw.h: frees
+    // only). Native owners: the K29 RetailWorldScriptManagerHost (skip VirtualButton, AnimObjects, ASprites) and
+    // the session host's raceObject / missionObject / scriptExecution, released with those members.
+    // 0x2df446 / 0x2df44a: MenuManager::getInstance ->tearDown 0x2e6149 (the rental entries, MenuFX::ClearStates,
+    // the +0x1a4 widgets, delete MenuFX +0xbc, RenderFX::Finalize, the s_textures removeTexture loop) is the
+    // application MenuManager's, which outlives the session (RetailWorldSessionOwners::menu): no session step.
+    // 0x2df44e..0x2df484: GS3DStuff::lightsNodes (each node's remove(), vt+0x78, then the array freed): the
+    // session's RetailVisibilityWorld lights (ids, no scene nodes), released with `visibility`.
+    // 0x2df486..0x2df49a: freeGameData(root) 0x2dbfe5 deletes every scene node's CollisionBodyDef game data:
+    // natively the step-4 RetailGs3dCollisionBodies (collisionBodiesPart), released with that member.
+    // 0x2df49e..0x2df4b4: GS3DStuff::sunNode->drop(): the boundary's step-4 sun node (world_host_boundary.h
+    // sunNode, a CityNode the city scene owns), released with cityScenePart / cityAssets.
+    // 0x2df4b6 / 0x2df4ba: CameraManager::getInstance 0x332539 ->clean 0x332011, whatever the load reached (the
+    // application CameraManager: ~FollowCamera releases its +0x24 PhysicAttributes in this world's terrain, and the
+    // next getInstance builds CameraManager(50, 8000, fov, 0)). Before ClearAllSpawnInstances and the Player.
+    try {
+        sessionHost->unloadCamera();
+    } catch (const std::exception &e) {
+        retailTeardownAbort("GS3DStuff::tearDown CameraManager::clean 0x332011", e.what());
+    }
+    // 0x2df4be: PhysicAttributes::Clean 0x31e0c9 (the s_heightmap neighbour / cliff / overlap / node-cost arrays,
+    // then s_heightmap->drop()): natively worldNavigation, heightTerrain and the heightmap binding, released with
+    // those members.
+    // 0x2df4c2: Character::cleanTimelineController 0x2f14c1: s_timelineController->drop(), = NULL (the fists combat
+    // sequence survives). Before step 2 there are no animation globals and s_timelineController is NULL.
+    if (animationGlobals)
+        animationGlobals->clearSharedTimeline();
+    // 0x2df4c6: Lock::clean 0x2fd055: delete s_lock, s_lock = NULL (OG-190: lock()).
+    lockInstance->clean();
+    // 0x2df4ca..0x2df4d2: SafeDelete(sceneOcttree): the step-6 RetailVisibilityOctTree (tree), released with that
+    // member after the visibility pass that borrows it.
+    // OG-372: SpawnPoint::ClearAllSpawnInstances 0x307029 (call 0x2df4d4) before `delete playerTest`
+    // (0x2df4d8..0x2df4e8), so the pooled objects' destructors still see GetPlayer() (a pooled Vehicle's
+    // cleanupSounds compares its NULL driver with it). Before step 2 builds the spawn system the original's
     // s_spawnPool holds 256 NULL slots and s_spawnMetatypes is NULL, so the call frees nothing.
     if (spawnSystem) {
         try {
@@ -1712,10 +1760,19 @@ RetailWorldSession::~RetailWorldSession() {
             retailTeardownAbort("GS3DStuff::tearDown SpawnPoint::ClearAllSpawnInstances 0x307029", e.what());
         }
     }
-    // The Player borrows the manager's level world and the step-9 owners. The members then go in
-    // reverse order: the manager owners, the loader (its manager), the session host (whose
-    // destructor releases the FollowCamera attributes in this world's terrain), the terrain.
+    // 0x2df4d8..0x2df4e8: delete playerTest (vt+8), playerTest = NULL. The Player borrows the manager's level world
+    // and the step-9 owners, which go with their members after it.
     playerTest.reset();
+    // 0x2df4ea: PhysicAttributes::CleanWorld 0x319e51 (delete s_contactListener, s_contactFilter, DestroyBody
+    // s_groundBody, SafeDelete s_world, delete[] s_PoolID): natively listener, filter and physicsWorld, released
+    // with those members after every owner of a body.
+    // 0x2df4ee..0x2df508: s_TrailMgr->CleanUp() 0x349149, delete s_TrailMgr, s_TrailMgr = NULL.
+    sessionHost->deleteTrailManager();
+    // 0x2df50a: LevelObject::freeHighlights 0x316909 (delete[] s_highlights / s_highlightsIcons): the session host's
+    // RetailLevelObjectHighlights (highlights()), released with sessionHost. 0x2df50e..0x2df514: Map::getInstance ->clean
+    // 0x328b11, 0x2df518: CarSounds::Clean 0x35020d, 0x2df51c..0x2df522: SoundManager::getInstance ->clear 0x352751,
+    // and the five visibility arrays (0x2df526..0x2df590): the application's Map texture, CarSounds callbacks and
+    // SoundManager outlive the session; the visibility arrays are the session's RetailVisibilityPass (pass).
     // OG-202: the K24 part is released before the session host whose camera host it is bound into.
     sessionHost->playerCameraHost().bindWorld(nullptr);
 }

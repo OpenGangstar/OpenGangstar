@@ -145,12 +145,22 @@ void oracleFacts() {
 }
 
 // ------------------------------------------------------------------ the session rig (tests/world_host_player.cpp)
+// OG-380: the big-sound stops of the session's teardown (as tests/world_host_player.cpp: the Vehicle the step-5
+// stop left owned in no list and not in s_spawnPool dies with the loader's manager after `delete playerTest`, and
+// its D2's cleanupSounds stops sounds 123 / 106). RetailMediaBackend::stopBig stays strict before the teardown.
+bool teardownMedia = false;
+std::vector<unsigned> teardownStopBig;
 struct RigMedia final : StrictMediaBackend {
     bool mediaPlaying(int) const override { return false; }
     bool playing(unsigned) const override { return false; }
     float volume(unsigned) const override { return 0; }
     void pump() override {}
     void stopAll() override {}
+    void stopBig(unsigned id) override {
+        if (!teardownMedia)
+            StrictMediaBackend::stopBig(id);
+        teardownStopBig.push_back(id);
+    }
 };
 // MenuManager's K42 host: only the MissionTimerText field (eText 15) exists, a recorded RenderFX text character;
 // every other path finds no field (the world load's texts are not shown).
@@ -346,9 +356,21 @@ struct Application {
     RetailRandom48 random;
     // Application +0x44 StringManager (MenuRuntime's in the application).
     RetailStringManager strings{files};
+    // OG-380: the EventManager (Application +0x38) and GetPlayer 0x300dc9 (GS3DStuff::playerTest) stay strict for the
+    // run (its step-5 stop); the teardown binds them to the session's, as the application does, for
+    // GS3DStuff::tearDown's AIManager::getInstance / clean (0x2df424 / 0x2df426).
+    bool aiTeardownBound = false;
     RetailWorldAi ai{RetailWorldAiOwners{
-        []() -> RetailEventManager & { strictAi("AIManager::getInstance 0x2dbae9 (K22 spawn)"); },
-        []() -> RetailPlayerObject * { strictAi("PlayerTest::GetPlayer (K21)"); },
+        [this]() -> RetailEventManager & {
+            if (!aiTeardownBound || !hosts.aiSound.session)
+                strictAi("AIManager::getInstance 0x2dbae9 (K22 spawn)");
+            return hosts.aiSound.session->host().events();
+        },
+        [this]() -> RetailPlayerObject * {
+            if (!aiTeardownBound || !hosts.aiSound.session)
+                strictAi("PlayerTest::GetPlayer (K21)");
+            return hosts.aiSound.session->player().get();
+        },
         []() -> RetailWantedLevelManager & { strictAi("WantedLevelManager::getInstance (K21)"); },
         []() { strictAi("WantedLevelManager::_processWantedLevel (K21)"); },
         []() -> bool { strictAi("ScriptManager::isInCinematic (K21)"); },
@@ -418,8 +440,7 @@ std::vector<RetailSideMissionObject> levelCheckpoints(RetailWorldSession &sessio
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
-    // Leaked on purpose (as tests/world_host_player.cpp): the partially loaded world's teardown reaches other
-    // clusters' teardown host methods.
+    // OG-380: destroyed at the end (the session, then the application).
     auto *app = new Application(directory);
     auto *session = new RetailWorldSession(app->owners());
     auto &h = app->hosts;
@@ -564,6 +585,17 @@ void retail(const std::filesystem::path &directory) {
     manager.clean();
     require(statics(manager) == zeroStatics, "SideMissionManager::clean back to the zero image");
     require(!missions.menuLive(), "no GSSideMissionMenu was pushed");
+    // OG-380: Application::Quit 0x2d4cd1 over the partially loaded world (~RetailWorldSession: the popState loop,
+    // then GS3DStuff::tearDown 0x2df419's steps), then the application.
+    app->aiTeardownBound = true;
+    teardownMedia = true;
+    delete session;
+    h.vehicle.session = h.npc.session = h.character.session = h.aiSound.session = nullptr;
+    delete app;
+    require(teardownStopBig == std::vector<unsigned>{123, 106},
+            "OG-380: only the interrupted spawn's Vehicle D2 (cleanupSounds, NULL driver == NULL GetPlayer) stops "
+            "123 / 106");
+    std::cout << "OG-380: the partially loaded session and its application destroyed\n";
 }
 } // namespace
 
