@@ -8768,7 +8768,7 @@
       "baseline": "pending",
       "status": "AVAILABLE",
       "note": "OG-286: CityVisibilityHost duplicates K23 host; CityStaticBatches City ctor repeats session step-4 build; prepareCitySky / CityRender sky,sunGlow,sunAnchor / render->fog duplicate K02 (proven equal); OG-279: city_view appendStaticPlane/appendJumpRamp + CityVisibilityHost empty create/destroy -> RetailGs3dCollisionBodies",
-      "notes": " From OG-358 review F2: switch-off CityRender fakes os::Timer::TickCount as ms counter (vulkan.cpp ~6149); switch-on drawAll/batch-grid must read RetailVirtualTimer::tickCount(); retire fake with OG-290."
+      "notes": " From OG-358 review F2: switch-off CityRender fakes os::Timer::TickCount as ms counter (vulkan.cpp ~6149); switch-on drawAll/batch-grid must read RetailVirtualTimer::tickCount(); retire fake with OG-290. From OG-367: unify session RetailDeviceTimer (own steady_clock; ApplicationWorld passes deviceClock=nullptr) with the device clock; changes smoke load timing."
     },
     {
       "id": "OG-291",
@@ -9764,7 +9764,7 @@
     {
       "id": "OG-362",
       "title": "Character::openVehicleDoorFromInside and Character::goToVehicle (after OG-349/OG-350)",
-      "status": "REVIEWED",
+      "status": "DONE",
       "notes": "From OG-350. Worker done: openVehicleDoorFromInside 0x2f4fa1 (no caller in original) + goToVehicle 0x2f2ed9 (Player only; NPC uses 0x2fe169) on RetailCharacterVehicleApproach (K35); OG-276 duplicate in world_host_script_npcs removed. 96-case oracle. Review ACCEPT (418255a base; patch unchanged). openVehicleDoorFromInside confirmed callerless; NPC::goToVehicle 0x2fe169 already ported at retail_npc.cpp:628."
     },
     {
@@ -9776,8 +9776,8 @@
     {
       "id": "OG-364",
       "title": "Consolidate libgcc __aeabi_f2iz model (saturating, NaN->0) copied in ~5 port sources into one shared helper",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-347 review. Worker done: retail_libgcc.h (retailF2iz PLT 0x1c44cc / retailF2uiz 0x401034), 6 copies removed, plain-cast bugs fixed (controls, npc_combat_binding distance, hud Gauge), 34-row oracle. 3 throwing sites kept separate pending review."
+      "status": "DONE",
+      "notes": "From OG-347 review. Worker done: retail_libgcc.h (retailF2iz PLT 0x1c44cc / retailF2uiz 0x401034), 6 copies removed, plain-cast bugs fixed (controls, npc_combat_binding distance, hud Gauge), 34-row oracle. 3 throwing sites kept separate pending review. Review ACCEPT-WITH-FIXES: 3 throwing sites now saturate (original total); OG-358 retailFixunssfsi folded; constexpr + static_assert rows. routing-final.patch (retail_hud Gauge::setPercentage) waits for OG-361. routing-final.patch (retail_hud Gauge::setPercentage) still pending OG-361."
     },
     {
       "id": "OG-365",
@@ -9794,8 +9794,8 @@
     {
       "id": "OG-367",
       "title": "Move RetailVirtualTimer (os::Timer virtual timer) to application/device scope on the OG-345 device clock; started once at CIrrDeviceStub ctor, not per session",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-358 review F1. Native starts it per RetailWorldSession (world_session.h ~788) and ApplicationWorld passes nullptr device clock (vulkan.cpp ~7689); a second session restarts virtual time at 0. After OG-345 and OG-358 land."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-358 review F1. Native starts it per RetailWorldSession (world_session.h ~788) and ApplicationWorld passes nullptr device clock (vulkan.cpp ~7689); a second session restarts virtual time at 0. After OG-345 and OG-358 land. Worker done: single RetailVirtualTimer built in presentImages over the OG-345 device clock before RetailApplication/srand48 (appInit order; initTimer 0x1e095c); sessions borrow via RetailWorldSessionOwners::virtualTimer (NULL throws). F2 documented only."
     },
     {
       "id": "OG-368",
@@ -9814,6 +9814,18 @@
       "title": "Fold RetailVehicle skinnedMesh into pooled.skin (+324 stored twice)",
       "status": "AVAILABLE",
       "notes": "From OG-363 review. retail_vehicle.* reserved until OG-339 lands."
+    },
+    {
+      "id": "OG-371",
+      "title": "libgcc follow-ups: retail_gs_failure.cpp d2iz duplicate of retailD2iz; CityParticleKey times converted unsigned but original signed (f2iz)",
+      "status": "IN_PROGRESS",
+      "notes": "From OG-364 review. retail_animation integerCursor throw is documented deliberate (ROOT_MOTION.md) - leave."
+    },
+    {
+      "id": "OG-372",
+      "title": "Destroying a never-loaded RetailWorldSession aborts in EventManager::detach (writes past pendingDetaches[200]); tests leak sessions to avoid it",
+      "status": "AVAILABLE",
+      "notes": "From OG-367. Production always loads before destroy. Find the original teardown semantics; fix ordering/bounds faithfully; stop leaking sessions in tests/world_session.cpp."
     }
   ],
   "orchestrator_resources": [

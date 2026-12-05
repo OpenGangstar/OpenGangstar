@@ -1205,6 +1205,7 @@ IFACE_CLUSTER = {
     'RetailCharacterVehicleTransition': 'K19', # Character vehicle transition callees (OG-350, retail_character_vehicle.h)
     # CCustomSceneManager::update 0x2d7179 callees (OG-358): the virtual timer and the root walk (K02 updateScene)
     'RetailSceneUpdateHost': 'K02',
+    'RetailCharacterVehicleApproach': 'K35',   # Character::goToVehicle 0x2f2ed9 rows, bound over the Player (OG-362)
 }
 
 

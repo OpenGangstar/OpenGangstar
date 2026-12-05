@@ -7,19 +7,10 @@
 // (os::Timer::getRealTime 0x1e0910, gettimeofday milliseconds as a u32); the native source is the session's
 // RetailDeviceTimer (world_session.h), so the values differ from the original's only by that clock's epoch.
 
+#include "retail_libgcc.h" // retailF2uiz: __fixunssfsi 0x401034
 #include "retail_scene_pool.h"
 
 #include <cstdint>
-
-// __fixunssfsi 0x401034 (the library's own): NaN, negative and below-one values give 0; 2^32 and above saturate
-// to 0xffffffff; otherwise the value truncated toward zero.
-inline std::uint32_t retailFixunssfsi(float value) {
-    if (value >= 4294967296.0f)
-        return 0xffffffffu;
-    if (value >= 1.0f)
-        return static_cast<std::uint32_t>(value);
-    return 0;
-}
 
 class RetailVirtualTimer {
   public:
@@ -44,7 +35,7 @@ class RetailVirtualTimer {
         if (isStopped())
             return lastVirtualTime;
         const float elapsed = static_cast<float>(staticTime - startRealTime); // __aeabi_ui2f
-        return retailFixunssfsi(elapsed * speed) + lastVirtualTime;           // __aeabi_fmul, __fixunssfsi, adds
+        return retailF2uiz(elapsed * speed) + lastVirtualTime;                // __aeabi_fmul, __fixunssfsi, adds
     }
     // setTime 0x1e0968: StaticTime = getRealTime(), LastVirtualTime = time, StartRealTime = StaticTime.
     void setTime(std::uint32_t time) {

@@ -1,6 +1,7 @@
 #include "retail_mission.h"
 #include "retail_factions.h"
 #include "retail_hud.h"
+#include "retail_libgcc.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_player.h"
 #include "retail_save.h"
@@ -1607,17 +1608,6 @@ std::array<float, 3> retailStayWithinPlayerPosition(RetailMissionPlayer& player)
         return player.playerVehiclePosition(); // 0x33824e GetPlayer, vt+0x1c getVehicle, vt+0x30 GetPosition
     return player.playerPosition();            // 0x338288 GetPlayer, (+4) vt+0x30 GetPosition
 }
-
-namespace {
-// __aeabi_f2iz (libgcc): truncation toward zero, saturating, NaN -> 0.
-int32_t retailF2iz(float value)
-{
-    if (value != value) return 0;
-    if (value >= 2147483648.f) return std::numeric_limits<int32_t>::max();
-    if (value <= -2147483648.f) return std::numeric_limits<int32_t>::min();
-    return static_cast<int32_t>(value);
-}
-} // namespace
 
 RetailStayWithin::RetailStayWithin(int32_t distanceCm, int32_t warningTextId)
     // ctor 0x3381e8: __aeabi_idiv(distance, 100), `muls r3, r0, r3` (int32 wrap) -> +8

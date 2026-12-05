@@ -1,6 +1,7 @@
 #include "retail_camera.h"
 
 #include "retail_height.h"
+#include "retail_libgcc.h"
 #include "retail_scene.h"
 #include "retail_vehicle.h"
 
@@ -22,17 +23,6 @@ float bitsToFloat(uint32_t bits) {
 const float degreesPerRadian = bitsToFloat(0x42652ee0);
 const float radiansPerDegree = bitsToFloat(0x3c8efa35);
 const float negativeRadiansPerDegree = bitsToFloat(0xbc8efa35);
-
-// libgcc __aeabi_f2iz: truncation; NaN gives 0 and out-of-range values saturate.
-int32_t f2iz(float value) {
-    if (std::isnan(value))
-        return 0;
-    if (value >= 2147483648.f)
-        return std::numeric_limits<int32_t>::max();
-    if (value <= -2147483648.f)
-        return std::numeric_limits<int32_t>::min();
-    return static_cast<int32_t>(value);
-}
 
 // vector3d<float>::normalize0x20a2d1.
 V normalize(const V& value) { return retailSceneNormalizeVector(value); }
@@ -248,7 +238,7 @@ void RetailFollowCamera::update(RetailCameraHost& host, float) {
     (void)getFacing(host);   // computed, unused
     (void)host.right(owner); // PlayerTest::GetRight, unused
     const float z = positionZ - p[2];
-    const int32_t distanceSquared = f2iz((x * x + y * y) + z * z);
+    const int32_t distanceSquared = retailF2iz((x * x + y * y) + z * z);
     constexpr int32_t limit = 202500;  // int(450 * 450), both the maximum and the minimum
     if (distanceSquared != limit) {
         if (resynchronize) {
@@ -429,7 +419,7 @@ V fpsEye(RetailCameraHost& host, RetailCameraObject owner) {
 int32_t pointDistance(const RetailCameraTouchPoint& first, const RetailCameraTouchPoint& last) {
     const float dy = static_cast<float>(first.y - last.y);
     const float dx = static_cast<float>(first.x - last.x);
-    return f2iz(std::sqrt(dx * dx + dy * dy));
+    return retailF2iz(std::sqrt(dx * dx + dy * dy));
 }
 } // namespace
 
@@ -483,7 +473,7 @@ void RetailFpsCamera::zoom(RetailCameraNode& node, const std::vector<RetailCamer
     }
     pinchDistance = distanceNow;
     if (zoomFov != previous)
-        zoom(node, f2iz(zoomFov));
+        zoom(node, retailF2iz(zoomFov));
 }
 
 void RetailFpsCamera::scroll(RetailCameraHost& host, const RetailCameraNode& node,
@@ -491,8 +481,8 @@ void RetailFpsCamera::scroll(RetailCameraHost& host, const RetailCameraNode& nod
     const int32_t x = points.front().x, y = points.front().y;
     const int32_t dx = previousX - x;
     const int32_t oldY = previousY;
-    const int32_t fovA = f2iz(node.fov * degreesPerRadian);  // CameraManager::getFOV, twice
-    const int32_t fovB = f2iz(node.fov * degreesPerRadian);
+    const int32_t fovA = retailF2iz(node.fov * degreesPerRadian);  // CameraManager::getFOV, twice
+    const int32_t fovB = retailF2iz(node.fov * degreesPerRadian);
     host.rotatePlayer(((static_cast<float>(fovA) / 320.f) * static_cast<float>(dx)) * negativeRadiansPerDegree);
     const float vertical = (static_cast<float>(fovB) / 480.f) * static_cast<float>(oldY - y);
     incVerticalAngle(-vertical);
@@ -827,7 +817,7 @@ void RetailCameraManager::updateUpVector(float angle) {
 
 void RetailCameraManager::setFov(int32_t degrees) { node.fov = static_cast<float>(degrees) * radiansPerDegree; }
 
-int32_t RetailCameraManager::fov() const { return f2iz(node.fov * degreesPerRadian); }
+int32_t RetailCameraManager::fov() const { return retailF2iz(node.fov * degreesPerRadian); }
 
 void RetailCameraManager::processTouch(const RetailCameraTouchInput& input) {
     if (!touchScreenInputs || mode == 4 || input.menuConsumedCursors || input.inCinematic)

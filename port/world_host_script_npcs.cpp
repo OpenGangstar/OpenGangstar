@@ -2,6 +2,7 @@
 
 #include "retail_ai.h"
 #include "retail_character.h"
+#include "retail_character_vehicle.h"
 #include "retail_game_object_list.h"
 #include "retail_game_object_manager.h"
 #include "retail_level_object.h"
@@ -139,30 +140,43 @@ void RetailWorldScriptNpcs::getOutOfVehicle(RetailScriptObject value, bool a, bo
                            "native Player owner.");
 }
 
-// Character::goToVehicle(Vehicle*, bool left, bool run, bool, bool) 0x2f2ed9 on the Player (OG-276).
+// Character::goToVehicle(Vehicle*, bool left, bool run, bool, bool) 0x2f2ed9 on the Player (OG-276): since OG-362
+// the shared retail_character_vehicle.h body over these Player rows.
+namespace {
+class PlayerVehicleApproach final : public RetailCharacterVehicleApproach {
+  public:
+    PlayerVehicleApproach(RetailPlayerObject &p, const std::shared_ptr<RetailNpcVehicle> &s) : player(p), seat(s) {}
+    void setVehicle() override { player.setVehicle(seat); } // vt+0xb8: PlayerTest::setVehicle 0x301f01
+    Point doorAbsolutePosition(bool left) override {
+        auto &vehicle = field();
+        return vehicle.doorAbsolutePosition(left ? vehicle.leftDoor() : vehicle.rightDoor()); // door vt+0xb8
+    }
+    Point vehicleRight() override { return field().getRight(); } // Vehicle vt+0x38 GetRight
+    void walkToLocation(const Point &p) override { player.walkToLocation(p); } // vt+0xd0: 0x301535
+    void runToLocation(const Point &p) override { player.runToLocation(p); }   // vt+0xd4: 0x3014ed
+
+  private:
+    // The direct +188 re-read (not getVehicle); a NULL Vehicle is the original NULL dereference.
+    RetailNpcVehicle &field() {
+        auto value = player.vehicleField();
+        if (!value)
+            throw std::logic_error("Character::goToVehicle 0x2f2ed9: the +188 Vehicle is NULL after setVehicle "
+                                   "(original NULL dereference of its door).");
+        auto *vehicle = dynamic_cast<RetailNpcVehicle *>(value.get());
+        if (!vehicle)
+            throw std::logic_error("Character::goToVehicle 0x2f2ed9: the +188 Vehicle has no K20 door view.");
+        return *vehicle;
+    }
+
+    RetailPlayerObject &player;
+    const std::shared_ptr<RetailNpcVehicle> &seat;
+};
+} // namespace
+
 void retailPlayerGoToVehicle(RetailPlayerObject &player, const std::shared_ptr<RetailNpcVehicle> &seat, bool left,
                              bool run) {
-    player.setVehicle(seat); // vt+0xb8: PlayerTest::setVehicle 0x301f01
-    // The direct +188 re-read (not getVehicle); a NULL Vehicle is the original NULL dereference.
-    auto field = player.vehicleField();
-    if (!field)
-        throw std::logic_error("Character::goToVehicle 0x2f2ed9: the +188 Vehicle is NULL after setVehicle (original "
-                               "NULL dereference of its door).");
-    auto vehicle = std::dynamic_pointer_cast<RetailNpcVehicle>(field);
-    if (!vehicle)
-        throw std::logic_error("Character::goToVehicle 0x2f2ed9: the +188 Vehicle has no K20 door view.");
-    // Door (+316 left / +320 right) vt+0xb8 absolute position, then Vehicle vt+0x38 GetRight.
-    const auto door = vehicle->doorAbsolutePosition(left ? vehicle->leftDoor() : vehicle->rightDoor());
-    auto right = vehicle->getRight();
-    if (!left)
-        for (auto &c : right)
-            c = -c; // the 0x80000000 sign flip of each component
-    const RetailActorHeadingPoint target{75.0f * right[0] + door[0], 75.0f * right[1] + door[1],
-                                         75.0f * right[2] + door[2]};
-    if (run)
-        player.runToLocation(target); // vt+0xd4: PlayerTest::runToLocation 0x3014ed
-    else
-        player.walkToLocation(target); // vt+0xd0: PlayerTest::walkToLocation 0x301535
+    PlayerVehicleApproach approach(player, seat);
+    retailCharacterGoToVehicle(approach, left, run, false, false); // the two unread bools
 }
 
 void RetailWorldScriptNpcs::setFollowTarget(RetailScriptObject value, RetailScriptObject target) {

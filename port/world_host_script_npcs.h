@@ -76,7 +76,8 @@ class RetailPlayerObject;
 class RetailVehicle;
 class RetailWorldAi;
 
-// Character::goToVehicle(Vehicle*, bool left, bool run, bool, bool) 0x2f2ed9 over the Player (OG-276): vt+0xb8
+// Character::goToVehicle(Vehicle*, bool left, bool run, bool, bool) 0x2f2ed9 over the Player (OG-276; since OG-362
+// the shared retailCharacterGoToVehicle body of retail_character_vehicle.h over Player rows): vt+0xb8
 // setVehicle(seat) (PlayerTest::setVehicle 0x301f01), the direct +188 re-read (NULL throws: the original NULL
 // dereference), door = (left ? +316 : +320) vt+0xb8 absolute position, right = Vehicle vt+0x38 GetRight (negated
 // when !left), target = right * 75 + door per axis, then vt+0xd4 runToLocation when run, else vt+0xd0

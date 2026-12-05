@@ -264,3 +264,33 @@ void retailCharacterHijacked(T &t) {
     t.playSound(id);               // 0x2f65aa..0x2f65c2
     t.flags240() |= 0x40000000u;   // 0x2f65ce
 }
+
+// ---------------------------------------------------------------- 0x2f4fa1 (OG-362)
+void retailCharacterOpenVehicleDoorFromInside(T &t, bool left) {
+    t.positionInVehicle(t.self(), left); // 0x2f4fa8
+    t.show(t.self());                    // 0x2f4fae
+    if (left) {
+        if (t.isDoorClosed(true)) // 0x2f4fbc
+            t.openDoor(true);     // 0x2f4fe4
+    } else if (t.isDoorClosed(false)) { // 0x2f4fce
+        t.openDoor(false);              // 0x2f4fda
+    }
+}
+
+// ---------------------------------------------------------------- 0x2f2ed9 (OG-362)
+void retailCharacterGoToVehicle(RetailCharacterVehicleApproach &t, bool left, bool run, bool, bool) {
+    t.setVehicle(); // 0x2f2eec vt+0xb8
+    // 0x2f2f0a / 0x2f2f7e: the door's vt+0xb8 first, then 0x2f2f14 / 0x2f2f88 the Vehicle's vt+0x38 GetRight.
+    const auto door = t.doorAbsolutePosition(left);
+    auto right = t.vehicleRight();
+    if (!left)
+        for (auto &c : right)
+            c = -c; // 0x2f2f92..0x2f2fc0: `adds rN, rN, #0x80000000`
+    // 0x2f2f1a..0x2f2f4e: 75 (0x42960000) times each GetRight component, plus the door's.
+    const RetailCharacterVehicleApproach::Point target{75.0f * right[0] + door[0], 75.0f * right[1] + door[1],
+                                                       75.0f * right[2] + door[2]};
+    if (run)
+        t.runToLocation(target); // 0x2f2f64 vt+0xd4
+    else
+        t.walkToLocation(target); // 0x2f2fd0 vt+0xd0
+}

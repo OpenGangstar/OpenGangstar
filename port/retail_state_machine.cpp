@@ -2,6 +2,7 @@
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
+#include "retail_libgcc.h"
 
 #include <cstdio>
 #include <limits>
@@ -57,7 +58,7 @@ void RetailGSLoading::update(StateMachine *) {
 
 std::int32_t RetailGSLoading::progressFrame(std::int32_t percent) {
     const float frame = static_cast<float>(percent) / 5.0f + 2.0f; // .word 0x40a00000, 0x40000000
-    return static_cast<std::int32_t>(frame);                       // __aeabi_f2iz (truncation)
+    return retailF2iz(frame);                                      // __aeabi_f2iz 0x2e2d94
 }
 
 void RetailGSLoading::draw(const StateMachine *) {

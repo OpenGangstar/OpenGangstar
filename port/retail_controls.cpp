@@ -2,6 +2,7 @@
 
 #include "TouchScreenBase.h"
 #include "win32_touch.h"
+#include "retail_libgcc.h"
 #include "../core/Rect.h"
 
 #include <algorithm>
@@ -48,8 +49,8 @@ void drawWithKnob(const RetailHudElement& element, int32_t knobFrame, float knob
     }
     RetailHudCommand knob = base;
     knob.frame = knobFrame;
-    knob.x = int32_t(knobX);
-    knob.y = int32_t(knobY);
+    knob.x = retailF2iz(knobX); // 0x3264d2 / 0x32b46a
+    knob.y = retailF2iz(knobY); // 0x3264da / 0x32b472
     out.push_back(base);
     out.push_back(knob);
 }

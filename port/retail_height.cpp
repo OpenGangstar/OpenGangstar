@@ -1,5 +1,6 @@
 #include "retail_height.h"
 #include "retail_jump.h"
+#include "retail_libgcc.h"
 #include "Common/b2BlockAllocator.h"
 #include <sstream>
 
@@ -452,11 +453,7 @@ void RetailHeightController::setLaneOrdinalFromPosition(size_t slot, const Point
     const float projection = (dx * direction[0] + dy * direction[1]) + dz * direction[2];
     const float lane = projection / 500.0f + 1.0f;
     // __fixunssfsi0x401034: NaN, negative and below-one values give 0; 2^32 and above saturate.
-    std::uint32_t ordinal = 0;
-    if (lane >= 4294967296.0f)
-        ordinal = 0xffffffffu;
-    else if (lane >= 1.0f)
-        ordinal = static_cast<std::uint32_t>(lane);
+    const std::uint32_t ordinal = retailF2uiz(lane);
     const std::uint16_t stored = static_cast<std::uint16_t>(ordinal); // strh +0x52
     const std::uint32_t atLeastOne = stored > 0 ? stored : 1u;
     s.randomEdge.laneOrdinal = static_cast<std::uint16_t>(lanes > atLeastOne ? atLeastOne : lanes);

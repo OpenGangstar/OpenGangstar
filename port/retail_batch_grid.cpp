@@ -1,4 +1,5 @@
 #include "retail_batch_grid.h"
+#include "retail_libgcc.h"
 
 #include "city_assets.h"
 #include "retail_material.h"
@@ -77,14 +78,6 @@ void addInternalBox(RetailBatchBox& box, const RetailBatchBox& other) {
 float readFloat(const std::uint8_t* p) { float v; std::memcpy(&v, p, 4); return v; }
 void writeFloat(std::uint8_t* p, float v) { std::memcpy(p, &v, 4); }
 std::int16_t readShort(const std::uint8_t* p) { std::int16_t v; std::memcpy(&v, p, 2); return v; }
-
-// __aeabi_f2iz: truncation toward zero, NaN -> 0, saturating out of range.
-std::int32_t f2iz(float v) {
-    if (std::isnan(v)) return 0;
-    if (v >= 2147483648.f) return 0x7fffffff;
-    if (v <= -2147483648.f) return std::int32_t(0x80000000u);
-    return static_cast<std::int32_t>(v);
-}
 
 // Driver-owned dynamic CBatchBuffer during compile (driver+0x4d8).
 struct DynamicBuffer {
@@ -709,8 +702,8 @@ void quantize(RetailBatchBuffer& buffer) {
         scale[i] = {(rect[2] - rect[0]) / 65535.0f, (rect[3] - rect[1]) / 65535.0f, 0.f};
         for (std::uint32_t k = 0; k < vc; ++k) {
             const auto p = uv(k);
-            const auto u = static_cast<std::int16_t>(f2iz((p[0] - bias[i][0]) / scale[i][0]));
-            const auto v = static_cast<std::int16_t>(f2iz((p[1] - bias[i][1]) / scale[i][1]));
+            const auto u = static_cast<std::int16_t>(retailF2iz((p[0] - bias[i][0]) / scale[i][0]));
+            const auto v = static_cast<std::int16_t>(retailF2iz((p[1] - bias[i][1]) / scale[i][1]));
             std::memcpy(out.data() + std::size_t(k) * sz + *tex[i], &u, 2);
             std::memcpy(out.data() + std::size_t(k) * sz + *tex[i] + 2, &v, 2);
             std::uint8_t any = 0;
@@ -835,12 +828,12 @@ void RetailBatchGrid::range(const RetailBatchBox& box, std::array<std::uint32_t,
     };
     const float fx = ((box.minimum[axis0] - gridOrigin[0]) * float(dimX)) / gridExtent[0];
     const float ny = (box.minimum[axis1] - gridOrigin[1]) * float(dimY);
-    lo[0] = clampCell(f2iz(std::floor(fx)), dimX);
-    lo[1] = clampCell(f2iz(std::floor(ny / gridExtent[1])), dimY);
+    lo[0] = clampCell(retailF2iz(std::floor(fx)), dimX);
+    lo[1] = clampCell(retailF2iz(std::floor(ny / gridExtent[1])), dimY);
     const float gx = ((box.maximum[axis0] - gridOrigin[0]) * float(dimX)) / gridExtent[0];
     const float my = (box.maximum[axis1] - gridOrigin[1]) * float(dimY);
-    hi[0] = clampCell(f2iz(std::ceil(gx)), dimX);
-    hi[1] = clampCell(f2iz(std::ceil(my / gridExtent[1])), dimY);
+    hi[0] = clampCell(retailF2iz(std::ceil(gx)), dimX);
+    hi[1] = clampCell(retailF2iz(std::ceil(my / gridExtent[1])), dimY);
 }
 
 void RetailBatchGrid::add(std::uint32_t b, std::uint32_t s, std::uint32_t tick) {

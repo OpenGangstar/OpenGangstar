@@ -12,6 +12,7 @@
 #include "retail_game_object_list.h"
 #include "retail_level_object.h"
 #include "retail_level_object_kinds.h"
+#include "retail_libgcc.h"
 #include "retail_lock.h"
 #include "retail_player_object.h"
 #include "retail_random48.h"
@@ -132,7 +133,8 @@ std::int32_t retailGetDistanceFromAttackableTarget(RetailAttackableTargetWorld &
     const float xy = xx + yy;
     const float zz = dz * dz;
     const float sum = xy + zz;
-    const std::int32_t d = static_cast<std::int32_t>(static_cast<float>(std::sqrt(static_cast<double>(sum))));
+    // 0x316022 __aeabi_d2f, 0x316026 __aeabi_f2iz: an infinite sum saturates, a NaN gives 0.
+    const std::int32_t d = retailF2iz(static_cast<float>(std::sqrt(static_cast<double>(sum))));
     if (character == world.player() && d > range) // 0x31602e isPlayer, 0x316036
         return -1;
     return d;

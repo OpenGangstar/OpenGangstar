@@ -1,6 +1,7 @@
 #include "retail_save.h"
 #include "IFileStream.h"
 #include "filesystem.h"
+#include "retail_libgcc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -864,11 +865,8 @@ void RetailSavedStateTarget::switchContext(int32_t value)
 SaveBytes retailPreferencesSampleAndSave(RetailPreferencesSource& source)
 {
     const auto percent = [](float volume) {
-        // (int)(100.0f * volume): __aeabi_fmul then __aeabi_f2iz (truncation).
-        const float scaled = 100.0f * volume;
-        if (!(scaled > -2147483648.0f && scaled < 2147483648.0f))
-            throw RetailSaveError("Retail preference volume is outside the int range.");
-        return static_cast<int32_t>(scaled);
+        // (int)(100.0f * volume): __aeabi_fmul then __aeabi_f2iz 0x3439b6 / 0x3439d4 (retail_libgcc.h).
+        return retailF2iz(100.0f * volume);
     };
     SaveBytes file;
     writeRetailBlock(file, -1, int32_t{windowsOpeningCheckpointVersion});

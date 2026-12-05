@@ -2591,3 +2591,18 @@ if(BUILD_TESTING)
                  COMMAND retail_script_manager_draw_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+
+# OG-364: the shared libgcc float -> int models (retail_libgcc.h retailF2iz / retailF2uiz) against the original
+# __fixsfsi / __fixunssfsi bodies run under unicorn (tests/retail_libgcc_original.inc,
+# port/build/reviews/OG-364/og364_oracle.py). Built with and without /fp:strict, as the call sites are.
+if(BUILD_TESTING)
+    add_executable(retail_libgcc_test tests/retail_libgcc.cpp)
+    target_include_directories(retail_libgcc_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME retail_libgcc COMMAND retail_libgcc_test)
+    add_executable(retail_libgcc_strict_test tests/retail_libgcc.cpp)
+    target_include_directories(retail_libgcc_strict_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    if(MSVC)
+        target_compile_options(retail_libgcc_strict_test PRIVATE /fp:strict)
+    endif()
+    add_test(NAME retail_libgcc_strict COMMAND retail_libgcc_strict_test)
+endif()

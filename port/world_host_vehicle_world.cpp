@@ -7,6 +7,7 @@
 #include "retail_randomizer.h"
 #include "retail_script_vm.h"
 #include "retail_weapon_effects.h"
+#include "retail_libgcc.h"
 #include "world_host_ai.h"
 
 #include <cmath>
@@ -15,20 +16,9 @@
 #include <string>
 
 namespace {
-// libgcc __aeabi_f2iz: truncation toward zero; NaN gives 0 and out-of-range values saturate.
-std::int32_t f2iz(float value) {
-    if (std::isnan(value))
-        return 0;
-    if (value >= 2147483648.0f)
-        return std::numeric_limits<std::int32_t>::max();
-    if (value <= -2147483648.0f)
-        return std::numeric_limits<std::int32_t>::min();
-    return static_cast<std::int32_t>(value);
-}
-
 // The shared add body of 0x301855 / 0x300e2d / 0x300e4d: __aeabi_i2f, __aeabi_fadd, __aeabi_f2iz.
 std::int32_t addDistance(std::int32_t word, float distance) {
-    return f2iz(static_cast<float>(word) + distance);
+    return retailF2iz(static_cast<float>(word) + distance);
 }
 
 // __aeabi_idiv(word, 100): C truncating division (no division by zero is possible).

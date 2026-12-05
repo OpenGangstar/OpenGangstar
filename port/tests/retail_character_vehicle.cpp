@@ -1,7 +1,9 @@
 // OG-350: the Character vehicle transitions (retail_character_vehicle.h) against original execution: every case
 // of tests/retail_character_vehicle_original.inc (port/build/reviews/OG-350/og350_oracle.py, unicorn over the
 // original ARM bodies) replays its inputs through a recording RetailCharacterVehicleTransition and compares the
-// call / store trace and the final words row by row.
+// call / store trace and the final words row by row. OG-362 adds openVehicleDoorFromInside 0x2f4fa1 (the same
+// recorder) and goToVehicle 0x2f2ed9 (a recording RetailCharacterVehicleApproach) from
+// tests/retail_character_vehicle_og362_original.inc (port/build/reviews/OG-362/og362_oracle.py).
 #include "../retail_character_vehicle.h"
 
 #include <array>
@@ -10,6 +12,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -23,6 +26,9 @@ struct OracleLine {
 };
 const OracleLine oracle[] = {
 #include "retail_character_vehicle_original.inc"
+};
+const OracleLine oracle362[] = {
+#include "retail_character_vehicle_og362_original.inc"
 };
 
 void require(bool ok, const std::string &what) {
@@ -353,41 +359,108 @@ void run(Recorder &r, const Case &c) {
         retailCharacterOpenVehicleDoor(r, arg(0));
     else if (c.fn == "ejectFromVehicle")
         retailCharacterEjectFromVehicle(r, arg(0));
+    else if (c.fn == "openVehicleDoorFromInside")
+        retailCharacterOpenVehicleDoorFromInside(r, arg(0)); // OG-362
     else
         throw std::runtime_error("unknown function " + c.fn);
 }
 
-void oracleCases() {
+void compare(const std::string &name, const std::vector<std::string> &expected, const std::vector<std::string> &log) {
+    if (expected == log)
+        return;
+    std::string text = "mismatch: " + name + "\n  original:\n";
+    for (const auto &l : expected)
+        text += "    " + l + "\n";
+    text += "  port:\n";
+    for (const auto &l : log)
+        text += "    " + l + "\n";
+    throw std::runtime_error(text);
+}
+
+// OG-362: the og362_oracle.py goToVehicle endpoints (self vt+0xb8 / +0xd0 / +0xd4, door vt+0xb8, Vehicle
+// vt+0x38), each logging what the harness logs; setVehicle stores +188 like PlayerTest::setVehicle.
+struct ApproachRecorder final : RetailCharacterVehicleApproach {
+    Point leftDoor{}, rightDoor{}, right{};
+    bool setVehicleStores = true, seated = false;
+    std::vector<std::string> log;
+
+    void needVehicle(const char *row) const {
+        if (!seated)
+            throw RetailCharacterVehicleError(std::string(row) + " with Character +188 NULL");
+    }
+    void setVehicle() override {
+        log.push_back("self setVehicle vehicle");
+        seated = setVehicleStores;
+    }
+    Point doorAbsolutePosition(bool left) override {
+        needVehicle("door vt+0xb8");
+        log.push_back(std::string("door ") + (left ? "left" : "right") + " getAbsolutePosition");
+        return left ? leftDoor : rightDoor;
+    }
+    Point vehicleRight() override {
+        needVehicle("Vehicle vt+0x38");
+        log.push_back("vehicle GetRight");
+        return right;
+    }
+    void walkToLocation(const Point &p) override { log.push_back("self walkToLocation " + hexes(p.data(), 3)); }
+    void runToLocation(const Point &p) override { log.push_back("self runToLocation " + hexes(p.data(), 3)); }
+};
+
+std::map<std::string, std::size_t> replay(const OracleLine *begin, const OracleLine *end, std::size_t &count) {
     std::map<std::string, std::vector<std::string>> cases;
     std::vector<std::string> order;
-    for (const auto &l : oracle) {
-        if (!cases.count(l.section))
-            order.emplace_back(l.section);
-        cases[l.section].emplace_back(l.line);
+    for (auto *l = begin; l != end; ++l) {
+        if (!cases.count(l->section))
+            order.emplace_back(l->section);
+        cases[l->section].emplace_back(l->line);
     }
     std::map<std::string, std::size_t> perFunction;
     for (const auto &name : order) {
         const auto &rows = cases[name];
+        if (rows.at(0).rfind("in fn=goToVehicle ", 0) == 0) {
+            const std::string prefix = "in fn=goToVehicle args=";
+            const auto args = rows[0].substr(prefix.size());
+            require(args.size() == 4, name + ": the goToVehicle args");
+            ApproachRecorder r;
+            const auto point = [&](std::size_t row, const std::string &key) {
+                require(rows.at(row).rfind("in " + key + " ", 0) == 0, name + ": " + key);
+                const auto v = floats(rows[row].substr(key.size() + 4), 3);
+                return RetailCharacterVehicleApproach::Point{v[0], v[1], v[2]};
+            };
+            r.leftDoor = point(1, "leftDoor");
+            r.rightDoor = point(2, "rightDoor");
+            r.right = point(3, "right");
+            retailCharacterGoToVehicle(r, args[0] == '1', args[1] == '1', args[2] == '1', args[3] == '1');
+            r.log.push_back(std::string("= vehicle188 ") + (r.seated ? "vehicle" : "NULL"));
+            compare(name, std::vector<std::string>(rows.begin() + 4, rows.end()), r.log);
+            ++perFunction["goToVehicle"];
+            continue;
+        }
         const Case c = parse(name, rows);
         Recorder r(c);
         run(r, c);
         r.log.push_back(r.words());
-        const std::vector<std::string> expected(rows.begin() + 7, rows.end());
-        if (expected != r.log) {
-            std::string text = "mismatch: " + name + "\n  original:\n";
-            for (const auto &l : expected)
-                text += "    " + l + "\n";
-            text += "  port:\n";
-            for (const auto &l : r.log)
-                text += "    " + l + "\n";
-            throw std::runtime_error(text);
-        }
+        compare(name, std::vector<std::string>(rows.begin() + 7, rows.end()), r.log);
         ++perFunction[c.fn];
     }
+    count = order.size();
+    return perFunction;
+}
+
+void oracleCases() {
+    std::size_t count = 0;
+    const auto perFunction = replay(std::begin(oracle), std::end(oracle), count);
     require(perFunction.size() == 10, "all ten transitions covered");
     for (const auto &[fn, n] : perFunction)
         std::cout << "  " << fn << ": " << n << " original cases\n";
-    std::cout << "Character vehicle transitions: " << order.size() << " original cases\n";
+    std::cout << "Character vehicle transitions: " << count << " original cases\n";
+    // OG-362: openVehicleDoorFromInside 0x2f4fa1 and goToVehicle 0x2f2ed9.
+    const auto og362 = replay(std::begin(oracle362), std::end(oracle362), count);
+    require(og362.size() == 2 && og362.count("openVehicleDoorFromInside") && og362.count("goToVehicle"),
+            "openVehicleDoorFromInside and goToVehicle covered");
+    for (const auto &[fn, n] : og362)
+        std::cout << "  " << fn << ": " << n << " original cases\n";
+    std::cout << "OG-362 transitions: " << count << " original cases\n";
 }
 
 // The original NULL dereferences reach the interface rows, which throw (no silent default).
@@ -417,7 +490,31 @@ void nullBoundaries() {
         threw = true;
     }
     require(threw, "exitVehicle's +289 arm with a NULL +260 target throws at its s_type read");
-    std::cout << "NULL boundaries: enterVehicle +188, exitVehicle +260\n";
+    // OG-362: openVehicleDoorFromInside has no +188 test; positionInVehicle and show run, then isDoorClosed
+    // dereferences the NULL +188.
+    c.fn = "openVehicleDoorFromInside";
+    Recorder o(c);
+    threw = false;
+    try {
+        retailCharacterOpenVehicleDoorFromInside(o, true);
+    } catch (const RetailCharacterVehicleError &) {
+        threw = true;
+    }
+    require(threw && o.log == std::vector<std::string>{"Character::positionInVehicle self 1", "Character::show self"},
+            "openVehicleDoorFromInside with +188 NULL throws at Vehicle::isDoorClosed after positionInVehicle / show");
+    // goToVehicle(NULL): setVehicle leaves +188 NULL, and the door read dereferences it.
+    ApproachRecorder g;
+    g.setVehicleStores = false;
+    threw = false;
+    try {
+        retailCharacterGoToVehicle(g, false, true, false, false);
+    } catch (const RetailCharacterVehicleError &) {
+        threw = true;
+    }
+    require(threw && g.log == std::vector<std::string>{"self setVehicle vehicle"},
+            "goToVehicle with +188 NULL after setVehicle throws at the door read");
+    std::cout << "NULL boundaries: enterVehicle +188, exitVehicle +260, openVehicleDoorFromInside +188, "
+                 "goToVehicle +188\n";
 }
 
 // The twelve Vehicle animation selectors (llvm-objdump --mcpu=arm1136jf-s 0x308f35..0x30903f: each calls

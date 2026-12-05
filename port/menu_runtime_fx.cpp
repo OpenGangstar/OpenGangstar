@@ -1,4 +1,5 @@
 #include "menu_runtime_fx.h"
+#include "retail_libgcc.h"
 
 #include <cstdio>
 #include <cstring>
@@ -69,15 +70,6 @@ int32_t readWord(const std::vector<uint8_t>& fields, uint32_t offset)
 void writeWord(std::vector<uint8_t>& fields, uint32_t offset, int32_t value)
 {
     std::memcpy(fields.data() + offset, &value, sizeof value);
-}
-
-// __aeabi_f2iz: truncation toward zero, saturating out of range, NaN -> 0.
-int32_t aeabiF2iz(float value)
-{
-    if (value != value) return 0;
-    if (value >= 2147483648.0f) return INT32_MAX;
-    if (value <= -2147483648.0f) return INT32_MIN;
-    return static_cast<int32_t>(value);
 }
 
 int32_t floatBits(float value)
@@ -564,10 +556,10 @@ void RetailMenuWidget::tutorialOnEvent(RetailFxEvent& event)
                                       "(gameswf::character::get_world_matrix 0x3a9cdc reads it).");
             const float y = retailFxTransform(menu.fx.worldMatrix(event.character), event.x, event.y)[1];
             if (word(0x14) == -1) { // 0x2eeb7a
-                setWord(0x14, aeabiF2iz(y / 20.0f));
+                setWord(0x14, retailF2iz(y / 20.0f));
                 setWord(0x1c, word(0x18));
             }
-            int32_t frame = aeabiF2iz(static_cast<float>(word(0x14)) + y / -20.0f) / 3 + word(0x1c);
+            int32_t frame = retailF2iz(static_cast<float>(word(0x14)) + y / -20.0f) / 3 + word(0x1c);
             if (frame < 0) frame = 0;
             if (frame > 0x18) frame = 0x18;
             setWord(0x18, frame);

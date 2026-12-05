@@ -6,26 +6,13 @@
 #include "retail_billboard.h"
 #include "retail_character.h"
 #include "retail_collada_animator.h"
+#include "retail_libgcc.h"
 #include "retail_timeline.h"
 #include "retail_vehicle.h"
 
 #include <cstdint>
 #include <optional>
 #include <string>
-
-namespace {
-// libgcc __aeabi_f2iz (__fixsfsi, the PLT import of Lock::render 0x2fd382): truncation toward zero,
-// NaN -> 0, out-of-range values (the infinities of a zero getMaxHealth included) saturate.
-std::int32_t f2iz(float value) {
-    if (value != value)
-        return 0;
-    if (value >= 2147483648.0f)
-        return 2147483647;
-    if (value < -2147483648.0f)
-        return -2147483647 - 1;
-    return static_cast<std::int32_t>(value);
-}
-} // namespace
 
 std::int32_t retailLevelObjectHealth(RetailLevelObject &object) {
     if (auto *character = dynamic_cast<RetailCharacter *>(&object))
@@ -187,7 +174,8 @@ void RetailLock::render() {
         const std::int32_t health = retailLevelObjectHealth(object);
         const std::int32_t maximum = retailLevelObjectMaxHealth(object);
         const float ratio = static_cast<float>(health) / static_cast<float>(maximum);
-        const std::uint32_t v = static_cast<std::uint32_t>(f2iz((1.0f - ratio) * 255.0f)) & 0xffu;
+        // __aeabi_f2iz 0x2fd382: the infinities of a zero getMaxHealth saturate.
+        const std::uint32_t v = static_cast<std::uint32_t>(retailF2iz((1.0f - ratio) * 255.0f)) & 0xffu;
         setRetailActorColor(root, 0xff000000u | ((~v & 0xffu) << 8) | v, 0);
     } else {
         // now < +0 + 750 but >= +0 + 1000 (only when +0 + 750 does not wrap and +0 + 1000 does).

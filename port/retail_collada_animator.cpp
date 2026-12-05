@@ -3,6 +3,7 @@
 #include "filesystem.h"
 #include "retail_actor_deformation.h"
 #include "retail_animation.h"
+#include "retail_libgcc.h"
 
 #include <cmath>
 #include <cstring>
@@ -17,12 +18,9 @@ std::string_view cString(const std::string &value) {
     const std::string_view view(value);
     return view.substr(0, view.find('\0'));
 }
-// __aeabi_f2iz of a float the caller already proved finite and in range.
-std::int32_t floatToInt(float value) {
-    if (!std::isfinite(value) || double(value) >= 2147483648.0 || double(value) < -2147483648.0)
-        throw std::runtime_error("Original animator length exceeds supported int32 conversion.");
-    return static_cast<std::int32_t>(value);
-}
+// addAnimationTrack __aeabi_f2iz 0x2af6d2 / 0x2af704 / 0x2af75e / 0x2af774 / 0x2af78e / 0x2af7b8
+// (retail_libgcc.h): the i2f key times are finite; a begin, end or span at or past +-2^31 saturates.
+std::int32_t floatToInt(float value) { return retailF2iz(value); }
 
 // forceBind 0x2b3614 jump table 0x40f758: the CFloat cases' parameter names (GOT-relative strings).
 constexpr RetailEmitterParameter emitterParameters[] = {

@@ -12,6 +12,10 @@
 //   Character::enterVehicle(bool, bool, bool)   0x2f50c9   retailCharacterEnterVehicle
 //   Character::exitVehicle(bool)                0x2f6001   retailCharacterExitVehicle
 //   Character::hijacked()                       0x2f64b9   retailCharacterHijacked
+//   Character::openVehicleDoorFromInside(bool)  0x2f4fa1   retailCharacterOpenVehicleDoorFromInside (OG-362)
+//   Character::goToVehicle(Vehicle*, bool, bool, bool, bool) 0x2f2ed9
+//                                                          retailCharacterGoToVehicle (OG-362, over the
+//                                                          RetailCharacterVehicleApproach rows below)
 //   Vehicle::get{Left,Right}{Thrown,Throw,Eject,Exit,CloseDoorFromInside,Enter}Animation 0x308f35..0x30902d
 //                                                          retailVehicle*Animation (each calls isLowVehicle 0x308ef1,
 //                                                          also the eject pair, whose clip is fixed)
@@ -112,6 +116,22 @@ class RetailCharacterVehicleTransition {
     virtual RetailSceneMatrix doorAbsolute(bool left) = 0; // door dummy +316 / +320 vt+0x38 getAbsoluteTransformation
 };
 
+// OG-362: the rows Character::goToVehicle 0x2f2ed9 reads (port/build/reviews/OG-362/og362_oracle.py). They are a
+// separate interface because its only Character is the Player: the NPC vtable overrides slot 0xe0 with
+// NPC::goToVehicle 0x2fe169 (retail_npc.cpp), so the NPC Transition never reaches it, while the Character and
+// PlayerTest +4 vtables hold 0x2f2ed9 (world_host_script_npcs.cpp binds it over the Player). Rows reached with a
+// NULL +188 (after setVehicle) must throw.
+class RetailCharacterVehicleApproach {
+  public:
+    using Point = RetailActorHeadingPoint;
+    virtual ~RetailCharacterVehicleApproach() = default;
+    virtual void setVehicle() = 0;                     // vt+0xb8 setVehicle(the goToVehicle Vehicle* argument)
+    virtual Point doorAbsolutePosition(bool left) = 0; // +188 re-read, door +316 / +320 vt+0xb8 getAbsolutePosition
+    virtual Point vehicleRight() = 0;                  // +188 re-read, Vehicle vt+0x38 GetRight
+    virtual void walkToLocation(const Point &) = 0;    // vt+0xd0
+    virtual void runToLocation(const Point &) = 0;     // vt+0xd4
+};
+
 // ---- Vehicle animation selectors (each calls isLowVehicle first).
 std::int32_t retailVehicleRightThrownAnimation(RetailCharacterVehicleTransition &); // 0x308f35: 33 / 31
 std::int32_t retailVehicleLeftThrownAnimation(RetailCharacterVehicleTransition &);  // 0x308f4d: 32 / 30
@@ -173,3 +193,12 @@ void retailCharacterExitVehicle(RetailCharacterVehicleTransition &, bool left);
 // +188: SetPhysicInfo, resetCollisions, SetTarget(+188), setVehicle(NULL); not the Player: lrand48() % 2 == 1:
 // sound +240 == 0 ? 61 : 90, else +240 == 0 ? 235 : 233 (SoundManager +0x8c bracket), flags240 |= 0x40000000.
 void retailCharacterHijacked(RetailCharacterVehicleTransition &);
+// 0x2f4fa1 (no NULL test: Vehicle::isDoorClosed reads +188): positionInVehicle(this, left), show(this); the
+// side's isDoorClosed: openDoor(side). The original has no caller (no bl, vtable or GOT reference in
+// libsanangeles.so; only its .dynsym / .symtab entries), so no binding reaches it.
+void retailCharacterOpenVehicleDoorFromInside(RetailCharacterVehicleTransition &, bool left);
+// 0x2f2ed9: setVehicle(vehicle); door = the side's door absolute position (+188 re-read, read first), right =
+// GetRight (+188 re-read), each component negated (`adds rN, #0x80000000`) when !left; target = 75 * right + door
+// per axis (`__aeabi_fmul` by 0x42960000, then `__aeabi_fadd`); run: runToLocation(target), else
+// walkToLocation(target). The fourth and fifth bools are unread.
+void retailCharacterGoToVehicle(RetailCharacterVehicleApproach &, bool left, bool run, bool, bool);

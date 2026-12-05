@@ -1,4 +1,5 @@
 #include "retail_world.h"
+#include "retail_libgcc.h"
 
 #include <cmath>
 #include <cstring>
@@ -32,6 +33,6 @@ void RetailWorldUpdate::advance(std::uint32_t elapsedMs, RetailWorldVehicles& ve
             throw std::runtime_error("Nonterminating retail world physics accumulator.");
         // Original application+100 uses i2f, fadd(1), f2iz, not elapsed time.
         const float count = static_cast<float>(state.completedSteps) + 1.f;
-        state.completedSteps = static_cast<std::int32_t>(count);
+        state.completedSteps = retailF2iz(count); // GS3DStuff::update 0x2e09a6
     }
 }

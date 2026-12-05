@@ -1,4 +1,5 @@
 #include "retail_material_renderer.h"
+#include "retail_libgcc.h"
 
 #include <array>
 #include <cstdio>
@@ -274,10 +275,7 @@ RetailGameSwfMaterialState retailGameSwfMaterialState(std::int32_t materialTypeP
 }
 
 std::int32_t retailGameSwfMaterialTypeParam(float materialTypeParam) {
-    if (!(materialTypeParam > -2147483648.f && materialTypeParam < 2147483648.f))
-        throw std::runtime_error("MaterialTypeParam " + std::to_string(materialTypeParam) +
-                                 " is outside __aeabi_f2iz's defined range");
-    return static_cast<std::int32_t>(materialTypeParam);
+    return retailF2iz(materialTypeParam); // __aeabi_f2iz 0x3cbcdc: NaN gives 0, out of range saturates
 }
 
 void retailGameSwfSetBlendMode(RetailGameSwfMaterial &material, std::uint32_t mode, std::uint32_t gameSwfType) {

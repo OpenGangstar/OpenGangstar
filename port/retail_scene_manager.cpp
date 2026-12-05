@@ -183,5 +183,5 @@ void RetailSceneManager::update(float timeMs, bool dontAnimate, RetailSceneUpdat
         sceneTime = sceneTime + timeMs;                     // 0x2d7196 __aeabi_fadd, str +0x380
     if (dontAnimate)                                        // 0x2d71a2 cmp r7, #0
         return;
-    host.animateRoot(retailFixunssfsi(sceneTime));          // 0x2d71a6 __fixunssfsi, root vt+0x14
+    host.animateRoot(retailF2uiz(sceneTime));               // 0x2d71a6 __fixunssfsi, root vt+0x14
 }
