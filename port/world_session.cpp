@@ -384,11 +384,80 @@ struct RetailWorldSession::Loading final : RetailLoadingHost {
     }
     // Application::GetInstance()->touchScreen (+0x2c), TouchScreenBase::clear 0x34c399.
     void clearTouchScreen() override { s.o.touchScreen.clear(); }
-    void enterGame() override {
-        throw std::logic_error("StateMachine::switchState<GS3DStuff> 0x2e2be9: the application state machine "
-                               "(_switchState 0x2d6649: GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9, "
-                               "GS3DStuff::ctor 0x2dbef9) has no native owner.");
+    // OG-249: StateMachine::switchState<GS3DStuff> 0x2e2be9 on the application StateMachine (GSLoading::update
+    // passes its own StateMachine argument, the application's Application +0x40): operator new(0x1c) and
+    // GS3DStuff() 0x2dc6d9 first, then _switchState 0x2d6649 (GSLoading::dtor 0x2e2c99, ~GSLoading, then
+    // GS3DStuff::ctor 0x2dbef9).
+    void enterGame() override;
+};
+
+// OG-249: GSLoading::ctor / dtor / draw callees over the application's TouchScreenBase, MenuManager and
+// RetailLoadingScreen.
+struct RetailWorldSession::LoadingCallees final : RetailGSLoadingHost {
+    RetailWorldSession &s;
+    explicit LoadingCallees(RetailWorldSession &session) : s(session) {}
+    void disableTouchScreen() override { s.o.touchScreen.disable(); }
+    void enableTouchScreen() override { s.o.touchScreen.enable(); }
+    void clearTouchScreen() override { s.o.touchScreen.clear(); }
+    void setText(std::int32_t slot, std::int32_t id) override { s.o.menu.setText(slot, id, nullptr); }
+    void setText(std::int32_t slot, const char *text) override { s.o.menu.setText(slot, text, nullptr); }
+    RetailLoadingScreen &screen() override { return s.o.loadingScreen; }
+    void setGameLoaded() override { s.worldLoader->setGameLoaded(true); }
+    void loadingUpdate(RetailLoadingState &state) override { state.update(*s.worldLoader, *s.loadingHostObject); }
+};
+
+// OG-249: GS3DStuff's callees over the session's parts (no second copy of any owner).
+struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
+    RetailWorldSession &s;
+    explicit GameStateHost(RetailWorldSession &session) : s(session) {}
+    // Application +0x38: the session host's EventManager (the one every session part raises on).
+    RetailEventManager &events() override { return s.sessionHost->events(); }
+    // PlayerTest::GetPlayer 0x300dc9 (s_player, GS3DStuff::playerTest) ->getAmbientSound 0x300e0d.
+    std::int32_t playerAmbientSound() override {
+        if (!s.playerTest)
+            throw std::logic_error("GS3DStuff::ctor 0x2dbef9: PlayerTest::GetPlayer() before step 9 (original NULL).");
+        return s.playerTest->getAmbientSound();
     }
+    // K12: the session's RetailWorldSound (+0x8c bracket around playEx, looping).
+    void playAmbientSound(std::int32_t id) override { s.soundPart->playBracketed(id, true); }
+    void showHud() override { s.worldHud->show(); } // K11 CHudManager::show 0x3235b0
+    void clearTouchScreen() override { s.o.touchScreen.clear(); }
+    std::uint32_t realTime() override { return s.deviceTimer.getRealTime(); }
+    void setLastTime(std::uint32_t value) override { s.worldLoader->setLastTime(value); }
+    void renderLock() override {
+        s.lockInstance->getInstance(); // Lock::getInstance 0x2fd1cd (creates s_lock when NULL)
+        throw std::logic_error("Lock::render 0x2fd291 (GS3DStuff::draw 0x2db999) has no native owner.");
+    }
+};
+
+void RetailWorldSession::Loading::enterGame() {
+    if (!s.gsLoading)
+        throw std::logic_error("StateMachine::switchState<GS3DStuff> 0x2e2be9 without this session's GSLoading "
+                               "on the application StateMachine.");
+    if (s.gs3dStuff)
+        throw std::logic_error("StateMachine::switchState<GS3DStuff> 0x2e2be9 while a GS3DStuff of this session "
+                               "is on the application StateMachine.");
+    auto *game = new RetailGS3DStuff(*s.gameStateHost, [session = &s] { session->gs3dStuff = nullptr; });
+    s.gs3dStuff = game;
+    try {
+        s.o.stateMachine._switchState(game);
+    } catch (...) {
+        // A dtor callback of a state below threw before the push: the machine does not own the
+        // new state (an exception of GS3DStuff::ctor leaves it pushed, and owned).
+        if (!game->entered())
+            delete game;
+        throw;
+    }
+    s.switchedToGame = true;
+}
+
+// OG-249 (K42): Shop::trigger's StateMachine::getInstance()->pushState<GS*Menu> (the K27 host's menus).
+struct RetailWorldSession::ShopMenus final : RetailWorldKindsMenus {
+    RetailApplicationStates &states;
+    explicit ShopMenus(RetailApplicationStates &s) : states(s) {}
+    void pushCarRentalMenu() override { states.pushCarRentalMenu(); }
+    void pushWeaponShopMenu() override { states.pushWeaponShopMenu(); }
+    void pushCarRepairMenu() override { states.pushCarRepairMenu(); }
 };
 
 // ---------------------------------------------------------------- the session
@@ -462,11 +531,12 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // OG-195 (K27): the kind objects' callees over the application's CameraManager, CHudManager MiniMap,
     // MenuManager and tutorial owner, and (per call) the session's ScriptManager / Mission / WantedLevelManager /
     // Player / K13 part; Item::s_billboardFactory over the DefaultFactory animator database.
+    shopMenus = std::make_unique<ShopMenus>(appStates); // OG-249: K42 over the application StateMachine
     kindsSessionPart =
         std::make_unique<RetailWorldKindsSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     kindsHostPart = std::make_unique<RetailWorldKindsHost>(RetailWorldKindsOwners{
         *kindsSessionPart, o.files, *animators, levelTables, *scenePools, o.camera, o.hud.minimap(), o.menu, o.wantedTutorial, o.spawnSeats,
-        o.kindsMenus});
+        *shopMenus});
     canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
         physicsWorld.world(), o.vehicleHost, *cCarFactory, *cGameFactory,
         RetailNpcCreatorOwners{character, o.characterHost, o.random, weaponAmmo, o.reloadSound, npc, o.npcHost}, kinds,
@@ -525,6 +595,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         explosion, o.explosionHost, o.ai, o.randomizer});
     frontierHost = std::make_unique<Frontier>(*this);
     loadingHostObject = std::make_unique<Loading>(*this);
+    loadingCallees = std::make_unique<LoadingCallees>(*this);
+    gameStateHost = std::make_unique<GameStateHost>(*this);
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).
     scriptGameOwners = std::make_unique<RetailWorldSessionScriptGameOwners>(*this);
     scriptGamePart = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{
@@ -581,6 +653,15 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
 }
 
 RetailWorldSession::~RetailWorldSession() {
+    // OG-249: Application::Quit 0x2d4cd0 pops the application StateMachine (popState 0x2d63f9 while its
+    // size is positive) before GS3DStuff::tearDown. The session's states borrow its parts, so the machine
+    // is popped until neither of them is left (every state above them goes first, as in Quit).
+    try {
+        while (gsLoading || gs3dStuff)
+            o.stateMachine.popState();
+    } catch (const std::exception &e) {
+        retailTeardownAbort("Application::Quit StateMachine::popState 0x2d63f9", e.what());
+    }
     // GS3DStuff::unload 0x2de944 / tearDown 0x2df426: AIManager::getInstance()->clean() 0x3406a9
     // before GameObjectManager::Clear (the session ends with the world it loaded).
     o.ai.clean();
@@ -624,8 +705,29 @@ void RetailWorldSession::bindManagerOwners() {
     canonicalCreators->bindWeaponObjects(*weaponGameObjects);
 }
 
-bool RetailWorldSession::update() {
-    const bool switched = loadingState.update(*worldLoader, *loadingHostObject);
+void RetailWorldSession::enterLoading() {
+    if (gsLoading || gs3dStuff)
+        throw std::logic_error("StateMachine::switchState<GSLoading> 0x2e7479 while a state of this world session is on "
+                               "the application StateMachine.");
+    // operator new(0xc) and GSLoading() 0x2e2dd1, then _switchState 0x2d6649.
+    auto *state = new RetailGSLoading(RetailGSLoadingOwners{loadingState, *loadingCallees},
+                                      [this] { gsLoading = nullptr; });
+    gsLoading = state;
+    try {
+        o.stateMachine._switchState(state);
+    } catch (...) {
+        if (!state->entered())
+            delete state; // not pushed: a dtor callback of a state below threw
+        throw;
+    }
+}
+
+bool RetailWorldSession::update(double elapsedMs) {
+    if (!gsLoading && !gs3dStuff)
+        throw std::logic_error("RetailWorldSession::update without a GSLoading or GS3DStuff of this session on the "
+                               "application StateMachine (enterLoading first).");
+    switchedToGame = false;
+    o.stateMachine.update(elapsedMs);
     bindManagerOwners();
-    return switched;
+    return switchedToGame;
 }

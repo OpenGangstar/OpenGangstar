@@ -414,6 +414,12 @@ struct RigMenuHost final : StrictMenuHost {
         RIG("K42", "RetailMenuHost::findText");
         return nullptr;
     }
+    // OG-249: GSLoading::ctor's MenuManager::setText(7, 0x5000) reads StringManager::getString first; the
+    // text is not shown (findText finds no field).
+    const char *string(std::int32_t) override {
+        RIG("K42", "RetailMenuHost::string");
+        return "";
+    }
 };
 
 // The live construction owner of a scene the session's CGameFactory or CCarFactory built.
@@ -513,12 +519,22 @@ struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
     }
 };
 
-// OG-195 (K27): the session's RetailWorldKindsHost is production; Shop::trigger's StateMachine shop menus are
-// the application state machine's (K42), strict here.
-struct StrictKindsMenus final : RetailWorldKindsMenus {
-    void pushCarRentalMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRentalMenu"); }
-    void pushWeaponShopMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushWeaponShopMenu"); }
-    void pushCarRepairMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRepairMenu"); }
+// OG-249: GSLoading's application screen (RetailLoadingScreen, OG-151's vulkan.cpp paints): m_background
+// over the retail ./splash.bsprite. GSLoading::draw (StateMachine::draw) is not run by this test.
+struct RigLoadingScreen final : RetailLoadingScreen {
+    FileSystemBase &files;
+    std::unique_ptr<RetailLoadingBackground> value;
+    explicit RigLoadingScreen(FileSystemBase &f) : files(f) {}
+    RetailLoadingBackground *background() override { return value.get(); }
+    RetailLoadingBackground &createBackground() override {
+        value = retailLoadLoadingBackground(files);
+        return *value;
+    }
+    void beginDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
+    void paintFrame(const RetailLoadingBackground &, std::int32_t, std::int32_t, std::int32_t, std::int32_t) override {
+        throw std::logic_error("GSLoading::draw is not run by this test");
+    }
+    void endDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
 };
 
 // OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
@@ -644,9 +660,11 @@ struct WeaponView final : RetailWorldNpcSession {
 // RetailWorldNpcHost as RetailNpcHost and RetailCharacterHost over the session it is composed into.
 struct Application {
     ResourceFileSystem files;
+    // OG-249: the application StateMachine (Application +0x40) and GSLoading's screen.
+    StateMachine stateMachine;
+    RigLoadingScreen loadingScreen{files};
     RigVehicleHost vehicle;
     StrictWeaponReloadSound reloadSound;
-    StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part)
@@ -735,7 +753,7 @@ struct Application {
                                         RetailWorldSessionMissionOwners{missionSave, reward,
                                                                        missionReward, missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; }},
-                                        wantedTutorial, kindsMenus};
+                                        wantedTutorial, stateMachine, loadingScreen};
     }
 };
 
@@ -772,10 +790,11 @@ void retail(const std::filesystem::path &directory) {
     bool switched = false;
     std::string stop;
     try {
+        session->enterLoading(); // OG-249: switchState<GSLoading> on the application StateMachine
         while (!switched && updates < 40) {
             const auto before = session->loading().step();
             log.step = before;
-            switched = session->update();
+            switched = session->update(33.0);
             ++updates;
             if (before <= 13)
                 lastCompleted = before;

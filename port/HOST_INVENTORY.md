@@ -638,7 +638,7 @@ the tables, the anim_ingame globals, `RetailPhysicAttributesWorld` with its list
 class statics, CGameFactory / CCarFactory, the canonical creators, the step-3/4/6 city, build and
 terrain objects, the step-9 Player world, `RetailSessionHost` with this frontier, the loader and the
 GSLoading state (WORLD_LOAD.md "Production world session (OG-186)"). 24 of the 27 methods run on a
-native owner (`constructNode` since OG-247, with a CCarFactory blocker); 1 is a reported blocker that throws (`enterGame`, the retail load's stop since OG-247); `createSkyBox` is
+native owner (`constructNode` since OG-247, with a CCarFactory blocker); `enterGame` runs `switchState<GS3DStuff>` on the application StateMachine since OG-249 (STATE_MACHINE.md; the retail load now stops at the next update's `GS3DStuff::update` 0x2e078d); `createSkyBox` is
 RetailSessionHost's own (its frontier call is `setDriverOption`).
 
 | Method | Production owner (RetailWorldSession) |
@@ -665,7 +665,7 @@ RetailSessionHost's own (its frontier call is `setDriverOption`).
 | `itemValue88` | `RetailItem::itemType` |
 | `RetailLoadingHost::setLoadingText` | the application `RetailMenuManager::setText(8, text, NULL)` |
 | `RetailLoadingHost::clearTouchScreen` | the application `TouchScreenBase::clear` |
-| `RetailLoadingHost::enterGame` | **blocker**: throws (StateMachine::switchState<GS3DStuff> 0x2e2be9: GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9, GS3DStuff::ctor 0x2dbef9; the application state machine has no native owner) |
+| `RetailLoadingHost::enterGame` | `switchState<GS3DStuff>` 0x2e2be9 on the application `StateMachine` (`RetailWorldSessionOwners::stateMachine`, OG-249): `RetailGS3DStuff` over the session's owners, then `_switchState` (GSLoading::dtor 0x2e2c99, ~GSLoading, GS3DStuff::ctor 0x2dbef9) |
 
 Retail run (`retail_world_session_assets`): steps 0..4 complete, the first other-cluster method is
 K42 `RetailMenuHost::findText` (GSLoading's `MenuManager::setText`, before step 0), and the load stops
@@ -1725,10 +1725,10 @@ Load-reached: wantedLevel, minimap, setupItemSceneNode.
 OG-195 status: all 32 K27 methods (and the two K13 rows, forwarded to the session's RetailWorldAchievements)
 have a production implementation, RetailWorldKindsHost over native owners (LEVEL_OBJECT.md "OG-195"),
 composed by the world session (RetailWorldSession::kindsHost, the canonical creators' RetailLevelObjectKindsHost;
-`RetailWorldSessionOwners::kindHost` is gone, `kindsMenus` is its K42 dependency). Other-cluster callees are
+`RetailWorldSessionOwners::kindHost` is gone; since OG-249 its K42 menus are the session's, over the application StateMachine). Other-cluster callees are
 dependencies: K20 (RetailSpawnSeatVehicles: the Vehicle of the Player's seat), K38 / K42
 (RetailWorldWantedTutorial::setTutorialIds, shared with K32) and K42 (RetailWorldKindsMenus: the StateMachine
-shop menus). The Player rows reach PlayerTest::getVehicle's K04 Player host (its K07 isInCinematic part).
+shop menus; OG-249: the session's ShopMenus over RetailApplicationStates, each push throws naming the unported GS*Menu constructor). The Player rows reach PlayerTest::getVehicle's K04 Player host (its K07 isInCinematic part).
 OG-246: every CGameFactory construction carries constructScene(true)'s animator, so loopCheckpointAnimation /
 animateItem read the original's list (an empty list takes the original's empty-list branch).
 Oracle: tests/world_host_kinds_original.inc (port/build/reviews/OG-195/og195_oracle.py); tests
@@ -1759,9 +1759,9 @@ world_host_kinds, world_host_kinds_assets and retail_world_session_assets.
 | `RetailLevelObjectKindsHost::richAsCroesus` (retail_level_object_kinds.h:81) | frame | `PlayerTest::isRichAsCroesus` 0x300de5 | PlayerTest | cited: retail_weapon_manager.h:6 ? | RetailWorldKindsHost:real (RetailPlayerWeaponState::richAsCroesus (+0x1a0)) | notReached 1; throw 1; real 1 (world_session_assets) |
 | `RetailLevelObjectKindsHost::playerCash` (retail_level_object_kinds.h:82) | frame | PlayerTest +0x1a4 | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | RetailWorldKindsHost:real (RetailPlayerWeaponState::cash (+0x1a4)) | notReached 1; throw 1; real 1 (world_session_assets) |
 | `RetailLevelObjectKindsHost::setRepairCost` (retail_level_object_kinds.h:83) | frame | `MenuManager::setRepairCost` 0x2e3eb5 | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | RetailWorldKindsHost:real (RetailMenuManager::repairCost (+0x50)) | notReached 1; throw 1; real 1 (world_host_kinds) |
-| `RetailLevelObjectKindsHost::pushCarRentalMenu` (retail_level_object_kinds.h:84) | frame | `StateMachine::pushState` | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | RetailWorldKindsHost:real (K42 dependency RetailWorldKindsMenus (pushState<GSCarRentalMenu> 0x305d35)) | notReached 1; throw 1; real 1 (world_host_kinds) |
-| `RetailLevelObjectKindsHost::pushWeaponShopMenu` (retail_level_object_kinds.h:85) | frame | `StateMachine::pushState` | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | RetailWorldKindsHost:real (K42 dependency RetailWorldKindsMenus (pushState<GSWeaponShopMenu> 0x305cd9)) | notReached 1; throw 1; real 1 (world_host_kinds) |
-| `RetailLevelObjectKindsHost::pushCarRepairMenu` (retail_level_object_kinds.h:86) | frame | `StateMachine::pushState` | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | RetailWorldKindsHost:real (K42 dependency RetailWorldKindsMenus (pushState<GSCarRepairMenu> 0x305cf9)) | notReached 1; throw 1; real 1 (world_host_kinds) |
+| `RetailLevelObjectKindsHost::pushCarRentalMenu` (retail_level_object_kinds.h:84) | frame | `StateMachine::pushState` | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | RetailWorldKindsHost:real (K42 dependency RetailWorldKindsMenus (pushState<GSCarRentalMenu> 0x305d35); OG-249: the session's ShopMenus, RetailApplicationStates throws at GSCarRentalMenu() 0x2e12dd) | notReached 1; throw 1; real 1 (world_host_kinds) |
+| `RetailLevelObjectKindsHost::pushWeaponShopMenu` (retail_level_object_kinds.h:85) | frame | `StateMachine::pushState` | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | RetailWorldKindsHost:real (K42 dependency RetailWorldKindsMenus (pushState<GSWeaponShopMenu> 0x305cd9); OG-249: the session's ShopMenus, RetailApplicationStates throws at GSWeaponShopMenu() 0x2e3bfd) | notReached 1; throw 1; real 1 (world_host_kinds) |
+| `RetailLevelObjectKindsHost::pushCarRepairMenu` (retail_level_object_kinds.h:86) | frame | `StateMachine::pushState` | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | RetailWorldKindsHost:real (K42 dependency RetailWorldKindsMenus (pushState<GSCarRepairMenu> 0x305cf9); OG-249: the session's ShopMenus, RetailApplicationStates throws at GSCarRepairMenu() 0x2e16c5) | notReached 1; throw 1; real 1 (world_host_kinds) |
 | `RetailLevelObjectKindsHost::scriptMessage` (retail_level_object_kinds.h:89) | frame | `ScriptManager::message` 0x33e8c1 | ScriptManager | cited: retail_mission.cpp:802 retailMissionMessage | RetailWorldKindsHost:real (ScriptManager::message: RetailMission::message over the K30 host) | notReached 1; throw 1; real 1 (world_host_kinds) |
 | `RetailLevelObjectKindsHost::wantedLevel` (retail_level_object_kinds.h:91) | load | `WantedLevelManager::getInstance` 0x2dba05; `WantedLevelManager::getInstance0x2dba05` | WantedLevelManager | cited: retail_session.h:239 RetailSessionHost::wantedInstance | RetailWorldKindsHost:real (the session WantedLevelManager +8) | real 1; recorded 1; real 1 (world_host_kinds, world_session_assets) |
 | `RetailLevelObjectKindsHost::setupItemSceneNode` (retail_level_object_kinds.h:98) | load | `Item::setupSceneNode` 0x2fc2e5; `LevelObject::setupSceneNode` 0x316845; `SceneNodeManager::findOrCreatePool` 0x32268d | Item | cited: retail_level_object_kinds.h:231 RetailItem::setupSceneNode; retail_scene_pool.cpp:369 RetailGameBillboardFactory::RetailGameBillboardFactory | RetailWorldKindsHost:real (retailItemSetupSceneNode over the session pools and the host CGameBillboardFactory) | mixed 1; recorded 1; real 1 (world_host_kinds_assets, world_session_assets) |
@@ -2557,3 +2557,18 @@ Front-end.
 | `RetailScenePoolFactory::constructScene` | partial | IndexCreators:throw; RetailGameBillboardFactory:mixed | (no comment) |
 | `RetailWeaponObjects::createWeapon` | partial | RetailWeaponGameObjects:mixed | `GameObjectManager::CreateGameObjectFromMetatype` 0x315969 |
 | `RetailWeaponObjects::addGameObjectOfType` | partial | RetailWeaponGameObjects:mixed | `GameObjectManager::AddGameObjectOfType` 0x314eed; `LevelObject::s_type` |
+
+## Application state machine (OG-249)
+
+STATE_MACHINE.md. New interfaces (all answered by production owners or the application):
+
+| Interface | Methods | Production owner |
+| --- | --- | --- |
+| `RetailGSLoadingHost` (retail_state_machine.h) | disableTouchScreen, enableTouchScreen, clearTouchScreen, setText (int / text), screen, setGameLoaded, loadingUpdate | `RetailWorldSession::LoadingCallees`: the application TouchScreenBase and RetailMenuManager, `RetailWorldSessionOwners::loadingScreen`, `RetailWorldLoader::setGameLoaded`, `RetailLoadingState::update` over the loader and the session's `Loading` |
+| `RetailLoadingScreen` (retail_state_machine.h) | background, createBackground, beginDraw, paintFrame, endDraw | the application (OG-151: vulkan.cpp); tests: `RigLoadingScreen` over `retailLoadLoadingBackground` |
+| `RetailGS3DStuffHost` (retail_state_machine.h) | events, playerAmbientSound, playAmbientSound, showHud, clearTouchScreen, realTime, setLastTime, renderLock | `RetailWorldSession::GameStateHost`: session host EventManager, PlayerTest::getAmbientSound, K12 `playBracketed(id, true)`, K11 `show`, TouchScreenBase, device timer, `RetailWorldLoader::setLastTime`; `renderLock` throws (Lock::render 0x2fd291 unported) |
+| `RetailWorldKindsMenus` (K42) | pushCarRentalMenu, pushWeaponShopMenu, pushCarRepairMenu | `RetailWorldSession::ShopMenus` over `RetailApplicationStates` (throws: GS*Menu unported) |
+
+`RetailWorldSessionOwners`: `kindsMenus` removed; `stateMachine` (the application's StateMachine) and
+`loadingScreen` added. The rig `StrictKindsMenus` of tests/world_session.cpp, world_host_npc.cpp and
+world_host_player.cpp is gone.

@@ -159,6 +159,8 @@ struct RigMedia final : StrictMediaBackend {
     }
     void pump() override { RIG("native", "RetailMediaBackend::pump"); }
     void stopAll() override { RIG("native", "RetailMediaBackend::stopAll"); }
+    // OG-249: GS3DStuff::ctor 0x2dbef9's looping ambient sound (the Player's getAmbientSound, a big sound).
+    void playBig(unsigned, float, bool) override { RIG("native", "RetailMediaBackend::playBig"); }
 };
 
 // The loading screen's MenuFX: RenderFX::Find of the txtLoading field finds nothing, so
@@ -167,6 +169,12 @@ struct RigMenuHost final : StrictMenuHost {
     RetailFxRef findText(const char *) override {
         RIG("K42", "RetailMenuHost::findText");
         return nullptr;
+    }
+    // OG-249: GSLoading::ctor's MenuManager::setText(7, 0x5000) reads StringManager::getString first; the
+    // text is not shown (findText finds no field).
+    const char *string(std::int32_t) override {
+        RIG("K42", "RetailMenuHost::string");
+        return "";
     }
 };
 
@@ -378,12 +386,22 @@ struct RigCharacterHost final : StrictCharacterHost {
     }
 };
 
-// OG-195 (K27): the session's RetailWorldKindsHost is production; Shop::trigger's StateMachine shop menus are
-// the application state machine's (K42), strict here.
-struct StrictKindsMenus final : RetailWorldKindsMenus {
-    void pushCarRentalMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRentalMenu"); }
-    void pushWeaponShopMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushWeaponShopMenu"); }
-    void pushCarRepairMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRepairMenu"); }
+// OG-249: GSLoading's application screen (RetailLoadingScreen, OG-151's vulkan.cpp paints): m_background
+// over the retail ./splash.bsprite. GSLoading::draw (StateMachine::draw) is not run by this test.
+struct RigLoadingScreen final : RetailLoadingScreen {
+    FileSystemBase &files;
+    std::unique_ptr<RetailLoadingBackground> value;
+    explicit RigLoadingScreen(FileSystemBase &f) : files(f) {}
+    RetailLoadingBackground *background() override { return value.get(); }
+    RetailLoadingBackground &createBackground() override {
+        value = retailLoadLoadingBackground(files);
+        return *value;
+    }
+    void beginDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
+    void paintFrame(const RetailLoadingBackground &, std::int32_t, std::int32_t, std::int32_t, std::int32_t) override {
+        throw std::logic_error("GSLoading::draw is not run by this test");
+    }
+    void endDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
 };
 
 // OG-201: the K22 host is the session's (world_host_spawn.h); its other-cluster callees are strict.
@@ -547,7 +565,6 @@ struct Hosts {
     RigCharacterHost character;
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
-    StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     RigExplosionHost explosion;
     StrictRocketObjectHost rocket;
     StrictAiCharacters aiCharacters;           // K17
@@ -599,6 +616,9 @@ std::filesystem::path freshSaves() {
 struct Application {
     ResourceFileSystem files;
     Hosts hosts;
+    // OG-249: the application StateMachine (Application +0x40) and GSLoading's screen.
+    StateMachine stateMachine;
+    RigLoadingScreen loadingScreen{files};
     RetailAudio audio;
     RetailCameraManager camera;
     RetailMainMenuState mainMenu;
@@ -697,7 +717,8 @@ struct Application {
                                                                        hosts.missionReward, hosts.missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; }},
                                         hosts.wantedTutorial,
-                                        hosts.kindsMenus};
+                                        stateMachine,
+                                        loadingScreen};
     }
 };
 
@@ -848,12 +869,23 @@ void retail(const std::filesystem::path &directory) {
     std::int32_t updates = 0, lastCompleted = -1;
     bool switched = false;
     std::string stop;
+    // OG-249: switchState<GSLoading> 0x2e7479 on the application StateMachine, then one
+    // StateMachine::update per Application::_Update (GSLoading::update, then GS3DStuff::update after the
+    // switch) until the first refusal.
+    std::int32_t switchedAt = -1;
     try {
-        while (!switched && updates < 40) {
+        session->enterLoading();
+        require(app->stateMachine.isDrawable() && session->loadingStateObject() && !session->gameState(),
+                "OG-249: GSLoading is the application StateMachine's top state");
+        while (updates < 40) {
             const auto before = session->loading().step();
             log.step = before;
-            switched = session->update();
+            const bool now = session->update(33.0);
             ++updates;
+            if (now) {
+                switched = true;
+                switchedAt = updates;
+            }
             if (before <= 13)
                 lastCompleted = before;
         }
@@ -898,20 +930,44 @@ void retail(const std::filesystem::path &directory) {
     // gun scenes' getAnimators pass. Since OG-247 the RPG's LevelObject::Load constructs its one SNode
     // subtree (CColladaDatabase::constructNode 0x2971c9, RetailActorScene::constructNode), so init makes
     // every context weapon and steps 9..13 complete (their other-cluster reaches are rig answers). GSLoading
-    // then counts 14..16 and, at 17, GSLoading::update 0x2e2c09's enterGame stops at
-    // StateMachine::switchState<GS3DStuff> 0x2e2be9 (the application state machine). Update these
+    // then counts 14..16 and, at 17, GSLoading::update 0x2e2c09's enterGame runs
+    // StateMachine::switchState<GS3DStuff> 0x2e2be9 on the application StateMachine (OG-249): GS3DStuff()
+    // 0x2dc6d9, GSLoading::dtor 0x2e2c99 (setText 7 / 8, s_bGameLoaded = 1, TouchScreenBase clear / enable),
+    // ~GSLoading, GS3DStuff::ctor 0x2dbef9 (the Player's looping ambient sound through the session's K12
+    // part, CHudManager::show, TouchScreenBase::clear). The next StateMachine::update reaches
+    // GS3DStuff::update 0x2e078d, the per-frame world update, which has no native owner. Update these
     // expectations when it falls.
-    require(lastCompleted == 13 && loading.step() == 17 &&
-                stop.find("StateMachine::switchState<GS3DStuff> 0x2e2be9: the application state machine") !=
+    require(lastCompleted == 13 && loading.step() == 17 && switched && switchedAt == updates &&
+                stop.find("GS3DStuff::update 0x2e078d: the per-frame world update has no native owner") !=
                     std::string::npos,
-            "The world session completes steps 0..13 and stops at GSLoading's enterGame "
-            "(StateMachine::switchState<GS3DStuff>): " + stop);
+            "The world session completes steps 0..13, switches to GS3DStuff at step 17 and stops at the next "
+            "StateMachine::update's GS3DStuff::update 0x2e078d: " + stop);
+    require(session->gameState() && session->gameState()->entered() && !session->loadingStateObject() &&
+                !app->stateMachine.isDrawable(),
+            "OG-249: GS3DStuff (+0x15 drawable 0) replaced GSLoading on the application StateMachine");
+    require(session->loader().gameLoaded(), "OG-249: GSLoading::dtor stores GSLoading::s_bGameLoaded = 1");
+    {
+        std::size_t ambient = 0;
+        for (const auto &entry : log.entries)
+            if (entry.method == "RetailMediaBackend::playBig") {
+                require(entry.step == 16, "OG-249: GS3DStuff::ctor's ambient sound plays during the step-17 update");
+                ++ambient;
+            }
+        require(ambient == 1, "OG-249: GS3DStuff::ctor plays the Player's ambient sound once (looping playEx)");
+    }
+    require(app->loadingScreen.value &&
+                static_cast<std::int32_t>(app->loadingScreen.value->sprite.frames.size()) >
+                    RetailGSLoading::progressFrame(loading.percent()) &&
+                !app->loadingScreen.value->unknown33,
+            "OG-249: GSLoading::ctor created m_background (./splash.bsprite, +0x21 cleared) with the last progress "
+            "frame GSLoading::draw would paint");
     require(app->ai.managerBuilt() && app->ai.manager().npcControllers().empty() &&
                 app->ai.manager().vehicleControllers().empty(),
             "K21: the spawn pool's cleans built the AIManager (getInstance) and found no controller to remove");
-    require(!log.entries.empty() && log.entries.front().method == "RetailMenuHost::findText" &&
-                log.entries.front().step == 0,
-            "The first other-cluster method is GSLoading's MenuManager::setText (RenderFX::Find, K42)");
+    require(!log.entries.empty() && log.entries.front().method == "RetailMenuHost::string" &&
+                log.entries.front().step == -1,
+            "The first other-cluster method is GSLoading::ctor's MenuManager::setText(7, 0x5000) "
+            "(StringManager::getString, K42)");
     require(session->loadingText() == "100%",
             "The last loading text is sprintf(\"%i%%\", 100) (step 13's): '" + session->loadingText() + "'");
     // Step 1.
@@ -1481,7 +1537,10 @@ void retail(const std::filesystem::path &directory) {
                 "OG-209: the original spawnNPCInVehicle order, s_type[48] = 5 as the oracle's NPC");
     }
     retailVehicleAttributes(*session, manager, direct);
-    require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }), "GSLoading: enterGame is the blocker");
+    // OG-249: switchState<GS3DStuff> runs once per GSLoading: with GS3DStuff live, no GSLoading is on the
+    // application StateMachine, so the direct enterGame refuses.
+    require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),
+            "GSLoading: enterGame refuses without this session's GSLoading on the application StateMachine");
     (void)app;
 }
 } // namespace

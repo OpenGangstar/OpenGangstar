@@ -35,10 +35,16 @@
 //   GSLoading MenuManager::setText(8, ...) the application RetailMenuManager
 //            TouchScreenBase::clear       the application TouchScreenBase (the original TouchScreenBase.cpp)
 //
+// OG-249 (STATE_MACHINE.md): GSLoading and GS3DStuff are states of the application StateMachine
+// (Application +0x40, RetailWorldSessionOwners::stateMachine). enterLoading() is
+// switchState<GSLoading> 0x2e7479 over this session (RetailGSLoading); update() is one
+// StateMachine::update of that machine; RetailLoadingHost::enterGame is switchState<GS3DStuff>
+// 0x2e2be9 (RetailGS3DStuff over the session's parts); the K27 shop menus' pushState<GS*Menu> go
+// through the same machine (RetailApplicationStates; the menu states are unported and throw).
+//
 // Precise blockers (they throw, naming the unported original; WORLD_LOAD.md "OG-186"):
-//   * RetailLoadingHost::enterGame: StateMachine::switchState<GS3DStuff> 0x2e2be9 runs the
-//     application state machine (GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9, GS3DStuff::ctor
-//     0x2dbef9), which has no native owner (OG-151 owns the application loop).
+//   * GS3DStuff::update 0x2e078d (the per-frame world update, OG-151 stage 2) and Lock::render 0x2fd291
+//     (GS3DStuff::draw).
 //   * RetailLevelObjectFactory::constructNode with CCarFactory: the CarFactory composition of one SNode
 //     subtree (no caller). The CGameFactory construction is ported (OG-247, RetailActorScene::constructNode).
 //   * The particle, force, light and billboard node limits of RetailActorScene (ACTOR_SCENE.md,
@@ -103,6 +109,7 @@
 #include "retail_random48.h"
 #include "retail_randomizer.h"
 #include "retail_session.h"
+#include "retail_state_machine.h"
 #include "retail_visibility.h"
 #include "retail_world_load.h"
 #include "world_host_achievements.h"
@@ -288,9 +295,13 @@ struct RetailWorldSessionOwners {
     RetailWorldSessionMissionOwners mission;
     // K32 (OG-219): the session composes RetailWorldWantedHost; these are its tutorial owners.
     RetailWorldWantedTutorial &wantedTutorial;  // K38 / K42: setTutorialIds + GSBlockingTutorial
-    // K27 (OG-195): the session composes RetailWorldKindsHost (its setTutorialIds is wantedTutorial's, its
-    // Vehicle seat view spawnSeats); Shop::trigger's StateMachine pushState<GS*Menu> are these.
-    RetailWorldKindsMenus &kindsMenus;          // K42
+    // OG-249: the application StateMachine (Application +0x40 = StateMachine::getInstance(), Application::Init
+    // 0x2d566c). GSLoading / GS3DStuff run on it; the K27 host's Shop::trigger pushState<GS*Menu> (K42, formerly
+    // the borrowed kindsMenus) push onto it through the session's RetailApplicationStates.
+    StateMachine &stateMachine;
+    // OG-249: GSLoading's application callees (TouchScreenBase disable / enable / clear, MenuManager::setText,
+    // m_background "./splash.bsprite" and GSLoading::draw's video driver calls).
+    RetailLoadingScreen &loadingScreen;
 };
 
 class RetailWorldSession {
@@ -300,15 +311,25 @@ class RetailWorldSession {
     RetailWorldSession(const RetailWorldSession &) = delete;
     RetailWorldSession &operator=(const RetailWorldSession &) = delete;
 
-    // One GSLoading::update 0x2e2c09 (RetailLoadingState::update over the loader and the session's
-    // RetailLoadingHost); after it, the owners that exist only after GameObjectManager::Setup
-    // (step 2) are bound once (RetailSpawnPointSystem, RetailWeaponGameObjects). Returns true on
-    // the update that switched state.
-    bool update();
+    // OG-249: StateMachine::switchState<GSLoading> 0x2e7479 on the application StateMachine: a
+    // RetailGSLoading over this session's loader (operator new + GSLoading() first, then _switchState:
+    // the states below run their dtor and are deleted, then GSLoading::ctor 0x2e2ce5). Throws while a
+    // GSLoading or GS3DStuff of this session is on the machine.
+    void enterLoading();
+    // OG-249: one Application::_Update state-machine step, StateMachine::update(elapsedMs) 0x2d6369 on the
+    // application StateMachine (the top state's update: GSLoading::update 0x2e2c09 while loading, then
+    // GS3DStuff::update 0x2e078d); after it, the owners that exist only after GameObjectManager::Setup
+    // (step 2) are bound once (RetailSpawnPointSystem, RetailWeaponGameObjects). Returns true on the
+    // update whose GSLoading switched to GS3DStuff.
+    bool update(double elapsedMs);
 
     // ---- state views
     RetailWorldLoader &loader() { return *worldLoader; }
+    // GSLoading +4 / +8 (RetailGSLoadingOwners::state: held here, they outlive the GSLoading).
     const RetailLoadingState &loading() const { return loadingState; }
+    RetailGSLoading *loadingStateObject() const { return gsLoading; } // the live GSLoading of this session
+    RetailGS3DStuff *gameState() const { return gs3dStuff; }         // the live GS3DStuff of this session
+    RetailApplicationStates &applicationStates() { return appStates; }
     RetailSessionHost &host() { return *sessionHost; }
     RetailWorldSessionBoundary &boundary() { return *boundaryHost; } // K02 (OG-191)
     RetailWorldLoadHost &frontier();
@@ -421,9 +442,15 @@ class RetailWorldSession {
     struct Frontier;
     struct Loading;
     struct WantedWorld;
+    struct LoadingCallees;
+    struct GameStateHost;
+    struct ShopMenus;
     void bindManagerOwners();
 
     RetailWorldSessionOwners o;
+    // OG-249: pushState<GS*Menu> on the application StateMachine; the K27 host's Shop menus forward here.
+    RetailApplicationStates appStates{o.stateMachine};
+    std::unique_ptr<ShopMenus> shopMenus;
     // ---- scene graph, pools, tables (WORLD_LOAD.md "Ownership" 1)
     RetailActorGraph actorGraph;
     RetailDeviceTimer deviceTimer;
@@ -529,6 +556,14 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldWantedHost> wantedHostObject;
     RetailLoadingState loadingState;
     std::string loadingTextBuffer;
+    // OG-249: GSLoading / GS3DStuff callees over the owners above, and the states this session put on the
+    // application StateMachine (the machine owns them; their destructors clear these pointers). The
+    // session's destructor pops the machine until neither is left (Application::Quit 0x2d4cd0's loop).
+    std::unique_ptr<LoadingCallees> loadingCallees;
+    std::unique_ptr<GameStateHost> gameStateHost;
+    RetailGSLoading *gsLoading = nullptr;
+    RetailGS3DStuff *gs3dStuff = nullptr;
+    bool switchedToGame = false;
     // ---- K22 RetailSpawnPointHost (OG-201): outlives the spawn system that borrows it
     std::unique_ptr<RetailWorldSpawnHost> spawnHostObject;
     // ---- owners over the manager (after step 2): released before the loader's manager

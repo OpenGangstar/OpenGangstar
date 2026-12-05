@@ -89,6 +89,9 @@ struct RigMedia final : StrictMediaBackend {
 
 struct RigMenuHost final : StrictMenuHost {
     RetailFxRef findText(const char *) override { return nullptr; }
+    // OG-249: GSLoading::ctor's MenuManager::setText(7, 0x5000) reads StringManager::getString first; the
+    // text is not shown (findText finds no field).
+    const char *string(std::int32_t) override { return ""; }
 };
 
 std::shared_ptr<RetailActorScene> builtScene(RetailWorldSession &s, RetailActorScene &scene) {
@@ -160,12 +163,22 @@ struct RigCharacterHost final : StrictCharacterHost {
     bool inCinematic() override { return session->host().inCinematic(); }
 };
 
-// OG-195 (K27): the session's RetailWorldKindsHost is production; Shop::trigger's StateMachine shop menus are
-// the application state machine's (K42), strict here.
-struct StrictKindsMenus final : RetailWorldKindsMenus {
-    void pushCarRentalMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRentalMenu"); }
-    void pushWeaponShopMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushWeaponShopMenu"); }
-    void pushCarRepairMenu() override { retailWorldSessionReach("K42", "RetailWorldKindsMenus::pushCarRepairMenu"); }
+// OG-249: GSLoading's application screen (RetailLoadingScreen, OG-151's vulkan.cpp paints): m_background
+// over the retail ./splash.bsprite. GSLoading::draw (StateMachine::draw) is not run by this test.
+struct RigLoadingScreen final : RetailLoadingScreen {
+    FileSystemBase &files;
+    std::unique_ptr<RetailLoadingBackground> value;
+    explicit RigLoadingScreen(FileSystemBase &f) : files(f) {}
+    RetailLoadingBackground *background() override { return value.get(); }
+    RetailLoadingBackground &createBackground() override {
+        value = retailLoadLoadingBackground(files);
+        return *value;
+    }
+    void beginDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
+    void paintFrame(const RetailLoadingBackground &, std::int32_t, std::int32_t, std::int32_t, std::int32_t) override {
+        throw std::logic_error("GSLoading::draw is not run by this test");
+    }
+    void endDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
 };
 
 // OG-210: the K14 hosts (Weapon.cpp / WeaponManager.cpp's callees) are the session's production
@@ -282,7 +295,6 @@ struct Hosts {
     RigCharacterHost character;
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
-    StrictKindsMenus kindsMenus; // K42 (the K27 host is the session's, OG-195)
     StrictExplosionHost explosion;
     StrictRocketObjectHost rocket;
     StrictAiCharacters aiCharacters;           // K17
@@ -328,6 +340,9 @@ std::filesystem::path freshSaves() {
 struct Application {
     ResourceFileSystem files;
     Hosts hosts;
+    // OG-249: the application StateMachine (Application +0x40) and GSLoading's screen.
+    StateMachine stateMachine;
+    RigLoadingScreen loadingScreen{files};
     RetailAudio audio;
     RetailCameraManager camera;
     RetailMainMenuState mainMenu;
@@ -409,7 +424,8 @@ struct Application {
                                                                        hosts.missionReward, hosts.missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; }},
                                         hosts.wantedTutorial,
-                                        hosts.kindsMenus};
+                                        stateMachine,
+                                        loadingScreen};
     }
 };
 
@@ -550,7 +566,8 @@ void retail(const std::filesystem::path &directory) {
     h.vehicle.session = h.npc.session = h.character.session = h.aiSound.session = session;
     std::string stop;
     try {
-        for (std::int32_t updates = 0; updates < 40 && !session->update(); ++updates)
+        session->enterLoading(); // OG-249: switchState<GSLoading> on the application StateMachine
+        for (std::int32_t updates = 0; updates < 40 && !session->update(33.0); ++updates)
             log.step = session->loading().step();
     } catch (const std::exception &e) {
         stop = e.what();

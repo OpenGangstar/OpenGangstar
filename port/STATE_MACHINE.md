@@ -1,0 +1,189 @@
+# Application state machine (OG-249)
+
+The original game runs every screen as a state of one `StateMachine` (ai/StateMachine.cpp). This
+document records how the native port owns it, the semantics verified from the disassembly, the
+GSLoading and GS3DStuff states, and what vulkan.cpp (OG-151) must switch to.
+
+Files: `port/retail_state_machine.h/.cpp`, `port/world_session.h/.cpp` (the session's use),
+`port/tests/retail_state_machine.cpp`, `port/tests/retail_state_machine_original.inc`,
+`port/build/reviews/OG-249/og249_state_machine.py` (the oracle, not committed: `port/build` is ignored).
+
+## Owner
+
+The original instance is `StateMachine::getInstance()`'s function-local static (0x4b6908).
+`Application::Init` calls getInstance through the GOT (0x2d566a; GOT 0x4b4410 = 0x2d44c5) and stores
+the result at Application +0x40 (0x2d566c). Every later user reads it from there or calls getInstance:
+
+| Caller | Address | What it does with the machine |
+| --- | --- | --- |
+| `Application::Init` | 0x2d566c | stores it at +0x40, registers it for the scene draw, ends with `switchState<GSMoviePlayer>` |
+| `Application::_Update(int)` | 0x2d4a00 | each IUpdatable, then `stateMachine->update((double)ms)` (vt+8, 0x2d4a38), then `MenuManager::update` |
+| `Application::Update` | | skips `_Draw` when the top state changed during `_Update` |
+| `Application::Quit` | 0x2d4cd0 | `popState` while the stack is not empty, then `GS3DStuff::tearDown` |
+| `GSLoading::update` | 0x2e2c09 | `switchState<GS3DStuff>` (GOT 0x4b14c0) on its own StateMachine argument |
+| `Shop::trigger` (K42) | 0x305cd9 / 0x305cf9 / 0x305d35 | `pushState<GSWeaponShopMenu / GSCarRepairMenu / GSCarRentalMenu>` |
+| `pushState<GSInGameMenu>` | 0x2d40ad | the pause menu (K25) |
+
+Native owner: the decompiled `StateMachine` class itself (ai/StateMachine.cpp, staged with
+`games/gangstar-wch-patches/0002-win32-state-machine.patch`, which only replaces the STLport vector
+growth by a native array). OG-249 moves the file from the `gangstar-wch` executable into the
+`opengangstar_session` library, so the application and the world session compile one copy. The
+application owns one `StateMachine` (the Application +0x40 object) and lends it to the world session
+as `RetailWorldSessionOwners::stateMachine`; the session never creates a second machine.
+
+## Semantics (verified from the disassembly, `retail_state_machine_original.inc`)
+
+| Function | Address | Order |
+| --- | --- | --- |
+| `switchState<T>` | GS3DStuff 0x2e2be9, GSLoading 0x2e7479 | `operator new(sizeof T)`, `T()`, then `_switchState`: the new state's C++ constructor runs BEFORE the old state's dtor callback |
+| `pushState<T>` | | `operator new`, `T()`, `_pushState` |
+| `_switchState` | 0x2d6649 | while the stack is not empty: top `dtor(sm)` (vt+0xc), the deleting destructor (vt+4) when the pointer is not NULL, pop; then `_pushState` |
+| `_pushState` | 0x2d65dd | top `pause(sm)` (vt+0x10) when the stack is not empty, `push_back`, then the new top's `ctor(sm)` (vt+8) |
+| `popState` | 0x2d63f9 | nothing on an empty stack; else top `dtor`, delete, pop, then the new top's `resume(sm)` (vt+0x14) when one is left |
+| `update(double)` | 0x2d6369 | timestamp (+0x18) = value, then top `update(sm)` (vt+0x18) |
+| `draw` / `isDrawable` | 0x2d633d / 0x2d638d | the top state's draw / isDrawable (an empty stack is not drawable) |
+| `~StateMachine` | 0x2d6769 | from the top down: `dtor`, delete (no resume, no pause) |
+
+StateBase vtable (core/StateBase.h): `~` 0x0, deleting `~` 0x4, ctor 0x8, dtor 0xc, pause 0x10,
+resume 0x14, update 0x18, draw 0x1c, draw2d 0x20, sleep 0x24, wakeup 0x28, isDrawable 0x2c,
+isKindOf 0x30. The base bodies are the original empty ones (0x2dac98 ..).
+
+A state's update may switch states: `GSLoading::update` calls `switchState<GS3DStuff>`, which deletes
+the GSLoading while its update is still on the call stack; the original reads no member after the
+call (0x2e2c80 -> 0x2e2c30 reads only the stack guard), and neither does `RetailGSLoading::update`.
+
+## GSLoading (`RetailGSLoading`)
+
+12 bytes: vtable, +4 step, +8 percent. `GSLoading()` 0x2e2dd1 stores only the vtable.
+
+| Method | Address | Body |
+| --- | --- | --- |
+| ctor | 0x2e2ce5 | `TouchScreenBase::disable`; `m_background` (0x4b6ee8) = `new ASprite("./splash.bsprite")` (operator new 0x34, .rodata 0x417578) when NULL; `m_background` +0x21 = 0; +4 = +8 = 0; `MenuManager::setText(7, 0x5000, NULL)` |
+| dtor | 0x2e2c99 | `setText(7, -1, NULL)`; `setText(8, (const char*)NULL, NULL)`; `GSLoading::s_bGameLoaded` (0x4b6eec) = 1; `TouchScreenBase::clear`; `TouchScreenBase::enable` |
+| update | 0x2e2c09 | `RetailLoadingState::update` (retail_world_load.h): one `GS3DStuff::load` step, or the 14..17 count, and at 17 `switchState<GS3DStuff>` |
+| draw | 0x2e2d45 | device vt+0x18 / driver vt+0x28; `PaintFrame(0)`, `PaintFrame(1)`, `PaintFrame((int)((float)percent / 5.0f + 2.0f))`, all at (0, 0) flags 0; device vt+0x18 / driver vt+0x2c |
+| isKindOf | 0x2e2b09 | 17 |
+
+Native: `RetailGSLoadingOwners` = the step / percent words (`RetailLoadingState`) and a
+`RetailGSLoadingHost` (TouchScreenBase disable / enable / clear, both `MenuManager::setText`, the
+`RetailLoadingScreen`, the `s_bGameLoaded` store and the loading step over the world loader). The
+`RetailLoadingScreen` is the application's: `m_background` (`RetailLoadingBackground`, read by
+`retailLoadLoadingBackground` from `./splash.bsprite`) and the three draw calls.
+
+Documented deviation: the +4 / +8 words live in the owner (the world session's `RetailLoadingState`)
+rather than inside the 12-byte state, so the final step stays observable after `~GSLoading`;
+`GSLoading::ctor` zeroes them at every entry as the original does.
+
+## GS3DStuff (`RetailGS3DStuff`)
+
+28 bytes: StateBase vtable +0, IEventReceiver vtable +4, +8..+0x13 not written by the constructor,
++0x14 unknownFlag20, +0x15 drawable, +0x18 unknown24.
+
+| Method | Address | Body |
+| --- | --- | --- |
+| `GS3DStuff()` | 0x2dc6d9 | the two vtables, +0x14 = 0, +0x15 = 0, +0x18 = 0 |
+| ctor | 0x2dbef9 | `SoundManager::getInstance`, `PlayerTest::GetPlayer()->getAmbientSound()`, SoundManager +0x8c = 1, `playEx(id, NULL, true, 1.0f, 0, true, 1.0f, NULL)`, +0x8c = 0; Application +0x4c `CHudManager::show`; Application +0x2c `TouchScreenBase::clear` |
+| dtor | 0x2dad05 | empty |
+| resume / wakeup | 0x2dc361 / 0x2dc32d | `GS3DStuff::lastTime` = device `getTimer()->getRealTime()`; `TouchScreenBase::clear` |
+| update | 0x2e078d | the per-frame world update: **no native owner** (throws, next stop) |
+| draw / draw2d | 0x2db999 / 0x2dad59 | `Lock::getInstance()->render()` / empty |
+| isDrawable / isKindOf | 0x2dacc5 / | +0x15 / 1 |
+| `~GS3DStuff` | 0x2e0539 / 0x2e05a1 | Application +0x38 `EventManager::detach(4, this + 4)` |
+| onEvent | 0x2dba89 | `printf("%i\n", id)`; id 4: `puts("TOUCHSCREEN_PRESS")` |
+
+Native: `RetailGS3DStuffHost` is answered by the world session over its existing owners (no second
+copy): the session host's EventManager, the Player's `getAmbientSound`, the K12 part's
+`playBracketed(id, true)`, the K11 HUD's `show`, the application TouchScreenBase, the device timer and
+`RetailWorldLoader::setLastTime`, and `Lock::getInstance` followed by a throw for `Lock::render`
+0x2fd291 (unported).
+
+## pushState<GS*Menu>
+
+`RetailApplicationStates` (owned by the session over the application machine) is where every
+`pushState<GS*Menu>` goes. The menu state classes are unported, so each push throws
+`std::logic_error` at `T()`, naming the push, the constructor and the state callbacks; nothing is
+allocated or pushed and the stack is unchanged.
+
+| Push | Address | Constructor | State callbacks (ctor / update / dtor) |
+| --- | --- | --- | --- |
+| `GSInGameMenu` | 0x2d40ad (new 0x14) | 0x2e2941 | 0x2e28d5 / 0x2e2725 / 0x2e2885 |
+| `GSWeaponShopMenu` | 0x305cd9 (new 4) | 0x2e3bfd | 0x2e3c49 / 0x2e3c15 / 0x2e3c1d |
+| `GSCarRepairMenu` | 0x305cf9 (new 0x18) | 0x2e16c5 | 0x2e1639 / 0x2e1871 / 0x2e1615 |
+| `GSCarRentalMenu` | 0x305d35 (new 4) | 0x2e12dd | 0x2e1329 / 0x2e12f5 / 0x2e12fd |
+
+The K27 host's `RetailWorldKindsMenus` (Shop::trigger, K42) is now the session's `ShopMenus`, which
+forwards to `RetailApplicationStates`; `RetailWorldSessionOwners::kindsMenus` is gone. Other unported
+states with a known constructor: GSBustedMenu 0x2e1030, GSSideMissionMenu 0x2e34b0,
+GSBlockingTutorial 0x2e0c6c, GSFade 0x2e1be0, GSFailure 0x2e233c.
+
+## World session use
+
+| Session call | Original |
+| --- | --- |
+| `RetailWorldSession::enterLoading()` | `switchState<GSLoading>` 0x2e7479 (new + `GSLoading()`, then `_switchState`) |
+| `RetailWorldSession::update(double ms)` | one `StateMachine::update` of `Application::_Update` (the int milliseconds as a double) |
+| `RetailLoadingHost::enterGame` (the session's `Loading`) | `switchState<GS3DStuff>` 0x2e2be9 on the application machine |
+| `~RetailWorldSession` | `Application::Quit`'s `popState` loop, until neither of the session's states is left (their callees borrow the session's parts) |
+
+The machine owns the states; each state's destructor clears the session's pointer to it
+(`loadingStateObject()`, `gameState()`). A refused `_switchState` (an old state's dtor threw before the
+push) leaves the new state unowned and the session deletes it; an exception of the new state's ctor
+leaves it pushed and owned by the machine.
+
+## Next stop (`retail_world_session_assets`)
+
+Steps 0..13 complete; GSLoading counts 14..16; at 17 `enterGame` runs `switchState<GS3DStuff>`:
+GS3DStuff(), GSLoading::dtor (setText 7 / 8, s_bGameLoaded = 1, TouchScreenBase clear / enable),
+~GSLoading, GS3DStuff::ctor (the Player's looping ambient sound through the K12 part to the media
+backend's `playBig`, CHudManager::show, TouchScreenBase::clear). The update returns true. The next
+`StateMachine::update` reaches `GS3DStuff::update 0x2e078d`, which throws:
+
+```
+GS3DStuff::update 0x2e078d: the per-frame world update has no native owner (its first statements:
+Vehicle::initializeDriver 0x30a8bd of GS3DStuff::s_vehicle, SceneNodeManager::update 0x321421
+(StateMachine timestamp), CameraManager::getCamera 0x331dd5, SpawnPoint::UpdateSpawnCenters 0x307101,
+the GameObjectManager list pass with GS3DStuff::checkForDespawn 0x2dd0c1, PlayerTest::Update 0x304ec9).
+```
+
+`GS3DStuff::draw` also throws (`Lock::render 0x2fd291` has no native owner).
+
+## OG-151: what vulkan.cpp must switch to
+
+vulkan.cpp (read only for OG-249) still drives its own local `StateMachine machine` with
+`StartupFrame` states and never enters the session's states. To switch:
+
+1. Own one `StateMachine` as the application's (the Application +0x40 object) and pass it as
+   `RetailWorldSessionOwners::stateMachine`; drive the startup / menu frames on that same machine
+   instead of a local one.
+2. Provide a `RetailLoadingScreen` (`RetailWorldSessionOwners::loadingScreen`): `createBackground` with
+   `retailLoadLoadingBackground(files)`, and `beginDraw` / `paintFrame` / `endDraw` as the Vulkan
+   sprite pass (frames 0, 1 and the progress frame, 2..22 over the retail percent, at (0, 0)).
+3. At `MainMenu::GameStart` call `session.enterLoading()` (switchState<GSLoading>) instead of the
+   current direct load.
+4. Per frame: `session.update(ms)` (Application::_Update's `stateMachine->update`), then
+   `MenuManager::update`; draw with `StateMachine::draw` / `draw2d` (Application::_Draw), skipping the
+   draw on the frame whose update switched states (`update` returns true).
+5. Route the pause menu (K25) to `session.applicationStates().pushInGameMenu()` and the busted flow to
+   the same machine (`pushState<GSBustedMenu>`, unported) once those states exist.
+6. At shutdown destroy the session before the machine (the session pops its states, as
+   `Application::Quit`), then the machine.
+7. Loading pause / resume: `GSLoading::LoadingPaused` 0x2e2bb4 deletes `m_background` and
+   `LoadingResumed` 0x2e2b70 recreates it and calls setText 7. `RetailLoadingScreen` has no matching
+   hook yet; add one when vulkan.cpp routes application pause / resume into the session.
+
+## Tests
+
+`retail_state_machine` compares, against `retail_state_machine_original.inc` (234 rows, unicorn
+over the original ELF): the stack ordering of switch / push / pop / update / draw / isDrawable /
+~StateMachine over recording stub states (ctor, dtor, pause, resume, deleting destructor), the
+GSLoading ctor / dtor / draw callees with and without `m_background`, every progress frame of 17
+percents (0 .. INT_MAX, INT_MIN), the `switchState<GS3DStuff>` order over GSLoading, GS3DStuff's
+constructor fields, isDrawable / isKindOf, resume / wakeup, a push and pop over GS3DStuff and the
+`~GS3DStuff` detach; and the four menu-push refusals. `retail_state_machine_assets` reads
+`./splash.bsprite` (23 frames; the last progress frame is 22). `retail_world_session_assets`,
+`world_host_player_assets` and `world_host_npc_assets` run the session through `enterLoading` and
+`update(ms)`.
+
+The oracle filters the std::vector buffer allocations (STLport growth 4 / 8 / 16 bytes); the native
+comparison skips the allocator lines, the entry markers of functions whose first callee is logged,
+and the SoundManager / PlayerTest getters.

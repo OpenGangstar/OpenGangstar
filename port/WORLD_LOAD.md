@@ -2025,3 +2025,37 @@ run with rig answers for the other clusters. GSLoading then counts 14..16 and, a
 application state machine (_switchState 0x2d6649: GSLoading::dtor 0x2e2c99, GS3DStuff() 0x2dc6d9,
 GS3DStuff::ctor 0x2dbef9) has no native owner.` `world_host_player_assets`: switchContext(1) now
 completes (CHudManager::switchWeapon(0) over the Context1 weapon list).
+
+### Application state machine (OG-249)
+
+GSLoading and GS3DStuff are states of the application `StateMachine` (STATE_MACHINE.md). The decompiled
+ai/StateMachine.cpp is compiled once, in `opengangstar_session`; the application owns the instance
+(Application +0x40) and lends it as `RetailWorldSessionOwners::stateMachine`, with GSLoading's
+application screen as `RetailWorldSessionOwners::loadingScreen` (`m_background`, `./splash.bsprite`, and
+GSLoading::draw's three PaintFrame calls). `RetailWorldSessionOwners::kindsMenus` is gone: the K27 host's
+shop menus push onto the same machine through `RetailApplicationStates` (each GS*Menu is unported and
+throws naming its constructor).
+
+| Session API | Original |
+| --- | --- |
+| `enterLoading()` | `switchState<GSLoading>` 0x2e7479: `RetailGSLoading` (ctor 0x2e2ce5: TouchScreenBase::disable, m_background, +4 = +8 = 0, setText(7, 0x5000)) |
+| `update(double ms)` | one `StateMachine::update` 0x2d6369 (Application::_Update 0x2d4a38): GSLoading::update 0x2e2c09, then GS3DStuff::update |
+| `RetailLoadingHost::enterGame` | `switchState<GS3DStuff>` 0x2e2be9: `RetailGS3DStuff` (GS3DStuff() 0x2dc6d9), GSLoading::dtor 0x2e2c99, ~GSLoading, GS3DStuff::ctor 0x2dbef9 over the session's owners |
+| `~RetailWorldSession` | Application::Quit 0x2d4cd0's popState loop over the session's states |
+
+`RetailWorldSession::update()` became `update(double ms)`: callers call `enterLoading()` once first.
+GSLoading's +4 / +8 words stay in the session's `RetailLoadingState` (documented deviation, they outlive
+the 12-byte state).
+
+New stop in `retail_world_session_assets` (OG-249): steps 0..13 complete as before; the first
+other-cluster method is now GSLoading::ctor's `MenuManager::setText(7, 0x5000)` (K42
+`RetailMenuHost::string`, StringManager::getString, rig answer). At 17 the update switches to GS3DStuff
+(returns true): `s_bGameLoaded` = 1, GSLoading is deleted, GS3DStuff::ctor plays the Player's ambient
+sound (looping, the K12 part's bracketed playEx down to the rig media backend's `playBig`), shows the
+HUD and clears the touch screen; the application machine's top is GS3DStuff (not drawable: +0x15 = 0).
+The next update stops at `GS3DStuff::update 0x2e078d: the per-frame world update has no native owner
+(its first statements: Vehicle::initializeDriver 0x30a8bd of GS3DStuff::s_vehicle,
+SceneNodeManager::update 0x321421 (StateMachine timestamp), CameraManager::getCamera 0x331dd5,
+SpawnPoint::UpdateSpawnCenters 0x307101, the GameObjectManager list pass with
+GS3DStuff::checkForDespawn 0x2dd0c1, PlayerTest::Update 0x304ec9).` GS3DStuff::draw (Lock::render
+0x2fd291) is also unported.

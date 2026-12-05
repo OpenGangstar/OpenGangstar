@@ -294,6 +294,10 @@ class RetailWorldLoader {
     bool gameLoaded() const { return loaded; } // GSLoading::s_bGameLoaded
     // OG-192: the word itself, which RetailAchievementState reads at each completion.
     const bool &gameLoadedWord() const { return loaded; }
+    // OG-249: GSLoading::dtor 0x2e2c99's s_bGameLoaded store (GSLoading::setGameLoaded 0x2e2b2d writes the same word).
+    void setGameLoaded(bool value) { loaded = value; }
+    // OG-249: GS3DStuff::resume 0x2dc361 / wakeup 0x2dc32d store GS3DStuff::lastTime.
+    void setLastTime(std::uint32_t value) { lastTimeValue = value; }
     std::int32_t playerMetatype() const { return player; }
 
   private:
@@ -334,7 +338,9 @@ class RetailLoadingHost {
     // MenuManager::getInstance()->setText(8, text, 0) with sprintf("%i%%", percent).
     virtual void setLoadingText(const std::string &) = 0;
     virtual void clearTouchScreen() = 0; // Application::GetTouchScreen()->clear()
-    virtual void enterGame() = 0;        // StateMachine::switchState<GS3DStuff>()
+    // StateMachine::switchState<GS3DStuff>() 0x2e2be9 on GSLoading::update's StateMachine argument (OG-249:
+    // the production RetailWorldSession runs it on the application StateMachine, retail_state_machine.h).
+    virtual void enterGame() = 0;
 };
 
 // GSLoading's unknown4 (step) / unknown8 (percent); GSLoading::ctor zeroes both.
@@ -344,6 +350,8 @@ class RetailLoadingState {
     bool update(RetailWorldLoader &, RetailLoadingHost &);
     std::int32_t step() const { return unknown4; }
     std::int32_t percent() const { return unknown8; }
+    // GSLoading::ctor 0x2e2ce5: +4 = +8 = 0 (OG-249, RetailGSLoading).
+    void reset() { unknown4 = unknown8 = 0; }
 
   private:
     std::int32_t unknown4 = 0, unknown8 = 0;

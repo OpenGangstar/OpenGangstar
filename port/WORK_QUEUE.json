@@ -7895,7 +7895,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW"
+      "status": "DONE",
+      "integration_note": "Integrated after independent review (ACCEPT; disassembly match for switchState<GS3DStuff>/<GSLoading>, GS3DStuff/GSLoading ctor/dtor/update/draw; oracle rerun 234 rows identical). Release/Debug 176/176, 0 warnings, smoke 0, digest 0x51cf5fe1673f877f unchanged. Orchestrator applied the two reviewer minor notes: world_session test refusal wording, STATE_MACHINE.md step 7 for GSLoading::LoadingPaused 0x2e2bb4 / LoadingResumed 0x2e2b70. Session now stops at GS3DStuff::update 0x2e078d (OG-250). Only production StateMachine is still vulkan.cpp's local one (OG-151 step 1)."
     },
     {
       "id": "OG-250",
@@ -7912,7 +7913,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

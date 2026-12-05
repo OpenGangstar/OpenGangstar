@@ -135,7 +135,6 @@ add_executable(gangstar-wch
     startup_logo.cpp
     vulkan.cpp
     ${city_shaders}
-    "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp"
 )
 target_compile_features(gangstar-wch PRIVATE cxx_std_17)
 target_compile_definitions(gangstar-wch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR)
@@ -1108,11 +1107,14 @@ endif()
 # OG-151: the Win32 TouchScreenBase (win32_touch + the original TouchScreenBase), the control
 # manager and the OG-159 session host are one library, compiled once. The game and the control /
 # session tests link it, so production builds retail_session.cpp in the same form the tests check.
+# OG-249: the application StateMachine (the decompilation's ai/StateMachine.cpp with the Win32 patch) is
+# part of it too; the game's front end and the world session share that one compiled class.
 add_library(opengangstar_session STATIC retail_controls.cpp win32_touch.cpp
-    "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp")
+    "${WIN32_GAME_SOURCE}/input/TouchScreenBase.cpp" "${WIN32_GAME_SOURCE}/ai/StateMachine.cpp")
 target_compile_features(opengangstar_session PUBLIC cxx_std_17)
 target_compile_definitions(opengangstar_session PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
-target_include_directories(opengangstar_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input")
+target_include_directories(opengangstar_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${WIN32_GAME_SOURCE}/input"
+    "${WIN32_GAME_SOURCE}/ai")
 target_link_libraries(opengangstar_session PUBLIC opengangstar_physics opengangstar_assets user32 xinput9_1_0)
 target_link_libraries(gangstar-wch PRIVATE opengangstar_session)
 if(MSVC)
@@ -1305,6 +1307,21 @@ endif()
 # session's owners, its RetailWorldLoadHost frontier (steps 0..6, 9, 10), its RetailLoadingHost, the
 # production CGameFactory / CCarFactory and the device clock. retail_world_session_assets constructs it
 # over the retail data and runs GSLoading (WORLD_LOAD.md "OG-186").
+# OG-249: GSLoading / GS3DStuff as states of the application StateMachine and the GS* menu pushes
+# (retail_state_machine.h, STATE_MACHINE.md); retail_state_machine compares the native StateMachine
+# and the two states with original execution (tests/retail_state_machine_original.inc).
+target_sources(opengangstar_session PRIVATE retail_state_machine.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_state_machine_test tests/retail_state_machine.cpp)
+    target_link_libraries(retail_state_machine_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_state_machine_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_state_machine COMMAND retail_state_machine_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_state_machine_assets COMMAND retail_state_machine_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
 target_sources(opengangstar_session PRIVATE world_session.cpp)
 if(MSVC)
     set_source_files_properties(world_session.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
