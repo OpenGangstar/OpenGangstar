@@ -229,7 +229,12 @@ class RetailCharacter : public RetailLevelObject {
     std::int32_t &punchIndexWord() { return punchIndex; }     // +224
     std::int32_t &punchLastWord() { return punchLast; }       // +228
     std::int32_t &kickIndexWord() { return kickIndex; }       // +232
-    std::int32_t &nextAnimationWord() { return nextAnimationId; } // +244
+    // +244 nextAnimation: the ONE native owner is movementState().animation.nextAnimation (OG-257).
+    // Original accessors: Character(int)0x2f3231 stores -1 (0x2f32b0); setAnimation0x2f1d91
+    // stores -1 on an accepted change (0x2f1dde); setNextAnimation0x2f1f35 stores the id unless
+    // flags240 & 0x800 (0x2f1f40); switchAnimation0x2f6af1 reads, replays and stores -1
+    // (0x2f6af4 / 0x2f6b16). The animation clock and combat code both bind this word.
+    std::int32_t &nextAnimationWord() { return movement.animation.nextAnimation; }
     std::int32_t &accuracyWord() { return accuracy; }         // +252
     float height156Value() const { return height156; }        // +156
     void setHeight156(float v) { height156 = v; }
@@ -275,7 +280,6 @@ class RetailCharacter : public RetailLevelObject {
     std::int32_t context212 = 0, maximumHealth = 100, currentHealth = 100;
     std::int32_t punchIndex = 0, kickIndex = 5;
     std::int32_t punchLast = 0;                  // +228 (unknown228)
-    std::int32_t nextAnimationId = -1;           // +244 nextAnimation
     std::int32_t accuracy = 100;                 // +252 (unknown252)
     float height156 = 0.f;                       // +156 (unknown156)
     std::optional<std::int32_t> driverBehavior;  // +240; not written by the ctor.

@@ -4814,13 +4814,14 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
         "x64 Release+Debug, full CTest",
         "No fabricated behavior; injected genuine endpoints documented"
-      ]
+      ],
+      "review": "Reviewer ACCEPT: Update 0x304ec8..0x305780 matches RetailPlayerObject::update; oracle reproduced; 2 mutations caught. 194/194 both configs on c0f2ddd."
     },
     {
       "id": "OG-111",
@@ -5238,8 +5239,8 @@
         "OG-111"
       ],
       "blockers": [],
-      "baseline": null,
-      "status": "AVAILABLE",
+      "baseline": "2eaf46f",
+      "status": "IN_PROGRESS",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -6677,8 +6678,8 @@
         "OG-176"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "2eaf46f",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-181",
@@ -7164,7 +7165,7 @@
       ],
       "blockers": [],
       "baseline": "f506819",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K19"
     },
     {
@@ -7294,8 +7295,9 @@
       ],
       "blockers": [],
       "baseline": "f506819",
-      "status": "IN_REVIEW",
-      "cluster": "K26"
+      "status": "VERIFIED",
+      "cluster": "K26",
+      "review": "Reviewer ACCEPT with fix: public RetailVehicle::canGoToPoint (0x318be5) shared with checkDestination; vehicleCanExit uses it. 194/194 both configs on c0f2ddd; oracle 223 rows reproduced. Follow-ups: RetailHud ToggleButton +104 / Radio +108; Vehicle::shoot 0x310909; OG-255 identity resolver; door-position helper merge; grabSceneNode fixture."
     },
     {
       "id": "OG-215",
@@ -7458,9 +7460,10 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "cluster": "K36",
-      "review": "Reviewer ACCEPT with edits: public RetailPlayerObject::finishedStopDriving (0x301df9) makes all 19 real; playerInitDriving direct; sceneNodeVisible reads +0x14 highlight (retail_script_vm.h / SCRIPT_VM.md fixed). 184/184 both configs on f506819; oracle 47 rows reproduced."
+      "review": "Reviewer ACCEPT with edits: public RetailPlayerObject::finishedStopDriving (0x301df9) makes all 19 real; playerInitDriving direct; sceneNodeVisible reads +0x14 highlight (retail_script_vm.h / SCRIPT_VM.md fixed). 184/184 both configs on f506819; oracle 47 rows reproduced.",
+      "integration": "Integrated in BATCH5 on 2eaf46f (CMakeLists block conflict resolved): Release+Debug 0 warnings, ctest 196/196 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-224",
@@ -7476,8 +7479,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "cluster": "K37"
+      "status": "VERIFIED",
+      "cluster": "K37",
+      "review": "Reviewer ACCEPT with fixes (addOpponent NULL before race(), levelObject delegates to K33, unnamed target tests). 194/194 both configs on c0f2ddd; oracle 209 rows reproduced."
     },
     {
       "id": "OG-225",
@@ -7494,8 +7498,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "cluster": "K38"
+      "status": "VERIFIED",
+      "cluster": "K38",
+      "review": "Reviewer ACCEPT with fixes: RenderFX from MenuManager +0xbc (RetailMenuManager::renderFx(), MenuRuntime::menuManager()); +30 executed unicorn rows. 195/195 both configs on c0f2ddd. Follow-ups: menuStateDepth MenuFX::GetState 0x3ecd89; spy gauge (OG-242); hudBlink 0..5 needs RetailHud element access; consolidate RetailMissionScriptHost K38 rows, RetailDriveWellSlot::setSpyGauge, MenuRuntime::setDialogArrow."
     },
     {
       "id": "OG-226",
@@ -7580,8 +7585,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "cluster": "K43"
+      "status": "VERIFIED",
+      "cluster": "K43",
+      "review": "Reviewer ACCEPT with hook applied: menu_runtime Runtime owns fxHost (RetailMenuRenderFXHost), duplicate 21-method RenderFXHost block + sprite() removed; smoke identical with/without hook. 195/195 both configs on c0f2ddd; oracle 74 lines reproduced. Follow-ups: compose RetailMenuMapWorldHost when Map state ported; fold RetailMenuMapState/RetailMapMarker into RetailMapState/RetailTargetMarker (RetailHud)."
     },
     {
       "id": "OG-231",
@@ -7685,7 +7691,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "review": "Reviewer APPROVE (+assets checks of script 32 cmds 54/55/56, script 20 single unlocker, mission 3 pays 1500): mid-mission save does not restore the Mission (SampleAndSave never reads ScriptManager +0x3c; LoadAndApply resetGame(1,-1) -> missionIdle). 195/195 both configs on c0f2ddd; cp32/cp33/cp31/cp19 Continue smokes rc 0."
     },
     {
       "id": "OG-237",
@@ -7719,7 +7726,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "review": "Reviewer APPROVE (+FOG.md producers section): exactly 12 direct 0x10 sites; 2 indirect SMaterial::setFlag(16) in CustomSkyBoxSceneNode ctors (fog off, already unfogged). 195/195 both configs on c0f2ddd; both digests unchanged."
     },
     {
       "id": "OG-239",
@@ -7756,8 +7764,8 @@
         "OG-239"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "2eaf46f",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-241",
@@ -7791,7 +7799,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "review": "Reviewer ACCEPT, no edits: SpyGauge/showSpyGauge/StayBetween bit-exact; oracle traces byte-identical. 195/195 both configs on c0f2ddd."
     },
     {
       "id": "OG-243",
@@ -8048,7 +8057,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "review": "Reviewer ACCEPT, no edits: both vtables/ctors/updates/draw2d/dtors/pushState match ARM; oracle 1015 rows reproduced; no production path reaches the states yet. 195/195 both configs on dbacb78."
     },
     {
       "id": "OG-257",
@@ -8062,8 +8072,9 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "review": "Reviewer ACCEPT, no edits: independent binary scan confirms exactly 4 +0xf4 accessors; new test fails on old header. 183/183 both configs on f506819."
+      "status": "DONE",
+      "review": "Reviewer ACCEPT, no edits: independent binary scan confirms exactly 4 +0xf4 accessors; new test fails on old header. 183/183 both configs on f506819.",
+      "integration": "Integrated in BATCH5 on 2eaf46f (CMakeLists block conflict resolved): Release+Debug 0 warnings, ctest 196/196 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-258",
@@ -8099,7 +8110,7 @@
       ],
       "blockers": [],
       "baseline": "c0f2ddd",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-260",
@@ -8115,6 +8126,110 @@
       "dependencies": [
         "OG-221",
         "OG-222"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-261",
+      "description": "Continue checkpoint smokes failing on main (found by OG-236): cp20 ('Script 20 did not wait for escape from the first pursuer'), cp25, cp26, cp27, cp28, cp29/cp30 (unbound WantedLevelManager +8), cp36. Diagnose each against the original (disassembly / script data), fix the native owner faithfully or record the precise missing port as a queued task. Checkpoints built with OG-236's make_checkpoint tool (port/build/reviews/OG-236/work/) in fresh temp save dirs only; never the user's saves.",
+      "resources": [
+        "port/vulkan.cpp (checkpoint section)",
+        "port/city_view.*",
+        "port/retail_wanted*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-236"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-262",
+      "description": "OG-110 review follow-ups: (1) RetailPlayerObject::update (retail_player_object.cpp ~823) computes now - previous in int32 (UB on overflow); original wraps (subs then __aeabi_i2f): use static_cast<float>(static_cast<std::int32_t>(static_cast<std::uint32_t>(now) - static_cast<std::uint32_t>(previous))). Same for radius * radius (~860, original muls wraps). (2) Shared Player test fixture header for tests/retail_player_update.cpp and the OG-158 retail_player_object test (~690 duplicated lines).",
+      "resources": [
+        "port/retail_player_object.cpp",
+        "port/tests/retail_player_update.cpp",
+        "port/tests/retail_player_object.cpp"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "dependencies": [
+        "OG-110",
+        "OG-223"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-263",
+      "description": "OG-238 review follow-ups: apply LevelObject material flags 2 and 4 and the Vehicle Load/setupSceneNode flags (0x400, 0x200, 4) to the city_view preview surfaces so lighting/vertex-colour state and the transparent tie-break material words are exact; model pooled-vehicle re-grab history (old smoke/fire/light children fogged by the next grab); non-pooled vehicle shadow fog edge case.",
+      "resources": [
+        "port/city_view.*",
+        "port/vulkan.cpp (preview surfaces)"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-238"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-264",
+      "description": "OG-242 review follow-ups. F1: production SpyGauge owner in vulkan.cpp — own one gauge (preferably the application RetailHud) in CityRender, call playback.missionConditions.bindSpyGauge after every playback rebuild / save restore, replace the draw at ~6218, delete spyGauge/spyLayers/spyVertices/spyWidth (~593, 734-750, 1855, 1962-1964, 8906), switch reads at ~4514/5743/8604 and script-25 checks ~9280-9301 to the gauge visible flag, then remove RetailHudSpyGauge::percentage and the presentation-only branch. Speculative-copy hazard (~10461/10510/10769): copies must not move the live gauge — add a const wouldFail-style query or bindSpyGauge(nullptr) on copies + no DriveWell slots in copies. F2: world_session.cpp conditionList.bindSpyGauge(&o.hud) + test. F3: dead store tests/world_host_spy_gauge.cpp:455. F4: StayBetween EventManager attach/detach + highlight, ProtectCar useDriveBadBG.",
+      "resources": [
+        "port/vulkan.cpp (spy gauge)",
+        "port/retail_mission.*",
+        "port/retail_hud.*",
+        "port/world_session.* (shared)"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "dependencies": [
+        "OG-242"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-265",
+      "description": "OG-224 review follow-ups: F1 port MissionConditionSetUsUpTheBomb 0x337bc9 (BeQuick + Vehicle* exploded on timeout via RetailVehicle::explode) as a RetailMissionCondition variant; F2 exempt DriveWell from the target-name check in RetailMissionConditions::add (retail_mission.cpp ~1512) since opcode 72 passes the player's current (possibly unnamed traffic) car; F4 single Race owner in the session (pointer-width RetailRace in retail_session.h using RetailScriptFlowRace layout, mutable host().race(); drop K37 raceObject); F5 retire RetailMissionScriptHost::raceState() {return 0;} when K37 composed into K33 facade.",
+      "resources": [
+        "port/retail_mission.*",
+        "port/retail_session.*",
+        "port/world_host_script_flow.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-224"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-266",
+      "description": "Production binding for GSFailure/GSBustedMenu (OG-256 review spec, review.md section 6): compose FailureStateHost/BustedMenuStateHost in world_session.cpp bound per notes.md owner table (MiniMap followed setter hunk; AnimObject in one std::optional<RetailAnimObject> using OG-216 setupSprites.cinematicsHud for getCinematicsHudSprite 0x33d0a5 after OG-259); OG-218 pushFailure/pushBustedMenu call retailPushGS* with entered() ownership; replace vulkan.cpp CityReviveHost::pushBustedMenu throw; route enterFailure through the hook; session dtor pops GSBustedMenu/GSFailure before GS3DStuff; session-level test. Menu/CopBribe callees keep explicit throws. Later: retire CityPlayback::acknowledgeFailure and the failure raster.",
+      "resources": [
+        "port/world_session.* (shared)",
+        "port/world_host_mission_flow.*",
+        "port/vulkan.cpp (revive host)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-256",
+        "OG-259"
       ],
       "blockers": [],
       "baseline": "pending",

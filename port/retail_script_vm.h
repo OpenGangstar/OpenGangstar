@@ -94,7 +94,8 @@ public:
     // object->getPhysicAttributes()->Init(mat, tri, position): PhysicAttributes::Init 0x003200f9.
     virtual void initPhysics(RetailScriptObject object, uint16_t material, uint16_t triangle,
                              const RetailScriptVec3& position) = 0;
-    // LevelObject +20 scene node is non-null and ISceneNode::isVisible() (opcode 101).
+    // LevelObject +20 (+0x14, the highlight node; the scene node is +0x10) is non-null and
+    // ISceneNode::isVisible() 0x272881 (opcode 101, 0x33a0cc).
     virtual bool sceneNodeVisible(RetailScriptObject object) = 0;
     virtual uint32_t objectFlags(RetailScriptObject object) = 0;         // LevelObject +4
     virtual void setObjectFlags(RetailScriptObject object, uint32_t flags) = 0; // LevelObject +4

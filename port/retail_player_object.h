@@ -207,6 +207,9 @@ class RetailPlayerObject : public RetailCharacter {
     // PlayerTest::initDriving 0x301911 (OG-140 RetailPlayer::initDriving over this Player): what
     // COnFootControlHandler::handleEnterCarPressed calls (OG-213 K25 RetailWorldControlsFoot).
     void initDriving(bool value);
+    // PlayerTest::finishedStopDriving 0x301df9 (OG-140 RetailPlayer::finishedStopDriving over this
+    // Player): what the Script VM's playerFinishedStopDriving calls (OG-223 K36 RetailWorldScriptPlayer).
+    void finishedStopDriving();
     // PlayerTest::teleportTo 0x304895 (OG-179: RetailPlayer::teleportTo over this Player).
     void teleportTo(const RetailPlayerTeleportTarget &destination);
 

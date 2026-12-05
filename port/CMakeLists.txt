@@ -1902,3 +1902,19 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_script_npcs COMMAND world_host_script_npcs_test)
 endif()
+# OG-223 (HOST_INVENTORY.md K36): RetailWorldScriptPlayer, the K36 part of the RetailScriptHost facade
+# (world_host_script_player.h): the Script VM Player / controls / camera / weapon / faction callees over the
+# native owners, against original execution (tests/world_host_script_player_original.inc,
+# port/build/reviews/OG-223/og223_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_script_player.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_player.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_player_test tests/world_host_script_player.cpp)
+    target_link_libraries(world_host_script_player_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_script_player_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_script_player COMMAND world_host_script_player_test)
+endif()

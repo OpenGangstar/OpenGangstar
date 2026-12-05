@@ -948,7 +948,8 @@ names the missing hook. None is reached by the opening smoke test, and
 checkpoint completion no longer reaches any of them. These remain reachable in
 gameplay:
 
-- **WaitEscape (101).** `ISceneNode::isVisible` (LevelObject +20) and its
+- **WaitEscape (101).** `ISceneNode::isVisible` (LevelObject +20 = +0x14, the
+  highlight node, not the +0x10 scene node; OG-223 K36 `sceneNodeVisible`) and its
   minimap marker. OG-140 checked both: no production object has a scene-node
   visibility (`retail_visibility` is not used by vulkan.cpp/city_view), and the
   production minimap draws one marker chosen from the fixed

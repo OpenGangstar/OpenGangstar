@@ -1860,6 +1860,35 @@ void realAnimationComposition() {
     require(c.isDying(), "isDying 175");
 }
 
+// OG-257: Character +0xf4 nextAnimation has ONE native owner. Before, animation
+// selection deferred into movementState().animation.nextAnimation while NPC combat
+// (switchAnimation0x2f6af1 through combatNextAnimation -> nextAnimationWord) read and
+// cleared a separate RetailCharacter word, so a deferral was invisible to combat and a
+// combat clear left the clock copy set. Original accessors: ctor 0x2f32b0 (-1),
+// setAnimation 0x2f1dde (-1 on accept), setNextAnimation 0x2f1f40 (id unless 0x800),
+// switchAnimation 0x2f6af4 / 0x2f6b16 (read, replay, -1).
+void nextAnimationSingleOwner() {
+    World w;
+    Rig r(w, "pos=0,0,0;right=1,0,0;front=0,1,0");
+    auto &c = r.c;
+    auto &clock = c.movementState().animation;
+    require(&c.nextAnimationWord() == &clock.nextAnimation && c.nextAnimationWord() == -1,
+            "+0xf4 is one word: the combat accessor aliases the animation clock (ctor -1)");
+    clock.animation = -1;
+    require(c.RetailCharacter::setAnimation(5, 1.f, false, false, false) && clock.animation == 5,
+            "protected non-looping animation 5 accepted");
+    require(!c.RetailCharacter::setAnimation(86, 1.f, true, true, false) && clock.animation == 5 &&
+                c.nextAnimationWord() == 86,
+            "setAnimation's protected deferral (setNextAnimation0x2f1f35) is visible to combat's +0xf4 read");
+    c.nextAnimationWord() = -1; // switchAnimation0x2f6b16's clear, as combat performs it
+    require(clock.nextAnimation == -1, "combat's +0xf4 clear is visible to the animation clock");
+    c.nextAnimationWord() = 77;
+    clock.cursor = 1000.f; // past the clip: the current animation is no longer protected
+    require(c.RetailCharacter::setAnimation(40, 1.f, true, false, false) && clock.animation == 40 &&
+                c.nextAnimationWord() == -1,
+            "setAnimation0x2f1d91's accept store of -1 (0x2f1dde) clears the word combat reads");
+}
+
 void checkedDomains() {
     {
         World w;
@@ -1910,6 +1939,7 @@ int main() {
         replayOriginal();
         constructorDefaults();
         realAnimationComposition();
+        nextAnimationSingleOwner();
         checkedDomains();
         levelObjectPositionIsCachedAbsolute();
     } catch (const std::exception &e) {

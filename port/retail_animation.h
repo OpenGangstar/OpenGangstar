@@ -76,7 +76,7 @@ struct RetailAnimationClock {
     float cursor = 0, rate = 0;
     int32_t speedMultiplier = 1;
     bool loop = false, rootMotion = false, directionalMotion = false;
-    int32_t nextAnimation = -1;
+    int32_t nextAnimation = -1; // Character +0xf4; sole owner (RetailCharacter::nextAnimationWord binds it)
     std::array<float, 3> cachedRoot{};
     float rootHeight = 0;
 };
