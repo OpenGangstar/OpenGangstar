@@ -44,6 +44,7 @@
 #include <memory>
 
 class FileSystemBase;
+struct RetailCameraNode;
 
 // ---------------------------------------------------------------- GSLoading
 // m_background 0x4b6ee8: the ASprite GSLoading::ctor 0x2e2ce5 creates on the first entry
@@ -155,8 +156,9 @@ class RetailGS3DStuffHost {
     // SceneNodeManager::getInstance 0x321b21 ->update(int) 0x321421 (the d2iz StateMachine timestamp).
     virtual void updateScenePools(std::int32_t timestamp) = 0;
     virtual std::uint32_t lastTime() = 0;           // GS3DStuff::lastTime 0x4b698c (read at 0x2e07ec)
-    // CameraManager::getInstance 0x332539 ->getCamera() 0x331dd5 (the +8 cameraNode; the result is unused).
-    virtual void getCamera() = 0;
+    // CameraManager::getInstance 0x332539 ->getCamera() 0x331dd5 (`ldr r0, [r0, #8]`: the +8 cameraNode);
+    // GS3DStuff::update discards the result (0x2e07fe calls UpdateSpawnCenters without reading r0).
+    virtual const RetailCameraNode &getCamera() = 0;
     virtual void updateSpawnCenters() = 0;          // SpawnPoint::UpdateSpawnCenters 0x307101
     // GameObjectManager::GetFirst(GS3DStuff::gom, list) 0x314ff5; the walk follows LevelObject +0xc
     // (RetailGameObjectListEntity::next) and calls vt+0x6c Update (RetailGameObjectListEntity::update).

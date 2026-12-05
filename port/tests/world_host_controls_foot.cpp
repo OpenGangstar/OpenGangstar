@@ -9,7 +9,11 @@
 // boundaries (the NULL Player), initDriving over PlayerTest::initDriving 0x301911 (OG-253: its NULL +368
 // CameraManager::goBehind), the no-door exit CDrivingControlHandler::onEvent 0x32e20c..0x32e2ee (OG-253:
 // over RetailRandomPosition::randomDestination and the K09 PhysicAttributes callees) and the facade's
-// forwarding to the K26 / K44 parts.
+// forwarding to the K26 / K44 parts. OG-283b: the no-door exit's PhysicAttributes::Init 0x3200f9 /
+// GetHeight 0x31ff49 run through the production K09 RetailWorldVehiclePhysics (the Character branch of
+// its LevelObject +24 owner), and PhysicInfo[0] after the exit is compared word for word with the
+// original Init run under unicorn on the same fixture (world_host_controls_foot_init_original.inc,
+// port/build/reviews/OG-283b/og283b_oracle.py).
 #include "world_host_controls.h"
 
 #include "city_assets.h"
@@ -24,7 +28,10 @@
 #include "retail_random_position.h"
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
+#include "retail_events.h"
+#include "world_host_npc_strict_hosts.h"
 #include "world_host_spawn.h"
+#include "world_host_vehicle_physics.h"
 #include "world_host_targets.h"
 #include "world_session_strict_hosts.h"
 
@@ -32,6 +39,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -47,6 +55,7 @@ struct OracleLine {
 const OracleLine oracle[] = {
 #include "world_host_controls_foot_original.inc"
 };
+#include "world_host_controls_foot_init_original.inc"
 
 std::size_t checks = 0;
 void require(bool value, const std::string &message) {
@@ -302,27 +311,39 @@ struct Rolls final : RetailRandomPositionSource {
         return values[consumed++];
     }
 };
-// K09 PhysicAttributes::Init 0x3200f9 / GetHeight(p, 0, false) 0x31ff49 of a Character's +0x1c: the
-// RetailWorldVehiclePhysics::init / height bodies over the Character's height controller (recorded).
+// K09 PhysicAttributes::Init 0x3200f9 / GetHeight(p, 0, false) 0x31ff49 of a Character's +0x1c (OG-283b):
+// the production RetailWorldVehiclePhysics::init / height, recorded. Its other owners (K21 AI, K20 seats,
+// K45 Vehicle attributes, the TrailMgr) are strict: the Character branch never reaches them.
+struct StrictSpawnAi final : RetailSpawnAiBindings {
+    RetailAiManager &manager() override { throw std::logic_error("K21 AIManager reached"); }
+    RetailAiNpc &npc(RetailLevelObject &) override { throw std::logic_error("K21 npc reached"); }
+    RetailAiVehicle &vehicle(RetailLevelObject &) override { throw std::logic_error("K21 vehicle reached"); }
+};
+struct StrictSeats final : RetailSpawnSeatVehicles {
+    RetailVehicle &vehicle(RetailCharacterVehicle &) override { throw std::logic_error("K20 seat reached"); }
+};
+struct StrictVehicleAttributes final : RetailVehicleAttributeControllers {
+    RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override {
+        throw std::logic_error("K45 Vehicle attributes reached");
+    }
+};
+struct StrictLastHit final : RetailVehicleLastHitCharacters {
+    std::vector<RetailPhysicsOwnerState **> npcLastHitVehicles() override { throw std::logic_error("K23 NPC +196 reached"); }
+    RetailPhysicsOwnerState *&playerLastHitVehicle() override { throw std::logic_error("K23 Player +196 reached"); }
+};
 struct PhysicCallees final : RetailSpawnPhysicCallees {
     std::vector<std::string> *log = nullptr;
-    static RetailHeightController &controller(RetailLevelObject &object) {
-        auto *character = dynamic_cast<RetailCharacter *>(&object);
-        auto *physics = character ? dynamic_cast<RetailCharacterPhysics *>(character->physics()) : nullptr;
-        if (!physics)
-            throw std::logic_error("not a Character PhysicAttributes");
-        return physics->actor().heightController();
-    }
+    RetailWorldVehiclePhysics *k09 = nullptr;
     void init(RetailLevelObject &object, std::uint16_t material, std::uint16_t triangle,
               const RetailSpawnVector &position) override {
         log->push_back(fmt("PhysicAttributes::Init %u %u %.3f %.3f %.3f", unsigned(material), unsigned(triangle),
                            double(position[0]), double(position[1]), double(position[2])));
-        controller(object).init(material, triangle, position);
+        k09->init(object, material, triangle, position);
     }
     float height(RetailLevelObject &object, const RetailSpawnVector &position) override {
         log->push_back(fmt("PhysicAttributes::GetHeight %.3f %.3f %.3f", double(position[0]), double(position[1]),
                            double(position[2])));
-        return controller(object).height(position, 0, false);
+        return k09->height(object, position);
     }
 };
 // Weapon.cpp's callees: the device clock (Weapon::isReady 0x330a49 reads it once; recorded) and the
@@ -434,8 +455,20 @@ struct Rig {
     Combat combat;
     Rolls rolls;
     std::unique_ptr<RetailRandomPosition> randomPosition;
-    PhysicCallees physics;
+    // The production K09 part (OG-197) behind the K25 physics callees (OG-283b).
+    StrictSpawnAi spawnAi;
+    StrictAiWorld aiWorld;
+    StrictSeats seats;
+    StrictVehicleAttributes vehicleAttributes;
+    RetailEventManager events;
+    RetailRandom48 k09Random;
+    StrictLastHit lastHit;
     bool bound = true;
+    RetailWorldVehiclePhysics k09{RetailWorldVehiclePhysicsOwners{
+        spawnAi, aiWorld, seats, vehicleAttributes, [this]() -> RetailEventManager & { return events; },
+        []() -> RetailTrailManager * { return nullptr; }, k09Random,
+        [this]() { return bound ? &player() : nullptr; }, [this]() -> RetailScenePoolTimer & { return timer; }, lastHit}};
+    PhysicCallees physics;
     RetailWorldControlsFoot foot{RetailWorldControlsFootOwners{
         [this]() { return bound ? &player() : nullptr; }, [this]() { return weapons; },
         [this]() -> RetailPlayerTargetHost * { return &playerHost; },
@@ -466,6 +499,7 @@ struct Rig {
         playerHost.car->log = &log;
         weaponHost.log = &log;
         physics.log = &log;
+        physics.k09 = &k09;
     }
     // GS3DStuff::load step 9's PlayerTest (never destroyed).
     RetailPlayerObject &player() {
@@ -759,8 +793,32 @@ void exitRows() {
     require(!(p.carState().flags240 & RetailPlayer::inVehicleFlag), "stopDriving clears the in-vehicle bit");
     require(p.carState().vehicle == std::optional<std::string>("car"),
             "the Character vehicle stays for finishedStopDriving");
-    const auto &info = PhysicCallees::controller(p).state(0);
-    require(info.triangle.buffer == 1 && info.triangle.indexOffset == 3, "PhysicInfo[0] = the sidewalk triangle");
+    // PhysicInfo[0] of the Player's PhysicAttributes (the production K09 owner) against the original Init
+    // 0x3200f9 run on this fixture: +0x00 buffer, +0x08 index offset, +0x0c..+0x2c the translated vertices,
+    // +0x30..+0x38 the normal, +0x40..+0x48 the cache; +0x3c and +0x4c..+0x57 are not written (poison).
+    auto &controller = r->k09.physicInfo(p);
+    const auto &info = controller.state(0);
+    const auto word = [](float value) {
+        std::uint32_t out;
+        std::memcpy(&out, &value, sizeof out);
+        return out;
+    };
+    require((originalExitInit[0] & 0xffffu) == info.triangle.buffer &&
+                (originalExitInit[2] & 0xffffu) == info.triangle.indexOffset,
+            "PhysicInfo[0] = the sidewalk triangle (original +0x00 / +0x08)");
+    require(info.selectedNode == &r->terrain->heightmapNode() && info.hasHeightmap, "PhysicInfo[0] +0x04 = s_heightmap");
+    for (std::size_t v = 0; v < 3; ++v)
+        for (std::size_t k = 0; k < 3; ++k)
+            require(word(info.vertices[v][k]) == originalExitInit[3 + v * 3 + k],
+                    fmt("PhysicAttributes::Init vertex %zu.%zu word", v, k));
+    for (std::size_t k = 0; k < 3; ++k) {
+        require(word(info.normal[k]) == originalExitInit[12 + k], fmt("PhysicAttributes::Init normal %zu word", k));
+        require(word(info.cached[k]) == originalExitInit[16 + k], fmt("PhysicAttributes::Init cache %zu word", k));
+    }
+    require(originalExitInit[15] == 0xa5a5a5a5u && originalExitInit[19] == 0xa5a5a5a5u &&
+                originalExitInit[20] == 0xa5a5a5a5u && originalExitInit[21] == 0xa5a5a5a5u,
+            "the original Init leaves +0x3c and +0x4c..+0x57");
+    require(&controller == &r->k09.physicInfo(p), "one PhysicAttributes (+0x1c) per Player");
     const auto at = p.sceneNode()->root().position();
     require(at[0] == centre[0] && at[1] == centre[1] && at[2] == 30.f,
             fmt("SetPosition(dest, Z = GetHeight): %.4f %.4f %.4f", double(at[0]), double(at[1]), double(at[2])));

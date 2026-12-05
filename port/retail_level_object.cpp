@@ -159,6 +159,9 @@ void RetailLevelObject::onSpawn() { flags4 |= 0x81; }
 void RetailLevelObject::onDespawn() { flags4 &= ~std::uint32_t(1); }
 void RetailLevelObject::setSpawnType(std::int32_t) {}
 std::int32_t RetailLevelObject::getSpawnType() { return owners.tables.category[metatypeByte]; }
+// LevelObject::GetSpeed 0x2f1431: ldr r0, =0x00000000; bx lr.
+float RetailLevelObject::getSpeed() const { return 0.0f; }
+
 void RetailLevelObject::clearPhotographed() {}
 
 void RetailLevelObject::setPosition(const std::array<float, 3> &position) {

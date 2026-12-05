@@ -37,7 +37,7 @@
 //     removeAndDestroy       s_gom vt+0xc = GameObjectManager::RemoveAndDestroy 0x315f05
 //     weaponCategory         LevelObject::s_type[weapon->getObjectType()]
 //     randomPosition         the NPC's PhysicAttributes::GetNextRandomPos 0x31cf75 (RetailRandomPosition)
-//     targetSpeed            LevelObject vt+0x58 GetSpeed (0x2f1431 / Vehicle 0x307ba5 / PlayerTest)
+//     targetSpeed            LevelObject vt+0x58 GetSpeed: RetailLevelObject::getSpeed (0x2f1431 / Vehicle 0x307ba5)
 //     targetVehicleHasDriver Vehicle +696 != NULL
 //     recordRanOverPed       K13 RetailWorldAchievements 0x345a49
 //   RetailAiBoundNpcHost
@@ -119,9 +119,9 @@ struct RetailDespawnOwners {
 };
 RetailGameObjectListEntity *retailGameObjectDespawn(RetailLevelObject &object, const RetailDespawnOwners &);
 
-// LevelObject vt+0x58 GetSpeed of a target: LevelObject 0x2f1431 (0.0f, also every Character,
-// Item, Weapon and Rocket slot), Vehicle::GetSpeed 0x307ba5 (+speed / 1000 * 3600) and PlayerTest
-// (its slot is the folded `ldr r0, [r0, #0x10c]` of 0x2f1449: the +268 word read as a float).
+// LevelObject vt+0x58 GetSpeed of a target (a LevelObject*): RetailLevelObject::getSpeed, i.e.
+// LevelObject 0x2f1431 (0.0f, also every Character, Item, Weapon and Rocket slot and the PlayerTest
+// +4 group's slot) and Vehicle::GetSpeed 0x307ba5 (+speed / 1000 * 3600).
 float retailLevelObjectGetSpeed(RetailTargetEntity &target);
 
 // ------------------------------------------------------------------ session owners

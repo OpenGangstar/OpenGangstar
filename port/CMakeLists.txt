@@ -693,6 +693,17 @@ if(BUILD_TESTING)
         target_compile_options(retail_vehicle_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
     endif()
     add_test(NAME retail_vehicle COMMAND retail_vehicle_test)
+    # OG-294 Vehicle explosion stage (explode 0x3130a1 -> postExplosion 0x30a2ad).
+    add_executable(retail_vehicle_explosion_stage_test tests/retail_vehicle_explosion_stage.cpp)
+    target_link_libraries(retail_vehicle_explosion_stage_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_vehicle_explosion_stage_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_vehicle_explosion_stage COMMAND retail_vehicle_explosion_stage_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_vehicle_explosion_stage_assets
+                 COMMAND retail_vehicle_explosion_stage_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()
 
 # OG-111 canonical Character over the OG-106 LevelObject.
@@ -1476,7 +1487,8 @@ if(MSVC)
     set_source_files_properties(world_session.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
 endif()
 if(BUILD_TESTING)
-    add_executable(retail_world_session_test tests/world_session.cpp)
+    # OG-286: city_view.cpp for the session-fed CityStaticBatches (the renderer's static city) comparison.
+    add_executable(retail_world_session_test tests/world_session.cpp city_view.cpp)
     target_link_libraries(retail_world_session_test PRIVATE opengangstar_session)
     if(MSVC)
         target_compile_options(retail_world_session_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
@@ -1807,6 +1819,11 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_sound_assets COMMAND world_host_sound_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+    # OG-299: the host methods whose original callee is an Android stub (CarSoundCallbacks::setPitch, the
+    # SoundManager iPod calls) on their production owner RetailAudio, at the boundaries the oracles do not reach.
+    add_executable(world_host_android_stubs_test tests/world_host_android_stubs.cpp)
+    target_link_libraries(world_host_android_stubs_test PRIVATE opengangstar_session)
+    add_test(NAME world_host_android_stubs COMMAND world_host_android_stubs_test)
 endif()
 
 # OG-190 (HOST_INVENTORY.md K04): the production Player host (world_host_player.h): RetailWorldPlayerHost,
@@ -2301,6 +2318,18 @@ if(BUILD_TESTING)
         target_compile_options(world_host_gs3d_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME world_host_gs3d COMMAND world_host_gs3d_test)
+    # OG-279: GS3DStuff::CreateStaticBodies 0x2ddf79's CollisionBodyDefs (RetailGs3dCollisionBodies) and
+    # updateVisibility 0x2dd7e1's create / destroy, against original execution of the Plane branch
+    # (tests/world_host_gs3d_static_bodies_original.inc, port/build/reviews/OG-279/og279_oracle.py).
+    add_executable(world_host_gs3d_static_bodies_test tests/world_host_gs3d_static_bodies.cpp)
+    target_link_libraries(world_host_gs3d_static_bodies_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_gs3d_static_bodies_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_gs3d_static_bodies COMMAND world_host_gs3d_static_bodies_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_gs3d_static_bodies_assets COMMAND world_host_gs3d_static_bodies_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()
 
 # OG-271: PhysicAttributes::IntersectSegmentWithHeightMap 0x31da29 (-> 0x31b9a9) and LevelObject::

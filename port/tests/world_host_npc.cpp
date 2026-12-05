@@ -319,7 +319,10 @@ void synthetic() {
     std::cout << "EvNPC / EvPlayer: " << og194NotifyCases.size() << " original notifyTargeted events\n";
 
     // LevelObject vt+0x58 GetSpeed: the base slot answers 0.0f; Vehicle::GetSpeed's arithmetic
-    // (+976 / 1000 * 3600, RetailVehicle::getSpeedKmh) and the PlayerTest slot's word read.
+    // (+976 / 1000 * 3600, RetailVehicle::getSpeedKmh). The "PlayerTest" cases run 0x2f1449, which is
+    // Character::getSpawnType (the +268 word): PlayerTest's primary-group +0x58 slot. A LevelObject* to the
+    // Player is PlayerTest + 4, whose slot is LevelObject::GetSpeed (0.0f, OG-298: targetSpeed is
+    // RetailLevelObject::getSpeed; tests/world_host_script_facade.cpp checks the PlayerTest +4 slot).
     auto plain = std::make_shared<PlainObject>(level);
     for (const auto &c : og194SpeedCases) {
         float word;
@@ -331,7 +334,7 @@ void synthetic() {
         else if (kind == "Vehicle")
             native = word / 1000.0f * 3600.0f; // RetailVehicle::getSpeedKmh (no setter for +976 here)
         else
-            native = word; // the folded `ldr r0, [r0, #0x10c]`
+            native = word; // Character::getSpawnType 0x2f1449 `ldr r0, [r0, #0x10c]` (not a LevelObject* slot)
         require(native == c.speed, kind + " GetSpeed differs from the original");
     }
     require(og194VehicleSpeedOffset == 976, "Vehicle::GetSpeed reads +976 (RetailVehicle speed)");

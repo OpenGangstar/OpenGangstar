@@ -402,7 +402,12 @@ public:
     const RetailRadioSchedule& radioSchedule() const { return schedule; }
     // iPod (Android build): 0x352801..0x35283d. Only useBuiltInRadio has an
     // effect (clears flag 32, the "iPod radio" bit Radio::show tests); nothing
-    // on Android sets that bit.
+    // on Android sets that bit. useIPodRadio 0x352801, initIPod 0x352815,
+    // cleanupIPod 0x352819, getPlaylistName 0x352829 and setPlaylist 0x35283d
+    // are `bx lr`: the build has no media library, canUseIPod 0x352811 and
+    // iPodIsInitialized 0x35281d answer 0, the playlist queries -1. These
+    // bodies are that no-media-library behaviour (tests/retail_radio.cpp ops
+    // 15..26 compare them with the original's execution).
     void useIPodRadio() {}
     void useBuiltInRadio() { flags &= ~32u; }
     bool canUseIPod() const { return false; }

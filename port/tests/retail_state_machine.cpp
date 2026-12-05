@@ -293,7 +293,7 @@ struct GameHost final : RetailGS3DStuffHost {
     OG250_NOT_HERE(void clearDoorVehicle())
     OG250_NOT_HERE(void updateScenePools(std::int32_t))
     OG250_NOT_HERE(std::uint32_t lastTime())
-    OG250_NOT_HERE(void getCamera())
+    OG250_NOT_HERE(const RetailCameraNode &getCamera())
     OG250_NOT_HERE(void updateSpawnCenters())
     OG250_NOT_HERE(RetailGameObjectListEntity *firstObject(std::int32_t))
     OG250_NOT_HERE(RetailGameObjectListEntity *checkForDespawn(RetailGameObjectListEntity &))

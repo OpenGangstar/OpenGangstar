@@ -175,6 +175,68 @@ class RetailNpcDespawnCallees {
 void retailNpcOnDespawn(RetailNpcDespawnCallees &); // NPC::OnDespawn 0x2fee69
 void retailNpcDisable(RetailNpcDespawnCallees &);   // NPC::disable 0x2fec29
 
+// ------------------------------------------------------------------ CollisionBodyDef (OG-279)
+// GS3DStuff::CreateStaticBodies 0x2ddf79's definitions and GS3DStuff::updateVisibility 0x2dd7e1's
+// activation of them. One entry per CollisionBodyDef (CollisionBodyDef::CollisionBodyDef 0x2db83d:
+// bodies +0, bodyDefinitions +4, polygonDefinitions +8; the +0xd active byte is RetailVisibilityPass's
+// flag), indexed as RetailVisibilityGraphNode::collision. The definitions are built from the step-4
+// city's CreateStaticBodies markers (RetailVisibilityWorld::staticBodies) in the original's call order:
+// a Plane marker by retailStaticPlaneDefinition, a Jump marker by RetailJumpSurfaceCatalog::append
+// (which consumes the function-local static ID, retailGs3dCreateStaticBodiesID). The session owns one
+// instance; its b2World is PhysicAttributes::s_world, which must outlive it.
+//
+// create(collision) is updateVisibility 0x2ddd0e..0x2ddd72: for each definition i, b2World::CreateBody
+// (bodyDefinitions[i]), b2Body::CreateShape(polygonDefinitions[i]) (no SetMassFromShapes: a static body),
+// bodies.push_back. destroy(collision) is 0x2dda52..0x2ddaf8: b2World::DestroyBody of every body, then
+// bodies.used = 0. Reviewed safety adaptation (as retail_height.cpp's cliffs and RetailJumpSurfaceCatalog):
+// a polygon whose AABB is outside the world's proxy range throws before any body of that CollisionBodyDef
+// is created (Box2D 2.0.1 Release would keep a shape with no proxy). Strict stop: a definition whose
+// transform node composed an ancestor's not-updated (construction-time) AbsoluteTransformation is
+// built (a Jump one still consumes its ID, in order) but create() / definition() throw for it.
+class b2Body;
+class b2World;
+class RetailJumpSurfaceCatalog;
+class RetailJumpSurfaceSequence;
+struct RetailJumpSurfaceDefinition;
+struct RetailVisibilityWorld;
+
+// The function-local static `ID` of CreateStaticBodies (.bss 0x4b6a8c,
+// _ZZN9GS3DStuff18CreateStaticBodiesEPN3irr5scene10ISceneNodeES3_S3_S3_E2ID): one per process, it
+// persists across worlds and reloads.
+RetailJumpSurfaceSequence &retailGs3dCreateStaticBodiesID();
+
+class RetailGs3dCollisionBodies {
+  public:
+    RetailGs3dCollisionBodies(const RetailVisibilityWorld &, RetailJumpSurfaceSequence &, b2World &);
+    ~RetailGs3dCollisionBodies(); // DestroyBody of the live bodies (the world outlives this)
+    RetailGs3dCollisionBodies(const RetailGs3dCollisionBodies &) = delete;
+    RetailGs3dCollisionBodies &operator=(const RetailGs3dCollisionBodies &) = delete;
+
+    std::size_t size() const { return defs.size(); } // CollisionBodyDefs
+    std::size_t definitions(std::int32_t collision) const;
+    // False for a marker whose transform node had an ancestor the walk did not update
+    // (RetailVisibilityWorld::StaticBodyMarker::freshPlacement): definition() and create() throw for it.
+    bool fresh(std::int32_t collision, std::size_t index) const;
+    const RetailJumpSurfaceDefinition &definition(std::int32_t collision, std::size_t index) const;
+    const std::vector<b2Body *> &bodies(std::int32_t collision) const;
+    void create(std::int32_t collision);
+    void destroy(std::int32_t collision);
+
+  private:
+    struct Def {
+        std::vector<const RetailJumpSurfaceDefinition *> order; // bodyDefinitions / polygonDefinitions
+        std::vector<std::unique_ptr<RetailJumpSurfaceDefinition>> planes;
+        std::unique_ptr<RetailJumpSurfaceCatalog> jumps;
+        std::vector<b2Body *> bodies;
+        std::vector<bool> fresh; // per definition
+    };
+    void requireFresh(const Def &, std::size_t index) const;
+    Def &at(std::int32_t collision);
+    const Def &at(std::int32_t collision) const;
+    b2World &world;
+    std::vector<Def> defs;
+};
+
 // ------------------------------------------------------------------ production
 struct RetailWorldGs3dOwners {
     std::function<RetailPlayerObject *()> player;            // GS3DStuff::playerTest (NULL before step 9)

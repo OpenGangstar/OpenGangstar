@@ -1005,11 +1005,18 @@ struct RetailAudio::Callbacks final : CarSoundCallbacks {
         if (audio.flags & 2) audio.setVolumeBig(static_cast<unsigned>(id), 0.0f);
         audio.stop(static_cast<unsigned>(id));
     }
-    void setPitch(int, int, float) override
+    void setPitch(int id, int channel, float) override
     {
-        // SoundManager::setPitch 0x352921 only forwards to an allocated CSound
-        // slot, and CSound::SetPitch 0x35091d is an empty Android stub: the
-        // retail engine never changes pitch.
+        // setPitchCallback 0x35384d: channel >= 0 (0x35385a), SoundManager::getInstance, then
+        // SoundManager::setPitch 0x352921: flag 2 (+0x38 bit 1, 0x35292a), soundSlots[_getSoundId(id)
+        // 0x352875 = id - base (resourceIdBase +0x68 is 0 for the retail Res.array)][channel]
+        // (0x352934..0x35293c); a populated slot gets CSound vt+0x24 (0x352946), which in the CSound
+        // vtable 0x4ad6f8 is CSound::SetPitch 0x35091d, `bx lr`: the Android engine has no pitch, so
+        // the gated slot read is the whole effect (as setSourcePos). The read keeps the original's
+        // table bounds (.at throws where the original reads past the table).
+        if (channel < 0) return;
+        if (!(audio.flags & 2)) return;
+        static_cast<void>(audio.slots.slot(id, channel));
     }
     void setVolume(int id, int channel, float volume) override
     {

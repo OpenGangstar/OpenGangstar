@@ -15,7 +15,13 @@
 #include "world_session.h"
 
 #include "IFileStream.h"
+#include "city_view.h"
 #include "filesystem.h"
+#include "retail_batch_grid.h"
+#include "retail_fog.h"
+#include "retail_performance_profile.h"
+#include "retail_sky.h"
+#include "retail_visibility.h"
 #include "retail_achievements.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_material.h"
@@ -1400,12 +1406,16 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
         std::cout << "direct " << name << ": " << (stop.empty() ? std::string("ok") : "stops: " + stop) << '\n';
         return stop;
     };
-    // The pass reaches newly visible collisions: b2World::CreateBody of the CreateStaticBodies 0x2ddf79
-    // definitions, the OG-279 strict stop (world_host_visibility.cpp).
+    // The pass reaches newly visible collisions: OG-279's RetailGs3dCollisionBodies::create of the
+    // CreateStaticBodies 0x2ddf79 CollisionBodyDefs, whose strict stop is a definition built from a
+    // transform node that composed a not-updated ancestor matrix (world_host_gs3d.cpp).
+    require(session.collisionBodies() && session.collisionBodies()->size() == 444,
+            "OG-279: step 4 built the 444 CollisionBodyDefs");
     const auto visibility = stopOf("GS3DStuff::updateVisibility (row 16)", [&] { session.updateVisibility(33); });
-    require(visibility.find("CreateStaticBodies 0x2ddf79") != std::string::npos,
+    require(visibility.find("CreateStaticBodies 0x2ddf79") != std::string::npos &&
+                visibility.find("walk had not updated") != std::string::npos,
             "OG-254 row 16: updateVisibility runs RetailVisibilityPass::update over the K23 host up to the "
-            "CreateStaticBodies stop (OG-279): " + visibility);
+            "CreateStaticBodies stale-transform stop (OG-279): " + visibility);
     // Row 12: ScriptManager::update over K29 / K31 / K30 runs its world statements, then the script loop's
     // first running script needs the VM's RetailScriptHost, the unported K33 facade (OG-270).
     const auto scripts = stopOf("ScriptManager::update (row 12)", [&] { session.updateScripts(33); });
@@ -1414,6 +1424,179 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
             "OG-254 row 12: ScriptManager::update reaches the Script VM loop (K33 facade, OG-270): " + scripts);
     std::cout << "OG-254 rows 12 / 16: ScriptManager::update stops at the Script VM's RetailScriptHost (OG-270), "
                  "updateVisibility at CreateStaticBodies (OG-279)\n";
+}
+
+// OG-286: the renderer's static city fed from the session (CityStaticBatches over the session's step-4
+// visibility world, batch stream, compiled grid and OctTreeAABB) against the City path that vulkan.cpp
+// builds today (CityStaticBatches over its own step-4 build of the same decoded city, 480 wide like the
+// rig's sWindowWidth), and the K02 fog / sky box / sun glow against the renderer's own constructions
+// (vulkan.cpp prepareCitySky and render->fog).
+void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
+    const auto &city = *session.city();
+    CityDrawData cityDraw, sessionDraw;
+    CityStaticBatches cityPath(city, cityDraw, 480);
+    CityStaticBatches fed(city, *session.visibilityWorld(), *session.batchStream(), *session.batchGrid(),
+                          *session.octTree(), sessionDraw);
+    require(!cityPath.sessionFed() && fed.sessionFed(), "OG-286: the City path and the session-fed instance");
+    const auto &a = cityPath.summary();
+    const auto &b = fed.summary();
+    require(a.streamDraws == b.streamDraws && a.registeredNodes == b.registeredNodes && a.filteredNodes == b.filteredNodes &&
+                a.filteredDraws == b.filteredDraws && a.textures == b.textures && a.batches == b.batches &&
+                a.opaqueBatches == b.opaqueBatches && a.segments == b.segments && a.vertices == b.vertices &&
+                a.droppedDraws == b.droppedDraws && a.billboardRoots == b.billboardRoots &&
+                a.customBillboards == b.customBillboards && a.octreeNodes == b.octreeNodes &&
+                a.reflectionBatches == b.reflectionBatches && a.missingSecondCoordinates == b.missingSecondCoordinates &&
+                a.billboardMeshNodes == b.billboardMeshNodes && a.billboardSurfaces == b.billboardSurfaces &&
+                a.billboardVertices == b.billboardVertices,
+            "OG-286: the session-fed static city summary equals the City path's");
+    require(b.batches == session.batchGrid()->batches().size() &&
+                b.octreeNodes == static_cast<std::size_t>(session.octTree()->nodeCount()),
+            "OG-286: the session-fed summary counts the session's grid and tree");
+    std::cout << "OG-286 static city: " << b.streamDraws << " compile draws, " << b.batches << " batches (" << b.opaqueBatches
+              << " opaque), " << b.segments << " segments, " << b.vertices << " vertices, " << b.octreeNodes
+              << " octree nodes, " << b.billboardMeshNodes << " billboard mesh nodes; session-fed == City path\n";
+    const auto sameVertices = [&] {
+        return cityDraw.vertices.size() == sessionDraw.vertices.size() &&
+               std::memcmp(cityDraw.vertices.data(), sessionDraw.vertices.data(),
+                           cityDraw.vertices.size() * sizeof(CityVertex)) == 0;
+    };
+    require(sameVertices() && cityDraw.indices == sessionDraw.indices &&
+                cityDraw.surfaces.size() == sessionDraw.surfaces.size() && cityPath.firstSurface() == fed.firstSurface() &&
+                cityPath.endSurface() == fed.endSurface() && cityPath.indexCapacity() == fed.indexCapacity(),
+            "OG-286: the session-fed batch and billboard vertices, indices and surface ranges equal the City path's");
+    for (std::size_t i = 0; i < cityDraw.surfaces.size(); ++i) {
+        const auto &x = cityDraw.surfaces[i];
+        const auto &y = sessionDraw.surfaces[i];
+        require(x.firstIndex == y.firstIndex && x.indexCount == y.indexCount && x.texture == y.texture &&
+                    x.tintAndCutoff == y.tintAndCutoff && x.materialMode == y.materialMode &&
+                    x.additionalTextures == y.additionalTextures && x.primaryStreamPresent == y.primaryStreamPresent &&
+                    x.material.has_value() == y.material.has_value() &&
+                    (!x.material || std::memcmp(&*x.material, &*y.material, sizeof(RetailMaterialState)) == 0) &&
+                    x.node && y.node && x.node->origin == y.node->origin,
+                "OG-286: static city surface " + std::to_string(i) + " differs between the session feed and the City path");
+    }
+    require(cityPath.batches().size() == fed.batches().size(), "OG-286: the session-fed batch record count equals the City path's");
+    for (std::size_t i = 0; i < cityPath.batches().size(); ++i) {
+        const auto &x = cityPath.batches()[i];
+        const auto &y = fed.batches()[i];
+        require(x.surface == y.surface && x.firstVertex == y.firstVertex && x.indexRegion == y.indexRegion &&
+                    x.indexCapacity == y.indexCapacity && x.opaque == y.opaque,
+                "OG-286: batch record " + std::to_string(i) + " differs");
+    }
+    // The opening smoke camera (vulkan.cpp openingCameraBits, retail_batch_grid fixture `opening148`: the
+    // original CBatchGridSceneNode::OnRegisterSceneNode / render execution gave 0x51cf5fe1673f877f).
+    const auto word = [](std::uint32_t bits) {
+        float value;
+        std::memcpy(&value, &bits, 4);
+        return value;
+    };
+    RetailVisibilityCamera camera;
+    camera.position = {word(0xc745e356), word(0xc6ff72d3), word(0x447add9a)};
+    camera.target = {word(0xc74c5463), word(0xc70b9d70), word(0x4460d266)};
+    camera.aspect = word(0x3fc00000);
+    require(camera.fovRadians == word(0x3f5f66f3) && camera.nearValue == word(0x42480000) &&
+                camera.farValue == word(0x460ca000),
+            "OG-286: the opening camera's CameraManager projection words");
+    // The session's grid has drawn no frame (the session has no draw: GS3DStuff::draw stops at Lock::render).
+    for (std::uint32_t tick = 1; tick <= 2; ++tick) {
+        const auto &cityFrame = cityPath.update(camera, tick, 0, cityDraw.vertices.data());
+        // The session's updateVisibility stops at CreateStaticBodies 0x2ddf79 over the retail world (OG-279, row 16
+        // of retailUpdateRows), so the session-fed draw takes the City pass's frame and scene host: the drawAll
+        // half (billboard OnAnimate, the session grid's OnRegisterSceneNode / render, the billboard mesh nodes).
+        const auto &fedFrame = fed.draw(*cityFrame.visibility, cityPath.cityVisibilityHost(), camera, tick,
+                                        sessionDraw.vertices.data());
+        std::size_t draws = 0, indices = 0;
+        for (const auto &registration : fedFrame.batches->registrations)
+            for (const auto &d : registration.draws) {
+                ++draws;
+                indices += d.indices.size();
+            }
+        std::cout << "OG-286 opening camera tick " << tick << ": session grid " << fedFrame.batches->registrations.size()
+                  << " registrations, " << draws << " batch draws, " << indices << " indices, digest 0x" << std::hex
+                  << fedFrame.drawListDigest << "; City path digest 0x" << cityFrame.drawListDigest
+                  << ", renderables digest 0x" << fedFrame.renderableDigest << std::dec << " ("
+                  << fedFrame.visibility->renderables.size() << "), " << fedFrame.billboardDraws.size()
+                  << " billboard draws, " << fedFrame.animatedBillboards << " billboards animated\n";
+        require(cityFrame.drawListDigest == 0x51cf5fe1673f877full && fedFrame.drawListDigest == cityFrame.drawListDigest,
+                "OG-286: the session grid's opening frame is the original-oracle draw list 0x51cf5fe1673f877f");
+        // The opening smoke test's visibility renderables (52 entries, City pass) for the same camera.
+        require(cityFrame.renderableDigest == 0xd60522cc22989876ull && fedFrame.renderableDigest == cityFrame.renderableDigest &&
+                    fedFrame.animatedBillboards == cityFrame.animatedBillboards &&
+                    fedFrame.billboardDraws.size() == cityFrame.billboardDraws.size() &&
+                    fedFrame.posedVertices == cityFrame.posedVertices && sameVertices(),
+                "OG-286: the session-fed draw registers and poses what the City path does");
+        require(fedFrame.batches != cityFrame.batches, "OG-286: the session-fed frame is the session grid's, not the City path's");
+        for (std::size_t i = 0; i < fedFrame.billboardDraws.size(); ++i)
+            require(fedFrame.billboardDraws[i].surface == cityFrame.billboardDraws[i].surface &&
+                        fedFrame.billboardDraws[i].transparent == cityFrame.billboardDraws[i].transparent,
+                    "OG-286: billboard draw " + std::to_string(i) + " differs");
+    }
+    // The session-fed instance never runs a visibility pass of its own, and only the City path has CityVisibilityHost.
+    require(rejection([&] { fed.update(camera, 3, 0); }).find("GS3DStuff::updateVisibility 0x2dd7e1") != std::string::npos &&
+                rejection([&] { fed.cityVisibilityHost(); }).find("K23") != std::string::npos,
+            "OG-286: a session-fed instance refuses update() and has no City visibility host");
+    {
+        auto stream = *session.batchStream();
+        stream.draws.pop_back();
+        CityDrawData scratch;
+        require(rejection([&] {
+                    CityStaticBatches wrong(city, *session.visibilityWorld(), stream, *session.batchGrid(),
+                                            *session.octTree(), scratch);
+                }).find("not compiled from its batch stream") != std::string::npos,
+                "OG-286: a grid compiled from another stream is refused");
+    }
+
+    // Fog: vulkan.cpp's render->fog is retailWorldLoadGlFog over the step-0 profile; the session's is the K02
+    // boundary's CCommonGLDriver::setFog (step 12) on the application video driver.
+    RetailPerformanceProfileState profile;
+    retailLoadPerformanceProfile(app.files, "./PhonePerformanceProfiles.gmap", profile);
+    const auto rendererFog = retailWorldLoadGlFog(profile);
+    const auto &fog = app.driver.fog;
+    require(fog.set && rendererFog.set && fog.color == rendererFog.color && fog.linear == rendererFog.linear &&
+                fog.start == rendererFog.start && fog.end == rendererFog.end && fog.density == rendererFog.density &&
+                fog.pixelFog == rendererFog.pixelFog && fog.rangeFog == rendererFog.rangeFog &&
+                fog.glMode == rendererFog.glMode && fog.glStart == rendererFog.glStart && fog.glEnd == rendererFog.glEnd &&
+                fog.glDensity == rendererFog.glDensity && fog.glHint == rendererFog.glHint &&
+                fog.glColor == rendererFog.glColor,
+            "OG-286: the K02 boundary's driver fog equals the renderer's retailWorldLoadGlFog");
+    // Sky box and sun glow: vulkan.cpp prepareCitySky builds RetailSkyBox(1, state, 2, anchor) and
+    // retailCreateSunGlow(3, anchor) over santa_monica.bdae's sun_dummy-node; the session's are step 7 / 8's over
+    // the driver's textures and the step-4 city's sun node. Texture identities are each owner's own.
+    const auto scene = loadCityScene(app.files, "santa_monica.bdae");
+    const auto sunNode = std::find_if(scene.nodes.begin(), scene.nodes.end(),
+                                      [](const CityNode &node) { return node.name == retailSunNodeUid; });
+    require(sunNode != scene.nodes.end() && session.boundary().sunNode() &&
+                session.boundary().sunNode()->translation == sunNode->translation,
+            "OG-286: the K02 sun node is the renderer's santa_monica.bdae sun_dummy-node");
+    RetailSkyTextureState rendererSkyState;
+    const RetailSkyBox rendererSky(1, rendererSkyState, 2, sunNode->translation);
+    const auto &sky = *session.host().skyBox();
+    const auto sameSkyVertex = [](const RetailSkyVertex &x, const RetailSkyVertex &y) {
+        return x.position == y.position && x.normal == y.normal && x.color == y.color && x.texture == y.texture;
+    };
+    bool skyVertices = sky.vertices().size() == rendererSky.vertices().size();
+    for (std::size_t i = 0; skyVertices && i < sky.vertices().size(); ++i)
+        skyVertices = skyVertices && sameSkyVertex(sky.vertices()[i], rendererSky.vertices()[i]);
+    require(skyVertices && sky.indices() == rendererSky.indices() && sky.colors() == rendererSky.colors() &&
+                sky.boundingBox() == rendererSky.boundingBox() && sky.material().type == rendererSky.material().type &&
+                std::memcmp(&sky.material().state, &rendererSky.material().state, sizeof(RetailMaterialState)) == 0 &&
+                session.host().skyTextureState().parameter38 == rendererSkyState.parameter38 &&
+                session.host().skyTextureState().parameter39 == rendererSkyState.parameter39 &&
+                session.host().skyTextureState().dirty == rendererSkyState.dirty,
+            "OG-286: the K02 sky box equals the renderer's (vertices, indices, band colors, box, material state)");
+    const auto rendererGlow = retailCreateSunGlow(3, sunNode->translation);
+    const auto &glow = *session.host().sunGlow();
+    bool glowVertices = glow.billboard.vertices().size() == rendererGlow.billboard.vertices().size();
+    for (std::size_t i = 0; glowVertices && i < glow.billboard.vertices().size(); ++i)
+        glowVertices = glowVertices && sameSkyVertex(glow.billboard.vertices()[i], rendererGlow.billboard.vertices()[i]);
+    require(glowVertices && glow.billboard.indices() == rendererGlow.billboard.indices() &&
+                glow.billboard.material().type == rendererGlow.billboard.material().type &&
+                std::memcmp(&glow.billboard.material().state, &rendererGlow.billboard.material().state,
+                            sizeof(RetailMaterialState)) == 0 &&
+                glow.position == rendererGlow.position && glow.renderingLayer == rendererGlow.renderingLayer &&
+                glow.visible == rendererGlow.visible,
+            "OG-286: the K02 sun glow equals the renderer's");
+    std::cout << "OG-286: K02 fog, sky box and sun glow equal the renderer's own constructions\n";
 }
 
 void retail(const std::filesystem::path &directory) {
@@ -2168,6 +2351,7 @@ void retail(const std::filesystem::path &directory) {
     retailVehicleAttributes(*session, manager, direct);
     retailContactsVisibility(*session, manager); // OG-200 (K23), over the Vehicles' K45 bodies
     retailUpdateRows(*session, *app);             // OG-254: GS3DStuff::update rows 12 / 14 / 16
+    retailStaticCityFeed(*session, *app);         // OG-286: the renderer's static city, fog and sky from the session
     // OG-249: switchState<GS3DStuff> runs once per GSLoading: with GS3DStuff live, no GSLoading is on the
     // application StateMachine, so the direct enterGame refuses.
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),

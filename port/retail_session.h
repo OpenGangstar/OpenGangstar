@@ -264,9 +264,14 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     bool controlsLocked() override { return controls->isLocked(); } // 0x32d1e9
     void unlockControls() override { controls->unlock(); }      // 0x32d445
     std::int32_t playlist() override { return volumesPlaylist; } // MenuManager::getPlaylist 0x2e3ef1
-    void initIPod() override {}                 // SoundManager::initIPod 0x352815 is `bx lr` (Android)
-    void useIPodRadio() override {}             // SoundManager::useIPodRadio 0x352801 is `bx lr`
-    void setPlaylist(std::int32_t) override {}  // SoundManager::setPlaylist 0x35283d is `bx lr`
+    // GS3DStuff::load step 13 (MenuManager::getPlaylist > -2, i.e. after Menus::OptionVolumes wrote
+    // Widgets::Volumes::s_playlist through SetPlaylist 0x2ebf11): SoundManager::getInstance, then the
+    // SoundManager iPod calls on the application SoundManager, RetailAudio. In this Android library they are
+    // the no-media-library bodies (`bx lr`; canUseIPod 0x352811 answers 0, getPlaylistCount 0x352821 -1), so
+    // RetailAudio keeps its flags and radio state (retail_radio ops 15..17 against the original).
+    void initIPod() override { o.audio.initIPod(); }                    // SoundManager::initIPod 0x352815
+    void useIPodRadio() override { o.audio.useIPodRadio(); }            // SoundManager::useIPodRadio 0x352801
+    void setPlaylist(std::int32_t list) override { o.audio.setPlaylist(list); } // SoundManager::setPlaylist 0x35283d
 
     // WantedLevelManager::getInstance 0x2dba05: the first call runs the ctor 0x342b09 (attach
     // EvPlayer 22, EvNPC 16, EvNPCVehicle 19 on the session's EventManager). Item::Load (step 5)

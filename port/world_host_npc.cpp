@@ -112,17 +112,11 @@ RetailGameObjectListEntity *retailGameObjectDespawn(RetailLevelObject &object, c
 }
 
 float retailLevelObjectGetSpeed(RetailTargetEntity &target) {
-    auto &object = levelObject(target, "LevelObject vt+0x58 GetSpeed");
-    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&object))
-        return vehicle->getSpeedKmh(); // Vehicle::GetSpeed 0x307ba5
-    if (auto *player = dynamic_cast<RetailPlayerObject *>(&object)) {
-        // PlayerTest vt+0x58 -> 0x2f1449 (`ldr r0, [r0, #0x10c]`): Character +268 as the float result.
-        const std::int32_t word = player->getSpawnType();
-        float value;
-        std::memcpy(&value, &word, sizeof value);
-        return value;
-    }
-    return 0.f; // LevelObject::GetSpeed 0x2f1431
+    // RetailLevelObject::getSpeed (OG-298): LevelObject::GetSpeed 0x2f1431 (0.0f) except Vehicle::GetSpeed 0x307ba5.
+    // The pointer is a LevelObject* (NPC +260 is set by SetTarget(LevelObject*), and NPC::SetTarget 0x300a1e compares
+    // it with GetPlayer() + 4), so a Player target reaches the PlayerTest +4 group's slot, LevelObject::GetSpeed, not
+    // the primary group's +0x58 (Character::getSpawnType 0x2f1449).
+    return levelObject(target, "LevelObject vt+0x58 GetSpeed").getSpeed();
 }
 
 // ================================================================== RetailWorldSessionNpcView

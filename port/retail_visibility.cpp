@@ -838,23 +838,67 @@ class CityGraph {
         }
         return -1;
     }
-    // GS3DStuff::CreateStaticBodies 0x2ddf79, scene-graph effects only.
+    // OG-279: ISceneNode::updateAbsolutePosition(false) 0x273141 over the current links: the parent's
+    // AbsoluteTransformation times the relative one (a parentless node: its relative one).
+    std::vector<std::uint8_t> updated; // nodes this top-level CreateStaticBodies walk updated
+    std::vector<RetailVisibilityWorld::StaticBodyMarker> staticBodies;
+    int staleStaticBodyTransforms = 0;
+    RetailSceneMatrix chainAbsolute(int node) const {
+        const int parent = nodes[node].parent;
+        return parent < 0 ? nodes[node].relative : retailSceneMultiply(chainAbsolute(parent), nodes[node].relative);
+    }
+    // The transform node's updateAbsolutePosition reads its parent's stored AbsoluteTransformation:
+    // fresh only when this walk updated every ancestor (a parentless LODSceneNode keeps its identity).
+    bool freshAncestors(int node) const {
+        for (int a = nodes[node].parent; a >= 0; a = nodes[a].parent) {
+            if (nodes[a].parent < 0 && nodes[a].lod)
+                return nodes[a].relative == retailSceneIdentity;
+            if (!updated[static_cast<size_t>(a)])
+                return false;
+        }
+        return true;
+    }
+    void runCreateStaticBodies(int node, int owner, int transform, int detachedRoot) {
+        updated.assign(nodes.size(), 0);
+        createStaticBodies(node, owner, transform, detachedRoot);
+    }
+    // GS3DStuff::CreateStaticBodies 0x2ddf79: the scene-graph effects, and (OG-279) the values its body
+    // branch reads, for the session's CollisionBodyDef definitions (world_host_gs3d.h).
     void createStaticBodies(int node, int owner, int transform, int detachedRoot) {
+        updated.at(static_cast<size_t>(node)) = 1; // vt+0xd0 updateAbsolutePosition(false) on entry
         const bool jump = nodes[node].uid.find("Jump") != std::string::npos;
         if (meshType(node) && (nodes[node].uid.find("Plane") != std::string::npos || jump)) {
             nodes[node].visible = false;
             ++hiddenMarkers;
             if (!nodes[node].mesh || nodes[node].mesh->positions.size() != 4)
                 return;
-            if (!jump) {
-                if (transform < 0)
-                    throw std::runtime_error("Original CreateStaticBodies dereferences a NULL transform node.");
+            if (transform < 0)
+                throw std::runtime_error("Original CreateStaticBodies dereferences a NULL transform node.");
+            if (!jump)
                 cacheRoots.push_back({transform, detachedRoot});
+            RetailVisibilityWorld::StaticBodyMarker marker;
+            marker.freshPlacement = freshAncestors(transform);
+            marker.lod = nodes[detachedRoot].lod.has_value();
+            if (!marker.freshPlacement)
+                ++staleStaticBodyTransforms;
+            updated.at(static_cast<size_t>(transform)) = 1; // the transform node's vt+0xd0 (0x2de0ec)
+            marker.jump = jump;
+            marker.uid = nodes[node].uid;
+            marker.mesh = nodes[node].mesh;
+            marker.current = chainAbsolute(node);
+            marker.placement = chainAbsolute(transform);
+            if (!jump) {
+                if (!meshType(transform) || !nodes[transform].mesh || !nodes[transform].mesh->rawBoundsCm)
+                    throw std::runtime_error("CreateStaticBodies Plane transform node " + nodes[transform].uid +
+                                             " has no genuine SMesh box for getTransformedBoundingBox.");
+                marker.placementBox = retailSceneTransformBoxEx(marker.placement, *nodes[transform].mesh->rawBoundsCm);
             }
             if (owner < 0)
                 throw std::runtime_error("Original CreateStaticBodies dereferences a NULL owner node.");
             if (nodes[owner].collision < 0)
                 nodes[owner].collision = collisions++;
+            marker.collision = nodes[owner].collision;
+            staticBodies.push_back(std::move(marker));
             const int parent = nodes[node].parent;
             detach(node);
             ++removedMarkers;
@@ -904,10 +948,10 @@ class CityGraph {
                         nodes[level0].visible = true;
                         const int mesh = findAMesh(level0);
                         if (billboard(level0)) {
-                            createStaticBodies(xref, level0, mesh, lod);
+                            runCreateStaticBodies(xref, level0, mesh, lod);
                             nodes[level0].visible = false;
                         } else {
-                            createStaticBodies(xref, mesh, mesh, lod);
+                            runCreateStaticBodies(xref, mesh, mesh, lod);
                         }
                         const int old = nodes[level0].parent;
                         addChild(parent, level0);
@@ -915,7 +959,7 @@ class CityGraph {
                             cleanParents(old);
                     } else {
                         const int mesh = findAMesh(xref);
-                        createStaticBodies(xref, mesh, mesh, xref);
+                        runCreateStaticBodies(xref, mesh, mesh, xref);
                         addChild(parent, xref);
                     }
                     detach(node);
@@ -1046,6 +1090,8 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
     world.collisionOwners = g.collisions;
     world.removedMarkers = g.removedMarkers;
     world.hiddenMarkers = g.hiddenMarkers;
+    world.staticBodies = std::move(g.staticBodies); // OG-279
+    world.assumptions.staleStaticBodyTransforms = g.staleStaticBodyTransforms;
     world.lodGroups = g.lodGroups;
     world.replacedXRefs = g.replaced;
     world.roots = retailVisibilityBuildRoots(world.graph, world.cityRoot, world.spawnPositions);

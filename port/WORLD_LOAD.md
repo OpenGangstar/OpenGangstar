@@ -1230,7 +1230,7 @@ class (the test passes strict or rig hosts):
 | `CameraManager::update` | native (K24, OG-202) | - |
 | `WantedLevelManager::update` 0x342fc9 | native (OG-254): `RetailSessionHost::updateWantedLevel` over the K32 host; OG-278: the session's receiver is `RetailWantedEventReceiver` (retail_session.h), which runs `RetailWantedLevelManager::onEvent` 0x343141 with `retailWantedEventFields` of the producers' `RetailAiEvent` (EvPlayer 22 +8, EvNPCVehicle 19 +8, EvNPC 16 +8 and the +12 NPC's +428); default ids read no payload | — |
 | `TrailMgr::Update` 0x3490f9 | native | - |
-| `GS3DStuff::updateVisibility` 0x2dd7e1 | routed (OG-254): `RetailWorldSession::updateVisibility`, RetailVisibilityPass::update over the K23 host with the CameraManager node's view-frustum box (screen aspect; computed at the read, documented deviation); over the retail world it stops at the `CreateStaticBodies` 0x2ddf79 bodies (world_host_visibility.cpp) | static bodies: OG-279 |
+| `GS3DStuff::updateVisibility` 0x2dd7e1 | routed (OG-254): `RetailWorldSession::updateVisibility`, RetailVisibilityPass::update over the K23 host with the CameraManager node's view-frustum box (screen aspect; computed at the read, documented deviation); the `CreateStaticBodies` 0x2ddf79 CollisionBodyDefs are the session's `RetailGs3dCollisionBodies` (OG-279); over the retail world it stops at a CollisionBodyDef whose transform node composed a not-updated ancestor matrix (world_host_gs3d.cpp, VISIBILITY.md "OG-279") | stale transform nodes |
 | `EventManager::attach(4)` | native | - |
 | `GS3DStuff::draw` 0x2db999 -> `Lock::render` 0x2fd291 | throws, world_session.cpp:479 | new (renderer) |
 
@@ -1242,7 +1242,7 @@ class (the test passes strict or rig hosts):
 | `Vehicle::isLowVehicle` 0x308ef1, `getSeatedAnimation` 0x308f1d, `mobilize`, wheel ground height (`NPC::UpdateCarPosIfUnderWheel` 0x2fe785), LevelObject +4 bit 0x80 | world_host_npc_vehicle.cpp:91-198 | OG-252 |
 | Vehicle +904, `isDoorOpened` 0x307e59, +1004/+1005, `closeDoor` 0x30a58d, repair texture layer, non-pooled `Vehicle::Load` 0x30ff41 block / tail / shadow, `notifyHitNPCofDespawn` 0x30a311 | world_host_vehicle_physics.cpp:330-376 | OG-252 (doors), new (texture layer, non-pooled load, hit records) |
 | `LevelObject::CastRay` 0x3179d5; `switchCombatAnimation` 0x2f5542 Player clear | world_host_npc_combat.cpp:167, 196 | new |
-| `PlayerTest::snipe` 0x30577d, `photo` 0x303079, `acquireTarget` 0x3035d1; `PhysicAttributes::Init` 0x3200f9 | world_host_controls_foot.cpp:171-176, 226 | new; OG-253 (GetRandomDestination) |
+| `PlayerTest::snipe` 0x30577d, `photo` 0x303079, `acquireTarget` 0x3035d1 (the no-door exit is native: OG-253 GetRandomDestination, `PhysicAttributes::Init` 0x3200f9 over the K09 RetailWorldVehiclePhysics / RetailHeightController::init, OG-197; oracle-checked on the exit fixture, OG-283b) | world_host_controls_foot.cpp:173-178 | new |
 | CHudManager ToggleButton +0x68 / Radio +0x6c; `Vehicle::shoot` 0x310909 | world_host_controls_drive.cpp:37, 44, 80 | new |
 | `CHudManager::sniping` 0x323abd; `Weapon::photo` 0x330ecd Background byte | world_session.cpp:838; world_host_weapon.cpp:200 | new |
 | `Vehicle::enable` 0x30bb65 / `disable` 0x310fa9; `LevelObject::showHighlight` 0x316d09 (icon >= 0) | world_host_script_objects.cpp:120, 128, 140; retail_level_object.cpp:74; world_host_targets.cpp:91 | new |

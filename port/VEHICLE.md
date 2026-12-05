@@ -990,7 +990,7 @@ to K10 / K29 yet (only the test rigs), and vulkan.cpp ticks its own local `Retai
 never the session host's `scriptExecution` (RetailSessionHost only freezes / unlocks it). OG-151 must not
 combine them: once the session's ScriptManager is ticked with `actorKilled` hooks AND a production facade
 forwards Vehicle::Update 0x314734 / NPC::die to `taggedKilled`, one tagged death decrements +0x60 twice.
-The native path (the Vehicle / NPC tag bit, `untagForKill` + `taggedKilled`) is the faithful one;
+The native path (the Vehicle / NPC tag bit, `tagForKill(false)` + `taggedKilled`) is the faithful one;
 `pollTaggedKills` / `taggedTargets` must then be deleted (or the session tick given no `actorKilled`).
 
 ## Evidence

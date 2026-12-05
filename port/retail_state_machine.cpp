@@ -123,7 +123,7 @@ void RetailGS3DStuff::update(StateMachine *sm) {
     const std::uint32_t now = host.realTime();               // 0x2e07da..0x2e07e6, kept in [sp+0x1c]
     const std::uint32_t elapsed = now - host.lastTime();     // 0x2e07f2 subs: r10
     const auto elapsedInt = static_cast<std::int32_t>(elapsed);
-    host.getCamera();          // 0x2e07fa (the result is unused)
+    static_cast<void>(host.getCamera()); // 0x2e07fa (the result is unused)
     host.updateSpawnCenters(); // 0x2e07fe
     // 0x2e080c..0x2e0824: GetFirst(1); vt+0x6c Update(elapsed); +0xc next read after the call.
     for (auto *object = host.firstObject(1); object; object = object->next())

@@ -32,6 +32,8 @@
 #include "retail_events.h"
 #include "retail_player.h"
 #include "retail_script_vm.h"
+#include "retail_collada_animator.h" // OG-294
+#include "retail_vehicle.h"          // OG-294
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -539,6 +541,28 @@ struct CityCinematicRun {
     bool firstCommand(const void* command) { return applied.insert(command).second; }
 };
 
+struct CityRender;
+
+// OG-294: the production mission car's Vehicle explosion stage (RetailVehicleExplosionStage, the one
+// RetailVehicle::explode / postExplosion share): Vehicle +900 / +901 and the car's loadExplosion
+// 0x309045 animator. updateCityMissionCarExplosion drives it; Vehicle +901 of the car
+// (bindRetailScriptWorld's travel.vehicleExplosionFinished, WaitKilled 0x33a526) is its byte.
+// postExplosion's callees: Vehicle::immobilize 0x30a230 through the production CityPlayerCarHost, and
+// Vehicle::hideWheels 0x3090b0 as wheelsHidden, which presentCity applies to the car's wheel vertices.
+struct CityMissionCarExplosion final : RetailVehicleExplosionStage::Host {
+    CityMissionCarExplosion(CityRender& owner, std::string name, std::shared_ptr<RetailColladaAnimator> animator)
+        : city(owner), vehicle(std::move(name)), stage(std::move(animator), *this) {}
+    void immobilize() override;
+    void hideWheels() override { wheelsHidden = true; }
+
+    CityRender& city;
+    const std::string vehicle; // the opening vehicle actor this car is
+    RetailVehicleExplosionStage stage;
+    bool exploded = false;     // CityVehiclePose::exploded seen (the stage's explode call)
+    bool wheelsHidden = false; // Vehicle::hideWheels 0x3090b0
+    double deviceMs = 0;       // the scene's OnAnimate time over the frames since Vehicle::Load
+};
+
 struct CityRender {
     explicit CityRender(Vulkan& context) : context(context) {}
     CityRender(const CityRender&) = delete;
@@ -962,6 +986,10 @@ struct CityRender {
     RetailPlayer scriptPlayerCar;
     RetailPlayerDoorFeed scriptPlayerDoorFeed;
     std::unique_ptr<RetailPlayerHost> scriptPlayerCarHost;
+    // OG-294: CColladaDatabase over the retail resources (Vehicle::loadExplosion's constructAnimator)
+    // and the current mission car's explosion stage.
+    std::optional<RetailColladaAnimatorDatabase> animatorDatabase;
+    std::unique_ptr<CityMissionCarExplosion> missionCarExplosion;
     bool scriptPlayerCinematic = false; // ScriptManager::isInCinematic as the frame loop knows it
     CityCinematicRun payphoneTeleports, missionCommands; // OG-179, OG-232
     std::optional<RetailScriptExecution> nextMissionScript;
@@ -4437,6 +4465,53 @@ static void bindCityEscapeObjects(CityRender& city, RetailTravelHooks& travel)
     };
 }
 
+// OG-294: postExplosion's Vehicle::immobilize 0x30a230 of the production car: the one production
+// Vehicle-callee host (CityPlayerCarHost::immobilize: +1006 by name, Stop).
+void CityMissionCarExplosion::immobilize()
+{
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost).immobilize(vehicle);
+}
+
+// OG-294: the explosion stage of the current production mission car (the CityPlayback car, the opening
+// vehicle actor), created with the car: Vehicle::Load's loadExplosion 0x309045
+// (constructAnimator("./anim_car_explode.bdae")). A car that replaced it (another actor, or the same
+// actor spawned again after its explosion) gets a fresh stage. NULL without a car.
+CityMissionCarExplosion* cityMissionCarExplosion(CityRender& city)
+{
+    auto& held = city.missionCarExplosion;
+    const auto& car = city.playback.vehicle;
+    if (!car || !city.opening.vehicleActor) {
+        held.reset();
+        return nullptr;
+    }
+    const auto& name = city.opening.actors.at(*city.opening.vehicleActor).name;
+    if (!held || held->vehicle != name || (held->exploded && !car->exploded)) {
+        if (!city.animatorDatabase)
+            throw std::logic_error("Vehicle::loadExplosion 0x00309045 without the CColladaDatabase resources.");
+        held = std::make_unique<CityMissionCarExplosion>(
+            city, name, city.animatorDatabase->constructAnimator("./anim_car_explode.bdae"));
+    }
+    return held.get();
+}
+
+// OG-294: one frame of the mission car's explosion stage, after CityPlayback::updateMission. The dead
+// car's Vehicle::Update timer (CityVehiclePose::updateExplosion, deathTimer > 4999) is the
+// Vehicle::explode 0x3130a1 call: CityVehiclePose::exploded is +421; the stage stores +900 and starts the
+// explosion timeline. Then the scene's OnAnimate of the attached animator with the frame time; the
+// timeline's end runs postExplosion 0x30a2ad (+900 = 0, +901 = 1, immobilize, hideWheels).
+void updateCityMissionCarExplosion(CityRender& city, double deltaMs)
+{
+    auto* car = cityMissionCarExplosion(city);
+    if (!car) return;
+    car->deviceMs += std::max(0., deltaMs);
+    if (city.playback.vehicle->exploded && !car->exploded) {
+        car->exploded = true;
+        car->stage.explode();
+    }
+    car->stage.animate(static_cast<uint32_t>(car->deviceMs));
+}
+
 // OG-115: the live playback state the Script VM's world calls read. Each binding is the same
 // CityPlayback/CityRender field the retired interpreter's predicates used.
 void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
@@ -4500,8 +4575,13 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
             return std::nullopt;
         };
     }
-    // Vehicle +901 stays unbound: the production cars are CityVehiclePose, not RetailVehicle
-    // instances (travel.vehicleExplosionFinished is set only for a genuine RetailVehicle).
+    // OG-294: Vehicle +901 of the production car is its explosion stage's byte (postExplosion 0x30a2ad);
+    // any other name stays unbound (retail_mission's vehicleExplosionFinished throws).
+    travel.vehicleExplosionFinished = [&city, vehicleName](std::string_view name) -> std::optional<bool> {
+        if (name.empty() || name != vehicleName()) return std::nullopt;
+        if (auto* car = cityMissionCarExplosion(city)) return car->stage.state().explosionFinished;
+        return std::nullopt;
+    };
     travel.vehicleExploding = [&playback, vehicleName](std::string_view name) {
         // Vehicle +421 is set by Vehicle::explode; CityVehiclePose::exploded is that call.
         if (playback.vehicle && name == vehicleName()) return playback.vehicle->exploded;
@@ -5588,9 +5668,17 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     if (updateSpawns || !city.skins.empty() || updateVehicle || city.restoreVehicleGeometry || updateWalkMarker ||
         updateRouteMarker || updateVehicleMarker || updateNextMissionMarker || updateHummerMarker || updateShopMarker ||
         updateLcMarker || updatePostLcDriveMarker || updateCooperNextMarker || updateBasketballMarker || updatePostBasketballMarker || updateRepairDriveMarker || updateRepairShopMarker || updateDeliveryMarker || updateElToroDestination || updateElToroDrive || updateVanDrive || updateMissionCarDrive || updateScript19Return || walkMarker || cooperPose || race || showRaceUnlocks || showMinimap || particlesVisible || lights) {
-        if (updateVehicle)
+        if (updateVehicle) {
             poseCityVehicle(city.opening.actors[*city.opening.vehicleActor], *vehicle, city.vehicleVertices,
                             city.wheels, city.vehicleMorphs, city.vertices.data() + city.vehicleFirstVertex, wheelOffsets, city.vehicleNodes);
+            // OG-294: Vehicle::hideWheels 0x3090b0 (postExplosion) sets the four wheel nodes invisible; the
+            // production car's wheels are its posed wheel vertex ranges, collapsed so they draw nothing.
+            if (const auto* exploded = cityMissionCarExplosion(city); exploded && exploded->wheelsHidden)
+                for (const auto& wheel : city.wheels) {
+                    auto* first = city.vertices.data() + city.vehicleFirstVertex + wheel.firstVertex;
+                    for (size_t i = 1; i < wheel.vertexCount; ++i) first[i].position = first[0].position;
+                }
+        }
         poseCityActors(city.opening, city.skins, city.playback, city.vertices.data(),
                        actorSceneMs, actorMissionMs, actorScene, &city.terrain);
         if (raceWaypoint) {
@@ -9020,6 +9108,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // drives CityRender::hud's +152 SpyGauge, which presentCity draws.
                 }
             } else playback.updateMission(cityRender->opening, delta, cityRender->mission);
+            updateCityMissionCarExplosion(*cityRender, delta); // OG-294
             // OG-149: a Mission::fail this frame (failures + 1) that no production failure source
             // reported is Mission::update's failing condition (lastFailureCause = cause()) or a
             // script's MissionFail; the production failure screen presents it with failureCause.
@@ -9158,6 +9247,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto size = info.imageExtent;
                     auto geometry = prepareCityView(city, opening);
                     auto render = std::make_unique<CityRender>(vk);
+                    render->animatorDatabase.emplace(*assets); // OG-294: Vehicle::loadExplosion's CColladaDatabase
                     render->factions.init(); // the world load's PlayerTest ctor: Factions::init (0x3039e6)
                     render->opening = opening;
                     try {
@@ -11292,6 +11382,29 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 36 skipped the pickup destruction wait.");
                         const auto remainingJuanHealth = juan.health;
                         playback.vehicle->health = 0;
+                        // OG-294: WaitKilled (87) 0x33a526 on a vehicle also needs Vehicle +901. The dead
+                        // pickup's Vehicle::Update timer explodes it after 5000 ms (deathTimer > 4999); the
+                        // explosion timeline (anim_car_explode clip 0 car_explode 0..1299) then runs
+                        // postExplosion 0x30a2ad in the first frame more than 1299 ms later, after the
+                        // script's turn in that frame. Then StopObject(Player) and Wait(1000).
+                        const auto pickupStage = [&] { return cityMissionCarExplosion(render); };
+                        update(0);
+                        for (int second = 0; second < 4; ++second) update(1000);
+                        if (!render.script36PickupScript || playback.vehicle->exploded || !pickupStage() ||
+                            pickupStage()->stage.state().exploding)
+                            throw std::runtime_error("Script 36's dead pickup exploded before Vehicle::Update's 5000 ms.");
+                        update(1000);
+                        if (!render.script36PickupScript || !playback.vehicle->exploded ||
+                            !pickupStage()->stage.state().exploding || pickupStage()->stage.state().explosionFinished)
+                            throw std::runtime_error("Script 36's pickup did not start its explosion at 5000 ms.");
+                        update(1000);
+                        update(299);
+                        if (!render.script36PickupScript || pickupStage()->stage.state().explosionFinished)
+                            throw std::runtime_error("Script 36's pickup finished its explosion before the timeline end.");
+                        update(1);
+                        if (!render.script36PickupScript || !pickupStage()->stage.state().explosionFinished ||
+                            pickupStage()->stage.state().exploding || !pickupStage()->wheelsHidden)
+                            throw std::runtime_error("Script 36's pickup explosion did not run postExplosion.");
                         update(0);
                         update(1000);
                         if (!render.script36PickupScript || render.postFightCinematic)
@@ -11332,6 +11445,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto cashBeforeClosing = playback.playerCash;
                         const auto missionsBeforeClosing = render.achievements->stat(49);
                         leader.health = 0;
+                        // OG-294: script 36 219-220, the wait for the tagged kills (91) then Wait(1000): the
+                        // kill frame loads the Wait's counter, which ends 1000 ms + 1 ms later (Wait 0x33ad06),
+                        // as the first fight's closing (OG-261).
+                        update(0);
                         update(1000);
                         if (!render.taggedFightScript)
                             throw std::runtime_error("Script 36 skipped the second post-fight wait.");

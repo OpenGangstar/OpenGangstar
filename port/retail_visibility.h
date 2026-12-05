@@ -317,10 +317,35 @@ struct RetailVisibilityWorld {
         RetailSceneMatrix relative = retailSceneIdentity;
     };
     std::vector<NodeOrigin> origins;
+    // OG-279: every GS3DStuff::CreateStaticBodies 0x2ddf79 call that reached its body branch (a Plane or
+    // Jump mesh whose mesh buffer 0 has four vertices), in the original's call order. The values are the
+    // ones the original reads at that moment, before AddXRef attaches the library to its parent:
+    // `current` is the marker's getAbsoluteTransformation after its updateAbsolutePosition(false) (vt+0xd0
+    // on every visited node), `placement` the transform node's (FindAMesh, arg 3) after its own
+    // updateAbsolutePosition(false), `placementBox` that node's getTransformedBoundingBox (vt+0x34,
+    // transformBoxEx of `placement` and its SMesh+20 box; read only by the Plane branch).
+    struct StaticBodyMarker {
+        std::int32_t collision = -1; // the owner's CollisionBodyDef (graph `collision`)
+        bool jump = false;           // UID contains "Jump" (else "Plane")
+        std::string uid;
+        const CityMesh* mesh = nullptr;
+        RetailSceneMatrix current = retailSceneIdentity;
+        RetailSceneMatrix placement = retailSceneIdentity;
+        std::array<std::array<float, 3>, 2> placementBox{};
+        // False when an ancestor of the transform node was not updated by this walk: the original then
+        // composes that ancestor's stored (construction-time) AbsoluteTransformation, which is not
+        // reconstructed, so `placement` / `placementBox` are not the original's values.
+        bool freshPlacement = true;
+        bool lod = false; // AddXRef's LOD branch (the transform node is under the LODSceneNode)
+    };
+    std::vector<StaticBodyMarker> staticBodies;
     // Counts of nodes whose bounds/flags rest on a documented, unproven rule.
     struct Assumptions {
         int billboardNodeBounds = 0;   // always 0 since OG-139 executed the billboard box
         int staleBoundsRisk = 0;       // owner box cached before its final parent was attached
+        // OG-279: static-body transform nodes with an ancestor that this CreateStaticBodies walk did
+        // not update (its AbsoluteTransformation would be a construction-time value).
+        int staleStaticBodyTransforms = 0;
     } assumptions;
 };
 RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets&);

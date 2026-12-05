@@ -14,14 +14,13 @@
 //                                                                   is Race::getState 0x33864d), events, achievements
 //   K38 RetailWorldScriptUi       (world_host_script_ui.h)        23 rows: MenuManager, CHudManager, AnimObjects,
 //                                                                   sound
-//   RetailScriptHostWorldRows     (this file)                     33 rows no K33..K38 part owns (OG-292): 31 are
+//   RetailScriptHostWorldRows     (this file)                     33 rows no K33..K38 part owns (OG-292, OG-298):
 //                                                                   the original read / store / call over their
-//                                                                   native owner (RetailScriptHostOwners), 2 throw
-//                                                                   std::logic_error naming their original
+//                                                                   native owner (RetailScriptHostOwners)
 //
 // The facade adds no behaviour: a part row is the part method of the same name and signature (the parts were
-// written as the facade's plain halves, OG-220..OG-225), a world row is the original over its owner, a strict row
-// is the explicit stop. The K29 ScriptManager
+// written as the facade's plain halves, OG-220..OG-225), a world row is the original over its owner. The K29
+// ScriptManager
 // host (world_host_script_manager.h) is reached through the K37 part (RetailScriptFlowOwners::scriptManager:
 // cinematicState / setManagerState / tutorialsEnabled) and the K38 part (the +0x28 / +0x38 AnimObjects), never
 // directly from the facade.
@@ -129,18 +128,17 @@ class RetailWorldSessionScriptHostOwners final : public RetailScriptHostOwners {
 
 // The 33 RetailScriptHost rows no K33..K38 part owns (OG-270), in RetailScriptHost declaration order. OG-292 routes
 // 31 of them to their native owner over RetailScriptHostOwners (each is the original read, store or call: see
-// world_host_script_facade.cpp); the 2 left (speed, vehicleTagForKill) throw std::logic_error naming the method and
-// the original before any side effect. A NULL handle throws (the original NULL dereference); a handle of the wrong
-// class throws where the original would read another class's word.
+// world_host_script_facade.cpp); OG-298 routes the last 2 (speed: RetailLevelObject::getSpeed, vehicleTagForKill:
+// RetailVehicle::tagForKill). A NULL handle throws (the original NULL dereference); a handle of the wrong class
+// throws where the original would read another class's word.
 class RetailScriptHostWorldRows : public RetailScriptHost {
   public:
     struct Row {
         const char *method;   // RetailScriptHost method
         const char *original; // the original callee or field it stands for
     };
-    // The rows answered over RetailScriptHostOwners (31), and the strict rows (2), in declaration order.
+    // The rows answered over RetailScriptHostOwners (33), in declaration order.
     static const std::vector<Row> &worldRows();
-    static const std::vector<Row> &strictRows();
 
     RetailScriptObject player() override;
     RetailScriptObject gameObjectByName(const std::string &name, bool respawnDead) override;
@@ -178,8 +176,6 @@ class RetailScriptHostWorldRows : public RetailScriptHost {
 
   protected:
     explicit RetailScriptHostWorldRows(RetailScriptHostOwners &owners) : w(owners) {}
-    // Throws std::logic_error "RetailScriptHost::<method>: <original> has no native owner (strict row)".
-    [[noreturn]] static void strict(const char *method, const char *original);
 
   private:
     RetailPlayerObject &requirePlayer(const char *callee);

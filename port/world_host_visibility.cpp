@@ -12,6 +12,7 @@
 #include "retail_weapon_effects.h"
 #include "world_host_boundary.h"
 #include "world_host_explosion.h"
+#include "world_host_gs3d.h"
 #include "world_host_npc_combat.h"
 
 #include <stdexcept>
@@ -198,19 +199,24 @@ void RetailWorldVisibilityHost::updateSpawnPoint(std::int32_t spawn, std::uint32
     spawnPoints->point(static_cast<std::size_t>(spawn)).update(static_cast<std::int32_t>(elapsedMs));
 }
 
-void RetailWorldVisibilityHost::destroyCollisionBodies(std::int32_t collision) {
-    throw std::logic_error("GS3DStuff::updateVisibility 0x2dd7e1 b2World::DestroyBody of CollisionBodyDef " +
-                           std::to_string(collision) +
-                           ": the CreateStaticBodies 0x2ddf79 definitions have no native owner in the world "
-                           "session (strict dependency).");
+RetailGs3dCollisionBodies &RetailWorldVisibilityHost::collisionBodies(const char *call) const {
+    auto *bodies = o.collisionBodies ? o.collisionBodies() : nullptr;
+    if (!bodies)
+        throw std::logic_error(std::string("GS3DStuff::updateVisibility 0x2dd7e1 ") + call +
+                               ": no CreateStaticBodies 0x2ddf79 CollisionBodyDefs are bound to the visibility host "
+                               "(GS3DStuff::load step 4 builds them).");
+    return *bodies;
 }
 
+// 0x2dda52..0x2ddaf8: b2World::DestroyBody of every body of a CollisionBodyDef that left the query.
+void RetailWorldVisibilityHost::destroyCollisionBodies(std::int32_t collision) {
+    collisionBodies("b2World::DestroyBody").destroy(collision);
+}
+
+// 0x2ddd0e..0x2ddd72: b2World::CreateBody + b2Body::CreateShape of every definition of a newly
+// queried CollisionBodyDef.
 void RetailWorldVisibilityHost::createCollisionBodies(std::int32_t collision) {
-    throw std::logic_error("GS3DStuff::updateVisibility 0x2dd7e1 b2World::CreateBody + CreateShape of "
-                           "CollisionBodyDef " +
-                           std::to_string(collision) +
-                           ": the CreateStaticBodies 0x2ddf79 definitions have no native owner in the world "
-                           "session (strict dependency).");
+    collisionBodies("b2World::CreateBody + CreateShape").create(collision);
 }
 
 // Read after the spawn updates and the body destruction (0x2ddb2e..), in the original's order.

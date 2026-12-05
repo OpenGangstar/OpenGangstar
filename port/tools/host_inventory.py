@@ -1160,6 +1160,7 @@ IFACE_CLUSTER = {
     'RetailBulletTraceSceneNode': 'K02',       # BulletTraceManager's ISceneNode side, beside RetailBulletTraceHost (OG-268)
     'RetailGs3dWorld': 'K01',                  # GS3DStuff::update list-0 / proximity callees (OG-272, world_host_gs3d.h)
     'RetailItemPickupCallees': 'K27',          # Item::pickup 0x2fcff9 over the canonical RetailItem (OG-272)
+    'Host': 'K08',                             # RetailVehicleExplosionStage::Host: postExplosion's immobilize / hideWheels (OG-294)
     'RetailVehicleDriverCallees': 'K20',       # Vehicle::initializeDriver (OG-272, world_host_gs3d.h)
     'RetailPlayerRespawnHost': 'K05',          # PlayerTest::Respawn 0x3049e5 callees (OG-275)
     'RetailGSMenusHost': 'K42',                # GSInGameMenu / GSCarRepairMenu / GSFade callees (OG-285b)

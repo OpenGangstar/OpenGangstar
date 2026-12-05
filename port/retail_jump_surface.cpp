@@ -148,6 +148,39 @@ std::vector<RetailJumpSurfaceSource> collectRetailJumpSurfaceSources(const CityA
     return sources;
 }
 
+std::unique_ptr<RetailJumpSurfaceDefinition> retailStaticPlaneDefinition(const RetailStaticPlaneSource& source) {
+    for (float value : source.currentAbsolute)
+        if (!std::isfinite(value))
+            throw std::invalid_argument("Nonfinite original Plane transform: " + source.identity);
+    auto result = std::make_unique<RetailJumpSurfaceDefinition>();
+    auto& entry = *result;
+    entry.identity = source.identity;
+    // 0x2de098..0x2de0de: getAbsolutePosition / 100, getAbsoluteTransformation().getRotationDegrees().Z.
+    entry.body.position.Set(source.currentAbsolute[12] / 100.f, source.currentAbsolute[13] / 100.f);
+    entry.body.angle = rotationZDegrees(source.currentAbsolute) * radians;
+    // 0x2de536..0x2de564: the transform node's getTransformedBoundingBox Z extent.
+    entry.metadata = RetailPhysicsBodyData{
+        nullptr, std::nullopt, {source.placementBox[0][2], source.placementBox[1][2], 0.f, 0.f}, false};
+    entry.metadata.opaqueJumpFlag = 0;
+    entry.body.userData = &entry.metadata;
+    // 0x2de44c..0x2de532: the local positions, the last two swapped by the index test.
+    const auto& i = source.indices345;
+    const bool swap = i[0] != 0 && i[1] != 0 && i[2] != 0;
+    static constexpr std::array<std::size_t, 4> straight{0, 1, 2, 3}, swapped{0, 1, 3, 2};
+    const auto& order = swap ? swapped : straight;
+    for (std::size_t k = 0; k < 4; ++k) {
+        const auto& v = source.verticesCm[order[k]];
+        entry.polygon.vertices[k].Set(v[0] / 100.f, v[1] / 100.f);
+    }
+    // 0x2de354..0x2de370.
+    entry.polygon.vertexCount = 4;
+    entry.polygon.density = 1.f;
+    entry.polygon.restitution = 0.f;
+    entry.polygon.filter.categoryBits = 1;
+    entry.polygon.filter.maskBits = 0xffff;
+    return result;
+}
+
 std::uint8_t RetailJumpSurfaceSequence::consume() {
     const auto id = next;
     next = static_cast<uint8_t>(unsigned(next) + 1u);

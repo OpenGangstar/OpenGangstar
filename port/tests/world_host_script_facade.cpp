@@ -1,16 +1,19 @@
-// OG-270 / OG-292 (HOST_INVENTORY.md cluster K33): the production RetailScriptHost facade (world_host_script_facade.h).
+// OG-270 / OG-292 / OG-298 (HOST_INVENTORY.md cluster K33): the production RetailScriptHost facade
+// (world_host_script_facade.h).
 //
 // Table-driven routing: the facade template over six recording parts (one per K33..K38 part, each with exactly
 // the methods the real part has, same names and signatures). Every RetailScriptHost part row is called once with
 // distinct arguments; the row must reach its one part exactly once with the same arguments, and the facade must
 // return that part's result unchanged; the K37 rows before bindFlow are a composition error.
-// World rows (OG-292): the 33 rows no part owns. Over owners that throw if touched, each of the 31 world rows stops
-// at its first native owner (or the NULL handle) and the 2 strict rows throw std::logic_error naming the method and
-// its original, none reaching a part. Over a rig of native owners (the shared K33 rig, tests/world_host_script_rig.h:
+// World rows (OG-292, OG-298): the 33 rows no part owns. Over owners that throw if touched, each world row stops
+// at its first native owner (or the NULL handle), none reaching a part. Over a rig of native owners (the shared K33
+// rig, tests/world_host_script_rig.h:
 // a GameObjectManager of native objects, the canonical RetailPlayerObject, native NPCs / Checkpoints /
 // SceneCameras, RetailAudio, RetailWantedLevelManager, RetailMission, RetailCameraManager) each world row reaches
 // its owner, compared against the original ARM bodies run under unicorn
-// (port/build/reviews/OG-292/work/og292_oracle.py -> world_host_script_facade_original.inc).
+// (port/build/reviews/OG-298/work/og298_oracle.py, extending OG-292's og292_oracle.py ->
+// world_host_script_facade_original.inc). OG-298: speed (LevelObject vt+0x58 GetSpeed per class) and
+// vehicleTagForKill (Vehicle::tagForKill 0x30a8f5).
 // Production: RetailWorldScriptHost over the real K33 / K34 / K35 / K36 / K38 parts (owners that throw if
 // touched): a NULL-handle row of each reaches that part's own NULL-dereference stop. The parts' behaviour is
 // their own tests' (tests/world_host_script_*.cpp).
@@ -37,6 +40,7 @@
 #include "retail_vehicle.h"
 #include "retail_wanted.h"
 #include "retail_wanted_test_host.h"
+#include "retail_world_resources.h"
 #include "retail_weapon_manager.h"
 #include "world_host_script_game.h"
 #include "world_host_spawn.h"
@@ -510,7 +514,7 @@ const std::vector<std::tuple<const char *, void (*)(RetailScriptHost &), const c
      "owner reached: s_gom"},
     {"objectCategory", [](RetailScriptHost &h) { h.objectCategory(0); }, "on a NULL LevelObject"},
     {"objectName", [](RetailScriptHost &h) { h.objectName(0); }, "on a NULL LevelObject"},
-    {"speed", [](RetailScriptHost &h) { h.speed(0); }, "has no native owner (strict row)"},
+    {"speed", [](RetailScriptHost &h) { h.speed(0); }, "on a NULL LevelObject"},
     {"movementFlags", [](RetailScriptHost &h) { h.movementFlags(0); }, "on a NULL LevelObject"},
     {"walkToLocation", [](RetailScriptHost &h) { h.walkToLocation(0, RetailScriptVec3{2.5f, 3.5f, 4.5f}); },
      "on a NULL LevelObject"},
@@ -518,8 +522,7 @@ const std::vector<std::tuple<const char *, void (*)(RetailScriptHost &), const c
      "on a NULL LevelObject"},
     {"npcFlags", [](RetailScriptHost &h) { h.npcFlags(0); }, "on a NULL LevelObject"},
     {"npcTagForKill", [](RetailScriptHost &h) { h.npcTagForKill(0, false); }, "on a NULL LevelObject"},
-    {"vehicleTagForKill", [](RetailScriptHost &h) { h.vehicleTagForKill(0, false); },
-     "has no native owner (strict row)"},
+    {"vehicleTagForKill", [](RetailScriptHost &h) { h.vehicleTagForKill(0, false); }, "on a NULL LevelObject"},
     {"checkpointRadius", [](RetailScriptHost &h) { h.checkpointRadius(0); }, "on a NULL LevelObject"},
     {"checkpointMinimumWanted", [](RetailScriptHost &h) { h.checkpointMinimumWanted(0); }, "on a NULL LevelObject"},
     {"checkpointMaximumWanted", [](RetailScriptHost &h) { h.checkpointMaximumWanted(0); }, "on a NULL LevelObject"},
@@ -561,12 +564,10 @@ void worldRowsBoundary() {
     RetailScriptHost &host = facade;
 
     const auto &world = RetailScriptHostWorldRows::worldRows();
-    const auto &strict = RetailScriptHostWorldRows::strictRows();
-    require(world.size() == 31 && strict.size() == 2 && worldCalls.size() == 33, "31 world rows + 2 strict rows");
-    std::size_t w = 0, s = 0;
+    require(world.size() == 33 && worldCalls.size() == 33, "33 world rows");
+    std::size_t w = 0;
     for (const auto &[method, call, stop] : worldCalls) {
-        const bool isStrict = s < strict.size() && std::string(strict[s].method) == method;
-        const auto &row = isStrict ? strict[s++] : world[w++];
+        const auto &row = world[w++];
         require(std::string(row.method) == method, std::string("row ") + method + " in declaration order");
         require(!routedRows.count(method), std::string(method) + " is not also a part row");
         require(contains(row.original, "0x") || contains(row.original, "+") || contains(row.original, "s_type"),
@@ -574,15 +575,10 @@ void worldRowsBoundary() {
         calls.clear();
         const auto message = thrownAny([&] { call(host); });
         require(contains(message, stop), std::string(method) + " stops at " + stop + " (got: " + message + ")");
-        if (isStrict)
-            require(contains(message, "RetailScriptHost::" + std::string(method) + ": ") &&
-                        contains(message, row.original),
-                    std::string(method) + " throws naming its original");
         require(calls.empty(), std::string(method) + " reaches no part");
     }
-    require(w == world.size() && s == strict.size(), "every world / strict row checked");
-    require(routedRows.size() + world.size() + strict.size() == 182,
-            "149 part rows + 31 world rows + 2 strict rows = the 182 RetailScriptHost rows");
+    require(w == world.size(), "every world row checked");
+    require(routedRows.size() + world.size() == 182, "149 part rows + 33 world rows = the 182 RetailScriptHost rows");
 }
 
 // ---------------------------------------------------------------- production parts
@@ -673,12 +669,12 @@ void production() {
             "production K37 rows wait for bindFlow");
     require(contains(thrownAny([&] { host.player(); }), "owner reached: ScriptManager::s_playerTest"),
             "production world row player() reaches RetailScriptHostOwners");
-    require(contains(thrownLogic([&] { host.speed(0); }), "LevelObject vt+0x58 GetSpeed"),
-            "production strict row speed()");
+    require(contains(thrownLogic([&] { host.speed(0); }), "LevelObject vt+0x58 GetSpeed on a NULL LevelObject"),
+            "production world row speed() on a NULL handle");
 }
 
 // ---------------------------------------------------------------- OG-292: the world rows over native owners
-// The oracle: the original ARM bodies under unicorn (port/build/reviews/OG-292/work/og292_oracle.py).
+// The oracle: the original ARM bodies under unicorn (port/build/reviews/OG-298/work/og298_oracle.py).
 struct OracleLine {
     const char *section;
     const char *line;
@@ -961,11 +957,107 @@ void worldCharacters(WorldRig &w) {
     require(npc.flags356Value() == ((0xffffffffu & 0xffffbfe2u) | 2u), "runToLocation reaches NPC::runToLocation");
     require(contains(thrownLogic([&] { h.walkToLocation(handle(marker), {}); }), "not a Character"),
             "walkToLocation of a Transformation throws");
-    // The two strict rows.
-    require(contains(thrownLogic([&] { h.speed(handle(npc)); }), "has no native owner"), "speed stays strict");
-    require(contains(thrownLogic([&] { h.vehicleTagForKill(handle(npc), true); }), "has no native owner"),
-            "vehicleTagForKill stays strict");
+    require(contains(thrownLogic([&] { h.vehicleTagForKill(handle(npc), true); }), "not a Vehicle"),
+            "vehicleTagForKill of an NPC throws");
     require(calls.empty(), "the Character rows reach no part");
+}
+
+// OG-298: LevelObject vt+0x58 GetSpeed through each class's LevelObject vtable slot (the oracle calls the slot the
+// ELF's vtable holds, on an object whose +976 word is the speed), and Vehicle::tagForKill 0x30a8f5.
+std::uint32_t bits(float value) {
+    std::uint32_t word;
+    std::memcpy(&word, &value, sizeof word);
+    return word;
+}
+void worldSpeedAndVehicleTag(WorldRig &w) {
+    auto &h = w.host;
+    auto &rig = w.rig;
+    calls.clear();
+    auto &vehicle = rig.make<RetailVehicle>(rig.level, rig.box2d, rig.vehicleHost);
+    auto &npc = rig.make<RetailNpc>(rig.npcWorld);
+    RetailSceneCameraRecord record;
+    record.basic = basic(52, 0, -1, {1.f, 2.f, 3.f});
+    auto &scene = rig.make<RetailSceneCameraObject>(rig.kinds);
+    scene.load(std::move(record));
+    const std::vector<std::pair<const char *, const RetailLevelObject *>> objects = {
+        {"Transformation", &rig.transformation(50)},
+        {"Checkpoint", &rig.checkpoint(51, 10, -1, -1, false)},
+        {"NPC", &npc},
+        {"PlayerTest", rig.player.get()},
+        {"SceneCamera", &scene},
+        {"Vehicle", &vehicle},
+    };
+    for (const auto &[label, speed] : {std::pair{"0.0", 0.0f}, std::pair{"13.75", 13.75f}, std::pair{"-7.5", -7.5f}}) {
+        RetailVehicleControls controls;
+        controls.speed = speed; // Vehicle +976
+        vehicle.applyControls(controls);
+        for (const auto &[kind, object] : objects) {
+            const std::string section = std::string("GetSpeed ") + kind + " speed=" + label;
+            const auto expected = oracleResult(section);
+            const bool vehicleSlot = expected.rfind("_ZNK7Vehicle8GetSpeedEv ", 0) == 0;
+            require(vehicleSlot == (object == &vehicle) &&
+                        (vehicleSlot || expected.rfind("_ZNK11LevelObject8GetSpeedEv ", 0) == 0),
+                    section + ": only the Vehicle overrides vt+0x58");
+            const auto native = bits(h.speed(handle(*object)));
+            char word[16];
+            std::snprintf(word, sizeof word, "0x%08x", native);
+            require(expected.substr(expected.find(' ') + 1) == word, section + " (native " + word + ")");
+        }
+    }
+    // The base slot for every LevelObject class the oracle lists without a native fixture here.
+    for (const char *kind : {"LevelObject", "Path", "Shop", "Item", "Weapon", "Rocket", "Character"})
+        require(oracleResult(std::string("GetSpeed ") + kind + " speed=13.75") ==
+                    "_ZNK11LevelObject8GetSpeedEv 0x00000000",
+                std::string(kind) + " keeps LevelObject::GetSpeed 0x2f1431");
+
+    // Vehicle::tagForKill(false): +344 &= ~(1 << 25), displayOnMinimap(false, true), showHighlight(-1).
+    vehicle.aiFlags() = 0x02010010u;
+    vehicle.storeFlags4(0x401);
+    rig.vehicleHost.log.clear();
+    h.vehicleTagForKill(handle(vehicle), false);
+    {
+        const auto r = oracleRows("vehicleTagForKill tag=0");
+        require(r[0] == rig.vehicleHost.log.at(0) && r[1] == "showHighlight vehicle -1" &&
+                    rig.vehicleHost.log.size() == 1,
+                "vehicleTagForKill(false): displayOnMinimap(false, true), showHighlight(-1)");
+        require(r[2] == "= +344 " + hex(vehicle.driveFlags()) + " +4 " + hex(vehicle.flags()),
+                "vehicleTagForKill(false) words");
+    }
+    // tag(true): +344 |= 1 << 25, +4 |= 4, displayOnMinimap(true, true), then showHighlight(0) (OG-282's icon >= 0
+    // path). Without LevelObject::loadHighlights tables the s_highlights read is RetailLevelObject's own stop, after
+    // the words and displayOnMinimap.
+    vehicle.aiFlags() = 0x00010010u;
+    vehicle.storeFlags4(0x401);
+    rig.vehicleHost.log.clear();
+    const auto message = thrownLogic([&] { h.vehicleTagForKill(handle(vehicle), true); });
+    const auto r = oracleRows("vehicleTagForKill tag=1");
+    require(r.size() == 3 && r[1] == "showHighlight vehicle 0", "oracle: displayOnMinimap, then showHighlight(0)");
+    require(contains(message, "this highlight host owns no highlight tables") && rig.vehicleHost.log.size() == 1 &&
+                r[0] == rig.vehicleHost.log[0] &&
+                r[2] == "= +344 " + hex(vehicle.driveFlags()) + " +4 " + hex(vehicle.flags()),
+            "vehicleTagForKill(true) words and displayOnMinimap before the s_highlights stop (got: " + message + ")");
+    // With the tables (and the rig Vehicle's NULL scene node): showHighlight(0) stores s_highlightsIcons[0] to +44
+    // and returns at 0x316d38 (no grab), so tag(true) completes with the oracle's words.
+    RetailLevelObjectHighlights tables;
+    tables.pools = {7};
+    tables.icons = {3};
+    tables.loaded = true;
+    rig.targets.highlights = &tables;
+    vehicle.aiFlags() = 0x00010010u;
+    vehicle.storeFlags4(0x401);
+    vehicle.showHighlight(-1); // no highlight: returns; +44 untouched
+    rig.vehicleHost.log.clear();
+    h.vehicleTagForKill(handle(vehicle), true);
+    require(rig.vehicleHost.log.size() == 1 && r[0] == rig.vehicleHost.log[0] &&
+                r[2] == "= +344 " + hex(vehicle.driveFlags()) + " +4 " + hex(vehicle.flags()) &&
+                vehicle.highlightIcon() == 3 && vehicle.highlightNode() == nullptr,
+            "vehicleTagForKill(true) completes: words, displayOnMinimap, showHighlight(0) +44 = s_highlightsIcons[0]");
+    rig.targets.highlights = nullptr;
+    // Leave the vehicle untagged with its highlight returned (its destructor's +344 0x10000 path).
+    vehicle.aiFlags() = 0;
+    require(contains(thrownLogic([&] { h.vehicleTagForKill(handle(npc), false); }), "not a Vehicle"),
+            "vehicleTagForKill of an NPC throws");
+    require(calls.empty(), "speed / vehicleTagForKill reach no part");
 }
 
 void worldCheckpoints(WorldRig &w) {
@@ -1137,6 +1229,7 @@ void worldRows() {
     calls.clear();
     worldLookup(w);
     worldCharacters(w);
+    worldSpeedAndVehicleTag(w);
     worldCheckpoints(w);
     worldPlayer(w);
     worldCameraMenuSound(w);

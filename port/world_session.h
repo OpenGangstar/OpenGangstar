@@ -56,8 +56,9 @@
 //     checkPickableProximity 0x2deba1; Lock::render 0x2fd291 (GS3DStuff::draw). OG-254 routes
 //     ScriptManager::update 0x33f511 (updateScripts), WantedLevelManager::update 0x342fc9
 //     (RetailSessionHost::updateWantedLevel) and GS3DStuff::updateVisibility 0x2dd7e1 (updateVisibility);
-//     the Script VM's RetailScriptHost (the K33 facade, OG-270) and the visibility pass's CreateStaticBodies
-//     0x2ddf79 bodies (OG-279) are their remaining strict stops.
+//     the Script VM's RetailScriptHost (the K33 facade, OG-270) and, for the visibility pass, a CreateStaticBodies
+//     0x2ddf79 CollisionBodyDef whose transform node composed a not-updated ancestor matrix (OG-279,
+//     RetailGs3dCollisionBodies) are their remaining strict stops.
 //   * RetailLevelObjectFactory::constructNode with CCarFactory: the CarFactory composition of one SNode
 //     subtree (no caller). The CGameFactory construction is ported (OG-247, RetailActorScene::constructNode).
 //   * The particle, force, light and billboard node limits of RetailActorScene (ACTOR_SCENE.md,
@@ -409,8 +410,13 @@ class RetailWorldSession {
     const RetailVisibilityWorld *visibilityWorld() const { return visibility.get(); }
     const RetailBatchCityStream *batchStream() const { return batches.get(); }
     const RetailBatchGrid *batchGrid() const { return grid.get(); }
+    // OG-286: the renderer's drawAll (CBatchGridSceneNode::OnRegisterSceneNode / render, RetailBatchGrid::frame)
+    // updates the compiled grid node's per-frame records (CityStaticBatches' session-fed constructor).
+    RetailBatchGrid *batchGrid() { return grid.get(); }
     RetailVisibilityOctTree *octTree() { return tree.get(); }
     RetailVisibilityPass *visibilityPass() { return pass.get(); }
+    // OG-279: GS3DStuff::CreateStaticBodies 0x2ddf79's CollisionBodyDefs (step 4; NULL before).
+    RetailGs3dCollisionBodies *collisionBodies() { return collisionBodiesPart.get(); }
     const CityScene *heightmapScene() const { return heightmap.get(); }
     const CityNavigation &navigation() const { return worldNavigation; }
     RetailHeightTerrain *terrain() { return heightTerrain.get(); }
@@ -650,6 +656,8 @@ class RetailWorldSession {
     std::unique_ptr<RetailVisibilityOctTree> tree;
     std::unique_ptr<RetailVisibilityPass> pass;
     std::unique_ptr<RetailWorldVisibilityNodes> visibilityNodesPart; // K23 (OG-274): s_explosion / m_bloodSplash
+    // OG-279: borrows PhysicAttributes::s_world (physicsWorld, declared before it: it outlives the bodies).
+    std::unique_ptr<RetailGs3dCollisionBodies> collisionBodiesPart;
     std::unique_ptr<RetailWorldVisibilityHost> visibilityHostPart; // K23 (OG-200): resolves the session per call
     std::unique_ptr<CityScene> heightmap;
     CityNavigation worldNavigation; // PhysicAttributes' arrays (the spawn system borrows it from step 2)

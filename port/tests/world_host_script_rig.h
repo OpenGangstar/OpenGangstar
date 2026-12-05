@@ -173,6 +173,11 @@ struct TargetHosts final : RetailLevelObjectTargetHost, RetailLevelObjectHighlig
     }
     RetailLevelObjectLock &lock() override { return lockInstance ? *lockInstance : lockOwner; }
     void removeChild(RetailActorScene &, RetailActorScene &) override { throw std::logic_error("removeChild"); }
+    // LevelObject::s_highlights / s_highlightsIcons: none by default (the base host throws); a test may set them.
+    const RetailLevelObjectHighlights *highlights = nullptr;
+    const RetailLevelObjectHighlights &highlightTables() override {
+        return highlights ? *highlights : RetailLevelObjectHighlightHost::highlightTables();
+    }
 };
 struct Lifetime final : RetailGameObjectLifetime {
     std::vector<std::shared_ptr<RetailLevelObject>> owned;
@@ -221,7 +226,12 @@ struct NpcHost final : StrictNpcHost {
 };
 // The ~Vehicle 0x311499 boundaries of a body-less, driverless Vehicle (as tests/world_host_vehicle_attributes.cpp):
 // the Player (not the NULL driver, so no radio / car-sound calls) on foot; everything else is strict.
+// Vehicle::tagForKill's ScriptManager::displayOnMinimap 0x33e975 is recorded (OG-298).
 struct VehicleHost final : StrictVehicleHost {
+    std::vector<std::string> log;
+    void displayOnMinimap(RetailVehicle &, bool shown, bool flag) override {
+        log.push_back("displayOnMinimap vehicle visible=" + std::to_string(shown) + " flag=" + std::to_string(flag));
+    }
     const RetailLevelObject *playerObject = nullptr;
     const RetailLevelObject *player() override { return playerObject; }
     RetailVehicle *playerVehicle() override { return nullptr; }

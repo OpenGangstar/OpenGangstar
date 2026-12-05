@@ -1433,10 +1433,17 @@ void RetailVehicle::cleanupTargetDetection() {
     }
 }
 
-void RetailVehicle::untagForKill() {
-    flags344 &= ~(1u << 25);
-    host.displayOnMinimap(*this, false, true);
-    showHighlight(-1);
+void RetailVehicle::tagForKill(bool tagged) {
+    if (tagged) {
+        flags344 |= 1u << 25;
+        setFlags(flags() | 4u); // unknown4 |= 4
+        host.displayOnMinimap(*this, true, true);
+        showHighlight(0);
+    } else {
+        flags344 &= ~(1u << 25);
+        host.displayOnMinimap(*this, false, true);
+        showHighlight(-1);
+    }
 }
 
 void RetailVehicle::startDriving() {
@@ -1736,8 +1743,7 @@ bool RetailVehicle::isDoorClear(bool left, b2Body *ignore) const {
 }
 
 void RetailVehicle::postExplosion() {
-    vehicleState.exploding = false;
-    vehicleState.explosionFinished = true;
+    RetailVehicleExplosionStage::finish(vehicleState); // OG-294: +900 = 0, +901 = 1
     immobilize();
     host.setWheelsVisible(*this, false);
 }
@@ -1829,7 +1835,7 @@ void RetailVehicle::update(std::int32_t elapsed) {
         }
     } else {
         if (flags344 & 0x2000000u) {
-            untagForKill();
+            tagForKill(false);
             host.taggedKilled();
         }
         timelineStart(Node::repairGlass);
@@ -2049,9 +2055,8 @@ void RetailVehicle::collision(const RetailVehiclePoint &impact, std::int32_t typ
 void RetailVehicle::explode() {
     auto &st = vehicleState;
     using Node = RetailVehicleNode;
-    if (st.exploding)
+    if (!RetailVehicleExplosionStage::begin(st)) // OG-294: the +900 gate and store
         return;
-    st.exploding = true;
     if (flags344 & 0x10000u) {
         showHighlight(-1);
         host.displayOnMinimap(*this, false, true);
@@ -2628,4 +2633,67 @@ void RetailVehicle::processAIFlags() {
         else
             turn(true, amount);
     }
+}
+
+// ---------------------------------------------------------------- OG-294 explosion stage
+bool RetailVehicleExplosionStage::begin(RetailVehicleState &st) {
+    if (st.exploding) // 0x3130b2 ldrb [r0, #900]; 0x3130be bne -> return
+        return false;
+    st.exploding = true; // 0x3130c6 strb 1
+    return true;
+}
+
+void RetailVehicleExplosionStage::finish(RetailVehicleState &st) {
+    st.exploding = false;        // 0x30a2b4 strb 0, [r0, #900]
+    st.explosionFinished = true; // 0x30a2bc strb 1, [r0, #901]
+}
+
+RetailVehicleExplosionStage::RetailVehicleExplosionStage(std::shared_ptr<RetailColladaAnimator> animator, Host &owner)
+    : explosionAnimator(std::move(animator)), host(owner) {
+    // loadExplosion 0x309045: +956 = the animator's getTimelineCtrl; the CSceneNodeAnimator always has one.
+    if (explosionAnimator && !explosionAnimator->timeline())
+        throw std::logic_error("Vehicle::loadExplosion 0x309045: the explosion animator has no timeline (+956).");
+}
+
+RetailVehicleExplosionStage::~RetailVehicleExplosionStage() {
+    // ~Vehicle 0x3115e6 drops the construction reference; the stage's callback must not outlive it.
+    if (explosionAnimator)
+        explosionAnimator->timeline()->setCallback(nullptr, nullptr);
+}
+
+bool RetailVehicleExplosionStage::explode() {
+    if (!begin(bytes))
+        return false;
+    if (!explosionAnimator)
+        return true; // 0x31310e / 0x313110: explosionTimeline (+956) NULL, no animation, so no postExplosion
+    // startExplosionAnimation: 0x31312a addAnimator(+952), 0x313138 setClip(0), 0x313142 setLoop(false),
+    // 0x31314c jumpTo(timeline +0x10), 0x31315e / 0x313160 callbackData = this, callback.
+    attached = true;
+    startTimeline(*explosionAnimator->timeline(), &RetailVehicleExplosionStage::callback, this);
+    return true;
+}
+
+void RetailVehicleExplosionStage::startTimeline(RetailTimeline &timeline, void (*callback)(RetailTimeline &, void *),
+                                                void *callbackData) {
+    timeline.setClip(0);                          // 0x313138 vt+0x10
+    timeline.setLoop(false);                      // 0x313142 vt+0x40
+    timeline.jumpTo(timeline.startTime());        // 0x31314c vt+0xc(+0x10)
+    timeline.setCallback(callback, callbackData); // 0x31315e / 0x313160: +0xc callbackData, +8 callback
+}
+
+void RetailVehicleExplosionStage::animate(std::uint32_t timeMs) {
+    if (attached)
+        explosionAnimator->applyAnimationValues(timeMs); // animateNode 0x2af0a1 -> 0x2af335 -> updateTime 0x2b3300
+}
+
+void RetailVehicleExplosionStage::callback(RetailTimeline &, void *stage) {
+    if (!stage)
+        throw std::invalid_argument("VehicleExplosionAnimCallback 0x30a2d1 with NULL callbackData.");
+    static_cast<RetailVehicleExplosionStage *>(stage)->postExplosion();
+}
+
+void RetailVehicleExplosionStage::postExplosion() {
+    finish(bytes);
+    host.immobilize(); // 0x30a2be bl Vehicle::immobilize
+    host.hideWheels(); // 0x30a2c4 bl Vehicle::hideWheels
 }

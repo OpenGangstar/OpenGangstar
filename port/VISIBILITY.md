@@ -356,8 +356,25 @@ order:
     billboard and the bullet impacts;
   - the Explosion and blood-splash nodes, through the K15 / K18 parts.
 - **Spawn points.** `updateSpawnPoint` is `RetailSpawnPoint::update`.
-- **Collision bodies.** The CollisionBodyDef bodies (`CreateStaticBodies` 0x2ddf79) have no
-  native owner in the session, so both collision methods throw.
+- **Collision bodies (OG-279).** `retailVisibilityCityWorld` records every `CreateStaticBodies`
+  0x2ddf79 call that reaches the body branch (`RetailVisibilityWorld::staticBodies`: the owner's
+  CollisionBodyDef, the marker's and the transform node's absolute matrices after their
+  `updateAbsolutePosition(false)` (vt+0xd0), and the transform node's transformed box). The session
+  builds `RetailGs3dCollisionBodies` (world_host_gs3d.h) from them at step 4: Plane definitions by
+  `retailStaticPlaneDefinition` (oracle: tests/world_host_gs3d_static_bodies_original.inc), Jump
+  definitions by `RetailJumpSurfaceCatalog` (one process-lifetime ID). The two collision methods are
+  its `destroy` / `create`. Retail: 1,450 definitions (11 Jump) in 444 CollisionBodyDefs.
+- **Stale transform nodes (OG-279 strict stop).** `ISceneNode::updateAbsolutePosition` 0x273141
+  composes the parent's *stored* AbsoluteTransformation (and recomputes only under the dirty flags
+  +0x128 & 0xbf / the parent's 0x40); the ISceneNode constructor 0x274215 sets the flags to 0x38 and
+  runs it once (storing the construction-time parent x relative product; the 0x40 bit it sets then
+  makes every later call recompute), so an ancestor holds the value of its last update. The walk
+  updates only the nodes it visits, so a FindAMesh transform node visited after the marker, or under
+  the LODSceneNode, composes an ancestor the walk did not update. Retail: 962 such markers (Plane 632
+  + 326 under a LOD, Jump 4), in 312 of the 444 CollisionBodyDefs
+  (`assumptions.staleStaticBodyTransforms`). Their placement values are not reconstructed: the
+  definitions are built (a Jump still consumes its ID) but `create` / `definition` throw for them.
+  132 CollisionBodyDefs (303 bodies) are created and destroyed inside the world range.
 
 `world_host_contacts` replays the oracle's `AddRenderables` rows (6 roots x 4 types) over a graph
 built from the oracle's rows. The 3 rows of `AddRenderables(s_bulletManager, ESNT_ANY)` come from

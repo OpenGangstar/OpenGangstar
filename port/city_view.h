@@ -686,13 +686,30 @@ bool citySurfaceCullBackfaces(const CitySurface& surface, const CityPlayback& pl
 // color0, the never-written normal slot ignored) and one CitySurface carrying the
 // batch SMaterial. Indices are per frame: each registration's draws index the batch
 // vertices with u16 values relative to `firstVertex`.
+struct RetailBatchCityStream;
 struct RetailBatchFrame;
 struct RetailVisibilityCamera;
 struct RetailVisibilityFrame;
+struct RetailVisibilityWorld;
+class RetailBatchGrid;
+class RetailVisibilityHost;
+class RetailVisibilityOctTree;
 class CityStaticBatches {
 public:
-    // windowWidth: sWindowWidth at load step 4 (the surface width; drawAll sorts above 800).
+    // The City path: windowWidth is sWindowWidth at load step 4 (the surface width; drawAll sorts
+    // above 800). It builds its own step-4 city (retailVisibilityCityWorld, retailBatchCityStream,
+    // RetailBatchGrid, OctTreeAABB(city, 20)), the step-6 visibility arrays and a scene host
+    // (CityVisibilityHost) for update().
     CityStaticBatches(const CityAssets& city, CityDrawData& draw, int32_t windowWidth = 480);
+    // OG-286: fed from the world session (RetailWorldSession::city(), visibilityWorld(), batchStream(),
+    // batchGrid() and octTree(): GS3DStuff::load step 4's objects). The grid is borrowed: its
+    // CBatchGridSceneNode::OnRegisterSceneNode records persist in the session's object, the world's
+    // one compiled grid node. It builds no visibility pass of its own: GS3DStuff::update runs
+    // GS3DStuff::updateVisibility 0x2dd7e1 (RetailWorldSession::updateVisibility over the K23 host)
+    // and the frame is drawn with draw(). `world`, `stream` and `tree` must be the ones `grid` was
+    // compiled with; all of them must outlive this object.
+    CityStaticBatches(const CityAssets& city, const RetailVisibilityWorld& world, const RetailBatchCityStream& stream,
+                      RetailBatchGrid& grid, const RetailVisibilityOctTree& tree, CityDrawData& draw);
     ~CityStaticBatches();
     CityStaticBatches(const CityStaticBatches&) = delete;
     CityStaticBatches& operator=(const CityStaticBatches&) = delete;
@@ -738,12 +755,27 @@ public:
     // the batch grid's OnRegisterSceneNode/render with `tick` (os::Timer::TickCount; must
     // differ between frames), then the registered billboard mesh nodes. `vertices` is the
     // CityDrawData vertex array the billboard ranges live in (posed in place).
+    // City path only (throws for a session-fed instance): updateVisibility over this object's pass
+    // and CityVisibilityHost, then draw().
     const Frame& update(const RetailVisibilityCamera& camera, uint32_t tick, uint32_t elapsedMs,
                         CityVertex* vertices = nullptr);
+    // OG-286: the drawAll half of the frame (GS3DStuff::draw). `visibility` is this frame's
+    // GS3DStuff::updateVisibility result and `host` the scene host it ran over (the billboard roots'
+    // IsVisible). CustomBillboardSceneNode::OnAnimate of every billboard root, the batch grid's
+    // OnRegisterSceneNode / render with `tick`, then the registered billboard mesh nodes. The
+    // returned frame's `visibility` points at `visibility`.
+    const Frame& draw(const RetailVisibilityFrame& visibility, const RetailVisibilityHost& host,
+                      const RetailVisibilityCamera& camera, uint32_t tick, CityVertex* vertices = nullptr);
+    // The City path's scene host (throws for a session-fed instance).
+    const RetailVisibilityHost& cityVisibilityHost() const;
+    bool sessionFed() const;
 
 private:
     struct State;
     std::unique_ptr<State> state;
+    // The batch vertices / surfaces, the billboard records and the summary (both constructors).
+    void build(const CityAssets& city, const RetailVisibilityWorld& world, const RetailBatchCityStream& stream,
+               const RetailVisibilityOctTree& tree, CityDrawData& draw);
 };
 void poseCityVehicleObjective(const CityOpening& opening, const CityVehiclePose* vehicle,
                               const std::vector<CityCheckpointMesh>& meshes, double elapsedMs,

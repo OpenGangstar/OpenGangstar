@@ -470,3 +470,38 @@ regenerated construction digest and 38 frame digests.
 
 The per-node district surfaces that the batch replaces are no longer drawn.
 They still feed collision, terrain walls and the district sampler set.
+
+## Session feed (OG-286)
+
+`CityStaticBatches` has a second constructor, fed from the world session. It borrows the objects
+of `GS3DStuff::load` step 4: `RetailWorldSession::visibilityWorld()`, `batchStream()`,
+`batchGrid()` (a new non-const accessor: the grid node's per-frame records) and `octTree()`. It
+builds the same batch vertices, surfaces and billboard records as the City path, and refuses a
+grid that was not compiled from the stream it is given.
+
+- It owns no visibility pass. In the session, `GS3DStuff::update` runs
+  `GS3DStuff::updateVisibility` (`RetailWorldSession::updateVisibility`, the K23 host).
+- `CityStaticBatches::draw(visibility, host, camera, tick, vertices)` is the drawAll half:
+  billboard OnAnimate (IsVisible from `host`), the grid's OnRegisterSceneNode / render, then the
+  billboard mesh nodes. The City path's `update` is now its own pass followed by the same `draw`.
+- `update` and `cityVisibilityHost` throw on a session-fed instance.
+
+`retail_world_session_assets` (`retailStaticCityFeed`, tests/world_session.cpp) compares both over
+the retail session: the summary, every batch and billboard vertex, index and surface, and two
+frames of the opening camera (`opening148`). The session grid gives the original-oracle draw list
+0x51cf5fe1673f877f, equal to the City path's, with the same billboard draws and posed vertices. The
+same function checks that the K02 boundary's fog, sky box and sun glow equal the renderer's own
+constructions (`render->fog`, `prepareCitySky`).
+
+Not switched:
+
+- vulkan.cpp still uses the City path. It constructs no `RetailWorldSession` (WORLD_LOAD.md, "Not
+  done: precise blockers", table A).
+- The session's `updateVisibility` stops at the `CreateStaticBodies` 0x2ddf79 bodies over the
+  retail world (OG-279), so the test draws the session grid with the City pass's visibility frame.
+- `CityVisibilityHost` (city_view) agrees with the K23 host on the step-4 graph (type, IsVisible,
+  children; tests/world_session.cpp K23 section). It differs outside it: its `dynamicScene` has
+  only the lights and the bullet manager (no sky box, sun glow, objects, Player, Lock or impact
+  nodes), and its spawn-point and collision-body callees do nothing. Its renderables are therefore
+  the static subset of the original's; it is a consolidation target once the session drives
+  production.

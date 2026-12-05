@@ -41,7 +41,7 @@ assembly and, where necessary, through ELF constants and GOT symbol targets.
 | PhysicAttributes::GetHeight(slot, point, bool, bool) | 0x0031eb99 | Pending ARM, triangle/neighbor search; incomplete reconstruction |
 | PhysicAttributes::GetHeight(point, slot, detailed) | 0x0031ff49 | Pending ARM, complete wrapper control flow |
 | PhysicAttributes::GetHeightFrom(source, point, slot) | 0x00320041 | Matched C++, state transfer |
-| PhysicAttributes::Init(region, surface, point) | 0x003200f9 | Pending ARM, initial height state and edge update |
+| PhysicAttributes::Init(region, surface, point) | 0x003200f9 | Matched C++ (OG-197 RetailHeightController::init; oracle tests/world_host_vehicle_physics_original.inc, OG-283b K25 exit fixture) |
 | ContactListener::Add | 0x00320351 | Pending ARM, category dispatch and NPC/static branch |
 
 The source files are games/gangstar-wch/src/game/characters/PhysicAttributes.cpp,

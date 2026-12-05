@@ -132,10 +132,8 @@ bool RetailWorldVehicleWorld::canSeeLevelObject(RetailVehicle &vehicle, RetailLe
 
 float RetailWorldVehicleWorld::objectSpeed(RetailLevelObject &object) {
     // vt+0x58: Vehicle::GetSpeed 0x307ba5 (+976 / 1000.0f * 3600.0f) is the only override of
-    // LevelObject::GetSpeed 0x2f1431 (`return 0.0f`) in the LevelObject vtables.
-    if (const auto *vehicle = dynamic_cast<const RetailVehicle *>(&object))
-        return vehicle->getSpeedKmh();
-    return 0.0f;
+    // LevelObject::GetSpeed 0x2f1431 (`return 0.0f`) in the LevelObject vtables (RetailLevelObject::getSpeed).
+    return object.getSpeed();
 }
 
 std::int32_t RetailWorldVehicleWorld::randomizerRand() { return o.randomizer.rand(); }

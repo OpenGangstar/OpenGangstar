@@ -5853,8 +5853,8 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "IN_REVIEW",
-      "note": "slice: Radio +0x6c, ToggleButton +0x68 touch, VirtualButton, button120/124; RetailHudInput; spy_gauge test hunk accepted by orchestrator; rest -> OG-141b"
+      "status": "VERIFIED",
+      "note": "final base 06238e2+batch17-tree; RetailHudInput K11; HudInputBinding RAII unbind"
     },
     {
       "id": "OG-142",
@@ -8063,7 +8063,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "note": "final base cc35d7c; reviewer converted OG-272 gs3d name paths to words (RetailPlayerObjectWords::holds), OG-292 storedName -> storedWord; remaining K07 strict: vehicleFields 0x307e15, positionInVehicle 0x2f4a79, justStoleCar 0x301759, playerDrives 0x33d141; CityPlayerCarHost name->word is the last name path (OG-289/290)"
     },
     {
       "id": "OG-256",
@@ -8527,8 +8528,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "note": "RetailGs3dCollisionBodies (444 defs); strict stop: stale transform nodes 962/1450 markers -> OG-279b"
+      "status": "DONE",
+      "note": "final base 06238e2+batch17-tree; K23 strict 2->0; stale-node stop remains (OG-279b)"
     },
     {
       "id": "OG-282",
@@ -8613,8 +8614,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "note": "phase A; phase B -> OG-280b"
+      "status": "VERIFIED",
+      "note": "phase A final base cc35d7c; gate 127->35, unbound 150->53; session assets now stop at Script VM has no bound RetailScriptHost; follow-up: retailCharacterVehicleObject duplicates RetailWorldAi::vehicleObject"
     },
     {
       "id": "OG-281",
@@ -8634,7 +8635,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "note": "RetailWorldSideMissions part (zero state, no load/update/draw caller as retail); bindStrings/bindScriptManager are OG-151 follow-ups; OG-285b rows to route at review"
     },
     {
       "id": "OG-287",
@@ -8695,8 +8697,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "note": "slice 1: CityStaticBatches session-fed ctor + draw(); equality proven (draw list 0x51cf5fe1673f877f, renderables 0xd60522cc22989876); vulkan.cpp switch blocked (no production session; CreateStaticBodies OG-279) -> OG-286b"
+      "status": "DONE",
+      "note": "slice 1 final base 06238e2+batch17-tree; renderables digest match by construction until OG-279 drives the session pass"
     },
     {
       "id": "OG-288",
@@ -8758,7 +8760,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "AVAILABLE",
+      "note": "OG-286: CityVisibilityHost duplicates K23 host; CityStaticBatches City ctor repeats session step-4 build; prepareCitySky / CityRender sky,sunGlow,sunAnchor / render->fog duplicate K02 (proven equal); OG-279: city_view appendStaticPlane/appendJumpRamp + CityVisibilityHost empty create/destroy -> RetailGs3dCollisionBodies"
     },
     {
       "id": "OG-291",
@@ -8793,7 +8796,7 @@
     },
     {
       "id": "OG-294",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "cp36 WaitKilled on pickup truck needs Vehicle +901 explosion-finished (RetailVehicle::postExplosion 0x30a2ad): RetailVehicle-backed production mission cars (OG-261 Q2)",
       "note": "final base c277e08; reviewer added RetailVehicleExplosionStage::startTimeline; conflicts OG-293 in vulkan.cpp (keep both, before bindRetailScriptWorld); explode owner approximate (CityVehiclePose 5000ms, OG-290); immobilizedCar keyed by name; cp36 next stop markLockTarget showHighlight"
     },
@@ -8834,47 +8837,51 @@
     },
     {
       "id": "OG-298",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Facade strict rows left by OG-292: LevelObject GetSpeed vt+0x58 (0x2f1431 and per-class overrides) and Vehicle::tagForKill 0x30a8f5 (public tag half in RetailVehicle)",
       "note": "final base c277e08+OG-273-final+OG-282-final+OG-292-final; reviewer fixed retailLevelObjectGetSpeed (Player returns 0.0f), objectSpeed consolidation, TargetHosts::highlights rig; regenerate host_inventory (untagForKill)"
     },
     {
       "id": "OG-299",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist — implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour",
       "note": "final base c277e08; HOST_INVENTORY hunk: drop and regenerate (OG-287 landed); remaining documented-noop RetailGSFailureHost::bindVideoDriver"
     },
     {
       "id": "OG-283b",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "description": "PhysicAttributes::Init 0x3200f9 and the K25 no-door vehicle exit (OG-283 remainder after OG-283a)",
-      "note": "Init + no-door exit already ported (OG-197/OG-253); patch = K25 test through production K09 + oracle; follow-ups: retail_mission.cpp:262 legacy initPhysics (OG-289), city_view.cpp:2670 Init duplicate (OG-290), retail_player_object.h:106 comment (OG-276), ORIGINAL_COVERAGE regen"
+      "note": "final base 06238e2 (tests + docs only); reviewer fixed WORLD_LOAD K25 line refs; regenerate host inventory at integration"
     },
     {
       "id": "OG-301",
-      "status": "IN_PROGRESS",
-      "description": "Rewrite the stale cp29 smoke chain (post-WaitEscape briefing: original never exits the car; PlayerTest::Stop 0x301a3c) against script 29 bytecode"
+      "status": "VERIFIED",
+      "description": "Rewrite the stale cp29 smoke chain (post-WaitEscape briefing: original never exits the car; PlayerTest::Stop 0x301a3c) against script 29 bytecode",
+      "note": "final base cc35d7c; vulkan.cpp smoke block only; cp29 rc 0"
     },
     {
       "id": "OG-302",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "description": "Consolidate Character +196 lastHitVehicle words (RetailNpc K20 view vs RetailCharacter word); drop notifyHitNPCofDespawn commit protocol",
-      "note": "RetailCharacterLastHitVehicle; NPC view owns +196; direct stores in notifyHitNPCofDespawn; world_host_vehicle_physics signature hunk accepted by orchestrator"
+      "note": "final base cc35d7c; strict_hosts regenerated (11 stale cluster labels fixed); follow-ups: NPC unreachable +196 word, K18 playerClearHitByCar -> clearLastHitVehicle()"
     },
     {
       "id": "OG-284a",
-      "status": "IN_PROGRESS",
-      "description": "OG-284 slice: RetailLoadingScreen over ./splash.bsprite with GSLoading::draw 0x2e2d45 paint"
+      "status": "VERIFIED",
+      "description": "OG-284 slice: RetailLoadingScreen over ./splash.bsprite with GSLoading::draw 0x2e2d45 paint",
+      "note": "final base cc35d7c; rasterize after pause throws; K01 gate 5->0"
     },
     {
       "id": "OG-280b",
-      "status": "AVAILABLE",
-      "description": "Session composition phase B: K33 RetailWorldScriptHost (K33/K34/K35/K36/K38 + RetailScriptFlowFacadeWorld + bindFlow(k37) + bind VM after loadScript; session-backed RetailScriptNpcsOwners, K34 spawn callees, K38 ScriptManager animations), K33 RetailWorldMissionTargets, K38/K42 RetailWorldWantedTutorial. After OG-280 + OG-292 land."
+      "status": "IN_PROGRESS",
+      "description": "Session composition phase B: K33 RetailWorldScriptHost (K33/K34/K35/K36/K38 + RetailScriptFlowFacadeWorld + bindFlow(k37) + bind VM after loadScript; session-backed RetailScriptNpcsOwners, K34 spawn callees, K38 ScriptManager animations), K33 RetailWorldMissionTargets, K38/K42 RetailWorldWantedTutorial. After OG-280 + OG-292 land.",
+      "baseline": "origin/main + batch18-tree + OG-280-final"
     },
     {
       "id": "OG-303",
-      "status": "IN_PROGRESS",
-      "description": "Flaky asset tests under parallel ctest (Debug): world_host_save_assets (BATCH16) and retail_world_session_assets (OG-283a review) fail under -j but pass alone; find shared temp/save paths or global state and make tests independent"
+      "status": "IN_REVIEW",
+      "description": "Flaky asset tests under parallel ctest (Debug): world_host_save_assets (BATCH16) and retail_world_session_assets (OG-283a review) fail under -j but pass alone; find shared temp/save paths or global state and make tests independent",
+      "note": "no repro of named tests; fixed per-process temp dirs + leaks in 11 tests; launch failures (Defender, Not Run) not fixable in tests"
     },
     {
       "id": "OG-304",
@@ -8892,7 +8899,7 @@
       "blockers": [],
       "source": "OG-265 review",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-305",
@@ -8908,7 +8915,7 @@
       "blockers": [],
       "source": "orchestrator consolidation list",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-306",
@@ -8926,8 +8933,8 @@
       ],
       "blockers": [],
       "source": "OG-294 review",
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "origin/main + batch18-tree",
+      "status": "IN_PROGRESS",
       "note": "dispatch after BATCH17 lands (base needs OG-293/297/282)"
     },
     {
@@ -8947,7 +8954,8 @@
       "blockers": [],
       "source": "OG-265 review",
       "baseline": "BATCH17 tree + OG-294-final",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "note": "explodeVehicle bound; non-exploding production car throws precisely (applyExplosionDamage 0x32f769, EventManager::raise 0x35494d, +344 unowned); OG-294 timer path silently omits those parts -> OG-290"
     },
     {
       "id": "OG-308",
@@ -8990,7 +8998,7 @@
     },
     {
       "id": "OG-279b",
-      "description": "Stale transform nodes in CreateStaticBodies: oracle constructScene + AddXRef dirty-flag state (ISceneNode ctor 0x274215 identity, updateAbsolutePosition 0x273141) to decide matrices for FindAMesh nodes visited after the marker / under LOD (962 of 1450 markers); also revisit octree staleBoundsRisk assumption. Owner: RetailGs3dCollisionBodies.",
+      "description": "Stale transform nodes in CreateStaticBodies: oracle constructScene + AddXRef dirty-flag state (ISceneNode ctor 0x274215 identity, updateAbsolutePosition 0x273141) to decide matrices for FindAMesh nodes visited after the marker / under LOD (962 of 1450 markers); also revisit octree staleBoundsRisk assumption. Owner: RetailGs3dCollisionBodies. Also: the walk tests vertex count across all mesh buffers, original tests only buffer 0.",
       "resources": [
         "port/retail_visibility.*"
       ],
@@ -9003,7 +9011,7 @@
       "blockers": [],
       "source": "OG-279",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-141b",
@@ -9020,8 +9028,8 @@
       ],
       "blockers": [],
       "source": "OG-141 slice",
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "origin/main + batch18-tree + OG-141-final",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-309",
@@ -9038,8 +9046,145 @@
       ],
       "blockers": [],
       "source": "OG-141 slice",
+      "baseline": "origin/main + batch18-tree + OG-141-final",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-310",
+      "description": "formatRetailMissionTimer (shared by BeQuick / StayWithin / PhotographQuickly): original evaluate formats into an 8-byte stack buffer at sp+0x14; durations >= 6,000,000 ms overrun it and hit __stack_chk_fail. Decide and document faithful handling (explicit throw naming the original abort vs longer string); add oracle evidence.",
+      "resources": [
+        "port/retail_mission.cpp (formatRetailMissionTimer)"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [
+        "OG-304"
+      ],
+      "blockers": [],
+      "source": "OG-304",
       "baseline": "pending",
       "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-284b",
+      "description": "vulkan.cpp: construct RetailApplicationLoadingScreen, pass as RetailWorldSessionOwners::loadingScreen, present rasterize/draw list on GSLoading frames (568x320 layout); own ASprite::s_global_color / s_global_transform.",
+      "resources": [
+        "port/vulkan.cpp (present path)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-284a",
+        "OG-286b"
+      ],
+      "blockers": [],
+      "source": "OG-284a",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-311",
+      "description": "Consolidate test RigLoadingScreen copies (tests/world_session.cpp, world_host_npc.cpp, world_host_player.cpp) onto RetailApplicationLoadingScreen; move generic retailSpritePaintFrameImages to retail_sprite.*. Also: module x/y read unsigned 16-bit; original sign-extends.",
+      "resources": [
+        "port/tests/world_host_npc.cpp",
+        "port/tests/world_host_player.cpp",
+        "port/retail_sprite.*"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [
+        "OG-284a"
+      ],
+      "blockers": [],
+      "source": "OG-284a",
+      "baseline": "origin/main + batch18-tree + OG-284a-final",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-312",
+      "description": "Regenerate ORIGINAL_COVERAGE.md (stale since OG-171) with its generator; audit entries now ported (e.g. 0x3200f9 PhysicAttributes::Init) and report coverage deltas; fix generator if it misses newer files.",
+      "resources": [
+        "port/ORIGINAL_COVERAGE.md",
+        "its generator script"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [],
+      "blockers": [],
+      "source": "OG-283b",
+      "baseline": "pending",
+      "status": "IN_REVIEW",
+      "note": "ported 161,760 B (112 fam) / partial 529,880 (366) / unported 646,298 (630); classifier only lowers (throw/strict/unbound negative, HOST_INVENTORY ledger)"
+    },
+    {
+      "id": "OG-313",
+      "description": "Fold the vulkan-era PhysicAttributes::Init duplicate in city_view.cpp (~2670) onto RetailHeightController::init (0x3200f9); prove identical results on retail data; no behaviour change to the opening smoke.",
+      "resources": [
+        "port/city_view.cpp (Init duplicate only)"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [
+        "OG-286"
+      ],
+      "blockers": [],
+      "source": "OG-283b",
+      "baseline": "origin/main + OG-286-final",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-314",
+      "description": "ResourceFileSystem::replaceSaveFile (filesystem.cpp): bounded retry of MoveFileExW on ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION (scanner holding the file); keep atomic replace semantics, report final error verbatim.",
+      "resources": [
+        "port/filesystem.cpp (replaceSaveFile)"
+      ],
+      "priority": 3,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [],
+      "blockers": [],
+      "source": "OG-303",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-315",
+      "description": "Production Continue/checkpoint handling after script 36: Continue restores the opening checkpoint so scripts 59/62 (and later) never start; make checkpoints cp>36 restore the right mission state through K41 SaveGame / K28 loadGame (coordinate with OG-289b).",
+      "resources": [
+        "port/vulkan.cpp (checkpoint restore)"
+      ],
+      "priority": 2,
+      "complexity": "high",
+      "size": "M",
+      "dependencies": [
+        "OG-289"
+      ],
+      "blockers": [],
+      "source": "OG-307",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-316",
+      "description": "cp25-28 stop: 'Script 28 did not release the basketball marker.' Decode script 28 (allscripts.gmap) and find which production command/owner fails to release the marker; fix production (not the smoke expectation unless the smoke is wrong per the script).",
+      "resources": [
+        "port/vulkan.cpp (script 28 production path / cp25-28 smoke steps)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-301"
+      ],
+      "blockers": [],
+      "source": "checkpoint matrix Q3",
+      "baseline": "origin/main + batch18-tree + OG-301-final",
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

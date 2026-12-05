@@ -21,7 +21,9 @@
 //
 // updateSpawnPoint is SpawnPoint::Update 0x307781 of the session's SpawnPoint system. The pass's
 // CollisionBodyDef bodies (CreateStaticBodies 0x2ddf79; the inline b2World::DestroyBody / CreateBody +
-// CreateShape of 0x2dd7e1) have no native owner in the session: both calls throw naming them.
+// CreateShape of 0x2dd7e1) are the session's RetailGs3dCollisionBodies (OG-279, world_host_gs3d.h):
+// destroyCollisionBodies / createCollisionBodies are its destroy / create; without that owner (NULL)
+// both throw.
 
 #include "retail_visibility.h"
 
@@ -32,6 +34,7 @@
 #include <vector>
 
 class RetailActorScene;
+class RetailGs3dCollisionBodies;
 class RetailActorSceneNode;
 class RetailGameObjectManagerLists;
 class RetailLockInstance;
@@ -86,6 +89,8 @@ struct RetailWorldVisibilityOwners {
     RetailExplosionGlobals &explosion;                           // Explosion::s_explosion
     RetailCharacterCombatGlobals &combat;                        // Character::m_bloodSplash
     RetailWorldVisibilityParts &parts;
+    // OG-279: the CreateStaticBodies 0x2ddf79 CollisionBodyDefs (step 4; NULL before).
+    std::function<RetailGs3dCollisionBodies *()> collisionBodies = {};
 };
 
 class RetailWorldVisibilityHost final : public RetailVisibilityHost {
@@ -122,6 +127,7 @@ class RetailWorldVisibilityHost final : public RetailVisibilityHost {
     std::optional<std::uint32_t> scene(RetailActorScene *) const;
     std::optional<std::uint32_t> trail(const void *trail) const;
     const Dynamic &dynamic(std::uint32_t node) const;
+    RetailGs3dCollisionBodies &collisionBodies(const char *call) const;
 
     RetailWorldVisibilityOwners o;
     // The city graph's node flags (bound once, after step 4).

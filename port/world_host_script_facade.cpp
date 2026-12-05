@@ -13,6 +13,7 @@
 #include "retail_npc.h"
 #include "retail_player_object.h"
 #include "retail_session.h"
+#include "retail_vehicle.h"
 #include "retail_wanted.h"
 #include "world_host_mission.h"
 #include "world_host_script_game.h"
@@ -47,11 +48,13 @@ const std::vector<RetailScriptHostWorldRows::Row> &RetailScriptHostWorldRows::wo
         {"gameObjectByName", "GameObjectManager::GetGameObjectByName 0x315069"},
         {"objectCategory", "LevelObject::s_type[LevelObject +0x24]"},
         {"objectName", "LevelObject +0x1c name"},
+        {"speed", "LevelObject vt+0x58 GetSpeed (LevelObject::GetSpeed 0x2f1431, Vehicle::GetSpeed 0x307ba5)"},
         {"movementFlags", "Character +0xec movementFlags"},
         {"walkToLocation", "Character vt+0xd0 walkToLocation"},
         {"runToLocation", "Character vt+0xd4 runToLocation"},
         {"npcFlags", "NPC +0x164 flags"},
         {"npcTagForKill", "NPC::tagForKill 0x2fd661"},
+        {"vehicleTagForKill", "Vehicle::tagForKill 0x30a8f5"},
         {"checkpointRadius", "Checkpoint +0x54 radius"},
         {"checkpointMinimumWanted", "Checkpoint +0x58 minimum wanted level"},
         {"checkpointMaximumWanted", "Checkpoint +0x5c maximum wanted level"},
@@ -76,19 +79,6 @@ const std::vector<RetailScriptHostWorldRows::Row> &RetailScriptHostWorldRows::wo
         {"missionSkipFadeOut", "ScriptManager::missionSkipFadeOut 0x33e82d"},
     };
     return table;
-}
-
-const std::vector<RetailScriptHostWorldRows::Row> &RetailScriptHostWorldRows::strictRows() {
-    static const std::vector<Row> table = {
-        {"speed", "LevelObject vt+0x58 GetSpeed (LevelObject::GetSpeed 0x2f1431)"},
-        {"vehicleTagForKill", "Vehicle::tagForKill 0x30a8f5"},
-    };
-    return table;
-}
-
-void RetailScriptHostWorldRows::strict(const char *method, const char *original) {
-    throw std::logic_error(std::string("RetailScriptHost::") + method + ": " + original +
-                           " has no native owner (strict row).");
 }
 
 namespace {
@@ -167,10 +157,11 @@ std::optional<std::string> RetailScriptHostWorldRows::objectName(RetailScriptObj
 
 // ---- LevelObject / Character / NPC
 
-// LevelObject vt+0x58 GetSpeed is overridden per class (Vehicle, Character, ...); RetailLevelObject has no GetSpeed
-// virtual, so there is no native owner to dispatch to.
-float RetailScriptHostWorldRows::speed(RetailScriptObject) {
-    strict("speed", "LevelObject vt+0x58 GetSpeed (LevelObject::GetSpeed 0x2f1431)");
+// The handle's vt+0x58 (WaitForStop 0x33b6be, the race-damage tick): RetailLevelObject::getSpeed, LevelObject::GetSpeed
+// 0x2f1431 (0.0f) except the Vehicle override 0x307ba5. The handle is the LevelObject base (findObject "Player" adds
+// 4), so a PlayerTest reaches its LevelObject-in-PlayerTest slot, LevelObject::GetSpeed.
+float RetailScriptHostWorldRows::speed(RetailScriptObject object) {
+    return RetailWorldScriptGame::levelObject(object, "LevelObject vt+0x58 GetSpeed").getSpeed();
 }
 
 // movs r3, #0xec; ldr [obj, r3] (0x33b738): Character +0xec (PlayerTest flags240) = movementState().movementFlags.
@@ -197,10 +188,10 @@ void RetailScriptHostWorldRows::npcTagForKill(RetailScriptObject object, bool ta
     npc(object, "NPC::tagForKill 0x2fd661").tagForKill(tag);
 }
 
-// RetailVehicle ports only the tagForKill(false) body (RetailVehicle::untagForKill, private to its post-explosion
-// path); the tag(true) body (+344 |= 1 << 25, +4 |= 4, displayOnMinimap(true), showHighlight(0)) is not ported.
-void RetailScriptHostWorldRows::vehicleTagForKill(RetailScriptObject, bool) {
-    strict("vehicleTagForKill", "Vehicle::tagForKill 0x30a8f5");
+// Vehicle::tagForKill 0x30a8f5 (TagForKill 0x33bbf4 with true, Script::rewind 0x339bd4 with false):
+// RetailVehicle::tagForKill. tag(true) stops at showHighlight(0), RetailLevelObject's explicit icon-path throw.
+void RetailScriptHostWorldRows::vehicleTagForKill(RetailScriptObject object, bool tag) {
+    as<RetailVehicle>(object, "Vehicle::tagForKill 0x30a8f5", "Vehicle").tagForKill(tag);
 }
 
 // ---- Checkpoint (ldr [checkpoint, #0x54] 0x33a9dc, #0x58 / #0x5c, the +0x60 byte): the Checkpoint::Load 0x2f7601

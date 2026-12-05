@@ -285,11 +285,9 @@ void RetailWorldVehicleScene::startExplosionAnimation(RetailVehicle &vehicle) {
     auto &timeline = explosionTimeline(vehicle, "Vehicle::explode");
     // 0x31312a: sceneNode (+16) vt+0x7c addAnimator(+952).
     node(vehicle, RetailVehicleNode::scene, "Vehicle::explode addAnimator").addAnimator(vehicle.explosionAnimatorObject());
-    timeline.setClip(0);                 // 0x313138 vt+0x10
-    timeline.setLoop(false);             // 0x313142 vt+0x40
-    timeline.jumpTo(timeline.startTime()); // 0x31314c vt+0xc(+0x10)
-    // 0x31315e / 0x313160: callbackData (+0xc) = this, callback (+8) = VehicleExplosionAnimCallback.
-    timeline.setCallback(&retailVehicleExplosionAnimCallback, &vehicle);
+    // 0x313138 setClip(0), 0x313142 setLoop(false), 0x31314c jumpTo(+0x10); 0x31315e / 0x313160:
+    // callbackData (+0xc) = this, callback (+8) = VehicleExplosionAnimCallback.
+    RetailVehicleExplosionStage::startTimeline(timeline, &retailVehicleExplosionAnimCallback, &vehicle);
 }
 
 void RetailWorldVehicleScene::removeExplosionAnimation(RetailVehicle &vehicle) {

@@ -140,6 +140,10 @@ class RetailLevelObject : public RetailTargetEntity,
     virtual void setPosition(const std::array<float, 3> &);         // 0x40
     virtual void setRotationEuler(const std::array<float, 3> &deg); // 0x44
     virtual void setRotation(const RetailSceneQuaternion &);        // 0x48
+    // 0x58 GetSpeed 0x2f1431: the base returns 0.0f. Vehicle (0x307ba5) is the only override in the
+    // ELF; Character, NPC, PlayerTest, Item, Checkpoint, Shop, Path, Transformation, SceneCamera,
+    // Rocket and Weapon keep the base slot.
+    virtual float getSpeed() const;
     virtual void clearPhotographed();                 // 0x64, original empty.
     virtual void enable();                            // 0x74
     virtual void disable();                           // 0x78

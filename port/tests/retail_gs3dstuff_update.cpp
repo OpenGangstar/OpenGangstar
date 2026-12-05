@@ -14,6 +14,7 @@
 #include "retail_state_machine.h"
 
 #include "Box2D.h"
+#include "retail_camera.h"
 #include "retail_world.h"
 
 #include <cmath>
@@ -166,7 +167,11 @@ struct Host final : RetailGS3DStuffHost, RetailWorldVehicles {
     }
     std::uint32_t lastTime() override { return last; }
     void setLastTime(std::uint32_t value) override { last = value; }
-    void getCamera() override { t("CameraManager::getCamera()"); }
+    RetailCameraNode cameraNode; // CameraManager +8 (getCamera 0x331dd5)
+    const RetailCameraNode &getCamera() override {
+        t("CameraManager::getCamera()");
+        return cameraNode;
+    }
     void updateSpawnCenters() override { t("SpawnPoint::UpdateSpawnCenters()"); }
     RetailGameObjectListEntity *firstObject(std::int32_t selector) override {
         auto *first = lists.first(selector);

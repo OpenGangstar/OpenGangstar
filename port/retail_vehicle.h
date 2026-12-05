@@ -517,6 +517,8 @@ class RetailVehicle : public RetailLevelObject {
     const RetailVehicleMotion &motionState() const { return motion; }
     float aiSpeed() const { return unknown776; }
     float getSpeedKmh() const { return speed / 1000.0f * 3600.0f; } // GetSpeed0x307ba5
+    // vt+0x58 Vehicle::GetSpeed 0x307ba5 (ldr +976; __aeabi_fdiv 1000.0f; __aeabi_fmul 3600.0f).
+    float getSpeed() const override { return getSpeedKmh(); }
 
     // Original field state (named; ARM offsets in comments are evidence only).
     struct Spring { float mass, offset, velocity; }; // init748[i] X/Y/Z
@@ -706,6 +708,10 @@ class RetailVehicle : public RetailLevelObject {
     // (x + 0.5, y - 0.5)-(x - 0.5, y + 0.5): a hit (non-zero) returns false. true at the
     // end. A NULL door dummy throws (the original dereferences it).
     bool isDoorClear(bool left, b2Body *ignore) const;
+    // Vehicle::tagForKill(bool) 0x30a8f5. true: +344 |= 1 << 25, +4 |= 4, ScriptManager::displayOnMinimap
+    // (this, true, true) 0x33e975, LevelObject::showHighlight(0) 0x316d09 (whose icon path RetailLevelObject
+    // rejects). false: +344 &= ~(1 << 25), displayOnMinimap(this, false, true), showHighlight(-1).
+    void tagForKill(bool tagged);
 
   private:
     // doorTransitionCallback 0x313955 (timeline callback, data = the Vehicle): without both door
@@ -725,7 +731,6 @@ class RetailVehicle : public RetailLevelObject {
     void playDriveSfx(std::uint32_t speed);     // playDriveSfx0x312d19
     void cleanupSounds();                       // _cleanupSounds0x3090e9
     void cleanupTargetDetection();              // 0x310881
-    void untagForKill();                        // tagForKill(false)0x30a8f5
     void timelineMiddle(RetailVehicleNode);
     void timelineStart(RetailVehicleNode);
     void createWheels();
@@ -805,4 +810,71 @@ class RetailVehicle : public RetailLevelObject {
     std::array<bool, 2> doorTransition{false, false}; // +1004 left / +1005 right
     std::int32_t doorSoundSuppressionWord = 0;       // +904
     std::int32_t clipIndex964 = 999999;              // +964 animationClipIndex
+};
+
+class RetailColladaAnimator;
+class RetailTimeline;
+
+// OG-294 (additive component, flagged for review): the Vehicle explosion stage, Vehicle::explode
+// 0x3130a1 -> VehicleExplosionAnimCallback 0x30a2d1 -> Vehicle::postExplosion 0x30a2ad, over the
+// vehicle's +900 (exploding) / +901 (explosionFinished) bytes and its loadExplosion 0x309045
+// animator (+952) / timeline (+956).
+//
+// RetailVehicle::explode and RetailVehicle::postExplosion run their +900 / +901 stores through the
+// static begin / finish. A vehicle body that is not a RetailVehicle (the production City mission car,
+// a CityVehiclePose; vulkan.cpp CityMissionCarExplosion) holds one stage instance, which owns the same
+// bytes (a RetailVehicleState) and the explosion animator, and reaches postExplosion's two callees
+// through Host:
+//  * explode(): explode's +900 gate and store (0x3130b2..0x3130c6), then, with an explosion
+//    timeline, startExplosionAnimation's timeline calls (0x313138 setClip(0), 0x313142
+//    setLoop(false), 0x31314c jumpTo(+0x10), 0x31315e / 0x313160 callbackData = this, callback =
+//    VehicleExplosionAnimCallback). A vehicle whose loadExplosion found no animator (+956 NULL) skips
+//    them, so it never reaches postExplosion and +901 stays 0, as natively.
+//  * animate(time): the scene node's OnAnimate of the attached animator (CSceneNodeAnimator::
+//    animateNode 0x2af0a1 -> applyAnimationValues 0x2af335 -> updateTime 0x2b3300), from the frame
+//    of explode on (sceneNode->addAnimator 0x31312a). The animator's slots are not bound to a scene
+//    here (the production car has no actor scene), so only the timeline advances.
+//  * the timeline's end: VehicleExplosionAnimCallback -> postExplosion: +900 = 0, +901 = 1, then
+//    Host::immobilize (Vehicle::immobilize 0x30a230) and Host::hideWheels (Vehicle::hideWheels 0x3090b0).
+class RetailVehicleExplosionStage {
+  public:
+    class Host {
+      public:
+        virtual ~Host() = default;
+        virtual void immobilize() = 0; // Vehicle::immobilize 0x30a230
+        virtual void hideWheels() = 0; // Vehicle::hideWheels 0x3090b0
+    };
+
+    // explode 0x3130b2..0x3130c6: an exploding vehicle (+900 != 0) returns (false); else +900 = 1.
+    static bool begin(RetailVehicleState &);
+    // postExplosion 0x30a2ae..0x30a2bc: +900 = 0, +901 = 1 (the caller then runs immobilize / hideWheels).
+    static void finish(RetailVehicleState &);
+    // startExplosionAnimation's timeline calls after 0x31312a addAnimator: 0x313138 setClip(0), 0x313142
+    // setLoop(false), 0x31314c jumpTo(+0x10), 0x31315e / 0x313160 callbackData, callback. Shared with
+    // RetailWorldVehicleScene::startExplosionAnimation.
+    static void startTimeline(RetailTimeline &, void (*callback)(RetailTimeline &, void *), void *callbackData);
+
+    // `animator` is loadExplosion's constructAnimator("./anim_car_explode.bdae") result (NULL allowed).
+    RetailVehicleExplosionStage(std::shared_ptr<RetailColladaAnimator> animator, Host &);
+    RetailVehicleExplosionStage(const RetailVehicleExplosionStage &) = delete;
+    RetailVehicleExplosionStage &operator=(const RetailVehicleExplosionStage &) = delete;
+    ~RetailVehicleExplosionStage();
+
+    // Vehicle::explode's stage part; false when the vehicle was already exploding.
+    bool explode();
+    // The OnAnimate of the attached explosion animator with the device time (nothing before explode:
+    // the animator is not on the scene node yet).
+    void animate(std::uint32_t timeMs);
+    const RetailVehicleState &state() const { return bytes; }
+    bool animatorAttached() const { return attached; }
+    const RetailColladaAnimator *animator() const { return explosionAnimator.get(); }
+
+  private:
+    static void callback(RetailTimeline &, void *stage); // VehicleExplosionAnimCallback 0x30a2d1
+    void postExplosion();                                 // Vehicle::postExplosion 0x30a2ad
+
+    std::shared_ptr<RetailColladaAnimator> explosionAnimator; // +952
+    Host &host;
+    RetailVehicleState bytes; // only +900 / +901 are this stage's
+    bool attached = false;    // sceneNode->addAnimator(+952) by explode
 };

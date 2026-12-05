@@ -3491,11 +3491,15 @@ uint64_t cityRenderableDigest(const std::vector<RetailVisibilityEntry>& list)
 } // namespace
 
 struct CityStaticBatches::State {
-    std::unique_ptr<RetailBatchGrid> grid;
+    // City path: its own step-4 city (OG-138). Session-fed (OG-286): none; `grid` is the session's.
+    std::unique_ptr<RetailBatchGrid> ownedGrid;
+    RetailBatchGrid* grid = nullptr;
+    bool sessionFed = false;
     std::vector<Batch> batches;
     size_t firstSurface = 0, endSurface = 0;
     uint32_t indexCapacity = 0;
     Summary summary;
+    // City path only: the step-6 visibility arrays and their scene host.
     CityVisibilityHost host;
     std::unique_ptr<RetailVisibilityOctTree> tree;
     std::unique_ptr<RetailVisibilityPass> pass;
@@ -3524,9 +3528,48 @@ CityStaticBatches::CityStaticBatches(const CityAssets& city, CityDrawData& draw,
     : state(std::make_unique<State>())
 {
     auto& s = *state;
+    // GS3DStuff::load step 4 as RetailWorldSession's buildCity performs it (world_session.cpp).
     const auto world = retailVisibilityCityWorld(city);
     const auto stream = retailBatchCityStream(city, world, windowWidth);
-    s.grid = std::make_unique<RetailBatchGrid>(stream.draws);
+    s.ownedGrid = std::make_unique<RetailBatchGrid>(stream.draws);
+    s.grid = s.ownedGrid.get();
+    s.tree = std::make_unique<RetailVisibilityOctTree>(world.roots.roots, 20);
+    // updateVisibility state after load step 4: BuildRootNodes hid every root, SetVisibility(city,
+    // true) showed the city subtree again, and the billboard roots it had moved stay hidden.
+    auto& host = s.host;
+    host.graph = world.graph;
+    host.bulletManager = static_cast<uint32_t>(world.graph.size());
+    host.detached.assign(world.graph.size(), 0);
+    for (const auto node : stream.registeredNodes) host.detached.at(node) = 1;
+    host.shown.assign(world.graph.size() + 1, 1);
+    for (const auto node : world.roots.billboardNodes) host.shown.at(node) = 0;
+    host.lights = world.lights;
+    // Step 6: the visibility arrays over the step-4 tree.
+    s.pass = std::make_unique<RetailVisibilityPass>(*s.tree);
+    build(city, world, stream, *s.tree, draw);
+}
+
+CityStaticBatches::CityStaticBatches(const CityAssets& city, const RetailVisibilityWorld& world,
+                                     const RetailBatchCityStream& stream, RetailBatchGrid& grid,
+                                     const RetailVisibilityOctTree& tree, CityDrawData& draw)
+    : state(std::make_unique<State>())
+{
+    // compileBatch appends one segment per batchable draw and drops the others (BATCH_GRID.md).
+    if (grid.segments().size() + grid.droppedDraws().size() != stream.draws.size())
+        throw std::invalid_argument("CityStaticBatches: the session's batch grid was not compiled from its batch stream.");
+    if (world.meshBindings.size() != world.graph.size())
+        throw std::invalid_argument("CityStaticBatches: the session's visibility world has no mesh binding per node.");
+    auto& s = *state;
+    s.grid = &grid;
+    s.sessionFed = true;
+    build(city, world, stream, tree, draw);
+}
+
+void CityStaticBatches::build(const CityAssets& city, const RetailVisibilityWorld& world,
+                              const RetailBatchCityStream& stream, const RetailVisibilityOctTree& tree,
+                              CityDrawData& draw)
+{
+    auto& s = *state;
     const auto& grid = *s.grid;
     auto& summary = s.summary;
     summary.streamDraws = stream.draws.size();
@@ -3617,19 +3660,7 @@ CityStaticBatches::CityStaticBatches(const CityAssets& city, CityDrawData& draw,
     }
     s.endSurface = draw.surfaces.size();
 
-    // updateVisibility state after load step 4: BuildRootNodes hid every root, SetVisibility(city,
-    // true) showed the city subtree again, and the billboard roots it had moved stay hidden.
-    auto& host = s.host;
-    host.graph = world.graph;
-    host.bulletManager = static_cast<uint32_t>(world.graph.size());
-    host.detached.assign(world.graph.size(), 0);
-    for (const auto node : stream.registeredNodes) host.detached.at(node) = 1;
-    host.shown.assign(world.graph.size() + 1, 1);
-    for (const auto node : world.roots.billboardNodes) host.shown.at(node) = 0;
-    host.lights = world.lights;
-    s.tree = std::make_unique<RetailVisibilityOctTree>(world.roots.roots, 20);
-    s.pass = std::make_unique<RetailVisibilityPass>(*s.tree);
-    summary.octreeNodes = static_cast<size_t>(s.tree->nodeCount());
+    summary.octreeNodes = static_cast<size_t>(tree.nodeCount());
     summary.billboardRoots = world.billboardRoots.size();
     s.billboardOf.assign(world.graph.size(), -1);
     for (const auto& root : world.billboardRoots)
@@ -3713,20 +3744,42 @@ size_t CityStaticBatches::firstSurface() const { return state->firstSurface; }
 size_t CityStaticBatches::endSurface() const { return state->endSurface; }
 uint32_t CityStaticBatches::indexCapacity() const { return state->indexCapacity; }
 const CityStaticBatches::Summary& CityStaticBatches::summary() const { return state->summary; }
+bool CityStaticBatches::sessionFed() const { return state->sessionFed; }
+
+const RetailVisibilityHost& CityStaticBatches::cityVisibilityHost() const
+{
+    if (state->sessionFed)
+        throw std::logic_error("CityStaticBatches: a session-fed instance has no City visibility host; the session's "
+                               "is RetailWorldSession::visibilityHost() (K23).");
+    return state->host;
+}
 
 const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibilityCamera& camera, uint32_t tick,
                                                           uint32_t elapsedMs, CityVertex* vertices)
 {
     auto& s = *state;
-    const auto frustum = retailVisibilityFrustum(camera);
+    if (s.sessionFed)
+        throw std::logic_error("CityStaticBatches::update on a session-fed instance: GS3DStuff::updateVisibility "
+                               "0x2dd7e1 is the session's (RetailWorldSession::updateVisibility); draw its frame "
+                               "with draw().");
     // GS3DStuff::update: updateVisibility with the camera's view-frustum box.
-    const auto& visibility = s.pass->update(s.host, frustum.boundingBox, elapsedMs);
+    const auto& visibility = s.pass->update(s.host, retailVisibilityFrustum(camera).boundingBox, elapsedMs);
+    return draw(visibility, s.host, camera, tick, vertices);
+}
+
+const CityStaticBatches::Frame& CityStaticBatches::draw(const RetailVisibilityFrame& visibility,
+                                                        const RetailVisibilityHost& host,
+                                                        const RetailVisibilityCamera& camera, uint32_t tick,
+                                                        CityVertex* vertices)
+{
+    auto& s = *state;
+    const auto frustum = retailVisibilityFrustum(camera);
     // drawAll: OnAnimate (CustomBillboardSceneNode::OnAnimate faces every visible billboard
     // root toward the camera; its compiled children were detached, so nothing it rotates is
     // drawn), then OnRegisterSceneNode (the batch grid) and the render passes.
     size_t animated = 0;
     for (auto& billboard : s.billboards) {
-        billboard.state.setVisible(s.host.shown.at(billboard.node) != 0);
+        billboard.state.setVisible(host.visible(billboard.node));
         RetailCustomBillboard::AnimateInput input;
         input.time = tick;
         input.cameraPosition = camera.position;

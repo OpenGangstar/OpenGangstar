@@ -41,6 +41,23 @@ struct RetailJumpSurfaceDefinition {
     RetailPhysicsBodyData metadata{nullptr, std::nullopt, {}, true};
 };
 
+// OG-279: GS3DStuff::CreateStaticBodies 0x2ddf79, Plane branch (UID contains "Plane", no "Jump"; mesh
+// buffer 0 has four vertices). Body: the marker's getAbsolutePosition XY / 100 and its absolute
+// getRotationDegrees Z times 0.01745329252f, as the Jump branch. Polygon: mesh-local positions XY / 100,
+// without any transform, in the order 0,1,2,3, or 0,1,3,2 when getIndices()[3] != 0 and [4] != 0 and
+// [5] != 0; density 1 on b2PolygonDef's defaults. Metadata (new 0x1c): owner and node NULL, heights
+// {transform node's getTransformedBoundingBox MinEdge.Z, MaxEdge.Z, 0, 0}, bytes 24 / 25 zero; no ID
+// is consumed.
+struct RetailStaticPlaneSource {
+    std::string identity;
+    std::array<std::array<float, 3>, 4> verticesCm{};  // getPosition(0..3) of mesh buffer 0
+    std::array<std::uint16_t, 3> indices345{};        // getIndices()[3], [4], [5]
+    RetailJumpMatrix currentAbsolute = retailSceneIdentity;
+    std::array<std::array<float, 3>, 2> placementBox{}; // MinEdge, MaxEdge
+};
+// body.userData points at the returned definition's own metadata.
+std::unique_ptr<RetailJumpSurfaceDefinition> retailStaticPlaneDefinition(const RetailStaticPlaneSource&);
+
 // Pure decoded-scene binding for the evidenced AddXRef external mesh path.
 // It preserves distinct Jump-node and first visible-mesh transforms and source
 // order, including the generated identity-child multiplication and its signed zeros.

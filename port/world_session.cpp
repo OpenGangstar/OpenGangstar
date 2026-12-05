@@ -240,6 +240,9 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             retailBatchCityStream(*s.cityAssets, *s.visibility, s.o.windowWidth));
         s.grid = std::make_unique<RetailBatchGrid>(s.batches->draws);
         s.tree = std::make_unique<RetailVisibilityOctTree>(s.visibility->roots.roots, 20);
+        // OG-279: the CollisionBodyDefs step 3's CreateStaticBodies 0x2ddf79 calls built (AddXRef).
+        s.collisionBodiesPart = std::make_unique<RetailGs3dCollisionBodies>(
+            *s.visibility, retailGs3dCreateStaticBodiesID(), s.physicsWorld.world());
     }
 
     // ---- K01: step 5
@@ -507,9 +510,9 @@ struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
     void clearDoorVehicle() override { s.doorVehicleName.reset(); }
     void updateScenePools(std::int32_t timestamp) override { s.scenePools->update(timestamp); } // 0x321421
     std::uint32_t lastTime() override { return s.worldLoader->lastTime(); }
-    // CameraManager::getCamera 0x331dd5 is `return +8` (the cameraNode, RetailCameraManager::node of the
-    // application CameraManager, which always exists natively); GS3DStuff::update discards it.
-    void getCamera() override { static_cast<void>(s.o.camera.node); }
+    // CameraManager::getInstance 0x332539 (s_instance: natively the application RetailCameraManager, which
+    // exists from application start) ->getCamera 0x331dd5 `ldr r0, [r0, #8]`: the +8 cameraNode.
+    const RetailCameraNode &getCamera() override { return s.o.camera.node; }
     void updateSpawnCenters() override {
         if (!s.spawnSystem)
             throw std::logic_error("SpawnPoint::UpdateSpawnCenters 0x307101 before GameObjectManager::Setup (step 2).");
@@ -924,7 +927,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
             return m ? &m->lists() : nullptr;
         }, [this]() { return playerTest.get(); },
         [this]() { return boundaryHost.get(); }, [this]() -> RetailLockInstance & { return *lockInstance; },
-        explosion, combat, *visibilityNodesPart});
+        explosion, combat, *visibilityNodesPart, [this]() { return collisionBodiesPart.get(); }});
     // OG-196: the jump-surface branch's owner->+24->SetCurrentJumpShape: a Vehicle's PhysicAttributes
     // are the K45 part's (resolved per call); any other owner is the K23 host's (OG-274, which names it).
     filter = std::make_unique<RetailContactFilter>(

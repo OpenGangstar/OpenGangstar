@@ -16,6 +16,7 @@
 
 #include "retail_character.h"
 #include "retail_game_object_manager.h"
+#include "retail_jump_surface.h"
 #include "retail_level_object.h"
 #include "retail_level_object_kinds.h"
 #include "retail_npc.h"
@@ -23,11 +24,14 @@
 #include "retail_random48.h"
 #include "retail_spawn_point.h"
 #include "retail_vehicle.h"
+#include "retail_visibility.h"
 #include "world_host_ai.h"
 #include "world_host_hud.h"
 #include "world_host_npc.h"
 #include "world_host_player.h"
 #include "world_host_vehicle_attributes.h"
+
+#include "Common/b2BlockAllocator.h"
 
 #include <cmath>
 #include <optional>
@@ -467,4 +471,155 @@ void RetailWorldGs3d::initializeDriver(const std::string &name) {
                                "\" names no RetailVehicle of the GameObjectManager (the original holds the pointer).");
     VehicleDriver callees(*vehicle, gom, o);
     retailVehicleInitializeDriver(callees);
+}
+
+// ------------------------------------------------------------------ CollisionBodyDef (OG-279)
+namespace {
+struct StaticBodyProbe : b2Shape {
+    using b2Shape::Create;
+    using b2Shape::Destroy;
+};
+std::string collisionName(std::int32_t collision) {
+    return "CollisionBodyDef " + std::to_string(collision);
+}
+} // namespace
+
+RetailJumpSurfaceSequence &retailGs3dCreateStaticBodiesID() {
+    static RetailJumpSurfaceSequence id; // .bss 0x4b6a8c, zero-initialised
+    return id;
+}
+
+// GS3DStuff::CreateStaticBodies 0x2ddf79's body branch for every marker, in call order: the owner's
+// getGameData (0x2de372) or new CollisionBodyDef + setGameData (0x2de568), then the bodyDefinitions /
+// polygonDefinitions push_backs (0x2de386 / 0x2de392).
+RetailGs3dCollisionBodies::RetailGs3dCollisionBodies(const RetailVisibilityWorld &city,
+                                                     RetailJumpSurfaceSequence &id, b2World &physics)
+    : world(physics) {
+    if (city.collisionOwners < 0)
+        throw std::logic_error("Negative CollisionBodyDef count.");
+    defs.resize(static_cast<std::size_t>(city.collisionOwners));
+    for (std::size_t m = 0; m < city.staticBodies.size(); ++m) {
+        const auto &marker = city.staticBodies[m];
+        auto &def = at(marker.collision);
+        const auto identity = collisionName(marker.collision) + "/" + std::to_string(m) + "/" + marker.uid;
+        def.fresh.push_back(marker.freshPlacement);
+        if (!marker.mesh || marker.mesh->positions.size() != 4 || marker.mesh->buffers.size() != 1)
+            throw std::runtime_error("GS3DStuff::CreateStaticBodies 0x2ddf79: marker " + identity +
+                                     " is not a single four-vertex mesh buffer (getMeshBuffer(0)->getPosition(0..3)).");
+        if (marker.jump) {
+            if (!def.jumps)
+                def.jumps = std::make_unique<RetailJumpSurfaceCatalog>(id);
+            RetailJumpSurfaceSource source;
+            source.identity = identity;
+            source.ownerIdentity = collisionName(marker.collision);
+            source.uid = marker.uid;
+            source.verticesCm = marker.mesh->positions;
+            source.currentAbsolute = marker.current;
+            source.placementAbsolute = marker.placement;
+            // source.runtimeType: the marker passed CreateStaticBodies' getType test ('daem' / 'daes').
+            if (!def.jumps->append(source))
+                throw std::logic_error("RetailJumpSurfaceCatalog rejected CreateStaticBodies Jump marker " + identity);
+            def.order.push_back(&def.jumps->definition(def.jumps->size() - 1));
+        } else {
+            const auto &indices = marker.mesh->buffers.front().indices;
+            if (indices.size() < 6)
+                throw std::runtime_error("GS3DStuff::CreateStaticBodies 0x2de456..0x2de4c2 reads getIndices()[3..5] "
+                                         "past the index buffer of Plane marker " + identity + ".");
+            RetailStaticPlaneSource source;
+            source.identity = identity;
+            for (std::size_t k = 0; k < 4; ++k)
+                source.verticesCm[k] = marker.mesh->positions[k];
+            source.indices345 = {indices[3], indices[4], indices[5]};
+            source.currentAbsolute = marker.current;
+            source.placementBox = marker.placementBox;
+            def.planes.push_back(retailStaticPlaneDefinition(source));
+            def.order.push_back(def.planes.back().get());
+        }
+    }
+}
+
+RetailGs3dCollisionBodies::~RetailGs3dCollisionBodies() {
+    for (auto &def : defs)
+        for (auto *body : def.bodies)
+            world.DestroyBody(body);
+}
+
+RetailGs3dCollisionBodies::Def &RetailGs3dCollisionBodies::at(std::int32_t collision) {
+    if (collision < 0 || static_cast<std::size_t>(collision) >= defs.size())
+        throw std::out_of_range("GS3DStuff::updateVisibility 0x2dd7e1: " + collisionName(collision) +
+                                " is not one of the city's CollisionBodyDefs.");
+    return defs[static_cast<std::size_t>(collision)];
+}
+const RetailGs3dCollisionBodies::Def &RetailGs3dCollisionBodies::at(std::int32_t collision) const {
+    return const_cast<RetailGs3dCollisionBodies *>(this)->at(collision);
+}
+std::size_t RetailGs3dCollisionBodies::definitions(std::int32_t collision) const {
+    return at(collision).order.size();
+}
+// The transform node of a stale marker composed a stored AbsoluteTransformation that this walk had not
+// updated: it holds the value of that node's last updateAbsolutePosition 0x273141 (the ISceneNode
+// constructor 0x274215 sets flags +0x128 = 0x38 and runs it once, storing the construction-time
+// parent x relative product; the 0x40 bit it then sets makes every later call recompute). The matrix
+// the original read is not reconstructed (VISIBILITY.md "OG-279").
+void RetailGs3dCollisionBodies::requireFresh(const Def &def, std::size_t index) const {
+    if (!def.fresh.at(index))
+        throw std::logic_error("GS3DStuff::CreateStaticBodies 0x2ddf79: " + def.order.at(index)->identity +
+                               " was built from a transform node (FindAMesh) whose ancestor the CreateStaticBodies "
+                               "walk had not updated; the construction-time AbsoluteTransformation it composes "
+                               "(ISceneNode ctor 0x274215 / updateAbsolutePosition 0x273141 dirty flags) is not "
+                               "reconstructed, so its getTransformedBoundingBox / getAbsoluteTransformation "
+                               "values are unknown (strict stop).");
+}
+bool RetailGs3dCollisionBodies::fresh(std::int32_t collision, std::size_t index) const {
+    return at(collision).fresh.at(index);
+}
+const RetailJumpSurfaceDefinition &RetailGs3dCollisionBodies::definition(std::int32_t collision,
+                                                                         std::size_t index) const {
+    const auto &def = at(collision);
+    requireFresh(def, index);
+    return *def.order.at(index);
+}
+const std::vector<b2Body *> &RetailGs3dCollisionBodies::bodies(std::int32_t collision) const {
+    return at(collision).bodies;
+}
+
+// GS3DStuff::updateVisibility 0x2ddd0e..0x2ddd72 (the pass sets the +0xd byte afterwards).
+void RetailGs3dCollisionBodies::create(std::int32_t collision) {
+    auto &def = at(collision);
+    if (!def.bodies.empty())
+        throw std::logic_error("GS3DStuff::updateVisibility 0x2ddd22: " + collisionName(collision) +
+                               " is created while its bodies are live (its +0xd byte was clear).");
+    for (std::size_t i = 0; i < def.order.size(); ++i)
+        requireFresh(def, i);
+    b2BlockAllocator allocator;
+    for (const auto *entry : def.order) {
+        auto *probe = StaticBodyProbe::Create(&entry->polygon, &allocator);
+        if (!probe)
+            throw std::runtime_error("Could not allocate the CreateStaticBodies polygon probe.");
+        b2XForm transform;
+        transform.position = entry->body.position;
+        transform.R.Set(entry->body.angle);
+        b2AABB bounds;
+        probe->ComputeAABB(&bounds, transform);
+        StaticBodyProbe::Destroy(probe, &allocator);
+        if (!world.InRange(bounds))
+            throw std::runtime_error("GS3DStuff::updateVisibility 0x2ddd48 b2Body::CreateShape: " + entry->identity +
+                                     " is outside the world's proxy range.");
+    }
+    for (const auto *entry : def.order) {
+        auto *body = world.CreateBody(&entry->body); // 0x2ddd3c
+        if (!body)
+            throw std::logic_error("b2World::CreateBody 0x3ffd3d returned NULL (locked world) for " + entry->identity +
+                                   "; the original dereferences it in CreateShape.");
+        def.bodies.push_back(body);
+        body->CreateShape(const_cast<b2PolygonDef *>(&entry->polygon)); // 0x2ddd48
+    }
+}
+
+// GS3DStuff::updateVisibility 0x2dda52..0x2ddaf8 (the pass clears the +0xd byte).
+void RetailGs3dCollisionBodies::destroy(std::int32_t collision) {
+    auto &def = at(collision);
+    for (auto *body : def.bodies)
+        world.DestroyBody(body); // 0x2ddada
+    def.bodies.clear();          // bodies->used = 0 (0x2ddaec)
 }
