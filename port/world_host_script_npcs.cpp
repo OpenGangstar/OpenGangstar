@@ -132,12 +132,24 @@ void RetailWorldScriptNpcs::getOutOfVehicle(RetailScriptObject value, bool a, bo
     // OG-276: the original's first statement, `if (+188 == NULL) return;`.
     if (!playerObject->vehicleField())
         return;
-    // Its body (showHighlight(-1), flags240 |= 0x10000, Vehicle::immobilize, SetPhysicInfo, Character::show,
-    // Character::positionInVehicle 0x2f4a79, the exit animation over vt+0xa0, Vehicle::openDoorFromInside) needs
-    // Character::positionInVehicle on the Player, which throws there (K07); nothing is run before it.
-    throw std::logic_error("Character::getOutOfVehicle 0x2f4ead on the Player with a Vehicle: its callee "
-                           "Character::positionInVehicle 0x2f4a79 (and the vehicle exit sequence after it) has no "
-                           "native Player owner.");
+    // OG-368: the original never runs this body on the Player, so there is no Player
+    // RetailCharacterVehicleTransition. The function is non-virtual and address-taken nowhere. Script opcode 39
+    // ActorGetOut compares the actor with GetPlayer() + 4 first (0x33af16..0x33af24) and runs
+    // PlayerTest::stopDriving for the Player (retail_script_vm.cpp case 39 never calls this row with it). The other
+    // bl sites pass NPCs: NPC::Update 0x30099c, CopVehicleController::onEvent 0x341c00, VehicleController::
+    // switchState 0x34272a / 0x3427d6 (its Vehicle +696 driver is used as an NPC*: +428 and AIManager::addAI(NPC*)
+    // at 0x3427e6..0x342800; the K21 driverNpc owner refuses a Player driver) and TaxiSideMission::dropOff
+    // 0x347f60. The Player becomes Vehicle +696 only in PlayerTest::updateCarInteraction case 5 (setDriver
+    // 0x3042c8), after CControlManager::enterCar 0x304282 -> PlayerTest::startDriving -> Vehicle::startDriving has
+    // raised EvVehicleDeactivated 21 (0x311180) for an AI vehicle (+344 0x800), which removes its controller; only
+    // the scripted_vehicle table reaches state 11 (4 --23--> 11, from state 8), and the state-8 addAI sites
+    // (opcode 37 0x33b01c, switchMoveAnimation 0x2f6a50 under `this == +696`) seat an NPC. Nothing is run before
+    // the throw.
+    throw std::logic_error("Character::getOutOfVehicle 0x2f4ead on the Player with a Vehicle has no native owner: "
+                           "the original never calls it with the Player (Script::executeCommand opcode 39 0x33af0c "
+                           "branches to PlayerTest::stopDriving for the Player; its other callers NPC::Update "
+                           "0x30099c, CopVehicleController::onEvent 0x341c00, VehicleController::switchState "
+                           "0x34272a / 0x3427d6 and TaxiSideMission::dropOff 0x347f60 pass NPCs).");
 }
 
 // Character::goToVehicle(Vehicle*, bool left, bool run, bool, bool) 0x2f2ed9 on the Player (OG-276): since OG-362

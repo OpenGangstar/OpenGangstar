@@ -29,8 +29,9 @@
 //                       retailPlayerGoToVehicle below; any other Character throws
 //   getOutOfVehicle     Character::getOutOfVehicle 0x2f4ead: the K17 / K20 owner of an NPC's
 //                       (RetailWorldAiCharacterCallees::getOutOfVehicle); on the Player (OG-276) a NULL +188
-//                       returns (the original's first test), else it throws naming Character::positionInVehicle
-//                       0x2f4a79 (no native Player owner of the exit sequence); any other Character throws
+//                       returns (the original's first test), else it throws: the original never runs the body
+//                       with the Player (OG-368: opcode 39 ActorGetOut sends the Player to PlayerTest::stopDriving
+//                       and the other callers pass NPCs); any other Character throws
 //   setFollowTarget     Character +264 store (opcodes 32 / 33): RetailCharacter::setFollowTarget
 //   setHealth           Character +220 store: RetailCharacter::setHealth
 //   setTarget           vt+0xdc: NPC::SetTarget 0x3009d1 (RetailNpc::setTarget), else Character::SetTarget

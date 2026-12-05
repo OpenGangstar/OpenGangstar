@@ -3906,8 +3906,8 @@
      "native_citations": [
       "retail_npc.h:194 RetailNpc::setTarget",
       "world_host_npc_combat_binding.cpp:541 ?",
-      "world_host_script_npcs.cpp:194 character",
-      "world_host_script_npcs.h:36 ?"
+      "world_host_script_npcs.cpp:206 character",
+      "world_host_script_npcs.h:37 ?"
      ]
     },
     {
@@ -3978,9 +3978,9 @@
       "retail_ai.h:369 RetailAiGlobals::~RetailAiNpcCore",
       "retail_ai.h:522 RetailAiNpcBinding::?",
       "world_host_npc_combat_binding.h:222 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:285 npc",
-      "world_host_script_npcs.cpp:287 RetailWorldScriptGame::levelObject",
-      "world_host_script_npcs.h:53 ?"
+      "world_host_script_npcs.cpp:297 npc",
+      "world_host_script_npcs.cpp:299 RetailWorldScriptGame::levelObject",
+      "world_host_script_npcs.h:54 ?"
      ]
     }
    ],
@@ -7337,8 +7337,8 @@
      "native_citations": [
       "retail_npc.h:194 RetailNpc::setTarget",
       "world_host_npc_combat_binding.cpp:541 ?",
-      "world_host_script_npcs.cpp:194 character",
-      "world_host_script_npcs.h:36 ?"
+      "world_host_script_npcs.cpp:206 character",
+      "world_host_script_npcs.h:37 ?"
      ]
     }
    ],
@@ -7509,7 +7509,7 @@
       "retail_npc.h:362 LoadedWords::?",
       "retail_npc.h:430 RetailNpcCombatContext::retailNpcEquipWeapon",
       "world_host_npc_combat_binding.h:4 ?",
-      "world_host_script_npcs.h:45 ?"
+      "world_host_script_npcs.h:46 ?"
      ]
     },
     {
@@ -15315,8 +15315,8 @@
       "retail_npc.h:362 LoadedWords::?",
       "retail_npc.h:430 RetailNpcCombatContext::retailNpcEquipWeapon",
       "world_host_npc_combat_binding.h:4 ?",
-      "world_host_script_npcs.cpp:239 npcAi",
-      "world_host_script_npcs.h:45 ?"
+      "world_host_script_npcs.cpp:251 npcAi",
+      "world_host_script_npcs.h:46 ?"
      ]
     },
     {
@@ -19983,8 +19983,8 @@
       "world_host_npc_combat.cpp:214 npc",
       "world_host_npc_combat.h:44 ?",
       "world_host_npc_combat_binding.h:219 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:293 npcAi",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:305 npcAi",
+      "world_host_script_npcs.h:57 ?",
       "world_host_side_mission.h:63 ?"
      ]
     }
@@ -20051,8 +20051,8 @@
       "vulkan.cpp:4577 cityPlaybackCarEntry",
       "world_host_npc_combat.cpp:220 vehicle",
       "world_host_npc_combat.h:45 ?",
-      "world_host_script_npcs.cpp:298 vehicleAi",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:310 vehicleAi",
+      "world_host_script_npcs.h:57 ?",
       "world_host_spawn.h:153 RetailWorldSpawnHost::addVehicleAI"
      ]
     }
@@ -22318,8 +22318,8 @@
       "retail_ai.h:523 RetailAiNpcBinding::?",
       "retail_object_views.h:12 ?",
       "world_host_npc_combat_binding.h:221 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:57 ?",
       "world_host_side_mission.h:63 ?"
      ]
     },
@@ -22397,8 +22397,8 @@
       "world_host_npc_combat.h:44 ?",
       "world_host_npc_combat_binding.cpp:622 addAi",
       "world_host_npc_combat_binding.h:219 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:293 npcAi",
-      "world_host_script_npcs.h:56 ?"
+      "world_host_script_npcs.cpp:305 npcAi",
+      "world_host_script_npcs.h:57 ?"
      ]
     },
     {
@@ -22472,9 +22472,9 @@
       "retail_ai.h:369 RetailAiGlobals::~RetailAiNpcCore",
       "retail_ai.h:522 RetailAiNpcBinding::?",
       "world_host_npc_combat_binding.h:222 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:285 npc",
-      "world_host_script_npcs.cpp:287 RetailWorldScriptGame::levelObject",
-      "world_host_script_npcs.h:53 ?"
+      "world_host_script_npcs.cpp:297 npc",
+      "world_host_script_npcs.cpp:299 RetailWorldScriptGame::levelObject",
+      "world_host_script_npcs.h:54 ?"
      ]
     }
    ],
@@ -24127,7 +24127,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_script_npcs.cpp:149",
+     "at": "world_host_script_npcs.cpp:161",
      "cls": "PlayerVehicleApproach",
      "kind": "real"
     }
@@ -24166,7 +24166,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_script_npcs.cpp:150",
+     "at": "world_host_script_npcs.cpp:162",
      "cls": "PlayerVehicleApproach",
      "kind": "real"
     }
@@ -24205,7 +24205,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_script_npcs.cpp:154",
+     "at": "world_host_script_npcs.cpp:166",
      "cls": "PlayerVehicleApproach",
      "kind": "real"
     }
@@ -24244,7 +24244,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_script_npcs.cpp:155",
+     "at": "world_host_script_npcs.cpp:167",
      "cls": "PlayerVehicleApproach",
      "kind": "real"
     }
@@ -24283,7 +24283,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_script_npcs.cpp:156",
+     "at": "world_host_script_npcs.cpp:168",
      "cls": "PlayerVehicleApproach",
      "kind": "real"
     }
@@ -27361,7 +27361,7 @@
       "world_host_hud.h:26 ?",
       "world_host_hud.h:62 ?",
       "world_host_hud.h:219 RetailWorldHud::walking",
-      "world_host_player_context.cpp:393 RetailWorldPlayerHud::walking"
+      "world_host_player_context.cpp:396 RetailWorldPlayerHud::walking"
      ]
     }
    ],
@@ -55799,7 +55799,7 @@
       "world_host_hud.h:14 ?",
       "world_host_hud.h:229 RetailWorldHud::switchWeapon",
       "world_host_mission_flow.h:33 ?",
-      "world_host_player_context.cpp:392 RetailWorldPlayerHud::switchWeapon",
+      "world_host_player_context.cpp:395 RetailWorldPlayerHud::switchWeapon",
       "world_host_script_ui.cpp:106 switchWeapon",
       "world_host_script_ui.h:33 ?"
      ]
@@ -57561,9 +57561,9 @@
       "retail_ai.h:369 RetailAiGlobals::~RetailAiNpcCore",
       "retail_ai.h:522 RetailAiNpcBinding::?",
       "world_host_npc_combat_binding.h:222 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:285 npc",
-      "world_host_script_npcs.cpp:287 RetailWorldScriptGame::levelObject",
-      "world_host_script_npcs.h:53 ?"
+      "world_host_script_npcs.cpp:297 npc",
+      "world_host_script_npcs.cpp:299 RetailWorldScriptGame::levelObject",
+      "world_host_script_npcs.h:54 ?"
      ]
     }
    ],
@@ -57753,8 +57753,8 @@
       "retail_ai.h:523 RetailAiNpcBinding::?",
       "retail_object_views.h:12 ?",
       "world_host_npc_combat_binding.h:221 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:57 ?",
       "world_host_side_mission_world.cpp:267 npc"
      ]
     },
@@ -60208,8 +60208,8 @@
      "native_citations": [
       "retail_npc.h:194 RetailNpc::setTarget",
       "world_host_npc_combat_binding.cpp:541 ?",
-      "world_host_script_npcs.cpp:194 character",
-      "world_host_script_npcs.h:36 ?"
+      "world_host_script_npcs.cpp:206 character",
+      "world_host_script_npcs.h:37 ?"
      ]
     },
     {
@@ -62559,7 +62559,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:508",
+     "at": "world_host_player_context.cpp:511",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -62640,7 +62640,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:511",
+     "at": "world_host_player_context.cpp:514",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -62726,7 +62726,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:512",
+     "at": "world_host_player_context.cpp:515",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -62810,7 +62810,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_player_context.cpp:513",
+     "at": "world_host_player_context.cpp:516",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -62894,7 +62894,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:514",
+     "at": "world_host_player_context.cpp:517",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -62975,7 +62975,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:515",
+     "at": "world_host_player_context.cpp:518",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63056,7 +63056,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:516",
+     "at": "world_host_player_context.cpp:519",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63136,7 +63136,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:517",
+     "at": "world_host_player_context.cpp:520",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63198,7 +63198,7 @@
       "world_host_hud.h:14 ?",
       "world_host_hud.h:229 RetailWorldHud::switchWeapon",
       "world_host_mission_flow.h:33 ?",
-      "world_host_player_context.cpp:392 RetailWorldPlayerHud::switchWeapon",
+      "world_host_player_context.cpp:395 RetailWorldPlayerHud::switchWeapon",
       "world_host_script_ui.cpp:106 switchWeapon",
       "world_host_script_ui.h:33 ?"
      ]
@@ -63220,7 +63220,7 @@
      "kind": "throw"
     },
     {
-     "at": "world_host_player_context.cpp:471",
+     "at": "world_host_player_context.cpp:474",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -63303,7 +63303,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:518",
+     "at": "world_host_player_context.cpp:521",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63414,7 +63414,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_player_context.cpp:519",
+     "at": "world_host_player_context.cpp:522",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63493,7 +63493,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:520",
+     "at": "world_host_player_context.cpp:523",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63576,7 +63576,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:521",
+     "at": "world_host_player_context.cpp:524",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63681,7 +63681,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:522",
+     "at": "world_host_player_context.cpp:525",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63746,7 +63746,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:474",
+     "at": "world_host_player_context.cpp:477",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63832,7 +63832,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:475",
+     "at": "world_host_player_context.cpp:478",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -63916,7 +63916,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:477",
+     "at": "world_host_player_context.cpp:480",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -63995,7 +63995,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:466",
+     "at": "world_host_player_context.cpp:469",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -64076,7 +64076,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:535",
+     "at": "world_host_player_context.cpp:538",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -64153,7 +64153,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:536",
+     "at": "world_host_player_context.cpp:539",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -64235,7 +64235,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_player_context.cpp:523",
+     "at": "world_host_player_context.cpp:526",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -64312,7 +64312,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:537",
+     "at": "world_host_player_context.cpp:540",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -64390,7 +64390,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:538",
+     "at": "world_host_player_context.cpp:541",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -64468,7 +64468,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:539",
+     "at": "world_host_player_context.cpp:542",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -64549,7 +64549,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:527",
+     "at": "world_host_player_context.cpp:530",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -64644,7 +64644,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:479",
+     "at": "world_host_player_context.cpp:482",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -64725,7 +64725,7 @@
      "kind": "throw"
     },
     {
-     "at": "world_host_player_context.cpp:482",
+     "at": "world_host_player_context.cpp:485",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -64815,7 +64815,7 @@
      "kind": "throw"
     },
     {
-     "at": "world_host_player_context.cpp:483",
+     "at": "world_host_player_context.cpp:486",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -64925,7 +64925,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:540",
+     "at": "world_host_player_context.cpp:543",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -65019,7 +65019,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:486",
+     "at": "world_host_player_context.cpp:489",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -65100,7 +65100,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:487",
+     "at": "world_host_player_context.cpp:490",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -65181,7 +65181,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:541",
+     "at": "world_host_player_context.cpp:544",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -65260,7 +65260,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:542",
+     "at": "world_host_player_context.cpp:545",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -65354,7 +65354,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:543",
+     "at": "world_host_player_context.cpp:546",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -65470,7 +65470,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:544",
+     "at": "world_host_player_context.cpp:547",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -65550,7 +65550,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:545",
+     "at": "world_host_player_context.cpp:548",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -65628,7 +65628,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:546",
+     "at": "world_host_player_context.cpp:549",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -65707,7 +65707,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_player_context.cpp:528",
+     "at": "world_host_player_context.cpp:531",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -65801,7 +65801,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_player_context.cpp:547",
+     "at": "world_host_player_context.cpp:550",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -65861,7 +65861,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_player_context.cpp:529",
+     "at": "world_host_player_context.cpp:532",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -65947,7 +65947,7 @@
      "kind": "throw"
     },
     {
-     "at": "world_host_player_context.cpp:490",
+     "at": "world_host_player_context.cpp:493",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66024,7 +66024,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:491",
+     "at": "world_host_player_context.cpp:494",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66102,7 +66102,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:492",
+     "at": "world_host_player_context.cpp:495",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66181,7 +66181,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:493",
+     "at": "world_host_player_context.cpp:496",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66257,7 +66257,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:494",
+     "at": "world_host_player_context.cpp:497",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66334,7 +66334,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:497",
+     "at": "world_host_player_context.cpp:500",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66433,7 +66433,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:498",
+     "at": "world_host_player_context.cpp:501",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66514,7 +66514,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:501",
+     "at": "world_host_player_context.cpp:504",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66593,7 +66593,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:502",
+     "at": "world_host_player_context.cpp:505",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66673,7 +66673,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:505",
+     "at": "world_host_player_context.cpp:508",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66754,7 +66754,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:506",
+     "at": "world_host_player_context.cpp:509",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -66835,7 +66835,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:448",
+     "at": "world_host_player_context.cpp:451",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -66920,7 +66920,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:478",
+     "at": "world_host_player_context.cpp:481",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -67006,7 +67006,7 @@
      ]
     },
     {
-     "at": "world_host_player_context.cpp:548",
+     "at": "world_host_player_context.cpp:551",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -67080,7 +67080,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:549",
+     "at": "world_host_player_context.cpp:552",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -67139,7 +67139,7 @@
       "world_host_hud.h:26 ?",
       "world_host_hud.h:62 ?",
       "world_host_hud.h:219 RetailWorldHud::walking",
-      "world_host_player_context.cpp:393 RetailWorldPlayerHud::walking"
+      "world_host_player_context.cpp:396 RetailWorldPlayerHud::walking"
      ]
     }
    ],
@@ -67162,7 +67162,7 @@
      "kind": "throw"
     },
     {
-     "at": "world_host_player_context.cpp:472",
+     "at": "world_host_player_context.cpp:475",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -67240,7 +67240,7 @@
      "kind": "real"
     },
     {
-     "at": "world_host_player_context.cpp:550",
+     "at": "world_host_player_context.cpp:553",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -67318,7 +67318,7 @@
      ]
     },
     {
-     "at": "world_host_player_context.cpp:551",
+     "at": "world_host_player_context.cpp:554",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -67399,7 +67399,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_player_context.cpp:552",
+     "at": "world_host_player_context.cpp:555",
      "cls": "RetailWorldPlayerHost",
      "kind": "throw"
     }
@@ -67484,7 +67484,7 @@
      ]
     },
     {
-     "at": "world_host_player_context.cpp:530",
+     "at": "world_host_player_context.cpp:533",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -68422,7 +68422,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:405",
+     "at": "world_host_player_context.cpp:408",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -68467,7 +68467,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:434",
+     "at": "world_host_player_context.cpp:437",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -68535,7 +68535,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:435",
+     "at": "world_host_player_context.cpp:438",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -68592,7 +68592,7 @@
       "retail_hud.h:703 Frame::isNearShop",
       "vulkan.cpp:6066 hudIsNearShop",
       "world_host_hud.h:222 RetailWorldHud::isNearShop",
-      "world_host_player_context.cpp:389 RetailWorldPlayerHud::isNearShop"
+      "world_host_player_context.cpp:392 RetailWorldPlayerHud::isNearShop"
      ]
     }
    ],
@@ -68602,7 +68602,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:468",
+     "at": "world_host_player_context.cpp:471",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -68652,7 +68652,7 @@
      "native_citations": [
       "retail_hud.h:703 Frame::isNearShop",
       "world_host_hud.h:223 RetailWorldHud::nearShop",
-      "world_host_player_context.cpp:390 RetailWorldPlayerHud::nearShop"
+      "world_host_player_context.cpp:393 RetailWorldPlayerHud::nearShop"
      ]
     }
    ],
@@ -68662,7 +68662,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:469",
+     "at": "world_host_player_context.cpp:472",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -68712,7 +68712,7 @@
      "native_citations": [
       "retail_hud.h:703 Frame::isNearShop",
       "world_host_hud.h:224 RetailWorldHud::notNearShop",
-      "world_host_player_context.cpp:391 RetailWorldPlayerHud::notNearShop"
+      "world_host_player_context.cpp:394 RetailWorldPlayerHud::notNearShop"
      ]
     }
    ],
@@ -68722,7 +68722,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:470",
+     "at": "world_host_player_context.cpp:473",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -68781,7 +68781,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:436",
+     "at": "world_host_player_context.cpp:439",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -68849,7 +68849,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:437",
+     "at": "world_host_player_context.cpp:440",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -68921,7 +68921,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:438",
+     "at": "world_host_player_context.cpp:441",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69012,7 +69012,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:439",
+     "at": "world_host_player_context.cpp:442",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69059,7 +69059,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:442",
+     "at": "world_host_player_context.cpp:445",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69123,7 +69123,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:443",
+     "at": "world_host_player_context.cpp:446",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69194,7 +69194,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:444",
+     "at": "world_host_player_context.cpp:447",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69364,7 +69364,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:406",
+     "at": "world_host_player_context.cpp:409",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -69422,7 +69422,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:445",
+     "at": "world_host_player_context.cpp:448",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69470,7 +69470,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:448",
+     "at": "world_host_player_context.cpp:451",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69527,7 +69527,7 @@
       "world_host_hud.h:26 ?",
       "world_host_hud.h:62 ?",
       "world_host_hud.h:219 RetailWorldHud::walking",
-      "world_host_player_context.cpp:393 RetailWorldPlayerHud::walking"
+      "world_host_player_context.cpp:396 RetailWorldPlayerHud::walking"
      ]
     },
     {
@@ -69573,7 +69573,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:478",
+     "at": "world_host_player_context.cpp:481",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -69620,7 +69620,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:472",
+     "at": "world_host_player_context.cpp:475",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -69667,7 +69667,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:530",
+     "at": "world_host_player_context.cpp:533",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69720,7 +69720,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:449",
+     "at": "world_host_player_context.cpp:452",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69771,7 +69771,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:452",
+     "at": "world_host_player_context.cpp:455",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69835,7 +69835,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:455",
+     "at": "world_host_player_context.cpp:458",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69901,7 +69901,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:456",
+     "at": "world_host_player_context.cpp:459",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -69951,7 +69951,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:457",
+     "at": "world_host_player_context.cpp:460",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -70006,7 +70006,7 @@
       "world_host_achievements.h:16 ?",
       "world_host_achievements.h:19 ?",
       "world_host_achievements.h:76 RetailWorldAchievements::recordDamage",
-      "world_host_player_context.cpp:431 RetailWorldPlayerHost::recordDamage"
+      "world_host_player_context.cpp:434 RetailWorldPlayerHost::recordDamage"
      ]
     }
    ],
@@ -70016,7 +70016,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:432",
+     "at": "world_host_player_context.cpp:435",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70080,7 +70080,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:461",
+     "at": "world_host_player_context.cpp:464",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -70156,7 +70156,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:462",
+     "at": "world_host_player_context.cpp:465",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -70243,7 +70243,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:407",
+     "at": "world_host_player_context.cpp:410",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70307,7 +70307,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:410",
+     "at": "world_host_player_context.cpp:413",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70373,7 +70373,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:411",
+     "at": "world_host_player_context.cpp:414",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70438,7 +70438,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:412",
+     "at": "world_host_player_context.cpp:415",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70511,7 +70511,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:413",
+     "at": "world_host_player_context.cpp:416",
      "cls": "RetailWorldPlayerHost",
      "kind": "mixed",
      "forwards_to": [
@@ -70535,7 +70535,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "CColladaDatabase::constructScene(NULL, DefaultFactory) (switchContext of a context ",
-   "strict_at": "world_host_player_context.cpp:413",
+   "strict_at": "world_host_player_context.cpp:416",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -70591,7 +70591,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:416",
+     "at": "world_host_player_context.cpp:419",
      "cls": "RetailWorldPlayerHost",
      "kind": "mixed",
      "forwards_to": [
@@ -70617,7 +70617,7 @@
     "0x2f23fd"
    ],
    "strict_message": "Character::bindAnimation ran twice on one context scene (switchContext binds a new ",
-   "strict_at": "world_host_player_context.cpp:416 (address from the declaration comment)",
+   "strict_at": "world_host_player_context.cpp:419 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -70662,7 +70662,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:419",
+     "at": "world_host_player_context.cpp:422",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70738,7 +70738,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:422",
+     "at": "world_host_player_context.cpp:425",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70803,7 +70803,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:425",
+     "at": "world_host_player_context.cpp:428",
      "cls": "RetailWorldPlayerHost",
      "kind": "mixed",
      "forwards_to": [
@@ -70829,7 +70829,7 @@
     "0x2dc175"
    ],
    "strict_message": "Box2DUserInfo rebind: PlayerTest collisionBody (+0xb8) is NULL (original NULL ",
-   "strict_at": "world_host_player_context.cpp:425",
+   "strict_at": "world_host_player_context.cpp:428",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -70874,7 +70874,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:426",
+     "at": "world_host_player_context.cpp:429",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70928,7 +70928,7 @@
       "retail_hud.h:718 Frame::showCash",
       "world_host_hud.h:233 RetailWorldHud::showCash",
       "world_host_player.h:268 RetailWorldPlayerContext::hudShowCash",
-      "world_host_player_context.cpp:395 RetailWorldPlayerHud::showCash"
+      "world_host_player_context.cpp:398 RetailWorldPlayerHud::showCash"
      ]
     }
    ],
@@ -70938,7 +70938,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:427",
+     "at": "world_host_player_context.cpp:430",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -70985,7 +70985,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:428",
+     "at": "world_host_player_context.cpp:431",
      "cls": "RetailWorldPlayerHost",
      "kind": "mixed",
      "forwards_to": [
@@ -71011,7 +71011,7 @@
     "0x301bf2"
    ],
    "strict_message": "PlayerTest::switchContext sky block: GS3DStuff::getSkyBox() is NULL before load step ",
-   "strict_at": "world_host_player_context.cpp:428",
+   "strict_at": "world_host_player_context.cpp:431",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -71053,7 +71053,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:429",
+     "at": "world_host_player_context.cpp:432",
      "cls": "RetailWorldPlayerHost",
      "kind": "mixed",
      "forwards_to": [
@@ -71081,7 +71081,7 @@
     "0x328b8a"
    ],
    "strict_message": "Map::setMap(",
-   "strict_at": "world_host_player_context.cpp:429",
+   "strict_at": "world_host_player_context.cpp:432",
    "consolidation_target": null,
    "session_reachable": true
   },
@@ -71123,7 +71123,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:430",
+     "at": "world_host_player_context.cpp:433",
      "cls": "RetailWorldPlayerHost",
      "kind": "real"
     }
@@ -71191,7 +71191,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:465",
+     "at": "world_host_player_context.cpp:468",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -71257,7 +71257,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:466",
+     "at": "world_host_player_context.cpp:469",
      "cls": "RetailWorldPlayerHost",
      "kind": "real",
      "forwards_to": [
@@ -81306,8 +81306,8 @@
       "retail_character_vehicle.h:122 RetailCharacterVehicleTransition::~RetailCharacterVehicleApproach",
       "retail_character_vehicle.h:200 RetailCharacterVehicleApproach::retailCharacterGoToVehicle",
       "retail_player_object.h:320 RetailPlayerObject::vehicleField",
-      "world_host_script_npcs.cpp:114 std::logic_error",
-      "world_host_script_npcs.cpp:119 retailPlayerGoToVehicle"
+      "world_host_player_context.cpp:367 transition",
+      "world_host_script_npcs.cpp:114 std::logic_error"
      ]
     }
    ],
@@ -81536,8 +81536,8 @@
      "native_citations": [
       "retail_npc.cpp:346 playerClearTargetRaw",
       "retail_vehicle.cpp:1482 setRaw",
-      "world_host_script_npcs.cpp:194 character",
-      "world_host_script_npcs.h:37 ?"
+      "world_host_script_npcs.cpp:206 character",
+      "world_host_script_npcs.h:38 ?"
      ]
     }
    ],
@@ -81942,8 +81942,8 @@
      "source": "trailing",
      "native_citations": [
       "retail_npc.h:214 RetailNpc::setWeapon",
-      "world_host_script_npcs.cpp:235 npc",
-      "world_host_script_npcs.h:44 ?"
+      "world_host_script_npcs.cpp:247 npc",
+      "world_host_script_npcs.h:45 ?"
      ]
     }
    ],
@@ -82007,8 +82007,8 @@
       "retail_npc.h:362 LoadedWords::?",
       "retail_npc.h:430 RetailNpcCombatContext::retailNpcEquipWeapon",
       "world_host_npc_combat_binding.h:4 ?",
-      "world_host_script_npcs.cpp:239 npcAi",
-      "world_host_script_npcs.h:45 ?"
+      "world_host_script_npcs.cpp:251 npcAi",
+      "world_host_script_npcs.h:46 ?"
      ]
     }
    ],
@@ -82070,9 +82070,9 @@
      "source": "trailing",
      "native_citations": [
       "retail_npc.h:209 RetailNpc::setPathToFollow",
-      "world_host_script_npcs.cpp:243 npc",
-      "world_host_script_npcs.cpp:247 RetailWorldScriptGame::levelObject",
-      "world_host_script_npcs.h:47 ?"
+      "world_host_script_npcs.cpp:255 npc",
+      "world_host_script_npcs.cpp:259 RetailWorldScriptGame::levelObject",
+      "world_host_script_npcs.h:48 ?"
      ]
     }
    ],
@@ -82135,9 +82135,9 @@
      "native_citations": [
       "retail_npc.cpp:70 RetailNpc::contactState",
       "retail_npc.h:257 RetailNpc::contactState",
-      "world_host_script_npcs.cpp:260 npc",
-      "world_host_script_npcs.cpp:262 npc",
-      "world_host_script_npcs.h:49 ?"
+      "world_host_script_npcs.cpp:272 npc",
+      "world_host_script_npcs.cpp:274 npc",
+      "world_host_script_npcs.h:50 ?"
      ]
     }
    ],
@@ -82198,8 +82198,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "world_host_script_npcs.cpp:277 npc",
-      "world_host_script_npcs.h:51 ?"
+      "world_host_script_npcs.cpp:289 npc",
+      "world_host_script_npcs.h:52 ?"
      ]
     }
    ],
@@ -82261,8 +82261,8 @@
      "source": "trailing",
      "native_citations": [
       "retail_npc.h:210 RetailNpc::loopPathToFollow",
-      "world_host_script_npcs.cpp:281 npc",
-      "world_host_script_npcs.h:52 ?"
+      "world_host_script_npcs.cpp:293 npc",
+      "world_host_script_npcs.h:53 ?"
      ]
     }
    ],
@@ -82393,9 +82393,9 @@
       "retail_ai.h:369 RetailAiGlobals::~RetailAiNpcCore",
       "retail_ai.h:522 RetailAiNpcBinding::?",
       "world_host_npc_combat_binding.h:222 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:285 npc",
-      "world_host_script_npcs.cpp:287 RetailWorldScriptGame::levelObject",
-      "world_host_script_npcs.h:53 ?"
+      "world_host_script_npcs.cpp:297 npc",
+      "world_host_script_npcs.cpp:299 RetailWorldScriptGame::levelObject",
+      "world_host_script_npcs.h:54 ?"
      ]
     }
    ],
@@ -85119,8 +85119,8 @@
       "world_host_npc_combat.h:44 ?",
       "world_host_npc_combat_binding.cpp:622 addAi",
       "world_host_npc_combat_binding.h:219 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:293 npcAi",
-      "world_host_script_npcs.h:56 ?"
+      "world_host_script_npcs.cpp:305 npcAi",
+      "world_host_script_npcs.h:57 ?"
      ]
     }
    ],
@@ -85185,8 +85185,8 @@
       "vulkan.cpp:4577 cityPlaybackCarEntry",
       "world_host_npc_combat.cpp:220 vehicle",
       "world_host_npc_combat.h:45 ?",
-      "world_host_script_npcs.cpp:298 vehicleAi",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:310 vehicleAi",
+      "world_host_script_npcs.h:57 ?",
       "world_host_spawn.h:153 RetailWorldSpawnHost::addVehicleAI"
      ]
     }
@@ -85253,8 +85253,8 @@
       "retail_ai.h:523 RetailAiNpcBinding::?",
       "retail_object_views.h:12 ?",
       "world_host_npc_combat_binding.h:221 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:57 ?",
       "world_host_side_mission.h:63 ?"
      ]
     }
@@ -85319,8 +85319,8 @@
       "retail_ai.h:347 RetailAiManager::removeAI",
       "retail_vehicle.cpp:661 RetailVehicle::clean",
       "retail_vehicle.h:467 RetailVehicle::clean",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:57 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:58 ?",
       "world_host_vehicle_physics.cpp:60 manager",
       "world_host_vehicle_physics.h:89 RetailWorldVehiclePhysics::clean"
      ]
@@ -96106,8 +96106,8 @@
       "retail_ai.h:523 RetailAiNpcBinding::?",
       "retail_object_views.h:12 ?",
       "world_host_npc_combat_binding.h:221 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:57 ?",
       "world_host_side_mission.h:63 ?"
      ]
     }
@@ -96167,8 +96167,8 @@
       "world_host_npc_combat.h:44 ?",
       "world_host_npc_combat_binding.cpp:622 addAi",
       "world_host_npc_combat_binding.h:219 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:293 npcAi",
-      "world_host_script_npcs.h:56 ?"
+      "world_host_script_npcs.cpp:305 npcAi",
+      "world_host_script_npcs.h:57 ?"
      ]
     }
    ],
@@ -98474,8 +98474,8 @@
       "vulkan.cpp:4577 cityPlaybackCarEntry",
       "world_host_npc_combat.cpp:220 vehicle",
       "world_host_npc_combat.h:45 ?",
-      "world_host_script_npcs.cpp:298 vehicleAi",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:310 vehicleAi",
+      "world_host_script_npcs.h:57 ?",
       "world_host_spawn.h:153 RetailWorldSpawnHost::addVehicleAI"
      ]
     }
@@ -98693,8 +98693,8 @@
       "world_host_npc_combat.h:44 ?",
       "world_host_npc_combat_binding.cpp:622 addAi",
       "world_host_npc_combat_binding.h:219 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:293 npcAi",
-      "world_host_script_npcs.h:56 ?"
+      "world_host_script_npcs.cpp:305 npcAi",
+      "world_host_script_npcs.h:57 ?"
      ]
     }
    ],
@@ -106553,7 +106553,7 @@
       "world_host_achievements.h:16 ?",
       "world_host_achievements.h:19 ?",
       "world_host_achievements.h:76 RetailWorldAchievements::recordDamage",
-      "world_host_player_context.cpp:431 RetailWorldPlayerHost::recordDamage"
+      "world_host_player_context.cpp:434 RetailWorldPlayerHost::recordDamage"
      ]
     }
    ],
@@ -108571,7 +108571,7 @@
       "world_host_hud.h:26 ?",
       "world_host_hud.h:62 ?",
       "world_host_hud.h:219 RetailWorldHud::walking",
-      "world_host_player_context.cpp:393 RetailWorldPlayerHud::walking"
+      "world_host_player_context.cpp:396 RetailWorldPlayerHud::walking"
      ]
     }
    ],
@@ -108985,8 +108985,8 @@
      "native_citations": [
       "retail_ai.h:347 RetailAiManager::removeAI",
       "retail_vehicle.cpp:661 RetailVehicle::clean",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:57 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:58 ?",
       "world_host_vehicle_physics.cpp:60 manager"
      ]
     }
@@ -115943,7 +115943,7 @@
       "world_host_hud.h:14 ?",
       "world_host_hud.h:229 RetailWorldHud::switchWeapon",
       "world_host_mission_flow.h:33 ?",
-      "world_host_player_context.cpp:392 RetailWorldPlayerHud::switchWeapon",
+      "world_host_player_context.cpp:395 RetailWorldPlayerHud::switchWeapon",
       "world_host_script_ui.cpp:106 switchWeapon",
       "world_host_script_ui.h:33 ?"
      ]
@@ -121708,7 +121708,7 @@
       "world_host_hud.h:26 ?",
       "world_host_hud.h:62 ?",
       "world_host_hud.h:219 RetailWorldHud::walking",
-      "world_host_player_context.cpp:393 RetailWorldPlayerHud::walking"
+      "world_host_player_context.cpp:396 RetailWorldPlayerHud::walking"
      ]
     }
    ],
@@ -124631,7 +124631,7 @@
       "retail_hud.h:703 Frame::isNearShop",
       "vulkan.cpp:6066 hudIsNearShop",
       "world_host_hud.h:222 RetailWorldHud::isNearShop",
-      "world_host_player_context.cpp:389 RetailWorldPlayerHud::isNearShop"
+      "world_host_player_context.cpp:392 RetailWorldPlayerHud::isNearShop"
      ]
     }
    ],
@@ -126101,8 +126101,8 @@
       "retail_ai.h:523 RetailAiNpcBinding::?",
       "retail_object_views.h:12 ?",
       "world_host_npc_combat_binding.h:221 RetailWorldNpcCombatBindingOwners::?",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:57 ?",
       "world_host_side_mission_world.cpp:267 npc"
      ]
     },
@@ -126178,9 +126178,9 @@
      "source": "trailing",
      "native_citations": [
       "retail_npc.h:209 RetailNpc::setPathToFollow",
-      "world_host_script_npcs.cpp:243 npc",
-      "world_host_script_npcs.cpp:247 RetailWorldScriptGame::levelObject",
-      "world_host_script_npcs.h:47 ?"
+      "world_host_script_npcs.cpp:255 npc",
+      "world_host_script_npcs.cpp:259 RetailWorldScriptGame::levelObject",
+      "world_host_script_npcs.h:48 ?"
      ]
     }
    ],
@@ -126587,8 +126587,8 @@
      "native_citations": [
       "retail_npc.h:194 RetailNpc::setTarget",
       "world_host_npc_combat_binding.cpp:541 ?",
-      "world_host_script_npcs.cpp:194 character",
-      "world_host_script_npcs.h:36 ?"
+      "world_host_script_npcs.cpp:206 character",
+      "world_host_script_npcs.h:37 ?"
      ]
     }
    ],
@@ -126741,8 +126741,8 @@
      "native_citations": [
       "retail_npc.cpp:346 playerClearTargetRaw",
       "retail_vehicle.cpp:1482 setRaw",
-      "world_host_script_npcs.cpp:194 character",
-      "world_host_script_npcs.h:37 ?"
+      "world_host_script_npcs.cpp:206 character",
+      "world_host_script_npcs.h:38 ?"
      ]
     }
    ],
@@ -129311,7 +129311,7 @@
       "world_host_hud.h:14 ?",
       "world_host_hud.h:229 RetailWorldHud::switchWeapon",
       "world_host_mission_flow.h:33 ?",
-      "world_host_player_context.cpp:392 RetailWorldPlayerHud::switchWeapon",
+      "world_host_player_context.cpp:395 RetailWorldPlayerHud::switchWeapon",
       "world_host_script_ui.cpp:106 switchWeapon",
       "world_host_script_ui.h:33 ?"
      ]
@@ -135153,7 +135153,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:389",
+     "at": "world_host_player_context.cpp:392",
      "cls": "RetailWorldPlayerHud",
      "kind": "real"
     }
@@ -135206,7 +135206,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:390",
+     "at": "world_host_player_context.cpp:393",
      "cls": "RetailWorldPlayerHud",
      "kind": "real"
     }
@@ -135259,7 +135259,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:391",
+     "at": "world_host_player_context.cpp:394",
      "cls": "RetailWorldPlayerHud",
      "kind": "real"
     }
@@ -135315,7 +135315,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:392",
+     "at": "world_host_player_context.cpp:395",
      "cls": "RetailWorldPlayerHud",
      "kind": "real"
     }
@@ -135372,7 +135372,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:393",
+     "at": "world_host_player_context.cpp:396",
      "cls": "RetailWorldPlayerHud",
      "kind": "real"
     }
@@ -135457,7 +135457,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:394",
+     "at": "world_host_player_context.cpp:397",
      "cls": "RetailWorldPlayerHud",
      "kind": "real"
     }
@@ -135531,7 +135531,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:395",
+     "at": "world_host_player_context.cpp:398",
      "cls": "RetailWorldPlayerHud",
      "kind": "real"
     }
@@ -135583,7 +135583,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "world_host_player_context.cpp:396",
+     "at": "world_host_player_context.cpp:399",
      "cls": "RetailWorldPlayerHud",
      "kind": "real"
     }
@@ -139733,8 +139733,8 @@
       "vulkan.cpp:4577 cityPlaybackCarEntry",
       "world_host_npc_combat.cpp:220 vehicle",
       "world_host_npc_combat.h:45 ?",
-      "world_host_script_npcs.cpp:298 vehicleAi",
-      "world_host_script_npcs.h:56 ?",
+      "world_host_script_npcs.cpp:310 vehicleAi",
+      "world_host_script_npcs.h:57 ?",
       "world_host_spawn.h:153 RetailWorldSpawnHost::addVehicleAI"
      ]
     }
@@ -139789,8 +139789,8 @@
       "retail_ai.h:347 RetailAiManager::removeAI",
       "retail_vehicle.cpp:661 RetailVehicle::clean",
       "retail_vehicle.h:467 RetailVehicle::clean",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:57 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:58 ?",
       "world_host_vehicle_physics.cpp:60 manager",
       "world_host_vehicle_physics.h:89 RetailWorldVehiclePhysics::clean"
      ]
@@ -142929,10 +142929,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptNpcsOwners::aiManager@93",
+   "id": "RetailScriptNpcsOwners::aiManager@94",
    "interface": "RetailScriptNpcsOwners",
    "method": "aiManager",
-   "header": "world_host_script_npcs.h:93",
+   "header": "world_host_script_npcs.h:94",
    "signature": "RetailAiManager & aiManager()",
    "role": "host",
    "open": false,
@@ -142988,10 +142988,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptNpcsOwners::npcAi@96",
+   "id": "RetailScriptNpcsOwners::npcAi@97",
    "interface": "RetailScriptNpcsOwners",
    "method": "npcAi",
-   "header": "world_host_script_npcs.h:96",
+   "header": "world_host_script_npcs.h:97",
    "signature": "RetailAiNpcBinding & npcAi(RetailNpc &)",
    "role": "host",
    "open": false,
@@ -143050,10 +143050,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptNpcsOwners::vehicleAi@97",
+   "id": "RetailScriptNpcsOwners::vehicleAi@98",
    "interface": "RetailScriptNpcsOwners",
    "method": "vehicleAi",
-   "header": "world_host_script_npcs.h:97",
+   "header": "world_host_script_npcs.h:98",
    "signature": "RetailAiVehicle & vehicleAi(RetailVehicle &)",
    "role": "host",
    "open": false,
@@ -143090,10 +143090,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptNpcsOwners::objectVehicle@100",
+   "id": "RetailScriptNpcsOwners::objectVehicle@101",
    "interface": "RetailScriptNpcsOwners",
    "method": "objectVehicle",
-   "header": "world_host_script_npcs.h:100",
+   "header": "world_host_script_npcs.h:101",
    "signature": "RetailLevelObject * objectVehicle(RetailCharacter &)",
    "role": "host",
    "open": true,
@@ -143137,10 +143137,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptNpcsOwners::npcVehicle@101",
+   "id": "RetailScriptNpcsOwners::npcVehicle@102",
    "interface": "RetailScriptNpcsOwners",
    "method": "npcVehicle",
-   "header": "world_host_script_npcs.h:101",
+   "header": "world_host_script_npcs.h:102",
    "signature": "std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailVehicle &)",
    "role": "host",
    "open": false,
@@ -143180,10 +143180,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptNpcsOwners::getOutOfVehicle@103",
+   "id": "RetailScriptNpcsOwners::getOutOfVehicle@104",
    "interface": "RetailScriptNpcsOwners",
    "method": "getOutOfVehicle",
-   "header": "world_host_script_npcs.h:103",
+   "header": "world_host_script_npcs.h:104",
    "signature": "void getOutOfVehicle(RetailNpc &, bool a, bool b)",
    "role": "host",
    "open": false,
@@ -143239,10 +143239,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailScriptNpcsOwners::gameObjectLists@105",
+   "id": "RetailScriptNpcsOwners::gameObjectLists@106",
    "interface": "RetailScriptNpcsOwners",
    "method": "gameObjectLists",
-   "header": "world_host_script_npcs.h:105",
+   "header": "world_host_script_npcs.h:106",
    "signature": "RetailGameObjectManagerLists * gameObjectLists()",
    "role": "host",
    "open": false,
@@ -144991,8 +144991,8 @@
       "retail_ai.h:347 RetailAiManager::removeAI",
       "retail_vehicle.cpp:661 RetailVehicle::clean",
       "retail_vehicle.h:467 RetailVehicle::clean",
-      "world_host_script_npcs.cpp:302 RetailWorldScriptNpcs::aiRemoveNpc",
-      "world_host_script_npcs.h:57 ?",
+      "world_host_script_npcs.cpp:314 RetailWorldScriptNpcs::aiRemoveNpc",
+      "world_host_script_npcs.h:58 ?",
       "world_host_vehicle_physics.cpp:60 manager",
       "world_host_vehicle_physics.h:89 RetailWorldVehiclePhysics::clean"
      ]
@@ -145532,7 +145532,7 @@
      "kind": "mixed"
     },
     {
-     "at": "world_host_player_context.cpp:379",
+     "at": "world_host_player_context.cpp:382",
      "cls": "RetailWorldPlayerCombat",
      "kind": "mixed"
     }
@@ -149920,13 +149920,13 @@
     "RetailScriptHost::aiAddVehicle@200",
     "RetailScriptHost::aiRemoveNpc@201",
     "RetailScriptHost::aiRemoveVehicle@202",
-    "RetailScriptNpcsOwners::aiManager@93",
-    "RetailScriptNpcsOwners::npcAi@96",
-    "RetailScriptNpcsOwners::vehicleAi@97",
-    "RetailScriptNpcsOwners::objectVehicle@100",
-    "RetailScriptNpcsOwners::npcVehicle@101",
-    "RetailScriptNpcsOwners::getOutOfVehicle@103",
-    "RetailScriptNpcsOwners::gameObjectLists@105"
+    "RetailScriptNpcsOwners::aiManager@94",
+    "RetailScriptNpcsOwners::npcAi@97",
+    "RetailScriptNpcsOwners::vehicleAi@98",
+    "RetailScriptNpcsOwners::objectVehicle@101",
+    "RetailScriptNpcsOwners::npcVehicle@102",
+    "RetailScriptNpcsOwners::getOutOfVehicle@104",
+    "RetailScriptNpcsOwners::gameObjectLists@106"
    ],
    "by_status": {
     "routed": 42,

@@ -361,12 +361,15 @@ class RetailWorldPlayerCombat::Self final : public RetailCharacterCombat {
     }
     // OG-326: every caller of these is NPC code in the original (Character::switchMoveAnimation 0x2f661d via
     // NPC::switchAnim 0x2fd99a, Character::enterVehicle 0x2f50c9 via NPC::Update); none is virtual or
-    // address-taken, so the original never runs them on the Player.
+    // address-taken, so the original never runs them on the Player. OG-368 rechecked this before building a Player
+    // RetailCharacterVehicleTransition and found no path for one: every address word is only in .dynsym / .symtab,
+    // no .rel.dyn entry names them, and PlayerTest's Character vtable (address point 0x4aaf6c, offset-to-top -4 at
+    // 0x4aaf64) ends at slot 0xe0 Character::goToVehicle 0x2f2ed9 without any of them.
     [[noreturn]] void transition(const char *original) {
         playerCombatRefuse(std::string(original) +
                            " on the Player has no native owner: the original reaches it only from NPC code "
-                           "(NPC::switchAnim 0x2fd99a / NPC::Update 0x30071a), and the Player's car transitions are "
-                           "RetailPlayer's.");
+                           "(NPC::switchAnim 0x2fd99a / NPC::Update 0x30071a; not virtual, so PlayerTest's Character "
+                           "vtable 0x4aaf64 holds no override), and the Player's car transitions are RetailPlayer's.");
     }
     RetailWorldPlayerCombatOwners &o;
     std::shared_ptr<RetailCharacterVehicle> seatView; // keeps the returned seat alive

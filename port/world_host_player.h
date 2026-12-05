@@ -393,7 +393,8 @@ class RetailWorldPlayerRespawn final : public RetailPlayerRespawn, private Retai
 //                        Character::switchAnimation 0x2f6af1, called only by NPC::switchAnim 0x2fd99a) and
 //                        Character::enterVehicle 0x2f50c9 (called only by NPC::Update 0x30071a / 0x300970); none
 //                        is virtual or address-taken), and the Player's car transitions are RetailPlayer's own
-//                        (OG-140), so no Player owner exists for them
+//                        (OG-140), so no Player owner exists for them (OG-368: PlayerTest's Character vtable
+//                        0x4aaf64 ends at slot 0xe0 goToVehicle and holds none of them)
 //   combatVehicle        Character +188 (the Player's name store) as the K20 seat view the K05 frame
 //                        part's vehicleObject resolves; no vehicle is the original NULL dereference
 struct RetailWorldPlayerCombatOwners {

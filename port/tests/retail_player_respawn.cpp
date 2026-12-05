@@ -437,7 +437,9 @@ void combatView() {
              {"0x2f390d", [&] { self.combatGetInVehicle(false); }},
              {"0x2f1921", [&] { self.combatCloseVehicleDoorFromInside(true); }}}) {
         const auto message = thrownBy(call);
-        require(message.find(address) != std::string::npos && message.find("NPC::switchAnim 0x2fd99a") != std::string::npos,
+        require(message.find(address) != std::string::npos &&
+                    message.find("NPC::switchAnim 0x2fd99a") != std::string::npos &&
+                    message.find("vtable 0x4aaf64 holds no override") != std::string::npos,
                 "Character transition " + address + ": " + message);
     }
     // OG-326: Character::positionInVehicle 0x2f4a79 on the Player is the K07 part's (both sides, in order).

@@ -7,8 +7,8 @@
 // Character::getVehicle / setTurnDirection / startTurn / SetTarget, NPC::setPathToFollow / loopPathToFollow /
 // getPathToFollow / getCurrentWaypoint and AIManager::removeAI(NPC*) / removeAI(Vehicle*) (identity match only).
 // Then every other K35 method's route to its native owner or its other-cluster dependency (K17 / K20 / K21) and
-// the explicit-throw boundaries (NPC +424 store, getOutOfVehicle of the Player in a Vehicle (OG-276: its
-// Character::positionInVehicle 0x2f4a79), NULL dereferences, objects of the wrong class).
+// the explicit-throw boundaries (NPC +424 store, getOutOfVehicle of the Player in a Vehicle (OG-368: the original
+// never calls Character::getOutOfVehicle 0x2f4ead with the Player), NULL dereferences, objects of the wrong class).
 // OG-276: Character::goToVehicle 0x2f2ed9 on the Player against the original execution
 // (tests/world_host_player_attack_original.inc "goToVehicle" sections, port/build/reviews/OG-276/og276_oracle.py).
 #include "world_host_script_npcs.h"
@@ -694,17 +694,20 @@ void character() {
     k.getOutOfVehicle(handle(npc), true, false);
     require(calls == std::vector<std::string>{"K17 Character::getOutOfVehicle 1 0"},
             "getOutOfVehicle of an NPC reaches the K17 Character::getOutOfVehicle");
-    // On the Player (OG-276): a NULL +188 returns (the original's first test); with a Vehicle it throws naming
-    // Character::positionInVehicle 0x2f4a79.
+    // On the Player (OG-276): a NULL +188 returns (the original's first test); with a Vehicle it throws (OG-368: no
+    // original caller passes the Player; opcode 39 sends it to PlayerTest::stopDriving), touching nothing.
     calls.clear();
     k.getOutOfVehicle(handle(rig.player()), true, false);
     require(calls.empty(), "getOutOfVehicle of the Player on foot returns");
     auto &seated = rig.vehicle();
     rig.playerHost.namedSeat = rig.npcVehicles.npcVehicle(seated);
     rig.player().setVehicleWord(testWord("car"));
+    const auto flagsBefore = rig.player().flags240();
     const auto e = thrown([&] { k.getOutOfVehicle(handle(rig.player()), true, false); });
-    require(contains(e, "0x2f4ead") && contains(e, "positionInVehicle 0x2f4a79"),
+    require(contains(e, "0x2f4ead") && contains(e, "opcode 39 0x33af0c") && contains(e, "PlayerTest::stopDriving"),
             "getOutOfVehicle on the Player in a Vehicle throws: " + e);
+    require(calls.empty() && rig.player().flags240() == flagsBefore && rig.player().vehicleField(),
+            "the refused Player getOutOfVehicle ran nothing");
     rig.player().setVehicleWord(RetailPlayerObjectWord());
     // Character::initInVehicle 0x2f48b1: NULL Vehicle and a non-Vehicle throw before any write.
     auto &rider = rig.npc();
