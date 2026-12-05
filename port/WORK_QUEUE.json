@@ -8684,7 +8684,7 @@
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
       "status": "IN_REVIEW",
-      "notes": " Dispatched on aa720e2 (BATCH26 window). Worker done (vs aa720e2+OG-284b): --retail-session / OPENGANGSTAR_RETAIL_SESSION=1 switch; ApplicationWorld owners; GSLoading completes, switches to GS3DStuff; draw stop PaintModule non-identity (OG-337), update stop ScriptManager::setState (OG-327). Remaining: _Draw layer composition, SoundManager updatable, bindGameLoaded, RetailApplicationGSMenus rows, RetailHud::bindInput, duplicate material-renderer registry."
+      "notes": " Dispatched on aa720e2 (BATCH26 window). Worker done (vs aa720e2+OG-284b): --retail-session / OPENGANGSTAR_RETAIL_SESSION=1 switch; ApplicationWorld owners; GSLoading completes, switches to GS3DStuff; draw stop PaintModule non-identity (OG-337), update stop ScriptManager::setState (OG-327). Remaining: _Draw layer composition, SoundManager updatable, bindGameLoaded, RetailApplicationGSMenus rows, RetailHud::bindInput, duplicate material-renderer registry. Integration: drop shared.patch retail_session.h scriptManagerInstance hunk (OG-326 added it)."
     },
     {
       "id": "OG-286",
@@ -9542,7 +9542,7 @@
       "blockers": [],
       "source": "OG-307 review",
       "baseline": "origin/main 0b92a63 + OG-307-final",
-      "status": "VERIFIED",
+      "status": "DONE",
       "depends_on": [
         "OG-323"
       ],
@@ -9586,12 +9586,12 @@
       "blockers": [],
       "source": "OG-308 hand-back/review",
       "baseline": "origin/main 0b92a63 + BATCH20 + OG-308-final",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "depends_on": [
         "OG-329"
       ],
       "description": "Vehicle virtual enable/disable: make RetailVehicle::enable override vt+0x74 (world_session.cpp:594/691 must expect the K04 SetMaterialFiltering stop from repair or bind K04; current check tests the LevelObject fallback); bind RetailVehicleDisableHost at creation (RetailCanonicalGameObjectFactory::createVehicle retail_world_load.cpp:135, RetailCanonicalCreatorOwners, world_session.cpp disable host over session/o.ai/K20 seats) and override disable vt+0x78 (currently runs RetailLevelObject::disable silently for retailGameObjectDespawn world_host_npc.cpp:101 and side-mission world disable); fold duplicate characterLastHitVehicle host rows into RetailCharacterLastHitVehicle (tests/world_host_script_objects.cpp needs RetailNpcVehicle views); test-only setter for +506..509 contacts / +793.",
-      "notes": "From OG-329 review F1-F4. Worker done (vs ad42570): virtual enable/disable overrides, disable host bound at createVehicle, characterLastHitVehicle rows folded, presetInitWordsForTest. Open: production K04 SetMaterialFiltering owner must be bound where the session is built (OG-284)."
+      "notes": "From OG-329 review F1-F4. Worker done (vs ad42570): virtual enable/disable overrides, disable host bound at createVehicle, characterLastHitVehicle rows folded, presetInitWordsForTest. Open: production K04 SetMaterialFiltering owner must be bound where the session is built (OG-284). Review ACCEPT-WITH-FIXES (F1 test: unbound-disable mutation now caught). Next production Vehicle enable stop under --retail-session: CSceneNode::resetTransform 0x2aed95 on CustomBillboardSceneNode (+0x16c SNode word), world_host_vehicle_scene.cpp:30."
     },
     {
       "id": "OG-337",
@@ -9623,9 +9623,9 @@
     },
     {
       "id": "OG-339",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Pooled NPC/Vehicle OnSpawn must restore the LevelObject current scene (K17/K09): retail_world_session_assets row 16 stops deterministically with \"LevelObject position requires its current scene.\" after the first post-switch GS3DStuff::update (found by OG-327 review with the OG-335 stepped clock). Port the original OnSpawn scene restore with disassembly evidence. Blocked until OG-335 + OG-327 land.",
-      "notes": "From OG-327 review."
+      "notes": "From OG-327 review. Dispatched on b758238."
     },
     {
       "id": "OG-340",
@@ -9641,15 +9641,21 @@
     },
     {
       "id": "OG-341",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Session tests: pass a stepped deviceClock in world_host_npc / world_host_player / world_host_side_mission_session (OG-335 follow-up), and find the og239_world_session_* %TEMP% save-dir leak (~1075 stale dirs) and make every test remove its save dir on all exit paths. Blocked until OG-335 lands.",
-      "notes": "From OG-335 review."
+      "notes": "From OG-335 review. Dispatched on b758238."
     },
     {
       "id": "OG-343",
       "status": "AVAILABLE",
       "description": "Native CSceneManager registration / drawAll owner (registerNodeForRendering 0x2196fd pass lists, drawAll 0x2d87a9) consumed by the Vulkan transparent pass (vulkan.cpp flushTransparent); route BulletTraceManager::OnRegisterSceneNode 0x2f035d / onAnimate / render and takeBulletTraceDraws() in production. Replaces the OG-338 strict stop. Needs OG-284 (vulkan.cpp) landed.",
       "notes": "From OG-338."
+    },
+    {
+      "id": "OG-344",
+      "status": "IN_PROGRESS",
+      "description": "CSceneNode::resetTransform 0x2aed95 on a CustomBillboardSceneNode: establish the +0x16c SNode word (CRootSceneNode layout) natively so Vehicle::repair (retail_vehicle.cpp ~2263, host world_host_vehicle_scene.cpp:30) completes for production Vehicle::enable under --retail-session; optionally bind K04 in the world_session test like production (ApplicationWorld::TextureFiltering).",
+      "notes": "From OG-336 review. Dispatched on b758238 + OG-336-final."
     }
   ],
   "orchestrator_resources": [

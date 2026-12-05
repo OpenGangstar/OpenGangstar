@@ -4623,12 +4623,19 @@ void CityMissionCarExplosion::immobilize()
 // RetailMissionHooks::explodeVehicle (explodeCityMissionVehicle).
 void explodeCityMissionCar(CityMissionCarExplosion& car) { retailExplodeStageVehicle(car.vehicle, car); }
 
+// OG-334: OG-306's LevelObject words of the production mission car, defined below cityMissionCarExplosion.
+static RetailMissionCarMarks& cityMissionCarMarks(CityRender& city, std::string_view name, const char* callee);
+
 // OG-323: the callees of the car's explode with a production owner: its stage (+900 and the timeline,
 // OG-294) and AchievementManager::recordDestroyedVehicle 0x345ae5 (CityRender::achievements, the
 // production AchievementManager). The car keeps no Vehicle +344 word (highlight344, stopSiren,
-// cleanupTargetDetection), production has no Explosion object-damage pass (applyExplosionDamage 0x32f769),
-// no EventManager (raise 0x35494d, as CityWantedHost) and no owner of the car's LevelObject highlight
-// (showHighlight 0x316d09): those are unowned, so explode stops naming them before any call.
+// cleanupTargetDetection), production has no Explosion object-damage pass (applyExplosionDamage 0x32f769)
+// and no EventManager (raise 0x35494d, as CityWantedHost): those are unowned, so explode stops naming them
+// before any call.
+// OG-334: the tail's LevelObject::showHighlight(this, -1) 0x3132b6 (hideHighlight) is owned by OG-306's
+// cityMissionCarMarks (+20 / +44): the explosion car is always the current mission car
+// (cityMissionCarExplosion drops a stage of another actor), so the marks resolve. The +344 bit 0x10000
+// check at 0x3130ce (highlight344) is not a LevelObject mark and stays unowned: WaitKilled never writes +344.
 // OG-323 review: the explode body (wreck material, health = 0, playEx(110), drawExplosion, stopDriving /
 // Stop, +421) is owned only once CityVehiclePose::exploded is set: CityVehiclePose::updateExplosion (the
 // dead car's 5000 ms timer, CityPlayback::updateMission) applies those reactions before
@@ -4638,6 +4645,7 @@ bool CityMissionCarExplosion::owns(RetailStageExplodeCallee callee)
     switch (callee) {
     case RetailStageExplodeCallee::stage: return true;
     case RetailStageExplodeCallee::body: return city.playback.vehicle && city.playback.vehicle->exploded;
+    case RetailStageExplodeCallee::hideHighlight: return true; // OG-334: OG-306 RetailMissionCarMarks (+20 / +44)
     case RetailStageExplodeCallee::recordDestroyedVehicle: return city.achievements.has_value();
     default: return false;
     }
@@ -4651,6 +4659,13 @@ void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
         return;
     case RetailStageExplodeCallee::body:
         return; // applied by CityVehiclePose::updateExplosion's reactions to exploded (owns: already set)
+    case RetailStageExplodeCallee::hideHighlight: { // 0x3132b6 LevelObject::showHighlight(this, -1) 0x316d09
+        static const RetailLevelObjectHighlights unloaded; // icon < 0 reads no table (0x316dce)
+        retailMissionCarShowHighlight(cityMissionCarMarks(city, vehicle, "LevelObject::showHighlight 0x00316d09"),
+                                      city.levelObjectHighlights ? city.levelObjectHighlights->tables : unloaded,
+                                      -1, true);
+        return;
+    }
     case RetailStageExplodeCallee::recordDestroyedVehicle:
         city.achievements->recordDestroyedVehicle(); // 0x3132c2 (the Vehicle argument is unread)
         return;
