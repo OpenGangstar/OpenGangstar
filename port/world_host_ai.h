@@ -33,7 +33,9 @@
 // controller, detach 17 / 18 / 20 / 21; the instance stays detached afterwards). Natively the
 // EventManager it attaches to is the world session's (RetailSessionHost::events), so this owner
 // lives with the session: build it BEFORE the session (so it is destroyed after the session's
-// EventManager) and call clean() where GS3DStuff::unload / tearDown do.
+// EventManager) and call clean() where GS3DStuff::unload / tearDown do. OG-372: like every AI site of
+// the original (Application::GetInstance()->GetEventManager() at the call, e.g. clean 0x34070c / 0x340710),
+// the manager's EventManager binding resolves `events` per call, so one owner serves successive sessions.
 
 #include "retail_ai.h"
 #include "retail_object_views.h"

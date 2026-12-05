@@ -9824,7 +9824,7 @@
     {
       "id": "OG-372",
       "title": "Destroying a never-loaded RetailWorldSession aborts in EventManager::detach (writes past pendingDetaches[200]); tests leak sessions to avoid it",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-367. Production always loads before destroy. Find the original teardown semantics; fix ordering/bounds faithfully; stop leaking sessions in tests/world_session.cpp. OG-367 review: deleting a never-loaded session in Release terminates with \"RetailWorldAi reached before the session exists\" (not only pendingDetaches overflow); record both failure modes; tests/world_session.cpp:1635 comment wrong."
     },
     {
@@ -9860,7 +9860,7 @@
     {
       "id": "OG-378",
       "title": "CityStaticBatches::draw (city_view.cpp ~3914) is a second owner of billboard OnAnimate state (own clock, placement, root treated as identity, no visibility/option checks below the root); merge with the RetailCityScene OnAnimate path",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-373 review F1. Paths do not run together today; merge before drawAll (OG-377) makes them meet."
     },
     {
@@ -9894,7 +9894,7 @@
         "OG-372"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-372 worker open items."
     },
     {

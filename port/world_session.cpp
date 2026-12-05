@@ -1671,8 +1671,14 @@ RetailWorldSession::~RetailWorldSession() {
     o.hud.bindInput(nullptr);
     o.hud.bindReward(nullptr);
     // GS3DStuff::unload 0x2de944 / tearDown 0x2df426: AIManager::getInstance()->clean() 0x3406a9
-    // before GameObjectManager::Clear (the session ends with the world it loaded).
-    o.ai.clean();
+    // before GameObjectManager::Clear (the session ends with the world it loaded). OG-372: tearDown runs it whatever
+    // the load reached (AIManager::getInstance 0x2df424 builds the manager if nothing did); the owner reads this
+    // session's EventManager (Application +0x38) per call.
+    try {
+        o.ai.clean();
+    } catch (const std::exception &e) {
+        retailTeardownAbort("GS3DStuff::tearDown AIManager::clean 0x3406a9", e.what());
+    }
     // Documented gap: ScriptManager::getInstance()->unload() 0x33fcb0 (call 0x2de94c) runs between
     // these two in the original and has no native step here. It sets the four ScriptManager
     // AnimObjects (+0x2c..+0x38) to animation -1, deletes the static its 0x33fd80 literal names (vt+8),
@@ -1689,6 +1695,17 @@ RetailWorldSession::~RetailWorldSession() {
             gom->lists().clearLists();
         } catch (const std::exception &e) {
             retailTeardownAbort("GS3DStuff::unload GameObjectManager::Clear 0x314fa0", e.what());
+        }
+    }
+    // OG-372: GS3DStuff::tearDown runs SpawnPoint::ClearAllSpawnInstances 0x307029 (call 0x2df4d4) before
+    // `delete playerTest` (0x2df4d8..0x2df4e8), so the pooled objects' destructors still see GetPlayer() (a pooled
+    // Vehicle's cleanupSounds compares its NULL driver with it). Before step 2 builds the spawn system the original's
+    // s_spawnPool holds 256 NULL slots and s_spawnMetatypes is NULL, so the call frees nothing.
+    if (spawnSystem) {
+        try {
+            spawnSystem->clearAllSpawnInstances();
+        } catch (const std::exception &e) {
+            retailTeardownAbort("GS3DStuff::tearDown SpawnPoint::ClearAllSpawnInstances 0x307029", e.what());
         }
     }
     // The Player borrows the manager's level world and the step-9 owners. The members then go in

@@ -21,6 +21,7 @@
 #include <list>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 class RetailLevelObject;
@@ -73,16 +74,23 @@ class RetailAiEvents {
 };
 
 // Production binding over the canonical RetailEventManager.
+// OG-372: every AI site reads Application::GetInstance()->GetEventManager() (Application +0x38) at the call
+// (AIManager() 0x340129, AIManager::clean 0x34070c / 0x340710, the controllers' attach / detach / onEvent
+// senders); none stores it. The resolving constructor reads the EventManager at each call the same way, so an
+// owner that outlives one EventManager (RetailWorldAi across sessions) never reaches a released one.
 class RetailAiEventManagerBinding final : public RetailAiEvents {
   public:
-    explicit RetailAiEventManagerBinding(RetailEventManager &m) : events(m) {}
-    void attach(std::int32_t id, RetailEventReceiver &r) override { events.attach(id, &r); }
-    void detach(std::int32_t id, RetailEventReceiver &r) override { events.detach(id, &r); }
-    void raise(const RetailAiEvent &e) override { events.raise(e); }
-    RetailEventManager &manager() override { return events; }
+    explicit RetailAiEventManagerBinding(RetailEventManager &m)
+        : resolve([&m]() -> RetailEventManager & { return m; }) {}
+    explicit RetailAiEventManagerBinding(std::function<RetailEventManager &()> applicationEvents)
+        : resolve(std::move(applicationEvents)) {}
+    void attach(std::int32_t id, RetailEventReceiver &r) override { resolve().attach(id, &r); }
+    void detach(std::int32_t id, RetailEventReceiver &r) override { resolve().detach(id, &r); }
+    void raise(const RetailAiEvent &e) override { resolve().raise(e); }
+    RetailEventManager &manager() override { return resolve(); }
 
   private:
-    RetailEventManager &events;
+    std::function<RetailEventManager &()> resolve;
 };
 
 // ---- The NPC (or a vehicle's driver Character) as the controllers drive it.

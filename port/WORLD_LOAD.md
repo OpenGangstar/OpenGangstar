@@ -2118,7 +2118,13 @@ throws naming its constructor).
 | `enterLoading()` | `switchState<GSLoading>` 0x2e7479: `RetailGSLoading` (ctor 0x2e2ce5: TouchScreenBase::disable, m_background, +4 = +8 = 0, setText(7, 0x5000)) |
 | `update(double ms)` | one `StateMachine::update` 0x2d6369 (Application::_Update 0x2d4a38): GSLoading::update 0x2e2c09, then GS3DStuff::update |
 | `RetailLoadingHost::enterGame` | `switchState<GS3DStuff>` 0x2e2be9: `RetailGS3DStuff` (GS3DStuff() 0x2dc6d9), GSLoading::dtor 0x2e2c99, ~GSLoading, GS3DStuff::ctor 0x2dbef9 over the session's owners |
-| `~RetailWorldSession` | Application::Quit 0x2d4cd0's popState loop over the session's states |
+| `~RetailWorldSession` | Application::Quit 0x2d4cd0's popState loop over the session's states, then GS3DStuff::tearDown 0x2df419's AIManager::getInstance / clean (0x2df424 / 0x2df426), GameObjectManager::Clear (0x2df432) and SpawnPoint::ClearAllSpawnInstances (0x2df4d4) before `delete playerTest` (OG-372) |
+
+OG-372: a session that was never loaded tears down too, as Quit's tearDown does whatever the load reached:
+the AIManager is built there if nothing built it (its attaches and the four detaches of clean stay within
+the 200-entry pending queues), Clear skips a NULL s_gom (0x314fae..0x314fb2, 0x314fce), and
+ClearAllSpawnInstances finds an empty pool. The K21 owner resolves Application +0x38 per call (AI.md), so a
+later session's teardown never reaches an earlier session's released EventManager.
 
 `RetailWorldSession::update()` became `update(double ms)`: callers call `enterLoading()` once first.
 GSLoading's +4 / +8 words stay in the session's `RetailLoadingState` (documented deviation, they outlive

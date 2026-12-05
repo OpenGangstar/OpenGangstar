@@ -1684,20 +1684,95 @@ void retailSessionTerrainMatchesCityView(RetailWorldSession &session, Applicatio
               << " retail points (max |difference| " << worst << " cm)\n";
 }
 
+// OG-372: Application::Quit 0x2d4cd1 tears the world down whatever GS3DStuff::load reached: popState while the
+// StateMachine size is positive, then GS3DStuff::tearDown 0x2df419, whose first calls are AIManager::getInstance
+// (0x2df424; the first call builds the manager, AIManager() 0x340129 attaching 17 / 18 / 20 / 21) and
+// AIManager::clean 0x3406a9 (0x2df426; its four detaches read Application +0x38 at 0x34070c / 0x340710), then
+// GameObjectManager::Clear 0x314fa0 on s_gom (loaded at 0x2df430, call 0x2df432), which skips the lists
+// (0x314fae..0x314fb2) and the delete (0x314fce) of a NULL s_gom. A session never loaded therefore tears down
+// without a load step: the AI owner is built by the teardown when nothing built it before, and an AI owner built
+// in an earlier session reaches this session's EventManager.
+void retailNeverLoadedTeardown(Application &app, std::unique_ptr<RetailWorldSession> session, bool firstTeardown) {
+    require(app.session == session.get() && !session->gameState() && !session->loader().manager(),
+            "OG-372: the never-loaded session is the application's, with no GS3DStuff and no GameObjectManager");
+    require(app.ai.managerBuilt() == !firstTeardown,
+            "OG-372: AIManager::getInstance has not run before the first teardown, and stays built after it");
+    // Application::Init 0x2d5591 stores the EventManager counts 0; CControlManager() 0x32d235's init 0x32d201
+    // queues the driving (vt+0x10 deactivate 0x32d9e5: 6) and sniper (deactivate 0x32f121: 4) handler detaches and
+    // the on-foot handler's (vt+0xc activate 0x32e665) 4 attaches; EventManager::attach / detach 0x354861 / 0x35488d
+    // only queue. Nothing raises before the world loads, so they are still pending: clean's 4 detaches (and, on the
+    // first teardown, AIManager()'s 4 attaches) stay within the 200-entry pending queues.
+    const auto &events = session->host().events();
+    require(events.pendingDetachCount() == 10 && events.pendingAttachCount() == 4 && events.groupCount() == 0,
+            "OG-372: a never-loaded session's EventManager holds only the CControlManager init registrations");
+    session.reset();
+    app.session = nullptr;
+    require(app.ai.managerBuilt(), "OG-372: GS3DStuff::tearDown 0x2df424 AIManager::getInstance built the manager");
+    std::cout << "OG-372: never-loaded session destroyed (" << (firstTeardown ? "first" : "later")
+              << " AIManager teardown)\n";
+}
+
+// OG-372: a loaded session's teardown (Application::Quit 0x2d4cd1). A second application loads a world through
+// switchState<GSLoading> until GS3DStuff has run one update (the loop of retail() below), then destroys it: every
+// state of this session leaves the application StateMachine (GS3DStuff's dtor 0x2e05a1, detach(4) on Application
+// +0x38), then GS3DStuff::tearDown's AIManager::clean (0x2df426) deletes every controller and detaches the
+// manager, GameObjectManager::Clear (0x2df432) empties list0, list2 and list1, and CameraManager::clean 0x332011
+// (0x2df4ba, the session host's unloadCamera) releases the FollowCamera's +0x24 attributes in this world.
+// SpawnPoint::ClearAllSpawnInstances (0x2df4d4) deletes the pooled objects before `delete playerTest`, so no pooled
+// Vehicle's cleanupSounds matches its NULL driver with a released GetPlayer(): the rig's RetailMediaBackend::stopBig
+// stays strict (SoundManager::stopSound 123 / 106 is not reached). The application goes after the session, as
+// Application::Quit deletes its EventManager after tearDown.
+void retailLoadedTeardown(const std::filesystem::path &directory) {
+    auto app = std::make_unique<Application>(directory);
+    auto session = std::make_unique<RetailWorldSession>(app->owners());
+    app->session = session.get();
+    app->hosts.bind(*session);
+    session->enterLoading();
+    std::int32_t updates = 0, switchedAt = -1;
+    while (updates < 40 && !(switchedAt >= 0 && updates > switchedAt)) {
+        session->virtualTimer().tick();
+        const bool switched = session->update(33.0);
+        app->clock.now += 33;
+        ++updates;
+        if (switched)
+            switchedAt = updates;
+    }
+    auto *manager = session->loader().manager();
+    require(switchedAt >= 0 && session->gameState() && manager && manager->lists().first(0) &&
+                app->camera.follow.physics,
+            "OG-372: the second application loaded its world (GS3DStuff live, GameObjectManager objects, the "
+            "FollowCamera's attributes bound)");
+    session.reset();
+    app->session = nullptr;
+    auto &ai = app->ai.manager();
+    require(ai.npcControllers().empty() && ai.vehicleControllers().empty() && !app->camera.follow.physics,
+            "OG-372: the loaded teardown cleaned the AIManager lists and released the FollowCamera attributes");
+    app.reset();
+    std::cout << "OG-372: loaded session destroyed after " << updates << " updates (GS3DStuff at " << switchedAt
+              << ")\n";
+}
+
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
-    // Leaked on purpose: destroying the loaded world pops GS3DStuff, whose teardown reaches the rig's strict
-    // native RetailMediaBackend::stopBig (the ambient big sound). OG-280: the K08 / K17 teardown host methods
-    // (HOST_INVENTORY.md "Minimum world-load set") are the session's own production facades.
+    // OG-280: the K08 / K17 teardown host methods (HOST_INVENTORY.md "Minimum world-load set") are the session's
+    // own production facades. OG-372: the never-loaded sessions below are destroyed (retailNeverLoadedTeardown) and
+    // a second application destroys a loaded one (retailLoadedTeardown). The loaded session of this application and
+    // the application itself are leaked: retailFailureStates (last) leaves GSBustedMenu and GSBlockingTutorial on
+    // the application StateMachine, stopped at the rig MenuManager's missing +0xbc MenuFX, and its K29 / K31
+    // ScriptManager binding is gone. Their dtors (GSBustedMenu D2 0x2e12a9, GSBlockingTutorial D2 0x2e0f09) reach
+    // MenuManager::showTexts 0x2e4161 and ScriptManager::resume 0x33cffd, so the popState loop of ~RetailWorldSession
+    // would abort (retailTeardownAbort), as that destructor documents.
     auto *app = new Application(directory);
     // OG-367: os::Timer's virtual timer is the device's, so two sessions of one process see one continuous virtual
     // time. A first session borrows it for a few appRun ticks; the session below continues from it (the original's
-    // initTimer runs only at device creation, so no session restarts the time at 0). The earlier sessions are leaked
-    // like the loaded one below: a session never loaded tears its EventManager down past pendingDetaches[200].
+    // initTimer runs only at device creation, so no session restarts the time at 0). OG-372: each session is the
+    // application's (Application +0x38, the AI owner's EventManager) from its construction, as the production
+    // ApplicationWorld binds `current`, and the two below are destroyed without being loaded.
     std::uint32_t firstSessionTicks = 0, firstSessionTime = 0;
     {
-        auto *first = new RetailWorldSession(app->owners());
+        auto first = std::make_unique<RetailWorldSession>(app->owners());
+        app->session = first.get();
         require(&first->virtualTimer() == &app->virtualTimer, "OG-367: the session borrows the device's virtual timer");
         for (int i = 0; i < 3; ++i) {
             app->clock.now += 33;
@@ -1707,12 +1782,14 @@ void retail(const std::filesystem::path &directory) {
         firstSessionTime = first->virtualTimer().getTime();
         require(firstSessionTicks == 3 && firstSessionTime == 99,
                 "OG-367: the device virtual timer runs from its device-creation epoch (3 ticks, 99 ms)");
+        retailNeverLoadedTeardown(*app, std::move(first), true);
     }
     {
         // A session whose owners pass no device virtual timer has none of its own.
         auto owners = app->owners();
         owners.virtualTimer = nullptr;
-        auto *orphan = new RetailWorldSession(owners);
+        auto orphan = std::make_unique<RetailWorldSession>(owners);
+        app->session = orphan.get();
         std::string message;
         try {
             orphan->virtualTimer();
@@ -1721,6 +1798,8 @@ void retail(const std::filesystem::path &directory) {
         }
         require(message.find("initTimer 0x1e095c") != std::string::npos,
                 "OG-367: a session without the device virtual timer throws: " + message);
+        // OG-372 (failure mode a): the AIManager the first teardown built reaches this session's EventManager.
+        retailNeverLoadedTeardown(*app, std::move(orphan), false);
     }
     app->clock.now += 33;
     auto *session = new RetailWorldSession(app->owners());
@@ -2681,7 +2760,7 @@ void retail(const std::filesystem::path &directory) {
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),
             "GSLoading: enterGame refuses without this session's GSLoading on the application StateMachine");
     retailFailureStates(*app, *session); // OG-266: last (it leaves GSBustedMenu / GSBlockingTutorial stopped at hideTexts)
-    (void)app;
+    retailLoadedTeardown(directory);
 }
 } // namespace
 

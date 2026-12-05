@@ -83,6 +83,11 @@ transitions are:
 
 * `RetailAiEvents` (EventManager attach/detach/raise; production binding
   `RetailAiEventManagerBinding` over the canonical `RetailEventManager`).
+  OG-372: every original AI site reads `Application::GetInstance()->GetEventManager()`
+  (+0x38) at the call (AIManager::clean 0x3406a9 at 0x34070c / 0x340710), so the
+  K21 owner's binding resolves the session's EventManager per call. An AIManager
+  built in one session (GS3DStuff::tearDown 0x2df424 builds it if nothing did)
+  reaches the current session's EventManager later, never a released one.
   `RetailAiEvent` carries the AI event layouts (id, value at +8, subject).
 * `RetailAiNpc` / `RetailAiVehicle`: every NPC/Vehicle call or field the
   controllers make, each naming its original address.

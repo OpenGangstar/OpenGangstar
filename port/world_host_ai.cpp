@@ -134,7 +134,11 @@ RetailAiManager &RetailWorldAi::manager() {
     if (!aiManager) {
         // __cxa_guard_acquire 0x2dbb00, AIManager() 0x340129 (Application::GetInstance()->
         // GetEventManager(): attach 17, 18, 20, 21), __cxa_guard_release, __aeabi_atexit(D1).
-        events = std::make_unique<RetailAiEventManagerBinding>(o.events());
+        // OG-372: the manager keeps no EventManager. AIManager() 0x340129 and clean 0x3406a9 (0x34070c
+        // Application::GetInstance, 0x340710 ldr +0x38) read Application +0x38 at each call, so the binding
+        // resolves o.events per call: an AIManager built in one session reaches the current session's
+        // EventManager in a later one (clean's four detaches), never the released one.
+        events = std::make_unique<RetailAiEventManagerBinding>(o.events);
         aiManager = std::make_unique<RetailAiManager>(*events, worldHost);
     }
     return *aiManager;
