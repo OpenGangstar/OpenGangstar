@@ -12,6 +12,7 @@
 #include "retail_player.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
+#include "retail_player_test_words.h"
 
 #include <algorithm>
 #include <cmath>
@@ -685,7 +686,7 @@ std::string num(float value)
     return out.str();
 }
 
-std::string label(const std::optional<std::string>& object) { return object ? *object : "null"; }
+std::string label(RetailPlayerObjectWord object) { return testLabel(object); }
 std::string label(RetailPlayerDoor door)
 {
     return door == RetailPlayerDoor::left ? "leftDoor" : door == RetailPlayerDoor::right ? "rightDoor" : "null";
@@ -752,7 +753,7 @@ public:
     void add(std::string line) { log.push_back(std::move(line)); }
     static std::string b(bool value) { return value ? "1" : "0"; }
 
-    RetailPlayerVehicleFields vehicleFields(const std::string&) override
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord) override
     {
         RetailPlayerVehicleFields v;
         const auto height = [](const std::string& h) { return h == "hi" ? std::string("hi") : std::string("low"); };
@@ -761,7 +762,7 @@ public:
         v.closeDoorAnim = "car_close_door_from_inside_" + height(get("closeAnim", "low"));
         v.leftDoorClosed = leftClosed;
         v.rightDoorClosed = rightClosed;
-        if (get("driver", "none") != "none") v.driver = "driver";
+        if (get("driver", "none") != "none") v.driver = testWord("driver");
         v.entryAnimationScale = std::stof(get("entryScale", "1.25"));
         v.doorAnimationScale = std::stof(get("doorScale", "1.5"));
         v.immobilized = immobilizedCar;
@@ -769,7 +770,7 @@ public:
     }
     bool isInCinematic() override { add("ScriptManager::isInCinematic()"); return flag("cinematic"); }
     bool areBlockingCommandsSkipped() override { add("ScriptManager::areBlockingCommandsSkipped()"); return flag("skipped"); }
-    void playerDrives(const std::optional<std::string>& v) override { add("ScriptManager::playerDrives(" + label(v) + ")"); }
+    void playerDrives(RetailPlayerObjectWord v) override { add("ScriptManager::playerDrives(" + label(v) + ")"); }
     void lockControls() override { add("CControlManager::lock()"); }
     void unlockControls() override { add("CControlManager::unlock()"); }
     void enterCar(bool camera) override
@@ -780,7 +781,7 @@ public:
     void exitCar(bool camera) override { add("CControlManager::exitCar(" + b(camera) + ")"); }
     void switchHudWeapon() override { add("CHudManager::switchWeapon()"); }
     void cameraFollowPlayer() override { add("CameraManager::enterMode(0,selfChar,0,1)"); }
-    void cameraGoBehind(const std::optional<std::string>& v) override { add("CameraManager::goBehind(" + v.value_or("null") + ")"); }
+    void cameraGoBehind(RetailPlayerObjectWord v) override { add("CameraManager::goBehind(" + testLabel(v) + ")"); }
     void cameraGoToSide(bool left) override { add("CameraManager::goToSide(" + b(left) + ")"); }
     void setTouchScreenInputs(bool on) override { add("CameraManager::setTouchScreenInputs(" + b(on) + ")"); }
     void raisePlayerEvent(int32_t id) override { add("EventManager::raise(event(type=22,id=" + std::to_string(id) + "))"); }
@@ -791,7 +792,7 @@ public:
         add("SoundManager.unknown140=0");
     }
     void stopSound(int32_t sound) override { add("SoundManager::stop(" + std::to_string(sound) + ",-1,0)"); }
-    void setDoorVehicle(const std::string& v) override { add("GS3DStuff::s_vehicle=" + v); doorVehicle = v; }
+    void setDoorVehicle(RetailPlayerObjectWord v) override { add("GS3DStuff::s_vehicle=" + testName(v)); doorVehicle = testName(v); }
     bool switchCombatAnimation() override { add("Character::switchCombatAnimation()"); return flag("combatSwitch"); }
     bool isCurrentAnimation(int32_t id) override
     {
@@ -799,10 +800,10 @@ public:
         return tracked ? tracked->currentAnimation == id : current.count(id) != 0;
     }
     int32_t specificAnimation(int32_t id) override { add("Character::getSpecificAnimation(" + std::to_string(id) + ")"); return id; }
-    void setAnimation(const std::optional<std::string>& actor, int32_t id, float speed, bool loop, bool force,
+    void setAnimation(RetailPlayerObjectWord actor, int32_t id, float speed, bool loop, bool force,
                       bool mirror) override
     {
-        add("Character::setAnimation(" + (actor ? *actor + "," : std::string()) + std::to_string(id) + "," + num(speed) +
+        add("Character::setAnimation(" + (actor ? testName(actor) + "," : std::string()) + std::to_string(id) + "," + num(speed) +
             "," + b(loop) + "," + b(force) + "," + b(mirror) + ")");
         if (tracked && !actor) track(id);
     }
@@ -822,7 +823,7 @@ public:
     void removeCollisions() override { add("Character::removeCollisions()"); }
     void resetCollisions() override { add("Character::resetCollisions()"); }
     void positionInVehicle(bool left) override { add("Character::positionInVehicle(" + b(left) + ")"); }
-    void moveToDoor(const std::string&, RetailPlayerDoor door) override
+    void moveToDoor(RetailPlayerObjectWord, RetailPlayerDoor door) override
     {
         add("ISceneNode::getAbsolutePosition(" + label(door) + ")");
         add("Character::SetPosition()");
@@ -833,19 +834,19 @@ public:
         add("LevelObject::GetPosition()");
         add("b2Body::SetXForm(body,0)");
     }
-    void faceAwayFromVehicleRight(const std::string& v) override { add("LevelObject::GetRight(" + v + ")"); }
+    void faceAwayFromVehicleRight(RetailPlayerObjectWord v) override { add("LevelObject::GetRight(" + testName(v) + ")"); }
     void alignRotationToSceneUp() override
     {
         add("ISceneNode::getAbsoluteTransformation(scene)");
         add("LevelObject::GetRotation()");
         add("LevelObject::SetRotation()");
     }
-    void rotateSceneToVehicle(const std::string& v) override
+    void rotateSceneToVehicle(RetailPlayerObjectWord v) override
     {
-        add("LevelObject::GetRotation(" + v + ")");
+        add("LevelObject::GetRotation(" + testName(v) + ")");
         add("ISceneNode::setRotation(scene)");
     }
-    void copyVehiclePhysicInfo(const std::string&) override { add("PhysicAttributes::SetPhysicInfo(physics,vehiclePhysicInfo,0)"); }
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord) override { add("PhysicAttributes::SetPhysicInfo(physics,vehiclePhysicInfo,0)"); }
     void setTarget(bool camera) override { add("PlayerTest::_SetTarget(null," + b(camera) + ")"); }
     int32_t ambientSound() override { add("PlayerTest::getAmbientSound()"); return 77; }
     void showWeapon(bool visible) override
@@ -862,8 +863,8 @@ public:
     }
     void hideMesh() override { add("PlayerTest::hideMesh()"); }
     void showMesh() override { add("PlayerTest::showMesh()"); }
-    void justStoleCar(const std::optional<std::string>& v) override { add("PlayerTest::justStoleCar(" + label(v) + ")"); }
-    void setVehicle(const std::optional<std::string>& v) override { add("PlayerTest::setVehicle(" + label(v) + ")"); }
+    void justStoleCar(RetailPlayerObjectWord v) override { add("PlayerTest::justStoleCar(" + label(v) + ")"); }
+    void setVehicle(RetailPlayerObjectWord v) override { add("PlayerTest::setVehicle(" + label(v) + ")"); }
     uint32_t lrand48() override
     {
         add("lrand48");
@@ -872,35 +873,35 @@ public:
         random.erase(random.begin());
         return value;
     }
-    int32_t metatype(const std::string& o) override
+    int32_t metatype(RetailPlayerObjectWord o) override
     {
-        add("LevelObject::GetMetatype(" + o + ")");
+        add("LevelObject::GetMetatype(" + testName(o) + ")");
         return std::stoi(get("driverMetatype", "0"));
     }
-    void immobilize(const std::string& v) override
+    void immobilize(RetailPlayerObjectWord v) override
     {
-        add("Vehicle::immobilize(" + v + ")");
+        add("Vehicle::immobilize(" + testName(v) + ")");
         if (tracked) immobilizedCar = true; // Vehicle::immobilize sets +1006
     }
-    void mobilize(const std::string& v) override
+    void mobilize(RetailPlayerObjectWord v) override
     {
-        add("Vehicle::mobilize(" + v + ")");
+        add("Vehicle::mobilize(" + testName(v) + ")");
         if (tracked) immobilizedCar = false;
     }
-    void openDoor(const std::string& v, bool left) override { add("Vehicle::openDoor(" + v + "," + b(left) + ")"); }
-    void openDoorFromInside(const std::string& v, bool left) override { add("Vehicle::openDoorFromInside(" + v + "," + b(left) + ")"); }
-    void closeDoor(const std::string& v, bool left) override { add("Vehicle::closeDoor(" + v + "," + b(left) + ")"); }
-    RetailPlayerDoor nearestDoor(const std::string& v) override
+    void openDoor(RetailPlayerObjectWord v, bool left) override { add("Vehicle::openDoor(" + testName(v) + "," + b(left) + ")"); }
+    void openDoorFromInside(RetailPlayerObjectWord v, bool left) override { add("Vehicle::openDoorFromInside(" + testName(v) + "," + b(left) + ")"); }
+    void closeDoor(RetailPlayerObjectWord v, bool left) override { add("Vehicle::closeDoor(" + testName(v) + "," + b(left) + ")"); }
+    RetailPlayerDoor nearestDoor(RetailPlayerObjectWord v) override
     {
         add("LevelObject::GetPosition()");
-        add("Vehicle::getNearestDoorDummy(" + v + ",vec)");
+        add("Vehicle::getNearestDoorDummy(" + testName(v) + ",vec)");
         return get("nearest", "left") == "left" ? RetailPlayerDoor::left : RetailPlayerDoor::right;
     }
-    void setDriverToPlayer(const std::string& v) override { add("Vehicle::setDriver(" + v + ",selfChar)"); }
-    void vehicleStartDriving(const std::string& v) override { add("Vehicle::startDriving(" + v + ")"); }
-    void vehicleStopDriving(const std::string& v) override { add("Vehicle::stopDriving(" + v + ")"); }
-    float vehicleSpeed(const std::string& v) override { add("Vehicle::GetSpeed(" + v + ")"); return std::stof(get("speed", "0")); }
-    void vehicleStop(const std::string& v) override { add("Vehicle::Stop(" + v + ")"); }
+    void setDriverToPlayer(RetailPlayerObjectWord v) override { add("Vehicle::setDriver(" + testName(v) + ",selfChar)"); }
+    void vehicleStartDriving(RetailPlayerObjectWord v) override { add("Vehicle::startDriving(" + testName(v) + ")"); }
+    void vehicleStopDriving(RetailPlayerObjectWord v) override { add("Vehicle::stopDriving(" + testName(v) + ")"); }
+    float vehicleSpeed(RetailPlayerObjectWord v) override { add("Vehicle::GetSpeed(" + testName(v) + ")"); return std::stof(get("speed", "0")); }
+    void vehicleStop(RetailPlayerObjectWord v) override { add("Vehicle::Stop(" + testName(v) + ")"); }
     void clearDoorVehicle() override
     {
         add("GS3DStuff::s_vehicle=null");
@@ -959,7 +960,7 @@ void testOriginalCases()
         RetailPlayer player;
         player.script = &script;
         const auto object = [&](const std::string& key) {
-            return get(key, "none") == "car" ? std::optional<std::string>("car") : std::nullopt;
+            return get(key, "none") == "car" ? testWord("car") : RetailPlayerObjectWord{};
         };
         script.nearVehicle = object("near312");
         script.moveToTarget = object("near368");
@@ -1016,7 +1017,7 @@ void configure(RetailPlayer& player, RetailPlayerScriptState& script, const std:
         return it == cfg.end() ? fallback : it->second;
     };
     const auto object = [&](const std::string& key) {
-        return get(key, "none") == "car" ? std::optional<std::string>("car") : std::nullopt;
+        return get(key, "none") == "car" ? testWord("car") : RetailPlayerObjectWord{};
     };
     player.script = &script;
     script.nearVehicle = object("near312");
@@ -1160,7 +1161,7 @@ struct DoorWorld {
     void frame(Phase phase, RetailPlayerDoor door = RetailPlayerDoor::left)
     {
         seatedNatively = phase != Phase::onFoot;
-        feed.frame(player, host, {phase, std::string("car"), door, true});
+        feed.frame(player, host, {phase, testWord("car"), door, true});
     }
 };
 
@@ -1213,7 +1214,7 @@ void completeCheckpointDuring(Phase phase, const std::string& name)
                 w.player.carState == 0,
             name + ": the tail did not store +372 = 0");
     w.frame(phase);
-    require(w.script.nearVehicle == std::optional<std::string>("car"), name + ": proximity did not restore +312");
+    require(w.script.nearVehicle == testWord("car"), name + ": proximity did not restore +312");
     bool seen = false;
     for (auto p : {Phase::opening, Phase::entering, Phase::closing, Phase::seated, Phase::seated}) {
         if (p == phase) seen = true;
@@ -1223,7 +1224,7 @@ void completeCheckpointDuring(Phase phase, const std::string& name)
     // switchAnim tests only +312 (restored) and the animation, not +372: open-door 22/23 resumes at
     // +372 = 3, car_enter_car 9..12 starts the close-door animation, and close-door 1..4 stores 5.
     require(w.player.carState == 0 && (w.player.flags240 & RetailPlayer::inVehicleFlag) &&
-                w.player.vehicle == std::optional<std::string>("car"),
+                w.player.vehicle == testWord("car"),
             name + ": the entry did not complete after the checkpoint");
 }
 
@@ -1284,7 +1285,7 @@ void testDoorFeedTransitions()
     require(w.player.currentAnimation == 3, "car_close_door_from_inside_low left is animation 3");
     at(Phase::seated);    // switchAnim 3 -> 5 (seated anim 25)
     at(Phase::seated);    // case 5: enterCar -> startDriving, +372 = 0, flags 0x400
-    require((w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.vehicle == std::optional<std::string>("car"),
+    require((w.player.flags240 & RetailPlayer::inVehicleFlag) && w.player.vehicle == testWord("car"),
             "entry did not seat the player");
     at(Phase::exiting);   // stopDriving(6, left)
     at(Phase::exiting);   // case 6 -> 8 (car_exit_low left = 15)
@@ -1420,7 +1421,7 @@ void testProductionGetSpeed()
             RetailPlayerScriptState script;
             RetailPlayer player;
             player.script = &script;
-            player.vehicle = "car";
+            player.vehicle = testWord("car");
             player.flags240 = RetailPlayer::inVehicleFlag;
             RecordingHost host(parse("flags240=1024;skipped=0;vehicle=car;speed=" + speed.str()));
             player.stopDriving(host, state, true);

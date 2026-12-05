@@ -136,31 +136,247 @@ std::shared_ptr<RetailActorScene> RetailColladaSceneFactory::owner(const RetailA
     return found == built.end() ? nullptr : found->second.lock();
 }
 
-// OG-250: the Player host's K06 part. GS3DStuff::s_vehicle is the session's (GS3DStuff::update reads it);
-// every other row is the borrowed part's.
-struct RetailWorldSession::DoorVehiclePart final : RetailPlayerVehiclePart {
+// ---------------------------------------------------------------- OG-280: the K08 RetailVehicleHost facade
+// HOST_INVENTORY.md K08 facade: every row forwarded to the session part that implements it (the forwarding
+// the world-session test rig did before OG-280). K08 RetailWorldVehicleScene (scene, material, sound
+// teardown), K09 RetailWorldVehiclePhysics (lights, doors, Load tail, the ~Vehicle Player rows), K10
+// RetailWorldVehicleWorld (PlayerTest statistics, ScriptManager, EventManager, Explosion, the AI target),
+// K12 RetailWorldSound, K13 RetailWorldAchievements and K45 RetailWorldVehicleAttributes. A part built after
+// the facade (the K13 achievements, after the loader) is reached only through the session's accessor at the
+// call.
+struct RetailWorldSession::VehicleHost final : RetailVehicleHost {
     RetailWorldSession &s;
-    RetailPlayerVehiclePart &part;
-    DoorVehiclePart(RetailWorldSession &session, RetailPlayerVehiclePart &borrowed) : s(session), part(borrowed) {}
-    void setDoorVehicle(const std::string &vehicle) override { s.doorVehicleName = vehicle; } // s_vehicle = vehicle
-    void clearDoorVehicle() override { s.doorVehicleName.reset(); }                         // s_vehicle = 0
-    void moveToDoor(const std::string &vehicle, RetailPlayerDoor door) override { part.moveToDoor(vehicle, door); }
-    void syncBodyToPosition() override { part.syncBodyToPosition(); }
-    void faceAwayFromVehicleRight(const std::string &vehicle) override { part.faceAwayFromVehicleRight(vehicle); }
-    void rotateSceneToVehicle(const std::string &vehicle) override { part.rotateSceneToVehicle(vehicle); }
-    void copyVehiclePhysicInfo(const std::string &vehicle) override { part.copyVehiclePhysicInfo(vehicle); }
-    std::int32_t metatype(const std::string &object) override { return part.metatype(object); }
-    void immobilize(const std::string &vehicle) override { part.immobilize(vehicle); }
-    void mobilize(const std::string &vehicle) override { part.mobilize(vehicle); }
-    void openDoor(const std::string &vehicle, bool left) override { part.openDoor(vehicle, left); }
-    void openDoorFromInside(const std::string &vehicle, bool left) override { part.openDoorFromInside(vehicle, left); }
-    void closeDoor(const std::string &vehicle, bool left) override { part.closeDoor(vehicle, left); }
-    RetailPlayerDoor nearestDoor(const std::string &vehicle) override { return part.nearestDoor(vehicle); }
-    void setDriverToPlayer(const std::string &vehicle) override { part.setDriverToPlayer(vehicle); }
-    void vehicleStartDriving(const std::string &vehicle) override { part.vehicleStartDriving(vehicle); }
-    void vehicleStopDriving(const std::string &vehicle) override { part.vehicleStopDriving(vehicle); }
-    float vehicleSpeed(const std::string &vehicle) override { return part.vehicleSpeed(vehicle); }
+    explicit VehicleHost(RetailWorldSession &session) : s(session) {}
+    // ---- K45 (RetailWorldVehicleAttributes, OG-196)
+    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &v, int count, b2Body &body) override {
+        return s.vehicleAttributes().createPhysicAttributes(v, count, body);
+    }
+    // ---- K09 (RetailWorldVehiclePhysics)
+    RetailVehicle *playerVehicle() override { return s.vehiclePhysics().playerVehicle(); }
+    bool hasLightMounts(RetailVehicle &v) override { return s.vehiclePhysics().hasLightMounts(v); }
+    std::array<RetailVehiclePoint, 2> lightMountOffsets(RetailVehicle &v) override { return s.vehiclePhysics().lightMountOffsets(v); }
+    void toggleInterior(RetailVehicle &v, bool on) override { s.vehiclePhysics().toggleInterior(v, on); }
+    void enableBackfaceCulling(RetailVehicle &v, bool on) override { s.vehiclePhysics().enableBackfaceCulling(v, on); }
+    void setWheelsVisible(RetailVehicle &v, bool on) override { s.vehiclePhysics().setWheelsVisible(v, on); }
+    std::int32_t lrand48() override { return s.vehiclePhysics().lrand48(); }
+    std::int32_t carSoundMode(RetailVehicle &v) override { return s.vehiclePhysics().carSoundMode(v); }
+    std::uint32_t realTime() override { return s.vehiclePhysics().realTime(); }
+    void vehicleDeactivated(RetailVehicle &v) override { s.vehiclePhysics().vehicleDeactivated(v); }
+    void startCarSounds(RetailVehicle &v) override { s.vehiclePhysics().startCarSounds(v); }
+    void setNodeRotation(RetailVehicle &v, RetailVehicleNode n, const RetailSceneQuaternion &q) override {
+        s.vehiclePhysics().setNodeRotation(v, n, q);
+    }
+    // OG-197 continuation: the light / siren tail, _resetLights, enableSkinning, the ~Vehicle Player rows.
+    void resetLights(RetailVehicle &v) override { s.vehiclePhysics().resetLights(v); }
+    float rearDamage(RetailVehicle &v) override { return s.vehiclePhysics().rearDamage(v); }
+    void setLightMounts(RetailVehicle &v, const RetailVehiclePoint &rear, const RetailVehiclePoint &front) override {
+        s.vehiclePhysics().setLightMounts(v, rear, front);
+    }
+    void selectLights(RetailVehicle &v, std::int32_t direction) override { s.vehiclePhysics().selectLights(v, direction); }
+    void lightsOff(RetailVehicle &v) override { s.vehiclePhysics().lightsOff(v); }
+    void siren(RetailVehicle &v, bool on) override { s.vehiclePhysics().siren(v, on); }
+    void enableSkinning(RetailVehicle &v, bool on) override { s.vehiclePhysics().enableSkinning(v, on); }
+    const RetailVehicle *playerMoveTarget() override { return s.vehiclePhysics().playerMoveTarget(); }
+    void playerLeaveDestroyedVehicle() override { s.vehiclePhysics().playerLeaveDestroyedVehicle(); }
+    void playerStopMovingTo() override { s.vehiclePhysics().playerStopMovingTo(); }
+    RetailTrailManager &trailManager() override { return s.vehiclePhysics().trailManager(); }
+    // ---- K12 (RetailWorldSound, OG-199)
+    bool isSoundPlaying(std::int32_t id) override { return s.sound().vehicleIsSoundPlaying(id); }
+    std::int32_t playSound(std::int32_t id, bool loop, bool flag) override { return s.sound().vehiclePlaySound(id, loop, flag); }
+    void stopSoundChannel(std::int32_t id, std::int32_t channel, std::int32_t fadeMs) override {
+        s.sound().vehicleStopSoundChannel(id, channel, fadeMs);
+    }
+    void setSoundSourcePosition(std::int32_t id, std::int32_t channel, const RetailVehiclePoint &p) override {
+        s.sound().vehicleSetSoundSourcePosition(id, channel, p);
+    }
+    // ---- K13 (RetailWorldAchievements)
+    void recordOnJump(std::int32_t flags) override { s.achievements().recordOnJump(flags); }
+    void recordVehicleSpeed(std::int32_t kph) override { s.achievements().recordVehicleSpeed(kph); }
+    void recordDamage(std::int32_t damage) override { s.achievements().recordDamage(damage); }
+    void recordDestroyedVehicle(RetailVehicle &v) override { s.achievements().recordDestroyedVehicle(v); }
+    // ---- K10 (RetailWorldVehicleWorld, OG-198)
+    void driftFinished() override { s.vehicleWorld().driftFinished(); }
+    void jumpFinished() override { s.vehicleWorld().jumpFinished(); }
+    void addDistanceDriven(float d) override { s.vehicleWorld().addDistanceDriven(d); }
+    void addCurrentDriftDistance(float d) override { s.vehicleWorld().addCurrentDriftDistance(d); }
+    void addCurrentJumpDistance(float d) override { s.vehicleWorld().addCurrentJumpDistance(d); }
+    void killPlayer() override { s.vehicleWorld().killPlayer(); }
+    void raiseVehicleEvent(RetailVehicle &v, std::int32_t type) override { s.vehicleWorld().raiseVehicleEvent(v, type); }
+    void taggedKilled() override { s.vehicleWorld().taggedKilled(); }
+    bool blockingCommandsSkipped() override { return s.vehicleWorld().blockingCommandsSkipped(); }
+    void drawExplosion(const RetailVehiclePoint &p, const RetailVehiclePoint &size) override {
+        s.vehicleWorld().drawExplosion(p, size);
+    }
+    void applyExplosionDamage(RetailVehicle &v, const RetailVehiclePoint &p, float r, std::int32_t d) override {
+        s.vehicleWorld().applyExplosionDamage(v, p, r, d);
+    }
+    bool canSeeLevelObject(RetailVehicle &v, RetailLevelObject &t, RetailVehiclePoint &p) override {
+        return s.vehicleWorld().canSeeLevelObject(v, t, p);
+    }
+    float objectSpeed(RetailLevelObject &o) override { return s.vehicleWorld().objectSpeed(o); }
+    std::int32_t randomizerRand() override { return s.vehicleWorld().randomizerRand(); }
+    const RetailLevelObject *playerUnknown312() override { return s.vehicleWorld().playerUnknown312(); }
+    bool playerUnknown372() override { return s.vehicleWorld().playerUnknown372(); }
+    // ---- K08 (RetailWorldVehicleScene, OG-193): the load-reached rows and the scene / sound teardown
+    const RetailLevelObject *player() override { return s.vehicleScene().player(); }
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
+        return s.vehicleScene().constructAnimator(resource);
+    }
+    const void *animatorTimeline(RetailActorSceneAnimator &animator) override { return s.vehicleScene().animatorTimeline(animator); }
+    const void *texture(const std::string &name) override { return s.vehicleScene().texture(name); }
+    void *rootRecord(RetailActorScene &scene) override { return s.vehicleScene().rootRecord(scene); }
+    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &v, RetailActorScene &scene) override {
+        return s.vehicleScene().sceneOperations(v, scene);
+    }
+    RetailScenePoolFactory &gameFactory() override { return s.vehicleScene().gameFactory(); }
+    CarSoundCallbacks &carSoundCallbacks() override { return s.vehicleScene().carSoundCallbacks(); }
+    bool hasNode(RetailVehicle &v, RetailVehicleNode n) override { return s.vehicleScene().hasNode(v, n); }
+    void setVisible(RetailVehicle &v, RetailVehicleNode n, bool on) override { s.vehicleScene().setVisible(v, n, on); }
+    void setMaterialType(RetailVehicle &v, RetailVehicleNode n, std::int32_t t) override { s.vehicleScene().setMaterialType(v, n, t); }
+    void setMaterialFlag(RetailVehicle &v, RetailVehicleNode n, std::int32_t f, bool on) override {
+        s.vehicleScene().setMaterialFlag(v, n, f, on);
+    }
+    void setAlpha(RetailVehicle &v, RetailVehicleNode n, std::uint8_t a, std::int32_t c) override { s.vehicleScene().setAlpha(v, n, a, c); }
+    void setColor(RetailVehicle &v, RetailVehicleNode n, std::uint32_t a, std::int32_t c) override { s.vehicleScene().setColor(v, n, a, c); }
+    void setMaterialFiltering(RetailVehicle &v, RetailVehicleNode n, bool b, bool t) override {
+        s.vehicleScene().setMaterialFiltering(v, n, b, t);
+    }
+    void resetTransform(RetailVehicle &v, RetailVehicleNode n) override { s.vehicleScene().resetTransform(v, n); }
+    std::optional<RetailVehicleTimeline> timeline(RetailVehicle &v, RetailVehicleNode n) override { return s.vehicleScene().timeline(v, n); }
+    void jumpTimeline(RetailVehicle &v, RetailVehicleNode n, std::int32_t t) override { s.vehicleScene().jumpTimeline(v, n, t); }
+    void setTimelineScale(RetailVehicle &v, RetailVehicleNode n, float scale) override {
+        s.vehicleScene().setTimelineScale(v, n, scale);
+    }
+    void startExplosionAnimation(RetailVehicle &v) override { s.vehicleScene().startExplosionAnimation(v); }
+    void removeExplosionAnimation(RetailVehicle &v) override { s.vehicleScene().removeExplosionAnimation(v); }
+    void stopSound(std::int32_t id) override { s.vehicleScene().stopSound(id); }
+    void saveAndStopRadio(RetailVehicle &v) override { s.vehicleScene().saveAndStopRadio(v); }
+    void stopCarSounds(RetailVehicle &v) override { s.vehicleScene().stopCarSounds(v); }
+    void updateCarSounds(RetailVehicle &v, float pitch, std::uint32_t gear) override { s.vehicleScene().updateCarSounds(v, pitch, gear); }
+    void vehicleDestroyed(RetailVehicle &v) override { s.vehicleScene().vehicleDestroyed(v); }
+    void displayOnMinimap(RetailVehicle &v, bool on, bool animate) override { s.vehicleScene().displayOnMinimap(v, on, animate); }
+    void destroyCarSounds(RetailVehicle &v) override { s.vehicleScene().destroyCarSounds(v); }
+    void dropExplosionAnimator(RetailVehicle &v) override { s.vehicleScene().dropExplosionAnimator(v); }
+    void setNodePosition(RetailVehicle &v, RetailVehicleNode n, const RetailVehiclePoint &p) override {
+        s.vehicleScene().setNodePosition(v, n, p);
+    }
+    void setTimelineLoop(RetailVehicle &v, RetailVehicleNode n, bool loop) override { s.vehicleScene().setTimelineLoop(v, n, loop); }
+    void addPooledChild(RetailVehicle &v, RetailActorSceneNode &mount, RetailActorScene &child) override {
+        s.vehicleScene().addPooledChild(v, mount, child);
+    }
+    // ---- K09: the door, Load-tail, shadow and last-hit rows (RetailWorldVehiclePhysics)
+    void setDoorSoundSuppression(RetailVehicle &v, std::int32_t value) override {
+        s.vehiclePhysics().setDoorSoundSuppression(v, value);
+    }
+    bool isDoorOpened(RetailVehicle &v, bool left) override { return s.vehiclePhysics().isDoorOpened(v, left); }
+    bool doorInTransition(RetailVehicle &v, bool left) override { return s.vehiclePhysics().doorInTransition(v, left); }
+    void closeDoor(RetailVehicle &v, bool left) override { s.vehiclePhysics().closeDoor(v, left); }
+    void setBodyTexture(RetailVehicle &v, bool damaged) override { s.vehiclePhysics().setBodyTexture(v, damaged); }
+    void loadScene(RetailVehicle &v, RetailActorScene &scene, const CityVehicleDefinition &d) override {
+        s.vehiclePhysics().loadScene(v, scene, d);
+    }
+    void finishLoadScene(RetailVehicle &v, RetailActorScene &scene) override { s.vehiclePhysics().finishLoadScene(v, scene); }
+    void removeShadow(RetailVehicle &v) override { s.vehiclePhysics().removeShadow(v); }
+    std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() override {
+        return s.vehiclePhysics().characterLastHitVehicles();
+    }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override { return s.vehiclePhysics().playerLastHitVehicle(); }
 };
+
+RetailVehicleHost &RetailWorldSession::vehicleHost() { return *vehicleHostPart; }
+
+// ---------------------------------------------------------------- OG-280: K17's other-cluster parts
+// K20 (RetailNpcSeatPart): the Character vehicle transitions of an NPC.
+struct RetailWorldSession::NpcSeatPart final : RetailNpcSeatPart {
+    RetailWorldSession &s;
+    explicit NpcSeatPart(RetailWorldSession &session) : s(session) {}
+    void enterVehicle(RetailNpc &, bool, bool, bool) override {
+        throw std::logic_error("Character::enterVehicle 0x2f50c9 (NPC) has no native owner (the door / seat walk of "
+                               "Character.cpp is unported).");
+    }
+    void getOutOfVehicle(RetailNpc &, bool, bool) override {
+        throw std::logic_error("Character::getOutOfVehicle 0x2f4ead (NPC) has no native owner (the exit walk of "
+                               "Character.cpp is unported).");
+    }
+    // Character::initPhysic 0x2f449a..0x2f44aa: PhysicAttributes::SetPhysicInfo 0x31eb15(vehicle +24 -> +8
+    // PhysicInfo[0], 0) on the NPC's PhysicAttributes: the K20 Vehicle behind the +188 seat, its K45 controller
+    // (RetailHeightController::setPhysicInfo, as the K06 PlayerTest::stopDriving row).
+    void copyVehiclePhysicInfo(RetailNpc &, RetailCharacterVehicle &seat, RetailCharacterPhysics &physics) override {
+        auto &vehicle = s.npcVehiclesPart.vehicle(seat);
+        auto *attributes = vehicle.physicAttributesObject();
+        if (!attributes)
+            throw std::logic_error("Character::initPhysic 0x2f449a: Vehicle physicAttributes (+0x18) is NULL "
+                                   "(original NULL dereference of its +8 PhysicInfo, SetPhysicInfo 0x31eb15).");
+        const auto &info = s.vehicleAttributes().heightController(*attributes).state(0);
+        physics.actor().heightController().setPhysicInfo(info, 0);
+    }
+};
+// K29 (RetailNpcScriptPart): ScriptManager::taggedKilled 0x33cfed on the session's ScriptManager (the K10
+// part's body of the same original, RetailWorldVehicleWorld::taggedKilled).
+struct RetailWorldSession::NpcScriptPart final : RetailNpcScriptPart {
+    RetailWorldSession &s;
+    explicit NpcScriptPart(RetailWorldSession &session) : s(session) {}
+    void taggedKilled() override { s.vehicleWorld().taggedKilled(); }
+};
+
+// ---------------------------------------------------------------- OG-280: the K21 AI's dependencies
+RetailWorldSessionAiParts::RetailWorldSessionAiParts(std::function<RetailWorldSession *()> resolve)
+    : current(std::move(resolve)) {
+    if (!current)
+        throw std::invalid_argument("RetailWorldSessionAiParts needs the session it forwards to.");
+}
+
+RetailWorldSession &RetailWorldSessionAiParts::session(const char *row) {
+    auto *s = current();
+    if (!s)
+        throw std::logic_error(std::string(row) + " (K21 AI dependency) before the world session exists.");
+    return *s;
+}
+
+RetailWorldAiDependencies RetailWorldSessionAiParts::dependencies() {
+    return RetailWorldAiDependencies{*this, *this, *this,
+                                     [this]() -> RetailPlayerObjectHost & {
+                                         auto *host = session("the K04 Player host").playerHost();
+                                         if (!host)
+                                             throw std::logic_error("RetailWorldAi reached the Player host before "
+                                                                    "GS3DStuff::load step 9");
+                                         return *host;
+                                     },
+                                     *this, *this, *this};
+}
+
+RetailNpcCombatContext RetailWorldSessionAiParts::combat(RetailNpc &npc) {
+    return session("NPC combat context").npcHost().combat(npc);
+}
+void RetailWorldSessionAiParts::show(RetailNpc &) {
+    throw std::logic_error("Character::show 0x2f4659 (K21 AI binding) has no native owner (Character.cpp's show is "
+                           "unported).");
+}
+void RetailWorldSessionAiParts::getOutOfVehicle(RetailNpc &npc, bool a, bool b) {
+    session("Character::getOutOfVehicle 0x2f4ead").npcHost().getOutOfVehicle(npc, a, b);
+}
+std::shared_ptr<RetailNpcVehicle> RetailWorldSessionAiParts::npcVehicle(RetailVehicle &vehicle) {
+    return session("Vehicle as Character +188").npcVehicles().npcVehicle(vehicle);
+}
+RetailVehicle &RetailWorldSessionAiParts::vehicle(RetailCharacterVehicle &seat) {
+    return session("Vehicle of a Character +188 seat").npcVehicles().vehicle(seat);
+}
+RetailHeightController &RetailWorldSessionAiParts::heightController(RetailVehiclePhysicAttributes &attributes) {
+    return session("Vehicle PhysicAttributes height owner").vehicleAttributes().heightController(attributes);
+}
+bool RetailWorldSessionAiParts::canSeeLevelObject(RetailLevelObject &self, RetailLevelObject &other, RetailAiPoint &point) {
+    return session("LevelObject::canSeeLevelObject 0x317381").levelObjectSight().canSeeLevelObject(self, other, point);
+}
+bool RetailWorldSessionAiParts::castRay(RetailLevelObject &self, const RetailAiPoint &start, const RetailAiPoint &direction,
+                                        RetailAiPoint &point, RetailAiPoint &normal, RetailLevelObject *&object,
+                                        bool detailed) {
+    return session("LevelObject::CastRay 0x3179d5")
+        .levelObjectSight()
+        .castRay(self, start, direction, point, normal, object, detailed);
+}
+void RetailWorldSessionAiParts::playCombatSfx(std::int32_t id) {
+    session("SoundManager::playEx 0x352b69 (NPC::triggerCombatSFX)").sound().playCombatSfx(id);
+}
 
 // ---------------------------------------------------------------- the frontier host
 // The RetailWorldLoadHost RetailSessionHost forwards steps 0..6, 9 and 10 to (retail_session.h).
@@ -311,7 +527,7 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         // CHudManager reads Application +0x50 (switchWeapon); it exists before any HUD call.
         s.worldHud->bindWeaponManager(s.weapons.get());
         s.playerCharacterWorld.reset(new RetailCharacterWorld{s.worldLoader->manager()->world(), s.character,
-                                                              s.o.characterHost, s.o.random, s.weaponAmmo,
+                                                              *s.npcHostPart, s.o.random, s.weaponAmmo,
                                                               s.o.reloadSound});
         // OG-190 (K04): the production Player host over the step-9 owners. PlayerTest::_SetTarget
         // reaches the K03 RetailWorldPlayerTargets (EventManager, WeaponManager, CameraManager,
@@ -342,22 +558,15 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             *s.soundPart,
             s.o.random,
             [&s = s]() -> RetailMiniMap * { return &s.o.hud.minimap(); },
-            [&s = s](RetailVehicle &vehicle) { return s.o.ai.owners().dependencies.npcVehicles.npcVehicle(vehicle); },
-            s.o.spawnSeats,
+            [&s = s](RetailVehicle &vehicle) { return s.npcVehiclesPart.npcVehicle(vehicle); },
+            s.npcVehiclesPart,
             s.o.files,
             *s.saveSourcePart}); // K41 (OG-254: the session's RetailWorldSave)
         // OG-205 (K07): the car interaction's ScriptManager / CControlManager / CameraManager / EventManager
         // callees over the session host, the application CameraManager with the OG-173 Player camera host, the
-        // application lrand48 stream and the GameObjectManager's names (GetGameObjectByName 0x315069, no respawn).
+        // application lrand48 stream; OG-255: the car-interaction words resolve through the Player's object words.
         s.playerScriptPart = std::make_unique<RetailWorldPlayerScript>(RetailWorldPlayerScriptOwners{
             [&s = s]() { return s.playerTest.get(); },
-            [&s = s](const std::string &name) -> RetailLevelObject * {
-                auto *manager = s.worldLoader->manager();
-                if (!manager)
-                    throw std::logic_error("The Player's car-interaction word \"" + name +
-                                           "\" before GameObjectManager::Setup (no s_gom to resolve the name).");
-                return dynamic_cast<RetailLevelObject *>(manager->lists().getGameObjectByName(name, false));
-            },
             [&s = s]() { return s.sessionHost->inCinematic(); },
             [&s = s]() { return s.sessionHost->areBlockingCommandsSkipped(); }, // 0x33d03d (as K10)
             [&s = s]() -> RetailControlManager & { return s.sessionHost->controlManager(); },
@@ -368,7 +577,7 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         // OG-239: the K11 / K13 parts are the session's (hud(), achievements()).
         s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(
             *s.playerContextPart, *s.playerTargetHost, *s.worldAchievements,
-            RetailWorldPlayerParts{*s.playerFramePart, *s.doorVehiclePart, *s.playerScriptPart, *s.playerHudPart,
+            RetailWorldPlayerParts{*s.playerFramePart, *s.playerVehiclePart, *s.playerScriptPart, *s.playerHudPart,
                                    *s.soundPart});
         s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, *s.playerHostFacade, *s.weapons,
                                                   s.contextWord, s.playerPhysicsOwner, s.factionTable});
@@ -504,10 +713,10 @@ struct RetailWorldSession::GameStateHost final : RetailGS3DStuffHost {
     }
 
     // ---- OG-250: GS3DStuff::update 0x2e078d
-    bool doorVehicleSet() override { return s.doorVehicleName.has_value(); }
+    bool doorVehicleSet() override { return static_cast<bool>(s.doorVehicle()); }
     // OG-272: s_vehicle->initializeDriver() 0x30a8bd (GS3DStuff::update 0x2e07ba).
-    void initializeDoorVehicleDriver() override { s.gs3dPart->initializeDriver(*s.doorVehicleName); }
-    void clearDoorVehicle() override { s.doorVehicleName.reset(); }
+    void initializeDoorVehicleDriver() override { s.gs3dPart->initializeDriver(s.doorVehicle()); }
+    void clearDoorVehicle() override { s.playerVehiclePart->clearDoorVehicle(); }
     void updateScenePools(std::int32_t timestamp) override { s.scenePools->update(timestamp); } // 0x321421
     std::uint32_t lastTime() override { return s.worldLoader->lastTime(); }
     // CameraManager::getInstance 0x332539 (s_instance: natively the application RetailCameraManager, which
@@ -753,7 +962,7 @@ struct RetailWorldSession::FailureStateHost final : RetailGSFailureHost {
     void cameraFollowVehicle() override {
         auto &host = s.sessionHost->playerCameraHost();
         const auto seat = player("PlayerTest::getVehicle 0x301231 (GSFailure::update)").getVehicle();
-        const RetailCameraObject target = seat ? host.identity(s.o.spawnSeats.vehicle(*seat)) : retailCameraNull;
+        const RetailCameraObject target = seat ? host.identity(s.npcVehiclesPart.vehicle(*seat)) : retailCameraNull;
         s.o.camera.enterMode(host, 2, target, 0.0f, 0);
     }
     // enterMode(0, GetPlayer() ? GetPlayer() + 4 : NULL, 0.0f, 0).
@@ -894,7 +1103,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
             auto *m = worldLoader ? worldLoader->manager() : nullptr;
             return m ? &m->lists() : nullptr;
         },
-        [this]() { return playerTest.get(); }, o.ai.owners().dependencies.npcVehicles});
+        [this]() { return playerTest.get(); }, npcVehiclesPart}); // OG-280: the session's K20 seat views
     // OG-200 (K23): the listener's game bindings over the session's objects (resolved per call).
     contactHostPart = std::make_unique<RetailWorldContactHost>(RetailWorldContactOwners{
         [this]() -> RetailGameObjectManagerLists * {
@@ -913,12 +1122,12 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                 throw std::logic_error("EventManager::raise 0x35494d before the session host exists.");
             return sessionHost->events();
         },
-        [this]() -> RetailWorldSound & { return *soundPart; }, o.random, o.spawnSeats, *contactCharactersPart});
+        [this]() -> RetailWorldSound & { return *soundPart; }, o.random, npcVehiclesPart, *contactCharactersPart});
     listener = std::make_unique<RetailContactListener>(*contactHostPart);
-    // OG-274: s_explosion is the K15 part's scene; no K18 RetailWorldCharacterCombat is composed (OG-280), so a
-    // set m_bloodSplash throws naming it.
+    // OG-274: s_explosion is the K15 part's scene; m_bloodSplash is the session's K18 RetailWorldCharacterCombat
+    // (OG-280; built below, resolved per call: NULL before it exists throws naming it).
     visibilityNodesPart = std::make_unique<RetailWorldVisibilityNodes>(RetailWorldVisibilityPartOwners{
-        [this]() { return explosionHostPart.get(); }, []() -> RetailWorldCharacterCombat * { return nullptr; }});
+        [this]() { return explosionHostPart.get(); }, [this]() { return characterCombatPart.get(); }});
     visibilityHostPart = std::make_unique<RetailWorldVisibilityHost>(RetailWorldVisibilityOwners{
         [this]() -> const RetailVisibilityWorld * { return visibility.get(); },
         [this]() -> const RetailBatchCityStream * { return batches.get(); }, [this]() { return spawnSystem.get(); },
@@ -994,15 +1203,74 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // OG-195 (K27): the kind objects' callees over the application's CameraManager, CHudManager MiniMap,
     // MenuManager and tutorial owner, and (per call) the session's ScriptManager / Mission / WantedLevelManager /
     // Player / K13 part; Item::s_billboardFactory over the DefaultFactory animator database.
+    // ---- OG-280: the K08 facade and the K17..K20 actor parts, built before the canonical creators, the K03
+    // level targets and the Player that borrow them. Each owner a later step builds is resolved at the call.
+    vehicleHostPart = std::make_unique<VehicleHost>(*this);
+    // K18 (OG-206): the Character combat world over GetPlayer, s_type, the session host's EventManager /
+    // CControlManager, SceneNodeManager, the root, the device timer, Lock::s_lock, Factions, the application
+    // CameraManager and lrand48 stream, the K21 AI owner, the K12 sound, the K11 HUD and the K20 seats.
+    characterCombatPart = std::make_unique<RetailWorldCharacterCombat>(RetailWorldCharacterCombatOwners{
+        [this]() { return playerTest.get(); }, [this]() -> RetailLevelObjectTables & { return levelTables; },
+        [this]() -> RetailEventManager & {
+            if (!sessionHost)
+                throw std::logic_error("EventManager (Application +0x38) of a K18 combat row before the session host.");
+            return sessionHost->events();
+        },
+        [this]() -> RetailScenePoolManager & { return *scenePools; }, [this]() -> RetailActorGraph & { return actorGraph; },
+        [this]() -> RetailScenePoolTimer & { return deviceTimer; },
+        [this]() -> RetailLockInstance & { return *lockInstance; },
+        [this]() -> const RetailFactions & { return factionTable; }, [this]() -> RetailCameraManager & { return o.camera; },
+        [this]() -> RetailControlManager & {
+            if (!sessionHost)
+                throw std::logic_error("CControlManager (Application +0x48) of a K18 combat row before the session host.");
+            return sessionHost->controlManager();
+        },
+        [this]() -> RetailWorldAi & { return o.ai; }, [this]() -> RetailWorldSound & { return *soundPart; },
+        [this]() -> RetailWorldHud & {
+            if (!worldHud)
+                throw std::logic_error("CHudManager (K11) call of a K18 combat row before the session's HUD.");
+            return *worldHud;
+        },
+        o.random, npcVehiclesPart});
+    // K19 (OG-207): the NPC combat world over the GameObjectManager lists (step 2), the WeaponManager (step 9)
+    // and the K14 constructSecondary scenes; its bindings' combatWeapon is the K17 host's weaponState.
+    npcCombatPart = std::make_unique<RetailWorldNpcCombat>(
+        *characterCombatPart,
+        RetailWorldNpcCombatOwners{[this]() -> RetailGameObjectManagerLists * {
+                                       auto *manager = worldLoader ? worldLoader->manager() : nullptr;
+                                       return manager ? &manager->lists() : nullptr;
+                                   },
+                                   [this]() { return weapons.get(); },
+                                   [this](void *identity) { return weaponHostPart->constructedScene(identity); }});
+    npcCombatBindingsPart = std::make_unique<RetailWorldNpcCombatBindings>(RetailWorldNpcCombatBindingOwners{
+        [this](RetailWeapon &weapon) -> RetailWeaponState & { return npcHostPart->weaponState(weapon); },
+        npcVehiclesPart});
+    // K17 (OG-194): the NPC / Character host over this session (RetailWorldSessionNpcView, the application
+    // CHudManager MiniMap and lrand48 stream), the application K21 AI owner (AIManager::getInstance resolved
+    // per call), the K19 parts above, the K20 seat part, the K29 taggedKilled part, the K12 sound and the K13
+    // achievements (built after the loader, resolved per call).
+    npcSeatPart = std::make_unique<NpcSeatPart>(*this);
+    npcScriptPart = std::make_unique<NpcScriptPart>(*this);
+    npcSessionView = std::make_unique<RetailWorldSessionNpcView>([this]() { return this; }, &o.hud.minimap(), o.random);
+    npcHostPart = std::make_unique<RetailWorldNpcHost>(
+        *npcSessionView,
+        RetailWorldNpcParts{[this]() -> RetailAiManager & { return o.ai.manager(); }, o.ai.globals(), o.ai.combatSfx(),
+                            o.ai.detect(), o.ai, *npcCombatBindingsPart, *npcCombatPart, *npcSeatPart, *npcScriptPart,
+                            *soundPart, [this]() -> RetailWorldAchievements & {
+                                if (!worldAchievements)
+                                    throw std::logic_error("AchievementManager (K13) call of the K17 host before the "
+                                                           "session's achievements.");
+                                return *worldAchievements;
+                            }});
     shopMenus = std::make_unique<ShopMenus>(appStates); // OG-249: K42 over the application StateMachine
     kindsSessionPart =
         std::make_unique<RetailWorldKindsSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     kindsHostPart = std::make_unique<RetailWorldKindsHost>(RetailWorldKindsOwners{
-        *kindsSessionPart, o.files, *animators, levelTables, *scenePools, o.camera, o.hud.minimap(), o.menu, o.wantedTutorial, o.spawnSeats,
+        *kindsSessionPart, o.files, *animators, levelTables, *scenePools, o.camera, o.hud.minimap(), o.menu, o.wantedTutorial, npcVehiclesPart,
         *shopMenus});
     canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
-        physicsWorld.world(), o.vehicleHost, *cCarFactory, *cGameFactory,
-        RetailNpcCreatorOwners{character, o.characterHost, o.random, weaponAmmo, o.reloadSound, npc, o.npcHost}, kinds,
+        physicsWorld.world(), *vehicleHostPart, *cCarFactory, *cGameFactory,
+        RetailNpcCreatorOwners{character, *npcHostPart, o.random, weaponAmmo, o.reloadSound, npc, *npcHostPart}, kinds,
         *kindsHostPart, *weaponHostPart, explosion, o.explosionHost, *rocketHostPart, &materialTypeTable});
     // Lock::s_lock: the one RetailLockInstance of this world (its Lock is NULL until the first
     // getInstance 0x2fd1cd), shared by every Lock consumer (lock()).
@@ -1012,7 +1280,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // OG-282: the device graph (nested highlight edges) and LevelObject::s_highlights, which the
     // RetailSessionHost built below loads (GS3DStuff::load step 11).
     levelTargetHost = std::make_unique<RetailWorldLevelObjectTargets>(
-        o.characterHost, *lockInstance, actorGraph,
+        *npcHostPart, *lockInstance, actorGraph,
         [this]() -> const RetailLevelObjectHighlights * { return sessionHost ? &sessionHost->highlights() : nullptr; });
     lockExplosionHost = std::make_unique<RetailLockExplosionTargets>(*lockInstance);
     // OG-211 (K15): the Explosion callees over s_world, s_type, the root, the DefaultFactory animator database,
@@ -1035,6 +1303,18 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         return *playerHostFacade;
     });
     worldHud = std::make_unique<RetailWorldHud>(o.hud, o.hudInCutscene, *hudPlayer, o.hudControls);
+    // OG-141: the HUD touch components' Application +0x2c TouchScreenBase, +0x38 EventManager (the step-13 session
+    // host's, resolved per raise) and SoundManager.
+    hudInput.input = std::make_unique<RetailWorldHudInput>(
+        o.touchScreen,
+        [this]() -> RetailEventManager & {
+            if (!sessionHost)
+                throw std::logic_error("EventManager::raise 0x35494d (EvVirtualButton) before the step-13 session host.");
+            return sessionHost->events();
+        },
+        o.audio);
+    o.hud.bindInput(hudInput.input.get());
+    hudInput.hud = &o.hud;
     playerHudPart = std::make_unique<RetailWorldPlayerHud>(*worldHud);
     // OG-239 (K09): Application +0x38 EventManager and GS3DStuff::s_TrailMgr are the session host's,
     // GetPlayer the step-9 slot, the device clock this session's.
@@ -1042,7 +1322,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     vehicleAttributesPart = std::make_unique<RetailWorldVehicleAttributes>(
         RetailWorldVehicleAttributesOwners{[this]() { return heightTerrain.get(); }, physicsWorld.world()});
     vehiclePhysicsPart = std::make_unique<RetailWorldVehiclePhysics>(RetailWorldVehiclePhysicsOwners{
-        o.ai, o.ai.world(), o.spawnSeats, *vehicleAttributesPart,
+        o.ai, o.ai.world(), npcVehiclesPart, *vehicleAttributesPart,
         [this]() -> RetailEventManager & { return sessionHost->events(); },
         [this]() { return sessionHost->trailManager(); }, o.random, [this]() { return playerTest.get(); },
         [this]() -> RetailScenePoolTimer & { return deviceTimer; }, *contactCharactersPart});
@@ -1073,6 +1353,45 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
             return scripts ? &scripts->vm() : nullptr;
         },
         explosion, o.explosionHost, o.ai, o.randomizer});
+    // ---- OG-280: the K21 sight, the K25 facade over its K25 / K26 / K44 parts and the K06 Player vehicle part
+    // (after the K09 / K45 parts they borrow, before the session host whose CControlManager borrows the facade).
+    // K21 (OG-271): LevelObject::canSeeLevelObject / CastRay over s_world, s_type, GetPlayer, Lock::s_lock, the
+    // K23 PhysicsBodyData owners, the K20 seats and the K45 controllers.
+    levelObjectSightPart = std::make_unique<RetailWorldLevelObjectSight>(RetailWorldSightOwners{
+        [this]() -> b2World & { return physicsWorld.world(); }, [this]() -> RetailLevelObjectTables & { return levelTables; },
+        [this]() { return playerTest.get(); }, [this]() -> RetailLockInstance & { return *lockInstance; },
+        [this](RetailPhysicsOwnerState &owner) -> RetailLevelObject & { return contactHostPart->object(owner); },
+        npcVehiclesPart, *vehicleAttributesPart});
+    // K25 (OG-213 / OG-253): the on-foot / combat / weapon callees over GetPlayer, the WeaponManager and K03
+    // targets (step 9), the K14 PlayerTest::switchWeapon part, the K05 combat view, the K04 vehicleObject, the
+    // K21 owner's GetRandomDestination tables, the K09 PhysicAttributes callees and MATERIAL_TYPE_*.
+    controlsFootPart = std::make_unique<RetailWorldControlsFoot>(RetailWorldControlsFootOwners{
+        [this]() { return playerTest.get(); }, [this]() { return weapons.get(); },
+        [this]() -> RetailPlayerTargetHost * { return playerTargetHost.get(); },
+        [this]() -> RetailPlayerWeaponHost & { return *playerWeaponHostPart; }, o.playerCombat,
+        [this](RetailPlayerObjectWord vehicle) -> std::shared_ptr<RetailCharacterVehicle> {
+            if (!playerHostFacade)
+                throw std::logic_error("CDrivingControlHandler +8 (RetailPlayerObjectHost::vehicleObject) before "
+                                       "GS3DStuff::load step 9 built the Player host.");
+            return playerHostFacade->vehicleObject(vehicle);
+        },
+        [this]() -> RetailRandomPosition & {
+            return o.ai.randomPosition("PhysicAttributes::GetRandomDestination 0x31aa5d (CDrivingControlHandler)");
+        },
+        *vehiclePhysicsPart, &materialTypeTable});
+    // K26 (OG-214): the driving / radio callees over the K25 identities, the K04 vehicleObject, the K20 seats
+    // and the application SoundManager.
+    controlsDrivePart = std::make_unique<RetailWorldControlsDrive>(RetailWorldControlsDriveOwners{
+        [this](RetailControlObject vehicle) { return controlsFootPart->vehicleWord(vehicle); },
+        [this]() -> RetailPlayerObjectHost * { return playerHostFacade.get(); }, npcVehiclesPart, o.audio,
+        [this]() -> RetailWorldHud & { return *worldHud; }});
+    // K44 (OG-215): the ScriptManager / CHudManager / CameraManager / SoundManager / MenuManager / tutorial
+    // callees over this session and the application CameraManager / MenuManager / tutorial owner.
+    controlsUiOwners =
+        std::make_unique<RetailWorldSessionControlsUiOwners>(*this, o.camera, o.menu, o.wantedTutorial, npcVehiclesPart,
+                                                             o.orientation);
+    controlsUiPart = std::make_unique<RetailWorldControlsUi>(*controlsUiOwners);
+    controlHostPart = std::make_unique<RetailWorldControlHost>(*controlsFootPart, *controlsDrivePart, *controlsUiPart);
     frontierHost = std::make_unique<Frontier>(*this);
     loadingHostObject = std::make_unique<Loading>(*this);
     loadingCallees = std::make_unique<LoadingCallees>(*this);
@@ -1090,7 +1409,10 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         pickableObjects,
         o.ai,
         [this] { return playerHostFacade.get(); }});
-    doorVehiclePart = std::make_unique<DoorVehiclePart>(*this, o.playerVehicle);
+    // OG-280 (K06, OG-204): the Player host's vehicle part over GetPlayer (OG-255: the car-interaction words
+    // are the Player's object words), the K45 controllers and the K08 facade (Vehicle::closeDoor).
+    playerVehiclePart = std::make_unique<RetailWorldPlayerVehicle>(RetailWorldPlayerVehicleOwners{
+        [this]() { return playerTest.get(); }, *vehicleAttributesPart, *vehicleHostPart});
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).
     scriptGameOwners = std::make_unique<RetailWorldSessionScriptGameOwners>(*this);
     scriptGamePart = std::make_unique<RetailWorldScriptGame>(RetailScriptGameWorldOwners{
@@ -1145,13 +1467,13 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,
         *scriptGamePart, *missionHostObject, *wantedWorld});
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
-        o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, o.controlHost, *frontierHost,
+        o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, *controlHostPart, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer});
     // OG-254 (K29): ScriptManager::setup 0x33ea88 over the setup sprites (intro, cinematics_hud by sWindowWidth,
     // cinematics_char), the application's MenuManager / TouchScreen / bIsInCutscene / CHudManager sprite, the
     // session host's EventManager, the K11 HUD, the K30 Mission host and the K31 Revive slot owner.
     scriptManagerSessionPart = std::make_unique<RetailWorldScriptManagerSessionBinding>(
-        [this]() -> RetailWorldSession & { return *this; }, o.spawnSeats);
+        [this]() -> RetailWorldSession & { return *this; }, npcVehiclesPart);
     scriptManagerHostPart = std::make_unique<RetailWorldScriptManagerHost>(
         RetailWorldScriptManagerOwners{*scriptManagerSessionPart, o.menu, o.touchScreen, sessionHost->events(),
                                        o.hudInCutscene, *worldHud, o.mission.hudSprite, *missionHostObject,
@@ -1178,7 +1500,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     sessionHost->playerCameraHost().bindWorld(cameraPart.get());
     spawnHostObject = std::make_unique<RetailWorldSpawnHost>(RetailWorldSpawnOwners{
         o.camera, playerTest, contextWord, [this]() -> RetailWantedLevelManager & { return sessionHost->wantedInstance(); },
-        RetailWorldSpawnDependencies{*vehiclePhysicsPart, *vehiclePhysicsPart, o.ai, o.spawnSeats}});
+        RetailWorldSpawnDependencies{*vehiclePhysicsPart, *vehiclePhysicsPart, o.ai, npcVehiclesPart}});
     worldLoader = std::make_unique<RetailWorldLoader>(RetailWorldLoadOwners{
         o.files, levelTables, *scenePools, actorGraph, *levelTargetHost, *levelTargetHost, *cGameFactory,
         *canonicalCreators, physicsWorld, *sessionHost});
@@ -1209,6 +1531,8 @@ RetailWorldSession::~RetailWorldSession() {
     } catch (const std::exception &e) {
         retailTeardownAbort("Application::Quit StateMachine::popState 0x2d63f9", e.what());
     }
+    // OG-141: the application RetailHud outlives the session's input binding.
+    o.hud.bindInput(nullptr);
     // GS3DStuff::unload 0x2de944 / tearDown 0x2df426: AIManager::getInstance()->clean() 0x3406a9
     // before GameObjectManager::Clear (the session ends with the world it loaded).
     o.ai.clean();

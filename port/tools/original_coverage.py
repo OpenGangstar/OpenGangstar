@@ -25,11 +25,15 @@ Evidence levels per original function (highest wins):
   partial      only interior/branch addresses cited, overloaded-name match, or a
                queue entry that also names interior branches of the function;
   studied      cited only by research/review queue tasks, ledger documents
-               (STATUS, OBJECT_FACTORY_COVERAGE, ...) or unmerged tasks;
+               (STATUS, OBJECT_FACTORY_COVERAGE, the generated HOST_INVENTORY,
+               ...), unmerged tasks or pure virtual host-interface declarations;
   negative     cited only in contexts that state it is unported, missing,
-               outside the component, uncomposed, pending, etc.;
+               outside the component, uncomposed, pending, a strict stop that
+               throws, etc. (including a negative comment list heading);
   none         never cited.
-Negative and studied citations are never counted as coverage.
+Negative and studied citations are never counted as coverage. In code, only
+comments cite; the previous comment line (negation, portion) and a wrapped
+continuation line (negation) are context only, never a source of citations.
 """
 
 from __future__ import annotations
@@ -563,7 +567,10 @@ SUGGESTIONS = [
 # Native evidence scanning
 
 LEDGER_DOCS = {"STATUS.md", "MIGRATION.md", "README.md", "OBJECT_FACTORY_COVERAGE.md", "WORK_SCHEDULING.md",
-               "REMAINING_MATERIALS.md", "METATYPES.md"}
+               "REMAINING_MATERIALS.md", "METATYPES.md",
+               # Generated host-method inventory (tools/host_inventory.py): its rows cite
+               # callees of routed, partial, strict (throwing) and unbound host methods alike.
+               "HOST_INVENTORY.md"}
 EXCLUDED_FILES = {"ORIGINAL_COVERAGE.md"}
 
 NEGATIVE = re.compile(
@@ -575,12 +582,18 @@ NEGATIVE = re.compile(
     r"\bremains? (?:open|incomplete|unbound|unresolved|pending|unported|missing|separate|future|outside|unimplemented)\b|"
     r"\bremaining (?:work|boundar|implementation|unported)|\bstill (?:need|require|ignore|lack|uses?)\b|"
     r"\bno (?:native|default) (?:implementation|equivalent|owner|caller)\b|\bfuture\b|\bTODO\b|\bnot yet\b|"
-    r"\brequired(?:, still-uncomposed)? (?:production )?endpoint|\bboundar(?:y|ies)\b|\bunverified\b",
+    r"\brequired(?:, still-uncomposed)? (?:production )?endpoint|\bboundar(?:y|ies)\b|\bunverified\b|"
+    # Explicit strict stops: a callee with no native owner is a named throw
+    # (`unbound(...)`, `notOwned(...)`, `unported(...)`), never coverage.
+    r"\bthrow(?:s|n|ing)?\b|\bstrict (?:stop|throw|boundar|at\b)|\|\s*strict\s*\||\bnotOwned\b|\bnot ?reached\b|\bunreached\b",
     re.IGNORECASE)
 NEGATIVE_HEADING = re.compile(r"remaining|missing|unported|not (?:yet )?(?:ported|implemented)|\bopen\b|gaps?\b|"
-                              r"boundar|future|pending|outside|unresolved|limitations|not covered|unbound", re.I)
+                              r"boundar|future|pending|outside|unresolved|limitations|not covered|unbound|"
+                              r"\bstrict\b|\bthrow(?:s|n|ing)?\b", re.I)
 IMPL_VERB = re.compile(r"^\s*(Port|Implement|Compose|Correct|Expose|Support|Preserve|Share|Fix|Add|Retain|Reject|"
                        r"Build|Bind|Apply|Decode|Replace)\b", re.I)
+PURE_VIRTUAL = re.compile(r"\bvirtual\b[^;]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?=\s*0\s*;|"
+                          r"\boverride\s*=\s*0\s*;")
 HEX = re.compile(r"0x([0-9a-fA-F]{5,8})(?:\s*\.\.\s*(?:0x)?([0-9a-fA-F]{5,8}))?")
 QUALIFIED = re.compile(r"((?:[A-Za-z_][A-Za-z0-9_]*::)+~?[A-Za-z_][A-Za-z0-9_]*)")
 
@@ -754,8 +767,10 @@ def scan_port(port, index, funcs):
                     cite_text(index, previous + " " + comment, add, 4, origin=rel)
                 previous = comment
             continue
+        lines = []          # (comment text, comment-only line)
         for line in text.splitlines():
             comment = ""
+            code = ""
             rest = line
             if in_block:
                 end = rest.find("*/")
@@ -766,9 +781,11 @@ def scan_port(port, index, funcs):
                 slash = rest.find("//")
                 block = rest.find("/*")
                 if slash >= 0 and (block < 0 or slash < block):
+                    code += rest[:slash]
                     comment += " " + rest[slash + 2:]
                     break
                 if block >= 0:
+                    code += rest[:block]
                     end = rest.find("*/", block + 2)
                     comment += " " + (rest[block + 2:] if end < 0 else rest[block + 2:end])
                     if end < 0:
@@ -776,11 +793,42 @@ def scan_port(port, index, funcs):
                         break
                     rest = rest[end + 2:]
                     continue
+                code += rest
                 break
-            comment = comment.strip()
-            if comment and (HEX.search(comment) or "::" in comment):
-                cite_text(index, previous + " " + comment, add, 4, origin=rel)
-            previous = comment
+            lines.append((comment.strip(), code))
+        neg_list = False
+        for k, (comment, code) in enumerate(lines):
+            previous = lines[k - 1][0] if k else ""
+            # A sentence wrapped onto the next comment-only line keeps its negation
+            # ("... PreloadGlyphs 0x3edc7d: the gameswf glyph caches have no native"
+            # / "owner"). The continuation, up to its first sentence end, is used only
+            # for the negative check; its own citations are recorded on its own line.
+            # A pure virtual host-interface declaration names the original callee the
+            # method stands for; whether it is ported depends on the overrides (which
+            # may be strict throws or unbound), so the declaration alone is only studied.
+            # A comment-only line ending in ':' that states a negative ("Strict stops
+            # (callees with no native owner; each throws naming the original):")
+            # heads a list: the following comment-only lines, up to an empty comment
+            # line or code, are negative context like a negative markdown section.
+            if code.strip() or not comment:
+                neg_list = False
+            level = 2 if PURE_VIRTUAL.search(code) else 4
+            if neg_list:
+                level = 1
+            elif not code.strip() and comment.endswith(":") and NEGATIVE.search(comment):
+                neg_list = True
+            if not (comment and (HEX.search(comment) or "::" in comment)):
+                continue
+            if not re.search(r"[.;!?]$", comment) and k + 1 < len(lines) and not lines[k + 1][1].strip():
+                continuation = re.split(r"(?<=[.;!?])\s", lines[k + 1][0], maxsplit=1)[0]
+                if NEGATIVE.search(comment + " " + continuation):
+                    level = 1
+            # The previous comment is context only (negation, portion): its own
+            # citations were recorded on its own line at its own level, so a pure
+            # virtual or negative previous line cannot gain this line's level.
+            own = cite_text(index, comment, lambda i, lvl, origin: None, level, origin=rel)
+            cite_text(index, previous + " " + comment, lambda i, lvl, origin: own.get(i) is not None and add(i, lvl, origin),
+                      level, origin=rel)
     return files_scanned, records
 
 
@@ -1014,14 +1062,15 @@ def write_report(path, results, funcs, info, args, files_scanned, matched_tsv, c
     w("This ledger accounts for every function in the original Android `libsanangeles.so` `.text` against native")
     w("Windows x86-64 coverage. Coverage evidence is a citation of an original entry address, interior address or")
     w("qualified name in native code, tests, component documents or `WORK_QUEUE.json`, classified by context. A")
-    w("citation in a ledger document, research/review task or a context stating that the behavior is unported,")
-    w("missing, pending, uncomposed or outside the component is **not** coverage. Byte counts are original ARM/Thumb")
-    w("code bytes, a measure of original code volume rather than of native effort. A `ported` family has at least")
-    w("90% of its bytes in functions with implemented evidence; `partial` has any implemented or partial evidence")
-    w("or a curated uncited native adaptation (named in the notes). Third-party and platform families are")
-    w("classified by the native replacement the build actually uses. Implemented evidence states that native code")
-    w("reproduces cited original behavior; it does not by itself establish that all callers are composed into the")
-    w("running game (see `CLAUDE_HANDOFF.md`).")
+    w("citation in a ledger document (including the generated `HOST_INVENTORY.md`), research/review task, pure")
+    w("virtual host-interface declaration or a context stating that the behavior is unported, missing, pending,")
+    w("uncomposed, outside the component or a strict stop that throws is **not** coverage. Byte counts are")
+    w("original ARM/Thumb code bytes, a measure of original code volume rather than of native effort. A `ported`")
+    w("family has at least 90% of its bytes in functions with implemented evidence; `partial` has any implemented")
+    w("or partial evidence or a curated uncited native adaptation (named in the notes). Third-party and platform")
+    w("families are classified by the native replacement the build actually uses. Implemented evidence states that")
+    w("native code reproduces cited original behavior; it does not by itself establish that all callers are composed")
+    w("into the running game (see `CLAUDE_HANDOFF.md`).")
     w("")
     w("## Inputs")
     w("")

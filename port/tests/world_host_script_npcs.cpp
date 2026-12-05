@@ -327,7 +327,7 @@ struct PlayerHost final : StrictPlayerObjectHost,
     std::int32_t mode() override { return 0; }
     void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {}
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override { return nullptr; }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override { return nullptr; }
 };
 struct NoWeapons final : RetailWeaponObjects {
     RetailWeaponState *createWeapon(std::int32_t) override { throw std::logic_error("no weapons"); }

@@ -3,6 +3,7 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
+#include "retail_character.h"
 #include "retail_collada_animator.h"
 #include "retail_deformation.h"
 #include "retail_player.h"
@@ -2147,12 +2148,12 @@ void RetailVehicle::repair() {
 }
 
 void RetailVehicle::notifyHitNPCofDespawn() {
-    for (RetailPhysicsOwnerState **lastHit : host.characterLastHitVehicles())
-        if (*lastHit == &ownerState)
-            *lastHit = nullptr;
-    RetailPhysicsOwnerState *&player = host.playerLastHitVehicle();
-    if (player == &ownerState)
-        player = nullptr;
+    for (RetailCharacterLastHitVehicle *npc : host.characterLastHitVehicles()) // GetFirst(0), s_type 5
+        if (npc->lastHitVehicleIdentity() == &ownerState)                       // 0x30a344 ldr +0xc4; cmp
+            npc->clearLastHitVehicle();                                         // 0x30a34c str 0, +0xc4
+    RetailCharacterLastHitVehicle &player = host.playerLastHitVehicle();       // 0x30a354 GetPlayer
+    if (player.lastHitVehicleIdentity() == &ownerState)                         // 0x30a35a ldr +0xc8
+        player.clearLastHitVehicle();                                           // 0x30a366 str 0
 }
 
 // ============================================================================

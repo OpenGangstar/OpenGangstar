@@ -18,13 +18,19 @@
 
 namespace {
 constexpr std::int32_t evPlayer = 22; // EvPlayer {+4 id 22, +8 state}
+
+// The diagnostic label of a word's object: its LevelObject name when it has one (a spawned object has none).
+std::string wordLabel(const RetailLevelObject &object, RetailPlayerObjectWord word) {
+    if (const char *name = object.name())
+        return std::string("\"") + name + "\"";
+    return "object word " + std::to_string(word.id()) + " (unnamed)";
+}
 } // namespace
 
 RetailWorldPlayerScript::RetailWorldPlayerScript(const RetailWorldPlayerScriptOwners &owners) : o(owners) {
-    if (!o.player || !o.object || !o.inCinematic || !o.blockingCommandsSkipped || !o.controls || !o.events ||
-        !o.cameraHost)
-        throw std::invalid_argument("RetailWorldPlayerScript needs every owner (Player, LevelObject names, "
-                                    "ScriptManager, CControlManager, EventManager, CameraManager host).");
+    if (!o.player || !o.inCinematic || !o.blockingCommandsSkipped || !o.controls || !o.events || !o.cameraHost)
+        throw std::invalid_argument("RetailWorldPlayerScript needs every owner (Player, ScriptManager, "
+                                    "CControlManager, EventManager, CameraManager host).");
 }
 
 RetailPlayerObject &RetailWorldPlayerScript::requirePlayer(const char *caller) const {
@@ -34,38 +40,35 @@ RetailPlayerObject &RetailWorldPlayerScript::requirePlayer(const char *caller) c
     return *player;
 }
 
-RetailLevelObject &RetailWorldPlayerScript::requireObject(const std::string &name, const char *caller) const {
-    auto *object = o.object(name);
-    if (!object)
-        throw std::logic_error(std::string(caller) + ": no LevelObject is named \"" + name +
-                               "\" (the car interaction's word names no object)");
-    return *object;
+// OG-255: the LevelObject a car-interaction word holds (the Player's RetailPlayerObjectWords).
+RetailLevelObject &RetailWorldPlayerScript::requireObject(RetailPlayerObjectWord word, const char *caller) const {
+    return requirePlayer(caller).objectWords().require(word, caller);
 }
 
-RetailVehicle &RetailWorldPlayerScript::requireVehicle(const std::string &name, const char *caller) const {
-    auto *vehicle = dynamic_cast<RetailVehicle *>(&requireObject(name, caller));
+RetailVehicle &RetailWorldPlayerScript::requireVehicle(RetailPlayerObjectWord word, const char *caller) const {
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&requireObject(word, caller));
     if (!vehicle)
-        throw std::logic_error(std::string(caller) + ": \"" + name +
-                               "\" is not a Vehicle (the original word is a Vehicle*)");
+        throw std::logic_error(std::string(caller) + ": object word " + std::to_string(word.id()) +
+                               " is not a Vehicle (the original word is a Vehicle*)");
     return *vehicle;
 }
 
-RetailCharacter &RetailWorldPlayerScript::requireCharacter(const std::string &name, const char *caller) const {
-    auto *character = dynamic_cast<RetailCharacter *>(&requireObject(name, caller));
+RetailCharacter &RetailWorldPlayerScript::requireCharacter(RetailPlayerObjectWord word, const char *caller) const {
+    auto *character = dynamic_cast<RetailCharacter *>(&requireObject(word, caller));
     if (!character)
-        throw std::logic_error(std::string(caller) + ": \"" + name +
-                               "\" is not a Character (the original word is a Character*)");
+        throw std::logic_error(std::string(caller) + ": object word " + std::to_string(word.id()) +
+                               " is not a Character (the original word is a Character*)");
     return *character;
 }
 
 // ---- Vehicle field reads (no call)
-RetailPlayerVehicleFields RetailWorldPlayerScript::vehicleFields(const std::string &vehicle) {
-    requireVehicle(vehicle, "Vehicle::getEnterAnim 0x307e15");
+RetailPlayerVehicleFields RetailWorldPlayerScript::vehicleFields(RetailPlayerObjectWord vehicle) {
+    const auto &v = requireVehicle(vehicle, "Vehicle::getEnterAnim 0x307e15");
     throw std::logic_error("Vehicle::getEnterAnim 0x307e15 / getExitAnim 0x307e1d / getCloseDoorAnim 0x307e25 "
                            "(+0x11c / +0x120 / +0x124) and Vehicle::isDoorClosed 0x307e79 / isDoorOpened 0x307e59 "
-                           "(+1002 / +1003) of \"" +
-                           vehicle +
-                           "\": the Car text-field animation names and the door words are not RetailVehicle state "
+                           "(+1002 / +1003) of " +
+                           wordLabel(v, vehicle) +
+                           ": the Car text-field animation names and the door words are not RetailVehicle state "
                            "(retail_vehicle.h; the OG-197 / OG-204 door stop). OG-205 strict stop.");
 }
 
@@ -73,10 +76,9 @@ RetailPlayerVehicleFields RetailWorldPlayerScript::vehicleFields(const std::stri
 bool RetailWorldPlayerScript::isInCinematic() { return o.inCinematic(); }
 bool RetailWorldPlayerScript::areBlockingCommandsSkipped() { return o.blockingCommandsSkipped(); }
 
-void RetailWorldPlayerScript::playerDrives(const std::optional<std::string> &vehicle) {
-    if (vehicle)
-        requireVehicle(*vehicle, "ScriptManager::playerDrives 0x33d141");
-    const std::string argument = vehicle ? "\"" + *vehicle + "\"" : std::string("NULL");
+void RetailWorldPlayerScript::playerDrives(RetailPlayerObjectWord vehicle) {
+    const std::string argument =
+        vehicle ? wordLabel(requireVehicle(vehicle, "ScriptManager::playerDrives 0x33d141"), vehicle) : std::string("NULL");
     throw std::logic_error("ScriptManager::playerDrives 0x33d141 (" + argument +
                            "): AnimObject::SetAnim 0x3493d9 on ScriptManager +0x34 (the vehicle-name AnimObject), "
                            "the +0x50 name timer and MenuManager::setText 0x2e564d have no session owner (no "
@@ -98,10 +100,10 @@ void RetailWorldPlayerScript::cameraFollowPlayer() {
 
 // initDriving 0x301911: goBehind(+368) with no NULL test, the LevelObject the name word names; a NULL word is
 // retailCameraNull (FollowCamera::goBehind 0x3339bd returns on NULL; the manager's transitions still begin).
-void RetailWorldPlayerScript::cameraGoBehind(const std::optional<std::string> &object) {
+void RetailWorldPlayerScript::cameraGoBehind(RetailPlayerObjectWord object) {
     auto &host = o.cameraHost();
     const RetailCameraObject id =
-        object ? host.identity(requireObject(*object, "CameraManager::goBehind 0x332201")) : retailCameraNull;
+        object ? host.identity(requireObject(object, "CameraManager::goBehind 0x332201")) : retailCameraNull;
     o.camera.goBehind(host, id);
 }
 
@@ -116,12 +118,12 @@ void RetailWorldPlayerScript::raisePlayerEvent(std::int32_t id) {
 }
 
 // ---- Character vt+0xa0 setAnimation on another Character (the Vehicle +0x2b8 driver word).
-void RetailWorldPlayerScript::setAnimation(const std::optional<std::string> &actor, std::int32_t id, float speed,
+void RetailWorldPlayerScript::setAnimation(RetailPlayerObjectWord actor, std::int32_t id, float speed,
                                            bool loop, bool force, bool mirror) {
     if (!actor)
         throw std::logic_error("Character::setAnimation on the Player reached the K07 part: RetailPlayerObject::CarHost "
                                "answers the Player's own vt+0xa0 call.");
-    requireCharacter(*actor, "Character::setAnimation (vt+0xa0)").setAnimation(id, speed, loop, force, mirror);
+    requireCharacter(actor, "Character::setAnimation (vt+0xa0)").setAnimation(id, speed, loop, force, mirror);
 }
 
 // ---- Character::positionInVehicle 0x2f4a79
@@ -133,12 +135,12 @@ void RetailWorldPlayerScript::positionInVehicle(bool left) {
 }
 
 // ---- PlayerTest::justStoleCar 0x301759
-void RetailWorldPlayerScript::justStoleCar(const std::optional<std::string> &vehicle) {
+void RetailWorldPlayerScript::justStoleCar(RetailPlayerObjectWord vehicle) {
     if (!vehicle) // 0x301762: `cmp r1, #0; beq` returns
         return;
-    requireVehicle(*vehicle, "PlayerTest::justStoleCar 0x301759");
-    throw std::logic_error("PlayerTest::justStoleCar 0x301759 (\"" + *vehicle +
-                           "\"): Vehicle::getHasBeenStolen 0x307fad / setHasBeenStolen 0x307fa1 (+0x1f8) are not "
+    const auto &v = requireVehicle(vehicle, "PlayerTest::justStoleCar 0x301759");
+    throw std::logic_error("PlayerTest::justStoleCar 0x301759 (" + wordLabel(v, vehicle) +
+                           "): Vehicle::getHasBeenStolen 0x307fad / setHasBeenStolen 0x307fa1 (+0x1f8) are not "
                            "RetailVehicle state and Vehicle::resetPreviousPos 0x309d2d is private to RetailVehicle "
                            "(then AchievementManager::recordCarStolen 0x345a79 of getUniqueId 0x307fb5). OG-205 "
                            "strict stop.");

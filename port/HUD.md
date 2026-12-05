@@ -302,7 +302,7 @@ first update.
 - **radioButton +128 draw.** It keeps its AnimatedButton state (`toggleRadio`), but its draw stays `external`. It is a `regUpdatableComponents` entry, and `AnimatedButton::update` 0x327034 is unported: it is `VirtualButton::update` 0x32c474 (touch screen vt+0x38 / +0x3c, processTouch / processTouchRelease) followed by `AnimObject::UpdateFrame`.
 - **RetroEffect draw2d 0x32abe8.** This is MenuManager widget visibility, video driver material draws and `lrand48`. It stays `external`. Only RetroEffect's HudElement part is ported.
 - **The sniper and camera IHud objects.** `CHudManager::sniping` 0x323abd is not modelled. `RetailHud`'s active IHud is the walking or the driving one, so `showCash` never reaches CDrivingHud::showCash on a sniper HUD as the original can.
-- **AnalogStick / SlideControl `reset`** (CHudManager::hide over resetElements) and `Radio::show` stay with their owners. They are not RetailHud components.
+- **AnalogStick / SlideControl `reset`** (CHudManager::hide over resetElements) stay with their owners. They are not RetailHud components. (OG-141 ports `Radio::show` into RetailHud.)
 - **The WeaponManager.** `switchWeapon` and `ammoWeapon` throw until `bindWeaponManager`. The session builds the WeaponManager at step 9; the original builds it in Application::Init. The test drives `switchWeapon` through its two `RetailWeaponHud` calls. `retailHudSwitchWeapon`'s WeaponManager part is OG-153's (`tests/retail_weapon_manager.cpp`).
 
 ### vulkan.cpp duplicate (for OG-151; vulkan.cpp is not edited here)
@@ -324,6 +324,40 @@ draws become one `RetailHud::draw`. The external slots stay the renderer's: cash
 reward, RetroEffect, the radio button and the other unported components. The save state
 (`CityRender` snapshot of `hudMessage` / `hudVisible`) moves with them. Until OG-151 does this,
 production draws the CityRender copies and nothing constructs `RetailWorldHud`.
+
+## OG-141: the HUD touch components
+
+`RetailHud` now owns its touch components whole (retail_hud.h):
+
+- **VirtualButton.** `RetailHudVirtualButton` ports the ctor 0x32c4d1, `update` 0x32c475, `processTouch` 0x32c729 and
+  `processTouchRelease` 0x32c68d. Every VirtualButton table entry is one.
+- **button120 / button124.** `RetailHud::update` runs their `VirtualButton::update` in regUpdatableComponents
+  order (after HitWarning, before Background).
+- **ToggleButton +0x68.** `processTouch` 0x32c249 sets flag 2 only. `processTouchRelease` 0x32c369 flips
+  `toggled` and then runs VirtualButton's release.
+- **Radio +0x6c.** This is SwipeButton 0x32bcfd plus an AnimObject. `show` 0x32a661 is the IHud show of slot 108.
+  `draw2d` 0x32a7e1 is native, so the slot is no longer `external`. `processTouch` 0x32a88d handles the swipe,
+  then `lastRadioStation` / `nextRadioStation`, then `SetAnim`.
+
+What these call outside the object goes through `RetailHudInput`:
+
+- the TouchScreenBase vt+0x38 / +0x3c / +0x50 and `clearTouchPoint`
+- `EventManager::raise` of EvVirtualButton
+- SoundManager +0x34 / +0x38 and last / next station
+
+`RetailHud::bindInput` binds it. A call that reaches an unbound input throws and names the original call.
+Production uses `RetailWorldHudInput` (world_host_hud.h). It runs over the original TouchScreenBase, the session
+host's EventManager (resolved per raise) and RetailAudio. The world session binds it to the application
+RetailHud for its lifetime.
+
+Evidence comes from `port/build/reviews/OG-141/og141_oracle.py`, which runs the original Radio, SwipeButton,
+ToggleButton and VirtualButton code under unicorn. `og141_gen.py` turns the traces into
+`tests/world_host_hud_og141_original.inc`, which the `retail_world_host_hud_assets` test checks.
+
+retail_controls.h `RetailVirtualButton` / `RetailToggleButton` duplicate this logic over TouchScreenBase /
+RetailEventManager directly. The ScriptManager skip button and the controls tests use them, and no HUD builds
+them. They are a consolidation target (OG-309): they could derive from `RetailHudVirtualButton` with a `RetailHudInput`
+over their screen and events.
 
 ## Vulkan integration (vulkan.cpp, HUD code only)
 

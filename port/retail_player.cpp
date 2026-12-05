@@ -41,10 +41,10 @@ RetailPlayerScriptState& RetailPlayer::scriptState()
     return *script;
 }
 
-const std::string& RetailPlayer::require(const std::optional<std::string>& object, const char* callee) const
+RetailPlayerObjectWord RetailPlayer::require(RetailPlayerObjectWord object, const char* callee) const
 {
     if (!object) throw RetailPlayerNullDereference(std::string("original null dereference: ") + callee);
-    return *object;
+    return object;
 }
 
 namespace {
@@ -81,7 +81,7 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
     case atDoor: {
         host.lockControls();
         host.removeCollisions();
-        const auto& car = require(nearVehicle(), "PlayerTest::updateCarInteraction case 1 (+312)");
+        const auto car = require(nearVehicle(), "PlayerTest::updateCarInteraction case 1 (+312)");
         host.immobilize(car);
         const auto fields = host.vehicleFields(car);
         const bool left = isLeftDoor(door);
@@ -100,7 +100,7 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
     case openingDoor:
         break;
     case enter: {
-        const auto& car = require(nearVehicle(), "PlayerTest::updateCarInteraction case 3 (+312)");
+        const auto car = require(nearVehicle(), "PlayerTest::updateCarInteraction case 3 (+312)");
         const auto fields = host.vehicleFields(car);
         host.setAnim(retailPlayerCarAnimation(fields.enterAnim, isLeftDoor(door)), false, true, false, 1.f);
         animationSpeed = fields.entryAnimationScale;
@@ -111,17 +111,17 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
         finishedStopDriving(host);
         break;
     case pullDriver: {
-        const auto& car = require(nearVehicle(), "PlayerTest::updateCarInteraction case 12 (+312)");
+        const auto car = require(nearVehicle(), "PlayerTest::updateCarInteraction case 12 (+312)");
         const auto fields = host.vehicleFields(car);
-        const auto& driver = require(fields.driver, "PlayerTest::updateCarInteraction case 12 (Vehicle driver)");
+        const auto driver = require(fields.driver, "PlayerTest::updateCarInteraction case 12 (Vehicle driver)");
         if (host.metatype(driver) == 48) host.raisePlayerEvent(8);
         if (isLeftDoor(door)) {
-            host.setAnimation(std::nullopt, retailVehicleLeftThrowAnimation(fields), 1.f, false, true, false);
+            host.setAnimation(RetailPlayerObjectWord{}, retailVehicleLeftThrowAnimation(fields), 1.f, false, true, false);
             host.setAnimation(driver, retailVehicleLeftThrownAnimation(fields), 1.f, false, true, false);
             playDriverSound(host);
             carState = throwingDriver;
         } else {
-            host.setAnimation(std::nullopt, host.specificAnimation(165), 1.f, true, false, false);
+            host.setAnimation(RetailPlayerObjectWord{}, host.specificAnimation(165), 1.f, true, false, false);
             flags240 |= driverEjectFlag;
             carState = enter;
         }
@@ -131,11 +131,11 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
         const bool cinematic = host.isInCinematic();
         host.enterCar(!cinematic);
         host.unlockControls();
-        host.setAnimation(std::nullopt, -1, 1.f, false, false, false);
+        host.setAnimation(RetailPlayerObjectWord{}, -1, 1.f, false, false, false);
         carState = none;
         flags240 |= inVehicleFlag;
-        const auto& car = require(vehicle, "PlayerTest::updateCarInteraction case 5 (Character vehicle)");
-        const std::string seated = car;
+        const auto car = require(vehicle, "PlayerTest::updateCarInteraction case 5 (Character vehicle)");
+        const RetailPlayerObjectWord seated = car;
         host.setVehicle(seated);
         vehicle = seated;
         host.setDriverToPlayer(seated);
@@ -145,7 +145,7 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
         break;
     }
     case exitDoor: {
-        const auto& car = require(vehicle, "PlayerTest::updateCarInteraction case 6 (Character vehicle)");
+        const auto car = require(vehicle, "PlayerTest::updateCarInteraction case 6 (Character vehicle)");
         host.immobilize(car);
         const bool left = isLeftDoor(host.nearestDoor(car));
         if (!host.isInCinematic()) {
@@ -154,7 +154,7 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
         }
         host.openDoorFromInside(car, left);
         const auto fields = host.vehicleFields(car);
-        host.setAnimation(std::nullopt, retailPlayerCarAnimation(fields.exitAnim, left), fields.doorAnimationScale,
+        host.setAnimation(RetailPlayerObjectWord{}, retailPlayerCarAnimation(fields.exitAnim, left), fields.doorAnimationScale,
                           false, true, false);
         host.setTarget(!host.isInCinematic());
         carState = exiting;
@@ -166,7 +166,7 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
             carState = movingOut;
         break;
     case jumpOut: {
-        const auto& car = require(vehicle, "PlayerTest::updateCarInteraction case 9 (Character vehicle)");
+        const auto car = require(vehicle, "PlayerTest::updateCarInteraction case 9 (Character vehicle)");
         host.moveToDoor(car, RetailPlayerDoor::left);
         host.syncBodyToPosition();
         if (!host.isInCinematic()) {
@@ -175,7 +175,7 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
         }
         host.openDoorFromInside(car, true);
         host.faceAwayFromVehicleRight(car);
-        host.setAnimation(std::nullopt, 7, host.vehicleFields(car).doorAnimationScale, false, true, false);
+        host.setAnimation(RetailPlayerObjectWord{}, 7, host.vehicleFields(car).doorAnimationScale, false, true, false);
         host.setTarget(!host.isInCinematic());
         host.exitCar(true);
         carState = jumpingOut;
@@ -192,10 +192,10 @@ void RetailPlayer::updateCarInteraction(RetailPlayerHost& host)
         break;
     case thrownOut: {
         host.setTouchScreenInputs(false);
-        const auto& car = require(vehicle, "PlayerTest::updateCarInteraction case 14 (Character vehicle)");
+        const auto car = require(vehicle, "PlayerTest::updateCarInteraction case 14 (Character vehicle)");
         host.syncBodyToPosition();
         host.faceAwayFromVehicleRight(car);
-        host.setAnimation(std::nullopt, 32, host.vehicleFields(car).doorAnimationScale, false, true, false);
+        host.setAnimation(RetailPlayerObjectWord{}, 32, host.vehicleFields(car).doorAnimationScale, false, true, false);
         host.setTarget(!host.isInCinematic());
         carState = beingThrown;
         break;
@@ -217,7 +217,7 @@ void RetailPlayer::switchAnim(RetailPlayerHost& host)
     // through `combatCases` when it is bound (the canonical Player, OG-158); otherwise they stay
     // with the native Character.
     if (nextAnimation != -1) {
-        host.setAnimation(std::nullopt, nextAnimation, 1.f, true, true, false);
+        host.setAnimation(RetailPlayerObjectWord{}, nextAnimation, 1.f, true, true, false);
         nextAnimation = -1;
         return;
     }
@@ -226,24 +226,24 @@ void RetailPlayer::switchAnim(RetailPlayerHost& host)
     case 1: case 2: case 3: case 4:
         if (flags240 & driverEjectFlag) {
             playDriverSound(host);
-            const auto& car = require(nearVehicle(), "PlayerTest::switchAnim case 1..4 (+312)");
+            const auto car = require(nearVehicle(), "PlayerTest::switchAnim case 1..4 (+312)");
             host.openDoorFromInside(car, true);
             const auto fields = host.vehicleFields(car);
-            const auto& driver = require(fields.driver, "PlayerTest::switchAnim case 1..4 (Vehicle driver)");
+            const auto driver = require(fields.driver, "PlayerTest::switchAnim case 1..4 (Vehicle driver)");
             host.setAnimation(driver, retailVehicleLeftEjectAnimation(fields), 1.f, false, true, false);
             flags240 &= ~driverEjectFlag;
             carState = throwingDriver;
         } else {
             carState = entered;
             // Vehicle::getSeatedAnimation -> isLowVehicle reads +312's enter anim (null: SIGSEGV).
-            const auto& car = require(nearVehicle(), "Vehicle::isLowVehicle (PlayerTest::switchAnim case 1..4, +312)");
-            host.setAnimation(std::nullopt, retailVehicleSeatedAnimation(host.vehicleFields(car)), 1.f, false,
+            const auto car = require(nearVehicle(), "Vehicle::isLowVehicle (PlayerTest::switchAnim case 1..4, +312)");
+            host.setAnimation(RetailPlayerObjectWord{}, retailVehicleSeatedAnimation(host.vehicleFields(car)), 1.f, false,
                               false, false);
         }
         break;
     case 9: case 10: case 11: case 12:
         if (nearVehicle()) {
-            const std::string car = *nearVehicle();
+            const RetailPlayerObjectWord car = nearVehicle();
             const auto fields = host.vehicleFields(car);
             bool left = isLeftDoor(door);
             if (!doorClosed(fields, left)) host.closeDoor(car, left);
@@ -259,22 +259,22 @@ void RetailPlayer::switchAnim(RetailPlayerHost& host)
     case 14: case 16:
         carState = movingOut;
         host.alignRotationToSceneUp();
-        host.setAnimation(std::nullopt, host.specificAnimation(165), 1.f, true, false, false);
+        host.setAnimation(RetailPlayerObjectWord{}, host.specificAnimation(165), 1.f, true, false, false);
         break;
     case 7: case 8:
         host.alignRotationToSceneUp();
         carState = jumpedOut;
-        host.setAnimation(std::nullopt, -1, 1.f, false, false, false);
+        host.setAnimation(RetailPlayerObjectWord{}, -1, 1.f, false, false, false);
         break;
     case 30: case 31: case 32: case 33:
         carState = thrownDone;
         [[fallthrough]];
     case 17: case 18: case 19: case 20: case 21:
-        host.setAnimation(std::nullopt, -1, 1.f, false, false, false);
+        host.setAnimation(RetailPlayerObjectWord{}, -1, 1.f, false, false, false);
         break;
     case 22: case 23: {
         // Vehicle::getDriver is the inline +0x2b8 read of +312 (null: SIGSEGV).
-        const auto& car = require(nearVehicle(), "PlayerTest::switchAnim case 22/23 (+312 getDriver)");
+        const auto car = require(nearVehicle(), "PlayerTest::switchAnim case 22/23 (+312 getDriver)");
         if (host.vehicleFields(car).driver) {
             carState = pullDriver;
             break;
@@ -303,7 +303,7 @@ void RetailPlayer::stopDriving(RetailPlayerHost& host, int32_t state, bool left)
     if (host.areBlockingCommandsSkipped()) host.resetCollisions();
     else unknown260 = true;
     host.positionInVehicle(left);
-    const auto& car = require(vehicle, "PlayerTest::stopDriving (Character vehicle)");
+    const auto car = require(vehicle, "PlayerTest::stopDriving (Character vehicle)");
     host.rotateSceneToVehicle(car);
     host.vehicleStopDriving(car);
     host.lockControls();
@@ -317,7 +317,7 @@ void RetailPlayer::stopDriving(RetailPlayerHost& host, int32_t state, bool left)
         carState = state;
     }
     host.raisePlayerEvent(10);
-    host.playerDrives(std::nullopt);
+    host.playerDrives(RetailPlayerObjectWord{});
 }
 
 void RetailPlayer::finishedStopDriving(RetailPlayerHost& host)
@@ -331,8 +331,8 @@ void RetailPlayer::finishedStopDriving(RetailPlayerHost& host)
     host.exitCar(!(flags240 & inVehicleFlag) && !host.isInCinematic());
     if (!host.isInCinematic()) host.unlockControls();
     host.showWeapon(true);
-    if (vehicle && host.vehicleFields(*vehicle).immobilized) host.mobilize(*vehicle);
-    host.setVehicle(std::nullopt);
+    if (vehicle && host.vehicleFields(vehicle).immobilized) host.mobilize(vehicle);
+    host.setVehicle(RetailPlayerObjectWord{});
     vehicle.reset();
     vehicleVisibleInCinematic = true;
     carState = RetailPlayerCarState::none;
@@ -383,7 +383,7 @@ void RetailPlayer::onTargetReached(RetailPlayerHost& host)
     flags240 &= ~moveToTargetFlag;
 }
 
-void RetailPlayer::moveIntoVehicle(RetailPlayerHost& host, const std::string& target)
+void RetailPlayer::moveIntoVehicle(RetailPlayerHost& host, RetailPlayerObjectWord target)
 {
     // ScriptManager::moveObject 0x33f0f9, vehicle target (ScriptManager.cpp:1888-1895).
     if ((flags240 & inVehicleFlag) && vehicle) {
@@ -396,12 +396,12 @@ void RetailPlayer::moveIntoVehicle(RetailPlayerHost& host, const std::string& ta
     carState = RetailPlayerCarState::entered;
 }
 
-std::optional<std::string> RetailPlayer::getVehicle(RetailPlayerHost& host) const
+RetailPlayerObjectWord RetailPlayer::getVehicle(RetailPlayerHost& host) const
 {
     // PlayerTest::getVehicle 0x301231 (PlayerTest.cpp:249): no vehicle in a cinematic while it is
     // hidden (+376 clear by stopDriving) unless blocking commands are skipped.
     if (host.isInCinematic() && !vehicleVisibleInCinematic && !host.areBlockingCommandsSkipped())
-        return std::nullopt;
+        return RetailPlayerObjectWord{};
     return vehicle;
 }
 
@@ -416,7 +416,7 @@ void RetailPlayer::resetPlayerTest(RetailPlayerHost& host)
     // PlayerTest::ResetPlayerTest 0x3013bd (PlayerTest.cpp:401); its bool argument is unused.
     host.storeFacingFromFront();
     host.setCameraOffset({0.f, 1.f, 0.f});
-    host.setAnimation(std::nullopt, 165, 1.f, false, false, false);
+    host.setAnimation(RetailPlayerObjectWord{}, 165, 1.f, false, false, false);
     host.resetCollisions();
 }
 
@@ -428,11 +428,11 @@ void RetailPlayer::teleportTo(RetailPlayerHost& host, const RetailPlayerTeleport
         stopDriving(host, RetailPlayerCarState::movingOut, true);
         // SavePrimaryInterface::getVehicle twice: the test, then the Vehicle vt+0x70 Stop call.
         if (getVehicle(host)) host.vehicleStop(require(getVehicle(host), "Vehicle::Stop (PlayerTest::getVehicle)"));
-        host.setAnimation(std::nullopt, 165, 1.f, false, false, false);
+        host.setAnimation(RetailPlayerObjectWord{}, 165, 1.f, false, false, false);
         door = RetailPlayerDoor::none; // +324 = 0
         host.exitCar(!host.isInCinematic());
         host.showWeapon(true);
-        host.setVehicle(std::nullopt);
+        host.setVehicle(RetailPlayerObjectWord{});
         vehicle.reset();
     }
     carState = RetailPlayerCarState::none;
@@ -479,7 +479,7 @@ void RetailPlayerDoorFeed::frame(RetailPlayer& player, RetailPlayerHost& host, c
     // player is not in a vehicle; it stores the nearest car into +312, or 0.
     const bool inVehicle = (player.flags240 & RetailPlayer::inVehicleFlag) && player.vehicle;
     if (!inVehicle && player.carState == RetailPlayerCarState::none)
-        player.nearVehicle() = observed.vehicleInProximity ? observed.vehicle : std::nullopt;
+        player.nearVehicle() = observed.vehicleInProximity ? observed.vehicle : RetailPlayerObjectWord{};
 }
 
 void RetailPlayerDoorFeed::step(RetailPlayer& player, RetailPlayerHost& host, const RetailPlayerDoorObservation& observed)

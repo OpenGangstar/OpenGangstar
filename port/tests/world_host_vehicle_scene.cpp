@@ -287,8 +287,8 @@ struct Host final : RetailVehicleHost {
     void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float, std::int32_t) override {
         unused("applyExplosionDamage");
     }
-    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override { unused("characterLastHitVehicles"); }
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override { unused("playerLastHitVehicle"); }
+    std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() override { unused("characterLastHitVehicles"); }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override { unused("playerLastHitVehicle"); }
     const RetailVehicle *playerMoveTarget() override { unused("playerMoveTarget"); }
     void playerLeaveDestroyedVehicle() override { unused("playerLeaveDestroyedVehicle"); }
     void playerStopMovingTo() override { unused("playerStopMovingTo"); }

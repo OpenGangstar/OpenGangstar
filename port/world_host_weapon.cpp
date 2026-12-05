@@ -73,21 +73,6 @@ RetailWorldWeaponHost::RetailWorldWeaponHost(const RetailWorldWeaponOwners &owne
 
 RetailWorldWeaponHost::~RetailWorldWeaponHost() = default;
 
-namespace {
-// The scene of an actor edge anywhere below `node` (a global-root child, or a scene nested under a
-// node of another scene by ISceneNode::addChild 0x273479) whose identity is `identity`.
-RetailActorScene *attachedScene(const RetailActorSceneNode &node, const void *identity) {
-    for (auto *child : node.children()) {
-        if (child->edgeGrabbed())
-            if (auto *scene = RetailActorGraph::edgeReference(*child).actorScene(); scene == identity)
-                return scene;
-        if (auto *scene = attachedScene(*child, identity))
-            return scene;
-    }
-    return nullptr;
-}
-} // namespace
-
 RetailActorScene *RetailWorldWeaponHost::liveScene(const void *identity) const {
     if (!identity)
         return nullptr;
@@ -95,8 +80,9 @@ RetailActorScene *RetailWorldWeaponHost::liveScene(const void *identity) const {
         if (const auto scene = found->second.scene.lock())
             return scene.get();
     // A LevelObject +16 identity: the scene of an actor edge of the global hierarchy (LevelObject::Load's
-    // root addChild, the Player's switchContext, a gun WeaponManager::setWeapon moved under a hand).
-    return attachedScene(o.graph.root(), identity);
+    // root addChild, the Player's switchContext, a gun WeaponManager::setWeapon moved under a hand), at any
+    // depth (a scene nested under another scene's node by ISceneNode::addChild 0x273479).
+    return RetailActorGraph::identify(o.graph.root(), identity, false).scene;
 }
 
 RetailWorldWeaponHost::Resolved RetailWorldWeaponHost::resolve(const void *identity) const {

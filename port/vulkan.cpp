@@ -990,6 +990,11 @@ struct CityRender {
     // and the current mission car's explosion stage.
     std::optional<RetailColladaAnimatorDatabase> animatorDatabase;
     std::unique_ptr<CityMissionCarExplosion> missionCarExplosion;
+    // OG-255: the RetailPlayer object words of the production car interaction. Its objects are the
+    // opening actors, known here by name: word i + 1 is scriptPlayerObjectNames[i]. This name interning
+    // is the opening playback's stand-in (no LevelObjects here), not the session's identity store: a
+    // recorded consolidation target with the session Player hosts (port/build/reviews/OG-255/notes.md).
+    std::vector<std::string> scriptPlayerObjectNames;
     bool scriptPlayerCinematic = false; // ScriptManager::isInCinematic as the frame loop knows it
     CityCinematicRun payphoneTeleports, missionCommands; // OG-179, OG-232
     std::optional<RetailScriptExecution> nextMissionScript;
@@ -3910,11 +3915,30 @@ bool stepCityMission(CityRender& city, double deltaMs, bool pressed)
 // weapon switch) throws naming the original.
 CityCameraScene cityCameraScene(CityRender& city);
 
+// OG-255: the object word of an opening actor name (interned; never the empty word).
+RetailPlayerObjectWord cityPlayerObjectWord(CityRender& city, std::string_view name)
+{
+    auto& names = city.scriptPlayerObjectNames;
+    const auto found = std::find(names.begin(), names.end(), name);
+    if (found != names.end()) return RetailPlayerObjectWord(static_cast<uint64_t>(found - names.begin()) + 1);
+    names.emplace_back(name);
+    return RetailPlayerObjectWord(names.size());
+}
+// The opening actor name of an object word; the empty word or a word this table never issued throws.
+const std::string& cityPlayerObjectName(const CityRender& city, RetailPlayerObjectWord word, const char* callee)
+{
+    const auto& names = city.scriptPlayerObjectNames;
+    if (!word || word.id() > names.size())
+        throw RetailScriptError(std::string("unbound host: ") + callee + " (object word " + std::to_string(word.id()) +
+                                " names no opening actor)");
+    return names[static_cast<size_t>(word.id() - 1)];
+}
+
 class CityPlayerCarHost final : public RetailPlayerHost {
 public:
     explicit CityPlayerCarHost(CityRender& owner) : city(owner) {}
 
-    RetailPlayerVehicleFields vehicleFields(const std::string& vehicle) override
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord vehicle) override
     {
         const auto& clips = characterClips();
         RetailPlayerVehicleFields fields;
@@ -3939,14 +3963,14 @@ public:
     // reaches stopDriving is not visible to this host (it only selects resetCollisions or the
     // deferred Character +256 reset, which the native player collision does not read).
     bool areBlockingCommandsSkipped() override { return false; }
-    void playerDrives(const std::optional<std::string>& vehicle) override
+    void playerDrives(RetailPlayerObjectWord vehicle) override
     {
         // ScriptManager::playerDrives 0x33d141: the vehicle-name banner (+0x34 AnimObject SetAnim(25) and
         // +0x50 = 3000 for a car whose +424 is not -1; NULL or a cinematic: SetAnim(-1), +0x50 = 0,
         // MenuManager::setText(0, -1)). The native body is RetailScriptManager::playerDrives over the K29
         // RetailWorldScriptManagerHost +0x34 AnimObject, which production does not compose (world_session's
         // ScriptManager::update has no composed owner): counted in missionUnboundCalls (OG-269 review).
-        if (vehicle) playbackCar(*vehicle, "ScriptManager::playerDrives 0x0033d141");
+        if (vehicle) playbackCar(vehicle, "ScriptManager::playerDrives 0x0033d141");
         unbound(vehicle && !isInCinematic() ? "ScriptManager::playerDrives 0x33d141 (car: banner SetAnim(25), +0x50 = 3000 unless +424 == -1)"
                         : "ScriptManager::playerDrives 0x33d141 (NULL or cinematic: banner SetAnim(-1), MenuManager::setText(0, -1))");
     }
@@ -3979,7 +4003,7 @@ public:
     {
         cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.0f, 1);
     }
-    void cameraGoBehind(const std::optional<std::string>& object) override
+    void cameraGoBehind(RetailPlayerObjectWord object) override
     {
         // OG-174: goBehind(+368). initDriving 0x301911 stores +312 (the car in proximity) into
         // +368 just before this call, so the object is the car the player is entering. The one
@@ -3992,8 +4016,10 @@ public:
             return;
         }
         const auto& car = city.playback.vehicle;
-        if (!car || !city.opening.vehicleActor || city.opening.actors.at(*city.opening.vehicleActor).name != *object)
-            throw RetailScriptError("unbound host: CameraManager::goBehind (" + *object + ", no camera object)");
+        if (!car || !city.opening.vehicleActor || city.opening.actors.at(*city.opening.vehicleActor).name !=
+                                                               cityPlayerObjectName(city, object, "CameraManager::goBehind"))
+            throw RetailScriptError("unbound host: CameraManager::goBehind (" +
+                                    cityPlayerObjectName(city, object, "CameraManager::goBehind") + ", no camera object)");
         cityCameraGoBehind(city.camera, cityCameraScene(city), CityCameraWorld::vehicle);
     }
     void cameraGoToSide(bool left) override { cityCameraGoToSide(city.camera, cityCameraScene(city), left); }
@@ -4018,18 +4044,20 @@ public:
     }
     // GS3DStuff::s_vehicle (OG-179: held here as doorVehicle). Its reader, GS3DStuff::initializeDriver,
     // is unported: the production cars carry no NPC driver.
-    void setDoorVehicle(const std::string& vehicle) override { doorVehicle = vehicle; }
+    void setDoorVehicle(RetailPlayerObjectWord vehicle) override { doorVehicle = vehicle; }
     bool switchCombatAnimation() override { return false; } // drive() blocks punches during doorAction
     bool isCurrentAnimation(int32_t id) override { return city.scriptPlayerCar.currentAnimation == id; }
     // getSpecificAnimation's request 165 (idle): the native player has no Character weapon or
     // +212 model context; the id is only compared with the door animation ids, which it never is.
     int32_t specificAnimation(int32_t id) override { return id; }
-    void setAnimation(const std::optional<std::string>& actor, int32_t id, float, bool, bool, bool) override
+    void setAnimation(RetailPlayerObjectWord actor, int32_t id, float, bool, bool, bool) override
     {
         // Another Character is only the car's driver (the pull-driver / eject cases), and the
         // production cars carry no driver (vehicleFields leaves it NULL).
         if (actor)
-            throw RetailScriptError("unbound host: Character::setAnimation on " + *actor + " (no production driver Character)");
+            throw RetailScriptError("unbound host: Character::setAnimation on " +
+                                    cityPlayerObjectName(city, actor, "Character::setAnimation") +
+                                    " (no production driver Character)");
         characterSetAnimation(id); // the clip the door animation plays
     }
     void setAnim(int32_t id, bool, bool, bool, float) override { characterSetAnimation(id); }
@@ -4041,7 +4069,7 @@ public:
     void positionInVehicle(bool) override { playbackPlayer("Character::positionInVehicle"); }
     // getAbsolutePosition(door dummy), SetPosition: vehicleCharacterTransform places the player at the
     // door of the car_open_door clip.
-    void moveToDoor(const std::string& vehicle, RetailPlayerDoor) override
+    void moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor) override
     {
         playbackCar(vehicle, "PlayerTest::updateCarInteraction door placement (ISceneNode::getAbsolutePosition)");
     }
@@ -4052,9 +4080,10 @@ public:
     {
         throw RetailScriptError("unbound host: b2Body::SetXForm (PlayerTest jump-out / thrown-out exit: no production presentation)");
     }
-    void faceAwayFromVehicleRight(const std::string& vehicle) override
+    void faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) override
     {
-        throw RetailScriptError("unbound host: LevelObject::GetRight (" + vehicle +
+        throw RetailScriptError("unbound host: LevelObject::GetRight (" +
+                                cityPlayerObjectName(city, vehicle, "LevelObject::GetRight") +
                                 ", PlayerTest jump-out / thrown-out exit: no production presentation)");
     }
     // rotationFromTo(up, node Z) * GetRotation (RetailPlayerObject::alignRotationToSceneUp on the
@@ -4063,13 +4092,13 @@ public:
     void alignRotationToSceneUp() override { playbackPlayer("PlayerTest::switchAnim alignRotationToSceneUp (rotationFromTo 0x002f03a1)"); }
     // GetRotation(vehicle) * (0, 0, pi/2) into the player scene: vehicleCharacterTransform derives the
     // seated / exiting player from the car pose.
-    void rotateSceneToVehicle(const std::string& vehicle) override
+    void rotateSceneToVehicle(RetailPlayerObjectWord vehicle) override
     {
         playbackCar(vehicle, "PlayerTest::stopDriving ISceneNode::setRotation (vehicle rotation)");
     }
     // PhysicAttributes::SetPhysicInfo from the car: CityPlayback::drive's exit stores the player's
     // groundTriangle from the exit point's ground contact.
-    void copyVehiclePhysicInfo(const std::string& vehicle) override
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord vehicle) override
     {
         playbackCar(vehicle, "PhysicAttributes::SetPhysicInfo (PlayerTest::stopDriving)");
     }
@@ -4089,7 +4118,7 @@ public:
     // PlayerTest::hideMesh 0x300d85 / showMesh 0x301595: vehicleCharacterFrame draws the seated player.
     void hideMesh() override { playbackPlayer("PlayerTest::hideMesh 0x00300d85"); }
     void showMesh() override { playbackPlayer("PlayerTest::showMesh 0x00301595"); }
-    void justStoleCar(const std::optional<std::string>& vehicle) override
+    void justStoleCar(RetailPlayerObjectWord vehicle) override
     {
         // PlayerTest::justStoleCar 0x301759: NULL returns. Otherwise AchievementManager::recordCarStolen
         // only for a car not yet stolen, with no name (+0x1c) and flags344 bit 16 clear; the production
@@ -4097,36 +4126,37 @@ public:
         // (+hasBeenStolen, read only by this gate) and resetPreviousPos 0x309d2d (the Box2D body position)
         // have no CityVehiclePose word: counted in missionUnboundCalls (OG-269 review).
         if (!vehicle) return; // 0x301764
-        playbackCar(*vehicle, "PlayerTest::justStoleCar 0x00301759");
+        playbackCar(vehicle, "PlayerTest::justStoleCar 0x00301759");
         unbound("PlayerTest::justStoleCar 0x301759 (Vehicle::setHasBeenStolen 0x307fa1, resetPreviousPos 0x309d2d)");
     }
     // PlayerTest::setVehicle 0x301f01: Character::setVehicle (RetailPlayer::vehicle); NULL returns. For a car
     // other than PlayerTest +316 the GameObjectManager spawn-type bookkeeping (RemoveGameObjectOfType /
     // AddGameObjectOfType(11) 0x314f01 / 0x314eed), then setLastUsedVehicle 0x301ebd (+316, Vehicle::rent(false)
     // of a rented previous car): production has no GOM or +316, counted per call in missionUnboundCalls.
-    void setVehicle(const std::optional<std::string>& vehicle) override
+    void setVehicle(RetailPlayerObjectWord vehicle) override
     {
         if (!vehicle) return; // 0x301f16
-        playbackCar(*vehicle, "PlayerTest::setVehicle 0x00301f01");
+        playbackCar(vehicle, "PlayerTest::setVehicle 0x00301f01");
         unbound("PlayerTest::setVehicle 0x301f01 (GameObjectManager spawn type, setLastUsedVehicle 0x301ebd)");
     }
     uint32_t lrand48() override { throw RetailScriptError("unbound host: lrand48 (PlayerTest car interaction with a driver)"); }
-    int32_t metatype(const std::string& object) override
+    int32_t metatype(RetailPlayerObjectWord object) override
     {
-        throw RetailScriptError("unbound host: LevelObject::GetMetatype 0x00316a51 (" + object + ")");
+        throw RetailScriptError("unbound host: LevelObject::GetMetatype 0x00316a51 (" +
+                                cityPlayerObjectName(city, object, "LevelObject::GetMetatype") + ")");
     }
     // Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5 (the bodies are RetailVehicle::immobilize /
     // mobilize, OG-252). The production car is a CityVehiclePose without Box2D bodies: unless blocking
     // commands are skipped (areBlockingCommandsSkipped above: never), +1006 = 1 / 0 (immobilizedCar), then
     // vt+0x70 Stop (Vehicle::Stop 0x309ead: the playback speed, as vehicleStop). The zero / restored masses
     // have no playback body; CityPlayback::drive reads no input while the door animation plays.
-    void immobilize(const std::string& vehicle) override
+    void immobilize(RetailPlayerObjectWord vehicle) override
     {
         auto& car = playbackCar(vehicle, "Vehicle::immobilize 0x0030a231");
         immobilizedCar = vehicle;
         car.speed = 0;
     }
-    void mobilize(const std::string& vehicle) override
+    void mobilize(RetailPlayerObjectWord vehicle) override
     {
         auto& car = playbackCar(vehicle, "Vehicle::mobilize 0x0030a3e5");
         immobilizedCar.reset();
@@ -4134,8 +4164,8 @@ public:
     }
     // Vehicle::openDoor 0x313a7d: CityPlayback::drive starts the car_open_door door clip and its sound
     // (CityDoorSounds::opening, playEx 122) at the enter press, before this callee.
-    void openDoor(const std::string& vehicle, bool) override { playbackCar(vehicle, "Vehicle::openDoor 0x00313a7d"); }
-    void openDoorFromInside(const std::string& vehicle, bool) override
+    void openDoor(RetailPlayerObjectWord vehicle, bool) override { playbackCar(vehicle, "Vehicle::openDoor 0x00313a7d"); }
+    void openDoorFromInside(RetailPlayerObjectWord vehicle, bool) override
     {
         // Vehicle::openDoorFromInside 0x3139f9: the car_exit_car door clip. An exit PlayerTest started
         // itself (a script's ActorGetOut): the native exit animation runs from
@@ -4144,8 +4174,8 @@ public:
         if (car.occupied && !car.doorAction) city.playback.scriptedVehicleExit = true;
     }
     // Vehicle::closeDoor 0x30a58d: the door animation's close-door clip (doorAction) and its closed sound.
-    void closeDoor(const std::string& vehicle, bool) override { playbackCar(vehicle, "Vehicle::closeDoor 0x0030a58d"); }
-    RetailPlayerDoor nearestDoor(const std::string& vehicle) override
+    void closeDoor(RetailPlayerObjectWord vehicle, bool) override { playbackCar(vehicle, "Vehicle::closeDoor 0x0030a58d"); }
+    RetailPlayerDoor nearestDoor(RetailPlayerObjectWord vehicle) override
     {
         const auto& car = playbackCar(vehicle, "Vehicle::getNearestDoorDummy 0x0030b22d");
         const auto side = car.doorAction ? car.doorAction->side : car.entrySide;
@@ -4153,9 +4183,9 @@ public:
     }
     // Vehicle::setDriver(player) / Vehicle::startDriving: CityVehiclePose::occupied, which
     // CityPlayback::drive set at the enter press, and the drive input it then applies.
-    void setDriverToPlayer(const std::string& vehicle) override { playbackCar(vehicle, "Vehicle::setDriver 0x00308e49"); }
-    void vehicleStartDriving(const std::string& vehicle) override { playbackCar(vehicle, "Vehicle::startDriving"); }
-    void vehicleStopDriving(const std::string& vehicle) override
+    void setDriverToPlayer(RetailPlayerObjectWord vehicle) override { playbackCar(vehicle, "Vehicle::setDriver 0x00308e49"); }
+    void vehicleStartDriving(RetailPlayerObjectWord vehicle) override { playbackCar(vehicle, "Vehicle::startDriving"); }
+    void vehicleStopDriving(RetailPlayerObjectWord vehicle) override
     {
         // Vehicle::stopDriving: setDriver(0). On an animated exit the native exit animation leaves
         // the seat (CityPlayback::drive, at the exit press or for scriptedVehicleExit). teleportTo
@@ -4168,7 +4198,7 @@ public:
         car.updateLights(false);
         city.playback.scriptedVehicleExit = false;
     }
-    float vehicleSpeed(const std::string& vehicle) override
+    float vehicleSpeed(RetailPlayerObjectWord vehicle) override
     {
         // Vehicle::GetSpeed 0x307ba5 (vt+0x58) of the production car, in km/h (cityVehicleGetSpeed,
         // the camera host's same call). PlayerTest::stopDriving compares it with 18.0f before it
@@ -4176,7 +4206,7 @@ public:
         return cityVehicleGetSpeed(playbackCar(vehicle, "Vehicle::GetSpeed 0x00307ba5"));
     }
     // ---- OG-179: PlayerTest::teleportTo / ResetPlayerTest
-    void vehicleStop(const std::string& vehicle) override
+    void vehicleStop(RetailPlayerObjectWord vehicle) override
     {
         // Vehicle::Stop 0x309ead zeroes the car's motion (the stopObject binding's Vehicle::Stop).
         playbackCar(vehicle, "Vehicle::Stop 0x00309ead").speed = 0;
@@ -4211,12 +4241,12 @@ public:
 
     // Set by teleportCityPlayer for the duration of PlayerTest::teleportTo.
     bool teleporting = false;
-    std::optional<std::string> doorVehicle; // GS3DStuff::s_vehicle
+    RetailPlayerObjectWord doorVehicle; // GS3DStuff::s_vehicle
 
 private:
     CityRender& city;
-    // Vehicle +1006 (immobilized) of the production car, by its name: CityVehiclePose has no +1006 word.
-    std::optional<std::string> immobilizedCar;
+    // Vehicle +1006 (immobilized) of the production car, by its object word: CityVehiclePose has no +1006 word.
+    RetailPlayerObjectWord immobilizedCar;
 
     // A callee effect with no production owner (no K29 banner object, no Vehicle stolen / previous-position
     // words, no GameObjectManager): counted in CityRender::missionUnboundCalls, which the smoke summary prints.
@@ -4224,9 +4254,9 @@ private:
 
     // OG-269: the production owner of a Vehicle callee: the one CityPlayback car, the opening
     // vehicle actor. Without it, or for any other name, the callee has no production owner.
-    CityVehiclePose& playbackCar(const std::string& vehicle, const char* callee)
+    CityVehiclePose& playbackCar(RetailPlayerObjectWord vehicle, const char* callee)
     {
-        return cityPlaybackCar(city.playback, city.opening, vehicle, callee);
+        return cityPlaybackCar(city.playback, city.opening, cityPlayerObjectName(city, vehicle, callee), callee);
     }
     // The production owner of a player Character callee: the CityPlayback player pose, which the
     // door animation (vehicleCharacterTransform / vehicleCharacterFrame) presents.
@@ -4275,13 +4305,13 @@ private:
 // doorAction->side 0 is the left door (dummy_door_front_left-node). The proximity is the native
 // entry test CityPlayback::drive applies to the press (within 350 cm horizontally, 180 cm
 // vertically, car not exploded): GS3DStuff::checkVehicleProximity's choice of +312.
-RetailPlayerDoorObservation observeCityDoorAnimation(const CityRender& city)
+RetailPlayerDoorObservation observeCityDoorAnimation(CityRender& city)
 {
     RetailPlayerDoorObservation seen;
     const auto& playback = city.playback;
     if (!playback.vehicle || !city.opening.vehicleActor) return seen;
     const auto& car = *playback.vehicle;
-    seen.vehicle = city.opening.actors.at(*city.opening.vehicleActor).name;
+    seen.vehicle = cityPlayerObjectWord(city, city.opening.actors.at(*city.opening.vehicleActor).name);
     const auto side = car.doorAction ? car.doorAction->side : car.entrySide;
     seen.door = side == 0 ? RetailPlayerDoor::left : RetailPlayerDoor::right;
     using Phase = RetailPlayerDoorPhase;
@@ -4470,7 +4500,7 @@ static void bindCityEscapeObjects(CityRender& city, RetailTravelHooks& travel)
 void CityMissionCarExplosion::immobilize()
 {
     if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
-    static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost).immobilize(vehicle);
+    static_cast<CityPlayerCarHost&>(*city.scriptPlayerCarHost).immobilize(cityPlayerObjectWord(city, vehicle));
 }
 
 // OG-294: the explosion stage of the current production mission car (the CityPlayback car, the opening
@@ -4520,6 +4550,8 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     travel.objects = city.scriptObjects ? &*city.scriptObjects : nullptr;
     travel.missionText = &city.scriptMissionText;
     travel.player = &city.scriptPlayer;
+    // OG-255: the +312 / +368 stores hold the object word of the opening actor a script object names.
+    travel.playerObjectWord = [&city](std::string_view name) { return cityPlayerObjectWord(city, name); };
     // OG-181: Factions::s_factions and the NPC +424 word (a spawned fight opponent's live word, else
     // the actor's NPC::Load word); an NPC without one is unbound.
     travel.factions = &city.factions;
@@ -4539,8 +4571,9 @@ void bindRetailScriptWorld(CityRender& city, RetailTravelHooks& travel)
     const auto playerVehicle = [&city, &playback, vehicleName]() -> std::string_view {
         if (city.opening.vehicleCharacterClips) {
             const auto& player = city.scriptPlayerCar;
-            return player.vehicle && (player.flags240 & RetailPlayer::inVehicleFlag) ? std::string_view(*player.vehicle)
-                                                                                     : std::string_view{};
+            if (!player.vehicle || !(player.flags240 & RetailPlayer::inVehicleFlag))
+                return std::string_view{};
+            return cityPlayerObjectName(city, player.vehicle, "Character::getVehicle 0x002f1459");
         }
         return playback.vehicle && playback.vehicle->occupied ? vehicleName() : std::string_view{};
     };
@@ -10161,36 +10194,64 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 29 did not queue its escape briefing.");
                         update(route.postBasketballBriefingFadeMs);
                         for (int step = 0; step < 240 && !render.postFightCinematic; ++step) update(16);
+                        // OG-301: script 29 93-101 (briefing): cinematic start, FadeOut, StopObject(Player), FadeIn,
+                        // Dialog x2, cinematic end. StopObject (99, 0x33a284) is PlayerTest::Stop 0x301a3c through
+                        // vt+0x70: it stops the player and the car (+0xc0) and exits nothing. No ActorGetOut (39) and
+                        // no Player MoveTo: the briefing plays with the player seated in the stopped car.
                         if (render.activeMissionCinematic != &route.postBasketballBriefing ||
-                            !render.postFightCinematic || playback.vehicle->occupied ||
-                            route.postBasketballBriefing.dialogue.size() != 2)
-                            throw std::runtime_error("Script 29 did not exit the car and start its briefing.");
+                            !render.postFightCinematic || !playback.vehicle || !car.occupied ||
+                            !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag) || car.speed != 0 ||
+                            playback.scriptedVehicleExit || route.postBasketballBriefing.dialogue.size() != 2)
+                            throw std::runtime_error("Script 29 did not stop the seated player and start its briefing.");
                         for (int step = 0; step < 96 && render.postFightCinematic; ++step) update(250, true);
                         update(0);
-                        if (!render.repairDriveScript || !render.repairDriveMarker ||
+                        // 102-103: MissionObjective, WaitCheckpointCar(CheckpointDrive_C2M7fixo00, aPimpCarF_00),
+                        // entered with the player still in the car.
+                        if (!render.repairDriveScript || !render.repairDriveMarker || !car.occupied ||
                             !render.repairDriveFirstSurface || render.opening.payphone->postFight.nextCheckpoint->repairDriveObjective.empty())
-                            throw std::runtime_error("Script 29 did not activate the repair drive.");
+                            throw std::runtime_error("Script 29 did not activate the repair drive with the player seated.");
                         const auto& repair = *route.repairDriveCheckpoint;
                         const auto repairGround = render.terrain.groundContact(repair.position);
                         if (!repairGround) throw std::runtime_error("Missing repair drive test ground.");
+                        // OG-301: WaitCheckpointCar (105, 0x33a8fe) reads PlayerTest +0xf0 0x400; nothing in script 29
+                        // takes the player out, so the player leaves the car by input (the exit press) to check the
+                        // on-foot state, as at script 30 and 31 (OG-174/OG-261).
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(0);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && (car.occupied || car.doorAction ||
+                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
+                        update(0);
+                        if (!render.repairDriveScript || render.repairDriveMarker || playback.nextMissionVehicleAcquired)
+                            throw std::runtime_error("Script 29 did not hide the repair checkpoint and highlight the car on foot.");
+                        playback.player->position = repair.position;
+                        update(0);
+                        if (!render.repairDriveScript || render.repairDriveMarker)
+                            throw std::runtime_error("Script 29 admitted the player to the repair checkpoint on foot.");
+                        playback.player->position = car.position;
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(0);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
+                        if (!car.occupied || !render.repairDriveMarker || !playback.nextMissionVehicleAcquired)
+                            throw std::runtime_error("Could not reenter the car for the repair checkpoint.");
                         car.position = repair.position;
                         car.position[2] = repairGround->height;
                         car.groundTriangle = repairGround->triangle;
-                        playback.player->position = car.position;
                         update(0);
-                        if (!render.repairDriveMarker)
-                            throw std::runtime_error("Script 29 admitted the player to the repair checkpoint on foot.");
-                        car.occupied = true;
-                        update(0);
-                        if (render.repairDriveScript || render.repairDriveMarker ||
+                        // 103-105: WaitCheckpointCar, cinematic start, StopObject(Player): the car stops with the
+                        // player in it.
+                        if (render.repairDriveScript || render.repairDriveMarker || !car.occupied || car.speed != 0 ||
                             render.pendingHummerCinematic != &route.repairArrival)
-                            throw std::runtime_error("Script 29 did not accept the required car at the repair checkpoint.");
+                            throw std::runtime_error("Script 29 did not accept and stop the required car at the repair checkpoint.");
                         for (int step = 0; step < 240 && !render.postFightCinematic; ++step) update(16);
-                        if (render.activeMissionCinematic != &route.repairArrival ||
+                        if (render.activeMissionCinematic != &route.repairArrival || !car.occupied ||
                             route.repairArrival.cameras.size() != 2 || route.repairArrival.dialogue.size() != 1)
-                            throw std::runtime_error("Script 29 did not start the repair arrival cinematic.");
+                            throw std::runtime_error("Script 29 did not start the repair arrival cinematic with the player seated.");
                         for (int step = 0; step < 96 && render.postFightCinematic; ++step) update(250, true);
-                        if (!render.repairTutorialVisible || !render.repairTutorial.descriptor || car.occupied ||
+                        // OG-301: 104-117: the arrival scene (no ActorGetOut, no Player MoveTo), CamDefault (13), FadeIn,
+                        // ShowTutorial: the tutorial shows with the player still in the car.
+                        if (!render.repairTutorialVisible || !render.repairTutorial.descriptor || !car.occupied ||
                             !render.repairShopMarker || !render.repairShopFirstSurface || render.checkpointMeshes[17].empty())
                             throw std::runtime_error("Script 29 did not show the retail repair tutorial.");
                         const auto& shop = *route.repairShopEntrance;
@@ -10199,7 +10260,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         car.position = shop.position;
                         car.position[2] = shopGround->height;
                         car.groundTriangle = shopGround->triangle;
-                        car.occupied = true;
                         car.health = car.maxHealth / 2;
                         car.frontDeformation = 0.5f;
                         const auto cashBeforeRepair = playback.playerCash;
@@ -10242,9 +10302,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             playback.playerCash != cashBeforeDelivery + route.postBasketballTitle->cashReward ||
                             render.missionRewardIndex != 6 || !render.missionRewardCash[6].descriptor ||
                             render.achievements->stat(49) != 7 ||
-                            route.deliveryUnlockedScripts != std::vector<uint32_t>{30, 21} ||
-                            !render.nextMissionMarker || !render.nextMissionScript)
+                            route.deliveryUnlockedScripts != std::vector<uint32_t>{30, 21})
                             throw std::runtime_error("Script 29 did not pay the delivery reward and finish.");
+                        // OG-301: script 29 131 MoveTo(Marker_C2M7_P, Player) (PlayerTest::teleportTo) leaves the player
+                        // at the closing scene's Player placement, and 164 UnlockScript(30) starts script 30 with
+                        // 0 WaitCheckpoint(CheckpointMission_ET). Its reach test (0x33a944..0x33a9e6) is
+                        // sqrt(dx*dx + dy*dy + dz*dz) < float(LevelObject +0x54 radius), with no other gate on foot,
+                        // so script 30 starts at once when that placement lies inside the El Toro checkpoint, and
+                        // waits with its checkpoint shown otherwise.
+                        const auto closingPlayer = std::find_if(route.deliveryClosing.placements.rbegin(),
+                            route.deliveryClosing.placements.rend(),
+                            [](const auto& cue) { return cue.actor == "Player" && cue.playerTeleport; });
+                        if (closingPlayer == route.deliveryClosing.placements.rend() ||
+                            playback.player->position[0] != closingPlayer->position[0] ||
+                            playback.player->position[1] != closingPlayer->position[1])
+                            throw std::runtime_error("Script 29 did not leave the player at its closing MoveTo(Marker_C2M7_P, Player).");
+                        const auto& elToroGate = *route.elToroCheckpoint;
+                        const bool atElToro = std::hypot(playback.player->position[0] - elToroGate.position[0],
+                                                         playback.player->position[1] - elToroGate.position[1],
+                                                         playback.player->position[2] - elToroGate.position[2]) <
+                            elToroGate.radius;
+                        if (atElToro ? (render.missionTitleIndex != 7 || !render.nextMissionFadeMs ||
+                                        render.nextMissionMarker || render.nextMissionScript)
+                                     : (!render.nextMissionMarker || !render.nextMissionScript || render.nextMissionFadeMs))
+                            throw std::runtime_error("Script 29 did not hand off to script 30's El Toro checkpoint.");
                     }
                     if (postDelivery && !postCooperDelivery) {
                         auto& render = *cityRender;

@@ -24,8 +24,8 @@
 //   vehicleStop            Vehicle vt+0x70 Stop 0x309ead (RetailVehicle::stop)
 //   vehicleObject          the Vehicle as the Character +188 seat: K20's RetailWorldAiSeats::
 //                          npcVehicle (RetailWorldAi::npcVehicle in production)
-//   vehicleName            the K20 RetailSpawnSeatVehicles Vehicle of a seat, by its LevelObject
-//                          name (+28)
+//   vehicleWord            the Player's object word (OG-255) of the K20 RetailSpawnSeatVehicles
+//                          Vehicle of a seat
 //   ready                  Character::ready 0x2f26ad (retailCharacterReady over the Player's combat
 //                          view, RetailPlayerCombatSource)
 //   exitSniping            CControlManager::exitSniping 0x32d45d (RetailControlManager::exitSniping)
@@ -42,10 +42,12 @@
 //   switchCombatAnimation  Character::switchCombatAnimation 0x2f517d
 //                          (retailCharacterSwitchCombatAnimation over the combat view)
 //
-// The Player's vehicles are names natively (the OG-140 name store, PLAYER.md): a name is the
-// Vehicle's LevelObject name, resolved per call through GameObjectManager::GetGameObjectByName
-// 0x315069 (no respawn) on the session's GameObjectManager; a name that resolves to no RetailVehicle
-// throws (the original holds the Vehicle pointer).
+// OG-255: the Player's Vehicle words are object identities (retail_player_object_word.h), not names:
+// the original holds the Vehicle* (Character +188, PlayerTest +312 / +316 / +368) and SpawnGameObject
+// 0x315a15 deletes every spawned object's name. Each word resolves per call through the Player's
+// RetailPlayerObjectWords (one word per GameObjectManager object identity, as the K20 / K21 views key
+// them); the empty word is the original NULL dereference, a word whose object died or that is not a
+// RetailVehicle throws.
 //
 // The other K05 rows of HOST_INVENTORY.md have production owners already and are not duplicated:
 // RetailDirectPlayerHost (9) is RetailPlayerObject::ControllerHost (retail_player_object.cpp),
@@ -55,8 +57,6 @@
 // Strict stops (explicit throws naming the original):
 //   moveTo                 the body after both Vehicle::isDoorClear calls (0x30245a: the door choice,
 //                          the +324 store, setAnim / orientTowards / initDriving) is unported
-//   vehicleName            a Vehicle without a LevelObject name (SpawnGameObject 0x315a15 deletes
-//                          spawned names) cannot be held by the name store
 //   updateAnimation        a Player AnimationInfo whose scene operations the K04 part did not build
 
 #include "world_host_player.h"
@@ -136,26 +136,26 @@ class RetailWorldPlayerFrame final : public RetailPlayerFramePart {
     RetailActorHeadingPoint cameraPosition() override;
     bool updateAnimation(float elapsed) override;
     RetailActorHeadingPoint rootBonePosition() override;
-    void raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &vehicle) override;
-    bool vehicleIsDead(const std::string &vehicle) override;
-    bool moveTo(const std::string &vehicle) override;
+    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) override;
+    bool vehicleIsDead(RetailPlayerObjectWord vehicle) override;
+    bool moveTo(RetailPlayerObjectWord vehicle) override;
     void onObjectKilled(RetailLevelObject *target) override;
     bool orientTowards(const RetailActorHeadingPoint &direction) override;
-    void vehicleStop(const std::string &vehicle) override;
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &vehicle) override;
-    std::optional<std::string> vehicleName(const RetailCharacterVehicle *) override;
+    void vehicleStop(RetailPlayerObjectWord vehicle) override;
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord vehicle) override;
+    RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *) override;
     void ready(float speed) override;
     void exitSniping(bool changeCamera) override;
-    void vehicleApplyDamage(const std::string &vehicle, std::int32_t amount, RetailLevelObject *source,
+    void vehicleApplyDamage(RetailPlayerObjectWord vehicle, std::int32_t amount, RetailLevelObject *source,
                             bool bypassArmor) override;
-    void retypeUsedVehicle(const std::string &vehicle) override;
-    void releaseRentedVehicle(const std::string &previous) override;
+    void retypeUsedVehicle(RetailPlayerObjectWord vehicle) override;
+    void releaseRentedVehicle(RetailPlayerObjectWord previous) override;
     void sampleAndSave() override;
     bool switchCombatAnimation() override;
 
-    // The Vehicle a Player name store names (GameObjectManager::GetGameObjectByName 0x315069,
-    // respawnDead false). Throws when the name resolves to no RetailVehicle.
-    RetailVehicle &vehicle(const std::string &name, const char *callee);
+    // OG-255: the Vehicle* a Player object word holds (the Player's RetailPlayerObjectWords). The empty
+    // word throws RetailPlayerNullDereference; a dead object's word or a non-Vehicle throws std::logic_error.
+    RetailVehicle &vehicle(RetailPlayerObjectWord word, const char *callee);
 
   private:
     RetailPlayerObject &player(const char *callee);

@@ -71,6 +71,16 @@ class RetailActorGraph {
     static RetailActorGraphReference edgeReference(const RetailActorSceneNode &);
     // A caller-held whole-scene owner as a reference addChild can grab.
     static RetailActorGraphReference reference(std::shared_ptr<RetailActorScene>);
+    // OG-280: the one identity lookup of the hierarchy below `from` (depth first, in child order), shared by
+    // the K14 weapon host (a LevelObject +16 scene identity) and the K19 NPC hands (a findNodeByUID
+    // ISceneNode or a scene identity): the first descendant that is `identity` itself (only when `rawNodes`)
+    // or that holds an addChild edge whose scene is `identity`. `scene` is that edge's scene (NULL for a raw
+    // node); both NULL when nothing below `from` is `identity`.
+    struct Identified {
+        RetailActorSceneNode *node = nullptr;
+        RetailActorScene *scene = nullptr;
+    };
+    static Identified identify(const RetailActorSceneNode &from, const void *identity, bool rawNodes);
     void addChild(RetailActorSceneNode *);
     void addChild(const RetailActorGraphReference &);
     bool removeChild(RetailActorSceneNode *);

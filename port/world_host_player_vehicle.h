@@ -7,10 +7,11 @@
 // startDriving 0x303ab9, teleportTo 0x304895), over their native owners.
 //
 // Identities: the Player is PlayerTest::GetPlayer (GS3DStuff::playerTest); the car interaction's
-// Vehicle* / Character* words (+312, +368, Character +188, Vehicle +0x2b8) are the OG-140 name
-// store, so each name is resolved to the LevelObject it names (`object`, the GameObjectManager's
-// object of that name); a name without one, or a non-Vehicle where the original holds a
-// Vehicle*, throws std::logic_error (the original word cannot name it).
+// Vehicle* / Character* words (+312, +368, Character +188, Vehicle +0x2b8) are object words (OG-255,
+// retail_player_object_word.h), each resolved to the LevelObject it holds through the Player's
+// RetailPlayerObjectWords: the empty word is the original NULL dereference (RetailPlayerNullDereference);
+// a word whose object died, or a non-Vehicle where the original holds a Vehicle*, throws
+// std::logic_error. A spawned Vehicle (no LevelObject name) is held exactly like a placed one.
 //
 //   setDoorVehicle / clearDoorVehicle  GS3DStuff::s_vehicle (.bss 0x4b69dc) store (0x3045f6..0x3045fa)
 //                          / `= 0` (teleportTo). Its one reader, GS3DStuff::initializeDriver, is unported;
@@ -65,9 +66,6 @@ RetailSceneQuaternion retailPlayerSceneRotationFromVehicle(const RetailSceneQuat
 struct RetailWorldPlayerVehicleOwners {
     // PlayerTest::GetPlayer 0x300dc9: GS3DStuff::playerTest (NULL before GS3DStuff::load step 9).
     std::function<RetailPlayerObject *()> player;
-    // The LevelObject a car-interaction name word names (the GameObjectManager's object of that name);
-    // NULL when no object has that name.
-    std::function<RetailLevelObject *(const std::string &)> object;
     RetailVehicleAttributeControllers &vehicleAttributes; // K45: the controller behind Vehicle +24
     RetailVehicleHost &vehicleHost;                       // K08 facade: the Vehicle::closeDoor row
 };
@@ -78,33 +76,33 @@ class RetailWorldPlayerVehicle final : public RetailPlayerVehiclePart {
     RetailWorldPlayerVehicle(const RetailWorldPlayerVehicle &) = delete;
     RetailWorldPlayerVehicle &operator=(const RetailWorldPlayerVehicle &) = delete;
 
-    void setDoorVehicle(const std::string &vehicle) override;
+    void setDoorVehicle(RetailPlayerObjectWord vehicle) override;
     void clearDoorVehicle() override;
-    void moveToDoor(const std::string &vehicle, RetailPlayerDoor door) override;
+    void moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override;
     void syncBodyToPosition() override;
-    void faceAwayFromVehicleRight(const std::string &vehicle) override;
-    void rotateSceneToVehicle(const std::string &vehicle) override;
-    void copyVehiclePhysicInfo(const std::string &vehicle) override;
-    std::int32_t metatype(const std::string &object) override;
-    void immobilize(const std::string &vehicle) override;
-    void mobilize(const std::string &vehicle) override;
-    void openDoor(const std::string &vehicle, bool left) override;
-    void openDoorFromInside(const std::string &vehicle, bool left) override;
-    void closeDoor(const std::string &vehicle, bool left) override;
-    RetailPlayerDoor nearestDoor(const std::string &vehicle) override;
-    void setDriverToPlayer(const std::string &vehicle) override;
-    void vehicleStartDriving(const std::string &vehicle) override;
-    void vehicleStopDriving(const std::string &vehicle) override;
-    float vehicleSpeed(const std::string &vehicle) override;
+    void faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) override;
+    void rotateSceneToVehicle(RetailPlayerObjectWord vehicle) override;
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord vehicle) override;
+    std::int32_t metatype(RetailPlayerObjectWord object) override;
+    void immobilize(RetailPlayerObjectWord vehicle) override;
+    void mobilize(RetailPlayerObjectWord vehicle) override;
+    void openDoor(RetailPlayerObjectWord vehicle, bool left) override;
+    void openDoorFromInside(RetailPlayerObjectWord vehicle, bool left) override;
+    void closeDoor(RetailPlayerObjectWord vehicle, bool left) override;
+    RetailPlayerDoor nearestDoor(RetailPlayerObjectWord vehicle) override;
+    void setDriverToPlayer(RetailPlayerObjectWord vehicle) override;
+    void vehicleStartDriving(RetailPlayerObjectWord vehicle) override;
+    void vehicleStopDriving(RetailPlayerObjectWord vehicle) override;
+    float vehicleSpeed(RetailPlayerObjectWord vehicle) override;
 
-    // GS3DStuff::s_vehicle: the name of the Vehicle it holds (empty = NULL).
-    const std::optional<std::string> &doorVehicle() const { return doorVehicleWord; }
+    // GS3DStuff::s_vehicle: the object word of the Vehicle it holds (empty = NULL).
+    RetailPlayerObjectWord doorVehicle() const { return doorVehicleWord; }
 
   private:
     RetailPlayerObject &requirePlayer(const char *caller) const;
-    RetailLevelObject &requireObject(const std::string &name, const char *caller) const;
-    RetailVehicle &requireVehicle(const std::string &name, const char *caller) const;
+    RetailLevelObject &requireObject(RetailPlayerObjectWord word, const char *caller) const;
+    RetailVehicle &requireVehicle(RetailPlayerObjectWord word, const char *caller) const;
 
     RetailWorldPlayerVehicleOwners o;
-    std::optional<std::string> doorVehicleWord; // GS3DStuff::s_vehicle
+    RetailPlayerObjectWord doorVehicleWord; // GS3DStuff::s_vehicle
 };

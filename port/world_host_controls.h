@@ -21,10 +21,10 @@
 // it needs the Player or the RetailControlObject identities). The facade only needs the three parts.
 //
 // RetailControlObject identities. The control code passes a Vehicle pointer (PlayerTest::getVehicle
-// 0x301231); the native Player's vehicle identity is its vehicle name (RetailPlayer::vehicle, the
+// 0x301231); the native Player's vehicle identity is its object word (OG-255, RetailPlayer::vehicle, the
 // Character +0xbc store every RetailPlayerHost / K06 vehicle callee takes). playerVehicle() answers
-// the identity of that name: one per name, stable for the K25 part's life, never 0 (0 is the
-// original NULL). vehicleName() resolves it back for the K26 part (its Vehicle callees).
+// the identity of that word: one per word, stable for the K25 part's life, never 0 (0 is the
+// original NULL). vehicleWord() resolves it back for the K26 part (its Vehicle callees).
 //
 // Precise blockers (each throws std::logic_error naming the original symbol and address; see
 // port/build/reviews/OG-213/notes.md):
@@ -38,6 +38,7 @@
 // RetailSpawnPhysicCallees (RetailWorldVehiclePhysics::init / height).
 
 #include "retail_controls.h"
+#include "retail_player_object_word.h"
 
 #include "retail_physic_material_types.h"
 
@@ -58,7 +59,7 @@ class RetailWeaponManager;
 
 // ------------------------------------------------------------------ other-cluster parts
 // K26 (HOST_INVENTORY.md): the driving / vehicle / radio callees. A RetailControlObject argument is a
-// K25 identity (RetailWorldControlsFoot::vehicleName resolves it).
+// K25 identity (RetailWorldControlsFoot::vehicleWord resolves it).
 class RetailControlDrivePart {
   public:
     virtual ~RetailControlDrivePart() = default;
@@ -120,9 +121,9 @@ struct RetailWorldControlsFootOwners {
     std::function<RetailPlayerWeaponHost &()> playerWeapons; // K14 RetailWorldPlayerWeaponHost (switchWeapon)
     RetailPlayerCombatSource &playerCombat;                // K05: the Player's combat view (Character::ready)
     // OG-253, the no-door exit (CDrivingControlHandler::onEvent 0x32e20c..0x32e2ee):
-    // the CDrivingControlHandler +8 Vehicle of a vehicle name (K04 RetailPlayerObjectHost::vehicleObject);
+    // the CDrivingControlHandler +8 Vehicle of a vehicle word (K04 RetailPlayerObjectHost::vehicleObject);
     // NULL throws (the original dereferences it for vt+0x30 GetPosition).
-    std::function<std::shared_ptr<RetailCharacterVehicle>(const std::string &)> vehicleObject;
+    std::function<std::shared_ptr<RetailCharacterVehicle>(RetailPlayerObjectWord)> vehicleObject;
     // PhysicAttributes' static navigation tables and the shared lrand48 (GetRandomDestination 0x31aa5d).
     std::function<RetailRandomPosition &()> randomDestinations;
     RetailSpawnPhysicCallees &physics; // K09: PhysicAttributes::Init 0x3200f9 / GetHeight 0x31ff49 of +0x1c
@@ -166,9 +167,10 @@ class RetailWorldControlsFoot {
     void rotatePlayer(float angleRadians);          // SniperControlHandler::onKeyboardEvent 0x32f2f4..0x32f328
 
     // ---- RetailControlObject identities (see the header comment)
-    // The vehicle name of a playerVehicle() identity; 0 or an identity this part never answered throws.
-    const std::string &vehicleName(RetailControlObject) const;
-    std::size_t identities() const { return names.size(); }
+    // The Player's object word (OG-255) of a playerVehicle() identity; 0 or an identity this part never
+    // answered throws.
+    RetailPlayerObjectWord vehicleWord(RetailControlObject) const;
+    std::size_t identities() const { return words.size(); }
 
   private:
     RetailPlayerObject &player(const char *callee);
@@ -176,7 +178,7 @@ class RetailWorldControlsFoot {
     RetailPlayerTargetHost &targets(const char *callee);
 
     RetailWorldControlsFootOwners o;
-    std::vector<std::string> names; // identity i + 1 is names[i]
+    std::vector<RetailPlayerObjectWord> words; // identity i + 1 is words[i]
 };
 
 // ------------------------------------------------------------------ the facade

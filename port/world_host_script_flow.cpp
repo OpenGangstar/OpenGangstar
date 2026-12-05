@@ -158,13 +158,11 @@ void RetailScriptFlowFacadeWorld::setVehicleFlags344(RetailScriptObject vehicle,
     nativeVehicle(vehicle, "Vehicle +344").aiFlags() = flags;
 }
 void RetailScriptFlowFacadeWorld::playerSetVehicle(RetailScriptObject vehicle) {
-    // PlayerTest::setVehicle 0x301f01 (vt+0x10) by identity: RetailPlayerObject::setVehicleName.
+    // PlayerTest::setVehicle 0x301f01 (vt+0x10) by identity: RetailPlayerObject::setVehicleWord of the
+    // Player's object word of the LevelObject (OG-255; named or not).
     auto &player = nativePlayer(s, "PlayerTest::setVehicle 0x301f01");
-    const char *name = RetailWorldScriptGame::levelObject(vehicle, "PlayerTest::setVehicle 0x301f01").name();
-    if (!name)
-        throw RetailScriptError("PlayerTest::setVehicle 0x301f01: the native Player stores its Vehicle by name and "
-                                "this Vehicle has none.");
-    player.setVehicleName(std::string(name));
+    auto &object = RetailWorldScriptGame::levelObject(vehicle, "PlayerTest::setVehicle 0x301f01");
+    player.setVehicleWord(player.objectWords().word(object));
 }
 void RetailScriptFlowFacadeWorld::playerTeleportTo(RetailScriptObject target) {
     auto &player = nativePlayer(s, "PlayerTest::teleportTo 0x304895");

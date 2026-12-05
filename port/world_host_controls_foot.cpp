@@ -84,28 +84,28 @@ std::int32_t RetailWorldControlsFoot::currentWeaponType() {
 }
 
 // PlayerTest::getVehicle 0x301231 (through its SavePrimaryInterface thunk 0x30121d): NULL is 0; a
-// Vehicle is the identity of the Player's vehicle name.
+// Vehicle is the identity of the Player's vehicle word (OG-255).
 RetailControlObject RetailWorldControlsFoot::playerVehicle() {
     auto &p = player("PlayerTest::getVehicle 0x301231");
     if (!p.getVehicle())
         return 0;
-    const auto &name = p.carState().vehicle;
-    if (!name)
-        throw std::logic_error("PlayerTest::getVehicle 0x301231 answered a Vehicle without the Player's vehicle name.");
-    const auto found = std::find(names.begin(), names.end(), *name);
-    if (found != names.end())
-        return static_cast<RetailControlObject>(found - names.begin()) + 1;
-    names.push_back(*name);
-    return static_cast<RetailControlObject>(names.size());
+    const auto word = p.carState().vehicle;
+    if (!word)
+        throw std::logic_error("PlayerTest::getVehicle 0x301231 answered a Vehicle without the Player's vehicle word.");
+    const auto found = std::find(words.begin(), words.end(), word);
+    if (found != words.end())
+        return static_cast<RetailControlObject>(found - words.begin()) + 1;
+    words.push_back(word);
+    return static_cast<RetailControlObject>(words.size());
 }
 
-const std::string &RetailWorldControlsFoot::vehicleName(RetailControlObject id) const {
+RetailPlayerObjectWord RetailWorldControlsFoot::vehicleWord(RetailControlObject id) const {
     if (id == 0)
         throw std::logic_error("RetailWorldControlsFoot: the NULL Vehicle (original NULL dereference).");
-    if (id > names.size())
+    if (id > words.size())
         throw std::logic_error("RetailWorldControlsFoot: control object " + std::to_string(id) +
                                " is not a PlayerTest::getVehicle identity of this world.");
-    return names[static_cast<std::size_t>(id - 1)];
+    return words[static_cast<std::size_t>(id - 1)];
 }
 
 // ---------------------------------------------------------------- PlayerTest / Character calls
@@ -232,10 +232,10 @@ void RetailWorldControlsFoot::stopDriving(std::int32_t state, bool left) {
 // the Character vehicle (+188) in place.
 void RetailWorldControlsFoot::exitVehicleToSidewalk(RetailControlObject vehicle) {
     auto &p = player("CDrivingControlHandler::onEvent 0x32e20c");
-    const auto car = o.vehicleObject(vehicleName(vehicle));
+    const auto car = o.vehicleObject(vehicleWord(vehicle));
     if (!car)
-        throw std::logic_error("CDrivingControlHandler +8 Vehicle '" + vehicleName(vehicle) +
-                               "' has no Vehicle object (original NULL dereference of vt+0x30 GetPosition).");
+        throw std::logic_error("CDrivingControlHandler +8 Vehicle (object word " +
+                               std::to_string(vehicleWord(vehicle).id()) + ") has no Vehicle object (original NULL dereference of vt+0x30 GetPosition).");
     p.stopDriving(RetailPlayerCarState::movingOut, true);
     const auto material = static_cast<std::uint16_t>(o.materialTypes->sidewalk());
     std::uint16_t triangle = 0; // output only (GetRandomDestination never reads it)

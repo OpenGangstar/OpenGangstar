@@ -115,10 +115,25 @@
 // OG-211: K15  RetailWorldExplosion (world_host_explosion.h): the production RetailExplosionHost over
 //        the session's s_world, LevelObject::s_type, GameObjectManager lists, SpawnPoint pool, Player, root, DefaultFactory
 //        animator database and the K03 Lock rows; the application's K15 facade forwards every row to it
-// The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
-// of these parts to the accessors below. The facades, the unported dependencies of these parts
-// (K06 / K07 / K20 / K21 / K33 / K38, K04 Respawn) and the application
-// owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
+// OG-280: the session also composes (one instance each, borrowers declared after their owners):
+//   K08  VehicleHost: the production RetailVehicleHost facade over every row of the K08 / K09 / K10 / K12 /
+//        K13 / K45 parts (vehicleHost())
+//   K17  RetailWorldNpcHost (OG-194) over RetailWorldSessionNpcView, the application K21 AI owner
+//        (AIManager::getInstance resolved per call), the K19 bindings / combat, the NpcSeatPart (Character::
+//        copyVehiclePhysicInfo; enterVehicle / getOutOfVehicle throw), the NpcScriptPart (K10 taggedKilled),
+//        the K12 sound and the K13 achievements (resolved per call): the RetailNpcHost / RetailCharacterHost
+//   K18  RetailWorldCharacterCombat (OG-206), K19 RetailWorldNpcCombat / RetailWorldNpcCombatBindings
+//        (OG-207; combatWeapon is the K17 host's weaponState)
+//   K20  RetailWorldNpcVehicles (OG-208): the K20 seats of the K21 AI, the K22 spawn, K29 and K18 / K19
+//   K21  RetailWorldLevelObjectSight (OG-271): LevelObject::canSeeLevelObject / CastRay of the AI sight;
+//        RetailWorldSessionAiParts is the application K21 AI owner's dependencies over this session
+//   K06  RetailWorldPlayerVehicle (OG-204): the Player host's vehicle part and GS3DStuff::s_vehicle
+//   K25 / K26 / K44  RetailWorldControlsFoot / Drive / Ui under RetailWorldControlHost (OG-213 / OG-214 /
+//        OG-215): the session host's CControlManager RetailControlHost
+// The facades whose other methods are unported (K15, K23, K27) forward the rows of these parts to the
+// accessors below. The facades, the unported dependencies of these parts (K07 / K33 / K38, K04 Respawn)
+// and the application owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or
+// a stub.
 
 #include "TouchScreenBase.h"
 #include "city_assets.h"
@@ -147,15 +162,23 @@
 #include "world_host_ai.h"
 #include "world_host_boundary.h"
 #include "world_host_contacts.h"
+#include "world_host_controls.h"
+#include "world_host_controls_drive.h"
+#include "world_host_controls_ui.h"
 #include "world_host_hud.h"
 #include "world_host_kinds.h"
 #include "world_host_mission.h"
 #include "world_host_mission_flow.h"
+#include "world_host_npc.h"
+#include "world_host_npc_combat.h"
+#include "world_host_npc_combat_binding.h"
+#include "world_host_npc_vehicle.h"
 #include "world_host_player.h"
 #include "world_host_rocket.h"
 #include "world_host_save.h"
 #include "world_host_script_manager.h"
 #include "world_host_player_frame.h"
+#include "world_host_player_vehicle.h"
 #include "world_host_player_script.h"
 #include "world_host_script_game.h"
 #include "world_host_camera.h"
@@ -305,32 +328,33 @@ struct RetailWorldSessionOwners {
     RetailIrrlichtRandomizer &randomizer;     // the application's irr::os::Randomizer
     RetailRandom48 &random;                   // the application's lrand48 stream
     RetailFailureCutsceneStatics &failureCutscenes; // GSFailure::s_bCutscene* (.bss, K28 setFlag / LoadAndApply)
-    // ---- facades of other clusters (HOST_INVENTORY.md); their production parts are the session's
-    RetailVehicleHost &vehicleHost;             // K08 facade (its K08 / K09 parts: vehicleScene(), vehiclePhysics())
-    RetailCharacterHost &characterHost;         // K17 (its K13 part: achievements())
-    RetailNpcHost &npcHost;                     // K17
+    // ---- facades of other clusters (HOST_INVENTORY.md); their production parts are the session's.
+    // OG-280: the K08 RetailVehicleHost facade, the K17 RetailNpcHost / RetailCharacterHost and the K25
+    // RetailControlHost are the session's own (vehicleHost(), npcHost(), controlHost()).
     RetailWeaponReloadSound &reloadSound;       // Character::checkForWeaponReload's sound
     RetailExplosionHost &explosionHost;         // K15 (its K03 Lock rows: lockExplosionTargets())
     // K23 (OG-200): the session composes RetailWorldContactHost / RetailWorldVisibilityHost and (OG-274)
     // their parts: RetailWorldContactCharacters (Character +196 / PlayerTest +372, also the K09
     // notifyHitNPCofDespawn words) and RetailWorldVisibilityNodes (Explosion::s_explosion over the K15
-    // part, Character::m_bloodSplash over a K18 host, which the session does not compose yet).
-    RetailControlHost &controlHost;             // K25 facade
+    // part, Character::m_bloodSplash over the session's K18 RetailWorldCharacterCombat since OG-280).
     // ---- unported dependencies of the session's parts
     // K21 (OG-209): the AIManager::getInstance 0x2dbae9 owner and the AI views (the K09 / K22 spawn
     // bindings). Built by the application before the session (it outlives the session's
-    // EventManager); the session runs its GS3DStuff::unload clean.
+    // EventManager); the session runs its GS3DStuff::unload clean. OG-280: its other-cluster
+    // dependencies are the session's parts (RetailWorldSessionAiParts forwards to them).
     RetailWorldAi &ai;
-    RetailSpawnSeatVehicles &spawnSeats;             // K20: the Vehicle of the Player's seat (K09, K22)
     RetailVehicleSceneTextureFiltering &vehicleTextureFiltering; // K04 texture filters: SetMaterialFiltering (K08)
-    // K04 (OG-190): the Player host's other-cluster parts (its K11 part is the session's HUD adapter).
-    RetailPlayerVehiclePart &playerVehicle;     // K06
+    // K04 (OG-190): the Player host's other-cluster parts (its K11 part is the session's HUD adapter, its
+    // K06 part the session's RetailWorldPlayerVehicle since OG-280).
     RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (K03 targets, K14 Character::ready)
     // K28 (OG-192): ScriptManager::loadGame / resetGame's other-cluster callee. Its K14 PlayerTest::switchWeapon
     // callees are the session's playerWeaponHost() (OG-210).
     RetailPlayerRespawn &playerRespawn;         // K04: PlayerTest::Respawn 0x3049e5
     // K02 (OG-191): the session builds its RetailWorldSessionBoundary over these.
     RetailVideoDriverState &driver;             // the video driver's textures, fog and orientation
+    // OG-283a: GS3DStuff::s_orientation 0x4b539c / b_isAutoOri, the application's one RetailGS3DOrientation
+    // (next to its RetailVideoDriverState); OG-280: lent to the session's K44 RetailWorldControlsUi.
+    RetailGS3DOrientation &orientation;
     // K30 (OG-217): the session composes RetailWorldMissionHost; these are its other-cluster callees
     // (K31 Reward host, K33 targets, K41 SaveGame source; its K12 sound is the session's, OG-199) and the
     // CHudManager Reward and screen size of the application.
@@ -344,6 +368,49 @@ struct RetailWorldSessionOwners {
     // OG-249: GSLoading's application callees (TouchScreenBase disable / enable / clear, MenuManager::setText,
     // m_background "./splash.bsprite" and GSLoading::draw's video driver calls).
     RetailLoadingScreen &loadingScreen;
+};
+
+class RetailWorldSession;
+
+// OG-280: the K21 RetailWorldAi's other-cluster dependencies (RetailWorldAiDependencies) over a world
+// session's production parts. The application builds RetailWorldAi before the session (it outlives the
+// session's EventManager), so each row resolves the session at the call (`resolve`; NULL throws, naming the
+// row) and forwards to its part:
+//   characters (K17)      combat: RetailWorldNpcHost::combat (the NPC's RetailNpcCombatBinding);
+//                         getOutOfVehicle: RetailWorldNpcHost (its K20 seat part: Character::getOutOfVehicle
+//                         0x2f4ead has no native owner and throws); show: Character::show 0x2f4659 (no native
+//                         owner, throws)
+//   npcVehicles / seats   the session's K20 RetailWorldNpcVehicles
+//   playerHost (K04)      the session's step-9 RetailWorldPlayerHost
+//   vehicleAttributes     the session's K45 RetailWorldVehicleAttributes
+//   sight                 the session's K21 RetailWorldLevelObjectSight (OG-271)
+//   sound (K12)           the session's RetailWorldSound
+class RetailWorldSessionAiParts final : public RetailWorldAiCharacterCallees,
+                                        public RetailWorldAiSeats,
+                                        public RetailSpawnSeatVehicles,
+                                        public RetailWorldAiVehicleAttributes,
+                                        public RetailWorldAiSight,
+                                        public RetailWorldAiSound {
+  public:
+    explicit RetailWorldSessionAiParts(std::function<RetailWorldSession *()> resolve);
+    RetailWorldSessionAiParts(const RetailWorldSessionAiParts &) = delete;
+    RetailWorldSessionAiParts &operator=(const RetailWorldSessionAiParts &) = delete;
+    RetailWorldAiDependencies dependencies();
+
+    RetailNpcCombatContext combat(RetailNpc &) override;
+    void show(RetailNpc &) override;
+    void getOutOfVehicle(RetailNpc &, bool, bool) override;
+    std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailVehicle &) override;
+    RetailVehicle &vehicle(RetailCharacterVehicle &) override;
+    RetailHeightController &heightController(RetailVehiclePhysicAttributes &) override;
+    bool canSeeLevelObject(RetailLevelObject &self, RetailLevelObject &other, RetailAiPoint &point) override;
+    bool castRay(RetailLevelObject &self, const RetailAiPoint &start, const RetailAiPoint &direction,
+                 RetailAiPoint &point, RetailAiPoint &normal, RetailLevelObject *&object, bool detailed) override;
+    void playCombatSfx(std::int32_t id) override;
+
+  private:
+    RetailWorldSession &session(const char *row);
+    std::function<RetailWorldSession *()> current;
 };
 
 class RetailWorldSession {
@@ -469,9 +536,9 @@ class RetailWorldSession {
     // GameObjectManager owns them; the original's Item* would dangle).
     const std::vector<std::weak_ptr<RetailLevelObject>> &pickables() const { return pickableObjects; }
     // OG-250: GS3DStuff::s_vehicle (.bss 0x4b69dc), the GS3DStuff static PlayerTest's door code writes
-    // (RetailPlayerHost::setDoorVehicle / clearDoorVehicle) and GS3DStuff::update reads. The session owns
-    // it: the Player host's K06 rows for the two stores are answered here, the rest go to the borrowed part.
-    const std::optional<std::string> &doorVehicle() const { return doorVehicleName; }
+    // (RetailPlayerHost::setDoorVehicle / clearDoorVehicle) and GS3DStuff::update reads. OG-280: its one word
+    // is the session's K06 RetailWorldPlayerVehicle's (the Player host's vehicle part).
+    RetailPlayerObjectWord doorVehicle() const { return playerVehiclePart->doorVehicle(); }
     // OG-250: Application +0x60 accumulator / +0x64 counter (Application() 0x2d5220..0x2d5260 zeroes them),
     // the RetailWorldStepState of GS3DStuff::update's physics leaf. Documented deviation: held by the
     // session (vulkan.cpp does not drive the session yet, OG-151); GS3DStuff::wakeup / resume do not reset it.
@@ -533,6 +600,31 @@ class RetailWorldSession {
     // K24 (OG-202): the camera callees' world part, bound into host().playerCameraHost().
     RetailWorldCamera &camera() { return *cameraPart; }
 
+    // ---- OG-280: session composition II (the facades and the actor clusters' production parts)
+    // K08 facade: every RetailVehicleHost row forwarded to the part that owns it (K08 vehicleScene(), K09
+    // vehiclePhysics(), K10 vehicleWorld(), K12 sound(), K13 achievements(), K45 vehicleAttributes()). The
+    // canonical CCarFactory creators and the K06 Player vehicle part borrow it.
+    RetailVehicleHost &vehicleHost();
+    // K17 (OG-194): RetailNpcHost and RetailCharacterHost (the canonical NPC creators, the Player's
+    // RetailCharacterWorld and the K03 level targets borrow it).
+    RetailWorldNpcHost &npcHost() { return *npcHostPart; }
+    // K18 (OG-206) / K19 (OG-207): the Character and NPC combat worlds; K19's combatWeapon resolves through
+    // npcHost().weaponState.
+    RetailWorldCharacterCombat &characterCombat() { return *characterCombatPart; }
+    RetailWorldNpcCombat &npcCombat() { return *npcCombatPart; }
+    RetailWorldNpcCombatBindings &npcCombatBindings() { return *npcCombatBindingsPart; }
+    // K20 (OG-208): the Vehicle seat views (the K09 / K21 / K22 / K27 / K29 / K44 seat lookups).
+    RetailWorldNpcVehicles &npcVehicles() { return npcVehiclesPart; }
+    // K21 (OG-271): LevelObject::canSeeLevelObject 0x317381 / CastRay 0x3179d5 (the AI's and K18's sight).
+    RetailWorldLevelObjectSight &levelObjectSight() { return *levelObjectSightPart; }
+    // K25 facade (OG-213) over its K25 / K26 / K44 parts; the session host's CControlManager borrows it.
+    RetailWorldControlHost &controlHost() { return *controlHostPart; }
+    RetailWorldControlsFoot &controlsFoot() { return *controlsFootPart; }
+    RetailWorldControlsDrive &controlsDrive() { return *controlsDrivePart; }
+    RetailWorldControlsUi &controlsUi() { return *controlsUiPart; }
+    // K06 (OG-204): the Player host's vehicle part; it holds GS3DStuff::s_vehicle (doorVehicle()).
+    RetailWorldPlayerVehicle &playerVehicle() { return *playerVehiclePart; }
+
     // ---- OG-266: GSFailure / GSBustedMenu (OG-256) on the application StateMachine
     // StateMachine::getInstance()->pushState<GSFailure> 0x33e775 / <GSBustedMenu> 0x338bc9 over this
     // session's two state hosts (the K31 RetailWorldMissionFlowStateMachine; the ScriptManager s_failure
@@ -559,7 +651,9 @@ class RetailWorldSession {
     struct LoadingCallees;
     struct GameStateHost;
     struct ShopMenus;
-    struct DoorVehiclePart;
+    struct VehicleHost;
+    struct NpcSeatPart;
+    struct NpcScriptPart;
     struct FailureStateHost;
     struct BustedMenuStateHost;
     void bindManagerOwners();
@@ -578,6 +672,9 @@ class RetailWorldSession {
     std::unique_ptr<RetailActorAnimationGlobals> animationGlobals;
     // ---- PhysicAttributes::s_world (3) and its listener / filter (they outlive the b2World)
     RetailPhysicsOwnerState playerPhysicsOwner{8, 0, 0, 0}; // the Player's identity (s_type[254] = 8)
+    // OG-280 (K20): the Vehicle seat views; built first and released last of the parts that look seats up
+    // (the K23 contact parts below, K09, K18, K19, K21, K22, K27, K29, K44; the AI's views share its views).
+    RetailWorldNpcVehicles npcVehiclesPart;
     // K23 (OG-274): Character +196 / PlayerTest +372; outlives the contact host and the K09 part.
     std::unique_ptr<RetailWorldContactCharacters> contactCharactersPart;
     std::unique_ptr<RetailWorldContactHost> contactHostPart; // K23: outlives the listener (OG-200)
@@ -595,6 +692,24 @@ class RetailWorldSession {
     RetailFactions factionTable;
     std::int32_t contextWord = 0; // PlayerTest +428 (the ctor's Context0)
     RetailWeaponAmmo weaponAmmo{contextWord};
+    // ---- OG-280: the facades and the actor parts. Each resolves the session's other owners per call; they
+    // are released after every borrower: the canonical creators and the loader's manager (whose Vehicles,
+    // NPCs and Characters call them from their destructors), the K03 level targets, the Player's
+    // RetailCharacterWorld and the session host (its CControlManager).
+    std::unique_ptr<VehicleHost> vehicleHostPart;                          // K08 facade
+    std::unique_ptr<RetailWorldLevelObjectSight> levelObjectSightPart;     // K21 sight
+    std::unique_ptr<RetailWorldCharacterCombat> characterCombatPart;       // K18
+    std::unique_ptr<RetailWorldNpcCombat> npcCombatPart;                   // K19
+    std::unique_ptr<RetailWorldNpcCombatBindings> npcCombatBindingsPart;   // K19
+    std::unique_ptr<NpcSeatPart> npcSeatPart;                              // K17's K20 part
+    std::unique_ptr<NpcScriptPart> npcScriptPart;                          // K17's K29 part
+    std::unique_ptr<RetailWorldSessionNpcView> npcSessionView;             // K17's session owners
+    std::unique_ptr<RetailWorldNpcHost> npcHostPart;                       // K17
+    std::unique_ptr<RetailWorldControlsFoot> controlsFootPart;             // K25
+    std::unique_ptr<RetailWorldControlsDrive> controlsDrivePart;           // K26
+    std::unique_ptr<RetailWorldSessionControlsUiOwners> controlsUiOwners;  // K44 owners
+    std::unique_ptr<RetailWorldControlsUi> controlsUiPart;                 // K44
+    std::unique_ptr<RetailWorldControlHost> controlHostPart;               // K25 facade
     // ---- factories (4)
     std::unique_ptr<RetailColladaAnimatorDatabase> animators;
     std::unique_ptr<RetailVehicleSceneBindings> vehicleBindings;
@@ -611,6 +726,16 @@ class RetailWorldSession {
     // Player host at the read (the host borrows the K04 adapter below).
     std::unique_ptr<RetailWorldHudSessionPlayer> hudPlayer;
     std::unique_ptr<RetailWorldHud> worldHud;
+    // OG-141: the TouchScreenBase / EventManager / SoundManager the application RetailHud's touch components
+    // (VirtualButton, ToggleButton +0x68, Radio +0x6c) call; bound to it for the session's lifetime.
+    // Unbinds on destruction too, so a constructor that throws after the bind leaves no dangling input bound.
+    struct HudInputBinding {
+        RetailHud *hud = nullptr;
+        std::unique_ptr<RetailWorldHudInput> input;
+        ~HudInputBinding() {
+            if (hud) hud->bindInput(nullptr);
+        }
+    } hudInput;
     std::unique_ptr<RetailWorldPlayerHud> playerHudPart;
     // OG-196: K45, built before the K09 part that borrows it (it reads the terrain per call). The
     // attributes it builds live in the Vehicles (released with the loader's manager, before the
@@ -619,9 +744,10 @@ class RetailWorldSession {
     RetailWorldEligibleVehicles eligibleVehiclesPart;
     // OG-250: GS3DStuff::update's pickables vector, GS3DStuff::s_vehicle and the Application physics words.
     std::vector<std::weak_ptr<RetailLevelObject>> pickableObjects;
-    std::optional<std::string> doorVehicleName;
     RetailWorldStepState worldStepState;
-    std::unique_ptr<DoorVehiclePart> doorVehiclePart; // the Player host's K06 part (s_vehicle stores here)
+    // OG-280 (K06): the Player host's vehicle part (it holds GS3DStuff::s_vehicle); borrows the K08 facade
+    // and the K45 controllers above.
+    std::unique_ptr<RetailWorldPlayerVehicle> playerVehiclePart;
     // OG-239: K09 (the K22 host borrows it; it reads the session host, the Player and the clock per call).
     std::unique_ptr<RetailWorldVehiclePhysics> vehiclePhysicsPart;
     // OG-199 (K12): the SoundManager view; built before, and released after, every part that borrows it

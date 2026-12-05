@@ -9,6 +9,7 @@
 #include "world_host_player_frame.h"
 
 #include "filesystem.h"
+#include "retail_actor_animation.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
@@ -22,11 +23,14 @@
 #include "retail_player_object.h"
 #include "retail_random48.h"
 #include "retail_save.h"
+#include "retail_trail.h"
 #include "retail_vehicle.h"
 #include "retail_wanted.h"
 #include "retail_weapon_manager.h"
+#include "world_host_player_vehicle.h"
 #include "world_host_spawn.h"
 #include "world_host_targets.h"
+#include "world_host_vehicle_attributes.h"
 #include "world_session_strict_hosts.h"
 
 #include <algorithm>
@@ -65,6 +69,17 @@ template <class F> std::string rejection(F f) {
     return {};
 }
 bool contains(const std::string &text, const char *part) { return text.find(part) != std::string::npos; }
+// The original NULL dereference (RetailPlayerNullDereference), not any other rejection.
+template <class F> bool isNullDereference(F f) {
+    try {
+        f();
+    } catch (const RetailPlayerNullDereference &) {
+        return true;
+    } catch (const std::exception &) {
+        return false;
+    }
+    return false;
+}
 std::vector<std::string> section(const std::string &name) {
     std::vector<std::string> out;
     for (const auto &l : oracle)
@@ -309,8 +324,65 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
     void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {}
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
     // PlayerTest::setVehicle's bookkeeping: the K05 part, as RetailWorldPlayerHost forwards it.
-    void retypeUsedVehicle(const std::string &vehicle) override;
-    void releaseRentedVehicle(const std::string &previous) override;
+    void retypeUsedVehicle(RetailPlayerObjectWord vehicle) override;
+    void releaseRentedVehicle(RetailPlayerObjectWord previous) override;
+
+    // OG-255 enterUnnamedSpawnedCar: while `enter` is bound, the rows of PlayerTest::initDriving /
+    // startDriving / stopDriving go where RetailWorldPlayerHost (K04) sends them: the K05 rows to this
+    // rig's RetailWorldPlayerFrame, the K06 rows to the real RetailWorldPlayerVehicle, and the K07 / K12 /
+    // camera rows (production RetailWorldPlayerScript stops strictly at several) are recorded here.
+    struct Enter {
+        RetailWorldPlayerVehicle *vehicle = nullptr;
+        RetailPlayerObjectWord car;
+        std::vector<std::string> trace;
+        std::string label(RetailPlayerObjectWord word) const {
+            return !word ? "null" : word == car ? "car" : "word " + std::to_string(word.id());
+        }
+    };
+    Enter *enter = nullptr;
+    Enter &bound(const char *row) {
+        if (!enter)
+            throw std::logic_error(std::string("not a K05 fixture row: ") + row);
+        return *enter;
+    }
+    void record(const char *row, const std::string &value = {}) {
+        bound(row).trace.push_back(value.empty() ? std::string(row) : std::string(row) + " " + value);
+    }
+    bool areBlockingCommandsSkipped() override { return record("areBlockingCommandsSkipped"), false; }
+    void setTouchScreenInputs(bool on) override { record("setTouchScreenInputs", on ? "1" : "0"); }
+    void cameraGoBehind(RetailPlayerObjectWord v) override { record("cameraGoBehind", bound("cameraGoBehind").label(v)); }
+    void stopSound(std::int32_t id) override { record("stopSound", std::to_string(id)); }
+    void playSound(std::int32_t id, bool loop) override {
+        record("playSound", std::to_string(id) + (loop ? " loop" : ""));
+    }
+    void raisePlayerEvent(std::int32_t id) override { record("raisePlayerEvent", std::to_string(id)); }
+    void playerDrives(RetailPlayerObjectWord v) override { record("playerDrives", bound("playerDrives").label(v)); }
+    void positionInVehicle(bool left) override { record("positionInVehicle", left ? "left" : "right"); }
+    void lockControls() override { record("lockControls"); }
+    // K06 rows.
+    void vehicleStartDriving(RetailPlayerObjectWord v) override {
+        record("vehicleStartDriving", bound("vehicleStartDriving").label(v));
+        enter->vehicle->vehicleStartDriving(v);
+    }
+    void vehicleStopDriving(RetailPlayerObjectWord v) override {
+        record("vehicleStopDriving", bound("vehicleStopDriving").label(v));
+        enter->vehicle->vehicleStopDriving(v);
+    }
+    void rotateSceneToVehicle(RetailPlayerObjectWord v) override {
+        record("rotateSceneToVehicle", bound("rotateSceneToVehicle").label(v));
+        enter->vehicle->rotateSceneToVehicle(v);
+    }
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord v) override {
+        record("copyVehiclePhysicInfo", bound("copyVehiclePhysicInfo").label(v));
+        enter->vehicle->copyVehiclePhysicInfo(v);
+    }
+    float vehicleSpeed(RetailPlayerObjectWord v) override {
+        record("vehicleSpeed", bound("vehicleSpeed").label(v));
+        return enter->vehicle->vehicleSpeed(v);
+    }
+    // K05 rows.
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord v) override;
+    RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *seat) override;
 };
 
 struct Rig {
@@ -455,13 +527,23 @@ struct Rig {
         return v;
     }
     TestNpc &npc() { return object(std::make_shared<TestNpc>(character)); }
+    // OG-255: the Player's object word of an object (the Vehicle* PlayerTest +312 / +316 hold).
+    RetailPlayerObjectWord word(RetailLevelObject &value) { return player().objectWords().word(value); }
 };
 
 std::unique_ptr<RetailCharacterPhysics> PlayerHost::createPhysicAttributes(RetailPhysicsOwnerState &owner) {
     return std::make_unique<TestPhysics>(*rig->terrain, *rig->world, owner);
 }
-void PlayerHost::retypeUsedVehicle(const std::string &vehicle) { rig->part->retypeUsedVehicle(vehicle); }
-void PlayerHost::releaseRentedVehicle(const std::string &previous) { rig->part->releaseRentedVehicle(previous); }
+void PlayerHost::retypeUsedVehicle(RetailPlayerObjectWord vehicle) { rig->part->retypeUsedVehicle(vehicle); }
+void PlayerHost::releaseRentedVehicle(RetailPlayerObjectWord previous) { rig->part->releaseRentedVehicle(previous); }
+std::shared_ptr<RetailCharacterVehicle> PlayerHost::vehicleObject(RetailPlayerObjectWord v) {
+    record("vehicleObject", bound("vehicleObject").label(v));
+    return rig->part->vehicleObject(v);
+}
+RetailPlayerObjectWord PlayerHost::vehicleWord(const RetailCharacterVehicle *seat) {
+    record("vehicleWord");
+    return rig->part->vehicleWord(seat);
+}
 
 // ------------------------------------------------------------------ PlayerTest::orientTowards 0x302241
 void orientTowards() {
@@ -576,7 +658,7 @@ void onObjectKilled() {
 // ------------------------------------------------------------------ setVehicle / setLastUsedVehicle / rent
 void vehicleBookkeeping() {
     std::size_t cases = 0;
-    // PlayerTest::setVehicle 0x301f01 through RetailPlayerObject::setVehicleName and this part.
+    // PlayerTest::setVehicle 0x301f01 through RetailPlayerObject::setVehicleWord and this part.
     for (const auto &name : sectionsStarting("setVehicle ")) {
         const bool same = field(name, "same") == "1";
         const int spawnType = std::stoi(field(name, "spawnType"));
@@ -588,9 +670,9 @@ void vehicleBookkeeping() {
         car.setSpawnType(spawnType);
         rig.gom.addGameObjectOfType(spawnType);
         if (same)
-            player.lastUsedVehicle = "car";
+            player.lastUsedVehicle = rig.word(car);
         const auto typeBefore = rig.gom.typeCount(spawnType), elevenBefore = rig.gom.typeCount(11);
-        player.setVehicleName(std::string("car"));
+        player.setVehicleWord(rig.word(car));
         const auto want = section(name);
         const bool retyped = std::find(want.begin(), want.end(), "setSpawnType 11") != want.end();
         if (retyped) {
@@ -604,8 +686,8 @@ void vehicleBookkeeping() {
                         rig.gom.typeCount(11) == elevenBefore,
                     name + ": no retype of the last used Vehicle");
         }
-        require(want.back() == "= +316 vehicle=1" && player.lastUsedVehicle == std::optional<std::string>("car") &&
-                    player.hasVehicleName(),
+        require(want.back() == "= +316 vehicle=1" && player.lastUsedVehicle == rig.word(car) &&
+                    player.hasVehicleWord(),
                 name + ": +316 / +188");
         ++cases;
     }
@@ -616,13 +698,14 @@ void vehicleBookkeeping() {
         Rig rig;
         auto &player = rig.player();
         auto &old = rig.vehicle("old");
-        rig.vehicle("new").setSpawnType(5); // a placed Vehicle (s_type 5 -> the used-vehicle retype)
+        auto &fresh = rig.vehicle("new");
+        fresh.setSpawnType(5); // a placed Vehicle (s_type 5 -> the used-vehicle retype)
         rig.gom.addGameObjectOfType(5);
         old.aiFlags() = flags;
         Store::flags(old, 0x20); // shown on the minimap
         if (previous)
-            player.lastUsedVehicle = "old";
-        player.setVehicleName(std::string("new"));
+            player.lastUsedVehicle = rig.word(old);
+        player.setVehicleWord(rig.word(fresh));
         const auto want = section(name);
         const bool rented = want.size() == 2 && want[0] == "rent 0 self=1";
         if (rented)
@@ -630,7 +713,7 @@ void vehicleBookkeeping() {
                     name + ": Vehicle::rent(false) on the previous Vehicle");
         else
             require(old.aiFlags() == flags && (old.flags() & 0x20u) != 0, name + ": no rent(false)");
-        require(want.back() == "= +316 new=1" && player.lastUsedVehicle == std::optional<std::string>("new"),
+        require(want.back() == "= +316 new=1" && player.lastUsedVehicle == rig.word(fresh),
                 name + ": +316");
         ++cases;
     }
@@ -644,7 +727,7 @@ void vehicleBookkeeping() {
         auto &v = rig.vehicle("old");
         v.aiFlags() = flags;
         Store::flags(v, 0x21);
-        rig.part->releaseRentedVehicle("old");
+        rig.part->releaseRentedVehicle(rig.word(v));
         const auto want = section(name);
         require(want.size() == 3 && want[0] == "showHighlight -1 self=1" &&
                     want[1] == "displayOnMinimap self=1 visible=0 animate=1",
@@ -693,15 +776,16 @@ void owners() {
     require(contains(rejection([&] { rig.part->rootBonePosition(); }), "AnimationInfo root (+168)"),
             "setAnim's root getPosition with no AnimationInfo is the original NULL dereference");
 
-    // ---- the named Vehicles
+    // ---- the Vehicles the Player's object words hold
     auto &car = rig.vehicle("car");
+    const auto carWord = rig.word(car);
     Store::flags(car, 4);
-    require(!rig.part->vehicleIsDead("car"), "Vehicle::isDead (health 100)");
-    rig.part->vehicleApplyDamage("car", 150, &player, true);
-    require(rig.part->vehicleIsDead("car"), "Vehicle::applyDamage(amount) then isDead");
+    require(!rig.part->vehicleIsDead(carWord), "Vehicle::isDead (health 100)");
+    rig.part->vehicleApplyDamage(carWord, 150, &player, true);
+    require(rig.part->vehicleIsDead(carWord), "Vehicle::applyDamage(amount) then isDead");
     // Vehicle::Stop on a disabled Vehicle returns at its enabled test (flags4 bit 0 clear).
     car.aiFlags() = 7;
-    rig.part->vehicleStop("car");
+    rig.part->vehicleStop(carWord);
     require(car.aiFlags() == 7, "Vehicle::Stop on a disabled Vehicle");
     // EvNPCVehicle(19) {+8 type, +12 the near Vehicle}.
     std::vector<std::string> events;
@@ -709,34 +793,58 @@ void owners() {
     receiver.log = &events;
     receiver.vehicle = &car;
     rig.events.attach(19, &receiver);
-    rig.part->raiseNpcVehicleEvent(10, std::string("car"));
-    rig.part->raiseNpcVehicleEvent(10, std::nullopt);
+    rig.part->raiseNpcVehicleEvent(10, carWord);
+    rig.part->raiseNpcVehicleEvent(10, {});
     require(events == std::vector<std::string>{"raise id=19 +8=10 +12=vehicle", "raise id=19 +8=10 +12=null"},
             "EventManager::raise(EvNPCVehicle): " + join(events));
-    // vehicleObject: the K20 seat view of the named Vehicle.
-    require(contains(rejection([&] { rig.part->vehicleObject("car"); }), "gave no seat") && rig.seatAsked == &car,
-            "PlayerTest::getVehicle resolves the K20 seat of the named Vehicle");
-    // vehicleName: the K20 Vehicle behind a seat, by its LevelObject name.
+    // vehicleObject: the K20 seat view of the Vehicle the word holds.
+    require(contains(rejection([&] { rig.part->vehicleObject(carWord); }), "gave no seat") && rig.seatAsked == &car,
+            "PlayerTest::getVehicle resolves the K20 seat of the word's Vehicle");
+    // vehicleWord: the Player's object word of the K20 Vehicle behind a seat (Character::setVehicle by
+    // identity). The same Vehicle is the same word; NULL is the empty word.
     Seat seat;
     rig.seats.answer = &car;
-    require(rig.part->vehicleName(&seat) == std::optional<std::string>("car") && !rig.part->vehicleName(nullptr),
-            "Character::setVehicle by identity: the seat's Vehicle name");
+    require(rig.part->vehicleWord(&seat) == carWord && !rig.part->vehicleWord(nullptr),
+            "Character::setVehicle by identity: the seat's Vehicle word");
+    // An unnamed Vehicle (SpawnGameObject 0x315a15 deletes a spawned object's name) has a word like any other.
     auto &unnamed = rig.vehicle();
+    require(unnamed.name() == nullptr, "the fixture Vehicle is unnamed");
     rig.seats.answer = &unnamed;
-    require(contains(rejection([&] { rig.part->vehicleName(&seat); }), "without a LevelObject name"),
-            "an unnamed Vehicle cannot enter the name store");
-    // A name with no RetailVehicle behind it, and a non-Vehicle of that name.
-    require(contains(rejection([&] { rig.part->vehicleIsDead("nobody"); }), "names no RetailVehicle"),
-            "an unknown Vehicle name");
+    const auto unnamedWord = rig.part->vehicleWord(&seat);
+    require(unnamedWord && unnamedWord != carWord && rig.part->vehicleWord(&seat) == unnamedWord &&
+                !rig.part->vehicleIsDead(unnamedWord),
+            "an unnamed Vehicle enters the Player's object words by identity");
+    // The empty word is the original NULL dereference; a word this Player never issued and a word whose
+    // object died name no live LevelObject; a word of a LevelObject that is not a Vehicle.
+    require(isNullDereference([&] { rig.part->vehicleIsDead({}); }), "the empty word (NULL Vehicle*)");
+    require(contains(rejection([&] { rig.part->vehicleIsDead(RetailPlayerObjectWord(9999)); }),
+                     "names no live LevelObject"),
+            "a word this Player never issued");
+    RetailPlayerObjectWord deadWord;
+    {
+        // A plain LevelObject: ~Vehicle reaches the K08 host (the fixtures' Vehicles are never destroyed).
+        auto dead = std::make_shared<RetailLevelObject>(rig.level);
+        deadWord = rig.word(*dead);
+        require(rig.player().objectWords().object(deadWord, "test") == dead.get() && rig.word(*dead) == deadWord,
+                "the word of a live object answers that object");
+    }
+    require(contains(rejection([&] { rig.part->vehicleIsDead(deadWord); }), "names no live LevelObject"),
+            "a word whose object died");
+    require(rig.word(car) == carWord,
+            "a live object keeps its word after another object's word died");
     auto &marker = rig.plain();
-    marker.setName("marker");
-    rig.gom.add(marker, 0);
-    require(contains(rejection([&] { rig.part->vehicleStop("marker"); }), "names no RetailVehicle"),
-            "a name of a LevelObject that is not a Vehicle");
+    // holds: GS3DStuff::checkForDespawn's pointer compare of +368 / +312 / +316 (no dereference).
+    const auto &words = rig.player().objectWords();
+    require(words.holds(carWord, &car) && !words.holds(carWord, &marker) && !words.holds(carWord, nullptr),
+            "holds compares a word with an object by identity");
+    require(!words.holds({}, &car) && !words.holds(RetailPlayerObjectWord(9999), &car) && !words.holds(deadWord, &car),
+            "the empty, an unissued and a dead word hold no object (no throw)");
+    require(contains(rejection([&] { rig.part->vehicleStop(rig.word(marker)); }), "not a RetailVehicle"),
+            "a word of a LevelObject that is not a Vehicle");
     // moveTo (OG-273): this Vehicle has no scene, so its door dummy +316 (getAbsolutePosition at 0x3023a6,
     // before Vehicle::isDoorClear) is NULL. The door-dummy path through RetailVehicle::isDoorClear is
     // checked in world_host_vehicle_physics (og273).
-    require(contains(rejection([&] { rig.part->moveTo("car"); }), "left door dummy (+316)"),
+    require(contains(rejection([&] { rig.part->moveTo(carWord); }), "left door dummy (+316)"),
             "PlayerTest::moveTo dereferences the left door dummy first");
 
     // ---- before step 9 / step 2
@@ -748,10 +856,207 @@ void owners() {
         [&]() -> RetailWantedLevelManager & { return early.wanted; }, []() {},
         [&]() -> RetailControlManager & { return *early.controls; }, [&]() -> RetailEventManager & { return early.events; },
         early.camera, {}, early.combat, early.sound, early.random, {}, {}, early.seats, early.files, early.saveSource});
-    require(contains(rejection([&] { none->vehicleIsDead("car"); }), "before GameObjectManager::Setup"),
-            "no s_gom before step 2");
+    require(contains(rejection([&] { none->vehicleIsDead(RetailPlayerObjectWord(1)); }), "step 9"),
+            "no Player (and so no object words) before step 9");
     delete none;
+    // PlayerTest::setVehicle's retype on a NULL s_gom (before GameObjectManager::Setup).
+    Rig noGom;
+    auto &spawned = noGom.vehicle();
+    const auto spawnedWord = noGom.word(spawned);
+    auto *withoutGom = new RetailWorldPlayerFrame(RetailWorldPlayerFrameOwners{
+        [&]() -> RetailPlayerObject * { return &noGom.player(); },
+        []() -> RetailGameObjectManagerLists * { return nullptr; },
+        [&]() -> RetailWantedLevelManager & { return noGom.wanted; }, []() {},
+        [&]() -> RetailControlManager & { return *noGom.controls; },
+        [&]() -> RetailEventManager & { return noGom.events; }, noGom.camera, {}, noGom.combat, noGom.sound,
+        noGom.random, {}, {}, noGom.seats, noGom.files, noGom.saveSource});
+    require(isNullDereference([&] { withoutGom->retypeUsedVehicle(spawnedWord); }),
+            "RemoveGameObjectOfType on a NULL s_gom is the original NULL dereference");
+    delete withoutGom;
     std::cout << "owners: wanted, controls, camera, combat, SaveGame, Vehicle rows, strict stops\n";
+}
+
+// ------------------------------------------------------------------ OG-255: entering an unnamed spawned car
+// The Player's shadow node (Character::bindAnimation's shadow instance): PlayerTest::hideMesh 0x301579 /
+// showMesh 0x301595 set its visibility.
+struct ShadowAnimationScene final : RetailActorAnimationSceneHost {
+    CityScene model;
+    RetailActorSceneNode &shadowNode;
+    int actor = 1, root = 2, mesh = 4;
+    explicit ShadowAnimationScene(RetailActorSceneNode &shadow) : shadowNode(shadow) {
+        CityNode n{};
+        n.name = "Bip01-node";
+        n.parent = -1;
+        model.nodes.push_back(n);
+        n.name = "shadow-node";
+        model.nodes.push_back(n);
+    }
+    const CityScene &sourceModel() const override { return model; }
+    const void *actorInstance() const override { return &actor; }
+    void constructAnimator(std::string_view) override {}
+    bool hasSharedTimeline() const override { return true; }
+    void retainAnimatorTimeline(const std::array<std::int32_t, 7> &) override {}
+    void clearAnimatorTimeline() override {}
+    void bindAnimatorToActor() override {}
+    void releaseAnimatorReference() override {}
+    const void *findNodeByUID(std::string_view uid) override {
+        if (uid == "Bip01-node")
+            return &root;
+        if (uid == "shadow-node")
+            return &shadowNode;
+        return nullptr;
+    }
+    void setFirstChildRenderingLayer(const void *, std::int32_t) override {}
+    void setColor(const void *, std::uint32_t, std::uint32_t) override {}
+    void setMaterialFlag(const void *, std::uint32_t, bool) override {}
+    void registerShadow(const void *) override {}
+    const void *findMesh() override { return &mesh; }
+};
+std::vector<CityAnimationClip> shadowClips() {
+    std::vector<CityAnimationClip> result;
+    for (std::uint32_t i = 0; i < 213; ++i) {
+        CityAnimationClip clip{"clip" + std::to_string(i), 101, {}};
+        clip.source = CityAnimationSource{i, std::int32_t(i * 1000), std::int32_t(i * 1000 + 101)};
+        clip.channels.push_back(
+            {{}, CityAnimationTransform::translation, {{0, {0, 0, 0, 0}}, {101, {1, 0, 0, 0}}}, "Bip01-node"});
+        result.push_back(std::move(clip));
+    }
+    return result;
+}
+// The spawned car's K08 rows (Vehicle::startDriving / stopDriving's sound callees), recorded.
+struct CarSounds final : StrictVehicleHost {
+    const RetailLevelObject *driving = nullptr;
+    std::vector<std::string> log;
+    const RetailLevelObject *player() override { return driving; }
+    void saveAndStopRadio(RetailVehicle &) override { log.push_back("saveAndStopRadio"); }
+    void stopSound(std::int32_t id) override { log.push_back("stopSound " + std::to_string(id)); }
+    void stopCarSounds(RetailVehicle &) override { log.push_back("stopCarSounds"); }
+    void updateCarSounds(RetailVehicle &, float, std::uint32_t) override { log.push_back("updateCarSounds"); }
+    void startCarSounds(RetailVehicle &) override { log.push_back("startCarSounds"); }
+    RetailTrailManager trails;
+    RetailTrailManager &trailManager() override { return trails; }
+};
+
+// A traffic car as SpawnGameObject 0x315a15 leaves it: GameObjectManager::Add(object, object +40), then
+// `delete[] name; name = 0` (RetailGameObjectManager::spawnGameObject; its CreateGameObjectFromMetatype
+// needs the level's metatype records, so the rig adds a constructed Vehicle the same way). GS3DStuff's
+// checkVehicleProximity stores it into PlayerTest +312; the enter press runs initDriving(true), the walk
+// ends in onTargetReached (+368), and CControlManager::enterCar runs startDriving: Character::setVehicle
+// (+188), the used-vehicle retype and +316 (setVehicle 0x301f01 / setLastUsedVehicle 0x301ebd), and
+// Vehicle::startDriving. The exit (stopDriving 0x304701) runs until SetPhysicInfo, which reads the
+// Vehicle's PhysicAttributes: this car never ran CreateBody (no skinned mesh in the rig), so that read is
+// the original NULL dereference.
+void enterUnnamedSpawnedCar() {
+    Rig rig;
+    auto &player = rig.player();
+    Store::scene(player, std::make_shared<RetailActorScene>(sourceFixture()));
+    auto shadowSource = std::make_shared<RetailActorSceneSource>();
+    shadowSource->model.path = "shadow.bdae";
+    CityNode shadowRoot{};
+    shadowRoot.name = "shadow-root";
+    shadowRoot.parent = -1;
+    shadowRoot.rotation = {0, 0, 0, 1};
+    shadowRoot.scale = {1, 1, 1};
+    shadowSource->model.nodes.push_back(shadowRoot);
+    shadowSource->model.visualScenes.push_back({"visual", "visual", 0, 1});
+    auto shadowScene = std::make_shared<RetailActorScene>(shadowSource);
+    ShadowAnimationScene shadowHost(shadowScene->root());
+    RetailActorAnimationCatalog catalog(shadowClips());
+    RetailActorAnimationBinding binding(catalog, shadowHost, player.movementState().animation,
+                                        player.movementState().movementFlags);
+    player.attachAnimation(binding, shadowScene->root());
+
+    // The spawned car (never destroyed, as the rig's other Vehicles).
+    CarSounds sounds;
+    sounds.driving = &player;
+    auto &car = rig.object(std::make_shared<RetailVehicle>(rig.level, *rig.world, sounds));
+    Store::scene(car, std::make_shared<RetailActorScene>(sourceFixture()));
+    constexpr std::int32_t trafficType = 3;
+    car.setSpawnType(trafficType);
+    rig.gom.addGameObjectOfType(trafficType);
+    rig.gom.add(car, car.listSelector());
+    require(car.name() == nullptr, "SpawnGameObject deleted the spawned car's name");
+
+    // The K06 part over the same Player (RetailWorldPlayerHost's K06 owner).
+    RetailWorldVehicleAttributes attributes(
+        RetailWorldVehicleAttributesOwners{[&]() { return rig.terrain.get(); }, *rig.world});
+    RetailWorldPlayerVehicle vehiclePart(
+        RetailWorldPlayerVehicleOwners{[&]() -> RetailPlayerObject * { return &player; }, attributes, sounds});
+    PlayerHost::Enter enter;
+    enter.vehicle = &vehiclePart;
+    rig.playerHost.enter = &enter;
+
+    // GS3DStuff::update's checkVehicleProximity: +312 = the nearest car (by identity).
+    const auto carWord = player.objectWords().word(car);
+    enter.car = carWord;
+    player.scriptState().nearVehicle = carWord;
+    require(!player.hasVehicleWord() && !player.lastUsedVehicle, "on foot before the enter press");
+
+    // COnFootControlHandler::handleEnterCarPressed: initDriving(true). +368 = +312, then
+    // cameraGoBehind(+368) and the touch inputs off.
+    player.initDriving(true);
+    require(player.scriptState().moveToTarget == carWord, "initDriving: +368 = +312 (the spawned car)");
+    require(enter.trace == std::vector<std::string>{"cameraGoBehind car", "setTouchScreenInputs 0"},
+            "initDriving's callees: " + join(enter.trace));
+    // PlayerTest::Update's +368 row (vehicleIsDead on the walk target) resolves the spawned car.
+    require(!rig.part->vehicleIsDead(player.scriptState().moveToTarget), "Vehicle::isDead of the +368 car");
+
+    // CControlManager::enterCar -> startDriving.
+    enter.trace.clear();
+    const auto typeBefore = rig.gom.typeCount(trafficType), elevenBefore = rig.gom.typeCount(11);
+    player.startDriving();
+    const auto ambient = std::to_string(player.getAmbientSound());
+    require(enter.trace == std::vector<std::string>{"stopSound " + ambient, "raisePlayerEvent 9",
+                                                    "vehicleStartDriving car", "setTouchScreenInputs 1",
+                                                    "playerDrives car"},
+            "startDriving's callees: " + join(enter.trace));
+    require(player.hasVehicleWord() && player.lastUsedVehicle == carWord,
+            "Character::setVehicle: +188 and +316 hold the spawned car");
+    require(car.getSpawnType() == 11 && rig.gom.typeCount(trafficType) == typeBefore - 1 &&
+                rig.gom.typeCount(11) == elevenBefore + 1,
+            "PlayerTest::setVehicle retypes the newly used car (RemoveGameObjectOfType, AddGameObjectOfType(11))");
+    require((car.driveFlags() & 0x10u) && !(car.flags() & 4u) && sounds.log == std::vector<std::string>{"startCarSounds"},
+            "Vehicle::startDriving on the spawned car");
+    require((player.movementState().movementFlags & 0x800u) && !shadowScene->root().visible(),
+            "PlayerTest::hideMesh");
+    // PlayerTest::getVehicle 0x301231: the +188 word reaches the K20 seat owner with the spawned car.
+    enter.trace.clear();
+    rig.seatAsked = nullptr;
+    require(contains(rejection([&] { (void)player.getVehicle(); }), "gave no seat") && rig.seatAsked == &car &&
+                enter.trace == std::vector<std::string>{"vehicleObject car"},
+            "getVehicle resolves the spawned car through the K20 seat owner");
+    // Character::setVehicle(seat) by identity: the seat's car is the same word.
+    Seat seat;
+    rig.seats.answer = &car;
+    require(rig.part->vehicleWord(&seat) == carWord, "the seat's Vehicle is the Player's word of the spawned car");
+    // updateCarInteraction's switchAnim seats the Player: Vehicle::setDriver(Player) 0x308e49 (K06).
+    vehiclePart.setDriverToPlayer(carWord);
+    require(car.driverObject() == &player, "Vehicle::setDriver(Player) on the spawned car");
+    // A second enter of the same car does not retype it again (+316 == the new Vehicle).
+    player.setVehicleWord(carWord);
+    require(car.getSpawnType() == 11 && rig.gom.typeCount(11) == elevenBefore + 1, "no second retype");
+
+    // The exit: stopDriving(exitDoor, left) up to SetPhysicInfo.
+    enter.trace.clear();
+    sounds.log.clear();
+    const auto exit = rejection([&] { player.stopDriving(RetailPlayerCarState::exitDoor, true); });
+    require(enter.trace == std::vector<std::string>{"playSound " + ambient + " loop", "areBlockingCommandsSkipped",
+                                                    "positionInVehicle left", "rotateSceneToVehicle car",
+                                                    "vehicleStopDriving car", "lockControls",
+                                                    "copyVehiclePhysicInfo car"},
+            "stopDriving's callees: " + join(enter.trace));
+    require(sounds.log == std::vector<std::string>{"saveAndStopRadio", "stopSound 123", "stopSound 106",
+                                                   "stopCarSounds", "updateCarSounds"} &&
+                !(car.driveFlags() & 0x10u) && (car.flags() & 4u),
+            "Vehicle::stopDriving on the spawned car (the Player was its driver)");
+    require(!(player.movementState().movementFlags & 0x800u) && shadowScene->root().visible(), "PlayerTest::showMesh");
+    require(car.physicAttributesObject() == nullptr && !exit.empty(),
+            "SetPhysicInfo of a car without PhysicAttributes stops the exit: " + exit);
+    // PlayerTest::finishedStopDriving's setVehicle(NULL): the +188 store only (0x301f16), +316 stays.
+    player.setVehicleWord({});
+    require(!player.hasVehicleWord() && player.lastUsedVehicle == carWord, "setVehicle(NULL) keeps +316");
+    rig.playerHost.enter = nullptr;
+    std::cout << "enterUnnamedSpawnedCar: initDriving, startDriving, stopDriving over K05 / K06 by identity\n";
 }
 } // namespace
 
@@ -761,6 +1066,7 @@ int main() {
         onObjectKilled();
         vehicleBookkeeping();
         owners();
+        enterUnnamedSpawnedCar();
     } catch (const std::exception &e) {
         std::cerr << "FAIL: " << e.what() << '\n';
         return 1;

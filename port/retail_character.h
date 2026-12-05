@@ -118,7 +118,21 @@ struct RetailCharacterWorld {
     RetailWeaponReloadSound &reloadSound;
 };
 
-class RetailCharacter : public RetailLevelObject {
+// Character +196 (+0xc4) lastHitVehicle as the word its readers load and its clearers store 0 to: the
+// Box2D owner identity (RetailVehicle::ownerIdentity) of the Vehicle whose contact last hit the
+// Character, NULL when unset. Each Character has one owner of the word (OG-302): RetailCharacter's own
+// word, or for an NPC its K20 RetailNpcVehicle view (RetailNpc::lastHitVehicle), which RetailNpc's
+// overrides read and clear. Vehicle::notifyHitNPCofDespawn 0x30a311 loads and clears it directly.
+class RetailCharacterLastHitVehicle {
+  public:
+    virtual RetailPhysicsOwnerState *lastHitVehicleIdentity() = 0; // ldr [Character, #0xc4]
+    virtual void clearLastHitVehicle() = 0;                       // str 0 to [Character, #0xc4]
+
+  protected:
+    ~RetailCharacterLastHitVehicle() = default;
+};
+
+class RetailCharacter : public RetailLevelObject, public RetailCharacterLastHitVehicle {
   public:
     explicit RetailCharacter(RetailCharacterWorld &); // Character(int)0x2f3231
     // D2 0x2f2af5: with no node pool and a shadow, remove the shadow from the
@@ -213,13 +227,14 @@ class RetailCharacter : public RetailLevelObject {
     // initPhysic0x2f4465 result: PhysicAttributes plus the initialized body.
     void adoptCharacterPhysics(std::unique_ptr<RetailCharacterPhysics>);
     void recordBloodPuddle(RetailActorScene *puddle) { bloodPuddle = puddle; }
-    // Character +196 lastHitVehicle (OG-274; Character(int) 0x2f3231 stores 0 at 0x2f327e): the Box2D
-    // owner identity (RetailVehicle::ownerIdentity) of the Vehicle whose contact last hit this Character.
-    // Writers: ContactListener::Add 0x320baa (K23 RetailWorldContactCharacters), Vehicle::
-    // notifyHitNPCofDespawn 0x30a311 (K09) and Character::switchCombatAnimation 0x2f5542 (K18, the
-    // Player's clear). RetailNpc keeps its own +196 (RetailNpc::lastHitVehicle, the K20 RetailNpcVehicle
-    // view NPC::Update reads): this word is the Player's; an NPC's stays NULL (consolidation target).
-    RetailPhysicsOwnerState *&lastHitVehicleWord() { return lastHitVehicle; }
+    // Character +196 lastHitVehicle (OG-274; Character(int) 0x2f3231 stores 0 at 0x2f327e). Writers:
+    // ContactListener::Add 0x320baa (K23 RetailWorldContactCharacters), Vehicle::notifyHitNPCofDespawn
+    // 0x30a311 (K09) and Character::switchCombatAnimation 0x2f5542 (K18, the Player's clear). The word
+    // below owns +196 for every Character but an NPC, whose +196 is its K20 RetailNpcVehicle view:
+    // RetailNpc overrides all three accessors, so an NPC's +196 has that one owner (OG-302).
+    RetailPhysicsOwnerState *lastHitVehicleIdentity() override { return lastHitVehicle; }
+    void clearLastHitVehicle() override { lastHitVehicle = nullptr; }
+    virtual RetailPhysicsOwnerState *&lastHitVehicleWord() { return lastHitVehicle; }
     // Script VM Follow / StopFollow (Script.cpp unknown264 writes).
     void setFollowTarget(const std::shared_ptr<RetailLevelObject> &);
     void setHealth(std::int32_t value) { currentHealth = value; }
@@ -284,7 +299,7 @@ class RetailCharacter : public RetailLevelObject {
     RetailActorAnimationBinding *animation = nullptr;
     RetailActorSceneNode *shadow = nullptr;      // +176 shadowNode (global-root subtree).
     RetailActorScene *bloodPuddle = nullptr;     // +292 (pool-owned node).
-    RetailPhysicsOwnerState *lastHitVehicle = nullptr; // +196 (the Player's; see lastHitVehicleWord)
+    RetailPhysicsOwnerState *lastHitVehicle = nullptr; // +196 (never an NPC's; see lastHitVehicleWord)
     std::int32_t context212 = 0, maximumHealth = 100, currentHealth = 100;
     std::int32_t punchIndex = 0, kickIndex = 5;
     std::int32_t punchLast = 0;                  // +228 (unknown228)

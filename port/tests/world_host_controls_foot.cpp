@@ -24,6 +24,7 @@
 #include "retail_character_target.h"
 #include "retail_height.h"
 #include "retail_player_object.h"
+#include "retail_player_test_words.h"
 #include "retail_random48.h"
 #include "retail_random_position.h"
 #include "retail_weapon_effects.h"
@@ -233,12 +234,12 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
     std::int32_t realTime() override { return 0; }
     bool isInCinematic() override { return cinematic; }
     // PlayerTest::initDriving 0x301911's CameraManager / justStoleCar callees (recorded).
-    void cameraGoBehind(const std::optional<std::string> &vehicle) override {
-        note("CameraManager::goBehind " + vehicle.value_or("NULL"));
+    void cameraGoBehind(RetailPlayerObjectWord vehicle) override {
+        note("CameraManager::goBehind " + (vehicle ? testName(vehicle) : std::string("NULL")));
     }
     void setTouchScreenInputs(bool on) override { note(fmt("CameraManager::setTouchScreenInputs %d", on ? 1 : 0)); }
-    void justStoleCar(const std::optional<std::string> &vehicle) override {
-        note("PlayerTest::justStoleCar " + vehicle.value_or("NULL"));
+    void justStoleCar(RetailPlayerObjectWord vehicle) override {
+        note("PlayerTest::justStoleCar " + (vehicle ? testName(vehicle) : std::string("NULL")));
     }
     std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &owner) override;
     RetailPlayerTargetHost &targetWorld() override { return *this; }
@@ -257,7 +258,7 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
         note(target ? "Lock::setTarget object" : "Lock::setTarget NULL");
     }
     std::shared_ptr<CarObject> car = std::make_shared<CarObject>();
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override {
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override {
         return vehicleExists ? car : nullptr;
     }
     // ---- switchContext 0x301a75 (the no-door exit's Player scene; recorded)
@@ -288,17 +289,17 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
         return false;
     }
     void positionInVehicle(bool left) override { note(fmt("Character::positionInVehicle %d", left ? 1 : 0)); }
-    void rotateSceneToVehicle(const std::string &v) override { note("rotateSceneToVehicle " + v); }
-    void vehicleStopDriving(const std::string &v) override { note("Vehicle::stopDriving " + v); }
+    void rotateSceneToVehicle(RetailPlayerObjectWord v) override { note("rotateSceneToVehicle " + testName(v)); }
+    void vehicleStopDriving(RetailPlayerObjectWord v) override { note("Vehicle::stopDriving " + testName(v)); }
     void lockControls() override { note("CControlManager::lock"); }
-    void copyVehiclePhysicInfo(const std::string &v) override { note("PhysicAttributes::SetPhysicInfo " + v); }
-    float vehicleSpeed(const std::string &v) override {
-        note("Vehicle::GetSpeed " + v);
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord v) override { note("PhysicAttributes::SetPhysicInfo " + testName(v)); }
+    float vehicleSpeed(RetailPlayerObjectWord v) override {
+        note("Vehicle::GetSpeed " + testName(v));
         return 0.f;
     }
     void raisePlayerEvent(std::int32_t id) override { note(fmt("EventManager::raise EvPlayer %d", id)); }
-    void playerDrives(const std::optional<std::string> &v) override {
-        note("ScriptManager::playerDrives " + v.value_or("NULL"));
+    void playerDrives(RetailPlayerObjectWord v) override {
+        note("ScriptManager::playerDrives " + (v ? testName(v) : std::string("NULL")));
     }
 };
 // GetRandomDestination's shared lrand48 (counted).
@@ -328,8 +329,8 @@ struct StrictVehicleAttributes final : RetailVehicleAttributeControllers {
     }
 };
 struct StrictLastHit final : RetailVehicleLastHitCharacters {
-    std::vector<RetailPhysicsOwnerState **> npcLastHitVehicles() override { throw std::logic_error("K23 NPC +196 reached"); }
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override { throw std::logic_error("K23 Player +196 reached"); }
+    std::vector<RetailCharacterLastHitVehicle *> npcLastHitVehicles() override { throw std::logic_error("K23 NPC +196 reached"); }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override { throw std::logic_error("K23 Player +196 reached"); }
 };
 struct PhysicCallees final : RetailSpawnPhysicCallees {
     std::vector<std::string> *log = nullptr;
@@ -473,7 +474,7 @@ struct Rig {
         [this]() { return bound ? &player() : nullptr; }, [this]() { return weapons; },
         [this]() -> RetailPlayerTargetHost * { return &playerHost; },
         [this]() -> RetailPlayerWeaponHost & { return playerWeapons; }, combat,
-        [this](const std::string &name) { return playerHost.vehicleObject(name); },
+        [this](RetailPlayerObjectWord word) { return playerHost.vehicleObject(word); },
         [this]() -> RetailRandomPosition & { return *randomPosition; }, physics}};
 
     Rig() {
@@ -718,18 +719,19 @@ void vehicleRows() {
     auto &foot = r->foot;
     auto &p = r->player();
     require(foot.playerVehicle() == 0, "no vehicle: NULL");
-    p.carState().vehicle = "carA";
+    p.carState().vehicle = testWord("carA");
     const auto a = foot.playerVehicle();
     require(a == 1 && foot.playerVehicle() == a, "carA identity 1, stable");
-    p.carState().vehicle = "carB";
+    p.carState().vehicle = testWord("carB");
     const auto b = foot.playerVehicle();
     require(b == 2, "carB identity 2");
-    p.carState().vehicle = "carA";
+    p.carState().vehicle = testWord("carA");
     require(foot.playerVehicle() == a, "carA keeps its identity");
-    require(foot.vehicleName(a) == "carA" && foot.vehicleName(b) == "carB", "identities resolve to names");
+    require(foot.vehicleWord(a) == testWord("carA") && foot.vehicleWord(b) == testWord("carB"),
+            "identities resolve to the Player's object words");
     require(foot.identities() == 2, "two identities");
-    require(contains(rejection([&] { foot.vehicleName(0); }), "NULL Vehicle"), "identity 0 refused");
-    require(contains(rejection([&] { foot.vehicleName(3); }), "not a PlayerTest::getVehicle identity"),
+    require(contains(rejection([&] { foot.vehicleWord(0); }), "NULL Vehicle"), "identity 0 refused");
+    require(contains(rejection([&] { foot.vehicleWord(3); }), "not a PlayerTest::getVehicle identity"),
             "unknown identity refused");
     r->playerHost.vehicleExists = false;
     require(foot.playerVehicle() == 0, "a name without a Vehicle object: getVehicle NULL");
@@ -753,7 +755,7 @@ void exitRows() {
     auto &p = r->player();
     r->playerContext = -1; // the ctor's word (the rig pre-stores step 9's 0)
     p.switchContext(0, false); // world-load step 9: the Player's scene, shadow and animation binding
-    p.carState().vehicle = "car";
+    p.carState().vehicle = testWord("car");
     p.carState().flags240 |= RetailPlayer::inVehicleFlag;
     const auto id = foot.playerVehicle();
     require(id != 0, "the Player's vehicle identity");
@@ -791,7 +793,7 @@ void exitRows() {
     require(r->rolls.consumed == 1, "GetRandomDestination consumes one shared lrand48");
     require(p.carState().carState == RetailPlayerCarState::movingOut, "stopDriving(MovingOut)");
     require(!(p.carState().flags240 & RetailPlayer::inVehicleFlag), "stopDriving clears the in-vehicle bit");
-    require(p.carState().vehicle == std::optional<std::string>("car"),
+    require(p.carState().vehicle == testWord("car"),
             "the Character vehicle stays for finishedStopDriving");
     // PhysicInfo[0] of the Player's PhysicAttributes (the production K09 owner) against the original Init
     // 0x3200f9 run on this fixture: +0x00 buffer, +0x08 index offset, +0x0c..+0x2c the translated vertices,
@@ -857,12 +859,12 @@ void initDrivingRows() {
     foot.initDriving(true);
     require(p.carState().unknown377 && r->log.empty(), "initDriving(true) in a cinematic stores +377 and returns");
     // In a cinematic with value false: _SetTarget(NULL, true), +368 = +312, no camera.
-    script.nearVehicle = "car";
+    script.nearVehicle = testWord("car");
     script.moveToTarget.reset();
     foot.initDriving(false);
     require(!p.carState().unknown377, "initDriving(false) stores +377");
     require(r->log == setTarget, "initDriving in a cinematic: _SetTarget(NULL, true) only");
-    require(script.moveToTarget == std::optional<std::string>("car"), "initDriving: +368 = +312");
+    require(script.moveToTarget == testWord("car"), "initDriving: +368 = +312");
     // Not in a cinematic, +368 NULL: goBehind(+368), setTouchScreenInputs(false).
     r->playerHost.cinematic = false;
     script.moveToTarget.reset();
@@ -870,8 +872,8 @@ void initDrivingRows() {
     foot.initDriving(true);
     require(r->log == then({"CameraManager::goBehind car", "CameraManager::setTouchScreenInputs 0"}),
             "initDriving with +368 NULL: _SetTarget, goBehind, setTouchScreenInputs(false)");
-    require(script.moveToTarget == std::optional<std::string>("car") &&
-                script.nearVehicle == std::optional<std::string>("car"),
+    require(script.moveToTarget == testWord("car") &&
+                script.nearVehicle == testWord("car"),
             "initDriving with +368 NULL keeps +312");
     // +368 set: setTouchScreenInputs(true), then the Player's setAnim (Character::setAnimation needs the
     // animation timeline these fixtures do not build).
@@ -902,7 +904,7 @@ void boundaryRows() {
         [&]() { return &empty->player(); }, [&]() { return &bare; },
         [&]() -> RetailPlayerTargetHost * { return &empty->playerHost; },
         [&]() -> RetailPlayerWeaponHost & { return empty->playerWeapons; }, empty->combat,
-        [&](const std::string &name) { return empty->playerHost.vehicleObject(name); },
+        [&](RetailPlayerObjectWord word) { return empty->playerHost.vehicleObject(word); },
         [&]() -> RetailRandomPosition & { return *empty->randomPosition; }, empty->physics}};
     require(!rejection([&] { noWeapon.currentWeaponType(); }).empty(), "currentWeaponType before WeaponManager::init");
     // Before world-load step 9 every Player callee is the original NULL dereference.

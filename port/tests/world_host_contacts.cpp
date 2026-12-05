@@ -402,7 +402,7 @@ struct PlayerHost final : StrictPlayerObjectHost,
     std::int32_t mode() override { return 0; }
     void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {}
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override { return nullptr; }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override { return nullptr; }
     void onObjectKilled(RetailLevelObject *target) override { killed.push_back(target); }
 };
 struct NoWeapons final : RetailWeaponObjects {
@@ -437,14 +437,14 @@ std::vector<std::string> soundNames() {
         names.push_back(fmt(id < 53 ? "m_track_%03d_wav" : "sfx_%03d_wav", id));
     return names;
 }
-// OG-274: Vehicle::notifyHitNPCofDespawn 0x30a311 reaches the K23 words through the K09 rows; this
-// fixture's K08 facade forwards those two rows to the production RetailWorldContactCharacters.
+// OG-274: Vehicle::notifyHitNPCofDespawn 0x30a311 reaches the K23 Character +196 owners through the
+// K09 rows; this fixture's K08 facade forwards those two rows to the production RetailWorldContactCharacters.
 struct VehicleHost final : StrictVehicleHost {
     RetailVehicleLastHitCharacters *lastHit = nullptr;
-    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override {
+    std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() override {
         return words().npcLastHitVehicles();
     }
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override { return words().playerLastHitVehicle(); }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override { return words().playerLastHitVehicle(); }
     RetailVehicleLastHitCharacters &words() {
         if (!lastHit)
             throw std::logic_error("no K23 Character +196 owner in this fixture");
@@ -910,7 +910,7 @@ std::size_t replayNotifyHitNpcOfDespawn() {
         std::string got = "= hits=";
         for (std::size_t k = 0; k < objects.size(); ++k) {
             auto *npc = dynamic_cast<RetailNpc *>(objects[k]);
-            got += (k ? "," : "") + (npc ? word(retailNpcLastHitVehicleIdentity(*npc)) : std::string("-"));
+            got += (k ? "," : "") + (npc ? word(npc->lastHitVehicleIdentity()) : std::string("-"));
         }
         got += " player=" + word(player.lastHitVehicleWord());
         require(got == characterOracle[i + 1], head + "\n   port:     " + got + "\n   original: " + characterOracle[i + 1]);
@@ -989,17 +989,20 @@ void contactCharacters() {
     require(host.character(a.physicsIdentity()).lastHitVehicle == nullptr, "the cleared NPC +196 is re-read");
     v2.notifyHitNPCofDespawn();
     require(!b.lastHitVehicle(), "the second Vehicle's NPC word");
-    // The walk's words are closed by the GetPlayer() read (0x30a354), as the original calls them.
-    const auto words = parts.npcLastHitVehicles();
-    require(words.size() == 2, "one word per s_type 5 object of GetFirst(0)");
-    require(contains(rejection([&] { parts.npcLastHitVehicles(); }), "walk"), "an unclosed walk is rejected");
-    parts.playerLastHitVehicle();
+    // OG-302: the walk answers each s_type 5 Character's one +196 owner (the NPC's K20 view) in GetFirst(0)
+    // order; RetailVehicle loads and clears it directly (0x30a344 / 0x30a34c), with no deferred commit.
     parts.storeLastHitVehicle(a, &v2);
-    auto opened = parts.npcLastHitVehicles();
-    RetailPhysicsOwnerState stray{3, 0, 0, 0};
-    *opened[0] = &stray;
-    require(contains(rejection([&] { parts.playerLastHitVehicle(); }), "only clears"),
-            "a walk word changed to another Vehicle is rejected");
+    const auto words = parts.npcLastHitVehicles();
+    require(words.size() == 2 && words[0] == &a && words[1] == &b, "the s_type 5 objects of GetFirst(0) in list order");
+    require(words[0]->lastHitVehicleIdentity() == &v2.ownerIdentity() && words[1]->lastHitVehicleIdentity() == nullptr,
+            "+0xc4 loads the NPC's K20 view as the Vehicle's owner identity");
+    words[0]->clearLastHitVehicle();
+    require(!a.lastHitVehicle(), "the +0xc4 store of 0 clears the NPC's K20 view at once");
+    require(parts.npcLastHitVehicles().size() == 2, "a second walk before the GetPlayer() read is the original's");
+    require(&parts.playerLastHitVehicle() == static_cast<RetailCharacterLastHitVehicle *>(&player),
+            "GetPlayer() +0xc8 is the Player's Character +196");
+    require(contains(rejection([&] { a.lastHitVehicleWord(); }), "K20 view"),
+            "an NPC's +196 has the one owner: the RetailCharacter word throws");
 
     // ContactFilter's SetCurrentJumpShape 0x31ccf1 for owners the K45 attributes do not answer.
     b2BodyDef bodyDef;

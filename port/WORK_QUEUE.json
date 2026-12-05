@@ -5853,7 +5853,7 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "final base 06238e2+batch17-tree; RetailHudInput K11; HudInputBinding RAII unbind"
     },
     {
@@ -8063,7 +8063,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "final base cc35d7c; reviewer converted OG-272 gs3d name paths to words (RetailPlayerObjectWords::holds), OG-292 storedName -> storedWord; remaining K07 strict: vehicleFields 0x307e15, positionInVehicle 0x2f4a79, justStoleCar 0x301759, playerDrives 0x33d141; CityPlayerCarHost name->word is the last name path (OG-289/290)"
     },
     {
@@ -8467,7 +8467,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "note": "RetailWorldPlayerAttack (getAttackableTarget/acquireTarget/photo/snipe/attack/Vehicle::shoot); retail_actor_controller requireOnFoot guard removal pending reviewer check; production composition -> OG-280b"
     },
     {
       "id": "OG-277",
@@ -8614,7 +8615,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "phase A final base cc35d7c; gate 127->35, unbound 150->53; session assets now stop at Script VM has no bound RetailScriptHost; follow-up: retailCharacterVehicleObject duplicates RetailWorldAi::vehicleObject"
     },
     {
@@ -8635,8 +8636,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "note": "RetailWorldSideMissions part (zero state, no load/update/draw caller as retail); bindStrings/bindScriptManager are OG-151 follow-ups; OG-285b rows to route at review"
+      "status": "VERIFIED",
+      "note": "final base cc35d7c; pushFade -> RetailApplicationStates::pushFade (needs bindMenus); confirm rows via menuFXStack"
     },
     {
       "id": "OG-287",
@@ -8855,19 +8856,19 @@
     },
     {
       "id": "OG-301",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Rewrite the stale cp29 smoke chain (post-WaitEscape briefing: original never exits the car; PlayerTest::Stop 0x301a3c) against script 29 bytecode",
       "note": "final base cc35d7c; vulkan.cpp smoke block only; cp29 rc 0"
     },
     {
       "id": "OG-302",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Consolidate Character +196 lastHitVehicle words (RetailNpc K20 view vs RetailCharacter word); drop notifyHitNPCofDespawn commit protocol",
       "note": "final base cc35d7c; strict_hosts regenerated (11 stale cluster labels fixed); follow-ups: NPC unreachable +196 word, K18 playerClearHitByCar -> clearLastHitVehicle()"
     },
     {
       "id": "OG-284a",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "OG-284 slice: RetailLoadingScreen over ./splash.bsprite with GSLoading::draw 0x2e2d45 paint",
       "note": "final base cc35d7c; rasterize after pause throws; K01 gate 5->0"
     },
@@ -8875,13 +8876,14 @@
       "id": "OG-280b",
       "status": "IN_PROGRESS",
       "description": "Session composition phase B: K33 RetailWorldScriptHost (K33/K34/K35/K36/K38 + RetailScriptFlowFacadeWorld + bindFlow(k37) + bind VM after loadScript; session-backed RetailScriptNpcsOwners, K34 spawn callees, K38 ScriptManager animations), K33 RetailWorldMissionTargets, K38/K42 RetailWorldWantedTutorial. After OG-280 + OG-292 land.",
-      "baseline": "origin/main + batch18-tree + OG-280-final"
+      "baseline": "origin/main + batch18-tree + OG-280-final",
+      "note": "also route BustedMenuStateHost::hide/showMenuTexts to retailMenuHideTexts/ShowTexts(s.o.menu) (OG-305 review)"
     },
     {
       "id": "OG-303",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "description": "Flaky asset tests under parallel ctest (Debug): world_host_save_assets (BATCH16) and retail_world_session_assets (OG-283a review) fail under -j but pass alone; find shared temp/save paths or global state and make tests independent",
-      "note": "no repro of named tests; fixed per-process temp dirs + leaks in 11 tests; launch failures (Defender, Not Run) not fixable in tests"
+      "note": "final base cc35d7c (tests only)"
     },
     {
       "id": "OG-304",
@@ -8899,7 +8901,8 @@
       "blockers": [],
       "source": "OG-265 review",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "DONE",
+      "note": "final base cc35d7c"
     },
     {
       "id": "OG-305",
@@ -8915,7 +8918,8 @@
       "blockers": [],
       "source": "orchestrator consolidation list",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "note": "final base cc35d7c; follow-up: BustedMenuStateHost hide/showMenuTexts (world_session ~850) -> retailMenuHide/ShowTexts (OG-280b scope); RetailGSMenusHost hide/showMenuTexts binding"
     },
     {
       "id": "OG-306",
@@ -8973,7 +8977,7 @@
       "blockers": [],
       "source": "OG-298 review",
       "baseline": "06238e2 + BATCH17 tree + OG-298-final",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-286b",
@@ -9051,9 +9055,9 @@
     },
     {
       "id": "OG-310",
-      "description": "formatRetailMissionTimer (shared by BeQuick / StayWithin / PhotographQuickly): original evaluate formats into an 8-byte stack buffer at sp+0x14; durations >= 6,000,000 ms overrun it and hit __stack_chk_fail. Decide and document faithful handling (explicit throw naming the original abort vs longer string); add oracle evidence.",
+      "description": "formatRetailMissionTimer (shared by BeQuick / StayWithin / PhotographQuickly): original evaluate formats into an 8-byte stack buffer at sp+0x14; durations >= 6,000,000 ms overrun it and hit __stack_chk_fail. Decide and document faithful handling (explicit throw naming the original abort vs longer string); add oracle evidence. Also: RetailStayWithin::evaluate has max(0, ...) clamps — check against its original and fix like BeQuick/PhotographQuickly.",
       "resources": [
-        "port/retail_mission.cpp (formatRetailMissionTimer)"
+        "port/retail_mission.cpp (formatRetailMissionTimer, RetailStayWithin)"
       ],
       "priority": 3,
       "complexity": "low",
@@ -9064,7 +9068,7 @@
       "blockers": [],
       "source": "OG-304",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-284b",
@@ -9117,8 +9121,8 @@
       "blockers": [],
       "source": "OG-283b",
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "note": "ported 161,760 B (112 fam) / partial 529,880 (366) / unported 646,298 (630); classifier only lowers (throw/strict/unbound negative, HOST_INVENTORY ledger)"
+      "status": "DONE",
+      "note": "final base cc35d7c; reviewer fixed comment-context leak; regenerate ledger at integration"
     },
     {
       "id": "OG-313",
@@ -9135,7 +9139,8 @@
       "blockers": [],
       "source": "OG-283b",
       "baseline": "origin/main + OG-286-final",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "notes": "Follow-up: standing-player height pass (Character update GetHeight) not ported; world_session.cpp height terrain built with zero translation vs ground_height01-node translation."
     },
     {
       "id": "OG-314",
@@ -9149,8 +9154,8 @@
       "dependencies": [],
       "blockers": [],
       "source": "OG-303",
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "origin/main",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-315",
@@ -9184,6 +9189,66 @@
       "blockers": [],
       "source": "checkpoint matrix Q3",
       "baseline": "origin/main + batch18-tree + OG-301-final",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-317",
+      "description": "Coverage ledger accuracy: refresh curated family notes in original_coverage.py that contradict status (Script 'remaining opcodes open', SaveGame 'write/restore open'); audit Script::executeCommand evidence (only SCRIPT_VM.md cites it) and per-opcode reality; add missing address citations in native comments for real ports (LevelObject::SetRotation 0x316bc5 setRotationEuler, Vehicle D0 dtor 0x311251, EvNPC ctor/dtor -> RetailAiEvent); fix array<Item*>::push_back 0x2fc1e1 false negative.",
+      "resources": [
+        "port/tools/original_coverage.py",
+        "port/ORIGINAL_COVERAGE.md",
+        "port/SCRIPT_VM.md",
+        "comment-only edits in port/retail_level_object.*, port/retail_vehicle.*, port/retail_ai*.*"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [
+        "OG-312"
+      ],
+      "blockers": [],
+      "source": "OG-312 review",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-318",
+      "description": "K07 Player strict stops: Vehicle fields 0x307e15, Character::positionInVehicle 0x2f4a79 (blocks getOutOfVehicle in a vehicle), PlayerTest::justStoleCar 0x301759, ScriptManager playerDrives 0x33d141; plus Player hijacked / exitVehicle / getInVehicle / closeVehicleDoorFromInside / throwOutDriver (OG-276 remainder).",
+      "resources": [
+        "port/world_host_player_script.*",
+        "port/world_host_player_vehicle.*",
+        "port/retail_player_object.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-255",
+        "OG-276"
+      ],
+      "blockers": [],
+      "source": "OG-255 / OG-276",
+      "baseline": "origin/main + batch19-tree",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-319",
+      "description": "Production application owners for a RetailWorldSession in vulkan.cpp (prerequisite of OG-286b): enumerate every RetailWorldSessionOwners / application binding the production app must supply (WORLD_LOAD.md table A), then implement the application-level slice: RetailApplicationStates::bindMenus with a production RetailGSMenusHost, StringManager (Application +0x44) bindStrings, ScriptManager bindScriptManager, the MenuFX stack owner, RetailGS3DOrientation::initWin32 after Application::Init (appInit 0x2d27e2 -> InitWin32 0x2d588c). No session construction yet unless all owners exist.",
+      "resources": [
+        "port/vulkan.cpp (application init / owners)",
+        "port/retail_application*.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-281",
+        "OG-285b",
+        "OG-283a"
+      ],
+      "blockers": [],
+      "source": "OG-281 / OG-284a / OG-286 reviews",
+      "baseline": "origin/main + batch19-tree",
       "status": "IN_PROGRESS"
     }
   ],

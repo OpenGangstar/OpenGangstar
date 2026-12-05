@@ -115,7 +115,7 @@ class RetailScriptFlowWorld {
 
 // RetailScriptFlowWorld in production: the RetailScriptHost methods go to the facade (which owns the sibling
 // parts), the others to their native owners over the world session: RetailPath::getWaypoint,
-// RetailVehicle::aiFlags (+344), RetailPlayerObject::setVehicleName (setVehicle 0x301f01 by identity) and
+// RetailVehicle::aiFlags (+344), RetailPlayerObject::setVehicleWord (setVehicle 0x301f01 by identity) and
 // RetailPlayerObject::teleportTo (the destination's GetRotation / GetPosition / GetMatID / GetTriID read
 // through the facade), RetailDriveWellVehicleOf<RetailVehicle> (owned here, one per Vehicle).
 class RetailScriptFlowFacadeWorld final : public RetailScriptFlowWorld {

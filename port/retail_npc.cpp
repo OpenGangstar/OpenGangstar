@@ -4,6 +4,7 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_player_object.h"
+#include "retail_vehicle.h"
 #include "world_host_gs3d.h"
 
 #include <cmath>
@@ -106,6 +107,23 @@ std::shared_ptr<RetailNpcVehicle> RetailNpc::lastHitVehicle() const {
     if (!live)
         throw std::runtime_error("NPC lastHitVehicle expired without its lifecycle clear.");
     return live;
+}
+RetailPhysicsOwnerState *RetailNpc::lastHitVehicleIdentity() {
+    const auto view = lastHitVehicle(); // Character +196
+    if (!view)
+        return nullptr;
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&view->levelObject());
+    if (!vehicle)
+        throw std::logic_error("NPC Character +196 names a RetailNpcVehicle whose LevelObject is not a Vehicle.");
+    return &vehicle->ownerIdentity();
+}
+void RetailNpc::clearLastHitVehicle() {
+    lastHit.reset();
+    lastHitKnown = false;
+}
+RetailPhysicsOwnerState *&RetailNpc::lastHitVehicleWord() {
+    throw std::logic_error("NPC Character +196 is its K20 view (RetailNpc::lastHitVehicle / lastHitVehicleIdentity / "
+                           "clearLastHitVehicle), not the RetailCharacter word.");
 }
 void RetailNpc::setAvoidVehicle(const std::shared_ptr<RetailNpcVehicle> &v) {
     avoid = v;

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace {
@@ -136,6 +137,52 @@ RetailHudElement retailHudVirtualButton(const RetailSprite& sprite, int32_t fram
     const float left = float(part.x), top = float(part.y);
     button.touchRegion = {left, top, left + float(int16_t(module.width)), top + float(int16_t(module.height))};
     return button;
+}
+
+// ---------------------------------------------------------------- OG-141 VirtualButton
+namespace {
+RetailHudInput& boundInput(RetailHudInput* input, const char* call)
+{
+    if (!input)
+        throw std::logic_error(std::string(call) + ": the Application TouchScreenBase / EventManager / SoundManager "
+                               "(RetailHudInput) is not bound to this RetailHud (RetailHud::bindInput).");
+    return *input;
+}
+}
+
+RetailHudVirtualButton::RetailHudVirtualButton(const RetailSprite& sprite, int32_t frameIndex, int32_t type, bool hand)
+    : RetailHudElement(retailHudVirtualButton(sprite, frameIndex, hand)), buttonType(type)
+{
+}
+
+void RetailHudVirtualButton::update()
+{
+    if (!(flags & 1u)) return;
+    auto& screen = boundInput(input, "VirtualButton::update 0x32c475 (TouchScreenBase vt+0x38)");
+    const int32_t id = screen.touchInitiatedIn(touchRegion);
+    if (id != -1) processTouch(id);       // vt+0x28
+    else if (isUsed()) processTouchRelease(); // vt+0x30, vt+0x2c
+    wasInRegionLastFrame = screen.touchIn(touchRegion) != -1; // vt+0x3c; `strb [+0x28]`
+}
+
+void RetailHudVirtualButton::processTouch(int32_t)
+{
+    if (!(flags & 1u)) return;
+    auto& events = boundInput(input, "VirtualButton::processTouch 0x32c729 (EventManager::raise 0x35494d)");
+    if (flags & 2u) {
+        events.raiseVirtualButton(retailHudButtonHeld, buttonType);
+    } else {
+        events.raiseVirtualButton(retailHudButtonPressed, buttonType);
+        flags |= 2u;
+    }
+}
+
+void RetailHudVirtualButton::processTouchRelease()
+{
+    if (!(flags & 1u) || !(flags & 2u)) return;
+    auto& events = boundInput(input, "VirtualButton::processTouchRelease 0x32c68d (EventManager::raise 0x35494d)");
+    events.raiseVirtualButton(wasInRegionLastFrame ? retailHudButtonReleased : retailHudButtonCanceled, buttonType);
+    flags &= ~2u;
 }
 
 // ---------------------------------------------------------------- Gauge family
@@ -576,7 +623,7 @@ bool RetailHudMessage::isDisplayed() const
 
 // ---------------------------------------------------------------- OG-277 ToggleButton / Background
 RetailHudToggleButton::RetailHudToggleButton(const RetailSprite& sprite, int32_t frameIndex, int32_t inactive)
-    : RetailHudElement(retailHudVirtualButton(sprite, frameIndex, false)), inactiveFrame(inactive)
+    : RetailHudVirtualButton(sprite, frameIndex, 8, false), inactiveFrame(inactive)
 {
 }
 
@@ -585,6 +632,52 @@ void RetailHudToggleButton::draw2d(RetailHudDrawList& out) const
     if (!(flags & 1)) return;
     if (toggled) RetailHudElement::draw2d(out);
     else out.push_back(paint(inactiveFrame, 0, 0));
+}
+
+void RetailHudToggleButton::processTouchRelease()
+{
+    if (!(flags & 1u)) return;
+    toggled = !toggled; // `eors` 1 on the +0x40 byte
+    RetailHudVirtualButton::processTouchRelease();
+}
+
+// ---------------------------------------------------------------- OG-141 Radio
+RetailHudRadio::RetailHudRadio(const RetailSprite& sprite, const std::array<int32_t, 6>& args)
+    : RetailHudElement(retailHudVirtualButton(sprite, args[0], false)), stationAnimation(args[1]),
+      animation44(args[2]), animation48(args[3]), offFrame(args[4]), animation50(args[5])
+{
+}
+
+void RetailHudRadio::show()
+{
+    flags |= 1u;
+    auto& sound = boundInput(input, "Radio::show 0x32a661 (SoundManager::getInstance 0x2d40cd)");
+    if (sound.soundFlags() & 0x20u) animation.setAnim(animation50); // `lsls #0x1a; bpl`
+    else animation.setAnim(stationAnimation + sound.radioStation());
+}
+
+void RetailHudRadio::draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const
+{
+    if (!(flags & 1u)) return;
+    if (radioFlags & 1u) {
+        out.push_back(paint(offFrame, 0, 0));
+        return;
+    }
+    out.push_back(paint(frame, 0, 0)); // SwipeButton::draw2d 0x32bc69 (flags & 1 again)
+    animation.draw(sprite, out);       // AnimObject::Draw 0x34950d
+}
+
+void RetailHudRadio::processTouch(int32_t id)
+{
+    if (!(flags & 1u) || (radioFlags & 1u)) return;
+    auto& in = boundInput(input, "Radio::processTouch 0x32a88d (SwipeButton::processTouch 0x32bc9d)");
+    // SwipeButton::processTouch: Application +0x2c vt+0x50 getSwipeDirection; non-zero clears the touch point.
+    const int32_t direction = in.swipeDirection(id);
+    swipeDirection = direction;
+    if (direction != 0) in.clearTouchPoint(id);
+    if (swipeDirection == 1) in.lastRadioStation();
+    else if (swipeDirection == 2) in.nextRadioStation();
+    if (!(in.soundFlags() & 0x20u)) animation.setAnim(stationAnimation + in.radioStation());
 }
 
 void RetailHudBackground::update(double elapsedMs)
@@ -886,7 +979,8 @@ RetailHud::RetailHud(const RetailSprite& spriteTables)
       radioButton(spriteTables, retailHudComponent(hudRadioButton).args[0], retailHudComponent(hudRadioButton).args[1]),
       hitWarning(retailHudComponent(hudHitWarning).args[0]),
       radioToggle(spriteTables, retailHudComponent(hudRadioToggle).args[0], retailHudComponent(hudRadioToggle).args[1]),
-      radio(retailHudComponent(hudRadio).args), background(retailHudComponent(hudBackground).args[0]),
+      radio(spriteTables, retailHudComponent(hudRadio).args), background(retailHudComponent(hudBackground).args[0]),
+      sniperSight(retailHudComponent(hudSniperSight).args[0], retailHudComponent(hudSniperSight).args[1] != 0),
       retroEffectElement(0, true),
       targetMarkerState(std::make_unique<RetailTargetMarker>()), mapState(std::make_unique<RetailMapState>()),
       sprite(&spriteTables)
@@ -896,12 +990,17 @@ RetailHud::RetailHud(const RetailSprite& spriteTables)
     const auto& args = retailHudComponent(hudMinimap).args;
     minimapComponent = std::make_unique<RetailMiniMap>(spriteTables, *targetMarkerState, args[0], args[1], args[2],
                                                        args[3]);
-    for (const auto& component : retailHudComponents) {
+    for (const auto& component : retailHudComponents)
         if (std::string_view(component.className) == "VirtualButton")
-            buttons[component.slot / 4] = retailHudVirtualButton(spriteTables, component.args[0], component.args[2] != 0);
-        else if (std::string_view(component.className) == "HudElement")
-            buttons[component.slot / 4] = RetailHudElement(component.args[0], component.args[1] != 0);
-    }
+            buttons[component.slot / 4].emplace(spriteTables, component.args[0], component.args[1], component.args[2] != 0);
+}
+
+void RetailHud::bindInput(RetailHudInput* value)
+{
+    for (auto& button : buttons)
+        if (button) button->input = value;
+    radioToggle.input = value;
+    radio.input = value;
 }
 
 RetailHud::~RetailHud() = default;
@@ -929,6 +1028,8 @@ const RetailHudElement* RetailHud::element(uint16_t slot) const
     if (slot == hudRetroEffect) return &retroEffectElement;
     if (slot == hudRadioToggle) return &radioToggle;
     if (slot == hudBackground) return &background;
+    if (slot == hudRadio) return &radio;
+    if (slot == hudSniperSight) return &sniperSight;
     if (slot / 4 < buttons.size() && buttons[slot / 4]) return &*buttons[slot / 4];
     return nullptr;
 }
@@ -938,10 +1039,11 @@ void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
     for (const auto slot : slots) {
         RetailHudElement* element = this->element(slot);
         if (visible) {
-            // ArmorBar::show 0x327231 is empty; Radio::show is unported, so its state is not tracked.
+            // ArmorBar::show 0x327231 is empty; Radio::show 0x32a661 reads the SoundManager (OG-141).
             if (slot == hudArmor) continue;
-            if (element) element->show();
-            else if (slot != hudRadio) externalVisible[slot / 4] = true;
+            if (slot == hudRadio) radio.show();
+            else if (element) element->show();
+            else externalVisible[slot / 4] = true;
         } else {
             if (element) element->hide();
             else externalVisible[slot / 4] = false;
@@ -1128,7 +1230,8 @@ void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
     wanted.update(*sprite, frame.wantedCopCount);
     spyGauge.update(frame.elapsedMs);   // SpyGauge::update 0x32b901 (empty)
     hitWarning.update(frame.elapsedMs); // HitWarning::update 0x3284e8
-    // button120 / button124 VirtualButton::update 0x32c475 (touch passes) are not ported here.
+    buttons[hudButton120 / 4]->update(); // OG-141 VirtualButton::update 0x32c475
+    buttons[hudButton124 / 4]->update();
     background.update(frame.elapsedMs); // Background::update 0x3274f0 (OG-277)
     message172.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
     message176.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
@@ -1152,6 +1255,8 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
         else if (slot == hudHitWarning) hitWarning.draw2d(out);
         else if (slot == hudRadioToggle) radioToggle.draw2d(out);
         else if (slot == hudBackground) background.draw2d(frame.screenDimensions, out);
+        else if (slot == hudRadio) radio.draw2d(*sprite, out); // OG-141 Radio::draw2d 0x32a7e1
+        else if (slot == hudSniperSight) sniperSight.draw2d(out);
         else if (slot == hudMessage) message172.draw2d(*sprite, out);
         else if (slot == hudMessage176) message176.draw2d(*sprite, out);
         else if (buttons[slot / 4]) buttons[slot / 4]->draw2d(out);

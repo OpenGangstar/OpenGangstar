@@ -172,7 +172,7 @@ struct PlayerHost final : StrictPlayerObjectHost,
     void setTarget(const std::shared_ptr<RetailTargetEntity> &target) override {
         calls.push_back(std::string("lock setTarget ") + (target ? "object" : "NULL"));
     }
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override { return nullptr; }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override { return nullptr; }
 };
 struct TestPhysics final : RetailCharacterPhysics {
     using RetailCharacterPhysics::RetailCharacterPhysics;

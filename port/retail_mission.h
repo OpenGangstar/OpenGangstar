@@ -1,6 +1,7 @@
 #pragma once
 
 #include "city_assets.h"
+#include "retail_player_object_word.h"
 #include "retail_side_mission.h"
 #include "retail_wanted.h"
 
@@ -77,8 +78,9 @@ struct RetailMissionTextState {
 
 // PlayerTest fields the Script VM stores (SCRIPT_VM.md lists every original reader).
 struct RetailPlayerScriptState {
-    std::optional<std::string> nearVehicle;   // PlayerTest +312 (unknown312)
-    std::optional<std::string> moveToTarget;  // PlayerTest +368 (unknown368)
+    // OG-255: the Vehicle* / LevelObject* words (identities, retail_player_object_word.h).
+    RetailPlayerObjectWord nearVehicle;   // PlayerTest +312 (unknown312)
+    RetailPlayerObjectWord moveToTarget;  // PlayerTest +368 (unknown368)
 };
 
 struct RetailPlayer;
@@ -122,6 +124,9 @@ struct RetailTravelHooks {
     std::function<bool(std::string_view)> shopTriggered; // Shop::triggered 0x305ccd
     RetailMissionTextState* missionText = nullptr;  // the one Mission's message/objective state
     RetailPlayerScriptState* player = nullptr;      // the one PlayerTest's +312/+368
+    // OG-255: the object word (identity) of the LevelObject a script object name names, for the +312 /
+    // +368 stores; unset, those stores are unbound.
+    std::function<RetailPlayerObjectWord(std::string_view)> playerObjectWord;
     std::function<bool(std::string_view)> vehicleExploding; // Vehicle +421 (set by Vehicle::explode 0x3130a1)
     // OG-166: the genuine Vehicle object behind a script vehicle name, for the MissionConditionDriveWell
     // of Script opcode 72 (RetailDriveWellVehicleOf<RetailVehicle>); null when the named vehicle is not
@@ -465,6 +470,8 @@ class RetailPhotographQuickly {
 public:
     explicit RetailPhotographQuickly(int32_t durationMs) : remaining(durationMs) {}
     RetailMissionConditionResult evaluate(int32_t elapsedMs, bool targetPhotographed);
+    int32_t remainingMs() const { return remaining; }         // MissionConditionPhotographQuickly +4 duration
+    bool wasPhotographed() const { return photographed; }     // MissionConditionPhotographQuickly +8 photographed
 
 private:
     int32_t remaining;

@@ -158,7 +158,7 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
         if (log)
             log->push_back(target ? "Lock::setTarget object" : "Lock::setTarget NULL");
     }
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override { return nullptr; }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override { return nullptr; }
 };
 struct NoWeapons final : RetailWeaponObjects {
     RetailWeaponState *createWeapon(std::int32_t) override { throw std::logic_error("no weapons"); }

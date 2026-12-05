@@ -264,10 +264,6 @@ RetailSpawnPointSystem &RetailWorldGs3d::requireSpawnPoints(const char *callee) 
         throw std::logic_error(std::string(callee) + ": the SpawnPoint statics before GameObjectManager::Setup.");
     return *spawn;
 }
-// The OG-140 name store's identity: GameObjectManager::GetGameObjectByName 0x315069 without respawn.
-RetailGs3dObject RetailWorldGs3d::resolveName(const std::string &name) {
-    return requireGom("GameObjectManager::GetGameObjectByName 0x315069").lists().getGameObjectByName(name, false);
-}
 
 std::uint32_t RetailWorldGs3d::flags4(RetailGs3dObject object) { return levelObject(object, "LevelObject +4").flags(); }
 std::int32_t RetailWorldGs3d::category(RetailGs3dObject object) {
@@ -297,20 +293,14 @@ bool RetailWorldGs3d::getPlayer() { return o.player && o.player() != nullptr; }
 RetailGs3dPoint RetailWorldGs3d::playerPosition() {
     return requirePlayer("PlayerTest +4 vt+0x30 GetPosition").getPosition();
 }
+// OG-255: +368 / +312 / +316 are the Player's object words (the original pointers).
 bool RetailWorldGs3d::playerFieldIs(PlayerField field, RetailGs3dObject object) {
     auto &player = requirePlayer("GS3DStuff::checkForDespawn 0x2dd2a0 (PlayerTest +368 / +312 / +316)");
-    const std::optional<std::string> &name = field == PlayerField::moveToTarget368  ? player.scriptState().moveToTarget
-                                             : field == PlayerField::nearVehicle312 ? player.scriptState().nearVehicle
-                                                                                    : player.lastUsedVehicle;
-    if (!name)
-        return false; // a NULL word never equals a list object
-    if (resolveName(*name) == object)
-        return true;
-    const char *own = object ? object->name() : nullptr;
-    if (own && *name == own)
-        throw std::logic_error("GS3DStuff::checkForDespawn 0x2dd2a4: the Player's name store holds \"" + *name +
-                               "\", which resolves to another object (the name store needs a unique name).");
-    return false;
+    const RetailPlayerObjectWord word = field == PlayerField::moveToTarget368  ? player.scriptState().moveToTarget
+                                        : field == PlayerField::nearVehicle312 ? player.scriptState().nearVehicle
+                                                                               : player.lastUsedVehicle;
+    // 0x2dd2a4 `cmp`: a pointer compare that never dereferences the field (a dead word equals no object).
+    return player.objectWords().holds(word, dynamic_cast<const RetailLevelObject *>(object));
 }
 void RetailWorldGs3d::setPlayerNearVehicle(RetailGs3dObject object) {
     auto &player = requirePlayer("GS3DStuff::checkVehicleProximity (PlayerTest +312)");
@@ -318,25 +308,14 @@ void RetailWorldGs3d::setPlayerNearVehicle(RetailGs3dObject object) {
         player.scriptState().nearVehicle.reset(); // 0x2dc8a4: +312 = 0
         return;
     }
-    const char *name = object->name();
-    if (!name)
-        throw std::logic_error("GS3DStuff::checkVehicleProximity 0x2dc928: PlayerTest +312 = a Vehicle without a "
-                               "LevelObject name (+28); the Player's +312 is the OG-140 name store.");
-    if (resolveName(name) != object)
-        throw std::logic_error(std::string("GS3DStuff::checkVehicleProximity 0x2dc928: the Vehicle name \"") + name +
-                               "\" resolves to another object (the name store needs a unique name).");
-    player.scriptState().nearVehicle = std::string(name);
+    // 0x2dc928: +312 = the Vehicle (named or spawned: SpawnGameObject 0x315a15 deletes spawned names).
+    player.scriptState().nearVehicle =
+        player.objectWords().word(levelObject(object, "GS3DStuff::checkVehicleProximity 0x2dc928 (PlayerTest +312)"));
 }
 RetailGs3dObject RetailWorldGs3d::playerMoveToTarget() {
     auto &player = requirePlayer("GS3DStuff::checkVehicleProximity 0x2dc8d6 (PlayerTest +368)");
-    const auto &name = player.scriptState().moveToTarget;
-    if (!name)
-        return nullptr;
-    auto *found = resolveName(*name);
-    if (!found)
-        throw std::logic_error("GS3DStuff::checkVehicleProximity 0x2dc8d6: PlayerTest +368 names \"" + *name +
-                               "\", which no GameObjectManager object has (the original holds the pointer).");
-    return found;
+    return player.objectWords().object(player.scriptState().moveToTarget,
+                                       "GS3DStuff::checkVehicleProximity 0x2dc8d6 (PlayerTest +368)");
 }
 std::uint32_t RetailWorldGs3d::playerFlags240() {
     return requirePlayer("GS3DStuff::checkPickableProximity 0x2debbe (PlayerTest +240)").flags240();
@@ -463,12 +442,14 @@ struct VehicleDriver final : RetailVehicleDriverCallees {
 };
 } // namespace
 
-void RetailWorldGs3d::initializeDriver(const std::string &name) {
-    auto &gom = requireGom("Vehicle::initializeDriver 0x30a8bd (GS3DStuff::s_vehicle)");
-    auto *vehicle = dynamic_cast<RetailVehicle *>(gom.lists().getGameObjectByName(name, false));
+void RetailWorldGs3d::initializeDriver(RetailPlayerObjectWord word) {
+    constexpr const char *callee = "Vehicle::initializeDriver 0x30a8bd (GS3DStuff::s_vehicle)";
+    auto &gom = requireGom(callee);
+    // OG-255: s_vehicle is a Player object word (K06 door vehicle; the original holds the pointer).
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&requirePlayer(callee).objectWords().require(word, callee));
     if (!vehicle)
-        throw std::logic_error("Vehicle::initializeDriver 0x30a8bd: GS3DStuff::s_vehicle \"" + name +
-                               "\" names no RetailVehicle of the GameObjectManager (the original holds the pointer).");
+        throw std::logic_error("Vehicle::initializeDriver 0x30a8bd: GS3DStuff::s_vehicle (object word " +
+                               std::to_string(word.id()) + ") is not a RetailVehicle.");
     VehicleDriver callees(*vehicle, gom, o);
     retailVehicleInitializeDriver(callees);
 }

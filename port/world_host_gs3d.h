@@ -28,11 +28,13 @@
 //   Character::positionInVehicle(bool) 0x2f4a79 of an NPC driver (K19), Character::show 0x2f4659 of
 //   the Player as a driver.
 //
-// Native representation: PlayerTest +312 / +316 / +368 are the OG-140 name store
-// (RetailPlayerScriptState::nearVehicle / moveToTarget, RetailPlayerObject::lastUsedVehicle). A
-// pointer compare with one of them is "the name resolves (GameObjectManager::GetGameObjectByName,
-// no respawn) to this object"; the +312 store of a Vehicle needs its LevelObject name (+28), unique
-// in the GameObjectManager, as RetailWorldPlayerFrame::vehicleName requires.
+// Native representation (OG-255): PlayerTest +312 / +316 / +368 are the Player's object words
+// (RetailPlayerScriptState::nearVehicle / moveToTarget, RetailPlayerObject::lastUsedVehicle;
+// RetailPlayerObjectWords). A pointer compare with one of them is RetailPlayerObjectWords::holds (no
+// dereference: a dead word equals no object); the +312 store issues the Vehicle's word, named or
+// spawned (SpawnGameObject 0x315a15 deletes spawned names).
+
+#include "retail_player_object_word.h"
 
 #include <array>
 #include <cstddef>
@@ -265,8 +267,8 @@ class RetailWorldGs3d final : public RetailGs3dWorld {
     RetailGs3dObject checkForDespawn(RetailGs3dObject object) { return retailGs3dCheckForDespawn(*this, object); }
     void checkVehicleProximity() { retailGs3dCheckVehicleProximity(*this); }
     void checkPickableProximity() { retailGs3dCheckPickableProximity(*this); }
-    // GS3DStuff::s_vehicle->initializeDriver() 0x30a8bd: s_vehicle is the session's name store.
-    void initializeDriver(const std::string &vehicle);
+    // GS3DStuff::s_vehicle->initializeDriver() 0x30a8bd: s_vehicle is the session's Player object word (OG-255).
+    void initializeDriver(RetailPlayerObjectWord vehicle);
 
     std::uint32_t flags4(RetailGs3dObject) override;
     std::int32_t category(RetailGs3dObject) override;
@@ -303,6 +305,5 @@ class RetailWorldGs3d final : public RetailGs3dWorld {
     RetailPlayerObject &requirePlayer(const char *callee);
     RetailGameObjectManager &requireGom(const char *callee);
     RetailSpawnPointSystem &requireSpawnPoints(const char *callee);
-    RetailGs3dObject resolveName(const std::string &name);
     RetailWorldGs3dOwners o;
 };

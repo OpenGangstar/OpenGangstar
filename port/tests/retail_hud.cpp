@@ -182,10 +182,12 @@ Cmd fromCommand(const RetailHudCommand& c)
 // OG-277: the OG-189 / composite traces ran ToggleButton +0x68 and Background +0x74 as endpoints (an external
 // slot command each). Both are ported now; their draw2d is checked against original execution in
 // world_host_hud (og277_oracle.py photo), so the external slot command is replaced by the native draw2d output.
-void spliceNative(const RetailHud& hud, const Cmd& c, std::vector<Cmd>& want)
+// OG-141: the same for Radio +0x6c (world_host_hud checks its draw2d against og141_oracle.py radio).
+void spliceNative(const RetailHud& hud, const RetailSprite& sprite, const Cmd& c, std::vector<Cmd>& want)
 {
     RetailHudDrawList native;
     if (c.component == hudRadioToggle) hud.radioToggle.draw2d(native);
+    else if (c.component == hudRadio) hud.radio.draw2d(sprite, native);
     else hud.background.draw2d(std::nullopt, native);
     for (const auto& n : native) want.push_back(fromCommand(n));
 }
@@ -467,10 +469,27 @@ void gauges(const RetailSprite& sprite)
     }
 }
 
+// OG-141: the SoundManager reads of Radio::show 0x32a661 (the driving show's bit 24): flags 0, station 0. The
+// session touches nothing, so no TouchScreenBase / EventManager call is reached.
+struct SoundOnlyInput final : RetailHudInput {
+    [[noreturn]] static void unreached(const char* call) { throw std::logic_error(std::string(call) + " is not scripted"); }
+    int32_t touchInitiatedIn(const std::array<float, 4>&) override { unreached("getTouchIDInitiatedInRegion"); }
+    int32_t touchIn(const std::array<float, 4>&) override { unreached("getTouchIDInRegion"); }
+    int32_t swipeDirection(int32_t) override { unreached("getSwipeDirection"); }
+    void clearTouchPoint(int32_t) override { unreached("clearTouchPoint"); }
+    void raiseVirtualButton(int32_t, int32_t) override { unreached("EventManager::raise"); }
+    uint32_t soundFlags() override { return 0; }
+    int32_t radioStation() override { return 0; }
+    void lastRadioStation() override { unreached("lastRadioStation"); }
+    void nextRadioStation() override { unreached("nextRadioStation"); }
+};
+
 // The whole HUD over a scripted walking -> driving -> walking session.
 void composite(const RetailSprite& sprite)
 {
     RetailHud hud(sprite);
+    SoundOnlyInput input;
+    hud.bindInput(&input);
     auto frameOf = [](const OriginalCompositeFrame& f) {
         RetailHud::Frame frame;
         frame.health = f.health;
@@ -505,12 +524,12 @@ void composite(const RetailSprite& sprite)
         // slot command is dropped too.
         // OG-242: the SpyGauge +152 is ported. Bit 25 of neither IHud is ever set in the session, so
         // the gauge stays hidden and SpyGauge::draw2d 0x32b961 draws nothing (og242_oracle.py gauge).
-        // OG-277: ToggleButton +0x68 and Background +0x74 are ported (spliceNative).
+        // OG-277: ToggleButton +0x68 and Background +0x74 are ported (spliceNative); OG-141: Radio +0x6c too.
         std::vector<Cmd> want;
         for (const auto& c : f.draws)
             if (c.op == int(RetailHudCommand::Op::external) &&
-                (c.component == hudRadioToggle || c.component == hudBackground))
-                spliceNative(hud, c, want);
+                (c.component == hudRadioToggle || c.component == hudBackground || c.component == hudRadio))
+                spliceNative(hud, sprite, c, want);
             else if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted ||
                                                                           c.component == hudSpyGauge)))
                 want.push_back(c);

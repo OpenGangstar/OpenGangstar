@@ -20,6 +20,7 @@
 #include "retail_character_target.h"
 #include "retail_factions.h"
 #include "retail_player.h"
+#include "retail_player_object_word.h"
 #include "retail_weapon_manager.h"
 
 #include <array>
@@ -86,9 +87,9 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     // ISceneNode::getPosition of the AnimationInfo root node (+168, the actor's root bone).
     virtual RetailActorHeadingPoint rootBonePosition() = 0;
     // EventManager::raise(EvNPCVehicle(10, +312)) 0x35494d.
-    virtual void raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &vehicle) = 0;
-    virtual bool vehicleIsDead(const std::string &vehicle) = 0;  // Vehicle vt+0x54 isDead
-    virtual bool moveTo(const std::string &vehicle) = 0;         // PlayerTest::moveTo 0x302361
+    virtual void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) = 0;
+    virtual bool vehicleIsDead(RetailPlayerObjectWord vehicle) = 0;  // Vehicle vt+0x54 isDead
+    virtual bool moveTo(RetailPlayerObjectWord vehicle) = 0;         // PlayerTest::moveTo 0x302361
     virtual void onObjectKilled(RetailLevelObject *target) = 0;  // PlayerTest::onObjectKilled 0x304c05
     // The callees of PlayerTest::_SetTarget 0x301261 (OG-170: ported as RetailPlayerObject::
     // setPlayerTarget over setRetailPlayerTarget, retail_character_target.h): NPC::notifyTargeted
@@ -100,7 +101,7 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     // Player itself and never reaches this host.
     virtual RetailPlayerTargetHost &targetWorld() = 0;
     virtual bool orientTowards(const RetailActorHeadingPoint &direction) = 0; // 0x302241
-    void vehicleStop(const std::string &vehicle) override = 0;   // Vehicle vt+0x70 Stop (also teleportTo's)
+    void vehicleStop(RetailPlayerObjectWord vehicle) override = 0; // Vehicle vt+0x70 Stop (also teleportTo's)
     // OG-179: the teleportTo / ResetPlayerTest callees the Player forwards (the inherited
     // RetailPlayerHost methods; the Player answers facing, camera offset, scene rotation, SetPosition
     // and GetPosition itself): GS3DStuff::s_vehicle = 0, CHudManager::walking 0x323b01 and
@@ -110,20 +111,22 @@ class RetailPlayerObjectHost : public RetailPlayerHost {
     void hudWalking() override = 0;
     void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
                               const std::array<float, 3> &position) override = 0;
-    // The Vehicle object of a name (and back): the Character +188 field for Character code.
-    virtual std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &vehicle) = 0;
-    virtual std::optional<std::string> vehicleName(const RetailCharacterVehicle *) = 0;
+    // OG-255: the Vehicle seat of an object word (and back): the Character +188 field for Character
+    // code. vehicleObject of the empty word is not asked (getVehicle answers NULL itself);
+    // vehicleWord(NULL) is the empty word.
+    virtual std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord vehicle) = 0;
+    virtual RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *) = 0;
     virtual void ready(float speed) = 0;                         // Character::ready 0x2f26ad (OG-143)
     // ---- applyDamage 0x30142d
     virtual void exitSniping(bool changeCamera) = 0;             // CControlManager::exitSniping
-    virtual void vehicleApplyDamage(const std::string &vehicle, std::int32_t amount, RetailLevelObject *source,
+    virtual void vehicleApplyDamage(RetailPlayerObjectWord vehicle, std::int32_t amount, RetailLevelObject *source,
                                     bool bypassArmor) = 0;       // Vehicle vt+0x84 applyDamage
     virtual void recordDamage(std::int32_t amount) = 0;          // AchievementManager::recordDamage
     // ---- setVehicle 0x301f01 (the GOM spawn-type bookkeeping of a newly used vehicle):
     // RemoveGameObjectOfType(vehicle->getSpawnType()), AddGameObjectOfType(11), setSpawnType(11).
-    virtual void retypeUsedVehicle(const std::string &vehicle) = 0;
+    virtual void retypeUsedVehicle(RetailPlayerObjectWord vehicle) = 0;
     // setLastUsedVehicle 0x301ebd: previous->rent(false) when its flags344 bit 0x10000 is set.
-    virtual void releaseRentedVehicle(const std::string &previous) = 0;
+    virtual void releaseRentedVehicle(RetailPlayerObjectWord previous) = 0;
     // ---- ctor 0x303701
     // new PhysicAttributes(1, 0) 0x31b29d with this Character's height owner.
     virtual std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &) = 0;
@@ -189,6 +192,37 @@ class RetailPlayerRespawnHost {
     virtual RetailPlayerWeaponHost &playerWeapons() = 0;
 };
 
+// OG-255: the object words of the production Player (retail_player_object_word.h). A word names one
+// shared-ownership identity of a LevelObject (the GameObjectManager's / GS3DStuff's objects, as the K20 /
+// K21 RetailObjectViews key them): the address AND the control block weak_from_this names. It is issued
+// once per identity and never re-used, so a word whose object died never answers another object that
+// took its address (the original word would dangle; ~Vehicle 0x3114e6 clears the Player's words first).
+class RetailPlayerObjectWords {
+  public:
+    // The word of `object` (the same word for the same identity). An object no shared owner holds throws.
+    RetailPlayerObjectWord word(RetailLevelObject &object);
+    // NULL is the empty word.
+    RetailPlayerObjectWord word(RetailLevelObject *object) { return object ? word(*object) : RetailPlayerObjectWord{}; }
+    // The object of a word; NULL for the empty word. A word this issuer never issued, or whose object
+    // died, throws std::logic_error naming `callee`.
+    RetailLevelObject *object(RetailPlayerObjectWord, const char *callee) const;
+    // As object(); the empty word throws RetailPlayerNullDereference (the original NULL dereference).
+    RetailLevelObject &require(RetailPlayerObjectWord, const char *callee) const;
+    // The original's pointer compare of a held field with `object` (no dereference): false for the
+    // empty word, a NULL object, a word this issuer never issued and a word whose object died.
+    bool holds(RetailPlayerObjectWord, const RetailLevelObject *object) const;
+    std::size_t issuedCount() const { return entries.size(); }
+
+  private:
+    struct Entry {
+        std::uint64_t id = 0;
+        const RetailLevelObject *address = nullptr;
+        std::weak_ptr<RetailLevelObject> identity;
+    };
+    std::vector<Entry> entries; // live identities (an expired one is dropped when the next word is issued)
+    std::uint64_t next = 0;
+};
+
 class RetailPlayerObject : public RetailCharacter {
   public:
     // PlayerTest(b2World*) 0x303701.
@@ -252,7 +286,7 @@ class RetailPlayerObject : public RetailCharacter {
 
     // ---- virtual slots
     virtual void stop();                               // PlayerTest::Stop 0x301a3d (vt+0x14)
-    void setVehicle(std::shared_ptr<RetailCharacterVehicle>) override; // 0x301f01 (by name below)
+    void setVehicle(std::shared_ptr<RetailCharacterVehicle>) override; // 0x301f01 (by word below)
     std::shared_ptr<RetailCharacterVehicle> getVehicle() override;     // 0x301231
     void clean() override;                                              // Character::clean 0x2f3039
     void applyDamage(std::int32_t amount, RetailLevelObject *source, bool bypassArmor) override; // 0x30142d
@@ -263,14 +297,21 @@ class RetailPlayerObject : public RetailCharacter {
     void setNpcHitByCar(bool) override;                // never a Player call (NPC): throws
     void setPlayerHitByCar() override { hitByCar384 = true; } // unknown384[0] = 1
 
-    // The Character vehicle field (+188) of the Player is the OG-140 name store (carState().vehicle);
-    // setVehicle/getVehicle resolve it through RetailPlayerObjectHost::vehicleObject/vehicleName.
-    // PlayerTest::setVehicle 0x301f01 by identity: the store, the bookkeeping, setLastUsedVehicle.
-    void setVehicleName(const std::optional<std::string> &);
+    // OG-255: the Character vehicle field (+188) of the Player is the OG-140 word (carState().vehicle),
+    // an object identity (retail_player_object_word.h); setVehicle/getVehicle resolve it through
+    // RetailPlayerObjectHost::vehicleObject/vehicleWord.
+    // PlayerTest::setVehicle 0x301f01 by identity: Character::setVehicle 0x2f14ad (the +188 store); then,
+    // for a non-NULL Vehicle, when +316 != it (0x301f1e `cmp r3, r6`): the GOM retype of the new +188
+    // (vt+0x24 getSpawnType, RemoveGameObjectOfType, AddGameObjectOfType(11), vt+0x20 setSpawnType(11));
+    // then setLastUsedVehicle(it). A NULL Vehicle is the store only (0x301f16 `beq`).
+    void setVehicleWord(RetailPlayerObjectWord);
     // PlayerTest::setLastUsedVehicle 0x301ebd: the previous +316 (when set) gets rent(false) through
-    // RetailPlayerObjectHost::releaseRentedVehicle (its flags344 bit 0x10000 test), then +316 = value.
-    void setLastUsedVehicle(const std::optional<std::string> &);
-    bool hasVehicleName() const { return car.vehicle.has_value(); }
+    // RetailPlayerObjectHost::releaseRentedVehicle (its flags344 bit 0x10000 test), then +316 = value
+    // (0x301ede `str r5, [r4, #0x13c]`).
+    void setLastUsedVehicle(RetailPlayerObjectWord);
+    bool hasVehicleWord() const { return static_cast<bool>(car.vehicle); }
+    // OG-255: the issuer of this Player's object words (one per GameObjectManager object identity).
+    RetailPlayerObjectWords &objectWords() { return words; }
 
     // ---- composed state
     RetailPlayer &carState() { return car; }
@@ -285,7 +326,7 @@ class RetailPlayerObject : public RetailCharacter {
     float root68 = 0, root72 = 0;           // Character +0x44 / +0x48 (setAnim's root bone X/Y)
     RetailActorFloorState floor;            // Character +0xa0 shadowBaseHeight
     float unknown308 = 0;                   // +308 camera-offset speed
-    std::optional<std::string> lastUsedVehicle; // +316
+    RetailPlayerObjectWord lastUsedVehicle;     // +316 (OG-255: an object word)
     RetailPlayerShop *closestShop = nullptr;    // +320
     std::int32_t attackState = 0;           // +328
     std::int32_t unknown332 = 0;            // +332 last frame time
@@ -342,6 +383,7 @@ class RetailPlayerObject : public RetailCharacter {
     std::unique_ptr<ControllerHost> controllerHost;
     std::unique_ptr<RetailDirectPlayerController> controller;
     RetailPlayerObserver *observer = nullptr;
+    RetailPlayerObjectWords words;
 };
 
 // World-load step 9 (GS3DStuff::load case 9, GS3DStuff.cpp:2286): new PlayerTest(s_world); the

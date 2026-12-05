@@ -19,6 +19,7 @@
 #include "retail_level_object_kinds.h"
 #include "retail_npc.h"
 #include "retail_player_object.h"
+#include "retail_player_test_words.h"
 #include "retail_random48.h"
 #include "retail_vehicle.h"
 #include "retail_wanted.h"
@@ -291,7 +292,7 @@ struct AiSound final : RetailWorldAiSound {
     void playCombatSfx(std::int32_t) override { throw std::logic_error("not reached"); }
 };
 struct NoPlayerHost final : StrictPlayerObjectHost {
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override {
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override {
         throw std::logic_error("not reached");
     }
 };
@@ -346,10 +347,10 @@ struct PlayerHost final : StrictPlayerObjectHost,
     std::int32_t realTime() override { return 0; }
     bool isInCinematic() override { return false; }
     std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &owner) override;
-    void retypeUsedVehicle(const std::string &) override {}
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &name) override {
-        if (name != "taxi")
-            throw std::logic_error("unknown vehicle " + name);
+    void retypeUsedVehicle(RetailPlayerObjectWord) override {}
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord name) override {
+        if (name != testWord("taxi"))
+            throw std::logic_error("unknown vehicle " + testLabel(name));
         return seat;
     }
 };
@@ -654,11 +655,11 @@ void playerVehicle() {
     require(rig.host.playerVehicle() == 0, "PlayerTest::getVehicle NULL -> 0");
     auto &taxi = rig.vehicle(0);
     rig.seats.map[rig.playerHost.seat.get()] = &taxi;
-    player.setVehicleName(std::string("taxi"));
+    player.setVehicleWord(testWord("taxi"));
     require(rig.host.playerVehicle() == h(taxi), "PlayerTest::getVehicle -> the K20 Vehicle of the seat");
     // Update with no vehicle: the ported SideMission::update returns after updateTimer.
     Probe mission(rig.log);
-    player.setVehicleName(std::nullopt);
+    player.setVehicleWord({});
     mission.start(rig.host);
     rig.log.clear();
     mission.update(rig.host, 16);

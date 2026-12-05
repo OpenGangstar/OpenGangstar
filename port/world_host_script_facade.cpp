@@ -108,14 +108,12 @@ RetailPlayerObject &RetailScriptHostWorldRows::requirePlayer(const char *callee)
     return *value;
 }
 
-std::optional<std::string> RetailScriptHostWorldRows::storedName(RetailScriptObject object, const char *callee) {
+// OG-255: the Player's object word of the LevelObject* (named or not; NULL is the empty word).
+RetailPlayerObjectWord RetailScriptHostWorldRows::storedWord(RetailPlayerObject &player, RetailScriptObject object,
+                                                            const char *callee) {
     if (!object)
-        return std::nullopt;
-    const char *name = RetailWorldScriptGame::levelObject(object, callee).name();
-    if (!name)
-        throw std::logic_error(std::string(callee) +
-                               ": the native Player stores this LevelObject* by name and the object has none.");
-    return std::string(name);
+        return {};
+    return player.objectWords().word(RetailWorldScriptGame::levelObject(object, callee));
 }
 
 // ---- object lookup
@@ -220,13 +218,13 @@ std::int32_t RetailScriptHostWorldRows::playerContext() {
 // RetailPlayerScriptState::nearVehicle (+312).
 void RetailScriptHostWorldRows::setPlayerPendingVehicle(RetailScriptObject vehicle) {
     auto &p = requirePlayer("PlayerTest +0x138 store");
-    p.scriptState().nearVehicle = storedName(vehicle, "PlayerTest +0x138 store");
+    p.scriptState().nearVehicle = storedWord(p, vehicle, "PlayerTest +0x138 store");
 }
 
 // str [player, #0x170] (0x33b82e): RetailPlayerScriptState::moveToTarget (+368).
 void RetailScriptHostWorldRows::setPlayerCheckpointObject(RetailScriptObject object) {
     auto &p = requirePlayer("PlayerTest +0x170 store");
-    p.scriptState().moveToTarget = storedName(object, "PlayerTest +0x170 store");
+    p.scriptState().moveToTarget = storedWord(p, object, "PlayerTest +0x170 store");
 }
 
 // ---- Camera / menu / sound

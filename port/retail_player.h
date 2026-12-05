@@ -1,6 +1,7 @@
 #pragma once
 
 #include "retail_mission.h"
+#include "retail_player_object_word.h"
 
 #include <array>
 #include <cstdint>
@@ -45,7 +46,7 @@ enum class RetailPlayerDoor { none, left, right };
 struct RetailPlayerVehicleFields {
     std::string enterAnim, exitAnim, closeDoorAnim;
     bool leftDoorClosed = true, rightDoorClosed = true;
-    std::optional<std::string> driver;
+    RetailPlayerObjectWord driver; // Vehicle +0x2b8 (Character*)
     float entryAnimationScale = 1.f, doorAnimationScale = 1.f;
     bool immobilized = false;
 };
@@ -88,11 +89,11 @@ struct RetailPlayerNullDereference : std::logic_error {
 class RetailPlayerHost {
 public:
     virtual ~RetailPlayerHost() = default;
-    virtual RetailPlayerVehicleFields vehicleFields(const std::string& vehicle) = 0; // field reads, no call
+    virtual RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord vehicle) = 0; // field reads, no call
 
     virtual bool isInCinematic() = 0;                          // ScriptManager::isInCinematic 0x33d04d
     virtual bool areBlockingCommandsSkipped() = 0;             // ScriptManager::areBlockingCommandsSkipped
-    virtual void playerDrives(const std::optional<std::string>& vehicle) = 0; // ScriptManager::playerDrives 0x33d141
+    virtual void playerDrives(RetailPlayerObjectWord vehicle) = 0; // ScriptManager::playerDrives 0x33d141
     virtual void lockControls() = 0;                           // CControlManager::lock 0x32d1bd
     virtual void unlockControls() = 0;                         // CControlManager::unlock 0x32d445
     virtual void enterCar(bool changeCamera) = 0;              // CControlManager::enterCar (calls startDriving)
@@ -103,36 +104,36 @@ public:
     // unchecked, so nullopt is the original NULL: FollowCamera::goBehind 0x3339bd returns on it and
     // CameraManager::goBehind still starts its 0.3 s transitions (RetailCameraManager::goBehind of
     // retailCameraNull).
-    virtual void cameraGoBehind(const std::optional<std::string>& vehicle) = 0;
+    virtual void cameraGoBehind(RetailPlayerObjectWord vehicle) = 0;
     virtual void cameraGoToSide(bool left) = 0;                // CameraManager::goToSide
     virtual void setTouchScreenInputs(bool enabled) = 0;       // CameraManager::setTouchScreenInputs
     virtual void raisePlayerEvent(int32_t id) = 0;             // EventManager::raise(EvPlayer(id)) 0x35494d
     virtual void playSound(int32_t sound, bool loop) = 0;      // SoundManager +140 = 1, playEx, +140 = 0
     virtual void stopSound(int32_t sound) = 0;                 // SoundManager::stop(sound, -1, 0)
-    virtual void setDoorVehicle(const std::string& vehicle) = 0; // GS3DStuff::s_vehicle store
+    virtual void setDoorVehicle(RetailPlayerObjectWord vehicle) = 0; // GS3DStuff::s_vehicle store
 
     virtual bool switchCombatAnimation() = 0;                  // Character::switchCombatAnimation 0x2f517d
     virtual bool isCurrentAnimation(int32_t id) = 0;           // Character::isCurrentAnimation
     virtual int32_t specificAnimation(int32_t id) = 0;         // Character::getSpecificAnimation
     // Character::setAnimation (virtual) on the player (actor empty) or on another Character.
-    virtual void setAnimation(const std::optional<std::string>& actor, int32_t id, float speed, bool loop,
+    virtual void setAnimation(RetailPlayerObjectWord actor, int32_t id, float speed, bool loop,
                               bool force, bool mirror) = 0;
     virtual void setAnim(int32_t id, bool loop, bool force, bool mirror, float speed) = 0; // PlayerTest::setAnim 0x3018d1
     virtual void removeCollisions() = 0;                       // Character::removeCollisions
     virtual void resetCollisions() = 0;                        // Character::resetCollisions
     virtual void positionInVehicle(bool left) = 0;             // Character::positionInVehicle
     // ISceneNode::getAbsolutePosition(door), Character::SetPosition.
-    virtual void moveToDoor(const std::string& vehicle, RetailPlayerDoor door) = 0;
+    virtual void moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) = 0;
     // LevelObject::GetPosition twice, b2Body::SetXForm(position / 100, 0).
     virtual void syncBodyToPosition() = 0;
     // LevelObject::GetRight(vehicle): Character::facing = -right.
-    virtual void faceAwayFromVehicleRight(const std::string& vehicle) = 0;
+    virtual void faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) = 0;
     // ISceneNode::getAbsoluteTransformation, rotationFromTo(up, node Z), LevelObject::GetRotation,
     // LevelObject::SetRotation(rotation * current).
     virtual void alignRotationToSceneUp() = 0;
     // LevelObject::GetRotation(vehicle), ISceneNode::setRotation(vehicle rotation * (0, 0, pi/2)).
-    virtual void rotateSceneToVehicle(const std::string& vehicle) = 0;
-    virtual void copyVehiclePhysicInfo(const std::string& vehicle) = 0; // PhysicAttributes::SetPhysicInfo
+    virtual void rotateSceneToVehicle(RetailPlayerObjectWord vehicle) = 0;
+    virtual void copyVehiclePhysicInfo(RetailPlayerObjectWord vehicle) = 0; // PhysicAttributes::SetPhysicInfo
     virtual void setTarget(bool changeCamera) = 0;             // PlayerTest::_SetTarget(0, changeCamera)
     virtual int32_t ambientSound() = 0;                        // PlayerTest::getAmbientSound 0x300e0d
     virtual void showWeapon(bool visible) = 0;                 // PlayerTest::getWeapon, Weapon::show/hide
@@ -140,26 +141,26 @@ public:
     virtual bool weaponUsableFromVehicle() = 0;
     virtual void hideMesh() = 0;                               // PlayerTest::hideMesh 0x300d85
     virtual void showMesh() = 0;                               // PlayerTest::showMesh 0x301595
-    virtual void justStoleCar(const std::optional<std::string>& vehicle) = 0; // PlayerTest::justStoleCar 0x301759
+    virtual void justStoleCar(RetailPlayerObjectWord vehicle) = 0; // PlayerTest::justStoleCar 0x301759
     // PlayerTest::setVehicle 0x301f01 after its Character::setVehicle store (the native field).
-    virtual void setVehicle(const std::optional<std::string>& vehicle) = 0;
+    virtual void setVehicle(RetailPlayerObjectWord vehicle) = 0;
     virtual uint32_t lrand48() = 0;
-    virtual int32_t metatype(const std::string& object) = 0;   // LevelObject::GetMetatype 0x316a51
+    virtual int32_t metatype(RetailPlayerObjectWord object) = 0;   // LevelObject::GetMetatype 0x316a51
 
-    virtual void immobilize(const std::string& vehicle) = 0;   // Vehicle::immobilize 0x30a231
-    virtual void mobilize(const std::string& vehicle) = 0;     // Vehicle::mobilize 0x30a3e5
-    virtual void openDoor(const std::string& vehicle, bool left) = 0;           // 0x313a7d
-    virtual void openDoorFromInside(const std::string& vehicle, bool left) = 0; // 0x3139f9
-    virtual void closeDoor(const std::string& vehicle, bool left) = 0;          // 0x30a58d
+    virtual void immobilize(RetailPlayerObjectWord vehicle) = 0;   // Vehicle::immobilize 0x30a231
+    virtual void mobilize(RetailPlayerObjectWord vehicle) = 0;     // Vehicle::mobilize 0x30a3e5
+    virtual void openDoor(RetailPlayerObjectWord vehicle, bool left) = 0;           // 0x313a7d
+    virtual void openDoorFromInside(RetailPlayerObjectWord vehicle, bool left) = 0; // 0x3139f9
+    virtual void closeDoor(RetailPlayerObjectWord vehicle, bool left) = 0;          // 0x30a58d
     // LevelObject::GetPosition, Vehicle::getNearestDoorDummy 0x30b22d.
-    virtual RetailPlayerDoor nearestDoor(const std::string& vehicle) = 0;
-    virtual void setDriverToPlayer(const std::string& vehicle) = 0; // Vehicle::setDriver(player)
-    virtual void vehicleStartDriving(const std::string& vehicle) = 0; // Vehicle::startDriving 0x311149
-    virtual void vehicleStopDriving(const std::string& vehicle) = 0;  // Vehicle::stopDriving
-    virtual float vehicleSpeed(const std::string& vehicle) = 0;       // Vehicle::GetSpeed
+    virtual RetailPlayerDoor nearestDoor(RetailPlayerObjectWord vehicle) = 0;
+    virtual void setDriverToPlayer(RetailPlayerObjectWord vehicle) = 0; // Vehicle::setDriver(player)
+    virtual void vehicleStartDriving(RetailPlayerObjectWord vehicle) = 0; // Vehicle::startDriving 0x311149
+    virtual void vehicleStopDriving(RetailPlayerObjectWord vehicle) = 0;  // Vehicle::stopDriving
+    virtual float vehicleSpeed(RetailPlayerObjectWord vehicle) = 0;       // Vehicle::GetSpeed
 
     // ---- OG-179: the callees PlayerTest::teleportTo 0x304895 and ResetPlayerTest 0x3013bd add
-    virtual void vehicleStop(const std::string& vehicle) = 0;  // Vehicle vt+0x70 Vehicle::Stop 0x309ead
+    virtual void vehicleStop(RetailPlayerObjectWord vehicle) = 0;  // Vehicle vt+0x70 Vehicle::Stop 0x309ead
     virtual void clearDoorVehicle() = 0;                       // GS3DStuff::s_vehicle = 0
     // LevelObject::GetFront (vt+0x3c) of the player, stored into PlayerTest facing (Character +0x38).
     virtual void storeFacingFromFront() = 0;
@@ -221,7 +222,7 @@ public:
     RetailPlayerCombatCases* combatCases = nullptr; // OG-158: switchAnim's two combat/idle case groups
     int32_t carState = RetailPlayerCarState::none; // +372
     RetailPlayerDoor door = RetailPlayerDoor::none; // +324
-    std::optional<std::string> vehicle;      // Character::vehicle (Character +0xbc)
+    RetailPlayerObjectWord vehicle;          // Character::vehicle (Character +0xbc)
     uint32_t& flags240;                      // Character movement flags
     int32_t& currentAnimation;               // Character +0x7c
     int32_t& nextAnimation;                  // Character +0xf4
@@ -241,22 +242,22 @@ public:
     void startDriving(RetailPlayerHost& host);           // 0x303ab9
     void onTargetReached(RetailPlayerHost& host);        // 0x3017b1
     // ScriptManager::moveObject 0x33f0f9 vehicle branch (ScriptManager.cpp:1888-1895).
-    void moveIntoVehicle(RetailPlayerHost& host, const std::string& vehicle);
+    void moveIntoVehicle(RetailPlayerHost& host, RetailPlayerObjectWord vehicle);
     // OG-179: PlayerTest::teleportTo 0x304895 (PlayerTest.cpp:1147), the ScriptManager::moveObject
     // target that is not a vehicle; ResetPlayerTest 0x3013bd (PlayerTest.cpp:401);
     // PlayerTest::getVehicle 0x301231 (both interfaces' getVehicle reach it); and
     // Character::setNextAnimation(int, int, bool, bool, bool) 0x2f1f35 on these Character words.
     void teleportTo(RetailPlayerHost& host, const RetailPlayerTeleportTarget& destination);
     void resetPlayerTest(RetailPlayerHost& host);
-    std::optional<std::string> getVehicle(RetailPlayerHost& host) const;
+    RetailPlayerObjectWord getVehicle(RetailPlayerHost& host) const;
     void setNextAnimation(int32_t id);
 
-    std::optional<std::string>& nearVehicle() { return scriptState().nearVehicle; }
-    std::optional<std::string>& moveToTarget() { return scriptState().moveToTarget; }
+    RetailPlayerObjectWord& nearVehicle() { return scriptState().nearVehicle; }
+    RetailPlayerObjectWord& moveToTarget() { return scriptState().moveToTarget; }
 
 private:
     RetailPlayerScriptState& scriptState();
-    const std::string& require(const std::optional<std::string>& object, const char* callee) const;
+    RetailPlayerObjectWord require(RetailPlayerObjectWord object, const char* callee) const;
 };
 
 // A native car-door animation, observed once per frame, feeding the original transitions.
@@ -269,7 +270,7 @@ enum class RetailPlayerDoorPhase { onFoot, opening, entering, closing, seated, e
 
 struct RetailPlayerDoorObservation {
     RetailPlayerDoorPhase phase = RetailPlayerDoorPhase::onFoot;
-    std::optional<std::string> vehicle;              // the car the animation uses
+    RetailPlayerObjectWord vehicle;                  // the car the animation uses
     RetailPlayerDoor door = RetailPlayerDoor::none;  // the door the animation uses
     // GS3DStuff::checkVehicleProximity 0x2dc715: `vehicle` is the nearest car in range with a
     // clear door (and the player is not near a shop).

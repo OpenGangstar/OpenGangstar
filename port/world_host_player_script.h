@@ -33,10 +33,10 @@
 //                          GetMatID, GetTriID, GetPosition) with no NULL test: RetailHeightController::init
 //                          (OG-197) over the Player's PhysicAttributes height controller
 //
-// Names: the car-interaction words (+312, +368, Vehicle +0x2b8) are the OG-140 name store; `object`
-// resolves a name to the LevelObject it names (the GameObjectManager's object of that name). A name
-// without one, or an object of the wrong class where the original holds a Vehicle* / Character*, throws
-// std::logic_error (the original word cannot name it).
+// Words (OG-255): the car-interaction words (+312, +368, Vehicle +0x2b8) are object identities
+// (retail_player_object_word.h) resolved through the Player's RetailPlayerObjectWords. A word whose object
+// died, or an object of the wrong class where the original holds a Vehicle* / Character*, throws
+// std::logic_error.
 //
 // Explicit throws (the callee has no native owner; see port/build/reviews/OG-205/notes.md):
 //   vehicleFields          the Vehicle words of Vehicle::getEnterAnim 0x307e15 / getExitAnim 0x307e1d /
@@ -75,8 +75,6 @@ class RetailVehicle;
 // its singleton; all outlive the part.
 struct RetailWorldPlayerScriptOwners {
     std::function<RetailPlayerObject *()> player;                       // PlayerTest::GetPlayer 0x300dc9
-    // The LevelObject a car-interaction name word names; NULL when no object has that name.
-    std::function<RetailLevelObject *(const std::string &)> object;
     std::function<bool()> inCinematic;                                  // ScriptManager::isInCinematic 0x33d04d
     std::function<bool()> blockingCommandsSkipped;                      // ScriptManager +0x14 > 0 (0x33d03d)
     std::function<RetailControlManager &()> controls;                   // Application +0x48 CControlManager
@@ -92,32 +90,32 @@ class RetailWorldPlayerScript final : public RetailPlayerScriptPart {
     RetailWorldPlayerScript(const RetailWorldPlayerScript &) = delete;
     RetailWorldPlayerScript &operator=(const RetailWorldPlayerScript &) = delete;
 
-    RetailPlayerVehicleFields vehicleFields(const std::string &vehicle) override;
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord vehicle) override;
     bool isInCinematic() override;
     bool areBlockingCommandsSkipped() override;
-    void playerDrives(const std::optional<std::string> &vehicle) override;
+    void playerDrives(RetailPlayerObjectWord vehicle) override;
     void lockControls() override;
     void unlockControls() override;
     void enterCar(bool changeCamera) override;
     void exitCar(bool restoreCamera) override;
     void cameraFollowPlayer() override;
-    void cameraGoBehind(const std::optional<std::string> &object) override;
+    void cameraGoBehind(RetailPlayerObjectWord object) override;
     void cameraGoToSide(bool left) override;
     void setTouchScreenInputs(bool enabled) override;
     void raisePlayerEvent(std::int32_t id) override;
-    void setAnimation(const std::optional<std::string> &actor, std::int32_t id, float speed, bool loop, bool force,
+    void setAnimation(RetailPlayerObjectWord actor, std::int32_t id, float speed, bool loop, bool force,
                       bool mirror) override;
     void positionInVehicle(bool left) override;
-    void justStoleCar(const std::optional<std::string> &vehicle) override;
+    void justStoleCar(RetailPlayerObjectWord vehicle) override;
     std::uint32_t lrand48() override;
     void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
                               const std::array<float, 3> &position) override;
 
   private:
     RetailPlayerObject &requirePlayer(const char *caller) const;
-    RetailLevelObject &requireObject(const std::string &name, const char *caller) const;
-    RetailVehicle &requireVehicle(const std::string &name, const char *caller) const;
-    RetailCharacter &requireCharacter(const std::string &name, const char *caller) const;
+    RetailLevelObject &requireObject(RetailPlayerObjectWord word, const char *caller) const;
+    RetailVehicle &requireVehicle(RetailPlayerObjectWord word, const char *caller) const;
+    RetailCharacter &requireCharacter(RetailPlayerObjectWord word, const char *caller) const;
 
     RetailWorldPlayerScriptOwners o;
 };

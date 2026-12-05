@@ -182,7 +182,12 @@ the objects' own fields:
   re-read per call: an NPC's +196 is `RetailNpc::lastHitVehicle` (the K20 view of the Vehicle), the
   Player's is `RetailCharacter::lastHitVehicleWord`, +372 is `RetailPlayer::carState`. The listener's
   +196 store (Add 0x320baa) reaches that owner in `hitByCar`, before `Character::hitByCar` 0x2f6299.
-  The same owner answers `Vehicle::notifyHitNPCofDespawn` 0x30a311's words (K09).
+  The same owner answers `Vehicle::notifyHitNPCofDespawn` 0x30a311's walk (K09).
+  OG-302: each Character has one +196 owner, read and cleared through
+  `RetailCharacterLastHitVehicle` (`lastHitVehicleIdentity` / `clearLastHitVehicle`; `RetailNpc`
+  overrides both over its K20 view and its `lastHitVehicleWord` throws). The walk answers the
+  GetFirst(0) s_type 5 NPCs, then GetPlayer(); `RetailVehicle::notifyHitNPCofDespawn` loads and clears
+  each +196 directly (0x30a344 / 0x30a34c, 0x30a35a / 0x30a366), with no deferred commit.
 
 Every other method calls the native body of the original callee (HOST_INVENTORY.md K23 table).
 `Vehicle::playHorn` 0x312fb9 is ported here as `retailVehiclePlayHorn`, because only the listener

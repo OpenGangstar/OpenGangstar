@@ -217,6 +217,14 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
     // ---- Producer boundaries (record a genuine producer's result).
     // ContactListener's Character+196 (lastHitVehicle) write.
     void setLastHitVehicle(const std::shared_ptr<RetailNpcVehicle> &);
+    // OG-302: the NPC's Character +196 is this K20 view (lastHit below), its one owner. The
+    // RetailCharacter accessors resolve through it: the word read is the view's Vehicle (its
+    // RetailNpcVehicle::levelObject, a RetailVehicle) ownerIdentity, NULL when unset (a view whose
+    // LevelObject is not a Vehicle throws); the clear resets the view (the 0 store); the
+    // RetailCharacter word (lastHitVehicleWord) is never an NPC's and throws.
+    RetailPhysicsOwnerState *lastHitVehicleIdentity() override;
+    void clearLastHitVehicle() override;
+    RetailPhysicsOwnerState *&lastHitVehicleWord() override;
     // AI writes of NPC+320 (the vehicle to avoid / pursue).
     void setAvoidVehicle(const std::shared_ptr<RetailNpcVehicle> &);
     // Character+192 entryDoor (goToVehicle / Character vehicle transitions).

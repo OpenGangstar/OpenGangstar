@@ -162,7 +162,7 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
         throw std::logic_error("_SetTarget(NULL, false) enters no camera mode");
     }
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override { return nullptr; }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override { return nullptr; }
 };
 struct NoWeapons final : RetailWeaponObjects {
     RetailWeaponState *createWeapon(std::int32_t) override { throw std::logic_error("no weapons"); }
@@ -290,7 +290,7 @@ struct Rig {
     CityNavigation navigation;
     std::unique_ptr<RetailHeightTerrain> terrain;
     // ---- the K06 part's owners
-    std::map<std::string, std::shared_ptr<RetailLevelObject>> objects; // the GameObjectManager's names
+    std::map<std::string, std::shared_ptr<RetailLevelObject>> objects; // the fixtures, by their load names
     std::unique_ptr<RetailWorldVehicleAttributes> attributes;
     std::unique_ptr<RetailWorldPlayerVehicle> part;
 
@@ -310,12 +310,7 @@ struct Rig {
         attributes = std::make_unique<RetailWorldVehicleAttributes>(
             RetailWorldVehicleAttributesOwners{[this]() { return terrain.get(); }, *world});
         part = std::make_unique<RetailWorldPlayerVehicle>(RetailWorldPlayerVehicleOwners{
-            [this]() { return playerObject; },
-            [this](const std::string &name) -> RetailLevelObject * {
-                const auto found = objects.find(name);
-                return found == objects.end() ? nullptr : found->second.get();
-            },
-            *attributes, vehicleHost});
+            [this]() { return playerObject; }, *attributes, vehicleHost});
     }
     // GS3DStuff::load step 9's PlayerTest (never destroyed, as in tests/world_host_camera.cpp).
     RetailPlayerObject &player() {
@@ -330,6 +325,8 @@ struct Rig {
         }
         return *playerObject;
     }
+    // OG-255: the Player's object word of a fixture object (the Vehicle* PlayerTest +312 holds).
+    RetailPlayerObjectWord word(const std::string &name) { return player().objectWords().word(*objects.at(name)); }
     // LevelObject::Load 0x316fed with a constructed scene at `position`.
     static CityGameObjectBasic basic(const std::string &name, const std::array<float, 3> &position) {
         CityGameObjectBasic data{};
@@ -400,11 +397,11 @@ void nearestRows() {
     auto &r = rig();
     r.placedPlayer({10, 20, 30});
     r.vehicle("car_01", true);
-    require(throwsType<RetailPlayerNullDereference>([&] { r.part->nearestDoor("car_01"); }),
+    require(throwsType<RetailPlayerNullDereference>([&] { r.part->nearestDoor(r.word("car_01")); }),
             "getNearestDoorDummy without door dummies is a NULL dereference");
-    require(throwsType<RetailPlayerNullDereference>([&] { r.part->moveToDoor("car_01", RetailPlayerDoor::left); }),
+    require(throwsType<RetailPlayerNullDereference>([&] { r.part->moveToDoor(r.word("car_01"), RetailPlayerDoor::left); }),
             "moveToDoor without the door dummy is a NULL dereference");
-    require(throwsType<RetailPlayerNullDereference>([&] { r.part->moveToDoor("car_01", RetailPlayerDoor::none); }),
+    require(throwsType<RetailPlayerNullDereference>([&] { r.part->moveToDoor(r.word("car_01"), RetailPlayerDoor::none); }),
             "moveToDoor with +324 NULL is a NULL dereference");
 }
 
@@ -422,18 +419,18 @@ void rotateRows() {
         auto &player = r.placedPlayer({0, 0, 0});
         auto &car = r.vehicle("car_01", true);
         car.sceneNode()->root().setRotation(vehicleRotation);
-        r.part->rotateSceneToVehicle("car_01");
+        r.part->rotateSceneToVehicle(r.word("car_01"));
         const auto &got = player.sceneNode()->root().rotation();
         require(lines[0] == "= " + hexList({got[0], got[1], got[2], got[3]}), "K06 part mismatch: " + section);
     }
     auto &r = rig();
     r.vehicle("car_01", true);
     r.player(); // no scene yet: the sceneNode (+0x14) is read first
-    require(throwsType<RetailPlayerNullDereference>([&] { r.part->rotateSceneToVehicle("car_01"); }),
+    require(throwsType<RetailPlayerNullDereference>([&] { r.part->rotateSceneToVehicle(r.word("car_01")); }),
             "a Player without its sceneNode is a NULL dereference");
     r.placedPlayer({0, 0, 0});
     r.vehicle("car_02", false);
-    require(throwsType<RetailPlayerNullDereference>([&] { r.part->rotateSceneToVehicle("car_02"); }),
+    require(throwsType<RetailPlayerNullDereference>([&] { r.part->rotateSceneToVehicle(r.word("car_02")); }),
             "LevelObject::GetRotation without the vehicle's scene node is a NULL dereference");
 }
 
@@ -451,7 +448,7 @@ void copyRows() {
     r.player();
     r.vehicle("car_01", false);
     require(r.player().characterPhysics() != nullptr, "the Player owns PhysicAttributes");
-    require(throwsType<RetailPlayerNullDereference>([&] { r.part->copyVehiclePhysicInfo("car_01"); }),
+    require(throwsType<RetailPlayerNullDereference>([&] { r.part->copyVehiclePhysicInfo(r.word("car_01")); }),
             "SetPhysicInfo of a Vehicle without PhysicAttributes is a NULL dereference");
 }
 
@@ -476,7 +473,7 @@ void syncFaceRows() {
         car.sceneNode()->root().setRotation(retailSceneEulerQuaternion(0.f, 0.f, pos[0] * 0.001f));
         car.sceneNode()->root().updateAbsolutePosition(true);
         const auto native = car.getRight();
-        r.part->faceAwayFromVehicleRight("car_01");
+        r.part->faceAwayFromVehicleRight(r.word("car_01"));
         require(hexList({player.facing[0], player.facing[1], player.facing[2]}) ==
                     hexList({-native[0], -native[1], -native[2]}),
                 "facing = -GetRight of the vehicle");
@@ -494,44 +491,44 @@ void vehicleRows() {
     r.object("driver_07");
     // GS3DStuff::s_vehicle.
     require(!r.part->doorVehicle(), "s_vehicle starts NULL");
-    r.part->setDoorVehicle("car_01");
-    require(r.part->doorVehicle() == std::optional<std::string>("car_01"), "s_vehicle = +312");
+    r.part->setDoorVehicle(r.word("car_01"));
+    require(r.part->doorVehicle() == r.word("car_01"), "s_vehicle = +312");
     r.part->clearDoorVehicle();
     require(!r.part->doorVehicle(), "s_vehicle = 0");
     // LevelObject::GetMetatype 0x316a51: the GetMetatypeFromName index.
-    require(r.part->metatype("driver_07") == 1 && r.part->metatype("car_01") == 0, "GetMetatype");
+    require(r.part->metatype(r.word("driver_07")) == 1 && r.part->metatype(r.word("car_01")) == 0, "GetMetatype");
     // Vehicle::setDriver 0x308e49(Player): +0x2b8 = the Player (no +968 / +972 stores for the Player).
     const auto driverMetatype = car.tuning().driverMetatype;
-    r.part->setDriverToPlayer("car_01");
+    r.part->setDriverToPlayer(r.word("car_01"));
     require(car.driverObject() == &player &&
                 car.contactState().driver == &player.characterPhysics()->actor().ownerState() &&
                 car.tuning().driverMetatype == driverMetatype,
             "setDriver(Player)");
     // Vehicle::startDriving 0x311149.
     r.vehicleHost.log.clear();
-    r.part->vehicleStartDriving("car_01");
+    r.part->vehicleStartDriving(r.word("car_01"));
     require((car.driveFlags() & 0x10u) && !(car.flags() & 4u) && r.vehicleHost.log == std::vector<std::string>{"startCarSounds"},
             "Vehicle::startDriving");
     // Vehicle::stopDriving 0x309189 with the Player driving: _cleanupSounds' Player branch, setDriver(0).
     r.vehicleHost.log.clear();
-    r.part->vehicleStopDriving("car_01");
+    r.part->vehicleStopDriving(r.word("car_01"));
     require(r.vehicleHost.log == std::vector<std::string>{"saveAndStopRadio", "stopSound 123", "stopSound 106",
                                                           "stopCarSounds", "updateCarSounds"} &&
                 car.driverObject() == nullptr && !(car.driveFlags() & 0x10u) && (car.flags() & 4u),
             "Vehicle::stopDriving");
     // Vehicle vt+0x58 GetSpeed 0x307ba5.
-    require(r.part->vehicleSpeed("car_01") == car.getSpeedKmh(), "Vehicle::GetSpeed");
+    require(r.part->vehicleSpeed(r.word("car_01")) == car.getSpeedKmh(), "Vehicle::GetSpeed");
     // Vehicle::closeDoor 0x30a58d: the K08 RetailVehicleHost row.
     r.vehicleHost.log.clear();
-    r.part->closeDoor("car_01", true);
-    r.part->closeDoor("car_01", false);
+    r.part->closeDoor(r.word("car_01"), true);
+    r.part->closeDoor(r.word("car_01"), false);
     require(r.vehicleHost.log == std::vector<std::string>{"closeDoor left", "closeDoor right"}, "Vehicle::closeDoor");
     // OG-252: Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5 are RetailVehicle's: after
     // areBlockingCommandsSkipped they dereference the three bodies, which this LevelObject-loaded car
     // has not created (the original NULL dereference). The body rows are retail_vehicle_test's.
     for (const auto &[name, call] : std::vector<std::pair<std::string, std::function<void()>>>{
-             {"Vehicle::immobilize 0x30a231", [&] { r.part->immobilize("car_01"); }},
-             {"Vehicle::mobilize 0x30a3e5", [&] { r.part->mobilize("car_01"); }}}) {
+             {"Vehicle::immobilize 0x30a231", [&] { r.part->immobilize(r.word("car_01")); }},
+             {"Vehicle::mobilize 0x30a3e5", [&] { r.part->mobilize(r.word("car_01")); }}}) {
         r.vehicleHost.log.clear();
         const auto message = rejection(call);
         require(message.find(name) != std::string::npos &&
@@ -540,14 +537,14 @@ void vehicleRows() {
     }
     // openDoor 0x313a7d / openDoorFromInside 0x3139f9 over the vehicle's door animators (+760 / +764).
     r.vehicleHost.log.clear();
-    require(rejection([&] { r.part->openDoor("car_01", true); }).find("+760") != std::string::npos &&
+    require(rejection([&] { r.part->openDoor(r.word("car_01"), true); }).find("+760") != std::string::npos &&
                 !car.isDoorClosed(true),
             "openDoor without a door animator: +1002 = 0, then setDoorAnim's NULL +760 call");
     auto left = doorAnimator(), right = doorAnimator();
     car.bindDoorAnimators(left.get(), right.get());
     r.vehicleHost.log.clear();
-    r.part->openDoor("car_01", true);
-    r.part->openDoorFromInside("car_01", false);
+    r.part->openDoor(r.word("car_01"), true);
+    r.part->openDoorFromInside(r.word("car_01"), false);
     const std::vector<std::string> opened{"toggleInterior 1", "enableSkinning 1", "enableBackfaceCulling 0",
                                           "playSound 122 0 1"};
     auto twice = opened;
@@ -556,15 +553,20 @@ void vehicleRows() {
                 left->timeline()->currentClipIndex() == 0 && right->timeline()->currentClipIndex() == 2,
             "Vehicle::openDoor (car_open_door) / openDoorFromInside (car_exit_car)");
     car.bindDoorAnimators(nullptr, nullptr);
-    // Names: no object, and a non-Vehicle where the original word is a Vehicle*.
-    require(throwsType<std::logic_error>([&] { r.part->vehicleSpeed("nobody"); }), "an unknown name throws");
-    require(throwsType<std::logic_error>([&] { r.part->vehicleStartDriving("driver_07"); }),
+    // Words: one this Player never issued, the empty word (NULL), and a non-Vehicle where the original word
+    // is a Vehicle*.
+    require(rejection([&] { r.part->vehicleSpeed(RetailPlayerObjectWord(9999)); }).find("names no live LevelObject") !=
+                std::string::npos,
+            "an unknown object word throws");
+    require(throwsType<RetailPlayerNullDereference>([&] { r.part->vehicleSpeed({}); }),
+            "the empty word is the original NULL dereference");
+    require(throwsType<std::logic_error>([&] { r.part->vehicleStartDriving(r.word("driver_07")); }),
             "a non-Vehicle Vehicle* word throws");
-    require(throwsType<std::logic_error>([&] { r.part->metatype("nobody"); }), "GetMetatype of an unknown name throws");
+    require(throwsType<std::logic_error>([&] { r.part->metatype(RetailPlayerObjectWord(9999)); }), "GetMetatype of an unknown object word throws");
     // No Player.
     auto &empty = rig();
     empty.vehicle("car_01", true);
-    require(throwsType<std::logic_error>([&] { empty.part->setDriverToPlayer("car_01"); }), "no PlayerTest throws");
+    require(throwsType<std::logic_error>([&] { empty.part->setDriverToPlayer(RetailPlayerObjectWord(9999)); }), "no PlayerTest throws");
     require(throwsType<std::logic_error>([&] { empty.part->syncBodyToPosition(); }), "no PlayerTest throws");
 }
 } // namespace

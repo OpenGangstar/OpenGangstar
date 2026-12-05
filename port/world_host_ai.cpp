@@ -1,4 +1,5 @@
 #include "world_host_ai.h"
+#include "world_host_npc_vehicle.h"
 
 #include "retail_character.h"
 #include "retail_game_object_manager.h"
@@ -220,23 +221,16 @@ RetailAiPoint RetailWorldAiWorld::objectPosition(RetailAiObject object) {
     return requireObject(object, "LevelObject vt+0x30 GetPosition").getPosition();
 }
 
-namespace {
-RetailAiObject playerNamedVehicle(RetailWorldAi &ai, const std::optional<std::string> &name, const char *field) {
-    if (!name)
-        return nullptr;
-    const auto seat = ai.owners().dependencies.playerHost().vehicleObject(*name);
-    if (!seat)
-        throw RetailAiError(std::string(field) + " names the Vehicle '" + *name + "', which does not exist.");
-    return ai.vehicleObject(seat.get());
-}
-} // namespace
-
+// OG-255: the PlayerTest +312 / +368 words hold the LevelObject itself (the Player's object words); the
+// empty word is NULL, a word whose object died throws.
 RetailAiObject RetailWorldAiWorld::playerUnknown312() {
-    return playerNamedVehicle(ai, ai.requirePlayer("PlayerTest +312").scriptState().nearVehicle, "PlayerTest +312");
+    auto &player = ai.requirePlayer("PlayerTest +312");
+    return player.objectWords().object(player.scriptState().nearVehicle, "PlayerTest +312");
 }
 
 RetailAiObject RetailWorldAiWorld::playerUnknown368() {
-    return playerNamedVehicle(ai, ai.requirePlayer("PlayerTest +368").scriptState().moveToTarget, "PlayerTest +368");
+    auto &player = ai.requirePlayer("PlayerTest +368");
+    return player.objectWords().object(player.scriptState().moveToTarget, "PlayerTest +368");
 }
 
 bool RetailWorldAiWorld::playerUnknown372() { return ai.requirePlayer("PlayerTest +372").carState().carState != 0; }
@@ -403,15 +397,15 @@ std::uint32_t RetailWorldAiDetect::objectMovementFlags(RetailAiObject object) {
     auto *character = dynamic_cast<RetailCharacter *>(&requireObject(object, "Character +236"));
     if (!character)
         throw RetailAiError("NPC::_detect reads Character +236 of a LevelObject that is not a Character.");
-    return character->movementState().movementFlags;
+    return retailCharacterMovementFlags(*character);
 }
 
 RetailAiObject RetailWorldAiDetect::objectVehicle(RetailAiObject object) {
     auto *character = dynamic_cast<RetailCharacter *>(&requireObject(object, "Character::getVehicle"));
     if (!character)
         throw RetailAiError("NPC::_detect calls vt+0xbc getVehicle of a LevelObject that is not a Character.");
-    const auto seat = character->getVehicle(); // vt+0xbc (Character::getVehicle 0x2f1459 / PlayerTest 0x301231)
-    return ai.vehicleObject(seat.get());
+    // vt+0xbc (Character::getVehicle 0x2f1459 / PlayerTest 0x301231): the K20 Vehicle behind the seat.
+    return retailCharacterVehicleObject(*character, ai.owners().dependencies.seats);
 }
 
 RetailAiPoint RetailWorldAiDetect::objectPosition(RetailAiObject object) {

@@ -66,6 +66,14 @@ void retailVehicleCollisionMargin(std::array<RetailActorHeadingPoint, 4> &corner
 bool retailVehicleNearestDoorIsLeft(const RetailActorHeadingPoint &left, const RetailActorHeadingPoint &right,
                                     const RetailActorHeadingPoint &point);
 
+// OG-280 (OG-207 review): the one Character read the K19 RetailNpcCombatHost (objectVehicle /
+// objectMovementFlags) and the K21 RetailAiDetectHost (NPC::_detect) share, over the K20 seat owner:
+//   vt+0xbc getVehicle (Character::getVehicle 0x2f1459 / PlayerTest::getVehicle 0x301231): Character +188 as
+//       the Vehicle LevelObject behind the seat (RetailSpawnSeatVehicles::vehicle); a NULL seat answers NULL
+//   Character +236 movementFlags
+RetailLevelObject *retailCharacterVehicleObject(RetailCharacter &, RetailSpawnSeatVehicles &);
+std::uint32_t retailCharacterMovementFlags(RetailCharacter &);
+
 // ---------------------------------------------------------------- the seat view
 class RetailWorldNpcVehicle final : public RetailNpcVehicle, public RetailCombatSeatVehicle {
   public:

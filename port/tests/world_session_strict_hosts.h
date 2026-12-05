@@ -99,8 +99,8 @@ struct StrictVehicleHost : RetailVehicleHost {
     bool blockingCommandsSkipped() override { retailWorldSessionReach("K10", "RetailVehicleHost::blockingCommandsSkipped"); }
     void drawExplosion(const RetailVehiclePoint &position, const RetailVehiclePoint &size) override { retailWorldSessionReach("K10", "RetailVehicleHost::drawExplosion"); }
     void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float radius, std::int32_t) override { retailWorldSessionReach("K10", "RetailVehicleHost::applyExplosionDamage"); }
-    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override { retailWorldSessionReach("K09", "RetailVehicleHost::characterLastHitVehicles"); }
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override { retailWorldSessionReach("K09", "RetailVehicleHost::playerLastHitVehicle"); }
+    std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() override { retailWorldSessionReach("K09", "RetailVehicleHost::characterLastHitVehicles"); }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override { retailWorldSessionReach("K09", "RetailVehicleHost::playerLastHitVehicle"); }
     const RetailVehicle *playerMoveTarget() override { retailWorldSessionReach("K09", "RetailVehicleHost::playerMoveTarget"); }
     void playerLeaveDestroyedVehicle() override { retailWorldSessionReach("K09", "RetailVehicleHost::playerLeaveDestroyedVehicle"); }
     void playerStopMovingTo() override { retailWorldSessionReach("K09", "RetailVehicleHost::playerStopMovingTo"); }
@@ -250,7 +250,7 @@ struct StrictExplosionHost : RetailExplosionHost {
     std::uint32_t objectFlags240(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectFlags240"); }
     std::int32_t objectHealth(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectHealth"); }
     std::uint32_t objectFlags4(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectFlags4"); }
-    void storeObjectFlags4(RetailEffectObject, std::uint32_t) override { retailWorldSessionReach("unlisted", "RetailExplosionHost::storeObjectFlags4"); }
+    void storeObjectFlags4(RetailEffectObject, std::uint32_t) override { retailWorldSessionReach("K15", "RetailExplosionHost::storeObjectFlags4"); }
     void *objectSceneNode(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectSceneNode"); }
     void *objectShadowNode(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectShadowNode"); }
     bool objectIsPlayer(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectIsPlayer"); }
@@ -283,66 +283,66 @@ struct StrictSpawnPointHost : RetailSpawnPointHost {
 };
 
 struct StrictPlayerObjectHost : RetailPlayerObjectHost {
-    RetailPlayerVehicleFields vehicleFields(const std::string& vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::vehicleFields"); }
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::vehicleFields"); }
     bool isInCinematic() override { retailWorldSessionReach("K07", "RetailPlayerHost::isInCinematic"); }
     bool areBlockingCommandsSkipped() override { retailWorldSessionReach("K07", "RetailPlayerHost::areBlockingCommandsSkipped"); }
-    void playerDrives(const std::optional<std::string>& vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::playerDrives"); }
+    void playerDrives(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::playerDrives"); }
     void lockControls() override { retailWorldSessionReach("K07", "RetailPlayerHost::lockControls"); }
     void unlockControls() override { retailWorldSessionReach("K07", "RetailPlayerHost::unlockControls"); }
     void enterCar(bool changeCamera) override { retailWorldSessionReach("K07", "RetailPlayerHost::enterCar"); }
     void exitCar(bool restoreCamera) override { retailWorldSessionReach("K07", "RetailPlayerHost::exitCar"); }
     void switchHudWeapon() override { retailWorldSessionReach("K11", "RetailPlayerHost::switchHudWeapon"); }
     void cameraFollowPlayer() override { retailWorldSessionReach("K07", "RetailPlayerHost::cameraFollowPlayer"); }
-    void cameraGoBehind(const std::optional<std::string>& vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::cameraGoBehind"); }
+    void cameraGoBehind(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::cameraGoBehind"); }
     void cameraGoToSide(bool left) override { retailWorldSessionReach("K07", "RetailPlayerHost::cameraGoToSide"); }
     void setTouchScreenInputs(bool enabled) override { retailWorldSessionReach("K07", "RetailPlayerHost::setTouchScreenInputs"); }
     void raisePlayerEvent(int32_t id) override { retailWorldSessionReach("K07", "RetailPlayerHost::raisePlayerEvent"); }
     void playSound(int32_t sound, bool loop) override { retailWorldSessionReach("K12", "RetailPlayerHost::playSound"); }
     void stopSound(int32_t sound) override { retailWorldSessionReach("K12", "RetailPlayerHost::stopSound"); }
-    void setDoorVehicle(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::setDoorVehicle"); }
+    void setDoorVehicle(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::setDoorVehicle"); }
     bool switchCombatAnimation() override { retailWorldSessionReach("K07", "RetailPlayerHost::switchCombatAnimation"); }
     bool isCurrentAnimation(int32_t id) override { retailWorldSessionReach("K07", "RetailPlayerHost::isCurrentAnimation"); }
     int32_t specificAnimation(int32_t id) override { retailWorldSessionReach("K07", "RetailPlayerHost::specificAnimation"); }
-    void setAnimation(const std::optional<std::string>& actor, int32_t id, float speed, bool loop, bool force, bool mirror) override { retailWorldSessionReach("K07", "RetailPlayerHost::setAnimation"); }
+    void setAnimation(RetailPlayerObjectWord actor, int32_t id, float speed, bool loop, bool force, bool mirror) override { retailWorldSessionReach("K07", "RetailPlayerHost::setAnimation"); }
     void setAnim(int32_t id, bool loop, bool force, bool mirror, float speed) override { retailWorldSessionReach("K07", "RetailPlayerHost::setAnim"); }
     void removeCollisions() override { retailWorldSessionReach("K07", "RetailPlayerHost::removeCollisions"); }
     void resetCollisions() override { retailWorldSessionReach("K07", "RetailPlayerHost::resetCollisions"); }
     void positionInVehicle(bool left) override { retailWorldSessionReach("K07", "RetailPlayerHost::positionInVehicle"); }
-    void moveToDoor(const std::string& vehicle, RetailPlayerDoor door) override { retailWorldSessionReach("K06", "RetailPlayerHost::moveToDoor"); }
+    void moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override { retailWorldSessionReach("K06", "RetailPlayerHost::moveToDoor"); }
     void syncBodyToPosition() override { retailWorldSessionReach("K06", "RetailPlayerHost::syncBodyToPosition"); }
-    void faceAwayFromVehicleRight(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::faceAwayFromVehicleRight"); }
+    void faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::faceAwayFromVehicleRight"); }
     void alignRotationToSceneUp() override { retailWorldSessionReach("K06", "RetailPlayerHost::alignRotationToSceneUp"); }
-    void rotateSceneToVehicle(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::rotateSceneToVehicle"); }
-    void copyVehiclePhysicInfo(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::copyVehiclePhysicInfo"); }
+    void rotateSceneToVehicle(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::rotateSceneToVehicle"); }
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::copyVehiclePhysicInfo"); }
     void setTarget(bool changeCamera) override { retailWorldSessionReach("K07", "RetailPlayerHost::setTarget"); }
     int32_t ambientSound() override { retailWorldSessionReach("K07", "RetailPlayerHost::ambientSound"); }
     void showWeapon(bool visible) override { retailWorldSessionReach("K07", "RetailPlayerHost::showWeapon"); }
     bool weaponUsableFromVehicle() override { retailWorldSessionReach("K07", "RetailPlayerHost::weaponUsableFromVehicle"); }
     void hideMesh() override { retailWorldSessionReach("K07", "RetailPlayerHost::hideMesh"); }
     void showMesh() override { retailWorldSessionReach("K07", "RetailPlayerHost::showMesh"); }
-    void justStoleCar(const std::optional<std::string>& vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::justStoleCar"); }
-    void setVehicle(const std::optional<std::string>& vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::setVehicle"); }
+    void justStoleCar(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::justStoleCar"); }
+    void setVehicle(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::setVehicle"); }
     uint32_t lrand48() override { retailWorldSessionReach("K07", "RetailPlayerHost::lrand48"); }
-    int32_t metatype(const std::string& object) override { retailWorldSessionReach("K06", "RetailPlayerHost::metatype"); }
-    void immobilize(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::immobilize"); }
-    void mobilize(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::mobilize"); }
-    void openDoor(const std::string& vehicle, bool left) override { retailWorldSessionReach("K06", "RetailPlayerHost::openDoor"); }
-    void openDoorFromInside(const std::string& vehicle, bool left) override { retailWorldSessionReach("K06", "RetailPlayerHost::openDoorFromInside"); }
-    void closeDoor(const std::string& vehicle, bool left) override { retailWorldSessionReach("K06", "RetailPlayerHost::closeDoor"); }
-    RetailPlayerDoor nearestDoor(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::nearestDoor"); }
-    void setDriverToPlayer(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::setDriverToPlayer"); }
-    void vehicleStartDriving(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::vehicleStartDriving"); }
-    void vehicleStopDriving(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::vehicleStopDriving"); }
-    float vehicleSpeed(const std::string& vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::vehicleSpeed"); }
-    void vehicleStop(const std::string& vehicle) override { retailWorldSessionReach("K05", "RetailPlayerHost::vehicleStop"); }
-    void clearDoorVehicle() override { retailWorldSessionReach("unlisted", "RetailPlayerHost::clearDoorVehicle"); }
-    void storeFacingFromFront() override { retailWorldSessionReach("unlisted", "RetailPlayerHost::storeFacingFromFront"); }
-    void setCameraOffset(const std::array<float, 3>& offset) override { retailWorldSessionReach("unlisted", "RetailPlayerHost::setCameraOffset"); }
-    void hudWalking() override { retailWorldSessionReach("unlisted", "RetailPlayerHost::hudWalking"); }
-    void setSceneRotation(const std::array<float, 4>& rotation) override { retailWorldSessionReach("unlisted", "RetailPlayerHost::setSceneRotation"); }
-    void setPosition(const std::array<float, 3>& position) override { retailWorldSessionReach("unlisted", "RetailPlayerHost::setPosition"); }
-    std::array<float, 3> position() override { retailWorldSessionReach("unlisted", "RetailPlayerHost::position"); }
-    void initPhysicAttributes(uint16_t material, uint16_t triangle, const std::array<float, 3>& position) override { retailWorldSessionReach("unlisted", "RetailPlayerHost::initPhysicAttributes"); }
+    int32_t metatype(RetailPlayerObjectWord object) override { retailWorldSessionReach("K06", "RetailPlayerHost::metatype"); }
+    void immobilize(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::immobilize"); }
+    void mobilize(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::mobilize"); }
+    void openDoor(RetailPlayerObjectWord vehicle, bool left) override { retailWorldSessionReach("K06", "RetailPlayerHost::openDoor"); }
+    void openDoorFromInside(RetailPlayerObjectWord vehicle, bool left) override { retailWorldSessionReach("K06", "RetailPlayerHost::openDoorFromInside"); }
+    void closeDoor(RetailPlayerObjectWord vehicle, bool left) override { retailWorldSessionReach("K06", "RetailPlayerHost::closeDoor"); }
+    RetailPlayerDoor nearestDoor(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::nearestDoor"); }
+    void setDriverToPlayer(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::setDriverToPlayer"); }
+    void vehicleStartDriving(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::vehicleStartDriving"); }
+    void vehicleStopDriving(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::vehicleStopDriving"); }
+    float vehicleSpeed(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::vehicleSpeed"); }
+    void vehicleStop(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K06", "RetailPlayerHost::vehicleStop"); }
+    void clearDoorVehicle() override { retailWorldSessionReach("K06", "RetailPlayerHost::clearDoorVehicle"); }
+    void storeFacingFromFront() override { retailWorldSessionReach("K06", "RetailPlayerHost::storeFacingFromFront"); }
+    void setCameraOffset(const std::array<float, 3>& offset) override { retailWorldSessionReach("K07", "RetailPlayerHost::setCameraOffset"); }
+    void hudWalking() override { retailWorldSessionReach("K11", "RetailPlayerHost::hudWalking"); }
+    void setSceneRotation(const std::array<float, 4>& rotation) override { retailWorldSessionReach("K06", "RetailPlayerHost::setSceneRotation"); }
+    void setPosition(const std::array<float, 3>& position) override { retailWorldSessionReach("K07", "RetailPlayerHost::setPosition"); }
+    std::array<float, 3> position() override { retailWorldSessionReach("K06", "RetailPlayerHost::position"); }
+    void initPhysicAttributes(uint16_t material, uint16_t triangle, const std::array<float, 3>& position) override { retailWorldSessionReach("K06", "RetailPlayerHost::initPhysicAttributes"); }
     std::int32_t realTime() override { retailWorldSessionReach("K04", "RetailPlayerObjectHost::realTime"); }
     void processWantedLevel() override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::processWantedLevel"); }
     void controlsUpdate() override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::controlsUpdate"); }
@@ -352,20 +352,20 @@ struct StrictPlayerObjectHost : RetailPlayerObjectHost {
     RetailActorHeadingPoint cameraPosition() override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::cameraPosition"); }
     bool updateAnimation(float elapsed) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::updateAnimation"); }
     RetailActorHeadingPoint rootBonePosition() override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::rootBonePosition"); }
-    void raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::raiseNpcVehicleEvent"); }
-    bool vehicleIsDead(const std::string &vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleIsDead"); }
-    bool moveTo(const std::string &vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::moveTo"); }
+    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::raiseNpcVehicleEvent"); }
+    bool vehicleIsDead(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleIsDead"); }
+    bool moveTo(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::moveTo"); }
     void onObjectKilled(RetailLevelObject *target) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::onObjectKilled"); }
     RetailPlayerTargetHost &targetWorld() override { retailWorldSessionReach("K04", "RetailPlayerObjectHost::targetWorld"); }
     bool orientTowards(const RetailActorHeadingPoint &direction) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::orientTowards"); }
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleObject"); }
-    std::optional<std::string> vehicleName(const RetailCharacterVehicle *) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleName"); }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleObject"); }
+    RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleWord"); }
     void ready(float speed) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::ready"); }
     void exitSniping(bool changeCamera) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::exitSniping"); }
-    void vehicleApplyDamage(const std::string &vehicle, std::int32_t amount, RetailLevelObject *source, bool bypassArmor) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleApplyDamage"); }
+    void vehicleApplyDamage(RetailPlayerObjectWord vehicle, std::int32_t amount, RetailLevelObject *source, bool bypassArmor) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::vehicleApplyDamage"); }
     void recordDamage(std::int32_t amount) override { retailWorldSessionReach("K13", "RetailPlayerObjectHost::recordDamage"); }
-    void retypeUsedVehicle(const std::string &vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::retypeUsedVehicle"); }
-    void releaseRentedVehicle(const std::string &previous) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::releaseRentedVehicle"); }
+    void retypeUsedVehicle(RetailPlayerObjectWord vehicle) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::retypeUsedVehicle"); }
+    void releaseRentedVehicle(RetailPlayerObjectWord previous) override { retailWorldSessionReach("K05", "RetailPlayerObjectHost::releaseRentedVehicle"); }
     std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &) override { retailWorldSessionReach("K04", "RetailPlayerObjectHost::createPhysicAttributes"); }
     void freezeRunningScripts(std::int32_t context) override { retailWorldSessionReach("K04", "RetailPlayerObjectHost::freezeRunningScripts"); }
     void unlockFrozenScripts() override { retailWorldSessionReach("K04", "RetailPlayerObjectHost::unlockFrozenScripts"); }

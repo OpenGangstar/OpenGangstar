@@ -315,7 +315,7 @@ void RetailWorldVehiclePhysics::playerLeaveDestroyedVehicle() {
     player.stopDriving(7, true);                  // 0x311696 PlayerTest::stopDriving 0x304701
     player.setVehicle(nullptr);                   // vt+0x10 PlayerTest::setVehicle(0)
     player.scriptState().nearVehicle.reset();     // +312 = 0
-    player.setLastUsedVehicle(std::nullopt);      // 0x301ebd
+    player.setLastUsedVehicle({});               // 0x301ebd
 }
 
 void RetailWorldVehiclePhysics::playerStopMovingTo() {
@@ -370,8 +370,10 @@ void RetailWorldVehiclePhysics::finishLoadScene(RetailVehicle &vehicle, RetailAc
 void RetailWorldVehiclePhysics::removeShadow(RetailVehicle &vehicle) { vehicle.removeUnpooledShadow(); }
 
 // ---- OG-274: Vehicle::notifyHitNPCofDespawn 0x30a311's Character +196 words (the K23 owner).
-std::vector<RetailPhysicsOwnerState **> RetailWorldVehiclePhysics::characterLastHitVehicles() {
+std::vector<RetailCharacterLastHitVehicle *> RetailWorldVehiclePhysics::characterLastHitVehicles() {
     return o.lastHit.npcLastHitVehicles();
 }
 
-RetailPhysicsOwnerState *&RetailWorldVehiclePhysics::playerLastHitVehicle() { return o.lastHit.playerLastHitVehicle(); }
+RetailCharacterLastHitVehicle &RetailWorldVehiclePhysics::playerLastHitVehicle() {
+    return o.lastHit.playerLastHitVehicle();
+}

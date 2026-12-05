@@ -85,6 +85,21 @@ struct OriginalStayRun {
 };
 #include "world_host_spy_gauge_original.inc"
 
+// OG-141: Radio::show 0x32a661 (the driving show's bit 24 shows CHudManager +0x6c) reads the SoundManager +0x38 /
+// +0x34 words through the RetailHud's bound RetailHudInput; this session touches nothing else of it.
+struct SoundOnlyInput final : RetailHudInput {
+    [[noreturn]] static void unreached(const char* call) { throw std::logic_error(std::string(call) + " is not scripted"); }
+    int32_t touchInitiatedIn(const std::array<float, 4>&) override { unreached("getTouchIDInitiatedInRegion"); }
+    int32_t touchIn(const std::array<float, 4>&) override { unreached("getTouchIDInRegion"); }
+    int32_t swipeDirection(int32_t) override { unreached("getSwipeDirection"); }
+    void clearTouchPoint(int32_t) override { unreached("clearTouchPoint"); }
+    void raiseVirtualButton(int32_t, int32_t) override { unreached("EventManager::raise"); }
+    uint32_t soundFlags() override { return 0; }
+    int32_t radioStation() override { return 0; }
+    void lastRadioStation() override { unreached("lastRadioStation"); }
+    void nextRadioStation() override { unreached("nextRadioStation"); }
+};
+
 int checks = 0;
 
 void require(bool condition, const std::string& message)
@@ -523,6 +538,8 @@ void driveWellUnbound()
 void session(const RetailSprite& sprite)
 {
     RetailHud hud(sprite);
+    SoundOnlyInput input;
+    hud.bindInput(&input);
     expectCtor("session", hud.spyGauge, originalSpySessionCtor);
     require(&hud.spyGaugeComponent() == &hud.spyGauge && hud.componentVisible(hudSpyGauge) == false,
             "CHudManager +152 is RetailHud::spyGauge");

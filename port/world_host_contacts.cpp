@@ -305,16 +305,6 @@ void RetailWorldContactHost::setCurrentJumpShape(RetailPhysicsOwnerState &owner,
 }
 
 // ---------------------------------------------------------------- OG-274: Character +196 / PlayerTest +372
-RetailPhysicsOwnerState *retailNpcLastHitVehicleIdentity(RetailNpc &npc) {
-    const auto view = npc.lastHitVehicle(); // Character +196
-    if (!view)
-        return nullptr;
-    auto *vehicle = dynamic_cast<RetailVehicle *>(&view->levelObject());
-    if (!vehicle)
-        throw std::logic_error("NPC Character +196 names a RetailNpcVehicle whose LevelObject is not a Vehicle.");
-    return &vehicle->ownerIdentity();
-}
-
 RetailWorldContactCharacters::RetailWorldContactCharacters(const RetailWorldContactCharacterOwners &owners)
     : o(owners) {
     if (!o.manager || !o.player)
@@ -328,12 +318,12 @@ RetailContactCharacterState &RetailWorldContactCharacters::character(RetailChara
         character, [] { return std::make_unique<RetailContactCharacterState>(RetailContactCharacterState{nullptr, 0}); },
         "ContactListener Character");
     if (auto *npc = dynamic_cast<RetailNpc *>(&character)) {
-        record.lastHitVehicle = retailNpcLastHitVehicleIdentity(*npc);
+        record.lastHitVehicle = npc->lastHitVehicleIdentity(); // Character +196, the K20 view's Vehicle
         return record; // playerWord372: never read for s_type 5 (Add 0x320764)
     }
     auto *player = o.player();
     if (player && player == &character) {
-        record.lastHitVehicle = player->lastHitVehicleWord();                          // GetPlayer() +0xc8
+        record.lastHitVehicle = player->lastHitVehicleIdentity();                      // GetPlayer() +0xc8
         record.playerWord372 = static_cast<std::uint32_t>(player->carState().carState); // +0x174 (0x32076e)
         return record;
     }
@@ -356,15 +346,12 @@ void RetailWorldContactCharacters::storeLastHitVehicle(RetailCharacter &characte
                            "NPC nor PlayerTest::GetPlayer 0x300dc9.");
 }
 
-std::vector<RetailPhysicsOwnerState **> RetailWorldContactCharacters::npcLastHitVehicles() {
-    if (walkOpen)
-        throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: a GetFirst(0) walk opened before the "
-                               "previous one's GetPlayer() +0xc8 read (0x30a354) closed it.");
+std::vector<RetailCharacterLastHitVehicle *> RetailWorldContactCharacters::npcLastHitVehicles() {
     auto *manager = o.manager();
     if (!manager)
         throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: GameObjectManager::s_gom is NULL (0x30a320 "
                                "dereferences it).");
-    walked.clear();
+    std::vector<RetailCharacterLastHitVehicle *> npcs;
     for (auto *entity = manager->first(0); entity; entity = entity->next()) { // GetFirst(0) 0x314ff5, +12 next
         auto *object = dynamic_cast<RetailLevelObject *>(entity);
         if (!object)
@@ -375,33 +362,15 @@ std::vector<RetailPhysicsOwnerState **> RetailWorldContactCharacters::npcLastHit
         if (!npc)
             throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: an s_type 5 LevelObject that is not an "
                                    "NPC (its Character +196 has no native owner).");
-        auto *identity = retailNpcLastHitVehicleIdentity(*npc);
-        walked.push_back({npc, identity, identity});
+        npcs.push_back(npc); // its +196 (+0xc4): the K20 view (RetailNpc::lastHitVehicleIdentity)
     }
-    walkOpen = true;
-    std::vector<RetailPhysicsOwnerState **> words;
-    words.reserve(walked.size());
-    for (auto &entry : walked)
-        words.push_back(&entry.word);
-    return words;
+    return npcs;
 }
 
-RetailPhysicsOwnerState *&RetailWorldContactCharacters::playerLastHitVehicle() {
-    if (walkOpen) {
-        walkOpen = false;
-        for (const auto &entry : walked) {
-            if (entry.word == entry.before)
-                continue;
-            if (entry.word) // 0x30a34a..0x30a34c stores only 0
-                throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: an NPC Character +196 word was "
-                                       "changed to a non-NULL value (the walk only clears it).");
-            entry.npc->setLastHitVehicle(nullptr);
-        }
-        walked.clear();
-    }
+RetailCharacterLastHitVehicle &RetailWorldContactCharacters::playerLastHitVehicle() {
     auto *player = o.player(); // PlayerTest::GetPlayer 0x300dc9 (0x30a354)
     if (!player)
         throw std::logic_error("Vehicle::notifyHitNPCofDespawn 0x30a311: PlayerTest::GetPlayer 0x300dc9 is NULL "
                                "(0x30a35a reads its +0xc8).");
-    return player->lastHitVehicleWord();
+    return *player;
 }

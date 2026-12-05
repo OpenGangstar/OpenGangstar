@@ -126,17 +126,15 @@ RetailPlayerObject &RetailWorldPlayerFrame::player(const char *callee) {
                                                  "GetPlayer is NULL).");
 }
 
-RetailVehicle &RetailWorldPlayerFrame::vehicle(const std::string &name, const char *callee) {
-    auto *lists = o.gom ? o.gom() : nullptr;
-    if (!lists)
-        throw std::logic_error(std::string(callee) + ": the Player's Vehicle \"" + name +
-                               "\" before GameObjectManager::Setup (no s_gom to resolve the name).");
-    auto *entity = lists->getGameObjectByName(name, false); // GetGameObjectByName 0x315069, no respawn
-    auto *found = dynamic_cast<RetailVehicle *>(entity);
+// OG-255: the Vehicle* a Player object word holds (RetailPlayerObjectWords::require on the Player: the
+// empty word is the original NULL dereference; a word of a dead object throws). An object that is not a
+// RetailVehicle throws (the original word is a Vehicle*).
+RetailVehicle &RetailWorldPlayerFrame::vehicle(RetailPlayerObjectWord word, const char *callee) {
+    auto &object = player(callee).objectWords().require(word, callee);
+    auto *found = dynamic_cast<RetailVehicle *>(&object);
     if (!found)
-        throw std::logic_error(std::string(callee) + ": the Player's Vehicle \"" + name +
-                               "\" names no RetailVehicle of the GameObjectManager (the original holds the "
-                               "Vehicle pointer).");
+        throw std::logic_error(std::string(callee) + ": the Player's object word " + std::to_string(word.id()) +
+                               " holds a LevelObject that is not a RetailVehicle (the original word is a Vehicle*).");
     return *found;
 }
 
@@ -188,13 +186,13 @@ RetailActorHeadingPoint RetailWorldPlayerFrame::rootBonePosition() {
 }
 
 // PlayerTest::Update 0x3052f4..0x30532a: EventManager::raise(EvNPCVehicle(19) {+8 id, +12 PlayerTest +312}).
-void RetailWorldPlayerFrame::raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &name) {
-    RetailLevelObject *subject = name ? &vehicle(*name, "EventManager::raise(EvNPCVehicle) 0x35494d") : nullptr;
+void RetailWorldPlayerFrame::raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord word) {
+    RetailLevelObject *subject = word ? &vehicle(word, "EventManager::raise(EvNPCVehicle) 0x35494d") : nullptr;
     o.events().raise(RetailAiEvent(evNpcVehicle, id, subject));
 }
 
-bool RetailWorldPlayerFrame::vehicleIsDead(const std::string &name) {
-    return vehicle(name, "Vehicle::isDead 0x307b71 (vt+0x54)").isDead();
+bool RetailWorldPlayerFrame::vehicleIsDead(RetailPlayerObjectWord word) {
+    return vehicle(word, "Vehicle::isDead 0x307b71 (vt+0x54)").isDead();
 }
 
 // PlayerTest::moveTo(Vehicle const&) 0x302361: GetPosition and the door dummies' (+316 then +320, both
@@ -204,9 +202,9 @@ bool RetailWorldPlayerFrame::vehicleIsDead(const std::string &name) {
 // Character base: its RetailCharacterPhysics body; NULL without one). The body after them (the door
 // choice, the +324 store, getSpecificAnimation / setAnim / orientTowards / initDriving / isFacingTarget /
 // updatePosition) is not ported here.
-bool RetailWorldPlayerFrame::moveTo(const std::string &name) {
+bool RetailWorldPlayerFrame::moveTo(RetailPlayerObjectWord word) {
     auto &p = player("PlayerTest::moveTo 0x302361");
-    auto &v = vehicle(name, "PlayerTest::moveTo 0x302361");
+    auto &v = vehicle(word, "PlayerTest::moveTo 0x302361");
     const auto &doors = v.pooledScene();
     if (!doors.leftDoor)
         nullDereference("PlayerTest::moveTo 0x3023a6: the Vehicle's left door dummy (+316) getAbsolutePosition");
@@ -232,32 +230,27 @@ bool RetailWorldPlayerFrame::orientTowards(const RetailActorHeadingPoint &direct
     return retailPlayerOrientTowards(player("PlayerTest::orientTowards 0x302241"), direction);
 }
 
-void RetailWorldPlayerFrame::vehicleStop(const std::string &name) { vehicle(name, "Vehicle::Stop 0x309ead").stop(); }
+void RetailWorldPlayerFrame::vehicleStop(RetailPlayerObjectWord word) { vehicle(word, "Vehicle::Stop 0x309ead").stop(); }
 
-// The Character +188 field as Character code reads it: the K20 seat view of the named Vehicle.
-std::shared_ptr<RetailCharacterVehicle> RetailWorldPlayerFrame::vehicleObject(const std::string &name) {
-    auto &v = vehicle(name, "PlayerTest::getVehicle 0x301231");
+// The Character +188 field as Character code reads it: the K20 seat view of the Vehicle the word holds.
+std::shared_ptr<RetailCharacterVehicle> RetailWorldPlayerFrame::vehicleObject(RetailPlayerObjectWord word) {
+    auto &v = vehicle(word, "PlayerTest::getVehicle 0x301231");
     if (!o.seat)
         throw std::logic_error("PlayerTest::getVehicle 0x301231: no K20 seat owner for the Vehicle.");
     auto seat = o.seat(v);
     if (!seat)
-        throw std::logic_error("PlayerTest::getVehicle 0x301231: the K20 seat owner gave no seat for \"" + name + "\".");
+        throw std::logic_error("PlayerTest::getVehicle 0x301231: the K20 seat owner gave no seat for object word " +
+                               std::to_string(word.id()) + ".");
     return seat;
 }
 
-// Character::setVehicle(Vehicle*) by identity: the name of the Vehicle behind the seat (K20).
-std::optional<std::string> RetailWorldPlayerFrame::vehicleName(const RetailCharacterVehicle *seat) {
+// Character::setVehicle(Vehicle*) by identity (OG-255): the Player's object word of the Vehicle behind the
+// seat (K20). A spawned Vehicle (SpawnGameObject 0x315a15 deleted its name) is held like a placed one.
+RetailPlayerObjectWord RetailWorldPlayerFrame::vehicleWord(const RetailCharacterVehicle *seat) {
     if (!seat)
-        return std::nullopt;
+        return {};
     auto &v = o.seats.vehicle(const_cast<RetailCharacterVehicle &>(*seat));
-    const char *name = v.name();
-    if (!name)
-        throw std::logic_error("PlayerTest::setVehicle 0x301f01: a Vehicle without a LevelObject name (+28) cannot be "
-                               "held by the Player's name store.");
-    if (&vehicle(name, "PlayerTest::setVehicle 0x301f01") != &v)
-        throw std::logic_error(std::string("PlayerTest::setVehicle 0x301f01: the Vehicle name \"") + name +
-                               "\" resolves to another object (the name store needs a unique name).");
-    return std::string(name);
+    return player("PlayerTest::setVehicle 0x301f01").objectWords().word(v);
 }
 
 // Character::ready 0x2f26ad on PlayerTest +4 (switchAnim combat cases).
@@ -269,22 +262,24 @@ void RetailWorldPlayerFrame::ready(float speed) {
 void RetailWorldPlayerFrame::exitSniping(bool changeCamera) { o.controls().exitSniping(changeCamera); }
 
 // Vehicle vt+0x84 applyDamage(int, LevelObject*, bool) 0x30a2e1: its body reads only the amount.
-void RetailWorldPlayerFrame::vehicleApplyDamage(const std::string &name, std::int32_t amount, RetailLevelObject *,
+void RetailWorldPlayerFrame::vehicleApplyDamage(RetailPlayerObjectWord word, std::int32_t amount, RetailLevelObject *,
                                                 bool) {
-    vehicle(name, "Vehicle::applyDamage 0x30a2e1").applyDamage(amount);
+    vehicle(word, "Vehicle::applyDamage 0x30a2e1").applyDamage(amount);
 }
 
 // PlayerTest::setVehicle 0x301f22..0x301f4e (a newly used Vehicle).
-void RetailWorldPlayerFrame::retypeUsedVehicle(const std::string &name) {
-    auto &v = vehicle(name, "PlayerTest::setVehicle 0x301f01");
-    auto *lists = o.gom();
+void RetailWorldPlayerFrame::retypeUsedVehicle(RetailPlayerObjectWord word) {
+    auto &v = vehicle(word, "PlayerTest::setVehicle 0x301f01");
+    auto *lists = o.gom ? o.gom() : nullptr;
+    if (!lists) // GameObjectManager s_gom (0x301f2c `ldr r5, [r4]`) before GameObjectManager::Setup
+        nullDereference("PlayerTest::setVehicle 0x301f38: GameObjectManager::RemoveGameObjectOfType on a NULL s_gom");
     lists->removeGameObjectOfType(v.getSpawnType()); // RemoveGameObjectOfType 0x314f01(vt+0x24)
     lists->addGameObjectOfType(11);                  // AddGameObjectOfType 0x314eed(11)
     v.setSpawnType(11);                              // vt+0x20
 }
 
 // PlayerTest::setLastUsedVehicle 0x301ebd: the previous Vehicle's flags344 bit 0x10000 -> rent(false).
-void RetailWorldPlayerFrame::releaseRentedVehicle(const std::string &previous) {
+void RetailWorldPlayerFrame::releaseRentedVehicle(RetailPlayerObjectWord previous) {
     auto &v = vehicle(previous, "PlayerTest::setLastUsedVehicle 0x301ebd");
     if (!(v.aiFlags() & rentedFlag))
         return;

@@ -333,14 +333,14 @@ class RetailWorldPlayerCombat::Self final : public RetailCharacterCombat {
     }
     void combatThrowOutDriver(bool) override { transition("Character::throwOutDriver 0x2f4cf9"); }
     RetailCombatSeatVehicle &combatVehicle() override {
-        // Character +188: the Player's name store (RetailPlayer::vehicle), dereferenced.
-        const auto &name = player.carState().vehicle;
-        if (!name)
+        // Character +188: the Player's object word (RetailPlayer::vehicle, OG-255), dereferenced.
+        const auto word = player.carState().vehicle;
+        if (!word)
             playerCombatRefuse("Character +188 (the Player's vehicle) is NULL (original NULL dereference).");
-        auto view = o.frame.vehicleObject(*name);
+        auto view = o.frame.vehicleObject(word);
         auto *seat = dynamic_cast<RetailCombatSeatVehicle *>(view.get());
         if (!seat)
-            playerCombatRefuse("the K20 seat of \"" + *name + "\" has no combat seat view.");
+            playerCombatRefuse("the K20 seat of object word " + std::to_string(word.id()) + " has no combat seat view.");
         seatView = std::move(view);
         return *seat;
     }
@@ -423,30 +423,30 @@ void RetailWorldPlayerHost::controlsUpdate() { parts.frame.controlsUpdate(); }
 RetailActorHeadingPoint RetailWorldPlayerHost::cameraPosition() { return parts.frame.cameraPosition(); }
 bool RetailWorldPlayerHost::updateAnimation(float elapsed) { return parts.frame.updateAnimation(elapsed); }
 RetailActorHeadingPoint RetailWorldPlayerHost::rootBonePosition() { return parts.frame.rootBonePosition(); }
-void RetailWorldPlayerHost::raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &vehicle) {
+void RetailWorldPlayerHost::raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) {
     parts.frame.raiseNpcVehicleEvent(id, vehicle);
 }
-bool RetailWorldPlayerHost::vehicleIsDead(const std::string &vehicle) { return parts.frame.vehicleIsDead(vehicle); }
-bool RetailWorldPlayerHost::moveTo(const std::string &vehicle) { return parts.frame.moveTo(vehicle); }
+bool RetailWorldPlayerHost::vehicleIsDead(RetailPlayerObjectWord vehicle) { return parts.frame.vehicleIsDead(vehicle); }
+bool RetailWorldPlayerHost::moveTo(RetailPlayerObjectWord vehicle) { return parts.frame.moveTo(vehicle); }
 void RetailWorldPlayerHost::onObjectKilled(RetailLevelObject *target) { parts.frame.onObjectKilled(target); }
 bool RetailWorldPlayerHost::orientTowards(const RetailActorHeadingPoint &direction) {
     return parts.frame.orientTowards(direction);
 }
-void RetailWorldPlayerHost::vehicleStop(const std::string &vehicle) { parts.frame.vehicleStop(vehicle); }
-std::shared_ptr<RetailCharacterVehicle> RetailWorldPlayerHost::vehicleObject(const std::string &vehicle) {
+void RetailWorldPlayerHost::vehicleStop(RetailPlayerObjectWord vehicle) { parts.frame.vehicleStop(vehicle); }
+std::shared_ptr<RetailCharacterVehicle> RetailWorldPlayerHost::vehicleObject(RetailPlayerObjectWord vehicle) {
     return parts.frame.vehicleObject(vehicle);
 }
-std::optional<std::string> RetailWorldPlayerHost::vehicleName(const RetailCharacterVehicle *vehicle) {
-    return parts.frame.vehicleName(vehicle);
+RetailPlayerObjectWord RetailWorldPlayerHost::vehicleWord(const RetailCharacterVehicle *vehicle) {
+    return parts.frame.vehicleWord(vehicle);
 }
 void RetailWorldPlayerHost::ready(float speed) { parts.frame.ready(speed); }
 void RetailWorldPlayerHost::exitSniping(bool changeCamera) { parts.frame.exitSniping(changeCamera); }
-void RetailWorldPlayerHost::vehicleApplyDamage(const std::string &vehicle, std::int32_t amount,
+void RetailWorldPlayerHost::vehicleApplyDamage(RetailPlayerObjectWord vehicle, std::int32_t amount,
                                                RetailLevelObject *source, bool bypassArmor) {
     parts.frame.vehicleApplyDamage(vehicle, amount, source, bypassArmor);
 }
-void RetailWorldPlayerHost::retypeUsedVehicle(const std::string &vehicle) { parts.frame.retypeUsedVehicle(vehicle); }
-void RetailWorldPlayerHost::releaseRentedVehicle(const std::string &previous) {
+void RetailWorldPlayerHost::retypeUsedVehicle(RetailPlayerObjectWord vehicle) { parts.frame.retypeUsedVehicle(vehicle); }
+void RetailWorldPlayerHost::releaseRentedVehicle(RetailPlayerObjectWord previous) {
     parts.frame.releaseRentedVehicle(previous);
 }
 void RetailWorldPlayerHost::sampleAndSave() { parts.frame.sampleAndSave(); }
@@ -461,58 +461,58 @@ void RetailWorldPlayerHost::hudWalking() { parts.hud.walking(); }
 void RetailWorldPlayerHost::playSound(std::int32_t sound, bool loop) { parts.sound.playSound(sound, loop); }
 void RetailWorldPlayerHost::stopSound(std::int32_t sound) { parts.sound.stopSound(sound); }
 // ---- K06
-void RetailWorldPlayerHost::setDoorVehicle(const std::string &vehicle) { parts.vehicle.setDoorVehicle(vehicle); }
+void RetailWorldPlayerHost::setDoorVehicle(RetailPlayerObjectWord vehicle) { parts.vehicle.setDoorVehicle(vehicle); }
 void RetailWorldPlayerHost::clearDoorVehicle() { parts.vehicle.clearDoorVehicle(); }
-void RetailWorldPlayerHost::moveToDoor(const std::string &vehicle, RetailPlayerDoor door) {
+void RetailWorldPlayerHost::moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) {
     parts.vehicle.moveToDoor(vehicle, door);
 }
 void RetailWorldPlayerHost::syncBodyToPosition() { parts.vehicle.syncBodyToPosition(); }
-void RetailWorldPlayerHost::faceAwayFromVehicleRight(const std::string &vehicle) {
+void RetailWorldPlayerHost::faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) {
     parts.vehicle.faceAwayFromVehicleRight(vehicle);
 }
-void RetailWorldPlayerHost::rotateSceneToVehicle(const std::string &vehicle) { parts.vehicle.rotateSceneToVehicle(vehicle); }
-void RetailWorldPlayerHost::copyVehiclePhysicInfo(const std::string &vehicle) {
+void RetailWorldPlayerHost::rotateSceneToVehicle(RetailPlayerObjectWord vehicle) { parts.vehicle.rotateSceneToVehicle(vehicle); }
+void RetailWorldPlayerHost::copyVehiclePhysicInfo(RetailPlayerObjectWord vehicle) {
     parts.vehicle.copyVehiclePhysicInfo(vehicle);
 }
-std::int32_t RetailWorldPlayerHost::metatype(const std::string &object) { return parts.vehicle.metatype(object); }
-void RetailWorldPlayerHost::immobilize(const std::string &vehicle) { parts.vehicle.immobilize(vehicle); }
-void RetailWorldPlayerHost::mobilize(const std::string &vehicle) { parts.vehicle.mobilize(vehicle); }
-void RetailWorldPlayerHost::openDoor(const std::string &vehicle, bool left) { parts.vehicle.openDoor(vehicle, left); }
-void RetailWorldPlayerHost::openDoorFromInside(const std::string &vehicle, bool left) {
+std::int32_t RetailWorldPlayerHost::metatype(RetailPlayerObjectWord object) { return parts.vehicle.metatype(object); }
+void RetailWorldPlayerHost::immobilize(RetailPlayerObjectWord vehicle) { parts.vehicle.immobilize(vehicle); }
+void RetailWorldPlayerHost::mobilize(RetailPlayerObjectWord vehicle) { parts.vehicle.mobilize(vehicle); }
+void RetailWorldPlayerHost::openDoor(RetailPlayerObjectWord vehicle, bool left) { parts.vehicle.openDoor(vehicle, left); }
+void RetailWorldPlayerHost::openDoorFromInside(RetailPlayerObjectWord vehicle, bool left) {
     parts.vehicle.openDoorFromInside(vehicle, left);
 }
-void RetailWorldPlayerHost::closeDoor(const std::string &vehicle, bool left) { parts.vehicle.closeDoor(vehicle, left); }
-RetailPlayerDoor RetailWorldPlayerHost::nearestDoor(const std::string &vehicle) {
+void RetailWorldPlayerHost::closeDoor(RetailPlayerObjectWord vehicle, bool left) { parts.vehicle.closeDoor(vehicle, left); }
+RetailPlayerDoor RetailWorldPlayerHost::nearestDoor(RetailPlayerObjectWord vehicle) {
     return parts.vehicle.nearestDoor(vehicle);
 }
-void RetailWorldPlayerHost::setDriverToPlayer(const std::string &vehicle) { parts.vehicle.setDriverToPlayer(vehicle); }
-void RetailWorldPlayerHost::vehicleStartDriving(const std::string &vehicle) {
+void RetailWorldPlayerHost::setDriverToPlayer(RetailPlayerObjectWord vehicle) { parts.vehicle.setDriverToPlayer(vehicle); }
+void RetailWorldPlayerHost::vehicleStartDriving(RetailPlayerObjectWord vehicle) {
     parts.vehicle.vehicleStartDriving(vehicle);
 }
-void RetailWorldPlayerHost::vehicleStopDriving(const std::string &vehicle) { parts.vehicle.vehicleStopDriving(vehicle); }
-float RetailWorldPlayerHost::vehicleSpeed(const std::string &vehicle) { return parts.vehicle.vehicleSpeed(vehicle); }
+void RetailWorldPlayerHost::vehicleStopDriving(RetailPlayerObjectWord vehicle) { parts.vehicle.vehicleStopDriving(vehicle); }
+float RetailWorldPlayerHost::vehicleSpeed(RetailPlayerObjectWord vehicle) { return parts.vehicle.vehicleSpeed(vehicle); }
 // ---- K07
-RetailPlayerVehicleFields RetailWorldPlayerHost::vehicleFields(const std::string &vehicle) {
+RetailPlayerVehicleFields RetailWorldPlayerHost::vehicleFields(RetailPlayerObjectWord vehicle) {
     return parts.script.vehicleFields(vehicle);
 }
 bool RetailWorldPlayerHost::isInCinematic() { return parts.script.isInCinematic(); }
 bool RetailWorldPlayerHost::areBlockingCommandsSkipped() { return parts.script.areBlockingCommandsSkipped(); }
-void RetailWorldPlayerHost::playerDrives(const std::optional<std::string> &vehicle) { parts.script.playerDrives(vehicle); }
+void RetailWorldPlayerHost::playerDrives(RetailPlayerObjectWord vehicle) { parts.script.playerDrives(vehicle); }
 void RetailWorldPlayerHost::lockControls() { parts.script.lockControls(); }
 void RetailWorldPlayerHost::unlockControls() { parts.script.unlockControls(); }
 void RetailWorldPlayerHost::enterCar(bool changeCamera) { parts.script.enterCar(changeCamera); }
 void RetailWorldPlayerHost::exitCar(bool restoreCamera) { parts.script.exitCar(restoreCamera); }
 void RetailWorldPlayerHost::cameraFollowPlayer() { parts.script.cameraFollowPlayer(); }
-void RetailWorldPlayerHost::cameraGoBehind(const std::optional<std::string> &vehicle) { parts.script.cameraGoBehind(vehicle); }
+void RetailWorldPlayerHost::cameraGoBehind(RetailPlayerObjectWord vehicle) { parts.script.cameraGoBehind(vehicle); }
 void RetailWorldPlayerHost::cameraGoToSide(bool left) { parts.script.cameraGoToSide(left); }
 void RetailWorldPlayerHost::setTouchScreenInputs(bool enabled) { parts.script.setTouchScreenInputs(enabled); }
 void RetailWorldPlayerHost::raisePlayerEvent(std::int32_t id) { parts.script.raisePlayerEvent(id); }
-void RetailWorldPlayerHost::setAnimation(const std::optional<std::string> &actor, std::int32_t id, float speed,
+void RetailWorldPlayerHost::setAnimation(RetailPlayerObjectWord actor, std::int32_t id, float speed,
                                          bool loop, bool force, bool mirror) {
     parts.script.setAnimation(actor, id, speed, loop, force, mirror);
 }
 void RetailWorldPlayerHost::positionInVehicle(bool left) { parts.script.positionInVehicle(left); }
-void RetailWorldPlayerHost::justStoleCar(const std::optional<std::string> &vehicle) { parts.script.justStoleCar(vehicle); }
+void RetailWorldPlayerHost::justStoleCar(RetailPlayerObjectWord vehicle) { parts.script.justStoleCar(vehicle); }
 std::uint32_t RetailWorldPlayerHost::lrand48() { return parts.script.lrand48(); }
 void RetailWorldPlayerHost::initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
                                                  const std::array<float, 3> &position) {
@@ -531,7 +531,7 @@ void RetailWorldPlayerHost::showWeapon(bool) { playerAnswers("showWeapon"); }
 bool RetailWorldPlayerHost::weaponUsableFromVehicle() { playerAnswers("weaponUsableFromVehicle"); }
 void RetailWorldPlayerHost::hideMesh() { playerAnswers("hideMesh"); }
 void RetailWorldPlayerHost::showMesh() { playerAnswers("showMesh"); }
-void RetailWorldPlayerHost::setVehicle(const std::optional<std::string> &) { playerAnswers("setVehicle"); }
+void RetailWorldPlayerHost::setVehicle(RetailPlayerObjectWord) { playerAnswers("setVehicle"); }
 void RetailWorldPlayerHost::storeFacingFromFront() { playerAnswers("storeFacingFromFront"); }
 void RetailWorldPlayerHost::setCameraOffset(const std::array<float, 3> &) { playerAnswers("setCameraOffset"); }
 void RetailWorldPlayerHost::setSceneRotation(const std::array<float, 4> &) { playerAnswers("setSceneRotation"); }

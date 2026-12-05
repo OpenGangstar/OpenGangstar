@@ -56,20 +56,20 @@ class RetailPlayerFramePart {
     virtual RetailActorHeadingPoint cameraPosition() = 0;  // CameraManager::getPosition 0x331ff1
     virtual bool updateAnimation(float elapsed) = 0;       // Character::updateAnimation 0x2f3489
     virtual RetailActorHeadingPoint rootBonePosition() = 0;
-    virtual void raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &vehicle) = 0;
-    virtual bool vehicleIsDead(const std::string &vehicle) = 0;
-    virtual bool moveTo(const std::string &vehicle) = 0;   // PlayerTest::moveTo 0x302361
+    virtual void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) = 0;
+    virtual bool vehicleIsDead(RetailPlayerObjectWord vehicle) = 0;
+    virtual bool moveTo(RetailPlayerObjectWord vehicle) = 0;   // PlayerTest::moveTo 0x302361
     virtual void onObjectKilled(RetailLevelObject *target) = 0; // 0x304c05
     virtual bool orientTowards(const RetailActorHeadingPoint &direction) = 0; // 0x302241
-    virtual void vehicleStop(const std::string &vehicle) = 0;    // Vehicle vt+0x70 Stop
-    virtual std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &vehicle) = 0;
-    virtual std::optional<std::string> vehicleName(const RetailCharacterVehicle *) = 0;
+    virtual void vehicleStop(RetailPlayerObjectWord vehicle) = 0;    // Vehicle vt+0x70 Stop
+    virtual std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord vehicle) = 0;
+    virtual RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *) = 0;
     virtual void ready(float speed) = 0;                         // Character::ready 0x2f26ad
     virtual void exitSniping(bool changeCamera) = 0;             // CControlManager::exitSniping
-    virtual void vehicleApplyDamage(const std::string &vehicle, std::int32_t amount, RetailLevelObject *source,
+    virtual void vehicleApplyDamage(RetailPlayerObjectWord vehicle, std::int32_t amount, RetailLevelObject *source,
                                     bool bypassArmor) = 0;       // Vehicle vt+0x84 applyDamage
-    virtual void retypeUsedVehicle(const std::string &vehicle) = 0;
-    virtual void releaseRentedVehicle(const std::string &previous) = 0;
+    virtual void retypeUsedVehicle(RetailPlayerObjectWord vehicle) = 0;
+    virtual void releaseRentedVehicle(RetailPlayerObjectWord previous) = 0;
     virtual void sampleAndSave() = 0;                            // SaveGame::SampleAndSave
     virtual bool switchCombatAnimation() = 0;                    // Character::switchCombatAnimation 0x2f517d
 };
@@ -78,48 +78,48 @@ class RetailPlayerFramePart {
 class RetailPlayerVehiclePart {
   public:
     virtual ~RetailPlayerVehiclePart() = default;
-    virtual void setDoorVehicle(const std::string &vehicle) = 0; // GS3DStuff::s_vehicle store
+    virtual void setDoorVehicle(RetailPlayerObjectWord vehicle) = 0; // GS3DStuff::s_vehicle store
     virtual void clearDoorVehicle() = 0;                         // GS3DStuff::s_vehicle = 0 (OG-179)
-    virtual void moveToDoor(const std::string &vehicle, RetailPlayerDoor door) = 0;
+    virtual void moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) = 0;
     virtual void syncBodyToPosition() = 0;
-    virtual void faceAwayFromVehicleRight(const std::string &vehicle) = 0;
-    virtual void rotateSceneToVehicle(const std::string &vehicle) = 0;
-    virtual void copyVehiclePhysicInfo(const std::string &vehicle) = 0; // PhysicAttributes::SetPhysicInfo
-    virtual std::int32_t metatype(const std::string &object) = 0;      // LevelObject::GetMetatype 0x316a51
-    virtual void immobilize(const std::string &vehicle) = 0;           // Vehicle::immobilize 0x30a231
-    virtual void mobilize(const std::string &vehicle) = 0;             // Vehicle::mobilize 0x30a3e5
-    virtual void openDoor(const std::string &vehicle, bool left) = 0;           // 0x313a7d
-    virtual void openDoorFromInside(const std::string &vehicle, bool left) = 0; // 0x3139f9
-    virtual void closeDoor(const std::string &vehicle, bool left) = 0;          // 0x30a58d
-    virtual RetailPlayerDoor nearestDoor(const std::string &vehicle) = 0;       // 0x30b22d
-    virtual void setDriverToPlayer(const std::string &vehicle) = 0;
-    virtual void vehicleStartDriving(const std::string &vehicle) = 0;           // 0x311149
-    virtual void vehicleStopDriving(const std::string &vehicle) = 0;
-    virtual float vehicleSpeed(const std::string &vehicle) = 0;                 // Vehicle::GetSpeed
+    virtual void faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) = 0;
+    virtual void rotateSceneToVehicle(RetailPlayerObjectWord vehicle) = 0;
+    virtual void copyVehiclePhysicInfo(RetailPlayerObjectWord vehicle) = 0; // PhysicAttributes::SetPhysicInfo
+    virtual std::int32_t metatype(RetailPlayerObjectWord object) = 0;      // LevelObject::GetMetatype 0x316a51
+    virtual void immobilize(RetailPlayerObjectWord vehicle) = 0;           // Vehicle::immobilize 0x30a231
+    virtual void mobilize(RetailPlayerObjectWord vehicle) = 0;             // Vehicle::mobilize 0x30a3e5
+    virtual void openDoor(RetailPlayerObjectWord vehicle, bool left) = 0;           // 0x313a7d
+    virtual void openDoorFromInside(RetailPlayerObjectWord vehicle, bool left) = 0; // 0x3139f9
+    virtual void closeDoor(RetailPlayerObjectWord vehicle, bool left) = 0;          // 0x30a58d
+    virtual RetailPlayerDoor nearestDoor(RetailPlayerObjectWord vehicle) = 0;       // 0x30b22d
+    virtual void setDriverToPlayer(RetailPlayerObjectWord vehicle) = 0;
+    virtual void vehicleStartDriving(RetailPlayerObjectWord vehicle) = 0;           // 0x311149
+    virtual void vehicleStopDriving(RetailPlayerObjectWord vehicle) = 0;
+    virtual float vehicleSpeed(RetailPlayerObjectWord vehicle) = 0;                 // Vehicle::GetSpeed
 };
 
 // K07: the script / control / camera / event / other-Character callees of RetailPlayerHost.
 class RetailPlayerScriptPart {
   public:
     virtual ~RetailPlayerScriptPart() = default;
-    virtual RetailPlayerVehicleFields vehicleFields(const std::string &vehicle) = 0;
+    virtual RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord vehicle) = 0;
     virtual bool isInCinematic() = 0;                          // ScriptManager::isInCinematic 0x33d04d
     virtual bool areBlockingCommandsSkipped() = 0;
-    virtual void playerDrives(const std::optional<std::string> &vehicle) = 0; // 0x33d141
+    virtual void playerDrives(RetailPlayerObjectWord vehicle) = 0; // 0x33d141
     virtual void lockControls() = 0;                           // CControlManager::lock 0x32d1bd
     virtual void unlockControls() = 0;                         // CControlManager::unlock 0x32d445
     virtual void enterCar(bool changeCamera) = 0;              // CControlManager::enterCar
     virtual void exitCar(bool restoreCamera) = 0;              // CControlManager::exitCar
     virtual void cameraFollowPlayer() = 0;
-    virtual void cameraGoBehind(const std::optional<std::string> &vehicle) = 0; // NULL: retailCameraNull
+    virtual void cameraGoBehind(RetailPlayerObjectWord vehicle) = 0; // NULL: retailCameraNull
     virtual void cameraGoToSide(bool left) = 0;
     virtual void setTouchScreenInputs(bool enabled) = 0;
     virtual void raisePlayerEvent(std::int32_t id) = 0;        // EventManager::raise(EvPlayer(id))
     // Character::setAnimation on another Character (the driver); the Player answers its own.
-    virtual void setAnimation(const std::optional<std::string> &actor, std::int32_t id, float speed, bool loop,
+    virtual void setAnimation(RetailPlayerObjectWord actor, std::int32_t id, float speed, bool loop,
                               bool force, bool mirror) = 0;
     virtual void positionInVehicle(bool left) = 0;             // Character::positionInVehicle
-    virtual void justStoleCar(const std::optional<std::string> &vehicle) = 0; // 0x301759
+    virtual void justStoleCar(RetailPlayerObjectWord vehicle) = 0; // 0x301759
     virtual std::uint32_t lrand48() = 0;
     // PhysicAttributes::Init 0x3200f9 (teleportTo 0x304918..0x304944): RetailHeightController::init (OG-197 / OG-205).
     virtual void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
@@ -444,20 +444,20 @@ class RetailWorldPlayerHost final : public RetailPlayerObjectHost {
     RetailActorHeadingPoint cameraPosition() override;
     bool updateAnimation(float elapsed) override;
     RetailActorHeadingPoint rootBonePosition() override;
-    void raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &vehicle) override;
-    bool vehicleIsDead(const std::string &vehicle) override;
-    bool moveTo(const std::string &vehicle) override;
+    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord vehicle) override;
+    bool vehicleIsDead(RetailPlayerObjectWord vehicle) override;
+    bool moveTo(RetailPlayerObjectWord vehicle) override;
     void onObjectKilled(RetailLevelObject *target) override;
     bool orientTowards(const RetailActorHeadingPoint &direction) override;
-    void vehicleStop(const std::string &vehicle) override;
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &vehicle) override;
-    std::optional<std::string> vehicleName(const RetailCharacterVehicle *) override;
+    void vehicleStop(RetailPlayerObjectWord vehicle) override;
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord vehicle) override;
+    RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *) override;
     void ready(float speed) override;
     void exitSniping(bool changeCamera) override;
-    void vehicleApplyDamage(const std::string &vehicle, std::int32_t amount, RetailLevelObject *source,
+    void vehicleApplyDamage(RetailPlayerObjectWord vehicle, std::int32_t amount, RetailLevelObject *source,
                             bool bypassArmor) override;
-    void retypeUsedVehicle(const std::string &vehicle) override;
-    void releaseRentedVehicle(const std::string &previous) override;
+    void retypeUsedVehicle(RetailPlayerObjectWord vehicle) override;
+    void releaseRentedVehicle(RetailPlayerObjectWord previous) override;
     void sampleAndSave() override;
     bool switchCombatAnimation() override;
     // ---- K11
@@ -470,42 +470,42 @@ class RetailWorldPlayerHost final : public RetailPlayerObjectHost {
     void playSound(std::int32_t sound, bool loop) override;
     void stopSound(std::int32_t sound) override;
     // ---- K06
-    void setDoorVehicle(const std::string &vehicle) override;
+    void setDoorVehicle(RetailPlayerObjectWord vehicle) override;
     void clearDoorVehicle() override;
-    void moveToDoor(const std::string &vehicle, RetailPlayerDoor door) override;
+    void moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) override;
     void syncBodyToPosition() override;
-    void faceAwayFromVehicleRight(const std::string &vehicle) override;
-    void rotateSceneToVehicle(const std::string &vehicle) override;
-    void copyVehiclePhysicInfo(const std::string &vehicle) override;
-    std::int32_t metatype(const std::string &object) override;
-    void immobilize(const std::string &vehicle) override;
-    void mobilize(const std::string &vehicle) override;
-    void openDoor(const std::string &vehicle, bool left) override;
-    void openDoorFromInside(const std::string &vehicle, bool left) override;
-    void closeDoor(const std::string &vehicle, bool left) override;
-    RetailPlayerDoor nearestDoor(const std::string &vehicle) override;
-    void setDriverToPlayer(const std::string &vehicle) override;
-    void vehicleStartDriving(const std::string &vehicle) override;
-    void vehicleStopDriving(const std::string &vehicle) override;
-    float vehicleSpeed(const std::string &vehicle) override;
+    void faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) override;
+    void rotateSceneToVehicle(RetailPlayerObjectWord vehicle) override;
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord vehicle) override;
+    std::int32_t metatype(RetailPlayerObjectWord object) override;
+    void immobilize(RetailPlayerObjectWord vehicle) override;
+    void mobilize(RetailPlayerObjectWord vehicle) override;
+    void openDoor(RetailPlayerObjectWord vehicle, bool left) override;
+    void openDoorFromInside(RetailPlayerObjectWord vehicle, bool left) override;
+    void closeDoor(RetailPlayerObjectWord vehicle, bool left) override;
+    RetailPlayerDoor nearestDoor(RetailPlayerObjectWord vehicle) override;
+    void setDriverToPlayer(RetailPlayerObjectWord vehicle) override;
+    void vehicleStartDriving(RetailPlayerObjectWord vehicle) override;
+    void vehicleStopDriving(RetailPlayerObjectWord vehicle) override;
+    float vehicleSpeed(RetailPlayerObjectWord vehicle) override;
     // ---- K07
-    RetailPlayerVehicleFields vehicleFields(const std::string &vehicle) override;
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord vehicle) override;
     bool isInCinematic() override;
     bool areBlockingCommandsSkipped() override;
-    void playerDrives(const std::optional<std::string> &vehicle) override;
+    void playerDrives(RetailPlayerObjectWord vehicle) override;
     void lockControls() override;
     void unlockControls() override;
     void enterCar(bool changeCamera) override;
     void exitCar(bool restoreCamera) override;
     void cameraFollowPlayer() override;
-    void cameraGoBehind(const std::optional<std::string> &vehicle) override;
+    void cameraGoBehind(RetailPlayerObjectWord vehicle) override;
     void cameraGoToSide(bool left) override;
     void setTouchScreenInputs(bool enabled) override;
     void raisePlayerEvent(std::int32_t id) override;
-    void setAnimation(const std::optional<std::string> &actor, std::int32_t id, float speed, bool loop, bool force,
+    void setAnimation(RetailPlayerObjectWord actor, std::int32_t id, float speed, bool loop, bool force,
                       bool mirror) override;
     void positionInVehicle(bool left) override;
-    void justStoleCar(const std::optional<std::string> &vehicle) override;
+    void justStoleCar(RetailPlayerObjectWord vehicle) override;
     std::uint32_t lrand48() override;
     void initPhysicAttributes(std::uint16_t material, std::uint16_t triangle,
                               const std::array<float, 3> &position) override;
@@ -522,7 +522,7 @@ class RetailWorldPlayerHost final : public RetailPlayerObjectHost {
     bool weaponUsableFromVehicle() override;
     void hideMesh() override;
     void showMesh() override;
-    void setVehicle(const std::optional<std::string> &vehicle) override;
+    void setVehicle(RetailPlayerObjectWord vehicle) override;
     void storeFacingFromFront() override;
     void setCameraOffset(const std::array<float, 3> &offset) override;
     void setSceneRotation(const std::array<float, 4> &rotation) override;

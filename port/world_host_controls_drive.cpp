@@ -19,15 +19,16 @@ namespace {
 
 // ---------------------------------------------------------------- the Vehicle of an identity
 RetailVehicle &RetailWorldControlsDrive::vehicle(RetailControlObject id, const char *callee) {
-    const std::string &name = o.vehicleName(id); // 0 (the original NULL) and unknown identities throw
+    const auto word = o.vehicleWord(id); // 0 (the original NULL) and unknown identities throw
     auto *host = o.playerHost();
     if (!host)
         throw std::logic_error(std::string(callee) +
                                ": the K04 Player host (RetailPlayerObjectHost::vehicleObject) is not bound before "
                                "world-load step 9.");
-    const auto seat = host->vehicleObject(name);
+    const auto seat = host->vehicleObject(word);
     if (!seat)
-        throw std::logic_error(std::string(callee) + ": no Vehicle object is named \"" + name + "\".");
+        throw std::logic_error(std::string(callee) + ": object word " + std::to_string(word.id()) +
+                               " holds no Vehicle object.");
     return o.seats.vehicle(*seat);
 }
 

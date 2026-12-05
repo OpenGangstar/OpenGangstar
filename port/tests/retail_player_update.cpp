@@ -51,29 +51,29 @@ struct PlayerHost final : PlayerFixtureHost {
         log("CHudManager::notNearShop");
         nearShopState = false;
     }
-    void raiseNpcVehicleEvent(std::int32_t id, const std::optional<std::string> &v) override {
+    void raiseNpcVehicleEvent(std::int32_t id, RetailPlayerObjectWord v) override {
         log("EventManager::raise(type=19,id=" + std::to_string(id) + ",vehicle=" + name(v) + ")");
     }
-    bool vehicleIsDead(const std::string &v) override {
-        log("Vehicle::isDead(" + v + ")");
+    bool vehicleIsDead(RetailPlayerObjectWord v) override {
+        log("Vehicle::isDead(" + testName(v) + ")");
         return dead;
     }
-    bool moveTo(const std::string &v) override {
-        log("PlayerTest::moveTo(" + v + ")");
+    bool moveTo(RetailPlayerObjectWord v) override {
+        log("PlayerTest::moveTo(" + testName(v) + ")");
         return frameMoveTo != 0;
     }
     // ---- RetailPlayerHost (the car interaction): not reached by the on-foot families.
-    RetailPlayerVehicleFields vehicleFields(const std::string &) override {
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord) override {
         RetailPlayerVehicleFields v;
         v.immobilized = immobilized;
         v.leftDoorClosed = !leftDoorOpen;
         return v;
     }
     void lockControls() override { log("CControlManager::lock()"); }
-    void justStoleCar(const std::optional<std::string> &v) override { log("PlayerTest::justStoleCar(" + name(v) + ")"); }
-    void immobilize(const std::string &v) override { log("Vehicle::immobilize(" + v + ")"); }
-    float vehicleSpeed(const std::string &v) override {
-        log("Vehicle::GetSpeed(" + v + ")");
+    void justStoleCar(RetailPlayerObjectWord v) override { log("PlayerTest::justStoleCar(" + name(v) + ")"); }
+    void immobilize(RetailPlayerObjectWord v) override { log("Vehicle::immobilize(" + testName(v) + ")"); }
+    float vehicleSpeed(RetailPlayerObjectWord v) override {
+        log("Vehicle::GetSpeed(" + testName(v) + ")");
         return speedValue;
     }
 };
@@ -96,7 +96,7 @@ struct Shop final : RetailPlayerShop {
 std::string state(World &w, TestPlayer &p) {
     std::ostringstream s;
     s << commonState(p);
-    const auto label = [](const std::optional<std::string> &v) { return v ? *v : std::string("null"); };
+    const auto label = [](RetailPlayerObjectWord v) { return testLabel(v); };
     s << " shop=" << (p.closestShop ? "shop" : "null") << " near312=" << label(p.scriptState().nearVehicle)
       << " near368=" << label(p.scriptState().moveToTarget) << " hud=" << int(w.host.nearShopState);
     return s.str();
@@ -116,7 +116,7 @@ Lines replay(const OriginalUpdateCase &oc) {
     player->hitByCar384 = q[pHitByCar] != 0;
     player->carState().unknown377 = q[pInit377] != 0;
     if (q[pNear368])
-        player->scriptState().moveToTarget = "car";
+        player->scriptState().moveToTarget = testWord("car");
     w.host.dead = q[pDead] != 0;
     w.host.speedValue = real(q[pSpeedValue]);
     w.host.nearShopState = q[pNearShop] != 0;

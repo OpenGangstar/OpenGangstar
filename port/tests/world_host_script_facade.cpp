@@ -1093,9 +1093,16 @@ void worldPlayer(WorldRig &w) {
     h.setPlayerPendingVehicle(handle(car));
     h.setPlayerCheckpointObject(handle(target));
     auto &state = rig.player->scriptState();
-    require(state.nearVehicle == std::optional<std::string>("K46") &&
-                state.moveToTarget == std::optional<std::string>("K47"),
-            "+0x138 / +0x170 store the objects (by name)");
+    auto &words = rig.player->objectWords();
+    require(state.nearVehicle && state.moveToTarget && words.object(state.nearVehicle, "test") == &car &&
+                words.object(state.moveToTarget, "test") == &target,
+            "+0x138 / +0x170 store the objects (by identity, OG-255)");
+    // OG-255: an unnamed object (SpawnGameObject 0x315a15 deletes spawned names) is stored like a named one.
+    auto &unnamed = rig.transformation(48);
+    unnamed.releaseName(); // what spawnGameObject leaves (delete[] name)
+    h.setPlayerPendingVehicle(handle(unnamed));
+    require(unnamed.name() == nullptr && words.object(state.nearVehicle, "test") == &unnamed,
+            "+0x138 stores an unnamed object");
     // WaitCheckpoint's tail (0x33b82e / 0x33b836): both NULL.
     h.setPlayerCheckpointObject(0);
     h.setPlayerPendingVehicle(0);

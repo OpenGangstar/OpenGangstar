@@ -33,8 +33,8 @@ RetailSceneQuaternion retailPlayerSceneRotationFromVehicle(const RetailSceneQuat
 }
 
 RetailWorldPlayerVehicle::RetailWorldPlayerVehicle(const RetailWorldPlayerVehicleOwners &owners) : o(owners) {
-    if (!o.player || !o.object)
-        throw std::invalid_argument("RetailWorldPlayerVehicle needs the Player and the LevelObject name lookup.");
+    if (!o.player)
+        throw std::invalid_argument("RetailWorldPlayerVehicle needs the Player (PlayerTest::GetPlayer).");
 }
 
 RetailPlayerObject &RetailWorldPlayerVehicle::requirePlayer(const char *caller) const {
@@ -44,28 +44,26 @@ RetailPlayerObject &RetailWorldPlayerVehicle::requirePlayer(const char *caller) 
     return *player;
 }
 
-RetailLevelObject &RetailWorldPlayerVehicle::requireObject(const std::string &name, const char *caller) const {
-    auto *object = o.object(name);
-    if (!object)
-        throw std::logic_error(std::string(caller) + ": no LevelObject is named \"" + name +
-                               "\" (the car interaction's word names no object)");
-    return *object;
+// OG-255: the LevelObject a car-interaction word holds (the Player's RetailPlayerObjectWords: the empty
+// word is the original NULL dereference; a word whose object died throws).
+RetailLevelObject &RetailWorldPlayerVehicle::requireObject(RetailPlayerObjectWord word, const char *caller) const {
+    return requirePlayer(caller).objectWords().require(word, caller);
 }
 
-RetailVehicle &RetailWorldPlayerVehicle::requireVehicle(const std::string &name, const char *caller) const {
-    auto *vehicle = dynamic_cast<RetailVehicle *>(&requireObject(name, caller));
+RetailVehicle &RetailWorldPlayerVehicle::requireVehicle(RetailPlayerObjectWord word, const char *caller) const {
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&requireObject(word, caller));
     if (!vehicle)
-        throw std::logic_error(std::string(caller) + ": \"" + name +
-                               "\" is not a Vehicle (the original word is a Vehicle*)");
+        throw std::logic_error(std::string(caller) + ": object word " + std::to_string(word.id()) +
+                               " is not a Vehicle (the original word is a Vehicle*)");
     return *vehicle;
 }
 
 // ---- GS3DStuff::s_vehicle
-void RetailWorldPlayerVehicle::setDoorVehicle(const std::string &vehicle) { doorVehicleWord = vehicle; }
+void RetailWorldPlayerVehicle::setDoorVehicle(RetailPlayerObjectWord vehicle) { doorVehicleWord = vehicle; }
 void RetailWorldPlayerVehicle::clearDoorVehicle() { doorVehicleWord.reset(); }
 
 // ---- the Player's position and orientation
-void RetailWorldPlayerVehicle::moveToDoor(const std::string &vehicle, RetailPlayerDoor door) {
+void RetailWorldPlayerVehicle::moveToDoor(RetailPlayerObjectWord vehicle, RetailPlayerDoor door) {
     auto &v = requireVehicle(vehicle, "PlayerTest moveToDoor");
     auto &player = requirePlayer("PlayerTest moveToDoor");
     const auto &pooled = v.pooledScene();
@@ -87,14 +85,14 @@ void RetailWorldPlayerVehicle::syncBodyToPosition() {
     physics->actor().body()->SetXForm(b2Vec2(x, y), 0.0f);
 }
 
-void RetailWorldPlayerVehicle::faceAwayFromVehicleRight(const std::string &vehicle) {
+void RetailWorldPlayerVehicle::faceAwayFromVehicleRight(RetailPlayerObjectWord vehicle) {
     auto &object = requireObject(vehicle, "PlayerTest faceAwayFromVehicleRight");
     auto &player = requirePlayer("PlayerTest faceAwayFromVehicleRight");
     const auto right = object.getRight(); // vt+0x38 LevelObject::GetRight 0x317855
     player.facing = {-right[0], -right[1], -right[2]};
 }
 
-void RetailWorldPlayerVehicle::rotateSceneToVehicle(const std::string &vehicle) {
+void RetailWorldPlayerVehicle::rotateSceneToVehicle(RetailPlayerObjectWord vehicle) {
     auto &object = requireObject(vehicle, "PlayerTest::stopDriving");
     auto &player = requirePlayer("PlayerTest::stopDriving");
     // 0x304776..0x30477c: the Player's sceneNode (+0x14) and its vtable are read before the vehicle's.
@@ -107,7 +105,7 @@ void RetailWorldPlayerVehicle::rotateSceneToVehicle(const std::string &vehicle) 
     scene->root().setRotation(retailPlayerSceneRotationFromVehicle(vehicleScene->root().rotation()));
 }
 
-void RetailWorldPlayerVehicle::copyVehiclePhysicInfo(const std::string &vehicle) {
+void RetailWorldPlayerVehicle::copyVehiclePhysicInfo(RetailPlayerObjectWord vehicle) {
     auto &v = requireVehicle(vehicle, "PlayerTest::stopDriving");
     auto &player = requirePlayer("PlayerTest::stopDriving");
     auto *physics = player.characterPhysics();
@@ -120,34 +118,34 @@ void RetailWorldPlayerVehicle::copyVehiclePhysicInfo(const std::string &vehicle)
     physics->actor().heightController().setPhysicInfo(info, 0);
 }
 
-std::int32_t RetailWorldPlayerVehicle::metatype(const std::string &object) {
+std::int32_t RetailWorldPlayerVehicle::metatype(RetailPlayerObjectWord object) {
     return requireObject(object, "LevelObject::GetMetatype 0x316a51").metatype();
 }
 
 // ---- the Vehicle's own callees
 // OG-252: Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5 / openDoor 0x313a7d / openDoorFromInside
 // 0x3139f9 are RetailVehicle's own public bodies.
-void RetailWorldPlayerVehicle::immobilize(const std::string &vehicle) {
+void RetailWorldPlayerVehicle::immobilize(RetailPlayerObjectWord vehicle) {
     requireVehicle(vehicle, "Vehicle::immobilize 0x30a231").immobilize();
 }
 
-void RetailWorldPlayerVehicle::mobilize(const std::string &vehicle) {
+void RetailWorldPlayerVehicle::mobilize(RetailPlayerObjectWord vehicle) {
     requireVehicle(vehicle, "Vehicle::mobilize 0x30a3e5").mobilize();
 }
 
-void RetailWorldPlayerVehicle::openDoor(const std::string &vehicle, bool left) {
+void RetailWorldPlayerVehicle::openDoor(RetailPlayerObjectWord vehicle, bool left) {
     requireVehicle(vehicle, "Vehicle::openDoor 0x313a7d").openDoor(left);
 }
 
-void RetailWorldPlayerVehicle::openDoorFromInside(const std::string &vehicle, bool left) {
+void RetailWorldPlayerVehicle::openDoorFromInside(RetailPlayerObjectWord vehicle, bool left) {
     requireVehicle(vehicle, "Vehicle::openDoorFromInside 0x3139f9").openDoorFromInside(left);
 }
 
-void RetailWorldPlayerVehicle::closeDoor(const std::string &vehicle, bool left) {
+void RetailWorldPlayerVehicle::closeDoor(RetailPlayerObjectWord vehicle, bool left) {
     o.vehicleHost.closeDoor(requireVehicle(vehicle, "Vehicle::closeDoor 0x30a58d"), left);
 }
 
-RetailPlayerDoor RetailWorldPlayerVehicle::nearestDoor(const std::string &vehicle) {
+RetailPlayerDoor RetailWorldPlayerVehicle::nearestDoor(RetailPlayerObjectWord vehicle) {
     auto &v = requireVehicle(vehicle, "Vehicle::getNearestDoorDummy 0x30b22d");
     auto &player = requirePlayer("Vehicle::getNearestDoorDummy 0x30b22d");
     const auto position = player.getPosition(); // 0x304312..0x304322: the Player's vt+0x30 GetPosition
@@ -164,19 +162,19 @@ RetailPlayerDoor RetailWorldPlayerVehicle::nearestDoor(const std::string &vehicl
                : RetailPlayerDoor::right;
 }
 
-void RetailWorldPlayerVehicle::setDriverToPlayer(const std::string &vehicle) {
+void RetailWorldPlayerVehicle::setDriverToPlayer(RetailPlayerObjectWord vehicle) {
     auto &v = requireVehicle(vehicle, "Vehicle::setDriver 0x308e49");
     retailVehicleSetDriver(v, &requirePlayer("Vehicle::setDriver 0x308e49")); // the Player's Character (+4)
 }
 
-void RetailWorldPlayerVehicle::vehicleStartDriving(const std::string &vehicle) {
+void RetailWorldPlayerVehicle::vehicleStartDriving(RetailPlayerObjectWord vehicle) {
     requireVehicle(vehicle, "Vehicle::startDriving 0x311149").startDriving();
 }
 
-void RetailWorldPlayerVehicle::vehicleStopDriving(const std::string &vehicle) {
+void RetailWorldPlayerVehicle::vehicleStopDriving(RetailPlayerObjectWord vehicle) {
     requireVehicle(vehicle, "Vehicle::stopDriving 0x309189").stopDriving();
 }
 
-float RetailWorldPlayerVehicle::vehicleSpeed(const std::string &vehicle) {
+float RetailWorldPlayerVehicle::vehicleSpeed(RetailPlayerObjectWord vehicle) {
     return requireVehicle(vehicle, "Vehicle::GetSpeed 0x307ba5").getSpeedKmh(); // vt+0x58
 }

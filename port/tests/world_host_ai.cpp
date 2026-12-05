@@ -253,11 +253,6 @@ struct PlayerHost final : StrictPlayerObjectHost,
     std::int32_t mode() override { return 0; }
     void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {}
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    std::vector<std::string> looked;
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &name) override {
-        looked.push_back(name);
-        return nullptr;
-    }
 };
 struct NoWeapons final : RetailWeaponObjects {
     RetailWeaponState *createWeapon(std::int32_t) override { throw std::logic_error("no weapons"); }
@@ -714,10 +709,15 @@ void hosts() {
     require(world.playerVehicle() == nullptr, "playerVehicle: PlayerTest::getVehicle without a vehicle is NULL");
     require(world.playerUnknown312() == nullptr && world.playerUnknown368() == nullptr && !world.playerUnknown372(),
             "PlayerTest +312 / +368 / +372 unset");
-    player.scriptState().nearVehicle = "car_01";
-    require(rejected([&] { world.playerUnknown312(); }) &&
-                rig.playerHost.looked == std::vector<std::string>{"car_01"},
-            "PlayerTest +312 resolves its Vehicle through RetailPlayerObjectHost::vehicleObject (K04)");
+    // OG-255: +312 / +368 hold the Vehicle itself (the Player's object words), a spawned unnamed car included.
+    auto &car = rig.vehicle();
+    require(car.name() == nullptr, "an unnamed (spawned) Vehicle");
+    player.scriptState().nearVehicle = player.objectWords().word(car);
+    player.scriptState().moveToTarget = player.scriptState().nearVehicle;
+    require(world.playerUnknown312() == &car && world.playerUnknown368() == &car,
+            "PlayerTest +312 / +368 are the Vehicle the Player's object word holds");
+    player.scriptState().nearVehicle = RetailPlayerObjectWord(9999);
+    require(rejected([&] { world.playerUnknown312(); }), "a word the Player never issued throws");
     player.carState().carState = 3;
     require(world.playerUnknown372(), "PlayerTest +372 != 0");
 }

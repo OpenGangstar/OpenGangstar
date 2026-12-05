@@ -17,6 +17,7 @@
 // showCash(context == 0), the sky block, Map::setMap(context == 1), retroEffect(context == 1))
 // and the state each K04 body leaves on its native owner.
 #include "world_host_player.h"
+#include "retail_gs3d_orientation.h"
 
 #include "filesystem.h"
 #include "retail_achievements.h"
@@ -110,58 +111,8 @@ struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
         retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
     }
 };
-struct RigVehicleHost final : StrictVehicleHost {
-    RetailWorldSession *session = nullptr;
-    RetailWorldVehicleScene &k08() {
-        if (!session)
-            throw std::logic_error("RetailVehicleHost used before the session is bound");
-        return session->vehicleScene();
-    }
-    // ---- K45 (RetailWorldVehicleAttributes, OG-196)
-    std::unique_ptr<RetailVehiclePhysicAttributes> createPhysicAttributes(RetailVehicle &v, int count, b2Body &body) override {
-        if (!session)
-            throw std::logic_error("RetailVehicleHost used before the session is bound");
-        return session->vehicleAttributes().createPhysicAttributes(v, count, body);
-    }
-    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
-        return k08().constructAnimator(resource);
-    }
-    const void *animatorTimeline(RetailActorSceneAnimator &animator) override { return k08().animatorTimeline(animator); }
-    const void *texture(const std::string &name) override { return k08().texture(name); }
-    void *rootRecord(RetailActorScene &scene) override { return k08().rootRecord(scene); }
-    std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &v, RetailActorScene &scene) override {
-        return k08().sceneOperations(v, scene);
-    }
-    RetailScenePoolFactory &gameFactory() override { return k08().gameFactory(); }
-    CarSoundCallbacks &carSoundCallbacks() override { return k08().carSoundCallbacks(); }
-};
-
-struct RigNpcHost final : StrictNpcHost {
-    RetailWorldSession *session = nullptr;
-    std::vector<std::unique_ptr<RetailWeapon>> weapons;
-    std::unique_ptr<RetailActorAnimationSceneHost> animationScene(RetailNpc &, RetailActorScene &scene) override {
-        return std::make_unique<RetailActorAnimationHost>(builtScene(*session, scene), session->graph(),
-                                                          session->animation());
-    }
-    RetailWeapon *createWeapon(std::int32_t) override {
-        auto &category = session->tables().category[50];
-        if (category == -1)
-            category = 4;
-        session->loader().manager()->lists().addGameObjectOfType(category);
-        CityWeaponMetatype values{};
-        values.name = "Fists";
-        values.weaponType = 0;
-        values.twoHanded = false;
-        weapons.push_back(std::make_unique<RetailWeapon>(values));
-        return weapons.back().get();
-    }
-    std::int32_t weaponCategory(RetailWeapon &) override { return session->tables().category[50]; }
-};
-
-struct RigCharacterHost final : StrictCharacterHost {
-    RetailWorldSession *session = nullptr;
-    bool inCinematic() override { return session->host().inCinematic(); }
-};
+// OG-280: the K08 RetailVehicleHost facade and the K17 RetailNpcHost / RetailCharacterHost are the
+// session's own (VehicleHost, RetailWorldNpcHost).
 
 // OG-249: GSLoading's application screen (RetailLoadingScreen, OG-151's vulkan.cpp paints): m_background
 // over the retail ./splash.bsprite. GSLoading::draw (StateMachine::draw) is not run by this test.
@@ -258,9 +209,6 @@ struct PlayerNotes final : RetailPlayerObserver {
 };
 
 struct Hosts {
-    RigVehicleHost vehicle;
-    RigCharacterHost character;
-    RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
     StrictExplosionHost explosion;
     StrictAiCharacters aiCharacters;           // K17
@@ -270,10 +218,8 @@ struct Hosts {
     SessionAiSound aiSound;                    // K12: the session's RetailWorldSound (OG-199)
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08)
     StrictSpawnSeats spawnSeats;
-    StrictPlayerVehiclePart vehiclePart;
     StrictHudControls hudControls;
     StrictPlayerCombatSource combat;
-    StrictControlHost control;
     // K28 (the session's since OG-239): its other-cluster callee (its K14 callees are the session's, OG-210).
     StrictPlayerRespawn respawn;          // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees.
@@ -336,6 +282,7 @@ struct Application {
          hosts.aiSound}}};
     RetailVideoDriverOptions driverOptions;
     RetailVideoDriverState driver{files}; // the video driver's textures, fog, orientation (K02)
+    RetailGS3DOrientation orientation{driver.orientation}; // GS3DStuff's orientation statics (OG-283a)
     std::int32_t targetFrameRate = -1;
     explicit Application(const std::filesystem::path &directory)
         : files(directory, freshSaves()), audio(readRetailSoundIndex(files), std::make_unique<RigMedia>()) {
@@ -361,19 +308,14 @@ struct Application {
                                         randomizer,
                                         random,
                                         failure,
-                                        hosts.vehicle,
-                                        hosts.character,
-                                        hosts.npc,
                                         hosts.reloadSound,
                                         hosts.explosion,
-                                        hosts.control,
                                         ai,
-                                        hosts.spawnSeats,
                                         hosts.vehicleSceneFiltering,
-                                        hosts.vehiclePart,
                                         hosts.combat,
                                         hosts.respawn,
                                         driver,
+                                        orientation,
                                         RetailWorldSessionMissionOwners{hudSprites, hosts.missionTargets,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
@@ -517,7 +459,7 @@ void retail(const std::filesystem::path &directory) {
     auto *app = new Application(directory);
     auto *session = new RetailWorldSession(app->owners());
     auto &h = app->hosts;
-    h.vehicle.session = h.npc.session = h.character.session = h.aiSound.session = session;
+    h.aiSound.session = session;
     std::string stop;
     try {
         session->enterLoading(); // OG-249: switchState<GSLoading> on the application StateMachine

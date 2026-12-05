@@ -13,6 +13,7 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
+#include "retail_character.h"
 #include "retail_events.h"
 #include "retail_height.h"
 #include "retail_random48.h"
@@ -314,8 +315,10 @@ struct Host final : RetailVehicleHost {
     void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float, std::int32_t) override {
         unused("applyExplosionDamage");
     }
-    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override { return k09->characterLastHitVehicles(); }
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override { return k09->playerLastHitVehicle(); }
+    std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() override {
+        return k09->characterLastHitVehicles();
+    }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override { return k09->playerLastHitVehicle(); }
     const RetailVehicle *playerMoveTarget() override { unused("playerMoveTarget"); }
     void playerLeaveDestroyedVehicle() override { unused("playerLeaveDestroyedVehicle"); }
     void playerStopMovingTo() override { unused("playerStopMovingTo"); }
@@ -523,19 +526,31 @@ struct Ai final : RetailSpawnAiBindings {
 // OG-274: the K23 owner of the Character +196 words (recorded; the production one is
 // RetailWorldContactCharacters, tests/world_host_contacts.cpp).
 struct LastHit final : RetailVehicleLastHitCharacters {
+    // A recorded Character +196 word (OG-302: loaded and cleared directly by the walk).
+    struct Word final : RetailCharacterLastHitVehicle {
+        RetailPhysicsOwnerState **word = nullptr;
+        RetailPhysicsOwnerState *lastHitVehicleIdentity() override { return *word; }
+        void clearLastHitVehicle() override { *word = nullptr; }
+    };
     std::vector<RetailPhysicsOwnerState *> npcs;
     RetailPhysicsOwnerState *player = nullptr;
     std::vector<std::string> calls;
-    std::vector<RetailPhysicsOwnerState **> npcLastHitVehicles() override {
+    std::vector<Word> npcWords;
+    Word playerWord;
+    std::vector<RetailCharacterLastHitVehicle *> npcLastHitVehicles() override {
         calls.push_back("npcs");
-        std::vector<RetailPhysicsOwnerState **> words;
-        for (auto &w : npcs)
-            words.push_back(&w);
+        npcWords.assign(npcs.size(), Word{});
+        std::vector<RetailCharacterLastHitVehicle *> words;
+        for (std::size_t k = 0; k < npcs.size(); ++k) {
+            npcWords[k].word = &npcs[k];
+            words.push_back(&npcWords[k]);
+        }
         return words;
     }
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override {
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override {
         calls.push_back("player");
-        return player;
+        playerWord.word = &player;
+        return playerWord;
     }
 };
 struct Seats final : RetailSpawnSeatVehicles {

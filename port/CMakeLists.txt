@@ -1451,6 +1451,21 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_gs3dstuff_update COMMAND retail_gs3dstuff_update_test)
 endif()
+# OG-284a: the application's GSLoading screen (retail_loading_screen.h): m_background over ./splash.bsprite /
+# ./splash.bmp and GSLoading::draw 0x2e2d45's driver calls (PaintFrame / PaintFModule / PaintModule);
+# retail_loading_screen_assets compares them with original execution (tests/retail_loading_screen_original.inc).
+target_sources(opengangstar_session PRIVATE retail_loading_screen.cpp)
+if(BUILD_TESTING)
+    add_executable(retail_loading_screen_test tests/retail_loading_screen.cpp)
+    target_link_libraries(retail_loading_screen_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_loading_screen_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_loading_screen COMMAND retail_loading_screen_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME retail_loading_screen_assets COMMAND retail_loading_screen_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
 # OG-256: the GSFailure and GSBustedMenu application states (retail_gs_failure.h, retail_gs_busted_menu.h);
 # retail_gs_failure compares both with original execution (tests/retail_gs_failure_original.inc).
 target_sources(opengangstar_session PRIVATE retail_gs_failure.cpp retail_gs_busted_menu.cpp)
@@ -1629,6 +1644,18 @@ if(BUILD_TESTING)
         target_compile_options(retail_mission_bomb_test PRIVATE /fp:strict /bigobj)
     endif()
     add_test(NAME retail_mission_bomb COMMAND retail_mission_bomb_test)
+endif()
+
+# OG-304: MissionConditionPhotographQuickly (retail_mission.h RetailPhotographQuickly; evaluate 0x3373d1, the
+# unclamped int32 subtraction at 0x337454). The test replays og304_oracle.py's traces
+# (tests/retail_mission_photograph_original.inc, port/build/reviews/OG-304/work/og304_oracle.py).
+if(BUILD_TESTING)
+    add_executable(retail_mission_photograph_test tests/retail_mission_photograph.cpp)
+    target_link_libraries(retail_mission_photograph_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_mission_photograph_test PRIVATE /fp:strict /bigobj)
+    endif()
+    add_test(NAME retail_mission_photograph COMMAND retail_mission_photograph_test)
 endif()
 
 # OG-219 (cluster K32, HOST_INVENTORY.md): the production RetailWantedHost (RetailWorldWantedHost over
@@ -1863,7 +1890,7 @@ if(MSVC)
 endif()
 if(BUILD_TESTING)
     add_executable(world_host_player_frame_test tests/world_host_player_frame.cpp)
-    target_link_libraries(world_host_player_frame_test PRIVATE opengangstar_session)
+    target_link_libraries(world_host_player_frame_test PRIVATE opengangstar_session opengangstar_physics)
     if(MSVC)
         target_compile_options(world_host_player_frame_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()

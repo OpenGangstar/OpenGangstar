@@ -179,9 +179,10 @@ class RetailScriptHostWorldRows : public RetailScriptHost {
 
   private:
     RetailPlayerObject &requirePlayer(const char *callee);
-    // A PlayerTest +0x138 / +0x170 LevelObject* store: the native Player keeps those words by object name (the
-    // RetailPlayerScriptState the K06 car interaction reads); NULL clears.
-    std::optional<std::string> storedName(RetailScriptObject object, const char *callee);
+    // A PlayerTest +0x138 / +0x170 LevelObject* store (OG-255): the Player's object word of the object (the
+    // RetailPlayerScriptState the K06 car interaction reads); NULL is the empty word.
+    static RetailPlayerObjectWord storedWord(RetailPlayerObject &player, RetailScriptObject object,
+                                             const char *callee);
     RetailScriptHostOwners &w;
 };
 

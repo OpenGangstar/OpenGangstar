@@ -25,10 +25,21 @@ their original addresses; none has a default.
 | UpdateSceneNode's Character::updatePosition 0x2f42cd | `updateRetailActorPosition` (ACTOR_POSITION.md) |
 | quaternion set(0,0,z) 0x2185c9, operator* 0x24eb35, operator*(vector) 0x251d99, vector normalize 0x20a2d1, rotationFromTo 0x2f03a1 | `retailSceneYawQuaternion`, `retailActorQuaternionMultiply`, `retailVehicleRotate`, `retailSceneNormalizeVector`, `retailSceneRotationFromTo` |
 
-The Character vehicle field (+188) of the Player is the OG-140 name store (`carState().vehicle`).
+The Character vehicle field (+188) of the Player is the OG-140 store (`carState().vehicle`).
 PlayerTest overrides `getVehicle`/`setVehicle`, and the Player overrides `clean` to clear the
-name, which is Character::clean's direct +188 store. A Vehicle object is resolved through
-`RetailPlayerObjectHost::vehicleObject` / `vehicleName`.
+field, which is Character::clean's direct +188 store. A Vehicle object is resolved through
+`RetailPlayerObjectHost::vehicleObject` / `vehicleWord`.
+
+OG-255: +188, +312 (`nearVehicle`), +316 (`lastUsedVehicle`), +368 (`moveToTarget`), the Vehicle
+driver word and GS3DStuff::s_vehicle hold a `RetailPlayerObjectWord` (retail_player_object_word.h),
+not a name. The original stores the Vehicle* itself (PlayerTest::getVehicle 0x301231 returns
+[this+0xc0]; setLastUsedVehicle 0x301ebd stores [r4,#0x13c]; setVehicle 0x301f01 compares +316 with
+the new Vehicle before the retype), and SpawnGameObject 0x315a15 deletes a spawned object's name, so a
+name store could not hold a traffic car. The production Player issues the words
+(`RetailPlayerObject::objectWords()`: one word per live object, by its shared ownership; a word whose
+object died throws, the empty word is NULL). The K05 / K06 / K07 parts resolve a word through the
+Player (`RetailWorldPlayerFrame::vehicle`); the Script VM's name-keyed rows map a name to a word
+through `RetailTravelHooks::playerObjectWord`.
 
 ## Ported functions
 

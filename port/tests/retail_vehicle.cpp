@@ -8,6 +8,7 @@
 #include "world_host_vehicle_attributes.h"
 
 #include "retail_ai.h"
+#include "retail_character.h"
 #include "retail_contacts.h"
 #include "retail_npc_path.h"
 
@@ -168,6 +169,14 @@ struct Host : RetailVehicleHost {
     std::function<void(RetailActorSceneNode &, RetailActorScene &)> pooledChild;
     RetailPhysicsOwnerState *playerHit = nullptr;
     std::vector<RetailPhysicsOwnerState *> characters;
+    // OG-302: each word above as the Character +196 notifyHitNPCofDespawn loads and clears.
+    struct Word final : RetailCharacterLastHitVehicle {
+        RetailPhysicsOwnerState **word = nullptr;
+        RetailPhysicsOwnerState *lastHitVehicleIdentity() override { return *word; }
+        void clearLastHitVehicle() override { *word = nullptr; }
+    };
+    std::vector<Word> characterWords;
+    Word playerWord;
     // OG-142 configuration (og109_vehicle.py setup142 / Run endpoints).
     RetailAiEvents *aiEvents = nullptr;
     Attributes *attributes = nullptr; // the vehicle-owned PhysicAttributes (CreateBody)
@@ -382,13 +391,19 @@ struct Host : RetailVehicleHost {
     void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &p, float radius, std::int32_t d) override {
         put({66u, bits(p[0]), bits(p[1]), bits(p[2]), bits(radius), std::uint32_t(d)});
     }
-    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() override {
-        std::vector<RetailPhysicsOwnerState **> result;
-        for (auto &c : characters)
-            result.push_back(&c);
+    std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() override {
+        characterWords.assign(characters.size(), Word{});
+        std::vector<RetailCharacterLastHitVehicle *> result;
+        for (std::size_t k = 0; k < characters.size(); ++k) {
+            characterWords[k].word = &characters[k];
+            result.push_back(&characterWords[k]);
+        }
         return result;
     }
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override { return playerHit; }
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override {
+        playerWord.word = &playerHit;
+        return playerWord;
+    }
     const RetailVehicle *playerMoveTarget() override { return nullptr; }
     void playerLeaveDestroyedVehicle() override { log.push_back(70); }
     void playerStopMovingTo() override { log.push_back(71); }

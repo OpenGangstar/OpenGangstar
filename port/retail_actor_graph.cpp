@@ -84,6 +84,21 @@ RetailActorGraphReference RetailActorGraph::edgeReference(const RetailActorScene
     reference.subtree = node.edgeSubtree;
     return reference;
 }
+RetailActorGraph::Identified RetailActorGraph::identify(const RetailActorSceneNode &from, const void *identity,
+                                                       bool rawNodes) {
+    if (!identity)
+        return {};
+    for (auto *child : from.children()) {
+        if (rawNodes && child == identity)
+            return {child, nullptr};
+        if (child->edgeGrabbed())
+            if (auto *scene = edgeReference(*child).actorScene(); scene == identity)
+                return {child, scene};
+        if (const auto found = identify(*child, identity, rawNodes); found.node)
+            return found;
+    }
+    return {};
+}
 RetailActorGraphReference RetailActorGraph::reference(std::shared_ptr<RetailActorScene> actor) {
     if (!actor)
         throw std::invalid_argument("A scene reference requires an actual live owner.");

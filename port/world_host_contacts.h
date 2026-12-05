@@ -80,18 +80,19 @@ struct RetailWorldContactCharacterOwners {
     RetailWorldAiSeats &npcVehicles;                          // K20: an NPC's +196 RetailNpcVehicle view
 };
 
-// Character +196 / PlayerTest +372 over their native owners:
+// Character +196 / PlayerTest +372 over their native owners (OG-302: one +196 owner per Character,
+// read and cleared through RetailCharacterLastHitVehicle):
 //   NPC     +196 RetailNpc::lastHitVehicle / setLastHitVehicle (the K20 RetailWorldNpcVehicle of the
-//           Vehicle, RetailWorldAiSeats::npcVehicle); the record's playerWord372 is never read for a
-//           category-5 actor (Add 0x320764 tests it only for s_type 8) and stays 0
+//           Vehicle, RetailWorldAiSeats::npcVehicle; RetailNpc::lastHitVehicleIdentity reads it as the
+//           Vehicle's owner identity); the record's playerWord372 is never read for a category-5 actor
+//           (Add 0x320764 tests it only for s_type 8) and stays 0
 //   Player  +196 RetailCharacter::lastHitVehicleWord; +372 RetailPlayer::carState (PlayerTest +0x174)
 // Any other Character throws naming Add 0x320351.
 //
-// Vehicle::notifyHitNPCofDespawn 0x30a311 (K09, RetailVehicle::notifyHitNPCofDespawn walks the words):
-// npcLastHitVehicles() answers one word per GameObjectManager::GetFirst(0) object whose s_type is 5
-// (0x30a334..0x30a340), loaded with that NPC's +196 identity; playerLastHitVehicle() (the function's
-// next call, 0x30a354) first hands every NPC word the walk cleared to RetailNpc::setLastHitVehicle(NULL)
-// (the walk only clears), then answers GetPlayer() +0xc8 (a NULL Player throws: 0x30a35a dereferences).
+// Vehicle::notifyHitNPCofDespawn 0x30a311 (K09, RetailVehicle::notifyHitNPCofDespawn loads and clears
+// each +196 directly): npcLastHitVehicles() answers the Character of each GameObjectManager::GetFirst(0)
+// object whose s_type is 5 (0x30a334..0x30a340), in list order; playerLastHitVehicle() answers
+// GetPlayer() (0x30a354; a NULL Player throws: 0x30a35a dereferences its +0xc8).
 class RetailWorldContactCharacters final : public RetailWorldContactParts, public RetailVehicleLastHitCharacters {
   public:
     explicit RetailWorldContactCharacters(const RetailWorldContactCharacterOwners &);
@@ -101,24 +102,13 @@ class RetailWorldContactCharacters final : public RetailWorldContactParts, publi
 
     RetailContactCharacterState &character(RetailCharacter &) override;
     void storeLastHitVehicle(RetailCharacter &, RetailVehicle *vehicle) override;
-    std::vector<RetailPhysicsOwnerState **> npcLastHitVehicles() override;
-    RetailPhysicsOwnerState *&playerLastHitVehicle() override;
+    std::vector<RetailCharacterLastHitVehicle *> npcLastHitVehicles() override;
+    RetailCharacterLastHitVehicle &playerLastHitVehicle() override;
 
   private:
-    struct Walked {
-        RetailNpc *npc;
-        RetailPhysicsOwnerState *before;
-        RetailPhysicsOwnerState *word;
-    };
     RetailWorldContactCharacterOwners o;
     RetailObjectViews<RetailContactCharacterState> records;
-    std::vector<Walked> walked; // the open notifyHitNPCofDespawn walk (npcLastHitVehicles)
-    bool walkOpen = false;
 };
-
-// Character +196 of an NPC as a Box2D owner identity: RetailNpc::lastHitVehicle's Vehicle
-// (RetailNpcVehicle::levelObject) ownerIdentity, NULL when unset. A view that is not a Vehicle throws.
-RetailPhysicsOwnerState *retailNpcLastHitVehicleIdentity(RetailNpc &);
 
 // What the K23 host reads, resolved at each call (most exist only after GS3DStuff::load steps 2 / 9).
 struct RetailWorldContactOwners {

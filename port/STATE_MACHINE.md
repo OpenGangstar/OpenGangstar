@@ -208,8 +208,24 @@ vulkan.cpp (read only for OG-249) still drives its own local `StateMachine machi
 6. At shutdown destroy the session before the machine (the session pops its states, as
    `Application::Quit`), then the machine.
 7. Loading pause / resume: `GSLoading::LoadingPaused` 0x2e2bb4 deletes `m_background` and
-   `LoadingResumed` 0x2e2b70 recreates it and calls setText 7. `RetailLoadingScreen` has no matching
-   hook yet; add one when vulkan.cpp routes application pause / resume into the session.
+   `LoadingResumed` 0x2e2b70 recreates it and calls setText 7. OG-284a ports both as
+   `RetailApplicationLoadingScreen::loadingPaused` / `loadingResumed`; call them when vulkan.cpp routes
+   application pause / resume into the session.
+
+### OG-284a: the production loading screen
+
+`RetailApplicationLoadingScreen` (retail_loading_screen.h) is the application's `RetailLoadingScreen`:
+`createBackground` reads `./splash.bsprite` and its texture `./splash.bmp` (ASprite::ASprite 0x349ac1),
+and each `GSLoading::draw` 0x2e2d45 becomes a `RetailLoadingDrawList`: beginScene2D / endScene2D (driver
+vt+0x28 / vt+0x2c), the three `PaintFrame` calls as `RetailHudCommand` paint commands, and every
+`PaintModule` 0x349e15 `draw2DImage` (vt+0xc4, bracketed by `setTransform(1, s_global_transform)` and
+`setTransform(0, IdentityMatrix)`). `rasterize` paints the list into an `Image`.
+`retail_loading_screen_assets` compares 13 draws (11 percents, two with ASprite +0x21 set, which offsets
+each module by (165, -80)) with the original execution (`retail_loading_screen_original.inc`, 563 rows).
+Remaining for the renderer feed (OG-286 / OG-288): vulkan.cpp constructs one
+`RetailApplicationLoadingScreen` over its FileSystemBase, passes it as
+`RetailWorldSessionOwners::loadingScreen`, and presents `rasterize`'s image (or the draw list) on the
+frames `StateMachine::draw` runs GSLoading.
 
 ## Tests
 

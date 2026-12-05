@@ -158,7 +158,7 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
         throw std::logic_error("_SetTarget(NULL, false) enters no camera mode");
     }
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override { return nullptr; }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override { return nullptr; }
 };
 struct NoWeapons final : RetailWeaponObjects {
     RetailWeaponState *createWeapon(std::int32_t) override { throw std::logic_error("no weapons"); }
@@ -291,10 +291,6 @@ struct Rig {
         vehicleHost.rig = this;
         part = std::make_unique<RetailWorldPlayerScript>(RetailWorldPlayerScriptOwners{
             [this]() { return playerObject; },
-            [this](const std::string &name) -> RetailLevelObject * {
-                const auto found = objects.find(name);
-                return found == objects.end() ? nullptr : found->second.get();
-            },
             [this]() { return cinematic; },
             [this]() { return skipped; },
             [this]() -> RetailControlManager & { return controlManager; },
@@ -358,6 +354,8 @@ struct Rig {
         objects[name] = slot;
         return *slot;
     }
+    // OG-255: the Player's object word of a fixture object (PlayerTest +312 / +368 hold the object).
+    RetailPlayerObjectWord word(const std::string &name) { return player().objectWords().word(*objects.at(name)); }
 };
 
 const RetailLevelObject *VehicleHost::player() { return rig->playerObject; }
@@ -412,7 +410,7 @@ void cameraRows() {
                     a.cameraManager.lookAt() == b.cameraManager.lookAt(),
                 "cameraFollowPlayer equals the direct enterMode(0, Player, 0, 1)");
         // goBehind 0x332201 of the Player LevelObject (identity retailPlayerCameraObject) equals the direct call.
-        a.part->cameraGoBehind("player");
+        a.part->cameraGoBehind(a.word("player"));
         b.cameraManager.goBehind(b.playerCamera, retailPlayerCameraObject);
         require(a.cameraManager.position() == b.cameraManager.position() &&
                     a.cameraManager.lookAt() == b.cameraManager.lookAt() &&
@@ -428,7 +426,7 @@ void cameraRows() {
         // A NULL +368 word (OG-253): goBehind(retailCameraNull); FollowCamera::goBehind 0x3339bd returns, the
         // manager's transitions still begin. Equals the direct call and leaves the follow position unchanged.
         const auto followBefore = a.cameraManager.follow.position;
-        a.part->cameraGoBehind(std::nullopt);
+        a.part->cameraGoBehind({});
         b.cameraManager.goBehind(b.playerCamera, retailCameraNull);
         require(a.cameraManager.follow.position == followBefore &&
                     a.cameraManager.position() == b.cameraManager.position() &&
@@ -437,9 +435,9 @@ void cameraRows() {
                 "cameraGoBehind(NULL) equals CameraManager::goBehind(retailCameraNull)");
         // Another LevelObject has the bound K24 world's identity: without a bound world the camera host throws.
         a.object("crate");
-        require(contains(rejection([&] { a.part->cameraGoBehind("crate"); }), "without a bound world"),
+        require(contains(rejection([&] { a.part->cameraGoBehind(a.word("crate")); }), "without a bound world"),
                 "goBehind of a non-Player object needs the K24 camera world");
-        require(throwsType<std::logic_error>([&] { a.part->cameraGoBehind("nobody"); }), "an unknown name throws");
+        require(throwsType<std::logic_error>([&] { a.part->cameraGoBehind(RetailPlayerObjectWord(9999)); }), "an unknown object word throws");
     }
 }
 
@@ -520,13 +518,13 @@ void scriptRows() {
         require(r.part->lrand48() == static_cast<std::uint32_t>(reference.lrand48()), "lrand48 is the application stream");
     // ScriptManager::playerDrives 0x33d141: no session RetailScriptManager.
     r.vehicle("car_01");
-    require(contains(rejection([&] { r.part->playerDrives(std::nullopt); }), "ScriptManager::playerDrives 0x33d141"),
+    require(contains(rejection([&] { r.part->playerDrives({}); }), "ScriptManager::playerDrives 0x33d141"),
             "playerDrives(NULL) is a strict stop");
-    require(contains(rejection([&] { r.part->playerDrives(std::string("car_01")); }), "ScriptManager::playerDrives 0x33d141"),
+    require(contains(rejection([&] { r.part->playerDrives(r.word("car_01")); }), "ScriptManager::playerDrives 0x33d141"),
             "playerDrives(vehicle) is a strict stop");
-    require(throwsType<std::logic_error>([&] { r.part->playerDrives(std::string("nobody")); }) &&
-                !contains(rejection([&] { r.part->playerDrives(std::string("nobody")); }), "AnimObject"),
-            "an unknown Vehicle name throws first");
+    require(throwsType<std::logic_error>([&] { r.part->playerDrives(RetailPlayerObjectWord(9999)); }) &&
+                !contains(rejection([&] { r.part->playerDrives(RetailPlayerObjectWord(9999)); }), "AnimObject"),
+            "an unknown object word throws first");
 }
 
 // ------------------------------------------------------------------ Character / Vehicle / PlayerTest
@@ -539,31 +537,31 @@ void characterRows() {
     auto &pb = b.placedPlayer({0, 0, 0});
     // Without a bound timeline the native Character::setAnimation 0x2f1d91 stops at its s_timelineController read;
     // the part reaches exactly that call (same rejection), and leaves the Character as the direct call does.
-    const auto viaPart = rejection([&] { a.part->setAnimation(std::string("player"), 30, 1.0f, false, true, false); });
+    const auto viaPart = rejection([&] { a.part->setAnimation(a.word("player"), 30, 1.0f, false, true, false); });
     const auto direct = rejection([&] { pb.setAnimation(30, 1.0f, false, true, false); });
     require(!viaPart.empty() && viaPart == direct && contains(viaPart, "s_timelineController") &&
                 pa.isCurrentAnimation(30) == pb.isCurrentAnimation(30),
             "setAnimation(driver) is Character::setAnimation on that Character: " + viaPart);
-    require(contains(rejection([&] { a.part->setAnimation(std::nullopt, 30, 1.0f, false, true, false); }),
+    require(contains(rejection([&] { a.part->setAnimation({}, 30, 1.0f, false, true, false); }),
                      "RetailPlayerObject::CarHost"),
             "the Player's own setAnimation never reaches the host");
     a.vehicle("car_01");
     a.object("crate");
-    require(contains(rejection([&] { a.part->setAnimation(std::string("crate"), 30, 1.0f, false, true, false); }),
+    require(contains(rejection([&] { a.part->setAnimation(a.word("crate"), 30, 1.0f, false, true, false); }),
                      "is not a Character"),
             "a non-Character driver word throws");
     // The strict stops: each names its original symbol and address.
     for (const auto &[name, call] : std::vector<std::pair<std::string, std::function<void()>>>{
-             {"Vehicle::getEnterAnim 0x307e15", [&] { a.part->vehicleFields("car_01"); }},
+             {"Vehicle::getEnterAnim 0x307e15", [&] { a.part->vehicleFields(a.word("car_01")); }},
              {"Character::positionInVehicle 0x2f4a79", [&] { a.part->positionInVehicle(true); }},
-             {"PlayerTest::justStoleCar 0x301759", [&] { a.part->justStoleCar(std::string("car_01")); }}}) {
+             {"PlayerTest::justStoleCar 0x301759", [&] { a.part->justStoleCar(a.word("car_01")); }}}) {
         const auto message = rejection(call);
         require(contains(message, name) && contains(message, "OG-205 strict stop"), name + " throws naming itself: " + message);
     }
     // justStoleCar(NULL) returns at 0x301764.
-    require(rejection([&] { a.part->justStoleCar(std::nullopt); }).empty(), "justStoleCar(NULL) returns");
-    require(contains(rejection([&] { a.part->vehicleFields("crate"); }), "is not a Vehicle"), "vehicleFields of a non-Vehicle");
-    require(contains(rejection([&] { a.part->justStoleCar(std::string("crate")); }), "is not a Vehicle"),
+    require(rejection([&] { a.part->justStoleCar({}); }).empty(), "justStoleCar(NULL) returns");
+    require(contains(rejection([&] { a.part->vehicleFields(a.word("crate")); }), "is not a Vehicle"), "vehicleFields of a non-Vehicle");
+    require(contains(rejection([&] { a.part->justStoleCar(a.word("crate")); }), "is not a Vehicle"),
             "justStoleCar of a non-Vehicle");
     // No Player.
     auto &empty = rig();
@@ -600,7 +598,7 @@ int main() {
                      RetailCameraManager camera;
                      RetailRandom48 random;
                      RetailWorldPlayerScript bad(RetailWorldPlayerScriptOwners{
-                         {}, {}, {}, {}, {}, {}, camera, {}, random});
+                         {}, {}, {}, {}, {}, camera, {}, random});
                  }).empty(),
                 "the part needs every owner");
         cameraRows();

@@ -1,5 +1,7 @@
 #include "world_host_hud.h"
 
+#include "TouchScreenBase.h"
+#include "retail_audio.h"
 #include "retail_controls.h"
 #include "retail_player.h"
 #include "retail_player_object.h"
@@ -14,10 +16,10 @@ std::optional<std::int32_t> RetailWorldHudSessionPlayer::vehicleMetatype()
     // PlayerTest::GetPlayer() then vt+0x1c (getVehicle) on it: NULL faults in the original.
     if (!player)
         throw RetailPlayerNullDereference("CDrivingHud::show 0x323142: PlayerTest::GetPlayer() is NULL (getVehicle vt+0x1c).");
-    // PlayerTest::getVehicle 0x301231 is the Character vehicle (+0xbc), the RetailPlayer name store.
-    const auto &vehicle = player->carState().vehicle;
+    // PlayerTest::getVehicle 0x301231 is the Character vehicle (+0xbc), the RetailPlayer object word (OG-255).
+    const auto vehicle = player->carState().vehicle;
     if (!vehicle) return std::nullopt;
-    return host().metatype(*vehicle); // LevelObject::GetMetatype 0x316a51
+    return host().metatype(vehicle); // LevelObject::GetMetatype 0x316a51
 }
 
 std::int32_t RetailWorldHudPlayer::weaponType()
@@ -36,6 +38,34 @@ std::int32_t RetailWorldHudSessionPlayer::weaponType()
                                           "PlayerTest::getWeapon() (WeaponManager::getCurrentWeapon).");
     return weapon->weaponType(); // Weapon +0x34
 }
+
+// ---------------------------------------------------------------- OG-141 the touch components' input
+std::int32_t RetailWorldHudInput::touchInitiatedIn(const std::array<float, 4> &region)
+{
+    return RetailControlHudScreen(screen).touchInitiatedIn(region);
+}
+
+std::int32_t RetailWorldHudInput::touchIn(const std::array<float, 4> &region)
+{
+    return RetailControlHudScreen(screen).touchIn(region);
+}
+
+std::int32_t RetailWorldHudInput::swipeDirection(std::int32_t id) { return screen.getSwipeDirection(id); }
+
+void RetailWorldHudInput::clearTouchPoint(std::int32_t id) { screen.clearTouchPoint(id); }
+
+void RetailWorldHudInput::raiseVirtualButton(std::int32_t action, std::int32_t buttonType)
+{
+    if (!events)
+        throw std::logic_error("EventManager::raise 0x35494d (EvVirtualButton): Application +0x38 EventManager has no "
+                               "resolver in this RetailWorldHudInput.");
+    events().raise(RetailVirtualButtonEvent(action, buttonType));
+}
+
+std::uint32_t RetailWorldHudInput::soundFlags() { return audio.managerFlags(); }
+std::int32_t RetailWorldHudInput::radioStation() { return audio.radioStationIndex(); }
+void RetailWorldHudInput::lastRadioStation() { audio.lastRadioStation(); }
+void RetailWorldHudInput::nextRadioStation() { audio.nextRadioStation(); }
 
 // ---------------------------------------------------------------- the control objects
 void RetailWorldHudControlBinding::analogStickMode(std::int32_t mode)

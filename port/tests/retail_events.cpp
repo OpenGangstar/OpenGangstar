@@ -6,6 +6,7 @@
 #include "filesystem.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
+#include "retail_player_test_words.h"
 
 #include <functional>
 #include <optional>
@@ -288,8 +289,8 @@ void testCheckpointCompletion()
     missionText.currentMessage = 0x4010; // an objective still in the box
     missionText.lastObjectiveText = 0x4010;
     RetailPlayerScriptState player;
-    player.nearVehicle = "aLincoln_00";
-    player.moveToTarget = "aLincoln_00";
+    player.nearVehicle = testWord("aLincoln_00");
+    player.moveToTarget = testWord("aLincoln_00");
     std::array<float, 3> position{1000, 200, 0};
     std::vector<std::string> log;
     RetailTravelHooks travel;

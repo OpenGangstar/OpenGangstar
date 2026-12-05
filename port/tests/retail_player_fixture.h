@@ -12,6 +12,7 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_world_load.h"
+#include "retail_player_test_words.h"
 
 #include <algorithm>
 #include <cmath>
@@ -337,7 +338,7 @@ struct PlayerFixtureHost : RetailPlayerObjectHost {
     void log(const std::string &s) { lines.push_back(s); }
     std::int32_t frameTime = 1000, frameEnded = 0, frameCinematic = 0, combatSwitch = 0;
     bool immobilized = false;
-    static std::string name(const std::optional<std::string> &v) { return v ? *v : "null"; }
+    static std::string name(RetailPlayerObjectWord v) { return testLabel(v); }
     std::vector<std::int32_t> random;
 
     // ---- RetailPlayerObjectHost
@@ -386,20 +387,20 @@ struct PlayerFixtureHost : RetailPlayerObjectHost {
     } targets{*this};
     RetailPlayerTargetHost &targetWorld() override { return targets; }
     bool orientTowards(const RetailActorHeadingPoint &) override { notReached("orientTowards"); }
-    void vehicleStop(const std::string &) override { notReached("Vehicle::Stop"); }
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override { notReached("vehicleObject"); }
-    std::optional<std::string> vehicleName(const RetailCharacterVehicle *) override { notReached("vehicleName"); }
+    void vehicleStop(RetailPlayerObjectWord) override { notReached("Vehicle::Stop"); }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override { notReached("vehicleObject"); }
+    RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *) override { notReached("vehicleWord"); }
     void ready(float) override { notReached("Character::ready"); }
     void exitSniping(bool on) override { log("CControlManager::exitSniping(" + std::to_string(on) + ")"); }
-    void vehicleApplyDamage(const std::string &, std::int32_t, RetailLevelObject *, bool) override { notReached("vehicle damage"); }
+    void vehicleApplyDamage(RetailPlayerObjectWord, std::int32_t, RetailLevelObject *, bool) override { notReached("vehicle damage"); }
     void recordDamage(std::int32_t) override { notReached("recordDamage"); }
-    void retypeUsedVehicle(const std::string &) override {
+    void retypeUsedVehicle(RetailPlayerObjectWord) override {
         log("Vehicle::getSpawnType");
         log("GameObjectManager::RemoveGameObjectOfType(3)"); // the configured spawn type
         log("GameObjectManager::AddGameObjectOfType(11)");
         log("Vehicle::setSpawnType(11)");
     }
-    void releaseRentedVehicle(const std::string &) override {} // flags344 bit 0x10000 clear: no rent
+    void releaseRentedVehicle(RetailPlayerObjectWord) override {} // flags344 bit 0x10000 clear: no rent
     std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &owner) override {
         log("new PhysicAttributes(1,0)");
         return std::make_unique<TestPhysics>(w.terrain, w.physicsWorld, owner);
@@ -450,7 +451,7 @@ struct PlayerFixtureHost : RetailPlayerObjectHost {
         log("ScriptManager::areBlockingCommandsSkipped");
         return false;
     }
-    void playerDrives(const std::optional<std::string> &v) override { log("ScriptManager::playerDrives(" + name(v) + ")"); }
+    void playerDrives(RetailPlayerObjectWord v) override { log("ScriptManager::playerDrives(" + name(v) + ")"); }
     void unlockControls() override { log("CControlManager::unlock()"); }
     // CControlManager::enterCar: recorded, then its PlayerTest::startDriving.
     void enterCar(bool camera) override {
@@ -460,7 +461,7 @@ struct PlayerFixtureHost : RetailPlayerObjectHost {
     void exitCar(bool camera) override { log("CControlManager::exitCar(" + std::to_string(camera) + ")"); }
     void switchHudWeapon() override { log("CHudManager::switchWeapon()"); }
     void cameraFollowPlayer() override { notReached("camera"); }
-    void cameraGoBehind(const std::optional<std::string> &) override { notReached("camera"); }
+    void cameraGoBehind(RetailPlayerObjectWord) override { notReached("camera"); }
     void cameraGoToSide(bool) override { notReached("camera"); }
     void setTouchScreenInputs(bool on) override { log("CameraManager::setTouchScreenInputs(" + std::to_string(on) + ")"); }
     void raisePlayerEvent(std::int32_t id) override { log("EventManager::raise(type=22,id=" + std::to_string(id) + ")"); }
@@ -468,29 +469,29 @@ struct PlayerFixtureHost : RetailPlayerObjectHost {
         log("SoundManager::playEx(" + std::to_string(sound) + ",1," + std::to_string(loop) + ")");
     }
     void stopSound(std::int32_t id) override { log("SoundManager::stop(" + std::to_string(id) + ",-1,0)"); }
-    void setDoorVehicle(const std::string &) override { notReached("s_vehicle"); }
+    void setDoorVehicle(RetailPlayerObjectWord) override { notReached("s_vehicle"); }
     bool isCurrentAnimation(std::int32_t) override { notReached("isCurrentAnimation (self)"); }
     std::int32_t specificAnimation(std::int32_t) override { notReached("specific (self)"); }
-    void setAnimation(const std::optional<std::string> &, std::int32_t, float, bool, bool, bool) override {
+    void setAnimation(RetailPlayerObjectWord, std::int32_t, float, bool, bool, bool) override {
         notReached("driver setAnimation");
     }
     void setAnim(std::int32_t, bool, bool, bool, float) override { notReached("setAnim (self)"); }
     void removeCollisions() override { notReached("self"); }
     void resetCollisions() override { notReached("self"); }
     void positionInVehicle(bool) override { notReached("positionInVehicle"); }
-    void moveToDoor(const std::string &, RetailPlayerDoor) override { notReached("moveToDoor"); }
+    void moveToDoor(RetailPlayerObjectWord, RetailPlayerDoor) override { notReached("moveToDoor"); }
     void syncBodyToPosition() override { notReached("sync"); }
-    void faceAwayFromVehicleRight(const std::string &) override { notReached("face"); }
+    void faceAwayFromVehicleRight(RetailPlayerObjectWord) override { notReached("face"); }
     void alignRotationToSceneUp() override { notReached("align"); }
-    void rotateSceneToVehicle(const std::string &) override { notReached("rotate"); }
-    void copyVehiclePhysicInfo(const std::string &) override { notReached("physic info"); }
+    void rotateSceneToVehicle(RetailPlayerObjectWord) override { notReached("rotate"); }
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord) override { notReached("physic info"); }
     void setTarget(bool) override { notReached("_SetTarget(0, camera) (answered by the Player)"); }
     std::int32_t ambientSound() override { notReached("self"); }
     void showWeapon(bool) override { notReached("self"); }
     bool weaponUsableFromVehicle() override { notReached("self"); }
     void hideMesh() override { notReached("self"); }
     void showMesh() override { notReached("self"); }
-    void setVehicle(const std::optional<std::string> &) override { notReached("self"); }
+    void setVehicle(RetailPlayerObjectWord) override { notReached("self"); }
     std::uint32_t lrand48() override {
         log("lrand48");
         require(!random.empty(), "lrand48 without a configured value");
@@ -498,15 +499,15 @@ struct PlayerFixtureHost : RetailPlayerObjectHost {
         random.erase(random.begin());
         return static_cast<std::uint32_t>(v);
     }
-    std::int32_t metatype(const std::string &) override { notReached("metatype"); }
-    void mobilize(const std::string &v) override { log("Vehicle::mobilize(" + v + ")"); }
-    void openDoor(const std::string &, bool) override { notReached("door"); }
-    void openDoorFromInside(const std::string &, bool) override { notReached("door"); }
-    void closeDoor(const std::string &, bool) override { notReached("door"); }
-    RetailPlayerDoor nearestDoor(const std::string &) override { notReached("door"); }
-    void setDriverToPlayer(const std::string &v) override { log("Vehicle::setDriver(" + v + ")"); }
-    void vehicleStartDriving(const std::string &v) override { log("Vehicle::startDriving(" + v + ")"); }
-    void vehicleStopDriving(const std::string &) override { notReached("drive"); }
+    std::int32_t metatype(RetailPlayerObjectWord) override { notReached("metatype"); }
+    void mobilize(RetailPlayerObjectWord v) override { log("Vehicle::mobilize(" + testName(v) + ")"); }
+    void openDoor(RetailPlayerObjectWord, bool) override { notReached("door"); }
+    void openDoorFromInside(RetailPlayerObjectWord, bool) override { notReached("door"); }
+    void closeDoor(RetailPlayerObjectWord, bool) override { notReached("door"); }
+    RetailPlayerDoor nearestDoor(RetailPlayerObjectWord) override { notReached("door"); }
+    void setDriverToPlayer(RetailPlayerObjectWord v) override { log("Vehicle::setDriver(" + testName(v) + ")"); }
+    void vehicleStartDriving(RetailPlayerObjectWord v) override { log("Vehicle::startDriving(" + testName(v) + ")"); }
+    void vehicleStopDriving(RetailPlayerObjectWord) override { notReached("drive"); }
     // OG-179: the teleportTo self calls the Player answers itself.
     void storeFacingFromFront() override { notReached("self"); }
     void setCameraOffset(const std::array<float, 3> &) override { notReached("self"); }
@@ -622,9 +623,9 @@ void configureCaseWords(FixtureWorld<Host> &w, TestPlayer &p, Observer &observer
     w.host.immobilized = q[pImmobilized] != 0;
     player->carState().carState = q[pCar372];
     if (q[pVehicle])
-        player->carState().vehicle = "car";
+        player->carState().vehicle = testWord("car");
     if (q[pNear312])
-        player->scriptState().nearVehicle = "car";
+        player->scriptState().nearVehicle = testWord("car");
     w.host.random = rand;
 }
 

@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <memory>
 #include <stdexcept>
@@ -522,9 +523,13 @@ class RetailAiNpcBinding final : public RetailAiNpc,
 // AIManager::removeAI(NPC*) 0x3407e5; and its OG-143 combat methods bound:
 // NPC::attackTarget() 0x2ff5d1, isTargetInRange 0x2f3d41, switchAnimation
 // 0x2f6af1, goToCombatIdle 0x2f2581 and NPC::die 0x2ff01d.
+// OG-280: the manager is AIManager::getInstance 0x2dbae9, called where NPC::clean calls it (removeAI):
+// the original builds its function-static `aim` at the first getInstance, so the host resolves it per
+// call rather than at construction.
 class RetailAiBoundNpcHost : public RetailNpcHost {
   public:
-    RetailAiBoundNpcHost(RetailAiManager &, RetailAiGlobals &, RetailAiCombatSfxHost &, RetailAiDetectHost &);
+    RetailAiBoundNpcHost(std::function<RetailAiManager &()> manager, RetailAiGlobals &, RetailAiCombatSfxHost &,
+                         RetailAiDetectHost &);
     // The controller-facing binding of an NPC (owned by the world).
     virtual RetailAiNpcBinding &aiBinding(RetailNpc &) = 0;
     // The NPC's combat context (its RetailNpcCombatBinding and the world).
@@ -540,7 +545,7 @@ class RetailAiBoundNpcHost : public RetailNpcHost {
     void die(RetailNpc &, bool animate) final;                   // 0x2ff01d
 
   private:
-    RetailAiManager &aiManager;
+    std::function<RetailAiManager &()> aiManager; // AIManager::getInstance 0x2dbae9
     RetailAiGlobals &aiGlobals;
     RetailAiCombatSfxHost &sfx;
     RetailAiDetectHost &detection;

@@ -185,28 +185,15 @@ RetailCombatObject RetailWorldNpcCombat::attackableTarget(RetailCombatObject npc
 }
 
 // ---------------------------------------------------------------- the hands (attachWeaponToHand 0x2fd4bd)
-namespace {
-// The node `identity` designates below `node`: the raw ISceneNode itself (the NPC's l/r_h_weapon-node,
-// a findNodeByUID result), or the root of a scene an edge holds (a LevelObject +16 identity).
-RetailActorSceneNode *hierarchyNode(RetailActorSceneNode &node, const void *identity) {
-    for (auto *child : node.children()) {
-        if (child == identity)
-            return child;
-        if (child->edgeGrabbed() && RetailActorGraph::edgeReference(*child).actorScene() == identity)
-            return child;
-        if (auto *found = hierarchyNode(*child, identity))
-            return found;
-    }
-    return nullptr;
-}
-} // namespace
 
 RetailActorSceneNode *RetailWorldNpcCombat::liveNode(void *identity) {
     if (!identity)
         return nullptr;
     if (const auto scene = o.weaponScene(identity))
         return &scene->root(); // a K14 construction (the scene's ISceneNode is its root)
-    return hierarchyNode(characterCombat.owners().graph().root(), identity);
+    // The raw ISceneNode itself (the NPC's l/r_h_weapon-node, a findNodeByUID result), or the root of a scene
+    // an edge holds (a LevelObject +16 identity): RetailActorGraph's one identity lookup.
+    return RetailActorGraph::identify(characterCombat.owners().graph().root(), identity, true).node;
 }
 
 void RetailWorldNpcCombat::handRemoveAll(void *hand) {
@@ -281,15 +268,13 @@ std::int32_t RetailWorldNpcCombat::objectHealth(RetailCombatObject object) {
 }
 
 RetailCombatObject RetailWorldNpcCombat::objectVehicle(RetailCombatObject object) {
-    // vt+0xbc: Character::getVehicle 0x2f1459 (+188) / PlayerTest::getVehicle 0x301231.
-    const auto seat = requireCharacter(object, "Character vt+0xbc getVehicle").getVehicle();
-    if (!seat)
-        return nullptr;
-    return &characterCombat.owners().seats.vehicle(*seat); // the K20 Vehicle behind the +188 seat
+    // vt+0xbc: Character::getVehicle 0x2f1459 (+188) / PlayerTest::getVehicle 0x301231, the K20 Vehicle.
+    return retailCharacterVehicleObject(requireCharacter(object, "Character vt+0xbc getVehicle"),
+                                        characterCombat.owners().seats);
 }
 
 std::uint32_t RetailWorldNpcCombat::objectMovementFlags(RetailCombatObject object) {
-    return requireCharacter(object, "Character +236").movementState().movementFlags;
+    return retailCharacterMovementFlags(requireCharacter(object, "Character +236"));
 }
 
 RetailCombatObject RetailWorldNpcCombat::vehicleDriver(RetailCombatObject vehicle) {

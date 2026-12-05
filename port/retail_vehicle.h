@@ -20,6 +20,7 @@
 
 class RetailActorSceneAnimator;
 class RetailActorSceneNode;
+class RetailCharacterLastHitVehicle;
 class RetailColladaAnimator;
 class RetailDeformationMesh;
 class RetailHeightController;
@@ -284,10 +285,10 @@ class RetailVehicleHost {
     virtual bool blockingCommandsSkipped() = 0;             // ScriptManager::areBlockingCommandsSkipped
     virtual void drawExplosion(const RetailVehiclePoint &position, const RetailVehiclePoint &size) = 0; // 0x32f6dd
     virtual void applyExplosionDamage(RetailVehicle &, const RetailVehiclePoint &, float radius, std::int32_t) = 0; // 0x32f769
-    // notifyHitNPCofDespawn0x30a311: every GOM category-5 Character's
-    // lastHitVehicle (+196) in list order, then the Player's.
-    virtual std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles() = 0;
-    virtual RetailPhysicsOwnerState *&playerLastHitVehicle() = 0;
+    // notifyHitNPCofDespawn0x30a311: the Character +196 (+0xc4) of every GameObjectManager::GetFirst(0)
+    // object whose s_type is 5, in list order, then GetPlayer()'s (+0xc8, its Character base's +196).
+    virtual std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles() = 0;
+    virtual RetailCharacterLastHitVehicle &playerLastHitVehicle() = 0;
     // ~Vehicle0x311499 Player and resource teardown.
     virtual const RetailVehicle *playerMoveTarget() = 0;    // PlayerTest+368
     // stopDriving(MovingOut, true), setVehicle(0), +312 = 0, setLastUsedVehicle(0).

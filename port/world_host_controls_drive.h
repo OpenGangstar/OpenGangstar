@@ -4,9 +4,9 @@
 // driving / vehicle / radio callees of CDrivingControlHandler::onEvent 0x32da91 and CControlManager::enterCar
 // 0x32d38d. The K25 facade RetailWorldControlHost forwards its 14 K26 rows here.
 //
-// A RetailControlObject is a K25 identity (RetailWorldControlsFoot::vehicleName resolves it to the Player's
-// vehicle name). The Vehicle behind a name is the Character +188 object of that name (the K04
-// RetailPlayerObjectHost::vehicleObject, the native name resolver of PlayerTest::getVehicle 0x301231) and the
+// A RetailControlObject is a K25 identity (RetailWorldControlsFoot::vehicleWord resolves it to the Player's
+// vehicle object word, OG-255). The Vehicle behind a word is the Character +188 object of that word (the K04
+// RetailPlayerObjectHost::vehicleObject, the native word resolver of PlayerTest::getVehicle 0x301231) and the
 // K20 seat's RetailVehicle (RetailSpawnSeatVehicles::vehicle). Each row is the original statement sequence over
 // that native Vehicle:
 //
@@ -47,9 +47,9 @@ class RetailVehicle;
 // The owners the K26 part reads, all outliving it. The session parts that exist only from a world-load step
 // on are resolved at each call.
 struct RetailWorldControlsDriveOwners {
-    // K25 RetailWorldControlsFoot::vehicleName: the Player's vehicle name of an identity (0 / unknown throw).
-    std::function<const std::string &(RetailControlObject)> vehicleName;
-    // K04 RetailPlayerObjectHost (vehicleObject: the Character +188 object of a name). NULL before step 9.
+    // K25 RetailWorldControlsFoot::vehicleWord: the Player's object word of an identity (0 / unknown throw).
+    std::function<RetailPlayerObjectWord(RetailControlObject)> vehicleWord;
+    // K04 RetailPlayerObjectHost (vehicleObject: the Character +188 object of a word). NULL before step 9.
     std::function<RetailPlayerObjectHost *()> playerHost;
     RetailSpawnSeatVehicles &seats;         // K20: the RetailVehicle behind a Character +188 object
     RetailAudio &audio;                     // SoundManager::getInstance 0x2d40cd (the application's)

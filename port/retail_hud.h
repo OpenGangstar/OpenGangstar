@@ -96,6 +96,49 @@ public:
 // the frame's first module. Its draw2d is HudElement::draw2d (vtable 0x4ac8b0).
 RetailHudElement retailHudVirtualButton(const RetailSprite& sprite, int32_t frame, bool hand);
 
+// OG-141: the Application objects the CHudManager touch components (VirtualButton, ToggleButton, Radio) call:
+// Application +0x2c TouchScreenBase, Application +0x38 EventManager and SoundManager::getInstance 0x2d40cd.
+// RetailHud::bindInput binds one (world_host_hud.h RetailWorldHudInput in production). A component whose path
+// reaches one while none is bound throws std::logic_error naming the original call.
+class RetailHudInput {
+public:
+    virtual ~RetailHudInput() = default;
+    virtual int32_t touchInitiatedIn(const std::array<float, 4>& region) = 0; // vt+0x38 getTouchIDInitiatedInRegion
+    virtual int32_t touchIn(const std::array<float, 4>& region) = 0;          // vt+0x3c getTouchIDInRegion
+    virtual int32_t swipeDirection(int32_t id) = 0;                           // vt+0x50 getSwipeDirection
+    virtual void clearTouchPoint(int32_t id) = 0;                             // TouchScreenBase::clearTouchPoint 0x34c3b9
+    // EventManager::raise 0x35494d of EvVirtualButton (event 13: +8 action, +12 EvVButton::ButtonType).
+    virtual void raiseVirtualButton(int32_t action, int32_t buttonType) = 0;
+    virtual uint32_t soundFlags() = 0;   // SoundManager +0x38
+    virtual int32_t radioStation() = 0;  // SoundManager +0x34
+    virtual void lastRadioStation() = 0; // SoundManager::lastRadioStation 0x353a35
+    virtual void nextRadioStation() = 0; // SoundManager::nextRadioStation 0x353a55
+};
+// EvVirtualButton::Action (+8).
+inline constexpr int32_t retailHudButtonPressed = 0, retailHudButtonHeld = 1, retailHudButtonReleased = 2,
+                         retailHudButtonCanceled = 3;
+
+// OG-141 VirtualButton (ui/VirtualButton.cpp, 60 bytes): the CHudManager button table entries and the base of
+// ToggleButton +0x68. Its touch paths reach the bound RetailHudInput.
+class RetailHudVirtualButton : public RetailHudElement {
+public:
+    // VirtualButton::VirtualButton(ASprite*, int, EvVButton::ButtonType::Type, bool) 0x32c4d1.
+    RetailHudVirtualButton(const RetailSprite& sprite, int32_t frame, int32_t buttonType, bool hand);
+    // VirtualButton::update(double) 0x32c475 (the argument is not read): only while visible, a touch initiated in
+    // the region (vt+0x38) runs processTouch (vt+0x28); none runs processTouchRelease (vt+0x2c) while used
+    // (vt+0x30); then wasInRegionLastFrame (+0x28) = getTouchIDInRegion (vt+0x3c) != -1.
+    void update();
+    // VirtualButton::processTouch(long) 0x32c729: only while visible; used: raise Held, else raise Pressed and set
+    // used (flag 2).
+    void processTouch(int32_t id) override;
+    // VirtualButton::processTouchRelease 0x32c68d: only while visible and used: raise Released (wasInRegionLastFrame)
+    // or Canceled, then clear used.
+    void processTouchRelease() override;
+
+    int32_t buttonType;              // +0x38 EvVButton::ButtonType
+    RetailHudInput* input = nullptr; // RetailHud::bindInput
+};
+
 // Gauge (Gauge.cpp) with the HealthBar, ArmorBar and CarBar updates and draws.
 class RetailHudBar : public RetailHudElement {
 public:
@@ -248,9 +291,9 @@ public:
 };
 
 // OG-277 ToggleButton (ToggleButton.cpp, 68 bytes): CHudManager +0x68 ToggleButton(sprite, 145, 147), the
-// driving HUD radio on/off button. Only its HUD part lives here (state and draw2d); the touch processing
-// with its EvVirtualButton raise is retail_controls.h RetailToggleButton, which no HUD builds yet.
-class RetailHudToggleButton : public RetailHudElement {
+// driving HUD radio on/off button. OG-141: its touch processing (the EvVirtualButton raise through the bound
+// RetailHudInput) is ported here too, so this is the CHudManager +0x68 object whole.
+class RetailHudToggleButton : public RetailHudVirtualButton {
 public:
     // ToggleButton::ToggleButton(ASprite*, int, int) 0x32c385: VirtualButton(sprite, frame, ButtonType 8,
     // hand false) 0x32c4d1 (the frame's first-module touch region), +0x3c = inactiveFrame, +0x40 = 1.
@@ -258,30 +301,48 @@ public:
     // ToggleButton::draw2d 0x32c328: nothing while hidden; toggled draws HudElement::draw2d 0x3288a1, else
     // PaintFrame(inactiveFrame, 0, 0, 0) untinted.
     void draw2d(RetailHudDrawList& out) const;
+    // OG-141 ToggleButton::processTouch(long) 0x32c249: `flags |= 2` only (no visibility test, no event).
+    void processTouch(int32_t) override { flags |= 2u; }
+    // OG-141 ToggleButton::processTouchRelease 0x32c369: only while visible: toggled (+0x40) ^= 1, then
+    // VirtualButton::processTouchRelease 0x32c68d.
+    void processTouchRelease() override;
 
-    int32_t buttonType = 8;  // VirtualButton +0x38 (EvVButton::ButtonType radioToggle)
     int32_t inactiveFrame;   // +0x3c
     bool toggled = true;     // +0x40
 };
 
-// OG-277 Radio (Radio.cpp): CHudManager +0x6c Radio(sprite, 144, 26, 32, 37, 146, 31). Radio::Radio
-// 0x32a815 stores the five frame / animation words (+0x40..+0x50) and the +0x54 flags word (0); the
-// SwipeButton base, the AnimObject +0x3c and Radio::show 0x32a661 / draw2d 0x32a7e1 / processTouch
-// 0x32a88d (SoundManager +0x34 / +0x38 reads, SwipeButton) are not ported: the component stays an external
-// draw whose visibility RetailHud does not track. CHudManager::update 0x3243aa and CControlManager::enterCar
-// 0x32d3ca keep +0x54 bit 0 the inverse of the radio toggle (bit 0 set: the radio is off; draw2d then
-// paints offFrame +0x4c).
-struct RetailHudRadio {
-    explicit RetailHudRadio(const std::array<int32_t, 6>& args)
-        : frame(args[0]), stationAnimation(args[1]), animation44(args[2]), animation48(args[3]), offFrame(args[4]),
-          animation50(args[5]) {}
-    int32_t frame;            // SwipeButton(sprite, frame)
-    int32_t stationAnimation; // +0x40: Radio::show SetAnim(+0x40 + SoundManager +0x34)
-    int32_t animation44;      // +0x44
-    int32_t animation48;      // +0x48
-    int32_t offFrame;         // +0x4c
-    int32_t animation50;      // +0x50: Radio::show SetAnim when SoundManager +0x38 bit 5 is set
-    uint32_t radioFlags = 0;  // +0x54
+// OG-277 / OG-141 Radio (audio/Radio.cpp, 88 bytes): CHudManager +0x6c Radio(sprite, 144, 26, 32, 37, 146, 31),
+// a SwipeButton (ui/SwipeButton.cpp) with an AnimObject. CHudManager::update 0x3243aa and
+// CControlManager::enterCar 0x32d3ca keep +0x54 bit 0 the inverse of the radio toggle (bit 0 set: the radio is
+// off; draw2d then paints offFrame +0x4c).
+class RetailHudRadio : public RetailHudElement {
+public:
+    // Radio::Radio 0x32a815: SwipeButton::SwipeButton(sprite, frame) 0x32bcfd (HudElement(sprite, frame, hand
+    // false), +0x38 = 0, the frame's first-module touch region), +0x3c = new AnimObject (sprite = the HUD
+    // sprite), +0x40..+0x50 = the five words, +0x54 = 0.
+    RetailHudRadio(const RetailSprite& sprite, const std::array<int32_t, 6>& args);
+    // Radio::show 0x32a661 (IHud show, vt+0x10): flags |= 1; SoundManager +0x38 bit 5 set: SetAnim(+0x50), else
+    // SetAnim(+0x40 + SoundManager +0x34).
+    void show();
+    // Radio::draw2d 0x32a7e1: only while visible: +0x54 bit 0 paints offFrame (+0x4c) at (0, 0); else
+    // SwipeButton::draw2d 0x32bc69 (PaintFrame(frame, 0, 0, 0)) then AnimObject::Draw 0x34950d.
+    void draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const;
+    // Radio::processTouch(long) 0x32a88d: nothing while hidden or with +0x54 bit 0; else
+    // SwipeButton::processTouch 0x32bc9d (direction = getSwipeDirection(id); +0x38 = direction; a non-zero
+    // one clears the touch point), then direction 1: lastRadioStation, 2: nextRadioStation, then, unless
+    // SoundManager +0x38 bit 5, SetAnim(+0x40 + SoundManager +0x34).
+    void processTouch(int32_t id) override;
+    void processTouchRelease() override {} // SwipeButton::processTouchRelease 0x32bbdd is `bx lr`
+
+    int32_t swipeDirection = 0; // +0x38 (SwipeButton)
+    RetailAnimObject animation; // +0x3c
+    int32_t stationAnimation;   // +0x40: SetAnim(+0x40 + SoundManager +0x34)
+    int32_t animation44;        // +0x44 (not read by show / draw2d / processTouch)
+    int32_t animation48;        // +0x48 (not read by show / draw2d / processTouch)
+    int32_t offFrame;           // +0x4c
+    int32_t animation50;        // +0x50: SetAnim when SoundManager +0x38 bit 5 is set
+    uint32_t radioFlags = 0;    // +0x54
+    RetailHudInput* input = nullptr; // RetailHud::bindInput
 };
 
 // OG-277 Background (Background.cpp, 64 bytes): CHudManager +0x74 Background(sprite, 131), the camera
@@ -507,8 +568,11 @@ public:
     void setRadioToggle(bool toggled);
     bool radioToggleToggled() const { return radioToggle.toggled; } // `ldrb [+0x68, #0x40]`
     void updateRadioFlags() { radio.radioFlags = retailHudRadioFlags(radioToggle.toggled, radio.radioFlags); }
+    // OG-141: the TouchScreenBase / EventManager / SoundManager the touch components call (every VirtualButton,
+    // ToggleButton +0x68 and Radio +0x6c). nullptr unbinds; a call reaching an unbound input throws.
+    void bindInput(RetailHudInput* input);
     // The HudElement of a CHudManager component slot this HUD owns (nullptr: AnalogStick, Wheel,
-    // SlideControl, Radio, Cash, Reward and the Messages, whose HudElement part is not here).
+    // SlideControl, Cash, Reward and the Messages, whose HudElement part is not here).
     RetailHudElement* component(uint16_t slot) { return element(slot); }
     const RetailHudElement* component(uint16_t slot) const { return element(slot); }
     // CHudManager::isNearShop 0x323a44 / nearShop 0x323a74 / notNearShop 0x323a5c, nearCar 0x323aa4 /
@@ -544,7 +608,8 @@ public:
     void setSpyGaugePercentage(float percentage) override { spyGauge.setPercentage(percentage); }
     const RetailHudSpyGauge& spyGaugeComponent() const override { return spyGauge; }
     // The per-frame updatables this port covers: MiniMap, HealthBar, ArmorBar, CarBar, WantedMeter,
-    // SpyGauge (empty), HitWarning, message172 and message176, in regUpdatableComponents order.
+    // SpyGauge (empty), HitWarning, button120 / button124 (OG-141 VirtualButton::update 0x32c475), Background,
+    // message172 and message176, in regUpdatableComponents order.
     void update(const Frame& frame, std::vector<RetailHudText>& texts);
     RetailHudDrawList draw(const Frame& frame) const; // Application's HUD pass over regDrawableComponents
     RetailHudMessage& message() { return message172; }
@@ -564,11 +629,11 @@ public:
     RetailHudAnimatedButton weaponSelector, weaponSelectorExtra, radioButton;
     RetailHudHitWarning hitWarning; // CHudManager +168 HitWarning(sprite, 116)
     // OG-277: CHudManager +0x68 ToggleButton(sprite, 145, 147), +0x6c Radio(sprite, 144, 26, 32, 37, 146,
-    // 31) and +0x74 Background(sprite, 131). The sniper sight +0x70 HudElement(130) and the +0x78 / +0x7c
-    // VirtualButtons are the HudElement / VirtualButton table entries.
+    // 31) and +0x74 Background(sprite, 131). The +0x78 / +0x7c VirtualButtons are VirtualButton table entries.
     RetailHudToggleButton radioToggle;
     RetailHudRadio radio;
     RetailHudBackground background;
+    RetailHudElement sniperSight; // +0x70 HudElement(sprite, 130, hand false)
     // CHudManager +132 RetroEffect::RetroEffect 0x32aa98: HudElement(NULL, 0, hand true) with a
     // SMaterial over "./effect.tga". Only the HudElement part is ported; its draw2d 0x32abe8 (video
     // driver material and lrand48 draws) stays an external command.
@@ -597,7 +662,7 @@ private:
     void showActive(std::optional<int32_t> vehicleMetatype) { showHud(*active, vehicleMetatype); }
     void hideActive() { hideHud(*active); }
     const RetailSprite* sprite;
-    std::array<std::optional<RetailHudElement>, 192 / 4> buttons; // VirtualButton family and HudElement
+    std::array<std::optional<RetailHudVirtualButton>, 192 / 4> buttons; // the VirtualButton table entries
     std::array<bool, 192 / 4> externalVisible{};
     HudState walkingHud{retailWalkingHudInitialFlags}, drivingHud{retailDrivingHudInitialFlags};
     HudState sniperHud{retailSniperHudInitialFlags}, cameraHud{retailCameraHudInitialFlags};

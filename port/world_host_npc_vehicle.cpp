@@ -63,6 +63,15 @@ void retailVehicleCollisionMargin(std::array<RetailActorHeadingPoint, 4> &c, con
 }
 
 // ---------------------------------------------------------------- Vehicle::getNearestDoorDummy 0x30b22d
+RetailLevelObject *retailCharacterVehicleObject(RetailCharacter &character, RetailSpawnSeatVehicles &seats) {
+    const auto seat = character.getVehicle(); // vt+0xbc: Character +188
+    return seat ? &seats.vehicle(*seat) : nullptr;
+}
+
+std::uint32_t retailCharacterMovementFlags(RetailCharacter &character) {
+    return character.movementState().movementFlags; // Character +236
+}
+
 bool retailVehicleNearestDoorIsLeft(const RetailActorHeadingPoint &left, const RetailActorHeadingPoint &right,
                                     const RetailActorHeadingPoint &point) {
     const float z = 0.0f; // 0x30b23e: the by-value argument's Z = 0 (0x30b30c)

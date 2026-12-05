@@ -10,6 +10,7 @@
 #include "retail_vehicle.h"
 #include "retail_world_load.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -44,28 +45,28 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
     CarHost(RetailPlayerObject &player, RetailPlayerObjectHost &host) : p(player), h(host) {}
     void switchAnimCombatCase(std::int32_t animation) override { p.switchAnimCombatCase(animation); }
 
-    RetailPlayerVehicleFields vehicleFields(const std::string &v) override { return h.vehicleFields(v); }
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord v) override { return h.vehicleFields(v); }
     bool isInCinematic() override { return h.isInCinematic(); }
     bool areBlockingCommandsSkipped() override { return h.areBlockingCommandsSkipped(); }
-    void playerDrives(const std::optional<std::string> &v) override { h.playerDrives(v); }
+    void playerDrives(RetailPlayerObjectWord v) override { h.playerDrives(v); }
     void lockControls() override { h.lockControls(); }
     void unlockControls() override { h.unlockControls(); }
     void enterCar(bool camera) override { h.enterCar(camera); }
     void exitCar(bool camera) override { h.exitCar(camera); }
     void switchHudWeapon() override { h.switchHudWeapon(); }
     void cameraFollowPlayer() override { h.cameraFollowPlayer(); }
-    void cameraGoBehind(const std::optional<std::string> &v) override { h.cameraGoBehind(v); }
+    void cameraGoBehind(RetailPlayerObjectWord v) override { h.cameraGoBehind(v); }
     void cameraGoToSide(bool left) override { h.cameraGoToSide(left); }
     void setTouchScreenInputs(bool on) override { h.setTouchScreenInputs(on); }
     void raisePlayerEvent(std::int32_t id) override { h.raisePlayerEvent(id); }
     void playSound(std::int32_t sound, bool loop) override { h.playSound(sound, loop); }
     void stopSound(std::int32_t sound) override { h.stopSound(sound); }
-    void setDoorVehicle(const std::string &v) override { h.setDoorVehicle(v); }
+    void setDoorVehicle(RetailPlayerObjectWord v) override { h.setDoorVehicle(v); }
     bool switchCombatAnimation() override { return h.switchCombatAnimation(); }
     // Character::isCurrentAnimation / getSpecificAnimation / setAnimation on THIS Character.
     bool isCurrentAnimation(std::int32_t id) override { return p.isCurrentAnimation(id); }
     std::int32_t specificAnimation(std::int32_t id) override { return p.getSpecificAnimation(id); }
-    void setAnimation(const std::optional<std::string> &actor, std::int32_t id, float speed, bool loop, bool force,
+    void setAnimation(RetailPlayerObjectWord actor, std::int32_t id, float speed, bool loop, bool force,
                       bool mirror) override {
         if (actor)
             h.setAnimation(actor, id, speed, loop, force, mirror); // another Character (the driver)
@@ -84,14 +85,14 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
         p.resetCollisions();
     }
     void positionInVehicle(bool left) override { h.positionInVehicle(left); }
-    void moveToDoor(const std::string &v, RetailPlayerDoor door) override { h.moveToDoor(v, door); }
+    void moveToDoor(RetailPlayerObjectWord v, RetailPlayerDoor door) override { h.moveToDoor(v, door); }
     void syncBodyToPosition() override { h.syncBodyToPosition(); }
-    void faceAwayFromVehicleRight(const std::string &v) override { h.faceAwayFromVehicleRight(v); }
+    void faceAwayFromVehicleRight(RetailPlayerObjectWord v) override { h.faceAwayFromVehicleRight(v); }
     // switchAnim cases 7/8/13..16: rotation.rotationFromTo((0,0,1), absolute column 2);
     // SetRotation(rotation * GetRotation()) (LevelObject vt+0x48, vt+0x34).
     void alignRotationToSceneUp() override { p.alignRotationToSceneUp(); }
-    void rotateSceneToVehicle(const std::string &v) override { h.rotateSceneToVehicle(v); }
-    void copyVehiclePhysicInfo(const std::string &v) override { h.copyVehiclePhysicInfo(v); }
+    void rotateSceneToVehicle(RetailPlayerObjectWord v) override { h.rotateSceneToVehicle(v); }
+    void copyVehiclePhysicInfo(RetailPlayerObjectWord v) override { h.copyVehiclePhysicInfo(v); }
     void setTarget(bool camera) override { p.setPlayerTarget(nullptr, camera); } // _SetTarget(0, camera)
     std::int32_t ambientSound() override { return p.getAmbientSound(); }
     void showWeapon(bool visible) override {
@@ -112,24 +113,24 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
     }
     void hideMesh() override { p.hideMesh(); }
     void showMesh() override { p.showMesh(); }
-    void justStoleCar(const std::optional<std::string> &v) override { h.justStoleCar(v); }
+    void justStoleCar(RetailPlayerObjectWord v) override { h.justStoleCar(v); }
     // PlayerTest::setVehicle (vt): the Character store precedes this call's bookkeeping; RetailPlayer
     // stores its own `vehicle` (the same field) right after, with the same value.
-    void setVehicle(const std::optional<std::string> &v) override { p.setVehicleName(v); }
+    void setVehicle(RetailPlayerObjectWord v) override { p.setVehicleWord(v); }
     std::uint32_t lrand48() override { return h.lrand48(); }
-    std::int32_t metatype(const std::string &o) override { return h.metatype(o); }
-    void immobilize(const std::string &v) override { h.immobilize(v); }
-    void mobilize(const std::string &v) override { h.mobilize(v); }
-    void openDoor(const std::string &v, bool left) override { h.openDoor(v, left); }
-    void openDoorFromInside(const std::string &v, bool left) override { h.openDoorFromInside(v, left); }
-    void closeDoor(const std::string &v, bool left) override { h.closeDoor(v, left); }
-    RetailPlayerDoor nearestDoor(const std::string &v) override { return h.nearestDoor(v); }
-    void setDriverToPlayer(const std::string &v) override { h.setDriverToPlayer(v); }
-    void vehicleStartDriving(const std::string &v) override { h.vehicleStartDriving(v); }
-    void vehicleStopDriving(const std::string &v) override { h.vehicleStopDriving(v); }
-    float vehicleSpeed(const std::string &v) override { return h.vehicleSpeed(v); }
+    std::int32_t metatype(RetailPlayerObjectWord o) override { return h.metatype(o); }
+    void immobilize(RetailPlayerObjectWord v) override { h.immobilize(v); }
+    void mobilize(RetailPlayerObjectWord v) override { h.mobilize(v); }
+    void openDoor(RetailPlayerObjectWord v, bool left) override { h.openDoor(v, left); }
+    void openDoorFromInside(RetailPlayerObjectWord v, bool left) override { h.openDoorFromInside(v, left); }
+    void closeDoor(RetailPlayerObjectWord v, bool left) override { h.closeDoor(v, left); }
+    RetailPlayerDoor nearestDoor(RetailPlayerObjectWord v) override { return h.nearestDoor(v); }
+    void setDriverToPlayer(RetailPlayerObjectWord v) override { h.setDriverToPlayer(v); }
+    void vehicleStartDriving(RetailPlayerObjectWord v) override { h.vehicleStartDriving(v); }
+    void vehicleStopDriving(RetailPlayerObjectWord v) override { h.vehicleStopDriving(v); }
+    float vehicleSpeed(RetailPlayerObjectWord v) override { return h.vehicleSpeed(v); }
     // ---- OG-179: teleportTo / ResetPlayerTest
-    void vehicleStop(const std::string &v) override { h.vehicleStop(v); }
+    void vehicleStop(RetailPlayerObjectWord v) override { h.vehicleStop(v); }
     void clearDoorVehicle() override { h.clearDoorVehicle(); }
     void storeFacingFromFront() override {
         // facing = GetFront() (LevelObject vt+0x3c GetFront 0x31782d on this Character).
@@ -169,7 +170,7 @@ struct RetailPlayerObject::ControllerHost final : RetailDirectPlayerHost {
     }
     bool isDead() override { return p.isDead(); }
     bool isDown() override { return p.isDown(); }
-    bool hasVehicle() override { return p.car.vehicle.has_value(); }
+    bool hasVehicle() override { return static_cast<bool>(p.car.vehicle); }
     RetailHeightPoint positionCm() override { return p.getPosition(); }
     void turnToward(const RetailHeightPoint &point) override { p.turnToward(point); }
     void selectAnimation(const RetailAnimationRequest &r) override {
@@ -343,7 +344,7 @@ void RetailPlayerObject::respawn(RetailPlayerRespawnHost &world) {
         car.door = RetailPlayerDoor::none; // +324
         host.exitCar(true);                // CControlManager::exitCar 0x32d501
         note("PlayerTest::setVehicle(0)");
-        setVehicleName(std::nullopt);      // vt+0x10 PlayerTest::setVehicle 0x301f01 (NULL: the store only)
+        setVehicleWord({});                // vt+0x10 PlayerTest::setVehicle 0x301f01 (NULL: the store only)
         lastUsedVehicle.reset();           // +316 = 0
         car.carState = RetailPlayerCarState::none; // +372
         note("PlayerTest::ResetPlayerTest(0)");
@@ -438,7 +439,7 @@ void RetailPlayerObject::stop() {
         return;
     }
     characterStop();
-    host.vehicleStop(*car.vehicle);
+    host.vehicleStop(car.vehicle);
     body().SetLinearVelocity(b2Vec2(0.f, 0.f));
     body().SetAngularVelocity(0.f);
     setPlayerTarget(nullptr, false);
@@ -458,22 +459,22 @@ void RetailPlayerObject::clean() {
 std::shared_ptr<RetailCharacterVehicle> RetailPlayerObject::getVehicle() {
     if (host.isInCinematic() && !car.vehicleVisibleInCinematic && !host.areBlockingCommandsSkipped())
         return nullptr;
-    return car.vehicle ? host.vehicleObject(*car.vehicle) : nullptr;
+    return car.vehicle ? host.vehicleObject(car.vehicle) : nullptr;
 }
 void RetailPlayerObject::setVehicle(std::shared_ptr<RetailCharacterVehicle> value) {
-    setVehicleName(value ? host.vehicleName(value.get()) : std::nullopt);
+    setVehicleWord(host.vehicleWord(value.get())); // vehicleWord(NULL) is the empty word
 }
-void RetailPlayerObject::setVehicleName(const std::optional<std::string> &value) {
+void RetailPlayerObject::setVehicleWord(RetailPlayerObjectWord value) {
     car.vehicle = value; // Character::setVehicle: the +188 store
     if (!value)
         return;
     if (lastUsedVehicle != value)
-        host.retypeUsedVehicle(*value);
+        host.retypeUsedVehicle(value);
     setLastUsedVehicle(value);
 }
-void RetailPlayerObject::setLastUsedVehicle(const std::optional<std::string> &value) {
+void RetailPlayerObject::setLastUsedVehicle(RetailPlayerObjectWord value) {
     if (lastUsedVehicle)
-        host.releaseRentedVehicle(*lastUsedVehicle);
+        host.releaseRentedVehicle(lastUsedVehicle);
     lastUsedVehicle = value;
 }
 void RetailPlayerObject::applyDamage(std::int32_t amount, RetailLevelObject *source, bool bypassArmor) {
@@ -493,7 +494,7 @@ void RetailPlayerObject::applyDamage(std::int32_t amount, RetailLevelObject *sou
         }
         setHealth(healthField() - amount);
     } else {
-        host.vehicleApplyDamage(*car.vehicle, amount, source, bypassArmor);
+        host.vehicleApplyDamage(car.vehicle, amount, source, bypassArmor);
         host.recordDamage(amount);
     }
 }
@@ -872,8 +873,8 @@ void RetailPlayerObject::update() {
                     host.raiseNpcVehicleEvent(10, script.nearVehicle);
                     m.movementFlags |= 0x1000u;
                 }
-                if (script.nearVehicle && !host.vehicleIsDead(*script.moveToTarget)) {
-                    if (host.moveTo(*script.moveToTarget))
+                if (script.nearVehicle && !host.vehicleIsDead(script.moveToTarget)) {
+                    if (host.moveTo(script.moveToTarget))
                         car.onTargetReached(*carHost);
                 } else {
                     onTargetCancelled();
@@ -918,7 +919,7 @@ void RetailPlayerObject::update() {
     if (flags() & 16u) {
         if (!car.vehicle)
             nullDereference("vehicle->GetSpeed");
-        host.vehicleSpeed(*car.vehicle);
+        host.vehicleSpeed(car.vehicle);
     } else {
         setSpeedFromBody();
     }
@@ -949,4 +950,54 @@ std::uint8_t retailWorldLoadCreatePlayer(std::shared_ptr<RetailPlayerObject> &pl
         throw std::logic_error("GS3DStuff::load step 9 ran twice (the original leaks the first Player).");
     player = std::make_shared<RetailPlayerObject>(world, box2d);
     return player->cachedMetatype();
+}
+
+// ---- OG-255: the Player's object words ----------------------------------------------------------
+RetailPlayerObjectWord RetailPlayerObjectWords::word(RetailLevelObject &object) {
+    std::weak_ptr<RetailLevelObject> identity = object.weak_from_this();
+    const auto sameOwner = [](const std::weak_ptr<RetailLevelObject> &a, const std::weak_ptr<RetailLevelObject> &b) {
+        return !a.owner_before(b) && !b.owner_before(a);
+    };
+    if (sameOwner(identity, std::weak_ptr<RetailLevelObject>{}))
+        throw std::logic_error("PlayerTest object word of a LevelObject no shared owner holds (the words follow the "
+                               "GameObjectManager's / GS3DStuff's ownership).");
+    for (const auto &entry : entries)
+        if (entry.address == &object && sameOwner(entry.identity, identity))
+            return RetailPlayerObjectWord(entry.id);
+    // An object that died can never be answered again: its entry goes, so its word throws.
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [](const Entry &e) { return e.identity.expired(); }),
+                  entries.end());
+    entries.push_back(Entry{++next, &object, std::move(identity)});
+    return RetailPlayerObjectWord(next);
+}
+
+RetailLevelObject *RetailPlayerObjectWords::object(RetailPlayerObjectWord word, const char *callee) const {
+    if (!word)
+        return nullptr;
+    for (const auto &entry : entries) {
+        if (entry.id != word.id())
+            continue;
+        const auto live = entry.identity.lock();
+        if (!live)
+            break;
+        return live.get();
+    }
+    throw std::logic_error(std::string(callee) + ": PlayerTest object word " + std::to_string(word.id()) +
+                           " names no live LevelObject (its object died or this Player never issued it; the "
+                           "original pointer would dangle).");
+}
+
+bool RetailPlayerObjectWords::holds(RetailPlayerObjectWord word, const RetailLevelObject *object) const {
+    if (!word || !object)
+        return false;
+    for (const auto &entry : entries)
+        if (entry.id == word.id())
+            return entry.address == object && !entry.identity.expired();
+    return false;
+}
+
+RetailLevelObject &RetailPlayerObjectWords::require(RetailPlayerObjectWord word, const char *callee) const {
+    if (!word)
+        nullDereference(callee);
+    return *object(word, callee);
 }

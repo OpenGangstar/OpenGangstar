@@ -522,11 +522,11 @@ public:
     }
     void setPlayerPendingVehicle(Object vehicle) override
     {
-        playerState("PlayerTest +312").nearVehicle = vehicle ? std::optional<std::string>(name(vehicle)) : std::nullopt;
+        playerState("PlayerTest +312").nearVehicle = vehicle ? playerObjectWord(name(vehicle)) : RetailPlayerObjectWord{};
     }
     void setPlayerCheckpointObject(Object object) override
     {
-        playerState("PlayerTest +368").moveToTarget = object ? std::optional<std::string>(name(object)) : std::nullopt;
+        playerState("PlayerTest +368").moveToTarget = object ? playerObjectWord(name(object)) : RetailPlayerObjectWord{};
     }
     int32_t playerCarState() override
     {
@@ -923,7 +923,7 @@ public:
             {CityScriptActorAction::moveTo, name(object), name(target)});
         // ScriptManager::moveObject seats the player in a vehicle target and stores it as +312
         // (ScriptManager.cpp:1894); the placement itself is the native placeActor.
-        if (object == player() && t().player && objectCategory(target) == 3) t().player->nearVehicle = name(target);
+        if (object == player() && t().player && objectCategory(target) == 3) t().player->nearVehicle = playerObjectWord(name(target));
     }
     void displayOnMinimap(Object object, bool visible, bool) override
     {
@@ -1021,6 +1021,11 @@ private:
     {
         if (!t().player) unbound((std::string(callee) + " store").c_str());
         return *t().player;
+    }
+    // OG-255: the +312 / +368 words are the object identities, not names (retail_player_object_word.h).
+    RetailPlayerObjectWord playerObjectWord(const std::string& object) const
+    {
+        return need(t().playerObjectWord, "PlayerTest +312 / +368 object word")(object);
     }
     const RetailScriptObjectRecord* record(Object object) const
     {
@@ -1491,9 +1496,11 @@ RetailMissionConditionResult RetailPhotographQuickly::evaluate(int32_t elapsedMs
         remaining = 0;
         return {true, std::nullopt, true};
     }
+    // MissionConditionPhotographQuickly::evaluate 0x3373fa `ble`: signed duration <= 0.
     if (remaining <= 0) return {photographed, std::nullopt};
     const auto visible = remaining;
-    remaining -= std::max(0, elapsedMs);
+    // 0x337454 `subs r3, r3, r2`: the elapsed time as is, no clamp (int32 wrap). OG-304: was max(0, elapsed).
+    remaining = static_cast<int32_t>(static_cast<uint32_t>(remaining) - static_cast<uint32_t>(elapsedMs));
     return {true, visible};
 }
 

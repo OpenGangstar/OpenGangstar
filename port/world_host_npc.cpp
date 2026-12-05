@@ -400,7 +400,7 @@ std::int32_t RetailWorldNpcHost::weaponCategory(RetailWeapon &weapon) {
 
 void RetailWorldNpcHost::reloadRocket(RetailWeapon &weapon) { weaponState(weapon).reloadRocket(); } // 0x330581
 
-void RetailWorldNpcHost::recordRanOverPed() { parts.achievements.recordRanOverPed(); }
+void RetailWorldNpcHost::recordRanOverPed() { parts.achievements().recordRanOverPed(); }
 
 RetailNpcRandomPosition &RetailWorldNpcHost::randomPosition(RetailNpc &npc) { return record(npc).random; }
 
@@ -418,7 +418,7 @@ RetailCharacter *RetailWorldNpcHost::player() { return session.player(); } // Ge
 bool RetailWorldNpcHost::inCinematic() { return session.sessionHost().inCinematic(); }
 void RetailWorldNpcHost::playSound(std::int32_t id) { parts.sound.playSound(id); }
 void RetailWorldNpcHost::activateLockBillboard() { session.lock().activateBillboardAnimation(); }
-void RetailWorldNpcHost::recordDeath(RetailCharacter &character) { parts.achievements.recordDeath(character); }
+void RetailWorldNpcHost::recordDeath(RetailCharacter &character) { parts.achievements().recordDeath(character); }
 void RetailWorldNpcHost::raiseNpcEvent(std::int32_t state, RetailCharacter &npc) {
     session.events().raise(RetailAiEvent(evNpc, state, &npc)); // EvNPC on the stack
 }

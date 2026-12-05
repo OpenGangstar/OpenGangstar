@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <iterator>
+#include <utility>
 
 namespace {
 // AITransitionTables.h (retail .rodata copies, identical in every unit).
@@ -1045,10 +1046,12 @@ float RetailAiNpcBinding::searchRadiusSquared() { return npc.searchRadiusSquared
 RetailAiPoint RetailAiNpcBinding::front() { return npc.getFront(); }
 void RetailAiNpcBinding::arrest() { retailNpcArrest(host.combat(npc)); }
 
-RetailAiBoundNpcHost::RetailAiBoundNpcHost(RetailAiManager &manager, RetailAiGlobals &globals,
+RetailAiBoundNpcHost::RetailAiBoundNpcHost(std::function<RetailAiManager &()> manager, RetailAiGlobals &globals,
                                            RetailAiCombatSfxHost &sounds, RetailAiDetectHost &detect)
-    : aiManager(manager), aiGlobals(globals), sfx(sounds), detection(detect)
+    : aiManager(std::move(manager)), aiGlobals(globals), sfx(sounds), detection(detect)
 {
+    if (!aiManager)
+        throw std::invalid_argument("RetailAiBoundNpcHost needs the AIManager::getInstance 0x2dbae9 owner.");
 }
 
 void RetailAiBoundNpcHost::detect(RetailNpc &npc) { retailNpcDetect(aiBinding(npc), detection); }
@@ -1066,7 +1069,8 @@ void RetailAiBoundNpcHost::attackTarget(RetailNpc &npc, const std::shared_ptr<Re
 
 void RetailAiBoundNpcHost::triggerCombatSFX(std::int32_t type) { retailNpcTriggerCombatSFX(aiGlobals, sfx, type); }
 
-void RetailAiBoundNpcHost::removeAI(RetailNpc &npc) { aiManager.removeAI(aiBinding(npc)); }
+// NPC::clean: AIManager::getInstance 0x2dbae9 ->removeAI(this) 0x3407e5.
+void RetailAiBoundNpcHost::removeAI(RetailNpc &npc) { aiManager().removeAI(aiBinding(npc)); }
 
 // ---------------------------------------------------------------- OG-142 vehicle binding
 RetailAiVehicleBinding::RetailAiVehicleBinding(RetailVehicle &value, RetailAiVehicleBindingHost &owner)

@@ -227,11 +227,6 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
     std::int32_t mode() override { return 0; }
     void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {}
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    std::vector<std::string> looked;
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &name) override {
-        looked.push_back(name);
-        return nullptr;
-    }
 };
 struct NoWeapons final : RetailWeaponObjects {
     RetailWeaponState *createWeapon(std::int32_t) override { throw std::logic_error("no weapons"); }
@@ -459,9 +454,14 @@ void playerRows() {
     require(rig.part->playerUnknown312() == nullptr && !rig.part->playerUnknown372(), "+312 NULL, +372 0");
     player.carState().carState = 5;
     require(rig.part->playerUnknown372(), "PlayerTest +372 != 0");
-    player.scriptState().nearVehicle = "car_00";
-    require(!rejection([&] { rig.part->playerUnknown312(); }).empty() && rig.playerHost.looked.back() == "car_00",
-            "PlayerTest +312 resolves its Vehicle through the K04 vehicleObject (a missing one throws)");
+    // OG-255: +312 holds the Vehicle itself (the Player's object word), an unnamed spawned car included.
+    auto &car = rig.vehicle();
+    player.scriptState().nearVehicle = player.objectWords().word(car);
+    require(car.name() == nullptr && rig.part->playerUnknown312() == &car,
+            "PlayerTest +312 is the Vehicle the Player's object word holds");
+    player.scriptState().nearVehicle = RetailPlayerObjectWord(9999);
+    require(!rejection([&] { rig.part->playerUnknown312(); }).empty(),
+            "PlayerTest +312 with a word the Player never issued throws");
 }
 
 // ------------------------------------------------------------------ EventManager / ScriptManager

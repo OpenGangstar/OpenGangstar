@@ -37,6 +37,7 @@
 #include "retail_hud.h"
 #include "retail_weapon_manager.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -44,7 +45,10 @@
 #include <utility>
 
 class RetailAnalogStick;
+class RetailAudio;
 class RetailDrivingControlHandler;
+class RetailEventManager;
+class TouchScreenBase;
 class RetailSlideControl;
 class RetailWheel;
 class RetailPlayerHost;
@@ -87,6 +91,36 @@ class RetailWorldHudControlBinding final : public RetailWorldHudControls {
     RetailWheel &wheel;
     RetailSlideControl &slide80, &slide84;
     RetailDrivingControlHandler &handler;
+};
+
+// OG-141: the production RetailHudInput the CHudManager touch components (RetailHud::bindInput) call:
+//   touchInitiatedIn / touchIn      Application +0x2c TouchScreenBase vt+0x38 / vt+0x3c (the original,
+//                                   Win32-patched TouchScreenBase, through retail_controls RetailControlHudScreen)
+//   swipeDirection / clearTouchPoint  TouchScreenBase::getSwipeDirection (vt+0x50) / clearTouchPoint 0x34c3b9
+//   raiseVirtualButton              Application +0x38 EventManager::raise 0x35494d of EvVirtualButton
+//                                   (RetailVirtualButtonEvent), resolved per call: the native EventManager is the
+//                                   world session host's (an empty resolver throws)
+//   soundFlags / radioStation / lastRadioStation / nextRadioStation
+//                                   SoundManager (RetailAudio) +0x38 / +0x34, lastRadioStation 0x353a35 /
+//                                   nextRadioStation 0x353a55
+class RetailWorldHudInput final : public RetailHudInput {
+  public:
+    RetailWorldHudInput(TouchScreenBase &screen, std::function<RetailEventManager &()> events, RetailAudio &audio)
+        : screen(screen), events(std::move(events)), audio(audio) {}
+    std::int32_t touchInitiatedIn(const std::array<float, 4> &region) override;
+    std::int32_t touchIn(const std::array<float, 4> &region) override;
+    std::int32_t swipeDirection(std::int32_t id) override;
+    void clearTouchPoint(std::int32_t id) override;
+    void raiseVirtualButton(std::int32_t action, std::int32_t buttonType) override;
+    std::uint32_t soundFlags() override;
+    std::int32_t radioStation() override;
+    void lastRadioStation() override;
+    void nextRadioStation() override;
+
+  private:
+    TouchScreenBase &screen;
+    std::function<RetailEventManager &()> events;
+    RetailAudio &audio;
 };
 
 // The read CDrivingHud::show 0x3230ad makes for flag bit 4 (the radio button +128):

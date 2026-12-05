@@ -44,15 +44,15 @@ class RetailVehicleAttributeControllers {
 };
 
 // Character +196 lastHitVehicle for Vehicle::notifyHitNPCofDespawn 0x30a311, which calls
-// npcLastHitVehicles() and then playerLastHitVehicle() (0x30a322..0x30a354) and clears every word equal to
-// the Vehicle's owner identity.
+// npcLastHitVehicles() and then playerLastHitVehicle() (0x30a322..0x30a354) and clears each Character's
+// +196 that names the Vehicle's owner identity as it reaches it.
 class RetailVehicleLastHitCharacters {
   public:
     virtual ~RetailVehicleLastHitCharacters() = default;
-    // One word per GameObjectManager::GetFirst(0) object whose s_type is 5, in list order.
-    virtual std::vector<RetailPhysicsOwnerState **> npcLastHitVehicles() = 0;
+    // The Character +196 of each GameObjectManager::GetFirst(0) object whose s_type is 5, in list order.
+    virtual std::vector<RetailCharacterLastHitVehicle *> npcLastHitVehicles() = 0;
     // PlayerTest::GetPlayer 0x300dc9 +0xc8 (the Player's Character +196).
-    virtual RetailPhysicsOwnerState *&playerLastHitVehicle() = 0;
+    virtual RetailCharacterLastHitVehicle &playerLastHitVehicle() = 0;
 };
 
 struct RetailWorldVehiclePhysicsOwners {
@@ -188,8 +188,8 @@ class RetailWorldVehiclePhysics final : public RetailSpawnVehicleCallees, public
     void removeShadow(RetailVehicle &);
 
     // ---- Vehicle::notifyHitNPCofDespawn 0x30a311 (OG-274): the K23 owner's Character +196 words.
-    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles(); // GetFirst(0) s_type 5 Characters
-    RetailPhysicsOwnerState *&playerLastHitVehicle();              // GetPlayer() +0xc8
+    std::vector<RetailCharacterLastHitVehicle *> characterLastHitVehicles(); // GetFirst(0) s_type 5 Characters
+    RetailCharacterLastHitVehicle &playerLastHitVehicle();                   // GetPlayer() +0xc8
 
     // The scene node a RetailVehicleNode names on this vehicle (grabSceneNode's identities and the
     // LevelObject scene root); NULL throws (every K09 caller dereferences it).

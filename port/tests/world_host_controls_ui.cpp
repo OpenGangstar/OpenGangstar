@@ -32,6 +32,7 @@
 #include "retail_menu.h"
 #include "retail_player_camera.h"
 #include "retail_player_object.h"
+#include "retail_player_test_words.h"
 #include "retail_random48.h"
 #include "retail_session.h"
 #include "retail_sprite.h"
@@ -191,7 +192,7 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
         throw std::logic_error("PlayerTest enterMode (not reached)");
     }
     void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override {
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord) override {
         return vehicleExists ? std::make_shared<CarObject>() : nullptr;
     }
 };
@@ -575,7 +576,7 @@ void carRows(RetailWorldHud *hud) {
             Facade host(*r);
             RetailEventManager events;
             RetailControlManager manager(host, events);
-            r->playerTest().carState().vehicle = "car";
+            r->playerTest().carState().vehicle = testWord("car");
             manager.enterCar(false); // the driving handler is the active one
             r->bound = player != 0;
             r->trace.clear();
@@ -593,7 +594,7 @@ void carRows(RetailWorldHud *hud) {
         Facade host(*r);
         RetailEventManager events;
         RetailControlManager manager(host, events);
-        r->playerTest().carState().vehicle = "car";
+        r->playerTest().carState().vehicle = testWord("car");
         manager.enterCar(change != 0);
         require(manager.active() == RetailControlHandlerKind::driving, "enterCar activates the driving handler");
         // RetailDrivingControlHandler::activate 0x32d98d's own getVehicle (the oracle stubs the handler).
@@ -712,7 +713,7 @@ void ownerRows() {
     p.carState().vehicle.reset();
     r->part.minimapFollow(RetailControlCameraTarget::vehicle);
     require(r->followedSet && r->followed == nullptr, "a NULL vehicle is passed on");
-    p.carState().vehicle = "car";
+    p.carState().vehicle = testWord("car");
     r->part.minimapFollow(RetailControlCameraTarget::vehicle);
     require(r->followed == r->vehicle.get(), "MiniMap follows the K20 Vehicle");
     r->part.minimapFollow(RetailControlCameraTarget::none);

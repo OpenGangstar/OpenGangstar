@@ -17,6 +17,7 @@
 #include "retail_controls.h"
 #include "retail_hud.h"
 #include "retail_player_object.h"
+#include "retail_player_test_words.h"
 #include "retail_radio.h"
 #include "retail_randomizer.h"
 #include "retail_vehicle.h"
@@ -136,11 +137,11 @@ struct CarObject final : RetailCharacterVehicle {
     RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("CarObject::absoluteTransformation"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("CarObject::leftDoor"); }
 };
-// K04: the name resolver (only "car01" names a Vehicle).
+// K04: the object word resolver (only the word of "car01" holds a Vehicle).
 struct PlayerHost final : StrictPlayerObjectHost {
     std::shared_ptr<CarObject> car = std::make_shared<CarObject>();
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &name) override {
-        return name == "car01" ? car : nullptr;
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord word) override {
+        return word == testWord("car01") ? car : nullptr;
     }
 };
 // K20: the RetailVehicle behind the Character +188 object.
@@ -212,15 +213,15 @@ struct Rig {
     Seats seats;
     Sound sound;
     bool hostBound = true;
-    std::vector<std::string> names{"car01", "gone"}; // identity i + 1 (the K25 identities)
+    std::vector<RetailPlayerObjectWord> objectWords{testWord("car01"), testWord("gone")}; // identity i + 1 (K25)
     RetailWorldControlsDrive drive{RetailWorldControlsDriveOwners{
-        [this](RetailControlObject id) -> const std::string & {
+        [this](RetailControlObject id) -> RetailPlayerObjectWord {
             if (id == 0)
                 throw std::logic_error("RetailWorldControlsFoot: the NULL Vehicle (original NULL dereference).");
-            if (id > names.size())
+            if (id > objectWords.size())
                 throw std::logic_error("RetailWorldControlsFoot: control object " + std::to_string(id) +
                                        " is not a PlayerTest::getVehicle identity of this world.");
-            return names[static_cast<std::size_t>(id - 1)];
+            return objectWords[static_cast<std::size_t>(id - 1)];
         },
         [this]() -> RetailPlayerObjectHost * { return hostBound ? &playerHost : nullptr; }, seats, sound.audio}};
 
@@ -532,10 +533,11 @@ void boundaries() {
     // radio toggle rows.
     rejects([&] { r->drive.radioToggleToggled(); }, "0x32dd5a: Application +0x4c CHudManager", "radioToggleToggled");
     rejects([&] { r->drive.setRadioToggle(true); }, "0x32d3ca: Application +0x4c CHudManager", "setRadioToggle");
-    // Identities: NULL, unknown, a name with no Vehicle object, no Player host.
+    // Identities: NULL, unknown, a word with no Vehicle object, no Player host.
     rejects([&] { r->drive.vehicleAccelerate(0, 1.0f); }, "NULL Vehicle", "identity 0");
     rejects([&] { r->drive.vehicleBrake(3, 1.0f); }, "control object 3", "identity 3");
-    rejects([&] { r->drive.vehicleTurn(2, true, 1.0f); }, "no Vehicle object is named \"gone\"", "a name without a Vehicle");
+    const auto gone = "object word " + std::to_string(testWord("gone").id()) + " holds no Vehicle object";
+    rejects([&] { r->drive.vehicleTurn(2, true, 1.0f); }, gone.c_str(), "a word without a Vehicle");
     r->hostBound = false;
     rejects([&] { r->drive.vehicleRadioOn(1); }, "RetailPlayerObjectHost::vehicleObject", "no K04 host");
     r->hostBound = true;

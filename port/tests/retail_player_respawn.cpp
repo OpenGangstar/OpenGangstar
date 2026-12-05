@@ -46,14 +46,14 @@ struct PlayerHost final : PlayerFixtureHost {
     bool hudIsNearShop() override { notReached("isNearShop"); }
     void hudNearShop() override { notReached("nearShop"); }
     void hudNotNearShop() override { notReached("notNearShop"); }
-    void raiseNpcVehicleEvent(std::int32_t, const std::optional<std::string> &) override { notReached("EvNPCVehicle"); }
-    bool vehicleIsDead(const std::string &) override { notReached("vehicle isDead"); }
-    bool moveTo(const std::string &) override { notReached("moveTo"); }
-    RetailPlayerVehicleFields vehicleFields(const std::string &) override { notReached("vehicleFields"); }
+    void raiseNpcVehicleEvent(std::int32_t, RetailPlayerObjectWord) override { notReached("EvNPCVehicle"); }
+    bool vehicleIsDead(RetailPlayerObjectWord) override { notReached("vehicle isDead"); }
+    bool moveTo(RetailPlayerObjectWord) override { notReached("moveTo"); }
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord) override { notReached("vehicleFields"); }
     void lockControls() override { notReached("lock"); }
-    void justStoleCar(const std::optional<std::string> &) override { notReached("justStoleCar"); }
-    void immobilize(const std::string &) override { notReached("immobilize"); }
-    float vehicleSpeed(const std::string &) override { notReached("speed"); }
+    void justStoleCar(RetailPlayerObjectWord) override { notReached("justStoleCar"); }
+    void immobilize(RetailPlayerObjectWord) override { notReached("immobilize"); }
+    float vehicleSpeed(RetailPlayerObjectWord) override { notReached("speed"); }
 };
 using World = FixtureWorld<PlayerHost>;
 
@@ -136,10 +136,10 @@ std::shared_ptr<TestPlayer> configured(World &w, Observer &observer, const Origi
     player->setHealth(12);
     player->unknown424 = true;
     player->carState().door = RetailPlayerDoor::right; // +0x144 = 2
-    player->lastUsedVehicle = "used";                   // +0x13c != 0
+    player->lastUsedVehicle = testWord("used"); // +0x13c != 0
     player->carState().carState = 3;                    // +0x174
     if (oc.vehicle)
-        player->carState().vehicle = "car";             // Character +188
+        player->carState().vehicle = testWord("car"); // Character +188
     player->nextAnimationWord() = 77;                   // +0xf8
     player->photoTargets.push_back(nullptr);
     w.factions.setFactionAsEnemy(4);
@@ -179,7 +179,7 @@ void replay(const OriginalRespawnCase &oc, std::size_t index) {
     require(player->healthField() == wd[0], label + "health = getMaxHealth()");
     require(player->unknown424 == (wd[2] != 0), label + "+0x1a8 byte");
     require(static_cast<std::int32_t>(player->carState().door) == wd[3], label + "+324 door");
-    require(player->lastUsedVehicle.has_value() == (wd[4] != 0), label + "+316 lastUsedVehicle");
+    require(static_cast<bool>(player->lastUsedVehicle) == (wd[4] != 0), label + "+316 lastUsedVehicle");
     // The oracle's teleportTo is a recording endpoint, so its +372 word is the pre-teleport one. The
     // native teleportTo is the real PlayerTest::teleportTo 0x304895 (OG-179 oracle, teleportCases),
     // which stores +372 = 0 itself.
@@ -332,28 +332,28 @@ struct Seat final : RetailCharacterVehicle, RetailCombatSeatVehicle {
 struct Frame final : RetailPlayerFramePart {
     [[noreturn]] static void no(const char *what) { notReached(what); }
     std::shared_ptr<Seat> seat = std::make_shared<Seat>();
-    std::string asked;
+    RetailPlayerObjectWord asked;
     void processWantedLevel() override { no("wanted"); }
     void controlsUpdate() override { no("controls"); }
     RetailActorHeadingPoint cameraPosition() override { no("camera"); }
     bool updateAnimation(float) override { no("animation"); }
     RetailActorHeadingPoint rootBonePosition() override { no("root"); }
-    void raiseNpcVehicleEvent(std::int32_t, const std::optional<std::string> &) override { no("event"); }
-    bool vehicleIsDead(const std::string &) override { no("dead"); }
-    bool moveTo(const std::string &) override { no("moveTo"); }
+    void raiseNpcVehicleEvent(std::int32_t, RetailPlayerObjectWord) override { no("event"); }
+    bool vehicleIsDead(RetailPlayerObjectWord) override { no("dead"); }
+    bool moveTo(RetailPlayerObjectWord) override { no("moveTo"); }
     void onObjectKilled(RetailLevelObject *) override { no("killed"); }
     bool orientTowards(const RetailActorHeadingPoint &) override { no("orient"); }
-    void vehicleStop(const std::string &) override { no("stop"); }
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &name) override {
+    void vehicleStop(RetailPlayerObjectWord) override { no("stop"); }
+    std::shared_ptr<RetailCharacterVehicle> vehicleObject(RetailPlayerObjectWord name) override {
         asked = name;
         return seat;
     }
-    std::optional<std::string> vehicleName(const RetailCharacterVehicle *) override { no("name"); }
+    RetailPlayerObjectWord vehicleWord(const RetailCharacterVehicle *) override { no("name"); }
     void ready(float) override { no("ready"); }
     void exitSniping(bool) override { no("sniping"); }
-    void vehicleApplyDamage(const std::string &, std::int32_t, RetailLevelObject *, bool) override { no("damage"); }
-    void retypeUsedVehicle(const std::string &) override { no("retype"); }
-    void releaseRentedVehicle(const std::string &) override { no("rent"); }
+    void vehicleApplyDamage(RetailPlayerObjectWord, std::int32_t, RetailLevelObject *, bool) override { no("damage"); }
+    void retypeUsedVehicle(RetailPlayerObjectWord) override { no("retype"); }
+    void releaseRentedVehicle(RetailPlayerObjectWord) override { no("rent"); }
     void sampleAndSave() override { no("save"); }
     bool switchCombatAnimation() override { no("switch"); }
 };
@@ -400,9 +400,9 @@ void combatView() {
             "NPC words on the Player refuse");
     // Character +188: NULL is the original NULL dereference; a name resolves to the K20 seat.
     require(thrownBy([&] { self.combatVehicle(); }).find("+188") != std::string::npos, "no vehicle");
-    player->carState().vehicle = "car";
+    player->carState().vehicle = testWord("car");
     auto &seat = self.combatVehicle();
-    require(&seat == static_cast<RetailCombatSeatVehicle *>(frame.seat.get()) && frame.asked == "car" &&
+    require(&seat == static_cast<RetailCombatSeatVehicle *>(frame.seat.get()) && frame.asked == testWord("car") &&
                 seat.seatedAnimation() == 52,
             "Character +188 is the K20 seat view of the Player's vehicle");
     // Not the Player.

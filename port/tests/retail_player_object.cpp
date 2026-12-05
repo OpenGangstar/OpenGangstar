@@ -31,19 +31,19 @@ struct PlayerHost final : PlayerFixtureHost {
     }
     void hudNearShop() override { notReached("nearShop"); }
     void hudNotNearShop() override { log("CHudManager::notNearShop"); }
-    void raiseNpcVehicleEvent(std::int32_t, const std::optional<std::string> &) override { notReached("EvNPCVehicle"); }
-    bool vehicleIsDead(const std::string &) override { notReached("vehicle isDead"); }
-    bool moveTo(const std::string &) override { notReached("moveTo"); }
+    void raiseNpcVehicleEvent(std::int32_t, RetailPlayerObjectWord) override { notReached("EvNPCVehicle"); }
+    bool vehicleIsDead(RetailPlayerObjectWord) override { notReached("vehicle isDead"); }
+    bool moveTo(RetailPlayerObjectWord) override { notReached("moveTo"); }
     // ---- RetailPlayerHost (the car interaction): not reached by the on-foot families.
-    RetailPlayerVehicleFields vehicleFields(const std::string &) override {
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord) override {
         RetailPlayerVehicleFields v;
         v.immobilized = immobilized;
         return v;
     }
     void lockControls() override { notReached("lock"); }
-    void justStoleCar(const std::optional<std::string> &) override { notReached("justStoleCar"); }
-    void immobilize(const std::string &) override { notReached("immobilize"); }
-    float vehicleSpeed(const std::string &) override { notReached("speed"); }
+    void justStoleCar(RetailPlayerObjectWord) override { notReached("justStoleCar"); }
+    void immobilize(RetailPlayerObjectWord) override { notReached("immobilize"); }
+    float vehicleSpeed(RetailPlayerObjectWord) override { notReached("speed"); }
 };
 using World = FixtureWorld<PlayerHost>;
 

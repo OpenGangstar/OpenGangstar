@@ -209,9 +209,10 @@ class RetailNpcSoundPart {
 };
 
 struct RetailWorldNpcParts {
-    // K21: AIManager, NPC::s_combatSXFTimer, the combat-SFX and detection worlds, and the owner of the
-    // per-NPC AI views (OG-245: RetailWorldAi::npcView is every NPC's one RetailAiNpcBinding).
-    RetailAiManager &aiManager;
+    // K21: AIManager::getInstance 0x2dbae9 (resolved per call, OG-280: the original's function static is
+    // built by its first call), NPC::s_combatSXFTimer, the combat-SFX and detection worlds, and the owner of
+    // the per-NPC AI views (OG-245: RetailWorldAi::npcView is every NPC's one RetailAiNpcBinding).
+    std::function<RetailAiManager &()> aiManager;
     RetailAiGlobals &aiGlobals;
     RetailAiCombatSfxHost &combatSfx;
     RetailAiDetectHost &detection;
@@ -222,7 +223,9 @@ struct RetailWorldNpcParts {
     RetailNpcSeatPart &seats;           // K20
     RetailNpcScriptPart &script;        // K29
     RetailNpcSoundPart &sound;          // K12
-    RetailWorldAchievements &achievements; // K13
+    // K13 AchievementManager, resolved per call (OG-280: the session builds it after the loader whose
+    // GSLoading::s_bGameLoaded word it reads, and after the canonical creators that borrow this host).
+    std::function<RetailWorldAchievements &()> achievements;
 };
 
 // ------------------------------------------------------------------ RetailNpcRandomPosition
