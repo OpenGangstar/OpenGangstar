@@ -7094,7 +7094,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K05"
     },
     {
@@ -7111,7 +7111,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K06"
     },
     {
@@ -7143,7 +7143,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K18"
     },
     {
@@ -7176,7 +7176,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K20"
     },
     {
@@ -7231,7 +7231,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K15"
     },
     {
@@ -7248,7 +7248,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K16"
     },
     {
@@ -7266,7 +7266,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K25"
     },
     {
@@ -7319,7 +7319,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K29"
     },
     {
@@ -7353,7 +7353,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K31"
     },
     {
@@ -7388,7 +7388,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K33"
     },
     {
@@ -7528,7 +7528,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K41"
     },
     {
@@ -7542,7 +7542,7 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K42"
     },
     {

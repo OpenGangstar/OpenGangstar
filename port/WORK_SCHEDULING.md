@@ -5,11 +5,14 @@ registry. Each task records its baseline, implementation scope, symbols, exclusi
 writable resources, priority, complexity, dependencies, assignee, validation, and
 status. Workers are reusable execution slots, not permanent subsystem owners.
 
-The requested configuration is four workers and one orchestrator. The current
-runtime permits four agents in total, so only three workers can run alongside the
-orchestrator. The fourth requested slot remains explicitly blocked by that limit.
-Do not claim that four workers are running or create overlapping assignments to
-fill capacity. Reassess the limit when resuming in another runtime.
+As of 2026-12-05 the user raised the configuration to sixteen concurrent agents
+(workers and reviewers) under one orchestrator. Each agent still runs in its own
+worktree with an exclusive reservation; capacity never justifies overlapping
+reservations. Shared integration files (`world_session.*`, `CMakeLists.txt`,
+`HOST_INVENTORY.md`, `WORK_QUEUE.json`) stay orchestrator-owned while many workers
+run: a worker that needs a hunk there submits it as a separate `shared.patch`
+next to its main patch, and the orchestrator applies it at integration. Each
+worker deletes its worktree `port/build/x64` when done to bound disk use.
 
 Workers use separate Git worktrees from the latest verified integration baseline.
 Only the orchestrator commits, integrates, pushes, or creates pull requests. The
