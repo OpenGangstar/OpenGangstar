@@ -103,11 +103,60 @@ public:
     void updateArmor(std::optional<int32_t> contextArmor, bool drivingHudActive);
     // CarBar::update 0x327735, with the player's +240 bit 10 and vehicle checks done by the caller.
     void updateCar(int32_t vehicleHealth, int32_t vehicleMaxHealth);
+    // OG-242 Gauge::setPercentage 0x327f91: fillRight (+0x40) = (int)((float)fillWidth -
+    // (float)fillWidth * percentage), single precision, truncated (__aeabi_f2iz).
+    void setPercentage(float percentage);
 
     int32_t fillWidth = 0, fillLeft = 0, fillRight = -1;
     double blinkElapsed = 0;
     bool hideFill = false;
     int32_t fillFrame, overlayFrame;
+};
+
+// OG-242 SpyGauge (SpyGauge.cpp, 104 bytes): CHudManager +152 SpyGauge(sprite, 140, 141, 143, 109, 177),
+// the DriveWell / StayBetween / ProtectCar / DriveBad gauge. A Gauge (+0x38 fillWidth .. +0x58
+// overlayFrame) whose fill frame is one of three backgrounds: driveWellFrame +0x5c, driveBadFrame +0x60
+// and spyFrame +0x64. Its draw2d paints no clipped fill: the frame, the whole background, the overlay
+// and the cursor frame 142 at x = fillRight.
+class RetailHudSpyGauge : public RetailHudBar {
+public:
+    // SpyGauge::SpyGauge 0x32ba31: Gauge(sprite, frame, spy, overlay) 0x3280d1 (fillFrame = spy), then
+    // spyFrame +0x64 = spy, driveWellFrame +0x5c = driveWell, driveBadFrame +0x60 = driveBad.
+    RetailHudSpyGauge(const RetailSprite& sprite, int32_t frame, int32_t spy, int32_t overlay, int32_t driveWell,
+                      int32_t driveBad);
+    void useDriveWellBG() { fillFrame = driveWellFrame; } // 0x32b905: +0x54 = +0x5c
+    void useDriveBadBG() { fillFrame = driveBadFrame; }   // 0x32b90d: +0x54 = +0x60
+    void useSpyBG() { fillFrame = spyFrame; }             // 0x32b915: +0x54 = +0x64
+    // Gauge::setPercentage 0x327f91 (RetailHudBar::setPercentage). The argument is also kept as
+    // `percentage` (not a retail field): the value presenters drawing at another width read (the
+    // OG-147 RetailMissionConditionUpdate::spyGauge the production renderer draws).
+    void setPercentage(float value);
+    // SpyGauge::update(double) 0x32b901 is `bx lr`: the regUpdatableComponents entry does nothing.
+    void update(double) {}
+    // SpyGauge::draw2d 0x32b961: only with PlayerTest::GetPlayer() non-null (`playerPresent`) and flag 1:
+    // HudElement::draw2d 0x3288a1, then PaintFrame(fillFrame, 0, 0, 0), PaintFrame(overlayFrame, 0, 0, 0)
+    // and PaintFrame(142, fillRight, 0, 0).
+    void draw2d(bool playerPresent, RetailHudDrawList& out) const;
+
+    static constexpr int32_t cursorFrame = 142; // the `movs r1, #0x8e` of draw2d 0x32b9a0
+    int32_t driveWellFrame, driveBadFrame, spyFrame;
+    std::optional<float> percentage; // the last setPercentage argument (port-side; see above)
+};
+
+// OG-242: the CHudManager spy-gauge surface (CHudManager +152) the mission conditions and the Script VM
+// reach through Application::GetInstance()->GetHudManager() (Application +0x4c). RetailHud implements it;
+// the reads are what a presenter of the one gauge needs.
+class RetailSpyGaugeHud {
+public:
+    virtual ~RetailSpyGaugeHud() = default;
+    // CHudManager::showSpyGauge 0x323841: CWalkingHud::showSpyGauge 0x325951 then CDrivingHud::showSpyGauge
+    // 0x322fa1, each SpyGauge show (vt+0x10) / hide (vt+0xc) and IHud +8 bit 25 set / cleared.
+    virtual void showSpyGauge(bool show) = 0;
+    virtual void useSpyBGInSpyGauge() = 0;          // 0x323811: +152 useSpyBG
+    virtual void useDriveBadBGInSpyGauge() = 0;     // 0x323821: +152 useDriveBadBG
+    virtual void useDriveWellBGInSpyGauge() = 0;    // 0x323831: +152 useDriveWellBG
+    virtual void setSpyGaugePercentage(float) = 0;  // the direct +152 (0x98) load and Gauge::setPercentage 0x327f91
+    virtual const RetailHudSpyGauge& spyGaugeComponent() const = 0; // CHudManager +152
 };
 
 class RetailWeaponState; // retail_weapon_manager.h: the Weapon object Ammo +0x38 points to
@@ -310,10 +359,10 @@ struct RetailMinimapScene;    // what MiniMap::update/draw2d read outside the Mi
 
 // The HUD components this port draws, in CHudManager's registration order, with the visibility the
 // IHud objects drive. Components whose draw2d is unported stay in the list as external commands.
-class RetailHud {
+class RetailHud final : public RetailSpyGaugeHud {
 public:
     explicit RetailHud(const RetailSprite& sprite);
-    ~RetailHud();
+    ~RetailHud() override;
     RetailHud(RetailHud&&) noexcept;
     RetailHud& operator=(RetailHud&&) noexcept;
     struct Frame {
@@ -367,8 +416,17 @@ public:
     void retroEffect(bool enabled);
     // CHudManager::toggleRadioCB 0x3237bc: radioButton +128 setAnim(enabled ? 43 : 42).
     void toggleRadio(bool enabled) { radioButton.setAnim(enabled ? 43 : 42); }
+    // ---- OG-242: the CHudManager +152 SpyGauge calls (RetailSpyGaugeHud). showSpyGauge changes both
+    // IHud flag words and the element whatever the IHud visibility; a later IHud show re-shows the
+    // gauge from bit 25 and an IHud hide hides it (retailWalkingHudShow / retailDrivingHudShow).
+    void showSpyGauge(bool show) override;
+    void useSpyBGInSpyGauge() override { spyGauge.useSpyBG(); }
+    void useDriveBadBGInSpyGauge() override { spyGauge.useDriveBadBG(); }
+    void useDriveWellBGInSpyGauge() override { spyGauge.useDriveWellBG(); }
+    void setSpyGaugePercentage(float percentage) override { spyGauge.setPercentage(percentage); }
+    const RetailHudSpyGauge& spyGaugeComponent() const override { return spyGauge; }
     // The per-frame updatables this port covers: MiniMap, HealthBar, ArmorBar, CarBar, WantedMeter,
-    // HitWarning, message172 and message176, in regUpdatableComponents order.
+    // SpyGauge (empty), HitWarning, message172 and message176, in regUpdatableComponents order.
     void update(const Frame& frame, std::vector<RetailHudText>& texts);
     RetailHudDrawList draw(const Frame& frame) const; // Application's HUD pass over regDrawableComponents
     RetailHudMessage& message() { return message172; }
@@ -376,6 +434,7 @@ public:
     bool componentVisible(uint16_t slot) const;
 
     RetailHudBar health, armor, carBar;
+    RetailHudSpyGauge spyGauge; // CHudManager +152 (OG-242)
     RetailHudAmmo ammo;
     RetailHudMessage message172, message176;
     RetailHudWantedMeter wanted; // CHudManager +164 (OG-121)

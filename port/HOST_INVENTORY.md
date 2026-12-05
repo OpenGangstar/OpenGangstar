@@ -313,7 +313,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | C (actors) | K15 | Explosion host | 16 | 0 | 0 | 0 | K08, K03 (OG-211: done, 16 of 16) | port/world_host_explosion.h, port/world_host_explosion.cpp |
 | C (actors) | K16 | Rocket projectile and Rocket level-object hosts | 30 | 0 | 0 | 6 | K14, K15 | port/world_host_rocket.cpp |
 | C (actors) | K25 | Control host A: on-foot / combat / weapon callees | 25 | 0 | 0 | 5 | K04, K14 | port/world_host_controls.h, port/world_host_controls_foot.cpp |
-| C (actors) | K26 | Control host B: driving / vehicle / radio callees | 14 | 0 | 0 | 0 | K25, K09, K11 | port/world_host_controls_drive.cpp |
+| C (actors) | K26 | Control host B: driving / vehicle / radio callees | 14 | 0 | 0 | 0 | K25, K09, K11 (OG-214: done; K04, K12, K20 dependencies) | port/world_host_controls_drive.h, port/world_host_controls_drive.cpp |
 | C (actors) | K44 | Control host C: camera / HUD / menu / tutorial / sound callees | 22 | 0 | 0 | 5 | K25, K11, K12, K24 | port/world_host_controls_ui.cpp |
 | D (scripts, missions, save) | K29 | ScriptManager host (RetailScriptManagerHost) | 35 | 0 | 0 | 5 | K28 | port/world_host_script_manager.cpp |
 | D (scripts, missions, save) | K30 | Mission host (Mission::idle / update callees) | 33 | 1 | 0 | 9 | K28, K11 (OG-217: done; K13, K31 / K33 / K41 dependencies; K12 the session's, OG-199) | port/world_host_mission.h, port/world_host_mission.cpp |
@@ -1077,7 +1077,7 @@ binds its WeaponManager at step 9, and feeds its `RetailWorldPlayerHud` adapter 
 
 #### K11 status (OG-189)
 
-Open K11 gap (OG-219): `RetailHud` has no CHudManager +152 SpyGauge, so the DriveWell / StayBetween spy-gauge state stays in the mission condition slot (`RetailDriveWellSlot::State`) until the SpyGauge component is ported.
+K11 SpyGauge (OG-242): CHudManager +152 is `RetailHud::spyGauge` (`RetailHudSpyGauge`, retail_hud.h), with `RetailHud::showSpyGauge` / `useSpyBGInSpyGauge` / `useDriveBadBGInSpyGauge` / `useDriveWellBGInSpyGauge` / `setSpyGaugePercentage` (the `RetailSpyGaugeHud` surface). The DriveWell slots, StayBetween and the Script VM DriveBad calls reach it through `RetailMissionConditions::bindSpyGauge`; no condition slot keeps gauge state. Open: vulkan.cpp does not bind the application RetailHud to `CityPlayback::missionConditions` and still draws its own spy gauge from `RetailMissionConditionUpdate::spyGauge` (OG-242 notes).
 
 `port/world_host_hud.h/.cpp`: `RetailWorldHud`, the CHudManager part, over the native `RetailHud`
 (retail_hud.h). It borrows `bIsInCutscene`, the driving show's Player read
@@ -1753,24 +1753,36 @@ implement in their own files). A RetailControlObject is a K25 identity of the Pl
 
 ### K26 Control host B: driving / vehicle / radio callees (14 methods; load 0, teardown 0)
 
-Files: `port/world_host_controls_drive.cpp`. Depends on: K25, K09, K11.
+Files: `port/world_host_controls_drive.h`, `port/world_host_controls_drive.cpp`. Depends on: K25, K09, K11.
+OG-214 status: all 14 K26 rows have a production body in `RetailWorldControlsDrive final : RetailControlDrivePart`
+(world_host_controls_drive.h / .cpp), the part the K25 facade forwards its K26 rows to. A RetailControlObject is
+resolved as K25's identity name (RetailWorldControlsFoot::vehicleName), the K04 RetailPlayerObjectHost::vehicleObject
+of that name and the K20 seat's RetailVehicle (RetailSpawnSeatVehicles::vehicle). 11 are real (Vehicle +344 bit 23,
+RetailVehicle::accelerate / brake / turn, the +984 / +988 / +992 scriptedControls store, the +510 byte,
+LevelObject::canGoToPoint 0x318be5 over the door dummy's absolute position and PhysicAttributes::s_world
+(RetailVehicle::canGoToPoint, shared with checkDestination's steering actor), RetailAudio::playRadio / stopRadio / nextRadioStation) and 3 throw naming the missing owner:
+setRadioToggle / radioToggleToggled (CHudManager +0x68 ToggleButton 0x32c385 / +0x6c Radio 0x32a815: the native
+RetailHud builds neither) and vehicleShoot (Vehicle::shoot 0x310909 unported; the Vehicle is resolved first).
+Oracle: tests/world_host_controls_drive_original.inc (port/build/reviews/OG-214/og214_oracle.py; Vehicle::accelerate /
+brake / turn, CDrivingControlHandler::onEvent through the native RetailDrivingControlHandler, enterCar's radio
+statements); test world_host_controls_drive.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailControlHost::setRadioToggle` (retail_controls.h:247) | frame | radioToggle->toggled; radio +84 bit 0 = !toggled | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::radioToggleToggled` (retail_controls.h:248) | frame | radioToggle +64 | ? | no callee named | - | notReached 1; real 2 |
-| `RetailControlHost::vehicleRadioOn` (retail_controls.h:250) | frame | Vehicle flags344 & 0x800000 | Vehicle | no callee named (class port: retail_vehicle.h RetailVehicle) | - | notReached 1; real 2 |
-| `RetailControlHost::setVehicleRadioOn` (retail_controls.h:251) | frame | (no comment) | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::vehicleAccelerate` (retail_controls.h:252) | frame | (no comment) | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::vehicleBrake` (retail_controls.h:253) | frame | (no comment) | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::vehicleTurn` (retail_controls.h:254) | frame | (no comment) | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::vehicleShoot` (retail_controls.h:255) | frame | (no comment) | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::setVehicleControl` (retail_controls.h:256) | frame | +984/+988/+992 | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::vehicleExitBlocked` (retail_controls.h:257) | frame | +510 | ? | no callee named | - | notReached 1; real 2 |
-| `RetailControlHost::vehicleCanExit` (retail_controls.h:258) | frame | canGoToPoint(left/rightDoor abs position) | ? | no callee named | - | notReached 1; real 2 |
-| `RetailControlHost::playRadio` (retail_controls.h:268) | frame | (no comment) | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::stopRadio` (retail_controls.h:269) | frame | (no comment) | ? | no callee named | - | empty 1; notReached 1; real 1 |
-| `RetailControlHost::nextRadioStation` (retail_controls.h:270) | frame | (no comment) | ? | no callee named | - | empty 1; notReached 1; real 1 |
+| `RetailControlHost::setRadioToggle` (retail_controls.h:247) | frame | radioToggle->toggled; radio +84 bit 0 = !toggled | ? | no callee named | RetailWorldControlsDrive:throw (CHudManager +0x68 ToggleButton 0x32c385 / +0x6c Radio 0x32a815 have no native instance) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::radioToggleToggled` (retail_controls.h:248) | frame | radioToggle +64 | ? | no callee named | RetailWorldControlsDrive:throw (CHudManager +0x68 ToggleButton +0x40 has no native instance) | notReached 1; real 2 |
+| `RetailControlHost::vehicleRadioOn` (retail_controls.h:250) | frame | Vehicle flags344 & 0x800000 | Vehicle | no callee named (class port: retail_vehicle.h RetailVehicle) | RetailWorldControlsDrive:real (RetailVehicle::driveFlags & 0x800000; oracle) | notReached 1; real 2 |
+| `RetailControlHost::setVehicleRadioOn` (retail_controls.h:251) | frame | (no comment) | ? | no callee named | RetailWorldControlsDrive:real (RetailVehicle::aiFlags |= 0x800000 / &= 0xff7fffff; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::vehicleAccelerate` (retail_controls.h:252) | frame | (no comment) | ? | no callee named | RetailWorldControlsDrive:real (RetailVehicle::accelerate, Vehicle::accelerate 0x307d31; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::vehicleBrake` (retail_controls.h:253) | frame | (no comment) | ? | no callee named | RetailWorldControlsDrive:real (RetailVehicle::brake, Vehicle::brake 0x307d49; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::vehicleTurn` (retail_controls.h:254) | frame | (no comment) | ? | no callee named | RetailWorldControlsDrive:real (RetailVehicle::turn, Vehicle::turn 0x307d61; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::vehicleShoot` (retail_controls.h:255) | frame | (no comment) | ? | no callee named | RetailWorldControlsDrive:throw (Vehicle::shoot 0x310909 unported; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::setVehicleControl` (retail_controls.h:256) | frame | +984/+988/+992 | ? | no callee named | RetailWorldControlsDrive:real (RetailVehicleState::scriptedControls[index]; oracle) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::vehicleExitBlocked` (retail_controls.h:257) | frame | +510 | ? | no callee named | RetailWorldControlsDrive:real (RetailVehicleState unknown510; oracle) | notReached 1; real 2 |
+| `RetailControlHost::vehicleCanExit` (retail_controls.h:258) | frame | canGoToPoint(left/rightDoor abs position) | ? | no callee named | RetailWorldControlsDrive:real (door +316 / +320 absolute position, RetailVehicle::canGoToPoint 0x318be5 over s_world; NULL door throws) | notReached 1; real 2 |
+| `RetailControlHost::playRadio` (retail_controls.h:268) | frame | (no comment) | ? | no callee named | RetailWorldControlsDrive:real (RetailAudio::playRadio 0x352f21) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::stopRadio` (retail_controls.h:269) | frame | (no comment) | ? | no callee named | RetailWorldControlsDrive:real (RetailAudio::stopRadio 0x353389) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::nextRadioStation` (retail_controls.h:270) | frame | (no comment) | ? | no callee named | RetailWorldControlsDrive:real (RetailAudio::nextRadioStation 0x353a55) | empty 1; notReached 1; real 1 |
 
 ### K27 Level-object kinds host (Item / Checkpoint / Shop / Path callees) (32 methods; load 3, teardown 0)
 
@@ -2038,10 +2050,10 @@ RetailWeaponManagerHost::characterSceneNode.
 | `RetailDriveWellHost::wheelContacts` (retail_side_mission.h:336) | frame | Vehicle +506..+509 | Vehicle | native: RetailVehicle::wheelContacts | RetailDriveWellSlot::State:real (`RetailDriveWellVehicle::wheelContacts`) | real 1 (world_host_wanted_test) |
 | `RetailDriveWellHost::skidAmount` (retail_side_mission.h:337) | frame | Vehicle +648 | Vehicle | native: RetailVehicle::skid | RetailDriveWellSlot::State:real (`RetailDriveWellVehicle::skid`) | real 1 (world_host_wanted_test) |
 | `RetailDriveWellHost::wantedLevel` (retail_side_mission.h:338) | frame | WantedLevelManager +8 | WantedLevelManager | native: RetailWantedState::level (the session's) | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
-| `RetailDriveWellHost::showSpyGauge` (retail_side_mission.h:339) | frame | `CHudManager::showSpyGauge` 0x323841 | CHudManager | slot state: RetailDriveWellSlot::Hud::shown (RetailHud has no +152 SpyGauge: K11 gap) | RetailDriveWellSlot::State:real (renderer reads RetailMissionConditionUpdate::spyGauge) | real 1 (world_host_wanted_test) |
-| `RetailDriveWellHost::useDriveWellBackground` (retail_side_mission.h:340) | frame | `CHudManager::useDriveWellBGInSpyGauge` 0x323831 | CHudManager | slot state: RetailDriveWellSlot::Hud::driveWellBackground (K11 gap as above) | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
-| `RetailDriveWellHost::useSpyBackground` (retail_side_mission.h:341) | frame | `CHudManager::useSpyBGInSpyGauge` 0x323811 | CHudManager | slot state: RetailDriveWellSlot::Hud::driveWellBackground (K11 gap as above) | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
-| `RetailDriveWellHost::setSpyGauge` (retail_side_mission.h:342) | frame | `Gauge::setPercentage` 0x327f91 (CHudManager +0x98) | CHudManager | slot state: RetailDriveWellSlot::Hud::percentage (K11 gap as above) | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
+| `RetailDriveWellHost::showSpyGauge` (retail_side_mission.h:339) | frame | `CHudManager::showSpyGauge` 0x323841 | CHudManager | RetailHud::showSpyGauge (OG-242; +152 RetailHud::spyGauge) | RetailDriveWellSlot::State:real (forwards to the bound RetailSpyGaugeHud) | real 1 (world_host_wanted_test, world_host_spy_gauge_test) |
+| `RetailDriveWellHost::useDriveWellBackground` (retail_side_mission.h:340) | frame | `CHudManager::useDriveWellBGInSpyGauge` 0x323831 | CHudManager | RetailHud::useDriveWellBGInSpyGauge (OG-242) | RetailDriveWellSlot::State:real | real 1 (world_host_spy_gauge_test) |
+| `RetailDriveWellHost::useSpyBackground` (retail_side_mission.h:341) | frame | `CHudManager::useSpyBGInSpyGauge` 0x323811 | CHudManager | RetailHud::useSpyBGInSpyGauge (OG-242) | RetailDriveWellSlot::State:real | real 1 (world_host_spy_gauge_test) |
+| `RetailDriveWellHost::setSpyGauge` (retail_side_mission.h:342) | frame | `Gauge::setPercentage` 0x327f91 (CHudManager +0x98) | CHudManager | RetailHud::setSpyGaugePercentage (OG-242; RetailHudSpyGauge::setPercentage) | RetailDriveWellSlot::State:real | real 1 (world_host_spy_gauge_test) |
 | `RetailDriveWellHost::log` (retail_side_mission.h:344) | frame | printf(retailDriveWellLog[kind], value) | libc | native: std::printf or RetailMissionHooks::driveWellLog | RetailDriveWellSlot::State:real | real 1 (world_host_wanted_test) |
 | `RetailWantedHost::raise` (retail_wanted.h:32) | frame | `EventManager::raise` 0x35494d | EventManager | native: RetailEventManager::raise (the session's, RetailWorldWantedSession::events) | RetailWorldWantedHost:real (production calls reach RetailSessionHost::WantedHost first, same owner) | real 1 (world_host_wanted_test) |
 | `RetailWantedHost::attach` (retail_wanted.h:34) | frame | `EventManager::attach` 0x354a01 | EventManager | native: RetailEventManager::attach with RetailSessionHost::wantedReceiver | RetailWorldWantedHost:real (as raise) | real 1 (world_host_wanted_test) |
@@ -2249,8 +2261,8 @@ Files: `port/world_host_script_ui.cpp`. Depends on: K33, K11, K12.
 | `RetailScriptHost::pushBlockingTutorial` (retail_script_vm.h:222) | frame | `GSBlockingTutorial* StateMachine::pushState<GSBlockingTutorial>` 0x3391f1; `StateMachine::pushState` | MenuManager | callee not cited natively (class port: retail_menu.h RetailMenu* / menu_runtime.cpp MenuRuntime) | RetailMissionScriptHost:hook | recorded 1; throw 1 |
 | `RetailScriptHost::hudLimitToWeapon` (retail_script_vm.h:224) | frame | `CHudManager::limitToWeapon` 0x323cdd | CHudManager | callee not cited natively (class port: retail_hud.h RetailHud (+ RetailHudWantedMeter, RetailHudAmmo)) | RetailMissionScriptHost:hook | recorded 1; throw 1 |
 | `RetailScriptHost::hudSwitchWeapon` (retail_script_vm.h:225) | frame | `CHudManager::switchWeapon` 0x323d19 | CHudManager | cited: retail_weapon_manager.h:8 ? | RetailMissionScriptHost:throw | recorded 1; throw 1 |
-| `RetailScriptHost::hudShowSpyGauge` (retail_script_vm.h:226) | frame | `CHudManager::showSpyGauge` 0x323841 | CHudManager | cited: retail_mission.h:496 ? | RetailMissionScriptHost:throw | recorded 1; throw 1 |
-| `RetailScriptHost::hudSetSpyGauge` (retail_script_vm.h:227) | frame | `Gauge::setPercentage` 0x327f91 | CHudManager | cited: retail_mission.h:498 void | RetailMissionScriptHost:throw | recorded 1; throw 1 |
+| `RetailScriptHost::hudShowSpyGauge` (retail_script_vm.h:226) | frame | `CHudManager::showSpyGauge` 0x323841 | CHudManager | RetailHud::showSpyGauge via RetailMissionConditions::bindSpyGauge (OG-242) | RetailMissionScriptHost:real (unbound list: throw) | recorded 1; real 1 |
+| `RetailScriptHost::hudSetSpyGauge` (retail_script_vm.h:227) | frame | `Gauge::setPercentage` 0x327f91 | CHudManager | RetailHud::setSpyGaugePercentage via RetailMissionConditions::bindSpyGauge (OG-242) | RetailMissionScriptHost:real (unbound list: throw) | recorded 1; real 1 |
 | `RetailScriptHost::hudBlink` (retail_script_vm.h:228) | frame | `CHudManager::blink` 0x323705 | CHudManager | callee not cited natively (class port: retail_hud.h RetailHud (+ RetailHudWantedMeter, RetailHudAmmo)) | RetailMissionScriptHost:hook | recorded 1; throw 1 |
 | `RetailScriptHost::hudShow` (retail_script_vm.h:229) | frame | `CHudManager::show` 0x3235b1 | CHudManager | cited: retail_hud.h:290 Frame::show; vulkan.cpp:3132 resetWantedLevel | RetailMissionScriptHost:throw | recorded 1; throw 1 |
 | `RetailScriptHost::setIntroAnimation` (retail_script_vm.h:230) | frame | `AnimObject::SetAnim` 0x3493d9 | AnimObject | cited: retail_hud.h:148 RetailAnimObject::setAnim; retail_mission_production.h:35 RetailMissionClock::? | RetailMissionScriptHost:hook | recorded 1; throw 1 |
@@ -2500,6 +2512,17 @@ world_host_menu_assets.
 
 Files: `port/menu_runtime_map.cpp`, `port/menu_runtime_renderfx.cpp`. Depends on: K42.
 Front-end.
+OG-230 status: `RetailMenuMapWorldHost` (menu_runtime_map.h) is the K43 RetailMenuMapHost: Application::
+GetScreenDimensions, PlayerTest::GetPlayer's LevelObject::GetPosition / GetFront and getVehicle (the seat's
+GetPosition / GetFront), the application TouchScreenBase (getTouchIDList, getFirstTouchPoint, getTouchPoint) and
+the CHudManager MiniMap +0x3c tracking list with AnimObject::UpdateFrame (RetailMiniMap::tracked,
+RetailAnimObject::update). A NULL Player or touch point throws naming the original. No production state
+composes it yet (no MenuFX "Map" state is pushed). `RetailMenuRenderFXHost` (menu_runtime_renderfx.h) is the
+K43 RetailRenderFXHost over the GameSWF fork and a RenderFX +0xc8 listener; orientation is the base
+render_handler::get_orientation 0x3c6428 (MenuRaster does not override it). menu_runtime.cpp still carries its
+own RetailRenderFXHost block (K42's file): the consolidation hook is port/build/reviews/OG-230/notes.md.
+Oracle: tests/world_host_menu_map_original.inc (port/build/reviews/OG-230/og230_oracle.py); tests
+world_host_menu_map, world_host_menu_map_assets.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |

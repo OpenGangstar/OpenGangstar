@@ -521,22 +521,44 @@ void appendModelCollision(CityTerrain& terrain, const CityScene& model, const Tr
     }
 }
 
+} // namespace
+
+bool cityLevelObjectFogged(bool vehicle, bool vehicleShadowSubtree)
+{
+    return !(vehicle && vehicleShadowSubtree);
+}
+
+void cityLoadExplosionMaterialFlags(RetailMaterialState& state)
+{
+    state.setFlag(2, false);  // 0x32f68e
+    state.setFlag(16, true);  // 0x32f698
+}
+
+namespace {
+
 void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& scene,
                  const Transform& root, uint32_t startMs, const CityActor* actor = nullptr,
                  size_t actorIndex = 0, CityVehicleGeometry* vehicle = nullptr,
                  std::vector<CityCheckpointMesh>* markerMeshes = nullptr,
-                 bool district = false, bool staticCollision = false)
+                 bool district = false, bool staticCollision = false, bool levelObject = false)
 {
     std::vector<Transform> transforms;
     transforms.reserve(scene.nodes.size());
     enum class VehiclePart { other, interior, exterior };
     std::vector<VehiclePart> vehicleParts;
     if (vehicle) vehicleParts.reserve(scene.nodes.size());
+    // OG-238: a Vehicle's shadow-node subtree, which Vehicle::setupSceneNode moved to the device
+    // root before the grab's SetMaterialFlag(root, 16, true) recursion (cityLevelObjectFogged).
+    const bool vehicleObject = actor && actor->vehicleHealth.has_value();
+    std::vector<bool> vehicleShadow;
+    vehicleShadow.reserve(scene.nodes.size());
     for (size_t nodeIndex = 0; nodeIndex < scene.nodes.size(); ++nodeIndex) {
         const auto& node = scene.nodes[nodeIndex];
         const auto& parent = node.parent >= 0 ? transforms.at(node.parent) : root;
         const auto transform = compose(parent, nodeTransform(node));
         transforms.push_back(transform);
+        vehicleShadow.push_back(vehicleObject &&
+            (node.name == "shadow-node" || (node.parent >= 0 && vehicleShadow.at(node.parent))));
         const auto normals = normalTransform(transform);
         const auto firstNodeVertex = draw.vertices.size();
         auto part = VehiclePart::other;
@@ -662,6 +684,8 @@ void appendScene(CityDrawData& draw, const CityAssets& city, const CityScene& sc
                     part == VehiclePart::interior, part == VehiclePart::exterior, vehicle != nullptr, {}});
                 draw.surfaces.back().materialMode = mode;
                 draw.surfaces.back().material = material.state;
+                if (levelObject && cityLevelObjectFogged(vehicleObject, vehicleShadow.back()))
+                    draw.surfaces.back().material->setFlag(16, true);
                 draw.surfaces.back().primaryStreamPresent = !mesh->colors.empty();
                 draw.surfaces.back().node = renderNode;
                 draw.surfaces.back().additionalTextures = material.additionalTextures;
@@ -1055,7 +1079,8 @@ std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityA
         const auto& actor = entry->second;
         const auto firstVertex = draw.vertices.size(), firstSurface = draw.surfaces.size();
         const auto firstSkin = draw.skins.size();
-        appendScene(draw, city, actor->model, identity, 0, actor.get());
+        // OG-238: an ambient NPC; NPC::grabSceneNode 0x2fd949 runs LevelObject::grabSceneNode.
+        appendScene(draw, city, actor->model, identity, 0, actor.get(), 0, nullptr, nullptr, false, false, true);
         if (draw.surfaces.size() == firstSurface)
             throw std::runtime_error("Missing spawn geometry for " + actor->name);
         auto& mesh = meshes.emplace_back(CitySpawnMesh{firstVertex, firstSurface,
@@ -1206,7 +1231,9 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
             raceRival ? &draw.raceRivalGeometry.emplace() : pickup ? &draw.pickupGeometry.emplace() : nullptr;
         if (cooper) draw.cooperActor = i;
         if (raceRival) draw.raceRivalActor = i;
-        appendScene(draw, city, actor.model, actorTransform(actor), actor.startMs, &actor, i, vehicle);
+        // OG-238: a placed LevelObject (Character / Vehicle): LevelObject::Load / grabSceneNode flag 16.
+        appendScene(draw, city, actor.model, actorTransform(actor), actor.startMs, &actor, i, vehicle,
+                    nullptr, false, false, true);
         if (vehicle) {
             vehicle->vehicleFirstVertex = first;
             vehicle->vehicleVertexCount = static_cast<uint32_t>(draw.vertices.size()) - first;
@@ -1227,7 +1254,7 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
                                                    checkpoint.scale, checkpoint.rotationDegrees[2]);
         const auto firstSurface = draw.surfaces.size();
         appendScene(draw, city, checkpoint.model, transform, opening.durationMs, nullptr, 0, nullptr,
-                    checkpoint.animation ? &draw.checkpointMeshes[index] : nullptr);
+                    checkpoint.animation ? &draw.checkpointMeshes[index] : nullptr, false, false, true);
         return firstSurface;
     };
     if (opening.checkpoint) draw.checkpointFirstSurface = appendCheckpoint(*opening.checkpoint, 0);
@@ -1236,7 +1263,7 @@ CityDrawData prepareCityView(const CityAssets& city, const CityOpening& opening)
         const auto& actor = opening.actors.at(*opening.vehicleActor);
         draw.vehicleObjectiveFirstSurface = draw.surfaces.size();
         appendScene(draw, city, opening.vehicleObjective->model, actorTransform(actor),
-                    opening.durationMs, nullptr, 0, nullptr, &draw.checkpointMeshes[2]);
+                    opening.durationMs, nullptr, 0, nullptr, &draw.checkpointMeshes[2], false, false, true);
     }
     if (opening.payphone && opening.payphone->postFight.nextCheckpoint) {
         const auto& next = *opening.payphone->postFight.nextCheckpoint;

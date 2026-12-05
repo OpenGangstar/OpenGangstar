@@ -13,6 +13,7 @@ class ResourceFileSystem;
 struct MenuNavigation;
 struct RetailHudText;
 class RetailMenuHost;
+class RetailMenuManager;
 class StateMachine;
 class TouchScreenBase;
 
@@ -65,6 +66,8 @@ public:
     // timeStamp (the StateMachine argument, StateMachine::getTimeStamp 0x2d6195) throw.
     void bindManagerOwners(TouchScreenBase& touchScreen, const StateMachine& machine);
     RetailMenuHost& menuHost();
+    // The MenuManager over menuHost() (its +0xbc RenderFX), the one setText / setDialogArrow drive.
+    RetailMenuManager& menuManager();
 
 private:
     struct Runtime;

@@ -9,6 +9,9 @@
 // retail achievement catalogue (stats 26 and 22), the tutorial owners and the printf sink. Each
 // step's raised events, tutorial calls and cop-count printf calls (in order), the attached ids, the
 // WantedMeter words, the achievement stats and the manager fields must equal the original's.
+// OG-241: world_host_wanted_tutorial_original.inc reruns the same harness with ScriptManager +78 = 1
+// (production's ScriptManager::ScriptManager store), so _processWantedLevel's armed tutorial branch
+// (setTutorialIds(0x3080, 0x3081) / pushState<GSBlockingTutorial>) is compared against the original.
 #include "world_host_wanted.h"
 
 #include "IFileStream.h"
@@ -18,6 +21,7 @@
 #include "world_host_achievements.h"
 #include "world_host_hud.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <filesystem>
@@ -51,6 +55,7 @@ struct OriginalMeterCase {
     std::vector<OriginalMeterFrame> frames;
 };
 #include "retail_wanted_original.inc"
+#include "world_host_wanted_tutorial_original.inc"
 
 enum Op { ctor, player, npc, vehicle, other, update, store, lockOp, unlockOp, restore, reset, clean, set, process,
           context, tuto, cinematic, armed, raw };
@@ -150,6 +155,95 @@ bool replayable(const std::vector<OriginalWantedStep> &steps) {
     return true;
 }
 
+// Replays one original script through the production host. Returns the number of steps in which the
+// host showed the wanted tutorial (each already checked against the original's ordered calls).
+size_t replayScript(const std::vector<OriginalWantedStep> &steps, const std::string &name, RetailWorldHud &hud,
+                    RetailAchievementState &achievementState) {
+    size_t shownSteps = 0;
+    Session session;
+    Calls calls;
+    RaiseListener listener;
+    listener.calls = &calls;
+    session.manager.attach(retailWantedEvLevelChanged, &listener);
+    session.manager.attach(retailWantedEvEscaped, &listener);
+    Tutorial tutorial;
+    tutorial.calls = &calls;
+    RetailWorldAchievements achievements{achievementState};
+    hud.hud().wanted.wantedLevel = 0;
+    hud.hud().wanted.timer = 0;
+    RetailWorldWantedHost host{RetailWorldWantedOwners{
+        session, hud, achievements, tutorial,
+        [&](const char *format, std::int32_t count) { calls.push_back({print, printKind(format), count}); }}};
+    RetailWantedState state;
+    state.bindHost(&host);
+    auto &m = state.manager();
+    std::set<int32_t> expectedAttached;
+    for (size_t i = 0; i < steps.size(); ++i) {
+        const auto &s = steps[i];
+        calls.clear();
+        const auto stat26 = achievementState.stat(26), stat22 = achievementState.stat(22);
+        switch (s.op) {
+        case ctor: m = {}; m.construct(state.host()); break;
+        case player: state.onEvent({retailWantedEvPlayer, s.a, 0}); break;
+        case npc: state.onEvent({retailWantedEvNpc, s.a, s.b}); break;
+        case vehicle: state.onEvent({retailWantedEvNpcVehicle, s.a, 0}); break;
+        case other: state.onEvent({s.a, s.b, 0}); break;
+        case update: state.update(double(s.a)); break;
+        case store: m.storeWantedLevel(); break;
+        case lockOp: m.lock(s.a); break;
+        case unlockOp: m.unlock(); break;
+        case restore: m.restoreWantedLevel(state.host()); break;
+        case reset: state.resetWantedLevel(); break;
+        case clean: m.clean(state.host()); break;
+        case set: state.setLevel(s.a); break;
+        case process: m.processWantedLevel(state.host()); break;
+        case raw: m.level = s.a; break;
+        case context: session.contextWord = s.a; break;
+        case tuto: m.tutorialShown = s.a != 0; break;
+        case cinematic: session.cinematicState = s.a != 0; break;
+        case armed: break; // production ScriptManager +78 is already 1
+        default: throw std::runtime_error("unknown op");
+        }
+        const auto w = name + " step " + std::to_string(i);
+        // The ordered callees observed through the owners: raise, tutorial, printf.
+        Calls ordered;
+        int32_t lastLevel = stat26, escaped = 0;
+        for (const auto &c : s.calls) {
+            if (c[0] == raise || c[0] == tutorialIds || c[0] == pushTutorial || c[0] == print) ordered.push_back(c);
+            if (c[0] == attach) expectedAttached.insert(c[1]);
+            if (c[0] == detach) expectedAttached.erase(c[1]);
+            if ((c[0] == attach || c[0] == detach) && c[2] != 1)
+                throw std::runtime_error(w + ": the original attached another receiver");
+            if (c[0] == recordLevel) lastLevel = c[1];
+            if (c[0] == recordEscaped) escaped += c[1];
+        }
+        require(calls == ordered, w + ": raise / tutorial / printf sequence differs");
+        require(attachedIds(session.manager, session.receiver) == expectedAttached,
+                w + ": EventManager attach / detach of the WantedLevelManager differs");
+        require(achievementState.stat(26) == lastLevel,
+                w + ": AchievementManager::recordWantedLevel (stat 26) differs");
+        require(achievementState.stat(22) == static_cast<int32_t>(static_cast<uint32_t>(stat22) +
+                                                                   static_cast<uint32_t>(escaped)),
+                w + ": AchievementManager::recordBadgesEscaped (stat 22) differs");
+        require(hud.hud().wanted.wantedLevel == uint32_t(s.tail[6]) && hud.hud().wanted.timer == uint32_t(s.tail[7]),
+                w + ": CHudManager +164 WantedMeter +76 / +80 differs");
+        const std::array<int32_t, 8> fields{m.level, m.previousLevel, m.crimeCount, m.assaultCount,
+                                            m.savedLevel, m.savedPreviousLevel, m.savedCrimeCount,
+                                            m.savedAssaultCount};
+        require(fields == s.fields, w + ": fields +8..+36 differ");
+        const std::array<uint64_t, 4> timers{bits(m.escapeDelayMs), bits(m.blinkDelayMs), bits(m.escapeElapsedMs),
+                                             bits(m.blinkElapsedMs)};
+        require(timers == s.timers, w + ": timers +40..+64 differ");
+        const std::array<int32_t, 6> tail{m.copCount, m.startEscape, m.escaping, m.blinking, m.locked,
+                                          m.tutorialShown};
+        require(std::equal(tail.begin(), tail.end(), s.tail.begin()), w + ": +72..+79 or s_bTutoWantedLevel differ");
+        if (std::find(calls.begin(), calls.end(), std::array<int32_t, 3>{tutorialIds, 0x3080, 0x3081}) != calls.end())
+            ++shownSteps;
+        ++checks;
+    }
+    return shownSteps;
+}
+
 void wantedHostScripts(RetailWorldHud &hud, RetailAchievementState &achievementState) {
     size_t replayed = 0, skipped = 0;
     for (size_t si = 0; si < originalWantedScripts.size(); ++si) {
@@ -158,91 +252,46 @@ void wantedHostScripts(RetailWorldHud &hud, RetailAchievementState &achievementS
             ++skipped;
             continue;
         }
-        Session session;
-        Calls calls;
-        RaiseListener listener;
-        listener.calls = &calls;
-        session.manager.attach(retailWantedEvLevelChanged, &listener);
-        session.manager.attach(retailWantedEvEscaped, &listener);
-        Tutorial tutorial;
-        tutorial.calls = &calls;
-        RetailWorldAchievements achievements{achievementState};
-        hud.hud().wanted.wantedLevel = 0;
-        hud.hud().wanted.timer = 0;
-        RetailWorldWantedHost host{RetailWorldWantedOwners{
-            session, hud, achievements, tutorial,
-            [&](const char *format, std::int32_t count) { calls.push_back({print, printKind(format), count}); }}};
-        RetailWantedState state;
-        state.bindHost(&host);
-        auto &m = state.manager();
-        std::set<int32_t> expectedAttached;
-        for (size_t i = 0; i < steps.size(); ++i) {
-            const auto &s = steps[i];
-            calls.clear();
-            const auto stat26 = achievementState.stat(26), stat22 = achievementState.stat(22);
-            switch (s.op) {
-            case ctor: m = {}; m.construct(state.host()); break;
-            case player: state.onEvent({retailWantedEvPlayer, s.a, 0}); break;
-            case npc: state.onEvent({retailWantedEvNpc, s.a, s.b}); break;
-            case vehicle: state.onEvent({retailWantedEvNpcVehicle, s.a, 0}); break;
-            case other: state.onEvent({s.a, s.b, 0}); break;
-            case update: state.update(double(s.a)); break;
-            case store: m.storeWantedLevel(); break;
-            case lockOp: m.lock(s.a); break;
-            case unlockOp: m.unlock(); break;
-            case restore: m.restoreWantedLevel(state.host()); break;
-            case reset: state.resetWantedLevel(); break;
-            case clean: m.clean(state.host()); break;
-            case set: state.setLevel(s.a); break;
-            case process: m.processWantedLevel(state.host()); break;
-            case raw: m.level = s.a; break;
-            case context: session.contextWord = s.a; break;
-            case tuto: m.tutorialShown = s.a != 0; break;
-            case cinematic: session.cinematicState = s.a != 0; break;
-            case armed: break; // production ScriptManager +78 is already 1
-            default: throw std::runtime_error("unknown op");
-            }
-            const auto w = "K32 script " + std::to_string(si) + " step " + std::to_string(i);
-            // The ordered callees observed through the owners: raise, tutorial, printf.
-            Calls ordered, recorded;
-            int32_t lastLevel = stat26, escaped = 0;
-            for (const auto &c : s.calls) {
-                if (c[0] == raise || c[0] == tutorialIds || c[0] == pushTutorial || c[0] == print) ordered.push_back(c);
-                if (c[0] == attach) expectedAttached.insert(c[1]);
-                if (c[0] == detach) expectedAttached.erase(c[1]);
-                if ((c[0] == attach || c[0] == detach) && c[2] != 1)
-                    throw std::runtime_error(w + ": the original attached another receiver");
-                if (c[0] == recordLevel) lastLevel = c[1];
-                if (c[0] == recordEscaped) escaped += c[1];
-            }
-            require(calls == ordered, w + ": raise / tutorial / printf sequence differs");
-            require(attachedIds(session.manager, session.receiver) == expectedAttached,
-                    w + ": EventManager attach / detach of the WantedLevelManager differs");
-            require(achievementState.stat(26) == lastLevel,
-                    w + ": AchievementManager::recordWantedLevel (stat 26) differs");
-            require(achievementState.stat(22) == static_cast<int32_t>(static_cast<uint32_t>(stat22) +
-                                                                       static_cast<uint32_t>(escaped)),
-                    w + ": AchievementManager::recordBadgesEscaped (stat 22) differs");
-            require(hud.hud().wanted.wantedLevel == uint32_t(s.tail[6]) && hud.hud().wanted.timer == uint32_t(s.tail[7]),
-                    w + ": CHudManager +164 WantedMeter +76 / +80 differs");
-            const std::array<int32_t, 8> fields{m.level, m.previousLevel, m.crimeCount, m.assaultCount,
-                                                m.savedLevel, m.savedPreviousLevel, m.savedCrimeCount,
-                                                m.savedAssaultCount};
-            require(fields == s.fields, w + ": fields +8..+36 differ");
-            const std::array<uint64_t, 4> timers{bits(m.escapeDelayMs), bits(m.blinkDelayMs), bits(m.escapeElapsedMs),
-                                                 bits(m.blinkElapsedMs)};
-            require(timers == s.timers, w + ": timers +40..+64 differ");
-            const std::array<int32_t, 6> tail{m.copCount, m.startEscape, m.escaping, m.blinking, m.locked,
-                                              m.tutorialShown};
-            require(std::equal(tail.begin(), tail.end(), s.tail.begin()), w + ": +72..+79 or s_bTutoWantedLevel differ");
-            ++checks;
-        }
+        replayScript(steps, "K32 script " + std::to_string(si), hud, achievementState);
         ++replayed;
     }
     std::cout << "K32 RetailWorldWantedHost: " << replayed << " original scripts replayed (" << skipped
               << " depend on the oracle's ScriptManager +78 = 0), " << checks << " steps\n";
     require(replayed >= 24 && replayed + skipped == originalWantedScripts.size(),
             "too few original scripts replayed through the K32 host");
+}
+
+// OG-241: the production-armed tutorial path (world_host_wanted_tutorial_original.inc). The original
+// ran every script with ScriptManager +78 = 1 from the step after the ctor, so each one replays; its
+// tutorial_production_armed rows equal the OG-219 review's derived trace (derive_tutorial.py). The
+// original showed the tutorial on 1 + 6 + 3 steps: out of a cinematic only, through script set, the
+// crime and assault ladders, raw + _processWantedLevel, a pursuit crime, restoreWantedLevel and a
+// crime after a context clear; never while s_bTutoWantedLevel was set.
+void wantedHostTutorialScripts(RetailWorldHud &hud, RetailAchievementState &achievementState) {
+    const std::array<size_t, 3> expectedShown{1, 6, 3};
+    require(originalWantedTutorialScripts.size() == expectedShown.size(), "OG-241 tutorial script count");
+    size_t steps = 0, shown = 0;
+    for (size_t si = 0; si < originalWantedTutorialScripts.size(); ++si) {
+        const auto &script = originalWantedTutorialScripts[si];
+        const auto name = "K32 armed tutorial script " + std::to_string(si);
+        require(replayable(script) && script.size() > 1 && script[1].op == armed && script[1].a == 1,
+                name + " is not armed from the ctor");
+        size_t original = 0;
+        for (const auto &s : script)
+            for (const auto &c : s.calls)
+                if (c[0] == tutorialIds) {
+                    require(c[1] == 0x3080 && c[2] == 0x3081, name + ": original tutorial ids");
+                    ++original;
+                }
+        require(original == expectedShown[si], name + ": the original's armed tutorial count differs");
+        const auto native = replayScript(script, name, hud, achievementState);
+        require(native == original, name + ": native tutorial count differs");
+        steps += script.size();
+        shown += native;
+    }
+    std::cout << "K32 RetailWorldWantedHost: " << originalWantedTutorialScripts.size()
+              << " production-armed (+78 = 1) tutorial scripts replayed, " << steps << " steps, " << shown
+              << " armed tutorials shown\n";
 }
 
 // The meter path the world load reaches first (OG-190's switchPlayerContext0 stop):
@@ -298,7 +347,7 @@ struct Car {
     float skid() const { return skidAmount; }
 };
 
-void driveWell(RetailWantedState &wanted) {
+void driveWell(RetailWantedState &wanted, RetailHud &hudManager) {
     Car car, other;
     std::vector<std::string> asked;
     RetailWorldDriveWellVehicles<Car> vehicles{[&](std::string_view name) -> Car * {
@@ -316,7 +365,8 @@ void driveWell(RetailWantedState &wanted) {
     require(asked.size() == 4, "every name is looked up");
     // MissionConditionDriveWell over the adapter: the ctor reads health and WantedLevelManager +8.
     std::vector<std::pair<int32_t, double>> log;
-    RetailDriveWellSlot slot(*adapter, wanted, [&](int32_t kind, double value) { log.emplace_back(kind, value); });
+    RetailDriveWellSlot slot(*adapter, wanted, hudManager,
+                             [&](int32_t kind, double value) { log.emplace_back(kind, value); });
     require(slot.fields().vehicleHealth == 1000 && slot.fields().wantedLevel == wanted.level() && slot.hud().shown,
             "MissionConditionDriveWell ctor 0x337151 over the Vehicle and WantedLevelManager +8");
     car.flags = 2 | 1;
@@ -355,6 +405,7 @@ int wmain(int argc, wchar_t **argv) {
         RetailWorldHud hud(retailHud, cutscene, player, controls);
         RetailAchievementState achievementState{readRetailAchievements(files)};
         wantedHostScripts(hud, achievementState);
+        wantedHostTutorialScripts(hud, achievementState);
         meterResetSequence(hud, achievementState);
         {
             Session session;
@@ -367,7 +418,7 @@ int wmain(int argc, wchar_t **argv) {
             wanted.bindHost(&host);
             wanted.manager().tutorialShown = true;
             wanted.setLevel(2);
-            driveWell(wanted);
+            driveWell(wanted, retailHud);
         }
         std::cout << "K32 wanted / DriveWell host checks passed (" << checks << ").\n";
         return 0;

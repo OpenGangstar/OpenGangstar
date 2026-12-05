@@ -195,6 +195,37 @@ void RetailHudBar::updateCar(int32_t vehicleHealth, int32_t vehicleMaxHealth)
     fillLeft = fillWidth - fillWidth * vehicleHealth / vehicleMaxHealth;
 }
 
+void RetailHudBar::setPercentage(float percentage)
+{
+    // i2f(fillWidth), fmul, fsub, f2iz: each step rounds to single precision.
+    const float width = static_cast<float>(fillWidth);
+    const float filled = width * percentage;
+    const float remaining = width - filled;
+    fillRight = static_cast<int32_t>(remaining);
+}
+
+// ---------------------------------------------------------------- OG-242 SpyGauge
+RetailHudSpyGauge::RetailHudSpyGauge(const RetailSprite& sprite, int32_t frameIndex, int32_t spy, int32_t overlay,
+                                     int32_t driveWell, int32_t driveBad)
+    : RetailHudBar(sprite, frameIndex, spy, overlay), driveWellFrame(driveWell), driveBadFrame(driveBad), spyFrame(spy)
+{
+}
+
+void RetailHudSpyGauge::setPercentage(float value)
+{
+    RetailHudBar::setPercentage(value);
+    percentage = value;
+}
+
+void RetailHudSpyGauge::draw2d(bool playerPresent, RetailHudDrawList& out) const
+{
+    if (!playerPresent || !(flags & 1)) return;
+    RetailHudElement::draw2d(out);
+    out.push_back(paint(fillFrame, 0, 0));
+    out.push_back(paint(overlayFrame, 0, 0));
+    out.push_back(paint(cursorFrame, fillRight, 0));
+}
+
 // ---------------------------------------------------------------- Ammo
 RetailHudAmmo::RetailHudAmmo(int32_t firstFrame) : RetailHudElement(firstFrame, false)
 {
@@ -753,6 +784,9 @@ void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, Retai
 // ---------------------------------------------------------------- composite HUD
 RetailHud::RetailHud(const RetailSprite& spriteTables)
     : health(spriteTables, 23, 24, 25), armor(spriteTables, 26, 27, 28), carBar(spriteTables, 112, 113, 114),
+      spyGauge(spriteTables, retailHudComponent(hudSpyGauge).args[0], retailHudComponent(hudSpyGauge).args[1],
+               retailHudComponent(hudSpyGauge).args[2], retailHudComponent(hudSpyGauge).args[3],
+               retailHudComponent(hudSpyGauge).args[4]),
       ammo(38), message172(9, 12, 14), message176(10, -2, -3),
       wanted(spriteTables, retailHudComponent(hudWanted).args[0]),
       weaponSelector(spriteTables, retailHudComponent(hudWeaponSelector).args[0],
@@ -791,6 +825,7 @@ const RetailHudElement* RetailHud::element(uint16_t slot) const
     if (slot == hudHealth) return &health;
     if (slot == hudArmor) return &armor;
     if (slot == hudCarBar) return &carBar;
+    if (slot == hudSpyGauge) return &spyGauge;
     if (slot == hudAmmo) return &ammo;
     if (slot == hudMinimap) return &minimapComponent->element;
     if (slot == hudWanted) return &wanted;
@@ -932,6 +967,21 @@ void RetailHud::retroEffect(bool enabled)
     else retroEffectElement.hide();
 }
 
+void RetailHud::showSpyGauge(bool show)
+{
+    // CWalkingHud::showSpyGauge 0x325951, then CDrivingHud::showSpyGauge 0x322fa1: the same body on each
+    // IHud (vt+0x10 show / vt+0xc hide of CHudManager +152, then +8 |= 0x02000000 or &= 0xfdffffff).
+    for (auto* hud : {&walkingHud, &drivingHud}) {
+        if (show) {
+            spyGauge.show();
+            hud->flags |= 1u << 25;
+        } else {
+            spyGauge.hide();
+            hud->flags &= ~(1u << 25);
+        }
+    }
+}
+
 void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
 {
     minimapComponent->update(frame.minimap ? frame.minimap->followed : nullptr);
@@ -939,7 +989,8 @@ void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
     armor.updateArmor(frame.playerPresent ? frame.contextArmor : std::nullopt, drivingActive());
     if (frame.playerPresent && frame.inVehicle) carBar.updateCar(frame.vehicleHealth, frame.vehicleMaxHealth);
     wanted.update(*sprite, frame.wantedCopCount);
-    hitWarning.update(frame.elapsedMs); // HitWarning::update 0x3284e8 (after SpyGauge, unported)
+    spyGauge.update(frame.elapsedMs);   // SpyGauge::update 0x32b901 (empty)
+    hitWarning.update(frame.elapsedMs); // HitWarning::update 0x3284e8
     message172.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
     message176.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
 }
@@ -953,6 +1004,7 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
         else if (slot == hudCarBar) carBar.drawCarBar(frame.playerPresent, frame.inVehicle, out);
         else if (slot == hudAmmo) ammo.draw2d(*sprite, frame.weapon, out);
         else if (slot == hudWanted) wanted.draw2d(*sprite, frame.wantedLevel, out);
+        else if (slot == hudSpyGauge) spyGauge.draw2d(frame.playerPresent, out);
         else if (slot == hudMinimap) {
             if (frame.minimap) minimapComponent->draw2d(*mapState, *targetMarkerState, *frame.minimap, out);
         }

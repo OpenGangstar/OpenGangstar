@@ -2105,13 +2105,26 @@ void RetailVehicle::step() {
     wheelGroundHeights = {0.0f, 0.0f, 0.0f, 0.0f};
 }
 
-void RetailVehicle::checkDestination() {
-    // LevelObject::canGoToPoint0x317fb5 reads this vehicle's GetPosition, its
-    // Box2DUserInfo owner identity and its PhysicAttributes index; both outputs
-    // start at zero (vector3d default construction).
+namespace {
+// Both LevelObject::canGoToPoint overloads (0x317fb5 / 0x318be5) read the vehicle's GetPosition, its
+// Box2DUserInfo owner identity and its PhysicAttributes index.
+RetailSteeringActor steeringActor(RetailPhysicsOwnerState &owner, const RetailVehiclePoint &position,
+                                  std::int32_t physicsIndex) {
+    owner.positionZCm = position[2];
+    return RetailSteeringActor{owner, b2Vec2(position[0], position[1]), physicsIndex};
+}
+} // namespace
+
+bool RetailVehicle::canGoToPoint(const RetailVehiclePoint &point) {
     const Point position = getPosition();
-    ownerState.positionZCm = position[2];
-    const RetailSteeringActor actor{ownerState, b2Vec2(position[0], position[1]), attributes().index()};
+    const auto actor = steeringActor(ownerState, position, attributes().index());
+    return retailCanGoToPoint(physicsWorld, actor, {point[0], point[1], point[2]});
+}
+
+void RetailVehicle::checkDestination() {
+    // LevelObject::canGoToPoint0x317fb5; both outputs start at zero (vector3d default construction).
+    const Point position = getPosition();
+    const auto actor = steeringActor(ownerState, position, attributes().index());
     RetailSteeringPoint hit{0.0f, 0.0f, 0.0f}, adjusted{0.0f, 0.0f, 0.0f};
     if (retailCanGoToPoint(physicsWorld, actor, {destination[0], destination[1], destination[2]}, hit, adjusted)) {
         destinationReachable = true;

@@ -470,6 +470,10 @@ class RetailVehicle : public RetailLevelObject {
     // suspension load transfer, exterior/wheel/shadow node poses.
     void step();
     void checkDestination();                  // CheckDestination0x309429 (canGoToPoint0x317fb5)
+    // LevelObject::canGoToPoint(point) 0x318be5 on this Vehicle: its GetPosition, Box2DUserInfo owner
+    // identity and PhysicAttributes (+24) index over PhysicAttributes::s_world (the Vehicle's physics world).
+    // NULL PhysicAttributes (before CreateBody) throws, as checkDestination.
+    bool canGoToPoint(const RetailVehiclePoint &point);
     void processAIFlags();                    // _processAIFlags0x312081
     void wait(std::int32_t seconds);          // wait0x307ed5
     void freeze();                            // freeze0x307f05

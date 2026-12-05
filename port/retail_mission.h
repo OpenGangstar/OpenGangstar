@@ -20,6 +20,7 @@ enum class RetailScriptState { locked, frozen, active, waitingForChild };
 class RetailMissionConditions;
 class RetailFactions;
 class RetailDriveWellVehicle;
+class RetailSpyGaugeHud; // retail_hud.h: CHudManager +152 SpyGauge calls (OG-242)
 struct SaveBlock;
 
 struct RetailEscapePositions {
@@ -442,10 +443,15 @@ private:
     bool outside = false;
 };
 
+// MissionConditionStayBetween (ctor 0x337eb4, evaluate 0x337db8, onEvent 0x337d5c, dtor 0x338110):
+// +0xc maximum, +0x10 minimum (floats), +0x14 the target-removed byte onEvent sets.
 struct RetailStayBetween {
     int32_t maximumCm, minimumCm;
     bool targetRemoved = false;
 
+    // evaluate's gauge value: d = (float)sqrt((double)(dx*dx + dy*dy + dz*dz)) over player - target in
+    // single precision; nullopt when the target was removed or d > maximum or d < minimum, else the
+    // Gauge::setPercentage argument (d - minimum) / (maximum - minimum).
     std::optional<float> gauge(const std::array<float, 3>& position, const std::array<float, 3>& target) const;
 };
 
@@ -493,28 +499,31 @@ struct RetailMissionConditionUpdate;
 // (retail_side_mission.h) with its RetailDriveWellHost bound to
 //   - the Vehicle the ctor received (RetailDriveWellVehicle),
 //   - WantedLevelManager +8 = RetailWantedState::level() (read only),
-//   - the CHudManager spy gauge as this slot presents it: showSpyGauge 0x323841 is `hud().shown`,
-//     useDriveWellBGInSpyGauge 0x323831 / useSpyBGInSpyGauge 0x323811 are `hud().driveWellBackground`
-//     (SpyGauge::fillFrame), Gauge::setPercentage 0x327f91 is `hud().percentage`; evaluate presents the
-//     percentage as RetailMissionConditionUpdate::spyGauge while the gauge is shown,
+//   - OG-242: the one CHudManager +152 SpyGauge (RetailSpyGaugeHud, retail_hud.h; RetailHud in
+//     production): showSpyGauge 0x323841, useDriveWellBGInSpyGauge 0x323831, useSpyBGInSpyGauge 0x323811
+//     and Gauge::setPercentage 0x327f91 reach it; the slot keeps no gauge state of its own. evaluate
+//     presents the gauge's percentage as RetailMissionConditionUpdate::spyGauge while it is shown,
 //   - printf of evaluate's penalty log (retailDriveWellLog) to stdout, or to `log` when set.
 // Copies share the one condition object, as the Mission's pointer does.
 class RetailDriveWellSlot {
 public:
     using Log = std::function<void(int32_t kind, double value)>;
+    // A read of the bound CHudManager +152 SpyGauge (not slot state): every slot bound to one HUD
+    // reads the same gauge.
     struct Hud {
-        bool shown = false;               // CHudManager::showSpyGauge (both HUDs' spy gauge visibility)
-        bool driveWellBackground = false; // SpyGauge::fillFrame == driveWellFrame (else spyFrame)
+        bool shown = false;               // SpyGauge flag 1 (CHudManager::showSpyGauge)
+        bool driveWellBackground = false; // SpyGauge::fillFrame == driveWellFrame
         std::optional<float> percentage;  // the last Gauge::setPercentage argument
     };
-    // new MissionConditionDriveWell(vehicle) 0x337151.
-    RetailDriveWellSlot(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, Log log = {});
+    // new MissionConditionDriveWell(vehicle) 0x337151 with Application::GetHudManager() = `hud`.
+    RetailDriveWellSlot(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, RetailSpyGaugeHud& hud,
+                        Log log = {});
     // IMissionCondition::evaluate (vt+8) = MissionConditionDriveWell::evaluate 0x336e11.
     bool evaluate(int32_t elapsedMs, RetailMissionConditionUpdate& presentation);
     // delete (vt+4) = ~MissionConditionDriveWell 0x337311 (0x337359). Runs once; later calls do nothing.
     void destroy();
     bool destroyed() const;
-    const Hud& hud() const;
+    Hud hud() const;
     RetailMissionConditionDriveWell::Fields fields() const;
 
 private:
@@ -567,17 +576,32 @@ public:
     // OG-166: the DriveWell object of a slot, or null for another kind.
     const RetailDriveWellSlot* driveWell(size_t slot) const;
 
+    // OG-242: Application::GetInstance()->GetHudManager() as the condition objects reach it: the one
+    // CHudManager +152 SpyGauge (RetailHud in production). When bound:
+    //   - a StayBetween runs its ctor's useSpyBGInSpyGauge 0x323811 and showSpyGauge(true) 0x323841 when
+    //     added (before the capacity test: the original constructs a ninth condition too), its
+    //     evaluate's Gauge::setPercentage 0x327f91 on a passing evaluate, and its destructor's
+    //     showSpyGauge(false) on destroy; it presents the gauge's percentage while the gauge is shown;
+    //   - the Script VM's MissionConditionDriveWell (opcode 72) and its DriveBad action HUD calls
+    //     (RetailMissionHooks::conditions) reach the same HUD.
+    // Unbound, opcode 72 and the Script VM spy-gauge calls are explicitly unbound, and a StayBetween
+    // keeps only the OG-147 presentation (its gauge value as RetailMissionConditionUpdate::spyGauge,
+    // which vulkan.cpp draws); see OG-242 notes. Copies share the binding.
+    void bindSpyGauge(RetailSpyGaugeHud* hud) { spyGauge = hud; }
+    RetailSpyGaugeHud* spyGaugeHud() const { return spyGauge; }
+
 private:
     struct Entry {
         RetailMissionCondition condition;
         std::string target;
         int32_t failureCause;
+        bool deleted = false; // its destructor ran (destroy)
     };
-    static bool evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic,
-                              const std::array<float, 3>& playerPosition, const RetailMissionTargetLookup& findTarget,
-                              RetailMissionConditionUpdate& result);
+    bool evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
+                       const RetailMissionTargetLookup& findTarget, RetailMissionConditionUpdate& result);
     Entry& entry(size_t slot);
     std::vector<Entry> conditions;
+    RetailSpyGaugeHud* spyGauge = nullptr;
 };
 
 // OG-147: the adapter from RetailMissionConditions to the per-slot IMissionCondition calls of

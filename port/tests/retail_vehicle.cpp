@@ -1215,6 +1215,7 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
     }
     b2Body *obstacle = nullptr;
     RetailPhysicsBodyData obstacleData{};
+    RetailVehiclePoint beyondObstacle{};
     // OG-196: the production K45 GS3DStuff::update vehicle vector (Update(int), UpdatePhysic,
     // stepPhysic of the one eligible Vehicle each frame, as the original's GameObjectManager pass
     // rebuilds it).
@@ -1276,11 +1277,17 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
                 b2PolygonDef pd;
                 pd.SetAsBox(number(e.c) / 100.0f, number(e.d) / 100.0f);
                 obstacle->CreateShape(&pd);
+                // OG-214: LevelObject::canGoToPoint(point) 0x318be5 on this Vehicle (RetailVehicle::canGoToPoint,
+                // the K26 vehicleCanExit query): a point mirrored past the obstacle centre is blocked by it.
+                const auto from = v.getPosition();
+                beyondObstacle = {2.0f * number(e.a) - from[0], 2.0f * number(e.b) - from[1], from[2]};
+                require(!v.canGoToPoint(beyondObstacle), "Vehicle::canGoToPoint passes through the obstacle");
                 break;
             }
             case 23:
                 rig->physics.world.DestroyBody(obstacle);
                 obstacle = nullptr;
+                require(v.canGoToPoint(beyondObstacle), "Vehicle::canGoToPoint blocked after the obstacle is gone");
                 break;
             case 24: v.setAiSpeed(number(e.a)); break;
             default: throw std::logic_error("unknown OG-109 event");

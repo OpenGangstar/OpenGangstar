@@ -358,9 +358,11 @@ void session(const RetailSprite& sprite)
         if (step.hasDraws) {
             // MiniMap +136 and WantedMeter +164 are endpoint objects in this session (OG-124 / OG-121
             // test them): with no followed object / level 0 their ported draw2d paints nothing.
+            // OG-242: SpyGauge +152 stays hidden (no showSpyGauge, no bit 25): its draw2d paints nothing.
             std::vector<Cmd> want;
             for (const auto& c : step.draws)
-                if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted)))
+                if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted ||
+                                                                     c.component == hudSpyGauge)))
                     want.push_back(c);
             expectDraws(where, draws, want);
         }

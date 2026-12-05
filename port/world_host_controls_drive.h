@@ -1,0 +1,84 @@
+#pragma once
+
+// OG-214 (HOST_INVENTORY.md cluster K26): the production RetailControlDrivePart (world_host_controls.h), the
+// driving / vehicle / radio callees of CDrivingControlHandler::onEvent 0x32da91 and CControlManager::enterCar
+// 0x32d38d. The K25 facade RetailWorldControlHost forwards its 14 K26 rows here.
+//
+// A RetailControlObject is a K25 identity (RetailWorldControlsFoot::vehicleName resolves it to the Player's
+// vehicle name). The Vehicle behind a name is the Character +188 object of that name (the K04
+// RetailPlayerObjectHost::vehicleObject, the native name resolver of PlayerTest::getVehicle 0x301231) and the
+// K20 seat's RetailVehicle (RetailSpawnSeatVehicles::vehicle). Each row is the original statement sequence over
+// that native Vehicle:
+//
+//   vehicleRadioOn / setVehicleRadioOn  Vehicle +344 bit 23 (enterCar 0x32d3be test; onEvent 0x32dd88 orr /
+//                                       0x32e14e and 0xff7fffff over GetPlayer()->getVehicle())
+//   vehicleAccelerate / Brake / Turn    Vehicle::accelerate 0x307d31 / brake 0x307d49 / turn 0x307d61
+//                                       (RetailVehicle::accelerate / brake / turn)
+//   setVehicleControl                   the +984 / +988 / +992 store (index 0 / 1 / 2) of releaseKeyboardKeys
+//                                       0x32d8bd and the keyboard cases (RetailVehicleState::scriptedControls)
+//   vehicleExitBlocked                  `ldrb [vehicle, #510]` (onEvent 0x32dcee; RetailVehicleState unknown510)
+//   vehicleCanExit                      leftDoor +316 / rightDoor +320 vt+0xb8 getAbsolutePosition, then
+//                                       LevelObject::canGoToPoint(point) 0x318be5 (RetailVehicle::canGoToPoint
+//                                       over the Vehicle's physics world, PhysicAttributes::s_world)
+//   playRadio / stopRadio / nextRadioStation  SoundManager::getInstance 0x2d40cd ->playRadio 0x352f21 /
+//                                       stopRadio 0x353389 / nextRadioStation 0x353a55 (RetailAudio)
+//
+// Precise blockers (each throws std::logic_error naming the original symbol and address; see
+// port/build/reviews/OG-214/notes.md):
+//   * setRadioToggle / radioToggleToggled: CHudManager +0x68 ToggleButton (ToggleButton::ToggleButton
+//     0x32c385, toggled +0x40) and +0x6c Radio (Radio::Radio 0x32a815, flags +0x54) have no production
+//     instance: the native RetailHud keeps +104 as a RetailHudElement and +108 as an external slot. The
+//     ToggleButton class is ported (retail_controls.h RetailToggleButton) but no HUD builds one.
+//   * vehicleShoot: Vehicle::shoot 0x310909 is unported (the driver's weapon, Lock and bullet / rocket
+//     paths); it throws after resolving the Vehicle (the handler's +8 dereference).
+
+#include "world_host_controls.h"
+
+#include <cstdint>
+#include <functional>
+#include <string>
+
+class RetailAudio;
+class RetailPlayerObjectHost;
+class RetailSpawnSeatVehicles;
+class RetailVehicle;
+
+// The owners the K26 part reads, all outliving it. The session parts that exist only from a world-load step
+// on are resolved at each call.
+struct RetailWorldControlsDriveOwners {
+    // K25 RetailWorldControlsFoot::vehicleName: the Player's vehicle name of an identity (0 / unknown throw).
+    std::function<const std::string &(RetailControlObject)> vehicleName;
+    // K04 RetailPlayerObjectHost (vehicleObject: the Character +188 object of a name). NULL before step 9.
+    std::function<RetailPlayerObjectHost *()> playerHost;
+    RetailSpawnSeatVehicles &seats;         // K20: the RetailVehicle behind a Character +188 object
+    RetailAudio &audio;                     // SoundManager::getInstance 0x2d40cd (the application's)
+};
+
+class RetailWorldControlsDrive final : public RetailControlDrivePart {
+  public:
+    explicit RetailWorldControlsDrive(const RetailWorldControlsDriveOwners &owners) : o(owners) {}
+    RetailWorldControlsDrive(const RetailWorldControlsDrive &) = delete;
+    RetailWorldControlsDrive &operator=(const RetailWorldControlsDrive &) = delete;
+
+    void setRadioToggle(bool toggled) override;                    // enterCar 0x32d3ca / 0x32d42c (throws)
+    bool radioToggleToggled() override;                            // onEvent 0x32dd5a (throws)
+    bool vehicleRadioOn(RetailControlObject) override;             // Vehicle +344 & 0x800000
+    void setVehicleRadioOn(RetailControlObject, bool) override;    // Vehicle +344 |= / &= ~0x800000
+    void vehicleAccelerate(RetailControlObject, float) override;   // Vehicle::accelerate 0x307d31
+    void vehicleBrake(RetailControlObject, float) override;        // Vehicle::brake 0x307d49
+    void vehicleTurn(RetailControlObject, bool positive, float amount) override; // Vehicle::turn 0x307d61
+    void vehicleShoot(RetailControlObject) override;               // Vehicle::shoot 0x310909 (throws)
+    void setVehicleControl(RetailControlObject, std::int32_t index, float value) override; // +984 + 4 * index
+    bool vehicleExitBlocked(RetailControlObject) override;         // Vehicle +510
+    bool vehicleCanExit(RetailControlObject, bool left) override;  // LevelObject::canGoToPoint 0x318be5
+    void playRadio(std::int32_t station) override;                 // SoundManager::playRadio 0x352f21
+    void stopRadio() override;                                     // SoundManager::stopRadio 0x353389
+    void nextRadioStation() override;                              // SoundManager::nextRadioStation 0x353a55
+
+    // The native Vehicle of an identity (the resolution described above); `callee` names the original call
+    // in the rejections.
+    RetailVehicle &vehicle(RetailControlObject, const char *callee);
+
+  private:
+    RetailWorldControlsDriveOwners o;
+};

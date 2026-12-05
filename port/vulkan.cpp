@@ -1315,6 +1315,9 @@ void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawDat
         }
         if (scene.materials.size() != 1)
             throw std::runtime_error(std::string("Vehicle particle scene requires exactly one resolved material: ") + paths[i]);
+        // OG-238: s_explosion's Explosion::loadExplosion flags (cityLoadExplosionMaterialFlags);
+        // the p_smoke_00 / p_fire_00 pool scenes keep their decoded material (no flag 16).
+        if (i == 2) cityLoadExplosionMaterialFlags(scene.materials.begin()->second.state);
         auto& emitter = scene.particleEmitters.front();
         const auto node = std::find_if(scene.nodes.begin(), scene.nodes.end(), [&](const CityNode& entry) {
             return std::find(entry.particleEmitters.begin(), entry.particleEmitters.end(), emitter.name) !=
@@ -6153,7 +6156,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         const auto count = static_cast<uint32_t>(effect.particles.size());
         if (!count) continue;
         effect.surface.indexCount = count * 6;
-        queueSurface(effect.surface, cityFragment(effect.surface, brightness), false, false);
+        // OG-238: GL_FOG from the scene material's flag 16 (setBasicRenderStates 0x2c6661).
+        auto fragment = cityFragment(effect.surface, brightness);
+        if (retailMaterialFogEnabled(effect.scene.materials.begin()->second.state)) fragment.stageState |= cityFogStageBit;
+        queueSurface(effect.surface, fragment, false, false);
     }
     // OG-132: the step-8 sun glow (camera child, visible, layer -1), additive without depth test.
     if (city.sunGlow) transparentSurfaces.push_back({&city.sunGlowSurface, cityFragment(city.sunGlowSurface, brightness),
@@ -7437,6 +7443,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& route = *handoff.nextCheckpoint;
                         if (cityRender->achievements) cityRender->achievements->recordChapterEnd();
                         if (route.script32UnlockedScript == windowsPostScript32CheckpointScript) {
+                            // OG-236: script 32's UnlockScript(33) is the route step, not its MissionOver's
+                            // pay. After a Continue from the post-Script-20 save (written by script 20's
+                            // Script::finalize 0x339c81 while mission 3 still runs), LoadAndApply's
+                            // resetGame -> missionIdle left the Mission idle, so Mission::end 0x336961 paid
+                            // nothing and did not set this flag through creditOpeningMission.
+                            playback.openingMissionsPaid[10] = true;
                             activateScript33Checkpoint(*cityRender);
                             if (!smokeTest)
                                 saveOpeningCheckpoint(*cityRender, *assets, windowsPostScript32CheckpointScript);
@@ -10565,7 +10577,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& playback = render.playback;
                         const auto chapters = render.achievements->stat(24);
                         const auto missions = render.achievements->stat(49);
+                        const auto missionCash = render.achievements->stat(8);
                         const auto cash = playback.playerCash;
+                        const auto rewardIndex = render.missionRewardIndex;
+                        // OG-236: this save was written by script 20's Script::finalize 0x339c81 (its last
+                        // command is UnlockScript(32)) while mission 3 of its MissionStart still ran.
+                        // SaveGame::SampleAndSave 0x344821 stores no Mission word, and LoadAndApply 0x34425d
+                        // runs resetGame(true, -1) 0x33ed95, whose missionIdle 0x33d2e1 runs Mission::idle.
+                        if (render.mission.fields().currentMissionId != -1 || render.mission.getState() != 0)
+                            throw std::runtime_error("Continue did not leave the Mission idle as LoadAndApply does.");
                         playback.player->position = route.script32Checkpoint->position;
                         update(0);
                         if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script32Intro ||
@@ -10582,12 +10602,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.missionCaptionBases.count(&scene))
                             throw std::runtime_error("Script 32 did not stage its retail cinematic.");
                         for (int step = 0; step < 180 && render.postFightCinematic; ++step) update(250, true);
+                        // Child script 9's MissionOver: ScriptManager::missionOver 0x33e889 -> Mission::end
+                        // 0x336961 returns at once for currentMissionId < 0 (0x336976..0x33697c): no
+                        // addCash, no recordMissionCash (stats 8 / 9), no recordMissionEnded (stat 49).
+                        // Script 32's chapter end (command 55) and UnlockScript(33) (command 56) still run.
                         if (render.postFightCinematic || render.achievements->stat(24) != chapters + 1 ||
-                            render.achievements->stat(49) != missions + 1 || !playback.openingMissionsPaid[10] ||
-                            playback.playerCash != cash + route.script20Title->cashReward ||
-                            render.missionRewardIndex != 10 || !render.nextMissionMarker)
-                            throw std::runtime_error("Script 32 did not pay the retail reward and unlock Script 33.");
-                        std::cout << "Verified Script 32's cinematic, mission payout, chapter end, and Script 33 unlock.\n" << std::flush;
+                            render.achievements->stat(49) != missions || render.achievements->stat(8) != missionCash ||
+                            playback.playerCash != cash || render.reward.active ||
+                            render.missionRewardIndex != rewardIndex || render.mission.getState() != 0 ||
+                            !playback.openingMissionsPaid[10] || !render.nextMissionMarker)
+                            throw std::runtime_error("Script 32 did not end the chapter and unlock Script 33 with the idle "
+                                                     "Mission of the post-Script-20 save.");
+                        std::cout << "Verified Script 32's cinematic, idle-Mission MissionOver (no payout), chapter end, "
+                                     "and Script 33 unlock.\n" << std::flush;
                     }
                     if (postScript20) {
                         const auto& render = *cityRender;
@@ -11078,6 +11105,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 if (!render.materialPipelines[static_cast<size_t>(explosion.surface.materialMode)][0] ||
                     explosion.particles.empty())
                     throw std::runtime_error("Could not render the retail additive explosion fixture.");
+                // OG-238: s_explosion carries Explosion::loadExplosion's flag 16; the smoke and fire pool scenes do not.
+                if (!retailMaterialFogEnabled(explosion.scene.materials.begin()->second.state) ||
+                    std::any_of(render.vehicleEffects.begin(), render.vehicleEffects.end() - 1, [](const CityVehicleEffect& effect) {
+                        return !effect.scene.materials.empty() && retailMaterialFogEnabled(effect.scene.materials.begin()->second.state);
+                    }))
+                    throw std::runtime_error("The vehicle effect fog flags differ from Explosion::loadExplosion / findOrCreatePool.");
                 presentCity(render, info.imageExtent, &lightDraws);
                 if (lightDraws != 0) throw std::runtime_error("Vehicle lights were drawn on the wreck.");
                 std::cout << "Presented the retail explosion with additive blending.\n" << std::flush;

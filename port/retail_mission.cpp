@@ -1,5 +1,6 @@
 #include "retail_mission.h"
 #include "retail_factions.h"
+#include "retail_hud.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_player.h"
 #include "retail_save.h"
@@ -639,8 +640,15 @@ public:
         need(m().limitHudWeapon, "CHudManager::limitToWeapon 0x00323cdd")(weapon);
     }
     void hudSwitchWeapon(int32_t) override { unbound("CHudManager::switchWeapon 0x00323d19"); }
-    void hudShowSpyGauge(bool) override { unbound("CHudManager::showSpyGauge 0x00323841"); }
-    void hudSetSpyGauge(float) override { unbound("Gauge::setPercentage 0x00327f91"); }
+    // OG-242: the DriveBad action's CHudManager calls reach the one spy gauge bound to the condition list.
+    void hudShowSpyGauge(bool show) override
+    {
+        spyGauge("CHudManager::showSpyGauge 0x00323841").showSpyGauge(show);
+    }
+    void hudSetSpyGauge(float fraction) override
+    {
+        spyGauge("CHudManager +152 Gauge::setPercentage 0x00327f91").setSpyGaugePercentage(fraction);
+    }
     void hudBlink(int32_t element) override { need(m().blinkHud, "CHudManager::blink 0x00323705")(element); }
     void hudShow() override { unbound("CHudManager::show 0x003235b1"); }
     void setIntroAnimation(int32_t animation) override
@@ -921,8 +929,9 @@ private:
                              "MissionConditionDriveWell(Vehicle*) 0x00337151 (RetailTravelHooks::driveWellVehicle)")(car);
         if (!vehicle)
             unbound(("MissionConditionDriveWell(Vehicle*) 0x00337151: " + car + " is not a RetailVehicle").c_str());
-        RetailDriveWellSlot slot(*vehicle, wanted("WantedLevelManager +8 (MissionConditionDriveWell ctor 0x00337151)"),
-                                 m().driveWellLog);
+        const auto& wantedState = wanted("WantedLevelManager +8 (MissionConditionDriveWell ctor 0x00337151)");
+        auto& hud = spyGauge("CHudManager +152 SpyGauge (MissionConditionDriveWell ctor 0x00337151)");
+        RetailDriveWellSlot slot(*vehicle, wantedState, hud, m().driveWellLog);
         if (auto* mission = lifecycle()) {
             retailMissionRegisterCondition(*mission, *m().conditions, std::move(slot), car, -1);
             return;
@@ -931,6 +940,13 @@ private:
     }
 
     const RetailMissionHooks& m() const { return c.mission ? *c.mission : noMissionHooks; }
+    // OG-242: Application::GetHudManager()'s +152 SpyGauge as RetailMissionConditions::bindSpyGauge holds it.
+    RetailSpyGaugeHud& spyGauge(const char* callee) const
+    {
+        auto* hud = m().conditions ? m().conditions->spyGaugeHud() : nullptr;
+        if (!hud) unbound((std::string(callee) + " (RetailMissionConditions::bindSpyGauge)").c_str());
+        return *hud;
+    }
     RetailWantedState& wanted(const char* callee) const
     {
         if (!m().wanted) unbound(callee);
@@ -1426,9 +1442,23 @@ std::optional<int32_t> RetailStayWithin::warningText() const
 std::optional<float> RetailStayBetween::gauge(const std::array<float, 3>& position,
                                               const std::array<float, 3>& target) const
 {
-    const auto distance = std::hypot(position[0] - target[0], position[1] - target[1], position[2] - target[2]);
-    if (targetRemoved || distance < minimumCm || distance > maximumCm) return std::nullopt;
-    return (distance - minimumCm) / (maximumCm - minimumCm);
+    if (targetRemoved) return std::nullopt;
+    // evaluate 0x337db8: three fsub (player - target), fmul/fadd in single precision, f2d, sqrt, d2f;
+    // fcmpgt maximum, fcmplt minimum; (d - min) / (max - min) by fsub, fsub, fdiv.
+    const float dx = position[0] - target[0];
+    const float dy = position[1] - target[1];
+    const float dz = position[2] - target[2];
+    const float xx = dx * dx;
+    const float yy = dy * dy;
+    const float xy = xx + yy;
+    const float zz = dz * dz;
+    const float squared = xy + zz;
+    const float distance = static_cast<float>(std::sqrt(static_cast<double>(squared)));
+    const float maximum = static_cast<float>(maximumCm), minimum = static_cast<float>(minimumCm);
+    if (distance > maximum || distance < minimum) return std::nullopt;
+    const float offset = distance - minimum;
+    const float range = maximum - minimum;
+    return offset / range;
 }
 
 // ---- OG-166: MissionConditionDriveWell slot ----
@@ -1436,12 +1466,12 @@ std::optional<float> RetailStayBetween::gauge(const std::array<float, 3>& positi
 // The RetailDriveWellHost of one MissionConditionDriveWell object (RetailDriveWellSlot in retail_mission.h
 // lists each binding).
 struct RetailDriveWellSlot::State final : RetailDriveWellHost {
-    State(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, Log log)
-        : car(vehicle), wantedState(wanted), sink(std::move(log)) {}
+    State(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, RetailSpyGaugeHud& hud, Log log)
+        : car(vehicle), wantedState(wanted), hudManager(hud), sink(std::move(log)) {}
     RetailDriveWellVehicle& car;
     const RetailWantedState& wantedState;
+    RetailSpyGaugeHud& hudManager; // Application::GetInstance()->GetHudManager()
     Log sink;
-    Hud gauge;
     std::optional<RetailMissionConditionDriveWell> condition;
     bool deleted = false;
 
@@ -1452,10 +1482,10 @@ struct RetailDriveWellSlot::State final : RetailDriveWellHost {
     std::array<bool, 4> wheelContacts() override { return car.wheelContacts(); }
     float skidAmount() override { return car.skid(); }
     int32_t wantedLevel() override { return wantedState.level(); }
-    void showSpyGauge(bool show) override { gauge.shown = show; }
-    void useDriveWellBackground() override { gauge.driveWellBackground = true; }
-    void useSpyBackground() override { gauge.driveWellBackground = false; }
-    void setSpyGauge(float percentage) override { gauge.percentage = percentage; }
+    void showSpyGauge(bool show) override { hudManager.showSpyGauge(show); }
+    void useDriveWellBackground() override { hudManager.useDriveWellBGInSpyGauge(); }
+    void useSpyBackground() override { hudManager.useSpyBGInSpyGauge(); }
+    void setSpyGauge(float percentage) override { hudManager.setSpyGaugePercentage(percentage); }
     void log(int32_t kind, double value) override
     {
         if (kind < 0 || kind >= 7) throw std::logic_error("MissionConditionDriveWell log kind out of range.");
@@ -1464,8 +1494,9 @@ struct RetailDriveWellSlot::State final : RetailDriveWellHost {
     }
 };
 
-RetailDriveWellSlot::RetailDriveWellSlot(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, Log log)
-    : state(std::make_shared<State>(vehicle, wanted, std::move(log)))
+RetailDriveWellSlot::RetailDriveWellSlot(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted,
+                                         RetailSpyGaugeHud& hud, Log log)
+    : state(std::make_shared<State>(vehicle, wanted, hud, std::move(log)))
 {
     state->condition.emplace(*state);
 }
@@ -1474,7 +1505,8 @@ bool RetailDriveWellSlot::evaluate(int32_t elapsedMs, RetailMissionConditionUpda
 {
     if (state->deleted) throw std::logic_error("MissionConditionDriveWell::evaluate after its destructor.");
     const bool passes = state->condition->evaluate(*state, elapsedMs);
-    presentation.spyGauge = state->gauge.shown ? state->gauge.percentage : std::nullopt;
+    const auto gauge = hud();
+    presentation.spyGauge = gauge.shown ? gauge.percentage : std::nullopt;
     return passes;
 }
 
@@ -1486,7 +1518,11 @@ void RetailDriveWellSlot::destroy()
 }
 
 bool RetailDriveWellSlot::destroyed() const { return state->deleted; }
-const RetailDriveWellSlot::Hud& RetailDriveWellSlot::hud() const { return state->gauge; }
+RetailDriveWellSlot::Hud RetailDriveWellSlot::hud() const
+{
+    const auto& gauge = state->hudManager.spyGaugeComponent();
+    return {gauge.isVisible(), gauge.fillFrame == gauge.driveWellFrame, gauge.percentage};
+}
 RetailMissionConditionDriveWell::Fields RetailDriveWellSlot::fields() const { return state->condition->fields(); }
 
 void RetailMissionConditions::clear()
@@ -1497,7 +1533,13 @@ void RetailMissionConditions::clear()
 
 void RetailMissionConditions::destroy(size_t slot)
 {
-    if (auto* drive = std::get_if<RetailDriveWellSlot>(&entry(slot).condition)) drive->destroy();
+    auto& destroyed = entry(slot);
+    if (destroyed.deleted) return;
+    destroyed.deleted = true;
+    if (auto* drive = std::get_if<RetailDriveWellSlot>(&destroyed.condition)) drive->destroy();
+    // OG-242: ~MissionConditionStayBetween 0x338110: CHudManager::showSpyGauge(false) (its EventManager
+    // detach and LevelObject::showHighlight(-1) are outside the condition list).
+    if (spyGauge && std::holds_alternative<RetailStayBetween>(destroyed.condition)) spyGauge->showSpyGauge(false);
 }
 
 const RetailDriveWellSlot* RetailMissionConditions::driveWell(size_t slot) const
@@ -1508,9 +1550,14 @@ const RetailDriveWellSlot* RetailMissionConditions::driveWell(size_t slot) const
 bool RetailMissionConditions::add(RetailMissionCondition condition, std::string target, int32_t failureCause)
 {
     constexpr size_t capacity = 8;
-    if (conditions.size() == capacity) return false;
     if (!std::holds_alternative<RetailBeQuick>(condition) && target.empty())
         throw std::invalid_argument("Retail mission condition requires a target.");
+    // OG-242: MissionConditionStayBetween ctor 0x337eb4: useSpyBGInSpyGauge, then showSpyGauge(true).
+    if (spyGauge && std::holds_alternative<RetailStayBetween>(condition)) {
+        spyGauge->useSpyBGInSpyGauge();
+        spyGauge->showSpyGauge(true);
+    }
+    if (conditions.size() == capacity) return false;
     conditions.push_back({std::move(condition), std::move(target), failureCause});
     return true;
 }
@@ -1564,8 +1611,16 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
     }
     if (const auto* distance = std::get_if<RetailStayBetween>(&entry.condition)) {
         const auto target = findTarget(entry.target);
-        result.spyGauge = target && !target->dead ? distance->gauge(playerPosition, target->position) : std::nullopt;
-        return result.spyGauge.has_value();
+        const auto value = target && !target->dead ? distance->gauge(playerPosition, target->position) : std::nullopt;
+        if (!spyGauge) {
+            result.spyGauge = value;
+            return value.has_value();
+        }
+        if (!value) return false;
+        spyGauge->setSpyGaugePercentage(*value); // the +152 (0x98) load and Gauge::setPercentage 0x337ea8
+        const auto& gauge = spyGauge->spyGaugeComponent();
+        if (gauge.isVisible()) result.spyGauge = gauge.percentage;
+        return true;
     }
     const auto target = findTarget(entry.target);
     if (!target) throw std::runtime_error("Missing retail mission condition target " + entry.target);

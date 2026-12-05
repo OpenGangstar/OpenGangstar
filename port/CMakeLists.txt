@@ -875,6 +875,13 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_mission_lifecycle_assets COMMAND retail_mission_lifecycle_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+    # OG-236: a save written mid-mission (SampleAndSave / LoadAndApply / Mission::end).
+    add_executable(mid_mission_save_test tests/mid_mission_save.cpp)
+    target_link_libraries(mid_mission_save_test PRIVATE opengangstar_physics opengangstar_assets)
+    add_test(NAME mid_mission_save COMMAND mid_mission_save_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME mid_mission_save_assets COMMAND mid_mission_save_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()
 
 # OG-126 original CameraManager and cameras (renderer-independent; not yet wired into city_view).
@@ -1146,6 +1153,32 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-230 (cluster K43, HOST_INVENTORY.md): the menu map host (RetailMenuMapWorldHost, menu_runtime_map.h: the
+# MenuManager map callees over the application TouchScreenBase, the CHudManager MiniMap tracking list, the
+# Player and the screen size) and the RenderFX host (RetailMenuRenderFXHost, menu_runtime_renderfx.h: RenderFX's
+# GameSWF endpoints over the patched fork and the RenderFX +0xc8 listener). world_host_menu_map checks them
+# against tests/world_host_menu_map_original.inc (port/build/reviews/OG-230/og230_oracle.py);
+# world_host_menu_map_assets runs the RenderFX host over the retail newmenu.swf.
+target_sources(opengangstar_session PRIVATE menu_runtime_map.cpp)
+target_sources(gangstar-wch PRIVATE menu_runtime_renderfx.cpp)
+if(MSVC)
+    set_source_files_properties(menu_runtime_map.cpp menu_runtime_renderfx.cpp PROPERTIES
+        COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    target_sources(world_host_menu_test PRIVATE menu_runtime_renderfx.cpp)
+    add_executable(world_host_menu_map_test tests/world_host_menu_map.cpp menu_runtime_renderfx.cpp menu_raster.cpp)
+    target_link_libraries(world_host_menu_map_test PRIVATE ZLIB::ZLIBSTATIC gameswf_core opengangstar_session
+        opengangstar_assets opengangstar_physics)
+    if(MSVC)
+        target_compile_options(world_host_menu_map_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_menu_map COMMAND world_host_menu_map_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_menu_map_assets COMMAND world_host_menu_map_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-172 RetailActorScene draw list for the Vulkan city pipelines (ACTOR_RENDERING.md).
 target_sources(opengangstar_physics PRIVATE retail_actor_scene_draw.cpp)
 if(MSVC)
@@ -1192,6 +1225,13 @@ if(BUILD_TESTING)
         target_compile_options(retail_player_object_test PRIVATE /fp:strict /we4302 /we4311 /we4312 /bigobj)
     endif()
     add_test(NAME retail_player_object COMMAND retail_player_object_test)
+    # OG-110: the PlayerTest::Update branches beyond the OG-158 fixture (original ARM execution).
+    add_executable(retail_player_update_test tests/retail_player_update.cpp)
+    target_link_libraries(retail_player_update_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_player_update_test PRIVATE /fp:strict /we4302 /we4311 /we4312 /bigobj)
+    endif()
+    add_test(NAME retail_player_update COMMAND retail_player_update_test)
 endif()
 
 # OG-173 the RetailCameraHost over the canonical Player: the world load's
@@ -1317,6 +1357,16 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-238 the material flag 16 (GL_FOG) producers of the city_view surfaces and the vehicle effects (FOG.md).
+if(BUILD_TESTING)
+    add_executable(city_fog_producers_test tests/city_fog_producers.cpp city_view.cpp)
+    target_link_libraries(city_fog_producers_test PRIVATE opengangstar_physics opengangstar_assets)
+    add_test(NAME city_fog_producers COMMAND city_fog_producers_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME city_fog_producers_assets COMMAND city_fog_producers_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-186 (cluster K01, HOST_INVENTORY.md): the production RetailWorldSession (world_session.h): the
 # session's owners, its RetailWorldLoadHost frontier (steps 0..6, 9, 10), its RetailLoadingHost, the
 # production CGameFactory / CCarFactory and the device clock. retail_world_session_assets constructs it
@@ -1343,6 +1393,21 @@ if(BUILD_TESTING)
         target_compile_options(retail_gs3dstuff_update_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
     endif()
     add_test(NAME retail_gs3dstuff_update COMMAND retail_gs3dstuff_update_test)
+endif()
+# OG-256: the GSFailure and GSBustedMenu application states (retail_gs_failure.h, retail_gs_busted_menu.h);
+# retail_gs_failure compares both with original execution (tests/retail_gs_failure_original.inc).
+target_sources(opengangstar_session PRIVATE retail_gs_failure.cpp retail_gs_busted_menu.cpp)
+if(MSVC)
+    set_source_files_properties(retail_gs_failure.cpp retail_gs_busted_menu.cpp PROPERTIES COMPILE_OPTIONS
+                                "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_gs_failure_test tests/retail_gs_failure.cpp)
+    target_link_libraries(retail_gs_failure_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_gs_failure_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_gs_failure COMMAND retail_gs_failure_test)
 endif()
 target_sources(opengangstar_session PRIVATE world_session.cpp)
 if(MSVC)
@@ -1465,6 +1530,21 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-242: CHudManager +152 SpyGauge (retail_hud.h RetailHudSpyGauge) and the DriveWell / StayBetween
+# conditions bound to it (RetailMissionConditions::bindSpyGauge). The tests replay og242_oracle.py's
+# traces (tests/world_host_spy_gauge_original.inc); world_host_spy_gauge_assets adds the real RetailHud.
+if(BUILD_TESTING)
+    add_executable(world_host_spy_gauge_test tests/world_host_spy_gauge.cpp)
+    target_link_libraries(world_host_spy_gauge_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_spy_gauge_test PRIVATE /fp:strict /bigobj)
+    endif()
+    add_test(NAME world_host_spy_gauge COMMAND world_host_spy_gauge_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_spy_gauge_assets COMMAND world_host_spy_gauge_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-219 (cluster K32, HOST_INVENTORY.md): the production RetailWantedHost (RetailWorldWantedHost over
 # the session's EventManager / ScriptManager / PlayerTest, the K11 WantedMeter, the K13 achievements and
 # the tutorial owners) and RetailWorldDriveWellVehicles (world_host_wanted.h). world_host_wanted_assets
@@ -1544,6 +1624,23 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_mission_assets COMMAND world_host_mission_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+
+# OG-224 (cluster K37, HOST_INVENTORY.md): the K37 part of the RetailScriptHost facade (RetailWorldScriptFlow:
+# ScriptManager / Mission / Race / EventManager / AchievementManager / WantedLevelManager callees of the Script
+# VM; world_host_script_flow.h). world_host_script_flow replays the original Race and ScriptManager::moveObject
+# traces (tests/world_host_script_flow_original.inc, port/build/reviews/OG-224/og224_oracle.py) through it.
+target_sources(opengangstar_session PRIVATE world_host_script_flow.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_flow.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_flow_test tests/world_host_script_flow.cpp)
+    target_link_libraries(world_host_script_flow_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_script_flow_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_script_flow COMMAND world_host_script_flow_test)
 endif()
 
 # OG-195 (cluster K27, HOST_INVENTORY.md): the production RetailLevelObjectKindsHost (RetailWorldKindsHost, the
@@ -1851,6 +1948,22 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_controls_foot COMMAND world_host_controls_foot_test)
 endif()
+# OG-214 (HOST_INVENTORY.md K26): RetailWorldControlsDrive, the facade's driving / vehicle / radio part over
+# the native RetailVehicle (K04 name resolver, K20 seat), PhysicAttributes::s_world and RetailAudio
+# (world_host_controls_drive.h). world_host_controls_drive_test replays original execution
+# (tests/world_host_controls_drive_original.inc, port/build/reviews/OG-214/og214_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_controls_drive.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_controls_drive.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_controls_drive_test tests/world_host_controls_drive.cpp)
+    target_link_libraries(world_host_controls_drive_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_controls_drive_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_controls_drive COMMAND world_host_controls_drive_test)
+endif()
 # OG-206 (HOST_INVENTORY.md K18): RetailWorldCharacterCombat, the production RetailCharacterCombatHost
 # (world_host_npc_combat.h), against original execution (tests/world_host_npc_combat_original.inc,
 # port/build/reviews/OG-206/og206_oracle.py).
@@ -1917,4 +2030,25 @@ if(BUILD_TESTING)
         target_compile_options(world_host_script_player_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME world_host_script_player COMMAND world_host_script_player_test)
+endif()
+# OG-225 (HOST_INVENTORY.md K38): RetailWorldScriptUi (world_host_script_ui.h), the K38 part of the
+# RetailScriptHost facade (MenuManager, CHudManager, ScriptManager AnimObjects, SoundManager), against the
+# rows decoded from the original code (tests/world_host_script_ui_original.inc,
+# port/build/reviews/OG-225/og225_oracle.py static rows, og225_exec.py executed rows); world_host_script_ui_assets
+# runs the CHudManager methods over the retail huds.bsprite.
+target_sources(opengangstar_session PRIVATE world_host_script_ui.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_ui.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_ui_test tests/world_host_script_ui.cpp)
+    target_link_libraries(world_host_script_ui_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_script_ui_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_script_ui COMMAND world_host_script_ui_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_script_ui_assets COMMAND world_host_script_ui_test
+                 --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()

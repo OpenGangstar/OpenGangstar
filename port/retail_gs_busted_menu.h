@@ -1,0 +1,94 @@
+#pragma once
+
+// OG-256: the GSBustedMenu application state (ui/GSBustedMenu.cpp), the "CopBribe" offer to keep the
+// weapons after an arrest. Revive::update pushes it (StateMachine::getInstance 0x2d44c5
+// ->pushState<GSBustedMenu> 0x338bc9: operator new(0xc), GSBustedMenu() 0x2e1031, _pushState 0x2d65dd).
+//
+// vtable for GSBustedMenu 0x4a8be0 (StateBase slots, STATE_MACHINE.md), every slot read from the ELF:
+//   +0x00 ~GSBustedMenu 0x2e12a9       +0x04 deleting ~GSBustedMenu 0x2e127d (vtable stores only)
+//   +0x08 ctor 0x2e0fb5                +0x0c dtor 0x2e0f91
+//   +0x10 pause   StateBase 0x2daca1   +0x14 resume  StateBase 0x2daca5
+//   +0x18 update 0x2e11a5              +0x1c draw 0x2e0f3d (bx lr)
+//   +0x20 draw2d 0x2e0f41 (bx lr)      +0x24 sleep   StateBase 0x2dacb5
+//   +0x28 wakeup  StateBase 0x2dacb9   +0x2c isDrawable StateBase 0x2dacbd (true)
+//   +0x30 isKindOf 0x2e0f2d (kind == 3)
+// GSBustedMenu is not an IEventReceiver (no onEvent).
+//
+// 12 bytes: vtable, +4 the keep-weapons cost (written by ctor only), +8 the MenuManager depth at ctor.
+//
+// Every callee outside GSBustedMenu.cpp is a RetailGSBustedMenuHost method named after its original
+// call. Verified by tests/retail_gs_failure.cpp against tests/retail_gs_failure_original.inc.
+
+#include "StateMachine.h"
+
+#include <cstdint>
+#include <functional>
+
+// The callees of GSBustedMenu's state methods. Each names its original call; no defaults.
+class RetailGSBustedMenuHost {
+  public:
+    virtual ~RetailGSBustedMenuHost() = default;
+    virtual void clearTouchScreen() = 0;      // Application +0x2c TouchScreenBase::clear 0x34c399
+    virtual void pauseScripts() = 0;          // ScriptManager::getInstance 0x33d361 ->pause 0x33d105
+    virtual void resumeScripts() = 0;         // ScriptManager::getInstance ->resume 0x33cffd
+    virtual void hideHud() = 0;               // Application +0x4c CHudManager::hide 0x323d69
+    virtual void showHud() = 0;               // Application +0x4c CHudManager::show 0x3235b1
+    virtual std::int32_t menuDepth() = 0;     // MenuManager::getInstance 0x2e4895 ->getDepth 0x2e465d
+    virtual void hideMenuTexts() = 0;         // MenuManager::hideTexts 0x2e4185
+    virtual void showMenuTexts() = 0;         // MenuManager::showTexts 0x2e4161
+    // MenuManager::getState("CopBribe") 0x2e4229 (one call), then Menus::Dialog::SetMessage(message) 0x2e75dd
+    // and Menus::ConfirmPayment::SetPrice(price) 0x2e8529 on it.
+    virtual void setBribeDialog(std::int32_t message, std::int32_t price) = 0;
+    virtual void pushMenu(const char *name, bool silent) = 0; // MenuManager::push 0x2e64bd
+    // MenuManager::getState("CopBribe") 0x2e4229 ->Menus::Confirm::Confirmed 0x2e7385.
+    virtual bool bribeConfirmed() = 0;
+    virtual std::int32_t keepWeaponsWhenBustedCost() = 0; // Application +0x50 WeaponManager 0x331a09
+    virtual void lockAllWeapons() = 0;        // Application +0x50 WeaponManager::lockAllWeapons 0x3319a1
+    // SoundManager::getInstance 0x2d40cd: +0x8c = 1, playEx(id, NULL, false, 1.0f, 0, true, 1.0f, NULL)
+    // 0x352b69, +0x8c = 0.
+    virtual void playSound(std::int32_t id) = 0;
+    virtual void subPlayerCash(std::int32_t amount) = 0; // PlayerTest::GetPlayer 0x300dc9 ->subCash 0x30189d
+    virtual void clearPlayerContextArmor() = 0; // PlayerTest::GetPlayer: +0x1fc[+0x1ac] = 0 (setContextArmor(0))
+    // StateMachine::getInstance 0x2d44c5 ->popState 0x2d63f9: the application StateMachine (OG-249). It
+    // deletes this state (GSBustedMenu::dtor, ~GSBustedMenu); nothing of the state is read after it.
+    virtual void popApplicationState() = 0;
+};
+
+// GSBustedMenu (12 bytes). GSBustedMenu() 0x2e1031: the vtable and +8 = 0 (+4 is not written: native 0).
+class RetailGSBustedMenu final : public StateBase {
+  public:
+    // `released` runs from the destructor (the owner forgets its live state); may be empty.
+    explicit RetailGSBustedMenu(RetailGSBustedMenuHost &, std::function<void()> released = {});
+    ~RetailGSBustedMenu() override; // ~GSBustedMenu 0x2e12a9 / 0x2e127d: vtable stores only
+
+    // 0x2e0fb5: TouchScreenBase::clear, ScriptManager::pause, CHudManager::hide; +8 = getDepth;
+    // +4 = getKeepWeaponsWhenBustedCost; hideTexts; "CopBribe" SetMessage(0x305f), SetPrice(+4);
+    // MenuManager::push("CopBribe", false).
+    void ctor(const StateMachine *) override;
+    // 0x2e0f91: MenuManager::showTexts, CHudManager::show, ScriptManager::resume.
+    void dtor(const StateMachine *) override;
+    // 0x2e11a5: nothing while getDepth > +8 (signed). Else "CopBribe" Confirmed: sound 214 and
+    // subCash(+4); refused: sound 219, lockAllWeapons and the context armor cleared; then popState.
+    void update(StateMachine *) override;
+    void draw(const StateMachine *) override {}   // 0x2e0f3d (bx lr)
+    void draw2d(const StateMachine *) override {} // 0x2e0f41 (bx lr)
+    bool isKindOf(int kind) override { return kind == 3; } // 0x2e0f2d
+
+    // Field views.
+    std::int32_t cost() const { return keepCost; }    // +4
+    std::int32_t depth() const { return menuDepth; }  // +8
+    // Native: true once ctor(sm) ran (_pushState calls it after the push, so the machine owns the state).
+    bool entered() const { return enteredFlag; }
+
+  private:
+    RetailGSBustedMenuHost &host;
+    std::function<void()> releasedCallback;
+    bool enteredFlag = false;
+    std::int32_t keepCost = 0;  // +4
+    std::int32_t menuDepth = 0; // +8
+};
+
+// StateMachine::pushState<GSBustedMenu> 0x338bc9: operator new(0xc), GSBustedMenu() 0x2e1031, _pushState
+// 0x2d65dd (the state below pauses, then GSBustedMenu::ctor). Returns the pushed state (owned by the machine).
+RetailGSBustedMenu &retailPushGSBustedMenu(StateMachine &, RetailGSBustedMenuHost &,
+                                           std::function<void()> released = {});

@@ -1,4 +1,5 @@
 #include "menu_runtime.h"
+#include "menu_runtime_renderfx.h"
 #include "menu_font.h"
 #include "menu_raster.h"
 #include "filesystem.h"
@@ -102,11 +103,6 @@ void setText(gameswf::character& field, const char* value, bool html = false)
 
 gameswf::character* fx(RetailFxRef ref) { return reinterpret_cast<gameswf::character*>(ref); }
 RetailFxRef ref(gameswf::character* ch) { return reinterpret_cast<RetailFxRef>(ch); }
-gameswf::sprite_instance* sprite(RetailFxRef ref)
-{
-    auto* ch = fx(ref);
-    return ch && ch->is(gameswf::AS_SPRITE) ? static_cast<gameswf::sprite_instance*>(ch) : nullptr;
-}
 }
 
 namespace gameswf {
@@ -123,14 +119,15 @@ bitmap_info* load_opengangstar_bitmap(Uint16 id)
 }
 }
 
-// RenderFX's GameSWF and listener endpoints over the patched fork (RetailRenderFXHost), and
-// MenuManager's text endpoints (RetailMenuHost).
-struct MenuRuntime::Runtime final : RetailRenderFXHost, RetailMenuHost {
+// RenderFX's listener (RenderFX +0xc8: the pages below stand in for MenuFX) and MenuManager's endpoints
+// (RetailMenuHost). RenderFX's GameSWF endpoints are the K43 RetailMenuRenderFXHost over this root.
+struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost {
     std::vector<unsigned char> bytes;
     MenuRaster renderer;
     gameswf::player player;
     gameswf::gc_ptr<gameswf::root> root;
-    RetailRenderFX renderFX{*this};
+    RetailMenuRenderFXHost fxHost{[this] { return root.get_ptr(); }, *this};
+    RetailRenderFX renderFX{fxHost};
     RetailMenuManager menuManager{*static_cast<RetailMenuHost*>(this)};
     RetailStringManager strings;
     gameswf::character *newGameButton = nullptr, *continueButton = nullptr;
@@ -162,75 +159,6 @@ struct MenuRuntime::Runtime final : RetailRenderFXHost, RetailMenuHost {
 
     explicit Runtime(ResourceFileSystem& assets) : strings(assets), assets(assets), preview(assets) {}
 
-    // ---- RetailRenderFXHost
-    int32_t orientation() override { return 0; }
-    RetailFxGeometry geometry() override
-    {
-        const auto& frame = root->m_def->m_frame_size;
-        return {root->m_viewport_x0, root->m_viewport_y0, root->m_viewport_width, root->m_viewport_height,
-                frame.m_x_min, frame.m_x_max, frame.m_y_min, frame.m_y_max};
-    }
-    RetailFxRef rootMovie() override { return ref(root->get_root_movie()); }
-    void notifyMouseState(int32_t x, int32_t y, int32_t buttons) override { root->notify_mouse_state(x, y, buttons); }
-    RetailFxRef topmostEntity(RetailFxRef target, float x, float y) override
-    {
-        gameswf::character* te = nullptr;
-        return fx(target)->get_topmost_mouse_entity(te, x, y) ? ref(te) : nullptr;
-    }
-    RetailFxMatrix worldMatrix(RetailFxRef character) override
-    {
-        const auto m = fx(character)->get_world_matrix();
-        return {m.m_[0][0], m.m_[0][1], m.m_[0][2], m.m_[1][0], m.m_[1][1], m.m_[1][2]};
-    }
-    bool isSprite(RetailFxRef character) override { return sprite(character) != nullptr; }
-    bool gotoLabeledFrame(RetailFxRef character, const char* label) override
-    {
-        return fx(character)->goto_labeled_frame(label);
-    }
-    void gotoFrame(RetailFxRef character, int32_t frame) override { fx(character)->goto_frame(frame); }
-    void setPlayState(RetailFxRef character, int32_t state) override
-    {
-        fx(character)->set_play_state(state ? gameswf::character::STOP : gameswf::character::PLAY);
-    }
-    int32_t playState(RetailFxRef character) override
-    {
-        auto* s = sprite(character);
-        return s ? (s->get_play_state() == gameswf::character::STOP ? 1 : 0) : 1;
-    }
-    bool spriteEnabled(RetailFxRef character) override { return gameswf::gameloft_enabled_byte(sprite(character)); }
-    void setSpriteEnabled(RetailFxRef character, bool enabled) override
-    {
-        gameswf::gameloft_set_enabled_byte(sprite(character), enabled);
-    }
-    bool characterMouseFlag(RetailFxRef character) override { return fx(character)->m_gameloft_mouse_flag != 0; }
-    std::string name(RetailFxRef character) override { return character ? fx(character)->get_name().c_str() : ""; }
-    void setCursorMatrix(RetailFxRef character, const RetailFxMatrix& m) override
-    {
-        gameswf::gameloft_set_cursor_matrix(fx(character), {m[0], m[1], m[2], m[3], m[4], m[5]});
-    }
-    std::vector<RetailFxRef> findCharacters(RetailFxRef from, const char* pattern, int32_t depth) override
-    {
-        std::vector<gameswf::character*> found;
-        gameswf::gameloft_find_characters(fx(from), pattern, depth, found);
-        std::vector<RetailFxRef> out;
-        for (auto* ch : found) out.push_back(ref(ch));
-        return out;
-    }
-    // RenderFX::InvokeASCallback(character*, const char*) 0x3eefad: the member function is called
-    // with no arguments in the sprite's environment (a non-sprite uses its parent sprite's).
-    void invokeASCallback(RetailFxRef character, const char* callback) override
-    {
-        auto* ch = fx(character);
-        if (!ch) return;
-        auto* owner = sprite(character);
-        if (!owner) owner = gameswf::cast_to<gameswf::sprite_instance>(ch->get_parent());
-        if (!owner) return;
-        gameswf::as_value function;
-        if (!ch->get_member(callback, &function)) return;
-        auto* env = &owner->m_as_environment;
-        gameswf::call_method(function, env, gameswf::as_value(ch), 0, env->get_top_index());
-    }
-    void advance(float seconds, bool) override { root->advance(seconds); }
     // RenderFX::EventListener: MenuFX::OnEvent 0x3f02a9 hands events to the state's widgets; the
     // port's pages take the click events (type 2) here.
     void onEvent(RetailFxEvent& event) override
@@ -797,7 +725,7 @@ void MenuRuntime::navigate(const MenuNavigation& navigation, bool persistPrefere
     if (!controller.focus) {
         // A key without a focus takes MenuFX::SetFocusDefault 0x3ef4b9: the first "btn" of the
         // context (RenderFX::FindCharacters(context, "btn", 3)), or none.
-        const auto buttons = runtime->findCharacters(runtime->renderFX.context, "btn", 3);
+        const auto buttons = runtime->fxHost.findCharacters(runtime->renderFX.context, "btn", 3);
         if (buttons.empty()) runtime->renderFX.resetFocus(0);
         else runtime->renderFX.setFocus(buttons.front(), 0);
         return;
@@ -976,4 +904,9 @@ void MenuRuntime::bindManagerOwners(TouchScreenBase& touchScreen, const StateMac
 RetailMenuHost& MenuRuntime::menuHost()
 {
     return *runtime;
+}
+
+RetailMenuManager& MenuRuntime::menuManager()
+{
+    return runtime->menuManager;
 }

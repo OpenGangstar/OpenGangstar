@@ -161,6 +161,22 @@ struct CitySurfaceNode {
 
 CityMaterialMode citySurfaceMaterialMode(const CityMaterial& material, bool placedCity);
 
+// OG-238 (FOG.md): the GS3DStuff::SetMaterialFlag 0x2dc0ed (root, 16, true) recursion of a
+// LevelObject scene: LevelObject::Load 0x3170ea, LevelObject::grabSceneNode 0x316ca2 (reached by
+// NPC 0x2fd952, Transformation/Checkpoint 0x3078ba and Vehicle 0x3104b6 grabs) and the highlight
+// in LevelObject::showHighlight 0x316d68. prepareCityView and appendCitySpawnMeshes set flag 16
+// on the materials of the placed actors, NPCs, checkpoint markers and the vehicle highlight.
+// The one exception is a Vehicle's shadow-node subtree: Vehicle::setupSceneNode 0x309a4d moves it
+// to the device root (flags 0x400/0x200 off, 4 on, no 16) before the grab's recursion. The
+// vehicle light effects (car_light pools) are grabbed and attached by Vehicle::grabSceneNode
+// after its LevelObject::grabSceneNode call, and no later producer sets 16 on them.
+bool cityLevelObjectFogged(bool vehicle, bool vehicleShadowSubtree);
+// Explosion::loadExplosion 0x32f668 on s_explosion (p_explosion_00.bdae), which Vehicle::explode
+// 0x313240 reaches through Explosion::drawExplosion: SetMaterialFlag(2, false) at 0x32f68e and
+// SetMaterialFlag(16, true) at 0x32f698 (then SetMaterialType 13). The p_smoke_00 / p_fire_00
+// vehicle pool scenes (findOrCreatePool 0x32268d, Pool::extend 0x3225bd) get no flag 16.
+void cityLoadExplosionMaterialFlags(RetailMaterialState& state);
+
 struct CityNodePlacement {
     std::shared_ptr<CitySurfaceNode> node;
     std::array<float, 3> sourceOrigin;

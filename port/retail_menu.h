@@ -208,6 +208,7 @@ public:
     void switchTo(const char* name, bool silent);      // 0x2e62cd
     void consumeCursor() { ++consumedCursorCount; }    // 0x2e3f21
     int32_t getDepth() const { return host.depth(); }  // 0x2e465d: MenuFX (+0xbc) +0xe4 (OG-195)
+    RetailMenuHost& renderFx() const { return host; }  // +0xbc (showDialogArrow's RenderFX::SetVisible)
 
     // state, by original offset
     int32_t mapView = 0;                               // +0x44 (depth of the "Map" state, isInGameMenu)

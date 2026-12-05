@@ -475,9 +475,12 @@ void composite(const RetailSprite& sprite)
         // OG-121: the WantedMeter is ported. The session's wanted level stays 0, and the original
         // WantedMeter::draw2d then draws no star (og121_oracle.py meter, level 0), so its external
         // slot command is dropped too.
+        // OG-242: the SpyGauge +152 is ported. Bit 25 of neither IHud is ever set in the session, so
+        // the gauge stays hidden and SpyGauge::draw2d 0x32b961 draws nothing (og242_oracle.py gauge).
         std::vector<Cmd> want;
         for (const auto& c : f.draws)
-            if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted)))
+            if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted ||
+                                                                     c.component == hudSpyGauge)))
                 want.push_back(c);
         expectDraws("composite " + label, hud.draw(frame), want);
         ++checks;

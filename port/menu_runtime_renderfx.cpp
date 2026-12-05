@@ -1,0 +1,201 @@
+#include "menu_runtime_renderfx.h"
+
+#include "gameswf_ext.h"
+
+#include "gameswf/gameswf_action.h"
+#include "gameswf/gameswf_environment.h"
+#include "gameswf/gameswf_player.h"
+#include "gameswf/gameswf_render.h"
+#include "gameswf/gameswf_root.h"
+#include "gameswf/gameswf_sprite.h"
+
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace {
+gameswf::character *fx(RetailFxRef ref) { return reinterpret_cast<gameswf::character *>(ref); }
+RetailFxRef ref(gameswf::character *ch) { return reinterpret_cast<RetailFxRef>(ch); }
+// as_object vt+0x8 is(2): AS_SPRITE.
+gameswf::sprite_instance *sprite(RetailFxRef character) {
+    auto *ch = fx(character);
+    return ch && ch->is(gameswf::AS_SPRITE) ? static_cast<gameswf::sprite_instance *>(ch) : nullptr;
+}
+gameswf::character &live(RetailFxRef character, const char *read) {
+    if (!character)
+        throw std::logic_error(std::string("RetailRenderFXHost::") + read + " of a NULL character (the original "
+                                                                            "dereferences it).");
+    return *fx(character);
+}
+} // namespace
+
+RetailMenuRenderFXHost::RetailMenuRenderFXHost(std::function<gameswf::root *()> root, RetailFxEventListener &listener)
+    : root(std::move(root)), listener(listener) {}
+
+gameswf::root &RetailMenuRenderFXHost::movie(const char *read) {
+    if (auto *loaded = root ? root() : nullptr)
+        return *loaded;
+    throw std::logic_error(std::string("RetailRenderFXHost::") + read + " before RenderFX::Load 0x3edde5 loaded the "
+                                                                        "movie (player::get_root 0x3c245d is NULL).");
+}
+
+// RenderFX::UpdateCursor 0x3ef536..0x3ef540: get_render_handler() vt+0xa4. MenuRaster's renderer does not
+// override get_orientation, so the slot is the base render_handler::get_orientation 0x3c6428 (returns 0).
+int32_t RetailMenuRenderFXHost::orientation() {
+    if (!gameswf::get_render_handler())
+        throw std::logic_error("RetailRenderFXHost::orientation: gameswf::get_render_handler 0x3c5e25 is NULL (the "
+                               "original calls its vt+0xa4).");
+    return 0;
+}
+
+// RenderFX::UpdateCursor 0x3ef54a..0x3ef5d8: root (+0x1c) +0x24 / +0x28 / +0x2c / +0x30 and the movie
+// definition (+0xc) +0xb4 x_min / +0xb8 x_max / +0xbc y_min / +0xc0 y_max.
+RetailFxGeometry RetailMenuRenderFXHost::geometry() {
+    auto &r = movie("geometry");
+    const auto &frame = r.m_def->m_frame_size;
+    return {r.m_viewport_x0, r.m_viewport_y0, r.m_viewport_width, r.m_viewport_height,
+            frame.m_x_min,   frame.m_x_max,   frame.m_y_min,       frame.m_y_max};
+}
+
+// root +0x10 (m_movie).
+RetailFxRef RetailMenuRenderFXHost::rootMovie() { return ref(movie("rootMovie").get_root_movie()); }
+
+void RetailMenuRenderFXHost::notifyMouseState(int32_t x, int32_t y, int32_t buttons) {
+    movie("notifyMouseState").notify_mouse_state(x, y, buttons);
+}
+
+// character vt+0x60 get_topmost_mouse_entity(te, x, y): the entity, or NULL when it reports no hit.
+RetailFxRef RetailMenuRenderFXHost::topmostEntity(RetailFxRef target, float x, float y) {
+    gameswf::character *te = nullptr;
+    return live(target, "topmostEntity").get_topmost_mouse_entity(te, x, y) ? ref(te) : nullptr;
+}
+
+// character::get_world_matrix: m_[0][0], m_[0][1], m_[0][2], m_[1][0], m_[1][1], m_[1][2].
+RetailFxMatrix RetailMenuRenderFXHost::worldMatrix(RetailFxRef character) {
+    const auto m = live(character, "worldMatrix").get_world_matrix();
+    return {m.m_[0][0], m.m_[0][1], m.m_[0][2], m.m_[1][0], m.m_[1][1], m.m_[1][2]};
+}
+
+bool RetailMenuRenderFXHost::isSprite(RetailFxRef character) {
+    return live(character, "isSprite").is(gameswf::AS_SPRITE);
+}
+
+// vt+0x90: sprite_instance::goto_labeled_frame 0x3d29e5; the base character::goto_labeled_frame 0x3a7249
+// returns 0 (the fork's base asserts instead, so a non-sprite takes the original's result here).
+bool RetailMenuRenderFXHost::gotoLabeledFrame(RetailFxRef character, const char *label) {
+    live(character, "gotoLabeledFrame");
+    auto *s = sprite(character);
+    return s ? s->goto_labeled_frame(label) : false;
+}
+
+// vt+0x13c: sprite_instance::goto_frame 0x3d3919; character::goto_frame 0x3a72ed is empty (as the fork's).
+void RetailMenuRenderFXHost::gotoFrame(RetailFxRef character, int32_t frame) {
+    live(character, "gotoFrame").goto_frame(frame);
+}
+
+// vt+0x88: sprite_instance::set_play_state 0x3d2a3d; character::set_play_state 0x3a7241 is empty (as the
+// fork's). The state is the raw play_state: 0 PLAY, 1 STOP.
+void RetailMenuRenderFXHost::setPlayState(RetailFxRef character, int32_t state) {
+    live(character, "setPlayState").set_play_state(static_cast<gameswf::character::play_state>(state));
+}
+
+// vt+0x8c: sprite_instance::get_play_state 0x3d2549 (+0x1a4); character::get_play_state 0x3a7245 returns 1
+// (STOP; the fork's base asserts instead, so a non-sprite takes the original's result here).
+int32_t RetailMenuRenderFXHost::playState(RetailFxRef character) {
+    live(character, "playState");
+    auto *s = sprite(character);
+    return s ? static_cast<int32_t>(s->get_play_state()) : 1;
+}
+
+// sprite_instance +0x2a4 (RenderFX reads it only after is(2)).
+bool RetailMenuRenderFXHost::spriteEnabled(RetailFxRef character) {
+    auto *s = sprite(character);
+    if (!s)
+        throw std::logic_error("RetailRenderFXHost::spriteEnabled: sprite_instance +0x2a4 of a character that is "
+                               "not a sprite (RenderFX tests is(2) first).");
+    return gameswf::gameloft_enabled_byte(s);
+}
+
+void RetailMenuRenderFXHost::setSpriteEnabled(RetailFxRef character, bool enabled) {
+    auto *s = sprite(character);
+    if (!s)
+        throw std::logic_error("RetailRenderFXHost::setSpriteEnabled: sprite_instance +0x2a4 of a character that is "
+                               "not a sprite (RenderFX::SetEnabled 0x3ec271 tests is(2) first).");
+    gameswf::gameloft_set_enabled_byte(s, enabled);
+}
+
+// character +0x133 (sprite_instance::notify_set_member 0x3d40f9 sets it).
+bool RetailMenuRenderFXHost::characterMouseFlag(RetailFxRef character) {
+    return live(character, "characterMouseFlag").m_gameloft_mouse_flag != 0;
+}
+
+// character +0x88 tu_string (RenderFX::Update 0x3f00e2..0x3f00ec: the inline buffer, or +0x94 when the
+// first byte is 0xff).
+std::string RetailMenuRenderFXHost::name(RetailFxRef character) {
+    return live(character, "name").get_name().c_str();
+}
+
+// RenderFX::UpdateCursor 0x3ef64a..0x3ef662: the cursor sprite's +0xe0 matrix (six words) and +0xf8 = 1.
+void RetailMenuRenderFXHost::setCursorMatrix(RetailFxRef character, const RetailFxMatrix &m) {
+    gameswf::gameloft_set_cursor_matrix(&live(character, "setCursorMatrix"), {m[0], m[1], m[2], m[3], m[4], m[5]});
+}
+
+// RenderFX::FindCharacters 0x3ed2ad.
+std::vector<RetailFxRef> RetailMenuRenderFXHost::findCharacters(RetailFxRef from, const char *pattern, int32_t depth) {
+    std::vector<gameswf::character *> found;
+    gameswf::gameloft_find_characters(fx(from), pattern, depth, found);
+    std::vector<RetailFxRef> out;
+    out.reserve(found.size());
+    for (auto *ch : found)
+        out.push_back(ref(ch));
+    return out;
+}
+
+// RenderFX::InvokeASCallback(character*, const char*) 0x3eefad: NULL returns 0 (0x3eefcc). A sprite, or
+// else the live parent sprite (+0x80 / +0x84 weak pointer), owns the environment (+0x1c0); the member is
+// read with vt+0x20 get_member and called with no arguments, this = the character, first_arg = the
+// environment's top index (+0x1c4 - 1).
+void RetailMenuRenderFXHost::invokeASCallback(RetailFxRef character, const char *callback) {
+    auto *ch = fx(character);
+    if (!ch)
+        return;
+    auto *owner = sprite(character);
+    if (!owner)
+        owner = gameswf::cast_to<gameswf::sprite_instance>(ch->get_parent());
+    if (!owner)
+        return;
+    gameswf::as_value function;
+    if (!ch->get_member(callback, &function))
+        return;
+    auto *env = &owner->m_as_environment;
+    gameswf::call_method(function, env, gameswf::as_value(ch), 0, env->get_top_index());
+}
+
+// RenderFX::Update 0x3f0064..0x3f0086: player::get_root, then root::advance(ms / 1000, wholeFrames)
+// 0x3cea71. With the flag clear (MenuFX::Update's call, the only production one) the movie advances once by
+// the elapsed time when the remainder reaches a frame; with it set, root::advance repeats whole frames while
+// the remainder holds one (0x3ceb06..0x3ceb54), which is the fork's force_realtime_framerate loop.
+void RetailMenuRenderFXHost::advance(float seconds, bool wholeFrames) {
+    auto &r = movie("advance");
+    if (!wholeFrames) {
+        r.advance(seconds);
+        return;
+    }
+    auto *player = r.m_player.get_ptr();
+    if (!player)
+        throw std::logic_error("RetailRenderFXHost::advance: gameswf::root::advance 0x3cea71 of a root without its "
+                               "player.");
+    const bool previous = player->get_force_realtime_framerate();
+    player->set_force_realtime_framerate(true);
+    try {
+        r.advance(seconds);
+    } catch (...) {
+        player->set_force_realtime_framerate(previous);
+        throw;
+    }
+    player->set_force_realtime_framerate(previous);
+}
+
+void RetailMenuRenderFXHost::onEvent(RetailFxEvent &event) { listener.onEvent(event); }
+
+bool RetailMenuRenderFXHost::canHandleEvent(RetailFxEvent &event) { return listener.canHandleEvent(event); }

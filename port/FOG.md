@@ -155,13 +155,38 @@ weight is `1 - (28000 - 9000) / 23000 = 0.174`, and geometry within 5000 is unch
   - Near actors and ground are unchanged.
   - The sky and the menu frame are bit-identical.
 
+### city_view preview surfaces and vehicle effects (OG-238)
+
+- **Preview surfaces.** `appendScene` sets flag 16 (`RetailMaterialState::setFlag`) on the
+  resolved material of every LevelObject surface: the placed opening actors (`LevelObject::Load`
+  0x3170ea, `LevelObject::grabSceneNode` 0x316ca2), the ambient NPCs (`NPC::grabSceneNode`
+  0x2fd952), the checkpoint and payphone markers (`Transformation::grabSceneNode` 0x3078ba) and
+  the vehicle highlight (`LevelObject::showHighlight` 0x316d68). The exception is a Vehicle's
+  `shadow-node` subtree: `Vehicle::setupSceneNode`, which `SceneNodeManager::grab` runs before the
+  0x316ca2 recursion, moves it to the device root (VEHICLE.md step 6), so it stays unfogged.
+  `cityLevelObjectFogged` encodes that rule. The car_light pool scenes are grabbed and attached by
+  `Vehicle::grabSceneNode` after its `LevelObject::grabSceneNode` call (0x3104b6), so they stay
+  unfogged.
+- **Vehicle effects.** `Explosion::loadExplosion` 0x32f668 sets flag 2 off (0x32f68e) and 16 on
+  (0x32f698) on `s_explosion` (p_explosion_00), `cityLoadExplosionMaterialFlags`. The
+  p_smoke_00 / p_fire_00 pool scenes (`findOrCreatePool` 0x32268c, `Pool::extend` 0x3225bc) get
+  no flag 16. The effect draw reads the bit from the scene material.
+- Scan (direct calls, GOT-indirect `SMaterial::setFlag` calls, `flags40` stores): flag 16 is
+  passed only at 12 direct calls (loadCityPart 0x2df27c, Character::bindAnimation 0x2f24f8,
+  showBloodPuddle 0x2f2d10, showBloodSplash 0x2f3178, PlayerTest::switchContext 0x301d10,
+  LevelObject 0x316ca2 / 0x316d68 / 0x3170ea, Explosion::loadExplosion 0x32f698,
+  Weapon::loadWeaponFlash 0x3305fa, Weapon::Load 0x3307aa, Trail::CreateMeshSceneNode 0x348e6e
+  off) and at the GOT-indirect `SMaterial::setFlag(16, false)` calls of the
+  `CustomSkyBoxSceneNode` ctors (0x2f9840, 0x2fabf0). No code stores `flags40 | 0x10` directly,
+  and the collada material decode (`CMaterial::prepareMaterial`,
+  `CParticleSystemSceneNode::prepareMaterial`) never passes 16. Virtual `IMesh::setMaterialFlag`
+  calls were not resolved.
+
 ## Open
 
-- **city_view preview surfaces.** These are the legacy vehicle, marker and payphone surfaces
-  that are not `RetailActorScene` actors. They carry the `.bdae` material state without
-  LevelObject's flag 16, so they draw unfogged.
-- **Particles and explosions.** The vehicle effect particles and the explosion have no
-  `RetailMaterialState`, so they draw unfogged. The original's `Explosion` sets flag 16 on
-  `s_explosion`. Whether the vehicle's SetMaterialFlag reaches its particle children was not
-  verified.
-- Both cases need their producers' material states, not a separate fog rule (OG-238).
+- **Pool history.** `SceneNodeManager::drop` never detaches (SCENE_POOL.md). A re-grabbed pooled
+  vehicle scene can still carry an earlier grab's smoke/fire/light children, which the next
+  0x316ca2 recursion fogs. The port models only the first grab (the opening).
+- **Flags 2 and 4.** LevelObject also sets flags 2 and 4 on the preview surfaces, and the Vehicle
+  Load / setupSceneNode flags (0x400, 0x200, 4) are not applied there. They change lighting and
+  vertex-color selection, not fog, and they are part of the transparent tie-break words.

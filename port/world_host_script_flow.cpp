@@ -1,0 +1,473 @@
+#include "world_host_script_flow.h"
+
+#include "retail_achievements.h"
+#include "retail_ai.h"
+#include "retail_events.h"
+#include "retail_level_object.h"
+#include "retail_level_object_kinds.h"
+#include "retail_player.h"
+#include "retail_player_object.h"
+#include "retail_session.h"
+#include "retail_vehicle.h"
+#include "retail_wanted.h"
+#include "world_host_kinds.h"
+#include "world_host_mission.h"
+#include "world_host_script_objects.h"
+#include "world_session.h"
+
+#include <cmath>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace {
+
+constexpr std::int32_t evNpcDespawn = 18;          // EvNPCDespawn {target +8} (retail_ai.h)
+constexpr std::int32_t categoryVehicle = 3;        // LevelObject::s_type of a Vehicle
+constexpr std::int32_t aiRaceDriving = 1;          // gameloft::ai::RaceDriving (addOpponent 0x338842: movs r2, #1)
+constexpr std::uint32_t raceChaseFlag = 0x10000000u; // Vehicle +344 bit 28 (addOpponent sets, reset clears)
+constexpr std::int32_t raceCheckpointSound = 211;   // Race::evaluate playEx(211, ...)
+constexpr char raceCheckpointName[] = "CheckpointRace_dummy"; // RaceNames::checkpoint
+
+[[noreturn]] void nullDereference(const std::string &where) {
+    throw RetailScriptError(where + ": the original dereferences NULL here.");
+}
+
+RetailScriptObject required(RetailScriptObject value, const char *where) {
+    if (!value)
+        nullDereference(where);
+    return value;
+}
+
+// A RetailScriptObject is the address of the RetailLevelObject base of a native level object: the K33
+// RetailWorldScriptObjects::object (OG-220) resolves it (NULL throws, the original NULL dereference).
+RetailLevelObject &levelObject(RetailScriptObject value, const char *where) {
+    return RetailWorldScriptObjects::object(value, where);
+}
+
+// The MissionConditionStayBetween(LevelObject*, float, float) 0x337eb5 arguments come from the integer
+// operands of opcode 100 (RetailScriptVm: static_cast<float>(number)); RetailStayBetween keeps them as ints.
+std::int32_t exactCentimetres(float value) {
+    const auto whole = static_cast<std::int32_t>(value);
+    if (static_cast<float>(whole) != value)
+        throw RetailScriptError("MissionConditionStayBetween 0x337eb5: distance " + std::to_string(value) +
+                                " is not an integer operand (RetailStayBetween holds whole centimetres).");
+    return whole;
+}
+
+} // namespace
+
+// ================================================================ RetailScriptFlowFacadeWorld
+
+RetailScriptFlowFacadeWorld::RetailScriptFlowFacadeWorld(RetailScriptHost &facade, RetailWorldSession &session)
+    : h(facade), s(session) {}
+RetailScriptFlowFacadeWorld::~RetailScriptFlowFacadeWorld() = default;
+
+RetailScriptObject RetailScriptFlowFacadeWorld::player() { return h.player(); }
+RetailScriptObject RetailScriptFlowFacadeWorld::gameObjectByName(const std::string &name, bool respawnDead) {
+    return h.gameObjectByName(name, respawnDead);
+}
+std::int32_t RetailScriptFlowFacadeWorld::objectCategory(RetailScriptObject object) { return h.objectCategory(object); }
+std::optional<std::string> RetailScriptFlowFacadeWorld::objectName(RetailScriptObject object) {
+    return h.objectName(object);
+}
+bool RetailScriptFlowFacadeWorld::isEnabled(RetailScriptObject object) { return h.isEnabled(object); }
+void RetailScriptFlowFacadeWorld::enable(RetailScriptObject object) { h.enable(object); }
+void RetailScriptFlowFacadeWorld::disable(RetailScriptObject object) { h.disable(object); }
+void RetailScriptFlowFacadeWorld::showHighlight(RetailScriptObject object, std::int32_t id) {
+    h.showHighlight(object, id);
+}
+RetailScriptVec3 RetailScriptFlowFacadeWorld::position(RetailScriptObject object) { return h.position(object); }
+RetailScriptQuaternion RetailScriptFlowFacadeWorld::rotation(RetailScriptObject object) { return h.rotation(object); }
+void RetailScriptFlowFacadeWorld::setPosition(RetailScriptObject object, const RetailScriptVec3 &value) {
+    h.setPosition(object, value);
+}
+void RetailScriptFlowFacadeWorld::setRotation(RetailScriptObject object, const RetailScriptQuaternion &value) {
+    h.setRotation(object, value);
+}
+std::uint16_t RetailScriptFlowFacadeWorld::materialId(RetailScriptObject object) { return h.materialId(object); }
+std::uint16_t RetailScriptFlowFacadeWorld::triangleId(RetailScriptObject object) { return h.triangleId(object); }
+void RetailScriptFlowFacadeWorld::initPhysics(RetailScriptObject object, std::uint16_t material,
+                                              std::uint16_t triangle, const RetailScriptVec3 &value) {
+    h.initPhysics(object, material, triangle, value);
+}
+RetailScriptObject RetailScriptFlowFacadeWorld::vehicle(RetailScriptObject character) { return h.vehicle(character); }
+void RetailScriptFlowFacadeWorld::setVehicleTargetSpeed(RetailScriptObject vehicle, float speed) {
+    h.setVehicleTargetSpeed(vehicle, speed);
+}
+RetailScriptObject RetailScriptFlowFacadeWorld::vehiclePath(RetailScriptObject vehicle) { return h.vehiclePath(vehicle); }
+std::int32_t RetailScriptFlowFacadeWorld::vehicleWaypoint(RetailScriptObject vehicle) {
+    return h.vehicleWaypoint(vehicle);
+}
+void RetailScriptFlowFacadeWorld::vehicleSetPath(RetailScriptObject vehicle, RetailScriptObject path) {
+    h.vehicleSetPath(vehicle, path);
+}
+void RetailScriptFlowFacadeWorld::vehicleSetSpeed(RetailScriptObject vehicle) { h.vehicleSetSpeed(vehicle); }
+std::int32_t RetailScriptFlowFacadeWorld::pathSize(RetailScriptObject path) { return h.pathSize(path); }
+std::int32_t RetailScriptFlowFacadeWorld::checkpointRadius(RetailScriptObject checkpoint) {
+    return h.checkpointRadius(checkpoint);
+}
+std::uint32_t RetailScriptFlowFacadeWorld::playerFlags() { return h.playerFlags(); }
+void RetailScriptFlowFacadeWorld::setPlayerPendingVehicle(RetailScriptObject vehicle) {
+    h.setPlayerPendingVehicle(vehicle);
+}
+void RetailScriptFlowFacadeWorld::setPlayerCarState(std::int32_t state) { h.setPlayerCarState(state); }
+void RetailScriptFlowFacadeWorld::playerStopDriving(std::int32_t carState, bool instant) {
+    h.playerStopDriving(carState, instant);
+}
+void RetailScriptFlowFacadeWorld::playerFinishedStopDriving() { h.playerFinishedStopDriving(); }
+void RetailScriptFlowFacadeWorld::aiAddVehicle(RetailScriptObject vehicle, std::int32_t state) {
+    h.aiAddVehicle(vehicle, state);
+}
+void RetailScriptFlowFacadeWorld::aiRemoveVehicle(RetailScriptObject vehicle) { h.aiRemoveVehicle(vehicle); }
+void RetailScriptFlowFacadeWorld::setSoundUnknown140(bool value) { h.setSoundUnknown140(value); }
+void RetailScriptFlowFacadeWorld::soundPlayEx(std::int32_t sound, bool loop, float volume, std::int32_t fadeMs,
+                                              bool flag, float pitch) {
+    h.soundPlayEx(sound, loop, volume, fadeMs, flag, pitch);
+}
+void RetailScriptFlowFacadeWorld::displayOnMinimap(RetailScriptObject object, bool visible, bool flag) {
+    h.displayOnMinimap(object, visible, flag);
+}
+
+bool RetailScriptFlowFacadeWorld::pathWaypoint(RetailScriptObject path, std::int32_t index, RetailScriptVec3 &point) {
+    // Path::getWaypoint 0x300b15: index < size (+0x70) copies the +0x74 waypoint; RetailPath::getWaypoint.
+    auto *native = dynamic_cast<RetailPath *>(&levelObject(path, "Path::getWaypoint 0x300b15"));
+    if (!native)
+        throw RetailScriptError("Path::getWaypoint 0x300b15 on a LevelObject that is not a Path.");
+    RetailNpcPathPoint value{};
+    if (!native->getWaypoint(index, value))
+        return false;
+    point = {value[0], value[1], value[2]};
+    return true;
+}
+
+namespace {
+RetailVehicle &nativeVehicle(RetailScriptObject vehicle, const char *where) {
+    auto *native = dynamic_cast<RetailVehicle *>(&levelObject(vehicle, where));
+    if (!native)
+        throw RetailScriptError(std::string(where) + " on a LevelObject that is not a Vehicle.");
+    return *native;
+}
+RetailPlayerObject &nativePlayer(RetailWorldSession &s, const char *where) {
+    auto *player = s.player().get();
+    if (!player)
+        nullDereference(std::string(where) + " (PlayerTest::GetPlayer 0x300dc9 is NULL)");
+    return *player;
+}
+} // namespace
+
+std::uint32_t RetailScriptFlowFacadeWorld::vehicleFlags344(RetailScriptObject vehicle) {
+    return nativeVehicle(vehicle, "Vehicle +344").aiFlags();
+}
+void RetailScriptFlowFacadeWorld::setVehicleFlags344(RetailScriptObject vehicle, std::uint32_t flags) {
+    nativeVehicle(vehicle, "Vehicle +344").aiFlags() = flags;
+}
+void RetailScriptFlowFacadeWorld::playerSetVehicle(RetailScriptObject vehicle) {
+    // PlayerTest::setVehicle 0x301f01 (vt+0x10) by identity: RetailPlayerObject::setVehicleName.
+    auto &player = nativePlayer(s, "PlayerTest::setVehicle 0x301f01");
+    const char *name = levelObject(vehicle, "PlayerTest::setVehicle 0x301f01").name();
+    if (!name)
+        throw RetailScriptError("PlayerTest::setVehicle 0x301f01: the native Player stores its Vehicle by name and "
+                                "this Vehicle has none.");
+    player.setVehicleName(std::string(name));
+}
+void RetailScriptFlowFacadeWorld::playerTeleportTo(RetailScriptObject target) {
+    auto &player = nativePlayer(s, "PlayerTest::teleportTo 0x304895");
+    // The destination's four virtual reads (retail_player.h RetailPlayerTeleportTarget), through the facade.
+    RetailPlayerTeleportTarget destination;
+    const auto rotationValue = h.rotation(target);
+    destination.rotation = {rotationValue.x, rotationValue.y, rotationValue.z, rotationValue.w};
+    const auto positionValue = h.position(target);
+    destination.position = {positionValue.x, positionValue.y, positionValue.z};
+    destination.material = h.materialId(target);
+    destination.triangle = h.triangleId(target);
+    player.teleportTo(destination);
+}
+RetailDriveWellVehicle &RetailScriptFlowFacadeWorld::driveWellVehicle(RetailScriptObject vehicle) {
+    auto &native = nativeVehicle(vehicle, "MissionConditionDriveWell(Vehicle*) 0x337151");
+    auto &slot = driveWell[&native];
+    if (!slot)
+        slot = std::make_unique<RetailDriveWellVehicleOf<RetailVehicle>>(native);
+    return *slot;
+}
+
+// ================================================================ RetailWorldSessionScriptFlowOwners
+
+RetailAchievementState &RetailWorldSessionScriptFlowOwners::achievements() { return s.achievementState(); }
+RetailEventManager &RetailWorldSessionScriptFlowOwners::events() { return s.host().events(); }
+RetailWantedLevelManager &RetailWorldSessionScriptFlowOwners::wantedManager() { return s.host().wantedInstance(); }
+const RetailWantedState &RetailWorldSessionScriptFlowOwners::wantedState() { return s.host().wanted(); }
+RetailSpyGaugeHud &RetailWorldSessionScriptFlowOwners::spyGaugeHud() { return s.hud().hud(); }
+RetailMission *RetailWorldSessionScriptFlowOwners::mission() { return s.host().mission(); }
+bool RetailWorldSessionScriptFlowOwners::raceCreated() { return s.host().race().has_value(); }
+RetailMissionHost &RetailWorldSessionScriptFlowOwners::missionHost() { return s.missionHost(); }
+RetailMissionConditions &RetailWorldSessionScriptFlowOwners::conditions() { return s.missionHost().conditions(); }
+bool RetailWorldSessionScriptFlowOwners::screenPressResult() { return s.missionHost().lastScreenPress(); }
+RetailScriptManagerHost &RetailWorldSessionScriptFlowOwners::scriptManager() { return k29; }
+RetailMiniMap *RetailWorldSessionScriptFlowOwners::minimap() { return s.kindsHost().minimap(); }
+
+// ================================================================ RetailWorldScriptFlow
+
+// ---- achievements / events / wanted level
+
+void RetailWorldScriptFlow::recordEndChapter() {
+    o.achievements().recordChapterEnd(); // AchievementManager::recordEndChapter 0x345a21
+}
+
+void RetailWorldScriptFlow::raiseNpcDespawn(RetailScriptObject npc) {
+    // EventManager::raise 0x35494d (EvNPCDespawn: id 18, target +8). raise reads no field of the target.
+    o.events().raise(RetailAiEvent(evNpcDespawn, 0, reinterpret_cast<RetailLevelObject *>(npc)));
+}
+
+void RetailWorldScriptFlow::refreshEvents() { o.events().refresh(); } // EventManager::refresh 0x3548d9
+
+std::int32_t RetailWorldScriptFlow::wantedLevel() { return o.wantedManager().level; } // getInstance()+8
+
+// ---- Race (ScriptManager +0x44)
+
+RetailScriptFlowRace &RetailWorldScriptFlow::race() {
+    if (!raceObject) {
+        if (!o.raceCreated())
+            nullDereference("Race (ScriptManager +0x44 before ScriptManager::loadMissions 0x33e91d)");
+        raceObject.emplace(); // Race::Race 0x3387c9
+    }
+    return *raceObject;
+}
+
+void RetailWorldScriptFlow::raceReset() {
+    // Race::reset 0x3386c9.
+    auto &r = race();
+    r.state = RetailScriptFlowRace::waiting;
+    r.playerPath = 0;
+    r.rank = 0;
+    r.currentWaypoint = -1;
+    for (std::int32_t i = 0; i < r.opponentCount; ++i) {
+        const auto opponent = r.opponents.at(static_cast<std::size_t>(i));
+        w.displayOnMinimap(opponent, false, true);
+        w.showHighlight(opponent, -1);
+        w.vehicleSetPath(opponent, 0);
+        w.setVehicleFlags344(opponent, w.vehicleFlags344(opponent) & ~raceChaseFlag);
+        r.opponents.at(static_cast<std::size_t>(i)) = 0;
+    }
+    r.opponentCount = 0;
+    if (r.playerCheckpoint) {
+        w.displayOnMinimap(r.playerCheckpoint, false, true);
+        w.disable(r.playerCheckpoint); // vt+0x78
+    }
+}
+
+bool RetailWorldScriptFlow::raceEvaluate() {
+    // Race::evaluate 0x338891.
+    auto &r = race();
+    if (r.playerPath && r.playerCheckpoint) {
+        if (r.currentWaypoint == w.pathSize(r.playerPath)) {
+            ++r.rank;
+            r.state = RetailScriptFlowRace::finished;
+            return false;
+        }
+        const std::int32_t radius = w.checkpointRadius(r.playerCheckpoint); // Checkpoint +0x54
+        const auto player = required(w.player(), "Race::evaluate PlayerTest::GetPlayer()->getVehicle (vt+0x1c)");
+        const auto vehicle = w.vehicle(player);
+        if (vehicle && r.rank <= 0) {
+            const auto playerPosition = w.position(vehicle);
+            const auto checkpointPosition = w.position(r.playerCheckpoint);
+            // getDistanceFromSQ with both Z set to 0: (dx * dx + dy * dy) + 0 * 0 (0x338908..0x33893c).
+            const float dx = playerPosition.x - checkpointPosition.x;
+            const float dy = playerPosition.y - checkpointPosition.y;
+            const float distance = dx * dx + dy * dy + 0.0f;
+            const auto radiusSquared = static_cast<std::int32_t>(static_cast<std::uint32_t>(radius) *
+                                                                 static_cast<std::uint32_t>(radius)); // muls
+            if (static_cast<float>(radiusSquared) > distance) {
+                ++r.currentWaypoint;
+                if (r.currentWaypoint < w.pathSize(r.playerPath)) {
+                    RetailScriptVec3 position{};
+                    if (w.pathWaypoint(r.playerPath, r.currentWaypoint, position))
+                        w.setPosition(r.playerCheckpoint, position); // vt+0x40
+                }
+                // SoundManager +140 = 1; playEx(211, NULL, false, 1.0f, 0, true, 1.0f, NULL); +140 = 0.
+                w.setSoundUnknown140(true);
+                w.soundPlayEx(raceCheckpointSound, false, 1.0f, 0, true, 1.0f);
+                w.setSoundUnknown140(false);
+            }
+            for (std::int32_t i = 0; i < r.opponentCount; ++i) {
+                const auto opponent = r.opponents.at(static_cast<std::size_t>(i));
+                const auto path = w.vehiclePath(opponent);
+                if (path && w.pathSize(path) == w.vehicleWaypoint(opponent))
+                    ++r.rank;
+            }
+            return true;
+        }
+    }
+    r.rank = 0;
+    r.state = RetailScriptFlowRace::finished;
+    return false;
+}
+
+bool RetailWorldScriptFlow::racePlayerWinner() { return race().rank == 1; } // Race::isPlayerWinner 0x338639
+void RetailWorldScriptFlow::raceReady() { race().state = RetailScriptFlowRace::ready; } // Race::ready 0x338651
+void RetailWorldScriptFlow::raceGo() { race().state = RetailScriptFlowRace::running; }  // Race::go 0x338659
+
+void RetailWorldScriptFlow::raceSetPlayerPath(RetailScriptObject path) {
+    // Race::setPlayerPath 0x33875d.
+    auto &r = race();
+    r.currentWaypoint = 0;
+    r.playerPath = path;
+    RetailScriptVec3 position{};
+    if (!r.playerCheckpoint) // ScriptManager::findObject("CheckpointRace_dummy", false) 0x33ed19
+        r.playerCheckpoint = w.gameObjectByName(raceCheckpointName, false);
+    required(path, "Race::setPlayerPath Path::getWaypoint 0x300b15");
+    if (w.pathWaypoint(path, r.currentWaypoint, position)) {
+        required(r.playerCheckpoint, "Race::setPlayerPath (no CheckpointRace_dummy) Checkpoint vt+0x74");
+        w.enable(r.playerCheckpoint);                   // vt+0x74
+        w.setPosition(r.playerCheckpoint, position);    // vt+0x40
+        w.displayOnMinimap(r.playerCheckpoint, true, true);
+    }
+}
+
+void RetailWorldScriptFlow::raceAddOpponent(RetailScriptObject vehicle, RetailScriptObject path, float speed) {
+    // Race::addOpponent 0x3387f9 (its bool result is unread by the Script VM).
+    if (!vehicle) // `cmp r1, #0` before any Race field is read (0x33880a)
+        return;
+    auto &r = race();
+    if (r.opponentCount < 0 || r.opponentCount >= static_cast<std::int32_t>(r.opponents.size()))
+        throw RetailScriptError("Race::addOpponent 0x3387f9: opponent " + std::to_string(r.opponentCount) +
+                                " is outside Race +0x1c Vehicle*[3] (the original writes past the 40-byte Race).");
+    r.opponents[static_cast<std::size_t>(r.opponentCount++)] = vehicle;
+    w.setVehicleTargetSpeed(vehicle, speed * 1000.0f / 3600.0f); // +776 (fmul, then fdiv)
+    w.vehicleSetPath(vehicle, path);
+    w.aiRemoveVehicle(vehicle);
+    w.aiAddVehicle(vehicle, aiRaceDriving);
+    w.vehicleSetSpeed(vehicle);
+    w.showHighlight(vehicle, 0);
+    w.displayOnMinimap(vehicle, true, true);
+    w.setVehicleFlags344(vehicle, w.vehicleFlags344(vehicle) | raceChaseFlag);
+    r.state = RetailScriptFlowRace::running;
+}
+
+// ---- Mission and ScriptManager world state
+
+std::int32_t RetailWorldScriptFlow::missionState() { return o.scriptManager().missionState(); }
+void RetailWorldScriptFlow::missionUpdate(std::int32_t elapsed) { o.scriptManager().missionUpdate(elapsed); }
+
+void RetailWorldScriptFlow::missionIdle() {
+    if (auto *mission = o.mission()) // ScriptManager::missionIdle 0x33d2e1
+        mission->idle(o.missionHost());
+}
+
+void RetailWorldScriptFlow::missionStart(std::int32_t id, std::int32_t duration) {
+    if (auto *mission = o.mission()) // ScriptManager::missionStart 0x33e8e9
+        mission->start(o.missionHost(), id, duration);
+}
+
+void RetailWorldScriptFlow::missionObjective(std::int32_t textId, bool silent) {
+    if (auto *mission = o.mission()) // ScriptManager::missionObjective 0x33e8d5
+        mission->objective(o.missionHost(), textId, silent);
+}
+
+void RetailWorldScriptFlow::missionOver() {
+    if (auto *mission = o.mission()) { // ScriptManager::missionOver 0x33e889
+        mission->end(o.missionHost());
+        o.missionHost().clearInCutscene(); // bIsInCutscene = 0
+    }
+}
+
+void RetailWorldScriptFlow::missionFail() {
+    if (auto *mission = o.mission()) // ScriptManager::missionFail 0x33e8ad
+        mission->fail(o.missionHost());
+}
+
+void RetailWorldScriptFlow::missionClearConditions() {
+    if (auto *mission = o.mission()) // ScriptManager::missionClearConditions 0x33e855
+        retailMissionClearConditions(*mission, o.missionHost(), o.conditions());
+}
+
+void RetailWorldScriptFlow::missionRegisterCondition(const RetailScriptCondition &condition) {
+    // The Script VM's opcode constructs the IMissionCondition, then ScriptManager::missionRegisterCondition
+    // 0x33e869: Mission::registerCondition 0x335c4d, or `operator delete(condition)` (no destructor) without
+    // a Mission. The condition objects are the OG-147 RetailMissionConditions kinds, named by their target.
+    using Kind = RetailScriptCondition::Kind;
+    const auto targetName = [&](const char *ctor) {
+        auto name = w.objectName(required(condition.target, ctor));
+        if (!name)
+            throw RetailScriptError(std::string(ctor) +
+                                    ": the native condition finds its target by name and the target has none.");
+        return *name;
+    };
+    std::string target;
+    std::int32_t cause = -1;
+    const auto make = [&]() -> RetailMissionCondition {
+        switch (condition.kind) {
+        case Kind::protectNpc:
+            target = targetName("MissionConditionProtectNPC(NPC*, int) 0x337915");
+            cause = condition.first;
+            return RetailProtectionTarget::character;
+        case Kind::protectCar:
+            target = targetName("MissionConditionProtectCar(Vehicle*, int) 0x337719");
+            cause = condition.first;
+            return RetailProtectionTarget::vehicle;
+        case Kind::stayWithin:
+            target = targetName("MissionConditionStayWithin(LevelObject*, int, int) 0x3381a9");
+            return RetailStayWithin(condition.first, condition.second);
+        case Kind::driveWell:
+            // RetailMissionConditions::add requires a target name for every kind but BeQuick, although DriveWell
+            // evaluates its own Vehicle: an unnamed Vehicle (opcode 72's current player car) stops here.
+            target = targetName("MissionConditionDriveWell(Vehicle*) 0x337151");
+            return RetailDriveWellSlot(w.driveWellVehicle(condition.target), o.wantedState(), o.spyGaugeHud());
+        case Kind::beQuick:
+            return RetailBeQuick(condition.first);
+        case Kind::setUsUpTheBomb:
+            throw RetailScriptError("MissionConditionSetUsUpTheBomb(int, Vehicle*) 0x337bc9 has no native owner.");
+        case Kind::stayBetween:
+            target = targetName("MissionConditionStayBetween(LevelObject*, float, float) 0x337eb5");
+            return RetailStayBetween{exactCentimetres(condition.maximum), exactCentimetres(condition.minimum)};
+        case Kind::photographQuickly:
+            target = targetName("MissionConditionPhotographQuickly(LevelObject*, int) 0x3374b5");
+            return RetailPhotographQuickly(condition.first);
+        }
+        throw RetailScriptError("ScriptManager::missionRegisterCondition 0x33e869: unknown condition kind.");
+    };
+    auto value = make();
+    if (auto *mission = o.mission())
+        retailMissionRegisterCondition(*mission, o.conditions(), std::move(value), std::move(target), cause);
+}
+
+std::int32_t RetailWorldScriptFlow::cinematicState() { return o.scriptManager().cinematicState(); }
+void RetailWorldScriptFlow::setManagerState(std::int32_t state) { o.scriptManager().setManagerState(state); }
+bool RetailWorldScriptFlow::tutorialsEnabled() { return o.scriptManager().tutorialsEnabled(); }
+bool RetailWorldScriptFlow::screenPressed() { return o.screenPressResult(); }
+
+void RetailWorldScriptFlow::moveObject(RetailScriptObject object, RetailScriptObject target) {
+    // ScriptManager::moveObject 0x33f0f9.
+    required(object, "ScriptManager::moveObject LevelObject::isEnabled 0x31683d");
+    if (!w.isEnabled(object))
+        return;
+    const auto player = w.player(); // GetPlayer() ? GetPlayer() + 4 : NULL
+    required(target, "ScriptManager::moveObject (target)");
+    if (player && player == object) {
+        if (w.objectCategory(target) == categoryVehicle) {
+            if ((w.playerFlags() & 0x400u) && w.vehicle(player)) { // flags240 bit 10, +4 vt+0xbc getVehicle
+                w.playerStopDriving(7, true);
+                w.playerFinishedStopDriving();
+            }
+            w.playerSetVehicle(target);     // vt+0x10 PlayerTest::setVehicle
+            w.setPlayerPendingVehicle(target); // +0x138 (312)
+            w.setPlayerCarState(5);          // +0x174 (372)
+        } else {
+            w.playerTeleportTo(target);
+        }
+    } else {
+        w.setRotation(object, w.rotation(target)); // vt+0x48 (target vt+0x34)
+        w.setPosition(object, w.position(target)); // vt+0x40 (target vt+0x30)
+    }
+    // 0x33f152: object +0x18 PhysicAttributes::Init(target GetMatID, target GetTriID, object GetPosition).
+    const auto material = w.materialId(target);
+    const auto triangle = w.triangleId(target);
+    w.initPhysics(object, material, triangle, w.position(object));
+}
+
+void RetailWorldScriptFlow::displayOnMinimap(RetailScriptObject object, bool visible, bool flag) {
+    retailScriptManagerDisplayOnMinimap(o.minimap(), levelObject(object, "ScriptManager::displayOnMinimap 0x33e975"),
+                                        visible, flag);
+}
+
+void RetailWorldScriptFlow::saveGame() { o.missionHost().sampleAndSave(); } // ScriptManager::saveGame 0x33e8fd

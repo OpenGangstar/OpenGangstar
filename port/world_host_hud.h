@@ -139,6 +139,13 @@ class RetailWorldHud final : public RetailWeaponHud {
     void toggleRadio(bool enabled) { retail.toggleRadio(enabled); } // toggleRadioCB 0x3237bc
     // Character::shoot's store into CHudManager component168 timers[index] (HitWarning +0x38).
     void hitWarning(std::int32_t index) { retail.hitWarning.hit(index); }
+    // OG-242: the CHudManager +152 SpyGauge calls (RetailHud's RetailSpyGaugeHud; the mission conditions
+    // and the Script VM bind RetailHud itself, RetailMissionConditions::bindSpyGauge /
+    // RetailMissionHooks::spyGauge).
+    void showSpyGauge(bool show) { retail.showSpyGauge(show); }      // 0x323840
+    void useSpyBGInSpyGauge() { retail.useSpyBGInSpyGauge(); }        // 0x323810
+    void useDriveBadBGInSpyGauge() { retail.useDriveBadBGInSpyGauge(); } // 0x323820
+    void useDriveWellBGInSpyGauge() { retail.useDriveWellBGInSpyGauge(); } // 0x323830
 
     // ---- RetailWeaponHud (the two calls CHudManager::switchWeapon makes)
     void setWeaponAnim(std::int32_t type) override { retail.weaponSelector.setWeaponAnim(type); } // +184 0x326fa0

@@ -4,6 +4,7 @@
 // GSFailure's mission call, and (with --assets) the intro animation and Reward over the retail
 // sprites production loads.
 #include "retail_mission_production.h"
+#include "retail_hud.h"
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
 #include "retail_script_vm.h"
@@ -515,6 +516,26 @@ private:
     Tokens& tokens;
 };
 
+// OG-242: the one CHudManager +152 SpyGauge a site's condition list is bound to: the native
+// RetailHudSpyGauge(140, 141, 143, 109, 177) over a sprite whose frame 140 has huds.bsprite's 171-wide
+// first module (Gauge::Gauge reads only that width).
+struct SiteSpyGauge final : RetailSpyGaugeHud {
+    RetailSprite tables = [] {
+        RetailSprite sprite;
+        sprite.modules.push_back({0, 0, 0, 171, 16});
+        sprite.parts.push_back({0, 0, 0, 0, 0});
+        sprite.frames.resize(141);
+        return sprite;
+    }();
+    RetailHudSpyGauge gauge{tables, 140, 141, 143, 109, 177};
+    void showSpyGauge(bool show) override { show ? gauge.show() : gauge.hide(); }
+    void useSpyBGInSpyGauge() override { gauge.useSpyBG(); }
+    void useDriveBadBGInSpyGauge() override { gauge.useDriveBadBG(); }
+    void useDriveWellBGInSpyGauge() override { gauge.useDriveWellBG(); }
+    void setSpyGaugePercentage(float value) override { gauge.setPercentage(value); }
+    const RetailHudSpyGauge& spyGaugeComponent() const override { return gauge; }
+};
+
 // One production Script VM site with the Mission bound: RetailMissionHooks::mission/missionHost/
 // conditions/wanted and RetailTravelHooks::occupiedVehicle/driveWellVehicle.
 struct DriveWellSite {
@@ -522,6 +543,7 @@ struct DriveWellSite {
     Tokens tokens;
     DriveWellCar car{tokens};
     RetailWantedState wanted;
+    SiteSpyGauge spyGauge;
     RetailMissionConditions conditions;
     RetailMissionConditionSlots slots{conditions};
     DriveWellMissionHost host{slots, tokens};
@@ -538,6 +560,7 @@ struct DriveWellSite {
         for (int i = 0; i < 200 && mission.getState() != 4; ++i) mission.update(host, 100);
         require(mission.getState() == 4, "the DriveWell mission did not reach state 4");
         tokens.clear();
+        conditions.bindSpyGauge(&spyGauge);
         hooks.mission = &mission;
         hooks.missionHost = &host;
         hooks.conditions = &conditions;
