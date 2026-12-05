@@ -12,6 +12,7 @@
 #include "retail_wanted.h"
 #include "world_host_kinds.h"
 #include "world_host_mission.h"
+#include "world_host_script_game.h"
 #include "world_host_script_objects.h"
 #include "world_session.h"
 
@@ -37,12 +38,6 @@ RetailScriptObject required(RetailScriptObject value, const char *where) {
     if (!value)
         nullDereference(where);
     return value;
-}
-
-// A RetailScriptObject is the address of the RetailLevelObject base of a native level object: the K33
-// RetailWorldScriptObjects::object (OG-220) resolves it (NULL throws, the original NULL dereference).
-RetailLevelObject &levelObject(RetailScriptObject value, const char *where) {
-    return RetailWorldScriptObjects::object(value, where);
 }
 
 // The MissionConditionStayBetween(LevelObject*, float, float) 0x337eb5 arguments come from the integer
@@ -131,7 +126,7 @@ void RetailScriptFlowFacadeWorld::displayOnMinimap(RetailScriptObject object, bo
 
 bool RetailScriptFlowFacadeWorld::pathWaypoint(RetailScriptObject path, std::int32_t index, RetailScriptVec3 &point) {
     // Path::getWaypoint 0x300b15: index < size (+0x70) copies the +0x74 waypoint; RetailPath::getWaypoint.
-    auto *native = dynamic_cast<RetailPath *>(&levelObject(path, "Path::getWaypoint 0x300b15"));
+    auto *native = dynamic_cast<RetailPath *>(&RetailWorldScriptGame::levelObject(path, "Path::getWaypoint 0x300b15"));
     if (!native)
         throw RetailScriptError("Path::getWaypoint 0x300b15 on a LevelObject that is not a Path.");
     RetailNpcPathPoint value{};
@@ -143,7 +138,7 @@ bool RetailScriptFlowFacadeWorld::pathWaypoint(RetailScriptObject path, std::int
 
 namespace {
 RetailVehicle &nativeVehicle(RetailScriptObject vehicle, const char *where) {
-    auto *native = dynamic_cast<RetailVehicle *>(&levelObject(vehicle, where));
+    auto *native = dynamic_cast<RetailVehicle *>(&RetailWorldScriptGame::levelObject(vehicle, where));
     if (!native)
         throw RetailScriptError(std::string(where) + " on a LevelObject that is not a Vehicle.");
     return *native;
@@ -165,7 +160,7 @@ void RetailScriptFlowFacadeWorld::setVehicleFlags344(RetailScriptObject vehicle,
 void RetailScriptFlowFacadeWorld::playerSetVehicle(RetailScriptObject vehicle) {
     // PlayerTest::setVehicle 0x301f01 (vt+0x10) by identity: RetailPlayerObject::setVehicleName.
     auto &player = nativePlayer(s, "PlayerTest::setVehicle 0x301f01");
-    const char *name = levelObject(vehicle, "PlayerTest::setVehicle 0x301f01").name();
+    const char *name = RetailWorldScriptGame::levelObject(vehicle, "PlayerTest::setVehicle 0x301f01").name();
     if (!name)
         throw RetailScriptError("PlayerTest::setVehicle 0x301f01: the native Player stores its Vehicle by name and "
                                 "this Vehicle has none.");
@@ -466,7 +461,8 @@ void RetailWorldScriptFlow::moveObject(RetailScriptObject object, RetailScriptOb
 }
 
 void RetailWorldScriptFlow::displayOnMinimap(RetailScriptObject object, bool visible, bool flag) {
-    retailScriptManagerDisplayOnMinimap(o.minimap(), levelObject(object, "ScriptManager::displayOnMinimap 0x33e975"),
+    retailScriptManagerDisplayOnMinimap(o.minimap(),
+                                        RetailWorldScriptGame::levelObject(object, "ScriptManager::displayOnMinimap 0x33e975"),
                                         visible, flag);
 }
 

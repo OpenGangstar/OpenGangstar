@@ -180,6 +180,14 @@ struct RigMenuHost final : StrictMenuHost {
         RIG("K42", "RetailMenuHost::string");
         return "";
     }
+    // OG-266: MenuManager::popAll / getDepth (the s_failure block, GSBustedMenu::ctor) read MenuFX +0xe4: the
+    // world rig pushes no menu state.
+    std::int32_t depth() override {
+        RIG("K42", "RetailMenuHost::depth");
+        return 0;
+    }
+    // MenuManager::popAll(false)'s SoundManager::playEx of the menu sound: not played by the rig.
+    void playSound(std::int32_t) override { RIG("K42", "RetailMenuHost::playSound"); }
 };
 
 // The live construction owner of a scene the session's CGameFactory or CCarFactory built.
@@ -1280,6 +1288,80 @@ void retailContactsVisibility(RetailWorldSession &session, RetailGameObjectManag
               << '\n';
 }
 
+// OG-266: GSFailure / GSBustedMenu (OG-256) on the application StateMachine over the session's hosts, pushed
+// through the K31 hook (RetailWorldSession::missionFlowStates) by the ScriptManager s_failure block (K29
+// enterFailure, forwarded to its K31 owner), with the application ScriptManager bound: RetailScriptManager,
+// the K31 RetailWorldMissionManagerHost and the K29 RetailWorldScriptManagerHost over the session and the
+// retail setup sprites. Run last: GSBustedMenu stops at MenuManager::hideTexts (no production owner) and
+// stays on the machine.
+void retailFailureStates(Application &app, RetailWorldSession &session) {
+    require(session.gameState() && !session.failureState() && !session.bustedMenuState() &&
+                &session.missionFlowStates().machine() == &app.stateMachine,
+            "OG-266: no GSFailure / GSBustedMenu before the push; the hook is on the application StateMachine");
+    const auto resolve = [&session]() -> RetailWorldSession & { return session; };
+    bool dialogArrow = true; // MenuRuntime::setDialogArrow's RenderFX "dialogArrow" (the vulkan.cpp menu runtime)
+    RetailWorldMissionFlowSessionBinding flowSession(resolve);
+    RetailWorldMissionFlowMenuBinding flowMenu(app.menu, [&dialogArrow](bool visible) { dialogArrow = visible; });
+    std::unique_ptr<RetailWorldScriptManagerHost> k29;
+    RetailWorldScriptManagerSetupObjects setupObjects([&k29]() -> RetailWorldScriptManagerHost & { return *k29; });
+    const RetailWorldMissionFlowOwners flowOwners{flowSession, flowMenu, setupObjects, session.missionFlowStates(),
+                                                  app.hudSprites,
+                                                  [] { return std::array<std::int32_t, 2>{480, 320}; }};
+    RetailWorldReviveHost reviveHost(flowOwners);
+    RetailWorldMissionManagerHost k31(flowOwners, reviveHost);
+    RetailWorldScriptManagerSessionBinding k29Session(resolve, app.hosts.spawnSeats);
+    k29 = std::make_unique<RetailWorldScriptManagerHost>(
+        RetailWorldScriptManagerOwners{k29Session, app.menu, app.touch, session.host().events(), app.inCutscene,
+                                       session.hud(), app.hudSprites, session.missionHost(), k31},
+        loadRetailScriptManagerSprites(app.files, 480));
+    RetailScriptManager scriptManager;
+    RetailWorldScriptManagerInstanceBinding instance(scriptManager, *k29, k31);
+    session.bindScriptManager(&instance);
+
+    // ScriptManager::update's s_failure block (K29 enterFailure forwards it to K31) stops in this rig at its
+    // MenuManager::setText(2, -1): the rig's MenuFX has no txtCutsceneDialog (the block runs over fakes in
+    // tests/world_host_mission_flow.cpp). Its last statement, pushState<GSFailure>, is the hook below.
+    const auto block = rejection([&] { k29->enterFailure(); });
+    require(block.find("txtCutsceneDialog") != std::string::npos && !session.failureState() && dialogArrow,
+            "OG-266: the s_failure block reaches the K31 owner (popAll, Mission::idle, then setText(2, -1)): " + block);
+    session.missionFlowStates().pushFailure();
+    auto *failure = session.failureState();
+    const auto *animation = session.failureAnimation();
+    require(failure && failure->entered() && failure->timer() == 1000 && failure->hasAnimation(),
+            "OG-266: pushState<GSFailure> pushed and recorded GSFailure");
+    require(scriptManager.isPaused() && !session.hud().isVisible() && !app.camera.touchScreenInputs && animation &&
+                animation->frameLimit == 0 && (animation->animation == 4 || animation->animation == 5 ||
+                                               animation->animation == 6),
+            "OG-266: GSFailure::ctor (ScriptManager::pause, CHudManager::hide, setTouchScreenInputs(false), the "
+            "AnimObject SetAnim(4 / 5 / 6, 0))");
+    // GSFailure::update through the session's StateMachine step: the timer, the AnimObject over cinematics_hud.
+    session.update(400.0);
+    require(session.failureState() == failure && failure->timer() == 600, "OG-266: GSFailure::update's timer");
+    failure->draw2d(&app.stateMachine);
+    const auto draws = session.takeFailureDraws();
+    require(!draws.empty() && draws.back().op == RetailGSFailureDraw::Op::animation,
+            "OG-266: GSFailure::draw2d draws its AnimObject over the K29 cinematics_hud sprite");
+    // popState: GSFailure::dtor (texts, the AnimObject, CHudManager::show, ScriptManager::resume, unlock, Stop).
+    app.stateMachine.popState();
+    require(!session.failureState() && !session.failureAnimation() && !scriptManager.isPaused() &&
+                session.hud().isVisible() && session.gameState(),
+            "OG-266: popState runs GSFailure::dtor and clears the record; GS3DStuff is the top again");
+
+    // pushState<GSBustedMenu>: its ctor stops at MenuManager::hideTexts (no production owner); the state stays
+    // pushed, owned by the machine and recorded.
+    const auto busted = rejection([&] { session.missionFlowStates().pushBustedMenu(); });
+    require(busted.find("MenuManager::hideTexts 0x2e4185") != std::string::npos && session.bustedMenuState() &&
+                session.bustedMenuState()->entered() && scriptManager.isPaused() && !session.hud().isVisible(),
+            "OG-266: GSBustedMenu::ctor stops at hideTexts: " + busted);
+    // Unbound application ScriptManager: GSFailure::ctor's ScriptManager::pause throws, naming the callee.
+    session.bindScriptManager(nullptr);
+    const auto unbound = rejection([&] { session.missionFlowStates().pushFailure(); });
+    require(unbound.find("unbound host: ScriptManager::pause 0x33d105") != std::string::npos && session.failureState(),
+            "OG-266: GSFailure without the application ScriptManager: " + unbound);
+    std::cout << "OG-266: the s_failure block reaches K31 (stops at the rig's setText(2, -1)); GSFailure pushed, "
+                 "updated, drawn and popped; GSBustedMenu stops at MenuManager::hideTexts\n";
+}
+
 void retail(const std::filesystem::path &directory) {
     auto &log = RetailWorldSessionReachLog::get();
     log.entries.clear();
@@ -2021,6 +2103,7 @@ void retail(const std::filesystem::path &directory) {
     // application StateMachine, so the direct enterGame refuses.
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),
             "GSLoading: enterGame refuses without this session's GSLoading on the application StateMachine");
+    retailFailureStates(*app, *session); // OG-266: last (it leaves a GSBustedMenu stopped at hideTexts)
     (void)app;
 }
 } // namespace

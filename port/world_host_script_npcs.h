@@ -15,8 +15,9 @@
 // another class's memory) throws. Each method, its original and its native owner:
 //
 //   vehicle             vt+0xbc getVehicle: Character::getVehicle 0x2f1459 (+188; NPC) / PlayerTest::getVehicle
-//                       0x301231 (thunk 0x30121c): RetailCharacter::getVehicle (virtual), the seat's Vehicle by
-//                       the K20 RetailSpawnSeatVehicles (RetailWorldAi::vehicleObject)
+//                       0x301231 (thunk 0x30121c): the K21 RetailWorldAiDetect::objectVehicle (RetailCharacter::
+//                       getVehicle, then the seat's Vehicle by the K20 RetailSpawnSeatVehicles; OG-260: this part
+//                       no longer repeats that lookup)
 //   setTurnDirection    Character::setTurnDirection 0x2f2119 (+272..+280 = direction): movementState().
 //                       turnDirection
 //   startTurn           Character::startTurn 0x2f1781: RetailCharacter::startTurn
@@ -65,7 +66,6 @@ class RetailAiManager;
 class RetailAiNpcBinding;
 class RetailAiVehicle;
 class RetailCharacter;
-class RetailCharacterVehicle;
 class RetailGameObjectManagerLists;
 class RetailLevelObject;
 class RetailNpc;
@@ -83,8 +83,9 @@ class RetailScriptNpcsOwners {
     // equipWeapon's RetailAiNpcCore).
     virtual RetailAiNpcBinding &npcAi(RetailNpc &) = 0;
     virtual RetailAiVehicle &vehicleAi(RetailVehicle &) = 0;
-    // K20: the Vehicle LevelObject behind a Character +188 seat, and a Vehicle as a Character's / NPC's seat.
-    virtual RetailLevelObject &seatVehicle(RetailCharacterVehicle &) = 0;
+    // Character vt+0xbc getVehicle as a LevelObject (K21 RetailWorldAiDetect::objectVehicle over the K20 seat;
+    // NULL without a vehicle), and (K20) a Vehicle as a Character's / NPC's seat.
+    virtual RetailLevelObject *objectVehicle(RetailCharacter &) = 0;
     virtual std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailVehicle &) = 0;
     // Character::getOutOfVehicle 0x2f4ead on an NPC (K17 / K20).
     virtual void getOutOfVehicle(RetailNpc &, bool a, bool b) = 0;
@@ -100,7 +101,7 @@ class RetailWorldAiScriptNpcsOwners final : public RetailScriptNpcsOwners {
     RetailAiManager &aiManager() override;
     RetailAiNpcBinding &npcAi(RetailNpc &) override;
     RetailAiVehicle &vehicleAi(RetailVehicle &) override;
-    RetailLevelObject &seatVehicle(RetailCharacterVehicle &) override;
+    RetailLevelObject *objectVehicle(RetailCharacter &) override;
     std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailVehicle &) override;
     void getOutOfVehicle(RetailNpc &, bool a, bool b) override;
     RetailGameObjectManagerLists *gameObjectLists() override;
@@ -144,9 +145,6 @@ class RetailWorldScriptNpcs {
     void aiAddVehicle(RetailScriptObject vehicle, std::int32_t state);
     void aiRemoveNpc(RetailScriptObject npc);
     void aiRemoveVehicle(RetailScriptObject vehicle);
-
-    // The RetailLevelObject a RetailScriptObject names (NULL throws: the original NULL dereference).
-    static RetailLevelObject &object(RetailScriptObject value, const char *callee);
 
   private:
     RetailCharacter &character(RetailScriptObject value, const char *callee);

@@ -11,7 +11,7 @@
 // TouchScreenBase / RetailEventManager / bIsInCutscene, a K11 RetailWorldHud over a RetailHud of
 // huds.bsprite, a K13 RetailAchievementState of the retail catalogue and a RetailMission. The test doubles
 // are the session rows (ScriptManager +0x10 / +0x3c, the Player words), the K30 RetailMissionHost and the
-// K31 ScriptManager +0x40 slot owner (RetailScriptManagerReviveSlot). A section stops at a host method whose
+// K31 owner of the ScriptManager +0x40 slot and of the s_failure block (RetailScriptManagerMissionFlow). A section stops at a host method whose
 // callee has no native owner: the method must throw, naming that callee, before any effect, and the rows up to
 // it must match.
 //
@@ -210,13 +210,24 @@ struct MissionHost final : RetailMissionHost {
     std::array<std::int32_t, 2> screenDimensions() override { unused("screenDimensions"); }
     void drawRectangle(std::uint8_t, std::int32_t, std::int32_t) override { unused("drawRectangle"); }
 };
-// K31: the ScriptManager +0x40 Revive slot owner (RetailWorldMissionManagerHost in production), recorded. The
-// oracle sections run with an empty slot (updateRevive false); the Revive itself is tested in K31
+// K31: the ScriptManager +0x40 Revive slot and s_failure block owner (RetailWorldMissionManagerHost in
+// production), recorded. The oracle sections run with an empty slot (updateRevive false); the Revive and the
+// s_failure block (its callees are the oracle's "~ " endpoint rows) are tested in K31
 // (tests/world_host_mission_flow.cpp).
-struct ReviveSlot final : RetailScriptManagerReviveSlot {
+struct ReviveSlot final : RetailScriptManagerMissionFlow {
     std::vector<std::int32_t> calls;
     bool result = false;
+    int failures = 0;
+    // The oracle replays stop at the block: its effects (Mission::idle, the pushed GSFailure, the script
+    // rewind of the next update) belong to the K31 owner, which this K29 rig does not compose.
+    bool replayStop = true;
     bool updateRevive(std::int32_t elapsed) override { return calls.push_back(elapsed), result; }
+    void enterFailure() override {
+        ++failures;
+        if (replayStop)
+            throw std::logic_error("test rig: the s_failure block runs in its K31 owner (tests/world_host_mission_flow.cpp), "
+                                   "not composed by this K29 replay");
+    }
 };
 
 // The K29 calls in oracle vocabulary, forwarded to the production host. The method is logged before it
@@ -363,8 +374,10 @@ std::vector<std::string> hostRows(const std::string &section) {
 
 // The callee each throwing method names.
 const char *strictCallee(const std::string &row) {
-    if (startsWith(row, "setManagerState ") || row == "enterFailure")
+    if (startsWith(row, "setManagerState "))
         return "ScriptManager::setState 0x33f1ed";
+    if (row == "enterFailure")
+        return "the s_failure block runs in its K31 owner";
     if (row == "showNextAchievement" || row == "hideAchievement")
         return "MenuManager +0x1a4 widgets[10]";
     if (row == "showWeaponTutorial")
@@ -411,7 +424,8 @@ void replay(ResourceFileSystem &files, RetailSprite &huds, const RetailScriptMan
             rows.insert(rows.end(), app.calls.begin(), app.calls.end());
             require(!app.calls.empty(), std::string(section) + ": " + e.what());
             const auto callee = strictCallee(app.calls.back());
-            require(callee && std::strstr(e.what(), callee) && std::strstr(e.what(), "has no native owner"),
+            require(callee && std::strstr(e.what(), callee) &&
+                        (std::strstr(e.what(), "has no native owner") || app.calls.back() == "enterFailure"),
                     std::string(section) + ": " + app.calls.back() + " threw " + e.what());
             stop = app.calls.back();
             break;
@@ -436,7 +450,8 @@ void replay(ResourceFileSystem &files, RetailSprite &huds, const RetailScriptMan
         ++stops;
         unreached += expected.size() - rows.size();
         std::cout << "  " << section << ": " << rows.size() << " rows match, then " << stop << " throws ("
-                  << strictCallee(stop) << " has no native owner; " << expected.size() - rows.size()
+                  << strictCallee(stop) << (stop == "enterFailure" ? "; " : " has no native owner; ")
+                  << expected.size() - rows.size()
                   << " original rows after it)\n";
     }
 }
@@ -550,7 +565,6 @@ void run(const std::filesystem::path &directory) {
         const auto before = app.state();
         for (const auto &[name, f] : std::vector<std::pair<const char *, std::function<void()>>>{
                  {"setManagerState 2", [&] { app.host.setManagerState(2); }},
-                 {"enterFailure", [&] { app.host.enterFailure(); }},
                  {"showNextAchievement", [&] { app.host.showNextAchievement(); }},
                  {"hideAchievement", [&] { app.host.hideAchievement(); }},
                  {"showWeaponTutorial", [&] { app.host.showWeaponTutorial(); }}}) {
@@ -558,6 +572,12 @@ void run(const std::filesystem::path &directory) {
             require(std::strstr(message.c_str(), strictCallee(name)) != nullptr, std::string(name) + " throws: " + message);
         }
         require(app.state() == before, "the strict stops change nothing");
+        // OG-266: the s_failure block has one owner, K31: enterFailure forwards to it (no K29 effect).
+        app.reviveSlot.replayStop = false;
+        const auto failuresBefore = app.reviveSlot.failures;
+        require(thrown([&] { app.host.enterFailure(); }).empty() && app.reviveSlot.failures == failuresBefore + 1 &&
+                    app.state() == before,
+                "enterFailure forwards to the K31 s_failure block owner");
         // setState 0x33f204: an unchanged ScriptManager +0x10 returns at once (no throw, no effect).
         require(thrown([&] { app.host.setManagerState(app.session.state); }).empty() && app.state() == before,
                 "setManagerState(+0x10) is setState's unchanged-state return");

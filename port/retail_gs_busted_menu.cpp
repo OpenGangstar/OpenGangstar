@@ -50,9 +50,12 @@ void RetailGSBustedMenu::update(StateMachine *) {
 }
 
 RetailGSBustedMenu &retailPushGSBustedMenu(StateMachine &machine, RetailGSBustedMenuHost &host,
-                                           std::function<void()> released) {
+                                           std::function<void()> released,
+                                           const std::function<void(RetailGSBustedMenu &)> &created) {
     auto *state = new RetailGSBustedMenu(host, std::move(released));
     try {
+        if (created)
+            created(*state);
         machine._pushState(state);
     } catch (...) {
         if (!state->entered())

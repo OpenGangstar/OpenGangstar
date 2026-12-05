@@ -6,6 +6,7 @@
 #include "retail_material.h"
 #include "retail_random48.h"
 #include "retail_scene.h"
+#include "retail_script_vm.h"
 #include "retail_skinning.h"
 #include "retail_vehicle.h"
 #include "retail_visibility.h"
@@ -3124,6 +3125,14 @@ float cityVehicleGetSpeed(const CityVehiclePose& vehicle)
     // Vehicle::GetSpeed 0x307ba5: +976 (|velocity|, m/s) / 1000.0f (0x447a0000) * 3600.0f
     // (0x45610000). CityVehiclePose::speed is cm/s.
     return std::abs(vehicle.speed) / 100.f / 1000.0f * 3600.0f;
+}
+
+CityVehiclePose& cityPlaybackCar(CityPlayback& playback, const CityOpening& opening, const std::string& vehicle,
+                                 const char* callee)
+{
+    if (!playback.vehicle || !opening.vehicleActor || opening.actors.at(*opening.vehicleActor).name != vehicle)
+        throw RetailScriptError(std::string("unbound host: ") + callee + " (" + vehicle + " is not the production car)");
+    return *playback.vehicle;
 }
 
 std::optional<CityVehiclePose> cityStagedVehiclePose(const CityMissionCinematic& scene,

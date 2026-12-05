@@ -41,6 +41,18 @@ RetailSprite readSetupSprite(FileSystemBase &files, const char *name)
 // IsAnimOver answers false (`cmp r0, #1; ble`).
 bool animationOver(const RetailAnimObject &animation, const RetailSprite &sprite, const char *object)
 {
+    return retailScriptManagerAnimationOver(animation, sprite, object);
+}
+
+[[noreturn]] void unowned(const char *method, const char *callee)
+{
+    throw std::logic_error(std::string("RetailScriptManagerHost::") + method + ": " + callee + " has no native owner.");
+}
+} // namespace
+
+bool retailScriptManagerAnimationOver(const RetailAnimObject &animation, const RetailSprite &sprite,
+                                      const char *object)
+{
     if (animation.animation != -1)
         return animation.isAnimOver(sprite);
     const auto parts = sprite.parts.size();
@@ -52,12 +64,6 @@ bool animationOver(const RetailAnimObject &animation, const RetailSprite &sprite
     throw std::logic_error(std::string("AnimObject::IsAnimOver 0x349445 (") + object +
                            ") on animation -1 reads animation frames the -1 record selects (not reproduced).");
 }
-
-[[noreturn]] void unowned(const char *method, const char *callee)
-{
-    throw std::logic_error(std::string("RetailScriptManagerHost::") + method + ": " + callee + " has no native owner.");
-}
-} // namespace
 
 RetailScriptManagerSprites loadRetailScriptManagerSprites(FileSystemBase &files, std::int32_t windowWidth)
 {
@@ -194,14 +200,11 @@ std::int32_t RetailWorldScriptManagerHost::missionState()
 
 void RetailWorldScriptManagerHost::enterFailure()
 {
-    // 0x33f5ea: ScriptManager::getInstance()->setState(0) is the first statement; popAll(false),
-    // Mission::idle, Explosion::s_cameraShakeTimer = 0, setText(2, -1), hideDialogArrow, +0x38
-    // SetAnim(-1) and StateMachine::pushState<GSFailure> follow it. setState(0) returns at once while
-    // ScriptManager +0x10 is 0, but the sequence always ends in pushState<GSFailure>, and GSFailure is not
-    // ported (the OG-249 state machine has no GSFailure state). The throw comes before any statement runs.
-    unowned("enterFailure", "ScriptManager::setState 0x33f1ed (the failure sequence's first call, when "
-                            "ScriptManager +0x10 != 0) and StateMachine::pushState<GSFailure> 0x33e775 (its last; "
-                            "GSFailure is not ported)");
+    // 0x33f5ea..0x33f632: ScriptManager::getInstance()->setState(0), MenuManager::popAll(false),
+    // Mission::idle, Explosion::s_cameraShakeTimer = 0, setText(2, -1), hideDialogArrow, +0x38 SetAnim(-1),
+    // StateMachine::getInstance()->pushState<GSFailure>. The block's single owner is K31 (OG-266): it holds
+    // every callee (the +0x38 AnimObject it sets is this host's, through RetailWorldScriptManagerSetupObjects).
+    o.missionFlow.enterFailure();
 }
 
 void RetailWorldScriptManagerHost::missionUpdate(std::int32_t elapsed)
@@ -258,4 +261,4 @@ bool RetailWorldScriptManagerHost::introAnimationOver()
 void RetailWorldScriptManagerHost::updateIntroAnimation(std::int32_t) { intro.update(setupSprites.intro); }
 
 // 0x33f680: if (+0x40 && +0x40->update(elapsed)) SafeDelete(+0x40): the +0x40 slot's owner (K31) runs it.
-bool RetailWorldScriptManagerHost::updateRevive(std::int32_t elapsed) { return o.reviveSlot.updateRevive(elapsed); }
+bool RetailWorldScriptManagerHost::updateRevive(std::int32_t elapsed) { return o.missionFlow.updateRevive(elapsed); }

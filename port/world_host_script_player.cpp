@@ -12,18 +12,11 @@
 #include "retail_session.h"
 #include "retail_weapon_manager.h"
 #include "world_host_mission.h"
+#include "world_host_script_game.h"
 #include "world_session.h"
 
 #include <stdexcept>
 #include <string>
-
-namespace {
-RetailLevelObject &levelObject(RetailScriptObject value, const char *callee) {
-    if (!value)
-        throw std::logic_error(std::string(callee) + ": NULL LevelObject (original NULL dereference).");
-    return *reinterpret_cast<RetailLevelObject *>(value);
-}
-} // namespace
 
 // ---------------------------------------------------------------- production owners
 RetailPlayerObject *RetailWorldSessionScriptPlayerOwners::player() { return s.player().get(); }
@@ -56,7 +49,7 @@ RetailWeaponManager &RetailWorldScriptPlayer::weapons(const char *callee) {
 // ---------------------------------------------------------------- LevelObject
 // WaitEscape 0x33a0cc: `ldr r0, [object, #0x14]; cmp r0, #0; beq`, then vt+0x48 ISceneNode::isVisible 0x272881.
 bool RetailWorldScriptPlayer::sceneNodeVisible(RetailScriptObject object) {
-    auto *node = levelObject(object, "Script WaitEscape (LevelObject +0x14)").highlightNode();
+    auto *node = RetailWorldScriptGame::levelObject(object, "Script WaitEscape (LevelObject +0x14)").highlightNode();
     return node && node->root().visible();
 }
 
@@ -72,7 +65,8 @@ void RetailWorldScriptPlayer::setPlayerFlags(std::uint32_t flags) {
 // PlayerTest::addPhotoTarget 0x300f49: photoTargets (+0x1e4) push_back(target); a NULL target is stored.
 void RetailWorldScriptPlayer::playerAddPhotoTarget(RetailScriptObject target) {
     auto &p = player("PlayerTest::addPhotoTarget 0x300f49");
-    p.photoTargets.push_back(target ? &levelObject(target, "PlayerTest::addPhotoTarget 0x300f49") : nullptr);
+    p.photoTargets.push_back(target ? &RetailWorldScriptGame::levelObject(target, "PlayerTest::addPhotoTarget 0x300f49")
+                                    : nullptr);
 }
 
 // PlayerTest::attack 0x305a1d through the K25 control host.
@@ -116,7 +110,8 @@ void RetailWorldScriptPlayer::cameraEnterMode(std::int32_t mode, RetailScriptObj
                                               std::int32_t flag) {
     auto &host = o.cameraHost();
     const RetailCameraObject id =
-        target ? host.identity(levelObject(target, "CameraManager::enterMode 0x3322bd")) : retailCameraNull;
+        target ? host.identity(RetailWorldScriptGame::levelObject(target, "CameraManager::enterMode 0x3322bd"))
+               : retailCameraNull;
     o.camera().enterMode(host, mode, id, seconds, flag);
 }
 

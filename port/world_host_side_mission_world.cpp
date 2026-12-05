@@ -7,6 +7,7 @@
 #include "retail_mission_lifecycle.h"
 #include "retail_npc.h"
 #include "retail_player_object.h"
+#include "retail_random_position.h"
 #include "retail_vehicle.h"
 #include "world_host_ai.h"
 #include "world_host_spawn.h"
@@ -17,10 +18,6 @@
 // DeliverySideMission.cpp, SideMissionManager.cpp and GSSideMissionMenu.cpp over their native owners
 // (world_host_side_mission.h lists each). tests/world_host_side_mission_world.cpp checks them against
 // tests/world_host_side_mission_world_original.inc (port/build/reviews/OG-226/og226_oracle.py).
-
-namespace {
-[[noreturn]] void unported(const std::string &what) { throw RetailSideMissionError(what); }
-} // namespace
 
 // ---------------------------------------------------------------- GameObjectManager::spawnNPC 0x316385
 RetailLevelObject &retailGameObjectManagerPlaceSpawnedNpc(RetailLevelObject &npc, RetailGameObjectManagerLists &lists,
@@ -131,17 +128,14 @@ bool RetailWorldSideMissionWorld::immobilized(RetailSideMissionObject value) {
     return vehicle(value, "Vehicle +1006").state().immobilized;
 }
 
-// Vehicle::immobilize 0x30a231: RetailVehicle::immobilize is private (OG-252 adds the public seam).
+// Vehicle::immobilize 0x30a231: RetailVehicle::immobilize (OG-252).
 void RetailWorldSideMissionWorld::immobilize(RetailSideMissionObject value) {
-    vehicle(value, "Vehicle::immobilize 0x30a231");
-    unported("Vehicle::immobilize 0x30a231 has no public native owner: RetailVehicle::immobilize is private "
-             "(OG-252 public seam).");
+    vehicle(value, "Vehicle::immobilize 0x30a231").immobilize();
 }
 
-// Vehicle::mobilize 0x30a3e5: no RetailVehicle body (OG-252 RetailVehicle::mobilize consolidation).
+// Vehicle::mobilize 0x30a3e5: RetailVehicle::mobilize (OG-252).
 void RetailWorldSideMissionWorld::mobilize(RetailSideMissionObject value) {
-    vehicle(value, "Vehicle::mobilize 0x30a3e5");
-    unported("Vehicle::mobilize 0x30a3e5 has no native owner yet (OG-252 RetailVehicle::mobilize).");
+    vehicle(value, "Vehicle::mobilize 0x30a3e5").mobilize();
 }
 
 // Vehicle vt+0x70: Vehicle::Stop 0x309ead.
@@ -176,12 +170,12 @@ RetailSideMissionObject RetailWorldSideMissionWorld::createGameObject(int32_t va
     return handle(&gom("GameObjectManager::CreateGameObjectFromMetatype 0x315969").createGameObjectFromMetatype(value));
 }
 
-// PhysicAttributes::GetRandomDestination 0x31aa5d: its native body is RetailRandomPosition's private
-// randomDestination (reached only through RetailRandomPosition::next); there is no public owner.
-RetailSideMissionVector RetailWorldSideMissionWorld::randomDestination(uint16_t, uint16_t &, const RetailSideMissionVector &,
-                                                                       float, float) {
-    unported("PhysicAttributes::GetRandomDestination 0x31aa5d has no public native owner (RetailRandomPosition::"
-             "randomDestination is private).");
+// PhysicAttributes::GetRandomDestination(material, triangle&, position, minimum, maximum) 0x31aa5d (static):
+// RetailRandomPosition::randomDestination (OG-253).
+RetailSideMissionVector RetailWorldSideMissionWorld::randomDestination(uint16_t material, uint16_t &surface,
+                                                                       const RetailSideMissionVector &origin,
+                                                                       float minimum, float maximum) {
+    return o.randomDestinations().randomDestination(material, surface, origin, minimum, maximum);
 }
 
 // vt+0x40 SetPosition (Checkpoint::SetPosition 0x2f7539).

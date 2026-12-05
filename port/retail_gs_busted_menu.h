@@ -90,5 +90,7 @@ class RetailGSBustedMenu final : public StateBase {
 
 // StateMachine::pushState<GSBustedMenu> 0x338bc9: operator new(0xc), GSBustedMenu() 0x2e1031, _pushState
 // 0x2d65dd (the state below pauses, then GSBustedMenu::ctor). Returns the pushed state (owned by the machine).
+// `created` (may be empty) sees the new state before _pushState (retailPushGSFailure's contract).
 RetailGSBustedMenu &retailPushGSBustedMenu(StateMachine &, RetailGSBustedMenuHost &,
-                                           std::function<void()> released = {});
+                                           std::function<void()> released = {},
+                                           const std::function<void(RetailGSBustedMenu &)> &created = {});

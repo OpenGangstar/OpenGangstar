@@ -873,6 +873,11 @@ std::vector<float> cityVehicleWheelOffsets(const CityActor& actor, const CityVeh
 // Vehicle::GetSpeed 0x307ba5: +976 (|velocity|, m/s) / 1000 * 3600 (km/h). The production car's
 // speed is cm/s along its heading.
 float cityVehicleGetSpeed(const CityVehiclePose& vehicle);
+// OG-269: the production owner of a PlayerTest car callee on a Vehicle (vulkan.cpp CityPlayerCarHost): the
+// one CityPlayback car, the opening vehicle actor. Without it, or for any other name, the callee has no
+// production owner: throws RetailScriptError "unbound host: <callee> (<vehicle> is not the production car)".
+CityVehiclePose& cityPlaybackCar(CityPlayback& playback, const CityOpening& opening, const std::string& vehicle,
+                                 const char* callee);
 void updateCityVehicleSuspension(const CityActor& actor, CityVehiclePose& vehicle,
                                   const std::vector<CityWheelRange>& wheels, const CityTerrain& terrain,
                                   double deltaMs);

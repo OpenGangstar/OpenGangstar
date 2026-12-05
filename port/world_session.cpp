@@ -6,6 +6,7 @@
 #include "retail_level_object_kinds.h"
 #include "retail_vehicle.h"
 #include "retail_weapon_manager.h"
+#include "world_host_npc.h"
 
 #include <cstdlib>
 #include <stdexcept>
@@ -643,6 +644,258 @@ struct RetailWorldSession::ShopMenus final : RetailWorldKindsMenus {
     void pushCarRepairMenu() override { states.pushCarRepairMenu(); }
 };
 
+// ---------------------------------------------------------------- OG-266: GSFailure / GSBustedMenu callees
+// The OG-256 owner table (port/build/reviews/OG-256/notes.md) over the session's parts. The application
+// ScriptManager rows go to the bound RetailWorldScriptManagerInstance (bindScriptManager); the Player word
+// reads and the WeaponManager rows are the K31 RetailWorldMissionFlowSessionBinding's (a NULL Player or
+// WeaponManager throws, as the original dereferences it).
+RetailWorldScriptManagerInstance &RetailWorldSession::scriptManager(const char *callee) {
+    if (!scriptManagerInstance)
+        throw std::logic_error(std::string("unbound host: ") + callee +
+                               ": the application's ScriptManager (RetailScriptManager with the K29 / K31 hosts) is "
+                               "not bound to this world session (RetailWorldSession::bindScriptManager).");
+    return *scriptManagerInstance;
+}
+
+struct RetailWorldSession::FailureStateHost final : RetailGSFailureHost {
+    RetailWorldSession &s;
+    // GSFailure +4: operator new(0x2c), AnimObject() 0x349375 (Reset, +0x24 = 0.5f: RetailAnimObject{}), one per
+    // GSFailure; and its +0x28 sprite (getCinematicsHudSprite, the K29 setup +0x20 ASprite).
+    std::optional<RetailAnimObject> animation;
+    const RetailSprite *animationSprite = nullptr;
+    std::vector<RetailGSFailureDraw> draws;
+    explicit FailureStateHost(RetailWorldSession &session) : s(session) {}
+
+    RetailAnimObject &anim(const char *callee) {
+        if (!animation)
+            throw std::logic_error(std::string(callee) + " without GSFailure's +4 AnimObject (the original "
+                                                         "dereferences NULL).");
+        return *animation;
+    }
+    // AnimObject +0x28: ASprite::GetAnimDuration / PaintAFrame read it without a NULL test.
+    const RetailSprite &sprite(const char *callee) {
+        (void)anim(callee);
+        if (!animationSprite)
+            throw std::logic_error(std::string(callee) + " of GSFailure's AnimObject without its +0x28 sprite.");
+        return *animationSprite;
+    }
+    RetailMission &mission(const char *read) {
+        auto *mission = s.sessionHost->mission();
+        if (!mission)
+            throw std::logic_error(std::string(read) + ": ScriptManager::getMission 0x33d08d is NULL before "
+                                                       "loadMissions (the original dereferences it).");
+        return *mission;
+    }
+    // ScriptManager::findScript 0x33d021: `id < +8 ? scripts[id] : NULL`; Script::getState / setState
+    // dereference the result.
+    RetailScriptVm &script(std::int32_t id, const char *callee) {
+        auto *scripts = s.sessionHost->scripts();
+        if (!scripts || id < 0 || static_cast<std::size_t>(id) >= scripts->vm().scriptCount())
+            throw std::logic_error(std::string(callee) + " of ScriptManager::findScript(" + std::to_string(id) +
+                                   ") 0x33d021 = NULL (the original dereferences it).");
+        return scripts->vm();
+    }
+    RetailPlayerObject &player(const char *read) {
+        if (!s.playerTest)
+            throw std::logic_error(std::string(read) + " before GS3DStuff::load step 9 built the Player "
+                                                       "(PlayerTest::GetPlayer 0x300dc9 is NULL).");
+        return *s.playerTest;
+    }
+    RetailGameObjectManager &manager() {
+        if (!s.worldLoader->manager())
+            throw std::logic_error("GSFailure::update 0x2e2272: GameObjectManager::s_gom is NULL (before Setup).");
+        return *s.worldLoader->manager();
+    }
+    static RetailLevelObject *levelObject(RetailGameObjectListEntity *entity) {
+        if (!entity)
+            return nullptr;
+        auto *level = dynamic_cast<RetailLevelObject *>(entity);
+        if (!level)
+            throw std::logic_error("GSFailure::update: a GameObjectManager entry that is not a LevelObject.");
+        return level;
+    }
+
+    void clearTouchScreen() override { s.o.touchScreen.clear(); }
+    void hideHud() override { s.worldHud->hide(); }
+    void showHud() override { s.worldHud->show(); }
+    void pauseScripts() override { s.scriptManager("ScriptManager::pause 0x33d105").pause(); }
+    void resumeScripts() override { s.scriptManager("ScriptManager::resume 0x33cffd").resume(); }
+    void createAnimation() override {
+        if (animation)
+            throw std::logic_error("GSFailure::ctor 0x2e1ff4: a second AnimObject while this host's is live.");
+        animation.emplace();
+        animationSprite = nullptr;
+    }
+    void setAnimationSprite() override {
+        (void)anim("AnimObject +0x28 store (GSFailure::ctor 0x2e1ffe)");
+        animationSprite = &s.scriptManager("ScriptManager::getCinematicsHudSprite 0x33d0a5").cinematicsHudSprite();
+    }
+    // AnimObject::SetPosition 0x3493c1: +4 / +8 / +0xc.
+    void setAnimationPosition(float x, float y, float z) override {
+        auto &a = anim("AnimObject::SetPosition 0x3493c1");
+        a.x = x;
+        a.y = y;
+        a.z = z;
+    }
+    // AnimObject::SetAnim(int, int) 0x349401: SetAnim(int) 0x3493d9, then +0x18 = flags.
+    void setAnimation(std::int32_t id, std::int32_t flags) override {
+        auto &a = anim("AnimObject::SetAnim(int, int) 0x349401");
+        a.setAnim(id);
+        a.frameLimit = flags;
+    }
+    bool animationOver() override {
+        return retailScriptManagerAnimationOver(anim("AnimObject::IsAnimOver 0x349445"),
+                                                sprite("AnimObject::IsAnimOver 0x349445"), "GSFailure +4");
+    }
+    // AnimObject vt+0 Update 0x349639 = UpdateFrame 0x3495b1 (the int argument is unread).
+    void updateAnimation(std::int32_t) override {
+        anim("AnimObject::Update 0x349639").update(sprite("AnimObject::Update 0x349639"));
+    }
+    void drawAnimation() override {
+        RetailGSFailureDraw draw;
+        draw.op = RetailGSFailureDraw::Op::animation;
+        anim("AnimObject::Draw 0x34950d").draw(sprite("AnimObject::Draw 0x34950d"), draw.commands);
+        draws.push_back(std::move(draw));
+    }
+    // ~AnimObject 0x3493a1 and operator delete (GSFailure::dtor; +4 keeps its value, only ~GSFailure follows).
+    void deleteAnimation() override {
+        (void)anim("~AnimObject 0x3493a1");
+        animation.reset();
+        animationSprite = nullptr;
+    }
+    void setCameraTouchScreenInputs(bool enabled) override { s.o.camera.setTouchScreenInputs(enabled); }
+    // enterMode(2, GetPlayer()->getVehicle() (vt+0x1c), 0.0f, 0): the vehicle of the Player's seat (K20).
+    void cameraFollowVehicle() override {
+        auto &host = s.sessionHost->playerCameraHost();
+        const auto seat = player("PlayerTest::getVehicle 0x301231 (GSFailure::update)").getVehicle();
+        const RetailCameraObject target = seat ? host.identity(s.o.spawnSeats.vehicle(*seat)) : retailCameraNull;
+        s.o.camera.enterMode(host, 2, target, 0.0f, 0);
+    }
+    // enterMode(0, GetPlayer() ? GetPlayer() + 4 : NULL, 0.0f, 0).
+    void cameraFollowPlayer() override {
+        auto &host = s.sessionHost->playerCameraHost();
+        s.o.camera.enterMode(host, 0, s.playerTest ? host.identity(*s.playerTest) : retailCameraNull, 0.0f, 0);
+    }
+    std::int32_t missionState() override { return mission("Mission::getState 0x335c99 (GSFailure::ctor)").getState(); }
+    // ScriptManager::missionIdle 0x33d2e1 / missionFail 0x33e8ad: `if (mission) mission->idle() / fail()`.
+    void missionIdle() override {
+        if (auto *m = s.sessionHost->mission())
+            m->idle(*s.missionHostObject);
+    }
+    void missionFail() override {
+        if (auto *m = s.sessionHost->mission())
+            m->fail(*s.missionHostObject);
+    }
+    std::int32_t missionFailureCause() override {
+        return mission("Mission::failureCause 0x335c9d (GSFailure::draw2d)").failureCause();
+    }
+    std::int32_t failureCause() override {
+        return s.scriptManager("ScriptManager::getFailureCause 0x33d091").failureCause();
+    }
+    bool screenPressed() override { return s.missionHostObject->screenPressed(); } // checkScreenPress 0x33f4c9 (K30)
+    std::int32_t scriptState(std::int32_t id) override {
+        return static_cast<std::int32_t>(script(id, "Script::getState 0x3390e1").state(static_cast<std::uint32_t>(id)));
+    }
+    void startScript(std::int32_t id) override {
+        script(id, "Script::setState 0x33922d")
+            .setState(static_cast<std::uint32_t>(id), RetailScriptVm::State::running, RetailScriptVm::anyContext);
+    }
+    void respawnFromBustedOrDie(bool busted) override {
+        s.scriptManager("ScriptManager::respawnFromBustedOrDie 0x33e7ed").respawnFromBustedOrDie(busted);
+    }
+    RetailFailureCutsceneStatics &cutscenes() override { return s.o.failureCutscenes; }
+    void beginCutsceneSound() override { s.o.audio.beginCutscene(); } // SoundManager::beginCutscene 0x3533b9
+    void endCutsceneSound() override { s.o.audio.endCutscene(); }     // SoundManager::endCutscene 0x352a55
+    void stopSound(std::int32_t id, std::int32_t channel, std::int32_t fadeMs) override {
+        s.soundPart->stop(id, channel, fadeMs);
+    }
+    // SoundManager::playPriorityAudio 0x3537cd: beginCutscene, then playEx(id, NULL, loop, ...).
+    void playPriorityAudio(std::int32_t id, bool loop) override { s.o.audio.playPriority(static_cast<unsigned>(id), loop); }
+    bool playerDead() override { return player("Character::isDead 0x2f1f1d (GSFailure)").isDead(); }
+    bool playerArrested() override { return s.missionFlowSessionPart->playerUnknown424(); }
+    std::uint32_t playerFlags240() override { return s.missionFlowSessionPart->playerFlags240(); }
+    bool playerHasVehicle() override {
+        return player("PlayerTest::getVehicle 0x301231 (GSFailure::update)").getVehicle() != nullptr;
+    }
+    void respawnPlayer() override { s.o.playerRespawn.respawn(); } // PlayerTest::Respawn 0x3049e5 (K04)
+    void stopPlayer() override { player("PlayerTest::Stop 0x301a3d (GSFailure::dtor)").stop(); }
+    // CHudManager +0x88 MiniMap (the application RetailHud always builds it): +0x44 = GetPlayer() ? GetPlayer()
+    // + 4 : NULL.
+    void minimapFollowPlayer() override { s.setMinimapFollowed(s.playerTest.get()); }
+    void unlockControls() override { s.sessionHost->controlManager().unlock(); } // CControlManager::unlock 0x32d445
+    void recordNbArrests() override { s.achievementStatePart->recordNbArrests(); }
+    bool achievementCompleted(std::int32_t id) override {
+        return s.achievementStatePart->completed(static_cast<std::size_t>(id)); // IsAchievementCompleted 0x344ed5
+    }
+    RetailLevelObject *firstGameObject() override { return levelObject(manager().lists().first(0)); } // GetFirst(0)
+    RetailLevelObject *nextGameObject(RetailLevelObject &object) override { return levelObject(object.next()); } // +0xc
+    std::uint32_t gameObjectFlags(RetailLevelObject &object) override { return object.flags(); }               // +4
+    // GameObjectManager::despawn 0x316579 (the GS3DStuff::forceDespawn body, world_host_npc.h); the next object
+    // it returns is unread.
+    void despawn(RetailLevelObject &object) override {
+        (void)retailGameObjectDespawn(object, RetailDespawnOwners{*s.lockInstance, s.sessionHost->events(), s.levelTables,
+                                                                  manager().lists(), s.spawnSystem.get()});
+    }
+    std::array<std::int32_t, 2> screenDimensions() override {
+        if (!s.o.mission.screenDimensions)
+            throw std::logic_error("Application::GetScreenDimensions 0x2d483d without the application's screen size.");
+        return s.o.mission.screenDimensions();
+    }
+    // Application +0x24 device vt+0x18 getVideoDriver: the read of the driver the next draw is issued on (no
+    // state of its own); the draws are recorded for the renderer (takeFailureDraws).
+    void bindVideoDriver() override {}
+    void drawRectangle(std::uint32_t color, std::int32_t width, std::int32_t height) override {
+        RetailGSFailureDraw draw;
+        draw.op = RetailGSFailureDraw::Op::rectangle;
+        draw.color = color;
+        draw.width = width;
+        draw.height = height;
+        draws.push_back(std::move(draw));
+    }
+    void setText(std::int32_t slot, std::int32_t id) override { (void)s.o.menu.setText(slot, id, nullptr); }
+    void popApplicationState() override { s.o.stateMachine.popState(); } // StateMachine::getInstance ->popState
+};
+
+struct RetailWorldSession::BustedMenuStateHost final : RetailGSBustedMenuHost {
+    RetailWorldSession &s;
+    explicit BustedMenuStateHost(RetailWorldSession &session) : s(session) {}
+    void clearTouchScreen() override { s.o.touchScreen.clear(); }
+    void pauseScripts() override { s.scriptManager("ScriptManager::pause 0x33d105").pause(); }
+    void resumeScripts() override { s.scriptManager("ScriptManager::resume 0x33cffd").resume(); }
+    void hideHud() override { s.worldHud->hide(); }
+    void showHud() override { s.worldHud->show(); }
+    std::int32_t menuDepth() override { return s.o.menu.getDepth(); } // MenuManager::getDepth 0x2e465d
+    void hideMenuTexts() override {
+        throw std::logic_error("unbound host: MenuManager::hideTexts 0x2e4185 (GSBustedMenu::ctor 0x2e0fb5) has no "
+                               "production owner.");
+    }
+    void showMenuTexts() override {
+        throw std::logic_error("unbound host: MenuManager::showTexts 0x2e4161 (GSBustedMenu::dtor 0x2e0f91) has no "
+                               "production owner.");
+    }
+    void setBribeDialog(std::int32_t, std::int32_t) override {
+        throw std::logic_error("unbound host: MenuManager::getState(\"CopBribe\") 0x2e4229, Menus::Dialog::SetMessage "
+                               "0x2e75dd and Menus::ConfirmPayment::SetPrice 0x2e8529 are unported.");
+    }
+    void pushMenu(const char *name, bool silent) override { s.o.menu.push(name, silent); } // MenuManager::push 0x2e64bd
+    bool bribeConfirmed() override {
+        throw std::logic_error("unbound host: MenuManager::getState(\"CopBribe\") 0x2e4229 ->Menus::Confirm::Confirmed "
+                               "0x2e7385 is unported.");
+    }
+    std::int32_t keepWeaponsWhenBustedCost() override { return s.missionFlowSessionPart->keepWeaponsWhenBustedCost(); }
+    void lockAllWeapons() override { s.missionFlowSessionPart->lockAllWeapons(); }
+    void playSound(std::int32_t id) override { (void)s.soundPart->playBracketed(id, false); } // +0x8c bracket, playEx
+    void subPlayerCash(std::int32_t amount) override { retailWorldPlayerSubCash(*s.missionFlowSessionPart, amount); }
+    void clearPlayerContextArmor() override { s.missionFlowSessionPart->playerContextArmor() = 0; }
+    void popApplicationState() override { s.o.stateMachine.popState(); }
+};
+
+const RetailAnimObject *RetailWorldSession::failureAnimation() const {
+    return failureStateHost->animation ? &*failureStateHost->animation : nullptr;
+}
+
+std::vector<RetailGSFailureDraw> RetailWorldSession::takeFailureDraws() { return std::exchange(failureStateHost->draws, {}); }
+
 // ---------------------------------------------------------------- the session
 RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) : o(owners) {
     scenePools = std::make_unique<RetailScenePoolManager>(actorGraph, deviceTimer);
@@ -883,14 +1136,27 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     wantedSessionPart = std::make_unique<RetailWorldWantedSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     wantedHostObject = std::make_unique<RetailWorldWantedHost>(
         RetailWorldWantedOwners{*wantedSessionPart, *worldHud, *worldAchievements, o.wantedTutorial, {}});
+    // OG-266: GSFailure / GSBustedMenu (OG-256) over the session's parts (the K31 session rows resolve this
+    // session per call) and the K31 pushState<GSFailure> / <GSBustedMenu> hook over the application StateMachine.
+    missionFlowSessionPart =
+        std::make_unique<RetailWorldMissionFlowSessionBinding>([this]() -> RetailWorldSession & { return *this; });
+    failureStateHost = std::make_unique<FailureStateHost>(*this);
+    bustedMenuStateHost = std::make_unique<BustedMenuStateHost>(*this);
+    missionFlowStatesPart =
+        std::make_unique<RetailWorldMissionFlowStateMachine>(o.stateMachine, *failureStateHost, *bustedMenuStateHost);
 }
 
 RetailWorldSession::~RetailWorldSession() {
     // OG-249: Application::Quit 0x2d4cd0 pops the application StateMachine (popState 0x2d63f9 while its
     // size is positive) before GS3DStuff::tearDown. The session's states borrow its parts, so the machine
-    // is popped until neither of them is left (every state above them goes first, as in Quit).
+    // is popped until neither of them is left (every state above them goes first, as in Quit). OG-266: a
+    // GSBustedMenu / GSFailure of this session sits above GS3DStuff and is popped first, while every owner its
+    // dtor reaches (HUD, ScriptManager binding, CControlManager, Player, MenuManager) is alive. GSBustedMenu::dtor
+    // reaches MenuManager::showTexts, which has no owner (its ctor already stopped at hideTexts): that teardown
+    // aborts loudly.
     try {
-        while (gsLoading || gs3dStuff)
+        while (missionFlowStatesPart->bustedMenuState() || missionFlowStatesPart->failureState() || gsLoading ||
+               gs3dStuff)
             o.stateMachine.popState();
     } catch (const std::exception &e) {
         retailTeardownAbort("Application::Quit StateMachine::popState 0x2d63f9", e.what());

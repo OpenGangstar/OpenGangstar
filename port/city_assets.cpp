@@ -4,6 +4,7 @@
 #include "FileSystemBase.h"
 #include "IFileStream.h"
 #include "retail_material_renderer.h"
+#include "retail_player.h"
 #include "texture.h"
 
 #include <algorithm>
@@ -5764,7 +5765,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                                          [](const CityActor& actor) { return actor.name == "Player"; });
         const auto bindVehiclePlayer = [&](const CityVehicleDefinition& vehicle, const CityScene& playerModel,
                                            auto& seated, auto& characterClips) {
-            const bool low = vehicle.textFields.at(108) == "car_enter_car_low";
+            // Vehicle::isLowVehicle 0x308ef1 over the Car text +108 that Vehicle::Load stores as enterAnim.
+            const bool low = retailVehicleEnterAnimIsLow(vehicle.textFields.at(108));
             seated = readClip(library, &playerModel, low ? "car_seated_idle_low" : "car_seated_idle_hi");
             const std::string height = low ? "low_" : "hi_";
             auto& clips = characterClips.emplace();

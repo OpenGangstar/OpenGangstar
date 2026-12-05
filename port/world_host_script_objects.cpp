@@ -69,14 +69,14 @@ CityNavigation::TriangleRef physicInfoTriangle(RetailLevelObject &object, const 
 }
 
 RetailPath &pathOf(RetailScriptObject value, const char *callee) {
-    auto *path = dynamic_cast<RetailPath *>(&RetailWorldScriptObjects::object(value, callee));
+    auto *path = dynamic_cast<RetailPath *>(&RetailWorldScriptGame::levelObject(value, callee));
     if (!path)
         throw std::invalid_argument(std::string(callee) + " on a LevelObject that is not a Path.");
     return *path;
 }
 
 RetailShopObject &shopOf(RetailScriptObject value, const char *callee) {
-    auto *shop = dynamic_cast<RetailShopObject *>(&RetailWorldScriptObjects::object(value, callee));
+    auto *shop = dynamic_cast<RetailShopObject *>(&RetailWorldScriptGame::levelObject(value, callee));
     if (!shop)
         throw std::invalid_argument(std::string(callee) + " on a LevelObject that is not a Shop.");
     return *shop;
@@ -84,12 +84,6 @@ RetailShopObject &shopOf(RetailScriptObject value, const char *callee) {
 } // namespace
 
 // ---------------------------------------------------------------- RetailWorldScriptObjects
-RetailLevelObject &RetailWorldScriptObjects::object(RetailScriptObject value, const char *callee) {
-    if (!value)
-        throw std::logic_error(std::string(callee) + " on a NULL LevelObject (original NULL dereference).");
-    return *reinterpret_cast<RetailLevelObject *>(value);
-}
-
 RetailGameObjectManagerLists &RetailWorldScriptObjects::lists(const char *callee) {
     auto *gom = o.gameObjectLists();
     if (!gom)
@@ -112,11 +106,11 @@ std::vector<RetailScriptObject> RetailWorldScriptObjects::gameObjects() {
 }
 
 bool RetailWorldScriptObjects::isEnabled(RetailScriptObject value) {
-    return object(value, "LevelObject::isEnabled 0x31683d").enabled();
+    return RetailWorldScriptGame::levelObject(value, "LevelObject::isEnabled 0x31683d").enabled();
 }
 
 void RetailWorldScriptObjects::enable(RetailScriptObject value) {
-    auto &level = object(value, "LevelObject vt+0x74 enable");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x74 enable");
     if (dynamic_cast<RetailVehicle *>(&level))
         throw std::logic_error("Vehicle::enable 0x30bb65 (vt+0x74) is not ported: RetailVehicle has no enable "
                                "override.");
@@ -124,7 +118,7 @@ void RetailWorldScriptObjects::enable(RetailScriptObject value) {
 }
 
 void RetailWorldScriptObjects::disable(RetailScriptObject value) {
-    auto &level = object(value, "LevelObject vt+0x78 disable");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x78 disable");
     if (dynamic_cast<RetailVehicle *>(&level))
         throw std::logic_error("Vehicle::disable 0x310fa9 (vt+0x78) is not ported: RetailVehicle has no disable "
                                "override.");
@@ -132,11 +126,11 @@ void RetailWorldScriptObjects::disable(RetailScriptObject value) {
 }
 
 bool RetailWorldScriptObjects::isDead(RetailScriptObject value) {
-    return object(value, "LevelObject vt+0x54 isDead").isDead();
+    return RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x54 isDead").isDead();
 }
 
 void RetailWorldScriptObjects::showHighlight(RetailScriptObject value, std::int32_t id) {
-    auto &level = object(value, "LevelObject::showHighlight 0x316d09");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject::showHighlight 0x316d09");
     if (id >= 0)
         throw std::logic_error("LevelObject::showHighlight 0x316d09 (icon >= 0): the highlight icon pool grab and "
                                "its icon timeline are not ported.");
@@ -144,7 +138,7 @@ void RetailWorldScriptObjects::showHighlight(RetailScriptObject value, std::int3
 }
 
 bool RetailWorldScriptObjects::isPhotographed(RetailScriptObject value) {
-    auto &level = object(value, "LevelObject vt+0x68 isPhotographed");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x68 isPhotographed");
     if (auto *npc = dynamic_cast<RetailNpc *>(&level))
         return (npc->flags356Value() & 0x20000u) != 0; // NPC::isPhotographed 0x2fd46d: +356 lsl 14, lsr 31
     if (auto *vehicle = dynamic_cast<RetailVehicle *>(&level))
@@ -153,11 +147,11 @@ bool RetailWorldScriptObjects::isPhotographed(RetailScriptObject value) {
 }
 
 std::int32_t RetailWorldScriptObjects::metatype(RetailScriptObject value) {
-    return object(value, "LevelObject::GetMetatype 0x316a51").metatype();
+    return RetailWorldScriptGame::levelObject(value, "LevelObject::GetMetatype 0x316a51").metatype();
 }
 
 void RetailWorldScriptObjects::stop(RetailScriptObject value) {
-    auto &level = object(value, "LevelObject vt+0x70 Stop");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x70 Stop");
     if (auto *player = dynamic_cast<RetailPlayerObject *>(&level))
         return player->stop(); // PlayerTest::Stop 0x301a3d (the +4 base's slot is its thunk 0x301a28)
     if (auto *npc = dynamic_cast<RetailNpc *>(&level))
@@ -170,11 +164,11 @@ void RetailWorldScriptObjects::stop(RetailScriptObject value) {
 }
 
 RetailScriptVec3 RetailWorldScriptObjects::position(RetailScriptObject value) {
-    return vec(object(value, "LevelObject vt+0x30 GetPosition").getPosition());
+    return vec(RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x30 GetPosition").getPosition());
 }
 
 RetailScriptQuaternion RetailWorldScriptObjects::rotation(RetailScriptObject value) {
-    auto &level = object(value, "LevelObject vt+0x34 GetRotation");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x34 GetRotation");
     RetailSceneQuaternion q;
     if (auto *transformation = dynamic_cast<RetailTransformation *>(&level)) {
         q = transformation->getRotation(); // Transformation::GetRotation 0x307805: this + 0x40
@@ -190,19 +184,20 @@ RetailScriptQuaternion RetailWorldScriptObjects::rotation(RetailScriptObject val
 }
 
 void RetailWorldScriptObjects::setPosition(RetailScriptObject value, const RetailScriptVec3 &position) {
-    object(value, "LevelObject vt+0x40 SetPosition").setPosition(arr(position));
+    RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x40 SetPosition").setPosition(arr(position));
 }
 
 void RetailWorldScriptObjects::setRotation(RetailScriptObject value, const RetailScriptQuaternion &rotation) {
-    object(value, "LevelObject vt+0x48 SetRotation").setRotation({rotation.x, rotation.y, rotation.z, rotation.w});
+    RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x48 SetRotation")
+        .setRotation({rotation.x, rotation.y, rotation.z, rotation.w});
 }
 
 RetailScriptVec3 RetailWorldScriptObjects::front(RetailScriptObject value) {
-    return vec(object(value, "LevelObject vt+0x3c GetFront").getFront());
+    return vec(RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x3c GetFront").getFront());
 }
 
 std::uint16_t RetailWorldScriptObjects::materialId(RetailScriptObject value) {
-    auto &level = object(value, "LevelObject vt+0x28 GetMatID");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x28 GetMatID");
     if (auto *transformation = dynamic_cast<RetailTransformation *>(&level)) {
         // Transformation::GetMatID 0x3077e1: ldrh +0x50, which Transformation(int) leaves unwritten.
         const auto id = transformation->materialID();
@@ -215,7 +210,7 @@ std::uint16_t RetailWorldScriptObjects::materialId(RetailScriptObject value) {
 }
 
 std::uint16_t RetailWorldScriptObjects::triangleId(RetailScriptObject value) {
-    auto &level = object(value, "LevelObject vt+0x2c GetTriID");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x2c GetTriID");
     if (auto *transformation = dynamic_cast<RetailTransformation *>(&level)) {
         // Transformation::GetTriID 0x3077e9: ldrh +0x52.
         const auto id = transformation->triangleID();
@@ -228,17 +223,17 @@ std::uint16_t RetailWorldScriptObjects::triangleId(RetailScriptObject value) {
 }
 
 std::uint32_t RetailWorldScriptObjects::objectFlags(RetailScriptObject value) {
-    return object(value, "LevelObject +4 flags").flags();
+    return RetailWorldScriptGame::levelObject(value, "LevelObject +4 flags").flags();
 }
 
 void RetailWorldScriptObjects::setObjectFlags(RetailScriptObject value, std::uint32_t flags) {
     // Script::executeCommand / Script::rewind: `str` of the whole LevelObject +4 word (the VM computes it).
-    object(value, "LevelObject +4 flags store").storeFlags4(flags);
+    RetailWorldScriptGame::levelObject(value, "LevelObject +4 flags store").storeFlags4(flags);
 }
 
 void RetailWorldScriptObjects::setAnimation(RetailScriptObject value, const std::string &name, std::int32_t speed,
                                             bool a, bool b, bool c) {
-    auto &level = object(value, "LevelObject vt+0x8c setAnimation(const char*)");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x8c setAnimation(const char*)");
     if (auto *character = dynamic_cast<RetailCharacter *>(&level))
         return character->setAnimationByName(name.c_str(), speed, a, b, c); // Character::setAnimation 0x2f14f9
     // LevelObject::setAnimation(const char*, int, bool, bool, bool) 0x2f7505: `return 0`.
@@ -246,7 +241,7 @@ void RetailWorldScriptObjects::setAnimation(RetailScriptObject value, const std:
 
 void RetailWorldScriptObjects::setNextAnimation(RetailScriptObject value, const std::string &name, std::int32_t speed,
                                                 bool a, bool b, bool c) {
-    auto &level = object(value, "LevelObject vt+0x94 setNextAnimation(const char*)");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x94 setNextAnimation(const char*)");
     auto *character = dynamic_cast<RetailCharacter *>(&level);
     if (!character)
         return; // LevelObject::setNextAnimation(const char*, ...) 0x2f7509: `bx lr`.
@@ -265,7 +260,7 @@ void RetailWorldScriptObjects::setNextAnimation(RetailScriptObject value, const 
 
 void RetailWorldScriptObjects::setNextAnimationIndex(RetailScriptObject value, std::int32_t id, std::int32_t, bool,
                                                      bool, bool) {
-    auto &level = object(value, "LevelObject vt+0x98 setNextAnimation(int)");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x98 setNextAnimation(int)");
     auto *character = dynamic_cast<RetailCharacter *>(&level);
     if (!character)
         return; // LevelObject::setNextAnimation(int, ...) 0x2f750d: `bx lr`.
@@ -279,7 +274,7 @@ void RetailWorldScriptObjects::setNextAnimationIndex(RetailScriptObject value, s
 }
 
 void RetailWorldScriptObjects::setAnimationSpeedMultiplier(RetailScriptObject value, std::int32_t speed) {
-    auto &level = object(value, "LevelObject vt+0x88 setAnimationSpeedMultiplier");
+    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject vt+0x88 setAnimationSpeedMultiplier");
     if (auto *character = dynamic_cast<RetailCharacter *>(&level))
         // Character::setAnimationSpeedMultiplier 0x2f14f1: +0x98 = speed (the multiplier Character::setAnimation
         // scales the rate with: RetailAnimationClock::speedMultiplier).

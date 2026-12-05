@@ -4,6 +4,7 @@
 #include "retail_level_object_kinds.h"
 #include "retail_vehicle.h"
 #include "world_host_spawn.h"
+#include "world_host_script_game.h"
 #include "world_host_vehicle_physics.h"
 #include "world_session.h"
 
@@ -27,14 +28,8 @@ RetailWorldScriptVehicles::RetailWorldScriptVehicles(const RetailScriptVehicleOw
         throw std::invalid_argument("RetailWorldScriptVehicles needs the GS3DStuff::s_gom owner.");
 }
 
-RetailLevelObject &RetailWorldScriptVehicles::levelObject(RetailScriptObject handle, const char *caller) {
-    if (!handle)
-        throw std::logic_error(std::string(caller) + " on a NULL LevelObject (the original dereferences it).");
-    return *reinterpret_cast<RetailLevelObject *>(handle);
-}
-
 RetailVehicle &RetailWorldScriptVehicles::vehicleOf(RetailScriptObject handle, const char *caller) {
-    auto *vehicle = dynamic_cast<RetailVehicle *>(&levelObject(handle, caller));
+    auto *vehicle = dynamic_cast<RetailVehicle *>(&RetailWorldScriptGame::levelObject(handle, caller));
     if (!vehicle)
         throw std::invalid_argument(std::string(caller) +
                                     " on a LevelObject that is not a Vehicle (the original reads Vehicle fields "
@@ -47,7 +42,7 @@ RetailVehicle &RetailWorldScriptVehicles::vehicleOf(RetailScriptObject handle, c
 // triID, GetPosition()) with no NULL test.
 void RetailWorldScriptVehicles::initPhysics(RetailScriptObject object, std::uint16_t material,
                                             std::uint16_t triangle, const RetailScriptVec3 &position) {
-    o.physics.init(levelObject(object, "PhysicAttributes::Init 0x3200f9"), material, triangle,
+    o.physics.init(RetailWorldScriptGame::levelObject(object, "PhysicAttributes::Init 0x3200f9"), material, triangle,
                    RetailSpawnVector{position.x, position.y, position.z});
 }
 
@@ -123,7 +118,8 @@ void RetailWorldScriptVehicles::vehicleSetPath(RetailScriptObject vehicle, Retai
     auto &car = vehicleOf(vehicle, "Vehicle::setPathToFollow 0x307f69");
     const RetailNpcPath *points = nullptr;
     if (path) {
-        auto *owner = dynamic_cast<RetailPath *>(&levelObject(path, "Vehicle::setPathToFollow 0x307f69"));
+        auto *owner =
+            dynamic_cast<RetailPath *>(&RetailWorldScriptGame::levelObject(path, "Vehicle::setPathToFollow 0x307f69"));
         if (!owner)
             throw std::invalid_argument("Vehicle::setPathToFollow 0x307f69 of a LevelObject that is not a Path.");
         points = owner->waypoints();

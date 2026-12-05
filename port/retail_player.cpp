@@ -6,11 +6,12 @@
 // src/game/vehicles/Vehicle.cpp (matched). Verified against original ARM execution:
 // port/tests/retail_player.cpp (cases from port/build/reviews/OG-140/tools/og140_cases.py).
 
-bool retailVehicleIsLow(const RetailPlayerVehicleFields& vehicle)
+bool retailVehicleEnterAnimIsLow(std::string_view enterAnim)
 {
     // Vehicle::isLowVehicle 0x308ef1: strcmp("car_enter_car_low", getEnterAnim()) == 0.
-    return vehicle.enterAnim == "car_enter_car_low";
+    return enterAnim == "car_enter_car_low";
 }
+bool retailVehicleIsLow(const RetailPlayerVehicleFields& vehicle) { return retailVehicleEnterAnimIsLow(vehicle.enterAnim); }
 int32_t retailVehicleSeatedAnimation(const RetailPlayerVehicleFields& v) { return retailVehicleIsLow(v) ? 25 : 24; }   // 0x308f1d
 int32_t retailVehicleLeftThrowAnimation(const RetailPlayerVehicleFields& v) { return retailVehicleIsLow(v) ? 28 : 26; } // 0x308f7d
 int32_t retailVehicleLeftThrownAnimation(const RetailPlayerVehicleFields& v) { return retailVehicleIsLow(v) ? 32 : 30; } // 0x308f4d

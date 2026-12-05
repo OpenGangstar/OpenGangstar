@@ -301,7 +301,7 @@ struct GomOwners final : RetailScriptNpcsOwners {
     RetailAiManager &aiManager() override { return production.aiManager(); }
     RetailAiNpcBinding &npcAi(RetailNpc &n) override { return production.npcAi(n); }
     RetailAiVehicle &vehicleAi(RetailVehicle &v) override { return production.vehicleAi(v); }
-    RetailLevelObject &seatVehicle(RetailCharacterVehicle &s) override { return production.seatVehicle(s); }
+    RetailLevelObject *objectVehicle(RetailCharacter &c) override { return production.objectVehicle(c); }
     std::shared_ptr<RetailNpcVehicle> npcVehicle(RetailVehicle &v) override { return production.npcVehicle(v); }
     void getOutOfVehicle(RetailNpc &n, bool a, bool b) override { production.getOutOfVehicle(n, a, b); }
     RetailGameObjectManagerLists *gameObjectLists() override { return lists; }
@@ -820,7 +820,9 @@ void boundaries() {
     require(&rig.owners->vehicleAi(car) == static_cast<RetailAiVehicle *>(&rig.ai->vehicleView(car)),
             "RetailWorldAiScriptNpcsOwners: the Vehicle's K21 view");
     auto seatView = rig.owners->npcVehicle(car);
-    require(seatView && &rig.owners->seatVehicle(*seatView) == &car, "RetailWorldAiScriptNpcsOwners: the K20 seats");
+    npc.setVehicle(seatView);
+    require(seatView && rig.owners->objectVehicle(npc) == &car,
+            "RetailWorldAiScriptNpcsOwners: K21 objectVehicle over the K20 seats");
     require(rig.owners->gameObjectLists() == nullptr, "RetailWorldAiScriptNpcsOwners: no s_gom before Setup");
 }
 } // namespace

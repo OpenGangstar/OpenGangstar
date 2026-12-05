@@ -107,6 +107,12 @@ RetailScriptObject RetailWorldScriptGame::handle(const RetailLevelObject *object
     return reinterpret_cast<RetailScriptObject>(object);
 }
 
+RetailLevelObject &RetailWorldScriptGame::levelObject(RetailScriptObject value, const char *callee) {
+    if (!value)
+        throw std::logic_error(std::string(callee) + " on a NULL LevelObject (original NULL dereference).");
+    return *reinterpret_cast<RetailLevelObject *>(value);
+}
+
 RetailGameObjectManagerLists &RetailWorldScriptGame::lists() {
     auto *gom = o.world.gameObjectLists();
     if (!gom)

@@ -106,7 +106,6 @@ class RetailWorldScriptVehicles {
     static RetailVehicle &vehicleOf(RetailScriptObject handle, const char *caller);
 
   private:
-    static RetailLevelObject &levelObject(RetailScriptObject handle, const char *caller);
     RetailScriptObject pathHandle(const RetailVehicle &);
 
     RetailScriptVehicleOwners o;

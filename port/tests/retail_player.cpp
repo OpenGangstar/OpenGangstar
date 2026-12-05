@@ -1434,9 +1434,62 @@ void testProductionGetSpeed()
     std::cout << "Checked the production Vehicle::GetSpeed binding against stopDriving's 18 km/h test.\n";
 }
 
+// OG-269: Vehicle::isLowVehicle 0x308ef1 is an exact strcmp with "car_enter_car_low" (GOT 0x4b0048 +
+// 0xfff6deb0 = 0x41def8); getSeatedAnimation 0x308f1d: 25 / 24. The one comparison behind the field copies
+// and the city_assets clip choice.
+void testEnterAnimIsLow()
+{
+    require(retailVehicleEnterAnimIsLow("car_enter_car_low"), "car_enter_car_low is low");
+    require(!retailVehicleEnterAnimIsLow("car_enter_car_hi"), "car_enter_car_hi is not low");
+    require(!retailVehicleEnterAnimIsLow("car_enter_car_low_left"), "strcmp is exact (no prefix match)");
+    require(!retailVehicleEnterAnimIsLow(""), "an empty enterAnim is not low");
+    RetailPlayerVehicleFields fields;
+    fields.enterAnim = "car_enter_car_low";
+    require(retailVehicleIsLow(fields) && retailVehicleSeatedAnimation(fields) == 25, "low: seated 25");
+    fields.enterAnim = "car_enter_car_hi";
+    require(!retailVehicleIsLow(fields) && retailVehicleSeatedAnimation(fields) == 24, "hi: seated 24");
+}
+
+// OG-269: cityPlaybackCar, the one production owner check of CityPlayerCarHost's Vehicle callees: only the
+// CityPlayback car named as the opening vehicle actor answers; otherwise "unbound host: <callee> (...)".
+void testPlaybackCar()
+{
+    const auto refusal = [](CityPlayback& playback, const CityOpening& opening, const std::string& name) {
+        try {
+            cityPlaybackCar(playback, opening, name, "Vehicle::openDoor 0x00313a7d");
+        } catch (const RetailScriptError& error) {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    CityPlayback playback;
+    CityOpening opening;
+    opening.actors.resize(2);
+    opening.actors[0].name = "Player";
+    opening.actors[1].name = "car_01";
+    require(refusal(playback, opening, "car_01") ==
+                "unbound host: Vehicle::openDoor 0x00313a7d (car_01 is not the production car)",
+            "no playback car and no vehicle actor: refused");
+    playback.vehicle = CityVehiclePose{{0, 0, 0}, 0};
+    require(!refusal(playback, opening, "car_01").empty(), "no opening vehicle actor: refused");
+    opening.vehicleActor = 1;
+    require(refusal(playback, opening, "car_01").empty(), "the opening vehicle actor's car answers");
+    require(&cityPlaybackCar(playback, opening, "car_01", "x") == &*playback.vehicle, "it is the playback car");
+    require(refusal(playback, opening, "car_02") ==
+                "unbound host: Vehicle::openDoor 0x00313a7d (car_02 is not the production car)",
+            "another car name: refused");
+    require(!refusal(playback, opening, "Player").empty(), "another actor's name: refused");
+    require(!refusal(playback, opening, "car_01 ").empty() && !refusal(playback, opening, "car_0").empty(),
+            "the name compare is exact");
+    playback.vehicle.reset();
+    require(!refusal(playback, opening, "car_01").empty(), "no playback car: refused");
+}
+
 int main()
 {
     try {
+        testEnterAnimIsLow();
+        testPlaybackCar();
         testProductionGetSpeed();
         testOriginalCases();
         testTeleportCases();

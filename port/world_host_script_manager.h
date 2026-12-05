@@ -20,7 +20,7 @@
 // +0x3c Mission (RetailSessionHost::mission), +0x40 Revive (owned by the K31 RetailWorldMissionManagerHost,
 // world_host_mission_flow.h: it ports the slot's writer ScriptManager::respawnFromBustedOrDie 0x33e7ed and
 // pairs SafeDelete<Revive> with the ~Revive 0x338be9 deletes of the Revive's AnimObjects and Cash; this host
-// reaches it through RetailScriptManagerReviveSlot). This host is the single owner of +0x4e (unknown78,
+// reaches it through RetailScriptManagerMissionFlow). This host is the single owner of +0x4e (unknown78,
 // "tutorials"): the ScriptManager ctor 0x33cfc6 stores 1, Menus::OptionGameSettings::Notify
 // (0x2eb036 / 0x2eb062) and SaveGame block 3 (RetailSaveTarget::setScriptFlag4e) write it
 // (setTutorialsEnabled is those writers' entry, tutorialsEnabled the readers'). Each method and its native owner:
@@ -45,7 +45,10 @@
 //                          +0x17f bytes of RetailPlayerObject
 //   missionState / missionUpdate   Mission::getState 0x335c99 / Mission::update 0x3365f1 on ScriptManager
 //                          +0x3c (RetailMission) with the K30 RetailMissionHost
-//   enterFailure           ScriptManager::getInstance()->setState(0) first: throws (setState)
+//   enterFailure           the s_failure block 0x33f5ea..0x33f632 (setState(0), MenuManager::popAll,
+//                          Mission::idle, s_cameraShakeTimer = 0, setText(2, -1), hideDialogArrow, +0x38
+//                          SetAnim(-1), pushState<GSFailure>): forwarded to its single owner, the K31
+//                          RetailWorldMissionManagerHost (RetailScriptManagerMissionFlow, OG-266)
 //   hasNewCompletedAchievements   AchievementManager::hasNewCompletedAchievements 0x34505d (RetailAchievementState)
 //   showNextAchievement / hideAchievement   MenuManager +0x1a4 widgets[10] (Menus::Achievement) Show /
 //                          UpdateLocalization / Hide: no native owner (throws)
@@ -57,7 +60,7 @@
 //   showWeaponTutorial     MenuManager::setTutorialIds 0x2e3e8d first (MenuManager +0x48 / +0x4c have no
 //                          native field): throws
 //   introAnimation / introAnimationOver / updateIntroAnimation   +0x28 AnimObject over intro.bsprite
-//   updateRevive           +0x40 (0x33f680..0x33f69c): forwarded to the slot owner (RetailScriptManagerReviveSlot,
+//   updateRevive           +0x40 (0x33f680..0x33f69c): forwarded to the slot owner (RetailScriptManagerMissionFlow,
 //                          the K31 RetailWorldMissionManagerHost: Revive::update 0x338c41, a true result is
 //                          SafeDelete<Revive> 0x33e795)
 //
@@ -72,8 +75,10 @@
 // RetailMissionIntro (the +0x28 AnimObject); RetailSessionHost::WantedHost::scriptTutorialsArmed answers
 // the +0x4e constant. Both are consolidation targets for this host. The K31 RetailWorldMissionManagerHost
 // (world_host_mission_flow.h) implements the same RetailMissionManagerHost for RetailMissionManager::update
-// (playerFlags / playerUnknown424 / enterFailure / intro methods / updateRevive duplicate rows of this host);
-// production should run only RetailScriptManager::update with this host (OG-259 consolidation target).
+// (playerFlags / playerUnknown424 / intro methods duplicate rows of this host: its intro rows run this
+// host's IsAnimOver, retailScriptManagerAnimationOver; enterFailure / updateRevive are K31's and forwarded
+// here, OG-266); production should run only RetailScriptManager::update with this host (OG-259 consolidation
+// target).
 
 #include "retail_controls.h"
 #include "retail_hud.h"
@@ -109,6 +114,11 @@ struct RetailScriptManagerSprites {
 const char *retailScriptManagerHudSpritePath(std::int32_t windowWidth);
 // The setup sprite loads, in setup's order, through the resource files (CResFileManager).
 RetailScriptManagerSprites loadRetailScriptManagerSprites(FileSystemBase &files, std::int32_t windowWidth);
+// AnimObject::IsAnimOver 0x349445 of a ScriptManager setup AnimObject over its sprite, with the animation -1
+// record read described below (`object` names the AnimObject in the throw). The one implementation of the
+// K29 rows and of the K31 RetailWorldMissionManagerHost intro rows (OG-266).
+bool retailScriptManagerAnimationOver(const RetailAnimObject &animation, const RetailSprite &sprite,
+                                      const char *object);
 
 // The session words the ScriptManager::update callees read (K01 / K02). The Player rows are
 // PlayerTest::GetPlayer 0x300dc9 reads: implementations throw while GetPlayer is NULL (the original
@@ -147,14 +157,18 @@ class RetailWorldScriptManagerSessionBinding final : public RetailWorldScriptMan
     RetailSpawnSeatVehicles &seats; // K20: the Vehicle of the Player's seat
 };
 
-// ScriptManager +0x40 Revive: the slot's owner is K31 (RetailWorldMissionManagerHost, world_host_mission_flow.h),
-// which ports its writer respawnFromBustedOrDie 0x33e7ed and its SafeDelete<Revive> 0x33e795 with the ~Revive
-// 0x338be9 parts. ScriptManager::update 0x33f680..0x33f69c: `if (+0x40 && +0x40->update(elapsed))
-// SafeDelete(+0x40)`; true when the Revive was deleted.
-class RetailScriptManagerReviveSlot {
+// The ScriptManager::update 0x33f511 rows whose single owner is K31 (RetailWorldMissionManagerHost,
+// world_host_mission_flow.h):
+//   updateRevive  ScriptManager +0x40 Revive: K31 ports its writer respawnFromBustedOrDie 0x33e7ed and its
+//                 SafeDelete<Revive> 0x33e795 with the ~Revive 0x338be9 parts. 0x33f680..0x33f69c:
+//                 `if (+0x40 && +0x40->update(elapsed)) SafeDelete(+0x40)`; true when the Revive was deleted.
+//   enterFailure  the s_failure block 0x33f5ea..0x33f632, ending in StateMachine::pushState<GSFailure>
+//                 0x33e775 (OG-266: K31 runs it over the ported GSFailure state).
+class RetailScriptManagerMissionFlow {
   public:
-    virtual ~RetailScriptManagerReviveSlot() = default;
+    virtual ~RetailScriptManagerMissionFlow() = default;
     virtual bool updateRevive(std::int32_t elapsed) = 0;
+    virtual void enterFailure() = 0;
 };
 
 // The application, session and other-cluster owners (borrowed; each outlives the host).
@@ -167,7 +181,7 @@ struct RetailWorldScriptManagerOwners {
     RetailWorldHud &hud;                      // K11: CHudManager (Application +0x4c)
     const RetailSprite &hudSprite;            // CHudManager +0x20 (huds.bsprite / huds_2.bsprite)
     RetailMissionHost &missionHost;           // K30: Mission::update's callees and checkScreenPress
-    RetailScriptManagerReviveSlot &reviveSlot; // K31: the ScriptManager +0x40 Revive slot owner
+    RetailScriptManagerMissionFlow &missionFlow; // K31: the +0x40 Revive slot and s_failure block owner
 };
 
 class RetailWorldScriptManagerHost final : public RetailScriptManagerHost {

@@ -472,14 +472,14 @@ void tail() {
 }
 
 // ScriptManager +0x40 (moved from the K29 test, OG-259): this host owns the slot; the K29
-// RetailWorldScriptManagerHost::updateRevive reaches it through RetailScriptManagerReviveSlot.
+// RetailWorldScriptManagerHost::updateRevive reaches it through RetailScriptManagerMissionFlow.
 void reviveSlot() {
     World w;
     w.session.words.cash = 500;
     w.session.context = 1;
     RetailWorldReviveHost reviveHost(w.owners);
     RetailWorldMissionManagerHost host(w.owners, reviveHost);
-    RetailScriptManagerReviveSlot &slot = host;
+    RetailScriptManagerMissionFlow &slot = host;
     require(!slot.updateRevive(16) && w.log.empty() && !reviveHost.constructed(), "+0x40 empty: nothing");
     host.respawnFromBustedOrDie(false);
     w.log.clear();
@@ -493,6 +493,181 @@ void reviveSlot() {
     require(!slot.updateRevive(16), "the deleted Revive is not updated again");
 }
 
+// ---------------------------------------------------------------- OG-266: the pushState<GS*> hook
+// Recording GSFailure / GSBustedMenu hosts (the state bodies are OG-256's, tests/retail_gs_failure.cpp); here
+// only the ownership of the K31 push hook over the application StateMachine is checked.
+struct FailureHost final : RetailGSFailureHost {
+    Log &log;
+    bool throwAtClear = false;
+    explicit FailureHost(Log &log) : log(log) {}
+    void row(const char *name) { log.push_back(std::string("GSFailure ") + name); }
+    void clearTouchScreen() override {
+        row("clearTouchScreen");
+        if (throwAtClear)
+            throw std::logic_error("test: GSFailure::ctor throws");
+    }
+    void hideHud() override { row("hideHud"); }
+    void showHud() override { row("showHud"); }
+    void pauseScripts() override { row("pauseScripts"); }
+    void resumeScripts() override { row("resumeScripts"); }
+    void createAnimation() override { row("createAnimation"); }
+    void setAnimationSprite() override { row("setAnimationSprite"); }
+    void setAnimationPosition(float, float, float) override { row("setAnimationPosition"); }
+    void setAnimation(std::int32_t id, std::int32_t) override { log.push_back(fmt("GSFailure setAnimation %d", id)); }
+    bool animationOver() override { return row("animationOver"), true; }
+    void updateAnimation(std::int32_t) override { row("updateAnimation"); }
+    void drawAnimation() override { row("drawAnimation"); }
+    void deleteAnimation() override { row("deleteAnimation"); }
+    void setCameraTouchScreenInputs(bool) override { row("setCameraTouchScreenInputs"); }
+    void cameraFollowVehicle() override { row("cameraFollowVehicle"); }
+    void cameraFollowPlayer() override { row("cameraFollowPlayer"); }
+    std::int32_t missionState() override { return row("missionState"), 5; }
+    void missionIdle() override { row("missionIdle"); }
+    void missionFail() override { row("missionFail"); }
+    std::int32_t missionFailureCause() override { return row("missionFailureCause"), 0; }
+    std::int32_t failureCause() override { return row("failureCause"), 0; }
+    bool screenPressed() override { return row("screenPressed"), false; }
+    std::int32_t scriptState(std::int32_t) override { return row("scriptState"), 0; }
+    void startScript(std::int32_t) override { row("startScript"); }
+    void respawnFromBustedOrDie(bool) override { row("respawnFromBustedOrDie"); }
+    RetailFailureCutsceneStatics &cutscenes() override { throw std::logic_error("test: cutscenes"); }
+    void beginCutsceneSound() override { row("beginCutsceneSound"); }
+    void endCutsceneSound() override { row("endCutsceneSound"); }
+    void stopSound(std::int32_t, std::int32_t, std::int32_t) override { row("stopSound"); }
+    void playPriorityAudio(std::int32_t id, bool) override { log.push_back(fmt("GSFailure playPriorityAudio %d", id)); }
+    bool playerDead() override { return row("playerDead"), false; }
+    bool playerArrested() override { return row("playerArrested"), false; }
+    std::uint32_t playerFlags240() override { return row("playerFlags240"), 0; }
+    bool playerHasVehicle() override { return row("playerHasVehicle"), false; }
+    void respawnPlayer() override { row("respawnPlayer"); }
+    void stopPlayer() override { row("stopPlayer"); }
+    void minimapFollowPlayer() override { row("minimapFollowPlayer"); }
+    void unlockControls() override { row("unlockControls"); }
+    void recordNbArrests() override { row("recordNbArrests"); }
+    bool achievementCompleted(std::int32_t) override { return row("achievementCompleted"), false; }
+    RetailLevelObject *firstGameObject() override { return row("firstGameObject"), nullptr; }
+    RetailLevelObject *nextGameObject(RetailLevelObject &) override { return nullptr; }
+    std::uint32_t gameObjectFlags(RetailLevelObject &) override { return 0; }
+    void despawn(RetailLevelObject &) override { row("despawn"); }
+    std::array<std::int32_t, 2> screenDimensions() override { return {480, 320}; }
+    void bindVideoDriver() override { row("bindVideoDriver"); }
+    void drawRectangle(std::uint32_t, std::int32_t, std::int32_t) override { row("drawRectangle"); }
+    void setText(std::int32_t slot, std::int32_t id) override { log.push_back(fmt("GSFailure setText %d %d", slot, id)); }
+    void popApplicationState() override { row("popApplicationState"); }
+};
+
+struct BustedMenuHost final : RetailGSBustedMenuHost {
+    Log &log;
+    explicit BustedMenuHost(Log &log) : log(log) {}
+    void row(const char *name) { log.push_back(std::string("GSBustedMenu ") + name); }
+    void clearTouchScreen() override { row("clearTouchScreen"); }
+    void pauseScripts() override { row("pauseScripts"); }
+    void resumeScripts() override { row("resumeScripts"); }
+    void hideHud() override { row("hideHud"); }
+    void showHud() override { row("showHud"); }
+    std::int32_t menuDepth() override { return row("menuDepth"), 1; }
+    void hideMenuTexts() override { row("hideMenuTexts"); }
+    void showMenuTexts() override { row("showMenuTexts"); }
+    void setBribeDialog(std::int32_t, std::int32_t) override { row("setBribeDialog"); }
+    void pushMenu(const char *name, bool) override { log.push_back(std::string("GSBustedMenu pushMenu ") + name); }
+    bool bribeConfirmed() override { return row("bribeConfirmed"), false; }
+    std::int32_t keepWeaponsWhenBustedCost() override { return row("keepWeaponsWhenBustedCost"), 7; }
+    void lockAllWeapons() override { row("lockAllWeapons"); }
+    void playSound(std::int32_t) override { row("playSound"); }
+    void subPlayerCash(std::int32_t) override { row("subPlayerCash"); }
+    void clearPlayerContextArmor() override { row("clearPlayerContextArmor"); }
+    void popApplicationState() override { row("popApplicationState"); }
+};
+
+struct Probe final : StateBase {
+    int *pauses, *dtors;
+    bool throwPause = false;
+    Probe(int *p, int *d) : pauses(p), dtors(d) {}
+    void pause(const StateMachine *) override {
+        ++*pauses;
+        if (throwPause)
+            throw std::logic_error("test: the state below refuses the pause");
+    }
+    void dtor(const StateMachine *) override { ++*dtors; }
+};
+
+void stateHook() {
+    Log log;
+    FailureHost failureHost(log);
+    BustedMenuHost bustedHost(log);
+    StateMachine sm;
+    int pauses = 0, dtors = 0;
+    auto *probe = new Probe(&pauses, &dtors);
+    sm._pushState(probe);
+    {   // pushState<GSFailure> 0x33e775: the state below pauses, then GSFailure::ctor; the machine owns it.
+        RetailWorldMissionFlowStateMachine machine(sm, failureHost, bustedHost);
+        require(&machine.machine() == &sm, "the K31 pushes use the application StateMachine");
+        machine.pushFailure();
+        auto *failure = machine.failureState();
+        require(pauses == 1 && failure && failure->entered() && failure->timer() == 1000 && failure->hasAnimation(),
+                "pushFailure: GSFailure pushed above the paused state, entered, recorded");
+        require(log.front() == "GSFailure clearTouchScreen" && log.back() == "GSFailure playPriorityAudio 22",
+                "pushFailure ran GSFailure::ctor (the default branch: SetAnim 5, playPriorityAudio 22)");
+        requireThrows([&] { machine.pushFailure(); }, "pushState<GSFailure> 0x33e775 while this owner's GSFailure",
+                      "a second pushFailure");
+        log.clear();
+        sm.popState();
+        require(!machine.failureState() && dtors == 0 &&
+                    log == Log{"GSFailure setText 4 -1", "GSFailure setText 5 -1", "GSFailure setText 6 -1",
+                               "GSFailure deleteAnimation", "GSFailure showHud", "GSFailure resumeScripts",
+                               "GSFailure unlockControls", "GSFailure stopPlayer"},
+                "popState: GSFailure::dtor, ~GSFailure clears the record");
+        // pushState<GSBustedMenu> 0x338bc9.
+        log.clear();
+        machine.pushBustedMenu();
+        auto *busted = machine.bustedMenuState();
+        require(pauses == 2 && busted && busted->entered() && busted->cost() == 7 && busted->depth() == 1 &&
+                    log.back() == "GSBustedMenu pushMenu CopBribe",
+                "pushBustedMenu: GSBustedMenu pushed, entered, recorded");
+        requireThrows([&] { machine.pushBustedMenu(); }, "pushState<GSBustedMenu> 0x338bc9 while",
+                      "a second pushBustedMenu");
+        sm.popState();
+        require(!machine.bustedMenuState(), "popState: ~GSBustedMenu clears the record");
+        // A ctor exception: the state stays pushed, owned by the machine, and recorded.
+        failureHost.throwAtClear = true;
+        requireThrows([&] { machine.pushFailure(); }, "test: GSFailure::ctor throws", "a throwing GSFailure::ctor");
+        require(machine.failureState() && machine.failureState()->entered() && pauses == 3,
+                "a GSFailure whose ctor threw is pushed and recorded");
+        failureHost.throwAtClear = false;
+        sm.popState();
+        require(!machine.failureState(), "the thrown GSFailure is popped and its record cleared");
+        // A refused push (the state below's pause throws): the state is deleted, nothing recorded.
+        probe->throwPause = true;
+        requireThrows([&] { machine.pushFailure(); }, "refuses the pause", "a refused pushFailure");
+        requireThrows([&] { machine.pushBustedMenu(); }, "refuses the pause", "a refused pushBustedMenu");
+        require(!machine.failureState() && !machine.bustedMenuState(), "a refused push records nothing");
+        probe->throwPause = false;
+        // The record outlives the hook (the state's destructor callback holds it).
+        machine.pushFailure();
+    }
+    sm.popState(); // ~GSFailure after its hook object is gone
+    sm.popState();
+    require(dtors == 1, "only the probe state is left below the K31 states");
+
+    {   // ScriptManager::update's s_failure block through the production hook: its last statement pushes GSFailure.
+        World w;
+        StateMachine app;
+        RetailWorldMissionFlowStateMachine machine(app, failureHost, bustedHost);
+        RetailWorldMissionFlowOwners owners{w.session, w.menu, w.objects, machine, w.sprite, [] {
+                                                return std::array<std::int32_t, 2>{480, 320};
+                                            }};
+        RetailWorldReviveHost reviveHost(owners);
+        RetailWorldMissionManagerHost host(owners, reviveHost);
+        log.clear();
+        host.enterFailure();
+        require(machine.failureState() && machine.failureState()->entered() && w.objects.character.animation == -1 &&
+                    w.log.front() == "popAll 0" && log.front() == "GSFailure clearTouchScreen",
+                "enterFailure: the block, then pushState<GSFailure> runs GSFailure::ctor");
+        app.popState();
+        require(!machine.failureState(), "the pushed GSFailure pops");
+    }
+}
+
 // ---------------------------------------------------------------- the explicit-throw boundaries
 void boundaries() {
     // The production setup objects are the K29 host's (tests/world_host_script_manager.cpp checks the adapter
@@ -502,28 +677,6 @@ void boundaries() {
     requireThrows([&] { (void)setup.introAnimation(); }, "ScriptManager +0x28 (intro AnimObject)", "introAnimation");
     requireThrows([&] { (void)setup.introSprite(); }, "ScriptManager +0x1c (intro ASprite)", "introSprite");
     requireThrows([&] { (void)setup.characterAnimation(); }, "ScriptManager +0x38", "characterAnimation");
-    // StateMachine::getInstance is the application's StateMachine (OG-249); GSFailure() / GSBustedMenu() are
-    // unported, so each push throws at T() and the stack (one state here) is unchanged: no pause, no push.
-    StateMachine sm;
-    RetailApplicationStates appStates(sm);
-    RetailWorldMissionFlowStateMachine machine(appStates);
-    require(&machine.applicationStates().machine() == &sm, "the K31 pushes use the application StateMachine");
-    struct Probe final : StateBase {
-        int *pauses, *dtors;
-        Probe(int *p, int *d) : pauses(p), dtors(d) {}
-        void pause(const StateMachine *) override { ++*pauses; }
-        void dtor(const StateMachine *) override { ++*dtors; }
-    };
-    int pauses = 0, dtors = 0;
-    sm._pushState(new Probe(&pauses, &dtors));
-    requireThrows([&] { machine.pushFailure(); }, "pushState<GSFailure> 0x33e775: GSFailure::GSFailure 0x2e233d",
-                  "pushFailure");
-    requireThrows([&] { machine.pushBustedMenu(); },
-                  "pushState<GSBustedMenu> 0x338bc9: GSBustedMenu::GSBustedMenu 0x2e1031", "pushBustedMenu");
-    require(pauses == 0 && dtors == 0, "a refused K31 push paused or removed the top state");
-    sm.popState();
-    require(dtors == 1, "the probe state is the only one on the stack");
-
     {   // ScriptManager::setState(0) from another state: setState is not ported; nothing runs before it.
         World w;
         w.session.cinematic = 2;
@@ -532,15 +685,6 @@ void boundaries() {
         RetailWorldMissionManagerHost host(w.owners, reviveHost);
         requireThrows([&] { host.enterFailure(); }, "ScriptManager::setState(0) 0x33f1ed", "enterFailure in a cinematic");
         require(w.log.empty(), "enterFailure ran callees before the unported setState");
-    }
-    {   // The production state machine behind the failure block.
-        World w;
-        RetailWorldMissionFlowOwners owners{w.session, w.menu, w.objects, machine, w.sprite, [] {
-                                                return std::array<std::int32_t, 2>{480, 320};
-                                            }};
-        RetailWorldReviveHost reviveHost(owners);
-        RetailWorldMissionManagerHost host(owners, reviveHost);
-        requireThrows([&] { host.enterFailure(); }, "pushState<GSFailure> 0x33e775", "enterFailure without StateMachine");
     }
     {   // Revive host calls without the ScriptManager +0x40 Revive.
         World w;
@@ -565,6 +709,21 @@ void boundaries() {
         RetailWorldMissionManagerHost host(w.owners, reviveHost);
         requireThrows([&] { (void)host.introAnimationOver(); }, "IsAnimOver 0x349445", "introAnimationOver");
     }
+    {   // OG-266: the intro IsAnimOver is the K29 one: animation -1 reads the record before the animation table
+        // (the parts table's parts[n - 2] y; a count <= 0 is not over, a sprite without the table throws).
+        World w;
+        RetailWorldReviveHost reviveHost(w.owners);
+        RetailWorldMissionManagerHost host(w.owners, reviveHost);
+        w.objects.intro.animation = -1;
+        requireThrows([&] { (void)host.introAnimationOver(); }, "on animation -1 reads before the parts table",
+                      "introAnimationOver of animation -1 without the parts table");
+        w.sprite.parts.resize(2);
+        w.sprite.parts[0].y = 0;
+        require(!host.introAnimationOver(), "introAnimationOver of animation -1 with a frame count of 0");
+        w.sprite.parts[0].y = 3;
+        requireThrows([&] { (void)host.introAnimationOver(); }, "reads animation frames the -1 record selects",
+                      "introAnimationOver of animation -1 with frames");
+    }
     {   // A Revive constructor that throws leaves no Revive and no parts behind.
         World w;
         w.session.throwPlayer = true;
@@ -587,6 +746,7 @@ int main() {
         failure("failBusted", 0, 2, true);
         tail();
         reviveSlot();
+        stateHook();
         boundaries();
         std::cout << "world_host_mission_flow: " << checkedSections << " oracle sections match\n";
         return 0;

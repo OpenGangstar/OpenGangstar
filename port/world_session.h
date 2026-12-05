@@ -120,6 +120,8 @@
 #include "retail_batch_grid.h"
 #include "retail_collada_animator.h"
 #include "retail_contacts.h"
+#include "retail_gs_busted_menu.h"
+#include "retail_gs_failure.h"
 #include "retail_height.h"
 #include "retail_menu.h"
 #include "retail_minimap.h"
@@ -139,6 +141,7 @@
 #include "world_host_hud.h"
 #include "world_host_kinds.h"
 #include "world_host_mission.h"
+#include "world_host_mission_flow.h"
 #include "world_host_player.h"
 #include "world_host_rocket.h"
 #include "world_host_player_frame.h"
@@ -414,7 +417,9 @@ class RetailWorldSession {
     // MiniMap +0x44 (followedObject). RetailMiniMap takes it as an update() argument, so the
     // session holds it for the minimap's owner.
     const RetailLevelObject *minimapFollowed() const { return followed; }
-    // OG-215 (K44): MiniMap::setFollowedObject's store by CControlManager::exitCar 0x32d532 / enterCar 0x32d3f4.
+    // The one MiniMap +0x44 store (MiniMap::setFollowedObject) for every writer outside the session's own
+    // GS3DStuff hosts: GSFailure::update's minimapFollowPlayer (OG-266) and CControlManager::exitCar
+    // 0x32d532 / enterCar 0x32d3f4 (OG-215, K44: it uses this setter and adds none).
     void setMinimapFollowed(const RetailLevelObject *object) { followed = object; }
     // OG-190: Lock::s_lock, the world's one K03 RetailLockInstance (built by the constructor over the
     // session's owners). Every Lock consumer shares it: the Player's RetailWorldPlayerTargets, and the
@@ -488,6 +493,25 @@ class RetailWorldSession {
     // K24 (OG-202): the camera callees' world part, bound into host().playerCameraHost().
     RetailWorldCamera &camera() { return *cameraPart; }
 
+    // ---- OG-266: GSFailure / GSBustedMenu (OG-256) on the application StateMachine
+    // StateMachine::getInstance()->pushState<GSFailure> 0x33e775 / <GSBustedMenu> 0x338bc9 over this
+    // session's two state hosts (the K31 RetailWorldMissionFlowStateMachine; the ScriptManager s_failure
+    // block and Revive::update push through it). It records the live state of each kind; the destructor pops
+    // the application StateMachine until neither is left (they sit above GS3DStuff).
+    RetailWorldMissionFlowStateMachine &missionFlowStates() { return *missionFlowStatesPart; }
+    RetailGSFailure *failureState() const { return missionFlowStatesPart->failureState(); }
+    RetailGSBustedMenu *bustedMenuState() const { return missionFlowStatesPart->bustedMenuState(); }
+    // The application ScriptManager rows of the two hosts (ScriptManager::pause / resume / getFailureCause,
+    // respawnFromBustedOrDie, getCinematicsHudSprite): the ScriptManager (RetailScriptManager with the K29
+    // and K31 hosts) is the application's, not composed by the session (OG-259 follow-up), so the
+    // application binds it (nullptr unbinds; a row reached unbound throws, naming the callee). The binding
+    // must outlive every GSFailure / GSBustedMenu of this session.
+    void bindScriptManager(RetailWorldScriptManagerInstance *instance) { scriptManagerInstance = instance; }
+    // GSFailure's +4 AnimObject (null while none) and its +0x28 sprite; GSFailure::draw2d's driver draws
+    // since the last take.
+    const RetailAnimObject *failureAnimation() const;
+    std::vector<RetailGSFailureDraw> takeFailureDraws();
+
   private:
     struct Frontier;
     struct Loading;
@@ -496,7 +520,10 @@ class RetailWorldSession {
     struct GameStateHost;
     struct ShopMenus;
     struct DoorVehiclePart;
+    struct FailureStateHost;
+    struct BustedMenuStateHost;
     void bindManagerOwners();
+    RetailWorldScriptManagerInstance &scriptManager(const char *callee);
 
     RetailWorldSessionOwners o;
     // OG-249: pushState<GS*Menu> on the application StateMachine; the K27 host's Shop menus forward here.
@@ -627,6 +654,13 @@ class RetailWorldSession {
     RetailGSLoading *gsLoading = nullptr;
     RetailGS3DStuff *gs3dStuff = nullptr;
     bool switchedToGame = false;
+    // OG-266: GSFailure / GSBustedMenu callees over the owners above and the K31 push hook over them (it
+    // records the live states; the destructor pops them before the other states).
+    std::unique_ptr<RetailWorldMissionFlowSessionBinding> missionFlowSessionPart;
+    std::unique_ptr<FailureStateHost> failureStateHost;
+    std::unique_ptr<BustedMenuStateHost> bustedMenuStateHost;
+    std::unique_ptr<RetailWorldMissionFlowStateMachine> missionFlowStatesPart;
+    RetailWorldScriptManagerInstance *scriptManagerInstance = nullptr; // the application's (bindScriptManager)
     // ---- K22 RetailSpawnPointHost (OG-201): outlives the spawn system that borrows it
     std::unique_ptr<RetailWorldSpawnHost> spawnHostObject;
     // ---- owners over the manager (after step 2): released before the loader's manager

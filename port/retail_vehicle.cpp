@@ -5,6 +5,7 @@
 #include "retail_actor_scene.h"
 #include "retail_collada_animator.h"
 #include "retail_deformation.h"
+#include "retail_player.h"
 #include "retail_height.h"
 #include "retail_scene.h"
 #include "retail_steering.h"
@@ -1518,7 +1519,7 @@ bool RetailVehicle::isLowVehicle() const {
     if (!enterAnimText)
         throw std::logic_error("Vehicle::isLowVehicle 0x308ef1 strcmp reads enterAnim (+284), which Vehicle(int) "
                                "leaves unwritten before Vehicle::Load 0x310078 stores it.");
-    return *enterAnimText == "car_enter_car_low";
+    return retailVehicleEnterAnimIsLow(*enterAnimText); // the one strcmp owner (retail_player.h, OG-269)
 }
 
 std::int32_t RetailVehicle::getSeatedAnimation() const { return isLowVehicle() ? 25 : 24; }

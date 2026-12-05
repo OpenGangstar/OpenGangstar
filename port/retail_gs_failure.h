@@ -22,6 +22,7 @@
 // tests/retail_gs_failure_original.inc (unicorn over the original ELF).
 
 #include "StateMachine.h"
+#include "retail_hud.h"
 
 #include <array>
 #include <cstdint>
@@ -29,6 +30,19 @@
 
 class RetailLevelObject;
 struct RetailFailureCutsceneStatics; // world_host_script_game.h: GSFailure::s_bCutscene* 0x4b6dbc..0x4b6dbe
+
+// One driver draw of GSFailure::draw2d 0x2e1e15, in issue order, for the renderer that presents the 2D
+// overlay (the original draws immediately through IVideoDriver / ASprite; RetailMissionOverlayDraw's pattern).
+struct RetailGSFailureDraw {
+    enum class Op : std::uint8_t {
+        rectangle, // IVideoDriver vt+0xc8 draw2DRectangle(SColor(color), rect(0, 0, width, height), NULL)
+        animation, // the +4 AnimObject::Draw 0x34950d: `commands` (ASprite::PaintAFrame of its +0x28 sprite)
+    };
+    Op op = Op::rectangle;
+    std::uint32_t color = 0;
+    std::int32_t width = 0, height = 0;
+    RetailHudDrawList commands;
+};
 
 // The callees of GSFailure's state methods. Each names its original call; no defaults.
 class RetailGSFailureHost {
@@ -153,4 +167,7 @@ class RetailGSFailure final : public StateBase {
 
 // StateMachine::pushState<GSFailure> 0x33e775: operator new(0xc), GSFailure() 0x2e233d, _pushState 0x2d65dd
 // (the state below pauses, then GSFailure::ctor). Returns the pushed state (owned by the machine).
-RetailGSFailure &retailPushGSFailure(StateMachine &, RetailGSFailureHost &, std::function<void()> released = {});
+// `created` (may be empty) sees the new state before _pushState, so an owner can record a state whose ctor
+// throws (pushed and owned by the machine); a refused push deletes it (`released` runs).
+RetailGSFailure &retailPushGSFailure(StateMachine &, RetailGSFailureHost &, std::function<void()> released = {},
+                                     const std::function<void(RetailGSFailure &)> &created = {});

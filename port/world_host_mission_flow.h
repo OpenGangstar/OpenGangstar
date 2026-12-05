@@ -46,36 +46,42 @@
 //                          Mission::idle 0x3365a5 (the session's Mission over its K30 host),
 //                          Explosion::s_cameraShakeTimer = 0, MenuManager::setText(2, -1, NULL),
 //                          MenuManager::hideDialogArrow 0x2e41a9, ScriptManager +0x38 AnimObject::SetAnim(-1),
-//                          StateMachine::getInstance 0x2d44c5 ->pushState<GSFailure> 0x33e775, in that order
+//                          StateMachine::getInstance 0x2d44c5 ->pushState<GSFailure> 0x33e775, in that order.
+//                          The single owner of the block (OG-266): the K29 RetailWorldScriptManagerHost
+//                          forwards its enterFailure here (RetailScriptManagerMissionFlow)
 //   rewindRunningScripts   ScriptManager::rewindRunningScripts 0x33ec05 (RetailScriptVm; no script table
 //                          is ScriptManager +8 == 0, the empty loop)
 //   introAnimation / introAnimationOver / updateIntroAnimation
 //                          ScriptManager +0x28 AnimObject over its +0x1c ASprite (ScriptManager::setup
-//                          0x33ea89; RetailWorldScriptManagerObjects)
+//                          0x33ea89; RetailWorldScriptManagerObjects); IsAnimOver is the K29 one
+//                          (retailScriptManagerAnimationOver, with its animation -1 record read: OG-266)
 //   updateRevive           ScriptManager +0x40: Revive::update 0x338c41, SafeDelete<Revive> 0x33e795 when
 //                          it returns true. respawnFromBustedOrDie (0x33e7ed) is the slot's constructor.
 //                          This host is the single owner of the +0x40 slot (OG-259); the K29
-//                          RetailWorldScriptManagerHost::updateRevive forwards here (RetailScriptManagerReviveSlot).
+//                          RetailWorldScriptManagerHost::updateRevive forwards here (RetailScriptManagerMissionFlow).
 //
 // The ScriptManager::setup 0x33ea89 objects (+0x1c / +0x20 / +0x24 sprites, +0x28..+0x38 AnimObjects, +0x48
 // skip VirtualButton) are owned by the K29 RetailWorldScriptManagerHost (world_host_script_manager.h, OG-259);
 // the production RetailWorldScriptManagerObjects is RetailWorldScriptManagerSetupObjects, an adapter over it.
 //
 // RetailWorldMissionManagerHost implements RetailMissionManagerHost (retail_mission_production.h,
-// RetailMissionManager::update, the vulkan city partial port of ScriptManager::update). Its playerFlags /
-// playerUnknown424 / enterFailure / intro methods / updateRevive duplicate rows of the K29
-// RetailWorldScriptManagerHost: a consolidation target (production should run only RetailScriptManager::update
-// with K29; this host then keeps the +0x40 slot, respawnFromBustedOrDie and the s_failure block body).
+// RetailMissionManager::update, the vulkan city partial port of ScriptManager::update) and the K29 host's
+// RetailScriptManagerMissionFlow. OG-266: enterFailure and updateRevive have one body (here; K29 forwards), the
+// intro rows read the K29 objects with the K29 IsAnimOver (retailScriptManagerAnimationOver); playerFlags /
+// playerUnknown424 remain one-word Player reads in both. Production should run only RetailScriptManager::update
+// with K29 (OG-259 consolidation target).
+//
+// OG-266: StateMachine::pushState<GSFailure> 0x33e775 / <GSBustedMenu> 0x338bc9 push the ported OG-256 states
+// (RetailWorldMissionFlowStateMachine below).
 //
 // Precise blockers (they throw, naming the unported original):
-//   * StateMachine::pushState<GSFailure> 0x33e775 and <GSBustedMenu> 0x338bc9 over the application state
-//     machine (OG-249): the GSFailure() 0x2e233d / GSBustedMenu() 0x2e1031 states are unported
-//     (RetailWorldMissionFlowStateMachine throws at T(); the stack is unchanged).
 //   * ScriptManager::setState 0x33f1ed to a different state (enterFailure while +0x10 != 0).
 //
 // vulkan.cpp CityRewardHost / CityReviveHost / CityMissionHost implement the same interfaces over the
 // city playback; they are consolidation targets (MISSIONS.md "OG-218").
 
+#include "retail_gs_busted_menu.h"
+#include "retail_gs_failure.h"
 #include "retail_hud.h"
 #include "retail_mission.h"
 #include "retail_mission_lifecycle.h"
@@ -86,10 +92,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
 
-class RetailApplicationStates;
 class RetailMenuManager;
 class RetailWorldSession;
 struct RetailPlayerWeaponState;
@@ -172,6 +178,11 @@ class RetailWorldMissionFlowSessionBinding final : public RetailWorldMissionFlow
     std::function<RetailWorldSession &()> session;
 };
 
+// PlayerTest::subCash 0x30189d: `if (+0x1a0 && amount >= 0) return;` +0x1a4 -= amount (wrapping);
+// AchievementManager::recordCashSpent(amount) 0x345b0d. The one body of Revive::update's and
+// GSBustedMenu::update's subCash (RetailWorldReviveHost::subCash, the session's GSBustedMenu host; OG-266).
+void retailWorldPlayerSubCash(RetailWorldMissionFlowSession &session, std::int32_t amount);
+
 // MenuManager::getInstance 0x2e4895: the four MenuManager calls of the K31 callees.
 class RetailWorldMissionFlowMenu {
   public:
@@ -239,19 +250,52 @@ class RetailWorldMissionFlowStates {
 };
 
 // The production RetailWorldMissionFlowStates: StateMachine::getInstance 0x2d44c5 is the application's
-// StateMachine (OG-249, retail_state_machine.h; the session lends it as RetailWorldSession::applicationStates).
-// pushState<GSFailure> 0x33e775 / <GSBustedMenu> 0x338bc9 are operator new(0xc), T(), _pushState 0x2d65dd:
-// both states are unported, so each push throws std::logic_error at T(), naming the push and the
-// constructor; nothing is allocated or pushed and the machine's stack is unchanged.
+// StateMachine (OG-249, retail_state_machine.h; RetailWorldSessionOwners::stateMachine). pushState<GSFailure>
+// 0x33e775 / <GSBustedMenu> 0x338bc9 (operator new(0xc), T(), _pushState 0x2d65dd) are OG-256's
+// retailPushGSFailure / retailPushGSBustedMenu over the states' hosts (the session's, OG-266).
+//
+// Ownership: the machine owns a pushed state. This object only records the live one of each kind (set when
+// the state is created, before _pushState; cleared by the state's destructor), so its owner can pop the
+// machine down below it (Application::Quit 0x2d4cd0). A push refused before the state's ctor ran (the pause
+// of the state below threw) deletes the state, which clears the record; an exception of the state's ctor
+// leaves it pushed, owned by the machine and recorded (entered()). The records outlive this object (the
+// destructor callbacks hold them), but the hosts do not: the owner pops both states before destroying the
+// hosts. A push while this object's state of the same kind is live throws (the host holds one state's
+// objects, e.g. GSFailure's AnimObject).
 class RetailWorldMissionFlowStateMachine final : public RetailWorldMissionFlowStates {
   public:
-    explicit RetailWorldMissionFlowStateMachine(RetailApplicationStates &states) : app(states) {}
-    RetailApplicationStates &applicationStates() { return app; }
-    [[noreturn]] void pushFailure() override;    // GSFailure::GSFailure 0x2e233d
-    [[noreturn]] void pushBustedMenu() override; // GSBustedMenu::GSBustedMenu 0x2e1031
+    RetailWorldMissionFlowStateMachine(StateMachine &machine, RetailGSFailureHost &failureHost,
+                                       RetailGSBustedMenuHost &bustedMenuHost);
+    void pushFailure() override;    // pushState<GSFailure> 0x33e775
+    void pushBustedMenu() override; // pushState<GSBustedMenu> 0x338bc9
+
+    StateMachine &machine() { return sm; }
+    RetailGSFailure *failureState() const { return live->failure; }          // the live GSFailure (or NULL)
+    RetailGSBustedMenu *bustedMenuState() const { return live->bustedMenu; } // the live GSBustedMenu (or NULL)
 
   private:
-    RetailApplicationStates &app;
+    struct Live {
+        RetailGSFailure *failure = nullptr;
+        RetailGSBustedMenu *bustedMenu = nullptr;
+    };
+    StateMachine &sm;
+    RetailGSFailureHost &failureHost;
+    RetailGSBustedMenuHost &bustedMenuHost;
+    std::shared_ptr<Live> live = std::make_shared<Live>();
+};
+
+// The application ScriptManager (ScriptManager::getInstance 0x33d361) rows of GSFailure / GSBustedMenu that are
+// not session words: its pause / resume and s_failure, its +0x40 Revive slot writer and its setup +0x20 sprite.
+class RetailWorldScriptManagerInstance {
+  public:
+    virtual ~RetailWorldScriptManagerInstance() = default;
+    virtual void pause() = 0;                     // ScriptManager::pause 0x33d105
+    virtual void resume() = 0;                    // ScriptManager::resume 0x33cffd
+    virtual std::int32_t failureCause() = 0;      // ScriptManager::getFailureCause 0x33d091 (s_failure)
+    virtual void respawnFromBustedOrDie(bool busted) = 0; // ScriptManager::respawnFromBustedOrDie 0x33e7ed
+    // ScriptManager::getCinematicsHudSprite 0x33d0a5 (`ldr r0, [r0, #0x20]`): the setup 0x33ea89 +0x20
+    // ASprite (cinematics_hud.bsprite / cinematics_hud_2.bsprite).
+    virtual const RetailSprite &cinematicsHudSprite() = 0;
 };
 
 struct RetailWorldMissionFlowOwners {
@@ -345,9 +389,10 @@ class RetailWorldReviveHost final : public RetailReviveHost {
 };
 
 // ---------------------------------------------------------------- ScriptManager::update callees
-// Also the ScriptManager +0x40 slot owner the K29 host's updateRevive reaches (RetailScriptManagerReviveSlot;
-// the one updateRevive below overrides both bases).
-class RetailWorldMissionManagerHost final : public RetailMissionManagerHost, public RetailScriptManagerReviveSlot {
+// Also the owner of the ScriptManager +0x40 slot and of the s_failure block the K29 host's updateRevive /
+// enterFailure reach (RetailScriptManagerMissionFlow; the one updateRevive / enterFailure below override both
+// bases).
+class RetailWorldMissionManagerHost final : public RetailMissionManagerHost, public RetailScriptManagerMissionFlow {
   public:
     RetailWorldMissionManagerHost(RetailWorldMissionFlowOwners owners, RetailWorldReviveHost &reviveHost);
 
@@ -370,4 +415,24 @@ class RetailWorldMissionManagerHost final : public RetailMissionManagerHost, pub
     RetailWorldMissionFlowOwners o;
     RetailWorldReviveHost &reviveHost;
     std::optional<RetailRevive> reviveSlot;
+};
+
+// The production RetailWorldScriptManagerInstance: RetailScriptManager (ScriptManager::pause / resume and
+// s_failure; its pause reaches the K29 host's hideAchievement), the K31 RetailWorldMissionManagerHost (+0x40)
+// and the K29 RetailWorldScriptManagerHost's setup sprites. Each outlives the binding.
+class RetailWorldScriptManagerInstanceBinding final : public RetailWorldScriptManagerInstance {
+  public:
+    RetailWorldScriptManagerInstanceBinding(RetailScriptManager &manager, RetailWorldScriptManagerHost &k29,
+                                            RetailWorldMissionManagerHost &k31)
+        : manager(manager), k29(k29), k31(k31) {}
+    void pause() override;                     // RetailScriptManager::pause(K29)
+    void resume() override;                    // RetailScriptManager::resume
+    std::int32_t failureCause() override;      // RetailScriptManager::failure
+    void respawnFromBustedOrDie(bool busted) override; // K31
+    const RetailSprite &cinematicsHudSprite() override; // K29 sprites().cinematicsHud
+
+  private:
+    RetailScriptManager &manager;
+    RetailWorldScriptManagerHost &k29;
+    RetailWorldMissionManagerHost &k31;
 };

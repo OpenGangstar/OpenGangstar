@@ -170,9 +170,12 @@ void RetailGSFailure::draw2d(const StateMachine *) {
     host.setText(6, timerMs < 0 && (static_cast<std::uint32_t>(timerMs) & 0x200u) ? pressPrompt : -1);
 }
 
-RetailGSFailure &retailPushGSFailure(StateMachine &machine, RetailGSFailureHost &host, std::function<void()> released) {
+RetailGSFailure &retailPushGSFailure(StateMachine &machine, RetailGSFailureHost &host, std::function<void()> released,
+                                     const std::function<void(RetailGSFailure &)> &created) {
     auto *state = new RetailGSFailure(host, std::move(released));
     try {
+        if (created)
+            created(*state);
         machine._pushState(state);
     } catch (...) {
         if (!state->entered())

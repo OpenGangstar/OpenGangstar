@@ -130,6 +130,16 @@ RetailMissionTextState &RetailWorldMissionFlowSessionBinding::messageText() { re
 
 float &RetailWorldMissionFlowSessionBinding::cameraShakeTimer() { return session().explosionGlobals().cameraShakeTimer; }
 
+// PlayerTest::subCash 0x30189d: `if (+0x1a0 && amount >= 0) return;` +0x1a4 -= amount (wrapping);
+// AchievementManager::recordCashSpent(amount).
+void retailWorldPlayerSubCash(RetailWorldMissionFlowSession &session, std::int32_t amount) {
+    auto &words = session.playerWeaponWords("PlayerTest::subCash 0x30189d");
+    if (words.richAsCroesus && amount >= 0)
+        return;
+    words.cash = static_cast<std::int32_t>(static_cast<std::uint32_t>(words.cash) - static_cast<std::uint32_t>(amount));
+    session.recordCashSpent(amount);
+}
+
 // ---------------------------------------------------------------- the application bindings
 void RetailWorldMissionFlowMenuBinding::popAll(bool silent) { menu.popAll(silent); }
 void RetailWorldMissionFlowMenuBinding::setText(std::int32_t slot, std::int32_t id) { (void)menu.setText(slot, id, nullptr); }
@@ -165,16 +175,33 @@ RetailAnimObject &RetailWorldScriptManagerSetupObjects::characterAnimation() {
     return k29("+0x38 (cinematicCharacterAnimation)").characterAnimation();
 }
 
-// StateMachine::getInstance 0x2d44c5 ->pushState<T>: operator new(0xc), T(), _pushState 0x2d65dd. T() has
-// no native owner, so the push stops there (before the allocation and the push).
+// StateMachine::getInstance 0x2d44c5 ->pushState<T>: operator new(0xc), T(), _pushState 0x2d65dd
+// (retailPushGSFailure / retailPushGSBustedMenu). The record is set when the state is created, before
+// _pushState, so a ctor exception (the state pushed and owned by the machine) leaves it recorded; the
+// state's destructor clears it (a refused push deletes the state).
+RetailWorldMissionFlowStateMachine::RetailWorldMissionFlowStateMachine(StateMachine &machine,
+                                                                       RetailGSFailureHost &failureHost,
+                                                                       RetailGSBustedMenuHost &bustedMenuHost)
+    : sm(machine), failureHost(failureHost), bustedMenuHost(bustedMenuHost) {}
+
 void RetailWorldMissionFlowStateMachine::pushFailure() {
-    throw std::logic_error("StateMachine::pushState<GSFailure> 0x33e775: GSFailure::GSFailure 0x2e233d is unported "
-                           "(the GSFailure state: ctor 0x2e1fd5, update 0x2e20dd, dtor 0x2e1f65).");
+    if (live->failure)
+        throw std::logic_error("StateMachine::pushState<GSFailure> 0x33e775 while this owner's GSFailure is on the "
+                               "application StateMachine (its host holds one GSFailure's AnimObject).");
+    const auto record = live;
+    (void)retailPushGSFailure(
+        sm, failureHost, [record] { record->failure = nullptr; },
+        [record](RetailGSFailure &state) { record->failure = &state; });
 }
 
 void RetailWorldMissionFlowStateMachine::pushBustedMenu() {
-    throw std::logic_error("StateMachine::pushState<GSBustedMenu> 0x338bc9: GSBustedMenu::GSBustedMenu 0x2e1031 is "
-                           "unported (the GSBustedMenu state: ctor 0x2e0fb5, update 0x2e11a5, dtor 0x2e0f91).");
+    if (live->bustedMenu)
+        throw std::logic_error("StateMachine::pushState<GSBustedMenu> 0x338bc9 while this owner's GSBustedMenu is on "
+                               "the application StateMachine.");
+    const auto record = live;
+    (void)retailPushGSBustedMenu(
+        sm, bustedMenuHost, [record] { record->bustedMenu = nullptr; },
+        [record](RetailGSBustedMenu &state) { record->bustedMenu = &state; });
 }
 
 // ---------------------------------------------------------------- RetailWorldRewardHost
@@ -247,15 +274,7 @@ void RetailWorldReviveHost::placeCash() {
     cash.setPosition(8, 152);
 }
 
-// PlayerTest::subCash 0x30189d: `if (+0x1a0 && amount >= 0) return;` +0x1a4 -= amount (wrapping);
-// AchievementManager::recordCashSpent(amount).
-void RetailWorldReviveHost::subCash(std::int32_t amount) {
-    auto &words = o.session.playerWeaponWords("PlayerTest::subCash 0x30189d");
-    if (words.richAsCroesus && amount >= 0)
-        return;
-    words.cash = static_cast<std::int32_t>(static_cast<std::uint32_t>(words.cash) - static_cast<std::uint32_t>(amount));
-    o.session.recordCashSpent(amount);
-}
+void RetailWorldReviveHost::subCash(std::int32_t amount) { retailWorldPlayerSubCash(o.session, amount); }
 
 void RetailWorldReviveHost::setPlayerCash(std::int32_t amount) {
     retailPlayerSetCash(o.session.playerWeaponWords("PlayerTest::setCash 0x300ded"), amount);
@@ -349,12 +368,13 @@ void RetailWorldMissionManagerHost::rewindRunningScripts() { o.session.rewindRun
 
 std::int32_t RetailWorldMissionManagerHost::introAnimation() { return o.scriptObjects.introAnimation().animation; }
 
-// AnimObject::IsAnimOver 0x349445 reads ASprite::GetAnimDuration of its +0x28 without a NULL test.
+// AnimObject::IsAnimOver 0x349445 reads ASprite::GetAnimDuration of its +0x28 without a NULL test. The K29
+// IsAnimOver (its animation -1 record read included; OG-266: one implementation for both hosts).
 bool RetailWorldMissionManagerHost::introAnimationOver() {
     const auto *sprite = o.scriptObjects.introSprite();
     if (!sprite)
         throw std::logic_error("AnimObject::IsAnimOver 0x349445 of ScriptManager +0x28 without its +0x1c ASprite.");
-    return o.scriptObjects.introAnimation().isAnimOver(*sprite);
+    return retailScriptManagerAnimationOver(o.scriptObjects.introAnimation(), *sprite, "ScriptManager +0x28 intro");
 }
 
 // AnimObject vt+0 Update 0x349639 = UpdateFrame 0x3495b1: nothing without a sprite.
@@ -386,3 +406,12 @@ void RetailWorldMissionManagerHost::respawnFromBustedOrDie(bool busted) {
         throw;
     }
 }
+
+// ---------------------------------------------------------------- RetailWorldScriptManagerInstanceBinding
+// ScriptManager::pause 0x33d105 (with the achievement widget's hide when its timer runs) and resume
+// 0x33cffd: RetailScriptManager over the K29 host.
+void RetailWorldScriptManagerInstanceBinding::pause() { manager.pause(k29); }
+void RetailWorldScriptManagerInstanceBinding::resume() { manager.resume(); }
+std::int32_t RetailWorldScriptManagerInstanceBinding::failureCause() { return manager.failure(); }
+void RetailWorldScriptManagerInstanceBinding::respawnFromBustedOrDie(bool busted) { k31.respawnFromBustedOrDie(busted); }
+const RetailSprite &RetailWorldScriptManagerInstanceBinding::cinematicsHudSprite() { return k29.sprites().cinematicsHud; }

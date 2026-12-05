@@ -170,11 +170,10 @@ class RetailWorldScriptObjects {
     void removeAllPlacedItems();
     std::uint32_t lrand48();
 
-    // The RetailLevelObject a RetailScriptObject names (NULL throws: the original NULL dereference).
-    static RetailLevelObject &object(RetailScriptObject value, const char *callee);
     // Item::s_placedItems (filled by placeItem, emptied by removeAllPlacedItems): the owners'
     // RetailLevelObjectKindsGlobals::placedItems.
     RetailPlacedItems &placedItems();
+
 
   private:
     RetailGameObjectManagerLists &lists(const char *callee);

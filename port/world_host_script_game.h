@@ -161,6 +161,10 @@ class RetailWorldScriptGame final : public RetailScriptGameWorld {
 
     // The RetailScriptObject of a LevelObject (its address).
     static RetailScriptObject handle(const RetailLevelObject *object);
+    // Its inverse: the RetailLevelObject a RetailScriptObject names. NULL throws std::logic_error naming
+    // `callee` (the original NULL dereference). The one handle helper of the K33..K38 RetailScriptHost parts
+    // (OG-260: it replaces their per-part copies).
+    static RetailLevelObject &levelObject(RetailScriptObject value, const char *callee);
     // The seven statics (shared by setFlag and LoadAndApply's blocks 6, 7, 9..11, 18, 19).
     bool flag(RetailSaveFlag flag);
 

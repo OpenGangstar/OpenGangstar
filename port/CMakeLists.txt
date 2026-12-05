@@ -2132,6 +2132,21 @@ if(BUILD_TESTING)
                  --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-270 (HOST_INVENTORY.md K33): the production RetailScriptHost facade (world_host_script_facade.h) over the
+# K33..K38 parts: every row routed to its one part (table-driven over recording parts, then the real parts), the
+# 33 rows no part owns are strict throws naming their originals.
+target_sources(opengangstar_session PRIVATE world_host_script_facade.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_facade.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_facade_test tests/world_host_script_facade.cpp)
+    target_link_libraries(world_host_script_facade_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_script_facade_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_script_facade COMMAND world_host_script_facade_test)
+endif()
 # OG-226 (HOST_INVENTORY.md K39): the world part of the production RetailSideMissionHost
 # (world_host_side_mission.h; K40 adds world_host_side_mission_ui.cpp), with the ported
 # GameObjectManager::spawnNPC(int, int, vector3d, u16, u16) 0x316385, against original execution
@@ -2166,5 +2181,23 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_npc_combat_binding_assets COMMAND world_host_npc_combat_binding_test
                  --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+# OG-227 (HOST_INVENTORY.md K40): RetailWorldSideMissionHost, the production RetailSideMissionHost
+# (world_host_side_mission_ui.h): the K39 world part plus the ScriptManager / HUD / menu / StateMachine /
+# AchievementManager / lrand48 callees and the GSSideMissionMenu state, against original execution
+# (tests/world_host_side_mission_ui_original.inc, port/build/reviews/OG-227/og227_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_side_mission_ui.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_side_mission_ui.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_side_mission_ui_test tests/world_host_side_mission_ui.cpp)
+    target_link_libraries(world_host_side_mission_ui_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_side_mission_ui_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_side_mission_ui_assets COMMAND world_host_side_mission_ui_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()

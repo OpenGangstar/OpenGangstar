@@ -27,14 +27,18 @@
 #include "world_host_spawn.h"
 #include "world_session_strict_hosts.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -211,6 +215,16 @@ struct CharacterHost final : StrictCharacterHost {
     RetailCharacter *player() override { return nullptr; }
     bool inCinematic() override { return false; }
 };
+// The Vehicles' host: ScriptManager::areBlockingCommandsSkipped 0x33d03d (Vehicle::immobilize / mobilize's
+// first read) answers `skipped`; every other row stays strict.
+struct VehicleHost final : StrictVehicleHost {
+    bool skipped = true;
+    int asked = 0;
+    bool blockingCommandsSkipped() override {
+        ++asked;
+        return skipped;
+    }
+};
 struct Mission final : StrictMissionHost {
     Log &log;
     explicit Mission(Log &l) : log(l) {}
@@ -297,7 +311,6 @@ struct Bindings final : RetailSpawnAiBindings {
     }
     RetailAiVehicle &vehicle(RetailLevelObject &) override { throw std::logic_error("not reached"); }
 };
-
 // The Player (PlayerTest(b2World*) 0x303701) of the playerVehicle rows.
 struct TestPhysics final : RetailCharacterPhysics {
     using RetailCharacterPhysics::RetailCharacterPhysics;
@@ -456,8 +469,14 @@ struct Rig {
     CityMesh mesh;
     CityNavigation navigation;
     std::unique_ptr<RetailHeightTerrain> terrain;
+    // GetRandomDestination's navigation: the one triangle in each of the eight material buffers LoadArrays
+    // binds (RetailRandomPosition requires all eight), over the shared `random` stream.
+    CityMesh destinationMesh;
+    CityNavigation destinationNavigation;
+    std::unique_ptr<RetailHeightTerrain> destinationTerrain;
+    std::unique_ptr<RetailRandomPosition> destinations;
     b2World *world = new b2World(worldBounds(), b2Vec2(0.0f, 0.0f), true); // outlives the leaked objects
-    StrictVehicleHost vehicleHost;
+    VehicleHost vehicleHost;
     PlayerHost playerHost;
     RetailPlayerGlobals playerGlobals;
     RetailFactions factions;
@@ -497,8 +516,9 @@ struct Rig {
     Host host{RetailWorldSideMissionWorldOwners{[this]() { return manager; },
                                                 [this]() { return withLists ? &gom : nullptr; },
                                                 [this]() -> RetailLevelObjectTables & { return tables; },
-                                                [this]() { return playerObject; }, random, seats, npcVehicles, physics,
-                                                bindings, characters, npcHost, mission},
+                                                [this]() { return playerObject; }, random,
+                                                [this]() -> RetailRandomPosition & { return *destinations; }, seats,
+                                                npcVehicles, physics, bindings, characters, npcHost, mission},
               log};
 
     Rig() {
@@ -520,6 +540,22 @@ struct Rig {
         navigation.cliffVertexKeys.resize(6);
         navigation.materialBuffers.fill(0);
         terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation);
+        // Two triangles in each buffer: offset 0 centre (100/3, 100/3, 10), offset 3 centre (3100/3, 100/3, 10).
+        destinationMesh.positions = {{0, 0, 10}, {100, 0, 10}, {0, 100, 10}, {1000, 0, 10}, {1100, 0, 10}, {1000, 100, 10}};
+        destinationMesh.buffers.resize(8);
+        destinationNavigation.buffers.resize(8);
+        for (std::size_t b = 0; b < 8; ++b) {
+            destinationMesh.buffers[b].indices = {0, 1, 2, 3, 4, 5};
+            auto &data = destinationNavigation.buffers[b];
+            for (std::size_t i = 0; i < 8; ++i)
+                data.neighbors[i].assign(2, std::uint16_t(i < 6 ? UINT16_MAX : 0));
+            data.roadFlags.resize(2);
+            data.overlaps.resize(2);
+            destinationNavigation.materialBuffers[b] = static_cast<std::uint32_t>(b);
+        }
+        destinationNavigation.cliffVertexKeys.resize(destinationMesh.positions.size() * 2);
+        destinationTerrain = std::make_unique<RetailHeightTerrain>(destinationMesh, destinationNavigation);
+        destinations = std::make_unique<RetailRandomPosition>(*destinationTerrain, random);
         playerHost.rig = this;
     }
     ~Rig() {
@@ -870,16 +906,50 @@ void rows() {
     auto &taxi = rig.vehicle(0);
     require(!rig.host.immobilized(h(taxi)), "Vehicle +1006");
     rig.host.stopVehicle(h(taxi)); // Vehicle::Stop 0x309ead: a disabled Vehicle returns at once
-    require(mentions(rejection([&] { rig.host.immobilize(h(taxi)); }), "Vehicle::immobilize 0x30a231"),
-            "Vehicle::immobilize throws naming the original");
-    require(mentions(rejection([&] { rig.host.mobilize(h(taxi)); }), "Vehicle::mobilize 0x30a3e5"),
-            "Vehicle::mobilize throws naming the original");
+    // Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5: RetailVehicle::immobilize / mobilize (OG-252). With
+    // blocking commands skipped only Stop runs (+1006 unchanged); otherwise the three bodies are dereferenced,
+    // NULL on this unloaded Vehicle (the original's NULL dereference throws, naming each original).
+    rig.vehicleHost.skipped = true;
+    rig.vehicleHost.asked = 0;
+    rig.host.immobilize(h(taxi));
+    require(rig.vehicleHost.asked == 1 && !rig.host.immobilized(h(taxi)),
+            "Vehicle::immobilize: areBlockingCommandsSkipped, then Stop only");
+    rig.host.mobilize(h(taxi));
+    require(rig.vehicleHost.asked == 2 && !rig.host.immobilized(h(taxi)),
+            "Vehicle::mobilize: areBlockingCommandsSkipped, then Stop only");
+    rig.vehicleHost.skipped = false;
+    require(mentions(rejection([&] { rig.host.immobilize(h(taxi)); }), "Vehicle::immobilize 0x30a231 dereferences"),
+            "Vehicle::immobilize reaches RetailVehicle::immobilize's body reads");
+    require(mentions(rejection([&] { rig.host.mobilize(h(taxi)); }), "Vehicle::mobilize 0x30a3e5 dereferences"),
+            "Vehicle::mobilize reaches RetailVehicle::mobilize's body reads");
+    require(rig.vehicleHost.asked == 4, "both read areBlockingCommandsSkipped");
+    rig.vehicleHost.skipped = true;
+    require(mentions(rejection([&] { rig.host.immobilize(h(a)); }), "not a native Vehicle"),
+            "Vehicle::immobilize on a non-Vehicle throws");
     require(mentions(rejection([&] { rig.host.stopVehicle(h(a)); }), "not a native Vehicle"),
             "Vehicle::Stop on a non-Vehicle throws");
-    std::uint16_t surface = 0;
-    require(mentions(rejection([&] { rig.host.randomDestination(1, surface, {0, 0, 0}, 1, 2); }),
-                     "PhysicAttributes::GetRandomDestination 0x31aa5d"),
-            "GetRandomDestination throws naming the original");
+    // PhysicAttributes::GetRandomDestination 0x31aa5d: RetailRandomPosition::randomDestination over the
+    // two-triangle-per-material terrain and the shared stream (one lrand48 roll), against the same query on a
+    // second stream with the same seed. Origin (0, 0, 0): [0, 1200] holds the first centre (offset 0);
+    // [500, 2000] only the second (offset 3); both answers change if minimum and maximum were exchanged.
+    for (const auto &[minimum, maximum, offset] :
+         {std::tuple{0.f, 1200.f, std::uint16_t(0)}, std::tuple{500.f, 2000.f, std::uint16_t(3)}}) {
+        RetailRandom48 expectedStream;
+        expectedStream.srand48(0x2271);
+        rig.random.srand48(0x2271);
+        RetailRandomPosition expectedQuery(*rig.destinationTerrain, expectedStream);
+        std::uint16_t expectedSurface = 77, surface = 77;
+        const RetailSideMissionVector expected =
+            expectedQuery.randomDestination(0, expectedSurface, {0, 0, 0}, minimum, maximum);
+        const RetailSideMissionVector destination = rig.host.randomDestination(0, surface, {0, 0, 0}, minimum, maximum);
+        require(destination == expected && surface == expectedSurface && surface == offset,
+                "GetRandomDestination: RetailRandomPosition::randomDestination's triangle and centre");
+        const float x = offset ? 3100.f / 3.f : 100.f / 3.f;
+        require(std::abs(destination[0] - x) < 1e-3f && std::abs(destination[1] - 100.f / 3.f) < 1e-3f &&
+                    destination[2] == 10.f,
+                "GetRandomDestination returns the chosen triangle's centre");
+        require(rig.random.state() == expectedStream.state(), "GetRandomDestination consumes one shared lrand48 roll");
+    }
     // The passenger NPC.
     auto &npc = rig.npc(0);
     rig.log.clear();

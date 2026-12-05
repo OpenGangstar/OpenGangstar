@@ -28,9 +28,8 @@
 //   position           vt+0x30 GetPosition (LevelObject::GetPosition 0x31684d, NPC 0x2fd70d): getPosition
 //   metatype           LevelObject::GetMetatype 0x316a51: RetailLevelObject::metatype
 //   immobilized        Vehicle +1006: RetailVehicle::state().immobilized
-//   immobilize         Vehicle::immobilize 0x30a231: RetailVehicle keeps it private (OG-252 public seam):
-//                      throws naming the original
-//   mobilize           Vehicle::mobilize 0x30a3e5: no RetailVehicle body yet (OG-252): throws
+//   immobilize         Vehicle::immobilize 0x30a231: RetailVehicle::immobilize (OG-252)
+//   mobilize           Vehicle::mobilize 0x30a3e5: RetailVehicle::mobilize (OG-252)
 //   stopVehicle        Vehicle vt+0x70 = Vehicle::Stop 0x309ead: RetailVehicle::stop
 //   addCash            PlayerTest::addCash 0x301389: the K30 RetailWorldMissionHost::addCash (the same
 //                      original; CHudManager +0xb4 Reward and PlayerTest +0x1a0 / +0x1a4)
@@ -39,8 +38,9 @@
 //   objectType         LevelObject::s_type[LevelObject +0x24]: RetailLevelObjectTables::category
 //   createGameObject   GameObjectManager::CreateGameObjectFromMetatype 0x315969:
 //                      RetailGameObjectManager::createGameObjectFromMetatype
-//   randomDestination  PhysicAttributes::GetRandomDestination 0x31aa5d: RetailRandomPosition's body is
-//                      private (no public seam): throws naming the original
+//   randomDestination  PhysicAttributes::GetRandomDestination 0x31aa5d (static): the public
+//                      RetailRandomPosition::randomDestination (OG-253) of the world's navigation query
+//                      (the owners' randomDestinations, over the same lrand48 stream as `random`)
 //   setPosition        vt+0x40 SetPosition (Checkpoint 0x2f7539): RetailLevelObject::setPosition
 //   enable / disable   vt+0x74 / vt+0x78 (Checkpoint::enable 0x2f7569, LevelObject::disable 0x316e81):
 //                      RetailLevelObject::enable / disable
@@ -84,6 +84,7 @@ class RetailMissionHost;
 class RetailNpc;
 class RetailNpcHost;
 class RetailPlayerObject;
+class RetailRandomPosition;
 class RetailRandomPositionSource;
 class RetailSpawnAiBindings;
 class RetailSpawnPhysicCallees;
@@ -121,6 +122,9 @@ struct RetailWorldSideMissionWorldOwners {
     std::function<RetailLevelObjectTables &()> tables; // LevelObject::s_type
     std::function<RetailPlayerObject *()> player;      // PlayerTest::GetPlayer 0x300dc9 (NULL before step 9)
     RetailRandomPositionSource &random;                // lrand48: spawnNPC 0x316215's draws
+    // PhysicAttributes::GetRandomDestination 0x31aa5d: the world's RetailRandomPosition (production:
+    // RetailWorldAi::randomPosition, which throws before GS3DStuff::load step 6 built the terrain).
+    std::function<RetailRandomPosition &()> randomDestinations;
     RetailSpawnSeatVehicles &seats;                    // K20: the Vehicle behind the Player's seat
     RetailWorldAiSeats &npcVehicles;                   // K20: a Vehicle as NPC::goToVehicle's RetailNpcVehicle
     RetailSpawnPhysicCallees &physics;                 // K09: PhysicAttributes::Init / GetHeight

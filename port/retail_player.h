@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 // PlayerTest car interaction (src/game/ai/PlayerTest.cpp, every function `matched`): the +372
 // car state machine and the functions that move it. The evidence and the state table are in
@@ -49,6 +50,11 @@ struct RetailPlayerVehicleFields {
     bool immobilized = false;
 };
 
+// Vehicle::isLowVehicle 0x308ef1's test: strcmp("car_enter_car_low", getEnterAnim()) == 0 over the
+// enterAnim word (+284) that Vehicle::Load 0x310078 copies from the Structs::Car text +108. OG-269: the
+// one owner of the comparison for the field copies (retailVehicleIsLow) and the Car record
+// (city_assets' opening clip choice); RetailVehicle::isLowVehicle (OG-252) is the native body.
+bool retailVehicleEnterAnimIsLow(std::string_view enterAnim);
 // Vehicle::isLowVehicle 0x308ef1 (enterAnim == "car_enter_car_low") and the per-type animation
 // accessors 0x308f1d..0x309013.
 bool retailVehicleIsLow(const RetailPlayerVehicleFields& vehicle);
