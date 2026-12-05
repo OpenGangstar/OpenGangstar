@@ -6968,7 +6968,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K45"
     },
     {
@@ -7625,7 +7625,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-235",
