@@ -530,7 +530,8 @@ void retail(const std::filesystem::path &root, const std::filesystem::path &dump
             const std::filesystem::path &tracePath) {
     ResourceFileSystem files(root);
     const auto city = loadCityAssets(files);
-    const auto opening = loadCityOpening(files, city);
+    CityAnimationLibraries libraries(files);
+    const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
     World world(city.metatypes, opening.navigation);
     auto &system = world.system;
     std::size_t prisonStart = 0;

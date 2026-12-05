@@ -10643,13 +10643,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         requireWindowsCheckpointHandoff(*checkpoint);
                     }
                     const auto city = loadCityAssets(*assets);
-                    const auto opening = loadCityOpening(*assets, city, language);
+                    // OG-389: the load's one animation-library owner (CResFileManager stand-in), shared by the
+                    // opening, the SpawnPoint actors / cars and Vehicle::loadExplosion's CColladaDatabase.
+                    RetailColladaAnimatorDatabase animators(*assets);
+                    const auto opening = loadCityOpening(*assets, city, language, animators);
                     const auto size = info.imageExtent;
                     auto geometry = prepareCityView(city, opening);
                     auto render = std::make_unique<CityRender>(vk);
                     render->random48 = &gameRandom48; // OG-332
                     render->camera.random = &gameRandom48; // OG-345: CameraManager::update's shake
-                    render->animatorDatabase.emplace(*assets); // OG-294: Vehicle::loadExplosion's CColladaDatabase
+                    render->animatorDatabase.emplace(std::move(animators)); // OG-294: Vehicle::loadExplosion's CColladaDatabase
                     // OG-306: GS3DStuff::load step 11's LevelObject::loadHighlights 0x316a85 ("./Highlights.array"):
                     // findOrCreatePool(name, 6, CGameFactory) per highlight scene, then s_highlightsIcons.
                     render->levelObjectHighlights =
@@ -10827,7 +10830,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         render->spawnScheduler.emplace(city, opening.navigation, // OG-345: SpawnPoint's Randomizer
                             [] { return static_cast<uint32_t>(retailApplicationRandomizer().rand()); });
                         render->spawnMeshes = appendCitySpawnMeshes(geometry, city,
-                            render->spawnScheduler->spawnPool(), *assets);
+                            render->spawnScheduler->spawnPool(), *assets, *render->animatorDatabase);
                         render->spawnPoses.resize(render->spawnMeshes.size());
                         // OG-332: each SpawnPoint car metatype as the player's car (CityRender::spawnCars).
                         std::map<uint8_t, const CityActor*> spawnActors;
@@ -10838,7 +10841,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto player = std::find_if(actors.begin(), actors.end(),
                                                          [](const CityActor& actor) { return actor.name == "Player"; });
                         if (player == actors.end()) throw std::runtime_error("Missing the player for the SpawnPoint cars.");
-                        auto cars = loadCitySpawnCars(*assets, city, spawnActors, player->model);
+                        auto cars = loadCitySpawnCars(*assets, city, spawnActors, player->model, *render->animatorDatabase);
                         for (auto& [id, car] : cars) {
                             if (std::any_of(actors.begin(), actors.end(),
                                             [&](const CityActor& actor) { return actor.name == car.actor.name; }))

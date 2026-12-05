@@ -202,7 +202,8 @@ void testRetail(const char* root)
     require(getOutScripts == std::set<size_t>{5, 53, 59, 62, 64}, "retail ActorGetOut(Player) scripts changed");
 
     const auto city = loadCityAssets(files);
-    const auto opening = loadCityOpening(files, city);
+    CityAnimationLibraries libraries(files);
+    const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
     require(opening.payphone && opening.payphone->postFight.nextCheckpoint, "retail route missing");
     const auto& route = *opening.payphone->postFight.nextCheckpoint;
     const auto entranceOf = [&](const std::string& name) -> const CityMissionCinematic::ScriptEntrance& {

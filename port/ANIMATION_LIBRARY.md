@@ -75,6 +75,27 @@ copy. Clip readers therefore apply the library reader's checks (a non-NULL event
 track, an animated CImageFileList image and an unported track class stop); none of
 the 96 retail clip libraries has one.
 
+OG-389: one decoded owner per load / session. Character::bindAnimation 0x2f23fd
+names the library once, `./anim_ingame.bdae` (.rodata 0x41bcb0, passed to
+`CColladaDatabase::constructAnimator` 0x298069 at 0x2f241c), and
+`CResFileManager::load` 0x2aec78 keeps each loaded resource once by name.
+`CityAnimationLibraries` (city_assets.h) is that name-keyed owner; its
+`library(name)` is NULL for a missing file, `require(name)` stops with the loader's
+"Missing city asset" error, and the decode runs on the first request.
+`RetailColladaAnimatorDatabase` is a `CityAnimationLibraries`, so the DefaultFactory
+animators, the Character globals (`RetailActorAnimationGlobals(CityAnimationLibraries&)`)
+and the clip readers share one library instance. The session builds its database
+before the globals, which require the library at session construction as before.
+The renderer load passes one database to `loadCityOpening`, `appendCitySpawnMeshes`
+(`loadCitySpawnActors`) and `loadCitySpawnCars`, then keeps it as Vehicle::loadExplosion's
+database. The opening's checkpoint and highlight clips are cut from the same owner's
+library of their scene, once per scene name rather than once per checkpoint. The
+per-consumer decodes (three in the opening / spawn loaders, the globals' own, the
+separate catalogue loader and `readClip(const CityScene&)`) are removed.
+`readCityParticleClip` still decodes the caller's post-processed particle scene once
+per call (it has no resource-name owner). Car door libraries (`loadCityDoorClips`)
+are still decoded per vehicle record.
+
 OG-386 time mapping. The original has two: with a timeline the time is
 CTimelineController+4 (0x2af364, no modulo); detached it is the unsigned time %
 period (`__aeabi_uidivmod` 0x2af422). `RetailColladaAnimator::applyAnimationValues`

@@ -1171,8 +1171,10 @@ RetailVirtualTimer &RetailWorldSession::virtualTimer() {
 // ---------------------------------------------------------------- the session
 RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) : o(owners) {
     scenePools = std::make_unique<RetailScenePoolManager>(actorGraph, deviceTimer);
-    // Character's anim_ingame catalogue and full library (WORLD_LOAD.md "Ownership" 2).
-    animationGlobals = std::make_unique<RetailActorAnimationGlobals>(o.files);
+    // OG-389: the session's CResFileManager stand-in first; every animation-library consumer asks it.
+    animators = std::make_unique<RetailColladaAnimatorDatabase>(o.files);
+    // Character's anim_ingame catalogue and full library (WORLD_LOAD.md "Ownership" 2): the database's decode.
+    animationGlobals = std::make_unique<RetailActorAnimationGlobals>(*animators);
     character.animation = animationGlobals.get(); // s_timelineController stays NULL until step 9
     character.materialTypes = npc.materialTypes = playerStatics.materialTypes = &materialTypeTable;
     // OG-274 (K23): Character +196 / PlayerTest +372 over the NPC's K20 view and the Player.
@@ -1224,7 +1226,6 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                 return;
             contactHostPart->setCurrentJumpShape(owner, surface);
         });
-    animators = std::make_unique<RetailColladaAnimatorDatabase>(o.files);
     vehicleBindings = std::make_unique<RetailVehicleSceneBindings>(*animators);
     cGameFactory = std::make_unique<RetailColladaSceneFactory>(o.files, *animators,
                                                                RetailColladaSceneFactory::Kind::gameFactory);

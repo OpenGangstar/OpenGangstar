@@ -122,7 +122,8 @@ void retail(const std::filesystem::path& directory)
 {
     ResourceFileSystem files(directory);
     const auto city = loadCityAssets(files);
-    auto opening = loadCityOpening(files, city);
+    CityAnimationLibraries libraries(files);
+    auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
     RetailHeightSceneBinding binding(std::move(opening.heightMap));
     const auto& global = binding.globalHeightmap();
     RetailHeightTerrain terrain(global, opening.navigation);

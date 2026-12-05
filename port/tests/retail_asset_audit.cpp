@@ -201,7 +201,8 @@ bool auditReferences(const std::map<std::string, SceneIndex>& catalog,
 
 bool auditHighlights(FileSystemBase& assets, const CityAssets& city, const std::set<std::string>& textures)
 {
-    const auto highlights = loadCityHighlights(assets);
+    CityAnimationLibraries libraries(assets);
+    const auto highlights = loadCityHighlights(assets, libraries);
     if (highlights.empty()) throw std::runtime_error("Empty retail highlight table.");
     size_t surfaces = 0;
     bool ok = true;
@@ -451,7 +452,8 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
               << " with default radio stations, " << invalidVehicles << " invalid station indices, "
               << missingVehicleModels << " unresolved model or door animation references)\n";
     if (const std::unique_ptr<IFileStream> scripts(assets.openResource("ScriptChapterStartup.array")); scripts) {
-        const auto opening = loadCityOpening(assets, city);
+        CityAnimationLibraries libraries(assets);
+        const auto opening = loadCityOpening(assets, city, RetailLanguage::english, libraries);
         if (opening.vehicleActor) {
             const auto& vehicle = opening.actors.at(*opening.vehicleActor);
             std::cout << "Opening vehicle " << vehicle.name;

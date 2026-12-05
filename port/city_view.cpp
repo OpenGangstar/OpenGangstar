@@ -1190,9 +1190,10 @@ bool cityTransparentSurfaceBefore(const CitySurface& first, const CitySurface& s
 }
 
 std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityAssets& city,
-                                                const CitySpawnPool& pool, FileSystemBase& assets)
+                                                const CitySpawnPool& pool, FileSystemBase& assets,
+                                                CityAnimationLibraries& libraries)
 {
-    auto definitions = loadCitySpawnActors(assets, city);
+    auto definitions = loadCitySpawnActors(assets, city, libraries);
     std::map<uint8_t, std::shared_ptr<const CityActor>> actors;
     std::vector<CitySpawnMesh> meshes;
     meshes.reserve(pool.capacity());

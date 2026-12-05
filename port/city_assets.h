@@ -1146,7 +1146,10 @@ struct CityOpening {
     float runSpeed = 0;   // Interactive full-stick locomotion, centimeters per second.
 };
 
-std::vector<CityHighlight> loadCityHighlights(FileSystemBase& assets);
+class CityAnimationLibraries;
+// OG-389: each highlight's AUTO_SceneAnims_Range clip is cut from the load's one decoded library of its
+// scene (CityAnimationLibraries), not from a second decode of the scene.
+std::vector<CityHighlight> loadCityHighlights(FileSystemBase& assets, CityAnimationLibraries& libraries);
 CityAssets loadCityAssets(FileSystemBase& assets);
 struct CityMissionStart {
     uint32_t script, command, mission;
@@ -1250,8 +1253,11 @@ struct CityMissionDefinition {
 };
 std::vector<CityMissionDefinition> loadCityMissions(FileSystemBase& assets);
 std::vector<CityVehicleDefinition> loadCityVehicleMetatypes(FileSystemBase& assets);
-CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city,
-                            RetailLanguage language = RetailLanguage::english);
+// OG-389: the opening's actor / player / checkpoint / highlight clips are cut from `libraries`, the
+// load's one decoded owner per resource (anim_ingame.bdae: retailActorAnimationResource), which the
+// caller shares with the load's other consumers (loadCitySpawnActors, loadCitySpawnCars).
+CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, RetailLanguage language,
+                            CityAnimationLibraries& libraries);
 void validateBresContainer(FileSystemBase& assets, const std::string& path);
 CityScene loadCityScene(FileSystemBase& assets, const std::string& path);
 // PhysicAttributes::LoadArrays 0x319ed5 over "nav_mesh_arrays.bin" (the loader the opening's
@@ -1289,7 +1295,9 @@ CityBresTexture loadCityBresTexture(FileSystemBase& assets, std::string_view bre
 // Lets renderer texture loads use the owning BRES directory.
 std::vector<std::string> cityImageOwners(const std::string& imageName);
 std::vector<CitySkin> loadCityActorSkins(const CityScene& model);
-std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city);
+// OG-389: the ambient pedestrians' clips are cut from libraries.require(retailActorAnimationResource).
+std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,
+                                                 CityAnimationLibraries& libraries);
 // OG-332: a SpawnPoint car metatype as the player's car. Vehicle::Load 0x30ff41 over its Structs::Car record
 // (metatypes.gmap, readCityVehicleDefinition): the same vehicle fields an opening placement's car gets
 // (health, gear profile, camera, drive, suspension, door libraries +132 / +172), and the player's
@@ -1302,7 +1310,7 @@ struct CitySpawnCar {
 };
 std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const CityAssets& city,
                                                   const std::map<uint8_t, const CityActor*>& spawnActors,
-                                                  const CityScene& playerModel);
+                                                  const CityScene& playerModel, CityAnimationLibraries& libraries);
 CityAnimationClip readCityParticleClip(const CityScene& scene);
 // Exact source-order/index catalogue. Names retain source case and duplicates;
 // legacy script-name lookup remains separate and case-insensitive.
@@ -1322,6 +1330,33 @@ std::vector<CityAnimationClip> cityAnimationCatalog(const CityAnimationLibrary& 
 // data has none.
 CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene);
 CityAnimationLibrary loadCityAnimationLibrary(FileSystemBase& assets, const std::string& path);
+
+// Character::bindAnimation 0x2f23fd's resource literal (.rodata 0x41bcb0), the only name the original
+// gives the global actor animation library: CColladaDatabase::constructAnimator 0x298069 at 0x2f241c.
+inline constexpr char retailActorAnimationResource[] = "./anim_ingame.bdae";
+
+// OG-389: the decoded animation libraries of one load / session, keyed by resource name, as
+// CResFileManager::load 0x2aec78 keeps each loaded resource once (CColladaDatabase::constructAnimator
+// 0x298069 reaches it). Every consumer of a library (the Character globals, the opening / spawn clip
+// readers, the DefaultFactory animators of RetailColladaAnimatorDatabase, which is this owner) asks the
+// one instance, so a library is decoded once and every consumer sees the same immutable object. The
+// decode runs on the first request, so a strict reader error surfaces where that consumer first needs
+// the library.
+class CityAnimationLibraries {
+  public:
+    explicit CityAnimationLibraries(FileSystemBase& files) : files(files) {}
+    // NULL for a missing file (CResFileManager::load 0x2aec78 returns NULL); otherwise the one decoded,
+    // immutable library of that name.
+    std::shared_ptr<const CityAnimationLibrary> library(const std::string& name);
+    // A library the caller cannot run without: a missing file throws as loadBres does.
+    const std::shared_ptr<const CityAnimationLibrary>& require(const std::string& name);
+
+  protected:
+    FileSystemBase& files;
+
+  private:
+    std::map<std::string, std::shared_ptr<const CityAnimationLibrary>> loaded;
+};
 std::vector<CityAnimationClip> loadCityDoorClips(FileSystemBase& assets, const std::string& path);
 void bindCityAnimationTracks(std::vector<CityAnimationClip>& clips, const CityScene& model);
 const CityScene& cityGeometryLibrary(const CityAssets& city, const CityScene& scene,

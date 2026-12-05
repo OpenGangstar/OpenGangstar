@@ -1334,8 +1334,9 @@ stubbed and nothing throws for the retail data.
 * **0x298069.** `CResFileManager::load(name, false, NULL)`. A missing file gives NULL, and so does
   the function. `RetailColladaAnimatorDatabase` stands for the process-wide CResFileManager cache:
   it is one application-scoped owner that decodes each name once. `library(name)` hands the same
-  immutable library to other users, for example `RetailActorAnimationGlobals(catalog,
-  database.library("./anim_ingame.bdae"))`. `RetailActorLoadedResource` is the per-model geometry
+  immutable library to other users; OG-389: the name-keyed owner is its `CityAnimationLibraries`
+  base, and the session's `RetailActorAnimationGlobals(*animators)` requires `./anim_ingame.bdae`
+  from it. `RetailActorLoadedResource` is the per-model geometry
   load, not a name-keyed cache, so it does not hold the libraries. `RetailVehicleSceneBindings`
   borrows the database.
 

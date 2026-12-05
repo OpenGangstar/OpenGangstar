@@ -1910,7 +1910,8 @@ void poseRetailDoor(const std::filesystem::path& root)
     require(!city.spawnGroups.empty(), "Retail spawn group table was empty.");
     CitySpawnPool retailPool(city.spawnGroups);
     CityDrawData ambientGeometry;
-    const auto ambientMeshes = appendCitySpawnMeshes(ambientGeometry, city, retailPool, assets);
+    CityAnimationLibraries libraries(assets); // OG-389: the load's one owner, as the renderer's load passes it
+    const auto ambientMeshes = appendCitySpawnMeshes(ambientGeometry, city, retailPool, assets, libraries);
     require(ambientMeshes.size() == retailPool.capacity() && ambientGeometry.skins.empty(),
             "Ambient meshes did not retain their own skin ranges.");
     size_t animatedSlots = 0;
@@ -1940,7 +1941,7 @@ void poseRetailDoor(const std::filesystem::path& root)
             spawnActors.emplace(retailPool.metatype(slot), ambientMeshes[slot].actor.get());
         for (const auto& [id, actor] : spawnActors) carMetatypes += city.spawnMetatypes.at(id).objectType == 3;
         const auto playerModel = loadCityScene(assets, "./char_pthug.bdae");
-        const auto cars = loadCitySpawnCars(assets, city, spawnActors, playerModel);
+        const auto cars = loadCitySpawnCars(assets, city, spawnActors, playerModel, libraries);
         require(carMetatypes > 0 && cars.size() == carMetatypes, "Not every SpawnPoint car metatype has a player car binding.");
         for (const auto& [id, car] : cars) {
             const auto record = readCityVehicleDefinition(city.metatypes.records.at(id));
@@ -1980,7 +1981,7 @@ void poseRetailDoor(const std::filesystem::path& root)
                     "Retail spawn group modulo selection changed.");
         }
     }
-    const auto opening = loadCityOpening(assets, city);
+    const auto opening = loadCityOpening(assets, city, RetailLanguage::english, libraries);
     require(opening.walk.name == "move_walk" && opening.run.name == "move_run" &&
                 opening.walk.source && opening.walk.source->index == 202 &&
                 opening.run.source && opening.run.source->index == 188 &&

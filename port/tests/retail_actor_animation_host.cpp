@@ -270,7 +270,10 @@ void snapshot(const char* name, const RetailActorAnimationBinding& binding,
 
 void actualAssets(FileSystemBase& files)
 {
-    RetailActorAnimationGlobals globals(files);
+    CityAnimationLibraries libraries(files);
+    RetailActorAnimationGlobals globals(libraries);
+    require(globals.library() == libraries.require(retailActorAnimationResource),
+            "OG-389: the globals hold the owner's one decoded anim_ingame.bdae, not a copy of their own");
     RetailActorGraph graph;
     std::weak_ptr<RetailTimeline> shared;
     std::vector<std::shared_ptr<RetailActorScene>> actors;

@@ -402,7 +402,8 @@ void retail(const std::filesystem::path& root, bool emit) {
         dumpNode(binding->root(), "root");
     }
     const auto city = loadCityAssets(files);
-    const auto opening = loadCityOpening(files, city);
+    CityAnimationLibraries libraries(files);
+    const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
     RetailHeightTerrain terrain(global, opening.navigation);
     b2World world(bounds(), b2Vec2(0, 0), true);
     std::vector<RetailHeightPoint> queries{{0, 0, 0},

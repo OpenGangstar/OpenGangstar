@@ -162,16 +162,15 @@ class RetailColladaAnimator : public RetailActorSceneAnimator,
 // call and restored; it has no native counterpart.
 //
 // Cache scope: CResFileManager is process-wide. The native owner is one
-// application-scoped instance of this class (as RetailActorAnimationGlobals is
-// for Character); `library(name)` hands the same decoded library to other users,
-// e.g. RetailActorAnimationGlobals(catalog, database.library("./anim_ingame.bdae")).
+// session-scoped instance of this class; its CityAnimationLibraries base
+// (OG-389) is the one decoded library per resource name, and `library(name)` /
+// `require(name)` hand that same immutable library to every other user, e.g.
+// RetailActorAnimationGlobals(database) over require("./anim_ingame.bdae").
 // RetailActorLoadedResource is the per-model geometry load, not a name-keyed
 // resource cache, so it does not hold animation libraries.
-class RetailColladaAnimatorDatabase {
+class RetailColladaAnimatorDatabase : public CityAnimationLibraries {
   public:
     explicit RetailColladaAnimatorDatabase(FileSystemBase &);
-    // NULL for a missing file; otherwise the cached immutable library.
-    std::shared_ptr<const CityAnimationLibrary> library(const std::string &name);
     // NULL for a missing file, or when the root has no SAnimation, no frame-list
     // image and no events track (constructAnimator() const 0x297c9e..0x297d7a).
     std::shared_ptr<RetailColladaAnimator> constructAnimator(const std::string &name);
@@ -186,10 +185,6 @@ class RetailColladaAnimatorDatabase {
     // share this DefaultFactory animator construction and this database's one library per name.
     // Returns the attached animator (NULL when the resource has none).
     std::shared_ptr<RetailColladaAnimator> attachSceneAnimator(RetailActorScene &, const std::string &name);
-
-  private:
-    FileSystemBase &files;
-    std::map<std::string, std::shared_ptr<const CityAnimationLibrary>> loaded;
 };
 
 // ISceneNodeAnimator vt+0x44 of an animator from constructAnimator, as

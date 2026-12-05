@@ -704,7 +704,8 @@ struct CitySpawnMesh {
     std::vector<CityNodePlacement> nodes;
 };
 std::vector<CitySpawnMesh> appendCitySpawnMeshes(CityDrawData& draw, const CityAssets& city,
-                                                const CitySpawnPool& pool, FileSystemBase& assets);
+                                                const CitySpawnPool& pool, FileSystemBase& assets,
+                                                CityAnimationLibraries& libraries); // OG-389: the load's owner
 void poseCitySpawnMesh(const CitySpawnMesh& mesh, const std::array<float, 3>& position,
                        const std::array<float, 3>& rotation, double elapsedMs, CityVertex* target, bool walking = false);
 bool citySurfaceVisible(const CitySurface& surface, const CityOpening& opening, const CityPlayback& playback,

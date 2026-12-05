@@ -295,21 +295,9 @@ std::uint32_t RetailColladaAnimator::colorBaseWord(const CityColorAnimationTrack
         track, static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(library->image->data())));
 }
 
-RetailColladaAnimatorDatabase::RetailColladaAnimatorDatabase(FileSystemBase &resources) : files(resources) {}
-
-std::shared_ptr<const CityAnimationLibrary> RetailColladaAnimatorDatabase::library(const std::string &name) {
-    if (name.find('\0') != std::string::npos)
-        throw std::invalid_argument("Embedded NUL in a Collada animator resource name.");
-    auto found = loaded.find(name);
-    if (found == loaded.end()) {
-        // CResFileManager::load 0x2aec78 returns NULL for a resource it cannot open.
-        if (!std::unique_ptr<IFileStream>(files.openResource(name.c_str())))
-            return nullptr;
-        found = loaded.emplace(name, std::make_shared<const CityAnimationLibrary>(loadCityAnimationLibrary(files, name)))
-                    .first;
-    }
-    return found->second;
-}
+// OG-389: the name-keyed library owner is the CityAnimationLibraries base (city_assets.cpp).
+RetailColladaAnimatorDatabase::RetailColladaAnimatorDatabase(FileSystemBase &resources)
+    : CityAnimationLibraries(resources) {}
 
 std::shared_ptr<RetailColladaAnimator> RetailColladaAnimatorDatabase::constructAnimator(const std::string &name) {
     auto source = library(name);

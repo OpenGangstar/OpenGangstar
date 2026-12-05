@@ -403,7 +403,8 @@ void audit(const std::filesystem::path& directory)
     const auto city = loadCityAssets(files);
     for (size_t i = 0; i < city.districts.size(); ++i) auditScene("district " + std::to_string(i), city.districts[i].scene);
     for (const auto& [path, scene] : city.geometryLibraries) auditScene("library " + path, scene);
-    const auto opening = loadCityOpening(files, city);
+    CityAnimationLibraries libraries(files);
+    const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
     auditScene("heightMap", opening.heightMap);
     for (const auto& actor : opening.actors) auditScene("actor " + actor.name, actor.model);
     if (opening.checkpoint) auditScene("checkpoint", opening.checkpoint->model);

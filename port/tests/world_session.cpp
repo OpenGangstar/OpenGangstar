@@ -1867,7 +1867,10 @@ void retailSessionTerrainMatchesCityView(RetailWorldSession &session, Applicatio
             "OG-325: s_heightmap (ground_height01-mesh) carries its loaded absolute translation, not a zero placement");
     const auto *city = session.city();
     require(city != nullptr, "OG-325: the step-3 city assets");
-    const auto opening = loadCityOpening(app.files, *city);
+    // OG-389: the session's one anim_ingame.bdae owner serves the Character globals and this opening load.
+    require(session.animation().library() == session.animatorDatabase().require(retailActorAnimationResource),
+            "OG-389: the Character globals hold the session database's one decoded anim_ingame.bdae");
+    const auto opening = loadCityOpening(app.files, *city, RetailLanguage::english, session.animatorDatabase());
     require(opening.followCameraMs.has_value(), "OG-325: the retail opening builds the city view's walking terrain");
     const auto view = prepareCityView(*city, opening);
     const auto &ground = view.terrain.ground;

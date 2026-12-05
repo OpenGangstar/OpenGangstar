@@ -2043,8 +2043,10 @@ struct SessionParts {
 // of the Player's switchContext, not a ResStream of GS3DStuff::load); the
 // synthetic run uses an indexed fixture library.
 std::unique_ptr<RetailActorAnimationGlobals> animationGlobals(FileSystemBase *disk) {
-    if (disk)
-        return std::make_unique<RetailActorAnimationGlobals>(*disk);
+    if (disk) {
+        CityAnimationLibraries libraries(*disk); // the session passes its RetailColladaAnimatorDatabase
+        return std::make_unique<RetailActorAnimationGlobals>(libraries);
+    }
     std::vector<CityAnimationClip> clips;
     for (std::uint32_t i = 0; i < 213; ++i) {
         CityAnimationClip clip{"clip" + std::to_string(i), 100 + i, {}};

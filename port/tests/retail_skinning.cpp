@@ -288,7 +288,8 @@ void retail(const std::filesystem::path &root, bool emit) {
     }
     // Existing public loader invokes the same authoritative skin decoder. The
     // synthetic loader request is not a claim about the Player's runtime category.
-    const auto actors = loadCitySpawnActors(files, requests);
+    CityAnimationLibraries libraries(files);
+    const auto actors = loadCitySpawnActors(files, requests, libraries);
     size_t checked = 0;
     for (const auto &[id, actor] : actors)
         for (const auto &skin : actor.skins) {

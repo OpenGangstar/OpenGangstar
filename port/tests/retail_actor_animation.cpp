@@ -211,7 +211,8 @@ void reloadBeforeRateValidation(bool dump) {
             "Finite-rate checks remain enforced AFTER live reload when the actual multiplier still overflows");
 }
 void supplied(const std::filesystem::path& directory,bool dump) {
-    ResourceFileSystem assets(directory); const auto catalog=loadRetailActorAnimationCatalog(assets);
+    ResourceFileSystem assets(directory); CityAnimationLibraries libraries(assets);
+    const RetailActorAnimationCatalog catalog(cityAnimationCatalog(*libraries.require(retailActorAnimationResource)));
     require(catalog.clips().size()==213 && catalog.find("move_run")==188 && catalog.find("move_walk")==202 &&
                 catalog.find("move_turn")==201 && catalog.find("move_walk_to_idle")==212 &&
                 catalog.find("move_idle")==165 && catalog.find("MOVE_WALK")==-1,

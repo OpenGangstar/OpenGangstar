@@ -10034,13 +10034,13 @@
     },
     {
       "id": "OG-389",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "description": "Decode the global actor animation library (anim_ingame.bdae) once per session and share it: today city_assets.cpp (~1981, ~3081, ~5818), RetailActorAnimationGlobals and retail_collada_animator.cpp (~308) each decode it (~1.5 MB each). Also readClip(const CityScene&) (city_assets.cpp ~1624) decodes the whole scene library per call. One immutable owner, original load order preserved (OG-386 review open items).",
-      "notes": ""
+      "notes": "Landed BATCH76: CityAnimationLibraries is the single per-name owner (CResFileManager::load 0x2aec78 model); anim_ingame.bdae decoded once per load; readClip(const CityScene&), loadRetailActorAnimationCatalog and the 2/3-arg loadCityOpening removed."
     },
     {
       "id": "OG-390",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Retail-session drawAll next stop after OG-387 (update 36): actor scene nodes in GS3DStuff's renderable list (+0x3ac, AddRenderables 0x2dc20c) must register onto the session's scene manager via their vt+0x10 OnRegisterSceneNode (CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, collada::CParticleSystemSceneNode 0x2a6261) instead of RetailActorSceneDraw's private lists; decide the single owner. Add coverage for city roots returning and the light-index check (OG-387 review: mutations uncaught because the list starts with an actor).",
       "notes": ""
     },
@@ -10052,13 +10052,13 @@
     },
     {
       "id": "OG-392",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Port the dialog button presses: Widgets::Dialog::OnEvent 0x2ee061 and Widgets::BlockingTutorial::OnEvent 0x2eebc5 (so GSBustedMenu::update's confirm/refuse branches are reachable without a test writing the widget field), plus Widgets::Volumes::OnEvent 0x2eff19 (only reader of MenuManager +0xc5). After OG-388 (menu_runtime_fx).",
       "notes": ""
     },
     {
       "id": "OG-393",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Remaining duplicate decodes after OG-389: readCityParticleClip (vulkan.cpp, 3 effect scenes) decodes its post-processed scene per call; loadCityDoorClips decodes car door libraries once per vehicle record. Route both through CityAnimationLibraries / the resource-manager-once-per-name model (CResFileManager::load 0x2aec78).",
       "notes": ""
     },

@@ -215,7 +215,8 @@ void actualAssets(const std::string& directory)
 {
     ResourceFileSystem files(directory);
     const auto city = loadCityAssets(files);
-    const auto opening = loadCityOpening(files, city);
+    CityAnimationLibraries libraries(files);
+    const auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
     const auto draw = prepareCityView(city, opening);
 
     // The placed actors follow the districts, in opening.actors order (prepareCityView).
@@ -290,7 +291,7 @@ void actualAssets(const std::string& directory)
     // Ambient NPCs (NPC::grabSceneNode 0x2fd949).
     CitySpawnPool pool(city.spawnGroups);
     CityDrawData ambient;
-    const auto meshes = appendCitySpawnMeshes(ambient, city, pool, files);
+    const auto meshes = appendCitySpawnMeshes(ambient, city, pool, files, libraries);
     size_t spawnSurfaces = 0;
     for (const auto& mesh : meshes)
         for (size_t i = mesh.firstSurface; i < mesh.firstSurface + mesh.surfaceCount; ++i, ++spawnSurfaces)

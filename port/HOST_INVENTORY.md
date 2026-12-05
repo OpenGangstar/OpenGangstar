@@ -3021,7 +3021,7 @@ RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks bound i
 | `RetailVehicleDisableHost::playerClearNearVehicle` (retail_vehicle.h:365) | routed | frame | PlayerTest +0x138 (+312) = NULL | RetailWorldSessionVehicleDisable | notReached 1; real 1 |  |
 | `RetailVehicleDisableHost::removeAI` (retail_vehicle.h:367) | routed | frame | `AIManager::getInstance` 0x2dbae9; `AIManager::removeAI` 0x340671 | RetailWorldSessionVehicleDisable | notReached 1; recorded 1 |  |
 | `RetailVehicleDisableHost::characterVehicle` (retail_vehicle.h:372) | routed | frame | `Vehicle::cleanTargets` 0x30a491; `Character::getVehicle` 0x2f1459 | RetailWorldSessionVehicleDisable | recorded 1; throw 1 |  |
-| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1844 | throw 1 |  |
+| `RetailWorldMissionTargets::target` (world_host_mission.h:98) | partial | frame | (no comment) | 0x315069 at world_session.cpp:1845 | throw 1 |  |
 | `RetailScriptHostOwners::scriptPlayer` (world_host_script_facade.h:83) | routed | frame | `ScriptManager::findObject` 0x33ed19; `GS3DStuff::load` 0x2dfb15 | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::player` (world_host_script_facade.h:86) | routed | frame | `PlayerTest::GetPlayer` 0x300dc9; `GS3DStuff::playerTest` | RetailWorldSessionScriptHostOwners | real 2 |  |
 | `RetailScriptHostOwners::gameObjectLists` (world_host_script_facade.h:88) | routed | frame | `GameObjectManager::Setup` 0x315edd | RetailWorldSessionScriptHostOwners | real 2 |  |
@@ -5430,11 +5430,11 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:425 |
 | `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:436 |
 | `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:444 |
-| `RetailActorAnimationSceneHost::constructAnimator` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:52 |
-| `RetailActorAnimationSceneHost::retainAnimatorTimeline` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:67 |
-| `RetailActorAnimationSceneHost::bindAnimatorToActor` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:79 |
-| `RetailActorAnimationSceneHost::findNodeByUID` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:107 |
-| `RetailActorAnimationSceneHost::setFirstChildRenderingLayer` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:113 |
+| `RetailActorAnimationSceneHost::constructAnimator` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:51 |
+| `RetailActorAnimationSceneHost::retainAnimatorTimeline` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:66 |
+| `RetailActorAnimationSceneHost::bindAnimatorToActor` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:78 |
+| `RetailActorAnimationSceneHost::findNodeByUID` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:106 |
+| `RetailActorAnimationSceneHost::setFirstChildRenderingLayer` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:112 |
 | `RetailAiNpc::target` | partial | RetailAiNpcBinding:mixed | no address at retail_ai.cpp:985 |
 | `RetailAiNpc::weaponType` | partial | RetailAiNpcBinding:mixed | 0x330355 at retail_ai.cpp:1016 |
 | `RetailAnimationPoseEvaluator::evaluate` | partial | RetailActorPose:mixed | no address at retail_actor_pose.cpp:55 |

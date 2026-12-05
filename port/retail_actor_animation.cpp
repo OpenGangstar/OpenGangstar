@@ -29,9 +29,6 @@ int32_t RetailActorAnimationCatalog::find(std::string_view name) const {
         if (entries[i].name == name) return static_cast<int32_t>(i);
     return -1;
 }
-RetailActorAnimationCatalog loadRetailActorAnimationCatalog(FileSystemBase& resources) {
-    return RetailActorAnimationCatalog(loadCityAnimationCatalog(resources, "anim_ingame.bdae"));
-}
 
 RetailActorAnimationBinding::RetailActorAnimationBinding(const RetailActorAnimationCatalog& catalog,
     RetailActorAnimationSceneHost& scene, RetailAnimationClock& clock, uint32_t& flags, std::string_view rootUID)

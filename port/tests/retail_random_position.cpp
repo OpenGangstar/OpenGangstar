@@ -332,7 +332,8 @@ void ownershipAndErrors() {
 void retail(const std::filesystem::path &path, bool dump) {
     ResourceFileSystem files(path);
     const auto city = loadCityAssets(files);
-    auto opening = loadCityOpening(files, city);
+    CityAnimationLibraries libraries(files);
+    auto opening = loadCityOpening(files, city, RetailLanguage::english, libraries);
     RetailHeightSceneBinding scene(std::move(opening.heightMap));
     const auto &node = scene.globalHeightmap();
     RetailHeightTerrain terrain(node, opening.navigation);

@@ -9,7 +9,11 @@
 // mutable timeline is separate from the immutable clips and detached clock.
 class RetailActorAnimationGlobals {
 public:
-    explicit RetailActorAnimationGlobals(FileSystemBase&);
+    // OG-389: the session's one decoded ./anim_ingame.bdae (retailActorAnimationResource), from the
+    // owner every other consumer of the library asks (the session's RetailColladaAnimatorDatabase). It is
+    // required at construction, so a missing or strictly rejected library stops the session's
+    // construction, where the globals have always loaded it (WORLD_LOAD.md "Ownership" 2).
+    explicit RetailActorAnimationGlobals(CityAnimationLibraries&);
     RetailActorAnimationGlobals(std::shared_ptr<const RetailActorAnimationCatalog>,
                                 std::shared_ptr<const CityAnimationLibrary>);
     RetailActorAnimationGlobals(const RetailActorAnimationGlobals&) = delete;

@@ -20,6 +20,7 @@
 #include "retail_collada_animator.h"
 
 #include "filesystem.h"
+#include "retail_actor_animation_host.h"
 #include "retail_actor_deformation.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"
@@ -958,6 +959,125 @@ std::vector<std::uint32_t> detachedRetail(const std::filesystem::path &directory
     }
     return words;
 }
+
+// OG-389: the global actor animation library has one decoded owner per load / session.
+// CountingFiles counts every open of any spelling of anim_ingame.bdae, so a consumer that decodes it
+// again (loadCityAnimationLibrary / a private loader) is a second open pair and fails the count.
+class CountingFiles final : public FileSystemBase {
+  public:
+    explicit CountingFiles(FileSystemBase &base) : base(base) {}
+    const char *getRootPath() const override { return base.getRootPath(); }
+    const char *getResourcesPath() const override { return base.getResourcesPath(); }
+    const char *getSaveFilesPath() const override { return base.getSaveFilesPath(); }
+    void closeFile(IFileStream *&file) override { base.closeFile(file); }
+    IFileStream *openFile(const char *name) override { return base.openFile(name); }
+    IFileStream *openResource(const char *name) override {
+        if (std::filesystem::path(name).filename() == "anim_ingame.bdae")
+            ++actorLibraryOpens;
+        return base.openResource(name);
+    }
+    IFileStream *openSavefile(const char *name) override { return base.openSavefile(name); }
+    int actorLibraryOpens = 0;
+
+  private:
+    FileSystemBase &base;
+};
+
+// Every channel of `clip` is the owner's own track array (no second decoded copy).
+void sharesLibraryKeys(const CityAnimationClip &clip, const CityAnimationLibrary &library, const std::string &what) {
+    require(!clip.channels.empty(), what + ": a clip with channels");
+    for (const auto &channel : clip.channels) {
+        const auto track = std::find_if(library.tracks.begin(), library.tracks.end(), [&](const auto &entry) {
+            return !entry.keys.empty() && !channel.keys.empty() && &entry.keys[0] == &channel.keys[0];
+        });
+        require(track != library.tracks.end(), what + ": channel " + channel.target +
+                                                   " holds keys that are not the shared library's");
+    }
+}
+
+// Synthetic: a missing library stops where the consumer requires it, with the loader's message, and is
+// never cached as a decoded library.
+void sharedLibraryFailure() {
+    ResourceFileSystem empty(std::filesystem::temp_directory_path() / "og389-no-such-resources");
+    CountingFiles files(empty);
+    RetailColladaAnimatorDatabase database(files);
+    require(!database.library(retailActorAnimationResource), "A missing resource is NULL (CResFileManager::load)");
+    bool stopped = false;
+    try {
+        RetailActorAnimationGlobals globals(database);
+    } catch (const std::runtime_error &error) {
+        stopped = std::string(error.what()) == "Missing city asset ./anim_ingame.bdae";
+    }
+    require(stopped, "The Character globals stop on a missing anim_ingame.bdae with the loader's error");
+}
+
+// Retail: the renderer load's consumers (the opening, the SpawnPoint actors and cars) and the Character
+// globals over one owner: anim_ingame.bdae is opened for exactly one decode (the owner's open check and
+// its read), and every consumer holds the same library instance / key arrays.
+void sharedActorLibrary(const std::filesystem::path &directory) {
+    ResourceFileSystem disk(directory);
+    CountingFiles files(disk);
+    RetailColladaAnimatorDatabase database(files);
+    const auto city = loadCityAssets(files);
+    const auto opening = loadCityOpening(files, city, RetailLanguage::english, database);
+    const auto spawn = loadCitySpawnActors(files, city, database);
+    std::map<std::uint8_t, const CityActor *> spawnActors;
+    for (const auto &[id, actor] : spawn)
+        spawnActors.emplace(id, &actor);
+    const auto player = std::find_if(opening.actors.begin(), opening.actors.end(),
+                                     [](const CityActor &actor) { return actor.name == "Player"; });
+    require(player != opening.actors.end(), "The opening's Player");
+    const auto cars = loadCitySpawnCars(files, city, spawnActors, player->model, database);
+    RetailActorAnimationGlobals globals(database);
+    require(files.actorLibraryOpens == 2,
+            "anim_ingame.bdae decoded once for the opening, spawn actors, spawn cars and Character globals (opens: " +
+                std::to_string(files.actorLibraryOpens) + ")");
+    const auto &library = database.require(retailActorAnimationResource);
+    require(globals.library() == library && database.library(retailActorAnimationResource) == library,
+            "The Character globals hold the owner's library instance");
+    require(files.actorLibraryOpens == 2, "Asking the owner again does not decode again");
+    sharesLibraryKeys(opening.walk, *library, "opening move_walk");
+    sharesLibraryKeys(opening.run, *library, "opening move_run");
+    size_t actorClips = 0;
+    for (const auto &actor : opening.actors)
+        for (const auto &animation : actor.animations) {
+            sharesLibraryKeys(animation.first, *library, actor.name + " " + animation.first.name);
+            sharesLibraryKeys(animation.loop, *library, actor.name + " " + animation.loop.name);
+            ++actorClips;
+        }
+    require(actorClips > 0, "The opening's scripted actor clips");
+    size_t pedestrians = 0;
+    for (const auto &[id, actor] : spawn)
+        if (actor.fightIdle) {
+            sharesLibraryKeys(*actor.fightIdle, *library, actor.name + " move_idle");
+            sharesLibraryKeys(*actor.pursuitWalk, *library, actor.name + " move_walk");
+            ++pedestrians;
+        }
+    require(pedestrians > 0 && !cars.empty(), "SpawnPoint pedestrians and cars");
+    for (const auto &[id, car] : cars) {
+        require(car.seated && car.clips, "A SpawnPoint car's player clips");
+        sharesLibraryKeys(*car.seated, *library, car.actor.name + " seated");
+        for (const auto &side : *car.clips)
+            sharesLibraryKeys(side.enter, *library, car.actor.name + " enter");
+    }
+    for (const auto &clip : globals.catalog().clips())
+        for (const auto &channel : clip.channels)
+            require(std::any_of(library->tracks.begin(), library->tracks.end(),
+                                [&](const auto &track) { return &track.keys[0] == &channel.keys[0]; }),
+                    "Character catalogue clip " + clip.name + " shares the owner's keys");
+    // The opening's checkpoint and objective highlight clips come from the same owner's one library per scene.
+    require(opening.checkpoint && opening.checkpoint->animation, "The opening checkpoint's animation");
+    const auto checkpointLibrary = database.library(opening.checkpoint->model.path);
+    require(checkpointLibrary != nullptr, "The checkpoint scene's library is held by the load's owner");
+    sharesLibraryKeys(*opening.checkpoint->animation, *checkpointLibrary, "opening checkpoint");
+    require(opening.vehicleObjective.has_value(), "The WaitStolen highlight");
+    const auto highlightLibrary = database.library(opening.vehicleObjective->model.path);
+    require(highlightLibrary != nullptr, "The highlight scene's library is held by the load's owner");
+    sharesLibraryKeys(opening.vehicleObjective->animation, *highlightLibrary, "WaitStolen highlight");
+    std::cout << "OG-389 shared anim_ingame.bdae: 1 decode for " << actorClips << " opening actor clips, "
+              << pedestrians << " pedestrians, " << cars.size() << " cars and " << globals.catalog().clips().size()
+              << " catalogue clips\n";
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -976,8 +1096,11 @@ int main(int argc, char **argv) {
                     "usage: retail_collada_animator_test [--assets <dir> [--dump <file>]] [--clip-dump <file>]");
         }
         synthetic();
-        if (!assetsDir.empty())
+        sharedLibraryFailure(); // OG-389
+        if (!assetsDir.empty()) {
             assets(assetsDir, dump);
+            sharedActorLibrary(assetsDir); // OG-389
+        }
         // OG-379: the clip sampling corpora (the dump is og379_clip.py's input; written before the
         // digest checks so a mismatch can be replayed).
         std::ostringstream clipJson;

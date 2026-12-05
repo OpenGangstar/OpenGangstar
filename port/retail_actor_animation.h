@@ -16,7 +16,8 @@ class RetailActorAnimationCatalog {
   private:
     std::vector<CityAnimationClip> entries;
 };
-RetailActorAnimationCatalog loadRetailActorAnimationCatalog(FileSystemBase&);
+// OG-389: Character's catalogue is cut from the one decoded library (RetailActorAnimationGlobals over
+// CityAnimationLibraries::require(retailActorAnimationResource)); there is no separate catalogue loader.
 
 // Required original scene operations, not a source CityNode masquerading as a
 // live actor. Nonnull identities are genuine caller-owned runtime instances.

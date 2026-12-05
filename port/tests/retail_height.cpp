@@ -545,7 +545,8 @@ void contactLifetime() {
 void retailAssets(const std::filesystem::path& root, bool dump, bool initializationDump) {
     ResourceFileSystem resources(root);
     const auto city = loadCityAssets(resources);
-    const auto opening = loadCityOpening(resources, city);
+    CityAnimationLibraries libraries(resources);
+    const auto opening = loadCityOpening(resources, city, RetailLanguage::english, libraries);
     require(opening.heightMap.meshes.size() == 1 && !opening.navigation.buffers.empty(),
             "Original decoded height inputs");
     const auto& mesh = opening.heightMap.meshes.front();

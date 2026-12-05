@@ -1620,12 +1620,6 @@ CityAnimationClip readClip(const CityAnimationLibrary& library, const CityScene*
     throw std::runtime_error("Missing or empty retail animation clip " + name);
 }
 
-// A scene's own clip (AUTO_SceneAnims_Range): decoded once through the library reader, then cut.
-CityAnimationClip readClip(const CityScene& scene, const CityScene* model, const std::string& name,
-                           bool allowEmpty = false)
-{
-    return readClip(readCityAnimationLibrary(scene), model, name, allowEmpty);
-}
 
 std::vector<CitySkin> readActorSkins(const CityScene& model)
 {
@@ -1976,9 +1970,12 @@ std::vector<std::string> cityImageOwners(const std::string& imageName)
     return found == cityImageOwnerTable.end() ? std::vector<std::string>{} : found->second;
 }
 
-std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city)
+std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city,
+                                                 CityAnimationLibraries& libraries)
 {
-    const auto animations = loadCityAnimationLibrary(assets, "anim_ingame.bdae");
+    // OG-389: the load's one decoded anim_ingame.bdae (CityAnimationLibraries), shared with the opening,
+    // the spawn cars and the Character globals.
+    const auto& animations = *libraries.require(retailActorAnimationResource);
     std::map<uint8_t, CityActor> actors;
     for (const auto& [id, definition] : city.spawnMetatypes) {
         auto& actor = actors[id];
@@ -1994,22 +1991,26 @@ std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const C
     return actors;
 }
 
-std::vector<CityHighlight> loadCityHighlights(FileSystemBase& assets)
+std::vector<CityHighlight> loadCityHighlights(FileSystemBase& assets, CityAnimationLibraries& libraries)
 {
     const auto entries = readHighlights(assets);
     std::vector<CityHighlight> highlights;
     highlights.reserve(entries.size());
     for (const auto& entry : entries) {
         auto model = loadCityScene(assets, entry.model);
-        auto animation = readClip(model, &model, "AUTO_SceneAnims_Range");
+        // OG-389: the scene's library from the load's one owner (the same name the highlight pools'
+        // constructScene / constructAnimator reach), not a decode of this CityScene copy.
+        auto animation = readClip(*libraries.require(entry.model), &model, "AUTO_SceneAnims_Range");
         highlights.push_back({std::move(model), std::move(animation), entry.icon});
     }
     return highlights;
 }
 
+// The caller's own particle scene (post-processed by readParticleEmitters, so not a resource-name
+// library): its library is decoded here, once per call, and the clip is cut from it.
 CityAnimationClip readCityParticleClip(const CityScene& scene)
 {
-    return readClip(scene, &scene, "AUTO_SceneAnims_Range", true);
+    return readClip(readCityAnimationLibrary(scene), &scene, "AUTO_SceneAnims_Range", true);
 }
 
 namespace {
@@ -2133,6 +2134,27 @@ CityAnimationLibrary readCityAnimationLibrary(const CityScene& scene)
 CityAnimationLibrary loadCityAnimationLibrary(FileSystemBase& assets, const std::string& path)
 {
     return readCityAnimationLibrary(loadBres(assets, path));
+}
+
+std::shared_ptr<const CityAnimationLibrary> CityAnimationLibraries::library(const std::string& name)
+{
+    if (name.find('\0') != std::string::npos)
+        throw std::invalid_argument("Embedded NUL in a Collada animator resource name.");
+    auto found = loaded.find(name);
+    if (found == loaded.end()) {
+        // CResFileManager::load 0x2aec78 returns NULL for a resource it cannot open.
+        if (!std::unique_ptr<IFileStream>(files.openResource(name.c_str())))
+            return nullptr;
+        found = loaded.emplace(name, std::make_shared<const CityAnimationLibrary>(loadCityAnimationLibrary(files, name)))
+                    .first;
+    }
+    return found->second;
+}
+
+const std::shared_ptr<const CityAnimationLibrary>& CityAnimationLibraries::require(const std::string& name)
+{
+    if (!library(name)) throw std::runtime_error("Missing city asset " + name); // readAsset's missing-file stop
+    return loaded.find(name)->second;
 }
 
 namespace {
@@ -3076,9 +3098,9 @@ void bindCityVehiclePlayerClips(const CityAnimationLibrary& library, const CityV
 
 std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const CityAssets& city,
                                                   const std::map<uint8_t, const CityActor*>& spawnActors,
-                                                  const CityScene& playerModel)
+                                                  const CityScene& playerModel, CityAnimationLibraries& libraries)
 {
-    const auto library = loadCityAnimationLibrary(assets, "anim_ingame.bdae");
+    const auto& library = *libraries.require(retailActorAnimationResource); // OG-389: the load's one decode
     std::map<uint8_t, CitySpawnCar> cars;
     for (const auto& [id, spawnActor] : spawnActors) {
         const auto definition = city.spawnMetatypes.find(id);
@@ -3096,7 +3118,8 @@ std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const 
     return cars;
 }
 
-CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, RetailLanguage language)
+CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, RetailLanguage language,
+                            CityAnimationLibraries& libraries)
 {
     const CityScriptMap scripts(assets);
     CityOpening opening;
@@ -3840,7 +3863,10 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
             if (modelName == "checkpoint_arrow.bdae" || modelName == "checkpoint_mission.bdae" ||
                 modelName == "checkpoint_drive.bdae" || modelName == "checkpoint_walk.bdae" ||
                 modelName == "checkpoint_race.bdae")
-                checkpoint.animation = readClip(checkpoint.model, &checkpoint.model, "AUTO_SceneAnims_Range");
+                // OG-389: one decode per checkpoint model for the whole load (each name is decoded on
+                // its first checkpoint, then shared), not one per checkpoint.
+                checkpoint.animation =
+                    readClip(*libraries.require(marker.model), &checkpoint.model, "AUTO_SceneAnims_Range");
             return checkpoint;
         };
         if (tutorials.size() < 2) throw std::runtime_error("Missing retail movement tutorials.");
@@ -5775,7 +5801,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
         if (placement.actor == vehicleName) {
             opening.vehicleActor = opening.actors.size() - 1;
             constexpr size_t waitStolenHighlight = 1; // LevelObject::showHighlight(1).
-            auto highlights = loadCityHighlights(assets);
+            auto highlights = loadCityHighlights(assets, libraries);
             if (waitStolenHighlight >= highlights.size())
                 throw std::runtime_error("Missing retail WaitStolen highlight.");
             opening.vehicleObjective = std::move(highlights[waitStolenHighlight]);
@@ -5815,7 +5841,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
         if (const char* prompt = strings.getString(0x5001)) opening.vehicleProtection->failurePrompt = prompt;
     }
     if (!animations.empty() || !payphoneAnimations.empty()) {
-        const auto library = loadCityAnimationLibrary(assets, "anim_ingame.bdae");
+        // OG-389: decoded at this first use, as before, by the load's one owner (shared with the spawn
+        // actors / cars and the Character globals).
+        const auto& library = *libraries.require(retailActorAnimationResource);
         for (const auto& command : animations) {
             const auto actor = std::find_if(opening.actors.begin(), opening.actors.end(),
                                             [&](const CityActor& entry) { return entry.name == command.actor; });
