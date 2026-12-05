@@ -468,6 +468,28 @@ struct RigVehicleHost final : StrictVehicleHost {
     void recordVehicleSpeed(std::int32_t kph) override { k13().recordVehicleSpeed(kph); }
     void recordDamage(std::int32_t damage) override { k13().recordDamage(damage); }
     void recordDestroyedVehicle(RetailVehicle &v) override { k13().recordDestroyedVehicle(v); }
+    // ---- K10 (RetailWorldVehicleWorld, OG-198)
+    RetailWorldVehicleWorld &k10() { return bound(session, "RetailVehicleHost").vehicleWorld(); }
+    void driftFinished() override { k10().driftFinished(); }
+    void jumpFinished() override { k10().jumpFinished(); }
+    void addDistanceDriven(float d) override { k10().addDistanceDriven(d); }
+    void addCurrentDriftDistance(float d) override { k10().addCurrentDriftDistance(d); }
+    void addCurrentJumpDistance(float d) override { k10().addCurrentJumpDistance(d); }
+    void killPlayer() override { k10().killPlayer(); }
+    void raiseVehicleEvent(RetailVehicle &v, std::int32_t type) override { k10().raiseVehicleEvent(v, type); }
+    void taggedKilled() override { k10().taggedKilled(); }
+    bool blockingCommandsSkipped() override { return k10().blockingCommandsSkipped(); }
+    void drawExplosion(const RetailVehiclePoint &p, const RetailVehiclePoint &s) override { k10().drawExplosion(p, s); }
+    void applyExplosionDamage(RetailVehicle &v, const RetailVehiclePoint &p, float r, std::int32_t d) override {
+        k10().applyExplosionDamage(v, p, r, d);
+    }
+    bool canSeeLevelObject(RetailVehicle &v, RetailLevelObject &t, RetailVehiclePoint &p) override {
+        return k10().canSeeLevelObject(v, t, p);
+    }
+    float objectSpeed(RetailLevelObject &o) override { return k10().objectSpeed(o); }
+    std::int32_t randomizerRand() override { return k10().randomizerRand(); }
+    const RetailLevelObject *playerUnknown312() override { return k10().playerUnknown312(); }
+    bool playerUnknown372() override { return k10().playerUnknown372(); }
     // ---- K08 (RetailWorldVehicleScene, OG-193): the load-reached rows
     RetailWorldVehicleScene &k08() { return bound(session, "RetailVehicleHost").vehicleScene(); }
     std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {

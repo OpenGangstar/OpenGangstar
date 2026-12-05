@@ -283,6 +283,8 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     RetailMission *mission() { return missionObject.get(); }
     const RetailMissionTextState &missionText() const { return text; }
     const RetailScriptExecution *scripts() const { return scriptExecution.get(); }
+    // OG-198: the same ScriptManager for its writers (the K10 ScriptManager::taggedKilled 0x33cfed).
+    RetailScriptExecution *scripts() { return scriptExecution.get(); }
     std::int32_t scriptUnknown92() const { return unknown92; } // ScriptManager +0x5c
     std::int32_t cinematicState() const { return cinematic; } // ScriptManager +0x10
     const RetailLevelObjectHighlights &highlights() const { return highlightTables; }

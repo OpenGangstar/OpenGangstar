@@ -909,3 +909,60 @@ a retail Vehicle's `enable` -> `grabSceneNode` 0x310499 stops before CreateBody 
 GS3DStuff::SetMaterialType 0x2dc0a5 blocker. The rest of GS3DStuff::update (the GameObjectManager pass,
 the shared `RetailWorldStepState`, the timestamp commit) has no production caller yet. Character
 PhysicAttributes still have no jump controller (the borrowed `jumpShape`).
+
+# Vehicle player / mission / event host part (OG-198, HOST_INVENTORY.md K10)
+
+`world_host_vehicle_world.h` / `.cpp`: `RetailWorldVehicleWorld`, the K10 part of `RetailVehicleHost` (the
+PlayerTest statistics, ScriptManager, EventManager, Explosion and AI-target callees of UpdatePhysic /
+Update / explode / immobilize / `_processAIFlags` / `isDrivenByPlayer`). The K08 facade forwards each
+override of the same name to it. `RetailWorldSession` composes it (`vehicleWorld()`, after
+`vehicleScene()`) over the step-9 Player, its K13 `RetailAchievementState`, the session host's EventManager
+and ScriptManager state, its Explosion statics and the application Randomizer; the K15
+`RetailExplosionHost` and the K21 `RetailWorldAi` are the borrowed `explosionHost` / `ai` owners.
+
+## K10 methods
+
+| Method | Native implementation |
+| --- | --- |
+| `driftFinished` / `jumpFinished` | PlayerTest::driftFinished 0x301821 / jumpFinished 0x3017ed, ported: `m = word / 100` (`__aeabi_idiv`), `m > 0` -> AchievementManager::recordDrift 0x345a31 / recordJump 0x345871 on the K13 state, then the word = 0 |
+| `addDistanceDriven` | 0x301855, ported: `+472 = f2iz(i2f(+472) + d)`; `> 99999` -> `+472 = 0` and recordKmDriven 0x345ab5 (`recordKilometerDriven`, incrementStat(17, 1)) |
+| `addCurrentDriftDistance` / `addCurrentJumpDistance` | 0x300e2d / 0x300e4d, ported: `+476` / `+480 = f2iz(i2f(word) + d)` (each add truncates: 0.4 per frame never accumulates, as the original) |
+| `killPlayer` | explode 0x31333e / Update 0x314a88: `GetPlayer() +0xe0 = 0` = `RetailCharacter::setHealth(0)` of the Player (nothing else) |
+| `raiseVehicleEvent` | EvNPCVehicle {id 0x13, type +8, vehicle +12} (cleanupTargetDetection 0x310881) = `RetailAiEvent(19, type, vehicle)` on the session's EventManager |
+| `taggedKilled` / `blockingCommandsSkipped` | ScriptManager::taggedKilled 0x33cfed (`+0x60 > 0` -> decrement) / areBlockingCommandsSkipped 0x33d03d (`+0x14 > 0`) on the session host's `RetailScriptVm`; before loadScript taggedKilled throws and the blocking test is the constructor's 0 |
+| `drawExplosion` / `applyExplosionDamage` | `retailDrawExplosion` (the size argument is never read: 0x32f6dd keeps only r0) / `retailApplyExplosionDamage` (the vehicle is the source) over the session's `RetailExplosionGlobals` and the K15 host |
+| `canSeeLevelObject` | the K21 owner's `RetailWorldAiSight` dependency (LevelObject::canSeeLevelObject 0x317381; PhysicAttributes::IntersectSegmentWithHeightMap 0x31da29 is unported) |
+| `objectSpeed` | vt+0x58: `RetailVehicle::getSpeedKmh` for a Vehicle (Vehicle::GetSpeed 0x307ba5, the only override in the LevelObject vtables, the PlayerTest secondary one included), 0.0f otherwise (LevelObject::GetSpeed 0x2f1431) |
+| `randomizerRand` | the application `RetailIrrlichtRandomizer::rand` (0x1e07ed) |
+| `playerUnknown312` / `playerUnknown372` | the K21 `RetailWorldAiWorld` rows of the same PlayerTest words (+312 through the K04 vehicleObject and the seat view; +372 `RetailPlayer::carState`) |
+
+`RetailPlayerObject` gains `statDistanceDriven` / `statDriftDistance` / `statJumpDistance` (+472 / +476 /
++480). PlayerTest(b2World*) 0x303834..0x303844 stores 0 in them and no other original function reads or
+writes them (a scan of every `movs rN, #0xec / #0xee / #0xf0; lsls rN, rN, #1` offset in the text).
+vulkan.cpp's `CityRender` jump distance (`jumpDistanceCm` / `longestJumpMeters`) is a second owner that
+OG-151 deletes.
+
+ScriptManager +0x60 has a second, hook-era decrementer: `RetailScriptExecution::pollTaggedKills`
+(retail_mission.cpp), run at the start of every `RetailScriptExecution::tick` / `execute`, which calls
+`RetailScriptVm::taggedKilled` once for each `taggedTargets` name its `RetailMissionHooks::actorKilled`
+reports dead. The two cannot both fire today: no production `RetailVehicleHost` / `RetailNpcHost` forwards
+to K10 / K29 yet (only the test rigs), and vulkan.cpp ticks its own local `RetailScriptExecution` objects,
+never the session host's `scriptExecution` (RetailSessionHost only freezes / unlocks it). OG-151 must not
+combine them: once the session's ScriptManager is ticked with `actorKilled` hooks AND a production facade
+forwards Vehicle::Update 0x314734 / NPC::die to `taggedKilled`, one tagged death decrements +0x60 twice.
+The native path (the Vehicle / NPC tag bit, `untagForKill` + `taggedKilled`) is the faithful one;
+`pollTaggedKills` / `taggedTargets` must then be deleted (or the session tick given no `actorKilled`).
+
+## Evidence
+
+`port/build/reviews/OG-198/og198_oracle.py` runs the original bodies under unicorn into
+`tests/world_host_vehicle_world_original.inc` (123 rows): the five statistics bodies over 9 / 14 cases each
+(idiv rounding, the 99999 threshold, saturating f2iz, the 2^24 float rounding), the explode killPlayer
+store, cleanupTargetDetection's EvNPCVehicle, taggedKilled / areBlockingCommandsSkipped, drawExplosion (two
+sizes, one row set), applyExplosionDamage's b2World::Query bounds, both GetSpeed bodies and six Randomizer
+draws. `world_host_vehicle_world_test` replays them through the production part over a real Player, K13
+state, EventManager, ScriptManager state (five TagForKill commands for +0x60) and K21 owner;
+`world_host_vehicle_world_assets` replays the statistics over the retail AchievementManager catalogue and
+the ScriptManager rows over the retail Script table. Not replayable natively: the oracle's negative +0x60
+row (no command lowers the count below 0) and the non-zero `GetSpeed` rows (+976 is the Vehicle's Update
+state; the rows are checked against `getSpeedKmh`'s expression).

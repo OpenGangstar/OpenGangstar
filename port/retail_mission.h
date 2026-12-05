@@ -267,6 +267,8 @@ public:
     RetailScriptExecution& operator=(RetailScriptExecution&&) noexcept;
     RetailScriptState state(uint32_t id) const;
     const RetailScriptVm& vm() const { return *machine; }
+    // OG-198: the ScriptManager state the world hosts write (ScriptManager::taggedKilled 0x0033cfed).
+    RetailScriptVm& vm() { return *machine; }
     const RetailScriptWorldFields& worldFields() const { return fields; }
     // Returns the loop's +0x5c count (opcode-4 scripts started); throws for a startScript outside
     // the loaded scripts.

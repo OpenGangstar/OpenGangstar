@@ -482,6 +482,23 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         [this]() -> RetailActorAnimationGlobals & { return *animationGlobals; },
         [this]() -> RetailEventManager & { return sessionHost->events(); }, [this]() { return playerTest.get(); },
         o.driver.textures, &o.hud.minimap(), *soundPart, o.vehicleTextureFiltering});
+    // OG-198 (K10): GetPlayer, the K13 AchievementManager state (built after the loader), the session
+    // host's EventManager and ScriptManager, the Explosion statics, the application Randomizer, the K15
+    // explosion host and the K21 owner (its AI world rows and LevelObject sight dependency).
+    vehicleWorldPart = std::make_unique<RetailWorldVehicleWorld>(RetailWorldVehicleWorldOwners{
+        [this]() { return playerTest.get(); },
+        [this]() -> RetailAchievementState & {
+            if (!achievementStatePart)
+                throw std::logic_error("AchievementManager (K13) call of the K10 vehicle host before the session's "
+                                       "achievements.");
+            return *achievementStatePart;
+        },
+        [this]() -> RetailEventManager & { return sessionHost->events(); },
+        [this]() -> RetailScriptVm * {
+            auto *scripts = sessionHost->scripts();
+            return scripts ? &scripts->vm() : nullptr;
+        },
+        explosion, o.explosionHost, o.ai, o.randomizer});
     frontierHost = std::make_unique<Frontier>(*this);
     loadingHostObject = std::make_unique<Loading>(*this);
     // OG-239 (K28): the boundary's script game over this session (its owners resolve per call).

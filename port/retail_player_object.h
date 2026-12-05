@@ -259,6 +259,13 @@ class RetailPlayerObject : public RetailCharacter {
     std::array<std::shared_ptr<RetailActorScene>, 2> contextNodes; // +0x1b0 inactiveContextNodes
     std::array<RetailPlayerContextAnimation, 2> contextAnimations;
     std::array<std::int32_t, 4> contextRecord1{}; // +0x1c4.. (drift/jump/driven words, unknown440..)
+    // OG-198: the driving statistics (PlayerTest(b2World*) 0x303834..0x303844 stores 0). Only
+    // PlayerTest::addDistanceDriven 0x301855 / addCurrentDriftDistance 0x300e2d / driftFinished
+    // 0x301821 / addCurrentJumpDistance 0x300e4d / jumpFinished 0x3017ed touch them (K10,
+    // world_host_vehicle_world.h); units are the Vehicle's distance units, truncated per add.
+    std::int32_t statDistanceDriven = 0; // +472 (+0x1d8)
+    std::int32_t statDriftDistance = 0;  // +476 (+0x1dc)
+    std::int32_t statJumpDistance = 0;   // +480 (+0x1e0)
     std::vector<RetailLevelObject *> photoTargets; // +0x1e4
     std::int32_t context() const { return contextWord; }
 

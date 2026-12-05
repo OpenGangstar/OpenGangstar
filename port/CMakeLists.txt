@@ -1565,6 +1565,26 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_vehicle_scene COMMAND world_host_vehicle_scene_test)
 endif()
+# OG-198 (HOST_INVENTORY.md K10): RetailWorldVehicleWorld, the K10 RetailVehicleHost part (PlayerTest
+# statistics, ScriptManager, EventManager, Explosion, the AI target; world_host_vehicle_world.h), against
+# original execution (tests/world_host_vehicle_world_original.inc, port/build/reviews/OG-198/og198_oracle.py);
+# world_host_vehicle_world_assets replays the statistics over the retail AchievementManager catalogue and
+# the ScriptManager rows over the retail Script table.
+target_sources(opengangstar_session PRIVATE world_host_vehicle_world.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_vehicle_world.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_vehicle_world_test tests/world_host_vehicle_world.cpp)
+    target_link_libraries(world_host_vehicle_world_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_vehicle_world_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_vehicle_world COMMAND world_host_vehicle_world_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_vehicle_world_assets COMMAND world_host_vehicle_world_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
 # OG-192 (HOST_INVENTORY.md K28): the production RetailScriptGameWorld (world_host_script_game.h), the
 # ScriptManager::resetGame / loadGame callees over the native owners, replayed against the OG-171
 # original-execution digests (tests/retail_script_game_original.inc) through the production world.

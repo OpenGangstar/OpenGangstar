@@ -7005,8 +7005,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K10"
+      "status": "DONE",
+      "cluster": "K10",
+      "integration_note": "Integrated: 170/170 Release+Debug, smoke 0, digest unchanged. OG-151 risk documented in VEHICLE.md: RetailScriptExecution::pollTaggedKills would double-decrement +0x60 once the session ScriptManager ticks with actorKilled hooks and a production facade forwards taggedKilled; delete pollTaggedKills/taggedTargets then. Stale contextRecord1 comment retail_player_object.h:261."
     },
     {
       "id": "OG-199",

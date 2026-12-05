@@ -56,6 +56,10 @@
 //        RetailVehicleHost::createPhysicAttributes row, the K09 height-owner lookup and the
 //        ContactFilter's SetCurrentJumpShape of a Vehicle) and RetailWorldEligibleVehicles
 //        (GS3DStuff::update's vehicle vector, the RetailWorldVehicles of the physics step)
+//   K10  RetailWorldVehicleWorld (OG-198): the K10 rows of the RetailVehicleHost facade (PlayerTest
+//        statistics, ScriptManager, EventManager, Explosion, the AI target) over the session's Player,
+//        K13 state, EventManager, ScriptManager and Explosion statics, the application Randomizer, the
+//        borrowed K15 explosion host and the K21 owner
 //   K11  RetailWorldHud over the application's CHudManager (RetailHud), and its K04 adapter
 //        RetailWorldPlayerHud (the Player host's HUD part)
 //   K13  RetailAchievementState (bound to the loader's GSLoading::s_bGameLoaded word) and
@@ -112,6 +116,7 @@
 #include "world_host_vehicle_attributes.h"
 #include "world_host_vehicle_physics.h"
 #include "world_host_vehicle_scene.h"
+#include "world_host_vehicle_world.h"
 #include "world_host_wanted.h"
 #include "world_host_weapon.h"
 
@@ -376,6 +381,9 @@ class RetailWorldSession {
     RetailWorldEligibleVehicles &eligibleVehicles() { return eligibleVehiclesPart; }
     // K08 (OG-193): the K08 rows of the RetailVehicleHost facade (scene, material, sound teardown).
     RetailWorldVehicleScene &vehicleScene() { return *vehicleScenePart; }
+    // K10 (OG-198): the K10 rows of the RetailVehicleHost facade (Player statistics, ScriptManager,
+    // EventManager, Explosion, the AI target).
+    RetailWorldVehicleWorld &vehicleWorld() { return *vehicleWorldPart; }
     // K11: CHudManager over the application's RetailHud. Its WeaponManager (Application +0x50) is
     // bound at step 9 when the session builds it. Native deviation: the WeaponManager dies with the
     // session (see `weapons`), so the application's RetailHud must not draw a weapon of a world
@@ -466,6 +474,8 @@ class RetailWorldSession {
     // OG-193: K08 (outlives the loader, whose manager's ~Vehicle reaches it; reads the session host,
     // the factories and the Player per call).
     std::unique_ptr<RetailWorldVehicleScene> vehicleScenePart;
+    // OG-198: K10 (reads the session host, the Player and the K13 state per call).
+    std::unique_ptr<RetailWorldVehicleWorld> vehicleWorldPart;
     // OG-195 (K27): built before the creators whose kind objects call it, released after the loader's manager
     // (~Shop reaches its MiniMap). Its session rows resolve the session per call.
     std::unique_ptr<RetailWorldKindsSessionBinding> kindsSessionPart;
