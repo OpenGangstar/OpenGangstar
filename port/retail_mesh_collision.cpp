@@ -1,5 +1,6 @@
 #include "retail_mesh_collision.h"
 
+#include "retail_actor_deformation.h"
 #include "retail_actor_scene.h"
 #include "retail_raycast.h"
 
@@ -7,6 +8,8 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 using Point = RetailHeightPoint;
@@ -98,6 +101,56 @@ class SourceMesh final : public RetailMeshCollisionMesh {
 
   private:
     std::vector<SourceBuffer> buffers;
+};
+
+// OG-360: one CMeshBufferProxy of a CColladaSkinnedMesh (+0x58[i] of prepareSkinBuffers 0x2b1659), its
+// reads as the deformation composition's skin process holds them (RetailDeformationMesh::view):
+//   getVertexType 0x2a20b5 returns 3; getVertices 0x2a202d is the proxy's own +0x10 component arrays,
+//   whose position type is the source's (setReferences copies them) and whose position pointer /
+//   stride are the current skinned output, or, after CColladaSkinnedMesh::setIsSkinningEnabled(false)
+//   0x2b1111 on a mesh without process buffers (byte +0x24 clear), the source buffer's current ones
+//   (an absent stream is the NULL pointer both accessors fail on, so the buffer is skipped);
+//   getIndices 0x2a2075 / getIndexCount 0x2a2095 forward to the source buffer (+0xc): the topology.
+class SkinProxyBuffer final : public RetailMeshCollisionBuffer {
+  public:
+    explicit SkinProxyBuffer(RetailDeformationView view) : current(std::move(view)) {}
+    const std::uint16_t *indices() const override { return current.topology().indices.data(); }
+    std::uint32_t indexCount() const override { return static_cast<std::uint32_t>(current.topology().indices.size()); }
+    std::uint32_t vertexType() const override { return 3; }
+    RetailHeightPoint position(std::uint16_t) const override {
+        throw std::logic_error("MeshCollision::isRayCollideMesh 0x319119: CMeshBufferProxy is vertex type 3; it has "
+                               "no getPosition vt+0x4c read.");
+    }
+    RetailMeshCollisionPositions positions() const override {
+        RetailMeshCollisionPositions out;
+        out.type = 6; // the loader admits only float positions (city_assets.cpp decodeMesh)
+        if (!current.positionsPresent())
+            return out; // NULL position pointer
+        const auto &stream = current.streams().currentPositions;
+        out.data = reinterpret_cast<const std::uint8_t *>(stream.data());
+        out.stride = sizeof(stream[0]);
+        out.size = stream.size() * sizeof(stream[0]);
+        return out;
+    }
+
+  private:
+    RetailDeformationView current;
+};
+
+// CColladaSkinnedMesh as an IMesh: getMeshBufferCount 0x2b0dfd (the +0x6c source mesh's count, the
+// process's buffer count) and getMeshBuffer 0x2b0e0d (+0x58[i] proxy).
+class SkinProxyMesh final : public RetailMeshCollisionMesh {
+  public:
+    explicit SkinProxyMesh(const RetailDeformationMesh &process) {
+        buffers.reserve(process.bufferCount());
+        for (std::size_t slot = 0; slot < process.bufferCount(); ++slot)
+            buffers.emplace_back(process.view(slot));
+    }
+    std::uint32_t bufferCount() const override { return static_cast<std::uint32_t>(buffers.size()); }
+    const RetailMeshCollisionBuffer &buffer(std::uint32_t index) const override { return buffers.at(index); }
+
+  private:
+    std::vector<SkinProxyBuffer> buffers;
 };
 
 class SceneNodeView final : public RetailMeshCollisionNode {
@@ -263,8 +316,19 @@ bool retailActorNodeCastRayMesh(const RetailActorSceneNode &node, const RetailHe
             unsupportedSelection(type, "reads the NULL +0x14c skinned mesh's byte +0x25 (original NULL read).");
         if (skin->skinningEnabled())
             return true;
-        unsupportedSelection(type, "with skinning disabled selects getMesh vt+0x10c, whose skinned mesh buffers have "
-                                   "no native MeshCollision view.");
+        // OG-360: 0x317ed6 getMesh vt+0x10c (CColladaMeshSceneNode::getMesh 0x2a2679, the +0x14c skin) and its
+        // CMeshBufferProxy buffers, held by the skin's process in the node's scene deformation composition.
+        const RetailActorScene *scene = nullptr;
+        for (const auto *at = &node; at && !scene; at = at->parent())
+            scene = at->rootScene();
+        const auto composition = scene ? scene->deformation() : nullptr;
+        if (!composition)
+            unsupportedSelection(type, "with skinning disabled selects getMesh vt+0x10c, a CColladaSkinnedMesh whose "
+                                       "node scene has no live deformation composition (the skin's CMeshBufferProxy "
+                                       "owner).");
+        const SkinProxyMesh view(composition->process(*skin));
+        const SceneNodeView nodeView(node);
+        return RetailMeshCollision(view, nodeView).isRayCollideMesh(start, end);
     }
     case 0x6873656d: // 'mesh'
     case 0x6e736762: // 'bgsn'

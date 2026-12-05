@@ -9,6 +9,7 @@
 
 #include "city_assets.h"
 #include "retail_save.h"
+#include "retail_script_error.h"
 
 #include <array>
 #include <cstdint>
@@ -27,11 +28,6 @@ struct RetailScriptVec3 {
 };
 struct RetailScriptQuaternion {
     float x = 0, y = 0, z = 0, w = 1;
-};
-
-class RetailScriptError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
 };
 
 // Mission condition objects constructed by opcodes 69-74, 100 and 117 and handed

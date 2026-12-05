@@ -21,6 +21,7 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"
 #include "retail_actor_scene.h"
+#include "retail_mesh_collision.h"
 #include "retail_collada_animator.h"
 #include "retail_timeline.h"
 #include "retail_world.h"
@@ -35,7 +36,14 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
+
+// OG-356: RetailVehicle is the RetailStageExplodeHost of its own Vehicle::explode 0x3130a1 (the driver
+// retailExplodeStageVehicle it shares with the CityRender mission car) and the RetailVehicleExplosionStage
+// Host of its own postExplosion 0x30a2ad (Vehicle::immobilize 0x30a230 / hideWheels 0x3090b0).
+static_assert(std::is_base_of_v<RetailStageExplodeHost, RetailVehicle>);
+static_assert(std::is_base_of_v<RetailVehicleExplosionStage::Host, RetailVehicle>);
 
 namespace {
 std::uint32_t bits(float value) {
@@ -242,9 +250,15 @@ struct Host : RetailVehicleHost {
             put({31u, 7u, bits(0.0f)});
         }
     }
-    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) override {
+    void loadScene(RetailVehicle &v, RetailActorScene &scene, const CityVehicleDefinition &) override {
         if (loadBoundaries)
             log.push_back(13);
+        // The loadUnpooledScene stand-in: Vehicle::Load's +324 / +676..+688 / +692 UID lookups.
+        auto &root = scene.root();
+        v.bindSceneNodes(root.findUid("car_body-mesh-morpher-skin"),
+                         {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
+                          root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")},
+                         root.findUid("car_body-node"));
     }
     void finishLoadScene(RetailVehicle &, RetailActorScene &) override {
         if (loadBoundaries)
@@ -370,8 +384,15 @@ struct Host : RetailVehicleHost {
         return time;
     }
     void killPlayer() override { log.push_back(53); }
+    // OG-356 review: +421 as EvVehicleDestroyed is raised. Both raisers (Vehicle::explode 0x31328e and
+    // Vehicle::Update's wreck path) store +421 = 1 only after it (0x3132b2) and before
+    // AchievementManager::recordDestroyedVehicle (0x3132c2).
+    std::int32_t explodedAtDestroyed = -1;
+    bool explodingAtDestroyed = false; // +900: the raise is Vehicle::explode's (0x3130c6 stored it first)
     void vehicleDestroyed(RetailVehicle &v) override {
         log.push_back(54);
+        explodedAtDestroyed = v.state().explosionFlag;
+        explodingAtDestroyed = v.state().exploding;
         if (aiEvents)
             aiEvents->raise(RetailAiEvent(20, 0, &v)); // EvVehicleDestroyed{vehicle +8}
     }
@@ -384,7 +405,13 @@ struct Host : RetailVehicleHost {
     void taggedKilled() override { log.push_back(57); }
     void recordVehicleSpeed(std::int32_t n) override { put({58u, std::uint32_t(n)}); }
     void recordDamage(std::int32_t n) override { put({59u, std::uint32_t(n)}); }
-    void recordDestroyedVehicle(RetailVehicle &) override { log.push_back(60); }
+    void recordDestroyedVehicle(RetailVehicle &v) override {
+        log.push_back(60);
+        require(v.state().explosionFlag == 1, "+421 is set before AchievementManager::recordDestroyedVehicle (0x3132b2)");
+        if (explodedAtDestroyed == 0 && explodingAtDestroyed)
+            ++freshExplodeRecords;
+    }
+    static inline std::size_t freshExplodeRecords = 0; // explode's +421 was 0 at the raise and 1 at the record
     bool skipBlocking = false; // OG-252 immobilize / mobilize skipped-path rows
     bool blockingCommandsSkipped() override {
         log.push_back(61);
@@ -1274,7 +1301,17 @@ Outcome109 run109(const OriginalScenario109 &t, bool trace) {
             case 7: v.applyDamage(static_cast<std::int32_t>(e.a)); break;
             case 8: v.postExplosion(); break;
             case 9: v.repair(); break;
-            case 10: v.explode(); break;
+            case 10: {
+                // OG-356: the replayed explode is retailExplodeStageVehicle over the vehicle, which owns
+                // every callee (no unbound-host stop) and leaves +900 set (its gate) until postExplosion.
+                RetailStageExplodeHost &stageHost = v;
+                for (const auto callee : retailStageExplodeCallees)
+                    require(stageHost.owns(callee), std::string("RetailVehicle owns ") +
+                                                        retailStageExplodeCalleeName(callee));
+                v.explode();
+                require(stageHost.exploding(), "Vehicle::explode leaves +900 set");
+                break;
+            }
             case 12: rig->targets.lockOwner.target = e.a ? &v : nullptr; break;
             case 13: rig->terrain.material.at(e.a) = static_cast<std::uint16_t>(e.b); break;
             case 11: v.aiFlags() = (v.aiFlags() & ~e.a) | e.b; break;
@@ -2482,6 +2519,73 @@ std::size_t pooled() {
 std::size_t run() { return unpooled() + pooled(); }
 } // namespace og339
 
+// ---- OG-360 / OG-370: the Vehicle body's Box2DUserInfo node read. Vehicle::CreateBody 0x30fdf8..0x30fe12
+// stores +0 this and +4 the +324 skin node as it reads it then, so the live node read (the ContactFilter's
+// getTransformedBoundingBox and LevelObject::CastRay 0x3179d5's detailed mesh test) is that node, not a later
+// +324. OG-370: +324 / +676..+688 / +692 are the one pooledScene() words that bindSceneNodes writes.
+namespace og360 {
+RetailHeightPoint transform(const RetailSceneMatrix &m, const RetailHeightPoint &p) {
+    return {p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12], p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13],
+            p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14]};
+}
+
+std::size_t run() {
+    const OriginalScenario &s = originalScenarios[0];
+    Rig rig;
+    rig.metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+    auto &record = rig.metatypes.records[s.metatype];
+    record.type = 3;
+    record.name = s.name;
+    record.sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+    rig.factory.source = carSource({{{-100, -200, -50}, {100, 200, 50}}}, {80, 120, 0}, {80, -120, 0});
+    rig.vehicle = std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+    RetailVehicle &v = *rig.vehicle;
+    rig.host.nodes = 1u << nodeId(Node::shadow);
+    rig.physics.contacts.vehicleOwner = &v;
+    v.load(definitionOf(s), 3, rig.factory);
+    std::size_t rows = 0;
+    // OG-370: the Load scene block's UID lookups land in the one +324 / +676..+688 / +692 words.
+    auto &root = v.sceneNode()->root();
+    const auto &p = v.pooledScene();
+    require(p.skin == root.findUid("car_body-mesh-morpher-skin") && p.exterior == root.findUid("car_body-node") &&
+                p.wheels[0] == root.findUid("wheel_front_left-node") &&
+                p.wheels[3] == root.findUid("wheel_back_right-node"),
+            "OG-370: Load binds +324 / +676..+688 / +692 as pooledScene() skin / wheels / exterior");
+    ++rows;
+    require(v.body() != nullptr, "OG-360: Load ran CreateBody");
+    auto *data = static_cast<RetailPhysicsBodyData *>(v.body()->GetUserData());
+    require(data && data->liveNode, "OG-360: the body carries its Box2DUserInfo node read");
+    auto *skin = p.skin;
+    root.updateAbsolutePosition(true);
+    // carSource's 'daem' skin mesh is the triangle (0,0,0) (1,0,0) (0,1,0): a vertical ray through
+    // (0.25, 0.25) hits it, one through (0.75, 0.75) misses; both in the node's space.
+    const auto &m = skin->absolute();
+    const auto ray = [&](float x, float y) {
+        return std::array<RetailHeightPoint, 2>{transform(m, {x, y, 10}), transform(m, {x, y, -10})};
+    };
+    const auto hit = ray(0.25f, 0.25f), miss = ray(0.75f, 0.75f);
+    require(data->liveNode->castRayDetailedMesh(hit[0], hit[1]) && retailActorNodeCastRayMesh(*skin, hit[0], hit[1]),
+            "OG-360: CastRay detailed through the Vehicle body hits its skin mesh");
+    require(!data->liveNode->castRayDetailedMesh(miss[0], miss[1]) &&
+                !retailActorNodeCastRayMesh(*skin, miss[0], miss[1]),
+            "OG-360: CastRay detailed through the Vehicle body misses beside its skin mesh");
+    rows += 2;
+    // The node read is the CreateBody-time +324 (Box2DUserInfo +4): a later +324 write does not move it.
+    const auto box = data->liveNode->transformedBoundingBoxCm();
+    const auto wheels = p.wheels;
+    auto *exterior = p.exterior;
+    v.bindSceneNodes(nullptr, wheels, exterior);
+    require(v.pooledScene().skin == nullptr, "OG-370: bindSceneNodes writes the one +324 word");
+    require(data->liveNode->castRayDetailedMesh(hit[0], hit[1]), "OG-360: the captured +4 node after +324 = NULL");
+    const auto after = data->liveNode->transformedBoundingBoxCm();
+    require(after.lowerCm == box.lowerCm && after.upperCm == box.upperCm,
+            "OG-360: the ContactFilter node read stays the captured +4 node");
+    v.bindSceneNodes(skin, wheels, exterior);
+    rows += 2;
+    return rows;
+}
+} // namespace og360
+
 void og252() {
     const OriginalScenario &s = originalScenarios[0];
     // The door animators outlive the Vehicle (its scene root / pool retains them), also on a failing row.
@@ -2683,6 +2787,7 @@ int main(int argc, char **argv) {
         og336UnboundDisable();
         const std::size_t enableRows = og329::run();
         const std::size_t spawnRows = og339::run();
+        const std::size_t bodyNodeRows = og360::run();
         const std::size_t math = mathRows();
         std::size_t loads = 0;
         if (argc == 3 && std::string(argv[1]) == "--assets")
@@ -2724,6 +2829,8 @@ int main(int argc, char **argv) {
                 words142 += out.words;
             }
         }
+        // OG-356 review: a replayed explode raises EvVehicleDestroyed before its +421 store (0x31328e < 0x3132b2).
+        require(Host::freshExplodeRecords > 0, "a replayed Vehicle::explode raised EvVehicleDestroyed with +421 still 0");
         std::cout << "Vehicle physics matched original execution: " << std::size(originalScenarios) << " scenarios, "
                   << frames << " frames, " << words << " compared words; " << loads
                   << " retail Load records; " << std::size(originalMath) << " quaternion/Euler rows (" << math
@@ -2745,6 +2852,8 @@ int main(int argc, char **argv) {
                   << enableRows << " compared rows.\n";
         std::cout << "Vehicle::OnSpawn / OnDespawn matched original execution: 7 scenarios, " << spawnRows
                   << " compared rows.\n";
+        std::cout << "OG-360 / OG-370 Vehicle body node read (Box2DUserInfo +4, CastRay detailed): " << bodyNodeRows
+                  << " checks.\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

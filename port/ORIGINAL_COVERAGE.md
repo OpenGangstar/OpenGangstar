@@ -28,8 +28,8 @@ into the running game (see `CLAUDE_HANDOFF.md`).
 | `.text` | 0x001c4970, 2,344,728 bytes |
 | Attribution | `functions.tsv` from the decompilation checkout (17,075 of 17,075 unique functions matched by address) |
 | GameSWF fork check | class/struct names from the pinned fork source |
-| Native files scanned | 628 under `port/` (excluding `build/`, `tools/`, this ledger) |
-| Citation records | implemented 9,245, negative 3,499, partial 7,527, studied 1,748 |
+| Native files scanned | 668 under `port/` (excluding `build/`, `tools/`, this ledger) |
+| Citation records | implemented 10,906, negative 3,885, partial 9,652, studied 1,965 |
 
 ## Symbol-table reconciliation
 
@@ -46,22 +46,22 @@ into the running game (see `CLAUDE_HANDOFF.md`).
 
 | Family status | Families | Functions | Bytes | Share |
 | --- | ---: | ---: | ---: | ---: |
-| ported | 112 | 1,016 | 147,370 | 6.3% |
-| partial | 370 | 4,507 | 545,428 | 23.3% |
+| ported | 122 | 1,415 | 240,618 | 10.3% |
+| partial | 366 | 4,315 | 475,184 | 20.3% |
 | third-party replaced | 276 | 3,939 | 628,004 | 26.9% |
 | platform replaced | 113 | 2,159 | 372,012 | 15.9% |
-| unported | 626 | 5,454 | 645,140 | 27.6% |
+| unported | 620 | 5,247 | 622,136 | 26.6% |
 | **total** | **1,497** | **17,075** | **2,337,954** | 100.0% |
 
 Function-level evidence (independent of family status):
 
 | Evidence | Functions | Bytes |
 | --- | ---: | ---: |
-| implemented | 2,316 | 467,328 |
-| partial | 450 | 75,368 |
-| studied | 48 | 11,514 |
-| negative | 197 | 27,206 |
-| none | 14,064 | 1,756,538 |
+| implemented | 2,493 | 496,234 |
+| partial | 485 | 78,604 |
+| studied | 33 | 6,646 |
+| negative | 190 | 25,342 |
+| none | 13,874 | 1,731,128 |
 
 ## Per-subsystem summary
 
@@ -72,44 +72,44 @@ better measure of how much original code a native implementation actually reprod
 | Subsystem | Families | Functions | Bytes | Ported | Partial | 3rd-party repl. | Platform repl. | Unported | Impl% | Part% |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | UI: GameSWF (third-party) | 169 | 2,552 | 382,248 | 0 | 0 | 364,602 | 0 | 17,646 | 4.9% | 4.0% |
-| Rendering: Irrlicht scene core | 101 | 1,572 | 223,410 | 400 | 84,982 | 0 | 0 | 138,028 | 13.9% | 2.7% |
+| Rendering: Irrlicht scene core | 101 | 1,572 | 223,410 | 860 | 88,436 | 0 | 0 | 134,114 | 15.7% | 3.5% |
 | Engine: Irrlicht unused formats/stock nodes | 96 | 963 | 223,010 | 0 | 654 | 0 | 0 | 222,356 | 0.2% | 0.0% |
 | Third-party: FreeType | 32 | 1,069 | 214,608 | 0 | 0 | 0 | 214,608 | 0 | 0.0% | 0.0% |
-| Animation (Irrlicht/Collada) | 65 | 1,263 | 101,172 | 4,280 | 37,928 | 0 | 0 | 58,964 | 14.6% | 1.0% |
-| Rendering: Collada/BDAE resources | 63 | 1,065 | 80,904 | 104 | 54,448 | 0 | 0 | 26,352 | 33.0% | 8.2% |
+| Animation (Irrlicht/Collada) | 65 | 1,263 | 101,172 | 4,280 | 39,906 | 0 | 0 | 56,986 | 14.6% | 2.1% |
+| Rendering: Collada/BDAE resources | 63 | 1,065 | 80,904 | 104 | 54,448 | 0 | 0 | 26,352 | 33.2% | 8.2% |
 | Third-party: libpng | 15 | 335 | 74,784 | 0 | 0 | 0 | 74,784 | 0 | 0.0% | 0.0% |
-| UI: menus/SWF glue | 90 | 741 | 73,762 | 4,572 | 59,264 | 0 | 0 | 9,926 | 40.4% | 3.7% |
-| Engine: Irrlicht containers/strings | 5 | 544 | 73,180 | 0 | 0 | 73,180 | 0 | 0 | 1.4% | 5.2% |
-| Platform: GL ES / file / device | 44 | 569 | 73,150 | 0 | 0 | 0 | 73,150 | 0 | 25.7% | 5.5% |
-| Engine: Irrlicht I/O, XML, attributes | 46 | 802 | 67,624 | 0 | 158 | 0 | 0 | 67,466 | 0.0% | 0.0% |
-| Physics: Box2D (third-party) | 44 | 290 | 67,548 | 0 | 0 | 67,548 | 0 | 0 | 24.6% | 6.7% |
+| UI: menus/SWF glue | 90 | 741 | 73,762 | 6,042 | 57,794 | 0 | 0 | 9,926 | 45.3% | 4.6% |
+| Engine: Irrlicht containers/strings | 5 | 544 | 73,180 | 0 | 0 | 73,180 | 0 | 0 | 1.5% | 2.4% |
+| Platform: GL ES / file / device | 44 | 569 | 73,150 | 0 | 0 | 0 | 73,150 | 0 | 31.8% | 8.1% |
+| Engine: Irrlicht I/O, XML, attributes | 46 | 802 | 67,624 | 0 | 13,786 | 0 | 0 | 53,838 | 0.0% | 6.2% |
+| Physics: Box2D (third-party) | 44 | 290 | 67,548 | 0 | 0 | 67,548 | 0 | 0 | 26.2% | 5.4% |
 | Third-party: libjpeg | 46 | 284 | 66,478 | 0 | 0 | 66,478 | 0 | 0 | 0.0% | 0.6% |
-| Vehicles | 16 | 233 | 58,212 | 560 | 57,056 | 0 | 0 | 596 | 87.5% | 2.0% |
-| Compiler-generated static init/teardown | 208 | 675 | 53,640 | 156 | 18,092 | 0 | 0 | 35,392 | 2.2% | 2.6% |
-| Rendering: Irrlicht video core | 39 | 542 | 50,674 | 202 | 40,614 | 0 | 0 | 9,858 | 22.6% | 1.4% |
+| Vehicles | 16 | 233 | 58,212 | 50,950 | 6,666 | 0 | 0 | 596 | 93.3% | 0.0% |
+| Compiler-generated static init/teardown | 208 | 675 | 53,640 | 156 | 18,092 | 0 | 0 | 35,392 | 2.5% | 2.5% |
+| Rendering: Irrlicht video core | 39 | 542 | 50,674 | 202 | 41,716 | 0 | 0 | 8,756 | 24.4% | 1.4% |
 | Rendering: particles | 38 | 547 | 45,504 | 0 | 11,568 | 0 | 0 | 33,936 | 2.1% | 5.7% |
-| Characters/player | 13 | 244 | 44,786 | 19,664 | 24,554 | 0 | 0 | 568 | 88.1% | 0.3% |
-| Rendering: game | 11 | 168 | 40,132 | 0 | 37,376 | 0 | 0 | 2,756 | 66.3% | 13.6% |
-| Physics: game | 9 | 57 | 35,888 | 7,860 | 25,940 | 0 | 0 | 2,088 | 85.0% | 0.0% |
-| Scripting/VM | 105 | 199 | 29,312 | 2,016 | 27,296 | 0 | 0 | 0 | 39.8% | 46.8% |
+| Characters/player | 13 | 244 | 44,786 | 43,506 | 712 | 0 | 0 | 568 | 94.8% | 0.3% |
+| Rendering: game | 11 | 168 | 40,132 | 0 | 37,376 | 0 | 0 | 2,756 | 67.5% | 13.4% |
+| Physics: game | 9 | 57 | 35,888 | 9,904 | 25,940 | 0 | 0 | 44 | 90.7% | 0.0% |
+| Scripting/VM | 105 | 199 | 29,312 | 11,134 | 18,178 | 0 | 0 | 0 | 45.2% | 43.1% |
 | Third-party: STLport | 13 | 264 | 28,724 | 0 | 0 | 28,724 | 0 | 0 | 1.4% | 0.9% |
-| World/objects/streaming | 18 | 202 | 28,382 | 25,038 | 3,040 | 0 | 0 | 304 | 90.1% | 1.2% |
+| World/objects/streaming | 18 | 202 | 28,382 | 25,038 | 3,040 | 0 | 0 | 304 | 90.4% | 1.0% |
 | Third-party: zlib | 14 | 81 | 27,388 | 0 | 0 | 27,388 | 0 | 0 | 0.0% | 0.0% |
-| HUD | 25 | 221 | 26,056 | 7,744 | 16,674 | 0 | 0 | 1,638 | 63.3% | 2.8% |
-| AI | 16 | 166 | 23,988 | 21,608 | 2,220 | 0 | 0 | 160 | 90.6% | 0.5% |
-| Missions | 24 | 208 | 19,396 | 15,622 | 3,056 | 0 | 0 | 718 | 87.8% | 0.4% |
-| Input | 18 | 141 | 14,780 | 9,796 | 3,498 | 0 | 0 | 1,486 | 69.2% | 1.7% |
+| HUD | 25 | 221 | 26,056 | 7,744 | 16,674 | 0 | 0 | 1,638 | 63.4% | 2.7% |
+| AI | 16 | 166 | 23,988 | 21,608 | 2,220 | 0 | 0 | 160 | 91.0% | 0.6% |
+| Missions | 24 | 208 | 19,396 | 15,622 | 3,394 | 0 | 0 | 380 | 88.4% | 0.4% |
+| Input | 18 | 141 | 14,780 | 11,898 | 1,396 | 0 | 0 | 1,486 | 74.2% | 2.0% |
 | Audio | 22 | 222 | 14,006 | 44 | 8,084 | 0 | 0 | 5,878 | 40.7% | 0.7% |
 | Camera | 8 | 85 | 13,282 | 12,034 | 1,248 | 0 | 0 | 0 | 93.7% | 0.0% |
-| Saves/persistence/streams | 19 | 174 | 12,848 | 3,378 | 8,476 | 0 | 0 | 994 | 45.2% | 5.2% |
+| Saves/persistence/streams | 19 | 174 | 12,848 | 3,378 | 8,476 | 0 | 0 | 994 | 45.2% | 5.5% |
 | Weapons/combat | 8 | 107 | 12,396 | 8,110 | 4,286 | 0 | 0 | 0 | 90.8% | 0.3% |
-| Platform: Android/iOS/JNI glue | 22 | 186 | 9,470 | 0 | 0 | 0 | 9,470 | 0 | 2.6% | 7.9% |
-| App/game states | 13 | 109 | 9,416 | 2,624 | 6,440 | 0 | 0 | 352 | 34.1% | 23.0% |
-| Meta: achievements/items | 7 | 105 | 7,928 | 1,098 | 6,792 | 0 | 0 | 38 | 61.4% | 0.0% |
+| Platform: Android/iOS/JNI glue | 22 | 186 | 9,470 | 0 | 0 | 0 | 9,470 | 0 | 3.4% | 8.8% |
+| App/game states | 13 | 109 | 9,416 | 2,624 | 6,440 | 0 | 0 | 352 | 46.9% | 12.8% |
+| Meta: achievements/items | 7 | 105 | 7,928 | 4,044 | 3,846 | 0 | 0 | 38 | 74.6% | 0.0% |
 | UI: Irrlicht GUI/TTF | 3 | 45 | 6,556 | 0 | 0 | 0 | 0 | 6,556 | 0.0% | 0.0% |
-| Core/utilities | 11 | 44 | 3,228 | 460 | 1,684 | 0 | 0 | 1,084 | 44.4% | 9.4% |
+| Core/utilities | 11 | 44 | 3,228 | 1,336 | 808 | 0 | 0 | 1,084 | 53.8% | 0.0% |
 | Third-party: compiler runtime (libgcc) | 1 | 1 | 84 | 0 | 0 | 84 | 0 | 0 | 100.0% | 0.0% |
-| **total** | 1,497 | 17,075 | 2,337,954 | 147,370 | 545,428 | 628,004 | 372,012 | 645,140 | 20.0% | 3.2% |
+| **total** | 1,497 | 17,075 | 2,337,954 | 240,618 | 475,184 | 628,004 | 372,012 | 622,136 | 21.2% | 3.4% |
 
 ## Prioritized unported and partial families
 
@@ -123,43 +123,43 @@ Suggested files and dependencies are generator hints, not reservations.
 | 1 | `irr::collada::animation_track::CColorCommonVirtual` | Animation (Irrlicht/Collada) | partial | 260 | 12,860 | 310 | `CColorCommonVirtual::applyKeyBasedValue` 0x0029355d (130 B)<br>`CColorCommonVirtual::applyValue` 0x00299661 (98 B)<br>`CColorCommonVirtual::getKeyBasedValue` 0x00295785 (82 B)<br>`CColorCommonVirtual::~CColorCommonVirtual` 0x0029a12d (76 B)<br>`CColorCommonVirtual::applyBlendedValue` 0x00298261 (64 B) | port/city_assets.cpp, port/retail_actor_resource.cpp | none |
 | 2 | `irr::scene::CSkinnedMesh` | Animation (Irrlicht/Collada) | unported | 49 | 12,042 | 0 | `CSkinnedMesh::updateNormalsWhenAnimating` 0x00243afd (6 B)<br>`CSkinnedMesh::finalize` 0x00247e19 (2376 B)<br>`CSkinnedMesh::getFrameData` 0x00245745 (1284 B)<br>`CSkinnedMesh::SkinJoint` 0x002463c1 (884 B)<br>`CSkinnedMesh::checkForAnimation` 0x00247b1d (764 B) | port/retail_animation.cpp, port/retail_timeline.cpp, port/retail_deformation.cpp | retained actor scene |
 | 3 | `Script` | Scripting/VM | partial | 23 | 14,470 | 14,184 | `Script::executeCommand` 0x00339cb9 (12636 B)<br>`Script::execute` 0x0033cf55 (98 B)<br>`Script::executeSubScript` 0x0033cf15 (64 B)<br>`Script::rewind` 0x003399f1 (656 B)<br>`Script::nextCommand` 0x0033ce19 (252 B) | port/retail_mission.cpp/.h, port/city_assets.cpp (Structs decoders) | live world host bindings (LevelObject, Character, Vehicle) |
-| 4 | `irr::scene::CSceneManager` | Rendering: Irrlicht scene core | partial | 133 | 19,976 | 3,460 | `CSceneManager::registerNodeForRendering` 0x002196fd (452 B)<br>`CSceneManager::update` 0x00219b09 (148 B)<br>`CSceneManager::addExternalMeshLoader` 0x002190b9 (56 B)<br>`CSceneManager::setSceneNodeRenderPass` 0x002177f9 (12 B)<br>`CSceneManager::getSceneNodeRenderPass` 0x002177f1 (8 B) | new port/ file per family | see subsystem |
+| 4 | `irr::scene::CSceneManager` | Rendering: Irrlicht scene core | partial | 133 | 19,976 | 5,800 | `CSceneManager::registerNodeForRendering` 0x002196fd (452 B)<br>`CSceneManager::update` 0x00219b09 (148 B)<br>`CSceneManager::addExternalMeshLoader` 0x002190b9 (56 B)<br>`CSceneManager::setSceneNodeRenderPass` 0x002177f9 (12 B)<br>`CSceneManager::getSceneNodeRenderPass` 0x002177f1 (8 B) | new port/ file per family | see subsystem |
 | 5 | `irr::collada::animation_track::CColorCommonVirtualEx` | Animation (Irrlicht/Collada) | unported | 140 | 6,466 | 0 | `CColorCommonVirtualEx::applyValue` 0x00296089 (98 B)<br>`CColorCommonVirtualEx::getKeyBasedValue` 0x002929ed (74 B)<br>`CColorCommonVirtualEx::getInstance` 0x002940d9 (68 B)<br>`CColorCommonVirtualEx::applyBlendedValue` 0x002929ad (64 B)<br>`CColorCommonVirtualEx::getBlendedValue` 0x002928f9 (36 B) | port/city_assets.cpp, port/retail_actor_resource.cpp | none |
 | 6 | `irr::io::CXMLReaderImpl` | Engine: Irrlicht I/O, XML, attributes | unported | 160 | 22,166 | 0 | `CXMLReaderImpl::CXMLReaderImpl` 0x001d6615 (208 B)<br>`CXMLReaderImpl::~CXMLReaderImpl` 0x001d7185 (140 B)<br>`CXMLReaderImpl::parseOpeningXMLElement` 0x001d7c0d (712 B)<br>`CXMLReaderImpl::replaceSpecialCharacters` 0x001d7211 (656 B)<br>`CXMLReaderImpl::createSpecialCharacterList` 0x001d81f1 (376 B) | new port/ file per family | see subsystem |
 | 7 | `irr::scene::CParticleSystemSceneNode` | Rendering: particles | partial | 45 | 9,642 | 2,374 | `CParticleSystemSceneNode::render` 0x0027ce01 (2256 B)<br>`CParticleSystemSceneNode::clone` 0x0027c799 (1640 B)<br>`CParticleSystemSceneNode::doParticleSystem` 0x0027c225 (1364 B)<br>`CParticleSystemSceneNode::deserializeAttributes` 0x0027b9b1 (752 B)<br>`CParticleSystemSceneNode::CParticleSystemSceneNode` 0x0027bfcd (492 B) | new port/ file per family | see subsystem |
-| 8 | `Vehicle` | Vehicles | partial | 157 | 50,390 | 46,376 | `Vehicle::UpdatePhysic` 0x0030d6c9 (9212 B)<br>`Vehicle::Update` 0x00313b01 (4020 B)<br>`Vehicle::CreateWheels` 0x0030d149 (1408 B)<br>`Vehicle::Load` 0x0030ff41 (1368 B)<br>`Vehicle::CreateBody` 0x0030fac9 (1044 B) | new port/retail_vehicle.cpp/.h; port/city_view.cpp (replace approximate driving) | LevelObject lifecycle (OG-099), SceneNodeManager (OG-103), Box2D bodies (retail_physics), ContactListener |
-| 9 | `RenderFX` | UI: menus/SWF glue | partial | 86 | 11,592 | 6,176 | `RenderFX::UpdateCursor` 0x003ef511 (2012 B)<br>`RenderFX::UpdateInput` 0x003efced (852 B)<br>`RenderFX::Load` 0x003edde5 (312 B)<br>`RenderFX::Update` 0x003f0041 (248 B)<br>`RenderFX::Initialize` 0x003ec8d1 (144 B) | port/menu_runtime.cpp/.h, port/menu_swf.cpp | GameSWF fork extensions, StringManager |
-| 10 | `irr::scene::CMeshManipulator` | Rendering: Irrlicht scene core | unported | 25 | 12,162 | 0 | `CMeshManipulator::createMeshWithTangents` 0x002158b5 (2660 B)<br>`CMeshManipulator::createMeshWelded` 0x00216319 (2176 B)<br>`CMeshManipulator::createMeshUniquePrimitives` 0x00216b99 (1248 B)<br>`CMeshManipulator::transform` 0x00214801 (1006 B)<br>`CMeshManipulator::createMeshWith2TCoords` 0x00215229 (784 B) | new port/ file per family | see subsystem |
-| 11 | `irr::video::CNullDriver` | Rendering: Irrlicht video core | partial | 163 | 13,756 | 1,928 | `CNullDriver::addMaterialRenderer` 0x002c28cd (212 B)<br>`CNullDriver::updateAllHardwareBuffers` 0x002c1049 (104 B)<br>`CNullDriver::deleteMaterialRenders` 0x002c2785 (80 B)<br>`CNullDriver::createRenderTargetTexture` 0x002c08b9 (76 B)<br>`CNullDriver::addAndDropMaterialRenderer` 0x002bf921 (52 B) | new port/ file per family | see subsystem |
-| 12 | `irr::scene::CColladaModularSkinnedMesh` | Animation (Irrlicht/Collada) | unported | 31 | 4,448 | 0 | `CColladaModularSkinnedMesh::updateBuffer` 0x002a3d41 (1796 B)<br>`CColladaModularSkinnedMesh::onPrepareBufferForRendering` 0x002a38a1 (132 B)<br>`CColladaModularSkinnedMesh::skin` 0x002a3985 (270 B)<br>`CColladaModularSkinnedMesh::CColladaModularSkinnedMesh` 0x002a46e1 (268 B)<br>`CColladaModularSkinnedMesh::setModuleCount` 0x002a44a9 (236 B) | port/city_assets.cpp, port/retail_actor_resource.cpp | none |
-| 13 | `irr::scene::CAnimatedMeshSceneNode` | Rendering: Irrlicht scene core | unported | 51 | 10,004 | 0 | `CAnimatedMeshSceneNode::updateAbsolutePosition` 0x0024fd3d (648 B)<br>`CAnimatedMeshSceneNode::setReadOnlyMaterials` 0x0024f0fd (12 B)<br>`CAnimatedMeshSceneNode::isReadOnlyMaterials` 0x0024f109 (12 B)<br>`CAnimatedMeshSceneNode::getStartFrame` 0x0024ef5d (8 B)<br>`CAnimatedMeshSceneNode::setRenderFromIdentity` 0x0024f115 (8 B) | new port/ file per family | see subsystem |
-| 14 | `irr::scene::CSceneCollisionManager` | Rendering: Irrlicht scene core | unported | 19 | 9,826 | 0 | `CSceneCollisionManager::testTriangleIntersection` 0x00280e09 (3330 B)<br>`CSceneCollisionManager::getCollisionPoint` 0x002805ad (1352 B)<br>`CSceneCollisionManager::collideWithWorld` 0x00281b0d (1200 B)<br>`CSceneCollisionManager::getPickedNodeBB` 0x002822e5 (852 B)<br>`CSceneCollisionManager::collideEllipsoidWithWorld` 0x00281fbd (688 B) | new port/ file per family | see subsystem |
-| 15 | `irr::io::CAttributes` | Engine: Irrlicht I/O, XML, attributes | unported | 137 | 13,628 | 0 | `CAttributes::readAttributeFromXML` 0x001d0c89 (1552 B)<br>`CAttributes::write` 0x001d07dd (1196 B)<br>`CAttributes::setAttribute` 0x001cf96d (260 B)<br>`CAttributes::read` 0x001d1299 (224 B)<br>`CAttributes::addColor` 0x001cd0d9 (180 B) | new port/ file per family | see subsystem |
-| 16 | `Character` | Characters/player | partial | 109 | 23,842 | 20,938 | `Character::updateAnimation` 0x002f3489 (892 B)<br>`Character::Update` 0x002f405d (624 B)<br>`Character::initPhysic` 0x002f4465 (456 B)<br>`Character::initInVehicle` 0x002f48b1 (456 B)<br>`Character::updatePosition` 0x002f42cd (372 B) | port/retail_actor_controller.cpp, port/retail_character_*.cpp | OG-040 player host binding |
-| 17 | `irr::scene::CSceneNodeAnimatorCameraFPS` | Animation (Irrlicht/Collada) | unported | 22 | 3,642 | 0 | `CSceneNodeAnimatorCameraFPS::animateNode` 0x00262d0d (1904 B)<br>`CSceneNodeAnimatorCameraFPS::CSceneNodeAnimatorCameraFPS` 0x002629ad (400 B)<br>`CSceneNodeAnimatorCameraFPS::setKeyMap` 0x0026281d (200 B)<br>`CSceneNodeAnimatorCameraFPS::OnEvent` 0x002628f9 (180 B)<br>`CSceneNodeAnimatorCameraFPS::~CSceneNodeAnimatorCameraFPS` 0x002634d9 (120 B) | new port/retail_camera.cpp/.h (from port/city_view.cpp) | Character/Vehicle poses |
-| 18 | `PhysicAttributes` | Physics: game | partial | 31 | 25,940 | 23,002 | `PhysicAttributes::LoadArrays` 0x00319ed5 (1336 B)<br>`PhysicAttributes::Init` 0x003200f9 (520 B)<br>`PhysicAttributes::UpdateEdgesCollisions` 0x0031e99d (376 B)<br>`PhysicAttributes::InitWorld` 0x0031a951 (268 B)<br>`PhysicAttributes::CreateNeighborTris` 0x0031cc69 (136 B) | port/retail_height.cpp, port/retail_contacts.cpp, port/retail_physics.cpp | Box2D world (retail_world) |
-| 19 | `Application` | App/game states | partial | 46 | 5,572 | 2,786 | `Application::Init` 0x002d5591 (656 B)<br>`Application::GlobalResumingUpdate` 0x002d4bc1 (272 B)<br>`Application::_Draw` 0x002d4fe1 (272 B)<br>`Application::ProcessKeyEvent` 0x002d40fd (268 B)<br>`Application::Update` 0x002d50f1 (264 B) | port/main.cpp; new port/retail_app_state.cpp | compiled StateMachine |
-| 20 | `irr::scene::CGeometryCreator` | Rendering: Irrlicht scene core | unported | 6 | 7,588 | 0 | `CGeometryCreator::createSphereMesh` 0x0020fc21 (2488 B)<br>`CGeometryCreator::createTerrainMesh` 0x002105d9 (1664 B)<br>`CGeometryCreator::createCylinderMesh` 0x0020f4ed (1312 B)<br>`CGeometryCreator::createHillPlaneMesh` 0x00210c59 (1036 B)<br>`CGeometryCreator::createConeMesh` 0x00211065 (844 B) | new port/ file per family | see subsystem |
-| 21 | `irr::scene::CSkyBoxSceneNode` | Rendering: Irrlicht scene core | unported | 15 | 7,150 | 0 | `CSkyBoxSceneNode::CSkyBoxSceneNode` 0x0026649d (2868 B)<br>`CSkyBoxSceneNode::render` 0x002661bd (736 B)<br>`CSkyBoxSceneNode::~CSkyBoxSceneNode` 0x00267ba1 (184 B)<br>`CSkyBoxSceneNode::clone` 0x00266fd1 (148 B)<br>`CSkyBoxSceneNode::OnRegisterSceneNode` 0x00266169 (84 B) | new port/ file per family | see subsystem |
-| 22 | `irr::scene::CSceneNodeAnimatorCameraMaya` | Animation (Irrlicht/Collada) | unported | 24 | 3,058 | 0 | `CSceneNodeAnimatorCameraMaya::updateAnimationState` 0x00263a35 (244 B)<br>`CSceneNodeAnimatorCameraMaya::animateNode` 0x00263b29 (1676 B)<br>`CSceneNodeAnimatorCameraMaya::CSceneNodeAnimatorCameraMaya` 0x002637f1 (280 B)<br>`CSceneNodeAnimatorCameraMaya::OnEvent` 0x00263775 (124 B)<br>`CSceneNodeAnimatorCameraMaya::~CSceneNodeAnimatorCameraMaya` 0x002642f1 (108 B) | new port/retail_camera.cpp/.h (from port/city_view.cpp) | Character/Vehicle poses |
-| 23 | `irr::video` | Rendering: Irrlicht video core | partial | 49 | 8,236 | 1,384 | `video::executeBlit_TextureBlendColor_32_to_32` 0x002bc18d (324 B)<br>`video::executeBlit_TextureBlendColor_16_to_16` 0x002bbf3d (268 B)<br>`video::executeBlit_Color_16_to_16` 0x002bc3d9 (240 B)<br>`video::executeBlit_TextureBlend_32_to_32` 0x002ba76d (236 B)<br>`video::executeBlit_TextureBlend_16_to_16` 0x002bbd85 (220 B) | new port/ file per family | see subsystem |
-| 24 | `irr::collada::CColladaDatabase` | Rendering: Collada/BDAE resources | partial | 100 | 9,020 | 6,188 | `CColladaDatabase::constructAnimation` 0x00297495 (1960 B)<br>`CColladaDatabase::constructNode` 0x0029692d (962 B)<br>`CColladaDatabase::getAnimationTrackEx` 0x00294859 (416 B)<br>`CColladaDatabase::getDefaultValue` 0x00297239 (328 B)<br>`CColladaDatabase::constructAnimator` 0x00297c51 (316 B) | port/city_assets.cpp, port/retail_actor_resource.cpp | none |
-| 25 | `irr::OctTree::OctTreeNode` | Rendering: Irrlicht scene core | unported | 12 | 6,494 | 0 | `OctTreeNode::OctTreeNode` 0x0025d435 (1618 B)<br>`OctTreeNode::getPolys` 0x0025c6d9 (320 B)<br>`OctTreeNode::getBoundingBoxes` 0x0025b901 (148 B)<br>`OctTreeNode::~OctTreeNode` 0x0025d1e1 (80 B) | new port/ file per family | see subsystem |
-| 26 | `irr::io::CNumbersAttribute` | Engine: Irrlicht I/O, XML, attributes | unported | 60 | 9,598 | 0 | `CNumbersAttribute::getTriangle` 0x001cb1b5 (468 B)<br>`CNumbersAttribute::getBBox` 0x001cb579 (352 B)<br>`CNumbersAttribute::setTriangle3d` 0x001ca865 (336 B)<br>`CNumbersAttribute::getLine3d` 0x001cb455 (292 B)<br>`CNumbersAttribute::setMatrix` 0x001cac51 (288 B) | new port/ file per family | see subsystem |
-| 27 | `irr::scene::CBillboardTextSceneNode` | Rendering: Irrlicht scene core | unported | 35 | 6,298 | 0 | `CBillboardTextSceneNode::OnRegisterSceneNode` 0x0026f1a1 (1680 B)<br>`CBillboardTextSceneNode::setText` 0x0026ec35 (988 B)<br>`CBillboardTextSceneNode::CBillboardTextSceneNode` 0x0026f831 (888 B)<br>`CBillboardTextSceneNode::~CBillboardTextSceneNode` 0x002700a9 (284 B)<br>`CBillboardTextSceneNode::setColor` 0x0026e8fd (178 B) | new port/ file per family | see subsystem |
-| 28 | `CustomSkyBoxSceneNode` | Rendering: game | partial | 16 | 14,926 | 14,446 | `CustomSkyBoxSceneNode::CustomSkyBoxSceneNode` 0x002f96e9 (4984 B)<br>`CustomSkyBoxSceneNode::setSkyColor` 0x002f84c9 (4120 B)<br>`CustomSkyBoxSceneNode::render` 0x002f9591 (344 B)<br>`CustomSkyBoxSceneNode::~CustomSkyBoxSceneNode` 0x002fbe29 (152 B)<br>`CustomSkyBoxSceneNode::clone` 0x002faa61 (88 B) | port/retail_scene.cpp, port/vulkan.cpp, port/city_view.cpp | scene graph (retail_actor_graph), material state |
-| 29 | `ASpriteData` | HUD | partial | 3 | 2,436 | 0 | `ASpriteData::Debug` 0x0034a729 (1296 B)<br>`ASpriteData::Swap` 0x0034ae61 (1122 B)<br>`ASpriteData::ASpriteData` 0x0034a3b5 (18 B) | new port/ file per family | see subsystem |
-| 30 | `irr::scene::CShadowVolumeSceneNode` | Rendering: Irrlicht scene core | unported | 19 | 5,644 | 0 | `CShadowVolumeSceneNode::updateShadowVolumes` 0x0026553d (1020 B)<br>`CShadowVolumeSceneNode::createShadowVolume` 0x00264b85 (780 B)<br>`CShadowVolumeSceneNode::createZFailVolume` 0x00264e91 (764 B)<br>`CShadowVolumeSceneNode::createZPassVolume` 0x00264891 (756 B)<br>`CShadowVolumeSceneNode::calculateAdjacency` 0x002652e5 (600 B) | new port/ file per family | see subsystem |
-| 31 | `irr::scene::COctTreeSceneNode` | Rendering: Irrlicht scene core | unported | 21 | 5,638 | 0 | `COctTreeSceneNode::render` 0x0025ca99 (1800 B)<br>`COctTreeSceneNode::createTree` 0x0025f85d (1496 B)<br>`COctTreeSceneNode::COctTreeSceneNode` 0x0025bced (448 B)<br>`COctTreeSceneNode::deserializeAttributes` 0x0025fe49 (312 B)<br>`COctTreeSceneNode::OnRegisterSceneNode` 0x0025b995 (210 B) | new port/ file per family | see subsystem |
-| 32 | `irr::ps::PDCylinder` | Rendering: particles | unported | 10 | 3,308 | 0 | `PDCylinder::transform` 0x0020bdd1 (1136 B)<br>`PDCylinder::PDCylinder` 0x0020ad09 (776 B)<br>`PDCylinder::generate` 0x0020b6e5 (336 B)<br>`PDCylinder::within` 0x0020aa35 (292 B)<br>`PDCylinder::copy` 0x00209fa9 (124 B) | new port/ file per family | see subsystem |
-| 33 | `irr::scene::CSceneNodeAnimatorCollisionResponse` | Animation (Irrlicht/Collada) | unported | 24 | 2,350 | 0 | `CSceneNodeAnimatorCollisionResponse::animateNode` 0x00285809 (660 B)<br>`CSceneNodeAnimatorCollisionResponse::CSceneNodeAnimatorCollisionResponse` 0x00285a9d (344 B)<br>`CSceneNodeAnimatorCollisionResponse::serializeAttributes` 0x002855e1 (168 B)<br>`CSceneNodeAnimatorCollisionResponse::deserializeAttributes` 0x002856b9 (156 B)<br>`CSceneNodeAnimatorCollisionResponse::~CSceneNodeAnimatorCollisionResponse` 0x00285ec9 (108 B) | port/retail_animation.cpp, port/retail_timeline.cpp, port/retail_deformation.cpp | retained actor scene |
-| 34 | `irr::collada::CBillboardSceneNode` | Rendering: Collada/BDAE resources | unported | 8 | 2,732 | 0 | `CBillboardSceneNode::updateAbsolutePosition` 0x00290d49 (2328 B)<br>`CBillboardSceneNode::~CBillboardSceneNode` 0x00291839 (116 B)<br>`CBillboardSceneNode::CBillboardSceneNode` 0x0029d099 (100 B) | port/city_assets.cpp, port/retail_actor_resource.cpp | none |
-| 35 | `MeshCollision` | Physics: game | unported | 3 | 2,044 | 0 | `MeshCollision::isRayCollideMesh` 0x00319119 (1488 B)<br>`MeshCollision::checkCollision` 0x00318f01 (536 B)<br>`MeshCollision::MeshCollision` 0x00318eed (20 B) | port/retail_height.cpp, port/retail_contacts.cpp, port/retail_physics.cpp | Box2D world (retail_world) |
-| 36 | `irr::scene::CMeshBuffer` | Rendering: Irrlicht scene core | unported | 105 | 5,436 | 0 | `CMeshBuffer::append` 0x0020f1bd (348 B)<br>`CMeshBuffer::recalculateBoundingBox` 0x0020f319 (272 B)<br>`CMeshBuffer::CMeshBuffer` 0x00214da5 (248 B)<br>`CMeshBuffer::operator` 0x0025af71 (160 B)<br>`CMeshBuffer::~CMeshBuffer` 0x002114b9 (152 B) | new port/ file per family | see subsystem |
-| 37 | `irr::scene::CSkinnedMesh2` | Animation (Irrlicht/Collada) | unported | 21 | 2,316 | 0 | `CSkinnedMesh2::skin` 0x0024939d (968 B)<br>`CSkinnedMesh2::setSource` 0x00249231 (248 B)<br>`CSkinnedMesh2::prepareSkeletonMtxPtrCache` 0x00249171 (192 B)<br>`CSkinnedMesh2::CSkinnedMesh2` 0x00249001 (188 B)<br>`CSkinnedMesh2::prepareSkeletonMtxCache` 0x00249329 (116 B) | port/retail_animation.cpp, port/retail_timeline.cpp, port/retail_deformation.cpp | retained actor scene |
-| 38 | `irr::video::CImage` | Rendering: Irrlicht video core | partial | 41 | 5,094 | 52 | `CImage::initData` 0x002bb11d (52 B)<br>`CImage::drawLine` 0x002bb5e1 (1432 B)<br>`CImage::copyToScaling` 0x002bafa1 (380 B)<br>`CImage::getPixelBox` 0x002bad91 (334 B)<br>`CImage::copyToScalingBoxFilter` 0x002bc049 (324 B) | new port/ file per family | see subsystem |
-| 39 | `irr::scene::CSceneNodeAnimatorFollowSpline` | Animation (Irrlicht/Collada) | unported | 13 | 2,152 | 0 | `CSceneNodeAnimatorFollowSpline::animateNode` 0x00286f61 (800 B)<br>`CSceneNodeAnimatorFollowSpline::deserializeAttributes` 0x00287599 (420 B)<br>`CSceneNodeAnimatorFollowSpline::serializeAttributes` 0x00287459 (320 B)<br>`CSceneNodeAnimatorFollowSpline::CSceneNodeAnimatorFollowSpline` 0x00287281 (172 B)<br>`CSceneNodeAnimatorFollowSpline::~CSceneNodeAnimatorFollowSpline` 0x00287765 (88 B) | port/retail_animation.cpp, port/retail_timeline.cpp, port/retail_deformation.cpp | retained actor scene |
-| 40 | `gameswf::filter_engine` | UI: GameSWF (third-party) | unported | 15 | 4,810 | 1,842 | `filter_engine::run` 0x003b06e5 (1348 B)<br>`filter_engine::apply_blur_v` 0x003afbc9 (616 B)<br>`filter_engine::apply_blur_h` 0x003afe31 (616 B)<br>`filter_engine::display_cached` 0x003b0569 (380 B)<br>`filter_engine::read_frame_buffer` 0x003b02e5 (360 B) | pinned GameSWF fork patches (port/cmake/GameSWF.cmake) or new port/gameswf_ext.cpp | none |
+| 8 | `RenderFX` | UI: menus/SWF glue | partial | 86 | 11,592 | 6,176 | `RenderFX::UpdateCursor` 0x003ef511 (2012 B)<br>`RenderFX::UpdateInput` 0x003efced (852 B)<br>`RenderFX::Load` 0x003edde5 (312 B)<br>`RenderFX::Update` 0x003f0041 (248 B)<br>`RenderFX::Initialize` 0x003ec8d1 (144 B) | port/menu_runtime.cpp/.h, port/menu_swf.cpp | GameSWF fork extensions, StringManager |
+| 9 | `irr::scene::CMeshManipulator` | Rendering: Irrlicht scene core | unported | 25 | 12,162 | 0 | `CMeshManipulator::createMeshWithTangents` 0x002158b5 (2660 B)<br>`CMeshManipulator::createMeshWelded` 0x00216319 (2176 B)<br>`CMeshManipulator::createMeshUniquePrimitives` 0x00216b99 (1248 B)<br>`CMeshManipulator::transform` 0x00214801 (1006 B)<br>`CMeshManipulator::createMeshWith2TCoords` 0x00215229 (784 B) | new port/ file per family | see subsystem |
+| 10 | `irr::video::CNullDriver` | Rendering: Irrlicht video core | partial | 163 | 13,756 | 2,672 | `CNullDriver::addMaterialRenderer` 0x002c28cd (212 B)<br>`CNullDriver::updateAllHardwareBuffers` 0x002c1049 (104 B)<br>`CNullDriver::deleteMaterialRenders` 0x002c2785 (80 B)<br>`CNullDriver::createRenderTargetTexture` 0x002c08b9 (76 B)<br>`CNullDriver::addAndDropMaterialRenderer` 0x002bf921 (52 B) | new port/ file per family | see subsystem |
+| 11 | `irr::scene::CColladaModularSkinnedMesh` | Animation (Irrlicht/Collada) | unported | 31 | 4,448 | 0 | `CColladaModularSkinnedMesh::updateBuffer` 0x002a3d41 (1796 B)<br>`CColladaModularSkinnedMesh::onPrepareBufferForRendering` 0x002a38a1 (132 B)<br>`CColladaModularSkinnedMesh::skin` 0x002a3985 (270 B)<br>`CColladaModularSkinnedMesh::CColladaModularSkinnedMesh` 0x002a46e1 (268 B)<br>`CColladaModularSkinnedMesh::setModuleCount` 0x002a44a9 (236 B) | port/city_assets.cpp, port/retail_actor_resource.cpp | none |
+| 12 | `irr::scene::CAnimatedMeshSceneNode` | Rendering: Irrlicht scene core | unported | 51 | 10,004 | 0 | `CAnimatedMeshSceneNode::updateAbsolutePosition` 0x0024fd3d (648 B)<br>`CAnimatedMeshSceneNode::setReadOnlyMaterials` 0x0024f0fd (12 B)<br>`CAnimatedMeshSceneNode::isReadOnlyMaterials` 0x0024f109 (12 B)<br>`CAnimatedMeshSceneNode::getStartFrame` 0x0024ef5d (8 B)<br>`CAnimatedMeshSceneNode::setRenderFromIdentity` 0x0024f115 (8 B) | new port/ file per family | see subsystem |
+| 13 | `irr::scene::CSceneCollisionManager` | Rendering: Irrlicht scene core | unported | 19 | 9,826 | 0 | `CSceneCollisionManager::testTriangleIntersection` 0x00280e09 (3330 B)<br>`CSceneCollisionManager::getCollisionPoint` 0x002805ad (1352 B)<br>`CSceneCollisionManager::collideWithWorld` 0x00281b0d (1200 B)<br>`CSceneCollisionManager::getPickedNodeBB` 0x002822e5 (852 B)<br>`CSceneCollisionManager::collideEllipsoidWithWorld` 0x00281fbd (688 B) | new port/ file per family | see subsystem |
+| 14 | `irr::scene::CSceneNodeAnimatorCameraFPS` | Animation (Irrlicht/Collada) | unported | 22 | 3,642 | 0 | `CSceneNodeAnimatorCameraFPS::animateNode` 0x00262d0d (1904 B)<br>`CSceneNodeAnimatorCameraFPS::CSceneNodeAnimatorCameraFPS` 0x002629ad (400 B)<br>`CSceneNodeAnimatorCameraFPS::setKeyMap` 0x0026281d (200 B)<br>`CSceneNodeAnimatorCameraFPS::OnEvent` 0x002628f9 (180 B)<br>`CSceneNodeAnimatorCameraFPS::~CSceneNodeAnimatorCameraFPS` 0x002634d9 (120 B) | new port/retail_camera.cpp/.h (from port/city_view.cpp) | Character/Vehicle poses |
+| 15 | `PhysicAttributes` | Physics: game | partial | 31 | 25,940 | 23,002 | `PhysicAttributes::LoadArrays` 0x00319ed5 (1336 B)<br>`PhysicAttributes::Init` 0x003200f9 (520 B)<br>`PhysicAttributes::UpdateEdgesCollisions` 0x0031e99d (376 B)<br>`PhysicAttributes::InitWorld` 0x0031a951 (268 B)<br>`PhysicAttributes::CreateNeighborTris` 0x0031cc69 (136 B) | port/retail_height.cpp, port/retail_contacts.cpp, port/retail_physics.cpp | Box2D world (retail_world) |
+| 16 | `irr::io::CAttributes` | Engine: Irrlicht I/O, XML, attributes | partial | 137 | 13,628 | 4,198 | `CAttributes::readAttributeFromXML` 0x001d0c89 (1552 B)<br>`CAttributes::write` 0x001d07dd (1196 B)<br>`CAttributes::setAttribute` 0x001cf96d (260 B)<br>`CAttributes::read` 0x001d1299 (224 B)<br>`CAttributes::addColor` 0x001cd0d9 (180 B) | new port/ file per family | see subsystem |
+| 17 | `irr::scene::CGeometryCreator` | Rendering: Irrlicht scene core | unported | 6 | 7,588 | 0 | `CGeometryCreator::createSphereMesh` 0x0020fc21 (2488 B)<br>`CGeometryCreator::createTerrainMesh` 0x002105d9 (1664 B)<br>`CGeometryCreator::createCylinderMesh` 0x0020f4ed (1312 B)<br>`CGeometryCreator::createHillPlaneMesh` 0x00210c59 (1036 B)<br>`CGeometryCreator::createConeMesh` 0x00211065 (844 B) | new port/ file per family | see subsystem |
+| 18 | `irr::scene::CSkyBoxSceneNode` | Rendering: Irrlicht scene core | unported | 15 | 7,150 | 0 | `CSkyBoxSceneNode::CSkyBoxSceneNode` 0x0026649d (2868 B)<br>`CSkyBoxSceneNode::render` 0x002661bd (736 B)<br>`CSkyBoxSceneNode::~CSkyBoxSceneNode` 0x00267ba1 (184 B)<br>`CSkyBoxSceneNode::clone` 0x00266fd1 (148 B)<br>`CSkyBoxSceneNode::OnRegisterSceneNode` 0x00266169 (84 B) | new port/ file per family | see subsystem |
+| 19 | `irr::scene::CSceneNodeAnimatorCameraMaya` | Animation (Irrlicht/Collada) | unported | 24 | 3,058 | 0 | `CSceneNodeAnimatorCameraMaya::updateAnimationState` 0x00263a35 (244 B)<br>`CSceneNodeAnimatorCameraMaya::animateNode` 0x00263b29 (1676 B)<br>`CSceneNodeAnimatorCameraMaya::CSceneNodeAnimatorCameraMaya` 0x002637f1 (280 B)<br>`CSceneNodeAnimatorCameraMaya::OnEvent` 0x00263775 (124 B)<br>`CSceneNodeAnimatorCameraMaya::~CSceneNodeAnimatorCameraMaya` 0x002642f1 (108 B) | new port/retail_camera.cpp/.h (from port/city_view.cpp) | Character/Vehicle poses |
+| 20 | `irr::video` | Rendering: Irrlicht video core | partial | 49 | 8,236 | 1,384 | `video::executeBlit_TextureBlendColor_32_to_32` 0x002bc18d (324 B)<br>`video::executeBlit_TextureBlendColor_16_to_16` 0x002bbf3d (268 B)<br>`video::executeBlit_Color_16_to_16` 0x002bc3d9 (240 B)<br>`video::executeBlit_TextureBlend_32_to_32` 0x002ba76d (236 B)<br>`video::executeBlit_TextureBlend_16_to_16` 0x002bbd85 (220 B) | new port/ file per family | see subsystem |
+| 21 | `irr::collada::CColladaDatabase` | Rendering: Collada/BDAE resources | partial | 100 | 9,020 | 6,188 | `CColladaDatabase::constructAnimation` 0x00297495 (1960 B)<br>`CColladaDatabase::constructNode` 0x0029692d (962 B)<br>`CColladaDatabase::getAnimationTrackEx` 0x00294859 (416 B)<br>`CColladaDatabase::getDefaultValue` 0x00297239 (328 B)<br>`CColladaDatabase::constructAnimator` 0x00297c51 (316 B) | port/city_assets.cpp, port/retail_actor_resource.cpp | none |
+| 22 | `irr::OctTree::OctTreeNode` | Rendering: Irrlicht scene core | unported | 12 | 6,494 | 0 | `OctTreeNode::OctTreeNode` 0x0025d435 (1618 B)<br>`OctTreeNode::getPolys` 0x0025c6d9 (320 B)<br>`OctTreeNode::getBoundingBoxes` 0x0025b901 (148 B)<br>`OctTreeNode::~OctTreeNode` 0x0025d1e1 (80 B) | new port/ file per family | see subsystem |
+| 23 | `irr::io::CNumbersAttribute` | Engine: Irrlicht I/O, XML, attributes | unported | 60 | 9,598 | 0 | `CNumbersAttribute::getTriangle` 0x001cb1b5 (468 B)<br>`CNumbersAttribute::getBBox` 0x001cb579 (352 B)<br>`CNumbersAttribute::setTriangle3d` 0x001ca865 (336 B)<br>`CNumbersAttribute::getLine3d` 0x001cb455 (292 B)<br>`CNumbersAttribute::setMatrix` 0x001cac51 (288 B) | new port/ file per family | see subsystem |
+| 24 | `irr::scene::CBillboardTextSceneNode` | Rendering: Irrlicht scene core | unported | 35 | 6,298 | 0 | `CBillboardTextSceneNode::OnRegisterSceneNode` 0x0026f1a1 (1680 B)<br>`CBillboardTextSceneNode::setText` 0x0026ec35 (988 B)<br>`CBillboardTextSceneNode::CBillboardTextSceneNode` 0x0026f831 (888 B)<br>`CBillboardTextSceneNode::~CBillboardTextSceneNode` 0x002700a9 (284 B)<br>`CBillboardTextSceneNode::setColor` 0x0026e8fd (178 B) | new port/ file per family | see subsystem |
+| 25 | `Application` | App/game states | partial | 46 | 5,572 | 3,030 | `Application::Init` 0x002d5591 (656 B)<br>`Application::GlobalResumingUpdate` 0x002d4bc1 (272 B)<br>`Application::_Draw` 0x002d4fe1 (272 B)<br>`Application::ProcessKeyEvent` 0x002d40fd (268 B)<br>`Application::Update` 0x002d50f1 (264 B) | port/main.cpp; new port/retail_app_state.cpp | compiled StateMachine |
+| 26 | `CustomSkyBoxSceneNode` | Rendering: game | partial | 16 | 14,926 | 14,446 | `CustomSkyBoxSceneNode::CustomSkyBoxSceneNode` 0x002f96e9 (4984 B)<br>`CustomSkyBoxSceneNode::setSkyColor` 0x002f84c9 (4120 B)<br>`CustomSkyBoxSceneNode::render` 0x002f9591 (344 B)<br>`CustomSkyBoxSceneNode::~CustomSkyBoxSceneNode` 0x002fbe29 (152 B)<br>`CustomSkyBoxSceneNode::clone` 0x002faa61 (88 B) | port/retail_scene.cpp, port/vulkan.cpp, port/city_view.cpp | scene graph (retail_actor_graph), material state |
+| 27 | `ASpriteData` | HUD | partial | 3 | 2,436 | 0 | `ASpriteData::Debug` 0x0034a729 (1296 B)<br>`ASpriteData::Swap` 0x0034ae61 (1122 B)<br>`ASpriteData::ASpriteData` 0x0034a3b5 (18 B) | new port/ file per family | see subsystem |
+| 28 | `irr::scene::CShadowVolumeSceneNode` | Rendering: Irrlicht scene core | unported | 19 | 5,644 | 0 | `CShadowVolumeSceneNode::updateShadowVolumes` 0x0026553d (1020 B)<br>`CShadowVolumeSceneNode::createShadowVolume` 0x00264b85 (780 B)<br>`CShadowVolumeSceneNode::createZFailVolume` 0x00264e91 (764 B)<br>`CShadowVolumeSceneNode::createZPassVolume` 0x00264891 (756 B)<br>`CShadowVolumeSceneNode::calculateAdjacency` 0x002652e5 (600 B) | new port/ file per family | see subsystem |
+| 29 | `irr::scene::COctTreeSceneNode` | Rendering: Irrlicht scene core | unported | 21 | 5,638 | 0 | `COctTreeSceneNode::render` 0x0025ca99 (1800 B)<br>`COctTreeSceneNode::createTree` 0x0025f85d (1496 B)<br>`COctTreeSceneNode::COctTreeSceneNode` 0x0025bced (448 B)<br>`COctTreeSceneNode::deserializeAttributes` 0x0025fe49 (312 B)<br>`COctTreeSceneNode::OnRegisterSceneNode` 0x0025b995 (210 B) | new port/ file per family | see subsystem |
+| 30 | `irr::ps::PDCylinder` | Rendering: particles | unported | 10 | 3,308 | 0 | `PDCylinder::transform` 0x0020bdd1 (1136 B)<br>`PDCylinder::PDCylinder` 0x0020ad09 (776 B)<br>`PDCylinder::generate` 0x0020b6e5 (336 B)<br>`PDCylinder::within` 0x0020aa35 (292 B)<br>`PDCylinder::copy` 0x00209fa9 (124 B) | new port/ file per family | see subsystem |
+| 31 | `irr::scene::CSceneNodeAnimatorCollisionResponse` | Animation (Irrlicht/Collada) | unported | 24 | 2,350 | 0 | `CSceneNodeAnimatorCollisionResponse::animateNode` 0x00285809 (660 B)<br>`CSceneNodeAnimatorCollisionResponse::CSceneNodeAnimatorCollisionResponse` 0x00285a9d (344 B)<br>`CSceneNodeAnimatorCollisionResponse::serializeAttributes` 0x002855e1 (168 B)<br>`CSceneNodeAnimatorCollisionResponse::deserializeAttributes` 0x002856b9 (156 B)<br>`CSceneNodeAnimatorCollisionResponse::~CSceneNodeAnimatorCollisionResponse` 0x00285ec9 (108 B) | port/retail_animation.cpp, port/retail_timeline.cpp, port/retail_deformation.cpp | retained actor scene |
+| 32 | `irr::collada::CBillboardSceneNode` | Rendering: Collada/BDAE resources | unported | 8 | 2,732 | 0 | `CBillboardSceneNode::updateAbsolutePosition` 0x00290d49 (2328 B)<br>`CBillboardSceneNode::~CBillboardSceneNode` 0x00291839 (116 B)<br>`CBillboardSceneNode::CBillboardSceneNode` 0x0029d099 (100 B) | port/city_assets.cpp, port/retail_actor_resource.cpp | none |
+| 33 | `irr::scene::CMeshBuffer` | Rendering: Irrlicht scene core | unported | 105 | 5,436 | 0 | `CMeshBuffer::append` 0x0020f1bd (348 B)<br>`CMeshBuffer::recalculateBoundingBox` 0x0020f319 (272 B)<br>`CMeshBuffer::CMeshBuffer` 0x00214da5 (248 B)<br>`CMeshBuffer::operator` 0x0025af71 (160 B)<br>`CMeshBuffer::~CMeshBuffer` 0x002114b9 (152 B) | new port/ file per family | see subsystem |
+| 34 | `irr::scene::CSkinnedMesh2` | Animation (Irrlicht/Collada) | unported | 21 | 2,316 | 0 | `CSkinnedMesh2::skin` 0x0024939d (968 B)<br>`CSkinnedMesh2::setSource` 0x00249231 (248 B)<br>`CSkinnedMesh2::prepareSkeletonMtxPtrCache` 0x00249171 (192 B)<br>`CSkinnedMesh2::CSkinnedMesh2` 0x00249001 (188 B)<br>`CSkinnedMesh2::prepareSkeletonMtxCache` 0x00249329 (116 B) | port/retail_animation.cpp, port/retail_timeline.cpp, port/retail_deformation.cpp | retained actor scene |
+| 35 | `irr::video::CImage` | Rendering: Irrlicht video core | partial | 41 | 5,094 | 52 | `CImage::initData` 0x002bb11d (52 B)<br>`CImage::drawLine` 0x002bb5e1 (1432 B)<br>`CImage::copyToScaling` 0x002bafa1 (380 B)<br>`CImage::getPixelBox` 0x002bad91 (334 B)<br>`CImage::copyToScalingBoxFilter` 0x002bc049 (324 B) | new port/ file per family | see subsystem |
+| 36 | `irr::scene::CSceneNodeAnimatorFollowSpline` | Animation (Irrlicht/Collada) | unported | 13 | 2,152 | 0 | `CSceneNodeAnimatorFollowSpline::animateNode` 0x00286f61 (800 B)<br>`CSceneNodeAnimatorFollowSpline::deserializeAttributes` 0x00287599 (420 B)<br>`CSceneNodeAnimatorFollowSpline::serializeAttributes` 0x00287459 (320 B)<br>`CSceneNodeAnimatorFollowSpline::CSceneNodeAnimatorFollowSpline` 0x00287281 (172 B)<br>`CSceneNodeAnimatorFollowSpline::~CSceneNodeAnimatorFollowSpline` 0x00287765 (88 B) | port/retail_animation.cpp, port/retail_timeline.cpp, port/retail_deformation.cpp | retained actor scene |
+| 37 | `gameswf::filter_engine` | UI: GameSWF (third-party) | unported | 15 | 4,810 | 1,842 | `filter_engine::run` 0x003b06e5 (1348 B)<br>`filter_engine::apply_blur_v` 0x003afbc9 (616 B)<br>`filter_engine::apply_blur_h` 0x003afe31 (616 B)<br>`filter_engine::display_cached` 0x003b0569 (380 B)<br>`filter_engine::read_frame_buffer` 0x003b02e5 (360 B) | pinned GameSWF fork patches (port/cmake/GameSWF.cmake) or new port/gameswf_ext.cpp | none |
+| 38 | `irr::scene::COctTreeTriangleSelector` | Rendering: Irrlicht scene core | unported | 12 | 4,924 | 0 | `COctTreeTriangleSelector::getTrianglesFromOctTree` 0x0027f0f9 (1176 B)<br>`COctTreeTriangleSelector::constructOctTree` 0x0027e8d1 (1000 B)<br>`COctTreeTriangleSelector::getTriangles` 0x0027fa0d (784 B)<br>`COctTreeTriangleSelector::COctTreeTriangleSelector` 0x0027ecb9 (284 B)<br>`COctTreeTriangleSelector::~COctTreeTriangleSelector` 0x0027efdd (100 B) | new port/ file per family | see subsystem |
+| 39 | `CHudManager` | HUD | partial | 40 | 7,176 | 5,182 | `CHudManager::update` 0x00324399 (720 B)<br>`CHudManager::regDrawableComponents` 0x00323be9 (244 B)<br>`CHudManager::unregDrawableComponents` 0x00323da9 (244 B)<br>`CHudManager::init` 0x003235a5 (12 B)<br>`CHudManager::CHudManager` 0x00324c85 (2572 B) | new port/retail_hud.cpp/.h; port/retail_sprite.cpp | ASprite raster (retail_sprite), Player/Vehicle state |
+| 40 | `irr::scene::CParticleAnimatedMeshSceneNodeEmitter` | Rendering: particles | unported | 32 | 2,752 | 0 | `CParticleAnimatedMeshSceneNodeEmitter::setMinStartColor` 0x00274a61 (16 B)<br>`CParticleAnimatedMeshSceneNodeEmitter::setMaxStartColor` 0x00274a71 (16 B)<br>`CParticleAnimatedMeshSceneNodeEmitter::getMinStartColor` 0x00274aa5 (4 B)<br>`CParticleAnimatedMeshSceneNodeEmitter::getMaxStartColor` 0x00274aa9 (4 B)<br>`CParticleAnimatedMeshSceneNodeEmitter::emitt` 0x00275031 (1376 B) | new port/ file per family | see subsystem |
 
 ## Family ledger
 
@@ -195,7 +195,7 @@ bytes.
 | `gameswf::morph2_character_def` | third-party replaced | 7 | 3,116 | 0 | 0 | 0 | pinned GameSWF fork (cmake/GameSWF.cmake) defines morph2_character_def |
 | `gameswf::matrix` | third-party replaced | 21 | 3,092 | 1,360 | 222 | 0 | pinned GameSWF fork (cmake/GameSWF.cmake) defines matrix |
 | `gameswf::html_reader` | unported | 2 | 3,044 | 3,044 | 0 | 0 | Gameloft GameSWF extension: html_reader is absent from the pinned fork |
-| `gameswf::as_value` | third-party replaced | 51 | 3,018 | 0 | 0 | 0 | pinned GameSWF fork (cmake/GameSWF.cmake) defines as_value |
+| `gameswf::as_value` | third-party replaced | 51 | 3,018 | 232 | 0 | 0 | pinned GameSWF fork (cmake/GameSWF.cmake) defines as_value |
 | `gameswf::display_list` | third-party replaced | 24 | 3,002 | 0 | 672 | 0 | pinned GameSWF fork (cmake/GameSWF.cmake) defines display_list |
 | `gameswf::shape_character_def` | third-party replaced | 20 | 2,890 | 0 | 72 | 0 | pinned GameSWF fork (cmake/GameSWF.cmake) defines shape_character_def |
 | `gameswf::button_character_instance` | third-party replaced | 14 | 2,614 | 160 | 0 | 0 | pinned GameSWF fork (cmake/GameSWF.cmake) defines button_character_instance |
@@ -344,12 +344,12 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `irr::scene::CSceneManager` | partial | 133 | 19,976 | 1,302 | 2,158 | 0 |  |
+| `irr::scene::CSceneManager` | partial | 133 | 19,976 | 1,646 | 4,154 | 0 |  |
 | `irr::scene::CMeshManipulator` | unported | 25 | 12,162 | 0 | 0 | 0 |  |
-| `irr::core::CMatrix4` | partial | 25 | 10,126 | 5,308 | 524 | 0 |  |
+| `irr::core::CMatrix4` | partial | 25 | 10,126 | 7,324 | 80 | 0 |  |
 | `irr::scene::CAnimatedMeshSceneNode` | unported | 51 | 10,004 | 0 | 0 | 0 |  |
 | `irr::scene::CSceneCollisionManager` | unported | 19 | 9,826 | 0 | 0 | 0 |  |
-| `irr::scene::ISceneNode` | partial | 104 | 7,944 | 3,470 | 538 | 0 |  |
+| `irr::scene::ISceneNode` | partial | 104 | 7,944 | 3,940 | 530 | 0 |  |
 | `irr::scene::CGeometryCreator` | unported | 6 | 7,588 | 0 | 0 | 0 |  |
 | `irr::scene::CSkyBoxSceneNode` | unported | 15 | 7,150 | 0 | 0 | 0 |  |
 | `irr::OctTree::OctTreeNode` | unported | 12 | 6,494 | 0 | 0 | 0 |  |
@@ -361,17 +361,17 @@ bytes.
 | `irr::scene::COctTreeTriangleSelector` | unported | 12 | 4,924 | 0 | 0 | 0 |  |
 | `irr::scene::CBatchGridSceneNode` | partial | 22 | 4,532 | 3,092 | 0 | 0 |  |
 | `irr::scene::CDefaultSceneNodeFactory` | unported | 13 | 4,512 | 0 | 0 | 0 |  |
-| `irr::scene::CBillboardSceneNode` | partial | 35 | 4,082 | 2,398 | 20 | 0 |  |
+| `irr::scene::CBillboardSceneNode` | partial | 35 | 4,082 | 2,406 | 20 | 0 |  |
 | `irr::scene::CCameraFPSSceneNode` | unported | 23 | 3,926 | 0 | 0 | 0 |  |
-| `irr::scene::CMeshSceneNode` | unported | 25 | 3,914 | 0 | 0 | 0 |  |
+| `irr::scene::CMeshSceneNode` | partial | 25 | 3,914 | 8 | 356 | 0 |  |
 | `irr::scene::CCameraMayaSceneNode` | unported | 25 | 3,812 | 0 | 0 | 0 |  |
 | `irr::scene` | unported | 10 | 3,694 | 0 | 0 | 0 |  |
 | `irr::scene::CTriangleSelector` | unported | 15 | 3,268 | 0 | 0 | 0 |  |
-| `irr::scene::CLightSceneNode` | partial | 22 | 3,194 | 8 | 0 | 0 |  |
+| `irr::scene::CLightSceneNode` | partial | 22 | 3,194 | 8 | 0 | 54 |  |
 | `irr::scene::CBatchSceneNode` | partial | 18 | 3,040 | 516 | 628 | 0 |  |
-| `CCustomSceneManager` | partial | 29 | 2,964 | 1,564 | 176 | 0 |  |
+| `CCustomSceneManager` | partial | 29 | 2,964 | 1,820 | 20 | 0 |  |
 | `irr::scene::CBatchMesh` | partial | 28 | 2,886 | 2,014 | 40 | 0 |  |
-| `irr::scene::CCameraSceneNode` | partial | 43 | 2,856 | 716 | 0 | 0 |  |
+| `irr::scene::CCameraSceneNode` | partial | 43 | 2,856 | 1,024 | 0 | 0 |  |
 | `irr::scene::SSkinMeshBuffer` | unported | 36 | 2,750 | 0 | 0 | 0 |  |
 | `irr::scene::IBatchSceneNode` | partial | 28 | 2,608 | 1,340 | 0 | 0 |  |
 | `irr::scene::SViewFrustum` | partial | 9 | 2,540 | 1,380 | 0 | 0 |  |
@@ -387,7 +387,7 @@ bytes.
 | `irr::scene::detail::CBatchMeshBase` | partial | 27 | 1,376 | 274 | 20 | 0 |  |
 | `CLowResCitySceneManager` | unported | 13 | 1,300 | 0 | 0 | 0 |  |
 | `irr::OctTree` | unported | 6 | 1,260 | 0 | 0 | 0 |  |
-| `irr::scene::CEmptySceneNode` | partial | 15 | 1,190 | 136 | 0 | 0 |  |
+| `irr::scene::CEmptySceneNode` | partial | 15 | 1,190 | 340 | 0 | 0 |  |
 | `irr::scene::CMetaTriangleSelector` | unported | 14 | 1,062 | 0 | 0 | 0 |  |
 | `irr::scene::CTriangleBBSelector` | unported | 7 | 956 | 0 | 0 | 0 |  |
 | `irr::scene::CDummyTransformationSceneNode` | unported | 14 | 942 | 0 | 0 | 0 |  |
@@ -405,7 +405,7 @@ bytes.
 | `irr::IrrlichtDevice` | unported | 8 | 510 | 0 | 0 | 0 |  |
 | `irr::scene::IBillboardSceneNode` | unported | 10 | 494 | 0 | 0 | 0 |  |
 | `irr::scene::ITextSceneNode` | unported | 10 | 494 | 0 | 0 | 0 |  |
-| `irr::os::Timer` | partial | 11 | 460 | 40 | 0 | 0 |  |
+| `irr::os::Timer` | ported | 11 | 460 | 440 | 0 | 0 |  |
 | `irr::scene::IBoneSceneNode` | unported | 10 | 460 | 0 | 0 | 0 |  |
 | `irr::scene::IShadowVolumeSceneNode` | unported | 8 | 420 | 0 | 0 | 0 |  |
 | `irr::scene::SMD3QuaterionTagList` | unported | 5 | 420 | 0 | 0 | 0 |  |
@@ -593,7 +593,7 @@ bytes.
 | `irr::collada::animation_track::CColorCommonVirtualEx` | unported | 140 | 6,466 | 0 | 0 | 0 |  |
 | `irr::scene::CColladaModularSkinnedMesh` | unported | 31 | 4,448 | 0 | 0 | 0 |  |
 | `irr::core::quaternion` | ported | 13 | 4,280 | 4,056 | 0 | 0 |  |
-| `irr::scene::CColladaSkinnedMesh` | partial | 22 | 4,204 | 3,512 | 0 | 0 |  |
+| `irr::scene::CColladaSkinnedMesh` | partial | 22 | 4,204 | 3,536 | 0 | 0 |  |
 | `irr::scene::CSceneNodeAnimatorCameraFPS` | unported | 22 | 3,642 | 0 | 0 | 0 |  |
 | `irr::scene::CSceneNodeAnimatorCameraMaya` | unported | 24 | 3,058 | 0 | 0 | 0 |  |
 | `irr::collada::ISceneNodeAnimator` | partial | 24 | 2,898 | 1,788 | 0 | 0 |  |
@@ -602,7 +602,7 @@ bytes.
 | `irr::scene::CSkinnedMesh2` | unported | 21 | 2,316 | 0 | 0 | 0 |  |
 | `irr::scene::CSceneNodeAnimatorFollowSpline` | unported | 13 | 2,152 | 0 | 0 | 0 |  |
 | `irr::collada::CSceneNodeAnimator` | partial | 26 | 2,120 | 868 | 0 | 0 |  |
-| `irr::scene::CSceneNodeAnimatorChannelLibrary` | unported | 20 | 1,978 | 0 | 0 | 0 |  |
+| `irr::scene::CSceneNodeAnimatorChannelLibrary` | partial | 20 | 1,978 | 0 | 1,084 | 0 |  |
 | `irr::collada::CSceneNodeAnimatorSet` | partial | 26 | 1,878 | 16 | 0 | 0 |  |
 | `irr::collada::CSceneNodeAnimatorBlender` | unported | 20 | 1,726 | 0 | 0 | 0 |  |
 | `irr::scene::CSceneNodeAnimatorFlyCircle` | unported | 14 | 1,664 | 0 | 0 | 0 |  |
@@ -661,9 +661,9 @@ bytes.
 | `irr::collada::CColladaDatabase` | partial | 100 | 9,020 | 5,344 | 844 | 0 |  |
 | `irr::collada::CResFileManager` | partial | 14 | 5,252 | 3,694 | 654 | 0 |  |
 | `irr::collada::CParticleSystemSceneNode` | partial | 26 | 4,668 | 3,296 | 0 | 0 |  |
-| `irr::scene::CColladaMeshSceneNode` | partial | 28 | 3,136 | 2,102 | 228 | 0 |  |
+| `irr::scene::CColladaMeshSceneNode` | partial | 28 | 3,136 | 2,110 | 228 | 0 |  |
 | `irr::collada::CBillboardSceneNode` | unported | 8 | 2,732 | 0 | 0 | 0 | cited only as unported/outside scope |
-| `irr::scene::CColladaMeshBuffer` | partial | 37 | 2,632 | 974 | 0 | 0 |  |
+| `irr::scene::CColladaMeshBuffer` | partial | 37 | 2,632 | 1,044 | 0 | 0 |  |
 | `irr::ps::PMotionModel` | partial | 16 | 2,260 | 902 | 1,038 | 0 |  |
 | `irr::ps::PRenderDataBillboardModel` | partial | 23 | 2,258 | 1,028 | 20 | 0 |  |
 | `irr::ps::PDeflector` | unported | 3 | 2,256 | 0 | 0 | 0 |  |
@@ -674,7 +674,7 @@ bytes.
 | `irr::collada::CInstancingProxy` | unported | 21 | 1,724 | 0 | 0 | 0 |  |
 | `irr::ps::IParticleContext` | unported | 13 | 1,700 | 0 | 0 | 0 |  |
 | `irr::collada::CLightSceneNode` | partial | 10 | 1,642 | 682 | 0 | 0 |  |
-| `irr::collada::CCameraSceneNode` | partial | 17 | 1,630 | 0 | 380 | 0 |  |
+| `irr::collada::CCameraSceneNode` | partial | 17 | 1,630 | 0 | 388 | 0 |  |
 | `irr::collada::CRootSceneNode` | partial | 30 | 1,566 | 588 | 138 | 0 |  |
 | `irr::ps::PSManager` | unported | 25 | 1,564 | 0 | 0 | 0 |  |
 | `irr::collada::CInstancingProxy::CVideoDriverProxy` | unported | 126 | 1,478 | 0 | 0 | 0 |  |
@@ -693,7 +693,7 @@ bytes.
 | `irr::scene::CColladaMeshBufferRef` | unported | 37 | 810 | 0 | 0 | 0 |  |
 | `irr::ps::PForcesModel` | unported | 21 | 804 | 0 | 0 | 0 | cited only as unported/outside scope |
 | `irr::collada::IRootSceneNode` | partial | 10 | 800 | 222 | 0 | 0 |  |
-| `irr::collada::CMeshBufferProxy` | partial | 36 | 796 | 288 | 0 | 0 |  |
+| `irr::collada::CMeshBufferProxy` | partial | 36 | 796 | 328 | 0 | 0 |  |
 | `irr::collada::CResFile` | partial | 4 | 764 | 228 | 0 | 0 |  |
 | `irr::ps::CPSQuadMeshBuffer` | unported | 33 | 742 | 0 | 0 | 0 |  |
 | `irr::collada::particle_system::CGravityForceSceneNode` | unported | 12 | 732 | 0 | 0 | 0 |  |
@@ -746,23 +746,23 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `RenderFX` | partial | 86 | 11,592 | 5,268 | 908 | 0 |  |
-| `MenuManager` | partial | 63 | 10,000 | 7,980 | 16 | 4 | native adaptation in menu_runtime.cpp: MenuRuntime SWF menu flow, navigation, language, sound options; in-game menus open |
+| `RenderFX` | partial | 86 | 11,592 | 5,324 | 852 | 0 |  |
+| `MenuManager` | partial | 63 | 10,000 | 8,950 | 16 | 0 | native adaptation in menu_runtime.cpp: MenuRuntime SWF menu flow, navigation, language, sound options; in-game menus open |
 | `MenuFX` | partial | 23 | 2,066 | 1,490 | 40 | 0 |  |
 | `Menus::OptionGameSettings` | partial | 10 | 1,832 | 444 | 1,056 | 0 |  |
-| `SlideControl` | partial | 13 | 1,830 | 1,402 | 20 | 0 |  |
+| `SlideControl` | partial | 13 | 1,830 | 1,638 | 40 | 0 |  |
 | `Widgets::Volumes` | partial | 6 | 1,760 | 72 | 0 | 0 |  |
-| `Menus::ServiceCarRental` | partial | 7 | 1,640 | 80 | 0 | 0 |  |
+| `Menus::ServiceCarRental` | partial | 7 | 1,640 | 80 | 816 | 0 |  |
 | `Menus::ServiceWeaponShop` | partial | 8 | 1,532 | 100 | 0 | 0 |  |
 | `Preferences` | partial | 8 | 1,326 | 1,116 | 0 | 0 | native adaptation in retail_save.cpp: Preferences volume fields read/write (Preferences::SampleAndSave) |
 | `Widgets::IGMenu` | partial | 15 | 1,316 | 88 | 0 | 0 |  |
 | `Widgets::Achievements` | partial | 9 | 1,308 | 96 | 0 | 0 |  |
 | `Shop` | ported | 12 | 1,268 | 1,164 | 32 | 0 |  |
 | `Menus::MainMenu` | partial | 9 | 1,236 | 634 | 132 | 0 |  |
-| `Widgets::Tutorial` | partial | 5 | 1,174 | 122 | 0 | 0 |  |
+| `Widgets::Tutorial` | ported | 5 | 1,174 | 1,174 | 0 | 0 |  |
 | `Menus::Map` | partial | 8 | 1,102 | 474 | 0 | 0 |  |
 | `Widgets::Statistics` | partial | 7 | 1,094 | 104 | 0 | 0 |  |
-| `Cash` | partial | 14 | 1,050 | 184 | 0 | 678 |  |
+| `Cash` | partial | 14 | 1,050 | 898 | 20 | 0 |  |
 | `RenderFX::SearchIndex` | unported | 4 | 1,012 | 0 | 0 | 0 |  |
 | `Widgets::About` | partial | 7 | 950 | 164 | 0 | 0 |  |
 | `Message` | partial | 14 | 946 | 766 | 20 | 0 |  |
@@ -771,9 +771,9 @@ bytes.
 | `GSInGameMenu` | ported | 10 | 812 | 812 | 0 | 0 |  |
 | `Widgets::GameSetting` | partial | 11 | 808 | 52 | 0 | 0 |  |
 | `Widgets::Mission` | unported | 5 | 776 | 0 | 0 | 0 |  |
-| `Menus::ServiceMissions` | unported | 6 | 772 | 0 | 0 | 0 |  |
+| `Menus::ServiceMissions` | unported | 6 | 772 | 0 | 0 | 0 | cited only as unported/outside scope |
 | `Menus::Infos` | partial | 6 | 760 | 68 | 0 | 0 |  |
-| `AnimatedButton` | partial | 11 | 752 | 536 | 20 | 16 |  |
+| `AnimatedButton` | partial | 11 | 752 | 552 | 20 | 0 |  |
 | `Widgets::Controls` | partial | 4 | 734 | 70 | 0 | 0 |  |
 | `VirtualButton` | partial | 10 | 712 | 540 | 40 | 0 |  |
 | `Widgets::MainMenu` | partial | 5 | 708 | 116 | 4 | 0 |  |
@@ -797,11 +797,11 @@ bytes.
 | `Menus::OptionVolumes` | partial | 6 | 454 | 72 | 0 | 0 |  |
 | `MenuWidget` | ported | 12 | 446 | 422 | 0 | 0 |  |
 | `Menus::BlockingTutorial` | partial | 6 | 410 | 116 | 0 | 0 |  |
-| `Menus::Tutorial` | partial | 7 | 410 | 0 | 68 | 0 |  |
+| `Menus::Tutorial` | partial | 7 | 410 | 278 | 0 | 0 |  |
 | `Menus::InGameMenu` | unported | 6 | 374 | 0 | 0 | 0 |  |
 | `Background` | partial | 8 | 354 | 202 | 20 | 0 |  |
 | `ToggleButton` | partial | 11 | 350 | 146 | 60 | 0 |  |
-| `GSBlockingTutorial` | partial | 7 | 296 | 0 | 96 | 0 |  |
+| `GSBlockingTutorial` | ported | 7 | 296 | 296 | 0 | 0 |  |
 | `Widgets::Confirm` | partial | 2 | 288 | 0 | 36 | 0 |  |
 | `Widgets::DemoBuy` | unported | 3 | 288 | 0 | 0 | 0 |  |
 | `GSMainMenu` | partial | 9 | 284 | 0 | 44 | 0 |  |
@@ -841,8 +841,8 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `irr::core::array` | third-party replaced | 417 | 54,514 | 76 | 0 | 0 | C++17 standard library containers/strings used by native code |
-| `irr::core` | third-party replaced | 48 | 8,986 | 958 | 3,790 | 0 | C++17 standard library containers/strings used by native code |
+| `irr::core::array` | third-party replaced | 417 | 54,514 | 152 | 128 | 0 | C++17 standard library containers/strings used by native code |
+| `irr::core` | third-party replaced | 48 | 8,986 | 958 | 1,616 | 0 | C++17 standard library containers/strings used by native code |
 | `irr::core::string` | third-party replaced | 56 | 6,664 | 0 | 0 | 0 | C++17 standard library containers/strings used by native code |
 | `irr::core::map` | third-party replaced | 19 | 2,734 | 0 | 0 | 0 | C++17 standard library containers/strings used by native code |
 | `irr::core::list` | third-party replaced | 4 | 282 | 0 | 0 | 0 | C++17 standard library containers/strings used by native code |
@@ -851,13 +851,13 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `irr::video::CCommonGLDriver` | platform replaced | 123 | 24,380 | 4,858 | 2,504 | 2,148 | OpenGL ES driver (Vulkan renderer in vulkan.cpp); GL render-state semantics must still be reproduced in Vulkan (MATERIAL_MODES.md, REMAINING_MATERIALS.md) |
+| `irr::video::CCommonGLDriver` | platform replaced | 123 | 24,380 | 8,162 | 3,280 | 814 | OpenGL ES driver (Vulkan renderer in vulkan.cpp); GL render-state semantics must still be reproduced in Vulkan (MATERIAL_MODES.md, REMAINING_MATERIALS.md) |
 | `render_handler_irrlicht` | platform replaced | 50 | 7,816 | 740 | 1,424 | 0 | GameSWF GL ES render handler (menu_swf.cpp/menu_raster.cpp Vulkan raster) |
-| `irr::video::CCommonGLTexture` | platform replaced | 36 | 6,240 | 1,140 | 0 | 1,084 | OpenGL ES driver (Vulkan renderer in vulkan.cpp) |
-| `irr::video::COpenGLESDriver` | platform replaced | 19 | 3,830 | 1,674 | 0 | 0 | OpenGL ES driver (Vulkan renderer in vulkan.cpp) |
+| `irr::video::CCommonGLTexture` | platform replaced | 36 | 6,240 | 1,580 | 0 | 920 | OpenGL ES driver (Vulkan renderer in vulkan.cpp) |
+| `irr::video::COpenGLESDriver` | platform replaced | 19 | 3,830 | 2,386 | 0 | 0 | OpenGL ES driver (Vulkan renderer in vulkan.cpp) |
 | `MaterialRenderer_GameSWF` | platform replaced | 7 | 2,736 | 2,084 | 0 | 0 | GameSWF GL ES render handler (menu_swf.cpp/menu_raster.cpp Vulkan raster); GL render-state semantics must still be reproduced in Vulkan (MATERIAL_MODES.md, REMAINING_MATERIALS.md) |
 | `irr::io::CFileSystem` | platform replaced | 29 | 2,584 | 476 | 0 | 0 | Irrlicht/Android file access (filesystem.cpp ResourceFileSystem) |
-| `irr::CIrrDeviceStub` | platform replaced | 25 | 2,354 | 8 | 0 | 0 | Irrlicht platform device (Win32 main.cpp) |
+| `irr::CIrrDeviceStub` | platform replaced | 25 | 2,354 | 8 | 1,008 | 0 | Irrlicht platform device (Win32 main.cpp) |
 | `irr::io::CZipReader` | platform replaced | 15 | 1,940 | 0 | 0 | 0 | Irrlicht/Android file access (filesystem.cpp ResourceFileSystem) |
 | `bitmap_info_ogl` | platform replaced | 18 | 1,436 | 0 | 0 | 0 | GameSWF GL ES render handler (menu_swf.cpp/menu_raster.cpp Vulkan raster) |
 | `irr::video::CCommonGLMaterialRenderer_LIGHTMAP` | platform replaced | 7 | 1,372 | 856 | 0 | 328 | OpenGL ES driver (Vulkan renderer in vulkan.cpp); GL render-state semantics must still be reproduced in Vulkan (MATERIAL_MODES.md, REMAINING_MATERIALS.md) |
@@ -868,7 +868,7 @@ bytes.
 | `irr::video::CCommonGLMaterialRenderer_ONETEXTURE_BLEND` | platform replaced | 7 | 1,024 | 612 | 0 | 0 | OpenGL ES driver (Vulkan renderer in vulkan.cpp); GL render-state semantics must still be reproduced in Vulkan (MATERIAL_MODES.md, REMAINING_MATERIALS.md) |
 | `irr::video::CCommonGLMaterialRenderer_TRANSPARENT_VERTEX_ALPHA` | platform replaced | 8 | 1,020 | 824 | 0 | 0 | OpenGL ES driver (Vulkan renderer in vulkan.cpp); GL render-state semantics must still be reproduced in Vulkan (MATERIAL_MODES.md, REMAINING_MATERIALS.md) |
 | `irr::video::CCommonGLExtensionHandler` | platform replaced | 4 | 964 | 0 | 0 | 0 | OpenGL ES driver (Vulkan renderer in vulkan.cpp) |
-| `irr::CIrrDeviceWin32` | platform replaced | 27 | 916 | 0 | 0 | 0 | Irrlicht platform device (Win32 main.cpp) |
+| `irr::CIrrDeviceWin32` | platform replaced | 27 | 916 | 0 | 156 | 0 | Irrlicht platform device (Win32 main.cpp) |
 | `irr::video::CCommonGLMaterialRenderer_TRANSPARENT_REFLECTION_2_LAYER` | platform replaced | 8 | 860 | 452 | 0 | 220 | OpenGL ES driver (Vulkan renderer in vulkan.cpp); GL render-state semantics must still be reproduced in Vulkan (MATERIAL_MODES.md, REMAINING_MATERIALS.md) |
 | `irr::video::CCommonGLMaterialRenderer_REFLECTION_2_LAYER` | platform replaced | 7 | 824 | 428 | 0 | 208 | OpenGL ES driver (Vulkan renderer in vulkan.cpp); GL render-state semantics must still be reproduced in Vulkan (MATERIAL_MODES.md, REMAINING_MATERIALS.md) |
 | `render_handler_irrlicht::fill_style` | platform replaced | 3 | 806 | 564 | 0 | 0 | GameSWF GL ES render handler (menu_swf.cpp/menu_raster.cpp Vulkan raster) |
@@ -901,7 +901,7 @@ bytes.
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `irr::io::CXMLReaderImpl` | unported | 160 | 22,166 | 0 | 0 | 0 |  |
-| `irr::io::CAttributes` | unported | 137 | 13,628 | 0 | 0 | 0 |  |
+| `irr::io::CAttributes` | partial | 137 | 13,628 | 0 | 4,198 | 0 |  |
 | `irr::io::CNumbersAttribute` | unported | 60 | 9,598 | 0 | 0 | 0 |  |
 | `irr::io::CStringAttribute` | unported | 21 | 2,622 | 0 | 0 | 0 |  |
 | `irr::io::CXMLWriter` | unported | 15 | 1,608 | 0 | 0 | 0 |  |
@@ -953,16 +953,16 @@ bytes.
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `b2PrismaticJoint` | third-party replaced | 22 | 6,308 | 0 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `b2PulleyJoint` | third-party replaced | 15 | 5,626 | 3,624 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
-| `b2World` | third-party replaced | 22 | 5,536 | 584 | 2,232 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
+| `b2World` | third-party replaced | 22 | 5,536 | 664 | 2,152 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `<box2d free functions: b2Distance.cpp>` | third-party replaced | 7 | 4,776 | 376 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
-| `b2BroadPhase` | third-party replaced | 14 | 3,984 | 320 | 1,972 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
+| `b2BroadPhase` | third-party replaced | 14 | 3,984 | 1,228 | 1,308 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `b2RevoluteJoint` | third-party replaced | 22 | 3,918 | 2,324 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `b2ContactSolver` | third-party replaced | 6 | 3,876 | 0 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `b2PolygonShape` | third-party replaced | 11 | 3,296 | 2,396 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `<box2d free functions: b2CollidePoly.cpp>` | third-party replaced | 4 | 3,112 | 0 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `b2DistanceJoint` | third-party replaced | 10 | 2,586 | 912 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `b2GearJoint` | third-party replaced | 11 | 2,420 | 0 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
-| `b2Body` | third-party replaced | 11 | 2,270 | 276 | 80 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
+| `b2Body` | third-party replaced | 11 | 2,270 | 356 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `<box2d free functions: b2CollideCircle.cpp>` | third-party replaced | 2 | 2,076 | 1,376 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `b2Island` | third-party replaced | 5 | 1,878 | 1,184 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
 | `b2MouseJoint` | third-party replaced | 11 | 1,584 | 1,056 | 0 | 0 | pinned Box2D 2.0.1 (cmake/Box2D.cmake, BOX2D_PARITY.md) |
@@ -1051,7 +1051,7 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `Vehicle` | partial | 157 | 50,390 | 45,234 | 1,142 | 504 |  |
+| `Vehicle` | ported | 157 | 50,390 | 48,626 | 2 | 0 |  |
 | `CarSounds` | partial | 21 | 5,094 | 4,470 | 0 | 0 | native adaptation in retail_audio.cpp: RetailAudio voices, priority cues, restricted SFX, V6 RPM filter (STATUS.md audio); other engines, positional audio open |
 | `CCarFactory` | ported | 6 | 556 | 556 | 0 | 0 |  |
 | `CustomSkinnedMeshSceneNode` | partial | 9 | 538 | 102 | 0 | 0 |  |
@@ -1159,7 +1159,7 @@ bytes.
 | `<static init/teardown: gameswf_tesselate.cpp>` | unported | 5 | 296 | 0 | 0 | 0 | compiler-generated global construction/destruction; follows the owning translation unit |
 | `<static init/teardown: MiniMap.cpp>` | partial | 6 | 260 | 0 | 20 | 0 |  |
 | `<static init/teardown: CIrrDeviceWin32.cpp>` | unported | 4 | 240 | 0 | 0 | 0 | compiler-generated global construction/destruction; follows the owning translation unit |
-| `<static init/teardown: ASprite.cpp>` | partial | 3 | 220 | 0 | 20 | 0 |  |
+| `<static init/teardown: ASprite.cpp>` | partial | 3 | 220 | 172 | 0 | 0 |  |
 | `<static init/teardown: Path.cpp>` | unported | 4 | 212 | 0 | 0 | 0 | compiler-generated global construction/destruction; follows the owning translation unit |
 | `<static init/teardown: SceneCamera.cpp>` | unported | 4 | 212 | 0 | 0 | 0 | compiler-generated global construction/destruction; follows the owning translation unit |
 | `<static init/teardown: Transformation.cpp>` | unported | 4 | 212 | 0 | 0 | 0 | compiler-generated global construction/destruction; follows the owning translation unit |
@@ -1285,7 +1285,7 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `irr::video::CNullDriver` | partial | 163 | 13,756 | 1,496 | 432 | 0 |  |
+| `irr::video::CNullDriver` | partial | 163 | 13,756 | 2,240 | 432 | 152 |  |
 | `irr::video` | partial | 49 | 8,236 | 1,384 | 0 | 1,568 |  |
 | `irr::video::CImage` | partial | 41 | 5,094 | 52 | 0 | 524 |  |
 | `irr::video::CColorConverter` | partial | 28 | 2,446 | 484 | 0 | 104 |  |
@@ -1296,7 +1296,7 @@ bytes.
 | `irr::video::CTextureManager` | partial | 19 | 1,676 | 1,000 | 148 | 0 |  |
 | `irr::video::CImageLoaderPng` | unported | 7 | 1,304 | 0 | 0 | 0 |  |
 | `irr::video::CImageLoaderTGA` | unported | 8 | 1,282 | 0 | 0 | 0 |  |
-| `irr::video::S3DVertexComponentArrays` | unported | 15 | 1,102 | 0 | 0 | 0 | cited only as unported/outside scope |
+| `irr::video::S3DVertexComponentArrays` | partial | 15 | 1,102 | 148 | 0 | 0 |  |
 | `irr::video::CImageLoaderJPG` | partial | 16 | 1,068 | 556 | 0 | 0 |  |
 | `irr::video::CImageLoaderPCX` | partial | 9 | 1,054 | 704 | 0 | 0 |  |
 | `irr::video::CCompressedImage` | unported | 33 | 1,050 | 0 | 0 | 0 |  |
@@ -1372,8 +1372,8 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `Character` | partial | 109 | 23,842 | 20,920 | 18 | 1,222 |  |
-| `PlayerTest` | ported | 81 | 18,962 | 17,322 | 100 | 700 |  |
+| `Character` | ported | 109 | 23,842 | 23,210 | 12 | 0 |  |
+| `PlayerTest` | ported | 81 | 18,962 | 18,042 | 100 | 0 |  |
 | `AnimObject` | partial | 15 | 648 | 538 | 0 | 0 |  |
 | `Transformation` | ported | 15 | 578 | 538 | 0 | 0 |  |
 | `RenderObject` | unported | 4 | 118 | 0 | 0 | 0 |  |
@@ -1390,15 +1390,15 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `GS3DStuff` | partial | 62 | 16,970 | 14,642 | 212 | 936 |  |
+| `GS3DStuff` | partial | 62 | 16,970 | 14,778 | 76 | 936 |  |
 | `CustomSkyBoxSceneNode` | partial | 16 | 14,926 | 9,510 | 4,936 | 0 |  |
 | `CustomBillboardSceneNode` | partial | 19 | 2,294 | 1,494 | 20 | 0 |  |
 | `<game free functions: PVRTDecompress.cpp>` | unported | 6 | 2,172 | 0 | 0 | 0 |  |
-| `LODSceneNode` | partial | 26 | 1,988 | 200 | 306 | 0 |  |
-| `RetroEffect` | partial | 7 | 804 | 520 | 0 | 0 |  |
+| `LODSceneNode` | partial | 26 | 1,988 | 546 | 306 | 0 |  |
+| `RetroEffect` | partial | 7 | 804 | 520 | 20 | 0 |  |
 | `<game free functions: GS3DStuff.cpp>` | unported | 11 | 472 | 0 | 0 | 0 |  |
 | `CGameFactory` | partial | 4 | 312 | 232 | 0 | 0 |  |
-| `StateBase` | partial | 13 | 82 | 16 | 4 | 0 |  |
+| `StateBase` | partial | 13 | 82 | 18 | 4 | 0 |  |
 | `IEventReceiver` | unported | 2 | 56 | 0 | 0 | 0 |  |
 | `b2ShapeDef` | unported | 2 | 56 | 0 | 0 | 0 |  |
 
@@ -1406,9 +1406,9 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `PhysicAttributes` | partial | 31 | 25,940 | 23,002 | 0 | 0 |  |
+| `PhysicAttributes` | partial | 31 | 25,940 | 23,002 | 0 | 444 |  |
 | `ContactListener` | ported | 6 | 3,214 | 3,132 | 2 | 0 |  |
-| `MeshCollision` | unported | 3 | 2,044 | 0 | 0 | 0 | cited only as unported/outside scope |
+| `MeshCollision` | ported | 3 | 2,044 | 2,044 | 0 | 0 |  |
 | `OctTreeAABB::OctTreeAABBNode` | ported | 3 | 1,520 | 1,452 | 0 | 0 |  |
 | `OctTreeAABB` | ported | 6 | 1,436 | 1,324 | 0 | 0 |  |
 | `ContactFilter` | ported | 3 | 1,180 | 1,100 | 0 | 0 |  |
@@ -1421,7 +1421,7 @@ bytes.
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `Script` | partial | 23 | 14,470 | 1,548 | 12,636 | 0 | native adaptation in retail_script_vm.cpp: RetailScriptVm decodes and dispatches every loadCommand opcode (SCRIPT_VM.md); executeCommand 0x339cb9 is partial in production: the world session binds no RetailScriptHost and the city playback's RetailMissionScriptHost throws for 59 host methods (SCRIPT_VM.md 'Production reach of executeCommand') |
-| `ScriptManager` | partial | 60 | 9,118 | 7,132 | 1,068 | 20 | native adaptation in retail_script_vm.cpp: script table, update script loop, resetGame/loadGame and blocking-command control (RetailScriptVm, RetailScriptManager, SCRIPT_VM.md) and the K29 RetailWorldScriptManagerHost; the setState 0x33f1ed state switch has no native owner (world_host_script_manager.cpp) |
+| `ScriptManager` | ported | 60 | 9,118 | 8,722 | 0 | 20 | native adaptation in retail_script_vm.cpp: script table, update script loop, resetGame/loadGame and blocking-command control (RetailScriptVm, RetailScriptManager, SCRIPT_VM.md) and the K29 RetailWorldScriptManagerHost, which owns the setState 0x33f1ed state switch (OG-327; its State1 / State4 last-used Vehicle relocation throws: world_host_script_manager.cpp) |
 | `EventManager` | partial | 13 | 1,082 | 940 | 12 | 0 | native adaptation in retail_events.cpp: RetailEventManager (SCRIPT_VM.md 'EventManager (OG-115)') |
 | `Structs::Vehicle` | ported | 1 | 496 | 496 | 0 | 0 | native adaptation in city_assets.cpp: retail record layouts decoded natively (CityMetatypeCatalog, typed script/object decoders); per-struct Read parity not individually verified |
 | `Structs::SceneCamera` | ported | 1 | 132 | 132 | 0 | 0 | native adaptation in city_assets.cpp: retail record layouts decoded natively (CityMetatypeCatalog, typed script/object decoders); per-struct Read parity not individually verified |
@@ -1548,7 +1548,7 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `LevelObject` | ported | 56 | 9,682 | 9,354 | 72 | 0 |  |
+| `LevelObject` | ported | 56 | 9,682 | 9,440 | 0 | 0 |  |
 | `SpawnPoint` | ported | 19 | 4,558 | 4,222 | 280 | 0 |  |
 | `GameObjectManager` | ported | 26 | 4,418 | 4,070 | 0 | 0 |  |
 | `Trail` | ported | 14 | 2,644 | 2,478 | 0 | 0 |  |
@@ -1590,14 +1590,14 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `CHudManager` | partial | 40 | 7,176 | 5,148 | 16 | 0 | native adaptation in retail_sprite.cpp: RetailHudGauge/RetailHealthBlink/RetailStatusHud subset |
+| `CHudManager` | partial | 40 | 7,176 | 5,182 | 0 | 0 | native adaptation in retail_sprite.cpp: RetailHudGauge/RetailHealthBlink/RetailStatusHud subset |
 | `MiniMap` | ported | 12 | 4,324 | 4,032 | 20 | 0 | native adaptation in retail_minimap.cpp: Minimap assets/frame/raster steps |
 | `ASprite` | partial | 37 | 2,984 | 1,622 | 358 | 0 | native adaptation in retail_sprite.cpp: ASprite module/frame/animation decode and raster |
 | `ASpriteData` | partial | 3 | 2,436 | 0 | 0 | 0 | uncited native adaptation in retail_sprite.cpp: ASprite module/frame/animation decode and raster |
 | `CDrivingHud` | ported | 7 | 1,220 | 1,148 | 48 | 0 |  |
 | `TargetMarker` | partial | 5 | 950 | 832 | 92 | 0 |  |
 | `CWalkingHud` | ported | 13 | 916 | 840 | 48 | 0 |  |
-| `HudElement` | partial | 30 | 790 | 392 | 28 | 0 |  |
+| `HudElement` | partial | 30 | 790 | 400 | 28 | 0 |  |
 | `CCameraHud` | ported | 4 | 660 | 636 | 0 | 0 |  |
 | `CSniperHud` | ported | 4 | 624 | 600 | 0 | 0 |  |
 | `HitWarning` | partial | 8 | 580 | 428 | 20 | 0 |  |
@@ -1620,9 +1620,9 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `NPC` | ported | 64 | 13,538 | 13,054 | 0 | 0 |  |
+| `NPC` | ported | 64 | 13,538 | 13,126 | 0 | 0 |  |
 | `CopController` | ported | 5 | 1,690 | 1,582 | 0 | 0 |  |
-| `StateMachine` | ported | 40 | 1,658 | 954 | 116 | 0 | original source compiled into the native build |
+| `StateMachine` | ported | 40 | 1,658 | 986 | 148 | 0 | original source compiled into the native build |
 | `AIManager` | ported | 10 | 1,436 | 1,372 | 0 | 0 |  |
 | `CopVehicleController` | ported | 5 | 1,152 | 1,060 | 0 | 0 |  |
 | `RadioStationController` | partial | 5 | 1,096 | 952 | 0 | 0 | native adaptation in retail_radio.cpp: Radio catalogue, station queue/selector and tuning cue; radio HUD and saved station open |
@@ -1657,11 +1657,11 @@ bytes.
 | `Reward` | partial | 10 | 614 | 402 | 20 | 0 |  |
 | `MissionConditionPhotographQuickly` | partial | 5 | 402 | 276 | 0 | 0 | native adaptation in retail_mission.cpp: RetailBeQuick/RetailStayWithin/RetailStayBetween/RetailPhotographQuickly/RetailProtectionTarget conditions and the eight-entry condition manager |
 | `MissionConditionBeQuick` | partial | 5 | 394 | 330 | 0 | 0 | native adaptation in retail_mission.cpp: RetailBeQuick/RetailStayWithin/RetailStayBetween/RetailPhotographQuickly/RetailProtectionTarget conditions and the eight-entry condition manager |
-| `Rct` | unported | 7 | 338 | 0 | 0 | 0 |  |
+| `Rct` | partial | 7 | 338 | 96 | 0 | 0 |  |
 | `MissionConditionProtectCar` | ported | 6 | 210 | 206 | 0 | 0 | native adaptation in retail_mission.cpp: RetailBeQuick/RetailStayWithin/RetailStayBetween/RetailPhotographQuickly/RetailProtectionTarget conditions and the eight-entry condition manager |
 | `<game free functions: Mission.cpp>` | unported | 1 | 204 | 0 | 0 | 0 |  |
 | `MissionConditionSetUsUpTheBomb` | ported | 5 | 146 | 146 | 0 | 0 |  |
-| `MissionConditionProtectNPC` | partial | 6 | 138 | 64 | 0 | 0 | native adaptation in retail_mission.cpp: RetailBeQuick/RetailStayWithin/RetailStayBetween/RetailPhotographQuickly/RetailProtectionTarget conditions and the eight-entry condition manager |
+| `MissionConditionProtectNPC` | partial | 6 | 138 | 88 | 0 | 0 | native adaptation in retail_mission.cpp: RetailBeQuick/RetailStayWithin/RetailStayBetween/RetailPhotographQuickly/RetailProtectionTarget conditions and the eight-entry condition manager |
 | `<game free functions: SideMissionManager.cpp>` | unported | 3 | 96 | 0 | 0 | 0 |  |
 | `EvWantedEscaped` | unported | 2 | 80 | 0 | 0 | 0 |  |
 | `IMissionCondition` | partial | 3 | 62 | 6 | 0 | 0 |  |
@@ -1673,9 +1673,9 @@ bytes.
 | `CDrivingControlHandler` | ported | 13 | 2,660 | 2,592 | 0 | 0 |  |
 | `COnFootControlHandler` | ported | 18 | 2,570 | 2,522 | 0 | 0 |  |
 | `TouchScreenBase` | ported | 27 | 2,202 | 454 | 218 | 0 | original source compiled into the native build |
-| `AnalogStick` | partial | 14 | 2,102 | 1,674 | 20 | 0 |  |
+| `AnalogStick` | ported | 14 | 2,102 | 1,910 | 40 | 0 |  |
 | `CControlManager` | ported | 14 | 1,400 | 1,396 | 0 | 0 |  |
-| `Wheel` | partial | 13 | 1,396 | 702 | 20 | 0 |  |
+| `Wheel` | partial | 13 | 1,396 | 1,202 | 40 | 0 |  |
 | `SniperControlHandler` | ported | 15 | 936 | 884 | 0 | 0 |  |
 | `AccelerometerBase` | unported | 8 | 790 | 0 | 0 | 0 |  |
 | `EvAcceleration` | unported | 2 | 80 | 0 | 0 | 0 |  |
@@ -1735,7 +1735,7 @@ bytes.
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `SaveGame` | ported | 7 | 3,042 | 2,932 | 70 | 0 | native adaptation in retail_save.cpp: LoadAndApply 0x34425d and SampleAndSave 0x344821 (retailLoadAndApply / retailSampleAndSave, SAVES.md); the world session applies through K28 RetailWorldScriptGame and writes through K41 RetailWorldSave, the city playback leaves the write unbound (SAVES.md 'Production status (OG-149)') |
 | `StringManager` | partial | 14 | 2,706 | 2,218 | 0 | 0 |  |
-| `FileManager` | partial | 27 | 1,530 | 0 | 156 | 0 |  |
+| `FileManager` | partial | 27 | 1,530 | 0 | 196 | 0 |  |
 | `BufferStream` | partial | 17 | 1,236 | 0 | 76 | 160 |  |
 | `DataStream` | partial | 27 | 964 | 236 | 126 | 76 |  |
 | `FileStream` | partial | 17 | 854 | 0 | 130 | 0 |  |
@@ -1762,7 +1762,7 @@ bytes.
 | `WeaponManager` | ported | 30 | 2,458 | 2,418 | 0 | 0 |  |
 | `Rocket` | ported | 8 | 1,678 | 1,548 | 0 | 0 |  |
 | `Explosion` | ported | 4 | 788 | 788 | 0 | 0 |  |
-| `Ammo` | partial | 10 | 738 | 584 | 20 | 0 |  |
+| `Ammo` | partial | 10 | 738 | 586 | 20 | 0 |  |
 | `<game free functions: Explosion.cpp>` | ported | 1 | 18 | 18 | 0 | 0 |  |
 | `<game free functions: Weapon.cpp>` | partial | 1 | 18 | 0 | 18 | 0 |  |
 
@@ -1772,14 +1772,14 @@ bytes.
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `<game free functions: jni_GLMediaPlayer.c>` | platform replaced | 34 | 2,852 | 52 | 0 | 0 | Android JNI media/sound bridge |
 | `TouchScreenWin32` | platform replaced | 17 | 816 | 0 | 188 | 0 | original Win32 dev touch |
-| `<game free functions: wrapper.cpp>` | platform replaced | 11 | 786 | 38 | 192 | 0 | Android/platform wrapper |
+| `<game free functions: wrapper.cpp>` | platform replaced | 11 | 786 | 38 | 276 | 0 | Android/platform wrapper |
 | `<game free functions: jni_Gangstar.c>` | platform replaced | 8 | 724 | 0 | 0 | 0 | Android JNI entry points |
 | `Application (platform members)` | platform replaced | 2 | 656 | 0 | 348 | 0 | Win32 entry/loop, WaveOut/Media Foundation, Win32 input (main.cpp, windows_audio.h, intro_movie.cpp, win32_touch.cpp, filesystem.cpp) |
 | `TouchScreenIPhone` | platform replaced | 13 | 512 | 160 | 20 | 0 | iPhone touch input |
 | `FileSystemIPhone::_FileHandle` | platform replaced | 10 | 496 | 0 | 0 | 0 | iPhone file system |
 | `FileSystemWin32::_FileHandle` | platform replaced | 10 | 496 | 0 | 0 | 0 | original Win32 dev file system |
 | `FileSystemWin32` | platform replaced | 12 | 436 | 0 | 0 | 0 | original Win32 dev file system |
-| `<game free functions: app-android.c>` | platform replaced | 11 | 326 | 0 | 0 | 0 | Android NDK app glue |
+| `<game free functions: app-android.c>` | platform replaced | 11 | 326 | 72 | 0 | 0 | Android NDK app glue |
 | `FileSystemIPhone` | platform replaced | 12 | 326 | 0 | 0 | 0 | iPhone file system |
 | `AccelerometerWin32` | platform replaced | 8 | 282 | 0 | 0 | 0 | original Win32 dev accelerometer |
 | `<game free functions: Irrlicht.cpp>` | platform replaced | 10 | 132 | 0 | 0 | 0 | Irrlicht device factory (createDevice) |
@@ -1797,7 +1797,7 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `Application` | partial | 46 | 5,572 | 620 | 2,166 | 156 |  |
+| `Application` | partial | 46 | 5,572 | 1,822 | 1,208 | 0 |  |
 | `GSFailure` | ported | 8 | 1,412 | 1,412 | 0 | 0 |  |
 | `GSLoading` | ported | 12 | 734 | 698 | 0 | 0 |  |
 | `GSSplash` | partial | 7 | 488 | 0 | 0 | 0 | uncited native adaptation in startup_logo.cpp: startup logo/splash presentation |
@@ -1816,7 +1816,7 @@ bytes.
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `AchievementManager` | partial | 52 | 3,502 | 1,902 | 0 | 0 | native adaptation in retail_achievements.cpp: RetailAchievementState rules/stats/notifications |
-| `Item` | partial | 28 | 2,946 | 1,824 | 0 | 740 |  |
+| `Item` | ported | 28 | 2,946 | 2,872 | 0 | 0 |  |
 | `Race` | ported | 11 | 882 | 858 | 0 | 0 |  |
 | `AchievementManager::Stat` | partial | 3 | 234 | 4 | 0 | 0 |  |
 | `Factions` | ported | 7 | 216 | 216 | 0 | 0 |  |
@@ -1835,7 +1835,7 @@ bytes.
 
 | Family | Status | Funcs | Bytes | Impl | Part | Studied | Note |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `Lock` | partial | 5 | 876 | 572 | 304 | 0 |  |
+| `Lock` | ported | 5 | 876 | 876 | 0 | 0 |  |
 | `<game free functions: Debug_Log.cpp>` | unported | 6 | 600 | 0 | 0 | 0 |  |
 | `AnimatableType` | ported | 1 | 460 | 460 | 0 | 0 |  |
 | `<game free functions: menufx.cpp>` | partial | 8 | 432 | 216 | 0 | 0 |  |
@@ -1860,85 +1860,149 @@ Original functions with implemented or partial evidence, and the native files ci
 | Address | Size | Function | Evidence | Cited by |
 | --- | ---: | --- | --- | --- |
 | 0x001c5499 | 36 | `irr::IReferenceCounted::drop() const` | implemented | `LEVEL_OBJECT.md`, `SCENE_POOL.md`, `VEHICLE.md`, `WORLD_LOAD.md` +8 |
+| 0x001c7d21 | 56 | `irr::video::S3DVertexComponentArrays::getPositionAccessor(irr::video::S3DVertexComponentArrays::SAccessorEx<irr::core::vector3d, float>&) co` | implemented | `MESH_COLLISION.md`, `retail_mesh_collision.h` |
+| 0x001c7e49 | 92 | `irr::video::S3DVertexComponentArrays::getPositionAccessor(irr::video::S3DVertexComponentArrays::SAccessorEx<irr::core::vector3d, short>&) co` | implemented | `MESH_COLLISION.md`, `retail_mesh_collision.h` |
 | 0x001c7f4d | 312 | `irr::core::quaternion::getMatrix_transposed(irr::core::CMatrix4<float>&) const` | implemented | `JUMP_SURFACE_PRODUCER.md` |
 | 0x001c8d11 | 160 | `irr::core::quaternion::normalize()` | implemented | `ACTOR_HEADING.md`, `ANIMATION_POSE.md`, `CAMERA.md`, `JUMP_SURFACE_PRODUCER.md` +6 |
-| 0x001c8db1 | 496 | `irr::core::quaternion::operator=(irr::core::CMatrix4<float> const&)` | implemented | `ACTOR_HEADING.md`, `BILLBOARD.md`, `CHARACTER.md`, `JUMP_SURFACE_PRODUCER.md` +14 |
+| 0x001c8db1 | 496 | `irr::core::quaternion::operator=(irr::core::CMatrix4<float> const&)` | implemented | `ACTOR_HEADING.md`, `BILLBOARD.md`, `CHARACTER.md`, `JUMP_SURFACE_PRODUCER.md` +18 |
+| 0x001c8fcd | 1368 | `irr::core::CMatrix4<float>::getInverse(irr::core::CMatrix4<float>&) const` | implemented | `CMakeLists.txt`, `MESH_COLLISION.md`, `retail_mesh_collision.cpp`, `retail_mesh_collision.h` +1 |
+| 0x001c9a51 | 34 | `irr::io::CAttributes::setAttribute(int, void*)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9a99 | 72 | `irr::io::CAttributes::setAttribute(int, irr::core::triangle3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9ae1 | 56 | `irr::io::CAttributes::setAttribute(int, irr::core::quaternion)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9b19 | 28 | `irr::io::CAttributes::setAttribute(int, irr::video::ITexture*)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9b35 | 36 | `irr::io::CAttributes::setAttribute(int, char const*, char const* const*)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9b59 | 36 | `irr::io::CAttributes::setAttribute(int, void*, int)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9b7d | 50 | `irr::io::CAttributes::setAttribute(int, irr::video::SColorf)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9bb1 | 32 | `irr::io::CAttributes::setAttribute(int, irr::video::SColor)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9bd1 | 26 | `irr::io::CAttributes::setAttribute(int, float)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9bed | 26 | `irr::io::CAttributes::setAttribute(int, int)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9c09 | 28 | `irr::io::CAttributes::setAttribute(int, bool)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9c25 | 28 | `irr::io::CAttributes::setAttribute(int, wchar_t const*)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001c9c41 | 26 | `irr::io::CAttributes::setAttribute(int, char const*)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ca195 | 40 | `irr::io::CAttributes::setAttribute(int, irr::core::position2d<int>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ca1bd | 44 | `irr::io::CAttributes::setAttribute(int, irr::core::vector3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ca1e9 | 52 | `irr::io::CAttributes::setAttribute(int, irr::core::line2d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ca21d | 48 | `irr::io::CAttributes::setAttribute(int, irr::core::rect<int>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ca24d | 52 | `irr::io::CAttributes::setAttribute(int, irr::core::plane3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ca369 | 60 | `irr::io::CAttributes::setAttribute(int, irr::core::line3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ca3a5 | 60 | `irr::io::CAttributes::setAttribute(int, irr::core::aabbox3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
 | 0x001cdb51 | 40 | `irr::core::quaternion::getMatrix() const` | implemented | `JUMP_SURFACE_PRODUCER.md` |
+| 0x001cdc4d | 96 | `irr::io::CAttributes::setAttribute(char const*, void*)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cdcf9 | 144 | `irr::io::CAttributes::setAttribute(char const*, irr::core::line3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cddc9 | 128 | `irr::io::CAttributes::setAttribute(char const*, irr::core::line2d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cdea9 | 168 | `irr::io::CAttributes::setAttribute(char const*, irr::core::triangle3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cdf9d | 128 | `irr::io::CAttributes::setAttribute(char const*, irr::core::plane3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce069 | 144 | `irr::io::CAttributes::setAttribute(char const*, irr::core::aabbox3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce141 | 128 | `irr::io::CAttributes::setAttribute(char const*, irr::core::quaternion)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce2d9 | 120 | `irr::io::CAttributes::setAttribute(char const*, irr::core::vector3d<float>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce379 | 128 | `irr::io::CAttributes::setAttribute(char const*, irr::core::rect<int>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce41d | 180 | `irr::io::CAttributes::setAttribute(char const*, irr::core::position2d<int>)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce505 | 128 | `irr::io::CAttributes::setAttribute(char const*, irr::video::SColorf)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce5e1 | 216 | `irr::io::CAttributes::setAttribute(char const*, irr::video::SColor)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce6d9 | 92 | `irr::io::CAttributes::setAttribute(char const*, float)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce74d | 92 | `irr::io::CAttributes::setAttribute(char const*, int)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001ce7c1 | 96 | `irr::io::CAttributes::setAttribute(char const*, bool)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cea75 | 104 | `irr::io::CAttributes::setAttribute(char const*, irr::video::ITexture*)` | partial | `tests/retail_scene_manager.cpp` |
 | 0x001ceb29 | 232 | `irr::core::CMatrix4<float>::CMatrix4(irr::core::CMatrix4<float> const&, irr::core::CMatrix4<float>::eConstructor)` | implemented | `world_host_rocket.cpp` |
+| 0x001cec11 | 72 | `irr::io::CAttributes::setAttribute(int, irr::core::CMatrix4<float> const&)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cecdd | 140 | `irr::io::CAttributes::setAttribute(char const*, irr::core::CMatrix4<float> const&)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cf0b1 | 168 | `irr::io::CAttributes::setAttribute(char const*, void*, int)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cf96d | 260 | `irr::io::CAttributes::setAttribute(char const*, wchar_t const*)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001cfef5 | 112 | `irr::io::CAttributes::setAttribute(char const*, char const*, char const* const*)` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001d053d | 92 | `irr::io::CAttributes::setAttribute(int, irr::core::array<irr::core::string<wchar_t, irr::core::irrAllocator<wchar_t> >, irr::core::irrAlloca` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001d06b9 | 172 | `irr::io::CAttributes::setAttribute(char const*, irr::core::array<irr::core::string<wchar_t, irr::core::irrAllocator<wchar_t> >, irr::core::i` | partial | `tests/retail_scene_manager.cpp` |
+| 0x001d1599 | 256 | `irr::io::CAttributes::setAttribute(char const*, char const*)` | partial | `tests/retail_scene_manager.cpp` |
 | 0x001d3141 | 84 | `irr::io::CFileSystem::open(char const*, char const*)` | implemented | `MISSING_ASSETS.md`, `texture.h` |
 | 0x001d36cd | 128 | `irr::io::CFileSystem::createAndOpenFile(char const*)` | implemented | `MISSING_ASSETS.md` |
 | 0x001d37d9 | 44 | `irr::io::CFileSystem::getAbsolutePath(irr::core::string<char, irr::core::irrAllocator<char> > const&) const` | implemented | `MISSING_ASSETS.md`, `SCENE_HEIGHT_BINDING.md` |
 | 0x001d3951 | 220 | `irr::io::CFileSystem::getFileDir(irr::core::string<char, irr::core::irrAllocator<char> > const&) const` | implemented | `MISSING_ASSETS.md`, `tests/texture_resolution.cpp`, `texture.h` |
 | 0x001d3d6d | 4 | `irr::io::IReadFile::getExternalBuffer(char const*, long*)` | implemented | `MISSING_ASSETS.md`, `texture.h` |
-| 0x001d49ad | 340 | `void irr::core::heapsink<irr::io::SPakFileEntry>(irr::io::SPakFileEntry*, int, int)` | partial | `retail_batch_grid.cpp` |
-| 0x001d4bc5 | 236 | `void irr::core::heapsort<irr::io::SPakFileEntry>(irr::io::SPakFileEntry*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x001d4bc5 | 236 | `void irr::core::heapsort<irr::io::SPakFileEntry>(irr::io::SPakFileEntry*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp`, `retail_scene_manager.h` |
 | 0x001d51fd | 76 | `irr::io::CReadFile::openFile()` | partial | `MISSING_ASSETS.md` |
-| 0x001d8fb9 | 348 | `void irr::core::heapsink<irr::io::SZipFileEntry>(irr::io::SZipFileEntry*, int, int)` | partial | `retail_batch_grid.cpp` |
-| 0x001d91d9 | 236 | `void irr::core::heapsort<irr::io::SZipFileEntry>(irr::io::SZipFileEntry*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x001d91d9 | 236 | `void irr::core::heapsort<irr::io::SZipFileEntry>(irr::io::SZipFileEntry*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp`, `retail_scene_manager.h` |
 | 0x001dea21 | 4 | `irr::CIrrDeviceStub::getVideoDriver()` | implemented | `LOCK.md`, `retail_lock.cpp` |
 | 0x001dea31 | 4 | `irr::CIrrDeviceStub::getTimer()` | implemented | `RANDOM48.md` |
-| 0x001deb81 | 12 | `irr::CTimer::getRealTime() const` | implemented | `RANDOM48.md`, `retail_lock.cpp` |
+| 0x001deb81 | 12 | `irr::CTimer::getRealTime() const` | implemented | `RANDOM48.md`, `retail_lock.cpp`, `retail_random48.h` |
+| 0x001dec9d | 480 | `irr::CIrrDeviceStub::CIrrDeviceStub(irr::SIrrlichtCreationParameters const&)` | partial | `SCENE_MANAGER.md`, `retail_virtual_timer.h`, `vulkan.cpp` |
+| 0x001dee7d | 528 | `irr::CIrrDeviceStub::CIrrDeviceStub(irr::SIrrlichtCreationParameters const&)` | partial | `SCENE_MANAGER.md`, `retail_virtual_timer.h` |
+| 0x001df7bd | 156 | `irr::CIrrDeviceWin32::CIrrDeviceWin32(irr::SIrrlichtCreationParameters const&)` | partial | `SCENE_MANAGER.md`, `vulkan.cpp` |
 | 0x001e0715 | 44 | `irr::os::Printer::log(char const*, irr::ELOG_LEVEL)` | partial | `retail_material_renderer.cpp` |
 | 0x001e0741 | 48 | `irr::os::Printer::log(char const*, char const*, irr::ELOG_LEVEL)` | partial | `retail_material_renderer.cpp` |
 | 0x001e0771 | 44 | `irr::os::Printer::log(wchar_t const*, irr::ELOG_LEVEL)` | partial | `retail_material_renderer.cpp` |
-| 0x001e07ed | 84 | `irr::os::Randomizer::rand()` | implemented | `AUDIO.md`, `SPAWN_POINT.md`, `VEHICLE.md`, `WORLD_LOAD.md` +6 |
+| 0x001e07ed | 84 | `irr::os::Randomizer::rand()` | implemented | `AUDIO.md`, `RANDOM48.md`, `SPAWN_POINT.md`, `VEHICLE.md` +9 |
 | 0x001e0841 | 28 | `irr::os::Randomizer::reset()` | implemented | `SPAWN_POINT.md`, `retail_randomizer.h`, `retail_spawn_point.h` |
-| 0x001e0911 | 40 | `irr::os::Timer::getRealTime()` | implemented | `RANDOM48.md`, `WORLD_LOAD.md`, `world_session.h` |
+| 0x001e0871 | 28 | `irr::os::Timer::isStopped()` | implemented | `SCENE_MANAGER.md`, `retail_virtual_timer.h` |
+| 0x001e088d | 84 | `irr::os::Timer::getTime()` | implemented | `SCENE_MANAGER.md`, `retail_scene_manager.cpp`, `retail_scene_manager.h`, `retail_virtual_timer.h` +3 |
+| 0x001e08e1 | 48 | `irr::os::Timer::stopTimer()` | implemented | `SCENE_MANAGER.md`, `retail_virtual_timer.h` |
+| 0x001e0911 | 40 | `irr::os::Timer::getRealTime()` | implemented | `RANDOM48.md`, `SCENE_MANAGER.md`, `WORLD_LOAD.md`, `retail_random48.cpp` +4 |
+| 0x001e0939 | 36 | `irr::os::Timer::initVirtualTimer()` | implemented | `SCENE_MANAGER.md`, `retail_virtual_timer.h`, `vulkan.cpp` |
+| 0x001e095d | 12 | `irr::os::Timer::initTimer()` | implemented | `SCENE_MANAGER.md`, `retail_virtual_timer.h`, `tests/world_session.cpp`, `vulkan.cpp` +2 |
+| 0x001e0969 | 52 | `irr::os::Timer::setTime(unsigned int)` | implemented | `SCENE_MANAGER.md`, `retail_virtual_timer.h` |
+| 0x001e099d | 52 | `irr::os::Timer::setSpeed(float)` | implemented | `SCENE_MANAGER.md`, `retail_virtual_timer.h` |
+| 0x001e09d1 | 48 | `irr::os::Timer::startTimer()` | implemented | `SCENE_MANAGER.md`, `retail_virtual_timer.h` |
+| 0x001e0a01 | 40 | `irr::os::Timer::tick()` | implemented | `SCENE_MANAGER.md`, `retail_virtual_timer.h`, `tests/world_session.cpp`, `vulkan.cpp` |
 | 0x001edcf5 | 372 | `jinit_color_deconverter` | partial | `IMAGE_FORMATS.md` |
 | 0x00209bc9 | 88 | `irr::ps::PSRandom::Rand()` | implemented | `PARTICLES.md`, `retail_particles.cpp` |
 | 0x00209c21 | 84 | `irr::ps::PSRandom::RandVec()` | implemented | `PARTICLES.md`, `retail_particles.cpp` |
 | 0x00209d31 | 116 | `irr::ps::PDBox::generate(irr::ps::PSRandom&) const` | implemented | `PARTICLES.md`, `retail_particles.cpp` |
 | 0x00209da5 | 164 | `irr::core::vector3d<float>::equals(irr::core::vector3d<float> const&, float) const` | implemented | `CONTACT_LISTENER.md`, `VISIBILITY.md`, `retail_visibility.cpp` |
-| 0x0020a2d1 | 128 | `irr::core::vector3d<float>::normalize()` | implemented | `ACTOR_HEADING.md`, `ACTOR_SHADOW.md`, `ACTOR_TARGET.md`, `BILLBOARD.md` +22 |
+| 0x0020a2d1 | 128 | `irr::core::vector3d<float>::normalize()` | implemented | `ACTOR_HEADING.md`, `ACTOR_SHADOW.md`, `ACTOR_TARGET.md`, `BILLBOARD.md` +25 |
 | 0x0020a649 | 192 | `irr::ps::PDBox::PDBox(float, float, float)` | implemented | `PARTICLES.md`, `retail_particles.cpp` |
 | 0x0020a709 | 220 | `irr::ps::PDBox::PDBox(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&)` | partial | `PARTICLES.md`, `retail_particles.cpp` |
 | 0x0020c241 | 484 | `irr::ps::PDBox::transform(irr::core::CMatrix4<float> const&)` | implemented | `PARTICLES.md`, `retail_particles.cpp` |
 | 0x0020e7ed | 140 | `irr::video::SMaterial::SMaterial()` | implemented | `ACTOR_MATERIAL.md`, `BILLBOARD.md`, `FOG.md`, `MATERIAL_RENDERERS.md` +3 |
 | 0x0020e879 | 240 | `irr::video::SMaterial::updateHashValue() const` | implemented | `BATCH_GRID.md`, `city_view.cpp`, `retail_batch_grid.h` |
-| 0x0020e969 | 292 | `irr::video::SMaterial::operator!=(irr::video::SMaterial const&) const` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `vulkan.cpp` |
+| 0x0020e969 | 292 | `irr::video::SMaterial::operator!=(irr::video::SMaterial const&) const` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp` +1 |
 | 0x0020eaad | 202 | `irr::core::aabbox3d<float>::addInternalBox(irr::core::aabbox3d<float> const&)` | implemented | `ACTOR_FINALIZER.md`, `SKIN_BOUNDS.md`, `VISIBILITY.md`, `retail_actor_scene.cpp` +2 |
-| 0x0020fa91 | 140 | `irr::video::SMaterial::operator=(irr::video::SMaterial const&)` | partial | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `vulkan.cpp` |
+| 0x0020fa91 | 140 | `irr::video::SMaterial::operator=(irr::video::SMaterial const&)` | partial | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp` +1 |
 | 0x0020fb1d | 174 | `irr::video::SMaterial::setFlag(irr::video::E_MATERIAL_FLAG, bool)` | implemented | `FOG.md`, `MATERIAL_STATE.md`, `WORK_QUEUE.json:OG-063(MERGED)`, `city_view.h` +5 |
-| 0x00211ab5 | 348 | `void irr::core::heapsink<irr::scene::CMeshCache::MeshEntry>(irr::scene::CMeshCache::MeshEntry*, int, int)` | partial | `retail_batch_grid.cpp` |
-| 0x00211c11 | 272 | `void irr::core::heapsort<irr::scene::CMeshCache::MeshEntry>(irr::scene::CMeshCache::MeshEntry*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x00211c11 | 272 | `void irr::core::heapsort<irr::scene::CMeshCache::MeshEntry>(irr::scene::CMeshCache::MeshEntry*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp`, `retail_scene_manager.h` |
 | 0x00217305 | 2 | `irr::scene::ISceneNode::notifyMaterialChanged()` | implemented | `MATERIAL_RENDERERS.md`, `WORLD_LOAD.md`, `retail_actor_material.cpp`, `retail_actor_material.h` +1 |
 | 0x00217311 | 2 | `irr::scene::ISceneNode::onChangedSceneManager()` | implemented | `retail_actor_graph.cpp` |
 | 0x00217329 | 8 | `irr::scene::CSceneManager::getType() const` | implemented | `WORK_QUEUE.json:OG-068(MERGED)` |
-| 0x00217331 | 160 | `irr::scene::CSceneManager::STransparentNodeEntry::STransparentNodeEntry(irr::scene::ISceneNode*, irr::core::vector3d<float> const&, irr::vid` | implemented | `BATCH_GRID.md`, `MATERIAL_MODES.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x00217331 | 160 | `irr::scene::CSceneManager::STransparentNodeEntry::STransparentNodeEntry(irr::scene::ISceneNode*, irr::core::vector3d<float> const&, irr::vid` | implemented | `BATCH_GRID.md`, `MATERIAL_MODES.md`, `SCENE_MANAGER.md`, `retail_batch_grid.cpp` +3 |
 | 0x00217725 | 10 | `irr::scene::CSceneManager::notifyHierarchyChanged()` | implemented | `WORK_QUEUE.json:OG-068(MERGED)` |
 | 0x00217731 | 2 | `irr::scene::CSceneManager::drawAll(irr::scene::ISceneNode*)` | partial | `retail_batch_grid.h` |
-| 0x002178cd | 300 | `irr::scene::SViewFrustum::intersects(irr::core::aabbox3d<float> const&) const` | implemented | `BATCH_GRID.md`, `BILLBOARD.md`, `city_view.cpp`, `retail_batch_grid.h` |
-| 0x002185c9 | 432 | `irr::core::quaternion::set(float, float, float)` | implemented | `ACTOR_HEADING.md`, `CAMERA.md`, `JUMP_SURFACE_PRODUCER.md`, `LEVEL_OBJECT.md` +20 |
+| 0x002178a5 | 10 | `irr::scene::CSceneManager::enableCulling()` | implemented | `retail_scene_manager.h` |
+| 0x002178b1 | 10 | `irr::scene::CSceneManager::disableCulling()` | implemented | `retail_scene_manager.h` |
+| 0x002178bd | 8 | `irr::scene::CSceneManager::isCullingEnabled() const` | implemented | `retail_scene_manager.h` |
+| 0x002178cd | 300 | `irr::scene::SViewFrustum::intersects(irr::core::aabbox3d<float> const&) const` | implemented | `BATCH_GRID.md`, `BILLBOARD.md`, `CHARACTER.md`, `city_view.cpp` +3 |
+| 0x00217ccd | 128 | `irr::core::array<irr::scene::CSceneManager::STransparentNodeEntry, irr::core::irrAllocator<irr::scene::CSceneManager::STransparentNodeEntry>` | partial | `retail_scene_manager.h` |
+| 0x002185c9 | 432 | `irr::core::quaternion::set(float, float, float)` | implemented | `ACTOR_HEADING.md`, `CAMERA.md`, `JUMP_SURFACE_PRODUCER.md`, `LEVEL_OBJECT.md` +23 |
+| 0x002187c5 | 76 | `irr::scene::CSceneManager::addEmptySceneNode(irr::scene::ISceneNode*, int)` | implemented | `retail_visibility.cpp` |
 | 0x0021895d | 108 | `irr::scene::CSceneManager::addBillboardSceneNode(irr::scene::ISceneNode*, irr::core::dimension2d<float> const&, irr::core::vector3d<float> c` | implemented | `BILLBOARD.md`, `retail_billboard.h` |
-| 0x00219535 | 176 | `irr::scene::CSceneManager::collectAllNodes(irr::scene::ISceneNode*)` | implemented | `ACTOR_GRAPH.md`, `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `WORLD_LOAD.md` +3 |
-| 0x002196fd | 452 | `irr::scene::CSceneManager::registerNodeForRendering(irr::scene::ISceneNode*, irr::video::SMaterial const*, void*, irr::scene::E_SCENE_NODE_R` | implemented | `ACTOR_RENDERING.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h` |
-| 0x00219a89 | 38 | `irr::scene::CSceneManager::collectAllNodes()` | implemented | `ACTOR_GRAPH.md`, `ACTOR_RENDERING.md`, `WORLD_LOAD.md`, `retail_actor_scene_draw.cpp` +1 |
+| 0x00218a45 | 112 | `irr::scene::CSceneManager::addCameraSceneNode(irr::scene::ISceneNode*, irr::core::vector3d<float> const&, irr::core::vector3d<float> const&,` | implemented | `CAMERA.md`, `world_host_boundary.cpp`, `world_host_boundary.h` |
+| 0x002190f1 | 68 | `irr::scene::CSceneManager::setActiveCamera(irr::scene::ICameraSceneNode*)` | partial | `retail_scene_manager.h` |
+| 0x00219535 | 176 | `irr::scene::CSceneManager::collectAllNodes(irr::scene::ISceneNode*)` | implemented | `ACTOR_GRAPH.md`, `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `SCENE_MANAGER.md` +10 |
+| 0x0021967d | 128 | `irr::scene::CSceneManager::clearDeletionList()` | implemented | `SCENE_MANAGER.md`, `retail_scene_manager.cpp`, `retail_scene_manager.h` |
+| 0x002196fd | 452 | `irr::scene::CSceneManager::registerNodeForRendering(irr::scene::ISceneNode*, irr::video::SMaterial const*, void*, irr::scene::E_SCENE_NODE_R` | implemented | `ACTOR_RENDERING.md`, `CMakeLists.txt`, `SCENE_MANAGER.md`, `retail_actor_scene_draw.cpp` +8 |
+| 0x00219a89 | 38 | `irr::scene::CSceneManager::collectAllNodes()` | implemented | `ACTOR_GRAPH.md`, `ACTOR_RENDERING.md`, `SCENE_MANAGER.md`, `WORLD_LOAD.md` +5 |
 | 0x00219ab0 | 20 | `non-virtual thunk to irr::scene::CSceneManager::OnRegisterSceneNode()` | partial | `ACTOR_RENDERING.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h` |
 | 0x00219ac5 | 66 | `irr::scene::CSceneManager::OnRegisterSceneNode()` | implemented | `ACTOR_RENDERING.md`, `WORLD_LOAD.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h` |
-| 0x00219b09 | 148 | `irr::scene::CSceneManager::update(float, bool)` | implemented | `ACTOR_GRAPH.md` |
-| 0x00219c15 | 172 | `irr::scene::CSceneManager::isCulled(irr::core::aabbox3d<float> const&, irr::scene::E_CULLING_TYPE)` | partial | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `retail_actor_scene_draw.h`, `retail_batch_grid.h` |
-| 0x00219d2d | 296 | `irr::scene::CSceneManager::isCulled(irr::scene::ISceneNode const*)` | implemented | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `retail_actor_scene_draw.h`, `retail_batch_grid.h` |
-| 0x0021b575 | 1964 | `irr::scene::CSceneManager::CSceneManager(irr::video::IVideoDriver*, irr::io::IFileSystem*, irr::gui::ICursorControl*, irr::scene::IMeshCache` | partial | `ACTOR_GRAPH.md` |
+| 0x00219b09 | 148 | `irr::scene::CSceneManager::update(float, bool)` | implemented | `ACTOR_GRAPH.md`, `SCENE_MANAGER.md`, `retail_actor_graph.h`, `retail_scene_manager.h` +1 |
+| 0x00219c15 | 172 | `irr::scene::CSceneManager::isCulled(irr::core::aabbox3d<float> const&, irr::scene::E_CULLING_TYPE)` | partial | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `SCENE_MANAGER.md`, `retail_actor_scene_draw.h` +4 |
+| 0x00219d2d | 296 | `irr::scene::CSceneManager::isCulled(irr::scene::ISceneNode const*)` | implemented | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `SCENE_MANAGER.md`, `retail_actor_scene_draw.h` +4 |
+| 0x0021aded | 1928 | `irr::scene::CSceneManager::CSceneManager(irr::video::IVideoDriver*, irr::io::IFileSystem*, irr::gui::ICursorControl*, irr::scene::IMeshCache` | partial | `retail_scene_manager.h` |
+| 0x0021b575 | 1964 | `irr::scene::CSceneManager::CSceneManager(irr::video::IVideoDriver*, irr::io::IFileSystem*, irr::gui::ICursorControl*, irr::scene::IMeshCache` | partial | `ACTOR_GRAPH.md`, `SCENE_MANAGER.md`, `retail_scene_manager.h` |
 | 0x0021d7e5 | 88 | `irr::video::SMaterial::setTexture(unsigned int, irr::video::ITexture*)` | implemented | `ACTOR_MATERIAL.md`, `retail_actor_material.cpp`, `retail_actor_material.h`, `tests/retail_actor_material.cpp` +2 |
 | 0x00221e15 | 764 | `irr::core::quaternion::slerp(irr::core::quaternion, irr::core::quaternion, float)` | implemented | `ANIMATION_POSE.md`, `WORK_QUEUE.json:OG-047(MERGED)` |
 | 0x00228a19 | 464 | `irr::video::SColor::getInterpolated(irr::video::SColor const&, float) const` | implemented | `SKY.md`, `retail_animation.cpp`, `retail_animation.h` |
 | 0x00228c09 | 208 | `irr::core::triangle3d<float>::getNormal() const` | implemented | `retail_raycast.cpp`, `retail_raycast.h` |
-| 0x0022f259 | 444 | `irr::core::CMatrix4<float>::setRotationRadians(irr::core::vector3d<float> const&)` | partial | `HUD.md` |
+| 0x0022f259 | 444 | `irr::core::CMatrix4<float>::setRotationRadians(irr::core::vector3d<float> const&)` | implemented | `HUD.md`, `retail_controls.cpp`, `retail_controls.h`, `retail_hud.cpp` +1 |
 | 0x0023d4f9 | 212 | `irr::core::vector3d<double>::normalize()` | partial | `MINIMAP.md`, `SPAWN_POINT.md`, `WORLD_LOAD.md`, `retail_billboard.cpp` +4 |
-| 0x002400f9 | 320 | `void irr::core::heapsink<irr::core::string<char, irr::core::irrAllocator<char> > >(irr::core::string<char, irr::core::irrAllocator<char> >*,` | partial | `retail_batch_grid.cpp` |
-| 0x00240239 | 240 | `void irr::core::heapsort<irr::core::string<char, irr::core::irrAllocator<char> > >(irr::core::string<char, irr::core::irrAllocator<char> >*,` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x0024036d | 392 | `void irr::core::heapsink<irr::scene::quake3::SShader>(irr::scene::quake3::SShader*, int, int)` | partial | `retail_batch_grid.cpp` |
-| 0x00241791 | 304 | `void irr::core::heapsort<irr::scene::quake3::SShader>(irr::scene::quake3::SShader*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x00240239 | 240 | `void irr::core::heapsort<irr::core::string<char, irr::core::irrAllocator<char> > >(irr::core::string<char, irr::core::irrAllocator<char> >*,` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp`, `retail_scene_manager.h` |
+| 0x00241791 | 304 | `void irr::core::heapsort<irr::scene::quake3::SShader>(irr::scene::quake3::SShader*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp`, `retail_scene_manager.h` |
 | 0x00243bb5 | 248 | `irr::core::CMatrix4<float>::isIdentity() const` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `retail_batch_grid.cpp` |
 | 0x00243cad | 270 | `irr::core::CMatrix4<float>::transformBoxEx(irr::core::aabbox3d<float>&) const` | implemented | `ACTOR_BOUNDS.md`, `ACTOR_DEFORMATION.md`, `ACTOR_SCENE.md`, `BILLBOARD.md` +4 |
 | 0x00243dbd | 62 | `irr::core::vector3d<float> irr::core::operator*<float, float>(float, irr::core::vector3d<float> const&)` | implemented | `retail_weapon_effects.cpp` |
 | 0x00243dfd | 140 | `irr::core::vector3d<float> irr::core::lerp<irr::core::vector3d<float> >(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&` | implemented | `COMBAT.md`, `ROOT_MOTION.md`, `retail_weapon_effects.cpp` |
 | 0x00243e89 | 1078 | `irr::core::CMatrix4<float>::rowMatrixProduct(float*, float const*, float const*)` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
 | 0x00244dd1 | 468 | `irr::core::CMatrix4<float>::getRotationDegrees() const` | implemented | `JUMP_SURFACE_PRODUCER.md`, `VEHICLE.md`, `retail_vehicle.cpp` |
-| 0x0024eb35 | 316 | `irr::core::quaternion::operator*(irr::core::quaternion const&) const` | implemented | `ACTOR_HEADING.md`, `BILLBOARD.md`, `CAMERA.md`, `CHARACTER.md` +19 |
+| 0x0024eb35 | 316 | `irr::core::quaternion::operator*(irr::core::quaternion const&) const` | implemented | `ACTOR_HEADING.md`, `BILLBOARD.md`, `CAMERA.md`, `CHARACTER.md` +23 |
 | 0x0024ec71 | 312 | `irr::core::quaternion::getMatrix(irr::core::CMatrix4<float>&) const` | implemented | `JUMP_SURFACE_PRODUCER.md`, `VEHICLE.md`, `retail_vehicle.cpp` |
 | 0x0024f841 | 152 | `irr::core::quaternion::toEulerDegree(irr::core::vector3d<float>&) const` | implemented | `VEHICLE.md`, `retail_vehicle.cpp`, `retail_vehicle.h` |
-| 0x00251d99 | 376 | `irr::core::quaternion::operator*(irr::core::vector3d<float> const&) const` | implemented | `ACTOR_HEADING.md`, `BILLBOARD.md`, `CAMERA.md`, `CHARACTER.md` +15 |
+| 0x00251d99 | 376 | `irr::core::quaternion::operator*(irr::core::vector3d<float> const&) const` | implemented | `ACTOR_HEADING.md`, `BILLBOARD.md`, `CAMERA.md`, `CHARACTER.md` +18 |
+| 0x00251f25 | 8 | `irr::scene::CBillboardSceneNode::getType() const` | implemented | `world_host_boundary.cpp` |
 | 0x00251f41 | 8 | `irr::scene::CBillboardSceneNode::getBoundingBox() const` | implemented | `retail_billboard.h` |
 | 0x00251f85 | 68 | `irr::scene::CBillboardSceneNode::setColor(irr::video::SColor const&)` | implemented | `retail_billboard.h` |
 | 0x00251fc9 | 68 | `irr::scene::CBillboardSceneNode::setColor(irr::video::SColor const&, irr::video::SColor const&)` | implemented | `retail_billboard.h` |
@@ -1953,28 +2017,36 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00254f81 | 192 | `irr::core::vector3d<float>::rotateXYBy(double, irr::core::vector3d<float> const&)` | implemented | `CAMERA.md`, `MINIMAP.md`, `PARTICLES.md`, `VEHICLE.md` +4 |
 | 0x00255619 | 656 | `irr::core::plane3d<float>::getIntersectionWithPlane(irr::core::plane3d<float> const&, irr::core::vector3d<float>&, irr::core::vector3d<float` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
 | 0x002558a9 | 92 | `irr::core::plane3d<float>::getIntersectionWithPlanes(irr::core::plane3d<float> const&, irr::core::plane3d<float> const&, irr::core::vector3d` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
+| 0x00256255 | 8 | `irr::scene::CCameraSceneNode::getType() const` | implemented | `world_host_boundary.cpp` |
 | 0x002563f5 | 568 | `irr::core::CMatrix4<float>::buildCameraLookAtMatrix(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vector3` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
 | 0x002566a9 | 196 | `irr::core::CMatrix4<float>::buildProjectionMatrixPerspectiveFov(float, float, float, float)` | implemented | `VISIBILITY.md`, `city_view.cpp`, `retail_visibility.cpp` |
 | 0x002568f9 | 116 | `irr::scene::SViewFrustum::setTransformState(irr::video::E_TRANSFORMATION_STATE)` | implemented | `VISIBILITY.md` |
-| 0x0025696d | 212 | `irr::scene::CCameraSceneNode::recalculateProjectionMatrix()` | implemented | `retail_visibility.cpp`, `retail_visibility.h` |
+| 0x0025696d | 212 | `irr::scene::CCameraSceneNode::recalculateProjectionMatrix()` | implemented | `retail_visibility.cpp`, `retail_visibility.h`, `tests/world_host_npc_combat_binding.cpp` |
 | 0x00256a79 | 556 | `irr::scene::SViewFrustum::recalculateBoundingBox()` | implemented | `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` |
 | 0x00256ca5 | 408 | `irr::scene::SViewFrustum::setFrom(irr::core::CMatrix4<float> const&)` | implemented | `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` |
-| 0x00256e3d | 76 | `irr::scene::CCameraSceneNode::recalculateViewArea()` | implemented | `retail_visibility.h` |
-| 0x00256fbd | 428 | `irr::scene::CCameraSceneNode::OnRegisterSceneNode()` | implemented | `VISIBILITY.md`, `city_view.cpp`, `retail_visibility.cpp`, `retail_visibility.h` +2 |
+| 0x00256e3d | 76 | `irr::scene::CCameraSceneNode::recalculateViewArea()` | implemented | `retail_visibility.h`, `world_session.h` |
+| 0x00256fbd | 428 | `irr::scene::CCameraSceneNode::OnRegisterSceneNode()` | implemented | `VISIBILITY.md`, `city_view.cpp`, `retail_visibility.cpp`, `retail_visibility.h` +3 |
+| 0x00257271 | 300 | `irr::scene::CCameraSceneNode::CCameraSceneNode(int, irr::core::vector3d<float> const&, irr::core::vector3d<float> const&)` | implemented | `world_host_boundary.cpp` |
 | 0x002583d5 | 232 | `irr::core::CMatrix4<float>::getScale() const` | implemented | `retail_actor_scene.cpp`, `retail_actor_scene.h`, `tests/retail_actor_scene.cpp` |
+| 0x002587b9 | 8 | `irr::scene::CEmptySceneNode::getType() const` | implemented | `world_host_boundary.cpp` |
 | 0x002587c5 | 8 | `irr::scene::CEmptySceneNode::getBoundingBox() const` | implemented | `ACTOR_BOUNDS.md`, `BILLBOARD.md`, `VISIBILITY.md`, `retail_billboard.h` +1 |
 | 0x002587cd | 128 | `irr::scene::CEmptySceneNode::CEmptySceneNode(int)` | implemented | `ACTOR_BOUNDS.md`, `BILLBOARD.md`, `retail_billboard.h` |
-| 0x00258c3d | 8 | `irr::scene::CLightSceneNode::getType() const` | implemented | `SCENE_HEIGHT_BINDING.md`, `retail_actor_scene.h` |
+| 0x002588dd | 196 | `irr::scene::CEmptySceneNode::CEmptySceneNode(int)` | implemented | `retail_visibility.cpp` |
+| 0x00258c3d | 8 | `irr::scene::CLightSceneNode::getType() const` | implemented | `SCENE_HEIGHT_BINDING.md`, `retail_actor_scene.h`, `world_host_boundary.cpp` |
+| 0x00259b41 | 8 | `irr::scene::CMeshSceneNode::getType() const` | implemented | `world_host_boundary.cpp` |
+| 0x00259c31 | 356 | `irr::scene::CMeshSceneNode::OnRegisterSceneNode()` | partial | `tests/world_host_boundary.cpp`, `world_host_boundary.cpp` |
 | 0x0025c5b1 | 296 | `irr::core::aabbox3d<float>::getEdges(irr::core::vector3d<float>*) const` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
 | 0x00265e65 | 20 | `global constructors keyed to irr::scene::CSkinnedMeshSceneNode::render(void*)` | partial | `ACTOR_RENDERING.md`, `WORLD_LOAD.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h` +1 |
 | 0x00265e79 | 424 | `irr::scene::CSkinnedMeshSceneNode::render(void*)` | partial | `ACTOR_RENDERING.md`, `WORLD_LOAD.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h` +1 |
 | 0x002727c9 | 72 | `irr::scene::ISceneNode::setSceneManager(irr::scene::ISceneManager*)` | implemented | `ACTOR_GRAPH.md`, `SCENE_GRAPH.md`, `WORK_QUEUE.json:OG-068(MERGED)`, `tests/retail_scene_graph.cpp` |
+| 0x0027283d | 30 | `irr::scene::ISceneNode::SetOption(irr::scene::E_OPTION_FLAG, bool)` | implemented | `retail_visibility.cpp` |
+| 0x0027285d | 20 | `irr::scene::ISceneNode::GetOption(irr::scene::E_OPTION_FLAG) const` | implemented | `retail_visibility.cpp` |
 | 0x00272871 | 2 | `irr::scene::ISceneNode::OnRegisterSceneNode()` | implemented | `ACTOR_RENDERING.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h`, `retail_weapon_effects.h` |
-| 0x00272875 | 4 | `irr::scene::ISceneNode::getAbsoluteTransformation() const` | implemented | `ACTOR_HEADING.md`, `retail_player.h` |
+| 0x00272875 | 4 | `irr::scene::ISceneNode::getAbsoluteTransformation() const` | implemented | `ACTOR_HEADING.md`, `retail_player.h`, `world_host_boundary.cpp` |
 | 0x00272879 | 8 | `irr::scene::ISceneNode::getVisibility()` | implemented | `VEHICLE.md`, `world_host_vehicle_physics.h` |
 | 0x00272881 | 16 | `irr::scene::ISceneNode::isVisible() const` | implemented | `AI.md`, `BATCH_GRID.md`, `retail_actor_scene.cpp`, `retail_mission.h` +9 |
-| 0x002728a5 | 30 | `irr::scene::ISceneNode::setIsAnimated(irr::scene::ESCENE_NODE_ANIMATION_FLAG, bool)` | implemented | `ACTOR_POSE.md`, `ACTOR_SCENE.md` |
-| 0x002728fd | 24 | `irr::scene::ISceneNode::remove()` | implemented | `SCENE_GRAPH.md`, `SCENE_POOL.md`, `WORLD_LOAD.md`, `retail_actor_graph.cpp` +10 |
+| 0x002728a5 | 30 | `irr::scene::ISceneNode::setIsAnimated(irr::scene::ESCENE_NODE_ANIMATION_FLAG, bool)` | implemented | `ACTOR_POSE.md`, `ACTOR_SCENE.md`, `retail_visibility.cpp` |
+| 0x002728fd | 24 | `irr::scene::ISceneNode::remove()` | implemented | `SCENE_GRAPH.md`, `SCENE_POOL.md`, `WORLD_LOAD.md`, `retail_actor_graph.cpp` +11 |
 | 0x00272915 | 4 | `irr::scene::ISceneNode::getAnimators() const` | implemented | `ACTOR_SCENE.md`, `COMBAT.md`, `WORLD_LOAD.md`, `retail_actor_scene.h` +5 |
 | 0x00272925 | 4 | `irr::scene::ISceneNode::getMaterialCount() const` | partial | `world_host_vehicle_physics.cpp` |
 | 0x00272929 | 144 | `irr::scene::ISceneNode::setMaterialTexture(unsigned int, irr::video::ITexture*)` | implemented | `SKY.md`, `retail_billboard.h`, `retail_sky.h`, `world_host_boundary.cpp` |
@@ -1983,32 +2055,37 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00272a01 | 4 | `irr::scene::ISceneNode::getRotation() const` | implemented | `ACTOR_HEADING.md`, `ACTOR_SCENE.md` |
 | 0x00272a05 | 38 | `irr::scene::ISceneNode::setRotation(irr::core::quaternion const&)` | implemented | `ACTOR_HEADING.md`, `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `retail_player.h` +2 |
 | 0x00272a2d | 4 | `irr::scene::ISceneNode::getPosition() const` | implemented | `ACTOR_SCENE.md`, `retail_player_object.h`, `world_host_kinds.cpp`, `world_host_player_frame.cpp` +2 |
-| 0x00272a31 | 8 | `irr::scene::ISceneNode::setAutomaticCulling(irr::scene::E_CULLING_TYPE)` | implemented | `WORLD_LOAD.md`, `retail_actor_scene.h`, `retail_player_object.h`, `retail_weapon_effects.h` +3 |
-| 0x00272a39 | 8 | `irr::scene::ISceneNode::getAutomaticCulling() const` | implemented | `retail_actor_scene.h`, `retail_weapon_effects.h` |
+| 0x00272a31 | 8 | `irr::scene::ISceneNode::setAutomaticCulling(irr::scene::E_CULLING_TYPE)` | implemented | `WORLD_LOAD.md`, `retail_actor_scene.h`, `retail_player_object.h`, `world_host_boundary.cpp` +2 |
+| 0x00272a39 | 8 | `irr::scene::ISceneNode::getAutomaticCulling() const` | implemented | `retail_actor_scene.h`, `world_host_boundary.cpp` |
 | 0x00272a85 | 4 | `irr::scene::ISceneNode::getChildren() const` | implemented | `HEIGHT_INITIALIZATION.md`, `JUMP_PHYSICS.md` |
 | 0x00272a91 | 6 | `irr::scene::ISceneNode::getParent() const` | implemented | `retail_weapon_manager.h` |
-| 0x00272a99 | 8 | `irr::scene::ISceneNode::getType() const` | partial | `retail_billboard.h`, `world_host_visibility.cpp` |
+| 0x00272a99 | 8 | `irr::scene::ISceneNode::getType() const` | implemented | `retail_billboard.h`, `retail_mesh_collision.h`, `retail_raycast.h`, `world_host_boundary.cpp` +1 |
+| 0x00272ab5 | 8 | `irr::scene::ISceneNode::SetNodeFlags(int)` | implemented | `retail_visibility.cpp` |
+| 0x00272ac5 | 8 | `irr::scene::ISceneNode::getCameraOffset() const` | implemented | `world_host_boundary.cpp` |
 | 0x00272acd | 8 | `irr::scene::ISceneNode::setRenderingLayer(int)` | implemented | `retail_actor_scene.cpp` |
-| 0x00272ae1 | 2 | `irr::scene::ISceneNode::resetTransform(bool)` | implemented | `world_host_vehicle_scene.cpp`, `world_host_vehicle_scene.h` |
+| 0x00272ad5 | 8 | `irr::scene::ISceneNode::getRenderingLayer() const` | implemented | `world_host_boundary.cpp` |
+| 0x00272ae1 | 2 | `irr::scene::ISceneNode::resetTransform(bool)` | implemented | `VEHICLE.md`, `world_host_vehicle_scene.cpp`, `world_host_vehicle_scene.h` |
 | 0x00272ae5 | 32 | `irr::scene::ISceneNode::setScale(irr::core::vector3d<float> const&)` | implemented | `ACTOR_SCENE.md` |
-| 0x00272b05 | 112 | `irr::scene::ISceneNode::getTransformedBoundingBox() const` | implemented | `ACTOR_BOUNDS.md`, `ACTOR_SCENE.md`, `BILLBOARD.md`, `LIVE_COLLISION.md` +2 |
-| 0x00272c0d | 676 | `irr::core::CMatrix4<float>::mult34(irr::core::CMatrix4<float> const&, irr::core::CMatrix4<float>&) const` | implemented | `JUMP_SURFACE_PRODUCER.md`, `SCENE_GRAPH.md`, `SCENE_HEIGHT_BINDING.md`, `SKIN_BOUNDS.md` +4 |
+| 0x00272b05 | 112 | `irr::scene::ISceneNode::getTransformedBoundingBox() const` | implemented | `ACTOR_BOUNDS.md`, `ACTOR_SCENE.md`, `BILLBOARD.md`, `LIVE_COLLISION.md` +3 |
+| 0x00272c0d | 676 | `irr::core::CMatrix4<float>::mult34(irr::core::CMatrix4<float> const&, irr::core::CMatrix4<float>&) const` | implemented | `JUMP_SURFACE_PRODUCER.md`, `SCENE_GRAPH.md`, `SCENE_HEIGHT_BINDING.md`, `SKIN_BOUNDS.md` +6 |
+| 0x00272f8d | 84 | `irr::scene::ISceneNode::getSceneNodesFromType(irr::scene::ESCENE_NODE_TYPE, irr::core::array<irr::scene::ISceneNode*, irr::core::irrAllocato` | implemented | `world_host_boundary.h` |
 | 0x00273021 | 58 | `irr::scene::ISceneNode::getSceneNodeFromUID(char const*)` | implemented | `ACTOR_ANIMATION_BINDING.md`, `ACTOR_SCENE.md`, `SCENE_GRAPH.md`, `retail_actor_scene.cpp` +6 |
-| 0x0027305d | 114 | `irr::scene::ISceneNode::setVisible(bool)` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `COMBAT.md`, `LEVEL_OBJECT.md` +14 |
+| 0x0027305d | 114 | `irr::scene::ISceneNode::setVisible(bool)` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `COMBAT.md`, `LEVEL_OBJECT.md` +16 |
 | 0x002730d1 | 110 | `irr::scene::ISceneNode::notifyVisibilityChanged(bool)` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `SCENE_GRAPH.md`, `tests/retail_scene_graph.cpp` |
-| 0x00273141 | 180 | `irr::scene::ISceneNode::updateAbsolutePosition(bool)` | implemented | `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `SCENE_GRAPH.md`, `SCENE_HEIGHT_BINDING.md` +10 |
-| 0x002731f5 | 112 | `irr::scene::ISceneNode::removeChild(irr::scene::ISceneNode*)` | implemented | `ACTOR_GRAPH.md`, `LOCK.md`, `SCENE_GRAPH.md`, `WORK_QUEUE.json:OG-068(MERGED)` +11 |
+| 0x00273141 | 180 | `irr::scene::ISceneNode::updateAbsolutePosition(bool)` | implemented | `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `SCENE_GRAPH.md`, `SCENE_HEIGHT_BINDING.md` +16 |
+| 0x002731f5 | 112 | `irr::scene::ISceneNode::removeChild(irr::scene::ISceneNode*)` | implemented | `ACTOR_GRAPH.md`, `LOCK.md`, `SCENE_GRAPH.md`, `SCENE_MANAGER.md` +13 |
 | 0x00273265 | 96 | `irr::scene::ISceneNode::removeBindedAnimator(irr::scene::ISceneNodeAnimator*)` | implemented | `ACTOR_SCENE.md` |
 | 0x002732c5 | 112 | `irr::scene::ISceneNode::removeAnimator(irr::scene::ISceneNodeAnimator*)` | implemented | `ACTOR_SCENE.md` |
-| 0x00273335 | 100 | `irr::scene::ISceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `SCENE_GRAPH.md`, `retail_actor_scene.cpp`, `tests/retail_actor_scene_particles.cpp` +1 |
-| 0x00273415 | 100 | `irr::scene::ISceneNode::setParent(irr::scene::ISceneNode*)` | implemented | `ACTOR_GRAPH.md`, `SCENE_GRAPH.md`, `WORK_QUEUE.json:OG-068(MERGED)`, `retail_actor_graph.h` +1 |
-| 0x00273479 | 152 | `irr::scene::ISceneNode::addChild(irr::scene::ISceneNode*)` | implemented | `ACTOR_GRAPH.md`, `SCENE_GRAPH.md`, `VEHICLE.md`, `WORK_QUEUE.json:OG-068(MERGED)` +21 |
+| 0x00273335 | 100 | `irr::scene::ISceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `SCENE_GRAPH.md`, `SCENE_MANAGER.md`, `STATE_MACHINE.md` +11 |
+| 0x00273415 | 100 | `irr::scene::ISceneNode::setParent(irr::scene::ISceneNode*)` | implemented | `ACTOR_GRAPH.md`, `SCENE_GRAPH.md`, `VISIBILITY.md`, `WORK_QUEUE.json:OG-068(MERGED)` +4 |
+| 0x00273479 | 152 | `irr::scene::ISceneNode::addChild(irr::scene::ISceneNode*)` | implemented | `ACTOR_GRAPH.md`, `SCENE_GRAPH.md`, `SCENE_MANAGER.md`, `VEHICLE.md` +23 |
 | 0x00273511 | 102 | `irr::scene::ISceneNode::addBindedAnimator(irr::scene::ISceneNodeAnimator*)` | implemented | `ACTOR_SCENE.md` |
 | 0x00273579 | 62 | `irr::scene::ISceneNode::getSceneNodeFromUID(char const*) const` | partial | `world_host_rocket.h`, `world_host_weapon.h` |
 | 0x002735b9 | 62 | `irr::scene::ISceneNode::getSceneNodeFromScopeID(char const*)` | implemented | `ACTOR_SCENE.md` |
 | 0x002736b9 | 32 | `irr::scene::ISceneNode::setPosition(irr::core::vector3d<float> const&)` | implemented | `ACTOR_SCENE.md`, `retail_vehicle.h`, `world_host_spawn.h` |
 | 0x00273899 | 24 | `irr::scene::ISceneNode::setPosition(float, float, float)` | partial | `retail_vehicle.h` |
-| 0x002738b1 | 348 | `irr::scene::ISceneNode::getRelativeTransformation() const` | implemented | `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `SCENE_HEIGHT_BINDING.md`, `SKIN_BOUNDS.md` +4 |
+| 0x002738b1 | 348 | `irr::scene::ISceneNode::getRelativeTransformation() const` | implemented | `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `SCENE_HEIGHT_BINDING.md`, `SKIN_BOUNDS.md` +7 |
+| 0x00273a0d | 304 | `irr::scene::ISceneNode::cloneMembers(irr::scene::ISceneNode*)` | implemented | `retail_visibility.cpp` |
 | 0x00273b3d | 16 | `irr::scene::ISceneNode::getAbsolutePosition() const` | implemented | `ACTOR_HEADING.md`, `JUMP_SURFACE_PRODUCER.md`, `LIVE_COLLISION.md`, `retail_player.h` +1 |
 | 0x00273b4d | 116 | `irr::scene::ISceneNode::removeAll()` | implemented | `SCENE_GRAPH.md`, `WORLD_LOAD.md`, `retail_actor_graph.cpp`, `retail_actor_graph.h` +6 |
 | 0x00273bdd | 440 | `irr::scene::ISceneNode::ISceneNode(int, irr::core::vector3d<float> const&, irr::core::quaternion const&, irr::core::vector3d<float> const&)` | partial | `SKIN_BOUNDS.md` |
@@ -2016,7 +2093,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0027409d | 116 | `irr::scene::ISceneNode::removeAnimators()` | implemented | `ACTOR_GRAPH.md` |
 | 0x00274111 | 114 | `irr::scene::ISceneNode::addAnimator(irr::scene::ISceneNodeAnimator*)` | implemented | `ACTOR_SCENE.md`, `WORLD_LOAD.md`, `tests/retail_collada_animator.cpp` |
 | 0x00274185 | 144 | `irr::scene::ISceneNode::setRelativeTransformation(irr::core::CMatrix4<float> const&)` | implemented | `retail_actor_scene.cpp`, `retail_actor_scene.h`, `retail_level_object.cpp`, `retail_level_object.h` +4 |
-| 0x00274215 | 388 | `irr::scene::ISceneNode::ISceneNode(int, irr::core::vector3d<float> const&, irr::core::quaternion const&, irr::core::vector3d<float> const&)` | implemented | `world_host_gs3d.cpp` |
+| 0x00274215 | 388 | `irr::scene::ISceneNode::ISceneNode(int, irr::core::vector3d<float> const&, irr::core::quaternion const&, irr::core::vector3d<float> const&)` | implemented | `retail_visibility.cpp`, `world_host_boundary.cpp`, `world_host_boundary.h`, `world_host_gs3d.cpp` |
 | 0x00274815 | 220 | `irr::scene::ISceneNode::~ISceneNode()` | implemented | `SCENE_GRAPH.md`, `retail_actor_graph.h`, `retail_actor_scene.cpp`, `tests/retail_scene_graph.cpp` |
 | 0x00274e01 | 176 | `irr::core::vector3d<float>::rotateYZBy(double, irr::core::vector3d<float> const&)` | implemented | `PARTICLES.md`, `retail_particles.cpp` |
 | 0x0027b21d | 20 | `irr::scene::CParticleSystemSceneNode::getBoundingBox() const` | partial | `retail_actor_scene.cpp` |
@@ -2029,7 +2106,8 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00280145 | 396 | `irr::core::triangle3d<float>::isOnSameSide(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vector3d<float> ` | implemented | `retail_raycast.cpp`, `retail_raycast.h` |
 | 0x002802d1 | 104 | `irr::core::triangle3d<float>::isPointInside(irr::core::vector3d<float> const&) const` | implemented | `retail_raycast.cpp`, `retail_raycast.h` |
 | 0x00280411 | 364 | `irr::core::triangle3d<float>::getIntersectionOfPlaneWithLine(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core` | implemented | `retail_raycast.cpp`, `retail_raycast.h` |
-| 0x0028057d | 48 | `irr::core::triangle3d<float>::getIntersectionWithLine(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vecto` | implemented | `retail_raycast.cpp`, `retail_raycast.h` |
+| 0x0028057d | 48 | `irr::core::triangle3d<float>::getIntersectionWithLine(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vecto` | implemented | `MESH_COLLISION.md`, `retail_mesh_collision.h`, `retail_raycast.cpp`, `retail_raycast.h` |
+| 0x00284ee5 | 1084 | `irr::scene::CSceneNodeAnimatorChannelLibrary::BindChannel(irr::scene::CChannelAnimator*)` | partial | `retail_visibility.cpp` |
 | 0x00288211 | 2 | `irr::scene::ISceneNodeAnimator::onBind(irr::scene::ISceneNode*)` | partial | `retail_collada_animator.h` |
 | 0x00288219 | 16 | `irr::scene::ISceneNodeAnimator::setAnimationClip(int)` | implemented | `LEVEL_OBJECT.md`, `retail_vehicle.cpp`, `retail_vehicle.h`, `world_host_kinds.cpp` +1 |
 | 0x00288229 | 16 | `irr::scene::ISceneNodeAnimator::setAnimationClip(char const*)` | partial | `LEVEL_OBJECT.md`, `world_host_kinds.cpp`, `world_host_kinds.h` |
@@ -2039,11 +2117,11 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0028d6a5 | 2 | `irr::collada::CAnimationTrack::applyKeyBasedValue(int, int, float, void*, float) const` | implemented | `WORLD_LOAD.md`, `retail_collada_animator.h` |
 | 0x0028d6ad | 2 | `irr::collada::CAnimationTrack::applyKeyBasedValue(int, void*, float) const` | implemented | `WORLD_LOAD.md`, `retail_collada_animator.h` |
 | 0x0028d719 | 256 | `irr::collada::CAnimationTrackEx::getValue(irr::collada::SAnimation const&, int, void*, float, bool) const` | partial | `PARTICLES.md`, `SKY.md`, `city_particles.h`, `tests/retail_particles.cpp` |
-| 0x0028d89d | 252 | `irr::collada::CAnimationTrack::applyValue(int, void*, int&, float, bool) const` | implemented | `ANIMATION_POSE.md`, `PARTICLES.md`, `ROOT_MOTION.md`, `SKY.md` +6 |
+| 0x0028d89d | 252 | `irr::collada::CAnimationTrack::applyValue(int, void*, int&, float, bool) const` | implemented | `ANIMATION_POSE.md`, `PARTICLES.md`, `ROOT_MOTION.md`, `SKY.md` +9 |
 | 0x0028d999 | 240 | `irr::collada::CAnimationTrackEx::getValue(irr::collada::SAnimation const&, int, void*, bool) const` | partial | `PARTICLES.md`, `SKY.md`, `city_particles.h`, `tests/retail_particles.cpp` |
-| 0x0028da89 | 240 | `irr::collada::CAnimationTrack::applyValue(int, void*, int&, bool) const` | implemented | `ANIMATION_POSE.md`, `PARTICLES.md`, `ROOT_MOTION.md`, `SKY.md` +7 |
-| 0x0028db79 | 244 | `irr::collada::CAnimationTrack::applyValue(int, void*, float, bool) const` | partial | `ANIMATION_POSE.md`, `PARTICLES.md`, `ROOT_MOTION.md`, `SKY.md` +6 |
-| 0x0028dc6d | 228 | `irr::collada::CAnimationTrack::applyValue(int, void*, bool) const` | implemented | `ANIMATION_POSE.md`, `PARTICLES.md`, `ROOT_MOTION.md`, `SKY.md` +8 |
+| 0x0028da89 | 240 | `irr::collada::CAnimationTrack::applyValue(int, void*, int&, bool) const` | implemented | `ANIMATION_POSE.md`, `PARTICLES.md`, `ROOT_MOTION.md`, `SKY.md` +13 |
+| 0x0028db79 | 244 | `irr::collada::CAnimationTrack::applyValue(int, void*, float, bool) const` | partial | `ANIMATION_POSE.md`, `PARTICLES.md`, `ROOT_MOTION.md`, `SKY.md` +9 |
+| 0x0028dc6d | 228 | `irr::collada::CAnimationTrack::applyValue(int, void*, bool) const` | implemented | `ANIMATION_POSE.md`, `PARTICLES.md`, `ROOT_MOTION.md`, `SKY.md` +12 |
 | 0x0028dd51 | 252 | `irr::collada::CAnimationTrack::getValue(int, void*, int&, float, bool) const` | partial | `ANIMATION_POSE.md`, `ROOT_MOTION.md` |
 | 0x0028de4d | 240 | `irr::collada::CAnimationTrack::getValue(int, void*, int&, bool) const` | partial | `ANIMATION_POSE.md`, `ROOT_MOTION.md` |
 | 0x0028df3d | 244 | `irr::collada::CAnimationTrack::getValue(int, void*, float, bool) const` | partial | `ANIMATION_POSE.md`, `ROOT_MOTION.md` |
@@ -2066,7 +2144,8 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002904a5 | 72 | `irr::collada::animation_track::CVector3dEx::getKeyBasedValueEx(irr::collada::SAnimation const&, int, int, float, void*)` | implemented | `ANIMATION_POSE.md` |
 | 0x00290a29 | 48 | `irr::collada::animation_track::CVisibilityEx::applyKeyBasedValueEx(irr::collada::SAnimation const&, int, void*)` | implemented | `WORLD_LOAD.md` |
 | 0x00290a75 | 48 | `irr::collada::animation_track::CVisibilityEx::applyKeyBasedValueEx(irr::collada::SAnimation const&, int, int, float, void*)` | implemented | `WORLD_LOAD.md` |
-| 0x00290cf9 | 80 | `irr::core::CMatrix4<float>::mult34(irr::core::CMatrix4<float> const&) const` | partial | `retail_actor_scene.cpp`, `retail_actor_scene.h`, `tests/retail_level_object_highlight.cpp`, `tests/retail_scene_graph.cpp` |
+| 0x00290cf9 | 80 | `irr::core::CMatrix4<float>::mult34(irr::core::CMatrix4<float> const&) const` | partial | `retail_actor_scene.cpp`, `retail_actor_scene.h`, `retail_visibility.h`, `tests/retail_level_object_highlight.cpp` +2 |
+| 0x00291951 | 8 | `irr::collada::CCameraSceneNode::getType() const` | partial | `world_host_boundary.cpp` |
 | 0x00291abd | 380 | `irr::collada::CCameraSceneNode::OnRegisterSceneNode()` | partial | `VISIBILITY.md`, `city_view.cpp`, `retail_visibility.h`, `world_session.h` |
 | 0x002920e5 | 30 | `irr::collada::animation_track::CQuaternion::getKeyBasedValue(int, void*) const` | implemented | `ANIMATION_POSE.md` |
 | 0x0029223d | 32 | `irr::collada::animation_track::CFloat::getKeyBasedValue(int, int, float, void*) const` | implemented | `WORLD_LOAD.md`, `retail_collada_animator.cpp`, `retail_collada_animator.h` |
@@ -2102,7 +2181,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00296879 | 36 | `irr::collada::CColladaDatabase::getLight(char const*) const` | implemented | `SCENE_HEIGHT_BINDING.md` |
 | 0x0029692d | 962 | `irr::collada::CColladaDatabase::constructNode(irr::collada::SNode*, irr::collada::IRootSceneNode*) const` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `BILLBOARD.md`, `CMakeLists.txt` +12 |
 | 0x00296cf1 | 152 | `irr::collada::CColladaDatabase::constructVisualScene(irr::collada::SVisualScene*, irr::collada::IRootSceneNode*) const` | implemented | `ACTOR_SCENE.md`, `SCENE_HEIGHT_BINDING.md`, `WORLD_LOAD.md`, `retail_actor_scene.cpp` |
-| 0x00296dc1 | 172 | `irr::collada::CColladaDatabase::constructScene() const` | implemented | `ACTOR_DEFORMATION.md`, `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md` +18 |
+| 0x00296dc1 | 172 | `irr::collada::CColladaDatabase::constructScene() const` | implemented | `ACTOR_DEFORMATION.md`, `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md` +19 |
 | 0x00296e6d | 84 | `irr::collada::CColladaDatabase::constructNode(irr::collada::SNode*) const` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `CMakeLists.txt`, `WORLD_LOAD.md` +7 |
 | 0x00296f4d | 36 | `irr::collada::CColladaDatabase::getAnimation(char const*) const` | partial | `city_assets.h` |
 | 0x00297031 | 84 | `irr::collada::CColladaDatabase::getNode(char const*, irr::collada::SNode&) const` | implemented | `WORLD_LOAD.md`, `retail_actor_scene.cpp`, `retail_actor_scene.h`, `tests/retail_collada_construct_node.cpp` |
@@ -2115,11 +2194,11 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00297495 | 1960 | `irr::collada::CColladaDatabase::constructAnimation(irr::collada::SAnimation*) const` | implemented | `ANIMATION_LIBRARY.md`, `IMAGE_FORMATS.md`, `PARTICLES.md`, `SKY.md` +8 |
 | 0x00297c3d | 18 | `irr::collada::CColladaDatabase::constructAnimation(int) const` | partial | `ANIMATION_LIBRARY.md`, `IMAGE_FORMATS.md`, `city_assets.h` |
 | 0x00297c51 | 316 | `irr::collada::CColladaDatabase::constructAnimator() const` | implemented | `ACTOR_ANIMATION_HOST.md`, `ANIMATION_LIBRARY.md`, `CMakeLists.txt`, `TIMELINE.md` +11 |
-| 0x00297d8d | 80 | `irr::collada::CColladaDatabase::constructScene(bool) const` | implemented | `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md`, `WEAPON.md` +24 |
-| 0x00297ddd | 104 | `irr::collada::CColladaDatabase::constructScene(char const*, irr::collada::CColladaFactory*)` | implemented | `CMakeLists.txt`, `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md` +21 |
-| 0x00297e45 | 112 | `irr::collada::CColladaDatabase::constructScene(char const*, bool, irr::collada::CColladaFactory*)` | implemented | `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md`, `WEAPON.md` +17 |
-| 0x00297eb5 | 116 | `irr::collada::CColladaDatabase::constructScene(irr::io::IReadFile*, bool, bool, irr::collada::CColladaFactory*)` | partial | `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md`, `WEAPON.md` +16 |
-| 0x00297f29 | 112 | `irr::collada::CColladaDatabase::constructScene(irr::io::IReadFile*, bool, irr::collada::CColladaFactory*)` | partial | `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md`, `WEAPON.md` +16 |
+| 0x00297d8d | 80 | `irr::collada::CColladaDatabase::constructScene(bool) const` | implemented | `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_MANAGER.md`, `SCENE_POOL.md` +27 |
+| 0x00297ddd | 104 | `irr::collada::CColladaDatabase::constructScene(char const*, irr::collada::CColladaFactory*)` | implemented | `CMakeLists.txt`, `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md` +22 |
+| 0x00297e45 | 112 | `irr::collada::CColladaDatabase::constructScene(char const*, bool, irr::collada::CColladaFactory*)` | implemented | `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md`, `WEAPON.md` +18 |
+| 0x00297eb5 | 116 | `irr::collada::CColladaDatabase::constructScene(irr::io::IReadFile*, bool, bool, irr::collada::CColladaFactory*)` | partial | `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md`, `WEAPON.md` +17 |
+| 0x00297f29 | 112 | `irr::collada::CColladaDatabase::constructScene(irr::io::IReadFile*, bool, irr::collada::CColladaFactory*)` | partial | `LOCK.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md`, `WEAPON.md` +17 |
 | 0x00297f99 | 104 | `irr::collada::CColladaDatabase::constructAnimator(irr::io::IReadFile*, bool, irr::collada::CColladaFactory*)` | partial | `CMakeLists.txt`, `WORLD_LOAD.md`, `city_assets.h`, `retail_collada_animator.h` +3 |
 | 0x00298001 | 104 | `irr::collada::CColladaDatabase::constructAnimator(irr::io::IReadFile*, irr::collada::CColladaFactory*)` | partial | `CMakeLists.txt`, `WORLD_LOAD.md`, `city_assets.h`, `retail_collada_animator.h` +3 |
 | 0x00298069 | 100 | `irr::collada::CColladaDatabase::constructAnimator(char const*, irr::collada::CColladaFactory*)` | implemented | `CMakeLists.txt`, `VEHICLE.md`, `WORK_QUEUE.json:OG-087(MERGED)`, `WORLD_LOAD.md` +5 |
@@ -2137,13 +2216,13 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0029c325 | 8 | `irr::collada::particle_system::CForceSceneNode::getType() const` | implemented | `retail_actor_scene.h` |
 | 0x0029c480 | 20 | `non-virtual thunk to irr::collada::CRootSceneNode::OnRegisterSceneNode()` | partial | `ACTOR_RENDERING.md`, `BILLBOARD.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h` |
 | 0x0029c495 | 152 | `irr::collada::CRootSceneNode::OnRegisterSceneNode()` | implemented | `ACTOR_RENDERING.md`, `BILLBOARD.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h` |
-| 0x0029c52c | 20 | `non-virtual thunk to irr::collada::CRootSceneNode::OnAnimate(unsigned int)` | partial | `ACTOR_SCENE.md`, `BILLBOARD.md`, `city_view.cpp`, `retail_actor_scene.cpp` +1 |
-| 0x0029c541 | 48 | `irr::collada::CRootSceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `BILLBOARD.md`, `city_view.cpp`, `retail_actor_scene.cpp` +1 |
+| 0x0029c52c | 20 | `non-virtual thunk to irr::collada::CRootSceneNode::OnAnimate(unsigned int)` | partial | `ACTOR_SCENE.md`, `BILLBOARD.md`, `city_view.cpp`, `retail_actor_scene.cpp` +5 |
+| 0x0029c541 | 48 | `irr::collada::CRootSceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `BILLBOARD.md`, `SCENE_MANAGER.md`, `city_view.cpp` +6 |
 | 0x0029cc0d | 80 | `irr::collada::particle_system::CForceSceneNode::getBoundingBox() const` | implemented | `ACTOR_SCENE.md`, `retail_actor_scene.cpp` |
 | 0x0029cfe5 | 62 | `irr::collada::CColladaFactory::createParticleSystem(irr::collada::CColladaDatabase const&, irr::collada::SEmitter*, irr::res::vector<irr::re` | implemented | `ACTOR_SCENE.md`, `retail_actor_scene.cpp`, `retail_actor_scene.h` |
 | 0x0029d061 | 56 | `irr::collada::CColladaFactory::createSkin(irr::collada::CColladaDatabase const&, irr::collada::SController*, irr::res::vector<irr::res::Stri` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_SCENE.md`, `WORK_QUEUE.json:OG-092(MERGED)` |
 | 0x0029d0fd | 56 | `irr::collada::CColladaFactory::createBillboard(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `BILLBOARD.md`, `retail_billboard.h` |
-| 0x0029d135 | 224 | `irr::collada::CRootSceneNode::CRootSceneNode(irr::collada::CColladaDatabase const&)` | implemented | `ACTOR_SCENE.md`, `SCENE_HEIGHT_BINDING.md`, `retail_actor_scene.cpp` |
+| 0x0029d135 | 224 | `irr::collada::CRootSceneNode::CRootSceneNode(irr::collada::CColladaDatabase const&)` | implemented | `ACTOR_SCENE.md`, `SCENE_HEIGHT_BINDING.md`, `SCENE_MANAGER.md`, `VEHICLE.md` +5 |
 | 0x0029d215 | 40 | `irr::collada::CColladaFactory::createScene(irr::collada::CColladaDatabase const&)` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `SCENE_HEIGHT_BINDING.md`, `WORLD_LOAD.md` +1 |
 | 0x0029d25d | 30 | `irr::collada::CColladaFactory::createNode(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `ACTOR_SCENE.md`, `SCENE_HEIGHT_BINDING.md`, `retail_actor_scene.h` |
 | 0x0029d27d | 38 | `irr::collada::CColladaFactory::createMorph(irr::collada::CColladaDatabase const&, irr::collada::SController*)` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_RESOURCE.md`, `WORK_QUEUE.json:OG-092(MERGED)` |
@@ -2154,13 +2233,13 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0029d3b1 | 88 | `irr::collada::CColladaFactory::createMeshNode(irr::collada::CColladaDatabase const&, irr::scene::IColladaMesh*, irr::collada::IRootSceneNode` | implemented | `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `SCENE_HEIGHT_BINDING.md`, `WORK_QUEUE.json:OG-035(MERGED)` |
 | 0x0029d4a5 | 88 | `irr::collada::CColladaFactory::createSkinNode(irr::collada::CColladaDatabase const&, irr::scene::IColladaMesh*, irr::collada::IRootSceneNode` | implemented | `ACTOR_SCENE.md`, `retail_actor_scene.h` |
 | 0x0029e2b1 | 78 | `irr::collada::CRootSceneNode::addSkinnedMesh(irr::scene::CColladaSkinnedMesh*)` | partial | `WORLD_LOAD.md`, `retail_actor_scene.cpp`, `retail_actor_scene.h` |
-| 0x0029ef81 | 132 | `irr::video::SMaterial::operator<(irr::video::SMaterial const&) const` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `vulkan.cpp` |
-| 0x0029f005 | 128 | `irr::scene::CSceneManager::STransparentNodeEntry::operator<(irr::scene::CSceneManager::STransparentNodeEntry const&) const` | implemented | `BATCH_GRID.md`, `MATERIAL_MODES.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x0029f085 | 196 | `void irr::core::heapsink<irr::scene::CSceneManager::STransparentNodeEntry>(irr::scene::CSceneManager::STransparentNodeEntry*, int, int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x0029f149 | 188 | `void irr::core::heapsort<irr::scene::CSceneManager::STransparentNodeEntry>(irr::scene::CSceneManager::STransparentNodeEntry*, int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x0029f205 | 104 | `irr::scene::CSceneManager::SDefaultNodeEntry::operator<(irr::scene::CSceneManager::SDefaultNodeEntry const&) const` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x0029f26d | 192 | `void irr::core::heapsink<irr::scene::CSceneManager::SDefaultNodeEntry>(irr::scene::CSceneManager::SDefaultNodeEntry*, int, int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x0029f32d | 180 | `void irr::core::heapsort<irr::scene::CSceneManager::SDefaultNodeEntry>(irr::scene::CSceneManager::SDefaultNodeEntry*, int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x0029ef81 | 132 | `irr::video::SMaterial::operator<(irr::video::SMaterial const&) const` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp` +1 |
+| 0x0029f005 | 128 | `irr::scene::CSceneManager::STransparentNodeEntry::operator<(irr::scene::CSceneManager::STransparentNodeEntry const&) const` | implemented | `BATCH_GRID.md`, `MATERIAL_MODES.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` +2 |
+| 0x0029f085 | 196 | `void irr::core::heapsink<irr::scene::CSceneManager::STransparentNodeEntry>(irr::scene::CSceneManager::STransparentNodeEntry*, int, int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.h` |
+| 0x0029f149 | 188 | `void irr::core::heapsort<irr::scene::CSceneManager::STransparentNodeEntry>(irr::scene::CSceneManager::STransparentNodeEntry*, int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp` +1 |
+| 0x0029f205 | 104 | `irr::scene::CSceneManager::SDefaultNodeEntry::operator<(irr::scene::CSceneManager::SDefaultNodeEntry const&) const` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp` +1 |
+| 0x0029f26d | 192 | `void irr::core::heapsink<irr::scene::CSceneManager::SDefaultNodeEntry>(irr::scene::CSceneManager::SDefaultNodeEntry*, int, int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.h` |
+| 0x0029f32d | 180 | `void irr::core::heapsort<irr::scene::CSceneManager::SDefaultNodeEntry>(irr::scene::CSceneManager::SDefaultNodeEntry*, int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp` +1 |
 | 0x002a00e5 | 10 | `irr::collada::CLightSceneNode::getUID() const` | implemented | `retail_actor_scene.h` |
 | 0x002a00f1 | 672 | `irr::collada::CLightSceneNode::CLightSceneNode(irr::collada::CColladaDatabase const&, irr::collada::SLight&)` | implemented | `ACTOR_SCENE.md`, `retail_actor_scene.h` |
 | 0x002a0905 | 1384 | `irr::collada::CMaterial::prepareMaterial(irr::collada::IRootSceneNode*)` | implemented | `FOG.md`, `MATERIAL_MODES.md`, `MATERIAL_RENDERERS.md`, `WORK_QUEUE.json:OG-009(MERGED)` +1 |
@@ -2169,16 +2248,24 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002a1101 | 404 | `irr::scene::CColladaMesh::CColladaMesh(irr::collada::CColladaDatabase const&, irr::collada::SGeometry const&)` | partial | `JUMP_SURFACE_PRODUCER.md` |
 | 0x002a15dd | 10 | `irr::scene::CColladaMeshBuffer::getVertexIndexStart() const` | implemented | `SKINNING.md`, `VERTEX_STREAMS.md` |
 | 0x002a15e9 | 12 | `irr::scene::CColladaMeshBuffer::getVertexIndexEnd() const` | implemented | `SKINNING.md`, `VERTEX_STREAMS.md` |
+| 0x002a1679 | 48 | `irr::scene::CColladaMeshBuffer::getVertexCount() const` | implemented | `VISIBILITY.md`, `retail_visibility.cpp`, `tests/world_host_gs3d_static_bodies.cpp`, `world_host_gs3d.cpp` |
+| 0x002a1785 | 14 | `irr::scene::CColladaMeshBuffer::getPosition(unsigned int)` | implemented | `VISIBILITY.md`, `tests/world_host_gs3d_static_bodies.cpp`, `world_host_gs3d.cpp` |
+| 0x002a1795 | 8 | `irr::scene::CColladaMeshBuffer::getIndices()` | implemented | `VISIBILITY.md`, `tests/world_host_gs3d_static_bodies.cpp`, `world_host_gs3d.cpp` |
 | 0x002a17b1 | 952 | `irr::scene::CColladaMeshBuffer::CColladaMeshBuffer(irr::collada::SMeshBuffer const&, irr::collada::SMesh const&)` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_MATERIAL.md`, `ACTOR_RESOURCE.md`, `WORK_QUEUE.json:OG-088(MERGED)` |
+| 0x002a202d | 4 | `irr::collada::CMeshBufferProxy::getVertices() const` | implemented | `MESH_COLLISION.md`, `retail_mesh_collision.cpp` |
 | 0x002a2045 | 16 | `irr::collada::CMeshBufferProxy::getVertexIndexStart() const` | implemented | `SKINNING.md` |
 | 0x002a2055 | 16 | `irr::collada::CMeshBufferProxy::getVertexIndexEnd() const` | implemented | `SKINNING.md` |
+| 0x002a2075 | 16 | `irr::collada::CMeshBufferProxy::getIndices() const` | implemented | `MESH_COLLISION.md` |
+| 0x002a2095 | 16 | `irr::collada::CMeshBufferProxy::getIndexCount() const` | implemented | `MESH_COLLISION.md` |
+| 0x002a20b5 | 4 | `irr::collada::CMeshBufferProxy::getVertexType() const` | implemented | `MESH_COLLISION.md`, `retail_mesh_collision.cpp` |
 | 0x002a2625 | 84 | `irr::collada::CMaterial::get()` | implemented | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `MATERIAL_RENDERERS.md`, `WORLD_LOAD.md` +8 |
+| 0x002a2679 | 8 | `irr::scene::CColladaMeshSceneNode::getMesh()` | implemented | `MESH_COLLISION.md`, `retail_mesh_collision.cpp`, `retail_vehicle.cpp`, `tests/retail_mesh_collision.cpp` |
 | 0x002a2685 | 20 | `irr::scene::CColladaMeshSceneNode::getBoundingBox() const` | implemented | `ACTOR_BOUNDS.md`, `LIVE_COLLISION.md`, `SCENE_HEIGHT_BINDING.md`, `SKIN_BOUNDS.md` |
 | 0x002a2699 | 10 | `irr::scene::CColladaMeshSceneNode::setReadOnlyMaterials(bool)` | implemented | `ACTOR_RENDERING.md`, `MATERIAL_RENDERERS.md` |
 | 0x002a26c1 | 12 | `irr::scene::CColladaMeshSceneNode::notifyMaterialChanged()` | implemented | `MATERIAL_RENDERERS.md`, `retail_actor_material.cpp`, `retail_actor_material.h`, `tests/retail_actor_material.cpp` |
 | 0x002a26cd | 28 | `irr::scene::CColladaMeshSceneNode::getRenderVertexCount(void*)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.h` |
 | 0x002a26e9 | 28 | `irr::scene::CColladaMeshSceneNode::getUID() const` | implemented | `JUMP_SURFACE_PRODUCER.md` |
-| 0x002a2749 | 40 | `irr::scene::CColladaMeshSceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md` |
+| 0x002a2749 | 40 | `irr::scene::CColladaMeshSceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `SCENE_MANAGER.md`, `retail_visibility.cpp`, `retail_visibility.h` |
 | 0x002a2771 | 64 | `irr::scene::CColladaMeshSceneNode::setVisible(bool)` | implemented | `ACTOR_SCENE.md` |
 | 0x002a27b1 | 140 | `irr::scene::CColladaMeshSceneNode::getType() const` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `SCENE_HEIGHT_BINDING.md`, `retail_batch_grid.cpp` +2 |
 | 0x002a2971 | 34 | `irr::collada::IRootSceneNode::hasLibraryMaterial(char const*)` | implemented | `ACTOR_MATERIAL.md`, `WORK_QUEUE.json:OG-079(MERGED)` |
@@ -2193,7 +2280,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002a2f5d | 284 | `irr::scene::CColladaMeshSceneNode::render(void*)` | implemented | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `WORLD_LOAD.md`, `retail_actor_scene_draw.cpp` +3 |
 | 0x002a3079 | 296 | `irr::scene::CColladaMeshSceneNode::CColladaMeshSceneNode(irr::scene::IColladaMesh*, irr::collada::IRootSceneNode*, irr::collada::SNode*, int` | implemented | `JUMP_SURFACE_PRODUCER.md`, `SCENE_HEIGHT_BINDING.md` |
 | 0x002a34a1 | 104 | `irr::video::IVideoDriver::getProcessBuffer(unsigned int, irr::video::E_PROCESS_BUFFER_TYPE, irr::scene::IMeshBuffer*, bool)` | implemented | `DEFORMATION.md` |
-| 0x002a3521 | 112 | `irr::scene::IColladaSkinnedMesh::IColladaSkinnedMesh(irr::collada::CColladaDatabase const&)` | implemented | `ACTOR_SCENE.md` |
+| 0x002a3521 | 112 | `irr::scene::IColladaSkinnedMesh::IColladaSkinnedMesh(irr::collada::CColladaDatabase const&)` | implemented | `ACTOR_SCENE.md`, `MESH_COLLISION.md` |
 | 0x002a5269 | 184 | `irr::collada::CMeshBufferProxy::CMeshBufferProxy()` | implemented | `DEFORMATION.md` |
 | 0x002a5321 | 72 | `irr::collada::CMeshBufferProxy::setReferences(irr::scene::IMeshBuffer*, irr::video::S3DVertexComponentArrays const*, irr::core::aabbox3d<flo` | implemented | `DEFORMATION.md` |
 | 0x002a536d | 94 | `irr::collada::CColladaMorphingMesh::releaseProcessBuffer(irr::video::IVideoDriver*, unsigned int)` | implemented | `ACTOR_DEFORMATION.md`, `DEFORMATION.md` |
@@ -2271,24 +2358,26 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002aec79 | 22 | `irr::collada::CResFileManager::load(char const*, bool, void (*)(char const*, irr::collada::SCollada const*))` | implemented | `WORLD_LOAD.md`, `retail_collada_animator.cpp`, `retail_lock.cpp` |
 | 0x002aec91 | 236 | `irr::collada::CResFileManager::get(irr::collada::CResFile*, char const*, bool)` | partial | `SCENE_HEIGHT_BINDING.md` |
 | 0x002aed7d | 8 | `irr::collada::CSceneNode::getType() const` | implemented | `SCENE_HEIGHT_BINDING.md`, `retail_actor_scene.h` |
-| 0x002aed95 | 84 | `irr::collada::CSceneNode::resetTransform(bool)` | implemented | `VEHICLE.md`, `tests/world_host_vehicle_scene.cpp`, `world_host_vehicle_scene.cpp`, `world_host_vehicle_scene.h` |
+| 0x002aed95 | 84 | `irr::collada::CSceneNode::resetTransform(bool)` | implemented | `ACTOR_SCENE.md`, `VEHICLE.md`, `tests/world_host_vehicle_scene.cpp`, `tests/world_session.cpp` +2 |
 | 0x002aee29 | 36 | `irr::collada::CSceneNode::getUID() const` | implemented | `JUMP_SURFACE_PRODUCER.md` |
 | 0x002aee4d | 200 | `irr::collada::CSceneNode::CSceneNode(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `SCENE_HEIGHT_BINDING.md` |
 | 0x002aef15 | 236 | `irr::collada::CSceneNode::computeBoundingBox(irr::core::aabbox3d<float>&) const` | implemented | `ACTOR_FINALIZER.md`, `WORK_QUEUE.json:OG-087(MERGED)`, `retail_actor_scene.cpp`, `tests/retail_actor_finalizer.cpp` |
 | 0x002af0a1 | 16 | `irr::collada::CSceneNodeAnimator::animateNode(irr::scene::ISceneNode*, unsigned int)` | implemented | `ACTOR_POSE.md`, `WORLD_LOAD.md`, `retail_actor_pose.cpp`, `retail_collada_animator.cpp` +3 |
 | 0x002af335 | 256 | `irr::collada::CSceneNodeAnimator::applyAnimationValues(unsigned int)` | implemented | `ANIMATION_LIBRARY.md`, `WORK_QUEUE.json:OG-062(MERGED)`, `WORLD_LOAD.md`, `retail_collada_animator.h` +2 |
-| 0x002af67d | 332 | `irr::collada::CSceneNodeAnimator::addAnimationTrack(irr::collada::CAnimationTrack*)` | implemented | `ACTOR_POSE.md`, `ANIMATION_LIBRARY.md`, `WORK_QUEUE.json:OG-062(MERGED)`, `WORLD_LOAD.md` +3 |
+| 0x002af67d | 332 | `irr::collada::CSceneNodeAnimator::addAnimationTrack(irr::collada::CAnimationTrack*)` | implemented | `ACTOR_POSE.md`, `ANIMATION_LIBRARY.md`, `WORK_QUEUE.json:OG-062(MERGED)`, `WORLD_LOAD.md` +5 |
 | 0x002af7c9 | 264 | `irr::collada::CSceneNodeAnimator::CSceneNodeAnimator(irr::collada::CColladaDatabase const&, irr::collada::SLibraryAnimationClips&)` | implemented | `WORK_QUEUE.json:OG-087(MERGED)`, `WORLD_LOAD.md`, `retail_collada_animator.cpp`, `retail_collada_animator.h` |
 | 0x002b0209 | 16 | `irr::collada::CSceneNodeAnimatorSet::animateNode(irr::scene::ISceneNode*, unsigned int)` | implemented | `ACTOR_MOVEMENT.md` |
 | 0x002b0de9 | 20 | `irr::scene::CColladaSkinnedMesh::onAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `SKIN_BOUNDS.md` |
+| 0x002b0dfd | 16 | `irr::scene::CColladaSkinnedMesh::getMeshBufferCount() const` | implemented | `MESH_COLLISION.md`, `retail_mesh_collision.cpp` |
+| 0x002b0e0d | 8 | `irr::scene::CColladaSkinnedMesh::getMeshBuffer(unsigned int) const` | implemented | `MESH_COLLISION.md`, `retail_mesh_collision.cpp` |
 | 0x002b0e15 | 644 | `irr::core::CMatrix4<float>::rowMatrixProduct34(float*, float const*, float const*)` | implemented | `ACTOR_SCENE.md` |
 | 0x002b1099 | 44 | `irr::scene::CColladaSkinnedMesh::releaseProcessBuffer(irr::video::IVideoDriver*, unsigned int)` | implemented | `ACTOR_DEFORMATION.md`, `DEFORMATION.md` |
-| 0x002b1111 | 130 | `irr::scene::CColladaSkinnedMesh::setIsSkinningEnabled(bool)` | implemented | `ACTOR_DEFORMATION.md`, `DEFORMATION.md`, `VEHICLE.md`, `WORK_QUEUE.json:OG-077(MERGED)` +2 |
+| 0x002b1111 | 130 | `irr::scene::CColladaSkinnedMesh::setIsSkinningEnabled(bool)` | implemented | `ACTOR_DEFORMATION.md`, `DEFORMATION.md`, `MESH_COLLISION.md`, `VEHICLE.md` +4 |
 | 0x002b1195 | 156 | `irr::scene::CColladaSkinnedMesh::onPrepareBufferForRendering(irr::scene::IColladaMesh::E_PREPARE_BUFFER_STEP, irr::video::IVideoDriver*, uns` | implemented | `ACTOR_DEFORMATION.md`, `DEFORMATION.md` |
 | 0x002b1231 | 184 | `irr::scene::CColladaSkinnedMesh::instanciateMesh(irr::collada::IRootSceneNode*)` | implemented | `SKIN_BOUNDS.md` |
 | 0x002b12e9 | 60 | `irr::core::CMatrix4<float> irr::collada::operator*<float>(irr::core::CMatrix4<float> const&, irr::collada::SMatrix const&)` | implemented | `ACTOR_SCENE.md` |
 | 0x002b1325 | 452 | `irr::core::CMatrix4<float>::transformBox(irr::core::aabbox3d<float>&) const` | implemented | `ACTOR_BOUNDS.md`, `SKIN_BOUNDS.md` |
-| 0x002b1659 | 400 | `irr::scene::CColladaSkinnedMesh::prepareSkinBuffers(bool, irr::video::IVideoDriver*)` | implemented | `DEFORMATION.md`, `SKINNING.md` |
+| 0x002b1659 | 400 | `irr::scene::CColladaSkinnedMesh::prepareSkinBuffers(bool, irr::video::IVideoDriver*)` | implemented | `DEFORMATION.md`, `MESH_COLLISION.md`, `SKINNING.md`, `retail_mesh_collision.cpp` |
 | 0x002b17e9 | 324 | `irr::scene::CColladaSkinnedMesh::CColladaSkinnedMesh(irr::collada::CColladaDatabase const&, irr::collada::SController&, irr::res::vector<irr` | implemented | `ACTOR_SCENE.md` |
 | 0x002b1b09 | 152 | `irr::scene::CColladaSkinnedMesh::prepareSkeletonMtxPtrCache()` | implemented | `ACTOR_SCENE.md`, `SKIN_BOUNDS.md` |
 | 0x002b1ba1 | 24 | `irr::scene::CColladaSkinnedMesh::attach(irr::scene::ISceneNode*)` | implemented | `ACTOR_SCENE.md`, `SKIN_BOUNDS.md` |
@@ -2296,7 +2385,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002b1c6d | 1516 | `irr::scene::CColladaSkinnedMesh::skin(unsigned int)` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_RENDERING.md`, `DEFORMATION.md`, `SKINNING.md` +9 |
 | 0x002b2259 | 352 | `irr::scene::CColladaSkinnedMesh::computeBoundingBox()` | implemented | `SKIN_BOUNDS.md`, `WORK_QUEUE.json:OG-055(MERGED)` |
 | 0x002b23b9 | 30 | `irr::scene::CColladaSkinnedMesh::getBoundingBox() const` | implemented | `ACTOR_DEFORMATION.md`, `LIVE_COLLISION.md`, `SKIN_BOUNDS.md`, `WORK_QUEUE.json:OG-055(MERGED)` +1 |
-| 0x002b255d | 8 | `irr::collada::CSkinnedMeshSceneNode::getType() const` | implemented | `ACTOR_SCENE.md`, `SCENE_HEIGHT_BINDING.md` |
+| 0x002b255d | 8 | `irr::collada::CSkinnedMeshSceneNode::getType() const` | implemented | `ACTOR_SCENE.md`, `MESH_COLLISION.md`, `SCENE_HEIGHT_BINDING.md`, `retail_vehicle.cpp` |
 | 0x002b2565 | 14 | `irr::collada::CSkinnedMeshSceneNode::getTransformedBoundingBox() const` | implemented | `LIVE_COLLISION.md`, `SKIN_BOUNDS.md`, `WORK_QUEUE.json:OG-055(MERGED)` |
 | 0x002b2575 | 20 | `irr::collada::CSkinnedMeshSceneNode::setIsSkinningEnabled(bool)` | implemented | `VEHICLE.md`, `world_host_vehicle_physics.h` |
 | 0x002b25cd | 40 | `irr::collada::CSkinnedMeshSceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md` |
@@ -2318,7 +2407,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002b2a21 | 58 | `irr::collada::CTimelineController::getClipIndex(char const*) const` | implemented | `ACTOR_ANIMATION_BINDING.md`, `SCRIPT_VM.md`, `TIMELINE.md`, `WORK_QUEUE.json:OG-039(MERGED)` |
 | 0x002b2a5d | 124 | `irr::collada::CTimelineController::CTimelineController()` | implemented | `TIMELINE.md`, `WORK_QUEUE.json:OG-082(MERGED)`, `WORLD_LOAD.md`, `retail_collada_animator.cpp` +1 |
 | 0x002b2ad9 | 208 | `irr::collada::CTimelineController::update(int)` | implemented | `TIMELINE.md`, `WORK_QUEUE.json:OG-082(MERGED)` |
-| 0x002b2e0d | 2 | `irr::scene::IColladaMesh::onAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `retail_actor_scene.cpp` |
+| 0x002b2e0d | 2 | `irr::scene::IColladaMesh::onAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `SCENE_MANAGER.md`, `retail_actor_scene.cpp`, `retail_visibility.cpp` +1 |
 | 0x002b2e11 | 4 | `irr::scene::IColladaMesh::onPrepareBufferForRendering(irr::scene::IColladaMesh::E_PREPARE_BUFFER_STEP, irr::video::IVideoDriver*, unsigned i` | implemented | `retail_actor_scene_draw.cpp`, `retail_deformation.cpp` |
 | 0x002b2e15 | 2 | `irr::scene::IColladaMesh::releaseProcessBuffer(irr::video::IVideoDriver*, unsigned int)` | implemented | `retail_deformation.cpp` |
 | 0x002b31a5 | 44 | `irr::collada::IRootSceneNode::getParticleSystem(char const*)` | implemented | `WORLD_LOAD.md`, `retail_collada_animator.cpp`, `retail_collada_animator.h` |
@@ -2327,7 +2416,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002b3441 | 74 | `irr::collada::ISceneNodeAnimator::forceUnbind(char const*)` | implemented | `ACTOR_POSE.md`, `WORLD_LOAD.md`, `retail_collada_animator.h` |
 | 0x002b348d | 22 | `irr::collada::ISceneNodeAnimator::onUnbind(irr::scene::ISceneNode*)` | implemented | `ACTOR_POSE.md` |
 | 0x002b34a5 | 38 | `irr::collada::IRootSceneNode::getLibraryEffect(char const*)` | implemented | `WORLD_LOAD.md`, `city_assets.h`, `retail_actor_material.h`, `retail_collada_animator.cpp` +1 |
-| 0x002b3615 | 1452 | `irr::collada::ISceneNodeAnimator::forceBind()` | implemented | `ACTOR_POSE.md`, `ACTOR_SCENE.md`, `PARTICLES.md`, `WORLD_LOAD.md` +4 |
+| 0x002b3615 | 1452 | `irr::collada::ISceneNodeAnimator::forceBind()` | implemented | `ACTOR_POSE.md`, `ACTOR_SCENE.md`, `PARTICLES.md`, `WORLD_LOAD.md` +5 |
 | 0x002b3bc1 | 32 | `irr::collada::ISceneNodeAnimator::onBind(irr::scene::ISceneNode*)` | implemented | `ACTOR_POSE.md`, `WORLD_LOAD.md`, `retail_collada_animator.h` |
 | 0x002b3be9 | 132 | `irr::scene::IColladaSkinnedMesh::releaseProcessBuffer(irr::video::IVideoDriver*, unsigned int)` | implemented | `DEFORMATION.md` |
 | 0x002b48b1 | 124 | `irr::scene::CBatchBuffer::commitMaterialChanges(unsigned int)` | implemented | `retail_batch_grid.cpp` |
@@ -2344,24 +2433,21 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002b67c5 | 110 | `irr::scene::detail::CBatchMeshBase::quantizeComponents(bool, bool)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.h` |
 | 0x002b6875 | 112 | `irr::scene::detail::CBatchMeshBase::SBatch::setBuffer(irr::scene::CBatchBuffer*, bool)` | partial | `retail_batch_grid.cpp` |
 | 0x002b6a11 | 164 | `irr::scene::detail::CBatchMeshBase::sort(irr::video::IVideoDriver const*, unsigned int*)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x002b6e0d | 90 | `void irr::core::heapsink<irr::scene::(anonymous namespace)::SBufferEntry>(irr::scene::(anonymous namespace)::SBufferEntry*, int, int)` | partial | `retail_batch_grid.cpp` |
 | 0x002b6e69 | 56 | `irr::scene::IBatchList::quantizeComponents(bool, bool)` | partial | `BATCH_GRID.md`, `retail_batch_grid.cpp` |
 | 0x002b73b1 | 188 | `irr::scene::IBatchSceneNode::updateIndices(unsigned int, irr::scene::CBatchBuffer*, unsigned short const*)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
 | 0x002b746d | 488 | `irr::scene::IBatchSceneNode::compile(irr::scene::ISceneNode*, unsigned int, unsigned int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
 | 0x002b7825 | 336 | `irr::scene::IBatchSceneNode::renderBatch(irr::video::IVideoDriver*, unsigned int)` | implemented | `retail_batch_grid.h` |
 | 0x002b7975 | 152 | `irr::scene::IBatchSceneNode::render(void*)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.h` |
-| 0x002b7d31 | 308 | `irr::video::CTextureManager::loadTextureFromFile(irr::io::IReadFile*, char const*, bool)` | implemented | `IMAGE_FORMATS.md`, `texture.h`, `world_host_boundary.cpp`, `world_host_boundary.h` |
+| 0x002b7d31 | 308 | `irr::video::CTextureManager::loadTextureFromFile(irr::io::IReadFile*, char const*, bool)` | implemented | `IMAGE_FORMATS.md`, `STATE_MACHINE.md`, `retail_sprite_globals.h`, `texture.h` +2 |
 | 0x002b7ee9 | 136 | `irr::video::CTextureManager::removeTexture(irr::video::ITexture*)` | implemented | `world_host_boundary.h` |
-| 0x002b7fe5 | 110 | `void irr::core::heapsink<irr::video::CTextureManager::SSurface>(irr::video::CTextureManager::SSurface*, int, int)` | partial | `retail_batch_grid.cpp` |
-| 0x002b8055 | 148 | `void irr::core::heapsort<irr::video::CTextureManager::SSurface>(irr::video::CTextureManager::SSurface*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x002b8055 | 148 | `void irr::core::heapsort<irr::video::CTextureManager::SSurface>(irr::video::CTextureManager::SSurface*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp`, `retail_scene_manager.h` |
 | 0x002b816d | 16 | `irr::video::CTextureManager::getTexture(irr::core::string<char, irr::core::irrAllocator<char> > const&)` | partial | `IMAGE_FORMATS.md`, `MISSING_ASSETS.md`, `WORLD_LOAD.md`, `city_assets.h` +2 |
-| 0x002b81a5 | 148 | `irr::video::ITexture::ITexture(char const*)` | implemented | `WORLD_LOAD.md`, `world_host_player.h` |
+| 0x002b81a5 | 148 | `irr::video::ITexture::ITexture(char const*)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_sprite_globals.h`, `world_host_player.h` |
 | 0x002b8279 | 80 | `irr::video::CTextureManager::addTexture(irr::video::ITexture*)` | implemented | `world_host_boundary.cpp`, `world_host_boundary.h` |
 | 0x002b852d | 180 | `irr::video::CTextureManager::findTexture(char const*)` | implemented | `world_host_boundary.cpp` |
 | 0x002b85e1 | 132 | `irr::video::CTextureManager::getTexture(irr::io::IReadFile*, bool)` | partial | `IMAGE_FORMATS.md`, `MISSING_ASSETS.md`, `WORLD_LOAD.md`, `city_assets.h` +2 |
 | 0x002b8665 | 296 | `irr::video::CTextureManager::getTexture(char const*)` | implemented | `IMAGE_FORMATS.md`, `MISSING_ASSETS.md`, `WORLD_LOAD.md`, `city_assets.h` +5 |
-| 0x002b8809 | 226 | `void irr::core::heapsink<irr::video::CVideoModeList::SVideoMode>(irr::video::CVideoModeList::SVideoMode*, int, int)` | partial | `retail_batch_grid.cpp` |
-| 0x002b88ed | 180 | `void irr::core::heapsort<irr::video::CVideoModeList::SVideoMode>(irr::video::CVideoModeList::SVideoMode*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x002b88ed | 180 | `void irr::core::heapsort<irr::video::CVideoModeList::SVideoMode>(irr::video::CVideoModeList::SVideoMode*, int)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h`, `retail_scene_manager.cpp`, `retail_scene_manager.h` |
 | 0x002b9511 | 94 | `irr::video::detail::getStrides(unsigned int, irr::video::S3DVertexComponentArrays&)` | implemented | `DEFORMATION.md` |
 | 0x002b9571 | 108 | `irr::video::detail::assignPointers(unsigned char*, unsigned int, unsigned int, irr::video::S3DVertexComponentArrays&)` | implemented | `DEFORMATION.md` |
 | 0x002b95dd | 176 | `irr::video::CColorConverter::convert1BitTo16Bit(unsigned char const*, short*, int, int, int, bool)` | implemented | `IMAGE_FORMATS.md` |
@@ -2394,32 +2480,47 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002c0779 | 4 | `irr::video::CNullDriver::getMaterialRendererCount() const` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.h` |
 | 0x002c077d | 26 | `irr::video::CNullDriver::getMaterialRenderer(unsigned int) const` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.h` |
 | 0x002c0905 | 200 | `irr::video::CNullDriver::createImageFromFile(irr::io::IReadFile*)` | implemented | `IMAGE_FORMATS.md` |
+| 0x002c0a85 | 744 | `irr::video::CNullDriver::clip(irr::core::rect<int>&, irr::core::rect<float>&, irr::core::rect<int> const&, irr::video::SColor*)` | implemented | `retail_sprite_globals.h` |
 | 0x002c1031 | 24 | `irr::video::CNullDriver::getMaterialRendererName(unsigned int) const` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.h` |
 | 0x002c19a5 | 724 | `irr::video::CNullDriver::CNullDriver(irr::io::IFileSystem*, irr::core::dimension2d<int> const&)` | implemented | `IMAGE_FORMATS.md`, `WORLD_LOAD.md`, `tests/world_session.cpp`, `world_session.h` |
 | 0x002c1eed | 52 | `irr::video::CNullDriver::setMaterialRendererName(int, char const*)` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.h`, `tests/retail_material_renderer.cpp` |
 | 0x002c28cd | 212 | `irr::video::CNullDriver::addMaterialRenderer(irr::video::IMaterialRenderer*, char const*)` | implemented | `CMakeLists.txt`, `MATERIAL_RENDERERS.md`, `retail_material_renderer.h`, `tests/retail_material_renderer.cpp` |
 | 0x002c446d | 78 | `irr::scene::CBatchBuffer::hasEnoughSpace(unsigned int, unsigned int) const` | implemented | `retail_batch_grid.cpp` |
-| 0x002c460d | 12 | `irr::video::CCommonGLDriver::setOrthoOrientation(irr::video::E_ORTHO_ORIENTATION)` | implemented | `WORLD_LOAD.md`, `retail_gs3d_orientation.cpp`, `retail_gs3d_orientation.h`, `world_host_boundary.h` |
+| 0x002c45f5 | 24 | `irr::video::CCommonGLDriver::getCurrentRenderTargetSize() const` | implemented | `retail_sprite_globals.h` |
+| 0x002c460d | 12 | `irr::video::CCommonGLDriver::setOrthoOrientation(irr::video::E_ORTHO_ORIENTATION)` | implemented | `WORLD_LOAD.md`, `retail_gs3d_orientation.cpp`, `retail_gs3d_orientation.h`, `retail_sprite_globals.h` +2 |
 | 0x002c4625 | 8 | `irr::video::CCommonGLDriver::setOrientation3D(irr::video::E_ORTHO_ORIENTATION)` | implemented | `WORLD_LOAD.md`, `retail_gs3d_orientation.cpp`, `retail_gs3d_orientation.h`, `world_host_boundary.h` |
+| 0x002c4641 | 204 | `irr::core::CMatrix4<float>::buildProjectionMatrixOrtho(float, float, float, float, float, float)` | implemented | `HUD.md`, `STATE_MACHINE.md`, `retail_sprite_globals.h` |
+| 0x002c470d | 186 | `irr::video::CCommonGLDriver::draw2DImage(irr::video::ITexture const*, irr::core::position2d<int> const&, irr::core::rect<int> const&, irr::c` | partial | `retail_loading_screen.cpp`, `retail_sprite_globals.h` |
+| 0x002c47c9 | 164 | `irr::video::CCommonGLDriver::draw2DRectangle(irr::video::SColor, irr::core::rect<int> const&, irr::core::rect<int> const*)` | implemented | `CMakeLists.txt`, `retail_application.cpp`, `retail_sprite_globals.h`, `retail_video_rect.cpp` +3 |
 | 0x002c4f4d | 60 | `unsigned char* irr::video::allocateProcessBuffer<irr::video::SProcessBufferBindingBase<irr::video::CCommonGLDriver::SBinding, irr::video::IB` | implemented | `DEFORMATION.md` |
 | 0x002c5021 | 184 | `irr::video::SProcessBufferBindingBase<irr::video::CCommonGLDriver::SBinding, irr::video::IBatchBinding>::getProcessBuffer(unsigned int, unsi` | implemented | `DEFORMATION.md` |
+| 0x002c51a5 | 22 | `irr::video::CCommonGLDriver::OnResize(irr::core::dimension2d<int> const&)` | implemented | `retail_sprite_globals.h` |
 | 0x002c5391 | 88 | `irr::video::CCommonGLDriver::endCompile()` | partial | `retail_batch_grid.h` |
 | 0x002c53e9 | 152 | `irr::video::CCommonGLDriver::beginCompile(irr::video::IVideoDriver::ICompileData*)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
 | 0x002c54d1 | 284 | `irr::video::CCommonGLDriver::setFog(irr::video::SColor, bool, float, float, float, bool, bool)` | implemented | `CMakeLists.txt`, `FOG.md`, `WORLD_LOAD.md`, `retail_fog.h` +6 |
 | 0x002c58f1 | 240 | `irr::video::CCommonGLDriver::drawMeshBuffer(irr::scene::IMeshBuffer const*)` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
 | 0x002c5a51 | 64 | `irr::video::CCommonGLDriver::setOption(unsigned int, bool)` | implemented | `WORLD_LOAD.md`, `tests/world_session.cpp`, `world_session.cpp`, `world_session.h` |
+| 0x002c5a91 | 122 | `irr::video::CCommonGLDriver::draw2DImage(irr::video::ITexture const*, irr::core::rect<int> const&, irr::core::rect<int> const&, irr::core::r` | implemented | `HUD.md`, `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_sprite_globals.h` +1 |
+| 0x002c5b3d | 420 | `irr::video::CCommonGLDriver::drawQuads(irr::core::rect<int> const&, irr::core::rect<float> const&, irr::video::SColor const*)` | implemented | `STATE_MACHINE.md`, `retail_sprite_globals.h`, `retail_video_rect.cpp`, `retail_video_rect.h` +2 |
 | 0x002c5d89 | 396 | `irr::video::CCommonGLDriver::getProcessBuffer(unsigned int, unsigned int, unsigned int, irr::video::E_PROCESS_BUFFER_TYPE, irr::video::S3DVe` | implemented | `DEFORMATION.md` |
 | 0x002c5fa1 | 308 | `irr::video::CCommonGLDriver::flush()` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x002c60d5 | 262 | `irr::video::CCommonGLDriver::draw2DRectangle(irr::core::rect<int> const&, irr::video::SColor, irr::video::SColor, irr::video::SColor, irr::v` | partial | `tests/retail_script_manager_draw.cpp` |
+| 0x002c61dd | 328 | `irr::video::CCommonGLDriver::draw2DImage(irr::video::ITexture const*, irr::core::position2d<int> const&, irr::core::array<irr::core::rect<in` | partial | `retail_loading_screen.cpp`, `retail_sprite_globals.h` |
 | 0x002c664c | 20 | `non-virtual thunk to irr::video::CCommonGLDriver::setBasicRenderStates(irr::video::SMaterial const&, irr::video::SMaterial const&, bool)` | partial | `FOG.md`, `retail_fog.h` |
 | 0x002c6661 | 1080 | `irr::video::CCommonGLDriver::setBasicRenderStates(irr::video::SMaterial const&, irr::video::SMaterial const&, bool)` | implemented | `FOG.md`, `MATERIAL_MODES.md`, `SKY.md`, `WORK_QUEUE.json:OG-064(MERGED)` +4 |
+| 0x002c6ac5 | 148 | `irr::video::CCommonGLDriver::set2DUseVertexAlpha(bool)` | implemented | `retail_sprite_globals.h` |
+| 0x002c6b59 | 224 | `irr::video::CCommonGLDriver::set2DTexture(irr::video::ITexture const*, bool)` | implemented | `retail_sprite_globals.h` |
 | 0x002c6df5 | 260 | `irr::video::CCommonGLDriver::setTexture(unsigned int, irr::video::ITexture const*)` | implemented | `IMAGE_FORMATS.md`, `MATERIAL_RENDERERS.md`, `MISSING_ASSETS.md`, `city_assets.h` +2 |
 | 0x002c6fd9 | 54 | `irr::video::CCommonGLDriver::disableTextures(unsigned int)` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.h` |
-| 0x002c72fd | 908 | `irr::video::CCommonGLDriver::setupArrays(unsigned int, irr::video::S3DVertexComponentArrays const*, bool, bool*)` | implemented | `WORK_QUEUE.json:OG-063(MERGED)`, `WORK_QUEUE.json:OG-064(MERGED)` |
+| 0x002c72fd | 908 | `irr::video::CCommonGLDriver::setupArrays(unsigned int, irr::video::S3DVertexComponentArrays const*, bool, bool*)` | implemented | `WORK_QUEUE.json:OG-063(MERGED)`, `WORK_QUEUE.json:OG-064(MERGED)`, `retail_sprite_globals.h` |
 | 0x002c7689 | 316 | `irr::video::CCommonGLDriver::setTransform(irr::video::E_TRANSFORMATION_STATE, irr::core::CMatrix4<float> const&)` | implemented | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x002c77c5 | 364 | `irr::video::CCommonGLDriver::draw2DRectangle(irr::core::rect<int> const&, irr::core::rect<int> const&, irr::video::SColor const*, irr::core:` | implemented | `HUD.md`, `STATE_MACHINE.md`, `retail_sprite_globals.h`, `retail_video_rect.cpp` +4 |
 | 0x002c79f9 | 232 | `irr::video::CCommonGLDriver::setRenderStates2DMode()` | implemented | `FOG.md` |
 | 0x002c7c05 | 928 | `irr::video::CCommonGLDriver::genericDriverInit(irr::core::dimension2d<int> const&, bool)` | partial | `FOG.md` |
 | 0x002c7ff1 | 324 | `irr::video::CCommonGLDriver::setCurrentMaterial(irr::video::SMaterial const&)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x002c81d5 | 1364 | `irr::video::CCommonGLDriver::applyMatricesChanges(bool)` | implemented | `retail_sprite_globals.h` |
 | 0x002c90f5 | 460 | `irr::video::CCommonGLDriver::drawVertexPrimitiveList(void const*, void const*, unsigned int, unsigned int, unsigned int, irr::video::E_VERTE` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x002c9401 | 452 | `irr::video::CCommonGLDriver::beginScene2D()` | implemented | `STATE_MACHINE.md`, `retail_sprite_globals.h`, `retail_video_rect.cpp`, `retail_video_rect.h` |
 | 0x002ca885 | 1228 | `irr::video::CCommonGLDriver::CCommonGLDriver(irr::core::dimension2d<int> const&, bool, irr::io::IFileSystem*, bool)` | partial | `FOG.md` |
 | 0x002cb1c9 | 4 | `irr::video::CCommonGLMaterialRenderer_TRANSPARENT_ALPHA_CHANNEL_REF::isTransparent() const` | implemented | `BATCH_GRID.md` |
 | 0x002cb229 | 20 | `irr::video::CCommonGLMaterialRenderer_TRANSPARENT_ADD_COLOR::onUnsetMaterial()` | implemented | `retail_material_renderer.cpp` |
@@ -2440,53 +2541,67 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002cd991 | 428 | `irr::video::CCommonGLMaterialRenderer_TRANSPARENT_VERTEX_ALPHA::onSetMaterial(irr::video::SMaterial const&, irr::video::SMaterial const&, bo` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.cpp` |
 | 0x002cdb3d | 628 | `irr::video::CCommonGLMaterialRenderer_SOLID_2_LAYER_DECAL::onSetMaterial(irr::video::SMaterial const&, irr::video::SMaterial const&, bool, i` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.cpp` |
 | 0x002cddb1 | 628 | `irr::video::CCommonGLMaterialRenderer_SOLID_2_LAYER::onSetMaterial(irr::video::SMaterial const&, irr::video::SMaterial const&, bool, irr::vi` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.cpp` |
-| 0x002ce031 | 120 | `irr::video::CCommonGLTexture::getBestColorFormat(irr::video::ECOLOR_FORMAT)` | implemented | `IMAGE_FORMATS.md`, `MATERIAL_MODES.md` |
+| 0x002ce031 | 120 | `irr::video::CCommonGLTexture::getBestColorFormat(irr::video::ECOLOR_FORMAT)` | implemented | `IMAGE_FORMATS.md`, `MATERIAL_MODES.md`, `STATE_MACHINE.md`, `retail_sprite_globals.h` |
 | 0x002ce441 | 132 | `irr::video::CCommonGLTexture::processColorFormat(irr::video::ECOLOR_FORMAT, int&, unsigned int&, unsigned int&, bool)` | implemented | `IMAGE_FORMATS.md`, `MATERIAL_MODES.md` |
 | 0x002ce4c5 | 368 | `irr::video::(anonymous namespace)::loadATCTexture(irr::io::IReadFile*, irr::core::dimension2d<int>&, int&, unsigned int&, unsigned int&, uns` | implemented | `IMAGE_FORMATS.md`, `MATERIAL_MODES.md`, `tests/texture_resolution.cpp` |
 | 0x002ce635 | 876 | `irr::video::(anonymous namespace)::loadPVRTexture(irr::io::IReadFile*, irr::core::dimension2d<int>&, int&, unsigned int&, unsigned int&, uns` | implemented | `IMAGE_FORMATS.md` |
-| 0x002cee05 | 224 | `irr::video::CCommonGLTexture::getImageData(irr::video::IImage*)` | implemented | `IMAGE_FORMATS.md` |
+| 0x002ce9dd | 164 | `irr::video::CCommonGLTexture::updateParameters() const` | implemented | `retail_sprite_globals.h` |
+| 0x002cee05 | 224 | `irr::video::CCommonGLTexture::getImageData(irr::video::IImage*)` | implemented | `IMAGE_FORMATS.md`, `retail_sprite_globals.h` |
 | 0x002cf51d | 664 | `irr::video::CCommonGLTexture::CCommonGLTexture(irr::io::IReadFile*, char const*, irr::video::CCommonGLDriver*)` | implemented | `IMAGE_FORMATS.md` |
+| 0x002cfcf5 | 276 | `irr::video::CCommonGLTexture::CCommonGLTexture(irr::video::IImage*, char const*, irr::video::CCommonGLDriver*)` | implemented | `STATE_MACHINE.md`, `retail_sprite_globals.h` |
 | 0x002d0045 | 62 | `irr::video::COpenGLESDriver::createDeviceDependentNativeTextureFromFile(irr::io::IReadFile*, char const*, bool)` | implemented | `IMAGE_FORMATS.md` |
 | 0x002d00e1 | 1612 | `irr::video::COpenGLESDriver::createMaterialRenderers()` | implemented | `MATERIAL_RENDERERS.md`, `city_assets.cpp`, `retail_batch_grid.cpp`, `retail_batch_grid.h` +3 |
 | 0x002d072d | 32 | `irr::video::CCommonGLMaterialRenderer_UNSUPPORTED::onSetMaterial(irr::video::SMaterial const&, irr::video::SMaterial const&, bool, irr::vide` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.cpp` |
+| 0x002d0885 | 712 | `irr::video::COpenGLESDriver::drawStencilShadow(bool, irr::video::SColor, irr::video::SColor, irr::video::SColor, irr::video::SColor)` | implemented | `retail_scene_manager.h` |
+| 0x002d144d | 72 | `Java_com_gameloft_android_GAND_GloftGANG_GameRenderer_nativeInit` | implemented | `SCENE_MANAGER.md` |
 | 0x002d232d | 52 | `nativeUnloadAllSounds` | implemented | `AUDIO.md`, `MISSIONS.md`, `vulkan.cpp`, `world_host_mission.h` +2 |
-| 0x002d2759 | 192 | `appInit` | partial | `retail_gs3d_orientation.h`, `tests/retail_gs3d_orientation.cpp` |
+| 0x002d269d | 84 | `appRun` | partial | `SCENE_MANAGER.md`, `retail_virtual_timer.h`, `vulkan.cpp`, `world_session.h` |
+| 0x002d2759 | 192 | `appInit` | partial | `SCENE_MANAGER.md`, `retail_application.h`, `retail_gs3d_orientation.h`, `retail_virtual_timer.h` +4 |
 | 0x002d2819 | 38 | `ekd_makestringfile255(char const*, char*)` | implemented | `MISSING_ASSETS.md`, `tests/texture_resolution.cpp`, `texture.h` |
+| 0x002d29a9 | 22 | `LODSceneNode::OnAnimate(unsigned int)` | implemented | `SCENE_MANAGER.md`, `retail_visibility.cpp`, `retail_visibility.h` |
+| 0x002d2bad | 58 | `LODSceneNode::setLODNodesRotation(irr::core::quaternion const&)` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
+| 0x002d2be9 | 58 | `LODSceneNode::setLODNodesPosition(irr::core::vector3d<float> const&)` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
 | 0x002d2c99 | 200 | `LODSceneNode::addLOD(irr::scene::ISceneNode*, float)` | implemented | `retail_visibility.cpp` |
 | 0x002d2d61 | 306 | `LODSceneNode::computeLODLevel()` | partial | `VISIBILITY.md` |
+| 0x002d2f51 | 208 | `LODSceneNode::LODSceneNode(int, irr::core::vector3d<float> const&, irr::core::quaternion const&, irr::core::vector3d<float> const&)` | implemented | `retail_visibility.cpp` |
 | 0x002d3449 | 32 | `StreamReader::readStringEx(IStreamBase*, char*, unsigned long long)` | partial | `TEXT.md`, `retail_text.cpp` |
 | 0x002d36d5 | 156 | `FileManager::_GetResIdsFromDvdFolder(char const*, int*, int)` | partial | `AUDIO.md` |
+| 0x002d3b39 | 40 | `FileManager::Init()` | partial | `retail_application.h` |
 | 0x002d3c35 | 4 | `IEvent::getEventID() const` | implemented | `AI.md`, `CONTROLS.md` |
 | 0x002d3c49 | 20 | `Application::GetMaterialRenderer()` | implemented | `MATERIAL_RENDERERS.md`, `retail_material_renderer.h`, `retail_session.h`, `retail_world_load.h` |
-| 0x002d3c95 | 6 | `Application::SetDrawAll(bool)` | implemented | `WORLD_LOAD.md`, `retail_session.h` |
-| 0x002d40ad | 32 | `GSInGameMenu* StateMachine::pushState<GSInGameMenu>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_busted_menu.h` +12 |
-| 0x002d40cd | 48 | `SoundManager::getInstance()` | implemented | `AUDIO.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_audio.cpp` +16 |
+| 0x002d3c95 | 6 | `Application::SetDrawAll(bool)` | implemented | `SCENE_MANAGER.md`, `WORLD_LOAD.md`, `retail_application.cpp`, `retail_application.h` +4 |
+| 0x002d40ad | 32 | `GSInGameMenu* StateMachine::pushState<GSInGameMenu>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h` +13 |
+| 0x002d40cd | 48 | `SoundManager::getInstance()` | implemented | `AUDIO.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_application.cpp` +21 |
 | 0x002d4391 | 56 | `Application::RegisterForDrawingOnHUD(IDrawable*)` | partial | `HUD.md` |
-| 0x002d44c5 | 84 | `StateMachine::getInstance()` | implemented | `SIDE_MISSIONS.md`, `STATE_MACHINE.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h` +15 |
-| 0x002d4551 | 28 | `ASprite::GetFrameWidth(int)` | implemented | `retail_hud.h` |
-| 0x002d456d | 32 | `GSMoviePlayer* StateMachine::switchState<GSMoviePlayer>()` | partial | `retail_world_load.h`, `tests/world_session.cpp`, `world_session.cpp`, `world_session.h` |
+| 0x002d446d | 88 | `Application::startSoundThread()` | partial | `vulkan.cpp` |
+| 0x002d44c5 | 84 | `StateMachine::getInstance()` | implemented | `SIDE_MISSIONS.md`, `STATE_MACHINE.md`, `retail_application.cpp`, `retail_application.h` +19 |
+| 0x002d4551 | 28 | `ASprite::GetFrameWidth(int)` | implemented | `retail_hud.cpp`, `retail_hud.h` |
+| 0x002d456d | 32 | `GSMoviePlayer* StateMachine::switchState<GSMoviePlayer>()` | implemented | `retail_application.h`, `retail_world_load.h`, `tests/world_session.cpp`, `vulkan.cpp` +2 |
 | 0x002d45ad | 348 | `Application::appKeyReleased(int)` | partial | `retail_gs_menus.h` |
-| 0x002d483d | 36 | `Application::GetScreenDimensions(int&, int&) const` | implemented | `MISSIONS.md`, `menu_runtime.cpp`, `menu_runtime_map.cpp`, `menu_runtime_map.h` +10 |
-| 0x002d4a01 | 106 | `Application::_Update(int)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `tests/world_session.cpp` +1 |
-| 0x002d4cd1 | 368 | `Application::Quit()` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `world_host_mission_flow.h` +2 |
-| 0x002d4fe1 | 272 | `Application::_Draw()` | partial | `ACTOR_GRAPH.md`, `STATE_MACHINE.md` |
-| 0x002d50f1 | 264 | `Application::Update()` | partial | `STATE_MACHINE.md` |
-| 0x002d51f9 | 148 | `Application::Application()` | partial | `WORLD_UPDATE.md`, `world_session.h` |
-| 0x002d528d | 84 | `Application::GetInstance()` | implemented | `AI.md`, `CAMERA.md`, `LEVEL_OBJECT.md`, `SKY.md` +32 |
+| 0x002d483d | 36 | `Application::GetScreenDimensions(int&, int&) const` | implemented | `MISSIONS.md`, `menu_runtime.cpp`, `menu_runtime_map.cpp`, `menu_runtime_map.h` +15 |
+| 0x002d4a01 | 106 | `Application::_Update(int)` | implemented | `HUD.md`, `SCENE_MANAGER.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md` +4 |
+| 0x002d4a6d | 156 | `Application::LogoDraw()` | implemented | `STATE_MACHINE.md`, `startup_logo.h`, `tests/startup_logo.cpp` |
+| 0x002d4cd1 | 368 | `Application::Quit()` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_script_manager_draw.h`, `retail_state_machine.h` +4 |
+| 0x002d4fe1 | 272 | `Application::_Draw()` | implemented | `ACTOR_GRAPH.md`, `CMakeLists.txt`, `HUD.md`, `LOCK.md` +10 |
+| 0x002d50f1 | 264 | `Application::Update()` | partial | `SCENE_MANAGER.md`, `STATE_MACHINE.md`, `retail_virtual_timer.h`, `tests/world_session.cpp` +2 |
+| 0x002d51f9 | 148 | `Application::Application()` | partial | `WORLD_UPDATE.md`, `retail_application.h`, `tests/retail_application.cpp`, `tests/retail_world_load.cpp` +1 |
+| 0x002d528d | 84 | `Application::GetInstance()` | implemented | `AI.md`, `CAMERA.md`, `LEVEL_OBJECT.md`, `LOCK.md` +35 |
 | 0x002d52e1 | 34 | `stlp_priv::_List_base<IUpdatable*, std::allocator<IUpdatable*> >::clear()` | partial | `AI.md`, `retail_ai.cpp` |
 | 0x002d5305 | 34 | `stlp_priv::_List_base<IDrawable*, std::allocator<IDrawable*> >::clear()` | partial | `AI.md`, `retail_ai.cpp` |
 | 0x002d5329 | 34 | `stlp_priv::_List_base<irr::IEventReceiver*, std::allocator<irr::IEventReceiver*> >::clear()` | partial | `AI.md`, `retail_ai.cpp` |
-| 0x002d5591 | 656 | `Application::Init(irr::IrrlichtDevice*)` | partial | `MATERIAL_RENDERERS.md`, `RANDOM48.md`, `SKY.md`, `STATE_MACHINE.md` +16 |
-| 0x002d5821 | 118 | `Application::InitWin32(irr::IrrlichtDevice*)` | partial | `retail_gs3d_orientation.cpp`, `retail_gs3d_orientation.h`, `tests/retail_gs3d_orientation.cpp` |
+| 0x002d5591 | 656 | `Application::Init(irr::IrrlichtDevice*)` | implemented | `CMakeLists.txt`, `HUD.md`, `MATERIAL_RENDERERS.md`, `RANDOM48.md` +37 |
+| 0x002d5821 | 118 | `Application::InitWin32(irr::IrrlichtDevice*)` | implemented | `CMakeLists.txt`, `RANDOM48.md`, `SCENE_MANAGER.md`, `STATE_MACHINE.md` +11 |
 | 0x002d5899 | 56 | `Application::LogoUpdate()` | partial | `vulkan.cpp` |
 | 0x002d5eb9 | 596 | `Application::OnEvent(irr::SEvent const&)` | partial | `retail_controls.h` |
-| 0x002d6195 | 6 | `StateMachine::getTimeStamp() const` | implemented | `menu_runtime.cpp`, `retail_gs_menus.cpp` |
-| 0x002d6328 | 20 | `non-virtual thunk to StateMachine::draw() const` | partial | `STATE_MACHINE.md` |
-| 0x002d633d | 44 | `StateMachine::draw() const` | implemented | `STATE_MACHINE.md` |
-| 0x002d6369 | 36 | `StateMachine::update(double)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `tests/retail_gs3dstuff_update.cpp` +3 |
+| 0x002d6195 | 6 | `StateMachine::getTimeStamp() const` | implemented | `menu_runtime.cpp`, `retail_gs_menus.cpp`, `vulkan.cpp` |
+| 0x002d6328 | 20 | `non-virtual thunk to StateMachine::draw() const` | partial | `LOCK.md`, `STATE_MACHINE.md`, `retail_loading_screen.h`, `tests/world_session.cpp` +1 |
+| 0x002d633d | 44 | `StateMachine::draw() const` | implemented | `LOCK.md`, `STATE_MACHINE.md`, `retail_loading_screen.h`, `tests/world_session.cpp` +1 |
+| 0x002d6369 | 36 | `StateMachine::update(double)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `tests/retail_gs3dstuff_update.cpp` +8 |
 | 0x002d638d | 40 | `StateMachine::isDrawable()` | implemented | `STATE_MACHINE.md` |
-| 0x002d63f9 | 80 | `StateMachine::popState()` | implemented | `STATE_MACHINE.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` +4 |
-| 0x002d65dd | 108 | `StateMachine::_pushState(StateBase*)` | implemented | `SCRIPT_VM.md`, `STATE_MACHINE.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h` +6 |
+| 0x002d63f9 | 80 | `StateMachine::popState()` | implemented | `STATE_MACHINE.md`, `retail_application.cpp`, `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h` +7 |
+| 0x002d64b8 | 20 | `non-virtual thunk to StateMachine::draw2d() const` | partial | `vulkan.cpp` |
+| 0x002d64cd | 44 | `StateMachine::draw2d() const` | partial | `vulkan.cpp` |
+| 0x002d65dd | 108 | `StateMachine::_pushState(StateBase*)` | implemented | `SCRIPT_VM.md`, `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h` +7 |
 | 0x002d6649 | 76 | `StateMachine::_switchState(StateBase*)` | implemented | `STATE_MACHINE.md`, `retail_state_machine.h`, `world_session.cpp` |
 | 0x002d6769 | 128 | `StateMachine::~StateMachine()` | implemented | `STATE_MACHINE.md` |
 | 0x002d6871 | 20 | `global constructors keyed to CCustomFileSystem::getAbsolutePath(irr::core::string<char, irr::core::irrAllocator<char> > const&) const` | partial | `SCENE_HEIGHT_BINDING.md`, `SCENE_POOL.md`, `VEHICLE.md`, `retail_scene_pool.h` |
@@ -2496,18 +2611,20 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002d6bcd | 68 | `CCustomMaterialRenderer_VERTEX_COLOR_ALPHA::onUnsetMaterial()` | implemented | `retail_material_renderer.cpp` |
 | 0x002d6ccd | 176 | `irr::scene::IBatchSceneNode::registerBatches(unsigned int, unsigned int)` | implemented | `retail_batch_grid.h` |
 | 0x002d6d95 | 2 | `CCustomSceneManager::setLowResCity(irr::scene::ISceneNode*)` | implemented | `VISIBILITY.md` |
+| 0x002d6d99 | 12 | `CCustomSceneManager::isCompiling() const` | implemented | `retail_scene_manager.h` |
 | 0x002d6e65 | 204 | `irr::scene::CBatchGridSceneNode<irr::scene::SBoundedSegment>::makeFrustumLocal(irr::scene::SViewFrustum&) const` | implemented | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
+| 0x002d7179 | 88 | `CCustomSceneManager::update(float, bool)` | implemented | `ACTOR_GRAPH.md`, `SCENE_MANAGER.md`, `STATE_MACHINE.md`, `retail_actor_graph.h` +10 |
 | 0x002d764d | 388 | `irr::scene::CBatchSceneNode<irr::scene::SBoundedSegment>::compile(irr::scene::ISceneNode*, unsigned int, unsigned int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
 | 0x002d797c | 20 | `non-virtual thunk to irr::scene::CBatchMesh<irr::scene::SBoundedSegment>::addBatch()` | partial | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
 | 0x002d7991 | 68 | `irr::scene::CBatchMesh<irr::scene::SBoundedSegment>::addBatch()` | implemented | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x002d7a44 | 20 | `non-virtual thunk to CCustomSceneManager::OnRegisterSceneNode()` | partial | `BATCH_GRID.md`, `retail_batch_grid.h`, `vulkan.cpp` |
-| 0x002d7a59 | 136 | `CCustomSceneManager::OnRegisterSceneNode()` | implemented | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `retail_actor_scene_draw.cpp`, `retail_actor_scene_draw.h` +2 |
-| 0x002d7b99 | 156 | `CCustomSceneManager::registerNodeForRendering(irr::scene::ISceneNode*, irr::video::SMaterial const*, void*, irr::scene::E_SCENE_NODE_RENDER_` | partial | `BATCH_GRID.md` |
+| 0x002d7a44 | 20 | `non-virtual thunk to CCustomSceneManager::OnRegisterSceneNode()` | partial | `BATCH_GRID.md`, `SCENE_MANAGER.md`, `retail_actor_graph.h`, `retail_batch_grid.h` +6 |
+| 0x002d7a59 | 136 | `CCustomSceneManager::OnRegisterSceneNode()` | implemented | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `SCENE_MANAGER.md`, `retail_actor_graph.h` +9 |
+| 0x002d7b99 | 156 | `CCustomSceneManager::registerNodeForRendering(irr::scene::ISceneNode*, irr::video::SMaterial const*, void*, irr::scene::E_SCENE_NODE_RENDER_` | implemented | `BATCH_GRID.md`, `SCENE_MANAGER.md`, `retail_scene_manager.cpp`, `retail_scene_manager.h` +3 |
 | 0x002d7c35 | 712 | `irr::scene::CBatchMesh<irr::scene::SBoundedSegment>::updateBoundingBox()` | implemented | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x002d7efd | 54 | `CCustomSceneManager::CleanParents(irr::scene::ISceneNode*)` | implemented | `retail_visibility.cpp` |
+| 0x002d7efd | 54 | `CCustomSceneManager::CleanParents(irr::scene::ISceneNode*)` | implemented | `SCENE_MANAGER.md`, `retail_visibility.cpp`, `world_host_boundary.h`, `world_session.cpp` |
 | 0x002d8744 | 20 | `non-virtual thunk to irr::scene::CBatchMesh<irr::scene::SBoundedSegment>::addSegment(unsigned int, unsigned short, unsigned short, unsigned ` | partial | `retail_batch_grid.cpp` |
 | 0x002d8759 | 80 | `irr::scene::CBatchMesh<irr::scene::SBoundedSegment>::addSegment(unsigned int, unsigned short, unsigned short, unsigned int, unsigned int)` | implemented | `retail_batch_grid.cpp`, `retail_batch_grid.h` |
-| 0x002d87a9 | 1108 | `CCustomSceneManager::drawAll(irr::scene::ISceneNode*)` | implemented | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `SKY.md`, `WORLD_LOAD.md` +4 |
+| 0x002d87a9 | 1108 | `CCustomSceneManager::drawAll(irr::scene::ISceneNode*)` | implemented | `ACTOR_RENDERING.md`, `BATCH_GRID.md`, `CMakeLists.txt`, `SCENE_MANAGER.md` +11 |
 | 0x002d8f11 | 436 | `irr::scene::CBatchGridSceneNode<irr::scene::SBoundedSegment>::getRange(irr::core::aabbox3d<float> const&, irr::core::position2d<unsigned int` | implemented | `BATCH_GRID.md`, `retail_batch_grid.h` |
 | 0x002d90c5 | 432 | `irr::scene::CBatchGridSceneNode<irr::scene::SBoundedSegment>::build()` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
 | 0x002d9301 | 160 | `irr::scene::CBatchGridSceneNode<irr::scene::SBoundedSegment>::compile(irr::scene::ISceneNode*, unsigned int, unsigned int)` | implemented | `BATCH_GRID.md`, `retail_batch_grid.cpp`, `retail_batch_grid.h` |
@@ -2518,14 +2635,15 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002d9e81 | 416 | `void irr::scene::CBatchGridSceneNode<irr::scene::SBoundedSegment>::addVisibleCell<irr::scene::SFrustumBoxIntersector>(std::vector<irr::scene` | implemented | `retail_batch_grid.h` |
 | 0x002da021 | 576 | `void irr::scene::CBatchGridSceneNode<irr::scene::SBoundedSegment>::addVisibleCells<irr::scene::SFrustumBoxIntersector>(irr::scene::SViewFrus` | implemented | `retail_batch_grid.h` |
 | 0x002da261 | 128 | `irr::scene::CBatchSceneNode<irr::scene::SBoundedSegment>::addVisibleSegment(unsigned int, unsigned int)` | implemented | `retail_batch_grid.h` |
-| 0x002da2e1 | 576 | `irr::scene::CBatchGridSceneNode<irr::scene::SBoundedSegment>::OnRegisterSceneNode()` | implemented | `BATCH_GRID.md`, `VISIBILITY.md`, `city_view.h`, `retail_batch_grid.h` +3 |
+| 0x002da2e1 | 576 | `irr::scene::CBatchGridSceneNode<irr::scene::SBoundedSegment>::OnRegisterSceneNode()` | implemented | `BATCH_GRID.md`, `SCENE_MANAGER.md`, `VISIBILITY.md`, `city_view.h` +4 |
 | 0x002dac99 | 2 | `StateBase::ctor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `retail_state_machine.h` |
-| 0x002daca1 | 2 | `StateBase::pause(StateMachine const*)` | implemented | `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h`, `world_host_side_mission_ui.h` |
-| 0x002daca5 | 2 | `StateBase::resume(StateMachine const*)` | implemented | `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` |
-| 0x002dacad | 2 | `StateBase::draw(StateMachine const*)` | implemented | `retail_gs_failure.h` |
-| 0x002dacb5 | 2 | `StateBase::sleep(StateMachine const*)` | implemented | `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` |
-| 0x002dacb9 | 2 | `StateBase::wakeup(StateMachine const*)` | implemented | `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` |
-| 0x002dacbd | 4 | `StateBase::isDrawable()` | implemented | `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h`, `world_host_side_mission_ui.h` |
+| 0x002daca1 | 2 | `StateBase::pause(StateMachine const*)` | implemented | `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` +1 |
+| 0x002daca5 | 2 | `StateBase::resume(StateMachine const*)` | implemented | `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` |
+| 0x002dacad | 2 | `StateBase::draw(StateMachine const*)` | implemented | `retail_gs_blocking_tutorial.h`, `retail_gs_failure.h` |
+| 0x002dacb1 | 2 | `StateBase::draw2d(StateMachine const*)` | implemented | `retail_gs_blocking_tutorial.h` |
+| 0x002dacb5 | 2 | `StateBase::sleep(StateMachine const*)` | implemented | `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` |
+| 0x002dacb9 | 2 | `StateBase::wakeup(StateMachine const*)` | implemented | `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` |
+| 0x002dacbd | 4 | `StateBase::isDrawable()` | implemented | `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` +1 |
 | 0x002dacc1 | 4 | `StateBase::isKindOf(int)` | partial | `retail_state_machine.h` |
 | 0x002dacc5 | 4 | `GS3DStuff::isDrawable()` | implemented | `STATE_MACHINE.md`, `retail_state_machine.h` |
 | 0x002dacd9 | 20 | `GS3DStuff::GetBulletManager()` | implemented | `retail_weapon_manager.h` |
@@ -2540,69 +2658,75 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002db549 | 228 | `GS3DStuff::loadPerformanceProfile(char const*)` | implemented | `CMakeLists.txt`, `WORLD_LOAD.md`, `retail_performance_profile.h`, `retail_session.h` +2 |
 | 0x002db62d | 220 | `GS3DStuff::loadCityDesc(char const*, char**&)` | implemented | `WORLD_LOAD.md`, `retail_world_load.h` |
 | 0x002db709 | 24 | `GS3DStuff::loadCityGameObjects(WorldDescriptor const&, bool)` | implemented | `WORLD_LOAD.md` |
-| 0x002db721 | 32 | `GS3DStuff::forceDespawn(LevelObject*)` | implemented | `NPC.md`, `world_host_npc.cpp`, `world_host_npc.h`, `world_session.cpp` |
+| 0x002db721 | 32 | `GS3DStuff::forceDespawn(LevelObject*)` | implemented | `NPC.md`, `WORLD_LOAD.md`, `tests/world_session.cpp`, `world_host_npc.cpp` +4 |
 | 0x002db741 | 98 | `GS3DStuff::getProperty(void const*, char const*, char*)` | implemented | `ACTOR_SCENE.md`, `VISIBILITY.md`, `retail_actor_scene.h`, `retail_visibility.h` +1 |
 | 0x002db7a5 | 152 | `OctTreeAABB::BuildSpawnPointNodes(irr::core::array<OctTreeAABB::RootNode*, irr::core::irrAllocator<OctTreeAABB::RootNode*> >*)` | implemented | `VISIBILITY.md`, `retail_spawn_point.h`, `retail_visibility.cpp`, `retail_visibility.h` |
 | 0x002db83d | 78 | `CollisionBodyDef::CollisionBodyDef()` | implemented | `JUMP_SURFACE_PRODUCER.md`, `world_host_gs3d.h` |
 | 0x002db88d | 132 | `OctTreeAABB::CountRenderableNodes(irr::scene::ISceneNode*)` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
-| 0x002db999 | 16 | `GS3DStuff::draw(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `city_view.h`, `retail_state_machine.h`, `tests/world_session.cpp` +1 |
+| 0x002db999 | 16 | `GS3DStuff::draw(StateMachine const*)` | implemented | `LOCK.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `city_view.h` +6 |
 | 0x002db9a9 | 92 | `CGameFactory::getInstance()` | implemented | `LEVEL_OBJECT.md`, `MISSIONS.md`, `NPC.md`, `NPC_PATH.md` +17 |
-| 0x002dba05 | 84 | `WantedLevelManager::getInstance()` | implemented | `MINIMAP.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +20 |
+| 0x002dba05 | 84 | `WantedLevelManager::getInstance()` | implemented | `MINIMAP.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +24 |
 | 0x002dba89 | 64 | `GS3DStuff::onEvent(IEvent const*, EventManager const*)` | implemented | `STATE_MACHINE.md`, `retail_state_machine.h` |
 | 0x002dbac9 | 32 | `GS3DStuff::setSkyColor(bool)` | implemented | `WORLD_LOAD.md`, `retail_sky.h` |
-| 0x002dbae9 | 84 | `AIManager::getInstance()` | implemented | `AI.md`, `CMakeLists.txt`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +23 |
+| 0x002dbae9 | 84 | `AIManager::getInstance()` | implemented | `AI.md`, `CMakeLists.txt`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +24 |
 | 0x002dbb59 | 84 | `Map::getInstance()` | implemented | `MINIMAP.md`, `WORLD_LOAD.md`, `world_host_player.h`, `world_session.h` |
-| 0x002dbbc9 | 540 | `OctTreeAABB::BuildRootNodes(irr::scene::ISceneNode*, irr::core::array<OctTreeAABB::RootNode*, irr::core::irrAllocator<OctTreeAABB::RootNode*` | implemented | `BATCH_GRID.md`, `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` +2 |
+| 0x002dbbc9 | 540 | `OctTreeAABB::BuildRootNodes(irr::scene::ISceneNode*, irr::core::array<OctTreeAABB::RootNode*, irr::core::irrAllocator<OctTreeAABB::RootNode*` | implemented | `BATCH_GRID.md`, `SCENE_MANAGER.md`, `VISIBILITY.md`, `retail_visibility.cpp` +7 |
 | 0x002dbde5 | 276 | `GS3DStuff::setPerformanceType(char const*)` | implemented | `WORLD_LOAD.md`, `retail_performance_profile.h`, `tests/retail_performance_profile.cpp` |
 | 0x002dbef9 | 96 | `GS3DStuff::ctor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `tests/world_session.cpp` +1 |
 | 0x002dbf59 | 140 | `CGameFactory::createNode(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `BILLBOARD.md`, `JUMP_SURFACE_PRODUCER.md` +6 |
-| 0x002dc039 | 62 | `GS3DStuff::SetVisibility(irr::scene::ISceneNode*, bool)` | implemented | `VEHICLE.md`, `tests/world_host_vehicle_physics.cpp`, `world_host_vehicle_physics.cpp`, `world_host_visibility.cpp` |
+| 0x002dc039 | 62 | `GS3DStuff::SetVisibility(irr::scene::ISceneNode*, bool)` | implemented | `SCENE_MANAGER.md`, `VEHICLE.md`, `retail_vehicle.h`, `retail_visibility.cpp` +3 |
 | 0x002dc079 | 42 | `GS3DStuff::SetCulling(irr::scene::ISceneNode*, irr::scene::E_CULLING_TYPE)` | implemented | `ACTOR_RENDERING.md`, `WORLD_LOAD.md`, `retail_player_object.cpp`, `retail_player_object.h` +2 |
 | 0x002dc0a5 | 70 | `GS3DStuff::SetMaterialType(irr::scene::ISceneNode*, irr::video::E_MATERIAL_TYPE)` | implemented | `ACTOR_RENDERING.md`, `MATERIAL_RENDERERS.md`, `NPC.md`, `VEHICLE.md` +15 |
 | 0x002dc0ed | 70 | `GS3DStuff::SetMaterialFlag(irr::scene::ISceneNode*, irr::video::E_MATERIAL_FLAG, bool)` | implemented | `ACTOR_MATERIAL.md`, `BATCH_GRID.md`, `FOG.md`, `VEHICLE.md` +18 |
-| 0x002dc175 | 152 | `GS3DStuff::FindAMesh(irr::scene::ISceneNode*)` | implemented | `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `retail_actor_physics.h`, `retail_player_object.h` +6 |
-| 0x002dc20d | 124 | `GS3DStuff::AddRenderables(irr::scene::ISceneNode*, irr::core::array<irr::scene::ISceneNode*, irr::core::irrAllocator<irr::scene::ISceneNode*` | implemented | `CONTACT_LISTENER.md`, `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` +1 |
+| 0x002dc175 | 152 | `GS3DStuff::FindAMesh(irr::scene::ISceneNode*)` | implemented | `ACTOR_SCENE.md`, `JUMP_SURFACE_PRODUCER.md`, `VISIBILITY.md`, `retail_actor_physics.h` +8 |
+| 0x002dc20d | 124 | `GS3DStuff::AddRenderables(irr::scene::ISceneNode*, irr::core::array<irr::scene::ISceneNode*, irr::core::irrAllocator<irr::scene::ISceneNode*` | implemented | `CONTACT_LISTENER.md`, `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` +2 |
 | 0x002dc289 | 68 | `GS3DStuff::SetCurrentOrientation(irr::video::E_ORTHO_ORIENTATION)` | implemented | `retail_gs3d_orientation.cpp`, `retail_gs3d_orientation.h`, `tests/retail_gs3d_orientation.cpp`, `world_host_save.h` |
 | 0x002dc2cd | 96 | `GS3DStuff::CleanNode(irr::scene::ISceneNode*)` | implemented | `WORLD_LOAD.md`, `retail_player_object.cpp`, `retail_session.h`, `retail_world_load.cpp` +3 |
 | 0x002dc32d | 52 | `GS3DStuff::wakeup(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `WORLD_UPDATE.md`, `retail_state_machine.h`, `retail_world_load.h` +1 |
 | 0x002dc361 | 52 | `GS3DStuff::resume(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `retail_state_machine.h`, `retail_world_load.h` |
-| 0x002dc395 | 136 | `GS3DStuff::forceDespawn(int)` | partial | `NPC.md`, `world_host_npc.cpp`, `world_host_npc.h`, `world_session.cpp` |
+| 0x002dc395 | 136 | `GS3DStuff::forceDespawn(int)` | implemented | `NPC.md`, `WORLD_LOAD.md`, `tests/world_session.cpp`, `world_host_npc.cpp` +4 |
 | 0x002dc41d | 140 | `GS3DStuff::SetMaterialTypeCondition(irr::scene::ISceneNode*, irr::video::E_MATERIAL_TYPE, irr::video::ITexture*)` | implemented | `BATCH_GRID.md`, `MATERIAL_MODES.md`, `WORK_QUEUE.json:OG-009(MERGED)`, `retail_batch_grid.cpp` |
-| 0x002dc4a9 | 232 | `GS3DStuff::SetMaterialFiltering(irr::scene::ISceneNode*, bool, bool)` | implemented | `VEHICLE.md`, `WORLD_LOAD.md`, `retail_player_object.cpp`, `retail_player_object.h` +4 |
+| 0x002dc4a9 | 232 | `GS3DStuff::SetMaterialFiltering(irr::scene::ISceneNode*, bool, bool)` | implemented | `STATE_MACHINE.md`, `VEHICLE.md`, `WORLD_LOAD.md`, `retail_player_object.cpp` +7 |
 | 0x002dc591 | 328 | `GS3DStuff::parseSceneNodeForLOD(irr::scene::ISceneNode*, LODSceneNode*)` | implemented | `VISIBILITY.md`, `retail_visibility.cpp` |
 | 0x002dc6d9 | 60 | `GS3DStuff::GS3DStuff()` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `tests/retail_state_machine.cpp` +2 |
 | 0x002dc715 | 580 | `GS3DStuff::checkVehicleProximity(std::vector<Vehicle*, std::allocator<Vehicle*> >&)` | implemented | `CMakeLists.txt`, `SCRIPT_VM.md`, `STATE_MACHINE.md`, `retail_player.h` +6 |
 | 0x002dd035 | 20 | `global constructors keyed to GS3DStuff::s_bulletManager` | partial | `city_view.cpp`, `retail_session.h`, `world_host_weapon.h`, `world_session.cpp` |
-| 0x002dd0c1 | 636 | `GS3DStuff::checkForDespawn(LevelObject*)` | implemented | `CMakeLists.txt`, `STATE_MACHINE.md`, `VISIBILITY.md`, `WORLD_LOAD.md` +8 |
+| 0x002dd0c1 | 636 | `GS3DStuff::checkForDespawn(LevelObject*)` | implemented | `CMakeLists.txt`, `STATE_MACHINE.md`, `VISIBILITY.md`, `WORLD_LOAD.md` +9 |
 | 0x002dd33d | 620 | `OctTreeAABB::OctTreeAABBNode::getPolysIter(irr::core::aabbox3d<float> const&, irr::core::array<CollisionBodyDef*, irr::core::irrAllocator<Co` | implemented | `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` |
 | 0x002dd5a9 | 116 | `OctTreeAABB::calculatePolys(irr::core::aabbox3d<float> const&, irr::core::array<CollisionBodyDef*, irr::core::irrAllocator<CollisionBodyDef*` | implemented | `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` |
-| 0x002dd7e1 | 1944 | `GS3DStuff::updateVisibility(unsigned int)` | implemented | `BATCH_GRID.md`, `CMakeLists.txt`, `JUMP_SURFACE_PRODUCER.md`, `STATE_MACHINE.md` +17 |
+| 0x002dd7e1 | 1944 | `GS3DStuff::updateVisibility(unsigned int)` | implemented | `BATCH_GRID.md`, `CMakeLists.txt`, `JUMP_SURFACE_PRODUCER.md`, `STATE_MACHINE.md` +18 |
 | 0x002ddf79 | 1580 | `GS3DStuff::CreateStaticBodies(irr::scene::ISceneNode*, irr::scene::ISceneNode*, irr::scene::ISceneNode*, irr::scene::ISceneNode*)` | implemented | `BATCH_GRID.md`, `CMakeLists.txt`, `JUMP_SURFACE_PRODUCER.md`, `VISIBILITY.md` +12 |
-| 0x002de919 | 644 | `GS3DStuff::unload()` | implemented | `AI.md`, `CAMERA.md`, `LOCK.md`, `SPAWN_POINT.md` +11 |
-| 0x002deba1 | 356 | `GS3DStuff::checkPickableProximity(std::vector<Item*, std::allocator<Item*> >&)` | implemented | `CMakeLists.txt`, `STATE_MACHINE.md`, `tests/world_host_gs3d.cpp`, `world_host_gs3d.cpp` +2 |
+| 0x002de919 | 644 | `GS3DStuff::unload()` | implemented | `AI.md`, `CAMERA.md`, `LOCK.md`, `SPAWN_POINT.md` +13 |
+| 0x002deba1 | 356 | `GS3DStuff::checkPickableProximity(std::vector<Item*, std::allocator<Item*> >&)` | implemented | `CMakeLists.txt`, `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `tests/world_host_gs3d.cpp` +3 |
 | 0x002ded05 | 440 | `GS3DStuff::SetColor(irr::scene::ISceneNode*, irr::video::SColor, GS3DStuff::eColorType)` | implemented | `ACTOR_MATERIAL.md`, `MATERIAL_STATE.md`, `SKY.md`, `VEHICLE.md` +6 |
 | 0x002deebd | 824 | `GS3DStuff::AddXRef(irr::scene::ISceneNode*)` | implemented | `JUMP_SURFACE_PRODUCER.md`, `VISIBILITY.md`, `retail_visibility.cpp` |
-| 0x002df1f5 | 240 | `GS3DStuff::loadCityPart(WorldDescriptor const&, irr::scene::ISceneNode*&)` | implemented | `BATCH_GRID.md`, `FOG.md`, `MATERIAL_MODES.md`, `VISIBILITY.md` +6 |
+| 0x002df1f5 | 240 | `GS3DStuff::loadCityPart(WorldDescriptor const&, irr::scene::ISceneNode*&)` | implemented | `BATCH_GRID.md`, `FOG.md`, `MATERIAL_MODES.md`, `SCENE_MANAGER.md` +13 |
 | 0x002df2e5 | 28 | `GS3DStuff::loadCityVisual(WorldDescriptor const&)` | implemented | `retail_world_load.h`, `world_session.cpp`, `world_session.h` |
-| 0x002df301 | 76 | `GS3DStuff::loadCityPart(char const*)` | partial | `BATCH_GRID.md`, `FOG.md`, `MATERIAL_MODES.md`, `retail_batch_grid.h` +1 |
+| 0x002df301 | 76 | `GS3DStuff::loadCityPart(char const*)` | partial | `BATCH_GRID.md`, `FOG.md`, `MATERIAL_MODES.md`, `STATE_MACHINE.md` +5 |
 | 0x002df34d | 168 | `GS3DStuff::SetAlpha(irr::scene::ISceneNode*, unsigned char, GS3DStuff::eColorType)` | implemented | `ACTOR_MATERIAL.md`, `MATERIAL_STATE.md`, `NPC.md`, `VEHICLE.md` +6 |
-| 0x002df419 | 492 | `GS3DStuff::tearDown()` | implemented | `AI.md`, `LOCK.md`, `SPAWN_POINT.md`, `STATE_MACHINE.md` +5 |
+| 0x002df419 | 492 | `GS3DStuff::tearDown()` | implemented | `AI.md`, `LOCK.md`, `SPAWN_POINT.md`, `STATE_MACHINE.md` +6 |
 | 0x002df655 | 832 | `OctTreeAABB::OctTreeAABBNode::OctTreeAABBNode(int&, int, irr::core::array<OctTreeAABB::RootNode*, irr::core::irrAllocator<OctTreeAABB::RootN` | implemented | `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` |
 | 0x002df995 | 384 | `OctTreeAABB::OctTreeAABB(irr::scene::ISceneNode*, unsigned int)` | implemented | `VISIBILITY.md`, `retail_visibility.cpp`, `retail_visibility.h` |
-| 0x002dfb15 | 2576 | `GS3DStuff::load(int, int&)` | implemented | `BATCH_GRID.md`, `CAMERA.md`, `CMakeLists.txt`, `CONTROLS.md` +63 |
+| 0x002dfb15 | 2576 | `GS3DStuff::load(int, int&)` | implemented | `BATCH_GRID.md`, `CAMERA.md`, `CMakeLists.txt`, `CONTROLS.md` +70 |
 | 0x002e0539 | 84 | `GS3DStuff::~GS3DStuff()` | implemented | `STATE_MACHINE.md` |
 | 0x002e05a1 | 76 | `GS3DStuff::~GS3DStuff()` | implemented | `STATE_MACHINE.md`, `retail_state_machine.h` |
 | 0x002e05ed | 208 | `std::vector<Vehicle*, std::allocator<Vehicle*> >::_M_insert_overflow(Vehicle**, Vehicle* const&, std::__true_type const&, unsigned int, bool` | implemented | `retail_state_machine.h` |
 | 0x002e06bd | 208 | `std::vector<Item*, std::allocator<Item*> >::_M_insert_overflow(Item**, Item* const&, std::__true_type const&, unsigned int, bool)` | implemented | `retail_state_machine.h` |
-| 0x002e078d | 1232 | `GS3DStuff::update(StateMachine*)` | implemented | `ACTOR_MOVEMENT.md`, `ACTOR_POSITION.md`, `BATCH_GRID.md`, `CAMERA.md` +38 |
-| 0x002e0cf5 | 96 | `GSBlockingTutorial::ctor(StateMachine const*)` | partial | `SCRIPT_VM.md` |
+| 0x002e078d | 1232 | `GS3DStuff::update(StateMachine*)` | implemented | `ACTOR_MOVEMENT.md`, `ACTOR_POSITION.md`, `BATCH_GRID.md`, `CAMERA.md` +42 |
+| 0x002e0c5d | 14 | `GSBlockingTutorial::isKindOf(int)` | implemented | `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.h` |
+| 0x002e0c6d | 28 | `GSBlockingTutorial::GSBlockingTutorial()` | implemented | `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.h` |
+| 0x002e0c89 | 44 | `GSBlockingTutorial::update(StateMachine*)` | implemented | `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.h`, `tests/retail_gs_blocking_tutorial.cpp`, `world_session.h` |
+| 0x002e0cd1 | 34 | `GSBlockingTutorial::dtor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.cpp`, `retail_gs_blocking_tutorial.h`, `world_session.cpp` +1 |
+| 0x002e0cf5 | 96 | `GSBlockingTutorial::ctor(StateMachine const*)` | implemented | `SCRIPT_VM.md`, `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.cpp`, `retail_gs_blocking_tutorial.h` +1 |
+| 0x002e0edd | 44 | `GSBlockingTutorial::~GSBlockingTutorial()` | implemented | `retail_gs_blocking_tutorial.h` |
+| 0x002e0f09 | 36 | `GSBlockingTutorial::~GSBlockingTutorial()` | implemented | `retail_gs_blocking_tutorial.h` |
 | 0x002e0f2d | 14 | `GSBustedMenu::isKindOf(int)` | implemented | `retail_gs_busted_menu.h` |
 | 0x002e0f3d | 2 | `GSBustedMenu::draw(StateMachine const*)` | implemented | `retail_gs_busted_menu.h` |
 | 0x002e0f41 | 2 | `GSBustedMenu::draw2d(StateMachine const*)` | implemented | `retail_gs_busted_menu.h` |
 | 0x002e0f91 | 34 | `GSBustedMenu::dtor(StateMachine const*)` | implemented | `retail_gs_busted_menu.h`, `world_session.cpp` |
-| 0x002e0fb5 | 124 | `GSBustedMenu::ctor(StateMachine const*)` | implemented | `retail_gs_busted_menu.h`, `tests/world_session.cpp` |
-| 0x002e1031 | 28 | `GSBustedMenu::GSBustedMenu()` | implemented | `retail_gs_busted_menu.h` |
-| 0x002e11a5 | 216 | `GSBustedMenu::update(StateMachine*)` | implemented | `retail_gs_busted_menu.h`, `tests/retail_gs_failure.cpp`, `world_host_mission_flow.h` |
+| 0x002e0fb5 | 124 | `GSBustedMenu::ctor(StateMachine const*)` | implemented | `retail_gs_busted_menu.cpp`, `retail_gs_busted_menu.h`, `tests/retail_gs_menus.cpp`, `tests/world_session.cpp` |
+| 0x002e1031 | 28 | `GSBustedMenu::GSBustedMenu()` | implemented | `STATE_MACHINE.md`, `retail_gs_busted_menu.h` |
+| 0x002e11a5 | 216 | `GSBustedMenu::update(StateMachine*)` | implemented | `retail_gs_busted_menu.h`, `tests/retail_gs_failure.cpp`, `tests/retail_gs_menus.cpp`, `world_host_mission_flow.h` |
 | 0x002e127d | 44 | `GSBustedMenu::~GSBustedMenu()` | implemented | `retail_gs_busted_menu.h` |
 | 0x002e12a9 | 36 | `GSBustedMenu::~GSBustedMenu()` | implemented | `retail_gs_busted_menu.h` |
 | 0x002e12cd | 14 | `GSCarRentalMenu::isKindOf(int)` | implemented | `retail_gs_menus.h` |
@@ -2619,7 +2743,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002e1615 | 34 | `GSCarRepairMenu::dtor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.cpp`, `retail_gs_menus.h` |
 | 0x002e1639 | 140 | `GSCarRepairMenu::ctor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.cpp`, `retail_gs_menus.h` |
 | 0x002e16c5 | 36 | `GSCarRepairMenu::GSCarRepairMenu()` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.h`, `retail_state_machine.h` |
-| 0x002e1871 | 396 | `GSCarRepairMenu::update(StateMachine*)` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.cpp`, `retail_gs_menus.h` |
+| 0x002e1871 | 396 | `GSCarRepairMenu::update(StateMachine*)` | implemented | `STATE_MACHINE.md`, `retail_application.cpp`, `retail_gs_menus.cpp`, `retail_gs_menus.h` |
 | 0x002e19fd | 44 | `GSCarRepairMenu::~GSCarRepairMenu()` | implemented | `retail_gs_menus.h` |
 | 0x002e1a29 | 36 | `GSCarRepairMenu::~GSCarRepairMenu()` | implemented | `retail_gs_menus.h` |
 | 0x002e1a4d | 14 | `GSFade::isKindOf(int)` | implemented | `retail_gs_menus.h` |
@@ -2628,7 +2752,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002e1ad9 | 128 | `GSFade::update(StateMachine*)` | implemented | `retail_gs_menus.cpp`, `retail_gs_menus.h` |
 | 0x002e1b75 | 34 | `GSFade::dtor(StateMachine const*)` | implemented | `retail_gs_menus.cpp`, `retail_gs_menus.h` |
 | 0x002e1b99 | 72 | `GSFade::ctor(StateMachine const*)` | implemented | `retail_gs_menus.cpp`, `retail_gs_menus.h` |
-| 0x002e1be1 | 28 | `GSFade::GSFade()` | implemented | `retail_gs_menus.h`, `retail_state_machine.h` |
+| 0x002e1be1 | 28 | `GSFade::GSFade()` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.h`, `retail_state_machine.h` |
 | 0x002e1d85 | 44 | `GSFade::~GSFade()` | implemented | `retail_gs_menus.h` |
 | 0x002e1db1 | 36 | `GSFade::~GSFade()` | implemented | `retail_gs_menus.h` |
 | 0x002e1dd5 | 14 | `GSFailure::isKindOf(int)` | implemented | `retail_gs_failure.h` |
@@ -2636,7 +2760,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002e1f65 | 110 | `GSFailure::dtor(StateMachine const*)` | implemented | `retail_gs_failure.h`, `tests/retail_gs_failure.cpp`, `tests/world_session.cpp`, `world_session.cpp` |
 | 0x002e1fd5 | 264 | `GSFailure::ctor(StateMachine const*)` | implemented | `MISSIONS.md`, `retail_gs_failure.cpp`, `retail_gs_failure.h`, `retail_mission_production.h` +4 |
 | 0x002e20dd | 608 | `GSFailure::update(StateMachine*)` | implemented | `AUDIO.md`, `MISSIONS.md`, `SCRIPT_VM.md`, `retail_audio.h` +7 |
-| 0x002e233d | 28 | `GSFailure::GSFailure()` | implemented | `retail_gs_failure.h` |
+| 0x002e233d | 28 | `GSFailure::GSFailure()` | implemented | `STATE_MACHINE.md`, `retail_gs_failure.h` |
 | 0x002e249d | 20 | `global constructors keyed to GSFailure::s_bCutsceneDie` | partial | `SAVES.md`, `SCRIPT_VM.md`, `retail_save.h`, `world_host_script_game.h` |
 | 0x002e24b1 | 44 | `GSFailure::~GSFailure()` | implemented | `retail_gs_failure.h` |
 | 0x002e24dd | 36 | `GSFailure::~GSFailure()` | implemented | `retail_gs_failure.h` |
@@ -2644,35 +2768,35 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002e2661 | 2 | `GSInGameMenu::draw(StateMachine const*)` | implemented | `retail_gs_menus.h` |
 | 0x002e2665 | 24 | `GSInGameMenu::skipFadeIn()` | implemented | `retail_gs_menus.h` |
 | 0x002e26ad | 120 | `GSInGameMenu::draw2d(StateMachine const*)` | implemented | `retail_gs_menus.cpp`, `retail_gs_menus.h` |
-| 0x002e2725 | 352 | `GSInGameMenu::update(StateMachine*)` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.cpp`, `retail_gs_menus.h` |
+| 0x002e2725 | 352 | `GSInGameMenu::update(StateMachine*)` | implemented | `STATE_MACHINE.md`, `retail_application.cpp`, `retail_gs_menus.cpp`, `retail_gs_menus.h` |
 | 0x002e2885 | 80 | `GSInGameMenu::dtor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.cpp`, `retail_gs_menus.h` |
 | 0x002e28d5 | 108 | `GSInGameMenu::ctor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.cpp`, `retail_gs_menus.h` |
 | 0x002e2941 | 32 | `GSInGameMenu::GSInGameMenu()` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.h`, `retail_state_machine.h` |
-| 0x002e2aa5 | 20 | `global constructors keyed to GSInGameMenu::s_skipFadeIn` | partial | `retail_gs_menus.h`, `retail_state_machine.h` |
+| 0x002e2aa5 | 20 | `global constructors keyed to GSInGameMenu::s_skipFadeIn` | partial | `retail_application.h`, `retail_gs_menus.h`, `retail_state_machine.h` |
 | 0x002e2ab9 | 44 | `GSInGameMenu::~GSInGameMenu()` | implemented | `retail_gs_menus.h` |
 | 0x002e2ae5 | 36 | `GSInGameMenu::~GSInGameMenu()` | implemented | `retail_gs_menus.h` |
 | 0x002e2b09 | 14 | `GSLoading::isKindOf(int)` | implemented | `STATE_MACHINE.md`, `retail_state_machine.h` |
 | 0x002e2b19 | 20 | `GSLoading::isGameLoaded()` | implemented | `SAVES.md`, `SCRIPT_VM.md`, `menu_runtime.cpp`, `menu_runtime.h` +8 |
 | 0x002e2b2d | 20 | `GSLoading::setGameLoaded(bool)` | implemented | `WORLD_LOAD.md`, `retail_world_load.cpp`, `retail_world_load.h` |
 | 0x002e2b71 | 68 | `GSLoading::LoadingResumed()` | implemented | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `tests/retail_loading_screen.cpp` |
-| 0x002e2bb5 | 52 | `GSLoading::LoadingPaused()` | implemented | `STATE_MACHINE.md`, `retail_loading_screen.h`, `tests/retail_loading_screen.cpp` |
-| 0x002e2be9 | 32 | `GS3DStuff* StateMachine::switchState<GS3DStuff>()` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `retail_world_load.h` +4 |
+| 0x002e2bb5 | 52 | `GSLoading::LoadingPaused()` | implemented | `STATE_MACHINE.md`, `retail_application.h`, `retail_loading_screen.h`, `tests/retail_loading_screen.cpp` |
+| 0x002e2be9 | 32 | `GS3DStuff* StateMachine::switchState<GS3DStuff>()` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `retail_world_load.h` +5 |
 | 0x002e2c09 | 144 | `GSLoading::update(StateMachine*)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.h`, `retail_world_load.h` +6 |
 | 0x002e2c99 | 76 | `GSLoading::dtor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_state_machine.cpp`, `retail_state_machine.h` +3 |
-| 0x002e2ce5 | 96 | `GSLoading::ctor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_loading_screen.h`, `retail_state_machine.cpp` +7 |
-| 0x002e2d45 | 140 | `GSLoading::draw(StateMachine const*)` | implemented | `CMakeLists.txt`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_loading_screen.h` +4 |
+| 0x002e2ce5 | 96 | `GSLoading::ctor(StateMachine const*)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_application.h`, `retail_loading_screen.h` +9 |
+| 0x002e2d45 | 140 | `GSLoading::draw(StateMachine const*)` | implemented | `CMakeLists.txt`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_application.h` +9 |
 | 0x002e2dd1 | 24 | `GSLoading::GSLoading()` | implemented | `STATE_MACHINE.md`, `retail_state_machine.h`, `world_session.cpp` |
 | 0x002e2f41 | 44 | `GSLoading::~GSLoading()` | implemented | `retail_state_machine.h` |
 | 0x002e2fc9 | 44 | `GSMainMenu::dtor(StateMachine const*)` | partial | `menu_runtime.cpp` |
-| 0x002e326d | 32 | `GSSplash* StateMachine::switchState<GSSplash>()` | partial | `retail_world_load.h`, `tests/world_session.cpp`, `world_session.cpp`, `world_session.h` |
+| 0x002e326d | 32 | `GSSplash* StateMachine::switchState<GSSplash>()` | partial | `retail_world_load.h`, `tests/world_session.cpp`, `vulkan.cpp`, `world_session.cpp` +1 |
 | 0x002e33bd | 14 | `GSSideMissionMenu::isKindOf(int)` | implemented | `world_host_side_mission_ui.h` |
 | 0x002e33cd | 2 | `GSSideMissionMenu::draw(StateMachine const*)` | implemented | `world_host_side_mission_ui.h` |
 | 0x002e33d1 | 2 | `GSSideMissionMenu::draw2d(StateMachine const*)` | implemented | `world_host_side_mission_ui.h` |
 | 0x002e33f1 | 34 | `GSSideMissionMenu::dtor(StateMachine const*)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `tests/world_host_side_mission_ui.cpp`, `world_host_side_mission_ui.cpp` +2 |
 | 0x002e3415 | 156 | `GSSideMissionMenu::ctor(StateMachine const*)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `tests/retail_side_mission.cpp`, `tests/world_host_side_mission_ui.cpp` +2 |
-| 0x002e34b1 | 36 | `GSSideMissionMenu::GSSideMissionMenu()` | implemented | `world_host_side_mission_ui.cpp`, `world_host_side_mission_ui.h` |
+| 0x002e34b1 | 36 | `GSSideMissionMenu::GSSideMissionMenu()` | implemented | `STATE_MACHINE.md`, `world_host_side_mission_ui.cpp`, `world_host_side_mission_ui.h` |
 | 0x002e365d | 180 | `GSSideMissionMenu::update(StateMachine*)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `tests/world_host_side_mission_session.cpp`, `tests/world_host_side_mission_ui.cpp` +2 |
-| 0x002e3771 | 32 | `GSMainMenu* StateMachine::switchState<GSMainMenu>()` | partial | `retail_world_load.h`, `tests/world_session.cpp`, `world_session.cpp`, `world_session.h` |
+| 0x002e3771 | 32 | `GSMainMenu* StateMachine::switchState<GSMainMenu>()` | partial | `retail_world_load.h`, `tests/world_session.cpp`, `vulkan.cpp`, `world_session.cpp` +1 |
 | 0x002e3bed | 14 | `GSWeaponShopMenu::isKindOf(int)` | implemented | `retail_gs_menus.h` |
 | 0x002e3bfd | 24 | `GSWeaponShopMenu::GSWeaponShopMenu()` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.h`, `retail_state_machine.h` |
 | 0x002e3c15 | 2 | `GSWeaponShopMenu::update(StateMachine*)` | implemented | `STATE_MACHINE.md`, `retail_gs_menus.h` |
@@ -2682,48 +2806,53 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002e3e2d | 44 | `GSWeaponShopMenu::~GSWeaponShopMenu()` | implemented | `retail_gs_menus.h` |
 | 0x002e3e59 | 36 | `GSWeaponShopMenu::~GSWeaponShopMenu()` | implemented | `retail_gs_menus.h` |
 | 0x002e3e7d | 8 | `MenuManager::resetWidgetVisibility()` | partial | `MENUS.md` |
-| 0x002e3e8d | 6 | `MenuManager::setTutorialIds(int, int)` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `WORLD_LOAD.md`, `retail_wanted.h` +9 |
+| 0x002e3e8d | 6 | `MenuManager::setTutorialIds(int, int)` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `WORLD_LOAD.md`, `retail_gs_blocking_tutorial.h` +14 |
+| 0x002e3e95 | 30 | `MenuManager::getTutorialIds(int&, int&) const` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_menu.h`, `tests/world_session.cpp` |
 | 0x002e3eb5 | 4 | `MenuManager::setRepairCost(int)` | implemented | `LEVEL_OBJECT.md`, `MENUS.md`, `world_host_kinds.cpp`, `world_host_kinds.h` |
+| 0x002e3eb9 | 4 | `MenuManager::getRepairCost() const` | implemented | `retail_application.cpp` |
 | 0x002e3ebd | 8 | `MenuManager::areCheatsUnlocked() const` | partial | `menu_runtime_fx.cpp` |
 | 0x002e3ef1 | 20 | `MenuManager::getPlaylist() const` | implemented | `WORLD_LOAD.md`, `retail_session.h`, `tests/world_host_android_stubs.cpp` |
 | 0x002e3f19 | 8 | `MenuManager::consumedCursors() const` | implemented | `CAMERA.md`, `retail_controls.h`, `tests/world_host_camera.cpp`, `world_host_camera.cpp` +1 |
-| 0x002e3f21 | 12 | `MenuManager::consumeCursor()` | implemented | `retail_menu.h` |
+| 0x002e3f21 | 12 | `MenuManager::consumeCursor()` | implemented | `menu_runtime_fx.cpp`, `retail_menu.h`, `tests/menu_runtime_fx.cpp` |
 | 0x002e3f2d | 4 | `MenuManager::getCharAutoLineFeed()` | implemented | `TEXT.md`, `gameswf_ext.h`, `retail_text.h` |
 | 0x002e3f31 | 22 | `MenuManager::getTextId(MenuManager::eText) const` | implemented | `MENUS.md`, `retail_menu.cpp`, `retail_menu.h`, `world_host_script_manager.h` +2 |
 | 0x002e3f49 | 24 | `MenuManager::getText(MenuManager::eText) const` | implemented | `MENUS.md`, `retail_menu.cpp`, `retail_menu.h`, `world_host_side_mission_ui.cpp` +1 |
 | 0x002e3f61 | 22 | `MenuManager::enableAsianFont(bool)` | implemented | `world_host_save.cpp`, `world_host_save.h` |
 | 0x002e3f85 | 12 | `MenuManager::areAnimsEnabled() const` | implemented | `menu_runtime_fx.cpp`, `retail_menu.h` |
 | 0x002e3fb1 | 34 | `stlp_priv::_List_base<long, std::allocator<long> >::clear()` | partial | `AI.md`, `retail_ai.cpp` |
-| 0x002e4161 | 36 | `MenuManager::showTexts()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_gs_busted_menu.h`, `world_host_side_mission_ui.cpp` +2 |
-| 0x002e4185 | 36 | `MenuManager::hideTexts()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/world_host_side_mission_ui.cpp`, `tests/world_session.cpp` +2 |
+| 0x002e4161 | 36 | `MenuManager::showTexts()` | implemented | `STATE_MACHINE.md`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_application.cpp` +5 |
+| 0x002e4185 | 36 | `MenuManager::hideTexts()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_application.cpp`, `tests/world_host_side_mission_ui.cpp` +4 |
 | 0x002e41a9 | 36 | `MenuManager::hideDialogArrow()` | implemented | `HUD.md`, `MENUS.md`, `menu_runtime.cpp`, `menu_runtime.h` +6 |
 | 0x002e41cd | 36 | `MenuManager::showDialogArrow()` | implemented | `HUD.md`, `menu_runtime.h`, `vulkan.cpp`, `world_host_script_ui.cpp` +1 |
-| 0x002e4229 | 16 | `MenuManager::getState(char const*) const` | implemented | `WORLD_LOAD.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +12 |
-| 0x002e4239 | 34 | `MenuManager::isCurrentState(char const*) const` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
+| 0x002e4229 | 16 | `MenuManager::getState(char const*) const` | implemented | `WORLD_LOAD.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +14 |
+| 0x002e4239 | 34 | `MenuManager::isCurrentState(char const*) const` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `world_host_hud.cpp`, `world_host_hud.h` |
 | 0x002e4345 | 68 | `gameswf::array<MenuFX::State*>::resize(int)` | partial | `menu_runtime_fx.cpp` |
 | 0x002e4415 | 68 | `gameswf::array<MenuWidget*>::resize(int)` | partial | `menu_runtime_fx.cpp` |
 | 0x002e45c5 | 104 | `MenuManager::setMenuFXText(gameswf::character*, char const*, bool, bool)` | implemented | `MENUS.md`, `menu_runtime_fx.cpp`, `retail_menu.cpp`, `retail_menu.h` |
 | 0x002e462d | 48 | `MenuManager::setMenuFXText(char const*, char const*, bool, bool)` | implemented | `menu_runtime_fx.cpp` |
-| 0x002e465d | 10 | `MenuManager::getDepth() const` | implemented | `LEVEL_OBJECT.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `retail_menu.h` +11 |
+| 0x002e465d | 10 | `MenuManager::getDepth() const` | implemented | `LEVEL_OBJECT.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +16 |
 | 0x002e4669 | 42 | `MenuManager::topSetVisible(bool)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_menu.h` |
-| 0x002e4895 | 84 | `MenuManager::getInstance()` | implemented | `WORLD_LOAD.md`, `retail_gs_menus.h`, `retail_session.h`, `retail_world_load.h` +15 |
+| 0x002e4695 | 232 | `MenuManager::draw(StateMachine const*)` | implemented | `vulkan.cpp` |
+| 0x002e477d | 280 | `MenuManager::MenuManager()` | implemented | `retail_menu.h`, `tests/world_session.cpp` |
+| 0x002e4895 | 84 | `MenuManager::getInstance()` | implemented | `WORLD_LOAD.md`, `retail_application.h`, `retail_gs_menus.h`, `retail_session.h` +17 |
 | 0x002e49ad | 104 | `MenuManager::updateWidgetVisibility()` | implemented | `MENUS.md`, `menu_runtime.cpp`, `retail_menu.cpp`, `retail_menu.h` |
-| 0x002e4e7d | 872 | `MenuManager::update(StateMachine*)` | implemented | `MENUS.md`, `STATE_MACHINE.md`, `menu_runtime.cpp`, `menu_runtime.h` +3 |
-| 0x002e51fd | 1104 | `MenuManager::setText(MenuManager::eText, char const*, int*)` | implemented | `HUD.md`, `MENUS.md`, `MISSIONS.md`, `SCRIPT_VM.md` +36 |
-| 0x002e564d | 98 | `MenuManager::setText(MenuManager::eText, int, int*)` | implemented | `HUD.md`, `MENUS.md`, `MISSIONS.md`, `SCRIPT_VM.md` +36 |
-| 0x002e574d | 1792 | `MenuManager::setup(bool)` | implemented | `MENUS.md`, `SKY.md`, `menu_runtime.cpp`, `menu_runtime.h` +4 |
+| 0x002e4e7d | 872 | `MenuManager::update(StateMachine*)` | implemented | `MENUS.md`, `STATE_MACHINE.md`, `menu_runtime.cpp`, `menu_runtime.h` +4 |
+| 0x002e51fd | 1104 | `MenuManager::setText(MenuManager::eText, char const*, int*)` | implemented | `HUD.md`, `MENUS.md`, `MISSIONS.md`, `SCRIPT_VM.md` +38 |
+| 0x002e564d | 98 | `MenuManager::setText(MenuManager::eText, int, int*)` | implemented | `HUD.md`, `MENUS.md`, `MISSIONS.md`, `SCRIPT_VM.md` +38 |
+| 0x002e574d | 1792 | `MenuManager::setup(bool)` | implemented | `MENUS.md`, `SKY.md`, `menu_runtime.cpp`, `menu_runtime.h` +5 |
 | 0x002e5e4d | 460 | `MenuManager::preloadGlyphs(bool)` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.h`, `retail_menu.h`, `tests/menu_runtime_fx.cpp` +2 |
 | 0x002e62cd | 164 | `MenuManager::switchTo(char const*, bool)` | implemented | `MENUS.md`, `retail_menu.cpp`, `retail_menu.h` |
-| 0x002e6371 | 168 | `MenuManager::pop(bool)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `retail_menu.cpp`, `retail_menu.h` |
-| 0x002e6419 | 70 | `MenuManager::popTo(char const*, bool, bool)` | implemented | `MENUS.md`, `retail_menu.cpp`, `retail_menu.h`, `retail_mission.h` +2 |
-| 0x002e6461 | 92 | `MenuManager::popAll(bool)` | implemented | `MENUS.md`, `retail_menu.cpp`, `retail_menu.h`, `tests/world_host_kinds.cpp` +8 |
-| 0x002e64bd | 168 | `MenuManager::push(char const*, bool)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `retail_gs_busted_menu.h`, `retail_menu.cpp` +10 |
+| 0x002e6371 | 168 | `MenuManager::pop(bool)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +4 |
+| 0x002e6419 | 70 | `MenuManager::popTo(char const*, bool, bool)` | implemented | `MENUS.md`, `retail_menu.cpp`, `retail_menu.h`, `retail_mission.h` +4 |
+| 0x002e6461 | 92 | `MenuManager::popAll(bool)` | implemented | `MENUS.md`, `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.h`, `retail_menu.cpp` +14 |
+| 0x002e64bd | 168 | `MenuManager::push(char const*, bool)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h` +12 |
 | 0x002e6565 | 108 | `Map::getScaledSize(irr::core::dimension2d<int>&) const` | implemented | `MENUS.md`, `retail_menu.cpp`, `retail_menu.h` |
 | 0x002e65d5 | 34 | `stlp_priv::_List_base<Point2D<short>*, std::allocator<Point2D<short>*> >::clear()` | partial | `AI.md`, `retail_ai.cpp` |
 | 0x002e6661 | 84 | `TargetMarker::getInstance()` | partial | `MINIMAP.md` |
 | 0x002e6731 | 308 | `MenuManager::_positionMapOnPoint(irr::core::vector2d<float>&)` | implemented | `retail_menu.cpp`, `retail_menu.h` |
 | 0x002e6865 | 228 | `MenuManager::_scrollMap(std::list<Point2D<short>*, std::allocator<Point2D<short>*> > const&)` | implemented | `retail_menu.cpp`, `retail_menu.h` |
 | 0x002e6949 | 360 | `MenuManager::updateMarkers()` | implemented | `MENUS.md`, `menu_runtime_map.cpp`, `menu_runtime_map.h`, `retail_menu.cpp` +1 |
+| 0x002e6ab1 | 424 | `MenuManager::_drawMap() const` | implemented | `vulkan.cpp` |
 | 0x002e6c59 | 324 | `__static_initialization_and_destruction_0(int, int)` | implemented | `retail_menu.h` |
 | 0x002e6db1 | 560 | `MenuManager::_zoomMap(std::list<Point2D<short>*, std::allocator<Point2D<short>*> > const&)` | implemented | `retail_menu.cpp`, `retail_menu.h` |
 | 0x002e6fe1 | 388 | `MenuManager::updateMap()` | implemented | `MENUS.md`, `menu_runtime_map.cpp`, `menu_runtime_map.h`, `retail_menu.cpp` +2 |
@@ -2736,15 +2865,15 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002e7345 | 4 | `MenuState::IsModal() const` | implemented | `menu_runtime_fx.cpp` |
 | 0x002e7349 | 4 | `Menus::Confirm::IsModal() const` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x002e734d | 4 | `MenuState::Notify(MenuWidget const*, int)` | implemented | `menu_runtime_fx.cpp` |
-| 0x002e7351 | 4 | `MenuState::GetDepth() const` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.h`, `tests/world_host_script_ui.cpp`, `world_host_script_ui.cpp` |
+| 0x002e7351 | 4 | `MenuState::GetDepth() const` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.h`, `tests/city_collision.cpp`, `tests/world_host_script_ui.cpp` +2 |
 | 0x002e7355 | 48 | `Menus::OptionGameSettings::GetOrientation()` | implemented | `SAVES.md`, `retail_gs3d_orientation.cpp`, `retail_gs3d_orientation.h`, `tests/retail_gs3d_orientation.cpp` +3 |
-| 0x002e7385 | 6 | `Menus::Confirm::Confirmed() const` | implemented | `retail_gs_busted_menu.h`, `retail_menu.h`, `retail_side_mission.h`, `tests/retail_gs_menus.cpp` +2 |
-| 0x002e738d | 6 | `Menus::MainMenu::GameContinue() const` | implemented | `WORLD_LOAD.md`, `retail_session.h` |
+| 0x002e7385 | 6 | `Menus::Confirm::Confirmed() const` | implemented | `STATE_MACHINE.md`, `retail_gs_busted_menu.h`, `retail_menu.h`, `retail_side_mission.h` +4 |
+| 0x002e738d | 6 | `Menus::MainMenu::GameContinue() const` | implemented | `WORLD_LOAD.md`, `retail_session.h`, `vulkan.cpp` |
 | 0x002e7415 | 34 | `Menus::ConfirmPayment::GetWidget()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
 | 0x002e7439 | 34 | `Menus::Confirm::GetWidget()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
-| 0x002e7479 | 32 | `GSLoading* StateMachine::switchState<GSLoading>()` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_world_load.h`, `tests/retail_state_machine.cpp` +3 |
+| 0x002e7479 | 32 | `GSLoading* StateMachine::switchState<GSLoading>()` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_world_load.h`, `tests/retail_state_machine.cpp` +4 |
 | 0x002e74e1 | 68 | `gameswf::array<int>::resize(int)` | partial | `menu_runtime_fx.cpp` |
-| 0x002e75dd | 18 | `Menus::Dialog::SetMessage(int)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_gs_busted_menu.h`, `retail_menu.h` +5 |
+| 0x002e75dd | 18 | `Menus::Dialog::SetMessage(int)` | implemented | `STATE_MACHINE.md`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_gs_busted_menu.h` +7 |
 | 0x002e75f1 | 32 | `Menus::OptionGameSettings::SetOrientation(Menus::OptionGameSettings::stGameSetting::eOrientation)` | implemented | `retail_gs3d_orientation.cpp`, `retail_gs3d_orientation.h`, `world_host_save.cpp`, `world_host_save.h` |
 | 0x002e7611 | 12 | `Menus::OptionGameSettings::SetOrientation(int)` | implemented | `retail_gs3d_orientation.cpp`, `retail_gs3d_orientation.h`, `tests/retail_gs3d_orientation.cpp`, `tests/world_host_save.cpp` +2 |
 | 0x002e7639 | 30 | `CHudManager::isAnyMessageDisplayed()` | implemented | `tests/world_host_script_manager.cpp`, `world_host_script_manager.cpp`, `world_host_script_manager.h` |
@@ -2764,31 +2893,35 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002e83a1 | 100 | `Menus::ServiceWeaponShop::ServiceWeaponShop(char const*)` | implemented | `menu_runtime_fx.cpp` |
 | 0x002e8451 | 84 | `Menus::Map::Map()` | implemented | `MINIMAP.md`, `menu_runtime_fx.cpp`, `retail_minimap.h` |
 | 0x002e84a5 | 72 | `Menus::Achievement::Achievement()` | implemented | `menu_runtime_fx.cpp` |
-| 0x002e8529 | 38 | `Menus::ConfirmPayment::SetPrice(int)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_gs_busted_menu.h`, `retail_menu.h` +1 |
+| 0x002e8529 | 38 | `Menus::ConfirmPayment::SetPrice(int)` | implemented | `STATE_MACHINE.md`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_application.cpp` +5 |
 | 0x002e8551 | 232 | `MenuState::OnEvent(RenderFX::Event&)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
 | 0x002e8639 | 26 | `Menus::Map::OnEvent(RenderFX::Event&)` | implemented | `menu_runtime_fx.cpp`, `tests/menu_runtime_fx.cpp` |
-| 0x002e8655 | 104 | `MenuState::Hide()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
+| 0x002e8655 | 104 | `MenuState::Hide()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp`, `vulkan.cpp` |
 | 0x002e86bd | 32 | `Menus::InGameCarRental::Hide()` | implemented | `retail_gs_menus.h` |
 | 0x002e86dd | 32 | `Menus::InGameWeaponShop::Hide()` | implemented | `retail_gs_menus.h` |
-| 0x002e86fd | 248 | `MenuState::GotFocus()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
+| 0x002e86fd | 248 | `MenuState::GotFocus()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x002e87f5 | 132 | `Menus::MainMenu::GotFocus()` | partial | `menu_runtime.cpp` |
+| 0x002e9255 | 42 | `Menus::Tutorial::GotFocus()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x002e9281 | 2 | `MenuState::LostFocus()` | implemented | `menu_runtime_fx.cpp` |
+| 0x002e94e5 | 44 | `Menus::Tutorial::LostFocus()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x002e9511 | 2 | `MenuState::Update()` | implemented | `menu_runtime_fx.cpp` |
 | 0x002e9515 | 2 | `MenuState::Create()` | implemented | `menu_runtime_fx.cpp` |
-| 0x002e9519 | 16 | `MenuState::Show()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/world_host_script_ui.cpp` |
+| 0x002e9519 | 16 | `MenuState::Show()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp`, `tests/world_host_script_ui.cpp` +1 |
 | 0x002e9529 | 60 | `gameswf::array<int>::remove(int)` | implemented | `menu_runtime_fx.cpp` |
 | 0x002e96a9 | 20 | `global constructors keyed to MenuState::MenuState(char const*)` | partial | `menu_runtime_fx.cpp` |
 | 0x002ea0d9 | 116 | `Menus::BlockingTutorial::BlockingTutorial()` | implemented | `menu_runtime_fx.cpp` |
 | 0x002ea14d | 104 | `Menus::InGameCarRental::InGameCarRental()` | implemented | `menu_runtime_fx.cpp` |
 | 0x002ea1b5 | 108 | `Menus::InGameWeaponShop::InGameWeaponShop()` | implemented | `menu_runtime_fx.cpp` |
 | 0x002ea221 | 108 | `Menus::ConfirmPayment::ConfirmPayment(char const*)` | implemented | `menu_runtime_fx.cpp` |
-| 0x002ea435 | 68 | `Menus::Tutorial::Show()` | partial | `menu_runtime_fx.cpp`, `tests/menu_runtime_fx.cpp` |
-| 0x002ea479 | 544 | `Menus::MainMenu::Notify(MenuWidget const*, int)` | implemented | `WORLD_LOAD.md`, `retail_session.h` |
+| 0x002ea33d | 124 | `Menus::Tutorial::Notify(MenuWidget const*, int)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp`, `tests/world_host_menu.cpp` |
+| 0x002ea435 | 68 | `Menus::Tutorial::Show()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp`, `tests/world_host_menu.cpp` |
+| 0x002ea479 | 544 | `Menus::MainMenu::Notify(MenuWidget const*, int)` | implemented | `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_session.h`, `vulkan.cpp` |
 | 0x002eac65 | 1056 | `Menus::OptionGameSettings::Notify(MenuWidget const*, int)` | partial | `world_host_script_manager.h`, `world_host_wanted.h` |
+| 0x002eb12d | 816 | `Menus::ServiceCarRental::Update()` | partial | `vulkan.cpp` |
 | 0x002ebb31 | 364 | `Menus::Map::Update()` | implemented | `AUDIO.md`, `retail_audio.h` |
 | 0x002ebc9d | 140 | `CHudManager::setThrottleMode(CHudManager::ThrottleMode)` | implemented | `retail_hud.h`, `tests/world_host_hud.cpp`, `world_host_hud.h`, `world_host_save.cpp` +1 |
 | 0x002ebd29 | 244 | `CHudManager::setSteeringMode(CHudManager::SteeringMode)` | implemented | `retail_hud.cpp`, `retail_hud.h`, `tests/world_host_hud.cpp`, `tests/world_host_save.cpp` +3 |
-| 0x002ebe35 | 4 | `MenuWidget::IsVisible() const` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.h` |
+| 0x002ebe35 | 4 | `MenuWidget::IsVisible() const` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.h`, `vulkan.cpp` |
 | 0x002ebe39 | 4 | `MenuWidget::AutoHide() const` | implemented | `menu_runtime_fx.cpp` |
 | 0x002ebe3d | 4 | `MenuWidget::IsEnabled() const` | implemented | `menu_runtime_fx.h` |
 | 0x002ebe41 | 2 | `MenuWidget::OnEvent(RenderFX::Event&)` | implemented | `menu_runtime_fx.cpp` |
@@ -2796,8 +2929,8 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002ebe49 | 34 | `MenuWidget::SetListener(MenuState*)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
 | 0x002ebe71 | 6 | `Widgets::Tutorial::IsCursorPressed() const` | implemented | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x002ebe7d | 4 | `Widgets::Achievement::AutoHide() const` | implemented | `menu_runtime_fx.cpp`, `tests/menu_runtime_fx.cpp` |
-| 0x002ebe81 | 4 | `Widgets::ConfirmPayment::SetPrice(int)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_gs_busted_menu.h`, `retail_menu.h` +1 |
-| 0x002ebe85 | 4 | `Widgets::Dialog::SetMessage(int)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_gs_busted_menu.h`, `retail_menu.h` +5 |
+| 0x002ebe81 | 4 | `Widgets::ConfirmPayment::SetPrice(int)` | implemented | `STATE_MACHINE.md`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_application.cpp` +5 |
+| 0x002ebe85 | 4 | `Widgets::Dialog::SetMessage(int)` | implemented | `STATE_MACHINE.md`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `retail_gs_busted_menu.h` +7 |
 | 0x002ebe9d | 100 | `Widgets::Arrows::SetPageCount(int, int, bool)` | implemented | `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x002ebf11 | 20 | `Widgets::Volumes::SetPlaylist(int)` | implemented | `retail_session.h` |
 | 0x002ec011 | 4 | `Widgets::MainMenu::GetPressedButton() const` | partial | `retail_session.h` |
@@ -2821,40 +2954,43 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002ece21 | 56 | `MenuWidget::Show()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x002eced5 | 18 | `Widgets::Controls::Show()` | implemented | `menu_runtime_fx.cpp`, `tests/menu_runtime_fx.cpp` |
 | 0x002ed015 | 16 | `Widgets::Dialog::Show()` | implemented | `menu_runtime_fx.cpp`, `tests/menu_runtime_fx.cpp` |
-| 0x002ed025 | 60 | `Widgets::Tutorial::Show()` | implemented | `menu_runtime_fx.cpp`, `tests/menu_runtime_fx.cpp` |
+| 0x002ed025 | 60 | `Widgets::Tutorial::Show()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp`, `tests/world_host_menu.cpp` |
 | 0x002ed061 | 40 | `Widgets::BlockingTutorial::Show()` | implemented | `menu_runtime_fx.cpp`, `tests/menu_runtime_fx.cpp` |
 | 0x002ed0a1 | 12 | `Widgets::BackgroundInGame::Show()` | partial | `tests/menu_runtime_fx.cpp` |
 | 0x002ed0ad | 68 | `MenuWidget::Enable()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
+| 0x002ee979 | 588 | `Widgets::Tutorial::OnEvent(RenderFX::Event&)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp`, `tests/world_host_menu.cpp` |
 | 0x002eef45 | 80 | `Widgets::Shop::Shop()` | implemented | `menu_runtime_fx.cpp` |
 | 0x002eef95 | 100 | `MenuWidget::Disable()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
 | 0x002ef401 | 20 | `global constructors keyed to MenuWidget::MenuWidget(char const*)` | partial | `menu_runtime_fx.cpp` |
-| 0x002f035d | 66 | `BulletTraceManager::OnRegisterSceneNode()` | implemented | `COMBAT.md`, `retail_weapon_effects.cpp`, `retail_weapon_effects.h`, `tests/retail_combat.cpp` |
-| 0x002f03a1 | 608 | `irr::core::quaternion::rotationFromTo(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&)` | implemented | `ACTOR_HEADING.md`, `ACTOR_SHADOW.md`, `PLAYER.md`, `WORK_QUEUE.json:OG-065(MERGED)` +4 |
-| 0x002f064d | 496 | `BulletTraceManager::OnAnimate(unsigned int)` | implemented | `COMBAT.md`, `WORLD_LOAD.md`, `retail_timeline.h`, `retail_weapon_effects.h` +1 |
+| 0x002ef6f5 | 464 | `Widgets::Tutorial::UpdateLocalization()` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` +1 |
+| 0x002f035d | 66 | `BulletTraceManager::OnRegisterSceneNode()` | implemented | `COMBAT.md`, `SCENE_MANAGER.md`, `retail_weapon_effects.cpp`, `retail_weapon_effects.h` +5 |
+| 0x002f03a1 | 608 | `irr::core::quaternion::rotationFromTo(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&)` | implemented | `ACTOR_HEADING.md`, `ACTOR_SHADOW.md`, `PLAYER.md`, `WORK_QUEUE.json:OG-065(MERGED)` +6 |
+| 0x002f064d | 496 | `BulletTraceManager::OnAnimate(unsigned int)` | implemented | `COMBAT.md`, `SCENE_MANAGER.md`, `WORLD_LOAD.md`, `retail_timeline.h` +4 |
 | 0x002f083d | 392 | `BulletTraceManager::PlayBulletTrace(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, bool, irr::core::vector3d<float> c` | implemented | `COMBAT.md`, `retail_weapon_effects.h`, `retail_weapon_manager.h` |
-| 0x002f09c5 | 680 | `BulletTraceManager::render(void*)` | implemented | `COMBAT.md`, `retail_weapon_effects.h`, `world_host_boundary.cpp`, `world_host_boundary.h` |
+| 0x002f09c5 | 680 | `BulletTraceManager::render(void*)` | implemented | `COMBAT.md`, `SCENE_MANAGER.md`, `retail_weapon_effects.h`, `tests/retail_scene_manager.cpp` +2 |
 | 0x002f0d1d | 620 | `BulletTraceManager::BulletTraceManager()` | implemented | `WORLD_LOAD.md`, `retail_session.h` |
 | 0x002f0f89 | 572 | `BulletTraceManager::BulletTraceManager()` | implemented | `COMBAT.md`, `WORLD_LOAD.md`, `retail_weapon_effects.h`, `tests/world_host_boundary.cpp` +2 |
 | 0x002f1431 | 8 | `LevelObject::GetSpeed() const` | implemented | `ACTOR_COLLISION.md`, `ACTOR_MOVEMENT.md`, `SPAWN_POINT.md`, `VEHICLE.md` +15 |
+| 0x002f1439 | 2 | `LevelObject::photographed()` | implemented | `world_host_player_attack.cpp` |
 | 0x002f1441 | 4 | `LevelObject::isPhotographed() const` | implemented | `tests/retail_events.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
 | 0x002f1445 | 4 | `LevelObject::setAnimation(int, int, bool, bool, bool)` | implemented | `LEVEL_OBJECT.md`, `WORLD_LOAD.md`, `retail_level_object_kinds.cpp`, `retail_level_object_kinds.h` +2 |
 | 0x002f1449 | 8 | `Character::getSpawnType()` | implemented | `CHARACTER.md`, `retail_character.h`, `tests/retail_spawn_point.cpp`, `tests/world_host_npc.cpp` +1 |
 | 0x002f1451 | 8 | `Character::setSpawnType(int)` | implemented | `CHARACTER.md`, `retail_character.h`, `tests/retail_spawn_point.cpp` |
-| 0x002f1459 | 6 | `Character::getVehicle() const` | implemented | `MENUS.md`, `SCRIPT_VM.md`, `retail_character.h`, `retail_mission.h` +9 |
+| 0x002f1459 | 6 | `Character::getVehicle() const` | implemented | `MENUS.md`, `SCRIPT_VM.md`, `retail_character.h`, `retail_mission.h` +10 |
 | 0x002f1469 | 4 | `Character::getCameraOffset() const` | implemented | `retail_player_camera.h` |
-| 0x002f146d | 6 | `Character::getMaxHealth() const` | implemented | `SCRIPT_VM.md`, `retail_character.h`, `retail_player_object.cpp`, `tests/retail_world_load.cpp` +3 |
-| 0x002f1475 | 6 | `Character::getHealth() const` | implemented | `retail_character.h`, `tests/world_host_explosion.cpp`, `tests/world_host_npc_combat_binding.cpp`, `world_host_controls.h` +6 |
-| 0x002f147d | 8 | `Character::SetTarget(LevelObject*)` | implemented | `CHARACTER.md`, `CHARACTER_TARGET.md`, `LEVEL_OBJECT.md`, `WORK_QUEUE.json:OG-096(MERGED)` +6 |
-| 0x002f1485 | 6 | `Character::getSkinMesh()` | partial | `LIVE_COLLISION.md` |
+| 0x002f146d | 6 | `Character::getMaxHealth() const` | implemented | `LOCK.md`, `SCRIPT_VM.md`, `retail_character.h`, `retail_lock.cpp` +7 |
+| 0x002f1475 | 6 | `Character::getHealth() const` | implemented | `LOCK.md`, `retail_character.h`, `retail_lock.cpp`, `retail_lock.h` +10 |
+| 0x002f147d | 8 | `Character::SetTarget(LevelObject*)` | implemented | `CHARACTER.md`, `CHARACTER_TARGET.md`, `LEVEL_OBJECT.md`, `WORK_QUEUE.json:OG-096(MERGED)` +9 |
+| 0x002f1485 | 6 | `Character::getSkinMesh()` | implemented | `CHARACTER.md`, `LIVE_COLLISION.md`, `retail_player_object.cpp`, `retail_player_object.h` +2 |
 | 0x002f148d | 32 | `Character::canAnimationBeInterrupted(int)` | implemented | `ROOT_MOTION.md` |
-| 0x002f14ad | 6 | `Character::setVehicle(Vehicle*)` | implemented | `retail_character.h`, `retail_player.h`, `retail_player_object.cpp`, `retail_player_object.h` +3 |
+| 0x002f14ad | 6 | `Character::setVehicle(Vehicle*)` | implemented | `retail_character.h`, `retail_player.h`, `retail_player_object.cpp`, `retail_player_object.h` +4 |
 | 0x002f14c1 | 48 | `Character::cleanTimelineController()` | implemented | `ACTOR_ANIMATION_HOST.md`, `WORK_QUEUE.json:OG-087(MERGED)`, `tests/retail_world_load.cpp` |
 | 0x002f14f1 | 6 | `Character::setAnimationSpeedMultiplier(int)` | implemented | `tests/world_host_script_objects.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
-| 0x002f14f9 | 104 | `Character::setAnimation(char const*, int, bool, bool, bool)` | implemented | `CHARACTER.md`, `PLAYER.md`, `ROOT_MOTION.md`, `SCRIPT_VM.md` +26 |
+| 0x002f14f9 | 104 | `Character::setAnimation(char const*, int, bool, bool, bool)` | implemented | `CHARACTER.md`, `PLAYER.md`, `ROOT_MOTION.md`, `SCRIPT_VM.md` +28 |
 | 0x002f1561 | 12 | `Character::resetAnimation()` | partial | `retail_player_object.h` |
 | 0x002f156d | 18 | `Character::isCurrentAnimation(int)` | implemented | `retail_character.cpp`, `retail_player_object.cpp`, `world_host_side_mission.h`, `world_host_side_mission_world.cpp` |
-| 0x002f1581 | 30 | `Character::isDown()` | implemented | `ACTOR_POSITION.md`, `WORK_QUEUE.json:OG-072(MERGED)`, `retail_character.cpp`, `retail_character.h` +1 |
-| 0x002f15a1 | 28 | `Character::isDying()` | implemented | `CONTACT_LISTENER.md`, `retail_character.cpp`, `retail_character.h`, `world_host_contacts.h` |
+| 0x002f1581 | 30 | `Character::isDown()` | implemented | `ACTOR_POSITION.md`, `WORK_QUEUE.json:OG-072(MERGED)`, `retail_character.cpp`, `retail_character.h` +2 |
+| 0x002f15a1 | 28 | `Character::isDying()` | implemented | `CONTACT_LISTENER.md`, `retail_character.cpp`, `retail_character.h`, `world_host_contacts.h` +2 |
 | 0x002f15bd | 116 | `Character::isAnimationLastFrame(float) const` | implemented | `ACTOR_MOVEMENT.md`, `ROOT_MOTION.md`, `WORK_QUEUE.json:OG-018(MERGED)` |
 | 0x002f1635 | 20 | `Character::nextPunch()` | implemented | `COMBAT.md`, `retail_character.cpp`, `retail_character.h` |
 | 0x002f1649 | 20 | `Character::nextKick()` | implemented | `COMBAT.md`, `retail_character.cpp`, `retail_character.h` |
@@ -2863,75 +2999,87 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002f1771 | 14 | `Character::setCameraOffset(irr::core::vector3d<float> const&)` | implemented | `CAMERA.md`, `PLAYER.md`, `retail_player_camera.h`, `retail_player_object.cpp` +1 |
 | 0x002f1781 | 136 | `Character::startTurn(float)` | implemented | `ACTOR_CONTROLLER.md`, `NPC.md`, `retail_character.h`, `tests/world_host_script_npcs.cpp` +1 |
 | 0x002f18b5 | 108 | `Character::loadBloodObjects(char const*, char const*)` | implemented | `CMakeLists.txt`, `WORLD_LOAD.md`, `retail_character.h`, `retail_session.h` +1 |
-| 0x002f1999 | 30 | `Character::isPlayer() const` | implemented | `AI.md`, `CHARACTER.md`, `COMBAT.md`, `retail_achievements.h` +16 |
+| 0x002f1921 | 120 | `Character::closeVehicleDoorFromInside(bool)` | implemented | `CHARACTER.md`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h`, `world_host_npc_combat_binding.cpp` +1 |
+| 0x002f1999 | 30 | `Character::isPlayer() const` | implemented | `AI.md`, `CHARACTER.md`, `COMBAT.md`, `retail_achievements.h` +19 |
 | 0x002f19b9 | 30 | `Character::disable()` | implemented | `CHARACTER.md`, `retail_character.h`, `world_host_script_objects.h` |
 | 0x002f19d9 | 60 | `Character::enable()` | implemented | `CHARACTER.md`, `retail_character.h`, `world_host_script_objects.h` |
-| 0x002f1a31 | 714 | `Character::getSpecificAnimation(int)` | implemented | `ACTOR_CONTROLLER.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-081(MERGED)`, `WORLD_LOAD.md` +3 |
-| 0x002f1cfd | 64 | `Character::goToIdle()` | implemented | `AI.md`, `NPC_PATH.md`, `retail_ai.cpp`, `retail_character.h` +4 |
+| 0x002f1a31 | 714 | `Character::getSpecificAnimation(int)` | implemented | `ACTOR_CONTROLLER.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-081(MERGED)`, `WORLD_LOAD.md` +4 |
+| 0x002f1cfd | 64 | `Character::goToIdle()` | implemented | `AI.md`, `NPC_PATH.md`, `retail_ai.cpp`, `retail_character.h` +7 |
 | 0x002f1d3d | 60 | `Character::Stop()` | implemented | `ACTOR_COLLISION.md`, `ACTOR_CONTROLLER.md`, `ACTOR_MOVEMENT.md`, `NPC.md` +6 |
 | 0x002f1d79 | 24 | `Character::onRocketLaunched()` | implemented | `CMakeLists.txt`, `tests/world_host_rocket.cpp`, `world_host_rocket.cpp`, `world_host_rocket.h` |
-| 0x002f1d91 | 396 | `Character::setAnimation(int, float, bool, bool, bool)` | implemented | `CHARACTER.md`, `PLAYER.md`, `ROOT_MOTION.md`, `SCRIPT_VM.md` +29 |
-| 0x002f1f1d | 22 | `Character::isDead()` | implemented | `CHARACTER.md`, `retail_character.h`, `retail_mission.cpp`, `tests/world_host_script_objects.cpp` +3 |
-| 0x002f1f35 | 16 | `Character::setNextAnimation(int, int, bool, bool, bool)` | implemented | `PLAYER.md`, `retail_character.h`, `retail_player.cpp`, `retail_player.h` +5 |
-| 0x002f1f45 | 88 | `Character::setNextAnimation(char const*, int, bool, bool, bool)` | implemented | `PLAYER.md`, `retail_player.cpp`, `retail_player.h`, `tests/retail_player.cpp` +3 |
+| 0x002f1d91 | 396 | `Character::setAnimation(int, float, bool, bool, bool)` | implemented | `CHARACTER.md`, `PLAYER.md`, `ROOT_MOTION.md`, `SCRIPT_VM.md` +31 |
+| 0x002f1f1d | 22 | `Character::isDead()` | implemented | `CHARACTER.md`, `retail_character.h`, `retail_mission.cpp`, `tests/world_host_script_objects.cpp` +4 |
+| 0x002f1f35 | 16 | `Character::setNextAnimation(int, int, bool, bool, bool)` | implemented | `PLAYER.md`, `retail_character.h`, `retail_player.cpp`, `retail_player.h` +7 |
+| 0x002f1f45 | 88 | `Character::setNextAnimation(char const*, int, bool, bool, bool)` | implemented | `PLAYER.md`, `retail_player.cpp`, `retail_player.h`, `tests/retail_player.cpp` +5 |
 | 0x002f1f9d | 224 | `Character::setReloadWeaponAnimation(int)` | implemented | `CHARACTER_RELOAD.md`, `WORK_QUEUE.json:OG-094(MERGED)` |
 | 0x002f207d | 136 | `Character::checkForWeaponReload()` | implemented | `CHARACTER.md`, `CHARACTER_RELOAD.md`, `WORK_QUEUE.json:OG-094(MERGED)`, `retail_character.h` +1 |
 | 0x002f2105 | 20 | `Character::setDestination(irr::core::vector3d<float> const&, int)` | implemented | `ACTOR_MOVEMENT.md`, `NPC.md`, `retail_character.h`, `tests/world_host_contacts.cpp` +1 |
 | 0x002f2119 | 26 | `Character::setTurnDirection(irr::core::vector3d<float>)` | implemented | `tests/world_host_script_npcs.cpp`, `world_host_script_npcs.cpp`, `world_host_script_npcs.h` |
 | 0x002f2135 | 80 | `Character::CheckDestination()` | implemented | `ACTOR_COLLISION.md`, `ACTOR_MOVEMENT.md`, `NPC.md`, `PLAYER.md` +3 |
-| 0x002f22d5 | 296 | `Character::turnToward(irr::core::vector3d<float>, float)` | implemented | `ACTOR_HEADING.md`, `ACTOR_MOVEMENT.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-043(MERGED)` +5 |
-| 0x002f23fd | 388 | `Character::bindAnimation(char const*, Character::AnimationInfo&, irr::scene::ISceneNode*)` | implemented | `ACTOR_ANIMATION_BINDING.md`, `ACTOR_ANIMATION_HOST.md`, `ACTOR_GRAPH.md`, `ACTOR_MOVEMENT.md` +23 |
+| 0x002f22d5 | 296 | `Character::turnToward(irr::core::vector3d<float>, float)` | implemented | `ACTOR_HEADING.md`, `ACTOR_MOVEMENT.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-043(MERGED)` +6 |
+| 0x002f23fd | 388 | `Character::bindAnimation(char const*, Character::AnimationInfo&, irr::scene::ISceneNode*)` | implemented | `ACTOR_ANIMATION_BINDING.md`, `ACTOR_ANIMATION_HOST.md`, `ACTOR_GRAPH.md`, `ACTOR_MOVEMENT.md` +24 |
 | 0x002f2581 | 300 | `Character::goToCombatIdle()` | implemented | `COMBAT.md`, `LOCK.md`, `WORLD_LOAD.md`, `retail_ai.h` +7 |
-| 0x002f26ad | 284 | `Character::ready(float)` | implemented | `COMBAT.md`, `PLAYER.md`, `WEAPON.md`, `retail_character.h` +8 |
+| 0x002f26ad | 284 | `Character::ready(float)` | implemented | `COMBAT.md`, `PLAYER.md`, `WEAPON.md`, `retail_character.h` +9 |
 | 0x002f27c9 | 292 | `Character::goFromCombatToIdle()` | implemented | `CMakeLists.txt`, `WEAPON.md`, `tests/world_host_controls_foot.cpp`, `tests/world_host_weapon.cpp` +4 |
 | 0x002f28ed | 288 | `Character::switchWeapon()` | implemented | `CMakeLists.txt`, `WEAPON.md`, `WORLD_LOAD.md`, `tests/world_host_weapon.cpp` +3 |
 | 0x002f2a0d | 108 | `Character::OnDespawn()` | implemented | `CHARACTER.md`, `retail_character.h`, `tests/retail_npc.cpp` |
 | 0x002f2a79 | 124 | `Character::~Character()` | implemented | `CHARACTER.md` |
 | 0x002f2af5 | 116 | `Character::~Character()` | implemented | `CHARACTER.md`, `WORK_QUEUE.json:OG-068(MERGED)`, `retail_character.cpp`, `retail_character.h` |
-| 0x002f2b69 | 76 | `Character::removeCollisions()` | implemented | `ACTOR_BODY.md`, `WORK_QUEUE.json:OG-025(MERGED)`, `retail_character.h`, `vulkan.cpp` +3 |
+| 0x002f2b69 | 76 | `Character::removeCollisions()` | implemented | `ACTOR_BODY.md`, `WORK_QUEUE.json:OG-025(MERGED)`, `retail_character.h`, `vulkan.cpp` +4 |
 | 0x002f2bb5 | 128 | `Character::OnSpawn()` | implemented | `CHARACTER.md`, `retail_character.h` |
 | 0x002f2c35 | 44 | `BloodSplashAnimCallback(irr::scene::ITimelineController*, void*)` | implemented | `tests/world_host_npc_combat.cpp`, `world_host_npc_combat.cpp`, `world_host_npc_combat.h` |
-| 0x002f2c61 | 120 | `Character::SetPosition(irr::core::vector3d<float> const&)` | implemented | `ACTOR_BODY.md`, `ACTOR_MOVEMENT.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-025(MERGED)` +9 |
+| 0x002f2c61 | 120 | `Character::SetPosition(irr::core::vector3d<float> const&)` | implemented | `ACTOR_BODY.md`, `ACTOR_MOVEMENT.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-025(MERGED)` +11 |
 | 0x002f2cd9 | 188 | `Character::showBloodPuddle(irr::core::vector3d<float>)` | implemented | `CHARACTER.md`, `FOG.md`, `NPC.md`, `tests/city_fog_producers.cpp` +4 |
 | 0x002f2d95 | 324 | `Character::die(bool)` | implemented | `CHARACTER.md`, `retail_character.h`, `retail_npc.h` |
-| 0x002f2ed9 | 264 | `Character::goToVehicle(Vehicle*, bool, bool, bool, bool)` | implemented | `retail_script_vm.h`, `world_host_script_npcs.cpp` |
+| 0x002f2ed9 | 264 | `Character::goToVehicle(Vehicle*, bool, bool, bool, bool)` | implemented | `retail_actor_controller.cpp`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h`, `retail_player_object.h` +6 |
 | 0x002f2fe1 | 88 | `Character::cleanPhysic()` | implemented | `ACTOR_BODY.md`, `WORK_QUEUE.json:OG-025(MERGED)`, `retail_character.h`, `retail_level_object.h` |
 | 0x002f3039 | 88 | `Character::clean()` | implemented | `CHARACTER.md`, `NPC.md`, `PLAYER.md`, `retail_character.h` +2 |
-| 0x002f3091 | 68 | `Character::resetCollisions()` | implemented | `ACTOR_BODY.md`, `WORK_QUEUE.json:OG-025(MERGED)`, `retail_character.h`, `tests/world_host_player.cpp` +3 |
-| 0x002f30d5 | 232 | `Character::showBloodSplash(irr::core::vector3d<float>, irr::core::vector3d<float>)` | implemented | `COMBAT.md`, `FOG.md`, `retail_character.h`, `tests/city_fog_producers.cpp` +4 |
+| 0x002f3091 | 68 | `Character::resetCollisions()` | implemented | `ACTOR_BODY.md`, `WORK_QUEUE.json:OG-025(MERGED)`, `retail_character.h`, `tests/world_host_player.cpp` +4 |
+| 0x002f30d5 | 232 | `Character::showBloodSplash(irr::core::vector3d<float>, irr::core::vector3d<float>)` | implemented | `COMBAT.md`, `FOG.md`, `retail_character.h`, `tests/city_fog_producers.cpp` +5 |
 | 0x002f31bd | 116 | `Character::hide()` | implemented | `CHARACTER.md`, `retail_character.h`, `retail_controls.cpp`, `tests/world_host_controls_ui.cpp` +4 |
-| 0x002f3231 | 256 | `Character::Character(int)` | implemented | `ACTOR_ANIMATION_BINDING.md`, `ROOT_MOTION.md`, `retail_character.h`, `retail_npc.h` +1 |
+| 0x002f3231 | 256 | `Character::Character(int)` | implemented | `ACTOR_ANIMATION_BINDING.md`, `ROOT_MOTION.md`, `retail_character.h`, `retail_npc.h` +3 |
 | 0x002f3475 | 20 | `global constructors keyed to Character::s_timelineController` | partial | `ACTOR_ANIMATION_BINDING.md`, `CHARACTER.md`, `NPC.md`, `PLAYER.md` +11 |
 | 0x002f3489 | 892 | `Character::updateAnimation(float)` | implemented | `ACTOR_CONTROLLER.md`, `ACTOR_MOVEMENT.md`, `ANIMATION_POSE.md`, `LIVE_COLLISION.md` +11 |
+| 0x002f3805 | 264 | `Character::positionAtDoor(bool)` | implemented | `CHARACTER.md`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h` |
+| 0x002f390d | 212 | `Character::getInVehicle(bool)` | implemented | `CHARACTER.md`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h`, `world_host_npc_combat_binding.cpp` +1 |
 | 0x002f39e1 | 296 | `Character::runToTarget(int)` | implemented | `COMBAT.md`, `retail_character.h` |
 | 0x002f3b09 | 204 | `Character::isFacingTarget(LevelObject*)` | implemented | `COMBAT.md`, `retail_character.h` |
 | 0x002f3bd5 | 324 | `Character::turnTowardTarget(LevelObject*, float)` | implemented | `COMBAT.md`, `retail_character.h` |
 | 0x002f3d19 | 38 | `Character::turnTowardTarget(float)` | implemented | `COMBAT.md`, `retail_character.h` |
 | 0x002f3d41 | 344 | `Character::isTargetInRange(float, float)` | implemented | `COMBAT.md`, `retail_ai.h`, `retail_character.h` |
-| 0x002f3e99 | 268 | `Character::turnToward(irr::core::vector3d<float> const&)` | implemented | `ACTOR_HEADING.md`, `ACTOR_MOVEMENT.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-043(MERGED)` +5 |
+| 0x002f3e99 | 268 | `Character::turnToward(irr::core::vector3d<float> const&)` | implemented | `ACTOR_HEADING.md`, `ACTOR_MOVEMENT.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-043(MERGED)` +6 |
 | 0x002f3fa5 | 104 | `Character::runToLocation(irr::core::vector3d<float> const&)` | implemented | `ACTOR_COLLISION.md`, `ACTOR_CONTROLLER.md`, `ACTOR_MOVEMENT.md`, `CONTACT_LISTENER.md` +4 |
 | 0x002f400d | 80 | `Character::walkToLocation(irr::core::vector3d<float> const&)` | implemented | `ACTOR_CONTROLLER.md`, `ACTOR_MOVEMENT.md`, `NPC.md`, `WORK_QUEUE.json:OG-008(MERGED)` +3 |
 | 0x002f405d | 624 | `Character::Update(int)` | implemented | `ACTOR_ANIMATION_BINDING.md`, `CHARACTER.md`, `NPC.md`, `retail_character.cpp` +1 |
 | 0x002f42cd | 372 | `Character::updatePosition(irr::core::quaternion)` | implemented | `ACTOR_POSITION.md`, `ACTOR_SHADOW.md`, `ACTOR_TARGET.md`, `CINEMATIC_SCHEDULER.md` +10 |
 | 0x002f4465 | 456 | `Character::initPhysic()` | implemented | `ACTOR_BODY.md`, `ACTOR_COLLISION.md`, `ACTOR_MOVEMENT.md`, `CHARACTER.md` +11 |
-| 0x002f4659 | 600 | `Character::show()` | implemented | `AI.md`, `retail_controls.cpp`, `tests/world_host_controls_ui.cpp`, `world_host_ai.h` +5 |
-| 0x002f48b1 | 456 | `Character::initInVehicle(Vehicle*)` | implemented | `AI.md`, `CHARACTER.md`, `retail_character.cpp`, `retail_character.h` +8 |
-| 0x002f4a79 | 640 | `Character::positionInVehicle(bool)` | implemented | `vulkan.cpp`, `world_host_gs3d.h`, `world_host_player_script.cpp` |
-| 0x002f4ead | 244 | `Character::getOutOfVehicle(bool, bool)` | implemented | `AI.md`, `tests/city_cinematic_entrance.cpp`, `tests/world_host_script_npcs.cpp`, `world_host_ai.h` +4 |
+| 0x002f4659 | 600 | `Character::show()` | implemented | `AI.md`, `CHARACTER.md`, `WORLD_LOAD.md`, `retail_character.cpp` +17 |
+| 0x002f48b1 | 456 | `Character::initInVehicle(Vehicle*)` | implemented | `AI.md`, `CHARACTER.md`, `retail_character.cpp`, `retail_character.h` +9 |
+| 0x002f4a79 | 640 | `Character::positionInVehicle(bool)` | implemented | `retail_character.cpp`, `retail_character.h`, `tests/retail_player_respawn.cpp`, `tests/world_host_npc_combat_binding.cpp` +10 |
+| 0x002f4cf9 | 288 | `Character::throwOutDriver(bool)` | implemented | `CHARACTER.md`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h`, `world_host_npc_combat_binding.cpp` +1 |
+| 0x002f4e19 | 148 | `Character::ejectFromVehicle(bool)` | implemented | `CHARACTER.md`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h` |
+| 0x002f4ead | 244 | `Character::getOutOfVehicle(bool, bool)` | implemented | `AI.md`, `CHARACTER.md`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h` +11 |
+| 0x002f4fa1 | 74 | `Character::openVehicleDoorFromInside(bool)` | implemented | `retail_character_vehicle.cpp`, `retail_character_vehicle.h`, `tests/retail_character_vehicle.cpp` |
+| 0x002f4fed | 220 | `Character::openVehicleDoor(bool)` | implemented | `CHARACTER.md`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h`, `world_host_npc_combat_binding.h` |
+| 0x002f50c9 | 98 | `Character::enterVehicle(bool, bool, bool)` | implemented | `CHARACTER.md`, `CMakeLists.txt`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h` +5 |
 | 0x002f5159 | 36 | `EvNPC::~EvNPC()` | implemented | `retail_ai.h` |
 | 0x002f517d | 1108 | `Character::switchCombatAnimation()` | implemented | `COMBAT.md`, `PLAYER.md`, `retail_character.h`, `retail_player_object.h` +4 |
-| 0x002f55d1 | 2608 | `Character::shoot(float, bool)` | implemented | `COMBAT.md`, `HUD.md`, `retail_character.h`, `retail_factions.h` +6 |
+| 0x002f55d1 | 2608 | `Character::shoot(float, bool)` | implemented | `COMBAT.md`, `HUD.md`, `retail_character.h`, `retail_factions.h` +10 |
+| 0x002f6001 | 504 | `Character::exitVehicle(bool)` | implemented | `CHARACTER.md`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h`, `world_host_npc_combat_binding.cpp` +1 |
 | 0x002f626d | 44 | `EvNPC::~EvNPC()` | implemented | `retail_ai.h` |
 | 0x002f6299 | 544 | `Character::hitByCar(int, float, LevelObject*)` | implemented | `CHARACTER.md`, `CONTACT_LISTENER.md`, `NPC.md`, `retail_character.h` +3 |
-| 0x002f661d | 1236 | `Character::switchMoveAnimation()` | implemented | `COMBAT.md`, `retail_character.h`, `tests/world_host_npc_vehicle.cpp`, `world_host_npc_combat.h` +1 |
-| 0x002f6af1 | 64 | `Character::switchAnimation()` | implemented | `COMBAT.md`, `retail_ai.h`, `retail_character.h`, `tests/retail_character.cpp` |
+| 0x002f64b9 | 356 | `Character::hijacked()` | implemented | `CHARACTER.md`, `CMakeLists.txt`, `retail_character_vehicle.cpp`, `retail_character_vehicle.h` +3 |
+| 0x002f661d | 1236 | `Character::switchMoveAnimation()` | implemented | `COMBAT.md`, `retail_character.h`, `retail_character_vehicle.h`, `tests/world_host_npc_vehicle.cpp` +4 |
+| 0x002f6af1 | 64 | `Character::switchAnimation()` | implemented | `COMBAT.md`, `retail_ai.h`, `retail_character.h`, `tests/retail_character.cpp` +1 |
 | 0x002f6b31 | 276 | `Character::shooted(int, LevelObject*)` | implemented | `CHARACTER.md`, `LOCK.md`, `retail_character.h`, `retail_lock.h` +2 |
 | 0x002f6c45 | 884 | `Character::punched(int, int, LevelObject*)` | implemented | `CHARACTER.md`, `retail_character.h`, `world_host_npc_combat.h` |
-| 0x002f6fb9 | 340 | `Character::kick()` | implemented | `COMBAT.md`, `retail_character.cpp`, `retail_character.h`, `world_host_controls_foot.cpp` |
-| 0x002f710d | 776 | `Character::punch()` | implemented | `COMBAT.md`, `retail_character.cpp`, `retail_character.h`, `world_host_controls_foot.cpp` |
+| 0x002f6fb9 | 340 | `Character::kick()` | implemented | `COMBAT.md`, `retail_character.cpp`, `retail_character.h` |
+| 0x002f710d | 776 | `Character::punch()` | implemented | `COMBAT.md`, `retail_character.cpp`, `retail_character.h` |
 | 0x002f7415 | 184 | `Character::attack()` | implemented | `COMBAT.md`, `retail_character.h`, `world_host_npc_combat.h` |
-| 0x002f74f1 | 4 | `LevelObject::getHealth() const` | implemented | `tests/world_host_npc_combat_binding.cpp`, `world_host_explosion.cpp`, `world_host_explosion.h`, `world_host_npc_combat_binding.cpp` +1 |
-| 0x002f74f5 | 4 | `LevelObject::isDead()` | implemented | `retail_level_object.h`, `world_host_npc_combat.h` |
+| 0x002f74ed | 4 | `LevelObject::getMaxHealth() const` | implemented | `LOCK.md`, `retail_lock.cpp`, `retail_lock.h` |
+| 0x002f74f1 | 4 | `LevelObject::getHealth() const` | implemented | `LOCK.md`, `retail_lock.cpp`, `retail_lock.h`, `tests/world_host_npc_combat_binding.cpp` +5 |
+| 0x002f74f5 | 4 | `LevelObject::isDead()` | implemented | `retail_level_object.h`, `world_host_npc_combat.h`, `world_host_script_objects.h` |
+| 0x002f74f9 | 4 | `LevelObject::getSkinMesh()` | implemented | `CHARACTER.md`, `world_host_npc_combat_binding.cpp` |
 | 0x002f74fd | 2 | `LevelObject::applyDamage(int, LevelObject*, bool)` | implemented | `tests/world_host_npc_combat.cpp`, `world_host_explosion.cpp`, `world_host_explosion.h`, `world_host_npc_combat.cpp` +1 |
 | 0x002f7501 | 2 | `LevelObject::setAnimationSpeedMultiplier(int)` | implemented | `retail_script_vm.h`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
 | 0x002f7505 | 4 | `LevelObject::setAnimation(char const*, int, bool, bool, bool)` | implemented | `LEVEL_OBJECT.md`, `WORLD_LOAD.md`, `retail_level_object_kinds.cpp`, `retail_level_object_kinds.h` +3 |
@@ -2939,7 +3087,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002f750d | 2 | `LevelObject::setNextAnimation(int, int, bool, bool, bool)` | implemented | `retail_script_vm.h`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
 | 0x002f7511 | 2 | `LevelObject::shooted(int, LevelObject*)` | implemented | `tests/world_host_npc_combat.cpp`, `world_host_npc_combat.cpp`, `world_host_npc_combat.h` |
 | 0x002f7539 | 46 | `Checkpoint::SetPosition(irr::core::vector3d<float> const&)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `world_host_side_mission.h`, `world_host_side_mission_world.cpp` |
-| 0x002f7569 | 152 | `Checkpoint::enable()` | implemented | `LEVEL_OBJECT.md`, `MISSIONS.md`, `SAVES.md`, `SCRIPT_VM.md` +10 |
+| 0x002f7569 | 152 | `Checkpoint::enable()` | implemented | `LEVEL_OBJECT.md`, `MISSIONS.md`, `SAVES.md`, `SCRIPT_VM.md` +11 |
 | 0x002f7601 | 60 | `Checkpoint::Load(Structs::Checkpoint const&)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `MISSIONS.md`, `SCRIPT_VM.md` +12 |
 | 0x002f763d | 56 | `Checkpoint::grabSceneNode(int, void***)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `tests/world_host_kinds.cpp`, `tests/world_host_script_game.cpp` +3 |
 | 0x002f769d | 32 | `Checkpoint::~Checkpoint()` | implemented | `retail_level_object_kinds.h` |
@@ -2948,22 +3096,22 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002f77b9 | 80 | `Checkpoint::hide()` | implemented | `LEVEL_OBJECT.md`, `MISSIONS.md`, `retail_level_object_kinds.h`, `retail_mission_lifecycle.h` |
 | 0x002f7809 | 84 | `Checkpoint::show()` | implemented | `LEVEL_OBJECT.md`, `MISSIONS.md`, `retail_level_object_kinds.h`, `retail_mission_lifecycle.h` +1 |
 | 0x002f79a1 | 20 | `global constructors keyed to Checkpoint::s_bTutoCallContact` | partial | `SAVES.md`, `SCRIPT_VM.md`, `retail_level_object_kinds.h`, `retail_save.h` |
-| 0x002f79e5 | 58 | `CustomBillboardSceneNode::setParent(irr::scene::ISceneNode*)` | implemented | `ACTOR_SCENE.md`, `LOCK.md`, `retail_actor_scene.cpp`, `retail_actor_scene.h` +2 |
-| 0x002f7a21 | 2 | `CustomBillboardSceneNode::render()` | implemented | `BILLBOARD.md`, `retail_billboard.h` |
+| 0x002f79e5 | 58 | `CustomBillboardSceneNode::setParent(irr::scene::ISceneNode*)` | implemented | `ACTOR_SCENE.md`, `LOCK.md`, `retail_actor_scene.cpp`, `retail_actor_scene.h` +3 |
+| 0x002f7a21 | 2 | `CustomBillboardSceneNode::render()` | implemented | `BILLBOARD.md`, `LOCK.md`, `retail_billboard.h`, `retail_lock.cpp` +1 |
 | 0x002f7a55 | 72 | `CustomBillboardSceneNode::setLength(unsigned int)` | implemented | `LOCK.md`, `retail_actor_scene.h`, `retail_billboard.h`, `retail_lock.cpp` +1 |
-| 0x002f7b3d | 180 | `CustomBillboardSceneNode::CustomBillboardSceneNode(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `VISIBILITY.md`, `retail_billboard.h` |
-| 0x002f7bf1 | 128 | `CustomBillboardSceneNode::CustomBillboardSceneNode(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `ACTOR_SCENE.md`, `retail_actor_scene.cpp`, `retail_billboard.h` |
+| 0x002f7b3d | 180 | `CustomBillboardSceneNode::CustomBillboardSceneNode(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `VEHICLE.md`, `VISIBILITY.md`, `retail_billboard.h` |
+| 0x002f7bf1 | 128 | `CustomBillboardSceneNode::CustomBillboardSceneNode(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `ACTOR_SCENE.md`, `VEHICLE.md`, `retail_actor_scene.cpp`, `retail_billboard.h` +3 |
 | 0x002f7c71 | 54 | `CustomBillboardSceneNode::setChildrenMaterialType(irr::scene::ISceneNode*, irr::video::E_MATERIAL_TYPE)` | implemented | `ACTOR_RENDERING.md`, `LOCK.md`, `MATERIAL_RENDERERS.md`, `retail_actor_material.cpp` +7 |
 | 0x002f7ca9 | 64 | `CustomBillboardSceneNode::setChildrenMaterialFlag(irr::scene::ISceneNode*, irr::video::E_MATERIAL_FLAG, bool)` | implemented | `retail_billboard.h`, `retail_lock.cpp`, `retail_lock.h` |
-| 0x002f7ce9 | 232 | `CustomBillboardSceneNode::setColor(irr::scene::ISceneNode*, irr::video::SColor)` | implemented | `retail_billboard.h` |
-| 0x002f7ff8 | 20 | `non-virtual thunk to CustomBillboardSceneNode::OnAnimate(unsigned int)` | partial | `BATCH_GRID.md`, `city_view.cpp`, `city_view.h`, `retail_actor_scene.cpp` +1 |
-| 0x002f800d | 704 | `CustomBillboardSceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `city_view.cpp`, `city_view.h` +4 |
-| 0x002f8479 | 8 | `CustomSkyBoxSceneNode::getType() const` | implemented | `SKY.md`, `retail_sky.h` |
+| 0x002f7ce9 | 232 | `CustomBillboardSceneNode::setColor(irr::scene::ISceneNode*, irr::video::SColor)` | implemented | `LOCK.md`, `retail_billboard.h`, `retail_lock.cpp`, `retail_lock.h` +1 |
+| 0x002f7ff8 | 20 | `non-virtual thunk to CustomBillboardSceneNode::OnAnimate(unsigned int)` | partial | `BATCH_GRID.md`, `city_view.cpp`, `city_view.h`, `retail_actor_scene.cpp` +4 |
+| 0x002f800d | 704 | `CustomBillboardSceneNode::OnAnimate(unsigned int)` | implemented | `ACTOR_SCENE.md`, `BATCH_GRID.md`, `SCENE_MANAGER.md`, `city_view.cpp` +9 |
+| 0x002f8479 | 8 | `CustomSkyBoxSceneNode::getType() const` | implemented | `SKY.md`, `retail_sky.h`, `world_host_boundary.cpp` |
 | 0x002f8491 | 4 | `CustomSkyBoxSceneNode::getMaterialCount() const` | implemented | `SKY.md`, `retail_sky.h` |
 | 0x002f8495 | 50 | `CustomSkyBoxSceneNode::OnRegisterSceneNode()` | implemented | `SKY.md`, `retail_sky.h` |
 | 0x002f84c9 | 4120 | `CustomSkyBoxSceneNode::setSkyColor(bool)` | implemented | `SKY.md`, `retail_sky.h` |
 | 0x002f9591 | 344 | `CustomSkyBoxSceneNode::render(void*)` | implemented | `SKY.md`, `retail_sky.h`, `vulkan.cpp` |
-| 0x002f96e9 | 4984 | `CustomSkyBoxSceneNode::CustomSkyBoxSceneNode(irr::video::ITexture*, irr::scene::ISceneNode*, int)` | implemented | `FOG.md`, `SKY.md`, `WORLD_LOAD.md`, `retail_session.cpp` +4 |
+| 0x002f96e9 | 4984 | `CustomSkyBoxSceneNode::CustomSkyBoxSceneNode(irr::video::ITexture*, irr::scene::ISceneNode*, int)` | implemented | `FOG.md`, `SKY.md`, `WORLD_LOAD.md`, `retail_session.cpp` +5 |
 | 0x002faab9 | 4936 | `CustomSkyBoxSceneNode::CustomSkyBoxSceneNode(irr::video::ITexture*, irr::scene::ISceneNode*, int)` | partial | `FOG.md` |
 | 0x002fbf79 | 36 | `Factions::init()` | implemented | `PLAYER.md`, `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_factions.cpp` +7 |
 | 0x002fbf9d | 24 | `Factions::setFactionAsNeutral(int)` | implemented | `retail_factions.h` |
@@ -2974,7 +3122,8 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002fc02d | 36 | `Factions::isFactionEnemy(int)` | implemented | `retail_factions.h`, `retail_npc.h`, `tests/retail_combat.cpp`, `tests/retail_player_object.cpp` +1 |
 | 0x002fc0ed | 20 | `global constructors keyed to Factions::s_factions` | partial | `WORLD_LOAD.md`, `retail_character.h`, `retail_factions.h`, `retail_mission.h` +7 |
 | 0x002fc125 | 6 | `Item::unlock()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `tests/world_host_npc_combat_binding.cpp`, `tests/world_host_script_objects.cpp` +4 |
-| 0x002fc12d | 18 | `Item::unlocked() const` | implemented | `LEVEL_OBJECT.md`, `MINIMAP.md`, `retail_level_object_kinds.h`, `retail_minimap.h` +1 |
+| 0x002fc12d | 18 | `Item::unlocked() const` | implemented | `LEVEL_OBJECT.md`, `MINIMAP.md`, `retail_level_object_kinds.h`, `retail_minimap.h` +2 |
+| 0x002fc141 | 4 | `Item::getId() const` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h` |
 | 0x002fc1e1 | 76 | `irr::core::array<Item*, irr::core::irrAllocator<Item*> >::push_back(Item* const&)` | implemented | `retail_level_object_kinds.cpp` |
 | 0x002fc25d | 30 | `CGameBillboardFactory::createScene(irr::collada::CColladaDatabase const&)` | implemented | `BILLBOARD.md`, `WORLD_LOAD.md`, `retail_billboard.h`, `retail_lock.cpp` +2 |
 | 0x002fc299 | 24 | `Item::SetPosition(irr::core::vector3d<float> const&)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `world_host_npc_combat_binding.cpp`, `world_host_script_objects.cpp` |
@@ -2984,6 +3133,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002fc3c5 | 32 | `Item::~Item()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `tests/world_host_script_objects.cpp` |
 | 0x002fc3e5 | 64 | `Item::Item(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `retail_game_object_manager.h`, `retail_level_object_kinds.h` +3 |
 | 0x002fc425 | 112 | `Item::removeAllPlacedItems()` | implemented | `retail_level_object_kinds.h`, `tests/world_host_script_objects.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
+| 0x002fc495 | 132 | `Item::isUsable()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.cpp`, `retail_level_object_kinds.h`, `tests/retail_level_object_kinds.cpp` +2 |
 | 0x002fc519 | 84 | `Item::hide()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h` |
 | 0x002fc56d | 100 | `Item::show()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `tests/world_host_kinds.cpp`, `world_host_kinds.cpp` +1 |
 | 0x002fc5d1 | 172 | `Item::place(int, irr::core::vector3d<float>)` | implemented | `retail_level_object.h`, `retail_level_object_kinds.h`, `tests/world_host_script_objects.cpp`, `tests/world_host_script_rig.h` +2 |
@@ -2991,18 +3141,23 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002fc6bd | 140 | `Item::Load(Structs::Item const&)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `WORLD_LOAD.md`, `retail_game_object_manager.h` +7 |
 | 0x002fc749 | 264 | `Item::Update(int)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `tests/retail_level_object_kinds.cpp` |
 | 0x002fc851 | 184 | `Item::drop(int, irr::core::vector3d<float>, int)` | implemented | `COMBAT.md`, `retail_level_object_kinds.h`, `tests/world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.cpp` +1 |
+| 0x002fc909 | 54 | `Item::addAmmo(int, int)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `tests/retail_level_object_kinds.cpp`, `world_host_kinds.cpp` +1 |
+| 0x002fc941 | 250 | `Item::addWeapon(int)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.cpp`, `retail_level_object_kinds.h`, `tests/retail_level_object_kinds.cpp` +2 |
+| 0x002fca3d | 352 | `Item::add()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.cpp`, `retail_level_object_kinds.h`, `tests/retail_level_object_kinds.cpp` +2 |
 | 0x002fcb9d | 64 | `Item::animate(bool, bool, bool)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.cpp`, `retail_level_object_kinds.h`, `tests/world_host_kinds.cpp` +2 |
 | 0x002fcbdd | 218 | `Item::grabSceneNode(int, void***)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h`, `tests/world_host_kinds.cpp`, `world_host_kinds.cpp` +1 |
 | 0x002fce4d | 20 | `global constructors keyed to Item::s_numHealthCrate` | partial | `retail_level_object_kinds.h` |
 | 0x002fceb1 | 36 | `CGameBillboardFactory::~CGameBillboardFactory()` | implemented | `retail_lock.cpp` |
-| 0x002fcff9 | 44 | `Item::pickup()` | implemented | `CMakeLists.txt`, `retail_level_object_kinds.h`, `tests/world_host_gs3d.cpp`, `tests/world_host_script_objects.cpp` +3 |
+| 0x002fcef9 | 256 | `Item::playPickupSound()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.cpp`, `retail_level_object_kinds.h`, `tests/retail_level_object_kinds.cpp` +2 |
+| 0x002fcff9 | 44 | `Item::pickup()` | implemented | `CMakeLists.txt`, `LEVEL_OBJECT.md`, `retail_level_object_kinds.cpp`, `retail_level_object_kinds.h` +8 |
 | 0x002fd055 | 36 | `Lock::clean()` | implemented | `LOCK.md`, `WORLD_LOAD.md`, `retail_lock.h`, `tests/retail_lock.cpp` +1 |
 | 0x002fd079 | 340 | `Lock::Lock(char const*, irr::scene::ISceneNode*, bool)` | implemented | `CMakeLists.txt`, `LOCK.md`, `MATERIAL_RENDERERS.md`, `retail_billboard.h` +3 |
-| 0x002fd1cd | 56 | `Lock::getInstance()` | implemented | `LEVEL_OBJECT.md`, `LOCK.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md` +24 |
+| 0x002fd1cd | 56 | `Lock::getInstance()` | implemented | `LEVEL_OBJECT.md`, `LOCK.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md` +26 |
 | 0x002fd205 | 140 | `Lock::setTarget(LevelObject*)` | implemented | `CAMERA.md`, `LEVEL_OBJECT.md`, `LOCK.md`, `WORLD_LOAD.md` +9 |
-| 0x002fd291 | 304 | `Lock::render()` | partial | `tests/world_session.cpp`, `world_session.h` |
-| 0x002fd42d | 20 | `global constructors keyed to Lock::s_lock` | partial | `WORLD_LOAD.md`, `retail_lock.h`, `tests/world_host_explosion.cpp`, `tests/world_host_script_objects.cpp` +5 |
+| 0x002fd291 | 304 | `Lock::render()` | implemented | `LOCK.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_lock.cpp` +5 |
+| 0x002fd42d | 20 | `global constructors keyed to Lock::s_lock` | partial | `WORLD_LOAD.md`, `retail_lock.h`, `tests/world_host_explosion.cpp`, `tests/world_host_script_objects.cpp` +7 |
 | 0x002fd441 | 8 | `NPC::getWeapon() const` | implemented | `NPC.md`, `WORLD_LOAD.md`, `retail_npc.h` |
+| 0x002fd449 | 16 | `NPC::photographed()` | implemented | `world_host_player_attack.cpp` |
 | 0x002fd46d | 12 | `NPC::isPhotographed() const` | implemented | `tests/world_host_script_objects.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
 | 0x002fd479 | 36 | `NPC::goToLocation(irr::core::vector3d<float> const&)` | implemented | `NPC_PATH.md`, `retail_npc.h` |
 | 0x002fd4bd | 58 | `NPC::attachWeaponToHand(irr::scene::ISceneNode*, irr::scene::ISceneNode*)` | implemented | `COMBAT.md`, `retail_npc.h`, `tests/world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.cpp` +1 |
@@ -3021,11 +3176,11 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002fd7c5 | 60 | `NPC::walkToLocation(irr::core::vector3d<float> const&)` | implemented | `ACTOR_COLLISION.md`, `ACTOR_MOVEMENT.md`, `CHARACTER.md`, `NPC.md` +4 |
 | 0x002fd801 | 32 | `NPC::UpdateSceneNode()` | implemented | `ACTOR_TARGET.md`, `WORK_QUEUE.json:OG-086(MERGED)`, `retail_actor_target.h`, `retail_npc.h` +3 |
 | 0x002fd821 | 22 | `NPC::Stop()` | implemented | `ACTOR_COLLISION.md`, `ACTOR_MOVEMENT.md`, `retail_npc.h`, `world_host_script_objects.cpp` +1 |
-| 0x002fd839 | 48 | `NPC::acquireTarget()` | implemented | `AI.md`, `COMBAT.md`, `retail_npc.h`, `world_host_npc_combat_binding.h` |
+| 0x002fd839 | 48 | `NPC::acquireTarget()` | implemented | `AI.md`, `COMBAT.md`, `retail_npc.h`, `world_host_npc_combat_binding.h` +1 |
 | 0x002fd869 | 84 | `NPC::clean()` | implemented | `AI.md`, `MATERIAL_RENDERERS.md`, `NPC.md`, `SPAWN_POINT.md` +9 |
 | 0x002fd8bd | 140 | `NPC::setupSceneNode(int, irr::scene::ISceneNode*, int, void**)` | implemented | `ACTOR_MOVEMENT.md`, `NPC.md`, `VEHICLE.md`, `WORLD_LOAD.md` +7 |
-| 0x002fd949 | 74 | `NPC::grabSceneNode(int, void***)` | implemented | `FOG.md`, `NPC.md`, `city_view.cpp`, `city_view.h` +6 |
-| 0x002fd995 | 124 | `NPC::switchAnim()` | implemented | `retail_npc.h` |
+| 0x002fd949 | 74 | `NPC::grabSceneNode(int, void***)` | implemented | `FOG.md`, `NPC.md`, `city_view.cpp`, `city_view.h` +8 |
+| 0x002fd995 | 124 | `NPC::switchAnim()` | implemented | `retail_npc.h`, `world_host_player.h`, `world_host_player_context.cpp` |
 | 0x002fda11 | 116 | `NPC::SetWeapon(int)` | implemented | `NPC.md`, `WORLD_LOAD.md`, `retail_npc.h`, `tests/world_host_npc.cpp` +4 |
 | 0x002fda85 | 38 | `NPC::enable()` | implemented | `NPC.md`, `retail_npc.h`, `world_host_script_objects.h` |
 | 0x002fdaad | 124 | `NPC::init()` | implemented | `CHARACTER.md`, `NPC.md`, `WORLD_LOAD.md`, `retail_character.cpp` +2 |
@@ -3036,10 +3191,10 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002fde51 | 416 | `NPC::isUnderCar()` | implemented | `NPC.md`, `retail_npc.h`, `world_host_npc_vehicle.cpp` |
 | 0x002fdff1 | 148 | `NPC::getNextPoint(irr::core::vector3d<float>&)` | implemented | `NPC_PATH.md`, `WORK_QUEUE.json:OG-044(MERGED)`, `retail_npc_path.h` |
 | 0x002fe085 | 100 | `NPC::goToNextPoint(bool)` | implemented | `NPC_PATH.md`, `WORK_QUEUE.json:OG-044(MERGED)`, `retail_npc.h` |
-| 0x002fe0e9 | 128 | `NPC::isHostileTo(LevelObject*)` | implemented | `COMBAT.md`, `retail_npc.cpp`, `retail_npc.h`, `tests/retail_combat.cpp` +2 |
-| 0x002fe169 | 256 | `NPC::goToVehicle(Vehicle*, bool, bool, bool, bool)` | implemented | `retail_npc.h`, `retail_side_mission.h`, `tests/world_host_script_npcs.cpp`, `world_host_npc_combat_binding.h` +3 |
+| 0x002fe0e9 | 128 | `NPC::isHostileTo(LevelObject*)` | implemented | `COMBAT.md`, `retail_npc.cpp`, `retail_npc.h`, `tests/retail_combat.cpp` +5 |
+| 0x002fe169 | 256 | `NPC::goToVehicle(Vehicle*, bool, bool, bool, bool)` | implemented | `retail_character_vehicle.h`, `retail_npc.h`, `retail_side_mission.h`, `tests/world_host_script_npcs.cpp` +5 |
 | 0x002fe269 | 208 | `NPC::equipWeapon(bool, bool)` | implemented | `AI.md`, `COMBAT.md`, `retail_character.h`, `retail_npc.h` +3 |
-| 0x002fe339 | 92 | `NPC::attackTarget(LevelObject*)` | implemented | `AI.md`, `COMBAT.md`, `NPC.md`, `retail_ai.h` +4 |
+| 0x002fe339 | 92 | `NPC::attackTarget(LevelObject*)` | implemented | `AI.md`, `COMBAT.md`, `NPC.md`, `retail_ai.h` +6 |
 | 0x002fe395 | 52 | `NPC::WarmUp()` | implemented | `NPC.md`, `WORLD_LOAD.md`, `retail_npc.h` |
 | 0x002fe3c9 | 244 | `NPC::NPC(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `NPC.md`, `NPC_PATH.md`, `WORLD_LOAD.md` +4 |
 | 0x002fe601 | 20 | `global constructors keyed to NPC::s_combatSXFTimer` | partial | `retail_ai.h`, `world_host_ai.h`, `world_host_npc.h` |
@@ -3057,18 +3212,18 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x002fef75 | 132 | `NPC::setHitByCar(bool)` | implemented | `CHARACTER.md`, `NPC.md`, `retail_npc.h` |
 | 0x002ff01d | 356 | `NPC::die(bool)` | implemented | `COMBAT.md`, `NPC.md`, `VEHICLE.md`, `retail_ai.h` +8 |
 | 0x002ff181 | 1104 | `NPC::_detect()` | implemented | `AI.md`, `retail_ai.cpp`, `retail_ai.h`, `tests/retail_ai.cpp` +1 |
-| 0x002ff5d1 | 2108 | `NPC::attackTarget()` | implemented | `AI.md`, `COMBAT.md`, `NPC.md`, `retail_ai.h` +4 |
-| 0x002ffe0d | 3012 | `NPC::Update(int)` | implemented | `ACTOR_COLLISION.md`, `ACTOR_FLOOR.md`, `ACTOR_MOVEMENT.md`, `AUDIO.md` +8 |
-| 0x003009d1 | 320 | `NPC::SetTarget(LevelObject*)` | implemented | `retail_npc.h`, `tests/world_host_script_npcs.cpp`, `world_host_npc.cpp`, `world_host_script_npcs.cpp` +1 |
+| 0x002ff5d1 | 2108 | `NPC::attackTarget()` | implemented | `AI.md`, `COMBAT.md`, `NPC.md`, `retail_ai.h` +5 |
+| 0x002ffe0d | 3012 | `NPC::Update(int)` | implemented | `ACTOR_COLLISION.md`, `ACTOR_FLOOR.md`, `ACTOR_MOVEMENT.md`, `AUDIO.md` +12 |
+| 0x003009d1 | 320 | `NPC::SetTarget(LevelObject*)` | implemented | `retail_npc.h`, `tests/world_host_script_npcs.cpp`, `tests/world_host_script_objects.cpp`, `world_host_npc.cpp` +3 |
 | 0x00300b11 | 4 | `Path::getSize() const` | implemented | `LEVEL_OBJECT.md`, `NPC_PATH.md`, `VEHICLE.md`, `WORK_QUEUE.json:OG-044(MERGED)` +3 |
 | 0x00300b15 | 42 | `Path::getWaypoint(int, irr::core::vector3d<float>&) const` | implemented | `AI.md`, `NPC_PATH.md`, `WORK_QUEUE.json:OG-044(MERGED)`, `retail_level_object_kinds.h` +2 |
 | 0x00300b99 | 44 | `Path::~Path()` | implemented | `LEVEL_OBJECT.md`, `NPC_PATH.md`, `retail_level_object_kinds.h` |
 | 0x00300bc5 | 200 | `Path::Load(Structs::Path const&, irr::collada::CColladaFactory*)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `NPC_PATH.md`, `WORK_QUEUE.json:OG-044(MERGED)` +9 |
 | 0x00300c8d | 64 | `Path::Path(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `retail_game_object_manager.h`, `retail_level_object_kinds.h` +2 |
-| 0x00300d85 | 32 | `PlayerTest::hideMesh()` | implemented | `retail_player_object.h`, `tests/world_host_controls_ui.cpp`, `tests/world_host_player_frame.cpp`, `vulkan.cpp` +3 |
+| 0x00300d85 | 32 | `PlayerTest::hideMesh()` | implemented | `city_view.cpp`, `retail_player_object.h`, `tests/world_host_controls_ui.cpp`, `tests/world_host_player_frame.cpp` +4 |
 | 0x00300db9 | 8 | `PlayerTest::_GetTarget()` | implemented | `ACTOR_TARGET.md`, `CAMERA.md`, `CHARACTER_TARGET.md`, `WORK_QUEUE.json:OG-096(MERGED)` +1 |
 | 0x00300dc1 | 8 | `PlayerTest::initMoveTo(Vehicle const*)` | implemented | `SCRIPT_VM.md`, `VEHICLE.md`, `world_host_vehicle_physics.cpp`, `world_host_vehicle_physics.h` |
-| 0x00300dc9 | 20 | `PlayerTest::GetPlayer()` | implemented | `ACTOR_COLLISION.md`, `CHARACTER.md`, `HUD.md`, `SPAWN_POINT.md` +74 |
+| 0x00300dc9 | 20 | `PlayerTest::GetPlayer()` | implemented | `ACTOR_COLLISION.md`, `CHARACTER.md`, `HUD.md`, `SPAWN_POINT.md` +80 |
 | 0x00300ddd | 8 | `PlayerTest::richAsCroesus(bool)` | implemented | `WEAPON.md`, `retail_weapon_manager.h` |
 | 0x00300de5 | 8 | `PlayerTest::isRichAsCroesus() const` | implemented | `LEVEL_OBJECT.md`, `MISSIONS.md`, `WEAPON.md`, `retail_weapon_manager.h` +3 |
 | 0x00300ded | 30 | `PlayerTest::setCash(int)` | implemented | `SCRIPT_VM.md`, `WEAPON.md`, `retail_weapon_manager.h`, `tests/retail_world_load.cpp` +3 |
@@ -3078,28 +3233,31 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00300e6d | 10 | `PlayerTest::lockSwitchWeapon()` | implemented | `retail_weapon_manager.h`, `world_host_mission_flow.h` |
 | 0x00300e79 | 10 | `PlayerTest::unlockSwitchWeapon()` | implemented | `retail_weapon_manager.h`, `world_host_mission_flow.h` |
 | 0x00300f49 | 36 | `PlayerTest::addPhotoTarget(LevelObject*)` | implemented | `tests/retail_mission_photograph.cpp`, `tests/world_host_script_player.cpp`, `world_host_script_player.cpp`, `world_host_script_player.h` |
-| 0x00301061 | 48 | `PlayerTest::clearPhotoTargets()` | implemented | `MISSIONS.md`, `retail_player_object.cpp`, `tests/retail_mission_photograph.cpp`, `world_host_mission.cpp` +1 |
+| 0x00300fe5 | 76 | `irr::core::array<NPC*, irr::core::irrAllocator<NPC*> >::push_back(NPC* const&)` | implemented | `world_host_player_attack.h` |
+| 0x00301061 | 48 | `PlayerTest::clearPhotoTargets()` | implemented | `MISSIONS.md`, `retail_player_object.cpp`, `retail_player_object.h`, `tests/retail_mission_photograph.cpp` +2 |
 | 0x00301091 | 38 | `PlayerTest::setClosestShop(Shop*)` | implemented | `LEVEL_OBJECT.md`, `MENUS.md`, `retail_player_object.h`, `tests/world_session.cpp` +2 |
 | 0x003010d5 | 14 | `PlayerTest::playCurAnimFromStart()` | implemented | `retail_player_object.h` |
 | 0x00301101 | 228 | `PlayerTest::getCarAnimName(char const*, bool)` | implemented | `retail_player.cpp`, `retail_player.h`, `tests/retail_player.cpp` |
-| 0x0030121c | 20 | `non-virtual thunk to PlayerTest::getVehicle() const` | implemented | `LEVEL_OBJECT.md`, `PLAYER.md`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +42 |
-| 0x00301231 | 46 | `PlayerTest::getVehicle() const` | implemented | `LEVEL_OBJECT.md`, `PLAYER.md`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +49 |
-| 0x00301261 | 248 | `PlayerTest::_SetTarget(LevelObject*, bool)` | implemented | `CAMERA.md`, `CHARACTER_TARGET.md`, `LOCK.md`, `PLAYER.md` +19 |
+| 0x003011e5 | 56 | `NPC::isTargetable()` | implemented | `world_host_player_attack.cpp`, `world_host_player_attack.h` |
+| 0x0030121c | 20 | `non-virtual thunk to PlayerTest::getVehicle() const` | implemented | `LEVEL_OBJECT.md`, `PLAYER.md`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +47 |
+| 0x00301231 | 46 | `PlayerTest::getVehicle() const` | implemented | `LEVEL_OBJECT.md`, `PLAYER.md`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +53 |
+| 0x00301261 | 248 | `PlayerTest::_SetTarget(LevelObject*, bool)` | implemented | `CAMERA.md`, `CHARACTER_TARGET.md`, `LOCK.md`, `PLAYER.md` +23 |
 | 0x00301359 | 48 | `PlayerTest::toggleLock()` | implemented | `WORLD_LOAD.md`, `tests/world_host_controls_foot.cpp`, `world_host_controls.h`, `world_host_controls_foot.cpp` |
-| 0x00301389 | 52 | `PlayerTest::addCash(int, int)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `tests/world_host_mission.cpp` +7 |
+| 0x00301389 | 52 | `PlayerTest::addCash(int, int)` | implemented | `LEVEL_OBJECT.md`, `MISSIONS.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md` +9 |
 | 0x003013bd | 92 | `PlayerTest::ResetPlayerTest(bool)` | implemented | `CAMERA.md`, `PLAYER.md`, `city_view.h`, `retail_player.cpp` +3 |
 | 0x00301418 | 20 | `non-virtual thunk to PlayerTest::applyDamage(int, LevelObject*, bool)` | partial | `world_host_achievements.h`, `world_host_npc_combat.h`, `world_host_player_frame.cpp` |
 | 0x0030142d | 172 | `PlayerTest::applyDamage(int, LevelObject*, bool)` | implemented | `PLAYER.md`, `retail_player_object.h`, `world_host_achievements.h`, `world_host_explosion.cpp` +5 |
-| 0x003014ed | 52 | `PlayerTest::runToLocation(irr::core::vector3d<float> const&)` | implemented | `ACTOR_CONTROLLER.md`, `PLAYER.md`, `retail_player_object.h`, `world_host_script_facade.cpp` |
-| 0x00301520 | 20 | `non-virtual thunk to PlayerTest::walkToLocation(irr::core::vector3d<float> const&)` | partial | `WORK_QUEUE.json:OG-008(MERGED)`, `retail_player_object.cpp` |
-| 0x00301535 | 52 | `PlayerTest::walkToLocation(irr::core::vector3d<float> const&)` | implemented | `ACTOR_CONTROLLER.md`, `PLAYER.md`, `WORK_QUEUE.json:OG-008(MERGED)`, `retail_player_object.cpp` +2 |
+| 0x003014d8 | 20 | `non-virtual thunk to PlayerTest::runToLocation(irr::core::vector3d<float> const&)` | partial | `retail_actor_controller.cpp` |
+| 0x003014ed | 52 | `PlayerTest::runToLocation(irr::core::vector3d<float> const&)` | implemented | `ACTOR_CONTROLLER.md`, `PLAYER.md`, `retail_actor_controller.cpp`, `retail_player_object.h` +2 |
+| 0x00301520 | 20 | `non-virtual thunk to PlayerTest::walkToLocation(irr::core::vector3d<float> const&)` | partial | `WORK_QUEUE.json:OG-008(MERGED)`, `retail_actor_controller.cpp`, `retail_player_object.cpp` |
+| 0x00301535 | 52 | `PlayerTest::walkToLocation(irr::core::vector3d<float> const&)` | implemented | `ACTOR_CONTROLLER.md`, `PLAYER.md`, `WORK_QUEUE.json:OG-008(MERGED)`, `retail_actor_controller.cpp` +4 |
 | 0x00301569 | 44 | `PlayerTest::onTargetCancelled()` | implemented | `PLAYER.md`, `SCRIPT_VM.md`, `retail_player_object.h`, `tests/world_host_player_frame.cpp` |
-| 0x00301595 | 36 | `PlayerTest::showMesh()` | implemented | `retail_player_object.h`, `tests/world_host_controls_ui.cpp`, `tests/world_host_player_frame.cpp`, `vulkan.cpp` +3 |
+| 0x00301595 | 36 | `PlayerTest::showMesh()` | implemented | `city_view.cpp`, `retail_player_object.h`, `tests/world_host_controls_ui.cpp`, `tests/world_host_player_frame.cpp` +4 |
 | 0x003015b9 | 24 | `PlayerTest::resumeAttacking()` | implemented | `tests/world_host_controls_foot.cpp`, `world_host_controls.h`, `world_host_controls_foot.cpp` |
 | 0x003016b5 | 124 | `PlayerTest::switchWeapon(bool)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `WEAPON.md`, `WORLD_LOAD.md` +16 |
-| 0x00301730 | 20 | `non-virtual thunk to PlayerTest::getWeapon() const` | partial | `retail_player.h`, `retail_weapon_manager.h`, `world_host_controls_foot.cpp`, `world_host_hud.cpp` +3 |
-| 0x00301745 | 18 | `PlayerTest::getWeapon() const` | implemented | `PLAYER.md`, `retail_player.h`, `retail_player_object.h`, `retail_weapon_manager.h` +6 |
-| 0x00301759 | 88 | `PlayerTest::justStoleCar(Vehicle*)` | implemented | `retail_player.cpp`, `retail_player_object_word.h`, `tests/world_host_player_script.cpp`, `vulkan.cpp` +1 |
+| 0x00301730 | 20 | `non-virtual thunk to PlayerTest::getWeapon() const` | partial | `retail_player.h`, `retail_weapon_manager.h`, `world_host_controls_foot.cpp`, `world_host_hud.cpp` +6 |
+| 0x00301745 | 18 | `PlayerTest::getWeapon() const` | implemented | `PLAYER.md`, `retail_player.h`, `retail_player_object.h`, `retail_weapon_manager.h` +9 |
+| 0x00301759 | 88 | `PlayerTest::justStoleCar(Vehicle*)` | implemented | `retail_player.cpp`, `retail_player_object_word.h`, `retail_vehicle.h`, `tests/world_host_player_script.cpp` +2 |
 | 0x003017b1 | 60 | `PlayerTest::onTargetReached()` | implemented | `SCRIPT_VM.md`, `retail_player.cpp`, `retail_player.h`, `retail_player_object_word.h` +1 |
 | 0x003017ed | 52 | `PlayerTest::jumpFinished()` | implemented | `VEHICLE.md`, `retail_player_object.h`, `tests/world_host_vehicle_world.cpp`, `world_host_vehicle_world.h` |
 | 0x00301821 | 52 | `PlayerTest::driftFinished()` | implemented | `VEHICLE.md`, `retail_player_object.h`, `tests/world_host_vehicle_world.cpp`, `world_host_vehicle_world.h` |
@@ -3110,39 +3268,40 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003019c9 | 96 | `PlayerTest::stopMoving(bool)` | implemented | `PLAYER.md`, `VEHICLE.md`, `retail_player_object.h`, `tests/world_host_controls_foot.cpp` +3 |
 | 0x00301a28 | 20 | `non-virtual thunk to PlayerTest::Stop()` | implemented | `ACTOR_MOVEMENT.md`, `CHARACTER.md`, `SCRIPT_VM.md`, `city_assets.cpp` +15 |
 | 0x00301a3d | 56 | `PlayerTest::Stop()` | implemented | `ACTOR_CONTROLLER.md`, `ACTOR_MOVEMENT.md`, `PLAYER.md`, `SCRIPT_VM.md` +15 |
-| 0x00301a75 | 900 | `PlayerTest::switchContext(PlayerTest::eContext, bool)` | implemented | `ACTOR_ANIMATION_BINDING.md`, `ACTOR_ANIMATION_HOST.md`, `ACTOR_GRAPH.md`, `ACTOR_SCENE.md` +33 |
+| 0x00301a75 | 900 | `PlayerTest::switchContext(PlayerTest::eContext, bool)` | implemented | `ACTOR_ANIMATION_BINDING.md`, `ACTOR_ANIMATION_HOST.md`, `ACTOR_GRAPH.md`, `ACTOR_SCENE.md` +34 |
 | 0x00301df9 | 196 | `PlayerTest::finishedStopDriving()` | implemented | `retail_player.cpp`, `retail_player.h`, `retail_player_object.h`, `tests/retail_player.cpp` +7 |
 | 0x00301ebd | 46 | `PlayerTest::setLastUsedVehicle(Vehicle*)` | implemented | `PLAYER.md`, `VEHICLE.md`, `retail_player_object.h`, `retail_player_object_word.h` +5 |
-| 0x00301eec | 20 | `non-virtual thunk to PlayerTest::setVehicle(Vehicle*)` | partial | `retail_player.h`, `retail_player_object.cpp`, `retail_player_object.h`, `tests/world_host_player_frame.cpp` +5 |
-| 0x00301f01 | 104 | `PlayerTest::setVehicle(Vehicle*)` | implemented | `PLAYER.md`, `retail_player.h`, `retail_player_object.cpp`, `retail_player_object.h` +8 |
+| 0x00301eec | 20 | `non-virtual thunk to PlayerTest::setVehicle(Vehicle*)` | partial | `retail_player.h`, `retail_player_object.cpp`, `retail_player_object.h`, `tests/retail_character_vehicle.cpp` +7 |
+| 0x00301f01 | 104 | `PlayerTest::setVehicle(Vehicle*)` | implemented | `PLAYER.md`, `retail_player.h`, `retail_player_object.cpp`, `retail_player_object.h` +10 |
 | 0x00301f69 | 48 | `PlayerTest::SetSpeed()` | implemented | `PLAYER.md`, `retail_player_object.h` |
 | 0x003020dd | 20 | `global constructors keyed to PlayerTest::switchAnim()` | partial | `SCRIPT_VM.md`, `retail_player.cpp`, `retail_player.h`, `retail_player_object.h` |
 | 0x00302241 | 288 | `PlayerTest::orientTowards(irr::core::vector3d<float>)` | implemented | `CMakeLists.txt`, `PLAYER.md`, `tests/world_host_player_frame.cpp`, `world_host_player_frame.cpp` +1 |
 | 0x00302361 | 620 | `PlayerTest::moveTo(Vehicle const&)` | implemented | `PLAYER.md`, `SCRIPT_VM.md`, `retail_mission.cpp`, `retail_player.h` +3 |
-| 0x003025cd | 184 | `PlayerTest::isFacingTarget()` | implemented | `ACTOR_TARGET.md`, `PLAYER.md`, `WORK_QUEUE.json:OG-086(MERGED)`, `retail_actor_target.h` +1 |
+| 0x003025cd | 184 | `PlayerTest::isFacingTarget()` | implemented | `ACTOR_TARGET.md`, `PLAYER.md`, `WORK_QUEUE.json:OG-086(MERGED)`, `retail_actor_target.h` +2 |
 | 0x00302685 | 50 | `PlayerTest::UpdateSceneNode()` | implemented | `ACTOR_TARGET.md`, `CINEMATIC_SCHEDULER.md`, `PLAYER.md`, `WORK_QUEUE.json:OG-008(MERGED)` +5 |
 | 0x003026b9 | 2496 | `PlayerTest::move(float, float)` | implemented | `CAMERA.md`, `CONTROLS.md`, `PLAYER.md`, `city_assets.cpp` +8 |
-| 0x00303079 | 668 | `PlayerTest::photo(Weapon*)` | implemented | `world_host_controls_foot.cpp` |
-| 0x003035d1 | 72 | `PlayerTest::acquireTarget()` | implemented | `world_host_controls_foot.cpp` |
+| 0x00303079 | 668 | `PlayerTest::photo(Weapon*)` | implemented | `CMakeLists.txt`, `tests/world_host_player_attack.cpp`, `world_host_controls_foot.cpp`, `world_host_player_attack.cpp` +1 |
+| 0x00303315 | 700 | `PlayerTest::getAttackableTarget(LevelObject*, Weapon*, LevelObject*)` | implemented | `CMakeLists.txt`, `COMBAT.md`, `tests/world_host_player_attack.cpp`, `world_host_npc_combat_binding.h` +3 |
+| 0x003035d1 | 72 | `PlayerTest::acquireTarget()` | implemented | `CMakeLists.txt`, `tests/world_host_player_attack.cpp`, `world_host_controls_foot.cpp`, `world_host_player_attack.cpp` +1 |
 | 0x00303701 | 872 | `PlayerTest::PlayerTest(b2World*)` | implemented | `PLAYER.md`, `SCRIPT_VM.md`, `VEHICLE.md`, `WORLD_LOAD.md` +13 |
-| 0x00303ab9 | 160 | `PlayerTest::startDriving()` | implemented | `SCRIPT_VM.md`, `retail_player.cpp`, `retail_player.h`, `retail_player_object.h` +7 |
-| 0x00303b58 | 20 | `non-virtual thunk to PlayerTest::shoot(float, bool)` | partial | `tests/retail_player_respawn.cpp`, `world_host_controls_foot.cpp` |
-| 0x00303b6d | 76 | `PlayerTest::shoot(float, bool)` | implemented | `tests/retail_player_respawn.cpp`, `world_host_controls_foot.cpp` |
+| 0x00303ab9 | 160 | `PlayerTest::startDriving()` | implemented | `SCRIPT_VM.md`, `city_view.cpp`, `retail_player.cpp`, `retail_player.h` +9 |
+| 0x00303b58 | 20 | `non-virtual thunk to PlayerTest::shoot(float, bool)` | implemented | `tests/retail_player_respawn.cpp`, `tests/world_host_player_attack.cpp`, `world_host_player.h`, `world_host_player_attack.cpp` +2 |
+| 0x00303b6d | 76 | `PlayerTest::shoot(float, bool)` | implemented | `tests/retail_player_respawn.cpp`, `tests/world_host_player_attack.cpp`, `world_host_player.h`, `world_host_player_attack.cpp` +2 |
 | 0x00303bb9 | 1072 | `PlayerTest::switchAnim()` | implemented | `SCRIPT_VM.md`, `retail_player.cpp`, `retail_player.h`, `retail_player_object.h` +2 |
 | 0x00303fe9 | 132 | `PlayerTest::updateAnim(float)` | implemented | `ACTOR_MOVEMENT.md`, `PLAYER.md`, `retail_player_object.cpp`, `retail_player_object.h` +2 |
-| 0x0030406d | 1684 | `PlayerTest::updateCarInteraction()` | implemented | `SCRIPT_VM.md`, `retail_player.h`, `tests/retail_player.cpp`, `tests/world_host_player_vehicle.cpp` +4 |
-| 0x00304701 | 404 | `PlayerTest::stopDriving(playertest::PlayerCarState::ePlayerCarState, bool)` | implemented | `PLAYER.md`, `SCRIPT_VM.md`, `VEHICLE.md`, `city_assets.h` +21 |
+| 0x0030406d | 1684 | `PlayerTest::updateCarInteraction()` | implemented | `SCRIPT_VM.md`, `retail_player.h`, `tests/retail_player.cpp`, `tests/world_host_player_vehicle.cpp` +5 |
+| 0x00304701 | 404 | `PlayerTest::stopDriving(playertest::PlayerCarState::ePlayerCarState, bool)` | implemented | `PLAYER.md`, `SCRIPT_VM.md`, `VEHICLE.md`, `city_assets.h` +23 |
 | 0x00304895 | 336 | `PlayerTest::teleportTo(LevelObject const*)` | implemented | `PLAYER.md`, `SCRIPT_VM.md`, `city_assets.cpp`, `city_assets.h` +14 |
 | 0x003049e5 | 544 | `PlayerTest::Respawn()` | implemented | `CMakeLists.txt`, `SCRIPT_VM.md`, `retail_factions.h`, `retail_gs_failure.h` +11 |
-| 0x00304c05 | 708 | `PlayerTest::onObjectKilled(LevelObject*)` | implemented | `CMakeLists.txt`, `PLAYER.md`, `tests/world_host_player_frame.cpp`, `world_host_contacts.h` +2 |
-| 0x00304ec9 | 2228 | `PlayerTest::Update()` | implemented | `ACTOR_CONTROLLER.md`, `ACTOR_FLOOR.md`, `ACTOR_MOVEMENT.md`, `CMakeLists.txt` +21 |
-| 0x0030577d | 672 | `PlayerTest::snipe(Weapon*)` | implemented | `world_host_controls_foot.cpp`, `world_host_player_frame.cpp` |
-| 0x00305a1d | 352 | `PlayerTest::attack(bool)` | implemented | `tests/world_host_controls_foot.cpp`, `tests/world_host_script_player.cpp`, `world_host_controls.h`, `world_host_controls_foot.cpp` +2 |
+| 0x00304c05 | 708 | `PlayerTest::onObjectKilled(LevelObject*)` | implemented | `CMakeLists.txt`, `PLAYER.md`, `tests/world_host_player_frame.cpp`, `world_host_contacts.h` +4 |
+| 0x00304ec9 | 2228 | `PlayerTest::Update()` | implemented | `ACTOR_CONTROLLER.md`, `ACTOR_FLOOR.md`, `ACTOR_MOVEMENT.md`, `CMakeLists.txt` +24 |
+| 0x0030577d | 672 | `PlayerTest::snipe(Weapon*)` | implemented | `CMakeLists.txt`, `tests/world_host_player_attack.cpp`, `world_host_controls_foot.cpp`, `world_host_player_attack.cpp` +2 |
+| 0x00305a1d | 352 | `PlayerTest::attack(bool)` | implemented | `CMakeLists.txt`, `tests/world_host_controls_foot.cpp`, `tests/world_host_player_attack.cpp`, `tests/world_host_script_player.cpp` +7 |
 | 0x00305ca5 | 32 | `Shop::resetAchievementCounters()` | partial | `MENUS.md` |
 | 0x00305ccd | 6 | `Shop::triggered() const` | implemented | `retail_mission.h`, `tests/world_host_script_objects.cpp`, `vulkan.cpp`, `world_host_script_objects.h` |
-| 0x00305cd9 | 32 | `GSWeaponShopMenu* StateMachine::pushState<GSWeaponShopMenu>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_busted_menu.h` +11 |
-| 0x00305cf9 | 32 | `GSCarRepairMenu* StateMachine::pushState<GSCarRepairMenu>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_busted_menu.h` +11 |
-| 0x00305d35 | 32 | `GSCarRentalMenu* StateMachine::pushState<GSCarRentalMenu>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_busted_menu.h` +11 |
+| 0x00305cd9 | 32 | `GSWeaponShopMenu* StateMachine::pushState<GSWeaponShopMenu>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h` +12 |
+| 0x00305cf9 | 32 | `GSCarRepairMenu* StateMachine::pushState<GSCarRepairMenu>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h` +12 |
+| 0x00305d35 | 32 | `GSCarRentalMenu* StateMachine::pushState<GSCarRentalMenu>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h` +12 |
 | 0x00305d55 | 44 | `Shop::Shop(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `retail_game_object_manager.h`, `retail_level_object_kinds.h` +2 |
 | 0x00305d81 | 112 | `Shop::Load(Structs::CheckpointShop const&)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `WORLD_LOAD.md`, `retail_events.cpp` +6 |
 | 0x00305df1 | 56 | `Shop::~Shop()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h` |
@@ -3152,22 +3311,22 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003062fd | 20 | `global constructors keyed to Shop::s_numShopWeapon` | partial | `retail_level_object_kinds.h` |
 | 0x00306341 | 34 | `Shop::lock()` | implemented | `SCRIPT_VM.md`, `retail_level_object_kinds.h`, `tests/world_host_script_game.cpp`, `tests/world_host_script_objects.cpp` +3 |
 | 0x003063a1 | 72 | `SpawnPoint::add(SpawnPoint*)` | implemented | `MENUS.md`, `SPAWN_POINT.md`, `retail_spawn_point.cpp`, `retail_spawn_point.h` |
-| 0x00306421 | 26 | `SpawnPoint::resetSpawnTime(int, int)` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.h` |
+| 0x00306421 | 26 | `SpawnPoint::resetSpawnTime(int, int)` | implemented | `RANDOM48.md`, `SPAWN_POINT.md`, `retail_spawn_point.h`, `vulkan.cpp` |
 | 0x00306475 | 108 | `SpawnPoint::SetRotation(irr::core::vector3d<float> const&)` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.h` |
 | 0x003064e1 | 68 | `SpawnPoint::GetOutterSpawnCenter() const` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.h` |
 | 0x00306525 | 68 | `SpawnPoint::GetInnerSpawnCenter() const` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.h` |
-| 0x00306569 | 124 | `SpawnPoint::releaseSpawnObject(LevelObject*)` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.cpp`, `retail_spawn_point.h`, `tests/world_host_explosion.cpp` +2 |
-| 0x003065e5 | 336 | `SpawnPoint::CreateAllSpawnInstances()` | implemented | `SPAWN_POINT.md`, `WORLD_LOAD.md`, `retail_level_object.h`, `retail_spawn_point.h` +6 |
-| 0x00306735 | 160 | `SpawnPoint::getSpawnObject(int)` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.cpp`, `retail_spawn_point.h` |
-| 0x003067d5 | 548 | `SpawnPoint::spawn()` | implemented | `SPAWN_POINT.md`, `WANTED.md`, `city_assets.cpp`, `retail_level_object.h` +4 |
-| 0x003069f9 | 280 | `SpawnPoint::spawn(int)` | partial | `WANTED.md`, `city_assets.cpp`, `retail_wanted.h`, `tests/retail_wanted.cpp` |
+| 0x00306569 | 124 | `SpawnPoint::releaseSpawnObject(LevelObject*)` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.cpp`, `retail_spawn_point.h`, `tests/world_host_explosion.cpp` +3 |
+| 0x003065e5 | 336 | `SpawnPoint::CreateAllSpawnInstances()` | implemented | `SCENE_MANAGER.md`, `SPAWN_POINT.md`, `WORLD_LOAD.md`, `retail_level_object.h` +8 |
+| 0x00306735 | 160 | `SpawnPoint::getSpawnObject(int)` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.cpp`, `retail_spawn_point.h`, `tests/world_session.cpp` |
+| 0x003067d5 | 548 | `SpawnPoint::spawn()` | implemented | `RANDOM48.md`, `SPAWN_POINT.md`, `WANTED.md`, `WORLD_LOAD.md` +9 |
+| 0x003069f9 | 280 | `SpawnPoint::spawn(int)` | partial | `WANTED.md`, `WORLD_LOAD.md`, `city_assets.cpp`, `retail_vehicle.h` +4 |
 | 0x00306b11 | 540 | `SpawnPoint::Load(Structs::SpawnPoint const&)` | implemented | `GAME_OBJECT_MANAGER.md`, `SPAWN_POINT.md`, `WORLD_LOAD.md`, `city_assets.cpp` +3 |
 | 0x00306d2d | 196 | `SpawnPoint::hasCloseNeighbors() const` | implemented | `SPAWN_POINT.md`, `city_assets.cpp`, `retail_spawn_point.h` |
 | 0x00306df1 | 52 | `SpawnPoint::SpawnPoint(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `SPAWN_POINT.md`, `WORLD_LOAD.md`, `retail_game_object_manager.h` +2 |
 | 0x00307029 | 164 | `SpawnPoint::ClearAllSpawnInstances()` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.h` |
-| 0x00307101 | 848 | `SpawnPoint::UpdateSpawnCenters()` | implemented | `SPAWN_POINT.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_spawn_point.h` +3 |
-| 0x00307451 | 816 | `SpawnPoint::canSpawn() const` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.h`, `world_host_spawn.h` |
-| 0x00307781 | 96 | `SpawnPoint::Update(int)` | implemented | `SPAWN_POINT.md`, `VISIBILITY.md`, `retail_spawn_point.h`, `retail_visibility.h` +2 |
+| 0x00307101 | 848 | `SpawnPoint::UpdateSpawnCenters()` | implemented | `SPAWN_POINT.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_spawn_point.h` +4 |
+| 0x00307451 | 816 | `SpawnPoint::canSpawn() const` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.h`, `vulkan.cpp`, `world_host_spawn.h` |
+| 0x00307781 | 96 | `SpawnPoint::Update(int)` | implemented | `SPAWN_POINT.md`, `VISIBILITY.md`, `retail_spawn_point.h`, `retail_visibility.h` +3 |
 | 0x003077e1 | 6 | `Transformation::GetMatID() const` | implemented | `retail_spawn_point.h`, `tests/world_host_script_objects.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
 | 0x003077e9 | 6 | `Transformation::GetTriID() const` | implemented | `tests/world_host_script_objects.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
 | 0x003077f1 | 18 | `Transformation::SetRotation(irr::core::quaternion const&)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object_kinds.h` |
@@ -3183,22 +3342,24 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00307981 | 108 | `Transformation::SetRotation(irr::core::vector3d<float> const&)` | implemented | `LEVEL_OBJECT.md`, `city_view.cpp`, `retail_level_object_kinds.h` |
 | 0x003079ed | 64 | `Transformation::Transformation(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `WORLD_LOAD.md`, `retail_game_object_manager.h` +3 |
 | 0x00307b01 | 22 | `CustomSkinnedMeshSceneNode::getBoundingBox() const` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_SCENE.md`, `retail_actor_scene.cpp`, `retail_actor_scene.h` +1 |
+| 0x00307b19 | 8 | `Vehicle::getSkinMesh()` | implemented | `CHARACTER.md`, `tests/world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.cpp` |
+| 0x00307b21 | 16 | `Vehicle::photographed()` | implemented | `world_host_player_attack.cpp` |
 | 0x00307b45 | 12 | `Vehicle::isPhotographed() const` | implemented | `tests/world_host_script_objects.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
-| 0x00307b61 | 8 | `Vehicle::getMaxHealth() const` | implemented | `LEVEL_OBJECT.md`, `world_host_kinds.cpp`, `world_host_kinds.h` |
-| 0x00307b69 | 8 | `Vehicle::getHealth() const` | implemented | `LEVEL_OBJECT.md`, `SIDE_MISSIONS.md`, `retail_mission.h`, `tests/world_host_explosion.cpp` +10 |
+| 0x00307b61 | 8 | `Vehicle::getMaxHealth() const` | implemented | `LEVEL_OBJECT.md`, `LOCK.md`, `STATE_MACHINE.md`, `retail_lock.cpp` +4 |
+| 0x00307b69 | 8 | `Vehicle::getHealth() const` | implemented | `LEVEL_OBJECT.md`, `LOCK.md`, `SIDE_MISSIONS.md`, `STATE_MACHINE.md` +15 |
 | 0x00307b71 | 22 | `Vehicle::isDead()` | implemented | `retail_mission.cpp`, `tests/retail_player_fixture.h`, `vulkan.cpp`, `world_host_npc_combat.cpp` +3 |
 | 0x00307ba5 | 36 | `Vehicle::GetSpeed() const` | implemented | `CAMERA.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `SPAWN_POINT.md` +26 |
 | 0x00307bcd | 356 | `Vehicle::_adjustEnginePitch(unsigned int)` | implemented | `VEHICLE.md`, `retail_vehicle.h` |
 | 0x00307d31 | 24 | `Vehicle::accelerate(float)` | implemented | `VEHICLE.md`, `retail_vehicle.h`, `tests/world_host_controls_drive.cpp`, `world_host_controls_drive.h` |
 | 0x00307d49 | 24 | `Vehicle::brake(float)` | implemented | `VEHICLE.md`, `retail_vehicle.h`, `tests/world_host_controls_drive.cpp`, `world_host_controls_drive.h` |
 | 0x00307d61 | 26 | `Vehicle::turn(bool, float)` | implemented | `CONTROLS.md`, `VEHICLE.md`, `retail_vehicle.h`, `tests/world_host_controls_drive.cpp` +2 |
-| 0x00307e15 | 8 | `Vehicle::getEnterAnim() const` | implemented | `retail_vehicle.h` |
-| 0x00307e1d | 8 | `Vehicle::getExitAnim() const` | implemented | `retail_vehicle.h` |
-| 0x00307e25 | 8 | `Vehicle::getCloseDoorAnim() const` | implemented | `retail_vehicle.h` |
+| 0x00307e15 | 8 | `Vehicle::getEnterAnim() const` | implemented | `retail_vehicle.h`, `world_host_player_script.h` |
+| 0x00307e1d | 8 | `Vehicle::getExitAnim() const` | implemented | `retail_vehicle.h`, `world_host_player_script.h` |
+| 0x00307e25 | 8 | `Vehicle::getCloseDoorAnim() const` | implemented | `retail_vehicle.h`, `world_host_player_script.h` |
 | 0x00307e2d | 20 | `Vehicle::toggleInterior(bool)` | implemented | `VEHICLE.md`, `world_host_vehicle_physics.h` |
 | 0x00307e41 | 22 | `Vehicle::isLeftDoor(irr::scene::ISceneNode const*) const` | implemented | `retail_player.cpp`, `tests/world_host_player_vehicle.cpp`, `world_host_player_vehicle.cpp`, `world_host_player_vehicle.h` |
 | 0x00307e59 | 32 | `Vehicle::isDoorOpened(bool) const` | implemented | `retail_player.cpp`, `retail_vehicle.h`, `world_host_vehicle_physics.cpp`, `world_host_vehicle_physics.h` |
-| 0x00307e79 | 28 | `Vehicle::isDoorClosed(bool) const` | implemented | `retail_player.cpp`, `retail_vehicle.h` |
+| 0x00307e79 | 28 | `Vehicle::isDoorClosed(bool) const` | implemented | `retail_character_vehicle.h`, `retail_player.cpp`, `retail_vehicle.h`, `world_host_player_script.cpp` +1 |
 | 0x00307e95 | 62 | `Vehicle::isDoorAnim(char const*, bool) const` | implemented | `retail_vehicle.h` |
 | 0x00307ed5 | 48 | `Vehicle::wait(int)` | implemented | `AI.md`, `VEHICLE.md`, `retail_vehicle.h` |
 | 0x00307f05 | 24 | `Vehicle::freeze()` | implemented | `AI.md`, `VEHICLE.md`, `retail_vehicle.h` |
@@ -3209,11 +3370,14 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00307f69 | 28 | `Vehicle::setPathToFollow(Path const*)` | implemented | `retail_vehicle.h`, `world_host_script_vehicles.cpp`, `world_host_script_vehicles.h` |
 | 0x00307f85 | 12 | `Vehicle::isLoopingOnPathToFollow() const` | implemented | `AI.md`, `VEHICLE.md`, `retail_vehicle.h` |
 | 0x00307f91 | 2 | `Vehicle::AddTurboSounds()` | partial | `AUDIO.md` |
+| 0x00307fa1 | 10 | `Vehicle::setHasBeenStolen()` | implemented | `retail_vehicle.h` |
+| 0x00307fad | 8 | `Vehicle::getHasBeenStolen()` | implemented | `retail_vehicle.h`, `world_host_player_script.h` |
+| 0x00307fb5 | 16 | `Vehicle::getUniqueId()` | implemented | `retail_vehicle.h`, `world_host_player_script.cpp`, `world_host_player_script.h` |
 | 0x00307fc5 | 80 | `CustomSkinnedMeshSceneNode::getTransformedBoundingBox() const` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_SCENE.md`, `retail_actor_scene.cpp`, `retail_actor_scene.h` +1 |
 | 0x00308045 | 24 | `Vehicle::enableBackfaceCulling(bool)` | implemented | `FOG.md`, `VEHICLE.md`, `city_view.cpp`, `city_view.h` +2 |
 | 0x0030805d | 202 | `Vehicle::_resetLights()` | implemented | `FOG.md`, `VEHICLE.md`, `city_view.cpp`, `city_view.h` +5 |
 | 0x00308129 | 72 | `Vehicle::rent(bool)` | implemented | `tests/world_host_player_frame.cpp`, `vulkan.cpp`, `world_host_player_frame.cpp`, `world_host_player_frame.h` |
-| 0x00308171 | 68 | `Vehicle::stopSiren()` | implemented | `AI.md`, `VEHICLE.md`, `retail_vehicle.h` |
+| 0x00308171 | 68 | `Vehicle::stopSiren()` | implemented | `AI.md`, `VEHICLE.md`, `retail_vehicle.cpp`, `retail_vehicle.h` +1 |
 | 0x003081b5 | 92 | `CCarFactory::getInstance()` | implemented | `ACTOR_DEFORMATION.md`, `WORK_QUEUE.json:OG-107(MERGED)`, `retail_actor_deformation.h`, `tests/retail_car_factory.cpp` +1 |
 | 0x0030822d | 364 | `Vehicle::UpdateCarSounds()` | implemented | `AUDIO.md`, `VEHICLE.md`, `retail_audio.cpp`, `retail_audio.h` +8 |
 | 0x003083a5 | 104 | `Vehicle::RegisterCarSoundsCallbacks()` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `retail_vehicle.h` +3 |
@@ -3221,19 +3385,28 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00308701 | 664 | `Vehicle::InitV6TurboSounds()` | implemented | `AUDIO.md`, `VEHICLE.md`, `retail_audio.cpp`, `retail_audio.h` +1 |
 | 0x00308999 | 536 | `Vehicle::InitV6naSounds()` | implemented | `AUDIO.md`, `VEHICLE.md`, `city_assets.cpp`, `retail_audio.cpp` +2 |
 | 0x00308bb1 | 664 | `Vehicle::Init4CylNaSounds()` | implemented | `AUDIO.md`, `VEHICLE.md`, `retail_audio.cpp`, `retail_audio.h` +1 |
-| 0x00308e49 | 56 | `Vehicle::setDriver(Character*)` | implemented | `AI.md`, `CHARACTER.md`, `CMakeLists.txt`, `retail_player.h` +11 |
+| 0x00308e49 | 56 | `Vehicle::setDriver(Character*)` | implemented | `AI.md`, `CHARACTER.md`, `CMakeLists.txt`, `retail_player.h` +14 |
 | 0x00308e81 | 66 | `Vehicle::shooted(int, LevelObject*)` | implemented | `LOCK.md`, `retail_lock.h`, `tests/world_host_npc_combat.cpp`, `world_host_npc_combat.cpp` +1 |
-| 0x00308ef1 | 44 | `Vehicle::isLowVehicle()` | implemented | `CHARACTER.md`, `city_assets.cpp`, `retail_player.cpp`, `retail_player.h` +5 |
+| 0x00308ef1 | 44 | `Vehicle::isLowVehicle()` | implemented | `CHARACTER.md`, `city_assets.cpp`, `city_assets.h`, `retail_character.cpp` +12 |
 | 0x00308f1d | 22 | `Vehicle::getSeatedAnimation()` | implemented | `CHARACTER.md`, `retail_player.cpp`, `retail_player.h`, `retail_vehicle.cpp` +3 |
-| 0x00308f4d | 22 | `Vehicle::getLeftThrownAnimation()` | implemented | `retail_player.cpp` |
-| 0x00308f7d | 22 | `Vehicle::getLeftThrowAnimation()` | implemented | `retail_player.cpp` |
-| 0x00308fa5 | 14 | `Vehicle::getLeftEjectAnimation()` | implemented | `retail_player.cpp` |
+| 0x00308f35 | 22 | `Vehicle::getRightThrownAnimation()` | implemented | `retail_character_vehicle.h`, `tests/retail_character_vehicle.cpp` |
+| 0x00308f4d | 22 | `Vehicle::getLeftThrownAnimation()` | implemented | `retail_character_vehicle.h`, `retail_player.cpp` |
+| 0x00308f65 | 22 | `Vehicle::getRightThrowAnimation()` | implemented | `retail_character_vehicle.h` |
+| 0x00308f7d | 22 | `Vehicle::getLeftThrowAnimation()` | implemented | `retail_character_vehicle.h`, `retail_player.cpp` |
+| 0x00308f95 | 14 | `Vehicle::getRightEjectAnimation()` | implemented | `retail_character_vehicle.h` |
+| 0x00308fa5 | 14 | `Vehicle::getLeftEjectAnimation()` | implemented | `retail_character_vehicle.h`, `retail_player.cpp` |
+| 0x00308fb5 | 22 | `Vehicle::getRightExitAnimation()` | implemented | `retail_character_vehicle.h` |
+| 0x00308fcd | 22 | `Vehicle::getLeftExitAnimation()` | implemented | `retail_character_vehicle.h` |
+| 0x00308fe5 | 22 | `Vehicle::getRightCloseDoorFromInsideAnimation()` | implemented | `retail_character_vehicle.h` |
+| 0x00308ffd | 22 | `Vehicle::getLeftCloseDoorFromInsideAnimation()` | implemented | `retail_character_vehicle.h` |
+| 0x00309015 | 22 | `Vehicle::getRightEnterAnimation()` | implemented | `retail_character_vehicle.h` |
+| 0x0030902d | 22 | `Vehicle::getLeftEnterAnimation()` | implemented | `retail_character_vehicle.h`, `tests/retail_character_vehicle.cpp` |
 | 0x00309045 | 52 | `Vehicle::loadExplosion(char const*)` | implemented | `VEHICLE.md`, `WORLD_LOAD.md`, `retail_collada_animator.h`, `retail_vehicle.cpp` +6 |
 | 0x00309079 | 54 | `Vehicle::showWheels()` | implemented | `VEHICLE.md`, `world_host_vehicle_physics.h` |
-| 0x003090b1 | 54 | `Vehicle::hideWheels()` | implemented | `VEHICLE.md`, `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle_explosion_stage.cpp` +2 |
+| 0x003090b1 | 54 | `Vehicle::hideWheels()` | implemented | `VEHICLE.md`, `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp` +3 |
 | 0x003090e9 | 136 | `Vehicle::_cleanupSounds()` | implemented | `AUDIO.md`, `VEHICLE.md`, `retail_audio.h`, `retail_radio.cpp` +6 |
-| 0x00309171 | 22 | `Vehicle::enableSkinning(bool)` | implemented | `VEHICLE.md`, `tests/world_host_vehicle_physics.cpp`, `tests/world_session.cpp`, `world_host_vehicle_physics.cpp` +1 |
-| 0x00309189 | 96 | `Vehicle::stopDriving()` | implemented | `PARTICLES.md`, `VEHICLE.md`, `retail_mission.cpp`, `retail_vehicle.cpp` +5 |
+| 0x00309171 | 22 | `Vehicle::enableSkinning(bool)` | implemented | `MESH_COLLISION.md`, `VEHICLE.md`, `tests/world_host_vehicle_physics.cpp`, `tests/world_session.cpp` +2 |
+| 0x00309189 | 96 | `Vehicle::stopDriving()` | implemented | `PARTICLES.md`, `VEHICLE.md`, `retail_vehicle.cpp`, `retail_vehicle.h` +6 |
 | 0x003092b5 | 132 | `CCarFactory::createMorph(irr::collada::CColladaDatabase const&, irr::collada::SController*)` | implemented | `ACTOR_DEFORMATION.md`, `MORPH.md`, `WORK_QUEUE.json:OG-107(MERGED)`, `retail_deformation.cpp` +2 |
 | 0x00309339 | 30 | `CCarMorphingMesh::onPrepareBufferForRendering(irr::scene::IColladaMesh::E_PREPARE_BUFFER_STEP, irr::video::IVideoDriver*, unsigned int)` | implemented | `ACTOR_DEFORMATION.md`, `retail_deformation.cpp`, `retail_deformation.h`, `tests/retail_vehicle.cpp` |
 | 0x00309359 | 108 | `CCarFactory::createSkinNode(irr::collada::CColladaDatabase const&, irr::scene::IColladaMesh*, irr::collada::IRootSceneNode*, void*)` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_SCENE.md`, `WORK_QUEUE.json:OG-107(MERGED)`, `retail_actor_deformation.cpp` +2 |
@@ -3243,27 +3416,28 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00309601 | 452 | `Vehicle::UpdateCarTireTrails(int, int)` | implemented | `VEHICLE.md`, `retail_vehicle.h` |
 | 0x003097f5 | 52 | `Vehicle::getTimeline(irr::scene::ISceneNode*)` | implemented | `retail_actor_scene.h`, `retail_collada_animator.h` |
 | 0x00309a4d | 736 | `Vehicle::setupSceneNode(int, irr::scene::ISceneNode*, int, void**)` | implemented | `FOG.md`, `VEHICLE.md`, `WORLD_LOAD.md`, `city_view.cpp` +7 |
-| 0x00309d2d | 192 | `Vehicle::resetPreviousPos()` | implemented | `vulkan.cpp` |
+| 0x00309d2d | 192 | `Vehicle::resetPreviousPos()` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `vulkan.cpp` |
 | 0x00309e69 | 68 | `Vehicle::DestroyWheels()` | implemented | `VEHICLE.md`, `retail_vehicle.cpp`, `retail_vehicle.h`, `world_host_spawn.h` |
-| 0x00309ead | 96 | `Vehicle::Stop()` | implemented | `SCRIPT_VM.md`, `VEHICLE.md`, `city_assets.h`, `retail_gs_menus.h` +10 |
+| 0x00309ead | 96 | `Vehicle::Stop()` | implemented | `SCRIPT_VM.md`, `VEHICLE.md`, `city_assets.h`, `retail_gs_menus.h` +11 |
 | 0x00309f0d | 328 | `Vehicle::dropSceneNode()` | implemented | `VEHICLE.md`, `city_view.h`, `retail_vehicle.cpp`, `retail_vehicle.h` |
 | 0x0030a055 | 124 | `Vehicle::_setYaw(float)` | implemented | `CAMERA.md`, `VEHICLE.md`, `retail_vehicle.h` |
 | 0x0030a1c9 | 52 | `Vehicle::WarmUp()` | implemented | `VEHICLE.md`, `WORLD_LOAD.md`, `retail_vehicle.cpp`, `retail_vehicle.h` |
-| 0x0030a1fd | 52 | `Vehicle::resetDriver()` | implemented | `world_host_gs3d.cpp`, `world_host_gs3d.h` |
+| 0x0030a1fd | 52 | `Vehicle::resetDriver()` | implemented | `vulkan.cpp`, `world_host_gs3d.cpp`, `world_host_gs3d.h` |
 | 0x0030a231 | 124 | `Vehicle::immobilize()` | implemented | `SIDE_MISSIONS.md`, `VEHICLE.md`, `retail_gs_menus.h`, `retail_vehicle.cpp` +13 |
-| 0x0030a2ad | 36 | `Vehicle::postExplosion()` | implemented | `CMakeLists.txt`, `VEHICLE.md`, `retail_mission.cpp`, `retail_mission.h` +6 |
+| 0x0030a2ad | 36 | `Vehicle::postExplosion()` | implemented | `CMakeLists.txt`, `VEHICLE.md`, `retail_mission.cpp`, `retail_mission.h` +7 |
 | 0x0030a2d1 | 14 | `VehicleExplosionAnimCallback(irr::scene::ITimelineController*, void*)` | implemented | `retail_vehicle.h`, `tests/retail_vehicle_explosion_stage.cpp` |
 | 0x0030a2e1 | 46 | `Vehicle::applyDamage(int, LevelObject*, bool)` | implemented | `VEHICLE.md`, `retail_vehicle.h`, `tests/world_host_explosion.cpp`, `tests/world_host_npc_combat.cpp` +6 |
 | 0x0030a311 | 104 | `Vehicle::notifyHitNPCofDespawn()` | implemented | `ACTOR_COLLISION.md`, `CONTACT_LISTENER.md`, `VEHICLE.md`, `retail_character.h` +8 |
 | 0x0030a379 | 108 | `Vehicle::onCameraEnter()` | implemented | `AUDIO.md`, `CAMERA.md`, `city_view.h`, `retail_radio.cpp` +7 |
 | 0x0030a3e5 | 172 | `Vehicle::mobilize()` | implemented | `retail_gs_menus.h`, `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp` +10 |
-| 0x0030a52d | 96 | `Vehicle::setDoorAnim(char const*, bool)` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/world_host_player_vehicle.cpp`, `world_host_player_vehicle.h` +1 |
-| 0x0030a58d | 56 | `Vehicle::closeDoor(bool)` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp`, `tests/world_host_player_vehicle.cpp` +6 |
+| 0x0030a491 | 156 | `Vehicle::cleanTargets()` | implemented | `SCRIPT_VM.md`, `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/world_host_script_objects.cpp` |
+| 0x0030a52d | 96 | `Vehicle::setDoorAnim(char const*, bool)` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/world_host_npc_combat_binding.cpp`, `tests/world_host_player_script.cpp` +3 |
+| 0x0030a58d | 56 | `Vehicle::closeDoor(bool)` | implemented | `retail_character_vehicle.h`, `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp` +8 |
 | 0x0030a605 | 156 | `Vehicle::removeWheelCollisions()` | implemented | `VEHICLE.md`, `retail_vehicle.cpp` |
 | 0x0030a6a1 | 144 | `CCarFactory::createNode(irr::collada::CColladaDatabase const&, irr::collada::SNode*)` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_SCENE.md`, `BILLBOARD.md`, `WORK_QUEUE.json:OG-107(MERGED)` +6 |
-| 0x0030a731 | 396 | `Vehicle::isDoorClear(bool, b2Body*) const` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/world_host_player_frame.cpp`, `tests/world_host_vehicle_physics.cpp` +3 |
-| 0x0030a8bd | 54 | `Vehicle::initializeDriver()` | implemented | `CMakeLists.txt`, `STATE_MACHINE.md`, `tests/world_host_gs3d.cpp`, `world_host_gs3d.cpp` +2 |
-| 0x0030a8f5 | 96 | `Vehicle::tagForKill(bool)` | implemented | `SCRIPT_VM.md`, `VEHICLE.md`, `retail_mission.cpp`, `retail_vehicle.h` +2 |
+| 0x0030a731 | 396 | `Vehicle::isDoorClear(bool, b2Body*) const` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/world_host_player_frame.cpp`, `tests/world_host_vehicle_physics.cpp` +4 |
+| 0x0030a8bd | 54 | `Vehicle::initializeDriver()` | implemented | `CHARACTER.md`, `CMakeLists.txt`, `STATE_MACHINE.md`, `tests/world_host_gs3d.cpp` +5 |
+| 0x0030a8f5 | 96 | `Vehicle::tagForKill(bool)` | implemented | `SCRIPT_VM.md`, `VEHICLE.md`, `retail_mission.cpp`, `retail_mission_car_marks.h` +5 |
 | 0x0030a955 | 1256 | `Vehicle::Vehicle(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `VEHICLE.md`, `WORLD_LOAD.md`, `retail_game_object_manager.h` +6 |
 | 0x0030ae3d | 752 | `Vehicle::getCollisionRect(irr::core::vector3d<float>*, float)` | implemented | `CMakeLists.txt`, `NPC.md`, `retail_npc.h`, `tests/world_host_npc_vehicle.cpp` +2 |
 | 0x0030b22d | 228 | `Vehicle::getNearestDoorDummy(irr::core::vector3d<float>)` | implemented | `NPC.md`, `retail_player.h`, `tests/world_host_npc_vehicle.cpp`, `tests/world_host_player_vehicle.cpp` +3 |
@@ -3271,36 +3445,42 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0030b5b1 | 44 | `CCarFactory::~CCarFactory()` | implemented | `ACTOR_DEFORMATION.md` |
 | 0x0030b601 | 36 | `CCarFactory::~CCarFactory()` | implemented | `ACTOR_DEFORMATION.md` |
 | 0x0030b649 | 68 | `Vehicle::SetRotation(irr::core::quaternion const&)` | implemented | `VEHICLE.md`, `retail_vehicle.h` |
-| 0x0030b9a5 | 448 | `Vehicle::repair()` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_MATERIAL.md`, `VEHICLE.md`, `retail_deformation.h` +9 |
+| 0x0030b68d | 792 | `Vehicle::ResetBodyPosition()` | implemented | `retail_vehicle.cpp` |
+| 0x0030b9a5 | 448 | `Vehicle::repair()` | implemented | `ACTOR_DEFORMATION.md`, `ACTOR_MATERIAL.md`, `VEHICLE.md`, `retail_deformation.h` +11 |
+| 0x0030bb65 | 88 | `Vehicle::enable()` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp`, `tests/world_host_script_objects.cpp` +3 |
+| 0x0030bbbd | 144 | `Vehicle::OnSpawn()` | implemented | `WORLD_LOAD.md`, `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp` +1 |
 | 0x0030bc4d | 128 | `Vehicle::SetPosition(irr::core::vector3d<float> const&)` | implemented | `retail_vehicle.h` |
-| 0x0030bccd | 872 | `Vehicle::setSpeed()` | implemented | `CMakeLists.txt`, `SPAWN_POINT.md`, `VEHICLE.md`, `retail_height.h` +9 |
+| 0x0030bccd | 872 | `Vehicle::setSpeed()` | implemented | `CMakeLists.txt`, `SPAWN_POINT.md`, `VEHICLE.md`, `retail_height.h` +12 |
 | 0x0030c035 | 4372 | `Vehicle::step()` | implemented | `STATE_MACHINE.md`, `VEHICLE.md`, `WORLD_LOAD.md`, `retail_state_machine.h` +4 |
 | 0x0030d149 | 1408 | `Vehicle::CreateWheels(Box2DUserInfo*)` | implemented | `VEHICLE.md` |
 | 0x0030d6c9 | 9212 | `Vehicle::UpdatePhysic(float)` | implemented | `VEHICLE.md`, `WORLD_LOAD.md`, `city_view.cpp`, `retail_vehicle.h` +7 |
-| 0x0030fac9 | 1044 | `Vehicle::CreateBody()` | implemented | `VEHICLE.md`, `city_assets.cpp`, `retail_vehicle.h`, `tests/world_session.cpp` +1 |
-| 0x0030ff41 | 1368 | `Vehicle::Load(Structs::Car const&)` | implemented | `ACTOR_DEFORMATION.md`, `AI.md`, `AUDIO.md`, `CAMERA.md` +35 |
+| 0x0030fac9 | 1044 | `Vehicle::CreateBody()` | implemented | `MESH_COLLISION.md`, `VEHICLE.md`, `city_assets.cpp`, `retail_vehicle.cpp` +4 |
+| 0x0030fedd | 100 | `Vehicle::init()` | implemented | `WORLD_LOAD.md`, `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp` +1 |
+| 0x0030ff41 | 1368 | `Vehicle::Load(Structs::Car const&)` | implemented | `ACTOR_DEFORMATION.md`, `AI.md`, `AUDIO.md`, `CAMERA.md` +43 |
 | 0x00310499 | 1000 | `Vehicle::grabSceneNode(int, void***)` | implemented | `ACTOR_DEFORMATION.md`, `FOG.md`, `SCENE_GRAPH.md`, `SPAWN_POINT.md` +15 |
-| 0x00310881 | 84 | `Vehicle::cleanupTargetDetection()` | implemented | `VEHICLE.md`, `retail_mission.cpp`, `retail_vehicle.h`, `tests/world_host_vehicle_world.cpp` +1 |
+| 0x00310881 | 84 | `Vehicle::cleanupTargetDetection()` | implemented | `VEHICLE.md`, `retail_vehicle.h`, `retail_vehicle_explosion.cpp`, `retail_vehicle_explosion.h` +3 |
 | 0x003108d5 | 52 | `Vehicle::clearOnAlert()` | implemented | `AI.md`, `VEHICLE.md`, `retail_vehicle.h` |
-| 0x00310909 | 1140 | `Vehicle::shoot()` | partial | `world_host_controls_drive.cpp` |
-| 0x00310dcd | 168 | `Vehicle::clean()` | implemented | `AI.md`, `CMakeLists.txt`, `SPAWN_POINT.md`, `VEHICLE.md` +10 |
-| 0x00311149 | 184 | `Vehicle::startDriving()` | implemented | `PARTICLES.md`, `VEHICLE.md`, `retail_audio.h`, `retail_vehicle.h` +8 |
+| 0x00310909 | 1140 | `Vehicle::shoot()` | implemented | `CMakeLists.txt`, `COMBAT.md`, `tests/world_host_controls_drive.cpp`, `tests/world_host_player_attack.cpp` +6 |
+| 0x00310dcd | 168 | `Vehicle::clean()` | implemented | `AI.md`, `CMakeLists.txt`, `SPAWN_POINT.md`, `VEHICLE.md` +11 |
+| 0x00310e75 | 308 | `Vehicle::OnDespawn()` | implemented | `WORLD_LOAD.md`, `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp` +1 |
+| 0x00310fa9 | 416 | `Vehicle::disable()` | implemented | `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_vehicle.cpp`, `retail_vehicle.h` +7 |
+| 0x00311149 | 184 | `Vehicle::startDriving()` | implemented | `PARTICLES.md`, `VEHICLE.md`, `retail_audio.h`, `retail_vehicle.h` +9 |
 | 0x00311251 | 584 | `Vehicle::~Vehicle()` | implemented | `SCRIPT_VM.md`, `retail_vehicle.cpp` |
 | 0x00311499 | 580 | `Vehicle::~Vehicle()` | implemented | `SCRIPT_VM.md`, `VEHICLE.md`, `retail_player_object.h`, `retail_vehicle.cpp` +7 |
 | 0x003116dd | 1536 | `Vehicle::stepPhysic()` | implemented | `VEHICLE.md`, `WORLD_UPDATE.md`, `city_view.cpp`, `retail_vehicle.h` +1 |
 | 0x00311cdd | 204 | `Vehicle::getVelDirec()` | implemented | `CAMERA.md`, `VEHICLE.md`, `city_view.cpp`, `retail_vehicle.h` +2 |
 | 0x00311da9 | 152 | `Vehicle::_shiftGears(unsigned int)` | implemented | `VEHICLE.md`, `retail_vehicle.h` |
 | 0x00312021 | 92 | `Vehicle::playSiren()` | implemented | `VEHICLE.md`, `retail_vehicle.h`, `world_host_sound.h` |
-| 0x00312081 | 3220 | `Vehicle::_processAIFlags()` | implemented | `AUDIO.md`, `VEHICLE.md`, `retail_vehicle.h`, `world_host_sound.cpp` +1 |
+| 0x00312081 | 3220 | `Vehicle::_processAIFlags()` | implemented | `AUDIO.md`, `VEHICLE.md`, `WORLD_LOAD.md`, `retail_vehicle.h` +2 |
 | 0x00312d19 | 672 | `Vehicle::playDriveSfx(unsigned int)` | implemented | `VEHICLE.md`, `retail_vehicle.h` |
 | 0x00312fb9 | 232 | `Vehicle::playHorn()` | implemented | `CONTACT_LISTENER.md`, `tests/world_host_contacts.cpp`, `world_host_contacts.cpp`, `world_host_contacts.h` |
-| 0x003130a1 | 740 | `Vehicle::explode()` | implemented | `ACTOR_DEFORMATION.md`, `CMakeLists.txt`, `SCRIPT_VM.md`, `VEHICLE.md` +20 |
+| 0x003130a1 | 740 | `Vehicle::explode()` | implemented | `ACTOR_DEFORMATION.md`, `CMakeLists.txt`, `SCRIPT_VM.md`, `VEHICLE.md` +24 |
 | 0x00313385 | 1360 | `Vehicle::collision(irr::core::vector3d<float>, int)` | implemented | `ACTOR_DEFORMATION.md`, `SIDE_MISSIONS.md`, `VEHICLE.md`, `city_view.cpp` +7 |
 | 0x003138d5 | 128 | `Vehicle::onDoorClosed()` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp` |
 | 0x00313955 | 164 | `doorTransitionCallback(irr::scene::ITimelineController*, void*)` | implemented | `retail_vehicle.cpp`, `retail_vehicle.h`, `tests/retail_vehicle.cpp` |
 | 0x003139f9 | 132 | `Vehicle::openDoorFromInside(bool)` | implemented | `retail_vehicle.h`, `tests/retail_vehicle.cpp`, `tests/world_host_player_vehicle.cpp`, `vulkan.cpp` +2 |
 | 0x00313a7d | 132 | `Vehicle::openDoor(bool)` | implemented | `retail_vehicle.h`, `tests/retail_vehicle.cpp`, `tests/world_host_player_vehicle.cpp`, `vulkan.cpp` +2 |
-| 0x00313b01 | 4020 | `Vehicle::Update(int)` | implemented | `ACTOR_MATERIAL.md`, `VEHICLE.md`, `city_view.cpp`, `retail_collada_animator.h` +13 |
+| 0x00313b01 | 4020 | `Vehicle::Update(int)` | implemented | `ACTOR_MATERIAL.md`, `VEHICLE.md`, `WORLD_LOAD.md`, `city_view.cpp` +17 |
 | 0x00314b0d | 28 | `GameObjectList::Add(LevelObject*, bool)` | implemented | `LEVEL_OBJECT.md`, `WORK_QUEUE.json:OG-097(MERGED)` |
 | 0x00314b29 | 60 | `GameObjectList::Remove(LevelObject*)` | implemented | `GAME_OBJECT_LIST.md`, `LEVEL_OBJECT.md`, `retail_game_object_list.cpp`, `retail_game_object_list.h` +4 |
 | 0x00314b65 | 32 | `GameObjectList::RemoveAndDestroy(LevelObject*)` | implemented | `GAME_OBJECT_LIST.md`, `tests/world_host_npc.cpp`, `world_host_npc.cpp` |
@@ -3319,9 +3499,9 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00314f15 | 16 | `GameObjectManager::Remove(LevelObject*)` | implemented | `LEVEL_OBJECT.md`, `retail_character.cpp`, `retail_game_object_list.cpp`, `tests/retail_level_object.cpp` +5 |
 | 0x00314f25 | 40 | `GameObjectManager::getObjectList(int)` | implemented | `GAME_OBJECT_LIST.md`, `retail_player_object.h` |
 | 0x00314fa1 | 84 | `GameObjectManager::Clear()` | implemented | `AI.md`, `retail_game_object_list.h`, `retail_world_load.cpp`, `tests/retail_game_object_list.cpp` +2 |
-| 0x00314ff5 | 56 | `GameObjectManager::GetFirst(int)` | implemented | `GAME_OBJECT_LIST.md`, `SCRIPT_VM.md`, `retail_ai.h`, `retail_script_vm.h` +17 |
-| 0x0031502d | 60 | `GameObjectManager::Add(LevelObject*, int)` | implemented | `GAME_OBJECT_LIST.md`, `MISSIONS.md`, `WORK_QUEUE.json:OG-097(MERGED)`, `retail_rocket_object.cpp` +10 |
-| 0x00315069 | 72 | `GameObjectManager::GetGameObjectByName(char const*, bool) const` | implemented | `GAME_OBJECT_LIST.md`, `retail_script_vm.h`, `tests/world_host_script_facade.cpp`, `world_host_script_facade.cpp` |
+| 0x00314ff5 | 56 | `GameObjectManager::GetFirst(int)` | implemented | `GAME_OBJECT_LIST.md`, `SCRIPT_VM.md`, `retail_ai.h`, `retail_script_vm.h` +20 |
+| 0x0031502d | 60 | `GameObjectManager::Add(LevelObject*, int)` | implemented | `GAME_OBJECT_LIST.md`, `MISSIONS.md`, `WORK_QUEUE.json:OG-097(MERGED)`, `retail_character.cpp` +11 |
+| 0x00315069 | 72 | `GameObjectManager::GetGameObjectByName(char const*, bool) const` | implemented | `GAME_OBJECT_LIST.md`, `WORLD_LOAD.md`, `retail_script_vm.h`, `tests/world_host_script_facade.cpp` +2 |
 | 0x003150b1 | 36 | `Structs::SVector3::Read(DataStream&)` | implemented | `GAME_OBJECT_MANAGER.md`, `retail_game_object_manager.h` |
 | 0x003150f1 | 116 | `Structs::GameObjectBasic::Read(DataStream&)` | implemented | `GAME_OBJECT_MANAGER.md`, `city_assets.h` |
 | 0x00315165 | 496 | `Structs::Vehicle::Read(DataStream&)` | implemented | `GAME_OBJECT_MANAGER.md`, `VEHICLE.md`, `city_assets.cpp`, `city_assets.h` +3 |
@@ -3344,48 +3524,53 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00315e5d | 128 | `GameObjectManager::GameObjectManager()` | implemented | `WORLD_LOAD.md`, `retail_world_load.cpp` |
 | 0x00315edd | 40 | `GameObjectManager::Setup()` | implemented | `WORLD_LOAD.md`, `retail_player_object.h`, `retail_world_load.cpp`, `retail_world_load.h` +12 |
 | 0x00315f05 | 52 | `GameObjectManager::RemoveAndDestroy(LevelObject*)` | implemented | `COMBAT.md`, `GAME_OBJECT_LIST.md`, `LEVEL_OBJECT.md`, `WEAPON.md` +12 |
-| 0x00315f39 | 416 | `GameObjectManager::getDistanceFromAttackableTarget(Character*, int, LevelObject*, bool)` | implemented | `tests/world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.h` |
+| 0x00315f39 | 416 | `GameObjectManager::getDistanceFromAttackableTarget(Character*, int, LevelObject*, bool)` | implemented | `tests/world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.h`, `world_host_player_attack.h` |
 | 0x003160d9 | 316 | `GameObjectManager::getAttackableTarget(Character*)` | implemented | `CMakeLists.txt`, `tests/world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.h` |
-| 0x00316215 | 284 | `GameObjectManager::spawnNPC(int, int, int)` | implemented | `AI.md`, `CMakeLists.txt`, `SIDE_MISSIONS.md`, `retail_side_mission.h` +6 |
-| 0x00316331 | 84 | `GameObjectManager::spawnNPCInVehicle(Vehicle*, int, int)` | implemented | `AI.md`, `tests/world_host_ai.cpp`, `tests/world_session.cpp`, `world_host_ai.cpp` +2 |
-| 0x00316385 | 156 | `GameObjectManager::spawnNPC(int, int, irr::core::vector3d<float>, unsigned short, unsigned short)` | implemented | `AI.md`, `CMakeLists.txt`, `SIDE_MISSIONS.md`, `retail_side_mission.h` +5 |
-| 0x00316579 | 208 | `GameObjectManager::despawn(LevelObject*)` | implemented | `NPC.md`, `SPAWN_POINT.md`, `tests/retail_spawn_point.cpp`, `tests/world_host_gs3d.cpp` +5 |
-| 0x003167a5 | 56 | `LevelObject::LevelObject(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `WORK_QUEUE.json:OG-106(MERGED)`, `retail_game_object_manager.cpp` +1 |
+| 0x00316215 | 284 | `GameObjectManager::spawnNPC(int, int, int)` | implemented | `AI.md`, `CMakeLists.txt`, `SIDE_MISSIONS.md`, `retail_side_mission.h` +7 |
+| 0x00316331 | 84 | `GameObjectManager::spawnNPCInVehicle(Vehicle*, int, int)` | implemented | `AI.md`, `WORLD_LOAD.md`, `tests/world_host_ai.cpp`, `tests/world_session.cpp` +3 |
+| 0x00316385 | 156 | `GameObjectManager::spawnNPC(int, int, irr::core::vector3d<float>, unsigned short, unsigned short)` | implemented | `AI.md`, `CMakeLists.txt`, `SIDE_MISSIONS.md`, `retail_side_mission.h` +6 |
+| 0x00316579 | 208 | `GameObjectManager::despawn(LevelObject*)` | implemented | `NPC.md`, `SPAWN_POINT.md`, `WORLD_LOAD.md`, `retail_vehicle.h` +11 |
+| 0x003167a5 | 56 | `LevelObject::LevelObject(int)` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `WORK_QUEUE.json:OG-106(MERGED)`, `retail_game_object_manager.cpp` +2 |
 | 0x003167dd | 2 | `LevelObject::WarmUp()` | implemented | `GAME_OBJECT_MANAGER.md`, `LEVEL_OBJECT.md`, `NPC.md`, `WEAPON.md` +3 |
 | 0x003167e1 | 80 | `LevelObject::setup()` | implemented | `LEVEL_OBJECT.md`, `WORLD_LOAD.md`, `retail_level_object.h`, `retail_world_load.cpp` +1 |
 | 0x00316831 | 8 | `LevelObject::GetMatID() const` | implemented | `tests/world_host_script_objects.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
 | 0x00316839 | 2 | `LevelObject::Stop()` | implemented | `ACTOR_MOVEMENT.md`, `SCRIPT_VM.md`, `city_assets.cpp`, `city_assets.h` +12 |
-| 0x0031683d | 8 | `LevelObject::isEnabled() const` | implemented | `NPC.md`, `city_assets.cpp`, `retail_ai.cpp`, `retail_camera.h` +10 |
+| 0x0031683d | 8 | `LevelObject::isEnabled() const` | implemented | `NPC.md`, `city_assets.cpp`, `retail_ai.cpp`, `retail_camera.h` +13 |
 | 0x00316845 | 2 | `LevelObject::setupSceneNode(int, irr::scene::ISceneNode*, int, void**)` | implemented | `NPC.md`, `SCENE_POOL.md`, `VEHICLE.md`, `retail_level_object_kinds.h` +3 |
+| 0x00316849 | 2 | `LevelObject::debug(irr::video::IVideoDriver*)` | implemented | `vulkan.cpp` |
 | 0x0031684d | 18 | `LevelObject::GetPosition() const` | implemented | `ACTOR_FLOOR.md`, `ACTOR_HEADING.md`, `ACTOR_SHADOW.md`, `CAMERA.md` +33 |
 | 0x00316861 | 32 | `LevelObject::SetPosition(irr::core::vector3d<float> const&)` | implemented | `ACTOR_BODY.md`, `ACTOR_POSITION.md`, `CHARACTER.md`, `WORK_QUEUE.json:OG-072(MERGED)` +2 |
-| 0x00316881 | 22 | `LevelObject::SetRotation(irr::core::quaternion const&)` | implemented | `retail_character.cpp`, `retail_player.h`, `world_host_camera.h`, `world_host_controls_foot.cpp` +1 |
+| 0x00316881 | 22 | `LevelObject::SetRotation(irr::core::quaternion const&)` | implemented | `retail_character.cpp`, `retail_player.h`, `world_host_camera.h`, `world_host_controls_foot.cpp` +2 |
 | 0x00316899 | 18 | `LevelObject::GetRotation() const` | implemented | `retail_player.h`, `tests/retail_player_respawn.cpp`, `tests/world_host_script_objects.cpp`, `world_host_camera.h` +4 |
+| 0x003168ad | 2 | `LevelObject::init()` | implemented | `retail_vehicle.h` |
 | 0x003168b1 | 2 | `LevelObject::clean()` | implemented | `SPAWN_POINT.md`, `retail_spawn_point.h`, `tests/world_host_spawn.cpp`, `world_host_spawn.cpp` +1 |
 | 0x00316941 | 42 | `LevelObject::SetName(char const*)` | implemented | `LEVEL_OBJECT.md`, `retail_level_object.h` |
-| 0x0031696d | 72 | `LevelObject::isVisibleOnScreen()` | partial | `retail_camera.h` |
-| 0x00316a51 | 52 | `LevelObject::GetMetatype()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object.h`, `retail_player_object.cpp`, `tests/world_host_ai.cpp` +10 |
-| 0x00316a85 | 320 | `LevelObject::loadHighlights(char const*)` | implemented | `CMakeLists.txt`, `WORLD_LOAD.md`, `retail_level_object.h`, `retail_session.h` +4 |
-| 0x00316bc5 | 100 | `LevelObject::SetRotation(irr::core::vector3d<float> const&)` | implemented | `retail_character.cpp`, `retail_level_object.cpp`, `retail_player.h`, `world_host_camera.h` +2 |
+| 0x0031696d | 72 | `LevelObject::isVisibleOnScreen()` | implemented | `CHARACTER.md`, `retail_camera.h`, `retail_level_object.cpp`, `retail_level_object.h` +5 |
+| 0x00316a51 | 52 | `LevelObject::GetMetatype()` | implemented | `LEVEL_OBJECT.md`, `retail_level_object.h`, `retail_player_object.cpp`, `tests/world_host_ai.cpp` +11 |
+| 0x00316a85 | 320 | `LevelObject::loadHighlights(char const*)` | implemented | `CMakeLists.txt`, `WORLD_LOAD.md`, `retail_level_object.h`, `retail_session.h` +6 |
+| 0x00316bc5 | 100 | `LevelObject::SetRotation(irr::core::vector3d<float> const&)` | implemented | `retail_character.cpp`, `retail_level_object.cpp`, `retail_player.h`, `world_host_camera.h` +3 |
 | 0x00316c29 | 152 | `LevelObject::grabSceneNode(int, void***)` | implemented | `FOG.md`, `LEVEL_OBJECT.md`, `NPC.md`, `VEHICLE.md` +7 |
 | 0x00316cc1 | 72 | `LevelObject::Update(int)` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md`, `MISSIONS.md`, `retail_level_object.h` +2 |
-| 0x00316d09 | 276 | `LevelObject::showHighlight(int)` | implemented | `CMakeLists.txt`, `FOG.md`, `NPC.md`, `city_assets.cpp` +18 |
+| 0x00316d09 | 276 | `LevelObject::showHighlight(int)` | implemented | `CMakeLists.txt`, `FOG.md`, `NPC.md`, `city_assets.cpp` +25 |
 | 0x00316e1d | 100 | `LevelObject::dropSceneNode()` | implemented | `LEVEL_OBJECT.md`, `NPC.md`, `VEHICLE.md`, `retail_npc.cpp` +2 |
-| 0x00316e81 | 212 | `LevelObject::disable()` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md`, `SCRIPT_VM.md`, `retail_character_target.h` +10 |
-| 0x00316f55 | 152 | `LevelObject::enable()` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md`, `MISSIONS.md`, `tests/world_host_script_objects.cpp` +2 |
+| 0x00316e81 | 212 | `LevelObject::disable()` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md`, `SCRIPT_VM.md`, `retail_character_target.h` +13 |
+| 0x00316f55 | 152 | `LevelObject::enable()` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md`, `MISSIONS.md`, `retail_vehicle.cpp` +6 |
 | 0x00316fed | 596 | `LevelObject::Load(Structs::GameObjectBasic const&, irr::collada::CColladaFactory*)` | implemented | `ACTOR_COLLISION.md`, `ACTOR_DEFORMATION.md`, `FOG.md`, `GAME_OBJECT_MANAGER.md` +43 |
 | 0x00317241 | 164 | `LevelObject::~LevelObject()` | implemented | `LEVEL_OBJECT.md` |
 | 0x003172e5 | 156 | `LevelObject::~LevelObject()` | implemented | `LEVEL_OBJECT.md`, `NPC.md`, `retail_level_object.h`, `retail_npc.cpp` +1 |
-| 0x00317381 | 1164 | `LevelObject::canSeeLevelObject(LevelObject*, irr::core::vector3d<float>&)` | implemented | `CMakeLists.txt`, `VEHICLE.md`, `retail_raycast.cpp`, `retail_raycast.h` +6 |
-| 0x0031780d | 10 | `LevelObject::OnDespawn()` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md` |
-| 0x00317819 | 10 | `LevelObject::OnSpawn()` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md`, `tests/world_host_npc_combat_binding.cpp`, `world_host_npc_combat_binding.cpp` |
+| 0x00317381 | 1164 | `LevelObject::canSeeLevelObject(LevelObject*, irr::core::vector3d<float>&)` | implemented | `CMakeLists.txt`, `VEHICLE.md`, `retail_raycast.cpp`, `retail_raycast.h` +7 |
+| 0x0031780d | 10 | `LevelObject::OnDespawn()` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md`, `retail_vehicle.cpp`, `retail_vehicle.h` |
+| 0x00317819 | 10 | `LevelObject::OnSpawn()` | implemented | `CHARACTER.md`, `LEVEL_OBJECT.md`, `retail_vehicle.cpp`, `tests/retail_vehicle.cpp` +3 |
 | 0x00317825 | 8 | `LevelObject::GetTriID() const` | implemented | `tests/world_host_script_objects.cpp`, `world_host_script_objects.cpp`, `world_host_script_objects.h` |
-| 0x0031782d | 40 | `LevelObject::GetFront() const` | implemented | `ACTOR_HEADING.md`, `CAMERA.md`, `CHARACTER.md`, `LEVEL_OBJECT.md` +21 |
-| 0x00317855 | 40 | `LevelObject::GetRight() const` | implemented | `ACTOR_HEADING.md`, `CHARACTER.md`, `LEVEL_OBJECT.md`, `retail_level_object.cpp` +11 |
+| 0x0031782d | 40 | `LevelObject::GetFront() const` | implemented | `ACTOR_HEADING.md`, `CAMERA.md`, `CHARACTER.md`, `LEVEL_OBJECT.md` +22 |
+| 0x00317855 | 40 | `LevelObject::GetRight() const` | implemented | `ACTOR_HEADING.md`, `CHARACTER.md`, `LEVEL_OBJECT.md`, `retail_level_object.cpp` +12 |
 | 0x003179c1 | 20 | `global constructors keyed to LevelObject::s_highlights` | partial | `retail_level_object.h`, `retail_world_resources.h`, `tests/retail_level_object_highlight.cpp`, `world_host_script_objects.h` +2 |
-| 0x003179d5 | 1504 | `LevelObject::CastRay(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vector3d<float>&, irr::core::vector3d<` | implemented | `CMakeLists.txt`, `retail_character.h`, `retail_raycast.h`, `tests/retail_raycast.cpp` +5 |
+| 0x003179d5 | 1504 | `LevelObject::CastRay(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vector3d<float>&, irr::core::vector3d<` | implemented | `CMakeLists.txt`, `MESH_COLLISION.md`, `retail_actor_physics.cpp`, `retail_actor_physics.h` +17 |
 | 0x00317fb5 | 3120 | `LevelObject::canGoToPoint(irr::core::vector3d<float> const&, irr::core::vector3d<float>&, irr::core::vector3d<float>&)` | implemented | `ACTOR_COLLISION.md`, `LIVE_COLLISION.md`, `NPC.md`, `STEERING.md` +8 |
 | 0x00318be5 | 776 | `LevelObject::canGoToPoint(irr::core::vector3d<float> const&)` | implemented | `LIVE_COLLISION.md`, `NPC.md`, `STEERING.md`, `VEHICLE.md` +6 |
+| 0x00318eed | 20 | `MeshCollision::MeshCollision(irr::scene::IMesh const*, irr::scene::ISceneNode const*)` | implemented | `CMakeLists.txt`, `MESH_COLLISION.md`, `retail_mesh_collision.h`, `retail_physics.h` +2 |
+| 0x00318f01 | 536 | `MeshCollision::checkCollision(irr::core::triangle3d<float> const&, irr::core::line3d<float> const&) const` | implemented | `CMakeLists.txt`, `MESH_COLLISION.md`, `retail_mesh_collision.h`, `retail_raycast.h` +1 |
+| 0x00319119 | 1488 | `MeshCollision::isRayCollideMesh(irr::core::line3d<float> const&) const` | implemented | `CMakeLists.txt`, `MESH_COLLISION.md`, `retail_mesh_collision.cpp`, `retail_mesh_collision.h` +4 |
 | 0x003196e9 | 2 | `b2ContactListener::Add(b2ContactPoint const*)` | implemented | `ACTOR_COLLISION.md` |
 | 0x003196ed | 2 | `b2ContactListener::Persist(b2ContactPoint const*)` | implemented | `ACTOR_COLLISION.md` |
 | 0x003196f1 | 2 | `b2ContactListener::Remove(b2ContactPoint const*)` | implemented | `ACTOR_COLLISION.md` |
@@ -3397,30 +3582,30 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00319cd5 | 144 | `PhysicInfo::Reset(b2World*)` | implemented | `RANDOM_POSITION.md`, `VEHICLE.md`, `retail_height.cpp`, `world_host_player.h` |
 | 0x00319d65 | 108 | `PhysicAttributes::ResetPhysicInfo()` | implemented | `ACTOR_COLLISION.md`, `CHARACTER.md`, `tests/world_host_player.cpp`, `world_host_player.h` |
 | 0x00319dd1 | 96 | `PhysicInfo::PhysicInfo()` | implemented | `ACTOR_COLLISION.md`, `CAMERA.md`, `retail_raycast.cpp`, `tests/retail_player_camera.cpp` |
-| 0x00319ed5 | 1336 | `PhysicAttributes::LoadArrays(char*)` | implemented | `HEIGHT_SEARCH.md`, `RANDOM_POSITION.md`, `WORLD_LOAD.md`, `city_assets.cpp` +5 |
+| 0x00319ed5 | 1336 | `PhysicAttributes::LoadArrays(char*)` | implemented | `HEIGHT_SEARCH.md`, `RANDOM_POSITION.md`, `WORLD_LOAD.md`, `city_assets.cpp` +7 |
 | 0x0031a4cd | 288 | `PhysicAttributes::GetTriCenter(unsigned short, unsigned short)` | implemented | `RANDOM_POSITION.md`, `retail_random_position.cpp`, `tests/world_session.cpp` |
 | 0x0031a5ed | 144 | `ContactListener::Remove(b2ContactPoint const*)` | implemented | `ACTOR_COLLISION.md`, `CONTACT_LISTENER.md`, `WORK_QUEUE.json:OG-021(MERGED)`, `tests/world_host_contacts.cpp` +1 |
 | 0x0031a67d | 128 | `PhysicAttributes::IsPositionOnJump(irr::core::vector3d<float> const&)` | implemented | `VEHICLE.md`, `retail_jump.h`, `tests/world_host_vehicle_attributes.cpp`, `world_host_vehicle_attributes.h` |
 | 0x0031a6fd | 596 | `PhysicAttributes::GetJumpHeight(irr::core::vector3d<float> const&, int)` | implemented | `HEIGHT_SEARCH.md`, `JUMP_PHYSICS.md`, `WORK_QUEUE.json:OG-020(MERGED)` |
-| 0x0031a951 | 268 | `PhysicAttributes::InitWorld()` | implemented | `ACTOR_COLLISION.md`, `PHYSICS_DEPENDENCY.md`, `VEHICLE.md`, `WORLD_LOAD.md` +5 |
+| 0x0031a951 | 268 | `PhysicAttributes::InitWorld()` | implemented | `ACTOR_COLLISION.md`, `PHYSICS_DEPENDENCY.md`, `VEHICLE.md`, `WORLD_LOAD.md` +6 |
 | 0x0031aa5d | 724 | `PhysicAttributes::GetRandomDestination(unsigned short, unsigned short&, irr::core::vector3d<float> const&, float, float)` | implemented | `RANDOM_POSITION.md`, `SIDE_MISSIONS.md`, `retail_random_position.h`, `retail_side_mission.h` +6 |
 | 0x0031ad31 | 1388 | `PhysicAttributes::SetHeightAttributes(irr::core::vector3d<float> const&, PhysicInfo*)` | implemented | `HEIGHT_SEARCH.md`, `WORK_QUEUE.json:OG-015(MERGED)`, `WORK_QUEUE.json:OG-030(MERGED)` |
 | 0x0031b29d | 260 | `PhysicAttributes::PhysicAttributes(int, b2Body*)` | implemented | `CAMERA.md`, `JUMP_PHYSICS.md`, `VEHICLE.md`, `retail_camera.h` +9 |
-| 0x0031b3e9 | 1040 | `PhysicAttributes::SetHeightAttributes(irr::scene::ISceneNode*, irr::core::vector3d<float> const&, PhysicInfo&)` | implemented | `HEIGHT_SEARCH.md`, `WORK_QUEUE.json:OG-015(MERGED)`, `WORK_QUEUE.json:OG-030(MERGED)` |
+| 0x0031b3e9 | 1040 | `PhysicAttributes::SetHeightAttributes(irr::scene::ISceneNode*, irr::core::vector3d<float> const&, PhysicInfo&)` | implemented | `HEIGHT_SEARCH.md`, `WORK_QUEUE.json:OG-015(MERGED)`, `WORK_QUEUE.json:OG-030(MERGED)`, `tests/world_session.cpp` +1 |
 | 0x0031b9a9 | 4800 | `PhysicAttributes::IntersectSegmentWithHeightMap(PhysicInfo&, irr::core::plane3d<float> const&, irr::core::vector3d<float> const&, irr::core:` | implemented | `CMakeLists.txt`, `retail_height.h`, `retail_raycast.cpp`, `retail_raycast.h` +2 |
-| 0x0031cc69 | 136 | `PhysicAttributes::CreateNeighborTris(irr::scene::ISceneNode*, int)` | implemented | `ACTOR_COLLISION.md`, `SCENE_HEIGHT_BINDING.md`, `WORK_QUEUE.json:OG-035(MERGED)`, `retail_world_load.h` +1 |
+| 0x0031cc69 | 136 | `PhysicAttributes::CreateNeighborTris(irr::scene::ISceneNode*, int)` | implemented | `ACTOR_COLLISION.md`, `SCENE_HEIGHT_BINDING.md`, `WORK_QUEUE.json:OG-035(MERGED)`, `city_view.cpp` +5 |
 | 0x0031ccf1 | 644 | `PhysicAttributes::SetCurrentJumpShape(b2Shape*)` | implemented | `ACTOR_COLLISION.md`, `CONTACT_LISTENER.md`, `HEIGHT_SEARCH.md`, `JUMP_PHYSICS.md` +8 |
-| 0x0031cf75 | 1748 | `PhysicAttributes::GetNextRandomPos(int, int, irr::core::vector3d<float>)` | implemented | `AI.md`, `NPC.md`, `RANDOM_POSITION.md`, `WORK_QUEUE.json:OG-046(MERGED)` +7 |
+| 0x0031cf75 | 1748 | `PhysicAttributes::GetNextRandomPos(int, int, irr::core::vector3d<float>)` | implemented | `AI.md`, `NPC.md`, `RANDOM48.md`, `RANDOM_POSITION.md` +9 |
 | 0x0031d7a1 | 604 | `ContactListener::Persist(b2ContactPoint const*)` | implemented | `ACTOR_COLLISION.md`, `ACTOR_MOVEMENT.md`, `CONTACT_LISTENER.md`, `WORK_QUEUE.json:OG-021(MERGED)` +3 |
 | 0x0031da29 | 596 | `PhysicAttributes::IntersectSegmentWithHeightMap(irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vector3d<fl` | implemented | `CMakeLists.txt`, `retail_height.h`, `retail_raycast.cpp`, `retail_raycast.h` +2 |
 | 0x0031dc7d | 1100 | `ContactFilter::ShouldCollide(b2Shape*, b2Shape*)` | implemented | `ACTOR_COLLISION.md`, `JUMP_PHYSICS.md`, `LIVE_COLLISION.md`, `VEHICLE.md` +6 |
 | 0x0031e285 | 1816 | `PhysicAttributes::AddCollisionShapes(int, unsigned short)` | implemented | `ACTOR_COLLISION.md`, `HEIGHT_SEARCH.md`, `WORK_QUEUE.json:OG-015(MERGED)`, `tests/retail_height.cpp` |
 | 0x0031e99d | 376 | `PhysicAttributes::UpdateEdgesCollisions(int)` | implemented | `HEIGHT_SEARCH.md`, `JUMP_PHYSICS.md`, `WORK_QUEUE.json:OG-015(MERGED)` |
-| 0x0031eb15 | 132 | `PhysicAttributes::SetPhysicInfo(PhysicInfo const&, int)` | implemented | `ACTOR_COLLISION.md`, `CAMERA.md`, `retail_camera.h`, `retail_height.h` +8 |
-| 0x0031eb99 | 5038 | `PhysicAttributes::GetHeight(int, irr::core::vector3d<float> const&, bool, bool)` | implemented | `ACTOR_COLLISION.md`, `CAMERA.md`, `HEIGHT_SEARCH.md`, `JUMP_PHYSICS.md` +10 |
-| 0x0031ff49 | 248 | `PhysicAttributes::GetHeight(irr::core::vector3d<float> const&, int, bool)` | implemented | `CAMERA.md`, `HEIGHT_SEARCH.md`, `JUMP_PHYSICS.md`, `NPC.md` +21 |
+| 0x0031eb15 | 132 | `PhysicAttributes::SetPhysicInfo(PhysicInfo const&, int)` | implemented | `ACTOR_COLLISION.md`, `CAMERA.md`, `retail_camera.h`, `retail_character_vehicle.h` +11 |
+| 0x0031eb99 | 5038 | `PhysicAttributes::GetHeight(int, irr::core::vector3d<float> const&, bool, bool)` | implemented | `ACTOR_COLLISION.md`, `CAMERA.md`, `HEIGHT_SEARCH.md`, `JUMP_PHYSICS.md` +11 |
+| 0x0031ff49 | 248 | `PhysicAttributes::GetHeight(irr::core::vector3d<float> const&, int, bool)` | implemented | `CAMERA.md`, `HEIGHT_SEARCH.md`, `JUMP_PHYSICS.md`, `NPC.md` +23 |
 | 0x00320041 | 182 | `PhysicAttributes::GetHeightFrom(int, irr::core::vector3d<float> const&, int)` | implemented | `ACTOR_COLLISION.md`, `HEIGHT_FROM.md`, `VEHICLE.md`, `WORK_QUEUE.json:OG-052(MERGED)` +4 |
-| 0x003200f9 | 520 | `PhysicAttributes::Init(unsigned short, unsigned short, irr::core::vector3d<float> const&)` | implemented | `ACTOR_COLLISION.md`, `CMakeLists.txt`, `PLAYER.md`, `SPAWN_POINT.md` +28 |
+| 0x003200f9 | 520 | `PhysicAttributes::Init(unsigned short, unsigned short, irr::core::vector3d<float> const&)` | implemented | `ACTOR_COLLISION.md`, `CMakeLists.txt`, `PLAYER.md`, `SPAWN_POINT.md` +31 |
 | 0x00320351 | 2384 | `ContactListener::Add(b2ContactPoint const*)` | implemented | `ACTOR_COLLISION.md`, `ACTOR_MOVEMENT.md`, `CONTACT_LISTENER.md`, `WORK_QUEUE.json:OG-021(MERGED)` +7 |
 | 0x00321325 | 204 | `PhysicAttributes::~PhysicAttributes()` | implemented | `CAMERA.md`, `VEHICLE.md`, `retail_level_object.h`, `retail_npc.h` +4 |
 | 0x003213f1 | 44 | `crcReflect(unsigned int, char)` | implemented | `retail_scene_pool.cpp` |
@@ -3441,7 +3626,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00322155 | 88 | `SceneNodeManager::Pool::~Pool()` | implemented | `SCENE_POOL.md`, `retail_scene_pool.cpp` |
 | 0x003221ad | 92 | `SceneNodeManager::tearDown()` | implemented | `SCENE_POOL.md`, `retail_scene_pool.cpp` |
 | 0x00322209 | 68 | `SceneNodeManager::~SceneNodeManager()` | implemented | `SCENE_POOL.md`, `retail_scene_pool.cpp` |
-| 0x00322389 | 296 | `SceneNodeManager::grab(int, LevelObject*, int, void***)` | implemented | `FOG.md`, `LOCK.md`, `SCENE_POOL.md`, `WORK_QUEUE.json:OG-103(MERGED)` +7 |
+| 0x00322389 | 296 | `SceneNodeManager::grab(int, LevelObject*, int, void***)` | implemented | `FOG.md`, `LOCK.md`, `SCENE_POOL.md`, `WORK_QUEUE.json:OG-103(MERGED)` +8 |
 | 0x003225bd | 208 | `SceneNodeManager::Pool::extend(int)` | implemented | `FOG.md`, `LOCK.md`, `SCENE_POOL.md`, `WORK_QUEUE.json:OG-103(MERGED)` +4 |
 | 0x0032268d | 340 | `SceneNodeManager::findOrCreatePool(char const*, int, irr::collada::CColladaFactory*)` | implemented | `FOG.md`, `SCENE_POOL.md`, `city_view.h`, `retail_level_object_kinds.h` +3 |
 | 0x003227e1 | 32 | `World::World()` | implemented | `WORLD_LOAD.md`, `retail_world_load.h` |
@@ -3457,13 +3642,15 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00322fa1 | 60 | `CDrivingHud::showSpyGauge(bool)` | implemented | `retail_hud.cpp`, `retail_hud.h`, `world_host_script_ui.h` |
 | 0x00322fdd | 32 | `CDrivingHud::showCash(bool)` | implemented | `HUD.md`, `retail_hud.h`, `world_host_player.h` |
 | 0x00322ffd | 128 | `CDrivingHud::toggleWeaponSelector(bool)` | implemented | `HUD.md`, `retail_hud.h` |
-| 0x003230ad | 596 | `CDrivingHud::show()` | implemented | `HUD.md`, `WORLD_LOAD.md`, `retail_hud.h`, `tests/world_host_hud.cpp` +3 |
-| 0x00323301 | 332 | `CDrivingHud::hide()` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.cpp`, `world_host_hud.h` |
+| 0x003230ad | 596 | `CDrivingHud::show()` | implemented | `HUD.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_application.h` +5 |
+| 0x00323301 | 332 | `CDrivingHud::hide()` | implemented | `HUD.md`, `retail_application.cpp`, `retail_hud.h`, `world_host_hud.cpp` +1 |
 | 0x00323591 | 20 | `global constructors keyed to CDrivingHud::CDrivingHud(CHudManager*)` | partial | `retail_hud.h` |
-| 0x003235b1 | 36 | `CHudManager::show()` | implemented | `AUDIO.md`, `HUD.md`, `STATE_MACHINE.md`, `retail_gs_busted_menu.h` +17 |
+| 0x003235a5 | 12 | `CHudManager::init()` | implemented | `HUD.md`, `retail_hud.h`, `tests/world_host_hud.cpp` |
+| 0x003235b1 | 36 | `CHudManager::show()` | implemented | `AUDIO.md`, `HUD.md`, `STATE_MACHINE.md`, `retail_application.cpp` +22 |
 | 0x003235d5 | 16 | `CHudManager::isVisible() const` | implemented | `HUD.md`, `retail_hud.h`, `vulkan.cpp`, `world_host_hud.h` +1 |
-| 0x003235e5 | 8 | `CHudManager::lock()` | partial | `retail_gs_menus.h` |
-| 0x003235ed | 8 | `CHudManager::unlock()` | partial | `retail_gs_menus.h` |
+| 0x003235e5 | 8 | `CHudManager::lock()` | implemented | `HUD.md`, `STATE_MACHINE.md`, `retail_application.cpp`, `retail_application.h` +8 |
+| 0x003235ed | 8 | `CHudManager::unlock()` | implemented | `HUD.md`, `STATE_MACHINE.md`, `retail_application.cpp`, `retail_application.h` +7 |
+| 0x003235f5 | 6 | `CHudManager::isLocked() const` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.h` |
 | 0x003235fd | 34 | `CHudManager::retroEffect(bool)` | implemented | `HUD.md`, `WORLD_LOAD.md`, `retail_hud.h`, `world_host_hud.h` +2 |
 | 0x00323635 | 18 | `CHudManager::isWeaponVisible() const` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.h`, `world_host_script_manager.h` |
 | 0x003236e9 | 26 | `CHudManager::toggleWeaponSelector(bool)` | implemented | `HUD.md`, `MISSIONS.md`, `retail_hud.h`, `world_host_hud.h` |
@@ -3474,22 +3661,22 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00323821 | 16 | `CHudManager::useDriveBadBGInSpyGauge()` | implemented | `retail_mission.cpp`, `retail_mission.h`, `tests/world_host_spy_gauge.cpp`, `world_host_hud.h` |
 | 0x00323831 | 16 | `CHudManager::useDriveWellBGInSpyGauge()` | implemented | `WANTED.md`, `retail_mission.h`, `world_host_hud.h` |
 | 0x00323841 | 26 | `CHudManager::showSpyGauge(bool)` | implemented | `WANTED.md`, `retail_hud.h`, `retail_mission.h`, `tests/world_host_spy_gauge.cpp` +2 |
-| 0x003238ad | 70 | `CHudManager::switchWeapon()` | implemented | `HUD.md`, `MISSIONS.md`, `WEAPON.md`, `WORLD_LOAD.md` +14 |
-| 0x0032399d | 168 | `CHudManager::regUpdatableComponents()` | implemented | `HUD.md`, `retail_hud.h` |
+| 0x003238ad | 70 | `CHudManager::switchWeapon()` | implemented | `HUD.md`, `LEVEL_OBJECT.md`, `MISSIONS.md`, `WEAPON.md` +18 |
+| 0x0032399d | 168 | `CHudManager::regUpdatableComponents()` | implemented | `HUD.md`, `retail_hud.h`, `vulkan.cpp` |
 | 0x00323a45 | 24 | `CHudManager::isNearShop() const` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.h`, `world_host_player_context.cpp` |
 | 0x00323a5d | 24 | `CHudManager::notNearShop()` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.h`, `world_host_player_context.cpp` |
 | 0x00323a75 | 24 | `CHudManager::nearShop()` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.h`, `world_host_player_context.cpp` |
 | 0x00323a8d | 24 | `CHudManager::notNearCar()` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.h` |
 | 0x00323aa5 | 24 | `CHudManager::nearCar()` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.h` |
 | 0x00323abd | 68 | `CHudManager::sniping()` | implemented | `CAMERA.md`, `retail_camera.h`, `retail_hud.h`, `tests/world_host_camera.cpp` +6 |
-| 0x00323b01 | 52 | `CHudManager::walking()` | implemented | `CONTROLS.md`, `HUD.md`, `PLAYER.md`, `retail_controls.h` +8 |
+| 0x00323b01 | 52 | `CHudManager::walking()` | implemented | `CONTROLS.md`, `HUD.md`, `PLAYER.md`, `retail_controls.h` +9 |
 | 0x00323b35 | 52 | `CHudManager::driving()` | implemented | `HUD.md`, `retail_hud.h`, `world_host_controls_ui.cpp`, `world_host_controls_ui.h` +2 |
-| 0x00323be9 | 244 | `CHudManager::regDrawableComponents()` | implemented | `HUD.md`, `retail_hud.h` |
+| 0x00323be9 | 244 | `CHudManager::regDrawableComponents()` | implemented | `HUD.md`, `retail_hud.h`, `vulkan.cpp` |
 | 0x00323cdd | 58 | `CHudManager::limitToWeapon(int)` | implemented | `tests/world_host_script_ui.cpp`, `world_host_script_ui.cpp`, `world_host_script_ui.h` |
-| 0x00323d19 | 78 | `CHudManager::switchWeapon(int)` | implemented | `HUD.md`, `MISSIONS.md`, `WEAPON.md`, `WORLD_LOAD.md` +13 |
-| 0x00323d69 | 64 | `CHudManager::hide()` | implemented | `AUDIO.md`, `CAMERA.md`, `HUD.md`, `MINIMAP.md` +12 |
+| 0x00323d19 | 78 | `CHudManager::switchWeapon(int)` | implemented | `HUD.md`, `LEVEL_OBJECT.md`, `MISSIONS.md`, `WEAPON.md` +17 |
+| 0x00323d69 | 64 | `CHudManager::hide()` | implemented | `AUDIO.md`, `CAMERA.md`, `HUD.md`, `MINIMAP.md` +18 |
 | 0x0032401d | 20 | `global constructors keyed to CHudManager::CHudManager()` | partial | `retail_controls.h`, `retail_hud.h` |
-| 0x00324399 | 720 | `CHudManager::update(double)` | implemented | `CONTROLS.md`, `HUD.md`, `retail_controls.cpp`, `retail_controls.h` +3 |
+| 0x00324399 | 720 | `CHudManager::update(double)` | implemented | `CONTROLS.md`, `HUD.md`, `retail_controls.cpp`, `retail_controls.h` +8 |
 | 0x00324c85 | 2572 | `CHudManager::CHudManager()` | implemented | `HUD.md`, `retail_controls.h`, `retail_hud.h`, `tests/world_host_hud.cpp` |
 | 0x00325695 | 48 | `CWalkingHud::CWalkingHud(CHudManager*)` | partial | `retail_hud.h` |
 | 0x003256dd | 298 | `CWalkingHud::show()` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h`, `world_host_hud.cpp` |
@@ -3508,18 +3695,21 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00325c79 | 212 | `CSniperHud::hide()` | implemented | `retail_hud.h` |
 | 0x00325de9 | 20 | `global constructors keyed to CSniperHud::CSniperHud(CHudManager*)` | partial | `retail_hud.h` |
 | 0x00325dfd | 16 | `HudElement::hide()` | implemented | `retail_hud.h`, `world_host_mission_flow.h`, `world_host_script_manager.cpp` |
-| 0x00325e0d | 10 | `HudElement::show()` | implemented | `HUD.md`, `retail_hud.h`, `world_host_mission_flow.h` |
+| 0x00325e0d | 10 | `HudElement::show()` | implemented | `HUD.md`, `retail_hud.h`, `world_host_mission_flow.h`, `world_host_script_manager.cpp` |
 | 0x00325e19 | 8 | `HudElement::isVisible() const` | partial | `world_host_mission_flow.cpp` |
-| 0x00325e29 | 14 | `HudElement::reset()` | implemented | `retail_hud.h` |
+| 0x00325e29 | 14 | `HudElement::reset()` | implemented | `retail_hud.cpp`, `retail_hud.h`, `tests/retail_controls.cpp` |
 | 0x00325ed5 | 4 | `Ammo::setWeapon(Weapon*)` | implemented | `HUD.md`, `MISSIONS.md`, `WEAPON.md`, `retail_hud.h` +4 |
+| 0x00325ed9 | 2 | `Ammo::update(double)` | implemented | `retail_hud.cpp`, `retail_hud.h` |
 | 0x00325edd | 164 | `Ammo::drawNumber(int, int const*, int&, int, int) const` | implemented | `HUD.md`, `retail_hud.cpp` |
-| 0x00325f80 | 20 | `non-virtual thunk to Ammo::draw2d() const` | partial | `HUD.md`, `retail_hud.h`, `world_host_hud.cpp`, `world_host_hud.h` |
-| 0x00325f95 | 268 | `Ammo::draw2d() const` | implemented | `HUD.md`, `retail_hud.h`, `world_host_hud.cpp`, `world_host_hud.h` |
+| 0x00325f80 | 20 | `non-virtual thunk to Ammo::draw2d() const` | partial | `HUD.md`, `retail_hud.h`, `retail_video_rect.h`, `world_host_hud.cpp` +1 |
+| 0x00325f95 | 268 | `Ammo::draw2d() const` | implemented | `HUD.md`, `retail_hud.h`, `retail_video_rect.h`, `world_host_hud.cpp` +1 |
 | 0x00326125 | 148 | `Ammo::Ammo(ASprite*, int)` | implemented | `HUD.md`, `retail_hud.h` |
 | 0x003262fd | 20 | `global constructors keyed to Ammo::Ammo(ASprite*, int)` | partial | `retail_hud.h` |
 | 0x00326341 | 4 | `AnalogStick::switchMode(AnalogStick::Mode)` | implemented | `CONTROLS.md`, `HUD.md`, `retail_controls.h`, `world_host_hud.cpp` |
-| 0x00326431 | 24 | `AnalogStick::reset()` | implemented | `CONTROLS.md`, `retail_controls.h` |
+| 0x00326431 | 24 | `AnalogStick::reset()` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_hud.cpp`, `tests/retail_controls.cpp` |
 | 0x00326449 | 54 | `AnalogStick::update(double)` | implemented | `CONTROLS.md`, `retail_controls.h` |
+| 0x00326480 | 20 | `non-virtual thunk to AnalogStick::draw2d() const` | partial | `retail_controls.cpp`, `retail_controls.h`, `tests/retail_controls.cpp` |
+| 0x00326495 | 236 | `AnalogStick::draw2d() const` | implemented | `retail_controls.cpp`, `retail_controls.h`, `retail_sprite_globals.h`, `tests/retail_controls.cpp` |
 | 0x00326581 | 360 | `AnalogStick::AnalogStick(ASprite*, int, int)` | implemented | `CONTROLS.md`, `retail_controls.h` |
 | 0x00326755 | 20 | `global constructors keyed to AnalogStick::AnalogStick(ASprite*, int, int)` | partial | `retail_controls.h` |
 | 0x003268cc | 20 | `non-virtual thunk to AnalogStick::processTouch(long)` | partial | `retail_controls.cpp`, `retail_controls.h` |
@@ -3528,8 +3718,9 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00326e41 | 26 | `AnimatedButton::grayOut(bool)` | implemented | `HUD.md`, `retail_hud.h`, `world_host_script_ui.cpp`, `world_host_script_ui.h` |
 | 0x00326fa1 | 132 | `AnimatedButton::setWeaponAnim(int)` | implemented | `HUD.md`, `MISSIONS.md`, `WEAPON.md`, `retail_hud.h` +3 |
 | 0x00327025 | 14 | `AnimatedButton::setAnim(int)` | implemented | `HUD.md`, `retail_hud.h`, `world_host_side_mission_ui.h` |
-| 0x00327044 | 20 | `non-virtual thunk to AnimatedButton::draw2d() const` | partial | `retail_hud.h` |
-| 0x00327059 | 160 | `AnimatedButton::draw2d() const` | implemented | `HUD.md`, `retail_hud.h` |
+| 0x00327035 | 16 | `AnimatedButton::update(double)` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h`, `tests/retail_hud.cpp` +2 |
+| 0x00327044 | 20 | `non-virtual thunk to AnimatedButton::draw2d() const` | partial | `retail_hud.cpp`, `retail_hud.h` |
+| 0x00327059 | 160 | `AnimatedButton::draw2d() const` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h`, `retail_sprite_globals.h` +1 |
 | 0x003270f9 | 204 | `AnimatedButton::AnimatedButton(ASprite*, int, EvVButton::ButtonType::Type)` | implemented | `HUD.md`, `retail_hud.h` |
 | 0x0032721d | 20 | `global constructors keyed to AnimatedButton::AnimatedButton(ASprite*, int, EvVButton::ButtonType::Type)` | partial | `HUD.md`, `retail_hud.h` |
 | 0x00327231 | 2 | `ArmorBar::show()` | implemented | `HUD.md`, `retail_hud.cpp` |
@@ -3537,62 +3728,68 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00327279 | 18 | `ArmorBar::draw2d() const` | partial | `retail_hud.h` |
 | 0x0032728d | 84 | `ArmorBar::update(double)` | implemented | `HUD.md`, `retail_hud.h` |
 | 0x003274f1 | 52 | `Background::update(double)` | implemented | `retail_hud.cpp`, `retail_hud.h`, `tests/world_host_hud.cpp` |
-| 0x00327554 | 20 | `non-virtual thunk to Background::draw2d() const` | partial | `retail_hud.h` |
-| 0x00327569 | 94 | `Background::draw2d() const` | implemented | `retail_hud.h` |
+| 0x00327554 | 20 | `non-virtual thunk to Background::draw2d() const` | partial | `retail_hud.h`, `tests/retail_video_rect.cpp`, `vulkan.cpp` |
+| 0x00327569 | 94 | `Background::draw2d() const` | implemented | `retail_hud.h`, `tests/retail_video_rect.cpp`, `vulkan.cpp` |
 | 0x0032764d | 56 | `Background::Background(ASprite*, int)` | implemented | `retail_hud.h` |
 | 0x003276f1 | 20 | `global constructors keyed to Background::Background(ASprite*, int)` | partial | `retail_hud.h` |
-| 0x00327735 | 90 | `CarBar::update(double)` | implemented | `HUD.md`, `retail_hud.h` |
+| 0x00327735 | 90 | `CarBar::update(double)` | implemented | `HUD.md`, `retail_hud.h`, `vulkan.cpp` |
 | 0x003279a0 | 20 | `non-virtual thunk to CarBar::draw2d() const` | partial | `HUD.md`, `retail_hud.h` |
 | 0x003279b5 | 50 | `CarBar::draw2d() const` | implemented | `HUD.md`, `retail_hud.h` |
-| 0x003279e9 | 8 | `Cash::SetPosition(int, int)` | implemented | `world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
-| 0x003279f1 | 4 | `Cash::SetCash(int)` | implemented | `retail_mission_lifecycle.h`, `vulkan.cpp`, `world_host_mission_flow.h` |
-| 0x003279f5 | 4 | `Cash::GetCash()` | implemented | `world_host_mission_flow.h` |
-| 0x00327a4d | 36 | `Cash::AlignLeft()` | implemented | `MISSIONS.md`, `world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
-| 0x00327db1 | 132 | `Cash::Cash(ASprite*, int, int, int, int, int)` | implemented | `world_host_mission_flow.h` |
-| 0x00327f79 | 20 | `global constructors keyed to Cash::Cash(ASprite*, int, int, int, int, int)` | partial | `world_host_mission_flow.h` |
-| 0x00327f91 | 36 | `Gauge::setPercentage(float)` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `WANTED.md`, `retail_hud.h` +5 |
+| 0x003279e9 | 8 | `Cash::SetPosition(int, int)` | implemented | `retail_hud.h`, `tests/world_host_hud.cpp`, `world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
+| 0x003279f1 | 4 | `Cash::SetCash(int)` | implemented | `retail_hud.h`, `retail_mission_lifecycle.h`, `vulkan.cpp`, `world_host_mission_flow.h` |
+| 0x003279f5 | 4 | `Cash::GetCash()` | implemented | `retail_hud.h`, `world_host_mission_flow.h` |
+| 0x00327a29 | 36 | `Cash::AlignRight()` | implemented | `retail_hud.h`, `tests/world_host_hud.cpp` |
+| 0x00327a4d | 36 | `Cash::AlignLeft()` | implemented | `MISSIONS.md`, `retail_hud.h`, `tests/world_host_hud.cpp`, `world_host_mission_flow.cpp` +1 |
+| 0x00327a71 | 332 | `Cash::drawCash(int, int const*, int&, int) const` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h`, `tests/retail_hud.cpp` +2 |
+| 0x00327bbd | 22 | `Cash::update(double)` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h`, `tests/world_host_hud.cpp` +2 |
+| 0x00327bd4 | 20 | `non-virtual thunk to Cash::draw2d() const` | partial | `retail_hud.cpp`, `retail_hud.h`, `retail_script_manager_draw.cpp`, `retail_script_manager_draw.h` +7 |
+| 0x00327be9 | 324 | `Cash::draw2d() const` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h`, `retail_script_manager_draw.cpp` +9 |
+| 0x00327db1 | 132 | `Cash::Cash(ASprite*, int, int, int, int, int)` | implemented | `HUD.md`, `retail_hud.h`, `tests/world_host_hud.cpp` |
+| 0x00327f79 | 20 | `global constructors keyed to Cash::Cash(ASprite*, int, int, int, int, int)` | partial | `retail_hud.h`, `tests/world_host_hud.cpp` |
+| 0x00327f91 | 36 | `Gauge::setPercentage(float)` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `WANTED.md`, `retail_hud.cpp` +6 |
 | 0x00327fe4 | 20 | `non-virtual thunk to Gauge::draw2d() const` | partial | `HUD.md`, `retail_hud.h` |
 | 0x00327ff9 | 78 | `Gauge::draw2d() const` | implemented | `HUD.md`, `retail_hud.h` |
 | 0x003280d1 | 120 | `Gauge::Gauge(ASprite*, int, int, int)` | implemented | `retail_hud.h`, `tests/retail_asset_audit.cpp`, `tests/retail_mission_production.cpp` |
 | 0x003281b5 | 20 | `global constructors keyed to Gauge::Gauge(ASprite*, int, int, int)` | partial | `tests/retail_asset_audit.cpp`, `tests/retail_mission_production.cpp` |
-| 0x00328221 | 184 | `HealthBar::update(double)` | implemented | `HUD.md`, `retail_hud.h` |
-| 0x003284e9 | 72 | `HitWarning::update(double)` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h` |
+| 0x00328221 | 184 | `HealthBar::update(double)` | implemented | `HUD.md`, `retail_hud.h`, `vulkan.cpp` |
+| 0x003284e9 | 72 | `HitWarning::update(double)` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h`, `tests/world_host_hud.cpp` |
 | 0x003285e5 | 72 | `HitWarning::HitWarning(ASprite*, int)` | implemented | `HUD.md`, `retail_hud.h` |
 | 0x0032862c | 20 | `non-virtual thunk to HitWarning::draw2d() const` | partial | `retail_hud.h` |
-| 0x00328641 | 284 | `HitWarning::draw2d() const` | implemented | `HUD.md`, `retail_hud.h` |
+| 0x00328641 | 284 | `HitWarning::draw2d() const` | implemented | `HUD.md`, `retail_hud.h`, `retail_sprite_globals.h` |
 | 0x003287c9 | 20 | `global constructors keyed to HitWarning::HitWarning(ASprite*, int)` | partial | `HUD.md` |
 | 0x003287e1 | 18 | `HudElement::getTouchRegion() const` | implemented | `world_host_script_manager.h` |
 | 0x00328819 | 50 | `HudElement::blink(bool, bool)` | implemented | `retail_hud.h`, `tests/world_host_script_ui.cpp`, `world_host_hud.h`, `world_host_script_ui.h` |
-| 0x0032888c | 20 | `non-virtual thunk to HudElement::draw2d() const` | partial | `HUD.md`, `retail_hud.h`, `vulkan.cpp` |
-| 0x003288a1 | 172 | `HudElement::draw2d() const` | implemented | `HUD.md`, `retail_hud.h`, `vulkan.cpp` |
+| 0x0032884d | 8 | `HudElement::updateBlinkTimer(int)` | implemented | `retail_hud.cpp`, `tests/world_host_hud.cpp` |
+| 0x0032888c | 20 | `non-virtual thunk to HudElement::draw2d() const` | partial | `HUD.md`, `retail_controls.cpp`, `retail_controls.h`, `retail_hud.h` +4 |
+| 0x003288a1 | 172 | `HudElement::draw2d() const` | implemented | `HUD.md`, `retail_controls.cpp`, `retail_controls.h`, `retail_hud.h` +5 |
 | 0x0032894d | 112 | `HudElement::HudElement(ASprite*, int, bool)` | implemented | `HUD.md`, `retail_hud.h` |
 | 0x00328a29 | 20 | `global constructors keyed to HudElement::HudElement(ASprite*, int, bool)` | partial | `retail_hud.h` |
 | 0x00328b41 | 212 | `Map::setMap(Map::eMapType)` | implemented | `CMakeLists.txt`, `MINIMAP.md`, `WORLD_LOAD.md`, `retail_minimap.cpp` +4 |
 | 0x00328c15 | 52 | `Map::Map()` | implemented | `MINIMAP.md`, `retail_minimap.h` |
-| 0x00328c49 | 304 | `Map::draw() const` | implemented | `HUD.md`, `MINIMAP.md`, `retail_hud.h`, `retail_minimap.h` +1 |
+| 0x00328c49 | 304 | `Map::draw() const` | implemented | `HUD.md`, `MINIMAP.md`, `retail_hud.h`, `retail_minimap.h` +2 |
 | 0x00328de5 | 20 | `global constructors keyed to Map::Map()` | partial | `MINIMAP.md`, `retail_minimap.h` |
 | 0x00328df9 | 42 | `Message::isDisplayed()` | implemented | `retail_hud.h`, `world_host_script_manager.h` |
 | 0x00328e25 | 24 | `Message::setTimer(int)` | implemented | `retail_hud.h` |
 | 0x00328e6d | 16 | `Message::setAnim(int)` | implemented | `retail_hud.h` |
 | 0x00328e7d | 30 | `Message::clearMessage(bool)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_hud.h` +3 |
-| 0x00328e9d | 70 | `Message::setMessage(char const*, int)` | implemented | `MISSIONS.md`, `retail_hud.h`, `retail_mission.h`, `retail_mission_lifecycle.h` +5 |
+| 0x00328e9d | 70 | `Message::setMessage(char const*, int)` | implemented | `MISSIONS.md`, `retail_hud.h`, `retail_mission.h`, `retail_mission_lifecycle.h` +6 |
 | 0x00328ee4 | 20 | `non-virtual thunk to Message::draw2d() const` | partial | `HUD.md`, `retail_hud.h`, `vulkan.cpp` |
 | 0x00328ef9 | 26 | `Message::draw2d() const` | implemented | `HUD.md`, `SCRIPT_VM.md`, `retail_hud.h`, `vulkan.cpp` |
-| 0x00328f15 | 332 | `Message::update(double)` | implemented | `HUD.md`, `MISSIONS.md`, `SCRIPT_VM.md`, `retail_hud.h` +1 |
+| 0x00328f15 | 332 | `Message::update(double)` | implemented | `HUD.md`, `MISSIONS.md`, `SCRIPT_VM.md`, `retail_hud.cpp` +3 |
 | 0x00329101 | 136 | `Message::Message(ASprite*, MenuManager::eText, int, int)` | implemented | `retail_hud.h` |
-| 0x00329189 | 90 | `Message::setMessage(int, int, MenuManager::eText)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `retail_hud.h`, `retail_mission.h` +6 |
+| 0x00329189 | 90 | `Message::setMessage(int, int, MenuManager::eText)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `retail_hud.h`, `retail_mission.h` +7 |
 | 0x0032933d | 34 | `stlp_priv::_List_base<MiniMap::TrackableObject, std::allocator<MiniMap::TrackableObject> >::clear()` | partial | `AI.md`, `retail_ai.cpp` |
 | 0x00329381 | 192 | `irr::core::vector2d<float>::rotateBy(double, irr::core::vector2d<float> const&)` | implemented | `MINIMAP.md`, `retail_minimap.h` |
 | 0x003294b9 | 170 | `MiniMap::update(double)` | implemented | `MINIMAP.md`, `retail_hud.h`, `retail_minimap.h`, `vulkan.cpp` |
 | 0x00329565 | 64 | `MiniMap::deregisterAllForMapTracking()` | implemented | `MINIMAP.md`, `retail_minimap.h` |
 | 0x003295a5 | 212 | `MiniMap::MiniMap(ASprite*, int, int, int, int)` | implemented | `MINIMAP.md`, `retail_minimap.h`, `tests/world_host_menu_map.cpp` |
-| 0x00329679 | 128 | `MiniMap::registerForMapTracking(LevelObject*, bool)` | implemented | `MINIMAP.md`, `WORLD_LOAD.md`, `retail_level_object.h`, `retail_level_object_kinds.h` +6 |
-| 0x003296f9 | 66 | `MiniMap::deregisterForMapTracking(LevelObject*)` | implemented | `MINIMAP.md`, `retail_level_object.h`, `retail_level_object_kinds.h`, `retail_minimap.h` |
+| 0x00329679 | 128 | `MiniMap::registerForMapTracking(LevelObject*, bool)` | implemented | `MINIMAP.md`, `WORLD_LOAD.md`, `retail_level_object.h`, `retail_level_object_kinds.h` +10 |
+| 0x003296f9 | 66 | `MiniMap::deregisterForMapTracking(LevelObject*)` | implemented | `MINIMAP.md`, `retail_level_object.h`, `retail_level_object_kinds.h`, `retail_minimap.h` +3 |
 | 0x003298b9 | 20 | `global constructors keyed to MiniMap::MiniMap(ASprite*, int, int, int, int)` | partial | `MINIMAP.md`, `retail_minimap.h`, `tests/world_host_menu_map.cpp` |
 | 0x00329901 | 2012 | `MiniMap::_calculateXYOffset(irr::core::vector3d<float> const&, irr::core::rect<int> const&, bool, bool) const` | implemented | `MINIMAP.md`, `retail_minimap.h` |
-| 0x0032a0e0 | 20 | `non-virtual thunk to MiniMap::draw2d() const` | partial | `MINIMAP.md`, `retail_minimap.h`, `tests/retail_hud.cpp`, `vulkan.cpp` |
-| 0x0032a0f9 | 1380 | `MiniMap::draw2d() const` | implemented | `MINIMAP.md`, `retail_minimap.h`, `tests/retail_hud.cpp`, `vulkan.cpp` |
-| 0x0032a661 | 68 | `Radio::show()` | implemented | `AUDIO.md`, `HUD.md`, `retail_audio.h`, `retail_hud.cpp` +4 |
+| 0x0032a0e0 | 20 | `non-virtual thunk to MiniMap::draw2d() const` | partial | `MINIMAP.md`, `retail_hud.cpp`, `retail_minimap.h`, `tests/retail_hud.cpp` +1 |
+| 0x0032a0f9 | 1380 | `MiniMap::draw2d() const` | implemented | `MINIMAP.md`, `retail_hud.cpp`, `retail_minimap.h`, `tests/retail_hud.cpp` +1 |
+| 0x0032a661 | 68 | `Radio::show()` | implemented | `AUDIO.md`, `HUD.md`, `retail_audio.h`, `retail_hud.cpp` +6 |
 | 0x0032a7cc | 20 | `non-virtual thunk to Radio::draw2d() const` | partial | `retail_hud.cpp`, `retail_hud.h`, `tests/world_host_hud.cpp` |
 | 0x0032a7e1 | 50 | `Radio::draw2d() const` | implemented | `HUD.md`, `retail_hud.cpp`, `retail_hud.h`, `tests/world_host_hud.cpp` |
 | 0x0032a815 | 100 | `Radio::Radio(ASprite*, int, int, int, int, int, int)` | implemented | `retail_hud.h`, `tests/world_host_hud.cpp` |
@@ -3601,17 +3798,20 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0032a94d | 20 | `global constructors keyed to Radio::Radio(ASprite*, int, int, int, int, int, int)` | partial | `retail_hud.h`, `tests/world_host_hud.cpp` |
 | 0x0032aa85 | 20 | `global constructors keyed to RetroEffect::RetroEffect()` | partial | `HUD.md`, `retail_hud.h` |
 | 0x0032aa99 | 188 | `RetroEffect::RetroEffect()` | implemented | `HUD.md`, `retail_hud.h` |
-| 0x0032abe9 | 332 | `RetroEffect::draw2d() const` | implemented | `retail_hud.h` |
+| 0x0032abd4 | 20 | `non-virtual thunk to RetroEffect::draw2d() const` | partial | `vulkan.cpp` |
+| 0x0032abe9 | 332 | `RetroEffect::draw2d() const` | implemented | `retail_hud.h`, `vulkan.cpp` |
 | 0x0032ad65 | 16 | `Reward::setAnim(int)` | implemented | `MISSIONS.md`, `retail_mission_lifecycle.h` |
-| 0x0032ad75 | 38 | `Reward::setMessage(int, int)` | implemented | `MISSIONS.md`, `retail_mission_lifecycle.h`, `tests/world_host_mission.cpp`, `world_host_mission.cpp` +1 |
-| 0x0032ad9c | 20 | `non-virtual thunk to Reward::draw2d() const` | partial | `MISSIONS.md`, `vulkan.cpp`, `world_host_mission_flow.h` |
-| 0x0032adb1 | 42 | `Reward::draw2d() const` | implemented | `MISSIONS.md`, `vulkan.cpp`, `world_host_mission_flow.h` |
-| 0x0032addd | 138 | `Reward::update(double)` | implemented | `MISSIONS.md`, `retail_mission_lifecycle.h`, `vulkan.cpp` |
-| 0x0032ae69 | 168 | `Reward::Reward(ASprite*, int)` | implemented | `tests/world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
-| 0x0032b055 | 20 | `global constructors keyed to Reward::Reward(ASprite*, int)` | partial | `tests/world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
-| 0x0032b1dd | 24 | `SlideControl::reset()` | implemented | `CONTROLS.md`, `retail_controls.h` |
+| 0x0032ad75 | 38 | `Reward::setMessage(int, int)` | implemented | `MISSIONS.md`, `retail_mission_lifecycle.h`, `tests/world_host_hud.cpp`, `tests/world_host_mission.cpp` +2 |
+| 0x0032ad9c | 20 | `non-virtual thunk to Reward::draw2d() const` | partial | `HUD.md`, `MISSIONS.md`, `retail_hud.cpp`, `retail_hud.h` +2 |
+| 0x0032adb1 | 42 | `Reward::draw2d() const` | implemented | `HUD.md`, `MISSIONS.md`, `retail_hud.cpp`, `retail_hud.h` +3 |
+| 0x0032addd | 138 | `Reward::update(double)` | implemented | `HUD.md`, `MISSIONS.md`, `retail_hud.cpp`, `retail_hud.h` +5 |
+| 0x0032ae69 | 168 | `Reward::Reward(ASprite*, int)` | implemented | `tests/world_host_hud.cpp`, `tests/world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
+| 0x0032b055 | 20 | `global constructors keyed to Reward::Reward(ASprite*, int)` | partial | `tests/world_host_hud.cpp`, `tests/world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
+| 0x0032b1dd | 24 | `SlideControl::reset()` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_hud.cpp`, `tests/retail_controls.cpp` |
 | 0x0032b1f5 | 492 | `SlideControl::SlideControl(ASprite*, int, int, SlideControl::SlideControlMode)` | implemented | `CONTROLS.md`, `retail_controls.h` |
 | 0x0032b3e1 | 54 | `SlideControl::update(double)` | implemented | `CONTROLS.md`, `retail_controls.h` |
+| 0x0032b418 | 20 | `non-virtual thunk to SlideControl::draw2d() const` | partial | `retail_controls.cpp`, `retail_controls.h`, `tests/retail_controls.cpp` |
+| 0x0032b42d | 236 | `SlideControl::draw2d() const` | implemented | `retail_controls.cpp`, `retail_controls.h`, `retail_sprite_globals.h`, `tests/retail_controls.cpp` |
 | 0x0032b5ad | 164 | `SlideControl::processTouchRelease()` | implemented | `CONTROLS.md`, `retail_controls.h` |
 | 0x0032b650 | 20 | `non-virtual thunk to SlideControl::processTouch(long)` | partial | `retail_controls.cpp` |
 | 0x0032b665 | 668 | `SlideControl::processTouch(long)` | implemented | `CONTROLS.md`, `retail_controls.cpp`, `retail_controls.h` |
@@ -3632,7 +3832,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0032bcfd | 164 | `SwipeButton::SwipeButton(ASprite*, int)` | implemented | `HUD.md`, `retail_hud.h` |
 | 0x0032be0d | 20 | `global constructors keyed to SwipeButton::SwipeButton(ASprite*, int)` | partial | `retail_hud.h` |
 | 0x0032be25 | 8 | `TargetMarker::init(ASprite*, int, int)` | partial | `MINIMAP.md`, `retail_hud.cpp`, `retail_minimap.h` |
-| 0x0032be75 | 832 | `TargetMarker::draw() const` | implemented | `HUD.md`, `MINIMAP.md`, `retail_hud.h` |
+| 0x0032be75 | 832 | `TargetMarker::draw() const` | implemented | `HUD.md`, `MINIMAP.md`, `STATE_MACHINE.md`, `retail_controls.cpp` +4 |
 | 0x0032c234 | 20 | `non-virtual thunk to ToggleButton::processTouch(long)` | partial | `retail_hud.h` |
 | 0x0032c249 | 10 | `ToggleButton::processTouch(long)` | implemented | `CONTROLS.md`, `HUD.md`, `retail_controls.h`, `retail_hud.h` +1 |
 | 0x0032c314 | 20 | `non-virtual thunk to ToggleButton::draw2d() const` | partial | `retail_hud.h`, `tests/world_host_hud.cpp` |
@@ -3641,7 +3841,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0032c369 | 28 | `ToggleButton::processTouchRelease()` | implemented | `CONTROLS.md`, `HUD.md`, `retail_controls.h`, `retail_hud.h` +1 |
 | 0x0032c385 | 64 | `ToggleButton::ToggleButton(ASprite*, int, int)` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_hud.h` |
 | 0x0032c41d | 20 | `global constructors keyed to ToggleButton::ToggleButton(ASprite*, int, int)` | partial | `retail_hud.h` |
-| 0x0032c475 | 92 | `VirtualButton::update(double)` | implemented | `CONTROLS.md`, `HUD.md`, `retail_controls.h`, `retail_hud.cpp` +4 |
+| 0x0032c475 | 92 | `VirtualButton::update(double)` | implemented | `CONTROLS.md`, `HUD.md`, `retail_controls.h`, `retail_hud.cpp` +6 |
 | 0x0032c4d1 | 168 | `VirtualButton::VirtualButton(ASprite*, int, EvVButton::ButtonType::Type, bool)` | implemented | `CONTROLS.md`, `HUD.md`, `retail_controls.h`, `retail_hud.h` +2 |
 | 0x0032c5e5 | 20 | `global constructors keyed to VirtualButton::VirtualButton(ASprite*, int, EvVButton::ButtonType::Type, bool)` | partial | `retail_controls.h`, `retail_hud.h` |
 | 0x0032c678 | 20 | `non-virtual thunk to VirtualButton::processTouchRelease()` | partial | `retail_hud.h` |
@@ -3654,20 +3854,22 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0032c961 | 272 | `WantedMeter::WantedMeter(ASprite*, int)` | implemented | `WANTED.md`, `retail_hud.h` |
 | 0x0032cba9 | 54 | `Wheel::update(double)` | implemented | `CONTROLS.md`, `retail_controls.h` |
 | 0x0032cbe1 | 256 | `Wheel::Wheel(ASprite*, int)` | implemented | `CONTROLS.md`, `retail_controls.h` |
+| 0x0032cce0 | 20 | `non-virtual thunk to Wheel::draw2d() const` | partial | `HUD.md`, `STATE_MACHINE.md`, `retail_controls.h`, `retail_hud.cpp` +5 |
+| 0x0032ccf5 | 500 | `Wheel::draw2d() const` | implemented | `HUD.md`, `STATE_MACHINE.md`, `retail_controls.cpp`, `retail_controls.h` +6 |
 | 0x0032cfb8 | 20 | `non-virtual thunk to Wheel::processTouch(long)` | partial | `retail_controls.cpp` |
 | 0x0032cfcd | 300 | `Wheel::processTouch(long)` | implemented | `CONTROLS.md`, `retail_controls.cpp`, `retail_controls.h` |
 | 0x0032d131 | 92 | `Wheel::processTouchRelease()` | implemented | `CONTROLS.md`, `retail_controls.h` |
-| 0x0032d1bd | 44 | `CControlManager::lock()` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_mission.h`, `tests/retail_player_fixture.h` +9 |
+| 0x0032d1bd | 44 | `CControlManager::lock()` | implemented | `CONTROLS.md`, `retail_character_vehicle.h`, `retail_controls.h`, `retail_mission.h` +13 |
 | 0x0032d1e9 | 4 | `CControlManager::isLocked() const` | implemented | `CONTROLS.md`, `WORLD_LOAD.md`, `retail_controls.h`, `retail_mission.h` +1 |
 | 0x0032d1ed | 20 | `CControlManager::exitCombat()` | implemented | `CONTROLS.md`, `retail_controls.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls_ui.cpp` +1 |
 | 0x0032d201 | 50 | `CControlManager::init()` | implemented | `CONTROLS.md`, `WORLD_LOAD.md`, `retail_controls.h`, `retail_session.h` |
 | 0x0032d235 | 100 | `CControlManager::CControlManager()` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_session.cpp`, `retail_session.h` |
 | 0x0032d299 | 244 | `CControlManager::enterSniping(bool)` | implemented | `CONTROLS.md`, `retail_controls.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls_foot.cpp` +2 |
-| 0x0032d38d | 184 | `CControlManager::enterCar(bool)` | implemented | `CAMERA.md`, `CONTROLS.md`, `PLAYER.md`, `SCRIPT_VM.md` +20 |
-| 0x0032d445 | 22 | `CControlManager::unlock()` | implemented | `CONTROLS.md`, `retail_camera.h`, `retail_controls.h`, `retail_gs_failure.h` +13 |
+| 0x0032d38d | 184 | `CControlManager::enterCar(bool)` | implemented | `CAMERA.md`, `CONTROLS.md`, `PLAYER.md`, `SCRIPT_VM.md` +21 |
+| 0x0032d445 | 22 | `CControlManager::unlock()` | implemented | `CONTROLS.md`, `retail_camera.h`, `retail_character_vehicle.h`, `retail_controls.h` +17 |
 | 0x0032d45d | 112 | `CControlManager::exitSniping(bool)` | implemented | `CONTROLS.md`, `retail_camera.h`, `retail_controls.h`, `tests/world_host_camera.cpp` +5 |
 | 0x0032d4cd | 52 | `CControlManager::enterCombat()` | implemented | `CONTROLS.md`, `retail_controls.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls_ui.cpp` +1 |
-| 0x0032d501 | 108 | `CControlManager::exitCar(bool)` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_player_object.cpp`, `retail_player_object.h` +8 |
+| 0x0032d501 | 108 | `CControlManager::exitCar(bool)` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_player_object.cpp`, `retail_player_object.h` +9 |
 | 0x0032d6b1 | 20 | `global constructors keyed to CControlManager::s_sniperTutorial` | partial | `SAVES.md`, `retail_save.h` |
 | 0x0032d6f5 | 56 | `CControlManager::~CControlManager()` | implemented | `CONTROLS.md`, `retail_controls.h` |
 | 0x0032d72d | 400 | `CControlManager::update()` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_player.h`, `tests/world_host_player_frame.cpp` +5 |
@@ -3679,7 +3881,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0032d9e5 | 76 | `CDrivingControlHandler::deactivate()` | implemented | `CONTROLS.md`, `retail_controls.h` |
 | 0x0032da31 | 36 | `CDrivingControlHandler::init()` | implemented | `CONTROLS.md`, `retail_controls.h` |
 | 0x0032da55 | 60 | `CDrivingControlHandler::CDrivingControlHandler(CControlManager*)` | implemented | `retail_controls.h` |
-| 0x0032da91 | 2172 | `CDrivingControlHandler::onEvent(IEvent const*, EventManager const*)` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_gs3d_orientation.h`, `retail_random_position.h` +11 |
+| 0x0032da91 | 2172 | `CDrivingControlHandler::onEvent(IEvent const*, EventManager const*)` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_gs3d_orientation.h`, `retail_random_position.h` +12 |
 | 0x0032e4b9 | 56 | `CDrivingControlHandler::~CDrivingControlHandler()` | implemented | `retail_controls.h` |
 | 0x0032e521 | 12 | `COnFootControlHandler::init()` | implemented | `retail_controls.h`, `world_host_controls.h`, `world_host_controls_ui.h` |
 | 0x0032e55d | 44 | `COnFootControlHandler::releaseKeyboardKeys()` | implemented | `retail_controls.h`, `world_host_controls_foot.cpp` |
@@ -3694,7 +3896,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0032e6f9 | 116 | `COnFootControlHandler::handleAttackHeld()` | implemented | `retail_controls.h` |
 | 0x0032e76d | 144 | `COnFootControlHandler::handleAttackPressed()` | implemented | `retail_controls.h` |
 | 0x0032e7fd | 56 | `COnFootControlHandler::deactivate()` | implemented | `CONTROLS.md`, `retail_controls.h` |
-| 0x0032e835 | 1320 | `COnFootControlHandler::onKeyboardEvent(IEvent const*)` | implemented | `CONTROLS.md`, `retail_controls.h`, `world_host_controls_foot.cpp`, `world_host_controls_ui.cpp` |
+| 0x0032e835 | 1320 | `COnFootControlHandler::onKeyboardEvent(IEvent const*)` | implemented | `CONTROLS.md`, `retail_controls.h`, `retail_player_object.h`, `world_host_controls_foot.cpp` +1 |
 | 0x0032ed5d | 404 | `COnFootControlHandler::onEvent(IEvent const*, EventManager const*)` | implemented | `CONTROLS.md`, `retail_controls.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls.h` +2 |
 | 0x0032eef1 | 36 | `COnFootControlHandler::COnFootControlHandler(CControlManager*)` | implemented | `retail_controls.h` |
 | 0x0032f06d | 56 | `COnFootControlHandler::~COnFootControlHandler()` | implemented | `retail_controls.h` |
@@ -3713,8 +3915,8 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0032f611 | 18 | `ExplosionAnimCallback(irr::scene::ITimelineController*, void*)` | implemented | `tests/world_host_explosion.cpp`, `world_host_explosion.h` |
 | 0x0032f625 | 20 | `Explosion::getExplosionNode()` | implemented | `retail_visibility.h`, `world_host_visibility.cpp`, `world_host_visibility.h` |
 | 0x0032f669 | 116 | `Explosion::loadExplosion()` | implemented | `FOG.md`, `city_view.cpp`, `city_view.h`, `retail_rocket_object.h` +11 |
-| 0x0032f6dd | 140 | `Explosion::drawExplosion(irr::core::vector3d<float>, irr::core::vector3d<float>)` | implemented | `CAMERA.md`, `VEHICLE.md`, `city_view.cpp`, `city_view.h` +9 |
-| 0x0032f769 | 512 | `Explosion::applyExplosionDamage(LevelObject*, irr::core::vector3d<float>, float, int)` | implemented | `COMBAT.md`, `WEAPON.md`, `retail_level_object.h`, `retail_mission.cpp` +10 |
+| 0x0032f6dd | 140 | `Explosion::drawExplosion(irr::core::vector3d<float>, irr::core::vector3d<float>)` | implemented | `CAMERA.md`, `VEHICLE.md`, `city_view.cpp`, `city_view.h` +10 |
+| 0x0032f769 | 512 | `Explosion::applyExplosionDamage(LevelObject*, irr::core::vector3d<float>, float, int)` | implemented | `COMBAT.md`, `WEAPON.md`, `retail_level_object.h`, `retail_vehicle_explosion.cpp` +11 |
 | 0x0032fb19 | 188 | `Rocket::Load(Structs::Rocket const&)` | implemented | `COMBAT.md`, `GAME_OBJECT_MANAGER.md`, `WORLD_LOAD.md`, `retail_game_object_manager.h` +7 |
 | 0x0032fbd5 | 192 | `Rocket::explode(bool)` | implemented | `COMBAT.md`, `CONTACT_LISTENER.md`, `retail_rocket_object.h`, `retail_weapon_effects.h` +1 |
 | 0x0032fd15 | 124 | `Rocket::~Rocket()` | implemented | `COMBAT.md`, `retail_rocket_object.h`, `retail_weapon_effects.h` |
@@ -3729,7 +3931,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00330361 | 4 | `Weapon::getClip() const` | implemented | `retail_hud.h`, `retail_save.h`, `retail_weapon_manager.h`, `world_host_hud.h` |
 | 0x00330365 | 4 | `Weapon::getRange() const` | implemented | `retail_weapon_manager.h`, `world_host_npc_combat_binding.cpp` |
 | 0x00330369 | 4 | `Weapon::getCone() const` | implemented | `retail_weapon_manager.h` |
-| 0x0033036d | 4 | `Weapon::getDamage() const` | implemented | `COMBAT.md`, `retail_weapon_manager.h` |
+| 0x0033036d | 4 | `Weapon::getDamage() const` | implemented | `COMBAT.md`, `retail_weapon_manager.h`, `world_host_player_attack.cpp` |
 | 0x00330371 | 4 | `Weapon::getShootfrequency() const` | implemented | `retail_weapon_manager.h` |
 | 0x00330375 | 4 | `Weapon::getDryShootfrequency() const` | implemented | `retail_weapon_manager.h` |
 | 0x00330379 | 6 | `Weapon::isLocked() const` | implemented | `retail_save.h`, `retail_weapon_manager.h` |
@@ -3749,15 +3951,15 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00330665 | 464 | `Weapon::Load(Structs::Weapon const&)` | implemented | `FOG.md`, `GAME_OBJECT_MANAGER.md`, `WEAPON.md`, `WORLD_LOAD.md` +10 |
 | 0x00330835 | 72 | `Weapon::unlock()` | implemented | `retail_save.h`, `retail_weapon_manager.h`, `tests/world_host_script_ui.cpp`, `tests/world_session.cpp` |
 | 0x00330a05 | 68 | `Weapon::playDrySound()` | implemented | `AUDIO.md`, `retail_audio.h`, `retail_weapon_manager.h`, `tests/world_host_sound.cpp` +1 |
-| 0x00330a49 | 132 | `Weapon::isReady(bool)` | implemented | `retail_weapon_manager.h`, `tests/world_host_controls_foot.cpp` |
-| 0x00330acd | 300 | `Weapon::playReloadSound()` | implemented | `retail_weapon_manager.h` |
-| 0x00330bf9 | 128 | `Weapon::reload(bool)` | implemented | `WEAPON.md`, `WORK_QUEUE.json:OG-091(MERGED)`, `retail_weapon_manager.h` |
+| 0x00330a49 | 132 | `Weapon::isReady(bool)` | implemented | `retail_weapon_manager.h`, `tests/world_host_controls_foot.cpp`, `tests/world_host_player_attack.cpp` |
+| 0x00330acd | 300 | `Weapon::playReloadSound()` | implemented | `STATE_MACHINE.md`, `retail_weapon_manager.h`, `vulkan.cpp` |
+| 0x00330bf9 | 128 | `Weapon::reload(bool)` | implemented | `WEAPON.md`, `WORK_QUEUE.json:OG-091(MERGED)`, `retail_weapon_manager.h`, `tests/world_host_player_attack.cpp` +2 |
 | 0x00330c79 | 464 | `Weapon::playShootSound()` | implemented | `retail_weapon_manager.h` |
 | 0x00330e49 | 132 | `Weapon::shootProjectileFromCar(irr::core::vector3d<float> const&)` | implemented | `WEAPON.md`, `retail_weapon_manager.h` |
-| 0x00330ecd | 46 | `Weapon::photo()` | implemented | `WEAPON.md`, `retail_hud.h`, `retail_weapon_manager.h`, `tests/world_host_hud.cpp` +4 |
-| 0x00330efd | 74 | `Weapon::snipe(bool, irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vector3d<float>&)` | implemented | `WEAPON.md`, `retail_weapon_manager.h` |
+| 0x00330ecd | 46 | `Weapon::photo()` | implemented | `WEAPON.md`, `retail_hud.h`, `retail_weapon_manager.h`, `tests/world_host_hud.cpp` +5 |
+| 0x00330efd | 74 | `Weapon::snipe(bool, irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vector3d<float>&)` | implemented | `WEAPON.md`, `retail_weapon_manager.h`, `tests/world_host_player_attack.cpp` |
 | 0x00330f49 | 122 | `Weapon::shootFromCar(bool, irr::core::vector3d<float> const&, irr::core::vector3d<float> const&, irr::core::vector3d<float>&)` | implemented | `WEAPON.md`, `retail_weapon_manager.h` |
-| 0x00330fc5 | 90 | `Weapon::shootProjectile(irr::core::vector3d<float> const&)` | implemented | `WEAPON.md`, `retail_weapon_manager.h` |
+| 0x00330fc5 | 90 | `Weapon::shootProjectile(irr::core::vector3d<float> const&)` | implemented | `WEAPON.md`, `retail_weapon_manager.h`, `tests/world_host_player_attack.cpp` |
 | 0x00331021 | 264 | `Weapon::shoot(bool, irr::core::vector3d<float> const&, irr::core::vector3d<float>&)` | implemented | `WEAPON.md`, `retail_weapon_manager.h` |
 | 0x00331129 | 6 | `WeaponManager::unlimitedAmmo(bool)` | implemented | `retail_weapon_manager.h` |
 | 0x00331131 | 6 | `WeaponManager::areAmmoUnlimited() const` | implemented | `retail_weapon_manager.h` |
@@ -3771,10 +3973,10 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00331265 | 32 | `WeaponManager::~WeaponManager()` | implemented | `retail_weapon_manager.h` |
 | 0x00331285 | 72 | `WeaponManager::WeaponManager()` | implemented | `WEAPON.md`, `retail_weapon_manager.h` |
 | 0x003312cd | 316 | `WeaponManager::init()` | implemented | `AI.md`, `WEAPON.md`, `WORLD_LOAD.md`, `retail_player_object.h` +10 |
-| 0x00331409 | 70 | `WeaponManager::getAmmo(int, PlayerTest::eContext)` | implemented | `HUD.md`, `WEAPON.md`, `WORK_QUEUE.json:OG-091(MERGED)`, `retail_hud.h` +4 |
+| 0x00331409 | 70 | `WeaponManager::getAmmo(int, PlayerTest::eContext)` | implemented | `HUD.md`, `WEAPON.md`, `WORK_QUEUE.json:OG-091(MERGED)`, `retail_hud.h` +5 |
 | 0x00331451 | 68 | `WeaponManager::unlockAllWeapons()` | implemented | `retail_weapon_manager.h` |
 | 0x00331495 | 34 | `WeaponManager::limitToWeapon(int, PlayerTest::eContext)` | implemented | `retail_weapon_manager.h`, `tests/world_host_script_ui.cpp`, `world_host_script_ui.cpp`, `world_host_script_ui.h` |
-| 0x003314b9 | 28 | `WeaponManager::getCurrentWeapon() const` | implemented | `LOCK.md`, `PLAYER.md`, `retail_player_object.h`, `retail_weapon_manager.h` +3 |
+| 0x003314b9 | 28 | `WeaponManager::getCurrentWeapon() const` | implemented | `LOCK.md`, `PLAYER.md`, `retail_player_object.h`, `retail_weapon_manager.h` +6 |
 | 0x003314d5 | 38 | `WeaponManager::getWeaponInList(int, PlayerTest::eContext)` | implemented | `retail_npc.h`, `retail_save.h`, `retail_weapon_manager.h`, `tests/world_host_npc_combat_binding.cpp` +2 |
 | 0x003314fd | 198 | `WeaponManager::nextWeapon(int)` | implemented | `MISSIONS.md`, `retail_weapon_manager.h` |
 | 0x003315c5 | 86 | `WeaponManager::addWeapon(Weapon*)` | implemented | `WORLD_LOAD.md`, `retail_weapon_manager.h`, `world_session.cpp`, `world_session.h` |
@@ -3786,31 +3988,31 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003318d5 | 14 | `WeaponManager::setRHWeapon(Weapon*)` | implemented | `retail_weapon_manager.h` |
 | 0x003318e5 | 152 | `WeaponManager::swapWeapon()` | implemented | `MISSIONS.md`, `WEAPON.md`, `WORLD_LOAD.md`, `retail_weapon_manager.h` +3 |
 | 0x0033197d | 34 | `WeaponManager::swapWeapon(int)` | implemented | `MISSIONS.md`, `WEAPON.md`, `WORLD_LOAD.md`, `retail_weapon_manager.h` +3 |
-| 0x003319a1 | 102 | `WeaponManager::lockAllWeapons()` | implemented | `MISSIONS.md`, `SAVES.md`, `SCRIPT_VM.md`, `retail_weapon_manager.h` +5 |
+| 0x003319a1 | 102 | `WeaponManager::lockAllWeapons()` | implemented | `MISSIONS.md`, `SAVES.md`, `SCRIPT_VM.md`, `retail_save.h` +6 |
 | 0x00331a09 | 264 | `WeaponManager::getKeepWeaponsWhenBustedCost()` | implemented | `MISSIONS.md`, `WEAPON.md`, `retail_weapon_manager.h`, `world_host_mission_flow.h` |
 | 0x00331b11 | 324 | `__static_initialization_and_destruction_0(int, int)` | partial | `retail_weapon_manager.h` |
 | 0x00331c69 | 2 | `Camera::enter()` | implemented | `retail_camera.cpp` |
 | 0x00331c6d | 2 | `Camera::exit()` | implemented | `retail_camera.cpp` |
 | 0x00331cd1 | 40 | `Camera::Camera()` | implemented | `LEVEL_OBJECT.md`, `WORLD_LOAD.md`, `retail_level_object_kinds.h` |
-| 0x00331d8d | 36 | `CameraManager::setFOV(int)` | implemented | `CAMERA.md`, `retail_camera.cpp`, `retail_camera.h`, `tests/world_host_camera.cpp` +2 |
-| 0x00331db1 | 36 | `CameraManager::getFOV()` | implemented | `CAMERA.md`, `retail_camera.cpp`, `retail_camera.h`, `tests/retail_camera.cpp` |
-| 0x00331dd5 | 4 | `CameraManager::getCamera() const` | implemented | `SPAWN_POINT.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_level_object_kinds.h` +11 |
+| 0x00331d8d | 36 | `CameraManager::setFOV(int)` | implemented | `CAMERA.md`, `retail_camera.cpp`, `retail_camera.h`, `tests/world_host_camera.cpp` +3 |
+| 0x00331db1 | 36 | `CameraManager::getFOV()` | implemented | `CAMERA.md`, `retail_camera.cpp`, `retail_camera.h`, `tests/retail_camera.cpp` +1 |
+| 0x00331dd5 | 4 | `CameraManager::getCamera() const` | implemented | `CHARACTER.md`, `SPAWN_POINT.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md` +16 |
 | 0x00331ddd | 6 | `CameraManager::setSceneCamera(SceneCamera*)` | implemented | `tests/world_host_script_facade.cpp`, `world_host_script_facade.cpp` |
-| 0x00331de5 | 6 | `CameraManager::setTouchScreenInputs(bool)` | implemented | `MISSIONS.md`, `WORLD_LOAD.md`, `retail_session.h`, `tests/world_host_player_script.cpp` +4 |
+| 0x00331de5 | 6 | `CameraManager::setTouchScreenInputs(bool)` | implemented | `MISSIONS.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `retail_application.h` +7 |
 | 0x00331df5 | 460 | `AnimatableType<irr::core::vector3d<float> >::Update(float)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/retail_camera.cpp` |
-| 0x00331ff1 | 14 | `CameraManager::getPosition() const` | implemented | `CAMERA.md`, `city_view.cpp`, `city_view.h`, `retail_camera.h` +5 |
-| 0x00332001 | 14 | `CameraManager::getLookAt() const` | implemented | `retail_camera.h`, `world_host_npc_combat.h` |
+| 0x00331ff1 | 14 | `CameraManager::getPosition() const` | implemented | `CAMERA.md`, `city_view.cpp`, `city_view.h`, `retail_camera.h` +6 |
+| 0x00332001 | 14 | `CameraManager::getLookAt() const` | implemented | `retail_camera.h`, `world_host_npc_combat.h`, `world_host_player_attack.cpp` |
 | 0x00332011 | 112 | `CameraManager::clean()` | implemented | `CAMERA.md`, `retail_camera.h`, `retail_session.cpp`, `tests/retail_player_camera.cpp` |
-| 0x00332081 | 196 | `CameraManager::updateUpVector(float)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/retail_visibility.cpp`, `tests/world_host_controls_ui.cpp` +2 |
+| 0x00332081 | 196 | `CameraManager::updateUpVector(float)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/retail_visibility.cpp`, `tests/world_host_controls_ui.cpp` +4 |
 | 0x00332145 | 188 | `CameraManager::goToSide(bool)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/world_host_player_script.cpp`, `world_host_player_script.cpp` +1 |
 | 0x00332201 | 188 | `CameraManager::goBehind(LevelObject*)` | implemented | `CAMERA.md`, `SCRIPT_VM.md`, `city_view.h`, `retail_camera.h` +6 |
-| 0x003322bd | 276 | `CameraManager::enterMode(int, LevelObject*, float, int)` | implemented | `CAMERA.md`, `CMakeLists.txt`, `LOCK.md`, `VISIBILITY.md` +18 |
-| 0x003323d1 | 360 | `CameraManager::CameraManager(float, float, float, LevelObject*)` | implemented | `CAMERA.md`, `WORLD_LOAD.md`, `retail_visibility.h`, `tests/retail_player_camera.cpp` |
-| 0x00332539 | 68 | `CameraManager::getInstance()` | implemented | `CAMERA.md`, `LOCK.md`, `VISIBILITY.md`, `WORLD_LOAD.md` +28 |
+| 0x003322bd | 276 | `CameraManager::enterMode(int, LevelObject*, float, int)` | implemented | `CAMERA.md`, `CMakeLists.txt`, `LOCK.md`, `VISIBILITY.md` +19 |
+| 0x003323d1 | 360 | `CameraManager::CameraManager(float, float, float, LevelObject*)` | implemented | `CAMERA.md`, `HUD.md`, `WORLD_LOAD.md`, `retail_hud.h` +3 |
+| 0x00332539 | 68 | `CameraManager::getInstance()` | implemented | `CAMERA.md`, `LOCK.md`, `SCENE_MANAGER.md`, `VISIBILITY.md` +38 |
 | 0x0033257d | 156 | `CameraManager::updateTransition(float)` | implemented | `CAMERA.md`, `retail_camera.h` |
-| 0x00332771 | 1148 | `CameraManager::update(float)` | implemented | `CAMERA.md`, `STATE_MACHINE.md`, `VISIBILITY.md`, `WANTED.md` +11 |
+| 0x00332771 | 1148 | `CameraManager::update(float)` | implemented | `CAMERA.md`, `RANDOM48.md`, `STATE_MACHINE.md`, `VISIBILITY.md` +14 |
 | 0x00332bf1 | 260 | `CameraManager::processTouch(long)` | implemented | `CAMERA.md`, `CONTROLS.md`, `city_view.h`, `retail_camera.h` +2 |
-| 0x00332cf5 | 672 | `CameraManager::getClickedTarget(irr::core::line3d<float>, bool) const` | implemented | `CAMERA.md`, `retail_camera.h` |
+| 0x00332cf5 | 672 | `CameraManager::getClickedTarget(irr::core::line3d<float>, bool) const` | implemented | `CAMERA.md`, `retail_camera.h`, `world_session.h` |
 | 0x00333095 | 388 | `CameraManager::processTouchRelease()` | implemented | `CAMERA.md`, `retail_camera.h` |
 | 0x0033321d | 116 | `FollowCamera::updateAngles(int, int)` | implemented | `CAMERA.md`, `retail_camera.cpp`, `retail_camera.h` |
 | 0x003332c1 | 56 | `FollowCamera::~FollowCamera()` | implemented | `CAMERA.md` |
@@ -3822,11 +4024,11 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00333ab1 | 776 | `FollowCamera::update(float)` | implemented | `CAMERA.md`, `retail_camera.h` |
 | 0x00333db9 | 84 | `FPSCamera::incVerticalAngle(float)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls_ui.cpp` +1 |
 | 0x00333e41 | 280 | `FPSCamera::scroll(std::list<Point2D<short>*, std::allocator<Point2D<short>*> > const&)` | implemented | `CAMERA.md`, `retail_camera.h`, `world_host_camera.cpp`, `world_host_camera.h` +1 |
-| 0x00333f59 | 22 | `FPSCamera::zoom(int)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls_ui.cpp` +1 |
+| 0x00333f59 | 22 | `FPSCamera::zoom(int)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls_ui.cpp` +2 |
 | 0x00333f71 | 92 | `FPSCamera::enter()` | implemented | `CAMERA.md`, `retail_camera.h`, `retail_player_camera.cpp`, `tests/world_host_camera.cpp` +2 |
 | 0x00333fed | 212 | `FPSCamera::init(LevelObject*, int)` | implemented | `CAMERA.md`, `retail_camera.h` |
 | 0x003340c1 | 64 | `FPSCamera::exit()` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/world_host_camera.cpp`, `world_host_camera.cpp` +1 |
-| 0x003342ad | 220 | `FPSCamera::zoom(std::list<Point2D<short>*, std::allocator<Point2D<short>*> > const&)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls_ui.cpp` +1 |
+| 0x003342ad | 220 | `FPSCamera::zoom(std::list<Point2D<short>*, std::allocator<Point2D<short>*> > const&)` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/world_host_controls_ui.cpp`, `world_host_controls_ui.cpp` +2 |
 | 0x00334389 | 364 | `FPSCamera::updateTouchInputs()` | implemented | `CAMERA.md`, `retail_camera.h`, `tests/world_host_camera.cpp`, `world_host_camera.cpp` +1 |
 | 0x003344f5 | 324 | `FPSCamera::update(float)` | implemented | `CAMERA.md`, `retail_camera.h`, `retail_player_camera.cpp` |
 | 0x00334645 | 80 | `FreeLookCamera::updateHorizontalAngle(int, int, float)` | implemented | `CAMERA.md`, `retail_camera.h` |
@@ -3859,21 +4061,22 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00335cad | 8 | `Mission::skipFadeOut()` | implemented | `retail_mission_lifecycle.h`, `world_host_script_facade.cpp` |
 | 0x00335cb5 | 8 | `Mission::resumeFadeOut()` | implemented | `retail_mission_lifecycle.h`, `world_host_script_facade.cpp` |
 | 0x00335cbd | 6 | `Mission::setFailureCount(int)` | implemented | `retail_mission_lifecycle.h` |
-| 0x00335d8d | 100 | `Mission::fail()` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `city_view.cpp`, `city_view.h` +3 |
+| 0x00335cc5 | 96 | `Rct<int>::_validate()` | implemented | `retail_script_manager_draw.h` |
+| 0x00335d8d | 100 | `Mission::fail()` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `city_view.cpp`, `city_view.h` +5 |
 | 0x00335e0d | 84 | `Structs::Mission::Read(DataStream&)` | implemented | `MISSIONS.md`, `retail_mission_lifecycle.cpp`, `retail_mission_lifecycle.h` |
 | 0x00335e61 | 304 | `Mission::load(char const*)` | implemented | `MISSIONS.md`, `WORLD_LOAD.md`, `retail_mission_lifecycle.cpp`, `retail_mission_lifecycle.h` +4 |
-| 0x00335f91 | 156 | `Mission::~Mission()` | implemented | `world_session.cpp` |
+| 0x00335f91 | 156 | `Mission::~Mission()` | implemented | `retail_script_manager_draw.h`, `world_session.cpp` |
 | 0x003360c1 | 128 | `Mission::Mission()` | implemented | `WORLD_LOAD.md`, `retail_session.cpp` |
-| 0x0033620d | 312 | `Mission::draw()` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `retail_mission.h`, `retail_mission_lifecycle.h` +4 |
+| 0x0033620d | 312 | `Mission::draw()` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `retail_mission.h`, `retail_mission_lifecycle.h` +7 |
 | 0x00336345 | 120 | `Mission::message(int)` | implemented | `LEVEL_OBJECT.md`, `MISSIONS.md`, `SCRIPT_VM.md`, `retail_mission.cpp` +10 |
 | 0x003363bd | 20 | `Mission::objective(int, bool)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `retail_mission.cpp`, `retail_mission.h` +2 |
 | 0x003363d1 | 468 | `Mission::start(int, int)` | implemented | `MISSIONS.md`, `SAVES.md`, `SCRIPT_VM.md`, `retail_mission.cpp` +10 |
-| 0x003365a5 | 76 | `Mission::idle()` | implemented | `CMakeLists.txt`, `MISSIONS.md`, `WORLD_LOAD.md`, `city_view.cpp` +15 |
+| 0x003365a5 | 76 | `Mission::idle()` | implemented | `CMakeLists.txt`, `MISSIONS.md`, `WORLD_LOAD.md`, `city_view.cpp` +16 |
 | 0x003365f1 | 536 | `Mission::update(int)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `city_view.h` +14 |
-| 0x00336961 | 268 | `Mission::end()` | implemented | `CMakeLists.txt`, `MISSIONS.md`, `SCRIPT_VM.md`, `retail_audio.cpp` +7 |
+| 0x00336961 | 268 | `Mission::end()` | implemented | `CMakeLists.txt`, `MISSIONS.md`, `SCRIPT_VM.md`, `retail_audio.cpp` +8 |
 | 0x00336a6d | 6 | `IMissionCondition::cause() const` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `retail_mission.h`, `retail_side_mission.h` |
 | 0x00336a75 | 24 | `MissionConditionBeQuick::MissionConditionBeQuick(int)` | implemented | `retail_mission.cpp`, `retail_script_vm.h`, `tests/retail_mission_bomb.cpp`, `tests/retail_mission_stay_within.cpp` |
-| 0x00336a8d | 2 | `MissionConditionBeQuick::draw()` | implemented | `retail_mission.h`, `tests/retail_mission_bomb.cpp` |
+| 0x00336a8d | 2 | `MissionConditionBeQuick::draw()` | implemented | `retail_mission.h`, `retail_script_manager_draw.h`, `tests/retail_mission_bomb.cpp` |
 | 0x00336af9 | 244 | `MissionConditionBeQuick::evaluate(int)` | implemented | `retail_mission.cpp`, `retail_mission.h`, `tests/retail_mission_bomb.cpp`, `tests/retail_mission_stay_within.cpp` |
 | 0x00336d85 | 60 | `MissionConditionBeQuick::~MissionConditionBeQuick()` | implemented | `retail_mission.h`, `tests/retail_mission_bomb.cpp` |
 | 0x00336dc1 | 2 | `MissionConditionDriveWell::draw()` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `retail_side_mission.h` |
@@ -3881,27 +4084,28 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00337151 | 104 | `MissionConditionDriveWell::MissionConditionDriveWell(Vehicle*)` | implemented | `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `retail_mission.cpp`, `retail_mission.h` +5 |
 | 0x00337311 | 72 | `MissionConditionDriveWell::~MissionConditionDriveWell()` | implemented | `MISSIONS.md`, `SIDE_MISSIONS.md`, `retail_mission.h` |
 | 0x00337359 | 68 | `MissionConditionDriveWell::~MissionConditionDriveWell()` | implemented | `SIDE_MISSIONS.md`, `retail_mission.h`, `retail_side_mission.h` |
-| 0x003373d1 | 228 | `MissionConditionPhotographQuickly::evaluate(int)` | implemented | `CMakeLists.txt`, `retail_mission.cpp`, `retail_mission.h`, `tests/retail_mission_photograph.cpp` +1 |
+| 0x003373d1 | 228 | `MissionConditionPhotographQuickly::evaluate(int)` | implemented | `CMakeLists.txt`, `retail_mission.cpp`, `retail_mission.h`, `retail_player_object.h` +3 |
 | 0x003374b5 | 48 | `MissionConditionPhotographQuickly::MissionConditionPhotographQuickly(LevelObject*, int)` | implemented | `retail_script_vm.h`, `tests/retail_mission_photograph.cpp`, `tests/retail_mission_stay_within.cpp` |
-| 0x003376b9 | 40 | `MissionConditionProtectCar::evaluate(int)` | implemented | `retail_mission.h`, `tests/world_host_spy_gauge.cpp` |
+| 0x003376b9 | 40 | `MissionConditionProtectCar::evaluate(int)` | implemented | `retail_mission.h`, `tests/world_host_spy_gauge.cpp`, `world_session.h` |
 | 0x003376e1 | 2 | `MissionConditionProtectCar::draw()` | implemented | `retail_mission.h`, `tests/world_host_spy_gauge.cpp` |
 | 0x00337719 | 48 | `MissionConditionProtectCar::MissionConditionProtectCar(Vehicle*, int)` | implemented | `retail_mission.cpp`, `retail_mission.h`, `retail_script_vm.h`, `tests/retail_asset_audit.cpp` +1 |
 | 0x003378a1 | 60 | `MissionConditionProtectCar::~MissionConditionProtectCar()` | implemented | `retail_mission.h`, `tests/world_host_spy_gauge.cpp` |
 | 0x003378dd | 56 | `MissionConditionProtectCar::~MissionConditionProtectCar()` | implemented | `retail_mission.cpp`, `retail_mission.h`, `tests/world_host_spy_gauge.cpp` |
 | 0x00337915 | 28 | `MissionConditionProtectNPC::MissionConditionProtectNPC(NPC*, int)` | implemented | `retail_script_vm.h`, `tests/world_host_spy_gauge.cpp` |
+| 0x00337931 | 24 | `MissionConditionProtectNPC::evaluate(int)` | implemented | `world_session.h` |
 | 0x00337b05 | 36 | `MissionConditionProtectNPC::~MissionConditionProtectNPC()` | implemented | `tests/world_host_spy_gauge.cpp` |
 | 0x00337b59 | 12 | `MissionConditionSetUsUpTheBomb::draw()` | implemented | `retail_mission.h`, `tests/retail_mission_bomb.cpp` |
-| 0x00337b65 | 26 | `MissionConditionSetUsUpTheBomb::evaluate(int)` | implemented | `retail_mission.cpp`, `retail_mission.h`, `tests/retail_mission_bomb.cpp`, `tests/retail_mission_stage_explode.cpp` +2 |
+| 0x00337b65 | 26 | `MissionConditionSetUsUpTheBomb::evaluate(int)` | implemented | `retail_mission.cpp`, `retail_mission.h`, `tests/retail_mission_bomb.cpp`, `tests/retail_mission_stay_within.cpp` +2 |
 | 0x00337b81 | 40 | `MissionConditionSetUsUpTheBomb::~MissionConditionSetUsUpTheBomb()` | implemented | `retail_mission.h`, `tests/retail_mission_bomb.cpp` |
 | 0x00337ba9 | 32 | `MissionConditionSetUsUpTheBomb::~MissionConditionSetUsUpTheBomb()` | implemented | `retail_mission.h`, `tests/retail_mission_bomb.cpp` |
-| 0x00337bc9 | 36 | `MissionConditionSetUsUpTheBomb::MissionConditionSetUsUpTheBomb(int, Vehicle*)` | implemented | `retail_mission.cpp`, `retail_mission.h`, `retail_script_vm.h`, `tests/retail_mission_bomb.cpp` +3 |
+| 0x00337bc9 | 36 | `MissionConditionSetUsUpTheBomb::MissionConditionSetUsUpTheBomb(int, Vehicle*)` | implemented | `retail_mission.cpp`, `retail_mission.h`, `retail_script_vm.h`, `tests/retail_mission_bomb.cpp` +4 |
 | 0x00337d5d | 44 | `MissionConditionStayBetween::onEvent(IEvent const*, EventManager const*)` | implemented | `retail_mission.h`, `tests/world_host_spy_gauge.cpp` |
 | 0x00337db9 | 252 | `MissionConditionStayBetween::evaluate(int)` | implemented | `retail_mission.cpp`, `retail_mission.h`, `tests/world_host_spy_gauge.cpp` |
 | 0x00337eb5 | 116 | `MissionConditionStayBetween::MissionConditionStayBetween(LevelObject*, float, float)` | implemented | `retail_mission.cpp`, `retail_mission.h`, `retail_script_vm.h`, `tests/world_host_spy_gauge.cpp` +1 |
 | 0x00338095 | 104 | `MissionConditionStayBetween::~MissionConditionStayBetween()` | implemented | `retail_mission.h` |
 | 0x00338111 | 100 | `MissionConditionStayBetween::~MissionConditionStayBetween()` | implemented | `retail_mission.h`, `tests/world_host_spy_gauge.cpp` |
 | 0x003381a9 | 100 | `MissionConditionStayWithin::MissionConditionStayWithin(LevelObject*, int, int)` | implemented | `CMakeLists.txt`, `retail_mission.cpp`, `retail_mission.h`, `retail_script_vm.h` +1 |
-| 0x0033820d | 524 | `MissionConditionStayWithin::evaluate(int)` | implemented | `CMakeLists.txt`, `retail_mission.cpp`, `retail_mission.h`, `tests/retail_mission_stay_within.cpp` |
+| 0x0033820d | 524 | `MissionConditionStayWithin::evaluate(int)` | implemented | `CMakeLists.txt`, `retail_mission.cpp`, `retail_mission.h`, `tests/retail_mission_stay_within.cpp` +2 |
 | 0x00338639 | 18 | `Race::isPlayerWinner() const` | implemented | `world_host_script_flow.cpp`, `world_host_script_flow.h` |
 | 0x0033864d | 4 | `Race::getState() const` | implemented | `CONTROLS.md`, `tests/world_host_controls_ui.cpp`, `world_host_controls_ui.cpp`, `world_host_controls_ui.h` +1 |
 | 0x00338651 | 6 | `Race::ready()` | implemented | `world_host_script_flow.cpp`, `world_host_script_flow.h` |
@@ -3914,46 +4118,49 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00338891 | 364 | `Race::evaluate()` | implemented | `world_host_script_flow.cpp`, `world_host_script_flow.h` |
 | 0x00338b41 | 20 | `global constructors keyed to Race::Race()` | partial | `retail_session.h`, `world_host_script_flow.cpp`, `world_host_script_flow.h` |
 | 0x00338b55 | 6 | `Revive::finishCashLostAnims()` | implemented | `MISSIONS.md`, `retail_mission_lifecycle.h` |
-| 0x00338b8d | 32 | `Revive::draw2d()` | implemented | `world_host_mission_flow.h` |
-| 0x00338bc9 | 32 | `GSBustedMenu* StateMachine::pushState<GSBustedMenu>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h` +12 |
+| 0x00338b8d | 32 | `Revive::draw2d()` | implemented | `retail_script_manager_draw.cpp`, `retail_script_manager_draw.h`, `tests/retail_script_manager_draw.cpp`, `world_host_mission_flow.h` |
+| 0x00338bc9 | 32 | `GSBustedMenu* StateMachine::pushState<GSBustedMenu>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h` +13 |
 | 0x00338be9 | 60 | `Revive::~Revive()` | implemented | `world_host_mission_flow.h`, `world_host_script_manager.h` |
-| 0x00338c41 | 568 | `Revive::update(int)` | implemented | `MISSIONS.md`, `retail_gs_busted_menu.h`, `retail_mission_lifecycle.h`, `retail_mission_production.h` +3 |
+| 0x00338c41 | 568 | `Revive::update(int)` | implemented | `MISSIONS.md`, `retail_gs_busted_menu.h`, `retail_mission_lifecycle.h`, `retail_mission_production.h` +4 |
 | 0x00338e79 | 212 | `Revive::Revive(bool)` | implemented | `MISSIONS.md`, `retail_mission_lifecycle.h`, `tests/world_host_mission_flow.cpp`, `world_host_mission_flow.cpp` +1 |
 | 0x00339091 | 20 | `global constructors keyed to Revive::Revive(bool)` | partial | `retail_mission_lifecycle.h`, `tests/world_host_mission_flow.cpp`, `world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
 | 0x003390a5 | 36 | `Script::addCommand(Structs::ScriptCommand*)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.cpp` |
-| 0x003390e1 | 4 | `Script::getState() const` | implemented | `world_host_mission_flow.h`, `world_host_save.cpp`, `world_host_save.h`, `world_session.cpp` |
-| 0x003390e5 | 26 | `Script::peekCommand(int) const` | implemented | `retail_script_vm.h` |
+| 0x003390e1 | 4 | `Script::getState() const` | implemented | `retail_script_manager_draw.h`, `world_host_mission_flow.h`, `world_host_save.cpp`, `world_host_save.h` +1 |
+| 0x003390e5 | 26 | `Script::peekCommand(int) const` | implemented | `retail_script_manager_draw.h`, `retail_script_vm.h` |
 | 0x00339109 | 4 | `Script::getParent() const` | implemented | `retail_save.h`, `world_host_save.cpp`, `world_host_save.h` |
-| 0x003391f1 | 32 | `GSBlockingTutorial* StateMachine::pushState<GSBlockingTutorial>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h` +10 |
-| 0x0033922d | 58 | `Script::setState(Script::State, PlayerTest::eContext)` | implemented | `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_mission.h`, `retail_script_vm.cpp` +6 |
+| 0x003391f1 | 32 | `GSBlockingTutorial* StateMachine::pushState<GSBlockingTutorial>()` | implemented | `LEVEL_OBJECT.md`, `STATE_MACHINE.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h` +15 |
+| 0x0033922d | 58 | `Script::setState(Script::State, PlayerTest::eContext)` | implemented | `SAVES.md`, `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_mission.h` +8 |
 | 0x00339269 | 26 | `Script::unlockScript(int)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h` |
 | 0x003398b5 | 136 | `Script::unsetScriptObjectAction(LevelObject*, Script::eScriptAction)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h` |
 | 0x0033993d | 96 | `Script::lockScript(int)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h` |
 | 0x0033999d | 40 | `Script::setScriptObjectAction(LevelObject*, Script::eScriptAction)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h` |
 | 0x003399f1 | 656 | `Script::rewind()` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h`, `tests/retail_script_vm.cpp`, `tests/world_host_script_objects.cpp` +3 |
 | 0x00339c81 | 52 | `Script::finalize()` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h`, `tests/mid_mission_save.cpp`, `tests/retail_mission_wait_escape.cpp` +1 |
-| 0x00339cb9 | 12636 | `Script::executeCommand(Structs::ScriptCommand const*, int, int)` | partial | `CINEMATIC_SCHEDULER.md`, `HUD.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md` +35 |
+| 0x00339cb9 | 12636 | `Script::executeCommand(Structs::ScriptCommand const*, int, int)` | partial | `CINEMATIC_SCHEDULER.md`, `HUD.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md` +41 |
 | 0x0033ce19 | 252 | `Script::nextCommand(int)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h`, `tests/retail_script_scene_end.cpp` |
 | 0x0033cf15 | 64 | `Script::executeSubScript(int, int)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h` |
-| 0x0033cf55 | 98 | `Script::execute(int)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h`, `tests/city_collision.cpp`, `tests/retail_script_scene_end.cpp` +2 |
+| 0x0033cf55 | 98 | `Script::execute(int)` | implemented | `SCRIPT_VM.md`, `retail_gs_blocking_tutorial.h`, `retail_save.h`, `retail_script_vm.h` +6 |
 | 0x0033cfb9 | 50 | `ScriptManager::ScriptManager()` | implemented | `WANTED.md`, `WORLD_LOAD.md`, `retail_script_vm.h`, `retail_session.h` +10 |
 | 0x0033cfed | 14 | `ScriptManager::taggedKilled()` | implemented | `NPC.md`, `retail_mission.cpp`, `retail_mission.h`, `retail_script_vm.h` +5 |
-| 0x0033cffd | 8 | `ScriptManager::resume()` | implemented | `SCRIPT_VM.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h`, `retail_gs_menus.h` +8 |
-| 0x0033d021 | 20 | `ScriptManager::findScript(int) const` | implemented | `SCRIPT_VM.md`, `retail_save.h`, `retail_script_vm.cpp`, `retail_script_vm.h` +6 |
+| 0x0033cffd | 8 | `ScriptManager::resume()` | implemented | `SCRIPT_VM.md`, `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h` +14 |
+| 0x0033d021 | 20 | `ScriptManager::findScript(int) const` | implemented | `SCRIPT_VM.md`, `retail_save.cpp`, `retail_save.h`, `retail_script_vm.cpp` +8 |
 | 0x0033d035 | 8 | `ScriptManager::skipBlockingCommands()` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h`, `tests/world_host_mission.cpp`, `tests/world_host_vehicle_world.cpp` +1 |
-| 0x0033d03d | 16 | `ScriptManager::areBlockingCommandsSkipped() const` | implemented | `retail_script_vm.h`, `retail_session.h`, `retail_vehicle.h`, `tests/world_host_side_mission_world.cpp` +6 |
-| 0x0033d04d | 34 | `ScriptManager::isInCinematic() const` | implemented | `AI.md`, `AUDIO.md`, `CAMERA.md`, `CHARACTER.md` +31 |
+| 0x0033d03d | 16 | `ScriptManager::areBlockingCommandsSkipped() const` | implemented | `retail_mission_car_marks.h`, `retail_script_vm.h`, `retail_session.h`, `retail_vehicle.h` +7 |
+| 0x0033d04d | 34 | `ScriptManager::isInCinematic() const` | implemented | `AI.md`, `AUDIO.md`, `CAMERA.md`, `CHARACTER.md` +35 |
 | 0x0033d071 | 26 | `ScriptManager::isSkipButtonVisible() const` | implemented | `vulkan.cpp`, `world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
 | 0x0033d08d | 4 | `ScriptManager::getMission() const` | implemented | `LEVEL_OBJECT.md`, `retail_session.h`, `tests/world_host_kinds.cpp`, `tests/world_host_side_mission_ui.cpp` +3 |
 | 0x0033d0a5 | 4 | `ScriptManager::getCinematicsHudSprite() const` | implemented | `world_host_mission_flow.h` |
 | 0x0033d0a9 | 4 | `ScriptManager::getRace() const` | implemented | `world_host_controls_ui.h` |
-| 0x0033d105 | 60 | `ScriptManager::pause()` | implemented | `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h` +12 |
-| 0x0033d141 | 84 | `ScriptManager::playerDrives(Vehicle*)` | implemented | `SCRIPT_VM.md`, `retail_mission.h`, `tests/world_host_player_script.cpp`, `tests/world_host_script_manager.cpp` +1 |
-| 0x0033d195 | 36 | `ScriptManager::hideSkipButton()` | implemented | `MISSIONS.md`, `world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
+| 0x0033d105 | 60 | `ScriptManager::pause()` | implemented | `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `STATE_MACHINE.md`, `retail_gs_blocking_tutorial.h` +17 |
+| 0x0033d141 | 84 | `ScriptManager::playerDrives(Vehicle*)` | implemented | `SCRIPT_VM.md`, `retail_mission.h`, `retail_session.h`, `tests/world_host_player_script.cpp` +5 |
+| 0x0033d195 | 36 | `ScriptManager::hideSkipButton()` | implemented | `MISSIONS.md`, `world_host_mission_flow.cpp`, `world_host_mission_flow.h`, `world_host_script_manager.cpp` +1 |
+| 0x0033d1b9 | 40 | `ScriptManager::showSkipButton()` | implemented | `tests/world_session.cpp`, `world_host_script_manager.cpp`, `world_host_script_manager.h` |
 | 0x0033d271 | 112 | `ScriptManager::reachRunningCommand(int)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h` |
 | 0x0033d2e1 | 18 | `ScriptManager::missionIdle()` | implemented | `WORLD_LOAD.md`, `retail_mission_production.h`, `retail_session.cpp`, `retail_session.h` +6 |
-| 0x0033d361 | 84 | `ScriptManager::getInstance()` | implemented | `retail_gs_menus.h`, `retail_script_vm.cpp`, `retail_session.cpp`, `retail_session.h` +12 |
-| 0x0033d3d1 | 32 | `ScriptManager::resumeBlockingCommands()` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h` |
+| 0x0033d2f5 | 92 | `ScriptManager::drawFade() const` | implemented | `retail_script_manager_draw.cpp`, `retail_script_manager_draw.h`, `tests/retail_script_manager_draw.cpp`, `tests/retail_video_rect.cpp` |
+| 0x0033d351 | 14 | `ScriptManager::drawCinematicBars() const` | implemented | `retail_script_manager_draw.cpp`, `retail_script_manager_draw.h` |
+| 0x0033d361 | 84 | `ScriptManager::getInstance()` | implemented | `retail_application.h`, `retail_gs_menus.h`, `retail_script_vm.cpp`, `retail_session.cpp` +16 |
+| 0x0033d3d1 | 32 | `ScriptManager::resumeBlockingCommands()` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h`, `world_host_script_manager.cpp` |
 | 0x0033d3f1 | 52 | `ScriptManager::skipCutscene()` | implemented | `SCRIPT_VM.md`, `retail_controls.h`, `retail_mission.cpp`, `retail_mission.h` +5 |
 | 0x0033d625 | 28 | `Structs::StopObject::Read(DataStream&)` | implemented | `WORK_QUEUE.json:OG-001(MERGED)` |
 | 0x0033dc85 | 36 | `Structs::ActorWalkTo::Read(DataStream&)` | implemented | `WORK_QUEUE.json:OG-007(MERGED)` |
@@ -3961,13 +4168,13 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0033dce9 | 36 | `Structs::ActorRunTo::Read(DataStream&)` | implemented | `WORK_QUEUE.json:OG-007(MERGED)` |
 | 0x0033dd0d | 36 | `Structs::ActorRunPath::Read(DataStream&)` | implemented | `WORK_QUEUE.json:OG-007(MERGED)` |
 | 0x0033ddd5 | 2436 | `ScriptManager::loadCommand(DataStream&)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h` |
-| 0x0033e775 | 32 | `GSFailure* StateMachine::pushState<GSFailure>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h` +11 |
+| 0x0033e775 | 32 | `GSFailure* StateMachine::pushState<GSFailure>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h` +12 |
 | 0x0033e795 | 32 | `void SafeDelete<Revive>(Revive*&)` | implemented | `world_host_mission_flow.h`, `world_host_script_manager.h` |
 | 0x0033e7ed | 44 | `ScriptManager::respawnFromBustedOrDie(bool)` | implemented | `MISSIONS.md`, `tests/world_host_mission_flow.cpp`, `vulkan.cpp`, `world_host_mission_flow.h` +1 |
 | 0x0033e819 | 18 | `ScriptManager::missionResumeFadeOut()` | implemented | `world_host_script_facade.cpp` |
 | 0x0033e82d | 18 | `ScriptManager::missionSkipFadeOut()` | implemented | `retail_mission.h`, `world_host_script_facade.cpp` |
 | 0x0033e855 | 18 | `ScriptManager::missionClearConditions()` | implemented | `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `city_view.cpp`, `retail_mission.cpp` +4 |
-| 0x0033e869 | 30 | `ScriptManager::missionRegisterCondition(IMissionCondition*)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `city_view.cpp` +9 |
+| 0x0033e869 | 30 | `ScriptManager::missionRegisterCondition(IMissionCondition*)` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `city_view.cpp` +10 |
 | 0x0033e889 | 36 | `ScriptManager::missionOver()` | implemented | `MISSIONS.md`, `SCRIPT_VM.md`, `retail_mission.cpp`, `tests/mid_mission_save.cpp` +4 |
 | 0x0033e8ad | 18 | `ScriptManager::missionFail()` | implemented | `retail_mission_production.h`, `world_host_script_flow.cpp`, `world_host_script_flow.h`, `world_session.cpp` |
 | 0x0033e8c1 | 18 | `ScriptManager::message(int)` | implemented | `LEVEL_OBJECT.md`, `retail_mission.cpp`, `retail_session.h`, `tests/world_host_kinds.cpp` +4 |
@@ -3975,31 +4182,33 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0033e8e9 | 18 | `ScriptManager::missionStart(int, int)` | implemented | `MISSIONS.md`, `retail_mission.cpp`, `vulkan.cpp`, `world_host_script_flow.cpp` +1 |
 | 0x0033e8fd | 32 | `ScriptManager::saveGame()` | implemented | `tests/mid_mission_save.cpp`, `world_host_script_flow.cpp`, `world_host_script_flow.h` |
 | 0x0033e91d | 56 | `ScriptManager::loadMissions(char const*)` | implemented | `WORLD_LOAD.md`, `retail_session.cpp`, `retail_session.h`, `vulkan.cpp` +1 |
-| 0x0033e975 | 74 | `ScriptManager::displayOnMinimap(LevelObject*, bool, bool)` | implemented | `LEVEL_OBJECT.md`, `MINIMAP.md`, `NPC.md`, `SCRIPT_VM.md` +24 |
+| 0x0033e975 | 74 | `ScriptManager::displayOnMinimap(LevelObject*, bool, bool)` | implemented | `LEVEL_OBJECT.md`, `MINIMAP.md`, `NPC.md`, `SCRIPT_VM.md` +29 |
 | 0x0033e9c1 | 200 | `ScriptManager::freezeRunningScripts(Script const*, PlayerTest::eContext)` | implemented | `SCRIPT_VM.md`, `SIDE_MISSIONS.md`, `WORLD_LOAD.md`, `retail_mission.h` +7 |
-| 0x0033ea89 | 380 | `ScriptManager::setup()` | implemented | `CMakeLists.txt`, `retail_controls.h`, `tests/retail_world_load.cpp`, `tests/world_host_mission_flow.cpp` +8 |
+| 0x0033ea89 | 380 | `ScriptManager::setup()` | implemented | `CMakeLists.txt`, `retail_application.h`, `retail_controls.h`, `retail_script_manager_draw.cpp` +11 |
 | 0x0033ec05 | 188 | `ScriptManager::rewindRunningScripts()` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h`, `tests/world_host_mission_flow.cpp`, `vulkan.cpp` +2 |
 | 0x0033ecc1 | 88 | `ScriptManager::unlockFrozenScripts()` | implemented | `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_script_vm.h`, `retail_session.h` +3 |
-| 0x0033ed19 | 124 | `ScriptManager::findObject(char const*, bool)` | implemented | `SCRIPT_VM.md`, `retail_script_vm.h`, `tests/city_cinematic_entrance.cpp`, `tests/world_host_script_facade.cpp` +3 |
-| 0x0033ed95 | 400 | `ScriptManager::resetGame(bool, int)` | implemented | `CMakeLists.txt`, `SAVES.md`, `SCRIPT_VM.md`, `retail_level_object_kinds.h` +11 |
+| 0x0033ed19 | 124 | `ScriptManager::findObject(char const*, bool)` | implemented | `SCRIPT_VM.md`, `retail_mission_car_marks.h`, `retail_script_vm.h`, `tests/city_cinematic_entrance.cpp` +4 |
+| 0x0033ed95 | 400 | `ScriptManager::resetGame(bool, int)` | implemented | `CMakeLists.txt`, `SAVES.md`, `SCRIPT_VM.md`, `retail_level_object_kinds.h` +12 |
 | 0x0033ef25 | 104 | `ScriptManager::loadGame(bool)` | implemented | `CMakeLists.txt`, `SAVES.md`, `SCRIPT_VM.md`, `WORLD_LOAD.md` +10 |
-| 0x0033ef8d | 364 | `ScriptManager::loadScript(char const*, bool)` | implemented | `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_script_vm.h`, `retail_session.cpp` +4 |
+| 0x0033ef8d | 364 | `ScriptManager::loadScript(char const*, bool)` | implemented | `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_script_vm.h`, `retail_session.cpp` +5 |
 | 0x0033f0f9 | 244 | `ScriptManager::moveObject(LevelObject*, LevelObject*)` | implemented | `ACTOR_MOVEMENT.md`, `CINEMATIC_SCHEDULER.md`, `CMakeLists.txt`, `SCRIPT_VM.md` +9 |
-| 0x0033f1ed | 732 | `ScriptManager::setState(ScriptManager::State)` | partial | `SCRIPT_VM.md`, `retail_mission.cpp`, `world_host_mission_flow.cpp`, `world_host_script_manager.cpp` |
+| 0x0033f1ed | 732 | `ScriptManager::setState(ScriptManager::State)` | implemented | `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_mission.cpp`, `retail_mission.h` +9 |
 | 0x0033f4c9 | 72 | `ScriptManager::checkScreenPress()` | implemented | `MISSIONS.md`, `tests/world_host_mission.cpp`, `vulkan.cpp`, `world_host_mission.cpp` +4 |
-| 0x0033f511 | 1220 | `ScriptManager::update(int)` | implemented | `ACTOR_MOVEMENT.md`, `CAMERA.md`, `CMakeLists.txt`, `MISSIONS.md` +25 |
-| 0x0033fb1d | 20 | `global constructors keyed to ScriptManager::s_playerTest` | partial | `WORLD_LOAD.md`, `retail_script_vm.h`, `retail_session.h`, `tests/retail_world_load.cpp` +2 |
-| 0x0033fcb1 | 248 | `ScriptManager::unload()` | implemented | `world_session.cpp` |
-| 0x0033fe71 | 336 | `ScriptManager::draw()` | partial | `retail_mission.cpp` |
+| 0x0033f511 | 1220 | `ScriptManager::update(int)` | implemented | `ACTOR_MOVEMENT.md`, `CAMERA.md`, `CMakeLists.txt`, `MISSIONS.md` +28 |
+| 0x0033fb1d | 20 | `global constructors keyed to ScriptManager::s_playerTest` | partial | `WORLD_LOAD.md`, `retail_script_vm.h`, `retail_session.h`, `tests/retail_world_load.cpp` +5 |
+| 0x0033fc01 | 176 | `ScriptManager::getAvailableMissionScripts(std::vector<Script*, std::allocator<Script*> >&) const` | implemented | `CMakeLists.txt`, `retail_script_manager_draw.cpp`, `retail_script_manager_draw.h`, `tests/retail_script_manager_draw.cpp` |
+| 0x0033fcb1 | 248 | `ScriptManager::unload()` | implemented | `retail_script_manager_draw.h`, `world_session.cpp` |
+| 0x0033fda9 | 200 | `ScriptManager::tearDown()` | implemented | `retail_script_manager_draw.h` |
+| 0x0033fe71 | 336 | `ScriptManager::draw()` | implemented | `CMakeLists.txt`, `SCENE_MANAGER.md`, `STATE_MACHINE.md`, `retail_mission.cpp` +5 |
 | 0x00340095 | 34 | `stlp_priv::_List_base<IEventReceiver*, std::allocator<IEventReceiver*> >::clear()` | partial | `AI.md`, `retail_ai.cpp` |
 | 0x00340129 | 96 | `AIManager::AIManager()` | implemented | `AI.md`, `retail_ai.h`, `tests/world_host_ai.cpp`, `world_host_ai.cpp` +1 |
-| 0x00340305 | 336 | `AIManager::addAI(Vehicle*, gameloft::ai::StateID)` | implemented | `AI.md`, `SPAWN_POINT.md`, `VEHICLE.md`, `retail_ai.cpp` +9 |
-| 0x00340455 | 376 | `AIManager::addAI(NPC*, gameloft::ai::StateID)` | implemented | `AI.md`, `SPAWN_POINT.md`, `VEHICLE.md`, `retail_ai.cpp` +11 |
+| 0x00340305 | 336 | `AIManager::addAI(Vehicle*, gameloft::ai::StateID)` | implemented | `AI.md`, `SPAWN_POINT.md`, `VEHICLE.md`, `WORLD_LOAD.md` +15 |
+| 0x00340455 | 376 | `AIManager::addAI(NPC*, gameloft::ai::StateID)` | implemented | `AI.md`, `SPAWN_POINT.md`, `VEHICLE.md`, `WORLD_LOAD.md` +17 |
 | 0x00340639 | 56 | `AIManager::~AIManager()` | implemented | `AI.md`, `retail_ai.cpp`, `retail_ai.h`, `world_host_ai.cpp` +1 |
-| 0x00340671 | 56 | `AIManager::removeAI(Vehicle*)` | implemented | `AI.md`, `VEHICLE.md`, `retail_ai.h`, `retail_object_views.h` +13 |
+| 0x00340671 | 56 | `AIManager::removeAI(Vehicle*)` | implemented | `AI.md`, `VEHICLE.md`, `retail_ai.h`, `retail_object_views.h` +15 |
 | 0x003406a9 | 150 | `AIManager::clean()` | implemented | `AI.md`, `retail_ai.h`, `tests/world_host_ai.cpp`, `world_host_ai.h` +1 |
 | 0x00340741 | 164 | `AIManager::onEvent(IEvent const*, EventManager const*)` | implemented | `AI.md`, `retail_ai.h` |
-| 0x003407e5 | 54 | `AIManager::removeAI(NPC*)` | implemented | `AI.md`, `retail_ai.cpp`, `retail_ai.h`, `retail_object_views.h` +9 |
+| 0x003407e5 | 54 | `AIManager::removeAI(NPC*)` | implemented | `AI.md`, `retail_ai.cpp`, `retail_ai.h`, `retail_object_views.h` +13 |
 | 0x0034084d | 92 | `CivAgressiveController::onEvent(IEvent const*, EventManager const*)` | implemented | `AI.md`, `retail_ai.h` |
 | 0x003408a9 | 86 | `CivAgressiveController::switchState(gameloft::ai::StateID, gameloft::ai::TransitionCondition)` | implemented | `AI.md`, `retail_ai.h` |
 | 0x00340945 | 64 | `CivAgressiveController::~CivAgressiveController()` | implemented | `AI.md`, `retail_ai.h` |
@@ -4016,7 +4225,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0034171d | 144 | `CopVehicleController::switchState(gameloft::ai::StateID)` | implemented | `AI.md`, `retail_ai.h` |
 | 0x00341809 | 84 | `CopVehicleController::~CopVehicleController()` | implemented | `AI.md`, `retail_ai.h` |
 | 0x0034185d | 88 | `CopVehicleController::CopVehicleController(Vehicle*, gameloft::ai::Transition const&, gameloft::ai::StateID)` | implemented | `AI.md`, `retail_ai.h` |
-| 0x00341a3d | 744 | `CopVehicleController::onEvent(IEvent const*, EventManager const*)` | implemented | `AI.md`, `retail_ai.h` |
+| 0x00341a3d | 744 | `CopVehicleController::onEvent(IEvent const*, EventManager const*)` | implemented | `AI.md`, `WORLD_LOAD.md`, `retail_ai.h`, `world_host_script_npcs.cpp` |
 | 0x00341d25 | 64 | `GuardController::~GuardController()` | implemented | `AI.md`, `retail_ai.h` |
 | 0x00341f31 | 412 | `GuardController::onEvent(IEvent const*, EventManager const*)` | implemented | `AI.md`, `retail_ai.h` |
 | 0x003420cd | 340 | `GuardController::switchState(gameloft::ai::StateID, gameloft::ai::TransitionCondition)` | implemented | `AI.md`, `retail_ai.h` |
@@ -4028,7 +4237,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00342515 | 84 | `VehicleController::getNextWaypoint()` | implemented | `AI.md`, `retail_ai.h` |
 | 0x00342585 | 200 | `VehicleController::onEvent(IEvent const*, EventManager const*)` | implemented | `AI.md`, `retail_ai.h` |
 | 0x0034264d | 102 | `VehicleController::getNextPoint()` | implemented | `AI.md`, `retail_ai.h` |
-| 0x003426b5 | 356 | `VehicleController::switchState(gameloft::ai::StateID)` | implemented | `AI.md`, `retail_ai.h` |
+| 0x003426b5 | 356 | `VehicleController::switchState(gameloft::ai::StateID)` | implemented | `AI.md`, `retail_ai.h`, `world_host_script_npcs.cpp` |
 | 0x00342819 | 84 | `VehicleController::VehicleController(Vehicle*, gameloft::ai::Transition const&, gameloft::ai::StateID)` | implemented | `AI.md`, `retail_ai.cpp`, `retail_ai.h` |
 | 0x00342a15 | 72 | `VehicleController::~VehicleController()` | implemented | `AI.md`, `retail_ai.h` |
 | 0x00342a5d | 18 | `WantedLevelManager::storeWantedLevel()` | implemented | `AI.md`, `WANTED.md`, `retail_wanted.h` |
@@ -4039,7 +4248,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00342bc1 | 324 | `__static_initialization_and_destruction_0(int, int)` | implemented | `WANTED.md` |
 | 0x00342d05 | 20 | `global constructors keyed to WantedLevelManager::s_bTutoWantedLevel` | partial | `SAVES.md`, `SCRIPT_VM.md`, `retail_save.h`, `retail_session.h` +2 |
 | 0x00342d18 | 20 | `non-virtual thunk to WantedLevelManager::~WantedLevelManager()` | implemented | `WANTED.md` |
-| 0x00342e05 | 328 | `WantedLevelManager::_processWantedLevel()` | implemented | `AI.md`, `WANTED.md`, `retail_player_object.cpp`, `retail_wanted.h` +4 |
+| 0x00342e05 | 328 | `WantedLevelManager::_processWantedLevel()` | implemented | `AI.md`, `WANTED.md`, `retail_player_object.cpp`, `retail_wanted.h` +7 |
 | 0x00342f4d | 46 | `WantedLevelManager::restoreWantedLevel()` | implemented | `WANTED.md`, `retail_wanted.h` |
 | 0x00342f7d | 54 | `WantedLevelManager::resetWantedLevel()` | implemented | `MISSIONS.md`, `WANTED.md`, `WORLD_LOAD.md`, `retail_mission.h` +6 |
 | 0x00342fb4 | 20 | `non-virtual thunk to WantedLevelManager::update(double)` | partial | `WANTED.md`, `WORLD_LOAD.md`, `retail_mission.h`, `retail_state_machine.h` +4 |
@@ -4055,13 +4264,13 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0034365d | 104 | `Persistence::SeekBlock(int)` | implemented | `SAVES.md`, `retail_save.h` |
 | 0x00343835 | 176 | `Preferences::GetOrientation(char const*)` | implemented | `SAVES.md`, `retail_save.h` |
 | 0x003438e5 | 336 | `Preferences::SampleAndSave(char const*)` | implemented | `SAVES.md`, `retail_gs3d_orientation.h`, `retail_hud.h`, `retail_save.cpp` +6 |
-| 0x00343a39 | 604 | `Preferences::LoadAndApply(char const*)` | implemented | `SAVES.md`, `retail_gs3d_orientation.h`, `retail_save.h`, `tests/world_host_save.cpp` +7 |
+| 0x00343a39 | 604 | `Preferences::LoadAndApply(char const*)` | implemented | `SAVES.md`, `STATE_MACHINE.md`, `retail_application.h`, `retail_gs3d_orientation.h` +9 |
 | 0x00343df1 | 2 | `SaveGame::SampleObject(LevelObject*)` | partial | `retail_save.cpp` |
 | 0x00343f65 | 68 | `SaveGame::GetDefaultFilename()` | partial | `SAVES.md`, `WORLD_LOAD.md`, `retail_save.h`, `retail_script_vm.h` +8 |
 | 0x00343fd1 | 32 | `SaveGame::~SaveGame()` | implemented | `retail_script_vm.cpp` |
 | 0x00343ff1 | 36 | `SaveGame::SaveGame()` | implemented | `retail_script_vm.cpp`, `world_host_mission.cpp` |
 | 0x00344159 | 20 | `global constructors keyed to SaveGame::SaveGame()` | partial | `retail_script_vm.cpp`, `world_host_mission.cpp` |
-| 0x0034425d | 1476 | `SaveGame::LoadAndApply(char const*)` | implemented | `SAVES.md`, `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_achievements.cpp` +15 |
+| 0x0034425d | 1476 | `SaveGame::LoadAndApply(char const*)` | implemented | `SAVES.md`, `SCRIPT_VM.md`, `WORLD_LOAD.md`, `retail_achievements.cpp` +16 |
 | 0x00344821 | 1388 | `SaveGame::SampleAndSave(char const*)` | implemented | `MISSIONS.md`, `SAVES.md`, `retail_achievements.h`, `retail_save.h` +14 |
 | 0x00344d8d | 4 | `AchievementManager::Stat::getValue() const` | implemented | `SAVES.md`, `world_host_save.cpp`, `world_host_save.h` |
 | 0x00344d91 | 28 | `AchievementManager::getAchievementFromID(int) const` | implemented | `world_host_save.cpp`, `world_host_save.h` |
@@ -4093,17 +4302,17 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00345a21 | 16 | `AchievementManager::recordEndChapter()` | implemented | `tests/world_host_script_flow.cpp`, `world_host_script_flow.cpp`, `world_host_script_flow.h` |
 | 0x00345a31 | 24 | `AchievementManager::recordDrift(int)` | implemented | `VEHICLE.md`, `retail_achievements.cpp`, `retail_achievements.h`, `tests/world_host_vehicle_world.cpp` +2 |
 | 0x00345a49 | 16 | `AchievementManager::recordRanOverPed()` | implemented | `NPC.md`, `retail_achievements.h`, `world_host_achievements.h`, `world_host_npc.h` |
-| 0x00345a59 | 16 | `AchievementManager::recordBadgesEscaped(int)` | implemented | `WANTED.md`, `retail_achievements.h`, `retail_wanted.h`, `vulkan.cpp` +1 |
+| 0x00345a59 | 16 | `AchievementManager::recordBadgesEscaped(int)` | implemented | `WANTED.md`, `retail_achievements.h`, `retail_wanted.h`, `vulkan.cpp` +2 |
 | 0x00345a69 | 16 | `AchievementManager::recordNbArrests()` | implemented | `retail_achievements.h` |
-| 0x00345a79 | 60 | `AchievementManager::recordCarStolen(int)` | implemented | `retail_achievements.cpp`, `retail_achievements.h` |
+| 0x00345a79 | 60 | `AchievementManager::recordCarStolen(int)` | implemented | `retail_achievements.cpp`, `retail_achievements.h`, `world_host_player_script.h`, `world_session.cpp` |
 | 0x00345ab5 | 16 | `AchievementManager::recordKmDriven()` | implemented | `VEHICLE.md`, `tests/world_host_vehicle_world.cpp`, `world_host_vehicle_world.cpp`, `world_host_vehicle_world.h` |
 | 0x00345ac5 | 30 | `AchievementManager::recordRepair(int)` | implemented | `retail_achievements.cpp`, `retail_gs_menus.h` |
-| 0x00345ae5 | 40 | `AchievementManager::recordDestroyedVehicle(Vehicle const&)` | implemented | `retail_achievements.h`, `retail_mission.cpp`, `world_host_achievements.h` |
+| 0x00345ae5 | 40 | `AchievementManager::recordDestroyedVehicle(Vehicle const&)` | implemented | `retail_achievements.h`, `retail_vehicle_explosion.cpp`, `retail_vehicle_explosion.h`, `tests/retail_mission_stage_explode.cpp` +3 |
 | 0x00345b0d | 16 | `AchievementManager::recordCashSpent(int)` | implemented | `vulkan.cpp`, `world_host_mission_flow.cpp`, `world_host_mission_flow.h` |
-| 0x00345b1d | 36 | `AchievementManager::recordArmor(Item const&)` | implemented | `retail_achievements.h` |
-| 0x00345b41 | 36 | `AchievementManager::recordHealthPack(Item const&)` | implemented | `retail_achievements.h` |
+| 0x00345b1d | 36 | `AchievementManager::recordArmor(Item const&)` | implemented | `retail_achievements.h`, `retail_level_object_kinds.h`, `world_host_kinds.h` |
+| 0x00345b41 | 36 | `AchievementManager::recordHealthPack(Item const&)` | implemented | `retail_achievements.h`, `retail_level_object_kinds.h`, `world_host_kinds.h` |
 | 0x00345b65 | 30 | `AchievementManager::recordMissionCash(int)` | implemented | `world_host_mission.h`, `world_host_side_mission_ui.cpp`, `world_host_side_mission_ui.h` |
-| 0x00345b85 | 30 | `AchievementManager::recordDroppedCash(int)` | implemented | `retail_achievements.h` |
+| 0x00345b85 | 30 | `AchievementManager::recordDroppedCash(int)` | implemented | `retail_achievements.h`, `world_host_kinds.h` |
 | 0x00345ba5 | 120 | `AchievementManager::recordDeath(Character&)` | implemented | `CHARACTER.md`, `retail_achievements.cpp`, `retail_achievements.h`, `world_host_achievements.cpp` +2 |
 | 0x00345c1d | 48 | `AchievementManager::popCompletedAchievement()` | implemented | `SCRIPT_VM.md`, `retail_achievements.h`, `world_host_script_game.cpp` |
 | 0x00345dc1 | 20 | `global constructors keyed to AchievementManager::s_statCount` | partial | `retail_achievements.h`, `world_host_save.cpp`, `world_host_save.h`, `world_host_script_game.cpp` |
@@ -4123,7 +4332,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00346b89 | 4 | `SideMission::getTimer()` | implemented | `retail_side_mission.h` |
 | 0x00346b8d | 18 | `SideMission::finished()` | implemented | `retail_side_mission.h` |
 | 0x00346ba1 | 14 | `SideMission::getReward()` | implemented | `retail_side_mission.h` |
-| 0x00346cc1 | 32 | `GSFade* StateMachine::pushState<GSFade>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h` +10 |
+| 0x00346cc1 | 32 | `GSFade* StateMachine::pushState<GSFade>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h` +11 |
 | 0x00346ce1 | 32 | `SideMission::fadeInFadeOut()` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h` |
 | 0x00346d1d | 30 | `SideMission::start()` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `world_host_side_mission_ui.cpp` |
 | 0x00346d3d | 146 | `SideMission::isInCheckpointRange(irr::core::vector3d<float>, Checkpoint*)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `tests/world_host_side_mission_world.cpp`, `world_host_side_mission.h` +1 |
@@ -4148,7 +4357,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00347925 | 60 | `SideMissionManager::isMissionAvailable()` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h` |
 | 0x00347961 | 100 | `SideMissionManager::initMission()` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `tests/world_host_side_mission_session.cpp`, `tests/world_host_side_mission_ui.cpp` |
 | 0x003479c5 | 80 | `SideMissionManager::stop(bool)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `tests/world_host_side_mission_session.cpp`, `tests/world_host_side_mission_ui.cpp` |
-| 0x00347a31 | 32 | `GSSideMissionMenu* StateMachine::pushState<GSSideMissionMenu>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_busted_menu.h`, `retail_gs_failure.h` +10 |
+| 0x00347a31 | 32 | `GSSideMissionMenu* StateMachine::pushState<GSSideMissionMenu>()` | implemented | `LEVEL_OBJECT.md`, `WANTED.md`, `retail_gs_blocking_tutorial.h`, `retail_gs_busted_menu.h` +11 |
 | 0x00347ab1 | 80 | `SideMissionManager::clean()` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `world_host_side_mission_session.h` |
 | 0x00347b01 | 104 | `SideMissionManager::init()` | implemented | `CMakeLists.txt`, `SIDE_MISSIONS.md`, `retail_side_mission.h`, `tests/world_host_side_mission_session.cpp` +2 |
 | 0x00347b69 | 68 | `SideMissionManager::start()` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `world_host_side_mission_session.h` |
@@ -4160,7 +4369,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00347e85 | 8 | `TaxiSideMission::getObj2Message()` | partial | `retail_side_mission.h` |
 | 0x00347ebd | 16 | `TaxiSideMission::clean()` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h` |
 | 0x00347ee9 | 40 | `TaxiSideMission::TaxiSideMission()` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h` |
-| 0x00347f11 | 116 | `TaxiSideMission::dropOff(irr::core::vector3d<float>)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h` |
+| 0x00347f11 | 116 | `TaxiSideMission::dropOff(irr::core::vector3d<float>)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `world_host_script_npcs.cpp` |
 | 0x00347f85 | 392 | `TaxiSideMission::pickUp(irr::core::vector3d<float>, int&, float&, int)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h`, `world_host_side_mission.h`, `world_host_side_mission_world.cpp` |
 | 0x0034810d | 548 | `TaxiSideMission::begin(irr::core::vector3d<float>, int, int&, float&)` | implemented | `SIDE_MISSIONS.md`, `retail_side_mission.h` |
 | 0x00348489 | 4 | `Trail::SetSegmentWidth(float)` | implemented | `PARTICLES.md`, `retail_trail.h` |
@@ -4171,7 +4380,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00348735 | 812 | `Trail::BuildPoint(int, bool)` | implemented | `PARTICLES.md`, `retail_trail.cpp`, `retail_trail.h` |
 | 0x00348a61 | 322 | `Trail::AddPoint(irr::core::vector3d<float>&, irr::core::vector3d<float>&, bool)` | implemented | `PARTICLES.md`, `retail_trail.cpp` |
 | 0x00348ba5 | 216 | `Trail::Update(irr::core::vector3d<float>&, irr::core::vector3d<float>&, bool)` | implemented | `PARTICLES.md`, `VEHICLE.md`, `retail_trail.cpp`, `retail_trail.h` +1 |
-| 0x00348cfd | 500 | `Trail::CreateMeshSceneNode()` | implemented | `FOG.md`, `PARTICLES.md`, `WORLD_LOAD.md`, `retail_trail.h` +5 |
+| 0x00348cfd | 500 | `Trail::CreateMeshSceneNode()` | implemented | `FOG.md`, `PARTICLES.md`, `WORLD_LOAD.md`, `retail_actor_graph.h` +6 |
 | 0x00348ef1 | 116 | `Trail::Init(int, int, int, float, float)` | implemented | `PARTICLES.md`, `retail_session.cpp`, `retail_trail.h`, `world_host_boundary.cpp` |
 | 0x00348f65 | 48 | `__tcf_2` | partial | `retail_trail.h` |
 | 0x00348f95 | 32 | `TrailMgr::TrailMgr()` | implemented | `WORLD_LOAD.md`, `retail_session.cpp`, `retail_session.h`, `retail_trail.h` |
@@ -4187,45 +4396,46 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003493a1 | 32 | `AnimObject::~AnimObject()` | implemented | `world_session.cpp` |
 | 0x003493c1 | 8 | `AnimObject::SetPosition(float, float, float)` | implemented | `world_host_mission.cpp`, `world_host_mission.h`, `world_session.cpp` |
 | 0x003493cd | 12 | `AnimObject::Restart()` | implemented | `retail_mission_production.h`, `world_host_mission.h` |
-| 0x003493d9 | 40 | `AnimObject::SetAnim(int)` | implemented | `retail_hud.h`, `retail_mission_production.h`, `tests/world_host_script_manager.cpp`, `world_host_mission.h` +4 |
-| 0x00349401 | 18 | `AnimObject::SetAnim(int, int)` | implemented | `tests/world_host_script_manager.cpp`, `world_host_mission.h`, `world_host_mission_flow.h`, `world_host_script_manager.cpp` +2 |
+| 0x003493d9 | 40 | `AnimObject::SetAnim(int)` | implemented | `retail_hud.h`, `retail_mission_production.h`, `retail_script_manager_draw.cpp`, `tests/world_host_player_script.cpp` +6 |
+| 0x00349401 | 18 | `AnimObject::SetAnim(int, int)` | implemented | `retail_script_manager_draw.cpp`, `retail_script_manager_draw.h`, `tests/retail_script_manager_draw.cpp`, `tests/world_host_player_script.cpp` +7 |
 | 0x00349445 | 112 | `AnimObject::IsAnimOver()` | implemented | `retail_hud.h`, `retail_mission_production.h`, `tests/world_host_mission_flow.cpp`, `world_host_mission.cpp` +5 |
-| 0x0034950d | 84 | `AnimObject::Draw()` | implemented | `MINIMAP.md`, `MISSIONS.md`, `retail_gs_failure.h`, `retail_hud.cpp` +5 |
-| 0x003495b1 | 136 | `AnimObject::UpdateFrame()` | implemented | `MINIMAP.md`, `menu_runtime_map.cpp`, `menu_runtime_map.h`, `retail_hud.cpp` +8 |
-| 0x00349639 | 12 | `AnimObject::Update(int)` | implemented | `menu_runtime_map.h`, `retail_hud.h`, `retail_mission_production.h`, `vulkan.cpp` +7 |
-| 0x003496e5 | 52 | `ASprite::ASprite()` | partial | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +1 |
-| 0x00349719 | 60 | `ASprite::ASprite(ASprite const&)` | partial | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +1 |
-| 0x0034975d | 64 | `ASprite::ASprite(unsigned char*)` | partial | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +1 |
+| 0x0034950d | 84 | `AnimObject::Draw()` | implemented | `HUD.md`, `MINIMAP.md`, `MISSIONS.md`, `retail_gs_failure.h` +9 |
+| 0x003495b1 | 136 | `AnimObject::UpdateFrame()` | implemented | `HUD.md`, `MINIMAP.md`, `menu_runtime_map.cpp`, `menu_runtime_map.h` +9 |
+| 0x00349639 | 12 | `AnimObject::Update(int)` | implemented | `menu_runtime_map.h`, `retail_hud.cpp`, `retail_hud.h`, `retail_mission_production.h` +8 |
+| 0x003496e5 | 52 | `ASprite::ASprite()` | partial | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +3 |
+| 0x00349719 | 60 | `ASprite::ASprite(ASprite const&)` | partial | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +3 |
+| 0x0034975d | 64 | `ASprite::ASprite(unsigned char*)` | partial | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +3 |
 | 0x0034979d | 14 | `ASprite::GetAFrame(int) const` | partial | `retail_mission_production.h` |
 | 0x003497b5 | 2 | `ASprite::MakeImage(int, unsigned int)` | implemented | `world_host_mission.cpp` |
 | 0x00349815 | 16 | `ASprite::GetModule(int) const` | partial | `retail_sprite.h` |
-| 0x00349899 | 152 | `ASprite::ASprite(IFileStream*)` | partial | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +1 |
+| 0x00349899 | 152 | `ASprite::ASprite(IFileStream*)` | partial | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +3 |
 | 0x00349931 | 72 | `ASprite::~ASprite()` | implemented | `retail_loading_screen.cpp` |
 | 0x003499dd | 106 | `ASprite::GetAFrame(int, int)` | implemented | `retail_hud.h`, `retail_mission_production.h` |
-| 0x00349ac1 | 452 | `ASprite::ASprite(char const*)` | implemented | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_state_machine.cpp` +5 |
+| 0x00349ac1 | 452 | `ASprite::ASprite(char const*)` | implemented | `STATE_MACHINE.md`, `retail_loading_screen.cpp`, `retail_loading_screen.h`, `retail_script_manager_draw.cpp` +8 |
 | 0x00349d81 | 82 | `ASprite::GetAnimDuration(int)` | implemented | `retail_hud.h`, `tests/world_host_mission_flow.cpp`, `tests/world_host_script_manager.cpp`, `world_host_mission.cpp` +4 |
-| 0x00349e15 | 512 | `ASprite::PaintModule(int, int, int, int) const` | implemented | `STATE_MACHINE.md`, `retail_loading_screen.h`, `retail_sprite.cpp`, `retail_sprite.h` +2 |
+| 0x00349e15 | 512 | `ASprite::PaintModule(int, int, int, int) const` | implemented | `HUD.md`, `STATE_MACHINE.md`, `retail_hud.cpp`, `retail_loading_screen.cpp` +10 |
 | 0x0034a015 | 220 | `ASprite::PaintFModule(int, int, int, int, int) const` | implemented | `retail_loading_screen.h`, `retail_sprite.cpp`, `retail_sprite.h`, `tests/retail_sprite_paint.cpp` |
-| 0x0034a0f1 | 84 | `ASprite::PaintFrame(int, int, int, int) const` | implemented | `CMakeLists.txt`, `HUD.md`, `MINIMAP.md`, `retail_hud.h` +6 |
+| 0x0034a0f1 | 84 | `ASprite::PaintFrame(int, int, int, int) const` | implemented | `CMakeLists.txt`, `HUD.md`, `MINIMAP.md`, `retail_controls.cpp` +10 |
 | 0x0034a145 | 64 | `ASprite::PaintAFrame(int, int, int, int, int) const` | implemented | `retail_gs_failure.h`, `retail_hud.cpp`, `world_host_mission.h` |
-| 0x0034a21d | 20 | `global constructors keyed to ASprite::s_global_transform` | partial | `retail_hud.h`, `retail_loading_screen.h` |
+| 0x0034a185 | 152 | `__static_initialization_and_destruction_0(int, int)` | implemented | `retail_sprite_globals.h`, `tests/retail_loading_screen.cpp` |
+| 0x0034a21d | 20 | `global constructors keyed to ASprite::s_global_transform` | implemented | `HUD.md`, `STATE_MACHINE.md`, `retail_application.h`, `retail_hud.h` +5 |
 | 0x0034b2c5 | 20 | `StringManager::isPackLoaded(unsigned int) const` | implemented | `TEXT.md`, `retail_text.cpp`, `retail_text.h` |
 | 0x0034b2d9 | 24 | `StringManager::isPackSheetLoaded(unsigned int, unsigned int) const` | implemented | `retail_text.h` |
 | 0x0034b2f1 | 34 | `StringManager::getNumberOfLoadedPack() const` | implemented | `retail_text.h` |
-| 0x0034b315 | 24 | `StringManager::switchPack(unsigned int)` | implemented | `retail_text.h`, `world_host_save.cpp`, `world_host_save.h` |
-| 0x0034b3c5 | 480 | `StringManager::formatAmount(int, bool, bool) const` | implemented | `TEXT.md`, `retail_text.h` |
+| 0x0034b315 | 24 | `StringManager::switchPack(unsigned int)` | implemented | `retail_application.h`, `retail_text.h`, `tests/retail_application.cpp`, `world_host_save.cpp` +1 |
+| 0x0034b3c5 | 480 | `StringManager::formatAmount(int, bool, bool) const` | implemented | `TEXT.md`, `retail_hud.h`, `retail_script_manager_draw.cpp`, `retail_script_manager_draw.h` +7 |
 | 0x0034b5a5 | 114 | `StringManager::unloadPackSheet(unsigned int, unsigned int)` | implemented | `retail_text.h` |
 | 0x0034b619 | 46 | `StringManager::unloadPack(unsigned int)` | implemented | `retail_text.h` |
 | 0x0034b649 | 104 | `Structs::TextStyle::Read(DataStream&)` | implemented | `TEXT.md`, `retail_text.cpp`, `retail_text.h` |
-| 0x0034b745 | 72 | `StringManager::StringManager()` | implemented | `retail_text.h` |
+| 0x0034b745 | 72 | `StringManager::StringManager()` | implemented | `retail_application.h`, `retail_text.h`, `tests/world_host_hud.cpp` |
 | 0x0034b78d | 976 | `StringManager::loadPackSheet(unsigned int, unsigned int)` | implemented | `retail_text.h`, `tests/retail_text.cpp` |
-| 0x0034bb5d | 64 | `StringManager::getString(int) const` | implemented | `WORLD_LOAD.md`, `menu_runtime.cpp`, `retail_script_vm.cpp`, `retail_text.h` +7 |
-| 0x0034bb9d | 32 | `StringManager::loadPack(unsigned int)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `tests/world_host_save.cpp`, `world_host_save.cpp` +1 |
-| 0x0034bc3d | 20 | `global constructors keyed to StringManager::LANGUAGES` | partial | `TEXT.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `retail_text.h` |
-| 0x0034bd51 | 332 | `StringManager::loadStyles(char const*)` | implemented | `retail_text.h` |
+| 0x0034bb5d | 64 | `StringManager::getString(int) const` | implemented | `WORLD_LOAD.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `retail_script_vm.cpp` +8 |
+| 0x0034bb9d | 32 | `StringManager::loadPack(unsigned int)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `retail_application.h`, `tests/world_host_save.cpp` +2 |
+| 0x0034bc3d | 20 | `global constructors keyed to StringManager::LANGUAGES` | partial | `TEXT.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `retail_application.h` +1 |
+| 0x0034bd51 | 332 | `StringManager::loadStyles(char const*)` | implemented | `retail_application.h`, `retail_text.h` |
 | 0x0034c085 | 2 | `DataReloaderManager::_trace(char const*) const` | partial | `TEXT.md`, `retail_text.cpp`, `retail_text.h` |
 | 0x0034c33d | 88 | `TouchScreenBase::ConvertCoord(Point2D<short>&)` | implemented | `retail_gs3d_orientation.h` |
-| 0x0034c399 | 32 | `TouchScreenBase::clear()` | implemented | `MENUS.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `menu_runtime.cpp` +11 |
+| 0x0034c399 | 32 | `TouchScreenBase::clear()` | implemented | `MENUS.md`, `STATE_MACHINE.md`, `WORLD_LOAD.md`, `menu_runtime.cpp` +15 |
 | 0x0034c3b9 | 16 | `TouchScreenBase::clearTouchPoint(long)` | implemented | `retail_controls.h`, `world_host_hud.h` |
 | 0x0034c44d | 42 | `TouchScreenBase::getTouchPoint(long)` | implemented | `menu_runtime.cpp`, `menu_runtime_map.h` |
 | 0x0034c479 | 42 | `TouchScreenBase::getFirstTouchPoint(long)` | implemented | `menu_runtime.cpp`, `menu_runtime_map.h` |
@@ -4289,7 +4499,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0035229d | 20 | `global constructors keyed to RadioStationController::RadioStationController()` | partial | `AUDIO.md`, `retail_radio.cpp` |
 | 0x003522b1 | 130 | `RadioStationController::selectRandomSong(int)` | implemented | `AUDIO.md`, `retail_radio.h` |
 | 0x00352335 | 604 | `RadioStationController::RadioStationController()` | implemented | `AUDIO.md`, `retail_radio.cpp`, `retail_radio.h` |
-| 0x00352775 | 16 | `SoundManager::init()` | implemented | `AUDIO.md`, `retail_audio.h`, `tests/world_host_sound.cpp`, `world_host_sound.h` |
+| 0x00352775 | 16 | `SoundManager::init()` | implemented | `AUDIO.md`, `retail_audio.h`, `tests/world_host_sound.cpp`, `vulkan.cpp` +1 |
 | 0x00352785 | 2 | `SoundManager::unInit()` | implemented | `world_host_sound.cpp` |
 | 0x00352801 | 2 | `SoundManager::useIPodRadio()` | implemented | `AUDIO.md`, `retail_audio.h`, `retail_session.h`, `tests/world_host_android_stubs.cpp` |
 | 0x00352805 | 10 | `SoundManager::useBuiltInRadio()` | implemented | `tests/world_host_android_stubs.cpp` |
@@ -4310,20 +4520,20 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x00352979 | 220 | `SoundManager::isRestrictedSfx(int) const` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h` |
 | 0x00352a55 | 236 | `SoundManager::endCutscene()` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `tests/retail_sound_oracle_test.cpp` +1 |
 | 0x00352b41 | 40 | `SoundManager::convertVisual3DToSound3D(irr::core::vector3d<float> const&)` | implemented | `AUDIO.md` |
-| 0x00352b69 | 62 | `SoundManager::playEx(int, irr::core::vector3d<float> const*, bool, float, int, bool, float, void (*)())` | implemented | `AUDIO.md`, `CHARACTER.md`, `SCRIPT_VM.md`, `menu_runtime.cpp` +27 |
+| 0x00352b69 | 62 | `SoundManager::playEx(int, irr::core::vector3d<float> const*, bool, float, int, bool, float, void (*)())` | implemented | `AUDIO.md`, `CHARACTER.md`, `SCRIPT_VM.md`, `STATE_MACHINE.md` +37 |
 | 0x00352bbd | 104 | `SoundManager::setSfxVolume(float)` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `world_host_save.cpp` +1 |
 | 0x00352c3d | 52 | `SoundManager::isSoundPlaying(int)` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `tests/world_host_sound.cpp` +2 |
 | 0x00352c71 | 58 | `SoundManager::isSoundPlaying(int, int)` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `tests/world_host_sound.cpp` +1 |
 | 0x00352cad | 80 | `SoundManager::getNumberOfPlayingSounds()` | implemented | `retail_audio.h` |
 | 0x00352d29 | 124 | `SoundManager::setMusicVolume(float)` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `world_host_save.cpp` +1 |
-| 0x00352dc9 | 152 | `SoundManager::resumeAllSounds()` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `tests/retail_radio.cpp` |
+| 0x00352dc9 | 152 | `SoundManager::resumeAllSounds()` | implemented | `AUDIO.md`, `STATE_MACHINE.md`, `retail_application.h`, `retail_audio.cpp` +2 |
 | 0x00352e61 | 192 | `SoundManager::_getRadioTrack(int)` | implemented | `AUDIO.md`, `retail_radio.cpp`, `retail_radio.h` |
 | 0x00352f21 | 44 | `SoundManager::playRadio(int)` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `world_host_camera.h` +1 |
 | 0x00352f4d | 260 | `SoundManager::_getSoundData(int)` | implemented | `AUDIO.md`, `WORLD_LOAD.md` |
 | 0x00353051 | 68 | `SoundManager::allocBuffers()` | implemented | `AUDIO.md`, `WORLD_LOAD.md`, `retail_audio.h`, `retail_session.cpp` +2 |
 | 0x00353095 | 224 | `SoundManager::_getReadySound(int)` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `tests/retail_sound_oracle_test.cpp` |
 | 0x00353175 | 428 | `SoundManager::update(double)` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `retail_radio.h` +2 |
-| 0x00353349 | 24 | `SoundManager::pauseAllSounds()` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `retail_gs_menus.h` +3 |
+| 0x00353349 | 24 | `SoundManager::pauseAllSounds()` | implemented | `AUDIO.md`, `STATE_MACHINE.md`, `retail_application.h`, `retail_audio.cpp` +5 |
 | 0x00353375 | 20 | `SoundManager::stop(int, int, int)` | implemented | `AUDIO.md`, `VEHICLE.md`, `retail_audio.cpp`, `retail_audio.h` +10 |
 | 0x00353389 | 46 | `SoundManager::stopRadio()` | implemented | `AUDIO.md`, `VEHICLE.md`, `retail_audio.cpp`, `retail_audio.h` +8 |
 | 0x003533b9 | 188 | `SoundManager::beginCutscene()` | implemented | `AUDIO.md`, `retail_audio.cpp`, `retail_audio.h`, `tests/retail_sound_oracle_test.cpp` +2 |
@@ -4347,8 +4557,8 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x0035488d | 44 | `EventManager::detach(int, IEventReceiver*)` | implemented | `SCRIPT_VM.md`, `STATE_MACHINE.md`, `retail_state_machine.h`, `tests/retail_state_machine.cpp` |
 | 0x003548b9 | 32 | `EventManager::raiseAsync(IEvent const*) const` | implemented | `SCRIPT_VM.md`, `retail_events.h` |
 | 0x003548d9 | 116 | `EventManager::refresh()` | implemented | `SCRIPT_VM.md`, `WORLD_LOAD.md`, `tests/retail_script_scene_end.cpp`, `tests/retail_world_load.cpp` +2 |
-| 0x0035494d | 136 | `EventManager::raise(IEvent const&)` | implemented | `AI.md`, `CHARACTER.md`, `HUD.md`, `LOCK.md` +40 |
-| 0x003549d5 | 12 | `EventManager::raise(IEvent const*)` | partial | `AI.md`, `CHARACTER.md`, `HUD.md`, `LOCK.md` +35 |
+| 0x0035494d | 136 | `EventManager::raise(IEvent const&)` | implemented | `AI.md`, `CHARACTER.md`, `HUD.md`, `LOCK.md` +44 |
+| 0x003549d5 | 12 | `EventManager::raise(IEvent const*)` | partial | `AI.md`, `CHARACTER.md`, `HUD.md`, `LOCK.md` +39 |
 | 0x003549e1 | 60 | `EventManager::update(double)` | implemented | `SCRIPT_VM.md`, `retail_events.h`, `retail_wanted.h`, `vulkan.cpp` +1 |
 | 0x00354a81 | 90 | `af_sort_pos` | implemented | `tests/retail_events.cpp` |
 | 0x0038b7d1 | 68 | `gameswf::array<gameswf::grid_entry_box<float, bool>*>::resize(int)` | partial | `menu_runtime_fx.cpp` |
@@ -4406,7 +4616,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003a91d5 | 128 | `gameswf::array<gameswf::fill_style>::resize(int)` | partial | `menu_runtime_fx.cpp` |
 | 0x003a96c1 | 4 | `gameswf::character::can_handle_mouse_event()` | implemented | `tests/gameswf_ext.cpp` |
 | 0x003a9c9d | 64 | `gameswf::character::get_world_matrix_root_change()` | implemented | `GAMESWF.md`, `gameswf_ext.h` |
-| 0x003a9cdd | 28 | `gameswf::character::get_world_matrix()` | implemented | `GAMESWF.md`, `gameswf_ext.h`, `menu_runtime_renderfx.cpp`, `menu_runtime_renderfx.h` |
+| 0x003a9cdd | 28 | `gameswf::character::get_world_matrix()` | implemented | `GAMESWF.md`, `gameswf_ext.h`, `menu_runtime_fx.cpp`, `menu_runtime_renderfx.cpp` +1 |
 | 0x003a9cf9 | 108 | `gameswf::character::update_world_matrix()` | implemented | `GAMESWF.md`, `gameswf_ext.h` |
 | 0x003a9de5 | 64 | `gameswf::character::get_blend_mode()` | implemented | `GAMESWF.md`, `MATERIAL_RENDERERS.md`, `gameswf_ext.h`, `retail_material_renderer.h` |
 | 0x003aa4e5 | 68 | `gameswf::array<gameswf::arg_format_avm2>::resize(int)` | partial | `menu_runtime_fx.cpp` |
@@ -4509,7 +4719,7 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003dbd4d | 156 | `gameswf::edit_text_character::set_text(gameswf::tu_string const&, bool)` | implemented | `GAMESWF.md`, `cmake/gameswf/gameloft_extensions.cmake`, `gameswf_ext.cpp`, `tests/gameswf_ext.cpp` |
 | 0x003dc339 | 360 | `gameswf::edit_text_character::set_text_value(gameswf::tu_string const&, bool)` | implemented | `GAMESWF.md`, `cmake/gameswf/gameloft_extensions.cmake`, `gameswf_ext.cpp` |
 | 0x003de711 | 72 | `gameswf::rect::point_test(float, float) const` | implemented | `tests/gameswf_ext.cpp` |
-| 0x003debc9 | 94 | `gameswf::matrix::transform(gameswf::point*, gameswf::point const&) const` | implemented | `GAMESWF.md`, `MENUS.md`, `gameswf_ext.h`, `retail_menu.cpp` |
+| 0x003debc9 | 94 | `gameswf::matrix::transform(gameswf::point*, gameswf::point const&) const` | implemented | `GAMESWF.md`, `MENUS.md`, `gameswf_ext.h`, `menu_runtime_fx.cpp` +1 |
 | 0x003df025 | 216 | `gameswf::matrix::set_scale_rotation(float, float, float)` | implemented | `retail_menu.cpp` |
 | 0x003df119 | 440 | `gameswf::matrix::set_inverse(gameswf::matrix const&)` | implemented | `GAMESWF.md`, `gameswf_ext.h`, `retail_menu.cpp` |
 | 0x003df449 | 12 | `gameswf::matrix::matrix()` | implemented | `retail_menu.cpp` |
@@ -4519,17 +4729,18 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003dfd61 | 356 | `gameswf::cxform::concatenate(gameswf::cxform const&)` | partial | `MENUS.md` |
 | 0x003e0015 | 86 | `gameswf::rect::expand_to_point(float, float)` | implemented | `GAMESWF.md`, `gameswf_ext.h` |
 | 0x003e0139 | 18 | `gameswf::rect::expand_to_point(gameswf::point const&)` | partial | `GAMESWF.md`, `gameswf_ext.h` |
-| 0x003e014d | 188 | `gameswf::matrix::transform(gameswf::rect*) const` | partial | `gameswf_ext.h`, `retail_menu.cpp` |
+| 0x003e014d | 188 | `gameswf::matrix::transform(gameswf::rect*) const` | partial | `gameswf_ext.h`, `menu_runtime_fx.cpp`, `retail_menu.cpp` |
 | 0x003e0209 | 34 | `gameswf::matrix::transform_by_inverse(gameswf::rect*) const` | partial | `gameswf_ext.h` |
+| 0x003e0ae1 | 232 | `gameswf::as_value::to_number() const` | implemented | `menu_runtime.cpp`, `tests/menu_runtime_fx.cpp` |
 | 0x003e112d | 144 | `gameswf::array<gameswf::tu_stringi>::resize(int)` | partial | `menu_runtime_fx.cpp` |
 | 0x003e5881 | 160 | `gameswf::array<gameswf::as_loadvars::request_data>::resize(int)` | partial | `menu_runtime_fx.cpp` |
 | 0x003e85b9 | 140 | `gameswf::array<gameswf::as_mcloader::loadable_movie>::resize(int)` | partial | `menu_runtime_fx.cpp` |
 | 0x003ec1f9 | 6 | `RenderFX::SetEventListener(RenderFX::EventListener*)` | partial | `menu_runtime_renderfx.h` |
 | 0x003ec211 | 6 | `RenderFX::SetInputBehavior(int)` | partial | `retail_menu.h` |
-| 0x003ec219 | 70 | `RenderFX::GotoFrame(gameswf::character*, char const*, bool)` | implemented | `MENUS.md`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `menu_runtime_renderfx.h` +2 |
+| 0x003ec219 | 70 | `RenderFX::GotoFrame(gameswf::character*, char const*, bool)` | implemented | `MENUS.md`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `menu_runtime_renderfx.h` +3 |
 | 0x003ec261 | 14 | `RenderFX::PlayAnim(gameswf::character*, char const*, int)` | implemented | `MENUS.md`, `menu_runtime_fx.cpp`, `retail_menu.h` |
 | 0x003ec271 | 108 | `RenderFX::SetEnabled(gameswf::character*, bool)` | implemented | `GAMESWF.md`, `MENUS.md`, `gameswf_ext.h`, `menu_runtime_fx.cpp` +3 |
-| 0x003ec2dd | 64 | `RenderFX::GotoFrame(gameswf::character*, int, bool)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
+| 0x003ec2dd | 64 | `RenderFX::GotoFrame(gameswf::character*, int, bool)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x003ec3cd | 4 | `RenderFX::SetContext(gameswf::character*)` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp` |
 | 0x003ec3d5 | 64 | `gameswf::array<MenuFX::State*>::append(MenuFX::State* const*, int)` | partial | `MENUS.md` |
 | 0x003ec489 | 68 | `gameswf::array<unsigned short>::resize(int)` | partial | `menu_runtime_fx.cpp` |
@@ -4538,36 +4749,36 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003ec961 | 56 | `RenderFX::Initialize(irr::video::IVideoDriver*)` | partial | `MATERIAL_RENDERERS.md`, `SKY.md`, `retail_material_renderer.h`, `tests/retail_material_renderer.cpp` |
 | 0x003eca0d | 92 | `CanHandleMouseEvent(gameswf::character*)` | implemented | `GAMESWF.md`, `MENUS.md`, `gameswf_ext.h`, `menu_runtime_renderfx.h` +2 |
 | 0x003eca69 | 12 | `sprite_can_handle_mouse_event_callback(gameswf::character*)` | implemented | `GAMESWF.md`, `gameswf_ext.h` |
-| 0x003ecaa9 | 26 | `MenuFX::GetCurrentState()` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
+| 0x003ecaa9 | 26 | `MenuFX::GetCurrentState()` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `world_host_hud.h` |
 | 0x003ecac5 | 48 | `MenuFX::IsStateInStack(MenuFX::State*)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
 | 0x003eccd9 | 112 | `GetLocalPosition(gameswf::character*, float, float)` | implemented | `MENUS.md`, `menu_runtime_renderfx.h`, `retail_menu.cpp`, `retail_menu.h` |
 | 0x003ecd49 | 64 | `RenderFX::ClearGlyphTextureCaches(gameswf::player_context*)` | partial | `MENUS.md` |
-| 0x003ecd89 | 60 | `MenuFX::GetState(char const*)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `world_host_script_ui.cpp`, `world_host_side_mission_ui.h` |
+| 0x003ecd89 | 60 | `MenuFX::GetState(char const*)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `world_host_hud.cpp`, `world_host_hud.h` +2 |
 | 0x003ed159 | 100 | `MenuFX::MenuFX()` | implemented | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_renderfx.h` |
 | 0x003ed1bd | 240 | `RenderFX::CollectCharacters(gameswf::character*, char const*, int)` | implemented | `GAMESWF.md`, `gameswf_ext.h` |
 | 0x003ed2ad | 72 | `RenderFX::FindCharacters(gameswf::character*, char const*, int)` | implemented | `GAMESWF.md`, `gameswf_ext.h`, `menu_runtime.cpp`, `menu_runtime_renderfx.cpp` +1 |
 | 0x003ed3e1 | 272 | `MenuFX::SetMenu(char const*, bool)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +1 |
 | 0x003ed4f1 | 14 | `MenuFX::SwitchMenu(char const*)` | implemented | `menu_runtime_fx.h` |
-| 0x003ed501 | 14 | `MenuFX::PushMenu(char const*)` | implemented | `menu_runtime_fx.h`, `tests/world_host_menu.cpp` |
+| 0x003ed501 | 14 | `MenuFX::PushMenu(char const*)` | implemented | `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp`, `tests/world_host_menu.cpp` |
 | 0x003ed60d | 116 | `MenuFX::PopAll()` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
-| 0x003ed6e5 | 416 | `RenderFX::Find(char const*, gameswf::character*)` | partial | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +5 |
+| 0x003ed6e5 | 416 | `RenderFX::Find(char const*, gameswf::character*)` | partial | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +6 |
 | 0x003ed885 | 68 | `RenderFX::PreRender()` | partial | `GAMESWF.md` |
 | 0x003edde5 | 312 | `RenderFX::Load(char const*, gameswf::player_context*)` | implemented | `MENUS.md`, `menu_runtime_fx.h`, `retail_menu.cpp`, `retail_menu.h` |
-| 0x003edf1d | 156 | `RenderFX::Find(char const*)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +5 |
+| 0x003edf1d | 156 | `RenderFX::Find(char const*)` | implemented | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +6 |
 | 0x003edfb9 | 104 | `MenuFX::RegisterState(MenuFX::State*, char const*)` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
-| 0x003ee1a1 | 30 | `RenderFX::GotoFrame(char const*, int, bool)` | partial | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
-| 0x003ee1c1 | 26 | `RenderFX::GotoFrame(char const*, char const*, bool)` | partial | `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
+| 0x003ee1a1 | 30 | `RenderFX::GotoFrame(char const*, int, bool)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
+| 0x003ee1c1 | 26 | `RenderFX::GotoFrame(char const*, char const*, bool)` | partial | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x003ee1dd | 14 | `RenderFX::PlayAnim(char const*, char const*, int)` | partial | `menu_runtime_fx.cpp` |
 | 0x003ee275 | 26 | `RenderFX::SetEnabled(char const*, bool)` | partial | `MENUS.md`, `gameswf_ext.h`, `menu_runtime_fx.cpp` |
-| 0x003ee2ad | 26 | `RenderFX::SetVisible(char const*, bool)` | implemented | `HUD.md`, `menu_runtime.cpp`, `menu_runtime.h`, `menu_runtime_fx.cpp` +10 |
-| 0x003eebd1 | 124 | `RenderFX::SetText(gameswf::character*, char const*, bool)` | implemented | `HUD.md`, `MENUS.md`, `menu_runtime.cpp`, `vulkan.cpp` |
-| 0x003eec4d | 26 | `RenderFX::SetText(char const*, char const*, bool)` | partial | `HUD.md`, `MENUS.md`, `menu_runtime.cpp`, `vulkan.cpp` |
+| 0x003ee2ad | 26 | `RenderFX::SetVisible(char const*, bool)` | implemented | `HUD.md`, `menu_runtime.cpp`, `menu_runtime.h`, `menu_runtime_fx.cpp` +11 |
+| 0x003eebd1 | 124 | `RenderFX::SetText(gameswf::character*, char const*, bool)` | implemented | `HUD.md`, `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp` +1 |
+| 0x003eec4d | 26 | `RenderFX::SetText(char const*, char const*, bool)` | implemented | `HUD.md`, `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp` +1 |
 | 0x003eefad | 368 | `RenderFX::InvokeASCallback(gameswf::character*, char const*)` | implemented | `MENUS.md`, `menu_runtime_renderfx.cpp`, `menu_runtime_renderfx.h` |
 | 0x003ef11d | 26 | `RenderFX::InvokeASCallback(char const*, char const*)` | partial | `menu_runtime_renderfx.cpp`, `menu_runtime_renderfx.h` |
 | 0x003ef139 | 200 | `RenderFX::SendEvent(RenderFX::Event&)` | implemented | `MENUS.md`, `menu_runtime_renderfx.h`, `retail_menu.cpp`, `retail_menu.h` |
 | 0x003ef201 | 356 | `RenderFX::SetFocus(gameswf::character*, int)` | implemented | `MENUS.md`, `menu_runtime_fx.cpp`, `menu_runtime_renderfx.h`, `retail_menu.cpp` +1 |
 | 0x003ef365 | 16 | `RenderFX::ResetFocus(int)` | implemented | `MENUS.md`, `retail_menu.h` |
-| 0x003ef375 | 324 | `MenuFX::PopMenu()` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` |
+| 0x003ef375 | 324 | `MenuFX::PopMenu()` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `tests/menu_runtime_fx.cpp` |
 | 0x003ef4b9 | 60 | `MenuFX::SetFocusDefault()` | implemented | `MENUS.md`, `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h` +1 |
 | 0x003ef4f5 | 26 | `RenderFX::SetFocus(char const*, int)` | implemented | `menu_runtime_fx.cpp` |
 | 0x003ef511 | 2012 | `RenderFX::UpdateCursor(RenderFX::Cursor&, int)` | implemented | `MENUS.md`, `gameswf_ext.h`, `menu_runtime.cpp`, `menu_runtime_renderfx.cpp` +4 |
@@ -4577,12 +4788,13 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003f01d1 | 142 | `MenuFX::GetStateHandler(gameswf::character*)` | implemented | `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `menu_runtime_renderfx.h` |
 | 0x003f0260 | 20 | `non-virtual thunk to MenuFX::CanHandleEvent(RenderFX::Event&)` | partial | `menu_runtime_renderfx.h` |
 | 0x003f0275 | 32 | `MenuFX::CanHandleEvent(RenderFX::Event&)` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `menu_runtime_renderfx.h` |
-| 0x003f0294 | 20 | `non-virtual thunk to MenuFX::OnEvent(RenderFX::Event&)` | partial | `menu_runtime.cpp`, `menu_runtime_renderfx.h` |
-| 0x003f02a9 | 28 | `MenuFX::OnEvent(RenderFX::Event&)` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `menu_runtime_renderfx.h` |
-| 0x003f0a11 | 80 | `b2Body::CreateShape(b2ShapeDef*)` | partial | `VISIBILITY.md`, `WORLD_LOAD.md`, `world_host_gs3d.h`, `world_host_visibility.cpp` |
-| 0x003f0cd9 | 276 | `b2Body::SetXForm(b2Vec2 const&, float)` | implemented | `ACTOR_BODY.md`, `retail_player.h`, `world_host_player_vehicle.h` |
+| 0x003f0294 | 20 | `non-virtual thunk to MenuFX::OnEvent(RenderFX::Event&)` | partial | `menu_runtime.cpp`, `menu_runtime_renderfx.h`, `tests/world_host_menu.cpp` |
+| 0x003f02a9 | 28 | `MenuFX::OnEvent(RenderFX::Event&)` | implemented | `menu_runtime.cpp`, `menu_runtime_fx.cpp`, `menu_runtime_fx.h`, `menu_runtime_renderfx.h` +1 |
+| 0x003f0a11 | 80 | `b2Body::CreateShape(b2ShapeDef*)` | implemented | `VISIBILITY.md`, `WORLD_LOAD.md`, `world_host_gs3d.cpp`, `world_host_gs3d.h` +1 |
+| 0x003f0cd9 | 276 | `b2Body::SetXForm(b2Vec2 const&, float)` | implemented | `ACTOR_BODY.md`, `retail_character.cpp`, `retail_character_vehicle.h`, `retail_player.h` +3 |
+| 0x003f1625 | 244 | `b2BroadPhase::b2BroadPhase(b2AABB const&, b2PairCallback*)` | implemented | `world_host_gs3d.cpp` |
 | 0x003f1719 | 320 | `b2BroadPhase::ComputeBounds(unsigned short*, unsigned short*, b2AABB const&)` | implemented | `BOX2D_PARITY.md` |
-| 0x003f1941 | 664 | `b2BroadPhase::CreateProxy(b2AABB const&, void*)` | partial | `COMBAT.md`, `tests/retail_combat.cpp` |
+| 0x003f1941 | 664 | `b2BroadPhase::CreateProxy(b2AABB const&, void*)` | implemented | `COMBAT.md`, `tests/retail_combat.cpp`, `tests/world_host_gs3d_static_bodies.cpp`, `world_host_gs3d.cpp` |
 | 0x003f1bd9 | 28 | `b2Vec2::IsValid() const` | implemented | `BOX2D_PARITY.md` |
 | 0x003f1c55 | 1308 | `b2BroadPhase::MoveProxy(int, b2AABB const&)` | partial | `tests/retail_player_respawn.cpp` |
 | 0x003f26c9 | 76 | `b2CircleShape::UpdateSweepRadius(b2Vec2 const&)` | implemented | `BOX2D_PARITY.md` |
@@ -4610,18 +4822,18 @@ Original functions with implemented or partial evidence, and the native files ci
 | 0x003fdc41 | 1224 | `b2PulleyJoint::InitVelocityConstraints(b2TimeStep const&)` | implemented | `BOX2D_PARITY.md` |
 | 0x003fe699 | 1308 | `b2RevoluteJoint::SolvePositionConstraints()` | implemented | `BOX2D_PARITY.md` |
 | 0x003febb5 | 1016 | `b2RevoluteJoint::InitVelocityConstraints(b2TimeStep const&)` | implemented | `BOX2D_PARITY.md` |
-| 0x003ff27d | 184 | `b2Shape::CreateProxy(b2BroadPhase*, b2XForm const&)` | implemented | `BOX2D_PARITY.md` |
+| 0x003ff27d | 184 | `b2Shape::CreateProxy(b2BroadPhase*, b2XForm const&)` | implemented | `BOX2D_PARITY.md`, `world_host_gs3d.cpp` |
 | 0x003ff375 | 252 | `b2Shape::RefilterProxy(b2BroadPhase*, b2XForm const&)` | implemented | `BOX2D_PARITY.md` |
 | 0x003ff471 | 240 | `b2Shape::Synchronize(b2BroadPhase*, b2XForm const&, b2XForm const&)` | implemented | `BOX2D_PARITY.md` |
-| 0x003ff941 | 20 | `b2World::GetProxyCount() const` | implemented | `PHYSICS_DEPENDENCY.md` |
+| 0x003ff941 | 20 | `b2World::GetProxyCount() const` | implemented | `PHYSICS_DEPENDENCY.md`, `world_host_gs3d.cpp` |
 | 0x003ff955 | 20 | `b2World::GetPairCount() const` | implemented | `PHYSICS_DEPENDENCY.md` |
 | 0x003ff97d | 88 | `b2World::Query(b2AABB const&, b2Shape**, int)` | partial | `COMBAT.md`, `VEHICLE.md`, `retail_raycast.h`, `retail_weapon_effects.h` +3 |
 | 0x003ffd25 | 24 | `b2World::Refilter(b2Shape*)` | implemented | `ACTOR_BODY.md` |
-| 0x003ffd3d | 80 | `b2World::CreateBody(b2BodyDef const*)` | partial | `VISIBILITY.md`, `WORLD_LOAD.md`, `world_host_gs3d.h`, `world_host_visibility.cpp` |
+| 0x003ffd3d | 80 | `b2World::CreateBody(b2BodyDef const*)` | implemented | `VISIBILITY.md`, `WORLD_LOAD.md`, `world_host_gs3d.cpp`, `world_host_gs3d.h` +1 |
 | 0x003ffe75 | 184 | `b2World::DestroyBody(b2Body*)` | partial | `VEHICLE.md`, `retail_visibility.h`, `world_host_contacts.cpp`, `world_host_gs3d.h` +3 |
 | 0x003fff2d | 252 | `b2World::DrawJoint(b2Joint*)` | partial | `AUDIO.md`, `retail_hud.cpp`, `retail_hud.h` |
 | 0x00400621 | 1628 | `b2World::DrawDebugData()` | partial | `SCRIPT_VM.md` |
 | 0x00400c7d | 184 | `b2World::Step(float, int)` | implemented | `ACTOR_MOVEMENT.md`, `PHYSICS_DEPENDENCY.md`, `VEHICLE.md`, `WORK_QUEUE.json:OG-034(MERGED)` +3 |
 | 0x00400d35 | 336 | `b2World::b2World(b2AABB const&, b2Vec2 const&, bool)` | implemented | `PHYSICS_DEPENDENCY.md` |
 | 0x00400f79 | 72 | `__static_initialization_and_destruction_0(int, int)` | implemented | `BOX2D_PARITY.md` |
-| 0x00401034 | 84 | `__aeabi_f2uiz` | implemented | `VEHICLE.md`, `retail_height.cpp` |
+| 0x00401034 | 84 | `__aeabi_f2uiz` | implemented | `SCENE_MANAGER.md`, `VEHICLE.md`, `retail_height.cpp`, `retail_libgcc.h` +2 |

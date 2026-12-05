@@ -10,6 +10,7 @@
 #include "retail_game_object_manager.h"
 #include "retail_player.h"
 #include "retail_height.h"
+#include "retail_mesh_collision.h"
 #include "retail_scene.h"
 #include "retail_steering.h"
 #include "retail_timeline.h"
@@ -126,24 +127,33 @@ std::string text(const CityVehicleDefinition &car, std::uint32_t offset) {
 }
 } // namespace
 
-// Box2DUserInfo live reads: the vehicle's GetPosition and its skin node bounds.
+// Box2DUserInfo live reads. CreateBody 0x30fdf8..0x30fe12 news the 0x1c-byte record with +0 this and
+// +4 the +324 skin node as it reads then (`ldr r3, [r7, #0x144]; str r3, [r0, #0x4]`), so the node read
+// is that captured CustomSkinnedMeshSceneNode, not a later +324: the ContactFilter's
+// getTransformedBoundingBox (vt+0x34) and LevelObject::CastRay 0x3179d5's detailed mesh test (OG-360).
 class RetailVehicle::CollisionReads final : public RetailPhysicsOwnerReads, public RetailPhysicsNodeReads {
   public:
-    explicit CollisionReads(RetailVehicle &v) : vehicle(v) {}
+    CollisionReads(RetailVehicle &v, RetailActorSceneNode &skin) : vehicle(v), skin(skin) {}
     const RetailPhysicsOwnerState &ownerIdentity() const override { return vehicle.ownerState; }
     float getPositionZCm() const override { return vehicle.getPosition()[2]; }
     float storedRootHeightCm() const override {
         throw std::logic_error("A vehicle owner has no stored Character root height.");
     }
     RetailPhysicsZBounds transformedBoundingBoxCm() const override {
-        if (!vehicle.skinnedMesh)
-            throw std::logic_error("Vehicle body node read requires its bound skin node.");
-        const auto &box = vehicle.skinnedMesh->transformedBoundingBox();
+        const auto &box = skin.transformedBoundingBox();
         return {box[0][2], box[1][2]};
+    }
+    // OG-360: CastRay 0x3179d5 detailed over Box2DUserInfo +4. The skin's getType vt+0xd4 is
+    // CSkinnedMeshSceneNode::getType 0x2b255d ('daes'): its +0x14c CColladaSkinnedMesh byte +0x25 set
+    // accepts; clear selects CColladaMeshSceneNode::getMesh 0x2a2679 (+0x14c) and MeshCollision runs over
+    // the skin's CMeshBufferProxy buffers (retailActorNodeCastRayMesh).
+    bool castRayDetailedMesh(const RetailHeightPoint &start, const RetailHeightPoint &end) const override {
+        return retailActorNodeCastRayMesh(skin, start, end);
     }
 
   private:
     RetailVehicle &vehicle;
+    RetailActorSceneNode &skin;
 };
 
 RetailVehicle::RetailVehicle(RetailLevelObjectWorld &world, b2World &physics, RetailVehicleHost &h)
@@ -257,9 +267,9 @@ void RetailVehicle::applyControls(const RetailVehicleControls &c) {
 
 void RetailVehicle::bindSceneNodes(RetailActorSceneNode *skin, const std::array<RetailActorSceneNode *, 4> &wheels,
                                    RetailActorSceneNode *body) {
-    skinnedMesh = skin;
-    wheelNodes = wheels;
-    exterior = body;
+    pooled.skin = skin;     // +324
+    pooled.wheels = wheels; // +676..+688
+    pooled.exterior = body; // +692
 }
 
 void RetailVehicle::load(const CityMetatypeRecord &record, RetailLevelObjectFactory &carFactory) {
@@ -325,12 +335,8 @@ void RetailVehicle::load(const CityVehicleDefinition &car, std::int32_t objectTy
         setRetailActorColor(root, 0xff666666u, 3);
         setRetailActorColor(root, 0xffe5e5e5u, 2);
         euler = retailVehicleToEulerDegree(root.rotation());
+        // The scene block 0x31016a..0x310394 (loadUnpooledScene) writes +324, +676..+688 and +692.
         host.loadScene(*this, *scene, car);
-        // Original getSceneNodeFromUID lookups used by the physics core.
-        bindSceneNodes(root.findUid("car_body-mesh-morpher-skin"),
-                       {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
-                        root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")},
-                       root.findUid("car_body-node"));
         if (enabled())
             createBody();
         host.finishLoadScene(*this, *scene);
@@ -492,7 +498,6 @@ RetailActorScene *RetailVehicle::grabSceneNode(std::int32_t, void ***) {
     pooled.shadow = node(10);
     pooled.wheels = {node(11), node(12), node(13), node(14)};
     pooled.exterior = node(15);
-    bindSceneNodes(pooled.skin, pooled.wheels, pooled.exterior);
     if (params[16]) {
         auto &pools = world().pools;
         pooled.smokePool = static_cast<int>(reinterpret_cast<std::intptr_t>(params[17]));
@@ -577,7 +582,6 @@ void RetailVehicle::dropSceneNode() {
     pooled.lights = lights;
     pooled.siren = siren;
     damageMorph = nullptr;
-    bindSceneNodes(nullptr, {}, nullptr);
     auto &pools = world().pools;
     pools.drop(smokePool, glass);
     pools.drop(firePool, light);
@@ -624,11 +628,11 @@ void RetailVehicle::resetBodyPosition() {
     const auto position = getPosition();
     collisionBody->SetXForm(b2Vec2(position[0] / 100.0f, position[1] / 100.0f), rotation[2] * -0.017453292f);
     resetPreviousPos();
-    if (wheelNodes[0]) {
-        const auto front = wheelNodes[0]->position();
+    if (pooled.wheels[0]) {
+        const auto front = pooled.wheels[0]->position();
         wheelOffset[0] = {front[0], front[1], 0.0f};
         wheelOffset[1] = {-front[0], wheelOffset[0][1], 0.0f};
-        const auto rear = wheelNodes[2]->position();
+        const auto rear = pooled.wheels[2]->position();
         wheelOffset[2] = {rear[0], rear[1], 0.0f};
         wheelOffset[3] = {-rear[0], wheelOffset[2][1], 0.0f};
         bodyOffset = scaleOriginal(
@@ -716,7 +720,7 @@ void RetailVehicle::setSpeed(RetailHeightController &physicInfo) {
 }
 
 void RetailVehicle::createBody() {
-    if (!skinnedMesh)
+    if (!pooled.skin)
         throw std::logic_error("Vehicle CreateBody requires its skinned mesh node.");
     // Box2DUserInfo owner identity: the live LevelObject::s_type classification
     // the ContactListener / ContactFilter / canGoToPoint read (3 for a Car).
@@ -737,7 +741,7 @@ void RetailVehicle::createBody() {
     for (std::size_t slot = 1; slot <= 4; ++slot)
         physic.setIsOnGround(slot, true);
 
-    const auto &box = skinnedMesh->boundingBox();
+    const auto &box = pooled.skin->boundingBox();
     const float halfWidth = box[1][0] / 100.0f;
     const float front = halfWidth + box[0][1] / 100.0f;
     const float rear = box[1][1] / 100.0f - halfWidth;
@@ -784,7 +788,7 @@ void RetailVehicle::createBody() {
     bodyData->owner = &ownerState;
     bodyData->heightsCm = {0.0f, 0.0f, 0.0f, 0.0f};
     bodyData->jumpSurface = false;
-    auto reads = std::make_shared<CollisionReads>(*this);
+    auto reads = std::make_shared<CollisionReads>(*this, *pooled.skin); // Box2DUserInfo +4 = +324 (non-NULL above)
     bodyData->liveOwner = reads;
     bodyData->liveNode = reads;
     collisionBody->SetUserData(bodyData.get());
@@ -796,14 +800,14 @@ void RetailVehicle::createBody() {
 }
 
 void RetailVehicle::createWheels() {
-    if (!wheelNodes[0])
+    if (!pooled.wheels[0])
         return;
-    if (!wheelNodes[2])
+    if (!pooled.wheels[2])
         throw std::logic_error("Vehicle CreateWheels requires its rear wheel node.");
-    const auto front = wheelNodes[0]->position();
+    const auto front = pooled.wheels[0]->position();
     wheelOffset[0] = {front[0], front[1], 0.0f};
     wheelOffset[1] = {-front[0], front[1], 0.0f};
-    const auto rear = wheelNodes[2]->position();
+    const auto rear = pooled.wheels[2]->position();
     wheelOffset[2] = {rear[0], rear[1], 0.0f};
     wheelOffset[3] = {-rear[0], rear[1], 0.0f};
     bodyOffset = scaleOriginal(
@@ -1938,8 +1942,11 @@ bool RetailVehicle::isDoorClear(bool left, b2Body *ignore) const {
 }
 
 void RetailVehicle::postExplosion() {
-    RetailVehicleExplosionStage::finish(vehicleState); // OG-294: +900 = 0, +901 = 1
-    immobilize();
+    RetailVehicleExplosionStage::postExplosion(vehicleState, *this); // OG-356: the shared body
+}
+
+// Vehicle::hideWheels 0x3090b0.
+void RetailVehicle::hideWheels() {
     host.setWheelsVisible(*this, false);
 }
 
@@ -2147,11 +2154,11 @@ void RetailVehicle::update(std::int32_t elapsed) {
         st.energyDelta += square - (previous[0] * previous[0] + previous[1] * previous[1] + previous[2] * previous[2]);
         const b2Vec2 rv = rightCollisionBody->GetLinearVelocity();
         for (std::size_t i : {2u, 3u}) {
-            Point angles = scaleOriginal(retailVehicleToEulerDegree(wheelNodes[i]->rotation()), 0.01745329238474369f);
+            Point angles = scaleOriginal(retailVehicleToEulerDegree(pooled.wheels[i]->rotation()), 0.01745329238474369f);
             const float spin = ((unknown132 == 3 ? 1.0f : -1.0f) * std::sqrt(rv.x * rv.x + rv.y * rv.y) / 25.0f) *
                                elapsedFloat / 16.66666603088379f;
             angles = {angles[0] + spin, angles[1] + 0.0f, angles[2] + 0.0f};
-            wheelNodes[i]->setRotation(retailSceneEulerQuaternion(angles[0], angles[1], angles[2]));
+            pooled.wheels[i]->setRotation(retailSceneEulerQuaternion(angles[0], angles[1], angles[2]));
         }
         const b2Vec2 lv = leftCollisionBody->GetLinearVelocity();
         st.wheelSpin += ((unknown132 != 3 ? -1.0f : 1.0f) * std::sqrt(lv.x * lv.x + lv.y * lv.y) / 25.0f) *
@@ -2159,8 +2166,8 @@ void RetailVehicle::update(std::int32_t elapsed) {
         const auto steering = retailSceneAngleAxisQuaternion(
             -static_cast<b2RevoluteJoint *>(wheelJoint)->GetJointAngle(), {0.0f, 0.0f, 1.0f});
         const auto wheel = retailSceneAngleAxisQuaternion(st.wheelSpin, {1.0f, 0.0f, 0.0f});
-        wheelNodes[0]->setRotation(retailVehicleMultiply(steering, wheel));
-        wheelNodes[1]->setRotation(retailVehicleMultiply(steering, wheel));
+        pooled.wheels[0]->setRotation(retailVehicleMultiply(steering, wheel));
+        pooled.wheels[1]->setRotation(retailVehicleMultiply(steering, wheel));
     }
     st.previousDirection = unknown132;
     const auto displayed = static_cast<std::uint32_t>(kph);
@@ -2247,53 +2254,84 @@ void RetailVehicle::collision(const RetailVehiclePoint &impact, std::int32_t typ
         host.playSound(sound, false, true);
 }
 
+// OG-356: Vehicle::explode 0x3130a1 is retailExplodeStageVehicle (retail_vehicle_explosion.cpp), the one
+// driver it shares with the CityRender path's mission car: the +900 gate (0x3130b2), then call() below for
+// each callee in the original order. A RetailVehicle owns every callee, so the driver never stops here.
 void RetailVehicle::explode() {
+    const char *vehicleName = name();
+    retailExplodeStageVehicle(vehicleName ? vehicleName : "", *this);
+}
+
+void RetailVehicle::call(RetailStageExplodeCallee callee) {
     auto &st = vehicleState;
     using Node = RetailVehicleNode;
-    if (!RetailVehicleExplosionStage::begin(st)) // OG-294: the +900 gate and store
+    switch (callee) {
+    case RetailStageExplodeCallee::stage: // 0x3130c6 strb +900 = 1 (the gate, 0x3130b2, is exploding())
+        st.exploding = true;
         return;
-    if (flags344 & 0x10000u) {
-        showHighlight(-1);
-        host.displayOnMinimap(*this, false, true);
-    }
-    host.setMaterialFlag(*this, Node::scene, 2, false);
-    host.setColor(*this, Node::scene, burned, 0);
-    host.setColor(*this, Node::interior, burned, 0);
-    if (explosionTimeline) {
-        host.enableSkinning(*this, true);
-        host.toggleInterior(*this, true);
-        host.enableBackfaceCulling(*this, false);
-        host.startExplosionAnimation(*this);
-    }
-    if (damageMorph) {
-        for (std::size_t target : {0u, 1u}) {
-            const float previous = damageWeight(target);
-            float weight = previous + 1.0f;
-            if (weight > 1.0f)
-                weight = 1.0f;
-            if (weight != previous)
-                damageMorph->storeCarDamageWeight(target, weight);
+    case RetailStageExplodeCallee::highlight344: // 0x3130ce lsls #0xf; bpl -> 0x31332a
+        if (flags344 & 0x10000u) {
+            showHighlight(-1);
+            host.displayOnMinimap(*this, false, true);
         }
+        return;
+    case RetailStageExplodeCallee::effects: // 0x3130d4..0x313240
+        host.setMaterialFlag(*this, Node::scene, 2, false);
+        host.setColor(*this, Node::scene, burned, 0);
+        host.setColor(*this, Node::interior, burned, 0);
+        if (explosionTimeline) {
+            host.enableSkinning(*this, true);
+            host.toggleInterior(*this, true);
+            host.enableBackfaceCulling(*this, false);
+            host.startExplosionAnimation(*this);
+        }
+        if (damageMorph) {
+            for (std::size_t target : {0u, 1u}) {
+                const float previous = damageWeight(target);
+                float weight = previous + 1.0f;
+                if (weight > 1.0f)
+                    weight = 1.0f;
+                if (weight != previous)
+                    damageMorph->storeCarDamageWeight(target, weight);
+            }
+        }
+        if (host.hasNode(*this, Node::repairMaterial) && !st.damageTexture &&
+            static_cast<float>(health) / static_cast<float>(maxHealth) < 0.5f) {
+            host.setBodyTexture(*this, true);
+            st.damageTexture = true;
+        }
+        health = 0;
+        if (host.playerVehicle() == this)
+            host.killPlayer();
+        host.playSound(110, false, true);
+        host.drawExplosion(getPosition(), {50.0f, 50.0f, 50.0f});
+        return;
+    case RetailStageExplodeCallee::applyExplosionDamage: // 0x31325a
+        host.applyExplosionDamage(*this, getPosition(), 700.0f, 800);
+        return;
+    case RetailStageExplodeCallee::stopDriving: // 0x313260, 0x31326c vt+0x70
+        stopDriving();
+        stop();
+        return;
+    case RetailStageExplodeCallee::raiseVehicleDestroyed: // 0x31328e
+        host.vehicleDestroyed(*this);
+        return;
+    case RetailStageExplodeCallee::stopSiren: // 0x3132a4
+        stopSiren();
+        return;
+    case RetailStageExplodeCallee::cleanupTargetDetection: // 0x3132a8
+        cleanupTargetDetection();
+        return;
+    case RetailStageExplodeCallee::exploded: // 0x3132b2 strb +421
+        st.explosionFlag = 1;
+        return;
+    case RetailStageExplodeCallee::hideHighlight: // 0x3132b6
+        showHighlight(-1);
+        return;
+    case RetailStageExplodeCallee::recordDestroyedVehicle: // 0x3132c2
+        host.recordDestroyedVehicle(*this);
+        return;
     }
-    if (host.hasNode(*this, Node::repairMaterial) && !st.damageTexture &&
-        static_cast<float>(health) / static_cast<float>(maxHealth) < 0.5f) {
-        host.setBodyTexture(*this, true);
-        st.damageTexture = true;
-    }
-    health = 0;
-    if (host.playerVehicle() == this)
-        host.killPlayer();
-    host.playSound(110, false, true);
-    host.drawExplosion(getPosition(), {50.0f, 50.0f, 50.0f});
-    host.applyExplosionDamage(*this, getPosition(), 700.0f, 800);
-    stopDriving();
-    stop();
-    host.vehicleDestroyed(*this);
-    stopSiren();
-    cleanupTargetDetection();
-    st.explosionFlag = 1;
-    showHighlight(-1);
-    host.recordDestroyedVehicle(*this);
 }
 
 void RetailVehicle::repair() {
@@ -2526,18 +2564,18 @@ void RetailVehicle::step() {
         euler[0] = -euler[0];
     if (dotOriginal(normal, side) < 0.0f)
         euler[1] = -euler[1];
-    if (!exterior)
+    if (!pooled.exterior)
         throw std::logic_error("Vehicle step requires its exterior node (car_body-node).");
     if (!isDead()) {
-        exterior->setPosition(
+        pooled.exterior->setPosition(
             {0.0f, 0.0f, (((spring[0].offset + spring[1].offset) + spring[2].offset) + spring[3].offset) * 0.25f});
-        exterior->setRotation(retailSceneEulerQuaternion(-euler[0], -euler[1], 0.0f));
+        pooled.exterior->setRotation(retailSceneEulerQuaternion(-euler[0], -euler[1], 0.0f));
     } else {
-        exterior->setPosition({0.0f, 0.0f, 0.0f});
-        exterior->setRotation(retailSceneEulerQuaternion(0.0f, 0.0f, 0.0f));
+        pooled.exterior->setPosition({0.0f, 0.0f, 0.0f});
+        pooled.exterior->setRotation(retailSceneEulerQuaternion(0.0f, 0.0f, 0.0f));
     }
     for (std::size_t i = 0; i < 4; ++i)
-        wheelNodes[i]->setPosition(
+        pooled.wheels[i]->setPosition(
             addOriginal(wheelOffset[i], {0.0f, 0.0f, suspensionNow[i] + static_cast<float>(tune.tireLength)}));
     Point objectPosition = getPosition();
     objectPosition[2] = init652 + 3.0f;
@@ -2884,11 +2922,12 @@ void RetailVehicleExplosionStage::animate(std::uint32_t timeMs) {
 void RetailVehicleExplosionStage::callback(RetailTimeline &, void *stage) {
     if (!stage)
         throw std::invalid_argument("VehicleExplosionAnimCallback 0x30a2d1 with NULL callbackData.");
-    static_cast<RetailVehicleExplosionStage *>(stage)->postExplosion();
+    auto &owner = *static_cast<RetailVehicleExplosionStage *>(stage);
+    postExplosion(owner.bytes, owner.host);
 }
 
-void RetailVehicleExplosionStage::postExplosion() {
-    finish(bytes);
-    host.immobilize(); // 0x30a2be bl Vehicle::immobilize
-    host.hideWheels(); // 0x30a2c4 bl Vehicle::hideWheels
+void RetailVehicleExplosionStage::postExplosion(RetailVehicleState &st, Host &vehicle) {
+    finish(st);           // 0x30a2ae..0x30a2bc: +900 = 0, +901 = 1
+    vehicle.immobilize(); // 0x30a2be bl Vehicle::immobilize
+    vehicle.hideWheels(); // 0x30a2c4 bl Vehicle::hideWheels
 }

@@ -214,7 +214,14 @@ struct Host final : RetailVehicleHost {
     void selectLights(RetailVehicle &, std::int32_t) override { unused("selectLights"); }
     void lightsOff(RetailVehicle &) override { unused("lightsOff"); }
     void siren(RetailVehicle &, bool) override { unused("siren"); }
-    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) override {}
+    void loadScene(RetailVehicle &v, RetailActorScene &scene, const CityVehicleDefinition &) override {
+        // The loadUnpooledScene stand-in: Vehicle::Load's +324 / +676..+688 / +692 UID lookups.
+        auto &root = scene.root();
+        v.bindSceneNodes(root.findUid("car_body-mesh-morpher-skin"),
+                         {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
+                          root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")},
+                         root.findUid("car_body-node"));
+    }
     void finishLoadScene(RetailVehicle &, RetailActorScene &) override {}
     std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
         if (resource == "./anim_car_explode.bdae" && explosion)
@@ -603,6 +610,7 @@ std::size_t resetCases() {
     perturb();
     rig.host.resetTransform(v, RetailVehicleNode::scene);
     require(trs(*a) == expected(originalResetTransformRecursive, 1, 0), "resetTransform(+16) through the part");
+    v.bindSceneNodes(nullptr, v.pooledScene().wheels, v.pooledScene().exterior); // OG-370: +324 = NULL
     require(!rejection([&] { rig.host.resetTransform(v, RetailVehicleNode::skin); }).empty(),
             "resetTransform(+324) of a vehicle without the pooled skin node");
     return words;

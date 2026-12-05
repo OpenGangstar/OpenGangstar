@@ -4820,15 +4820,19 @@ static RetailMissionCarMarks& cityMissionCarMarks(CityRender& city, std::string_
 // cityMissionCarMarks (+20 / +44): the explosion car is always the current mission car
 // (cityMissionCarExplosion drops a stage of another actor), so the marks resolve. The +344 bit 0x10000
 // check at 0x3130ce (highlight344) is not a LevelObject mark and stays unowned: WaitKilled never writes +344.
-// OG-323 review: the explode body (wreck material, health = 0, playEx(110), drawExplosion, stopDriving /
-// Stop, +421) is owned only once CityVehiclePose::exploded is set: CityVehiclePose::updateExplosion (the
-// dead car's 5000 ms timer, CityPlayback::updateMission) applies those reactions before
-// updateCityMissionCarExplosion's explode. Opcodes 106 / 74 never set it, so their explode names `body`.
+// OG-323 review: the explode body (effects: wreck material, health = 0, playEx(110), drawExplosion;
+// stopDriving: stopDriving / Stop; exploded: +421) is owned only once CityVehiclePose::exploded is set:
+// CityVehiclePose::updateExplosion (the dead car's 5000 ms timer, CityPlayback::updateMission) applies those
+// reactions before updateCityMissionCarExplosion's explode. Opcodes 106 / 74 never set it, so their explode
+// names them. OG-356: the driver (retailExplodeStageVehicle) and postExplosion
+// (RetailVehicleExplosionStage::postExplosion) are the ones RetailVehicle, the session's Vehicle, runs.
 bool CityMissionCarExplosion::owns(RetailStageExplodeCallee callee)
 {
     switch (callee) {
     case RetailStageExplodeCallee::stage: return true;
-    case RetailStageExplodeCallee::body: return city.playback.vehicle && city.playback.vehicle->exploded;
+    case RetailStageExplodeCallee::effects:
+    case RetailStageExplodeCallee::stopDriving:
+    case RetailStageExplodeCallee::exploded: return city.playback.vehicle && city.playback.vehicle->exploded;
     case RetailStageExplodeCallee::hideHighlight: return true; // OG-334: OG-306 RetailMissionCarMarks (+20 / +44)
     case RetailStageExplodeCallee::recordDestroyedVehicle: return city.achievements.has_value();
     default: return false;
@@ -4841,7 +4845,9 @@ void CityMissionCarExplosion::call(RetailStageExplodeCallee callee)
     case RetailStageExplodeCallee::stage:
         if (!stage.explode()) throw std::logic_error("Vehicle::explode 0x003130a1 passed its gate on an exploding stage.");
         return;
-    case RetailStageExplodeCallee::body:
+    case RetailStageExplodeCallee::effects:
+    case RetailStageExplodeCallee::stopDriving:
+    case RetailStageExplodeCallee::exploded:
         return; // applied by CityVehiclePose::updateExplosion's reactions to exploded (owns: already set)
     case RetailStageExplodeCallee::hideHighlight: { // 0x3132b6 LevelObject::showHighlight(this, -1) 0x316d09
         static const RetailLevelObjectHighlights unloaded; // icon < 0 reads no table (0x316dce)

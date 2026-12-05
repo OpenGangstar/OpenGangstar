@@ -52,10 +52,13 @@ OG-352 ports the original `MeshCollision` family (`MeshCollision.cpp`) and conne
 In detailed mode, a body node whose owner category is not 5 calls `castRayDetailedMesh(start, start +
 direction)` on its `RetailPhysicsNodeReads` in place of the node box test. A true result accepts the
 hit, and the box test is skipped. A false result skips the body. A numerical snapshot node
-(`nodeBounds`) has no scene node and throws. The default `castRayDetailedMesh` throws because a
-node implementation without a mesh binding (for example the reserved `retail_vehicle.cpp`
-`CollisionReads`) has no native selection yet. `RetailActorCollisionBinding` (the getSkinMesh node)
-and the Rocket's `RocketMeshReads` (the FindAMesh node) call `retailActorNodeCastRayMesh`:
+(`nodeBounds`) has no scene node and throws. The default `castRayDetailedMesh` throws for a node
+implementation without a mesh binding. `RetailActorCollisionBinding` (the getSkinMesh node), the
+Rocket's `RocketMeshReads` (the FindAMesh node) and, since OG-360, the Vehicle body's
+`RetailVehicle::CollisionReads` call `retailActorNodeCastRayMesh`. The Vehicle's node is the +324
+`CustomSkinnedMeshSceneNode` that `Vehicle::CreateBody` stored in Box2DUserInfo +4
+(`ldr r3, [r7, #0x144]; str r3, [r0, #0x4]` at 0x30fdfe..0x30fe04), captured at CreateBody time; the
+ContactFilter's `getTransformedBoundingBox` reads the same captured node:
 
 - `'daem'` 0x6d656164: `getMesh` vt+0x10c. The node's `RetailActorSceneMesh` provides the decoded
   buffers: vertex type 3, float positions (the loader accepts only stream type 6) and the 16-bit
@@ -63,8 +66,22 @@ and the Rocket's `RocketMeshReads` (the FindAMesh node) call `retailActorNodeCas
   its current streams have no native view.
 - `'daes'` 0x73656164: reads byte +0x25 of the +0x14c mesh, which is the skinning-enabled flag
   (`setIsSkinningEnabled` 0x2b1111; the base constructor 0x2a3521 sets it). When the flag is set, no
-  mesh is selected and the hit is accepted. When it is clear, the code calls `getMesh` on a skinned
-  mesh that has no native buffer view, so it throws. A NULL +0x14c mesh throws.
+  mesh is selected and the hit is accepted. When it is clear (OG-360; every Vehicle after
+  `Vehicle::enableSkinning(false)` 0x309171), `getMesh` vt+0x10c is `CColladaMeshSceneNode::getMesh`
+  0x2a2679 (+0x14c, the `CColladaSkinnedMesh`; the `CustomSkinnedMeshSceneNode` vtable keeps both
+  `CSkinnedMeshSceneNode::getType` 0x2b255d and that getter). As an IMesh it answers
+  `getMeshBufferCount` 0x2b0dfd (the +0x6c source mesh's count) and `getMeshBuffer` 0x2b0e0d (+0x58[i],
+  a `CMeshBufferProxy` built by `prepareSkinBuffers` 0x2b1659). A proxy's `getVertexType` 0x2a20b5 is 3,
+  `getVertices` 0x2a202d its own +0x10 component arrays, and `getIndices` 0x2a2075 / `getIndexCount`
+  0x2a2095 forward to the source buffer (+0xc). Its position pointer / stride are the skin's process
+  output, except that `setIsSkinningEnabled(false)` on a mesh without process buffers (byte +0x24 clear)
+  copies the source buffer's current pointer / stride (+4 / +8, and normals +0x10 / +0x14) and
+  `setIsSkinningEnabled(true)` clears them. The native view is the skin's `RetailDeformationMesh`
+  process in the node scene's deformation composition (`RetailActorScene::deformation` of the first
+  ancestor that is a scene root), whose `view(slot)` holds exactly that state
+  (`RetailDeformationMesh::setSkinningEnabled`): float positions of the current stream, an absent
+  stream as the NULL pointer both accessors fail on (the buffer is skipped), and the source topology's
+  indices. A scene without a composition throws, as does a NULL +0x14c mesh.
 - `'mesh'`, `'bgsn'`, `'basn'`, `'daeM'` and `'amsh'` throw. No native scene node of those classes
   exists. For `'amsh'`, the original calls `getFrameNr` vt+0x134 and `getMesh` vt+0x154, then
   `IAnimatedMesh::getMesh(frame, 255, -1, -1)`.
@@ -88,3 +105,12 @@ these rows:
 
 The native implementation matches every result bit, including the +8..+0x2c state and the
 constructor's zeroed direction.
+
+`port/build/reviews/OG-360/og360_oracle.py` runs `CColladaSkinnedMesh::setIsSkinningEnabled` 0x2b1111,
+the real `CColladaSkinnedMesh` and `CMeshBufferProxy` vtables, `getType` 0x2b255d, `getMesh` 0x2a2679
+and `MeshCollision` 0x318eed / 0x319119 over a two-proxy skin, and produces
+`tests/retail_mesh_collision_skin_original.inc` (134 rays): disabled without process buffers (the source
+stream borrowed), disabled with process buffers (the skinned output kept), enabled (accepted before any
+mesh read), enable then disable, and disabled over an absent source stream. The native test builds the
+same skin in a default-factory composition and replays every ray. `tests/retail_vehicle.cpp` `og360`
+checks the Vehicle body's captured node read.

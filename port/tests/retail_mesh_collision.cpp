@@ -4,6 +4,7 @@
 // bounds of the original's unchecked reads, and LevelObject::CastRay 0x3179d5's getType mesh
 // selection over native actor scene nodes (retailActorNodeCastRayMesh).
 #include "retail_mesh_collision.h"
+#include "retail_actor_deformation.h"
 #include "retail_actor_scene.h"
 
 #include <cstring>
@@ -49,6 +50,12 @@ struct OriginalCheck {
     int result;
 };
 #include "retail_mesh_collision_original.inc"
+struct OriginalSkinRay {
+    int dataset;
+    std::uint32_t start[3], end[3];
+    int hit;
+};
+#include "retail_mesh_collision_skin_original.inc"
 
 void require(bool value, const std::string &message) {
     if (!value)
@@ -267,8 +274,163 @@ void selection() {
     require(retailActorNodeCastRayMesh(*skinned, {5000, 0, 10}, {5000, 0, -10}), "An enabled 'daes' node accepts");
     skinned->mesh()->setSkinningEnabled(false);
     require(throwsNaming([&] { retailActorNodeCastRayMesh(*skinned, {0, 0, 10}, {0, 0, -10}); }, "skinning disabled"),
-            "A disabled 'daes' node's skinned buffers throw");
+            "A disabled 'daes' node of a scene without a deformation composition throws");
     require(retailActorNodeCastRayMesh(*other, {5000, 0, 10}, {5000, 0, -10}), "Another node type selects no mesh");
+}
+
+// ---- OG-360: a 'daes' node with skinning disabled (the Vehicle body's +324 CustomSkinnedMeshSceneNode)
+// selects getMesh 0x2a2679, the CColladaSkinnedMesh, whose CMeshBufferProxy buffers are its process in the
+// scene's deformation composition, replayed against retail_mesh_collision_skin_original.inc
+// (port/build/reviews/OG-360/og360_oracle.py): dataset 0 disabled without process buffers (the source
+// stream borrowed), 1 disabled with process buffers (the skinned output kept), 2 enabled (accept, no mesh
+// read), 3 enable then disable, 4 disabled over an absent (deferred morph) source stream.
+float flt(std::uint32_t bits) {
+    float value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+Point point(const std::uint32_t (&bits)[3]) { return {flt(bits[0]), flt(bits[1]), flt(bits[2])}; }
+
+// One skin over the oracle's positions / buffers; its holder translated by originalSkinNode's translation;
+// one joint (Bip01-node, Bone1) at originalSkinShift with an identity inverse bind and weight 1. A morph
+// source (deferred by the default factory: no current stream until prepared) for dataset 4.
+std::shared_ptr<RetailActorScene> skinScene(bool morphSource) {
+    auto source = std::make_shared<RetailActorSceneSource>();
+    auto &model = source->model;
+    model.path = morphSource ? "./og360_morph.bdae" : "./og360_skin.bdae";
+    model.materialCatalog.push_back({"fixture-material", {}});
+    const auto mesh = [](std::string uid) {
+        CityMesh result{};
+        result.name = std::move(uid);
+        result.floatNormals = true;
+        for (const auto &p : originalSkinPositions) {
+            result.positions.push_back(point(p));
+            result.normals.push_back({0, 0, 1});
+        }
+        result.buffers.push_back({"", {std::begin(originalSkinBuffer0), std::end(originalSkinBuffer0)}});
+        result.buffers.push_back({"", {std::begin(originalSkinBuffer1), std::end(originalSkinBuffer1)}});
+        result.rawBoundsCm = RetailSkinBoundingBox{{{0, 0, 0}, {300, 100, 50}}};
+        return result;
+    };
+    model.meshes.push_back(mesh("body"));
+    if (morphSource) {
+        model.meshes.push_back(mesh("target"));
+        model.morphControllers.push_back({"morph", "body", 0, {{1, 0}}});
+    }
+    model.nodes = {sceneNode("body-node", "", -1), sceneNode("Bip01-node", "Bone1", -1)};
+    model.nodes[0].translation = {flt(originalSkinNode[12]), flt(originalSkinNode[13]), flt(originalSkinNode[14])};
+    model.nodes[1].translation = {flt(originalSkinShift[0]), flt(originalSkinShift[1]), flt(originalSkinShift[2])};
+    model.nodes[0].geometry.push_back({"", "body", {{"", "fixture-material", 0}, {"", "fixture-material", 0}}});
+    model.nodes[0].instances.push_back({2, 0, "", "body-skin", false});
+    model.visualScenes.push_back({"visual-uid", "visual-display", 0, model.nodes.size()});
+    CitySkin skin{};
+    skin.meshName = "body";
+    skin.controllerUid = "body-skin";
+    skin.sourceUid = morphSource ? "morph" : "body";
+    skin.bindShape = retailSceneIdentity;
+    skin.joints.push_back({1, retailSceneIdentity, "Bone1"});
+    skin.vertices.resize(std::size(originalSkinPositions), {{0, 1}});
+    skin.jointBoundsCm = std::vector<RetailSkinBoundingBox>{};
+    source->skins.push_back(std::move(skin));
+    return std::make_shared<RetailActorScene>(RetailActorLoadedResource::create(source));
+}
+
+struct SkinRig {
+    std::shared_ptr<RetailActorScene> scene;
+    std::shared_ptr<RetailActorDeformationPipeline> pipeline;
+    RetailActorSceneNode *node = nullptr;
+    RetailDeformationMesh *process = nullptr;
+    explicit SkinRig(bool morphSource = false) : scene(skinScene(morphSource)) {
+        for (const auto &n : scene->nodes())
+            if (n->type() == retailSceneSkinnedMeshType)
+                node = n.get();
+        require(node && node->mesh() && node->mesh()->skin(), "OG-360: the fixture has a 'daes' skin node");
+        pipeline = RetailActorDeformationPipeline::create(scene);
+        process = &pipeline->process(*node->mesh());
+        scene->root().updateAbsolutePosition(true);
+        for (int k = 0; k < 16; ++k)
+            require(std::memcmp(&node->absolute()[k], &originalSkinNode[k], 4) == 0,
+                    "OG-360: the skin node's absolute matrix is the oracle's");
+        require(!node->absoluteIdentityHint(), "OG-360: the oracle node's +0x40 byte is clear");
+    }
+    // The current position stream of each proxy, as the oracle's +0x10 arrays hold it.
+    void requirePositions(const char *what, bool present, const Point &shift) {
+        for (std::size_t slot = 0; slot < process->bufferCount(); ++slot) {
+            const auto view = process->view(slot);
+            require(view.positionsPresent() == present, what);
+            if (!present)
+                continue;
+            const auto &stream = view.streams().currentPositions;
+            require(stream.size() == std::size(originalSkinPositions), what);
+            // The process output covers the buffer's own vertex range, which its indices stay in.
+            for (std::size_t i = view.firstVertex(); i < view.endVertex(); ++i) {
+                const auto p = point(originalSkinPositions[i]);
+                for (int a = 0; a < 3; ++a)
+                    require(stream[i][a] == p[a] + shift[a], what);
+            }
+        }
+    }
+    void replay(int dataset) {
+        std::size_t count = 0;
+        for (const auto &row : originalSkinRays) {
+            if (row.dataset != dataset)
+                continue;
+            ++count;
+            const bool hit = retailActorNodeCastRayMesh(*node, point(row.start), point(row.end));
+            if (hit != (row.hit != 0))
+                throw std::runtime_error("OG-360 dataset " + std::to_string(dataset) + " ray " +
+                                         std::to_string(count) + ": native " + std::to_string(hit) +
+                                         ", original " + std::to_string(row.hit));
+        }
+        require(count != 0, "OG-360: the dataset has rows");
+    }
+};
+
+void skinSelection() {
+    const Point none{0, 0, 0};
+    {
+        SkinRig rig; // 0: the deferred skin has no process buffers (byte36 clear)
+        require(!rig.process->processBuffersPresent(), "OG-360 dataset 0: no process buffers");
+        rig.process->setSkinningEnabled(false);
+        rig.requirePositions("OG-360 dataset 0: disable borrows the source stream", true, none);
+        rig.replay(0);
+    }
+    {
+        SkinRig rig; // 1: a render step's process buffers (byte36 set), then the disable keeps them
+        for (std::size_t slot = 0; slot < rig.process->bufferCount(); ++slot)
+            rig.process->prepare(1, slot);
+        require(rig.process->processBuffersPresent(), "OG-360 dataset 1: process buffers present");
+        rig.process->setSkinningEnabled(false);
+        const auto shift = point(originalSkinShift);
+        rig.requirePositions("OG-360 dataset 1: disable keeps the skinned output", true, shift);
+        rig.replay(1);
+    }
+    {
+        SkinRig rig; // 2: enabled accepts before any mesh read; 3: enable, then disable again
+        rig.process->setSkinningEnabled(true);
+        rig.requirePositions("OG-360 dataset 2: enable clears the borrowed stream", false, none);
+        rig.replay(2);
+        rig.process->setSkinningEnabled(false);
+        rig.replay(3);
+    }
+    {
+        SkinRig rig(true); // 4: the source is a deferred morph without a current stream
+        rig.process->setSkinningEnabled(false);
+        rig.requirePositions("OG-360 dataset 4: the borrowed source stream is absent", false, none);
+        rig.replay(4);
+    }
+    {
+        // No composition: the getMesh 0x2a2679 skin has no CMeshBufferProxy owner, which throws.
+        auto scene = skinScene(false);
+        RetailActorSceneNode *node = nullptr;
+        for (const auto &n : scene->nodes())
+            if (n->type() == retailSceneSkinnedMeshType)
+                node = n.get();
+        node->mesh()->setSkinningEnabled(false);
+        require(throwsNaming([&] { retailActorNodeCastRayMesh(*node, {0, 0, 10}, {0, 0, -10}); },
+                             "no live deformation composition"),
+                "OG-360: a disabled skin without a composition throws");
+    }
 }
 } // namespace
 
@@ -277,11 +439,13 @@ int main() {
         originalRows();
         nativeBounds();
         selection();
+        skinSelection();
     } catch (const std::exception &e) {
         std::cerr << "retail_mesh_collision_test failed: " << e.what() << '\n';
         return 1;
     }
     std::cout << "MeshCollision rows passed: " << std::size(originalInverses) << " getInverse, "
-              << std::size(originalRays) << " isRayCollideMesh, " << std::size(originalChecks) << " checkCollision.\n";
+              << std::size(originalRays) << " isRayCollideMesh, " << std::size(originalChecks) << " checkCollision, " << std::size(originalSkinRays)
+              << " OG-360 skin proxy rays.\n";
     return 0;
 }

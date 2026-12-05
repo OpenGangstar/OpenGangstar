@@ -694,6 +694,9 @@ endif()
 
 # OG-108 native Vehicle physics core.
 target_sources(opengangstar_physics PRIVATE retail_vehicle.cpp)
+# OG-356: Vehicle::explode 0x3130a1's driver (retailExplodeStageVehicle), shared by RetailVehicle and the
+# CityRender mission car.
+target_sources(opengangstar_physics PRIVATE retail_vehicle_explosion.cpp)
 if(BUILD_TESTING)
     add_executable(retail_vehicle_test tests/retail_vehicle.cpp)
     target_link_libraries(retail_vehicle_test PRIVATE opengangstar_physics opengangstar_assets)

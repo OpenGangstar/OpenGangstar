@@ -73,8 +73,9 @@ The world pass uses the existing `RetailWorldUpdate`: `updatePhysics` maps to
   tail (explosion and sound initialisation). There are no silent defaults.
 * The scene is the LevelObject scene root (the original sceneNode). Load's
   non-pooled block looks up the skin (`car_body-mesh-morpher-skin`) and wheel
-  nodes by UID; pooled vehicles get them from the pool setup through
-  `bindSceneNodes`.
+  nodes by UID; pooled vehicles get them from the pool setup (grabSceneNode
+  words 5 and 11..15). Both write the one +324 / +676..+688 / +692 words
+  (`pooledScene()` skin / wheels / exterior, OG-370) that the physics core reads.
 
 ## Fidelity evidence
 
@@ -241,6 +242,13 @@ switch the mode through `startCarSounds`/`stopCarSounds`
   highlight return and the achievement. The host calls `postExplosion` from the
   explosion timeline callback (exploding off, finished on, `immobilize`
   zero masses + `Stop`, wheels hidden).
+  OG-356: `explode` is `retailExplodeStageVehicle` (retail_vehicle_explosion.h) over the vehicle itself,
+  the driver the CityRender mission car (vulkan.cpp `CityMissionCarExplosion`) also runs: RetailVehicle
+  is the `RetailStageExplodeHost` (+900 gate `exploding`, every callee owned, `call` runs one of the
+  eleven callees in call-site order: stage, highlight344, effects, applyExplosionDamage, stopDriving,
+  raiseVehicleDestroyed, stopSiren, cleanupTargetDetection, exploded (+421), hideHighlight,
+  recordDestroyedVehicle) and the `RetailVehicleExplosionStage::Host` (`immobilize`, `hideWheels`) of
+  the one static `RetailVehicleExplosionStage::postExplosion`.
 * `repair`: fade timer -5000, alphas/material types, explosion animation
   removal, flags, weights to 0, `health = maxHealth`, texture/filtering/
   colours, glass/light materials, lights, wheels, door suppression and closes,
@@ -551,8 +559,8 @@ and libm imports are host IEEE operations. The comparison is in WORLD_LOAD.md
 2. Words 0..15 become the vehicle's repairVisualState +908 (also the damage
    morph that `bindDamageMorph` names), door animators +760/+764, doors
    +316/+320, skin +324, interior +328, textures +408/+412, repair material
-   +416, shadow +672, wheels +676..+688 and exterior +692. Skin, wheels and
-   exterior are also bound for the physics core (`bindSceneNodes`).
+   +416, shadow +672, wheels +676..+688 and exterior +692. The physics core
+   reads those same skin, wheel and exterior words (OG-370: no second copy).
 3. When word 16 (the smoke dummy) is present:
    * pools 17/18 are stored (+812/+892);
    * `findOrCreatePool("car_light_00.bdae" / "car_light_01.bdae" / "cop_lights.bdae", 8, CGameFactory)`

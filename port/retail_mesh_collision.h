@@ -128,8 +128,12 @@ class RetailMeshCollision {
 //     the loader admits only type 6). A morph or skin resource on such a node has no native
 //     current-buffer view and throws.
 //   'daes' 0x73656164 CSkinnedMeshSceneNode: the +0x14c mesh's byte +0x25 (37, the skinning-enabled
-//     flag) set accepts without a mesh; clear selects getMesh vt+0x10c, whose skinned buffers have no
-//     native view and throw. A NULL +0x14c mesh is the original NULL read and throws.
+//     flag) set accepts without a mesh; clear selects getMesh vt+0x10c (+0x14c, OG-360), whose
+//     CMeshBufferProxy buffers are the skin's process in the scene's deformation composition
+//     (RetailActorScene::deformation of the node's scene root; none throws): vertex type 3, float
+//     positions = that process's current position stream (the source's after a disable without process
+//     buffers; absent skips the buffer), indices = the source topology. A NULL +0x14c mesh is the
+//     original NULL read and throws.
 //   'mesh' 0x6873656d, 'bgsn' 0x6e736762, 'basn' 0x6e736162, 'daeM' 0x4d656164, 'amsh' 0x68736d61
 //     (IAnimatedMeshSceneNode getFrameNr vt+0x134 / getMesh vt+0x154 -> getMesh(frame, 255, -1, -1)):
 //     no native scene node of these classes exists; they throw naming the selection.

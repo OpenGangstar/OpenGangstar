@@ -231,8 +231,16 @@ struct Host final : RetailVehicleHost {
     void lightsOff(RetailVehicle &) override { unused("lightsOff"); }
     void siren(RetailVehicle &, bool) override { unused("siren"); }
     void loadScene(RetailVehicle &v, RetailActorScene &s, const CityVehicleDefinition &d) override {
-        if (forwardLoad)
+        if (forwardLoad) {
             k09->loadScene(v, s, d);
+            return;
+        }
+        // The loadUnpooledScene stand-in: Vehicle::Load's +324 / +676..+688 / +692 UID lookups.
+        auto &root = s.root();
+        v.bindSceneNodes(root.findUid("car_body-mesh-morpher-skin"),
+                         {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
+                          root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")},
+                         root.findUid("car_body-node"));
     }
     void finishLoadScene(RetailVehicle &v, RetailActorScene &s) override {
         if (forwardLoad)
@@ -800,6 +808,9 @@ void hostPart() {
     rig.trails = std::make_unique<RetailTrailManager>();
     require(&rig.host.trailManager() == rig.trails.get(), "GetTrailMgr is the session's s_TrailMgr");
     // A non-pooled vehicle: no grabSceneNode light mounts or nodes.
+    // OG-370: the fixture stand-in for Load's scene block bound +324 / +676..+688 / +692; these rows are the
+    // NULL-word cases, so clear them (the one pooled words) first.
+    v.bindSceneNodes(nullptr, {}, nullptr);
     require(!rig.host.hasLightMounts(v), "+848 / +852 are grabSceneNode's (NULL here)");
     rejects([&] { rig.host.toggleInterior(v, true); }, "toggleInterior with a NULL +328");
     rejects([&] { rig.host.enableBackfaceCulling(v, true); }, "enableBackfaceCulling with a NULL +692");

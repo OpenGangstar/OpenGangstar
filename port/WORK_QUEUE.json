@@ -9728,7 +9728,7 @@
     {
       "id": "OG-356",
       "title": "Session RetailStageExplodeHost + Vehicle explode stage host K08 (5 unbound rows) (held: after OG-339)",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From planner (post-BATCH36)."
     },
     {
@@ -9752,7 +9752,7 @@
     {
       "id": "OG-360",
       "title": "Vehicle body castRayDetailedMesh override (retailActorNodeCastRayMesh) in retail_vehicle.cpp",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-352. After OG-339 (retail_vehicle.* reserved). Detailed CastRay on a vehicle body throws until then."
     },
     {
@@ -9812,7 +9812,7 @@
     {
       "id": "OG-370",
       "title": "Fold RetailVehicle skinnedMesh into pooled.skin (+324 stored twice) (also wheelNodes/pooled.wheels and exterior/pooled.exterior +692)",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-363 review. retail_vehicle.* reserved until OG-339 lands."
     },
     {
@@ -9877,7 +9877,7 @@
         "OG-376"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-376 review."
     },
     {
