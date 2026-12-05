@@ -319,6 +319,7 @@ class RetailCameraManager {
     // this must run while the world's terrain context is alive (CAMERA.md "OG-173" lifetime).
     void clean();
     void setTouchScreenInputs(bool enabled) { touchScreenInputs = enabled; }
+    bool touchScreenInputsEnabled() const { return touchScreenInputs; } // +0x98 (OG-353)
     bool isUsed() const { return used; }
     const RetailCameraVector& position() const { return current().position; }  // 0x331ff1
     const RetailCameraVector& lookAt() const { return current().lookAt; }      // 0x332001

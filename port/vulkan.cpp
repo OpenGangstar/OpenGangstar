@@ -7563,23 +7563,13 @@ class ApplicationWorld {
         }
     };
     // OG-288: RetailApplicationGSMenus' world rows (GSInGameMenu / GSWeaponShopMenu / GSCarRepairMenu /
-    // GSCarRentalMenu / GSFade callees) on this world's owners: CHudManager is the session's K11 RetailWorldHud,
-    // SoundManager this RetailAudio, CameraManager this RetailCameraManager, PlayerTest the session's Player, the
-    // Vehicle the session's (K10 npcVehicles), AchievementManager the session's state.
+    // GSCarRentalMenu / GSFade callees) on this world's owners: PlayerTest the session's Player, the Vehicle the
+    // session's (K10 npcVehicles), AchievementManager the session's state (OG-353: CHudManager / SoundManager /
+    // CameraManager are bound with bindWorldOwners).
     struct GSMenuRows final : RetailApplicationWorldRows {
         ApplicationWorld& w;
         explicit GSMenuRows(ApplicationWorld& world) : w(world) {}
         RetailPlayerObject& player(const char* callee);
-        void hideHud() override { w.require("CHudManager::hide 0x323d69").hud().hide(); }
-        void showHud() override { w.require("CHudManager::show 0x3235b1").hud().show(); }
-        void lockHud() override { w.require("CHudManager::lock 0x3235e5").hud().lock(); }
-        void unlockHud() override { w.require("CHudManager::unlock 0x3235ed").hud().unlock(); }
-        void pauseAllSounds() override { w.audio.pauseAllSounds(); }
-        void resumeAllSounds() override { w.audio.resumeAllSounds(); }
-        void playSound(std::int32_t id, bool loop) override {
-            w.require("SoundManager::playEx 0x352b69").sound().playBracketed(id, loop);
-        }
-        void setCameraTouchScreenInputs(bool enabled) override { w.camera.setTouchScreenInputs(enabled); }
         void stopPlayer() override { player("PlayerTest::Stop 0x301a3d").stop(); }
         RetailVehicle* playerVehicle() override;
         std::int32_t playerAmbientSound() override {
@@ -7716,6 +7706,7 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     menu.bindSoundManager(&audio);
     menu.bindGameLoaded(world->loader().gameLoadedWord());
     app.gsMenus().bindWorldRows(&gsMenuRows);
+    app.gsMenus().bindWorldOwners(&world->hud(), &audio, &camera); // OG-353
 }
 
 ApplicationWorld::~ApplicationWorld()
@@ -7726,6 +7717,7 @@ ApplicationWorld::~ApplicationWorld()
     // OG-288: the bindings into the application's MenuRuntime / GS* menus end with the world. RetailHud's control
     // binding is left: unbinding throws while an IHud is visible, and hud and hudControls die together.
     app.gsMenus().bindWorldRows(nullptr);
+    app.gsMenus().bindWorldOwners(nullptr, nullptr, nullptr); // OG-353
     menu.bindSoundManager(nullptr);
     menu.unbindGameLoaded();
     world.reset();

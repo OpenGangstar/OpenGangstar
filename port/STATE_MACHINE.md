@@ -391,9 +391,21 @@ else `MenuRuntime::draw` over the frame), present.
 `ApplicationWorld` also binds `RetailHud::bindControls` (`RetailControlHudDrawables` over the four controls; the binding
 outlives the world, as unbinding throws while an IHud is visible), `MenuRuntime::bindSoundManager(&audio)` (MenuManager's
 playEx on the application SoundManager), `MenuRuntime::bindGameLoaded(loader().gameLoadedWord())` and
-`RetailApplicationGSMenus::bindWorldRows` (the HUD / Sound / Camera / Player / Vehicle / Achievement rows); the dtor
-unbinds the last three before the session dies. The MaterialRenderer registry is MenuRuntime's renderer's
-(`MenuRuntime::materialRenderers`, one registry; id 27 built once).
+`RetailApplicationGSMenus::bindWorldRows` (the Player / Vehicle / Achievement rows) and, since OG-353,
+`RetailApplicationGSMenus::bindWorldOwners(&world->hud(), &audio, &camera)`; the dtor unbinds the last four before the
+session dies. The MaterialRenderer registry is MenuRuntime's renderer's (`MenuRuntime::materialRenderers`, one
+registry; id 27 built once).
+
+OG-353: the GS* menus' CHudManager / SoundManager / CameraManager callees are no longer `RetailApplicationWorldRows`
+facades in vulkan.cpp. `RetailApplicationGSMenus` calls the bound owners itself: CHudManager::hide 0x323d69 / show
+0x3235b1 / lock 0x3235e5 / unlock 0x3235ed on the session's K11 `RetailWorldHud` (the CHudManager view of the
+application's `RetailHud` with bIsInCutscene, CDrivingHud::show's Player read and the accelerometer controls; built in
+the RetailWorldSession constructor, so it lives as long as the world), SoundManager::pauseAllSounds 0x353349 /
+resumeAllSounds 0x352dc9 and the +0x8c-bracketed playEx 0x352b69 (GSInGameMenu::update 0x2e27b8..0x2e27d6: `strb 1,
+[sm, #0x8c]`; `playEx(id, NULL, loop, 1.0f, 0, true, 1.0f, NULL)`; `strb 0, [sm, #0x8c]`) on `RetailAudio`, and
+CameraManager::setTouchScreenInputs 0x331de5 (+0x98) on `RetailCameraManager`. The three are bound together (a
+partial binding throws `std::invalid_argument`); unbound, each row throws `std::logic_error` naming the callee and
+`bindWorldOwners`. OG-290 moves the owners into RetailApplication.
 
 Switch-on opening smoke after OG-288 (with OG-337): `_Update` runs 400 updates without a stop (GS3DStuff at update 34;
 the HUD updatables run in every GS3DStuff frame). `_Draw` stops at update 1 (GSLoading) right after the clear, at

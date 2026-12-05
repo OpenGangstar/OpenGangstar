@@ -9660,9 +9660,9 @@
     },
     {
       "id": "OG-345",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "One application-owned lrand48 stream seeded as Application::Init 0x2d56da..ea (srand48(device->getTimer()->getRealTime())), shared by the CityPlayback camera (CityCameraWorld::random), spawns (minstd_rand spawnRandom) and PlayerTest; remove the separate streams. Coordinate with OG-284 ApplicationWorld random (srand48(GetTickCount())) and OG-332 RetailRandom48. After OG-284/OG-332 land.",
-      "notes": "From OG-332 / OG-284 reviews."
+      "notes": "From OG-332 / OG-284 reviews. Dispatched on 0a12102."
     },
     {
       "id": "OG-346",
@@ -9685,20 +9685,20 @@
     {
       "id": "OG-349",
       "title": "Character::show 0x2f4659 (K17, RetailVehicleDriverCallees::show); gs3d routing after OG-339",
-      "status": "IMPLEMENTED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailCharacter::show 0x2f4659, oracle 211 cases; RetailCharacterVehicle gains rightDoorAbsolutePosition (vt+0xb8) and driver() (+696); K17 gate row routed (gate 23->22); sniper key 4 0x32f296 routed. routing.patch (world_host_gs3d) after OG-339. Coordinate with OG-350 (same two members)."
+      "status": "VERIFIED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): RetailCharacter::show 0x2f4659, oracle 211 cases; RetailCharacterVehicle gains rightDoorAbsolutePosition (vt+0xb8) and driver() (+696); K17 gate row routed (gate 23->22); sniper key 4 0x32f296 routed. routing.patch (world_host_gs3d) after OG-339. Coordinate with OG-350 (same two members). Review ACCEPT-WITH-FIXES (stale comment world_session.h:398, dead fwd decl world_host_side_mission.h:93). Final OG-349-final.patch + shared-final.patch on da3b9d9; routing.patch unchanged (after OG-339). Land after BATCH41/42."
     },
     {
       "id": "OG-350",
       "title": "NPC Character vehicle transitions (enterVehicle 0x2f50c9 .. hijacked 0x2f64b9) + LevelObject::isVisibleOnScreen 0x31696d (K19/K20)",
-      "status": "IN_PROGRESS",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+      "status": "IMPLEMENTED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070+OG-349): 10 Character vehicle transitions + 12 anim selectors in retail_character_vehicle.*; isVisibleOnScreen 0x31696d (scene-node path throws: no frustum owner); K19 5->0, K20 2->0, gate 22->15; oracle 496 cases. Adds retail_character.h exitMark +289."
     },
     {
       "id": "OG-351",
       "title": "Busted menu CopBribe rows (K31) + GSBlockingTutorial 0x2e0cf5/0x2e0c89/0x2e0cd1, pushState 0x3391f1 (K38)",
-      "status": "IMPLEMENTED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): busted rows routed to menu_runtime_fx helpers; GSBlockingTutorial ported (pushState 0x3391f1, vtable 0x4a8ba0); RetailWorldSessionTutorial really pushes. gate 23->18. Assets test busted/K38 now stop at MenuManager::hideTexts 0x2e4185 (rig has no MenuFX)."
+      "status": "VERIFIED",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070): busted rows routed to menu_runtime_fx helpers; GSBlockingTutorial ported (pushState 0x3391f1, vtable 0x4a8ba0); RetailWorldSessionTutorial really pushes. gate 23->18. Assets test busted/K38 now stop at MenuManager::hideTexts 0x2e4185 (rig has no MenuFX). Review ACCEPT (rebased da3b9d9; only host_inventory.py mapping conflict). 0x2e0c6d = C++ ctor, 0x2e0cf5 = enter hook vt+8. N1 follow-up: assets rig could supply synthetic RetailMenuFX. Land after BATCH41."
     },
     {
       "id": "OG-352",
@@ -9709,8 +9709,8 @@
     {
       "id": "OG-353",
       "title": "RetailApplicationGSMenus application owners: CHudManager hide/show/lock/unlock, sounds pause/resume/playEx, setTouchScreenInputs (K42)",
-      "status": "IMPLEMENTED",
-      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070+OG-288-final): bindWorldOwners(RetailWorldHud*, RetailAudio*, RetailCameraManager*); 8 rows removed from RetailApplicationWorldRows (10 OG-285 rows left); playEx +0x8c byte per 0x2e27b8..0x2e27d6. Unbound 23->15. Patches OG-353.patch + vulkan.patch."
+      "status": "DONE",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070+OG-288-final): bindWorldOwners(RetailWorldHud*, RetailAudio*, RetailCameraManager*); 8 rows removed from RetailApplicationWorldRows (10 OG-285 rows left); playEx +0x8c byte per 0x2e27b8..0x2e27d6. Unbound 23->15. Patches OG-353.patch + vulkan.patch. Review ACCEPT, no fixes; final port/build/reviews/OG-353/review/OG-353-final.patch. Nits: retail_application.h:89 comment column; playBracketed repeated (until OG-290). Landed BATCH41."
     },
     {
       "id": "OG-354",
@@ -9739,14 +9739,14 @@
     {
       "id": "OG-358",
       "title": "CCustomSceneManager::update 0x2d7179 (Application::_Draw layer at 0x2d5054, args -123456.0f,false) on RetailSceneManager",
-      "status": "AVAILABLE",
-      "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288."
+      "status": "IN_PROGRESS",
+      "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288. Dispatched on 0a12102."
     },
     {
       "id": "OG-359",
       "title": "host_inventory.py: classify vulkan.cpp-implemented interface rows (RetailApplicationWorldRows 18 rows, RetailStageExplodeHost) instead of reporting them unbound",
-      "status": "IMPLEMENTED",
-      "notes": "After BATCH39 inventory reads unbound 23 / strict 33 (was 5 / 53); gate unchanged 23. Records must separate implemented vs unbound accurately. Dispatched on da3b9d9. Worker done (vs da3b9d9): app-backed rows classified by body (status_entries/app_backing); unbound 23->0 (19 routed, 4 partial), gate 23 unchanged. Review must check CityRender-only implementations (K08 explode host) are not hiding missing session bindings (OG-356)."
+      "status": "VERIFIED",
+      "notes": "After BATCH39 inventory reads unbound 23 / strict 33 (was 5 / 53); gate unchanged 23. Records must separate implemented vs unbound accurately. Dispatched on da3b9d9. Worker done (vs da3b9d9): app-backed rows classified by body (status_entries/app_backing); unbound 23->0 (19 routed, 4 partial), gate 23 unchanged. Review must check CityRender-only implementations (K08 explode host) are not hiding missing session bindings (OG-356). Review ACCEPT-WITH-FIXES: APP_SESSION table (only ApplicationWorld GSMenuRows gives app-only rows a status); CityRender-only K08 rows stay unbound (OG-356); strict_stop citation regression fixed; final unbound 23->5. Final port/build/reviews/OG-359/review/OG-359-final.patch. Add ApplicationWorld classes to APP_SESSION as OG-289/290 land."
     },
     {
       "id": "OG-360",
@@ -9759,6 +9759,18 @@
       "title": "IVideoDriver draw2DRectangle (vt+0xc8) rasteriser: unblocks ScriptManager::drawFade 0x33d2f5, Mission::draw rectangles, GS* menus; plus tinted PaintFrame and Cash::draw2d 0x327be9",
       "status": "AVAILABLE",
       "notes": "From OG-354. After OG-354 lands (vulkan.cpp paint path)."
+    },
+    {
+      "id": "OG-362",
+      "title": "Character::openVehicleDoorFromInside and Character::goToVehicle (after OG-349/OG-350)",
+      "status": "AVAILABLE",
+      "notes": "From OG-350."
+    },
+    {
+      "id": "OG-363",
+      "title": "LevelObject::isVisibleOnScreen scene-node path: CameraManager::getCamera 0x331dd5 getViewFrustum (vt+0x150) session owner; Player/Vehicle getSceneNode (vt+0x5c)",
+      "status": "AVAILABLE",
+      "notes": "From OG-350."
     }
   ],
   "orchestrator_resources": [

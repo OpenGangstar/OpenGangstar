@@ -2,9 +2,12 @@
 
 #include "TouchScreenBase.h"
 #include "menu_runtime_fx.h"
+#include "retail_audio.h"
+#include "retail_camera.h"
 #include "retail_menu.h"
 #include "retail_state_machine.h"
 #include "world_host_boundary.h"
+#include "world_host_hud.h"
 #include "world_host_mission_flow.h"
 
 #include <stdexcept>
@@ -32,12 +35,13 @@ constexpr const char *noSession = "PlayerTest::GetPlayer 0x300dc9 is the world s
                                   "RetailWorldSession is bound (RetailApplicationGSMenus::bindWorldRows)";
 constexpr const char *noVehicle = "the Vehicle is the world session's, and no RetailWorldSession is bound "
                                   "(RetailApplicationGSMenus::bindWorldRows)";
+// OG-353: the CHudManager / SoundManager / CameraManager rows call these owners directly (bindWorldOwners).
 constexpr const char *noHud = "CHudManager (Application +0x4c, Application::Init 0x2d56ae) is vulkan.cpp "
-                              "ApplicationWorld's, and none is bound (RetailApplicationGSMenus::bindWorldRows)";
+                              "ApplicationWorld's, and none is bound (RetailApplicationGSMenus::bindWorldOwners)";
 constexpr const char *noSound = "SoundManager::getInstance is vulkan.cpp ApplicationWorld's RetailAudio, and none is "
-                                "bound (RetailApplicationGSMenus::bindWorldRows)";
+                                "bound (RetailApplicationGSMenus::bindWorldOwners)";
 constexpr const char *noCamera = "CameraManager::getInstance 0x332539 is vulkan.cpp ApplicationWorld's "
-                                 "RetailCameraManager, and none is bound (RetailApplicationGSMenus::bindWorldRows)";
+                                 "RetailCameraManager, and none is bound (RetailApplicationGSMenus::bindWorldOwners)";
 constexpr const char *noAchievements = "AchievementManager::s_achievementManager is the world session's, and none is "
                                        "bound (RetailApplicationGSMenus::bindWorldRows)";
 constexpr const char *noDriver2D = "the Vulkan renderer has no IVideoDriver draw2DRectangle (vt+0xc8) path for "
@@ -105,6 +109,35 @@ RetailApplicationWorldRows &RetailApplicationGSMenus::rows(const char *callee, c
     return *worldRows;
 }
 
+// OG-353: the CHudManager / SoundManager / CameraManager the switch-on ApplicationWorld builds (bindWorldOwners).
+void RetailApplicationGSMenus::bindWorldOwners(RetailWorldHud *hudObject, RetailAudio *audioObject,
+                                               RetailCameraManager *cameraObject) {
+    if (!hudObject != !audioObject || !hudObject != !cameraObject)
+        throw std::invalid_argument("RetailApplicationGSMenus::bindWorldOwners: CHudManager, SoundManager and "
+                                    "CameraManager are bound together.");
+    hudManager = hudObject;
+    soundManager = audioObject;
+    cameraManager = cameraObject;
+}
+
+RetailWorldHud &RetailApplicationGSMenus::hud(const char *callee) {
+    if (!hudManager)
+        unowned(callee, noHud);
+    return *hudManager;
+}
+
+RetailAudio &RetailApplicationGSMenus::audio(const char *callee) {
+    if (!soundManager)
+        unowned(callee, noSound);
+    return *soundManager;
+}
+
+RetailCameraManager &RetailApplicationGSMenus::camera(const char *callee) {
+    if (!cameraManager)
+        unowned(callee, noCamera);
+    return *cameraManager;
+}
+
 RetailGSMenuStatics &RetailApplicationGSMenus::statics() { return app.menuStatics(); }
 
 // Application +0x2c TouchScreenBase::clear 0x34c399.
@@ -118,18 +151,12 @@ void RetailApplicationGSMenus::resumeScripts() {
     app.scriptManagerInstance("ScriptManager::resume 0x33cffd").resume();
 }
 
-void RetailApplicationGSMenus::hideHud() {
-    rows("CHudManager::hide 0x323d69", noHud).hideHud();
-}
-void RetailApplicationGSMenus::showHud() {
-    rows("CHudManager::show 0x3235b1", noHud).showHud();
-}
-void RetailApplicationGSMenus::lockHud() {
-    rows("CHudManager::lock 0x3235e5", noHud).lockHud();
-}
-void RetailApplicationGSMenus::unlockHud() {
-    rows("CHudManager::unlock 0x3235ed", noHud).unlockHud();
-}
+// CHudManager::hide 0x323d69 (activeHud vt+4, CDrivingHud::hide's accelerometer call) / show 0x3235b1
+// (bIsInCutscene = false; activeHud vt+0) / lock 0x3235e5 / unlock 0x3235ed (+0xd0 byte) on Application +0x4c.
+void RetailApplicationGSMenus::hideHud() { hud("CHudManager::hide 0x323d69").hide(); }
+void RetailApplicationGSMenus::showHud() { hud("CHudManager::show 0x3235b1").show(); }
+void RetailApplicationGSMenus::lockHud() { hud("CHudManager::lock 0x3235e5").lock(); }
+void RetailApplicationGSMenus::unlockHud() { hud("CHudManager::unlock 0x3235ed").unlock(); }
 
 // MenuManager::getDepth 0x2e465d: MenuFX +0xe4.
 std::int32_t RetailApplicationGSMenus::menuDepth() { return app.menuManager("MenuManager::getDepth 0x2e465d").getDepth(); }
@@ -165,17 +192,21 @@ void RetailApplicationGSMenus::setConfirmPaymentPrice(RetailMenuState *, std::in
 }
 bool RetailApplicationGSMenus::confirmed(RetailMenuState *confirm) { return retailMenuConfirmConfirmed(confirm); }
 
-void RetailApplicationGSMenus::pauseAllSounds() {
-    rows("SoundManager::pauseAllSounds 0x353349", noSound).pauseAllSounds();
-}
+void RetailApplicationGSMenus::pauseAllSounds() { audio("SoundManager::pauseAllSounds 0x353349").pauseAllSounds(); }
 void RetailApplicationGSMenus::resumeAllSounds() {
-    rows("SoundManager::resumeAllSounds 0x352dc9", noSound).resumeAllSounds();
+    audio("SoundManager::resumeAllSounds 0x352dc9").resumeAllSounds();
 }
+// e.g. GSInGameMenu::update 0x2e27b8..0x2e27d6 / GSCarRepairMenu 0x2e1978: SoundManager::getInstance;
+// strb 1, [sm, #0x8c]; playEx(id, NULL, loop, 1.0f, 0, true, 1.0f, NULL) 0x352b69; strb 0, [sm, #0x8c]. playEx's
+// return value is not read.
 void RetailApplicationGSMenus::playSound(std::int32_t id, bool loop) {
-    rows("SoundManager::playEx 0x352b69", noSound).playSound(id, loop);
+    auto &sm = audio("SoundManager::playEx 0x352b69");
+    sm.setUnknown140(true);
+    sm.play(static_cast<unsigned>(id), loop, 1.0f);
+    sm.setUnknown140(false);
 }
 void RetailApplicationGSMenus::setCameraTouchScreenInputs(bool enabled) {
-    rows("CameraManager::setTouchScreenInputs 0x331de5", noCamera).setCameraTouchScreenInputs(enabled);
+    camera("CameraManager::setTouchScreenInputs 0x331de5").setTouchScreenInputs(enabled);
 }
 
 void RetailApplicationGSMenus::stopPlayer() {

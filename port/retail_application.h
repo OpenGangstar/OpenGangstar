@@ -40,9 +40,9 @@
 // The members are declared (so constructed) in that order. The GS* menu states' callees
 // (RetailGSMenusHost, retail_gs_menus.h) are gsMenus(), bound into states() with
 // RetailApplicationStates::bindMenus at construction: every callee whose original owner this application
-// holds is routed to it; the others (PlayerTest, Vehicle, CHudManager, SoundManager, CameraManager,
-// AchievementManager, the 2D driver, an unbound ScriptManager or MenuManager) throw std::logic_error naming
-// the original call, the owner and why it is not reachable here.
+// holds is routed to it; the others (PlayerTest, Vehicle, AchievementManager, the 2D driver, an unbound
+// CHudManager / SoundManager / CameraManager (bindWorldOwners), ScriptManager or MenuManager) throw
+// std::logic_error naming the original call, the owner and why it is not reachable here.
 
 #include "StateMachine.h"
 #include "retail_gs3d_orientation.h"
@@ -57,8 +57,11 @@
 
 class FileSystemBase;
 class RetailApplicationStates; // retail_state_machine.h
+class RetailAudio;         // retail_audio.h
+class RetailCameraManager; // retail_camera.h
 class RetailMenuHost;
 class RetailMenuManager;
+class RetailWorldHud; // world_host_hud.h
 class RetailWorldScriptManagerInstance;
 class TouchScreenBase;
 struct RetailVideoDriverState; // world_host_boundary.h
@@ -74,23 +77,16 @@ struct RetailApplicationOwners {
 class RetailApplication;
 
 // OG-288: the GS* menu callees whose original owners Application::Init builds but RetailApplication does not hold
-// while the OG-284 retail-session switch exists: CHudManager (Application +0x4c), SoundManager::getInstance,
-// CameraManager::getInstance 0x332539, PlayerTest::GetPlayer 0x300dc9 and its Vehicle, and
+// while the OG-284 retail-session switch exists: PlayerTest::GetPlayer 0x300dc9 and its Vehicle, and
 // AchievementManager::s_achievementManager. vulkan.cpp's ApplicationWorld (the switch-on path) holds them with the
 // world session and binds this view (RetailApplicationGSMenus::bindWorldRows); OG-290 moves the owners into
-// RetailApplication and removes the binding. Each method is the RetailGSMenusHost row of the same name.
+// RetailApplication and removes the binding. Each method is the RetailGSMenusHost row of the same name. OG-353: the
+// CHudManager / SoundManager / CameraManager rows are not here: RetailApplicationGSMenus calls those owners itself
+// (RetailApplicationGSMenus::bindWorldOwners).
 class RetailApplicationWorldRows {
   public:
     virtual ~RetailApplicationWorldRows() = default;
-    virtual void hideHud() = 0;                             // CHudManager::hide 0x323d69
-    virtual void showHud() = 0;                             // CHudManager::show 0x3235b1
-    virtual void lockHud() = 0;                             // CHudManager::lock 0x3235e5
-    virtual void unlockHud() = 0;                           // CHudManager::unlock 0x3235ed
-    virtual void pauseAllSounds() = 0;                      // SoundManager::pauseAllSounds 0x353349
-    virtual void resumeAllSounds() = 0;                     // SoundManager::resumeAllSounds 0x352dc9
-    virtual void playSound(std::int32_t id, bool loop) = 0; // +0x8c bracket, SoundManager::playEx 0x352b69
-    virtual void setCameraTouchScreenInputs(bool enabled) = 0; // CameraManager::setTouchScreenInputs 0x331de5
-    virtual void stopPlayer() = 0;                          // PlayerTest::Stop 0x301a3d
+    virtual void stopPlayer() = 0;                         // PlayerTest::Stop 0x301a3d
     virtual RetailVehicle *playerVehicle() = 0;             // PlayerTest::getVehicle 0x301231
     virtual std::int32_t playerAmbientSound() = 0;          // PlayerTest::getAmbientSound 0x300e0d
     virtual void subPlayerCash(std::int32_t amount) = 0;    // PlayerTest::subCash 0x30189d
@@ -110,9 +106,20 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
     RetailApplicationGSMenus(const RetailApplicationGSMenus &) = delete;
     RetailApplicationGSMenus &operator=(const RetailApplicationGSMenus &) = delete;
 
-    // OG-288: the CHudManager / SoundManager / CameraManager / PlayerTest / Vehicle / AchievementManager rows go
-    // through rows while bound (nullptr unbinds); unbound, they throw std::logic_error naming the callee.
+    // OG-288: the PlayerTest / Vehicle / AchievementManager rows go through rows while bound (nullptr unbinds);
+    // unbound, they throw std::logic_error naming the callee.
     void bindWorldRows(RetailApplicationWorldRows *rows) { worldRows = rows; }
+    // OG-353: the application owners of the CHudManager / SoundManager / CameraManager rows, which vulkan.cpp's
+    // ApplicationWorld builds while the OG-284 switch exists (OG-290 moves them into RetailApplication):
+    //   hud     CHudManager (Application +0x4c, Application::Init 0x2d56a8): the K11 RetailWorldHud over the
+    //           application's RetailHud with bIsInCutscene, CDrivingHud::show's Player read and the control
+    //           objects (CHudManager::hide 0x323d69 / show 0x3235b1 / lock 0x3235e5 / unlock 0x3235ed)
+    //   audio   SoundManager::getInstance: the application's RetailAudio (pauseAllSounds 0x353349,
+    //           resumeAllSounds 0x352dc9, the +0x8c-bracketed playEx 0x352b69)
+    //   camera  CameraManager::getInstance 0x332539 (setTouchScreenInputs 0x331de5)
+    // The three are bound together; three nullptr unbind. Unbound, those rows throw std::logic_error naming the
+    // callee; a partial binding throws std::invalid_argument.
+    void bindWorldOwners(RetailWorldHud *hud, RetailAudio *audio, RetailCameraManager *camera);
 
     RetailGSMenuStatics &statics() override;
     void clearTouchScreen() override;
@@ -155,8 +162,14 @@ class RetailApplicationGSMenus final : public RetailGSMenusHost {
 
   private:
     RetailApplicationWorldRows &rows(const char *callee, const char *owner);
+    RetailWorldHud &hud(const char *callee);
+    RetailAudio &audio(const char *callee);
+    RetailCameraManager &camera(const char *callee);
     RetailApplication &app;
     RetailApplicationWorldRows *worldRows = nullptr;
+    RetailWorldHud *hudManager = nullptr;         // CHudManager (Application +0x4c)
+    RetailAudio *soundManager = nullptr;          // SoundManager::getInstance
+    RetailCameraManager *cameraManager = nullptr; // CameraManager::getInstance 0x332539
 };
 
 class RetailApplication {

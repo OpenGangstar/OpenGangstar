@@ -8,10 +8,14 @@
 
 #include "filesystem.h"
 #include "menu_runtime_fx.h"
+#include "retail_audio.h"
+#include "retail_camera.h"
+#include "retail_hud.h"
 #include "retail_menu.h"
 #include "retail_state_machine.h"
 #include "win32_touch.h"
 #include "world_host_boundary.h"
+#include "world_host_hud.h"
 #include "world_host_mission_flow.h"
 #include "session_test_support.h"
 
@@ -20,6 +24,8 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <process.h>
 #include <stdexcept>
 #include <string>
@@ -254,25 +260,14 @@ void unitChecks() {
     for (const auto &[call, name] : unowned)
         requireThrows(call, {name, "production application"}, name);
 
-    // OG-288: bound (the retail-session ApplicationWorld), every CHudManager / SoundManager / CameraManager /
-    // PlayerTest / Vehicle / AchievementManager row reaches the binding with its arguments; unbound again, they throw.
+    // OG-288: bound (the retail-session ApplicationWorld), every PlayerTest / Vehicle / AchievementManager row reaches
+    // the binding with its arguments; unbound again, they throw. OG-353: the world rows do not carry the CHudManager /
+    // SoundManager / CameraManager rows (bindWorldOwners below).
     {
         struct Rows final : RetailApplicationWorldRows {
             std::vector<std::string> calls;
             RetailVehicle *vehicle = reinterpret_cast<RetailVehicle *>(std::uintptr_t{0x1000});
             void note(const std::string &call) { calls.push_back(call); }
-            void hideHud() override { note("hideHud"); }
-            void showHud() override { note("showHud"); }
-            void lockHud() override { note("lockHud"); }
-            void unlockHud() override { note("unlockHud"); }
-            void pauseAllSounds() override { note("pauseAllSounds"); }
-            void resumeAllSounds() override { note("resumeAllSounds"); }
-            void playSound(std::int32_t id, bool loop) override {
-                note("playSound " + std::to_string(id) + (loop ? " loop" : ""));
-            }
-            void setCameraTouchScreenInputs(bool enabled) override {
-                note(std::string("camera ") + (enabled ? "on" : "off"));
-            }
             void stopPlayer() override { note("stopPlayer"); }
             RetailVehicle *playerVehicle() override {
                 note("playerVehicle");
@@ -291,14 +286,13 @@ void unitChecks() {
             void recordRepair(std::int32_t amount) override { note("recordRepair " + std::to_string(amount)); }
         } rows;
         host.bindWorldRows(&rows);
-        host.hideHud();
-        host.showHud();
-        host.lockHud();
-        host.unlockHud();
-        host.pauseAllSounds();
-        host.resumeAllSounds();
-        host.playSound(214, true);
-        host.setCameraTouchScreenInputs(false);
+        requireThrows([&] { host.hideHud(); }, {"CHudManager::hide 0x323d69", "bindWorldOwners"},
+                      "world rows alone: CHudManager::hide throws");
+        requireThrows([&] { host.playSound(214, true); }, {"SoundManager::playEx 0x352b69", "bindWorldOwners"},
+                      "world rows alone: SoundManager::playEx throws");
+        requireThrows([&] { host.setCameraTouchScreenInputs(false); },
+                      {"CameraManager::setTouchScreenInputs 0x331de5", "bindWorldOwners"},
+                      "world rows alone: CameraManager::setTouchScreenInputs throws");
         host.stopPlayer();
         auto *vehicle = host.playerVehicle();
         require(vehicle == rows.vehicle, "PlayerTest::getVehicle returns the binding's Vehicle");
@@ -310,16 +304,129 @@ void unitChecks() {
         host.immobilizeVehicle(*vehicle);
         host.mobilizeVehicle(*vehicle);
         host.recordRepair(300);
-        require(rows.calls == std::vector<std::string>{"hideHud", "showHud", "lockHud", "unlockHud", "pauseAllSounds",
-                                                       "resumeAllSounds", "playSound 214 loop", "camera off",
-                                                       "stopPlayer", "playerVehicle", "playerAmbientSound",
+        require(rows.calls == std::vector<std::string>{"stopPlayer", "playerVehicle", "playerAmbientSound",
                                                        "subPlayerCash 300", "stopVehicle", "repairVehicle",
                                                        "updateCarSounds", "immobilizeVehicle", "mobilizeVehicle",
                                                        "recordRepair 300"},
                 "bindWorldRows: every row reaches the binding in call order");
         host.bindWorldRows(nullptr);
-        requireThrows([&] { host.showHud(); }, {"CHudManager::show 0x3235b1", "bindWorldRows"},
-                      "unbound again, CHudManager::show throws");
+        requireThrows([&] { host.stopPlayer(); }, {"PlayerTest::Stop 0x301a3d", "bindWorldRows"},
+                      "unbound again, PlayerTest::Stop throws");
+    }
+
+    // OG-353: bindWorldOwners (the retail-session ApplicationWorld's CHudManager, RetailAudio and
+    // RetailCameraManager): the CHudManager / SoundManager / CameraManager rows reach those objects.
+    {
+        // The GLMediaPlayer endpoints; u140 is SoundManager +0x8c at the call.
+        struct Media final : RetailMediaBackend {
+            std::vector<std::string> calls;
+            const RetailAudio *audio = nullptr;
+            void playBig(unsigned id, float volume, bool loop) override {
+                calls.push_back("playBig " + std::to_string(id) + " " + std::to_string(volume) + (loop ? " loop" : "") +
+                                (audio && audio->unknown140() ? " u140" : ""));
+            }
+            void setVolumeBig(unsigned id, float) override { calls.push_back("setVolumeBig " + std::to_string(id)); }
+            void stopBig(unsigned) override { throw std::logic_error("unexpected stopBig"); }
+            void stopAll() override { calls.push_back("nativeStopAllSounds"); }
+            void setPitch(unsigned, float) override { throw std::logic_error("unexpected setPitch"); }
+            bool mediaPlaying(int) const override { return false; }
+            bool playing(unsigned) const override { return false; }
+            float volume(unsigned) const override { return 0; }
+            void pump() override {}
+        };
+        struct Player final : RetailWorldHudPlayer {
+            std::optional<std::int32_t> vehicleMetatype() override {
+                throw std::logic_error("CWalkingHud::show reads no Player");
+            }
+        } player;
+        struct Controls final : RetailWorldHudControls {
+            void analogStickMode(std::int32_t) override { throw std::logic_error("unexpected analogStickMode"); }
+            void enableAccelerometer() override { throw std::logic_error("unexpected enableAccelerometer"); }
+            void disableAccelerometer() override { throw std::logic_error("unexpected disableAccelerometer"); }
+        } controls;
+        std::vector<std::string> names;
+        for (int id = 0; id < 274; ++id)
+            names.push_back((id < 53 ? "m_track_" : "sfx_") + std::to_string(id) + "_wav");
+        auto backend = std::make_unique<Media>();
+        auto &media = *backend;
+        RetailAudio audio(names, std::move(backend));
+        media.audio = &audio;
+        audio.setBusVolumes(1.0f, 1.0f); // playEx's gain is 1.0f * the effects bus
+        media.calls.clear();             // setBusVolumes' nativeSetVolumeBig rows
+        RetailCameraManager camera;
+        // A synthetic sprite (one 64x64 module per frame) for CHudManager's components; no frame is drawn.
+        RetailSprite sprite;
+        sprite.modules.push_back({0, 0, 0, 64, 64});
+        sprite.parts.push_back({0, 0, 0, 0, 0});
+        for (int i = 0; i < 512; ++i)
+            sprite.frames.push_back({0, 1, "", {}});
+        for (std::uint16_t i = 0; i < 128; ++i) {
+            sprite.animations.push_back({i, 1, {}, {}});
+            sprite.animationFrames.push_back({0, {4, 0, 0, 0, 0, 0, 0}});
+        }
+        RetailHud retailHud(sprite);
+        bool inCutscene = true; // bIsInCutscene 0x4b67b0
+        RetailWorldHud worldHud(retailHud, inCutscene, player, controls);
+
+        for (const auto &bind : std::vector<std::function<void()>>{
+                 [&] { host.bindWorldOwners(&worldHud, &audio, nullptr); },
+                 [&] { host.bindWorldOwners(&worldHud, nullptr, &camera); },
+                 [&] { host.bindWorldOwners(nullptr, &audio, &camera); }}) {
+            bool partial = false;
+            try {
+                bind();
+            } catch (const std::invalid_argument &) {
+                partial = true;
+            }
+            require(partial, "bindWorldOwners: CHudManager, SoundManager and CameraManager are bound together");
+        }
+        requireThrows([&] { host.lockHud(); }, {"CHudManager::lock 0x3235e5", "bindWorldOwners"},
+                      "a refused partial binding leaves the rows unbound");
+
+        host.bindWorldOwners(&worldHud, &audio, &camera);
+        host.lockHud();
+        require(retailHud.isLocked(), "CHudManager::lock 0x3235e5: +0xd0 = 1 on the bound HUD");
+        host.unlockHud();
+        require(!retailHud.isLocked(), "CHudManager::unlock 0x3235ed: +0xd0 = 0");
+        host.showHud();
+        require(!inCutscene && retailHud.isVisible(), "CHudManager::show 0x3235b1: bIsInCutscene = 0; activeHud show");
+        host.hideHud();
+        require(!retailHud.isVisible(), "CHudManager::hide 0x323d69: activeHud hide");
+
+        host.pauseAllSounds();
+        require((audio.managerFlags() & 128u) != 0, "SoundManager::pauseAllSounds 0x353349: flags |= 128");
+        host.resumeAllSounds();
+        require((audio.managerFlags() & 128u) == 0, "SoundManager::resumeAllSounds 0x352dc9: flags &= ~128");
+        host.playSound(214, true);
+        require(!audio.unknown140(), "SoundManager::playEx 0x352b69: +0x8c = 0 after the call");
+        std::string mediaCalls;
+        for (const auto &call : media.calls)
+            mediaCalls += "[" + call + "]";
+        require(media.calls == std::vector<std::string>{"nativeStopAllSounds",
+                                                        "playBig 214 " + std::to_string(1.0f) + " loop u140"},
+                "SoundManager rows: stopAll, then the +0x8c-bracketed playEx with the caller's loop (got " +
+                    mediaCalls + ")");
+
+        camera.setTouchScreenInputs(true);
+        host.setCameraTouchScreenInputs(false);
+        require(!camera.touchScreenInputsEnabled(), "CameraManager::setTouchScreenInputs 0x331de5: +0x98 = 0");
+        host.setCameraTouchScreenInputs(true);
+        require(camera.touchScreenInputsEnabled(), "CameraManager::setTouchScreenInputs 0x331de5: +0x98 = 1");
+
+        host.bindWorldOwners(nullptr, nullptr, nullptr);
+        const std::vector<std::pair<std::function<void()>, std::string>> unbound{
+            {[&] { host.hideHud(); }, "CHudManager::hide 0x323d69"},
+            {[&] { host.showHud(); }, "CHudManager::show 0x3235b1"},
+            {[&] { host.lockHud(); }, "CHudManager::lock 0x3235e5"},
+            {[&] { host.unlockHud(); }, "CHudManager::unlock 0x3235ed"},
+            {[&] { host.pauseAllSounds(); }, "SoundManager::pauseAllSounds 0x353349"},
+            {[&] { host.resumeAllSounds(); }, "SoundManager::resumeAllSounds 0x352dc9"},
+            {[&] { host.playSound(214, false); }, "SoundManager::playEx 0x352b69"},
+            {[&] { host.setCameraTouchScreenInputs(false); }, "CameraManager::setTouchScreenInputs 0x331de5"},
+        };
+        for (const auto &[call, name] : unbound)
+            requireThrows(call, {name, "bindWorldOwners"}, "unbound again: " + name);
+        require(media.calls.size() == 2, "unbound rows reach no SoundManager");
     }
 
     // StateMachine::getInstance()->popState 0x2d63f9 on Application +0x40.
