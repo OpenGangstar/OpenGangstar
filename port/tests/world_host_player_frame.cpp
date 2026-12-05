@@ -733,9 +733,11 @@ void owners() {
     rig.gom.add(marker, 0);
     require(contains(rejection([&] { rig.part->vehicleStop("marker"); }), "names no RetailVehicle"),
             "a name of a LevelObject that is not a Vehicle");
-    // moveTo: the strict stop at Vehicle::isDoorClear.
-    require(contains(rejection([&] { rig.part->moveTo("car"); }), "Vehicle::isDoorClear(bool, b2Body*) 0x30a731"),
-            "PlayerTest::moveTo stops at Vehicle::isDoorClear");
+    // moveTo (OG-273): this Vehicle has no scene, so its door dummy +316 (getAbsolutePosition at 0x3023a6,
+    // before Vehicle::isDoorClear) is NULL. The door-dummy path through RetailVehicle::isDoorClear is
+    // checked in world_host_vehicle_physics (og273).
+    require(contains(rejection([&] { rig.part->moveTo("car"); }), "left door dummy (+316)"),
+            "PlayerTest::moveTo dereferences the left door dummy first");
 
     // ---- before step 9 / step 2
     Rig early;

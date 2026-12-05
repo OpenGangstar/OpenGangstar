@@ -30,7 +30,8 @@
 //                              animator tail (RetailColladaSceneFactory, OG-246)
 //     setMaterialFlag          GS3DStuff::SetMaterialFlag 0x2dc0ed (setRetailActorMaterialFlag)
 //     addToRoot                getRootSceneNode()->addChild (RetailActorGraph::attachActor)
-//     setPhotoTaken            CHudManager +0x74 byte +0x38: blocker below
+//     setPhotoTaken            CHudManager +0x74 byte +0x38 (Weapon::photo 0x330ef2): the K11
+//                              RetailWorldHud's RetailHud::background photoTaken (OG-277)
 //   RetailWeaponManagerHost (the PlayerTest / Character reads of WeaponManager.cpp)
 //     playerFlags240 / playerVehicle / playerContextArmor / playerSceneNode / characterSceneNode
 //                              GS3DStuff::playerTest (PlayerTest::GetPlayer 0x300dc9): Character +236,
@@ -60,7 +61,6 @@
 //     construction of these hosts, or a scene an edge holds) move under any parent.
 //   * getAnimators of a node whose first animator (RetailActorSceneNode::firstAnimator) is not a
 //     RetailColladaAnimator (no native getTimelineCtrl).
-//   * Weapon::photo's CHudManager +0x74 (Background) byte +0x38: RetailHud does not model it.
 
 #include "retail_character.h"
 #include "retail_weapon_manager.h"

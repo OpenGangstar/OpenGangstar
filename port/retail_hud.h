@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -29,6 +30,9 @@ struct RetailHudCommand {
         // OG-124 Map::draw: draw2DImage(map texture, (x, y), source rectangle clip, no clip
         // rectangle, colour 0xffffffff, alpha channel true).
         drawMapImage,
+        // OG-277 Background::draw2d 0x327568: IVideoDriver::draw2DRectangle (vt+0xc8) with SColor
+        // color[0] over `rectangle` (left, top, right, bottom) and a NULL clip rectangle.
+        drawRectangle,
     };
     Op op = Op::paintFrame;
     int32_t frame = 0, x = 0, y = 0, flags = 0;
@@ -38,6 +42,7 @@ struct RetailHudCommand {
     bool transformed = false;                   // ASprite::s_global_transform is not the identity
     std::array<float, 16> transform{};          // irr::core::matrix4 column-major M[0..15]
     uint16_t component = 0;                     // external: CHudManager byte offset of the component
+    std::array<int32_t, 4> rectangle{};         // drawRectangle: irr::core::rect<s32>
 };
 bool operator==(const RetailHudCommand& a, const RetailHudCommand& b); // floats compare bitwise
 inline bool operator!=(const RetailHudCommand& a, const RetailHudCommand& b) { return !(a == b); }
@@ -242,6 +247,62 @@ public:
     std::array<int32_t, 4> frames;   // +0x48..+0x54: first .. first + 3
 };
 
+// OG-277 ToggleButton (ToggleButton.cpp, 68 bytes): CHudManager +0x68 ToggleButton(sprite, 145, 147), the
+// driving HUD radio on/off button. Only its HUD part lives here (state and draw2d); the touch processing
+// with its EvVirtualButton raise is retail_controls.h RetailToggleButton, which no HUD builds yet.
+class RetailHudToggleButton : public RetailHudElement {
+public:
+    // ToggleButton::ToggleButton(ASprite*, int, int) 0x32c385: VirtualButton(sprite, frame, ButtonType 8,
+    // hand false) 0x32c4d1 (the frame's first-module touch region), +0x3c = inactiveFrame, +0x40 = 1.
+    RetailHudToggleButton(const RetailSprite& sprite, int32_t frame, int32_t inactiveFrame);
+    // ToggleButton::draw2d 0x32c328: nothing while hidden; toggled draws HudElement::draw2d 0x3288a1, else
+    // PaintFrame(inactiveFrame, 0, 0, 0) untinted.
+    void draw2d(RetailHudDrawList& out) const;
+
+    int32_t buttonType = 8;  // VirtualButton +0x38 (EvVButton::ButtonType radioToggle)
+    int32_t inactiveFrame;   // +0x3c
+    bool toggled = true;     // +0x40
+};
+
+// OG-277 Radio (Radio.cpp): CHudManager +0x6c Radio(sprite, 144, 26, 32, 37, 146, 31). Radio::Radio
+// 0x32a815 stores the five frame / animation words (+0x40..+0x50) and the +0x54 flags word (0); the
+// SwipeButton base, the AnimObject +0x3c and Radio::show 0x32a661 / draw2d 0x32a7e1 / processTouch
+// 0x32a88d (SoundManager +0x34 / +0x38 reads, SwipeButton) are not ported: the component stays an external
+// draw whose visibility RetailHud does not track. CHudManager::update 0x3243aa and CControlManager::enterCar
+// 0x32d3ca keep +0x54 bit 0 the inverse of the radio toggle (bit 0 set: the radio is off; draw2d then
+// paints offFrame +0x4c).
+struct RetailHudRadio {
+    explicit RetailHudRadio(const std::array<int32_t, 6>& args)
+        : frame(args[0]), stationAnimation(args[1]), animation44(args[2]), animation48(args[3]), offFrame(args[4]),
+          animation50(args[5]) {}
+    int32_t frame;            // SwipeButton(sprite, frame)
+    int32_t stationAnimation; // +0x40: Radio::show SetAnim(+0x40 + SoundManager +0x34)
+    int32_t animation44;      // +0x44
+    int32_t animation48;      // +0x48
+    int32_t offFrame;         // +0x4c
+    int32_t animation50;      // +0x50: Radio::show SetAnim when SoundManager +0x38 bit 5 is set
+    uint32_t radioFlags = 0;  // +0x54
+};
+
+// OG-277 Background (Background.cpp, 64 bytes): CHudManager +0x74 Background(sprite, 131), the camera
+// HUD frame and Weapon::photo's shutter. Weapon::photo 0x330ecd stores photoTaken = 1 (`strb 1, [+0x74,
+// #0x38]`).
+class RetailHudBackground : public RetailHudElement {
+public:
+    // Background::Background 0x32764c: HudElement(sprite, frame, hand false) 0x32894d, +0x3c = 0, +0x38 = 0.
+    explicit RetailHudBackground(int32_t frame) : RetailHudElement(frame, false) {}
+    // Background::update(double) 0x3274f0: only while photoTaken: timer = (int)((double)timer + elapsed)
+    // (__aeabi_i2d, __aeabi_dadd, __aeabi_d2iz); over 250 both timer and photoTaken return to 0.
+    void update(double elapsedMs);
+    // Background::draw2d 0x327568: while photoTaken, IVideoDriver::draw2DRectangle(SColor 0xff000000,
+    // rect(0, 0, width, height), NULL) over Application::GetScreenDimensions 0x2d483c; then
+    // HudElement::draw2d 0x3288a1. No screen dimensions with photoTaken throws (the read the call makes).
+    void draw2d(const std::optional<std::array<int32_t, 2>>& screenDimensions, RetailHudDrawList& out) const;
+
+    bool photoTaken = false; // +0x38
+    int32_t timer = 0;       // +0x3c
+};
+
 // OG-121 WantedMeter (WantedMeter.cpp): CHudManager +164 WantedMeter(sprite, 1). Five star
 // AnimObjects (+56..+72); update and draw2d read the WantedLevelManager singleton, whose +8 (level)
 // and +72 (pursuing cops) the caller passes (retail_wanted.h, WANTED.md).
@@ -309,8 +370,27 @@ extern const std::array<uint16_t, 39> retailHudDrawables;     // regDrawableComp
 extern const std::array<uint16_t, 16> retailHudUpdatables;    // regUpdatableComponents 0x32399d
 inline constexpr uint32_t retailWalkingHudInitialFlags = 0x3000f1c1; // CWalkingHud::CWalkingHud
 inline constexpr uint32_t retailDrivingHudInitialFlags = 0x19c0e198; // CDrivingHud::CDrivingHud
+inline constexpr uint32_t retailSniperHudInitialFlags = 0x60007100; // CSniperHud::CSniperHud 0x325adc
+inline constexpr uint32_t retailCameraHudInitialFlags = 0xa0005100; // CCameraHud::CCameraHud 0x322c14
 inline constexpr int32_t retailHudInitialSteeringMode = 0x800000;
 inline constexpr int32_t retailHudInitialThrottleMode = 0x30004;
+
+// OG-277 CHudManager::setThrottleMode 0x2ebc9d's CDrivingHud (+0xc) flag edit for `mode` (the +0x1c store
+// and the drivingHud vt+8 / vt+4 / vt+0 reshow are the caller's):
+//   0x1c0000                |= 0x1c0000, &= 0xffbcfff3
+//   0x400008 or 0x30004     flags bit 23 set: |= 0x400008, &= 0xffe0fffb; clear: |= 0x30004, &= 0xffa3fff7
+//   any other mode          unchanged
+uint32_t retailHudThrottleFlags(uint32_t drivingFlags, int32_t mode);
+// OG-277 CHudManager::setSteeringMode 0x2ebd29's flag edit (+0x18 = mode first):
+//   0x200000  |= mode, &= 0xff7ffffc     0x800000  |= mode, &= 0xffdffffc
+//   2         |= 2, &= 0xff5ffffe        any other |= 1, &= 0xff5ffffd
+// then, for 0x800000, a flag word holding all of 0x30004 calls setThrottleMode(0x400008); for any other mode
+// one holding all of 0x400008 calls setThrottleMode(0x30004) (`throttle`: the test word is the other mode); then the reshow.
+struct RetailSteeringFlags {
+    uint32_t flags;
+    std::optional<int32_t> throttle;
+};
+RetailSteeringFlags retailHudSteeringFlags(uint32_t drivingFlags, int32_t mode);
 const char* retailHudSpritePath(int32_t windowWidth); // sWindowWidth > 800 ? huds : huds_2
 const RetailHudComponent& retailHudComponent(uint16_t slot);
 
@@ -325,6 +405,13 @@ struct RetailDrivingHudVisibility {
 // CDrivingHud::show 0x3230ad. vehicleMetatype is the occupied vehicle's metatype, if any.
 RetailDrivingHudVisibility retailDrivingHudShow(uint32_t flags, std::optional<int32_t> vehicleMetatype);
 RetailDrivingHudVisibility retailDrivingHudHide(uint32_t flags); // CDrivingHud::hide 0x323301
+// OG-277 CSniperHud::show 0x325b24 / hide 0x325c78 and CCameraHud::show 0x322c5c / hide 0x322dd4: the
+// walking-HUD chain (bits 0, 5, 26, 6, 7, 12, 29, 27, 13, 15, 14, 8, 25, 28) then bit 30 (sniper: +0x70
+// sniper sight, +0x78, +0x7c) or bit 31 (camera: +0x74 Background, +0x78, +0x7c).
+std::vector<uint16_t> retailSniperHudShow(uint32_t flags);
+std::vector<uint16_t> retailSniperHudHide();
+std::vector<uint16_t> retailCameraHudShow(uint32_t flags);
+std::vector<uint16_t> retailCameraHudHide();
 
 // CHudManager::update 0x324399.
 uint32_t retailHudRadioFlags(bool radioToggled, uint32_t radioFlags); // radio +84 bit 0
@@ -377,19 +464,53 @@ public:
         // OG-121: WantedLevelManager +8 (level) and +72 (pursuing cops) for the WantedMeter.
         int32_t wantedLevel = 0;
         int32_t wantedCopCount = 0;
+        // OG-277: Application::GetScreenDimensions 0x2d483c (width, height), read by Background::draw2d
+        // only while a photo is being taken. Not supplied then: draw throws.
+        std::optional<std::array<int32_t, 2>> screenDimensions;
     };
     void show(std::optional<int32_t> vehicleMetatype = std::nullopt); // CHudManager::show 0x3235b1
     void hide();                                                      // CHudManager::hide 0x323d69
     void walking(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b01
     void driving(std::optional<int32_t> vehicleMetatype = std::nullopt); // 0x323b35
     bool drivingActive() const { return active == &drivingHud; }
-    // ---- OG-189: the CHudManager entry points the world hosts reach (HOST_INVENTORY.md K11). The
-    // sniper and camera IHud objects (CHudManager::sniping 0x323abd) are not modelled: the active
-    // IHud is the walking or the driving one.
+    // ---- OG-189: the CHudManager entry points the world hosts reach (HOST_INVENTORY.md K11). OG-277 adds
+    // the sniper (+0x10) and camera (+0x14) IHud objects: the active IHud is one of the four.
+    enum class ActiveHud : uint8_t { walking, driving, sniper, camera };
+    ActiveHud activeHud() const;
     bool isVisible() const { return active->visible; }        // CHudManager::isVisible 0x3235d4
     uint32_t activeFlags() const { return active->flags; }     // the active IHud +8 flag word
     uint32_t walkingFlags() const { return walkingHud.flags; } // CWalkingHud +8
     uint32_t drivingFlags() const { return drivingHud.flags; } // CDrivingHud +8
+    uint32_t sniperFlags() const { return sniperHud.flags; }   // CSniperHud +8
+    uint32_t cameraFlags() const { return cameraHud.flags; }   // CCameraHud +8
+    // OG-277 CHudManager::sniping 0x323abd: wasVisible = activeHud vt+8; activeHud vt+4 hide;
+    // PlayerTest::GetPlayer() vt+0x20 getWeapon, Weapon::getWeaponType 0x330355 (`weaponType`, read after
+    // the hide); activeHud = type 9 ? cameraHud +0x14 : sniperHud +0x10; vt+0 show when it was visible. The
+    // analog stick keeps its mode. CDrivingHud::hide's accelerometer call is the caller's (RetailWorldHud).
+    void sniping(const std::function<int32_t()>& weaponType);
+    // ---- OG-277 CHudManager +0x18 steering / +0x1c throttle words (Preferences::SampleAndSave 0x34395a /
+    // 0x34396a) and the flag-word halves of setSteeringMode 0x2ebd29 / setThrottleMode 0x2ebc9d. The
+    // drivingHud reshow (vt+8 isVisible, vt+4 hide, vt+0 show) and the throttle call are RetailWorldHud's.
+    int32_t steeringMode() const { return steering; }
+    int32_t throttleMode() const { return throttle; }
+    void storeThrottleMode(int32_t mode);                  // +0x1c = mode, retailHudThrottleFlags
+    std::optional<int32_t> storeSteeringMode(int32_t mode); // +0x18 = mode, retailHudSteeringFlags
+    // The CDrivingHud object's own IHud calls (whatever the active IHud): isVisible vt+8, hide vt+4
+    // (CDrivingHud::hide 0x323301) and show vt+0 (CDrivingHud::show 0x3230ad, vehicleMetatype as for
+    // show()).
+    bool drivingHudVisible() const { return drivingHud.visible; }
+    void hideDrivingHud() { hideHud(drivingHud); }
+    void showDrivingHud(std::optional<int32_t> vehicleMetatype) { showHud(drivingHud, vehicleMetatype); }
+    // ---- OG-277 CControlManager::enterCar 0x32d3ca / 0x32d42c: ToggleButton +0x68 toggled (+0x40) =
+    // toggled, then Radio +0x6c +0x54 &= ~1 (toggled) or |= 1. CHudManager::update 0x3243aa..0x3243ee
+    // applies the same +0x54 rule from the toggle every frame (updateRadioFlags).
+    void setRadioToggle(bool toggled);
+    bool radioToggleToggled() const { return radioToggle.toggled; } // `ldrb [+0x68, #0x40]`
+    void updateRadioFlags() { radio.radioFlags = retailHudRadioFlags(radioToggle.toggled, radio.radioFlags); }
+    // The HudElement of a CHudManager component slot this HUD owns (nullptr: AnalogStick, Wheel,
+    // SlideControl, Radio, Cash, Reward and the Messages, whose HudElement part is not here).
+    RetailHudElement* component(uint16_t slot) { return element(slot); }
+    const RetailHudElement* component(uint16_t slot) const { return element(slot); }
     // CHudManager::isNearShop 0x323a44 / nearShop 0x323a74 / notNearShop 0x323a5c, nearCar 0x323aa4 /
     // notNearCar 0x323a8c: only while the walking HUD is active (IHud vt+0xc isWalkingHud), then
     // CWalkingHud::isNearShop 0x325920 (enterShop +72 visible), nearShop 0x3258fc (show enterShop
@@ -442,6 +563,12 @@ public:
     // AnimObject::UpdateFrame) is not ported.
     RetailHudAnimatedButton weaponSelector, weaponSelectorExtra, radioButton;
     RetailHudHitWarning hitWarning; // CHudManager +168 HitWarning(sprite, 116)
+    // OG-277: CHudManager +0x68 ToggleButton(sprite, 145, 147), +0x6c Radio(sprite, 144, 26, 32, 37, 146,
+    // 31) and +0x74 Background(sprite, 131). The sniper sight +0x70 HudElement(130) and the +0x78 / +0x7c
+    // VirtualButtons are the HudElement / VirtualButton table entries.
+    RetailHudToggleButton radioToggle;
+    RetailHudRadio radio;
+    RetailHudBackground background;
     // CHudManager +132 RetroEffect::RetroEffect 0x32aa98: HudElement(NULL, 0, hand true) with a
     // SMaterial over "./effect.tga". Only the HudElement part is ported; its draw2d 0x32abe8 (video
     // driver material and lrand48 draws) stays an external command.
@@ -465,11 +592,16 @@ private:
     RetailHudElement* element(uint16_t slot);
     const RetailHudElement* element(uint16_t slot) const;
     void setVisible(const std::vector<uint16_t>& slots, bool visible);
-    void showActive(std::optional<int32_t> vehicleMetatype);
-    void hideActive();
+    void showHud(HudState& hud, std::optional<int32_t> vehicleMetatype);
+    void hideHud(HudState& hud);
+    void showActive(std::optional<int32_t> vehicleMetatype) { showHud(*active, vehicleMetatype); }
+    void hideActive() { hideHud(*active); }
     const RetailSprite* sprite;
     std::array<std::optional<RetailHudElement>, 192 / 4> buttons; // VirtualButton family and HudElement
     std::array<bool, 192 / 4> externalVisible{};
     HudState walkingHud{retailWalkingHudInitialFlags}, drivingHud{retailDrivingHudInitialFlags};
+    HudState sniperHud{retailSniperHudInitialFlags}, cameraHud{retailCameraHudInitialFlags};
     HudState* active = &walkingHud;
+    int32_t steering = retailHudInitialSteeringMode; // +0x18
+    int32_t throttle = retailHudInitialThrottleMode; // +0x1c
 };

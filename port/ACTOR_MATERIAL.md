@@ -84,6 +84,28 @@ pooled shadow keeps its material; final shadow removal releases the owner.
 Source-buffer storage remains on its fresh mesh and is not merged with this
 prepared-material ownership.
 
+## Texture layers (OG-273)
+
+`RetailActorMaterial::setTexture(i, texture)` is SMaterial::setTexture0x21d7e5
+on the material's SMaterial (CMaterial+0x20): i>3 changes nothing, an equal
+TextureLayer[i].Texture word (SMaterial+8+8*i) changes nothing, otherwise the
+dirty word+0x58 gets bit1 and the word is stored (the driver keeps the
+texture). Its first caller is Vehicle::repair0x30b9a5 / Update0x313b01's
+`+416->getMaterial(0).setTexture(0, +408/+412)` (K09 setBodyTexture). The
+stored identity is a video driver ITexture (RetailVehicleHost::texture).
+
+Initial layer words: a layer the decoded material leaves unbound (layer 0
+without current().texture, layer i > 0 without a non-empty
+additionalTextures[i - 1]) is NULL, so a NULL store there changes nothing.
+Checked domain: a bound layer setTexture has not written is the decoded image,
+whose driver ITexture identity is not modelled (actor images are not
+CTextureManager entries), so the first store to a bound layer always differs
+(the original compares it with the effect image's ITexture). CMaterial::get
+0x2a2625, which every `getMaterial(0)` runs before setTexture (effect +0x18
+image != layer-0 word: dirty bit 1, word re-bound to the effect image), and any
+renderer use of the stored layer word, remain unported with the dynamic image
+path below.
+
 ## Checked input domain and remaining hosts
 
 The original allocates one raw binding slot per actual buffer, then writes the

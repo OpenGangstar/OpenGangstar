@@ -4895,6 +4895,9 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     }
                     route.vanPoliceEscapeCommands.emplace_back(expected, std::move(payload));
                 }
+                // OG-291: the debrief is hand-read (not through readCinematic); its entrance is the
+                // run from the WaitWantedLevel to the Dialog (script 31 189-193).
+                route.vanEscapeDebrief.entrance = scripts.sceneEntrance(van.position());
                 auto enter = van.record(), leaveVehicle = van.record(), debrief = van.record(), endDebrief = van.record();
                 if (enter.integer() != 15 || leaveVehicle.integer() != 99 ||
                     readScriptObject(leaveVehicle) != "Player" || debrief.integer() != 56 || endDebrief.integer() != 16)

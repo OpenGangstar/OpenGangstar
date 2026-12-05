@@ -186,7 +186,7 @@ void RetailActorSceneNode::setScale(const std::array<float, 3> &value) {
   localScale = value;
   flags |= 0x08;
 }
-void RetailActorSceneNode::setRelativeTransformation(const RetailSceneMatrix &m) {
+void RetailActorSceneNode::setRelativeTransformation(const RetailSceneMatrix &m, bool definitelyIdentity) {
   // 0x27419a: vt+0xb4 setPosition(m[12], m[13], m[14]).
   setPosition({m[12], m[13], m[14]});
   // 0x2741ac: vt+0xac setRotation(quaternion(m)) (quaternion::operator=(matrix4) 0x1c8db1).
@@ -200,6 +200,7 @@ void RetailActorSceneNode::setRelativeTransformation(const RetailSceneMatrix &m)
   setScale({column(0), column(4), column(8)});
   // 0x2741ec: memcpy(+0x68, m, 0x41), then +0x128 flags &= ~0x38 (no relative recomposition).
   cachedRelative = m;
+  relativeIdentity = definitelyIdentity;
   flags &= ~0x38u;
 }
 const RetailSceneMatrix &RetailActorSceneNode::relative() {
@@ -216,6 +217,7 @@ const RetailSceneMatrix &RetailActorSceneNode::relative() {
       std::copy(localPosition.begin(), localPosition.end(),
                 cachedRelative.begin() + 12);
     }
+    relativeIdentity = false; // 0x2738f0 / 0x27397e: both recompositions clear byte +0xa8.
     flags &= ~0x38u;
   }
   return cachedRelative;
@@ -223,9 +225,19 @@ const RetailSceneMatrix &RetailActorSceneNode::relative() {
 void RetailActorSceneNode::updateAbsolutePosition(bool recursive) {
   if ((parentNode && (parentNode->flags & 0x40)) || (flags & 0xbf)) {
     const auto &local = relative();
-    cachedAbsolute =
-        parentNode ? retailSceneMultiply(parentNode->cachedAbsolute, local)
-                   : local;
+    // 0x2731a8 CMatrix4::mult34 0x272c0d (parent absolute, relative): a flagged parent copies the
+    // relative (0x272e9c), else a flagged relative copies the parent (0x272e90), each with its byte;
+    // otherwise the product, byte cleared. Without a parent, 0x2731d6 memcpy of the relative.
+    if (!parentNode || parentNode->absoluteIdentity) {
+      cachedAbsolute = local;
+      absoluteIdentity = relativeIdentity;
+    } else if (relativeIdentity) {
+      cachedAbsolute = parentNode->cachedAbsolute;
+      absoluteIdentity = false;
+    } else {
+      cachedAbsolute = retailSceneMultiply(parentNode->cachedAbsolute, local);
+      absoluteIdentity = false;
+    }
     flags = (flags | 0x240u) & ~0x80u;
   }
   if (recursive)

@@ -160,11 +160,19 @@ class RetailWorldVehiclePhysics final : public RetailSpawnVehicleCallees, public
     bool doorInTransition(RetailVehicle &, bool left);             // +1004 / +1005
     void closeDoor(RetailVehicle &, bool left);                    // Vehicle::closeDoor 0x30a58d
 
+    // ---- OG-273: the body texture and the non-pooled Load / ~Vehicle scene rows.
+    // repair 0x30ba7a / Update 0x314848 / explode: +416 (repairMaterialNode) vt+0x94 getMaterial(0)
+    // (CColladaMeshSceneNode::getMaterial 0x2a29dc, mesh and skin nodes; any other class's 0x272920
+    // returns NULL and a node without materials reads past its array: both throw), then
+    // SMaterial::setTexture(0, damaged ? +412 : +408) 0x21d7e5 (RetailActorMaterial::setTexture).
+    void setBodyTexture(RetailVehicle &, bool damaged);
+    // Vehicle::Load 0x30ff41's non-pooled block / tail and ~Vehicle's root->removeChild(+672):
+    // RetailVehicle::loadUnpooledScene / finishUnpooledScene / removeUnpooledShadow.
+    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &);
+    void finishLoadScene(RetailVehicle &, RetailActorScene &);
+    void removeShadow(RetailVehicle &);
+
     // ---- K09 rows whose dependency is unported: each throws, naming the original and its blocker.
-    void setBodyTexture(RetailVehicle &, bool damaged);            // +416 getMaterial(0).setTexture(0, ..)
-    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &); // Load 0x30ff41
-    void finishLoadScene(RetailVehicle &, RetailActorScene &);     // Load 0x30ff41 tail
-    void removeShadow(RetailVehicle &);                            // ~Vehicle: root->removeChild(+672)
     std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles(); // notifyHitNPCofDespawn 0x30a311
     RetailPhysicsOwnerState *&playerLastHitVehicle();              // the Player Character +196
 

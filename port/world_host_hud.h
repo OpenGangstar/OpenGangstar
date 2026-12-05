@@ -45,6 +45,8 @@
 
 class RetailAnalogStick;
 class RetailDrivingControlHandler;
+class RetailSlideControl;
+class RetailWheel;
 class RetailPlayerHost;
 class RetailPlayerObject;
 
@@ -60,20 +62,30 @@ class RetailWorldHudControls {
     virtual void analogStickMode(std::int32_t mode) = 0; // 0 horizontal (driving), 2 both axes (walking)
     virtual void enableAccelerometer() = 0;
     virtual void disableAccelerometer() = 0;
+    // OG-277: the HudElement part of the CHudManager control components CHudManager::blink 0x323705
+    // reaches outside the HUD table: +0x24 AnalogStick, +0x28 Wheel, +0x50 / +0x54 SlideControl.
+    // nullptr: this binding holds no such object (RetailWorldHud::blink then throws naming it).
+    virtual RetailHudElement *controlElement(std::uint16_t) { return nullptr; }
 };
 
 // The production binding over the native retail_controls objects (retail_controls.h RetailAnalogStick and
 // RetailDrivingControlHandler).
 class RetailWorldHudControlBinding final : public RetailWorldHudControls {
   public:
-    RetailWorldHudControlBinding(RetailAnalogStick &stick, RetailDrivingControlHandler &handler)
-        : stick(stick), handler(handler) {}
+    // OG-277: CHudManager +0x24 AnalogStick(sprite, 0, 1), +0x28 Wheel(sprite, 115), +0x50
+    // SlideControl(sprite, 100, 101, 1) and +0x54 SlideControl(sprite, 102, 103, 0).
+    RetailWorldHudControlBinding(RetailAnalogStick &stick, RetailWheel &wheel, RetailSlideControl &slide80,
+                                 RetailSlideControl &slide84, RetailDrivingControlHandler &handler)
+        : stick(stick), wheel(wheel), slide80(slide80), slide84(slide84), handler(handler) {}
     void analogStickMode(std::int32_t mode) override;
     void enableAccelerometer() override;
     void disableAccelerometer() override;
+    RetailHudElement *controlElement(std::uint16_t slot) override;
 
   private:
     RetailAnalogStick &stick;
+    RetailWheel &wheel;
+    RetailSlideControl &slide80, &slide84;
     RetailDrivingControlHandler &handler;
 };
 
@@ -85,6 +97,9 @@ class RetailWorldHudPlayer {
   public:
     virtual ~RetailWorldHudPlayer() = default;
     virtual std::optional<std::int32_t> vehicleMetatype() = 0;
+    // OG-277 CHudManager::sniping 0x323ad4: PlayerTest::GetPlayer(), vt+0x20 getWeapon, then
+    // Weapon::getWeaponType 0x330355. A read without a Player binding throws (default).
+    virtual std::int32_t weaponType();
 };
 
 // The session's Player (GS3DStuff::playerTest, RetailWorldSession::player()): the Character vehicle
@@ -101,6 +116,7 @@ class RetailWorldHudSessionPlayer final : public RetailWorldHudPlayer {
                                 std::function<RetailPlayerHost &()> host)
         : player(player), host(std::move(host)) {}
     std::optional<std::int32_t> vehicleMetatype() override;
+    std::int32_t weaponType() override; // PlayerTest::getWeapon 0x301745 (NULL player / weapon throw)
 
   private:
     const std::shared_ptr<RetailPlayerObject> &player;
@@ -146,6 +162,28 @@ class RetailWorldHud final : public RetailWeaponHud {
     void useSpyBGInSpyGauge() { retail.useSpyBGInSpyGauge(); }        // 0x323810
     void useDriveBadBGInSpyGauge() { retail.useDriveBadBGInSpyGauge(); } // 0x323820
     void useDriveWellBGInSpyGauge() { retail.useDriveWellBGInSpyGauge(); } // 0x323830
+    // ---- OG-277
+    // CHudManager::sniping 0x323abd: CDrivingHud::hide's accelerometer call when the driving HUD is the
+    // one hidden, then RetailHud::sniping over the Player's weapon type (RetailWorldHudPlayer::weaponType).
+    void sniping();
+    // CHudManager::blink 0x323705: element > 6 (unsigned) returns; else HudElement::blink 0x328819 (true,
+    // force) of 0: +0x24; 1: +0x54, +0x28; 2: +0x50, +0x34, +0x3c, +0x38, +0x40; 3: +0x4c; 4: +0x44 (force);
+    // 5: +0x48 (force); 6: +0xb8, +0xbc. The control objects (+0x24, +0x28, +0x50, +0x54) come from
+    // RetailWorldHudControls::controlElement; a missing one throws before any blink.
+    void blink(std::int32_t element);
+    // CHudManager +0x18 / +0x1c (Preferences::SampleAndSave 0x34395a / 0x34396a).
+    std::int32_t steeringMode() const { return retail.steeringMode(); }
+    std::int32_t throttleMode() const { return retail.throttleMode(); }
+    // CHudManager::setThrottleMode 0x2ebc9d: RetailHud::storeThrottleMode, then the drivingHud reshow.
+    void setThrottleMode(std::int32_t mode);
+    // CHudManager::setSteeringMode 0x2ebd29: RetailHud::storeSteeringMode, its setThrottleMode call (the
+    // whole of it, reshow included), then the drivingHud reshow.
+    void setSteeringMode(std::int32_t mode);
+    // Weapon::photo 0x330ef2: `strb 1, [(Application +0x4c) +0x74, #0x38]` (Background photoTaken).
+    void setPhotoTaken() { retail.background.photoTaken = true; }
+    // CControlManager::enterCar 0x32d3ca / 0x32d42c and CDrivingControlHandler::onEvent 0x32dd5a.
+    void setRadioToggle(bool toggled) { retail.setRadioToggle(toggled); }
+    bool radioToggleToggled() const { return retail.radioToggleToggled(); }
 
     // ---- RetailWeaponHud (the two calls CHudManager::switchWeapon makes)
     void setWeaponAnim(std::int32_t type) override { retail.weaponSelector.setWeaponAnim(type); } // +184 0x326fa0
@@ -164,6 +202,7 @@ class RetailWorldHud final : public RetailWeaponHud {
     std::optional<std::int32_t> showVehicleMetatype();
     void drivingShown();  // CDrivingHud::show's bit-23 store, after RetailHud::show / driving
     void drivingHidden(); // CDrivingHud::hide's bit-23 call, for the driving HUD about to hide
+    void reshowDriving(); // drivingHud vt+8 isVisible, then vt+4 hide and vt+0 show
     RetailWeaponManager &manager() const;
 
     RetailHud &retail;

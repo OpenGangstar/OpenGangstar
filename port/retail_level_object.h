@@ -52,13 +52,21 @@ class RetailLevelObjectFactory : public RetailScenePoolFactory {
                                                             const std::string &node) = 0;
 };
 
-// Original main ISceneNode::removeChild(highlight) vtable+0x70. The native
-// RetailActorGraph only owns global-root children, so the nested highlight
-// edge (created by the unported showHighlight(icon >= 0)) is a required host.
+struct RetailLevelObjectHighlights;
+
+// The highlight owners showHighlight0x316d09 reaches outside the LevelObject.
 class RetailLevelObjectHighlightHost {
   public:
     virtual ~RetailLevelObjectHighlightHost() = default;
+    // Original main ISceneNode::removeChild(highlight) vtable+0x70 (0x2731f5) of the icon < 0
+    // path (and of Character's blood puddle): the nested edge showHighlight(icon >= 0) made
+    // with ISceneNode::addChild 0x273479.
     virtual void removeChild(RetailActorScene &main, RetailActorScene &highlight) = 0;
+    // OG-282: LevelObject::s_highlights / s_highlightsIcons (.bss 0x4b8930 / 0x4b8934), the
+    // tables LevelObject::loadHighlights 0x316a85 fills (RetailLevelObjectHighlights,
+    // retail_world_resources.h). The default is a host that owns no such tables: it throws,
+    // naming them.
+    virtual const RetailLevelObjectHighlights &highlightTables();
 };
 
 // The genuine Lock owner: the same object the Player rich target host returns,
@@ -135,8 +143,17 @@ class RetailLevelObject : public RetailTargetEntity,
     virtual void clearPhotographed();                 // 0x64, original empty.
     virtual void enable();                            // 0x74
     virtual void disable();                           // 0x78
-    // Original showHighlight0x316d09. Only icon < 0 (the return path) is ported;
-    // icon >= 0 needs the unported icon timeline and rejects.
+    // Original showHighlight0x316d09 (OG-282: both paths).
+    // icon >= 0: +44 = s_highlightsIcons[icon] and pool = s_highlights[icon] are read first,
+    //   always; then nothing more while a highlight (+20) is held or without a scene (+16).
+    //   Else SceneNodeManager::grab(pool, NULL, 0, NULL) 0x322389; +20 = it, byte +48 = the
+    //   pool's low byte; GS3DStuff::SetMaterialFlag 0x2dc0ed (2 / 4 / 16, true); scene->addChild
+    //   0x273479 (the OG-244 nested edge, holding the pool's reference); setVisible(true);
+    //   (*getAnimators().begin())->getTimelineCtrl()->setLoop(true); setRelativeTransformation
+    //   (identity) 0x274185; updateAbsolutePosition(false).
+    // icon < 0: highlight->setVisible(false); with a pool (+48 != 255): scene->removeChild
+    //   (highlight) when there is a scene, then SceneNodeManager::drop(+48, highlight) 0x3219cd;
+    //   a true drop clears +20.
     void showHighlight(std::int32_t icon);
 
     // Load0x316fed with the GameObjectBasic decoded by readCityGameObjectBasic.
@@ -178,8 +195,8 @@ class RetailLevelObject : public RetailTargetEntity,
     // Producer boundaries for unported derived/highlight code. They record the
     // genuine result of the producer's own work; they create nothing.
     void adoptPhysics(std::unique_ptr<RetailLevelObjectPhysics>);
-    // Record half of showHighlight(icon >= 0): the caller already grabbed
-    // `node` from pool `pool` and attached it under the main scene.
+    // Records a highlight a producer already grabbed from `pool` and attached under the main
+    // scene: the record half of showHighlight(icon >= 0), without its grab or edge.
     void attachHighlight(std::uint8_t pool, RetailActorScene &node);
     // Derived original writes of the LevelObject flags4 word (Character init,
     // clean, hide/show, OnSpawn/OnDespawn) and of its PhysicAttributes* field

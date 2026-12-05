@@ -10,6 +10,7 @@
 #include "world_host_achievements.h"
 #include "world_host_boundary.h"
 #include "world_host_hud.h"
+#include "world_host_script_objects.h"
 
 #include <stdexcept>
 #include <string>
@@ -154,6 +155,10 @@ void RetailWorldPlayerContext::setContextMaterialFiltering(RetailActorScene &sce
     filterNode(scene.root(), bilinear, trilinear);
 }
 
+void RetailWorldPlayerContext::setMaterialFiltering(RetailActorSceneNode &node, bool bilinear, bool trilinear) {
+    filterNode(node, bilinear, trilinear);
+}
+
 void RetailWorldPlayerContext::cullNode(RetailActorSceneNode &node, std::int32_t type) {
     node.setAutomaticCulling(type); // ISceneNode::setAutomaticCulling 0x272a31: +0x120 = type
     for (auto *child : node.children())
@@ -223,6 +228,149 @@ void RetailWorldPlayerContext::setMap(std::int32_t type) {
 }
 
 void RetailWorldPlayerContext::retroEffect(bool enabled) { o.hud.retroEffect(enabled); }
+
+// ---------------------------------------------------------------- RetailWorldPlayerRespawn (OG-275)
+void RetailWorldPlayerRespawn::respawn() {
+    auto *player = o.world.player();
+    if (!player)
+        throw RetailPlayerNullDereference("PlayerTest::Respawn 0x3049e5 on PlayerTest::GetPlayer 0x300dc9 = NULL "
+                                          "(SaveGame::LoadAndApply block 4 before world-load step 9).");
+    player->respawn(*this);
+}
+
+RetailGameObjectManagerLists *RetailWorldPlayerRespawn::gameObjectLists() { return o.world.gameObjectLists(); }
+
+RetailPlayerTeleportTarget RetailWorldPlayerRespawn::teleportTarget(RetailLevelObject &destination) {
+    const auto handle = RetailWorldScriptGame::handle(&destination);
+    RetailPlayerTeleportTarget target;
+    const auto rotation = o.objects.rotation(handle);  // vt+0x34
+    target.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
+    const auto position = o.objects.position(handle);  // vt+0x30
+    target.position = {position.x, position.y, position.z};
+    target.material = o.objects.materialId(handle);    // vt+0x28
+    target.triangle = o.objects.triangleId(handle);    // vt+0x2c
+    return target;
+}
+
+RetailPlayerWeaponHost &RetailWorldPlayerRespawn::playerWeapons() { return o.weapons; }
+
+// ---------------------------------------------------------------- RetailWorldPlayerCombat (OG-275)
+namespace {
+[[noreturn]] void playerCombatRefuse(const std::string &what) { throw RetailCombatError("Player combat view: " + what); }
+} // namespace
+
+class RetailWorldPlayerCombat::Self final : public RetailCharacterCombat {
+  public:
+    Self(RetailPlayerObject &p, RetailWorldPlayerCombatOwners &owners) : player(p), o(owners) {}
+    RetailPlayerObject &player;
+
+    std::uint32_t &combatFlags240() override { return player.movementState().movementFlags; }
+    std::int32_t combatAnimation() override { return player.currentAnimationId(); }
+    std::int32_t &combatNextAnimation() override { return player.nextAnimationWord(); }
+    std::int32_t &combatPunchIndex() override { return player.punchIndexWord(); }
+    std::int32_t &combatPunchLast() override { return player.punchLastWord(); }
+    std::int32_t &combatKickIndex() override { return player.kickIndexWord(); }
+    std::int32_t &combatAccuracy() override { return player.accuracyWord(); }
+    float combatHeight156() override { return player.height156Value(); }
+    RetailCombatObject combatSelf() override { return &player; }
+    RetailCombatObject combatTarget() override {
+        const auto entity = player.target().entity();
+        if (!entity)
+            return nullptr;
+        auto *object = dynamic_cast<RetailLevelObject *>(entity.get());
+        if (!object)
+            playerCombatRefuse("the Character +260 target is not a LevelObject.");
+        return object;
+    }
+    std::int32_t combatCategory() override { return player.levelCategory(); }
+    std::int32_t combatCategory428() override { return player.npcCategory428(); }
+    std::int32_t combatFaction() override {
+        playerCombatRefuse("NPC +424 faction read on the Player (the combat code reads it for category 5 only).");
+    }
+    std::uint32_t combatFlags356() override {
+        playerCombatRefuse("NPC +356 flags read on the Player (the combat code reads it for category 5 only).");
+    }
+    bool combatSetAnimation(std::int32_t id, float speed, bool loop, bool root, bool directional) override {
+        return player.setAnimation(id, speed, loop, root, directional); // vt+0xa0 0x2f1d91
+    }
+    bool combatShoot(float, bool) override {
+        playerCombatRefuse("vt+0xa4 PlayerTest::shoot 0x303b6d (thunk 0x303b59) is unported.");
+    }
+    RetailCombatWeapon *combatWeaponOrNull() override {
+        auto *state = player.currentWeapon(); // PlayerTest::getWeapon 0x301745
+        if (!state)
+            return nullptr;
+        auto *object = dynamic_cast<RetailWeaponObject *>(state->self().levelObject());
+        if (!object)
+            playerCombatRefuse("the current WeaponManager weapon is not a canonical Weapon object (no combat view).");
+        return &object->combat();
+    }
+    RetailCombatPoint combatPosition() override { return player.getPosition(); }
+    RetailCombatPoint combatFront() override { return player.getFront(); }
+    RetailCombatPoint combatRight() override { return player.getRight(); }
+    RetailActorHeadingQuaternion combatRotation() override { return scene().root().rotation(); }
+    void combatSetRotation(const RetailActorHeadingQuaternion &q) override { scene().root().setRotation(q); }
+    std::int32_t combatSpecificAnimation(std::int32_t id) override { return player.getSpecificAnimation(id); }
+    bool combatIsPlayer() override { return player.isPlayer(); }
+    bool combatIsDead() override { return player.isDead(); }
+    void combatGoToIdle() override { player.goToIdle(); }
+    void combatRunToLocation(const RetailCombatPoint &p) override { player.runToLocation(p); }
+    void combatRemoveCollisions() override { player.removeCollisions(); }
+    void combatResetCollisions() override { player.resetCollisions(); }
+    void combatHide() override { player.hide(); }
+    void combatSetNpcHitByCar(bool value) override { player.setNpcHitByCar(value); }
+    void combatShadowSetVisible(bool value) override {
+        if (!player.shadowNode())
+            playerCombatRefuse("the Character shadow node (+176) is NULL (original NULL dereference).");
+        player.shadowNode()->setVisible(value);
+    }
+    void combatHijacked() override { transition("Character::hijacked 0x2f64b9"); }
+    void combatPositionInVehicle(bool) override { transition("Character::positionInVehicle 0x2f4a79"); }
+    void combatExitVehicle(bool) override { transition("Character::exitVehicle 0x2f6001"); }
+    void combatGetInVehicle(bool) override { transition("Character::getInVehicle 0x2f390d"); }
+    void combatCloseVehicleDoorFromInside(bool) override {
+        transition("Character::closeVehicleDoorFromInside 0x2f1921");
+    }
+    void combatThrowOutDriver(bool) override { transition("Character::throwOutDriver 0x2f4cf9"); }
+    RetailCombatSeatVehicle &combatVehicle() override {
+        // Character +188: the Player's name store (RetailPlayer::vehicle), dereferenced.
+        const auto &name = player.carState().vehicle;
+        if (!name)
+            playerCombatRefuse("Character +188 (the Player's vehicle) is NULL (original NULL dereference).");
+        auto view = o.frame.vehicleObject(*name);
+        auto *seat = dynamic_cast<RetailCombatSeatVehicle *>(view.get());
+        if (!seat)
+            playerCombatRefuse("the K20 seat of \"" + *name + "\" has no combat seat view.");
+        seatView = std::move(view);
+        return *seat;
+    }
+
+  private:
+    RetailActorScene &scene() {
+        if (!player.sceneNode())
+            playerCombatRefuse("turnTowardTarget without a scene node (original NULL dereference).");
+        return *player.sceneNode();
+    }
+    [[noreturn]] void transition(const char *original) {
+        playerCombatRefuse(std::string(original) +
+                           " on the Player has no native owner (the Player's car transitions are RetailPlayer's).");
+    }
+    RetailWorldPlayerCombatOwners &o;
+    std::shared_ptr<RetailCharacterVehicle> seatView; // keeps the returned seat alive
+};
+
+RetailWorldPlayerCombat::RetailWorldPlayerCombat(const RetailWorldPlayerCombatOwners &owners) : o(owners) {}
+
+RetailWorldPlayerCombat::~RetailWorldPlayerCombat() = default;
+
+RetailCharacterCombatContext RetailWorldPlayerCombat::playerCombat(RetailTargetEntity &entity) {
+    auto *player = dynamic_cast<RetailPlayerObject *>(&entity);
+    if (!player)
+        playerCombatRefuse("RetailPlayerCombatSource::playerCombat of an entity that is not the canonical Player.");
+    if (!self || &self->player != player)
+        self = std::make_unique<Self>(*player, o);
+    return {*self, o.host, o.character, o.globals};
+}
 
 // ---------------------------------------------------------------- RetailWorldPlayerHud (K11)
 bool RetailWorldPlayerHud::isNearShop() { return hud.isNearShop(); }       // CHudManager::isNearShop 0x323a45

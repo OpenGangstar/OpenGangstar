@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <functional>
 
+class RetailActorGraph;
 class RetailCameraManager;
 class RetailEventManager;
 class RetailPlayerCameraHost;
@@ -92,21 +93,26 @@ class RetailWorldLevelObjectTargets final : public RetailLevelObjectTargetHost,
   public:
     // `characters.player()` is PlayerTest::GetPlayer 0x300dc9 (PlayerTest::s_player, Character
     // base); `locks` is Lock::s_lock.
-    RetailWorldLevelObjectTargets(RetailCharacterHost &characters, RetailLockInstance &locks);
+    // `graph` is the device scene manager whose OG-244 nested edges removeChild detaches;
+    // `highlights` resolves the session's LevelObject::s_highlights owner (NULL before it exists).
+    RetailWorldLevelObjectTargets(RetailCharacterHost &characters, RetailLockInstance &locks, RetailActorGraph &graph,
+                                  std::function<const RetailLevelObjectHighlights *()> highlights);
     // GetPlayer()'s common Character target (+264). The original dereferences without a NULL
     // check, so no Player throws.
     RetailCharacterTarget &player() override;
     RetailLevelObjectLock &lock() override; // Lock::getInstance 0x2fd1cd
-    // ISceneNode::removeChild 0x2731f5 on the main scene's root: the highlight root is looked up
-    // among its children; not found returns with no effect (the original's false). The edge's only
-    // producer, showHighlight(icon >= 0), is not ported, and this host does not borrow the graph whose
-    // RetailActorGraph::removeChild(parent, child) (OG-244, SCENE_GRAPH.md) detaches nested edges, so a
-    // found child throws instead of being detached.
+    // ISceneNode::removeChild 0x2731f5 on the main scene's root: RetailActorGraph::removeChild(parent,
+    // child) (OG-244, SCENE_GRAPH.md). Not a child: no effect (the original's false); a child (the
+    // edge showHighlight(icon >= 0) or Character::showBloodPuddle made) is detached and its grab dropped.
     void removeChild(RetailActorScene &main, RetailActorScene &highlight) override;
+    // OG-282: LevelObject::s_highlights / s_highlightsIcons, the session's RetailSessionHost::highlights.
+    const RetailLevelObjectHighlights &highlightTables() override;
 
   private:
     RetailCharacterHost &characters;
     RetailLockInstance &locks;
+    RetailActorGraph &graph;
+    std::function<const RetailLevelObjectHighlights *()> highlights;
 };
 
 // RetailExplosionHost's two Lock rows (Explosion::applyExplosionDamage 0x32f769:

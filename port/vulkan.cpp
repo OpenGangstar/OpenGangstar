@@ -4420,24 +4420,36 @@ static void stopCityObject(CityRender& city, std::string_view name)
 
 // OG-180: whether the scene's script stops the Player in the scene's entrance, from the entrance
 // city_assets derives at load (CityMissionCinematic::entrance: a StopObject(Player), opcode 99, in
-// the commands between the scene's trigger and its first Dialog / MoveTo(Player)). An
-// ActorGetOut(Player) (39) there is PlayerTest::stopDriving, the forced exit no route scene has.
-static bool playerStoppedBefore(const CityMissionCinematic& scene)
+// the commands between the scene's trigger and its first Dialog / MoveTo(Player)).
+// OG-291: an ActorGetOut(Player) (39) there runs case 39's Player branch (0x33af24 -> 0x33bf8c):
+// blocking commands are not skipped (no city flow sets ScriptManager +0x14), so 0x33c782 calls
+// PlayerTest::stopDriving(6, true) 0x304700 on the native PlayerTest (travel.playerCar, the same
+// binding as the VM's playerStopDriving). No route scene has one (scripts 5, 53, 59, 62, 64 only).
+static bool playerStoppedBefore(CityRender& city, const CityMissionCinematic& scene)
 {
     if (!scene.entrance) throw std::logic_error("Mission cinematic without its derived script entrance.");
-    if (scene.entrance->playerGetsOut)
-        throw RetailScriptError("unbound host: PlayerTest::stopDriving 0x00304700 (ActorGetOut(Player) before a "
-                                "mission cinematic, Script::executeCommand 0x0033af0c)");
+    if (scene.entrance->playerGetsOut) {
+        // The window's script order of a 39 and a 99 is not kept; no retail scene has both.
+        if (scene.entrance->playerStopped)
+            throw std::logic_error("Mission cinematic entrance with both ActorGetOut(Player) and StopObject(Player).");
+        RetailTravelHooks travel;
+        bindRetailScriptWorld(city, travel);
+        if (!travel.playerCar || !travel.playerCarHost)
+            throw RetailScriptError("unbound host: PlayerTest::stopDriving 0x00304701 (ActorGetOut(Player) before a "
+                                    "mission cinematic without the native PlayerTest)");
+        travel.playerCar->stopDriving(*travel.playerCarHost, 6, true);
+    }
     return scene.entrance->playerStopped;
 }
 
-// StopObject(Player) at the start of the tagged-fight and next-mission scenes whose scripts issue it
-// in the scene's entrance (script 20 96-97 / 226-227, script 19 85, script 36 147 / 1 / 66, script 27
-// 89, script 33 1), through the bound travel.stopObject.
+// StopObject(Player) at the start of the scenes whose scripts issue it in the scene's entrance
+// (script 20 96-97 / 226-227, script 19 85, script 36 147 / 1 / 66, script 27 89, script 33 1 /
+// 102, script 28 22, script 29 105, script 30 22 / 158, script 31 192), through the bound
+// travel.stopObject.
 static void stopSeatedPlayerBefore(CityRender& city, const CityMissionCinematic* scene)
 {
     if (!scene) throw std::logic_error("StopObject before a missing mission cinematic.");
-    if (playerStoppedBefore(*scene)) stopCityObject(city, "Player");
+    if (playerStoppedBefore(city, *scene)) stopCityObject(city, "Player");
 }
 
 void activateReturnToLc(CityRender& city)
@@ -7141,8 +7153,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto stopAt = double(hummerArrivalFadeDuration(*cityRender)) + wait;
                 // OG-180: the briefing and the script 19 arrival and interlude stop the Player in their
                 // entrance (CityMissionCinematic::entrance); script 20's arrival and script 32's intro do not.
-                if (playerStoppedBefore(*cityRender->pendingHummerCinematic) && previous < stopAt && *fade >= stopAt)
-                    stopCityObject(*cityRender, "Player");
+                if (previous < stopAt && *fade >= stopAt)
+                    stopSeatedPlayerBefore(*cityRender, cityRender->pendingHummerCinematic);
             }
             const bool pendingVanClosing = pendingRoute && cityRender->pendingHummerCinematic == &pendingRoute->vanClosing;
             const bool pendingScript19Closing = pendingRoute &&
@@ -7241,8 +7253,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     }
                 }
             }
+            // OG-291: script 26 32-35: WaitKilled(LocoGuard_00), Wait 500, StopObject(Player), cinematic
+            // start. The guard script (locoGuardCommands 87, 57, 99) runs the StopObject itself through
+            // the VM's travel.stopObject when its Wait ends, and the cinematic start follows in the same
+            // command run: the scene starts with the player where they are, seated or on foot (no
+            // occupancy gate). Like every pending scene (OG-178) it waits only for an entry or exit
+            // animation the player started.
             if (cityRender->locoCooperPending && !playback.scriptedVehicleExit &&
-                !(playback.vehicle && (playback.vehicle->occupied || playback.vehicle->doorAction))) {
+                !(playback.vehicle && playback.vehicle->doorAction)) {
                 cityRender->locoCooperPending = false;
                 cityRender->activeMissionCinematic = &cityRender->opening.payphone->postFight.nextCheckpoint->locoCooperIntro;
                 cityRender->postFightCinematic.emplace();
@@ -8150,7 +8168,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             cityRender->pendingHummerCinematic =
                                 &cityRender->opening.payphone->postFight.nextCheckpoint->script19Closing;
                             cityRender->hummerArrivalFadeMs = 0;
-                            if (playback.vehicle) playback.vehicle->speed = 0;
+                            // OG-291: script 19 105-110: WaitCheckpoint(Checkpoint_C2M101), FadeOut, Wait,
+                            // MissionClearConditions, Release(aPimpCarF_00), cinematic start; no
+                            // StopObject. The stop is the WaitCheckpoint's own: Checkpoint_C2M101's +96
+                            // (stops player) is set, so the VM's case 64 (0x33a8fe) already called
+                            // PlayerTest::Stop through travel.stopObject when the script locked.
                         }
                         if (cityRender->taggedFightNextScene) {
                             cityRender->pendingHummerCinematic = std::exchange(cityRender->taggedFightNextScene, nullptr);
@@ -8451,17 +8473,23 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             // OG-178: script 30 157-164: WaitCheckpointCar, StopObject(Player), FadeOut,
                             // MissionClearConditions, cinematic start, MoveTo(Marker_c2m8_CarStopped,
                             // aCooper_00). No Player MoveTo: the player stays in the Cooper.
-                            stopCityObject(*cityRender, "Player");
+                            // OG-291: the StopObject is the scene's derived entrance (script 30 158).
+                            stopSeatedPlayerBefore(*cityRender, &route.elToroClosing);
                             cityRender->pendingHummerCinematic = &route.elToroClosing;
                         } else if (delivering) {
+                            // OG-291: script 29 125-127: WaitCheckpointCar(CheckpointDrive_C2M701),
+                            // MissionClearConditions, cinematic start; no StopObject. The stop is the
+                            // WaitCheckpointCar's own: the checkpoint's +96 (stops player) is set, so the
+                            // VM's case 105 (0x33a8fe) already called PlayerTest::Stop through
+                            // travel.stopObject when the script locked.
                             clearCityMissionConditions(*cityRender);
-                            playback.vehicle->speed = 0;
                             cityRender->activeMissionCinematic = &route.deliveryClosing;
                             cityRender->postFightCinematic.emplace();
                         } else {
                             // OG-178: script 29 103-114: WaitCheckpointCar, cinematic start,
                             // StopObject(Player), no Player MoveTo: the player stays in the car.
-                            stopCityObject(*cityRender, "Player");
+                            // OG-291: the StopObject is the scene's derived entrance (script 29 105).
+                            stopSeatedPlayerBefore(*cityRender, &route.repairArrival);
                             cityRender->pendingHummerCinematic = &route.repairArrival;
                         }
                     }
@@ -8487,7 +8515,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->elToroDestinationScript.reset();
                         // OG-178: script 30 21-26: WaitCheckpoint, StopObject(Player), cinematic start,
                         // MoveTo(Marker_C2M8P01, Player): the scene's teleport.
-                        stopCityObject(*cityRender, "Player");
+                        // OG-291: the StopObject is the scene's derived entrance (script 30 22).
+                        stopSeatedPlayerBefore(*cityRender, &route.elToroArrival);
                         cityRender->pendingHummerCinematic = &route.elToroArrival;
                     }
                 }
@@ -8532,7 +8561,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->vanPoliceEscapeScript.reset();
                         // OG-178: script 31 190-194: Wait 2000, cinematic start, StopObject(Player),
                         // Dialog, cinematic end. No exit: the player stays in the van.
-                        stopCityObject(*cityRender, "Player");
+                        // OG-291: the StopObject is the scene's derived entrance (script 31 192).
+                        stopSeatedPlayerBefore(*cityRender, &route.vanEscapeDebrief);
                         cityRender->pendingHummerCinematic = &route.vanEscapeDebrief;
                     }
                 }
@@ -8698,7 +8728,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         cityRender->basketballRouteScript.reset();
                         // OG-178: script 28 21-41: WaitCheckpoint, StopObject(Player), FadeOut, Wait,
                         // cinematic start ... cinematic end. No Player MoveTo: no exit.
-                        stopCityObject(*cityRender, "Player");
+                        // OG-291: the StopObject is the scene's derived entrance (script 28 22).
+                        stopSeatedPlayerBefore(*cityRender, &route.basketballArrival);
                         cityRender->pendingHummerCinematic = &route.basketballArrival;
                     }
                 }
@@ -8858,7 +8889,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // OG-178: script 33 100-112: wait race end, StopObject(Player), MissionClearConditions,
                         // StopObject(aPimpCar_00), FadeOut, Disable(aPimpCar_00), MoveTo(Marker_Pedro_C3M1_03,
                         // Player), cinematic start: the closing scene's teleport takes the player out.
-                        stopCityObject(*cityRender, "Player");
+                        // OG-291: the StopObject is the scene's derived entrance (script 33 102).
+                        stopSeatedPlayerBefore(*cityRender, &route.script33Closing);
                         clearCityMissionConditions(*cityRender);
                         cityRender->pendingHummerCinematic = &route.script33Closing;
                     } else {

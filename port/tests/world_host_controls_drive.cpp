@@ -417,13 +417,15 @@ void handlerRows() {
             }
             compare(sec, expected, c.rows);
         }
-    // The radio toggle: the native ToggleButton +0x40 read throws before playRadio / stopRadio; the rows after
-    // it are setVehicleRadioOn's (driven directly with the same statement order as onEvent).
+    // The radio toggle: the ToggleButton +0x40 read goes through the K11 RetailWorldHud (OG-277), which this rig
+    // leaves unbound, so it throws before playRadio / stopRadio; the rows after it are setVehicleRadioOn's (driven
+    // directly with the same statement order as onEvent).
     for (int toggled : {0, 1})
         for (std::uint32_t flags : {0u, 0x800000u, 0xffffffffu}) {
             const auto c = runHandler(*r, flags, RetailVirtualButtonEvent(2, RetailButtonType::radioToggle));
-            require(c.thrown.find("ToggleButton") != std::string::npos && c.thrown.find("0x32dd5a") != std::string::npos,
-                    "radioToggleToggled throws naming the ToggleButton (got: " + c.thrown + ")");
+            require(c.thrown.find("Application +0x4c CHudManager") != std::string::npos &&
+                        c.thrown.find("0x32dd5a") != std::string::npos,
+                    "radioToggleToggled throws naming the unbound CHudManager (got: " + c.thrown + ")");
             Host host(r->drive);
             r->prime(flags);
             if (toggled) {
@@ -475,8 +477,8 @@ void enterCarRows() {
             const bool on = r->drive.vehicleRadioOn(1);
             const auto sec = fmt("enterCar flags=0x%x radio=0x%x", flags, radio);
             compare(sec, section(sec), {fmt("= toggled %d radio 0x%x", on ? 1 : 0, retailHudRadioFlags(on, radio))});
-            rejects([&] { r->drive.setRadioToggle(on); }, "CHudManager +0x68 ToggleButton",
-                    "setRadioToggle throws naming the missing ToggleButton / Radio");
+            rejects([&] { r->drive.setRadioToggle(on); }, "CControlManager::enterCar 0x32d3ca: Application +0x4c CHudManager",
+                    "setRadioToggle throws naming the unbound CHudManager");
             require(r->car->driveFlags() == flags, "the throw leaves the Vehicle untouched");
         }
 }
@@ -528,8 +530,8 @@ void boundaries() {
     rejects([&] { r->drive.vehicleShoot(1); }, "Vehicle::shoot 0x310909 is unported", "Vehicle::shoot");
     rejects([&] { r->drive.vehicleShoot(0); }, "NULL Vehicle", "Vehicle::shoot of the NULL vehicle");
     // radio toggle rows.
-    rejects([&] { r->drive.radioToggleToggled(); }, "0x32dd5a", "radioToggleToggled");
-    rejects([&] { r->drive.setRadioToggle(true); }, "Radio::Radio 0x32a815", "setRadioToggle");
+    rejects([&] { r->drive.radioToggleToggled(); }, "0x32dd5a: Application +0x4c CHudManager", "radioToggleToggled");
+    rejects([&] { r->drive.setRadioToggle(true); }, "0x32d3ca: Application +0x4c CHudManager", "setRadioToggle");
     // Identities: NULL, unknown, a name with no Vehicle object, no Player host.
     rejects([&] { r->drive.vehicleAccelerate(0, 1.0f); }, "NULL Vehicle", "identity 0");
     rejects([&] { r->drive.vehicleBrake(3, 1.0f); }, "control object 3", "identity 3");

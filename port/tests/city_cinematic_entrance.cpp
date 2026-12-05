@@ -14,8 +14,14 @@
 // fade-before-scene StopObject sites. This test checks that the derived entrance gives the same
 // answers for every scene those tables named, and that the entrance follows the rule on the script
 // data decoded independently by the Script VM decoder (decodeRetailScriptProgram).
+//
+// OG-291 pins the follow-ups: the per-site Player stops read the derived flag (their windows), the
+// locoCooperIntro StopObject is the guard script's own 99, and script19Closing's stop is the
+// WaitCheckpoint's (Checkpoint +96, read through buildRetailScriptObjectIndex), not a StopObject.
 #include "city_assets.h"
 #include "filesystem.h"
+#include "retail_events.h"
+#include "retail_mission.h"
 #include "retail_script_vm.h"
 
 #include <iostream>
@@ -268,20 +274,100 @@ void testRetail(const char* root)
     for (const auto& [name, member] : routeScenes())
         if ((route.*member).entrance && (route.*member).entrance->playerStopped) stopping.insert(name);
     require(stopping == std::set<std::string>{
-                // stopSeatedPlayerBefore (vulkan.cpp):
+                // stopSeatedPlayerBefore (vulkan.cpp) at the tagged-fight / next-mission scenes:
                 "script20Interlude", "script20Closing", "script19SecondDebrief", "script36Debrief",
                 "cooperNextClosing", "script36Arrival", "script36Intro", "script33Intro",
-                // the fade-before-scene stop (vulkan.cpp fadeBeforeScene):
+                // the fade-before-scene stop (vulkan.cpp fadeBeforeScene, stopSeatedPlayerBefore):
                 "postBasketballBriefing", "script19Arrival", "script19Interlude",
-                // stopCityObject at the scene's own site (script 30 21-26 / 157-164, script 28 21-41,
-                // script 29 103-114, script 33 100-112):
+                // OG-291: stopSeatedPlayerBefore at the scene's own site, from this derived flag
+                // (script 30 22 / 158, script 28 22, script 29 105, script 33 102, script 31 192):
                 "elToroArrival", "elToroClosing", "basketballArrival", "repairArrival", "script33Closing",
+                "vanEscapeDebrief",
                 // the Script VM's own 99 (script36PickupCommands: 57, 87, 99, 57):
                 "script36Reinforcements",
-                // script 26 32-35 (WaitKilled, Wait, StopObject(Player), cinematic start): the port
-                // starts this scene with the player on foot and issues no stop (OG-180 notes).
+                // OG-291: the Script VM's own 99 in the guard script (locoGuardCommands 87, 57, 99).
                 "locoCooperIntro"},
             "derived StopObject(Player) scenes changed");
+
+    // OG-291 (3): the per-site stops read the derived entrance; their windows.
+    window("basketballArrival", 28, 22, 23, 35);  // 22 StopObject(Player), 25 cinematic start, 35 Dialog
+    window("repairArrival", 29, 104, 106, 111);   // 104 cinematic start, 105 StopObject(Player), 111 Dialog
+    window("elToroArrival", 30, 22, 23, 26);      // 22 StopObject(Player), 26 MoveTo(Marker_C2M8P01, Player)
+    window("elToroClosing", 30, 158, 161, 172);   // 158 StopObject(Player), 161 cinematic start, 172 Dialog
+    window("script33Closing", 33, 101, 105, 108); // 102 StopObject(Player), 108 MoveTo(Marker_Pedro_C3M1_03, Player)
+    // script 31 189-193: MissionObjective, Wait 2000, cinematic start, StopObject(Player), Dialog. The
+    // debrief is hand-read; OG-291 gives it its entrance so the van site reads the flag.
+    window("vanEscapeDebrief", 31, 189, 191, 193);
+
+    // OG-291 (1): locoCooperIntro, script 26 32-35: WaitKilled(LocoGuard_00), Wait 500,
+    // StopObject(Player), cinematic start. The StopObject is the last command of the guard script the
+    // port runs through the Script VM (locoGuardCommands), so the VM issues it (travel.stopObject) in
+    // the same command run as the cinematic start; vulkan.cpp starts the scene with no occupancy gate.
+    window("locoCooperIntro", 26, 33, 35, 38);    // 33 Wait, 34 StopObject(Player), 35 start, 38 Dialog
+    {
+        CityScriptProgram guard(1);
+        for (const auto& [opcode, payload] : route.locoGuardCommands) guard.front().push_back({opcode, payload});
+        const auto decoded = decodeRetailScriptProgram(guard).front();
+        require(decoded.size() == 3, "Loco guard script is not WaitKilled, Wait, StopObject");
+        for (size_t i = 0; i < decoded.size(); ++i) {
+            const auto& retail = scripts[26][32 + i];
+            require(decoded[i].opcode == retail.opcode && decoded[i].strings == retail.strings &&
+                        decoded[i].integers == retail.integers,
+                    "Loco guard command " + std::to_string(i) + " differs from script 26 " + std::to_string(32 + i));
+        }
+        require(decoded[2].opcode == 99 && decoded[2].text(1) == "Player" && scripts[26][35].opcode == 15,
+                "Loco guard script does not end with the entrance's StopObject(Player) before the cinematic start");
+    }
+
+    // OG-291 (2): script19Closing, script 19 105-110: WaitCheckpoint(Checkpoint_C2M101), FadeOut, Wait,
+    // MissionClearConditions, Release(aPimpCarF_00), cinematic start. No StopObject(Player) in the
+    // entrance; the stop is the WaitCheckpoint's: Script::executeCommand case 64 (0x33a8fe) calls
+    // LevelObject::Stop on the player when the checkpoint's +96 (Checkpoint::Load unknown92) is set,
+    // and Checkpoint_C2M101's is. The port's tagged-fight script ends with that 64, so the VM stops
+    // the player when it locks; vulkan.cpp no longer zeroes the car's speed itself.
+    window("script19Closing", 19, 106, 110, 112); // 110 cinematic start, 112 MoveTo(Marker_ET_P, Player)
+    require(!entranceOf("script19Closing").playerStopped, "script19Closing: unexpected StopObject(Player)");
+    {
+        const auto& trigger = scripts[19][105];
+        require(trigger.opcode == 64 && trigger.text(1) == "Checkpoint_C2M101",
+                "script 19 105 is not WaitCheckpoint(Checkpoint_C2M101)");
+        require(route.script19ReturnCheckpoint && route.script19ReturnCheckpoint->name == trigger.text(1), "script 19 return checkpoint changed");
+        require(!route.script19ThirdFightCommands.empty(), "script 19 third fight commands missing");
+        CityScriptProgram fight(1);
+        fight.front().push_back({route.script19ThirdFightCommands.back().first, route.script19ThirdFightCommands.back().second});
+        const auto last = decodeRetailScriptProgram(fight).front();
+        require(last.size() == 1 && last[0].opcode == 64 && last[0].text(1) == trigger.text(1),
+                "the tagged-fight script does not end with script 19's WaitCheckpoint");
+        const auto index = buildRetailScriptObjectIndex(city, loadCityMetatypeCatalog(files));
+        const auto found = index.objects.find(trigger.text(1));
+        require(found != index.objects.end() && found->second.checkpoint && found->second.checkpoint->stopsPlayer,
+                "Checkpoint_C2M101 +96 does not stop the player");
+
+        // deliveryClosing, script 29 125-127: WaitCheckpointCar(CheckpointDrive_C2M701), MissionClearConditions,
+        // cinematic start. The same case: no StopObject(Player) in the entrance; the stop is the
+        // WaitCheckpointCar's (case 105 shares case 64's code, 0x33a8fe) since the checkpoint's +96 is
+        // set. vulkan.cpp runs that 105 as deliveryScript (route.deliveryWait) and no longer zeroes the
+        // car's speed itself.
+        window("deliveryClosing", 29, 126, 127, 131);
+        require(!entranceOf("deliveryClosing").playerStopped, "deliveryClosing: unexpected StopObject(Player)");
+        const auto& delivery = scripts[29][125];
+        require(delivery.opcode == 105 && delivery.text(1) == "CheckpointDrive_C2M701",
+                "script 29 125 is not WaitCheckpointCar(CheckpointDrive_C2M701)");
+        require(route.deliveryCheckpoint && route.deliveryCheckpoint->name == delivery.text(1),
+                "delivery checkpoint changed");
+        CityScriptProgram deliveryWait(1);
+        deliveryWait.front().push_back({105, route.deliveryWait});
+        const auto wait = decodeRetailScriptProgram(deliveryWait).front();
+        require(wait.size() == 1 && wait[0].opcode == 105 && wait[0].strings == delivery.strings,
+                "deliveryScript is not script 29's WaitCheckpointCar");
+        const auto drive = index.objects.find(delivery.text(1));
+        require(drive != index.objects.end() && drive->second.checkpoint && drive->second.checkpoint->stopsPlayer,
+                "CheckpointDrive_C2M701 +96 does not stop the player");
+    }
+
+    // OG-291 (4): an ActorGetOut(Player) in an entrance is routed to PlayerTest::stopDriving(6, true)
+    // (case 39 not skipped, 0x33c782); none is reachable on the route (checked above for every
+    // derived entrance; the scripts holding one are 5, 53, 59, 62, 64).
     std::cout << "derived entrances " << derived << " with StopObject(Player) " << stopped << '\n';
 }
 } // namespace

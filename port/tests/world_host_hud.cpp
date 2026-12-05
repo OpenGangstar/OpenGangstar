@@ -5,12 +5,19 @@
 //   hit       HitWarning ctor / update / draw2d
 //   retro     RetroEffect ctor (its HudElement part)
 //   session   the real CHudManager driven through the K11 entry points, with per-frame draws
+// OG-277 (world_host_hud_og277_original.inc, port/build/reviews/OG-277/og277_oracle.py):
+//   og277ctor      CSniperHud / CCameraHud flags, +0x18 / +0x1c, ToggleButton +0x68, Background +0x74
+//   og277session   CHudManager::sniping interleaved with show / hide / walking / driving / showCash
+//   og277blink     CHudManager::blink -1..7 over hidden / visible components
+//   og277modes     CHudManager::setSteeringMode / setThrottleMode (flag edits sprite-free; the whole call)
+//   og277photo     Weapon::photo's store, Background::update / draw2d, ToggleButton::draw2d, enterCar's radio
 // The sprite-free checks (bindings, the unbound blockers) always run; the traces need --assets.
 #include "world_host_hud.h"
 #include "filesystem.h"
 #include "IFileStream.h"
 #include "retail_player.h"
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -95,6 +102,83 @@ struct OriginalSessionStep {
 };
 #include "world_host_hud_original.inc"
 
+// OG-277 (world_host_hud_og277_original.inc, port/build/reviews/OG-277/og277_oracle.py + og277_gen.py).
+struct Og277Ctor {
+    uint32_t sniperFlags;
+    bool sniperVisible;
+    uint32_t cameraFlags;
+    bool cameraVisible;
+    int32_t steering, throttle;
+    uint32_t toggleFlags;
+    int32_t toggleFrame;
+    std::array<uint32_t, 4> toggleRegion;
+    int32_t toggleType, toggleInactive;
+    bool toggled;
+    uint32_t backgroundFlags;
+    int32_t backgroundFrame;
+    bool photo;
+    int32_t timer;
+};
+struct Og277Snap {
+    int active; // walking, driving, sniper, camera
+    std::array<uint32_t, 4> flags;
+    std::array<bool, 4> visible;
+    uint64_t visibleMask; // bit slot / 4 (Radio +108, Message +172 / +176, Reward +180 excluded)
+    int32_t steering, throttle;
+    bool accelerometer; // CDrivingControlHandler +16 stored during the call
+    int disable;        // CDrivingControlHandler::disableAccelerometer calls during the call
+};
+struct Og277SessionStep {
+    const char* op;
+    int32_t arg;
+    Og277Snap snap;
+};
+struct Og277Component {
+    uint16_t slot;
+    uint32_t flags;
+    int32_t timer;
+};
+struct Og277BlinkRow {
+    int32_t element;
+    int visible;
+    std::vector<Og277Component> components;
+};
+struct Og277ModeRow {
+    int steer; // 1 setSteeringMode, 0 setThrottleMode
+    uint32_t flags;
+    int32_t mode;
+    int visible;
+    Og277Snap before, after;
+};
+struct Og277Photo {
+    bool stored;
+    uint32_t time;
+};
+struct Og277Draw {
+    bool rect;
+    uint32_t color;
+    std::array<int32_t, 4> rectangle;
+    int32_t frame, x, y, flags;
+    bool tinted;
+    std::array<uint32_t, 4> colors;
+};
+struct Og277BackgroundStep {
+    const char* op;
+    int32_t a;
+    uint64_t msBits;
+    int32_t b;
+    bool photo;
+    int32_t timer;
+    std::vector<Og277Draw> draws;
+};
+struct Og277ToggleDraw {
+    bool toggled;
+    uint32_t flags;
+    int32_t timer;
+    std::vector<Og277Draw> paints;
+};
+#include "world_host_hud_og277_original.inc"
+
 size_t checks = 0;
 
 uint32_t bits(float value)
@@ -131,6 +215,34 @@ RetailHudCommand toCommand(const Cmd& c)
     for (size_t i = 0; i < 16; ++i) out.transform[i] = fromBits(c.transform[i]);
     out.component = c.component;
     return out;
+}
+
+// OG-277: a native command as a trace row (the ToggleButton +0x68 / Background +0x74 splice below).
+Cmd fromCommand(const RetailHudCommand& c)
+{
+    Cmd out{};
+    out.op = int(c.op);
+    out.frame = c.frame;
+    out.x = c.x;
+    out.y = c.y;
+    out.flags = c.flags;
+    out.color = c.tinted ? c.color[0] : 0;
+    out.clip = c.clip;
+    out.transformed = c.transformed;
+    for (size_t i = 0; i < 16; ++i) out.transform[i] = bits(c.transform[i]);
+    out.component = c.component;
+    return out;
+}
+
+// OG-277: the OG-189 / composite traces ran ToggleButton +0x68 and Background +0x74 as endpoints (an external
+// slot command each). Both are ported now; their draw2d is checked against original execution in
+// world_host_hud (og277_oracle.py photo), so the external slot command is replaced by the native draw2d output.
+void spliceNative(const RetailHud& hud, const Cmd& c, std::vector<Cmd>& want)
+{
+    RetailHudDrawList native;
+    if (c.component == hudRadioToggle) hud.radioToggle.draw2d(native);
+    else hud.background.draw2d(std::nullopt, native);
+    for (const auto& n : native) want.push_back(fromCommand(n));
 }
 
 std::string describe(const RetailHudCommand& c)
@@ -190,11 +302,13 @@ void expectAnim(const std::string& where, const RetailAnimObject& actual, const 
 struct ScriptedPlayer final : RetailWorldHudPlayer {
     std::optional<int32_t> metatype;
     int reads = 0;
+    int32_t weapon = 0; // OG-277: getWeapon()->getWeaponType()
     std::optional<int32_t> vehicleMetatype() override
     {
         ++reads;
         return metatype;
     }
+    int32_t weaponType() override { return weapon; }
 };
 
 struct RecordedControls final : RetailWorldHudControls {
@@ -202,6 +316,16 @@ struct RecordedControls final : RetailWorldHudControls {
     void analogStickMode(int32_t mode) override { calls.push_back(mode); }
     void enableAccelerometer() override { calls.push_back(-2); }
     void disableAccelerometer() override { calls.push_back(-1); }
+    // OG-277: the HudElement part of AnalogStick +0x24, Wheel +0x28 and SlideControl +0x50 / +0x54.
+    std::map<uint16_t, RetailHudElement> elements{{uint16_t(hudAnalogStick), RetailHudElement(0, false)},
+                                                  {uint16_t(hudWheel), RetailHudElement(0, false)},
+                                                  {uint16_t(hudSlide80), RetailHudElement(0, false)},
+                                                  {uint16_t(hudSlide84), RetailHudElement(0, false)}};
+    RetailHudElement* controlElement(uint16_t slot) override
+    {
+        const auto it = elements.find(slot);
+        return it == elements.end() ? nullptr : &it->second;
+    }
 };
 
 RetailSprite loadSprite(const std::filesystem::path& root)
@@ -359,10 +483,14 @@ void session(const RetailSprite& sprite)
             // MiniMap +136 and WantedMeter +164 are endpoint objects in this session (OG-124 / OG-121
             // test them): with no followed object / level 0 their ported draw2d paints nothing.
             // OG-242: SpyGauge +152 stays hidden (no showSpyGauge, no bit 25): its draw2d paints nothing.
+            // OG-277: ToggleButton +0x68 and Background +0x74 are ported (spliceNative).
             std::vector<Cmd> want;
             for (const auto& c : step.draws)
-                if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted ||
-                                                                     c.component == hudSpyGauge)))
+                if (c.op == int(RetailHudCommand::Op::external) &&
+                    (c.component == hudRadioToggle || c.component == hudBackground))
+                    spliceNative(hud, c, want);
+                else if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted ||
+                                                                              c.component == hudSpyGauge)))
                     want.push_back(c);
             expectDraws(where, draws, want);
         }
@@ -465,6 +593,8 @@ void blockers()
     } host;
     RetailWorldHudSessionPlayer sessionPlayer(none, host);
     expectThrows("session Player: empty GS3DStuff::playerTest", [&] { sessionPlayer.vehicleMetatype(); });
+    // OG-277 CHudManager::sniping's GetPlayer()->getWeapon(): the NULL Player.
+    expectThrows("sniping weapon type: empty GS3DStuff::playerTest", [&] { sessionPlayer.weaponType(); });
 }
 
 void unbound(const RetailSprite& sprite)
@@ -482,6 +612,294 @@ void unbound(const RetailSprite& sprite)
     expectEqual("show clears bIsInCutscene", cutscene, false);
     expectThrows("driving show with no Player", [&] { world.driving(); });
 }
+
+// ---------------------------------------------------------------- OG-277
+const char* const og277Huds[4] = {"walking", "driving", "sniper", "camera"};
+
+bool og277Tracked(uint16_t slot)
+{
+    return slot != hudRadio && slot != hudMessage && slot != hudMessage176 && slot != hudReward;
+}
+
+void expectSnap(const std::string& where, const RetailHud& hud, const RecordedControls& controls, const Og277Snap& s)
+{
+    expectEqual(where + " active IHud", int(hud.activeHud()), s.active);
+    const std::array<uint32_t, 4> flags{hud.walkingFlags(), hud.drivingFlags(), hud.sniperFlags(), hud.cameraFlags()};
+    for (size_t i = 0; i < 4; ++i) {
+        expectEqual(where + " " + og277Huds[i] + " flags", flags[i], s.flags[i]);
+        // Only the active IHud and the driving one (RetailHud::drivingHudVisible) can be visible.
+        const bool visible = int(i) == int(hud.activeHud()) ? hud.isVisible()
+                             : i == 1                       ? hud.drivingHudVisible()
+                                                            : false;
+        expectEqual(where + " " + og277Huds[i] + " visible", visible, s.visible[i]);
+    }
+    for (uint16_t slot = hudAnalogStick; slot <= hudWeaponSelectorExtra; slot += 4) {
+        if (!og277Tracked(slot)) continue;
+        expectEqual(where + " visible " + std::to_string(slot), hud.componentVisible(slot),
+                    ((s.visibleMask >> (slot / 4)) & 1) != 0);
+    }
+    expectEqual(where + " +0x18 steering", hud.steeringMode(), s.steering);
+    expectEqual(where + " +0x1c throttle", hud.throttleMode(), s.throttle);
+    expectEqual(where + " handler +16", std::count(controls.calls.begin(), controls.calls.end(), -2) > 0, s.accelerometer);
+    expectEqual(where + " disableAccelerometer calls", int(std::count(controls.calls.begin(), controls.calls.end(), -1)),
+                s.disable);
+}
+
+RetailHudCommand og277Command(const Og277Draw& d)
+{
+    RetailHudCommand out;
+    if (d.rect) {
+        out.op = RetailHudCommand::Op::drawRectangle;
+        out.color = {d.color, d.color, d.color, d.color};
+        out.rectangle = d.rectangle;
+        return out;
+    }
+    out.frame = d.frame;
+    out.x = d.x;
+    out.y = d.y;
+    out.flags = d.flags;
+    out.tinted = d.tinted;
+    if (d.tinted) out.color = d.colors;
+    return out;
+}
+
+void expectOg277Draws(const std::string& where, const RetailHudDrawList& actual, const std::vector<Og277Draw>& expected)
+{
+    RetailHudDrawList want;
+    for (const auto& d : expected) want.push_back(og277Command(d));
+    ++checks;
+    if (actual == want) return;
+    std::ostringstream s;
+    s << where << ": draw list differs\n  expected:";
+    for (const auto& c : want) s << "\n    " << describe(c);
+    s << "\n  actual:";
+    for (const auto& c : actual) s << "\n    " << describe(c);
+    throw std::runtime_error(s.str());
+}
+
+// The CHudManager ctor 0x324c85: CSniperHud / CCameraHud flags, the +0x18 / +0x1c words, ToggleButton
+// +0x68 and Background +0x74.
+void testOg277Ctor(const RetailSprite& sprite)
+{
+    RetailHud hud(sprite);
+    expectEqual("CSniperHud flags", hud.sniperFlags(), og277Ctor.sniperFlags);
+    expectEqual("CCameraHud flags", hud.cameraFlags(), og277Ctor.cameraFlags);
+    expectEqual("ctor active IHud hidden", hud.isVisible(), false);
+    expectEqual("ctor +0x18", hud.steeringMode(), og277Ctor.steering);
+    expectEqual("ctor +0x1c", hud.throttleMode(), og277Ctor.throttle);
+    const auto& t = hud.radioToggle;
+    expectEqual("ToggleButton flags", t.flags, og277Ctor.toggleFlags);
+    expectEqual("ToggleButton frame", t.frame, og277Ctor.toggleFrame);
+    for (size_t i = 0; i < 4; ++i) expectEqual("ToggleButton region", bits(t.touchRegion[i]), og277Ctor.toggleRegion[i]);
+    expectEqual("ToggleButton type", t.buttonType, og277Ctor.toggleType);
+    expectEqual("ToggleButton inactive frame", t.inactiveFrame, og277Ctor.toggleInactive);
+    expectEqual("ToggleButton toggled", t.toggled, og277Ctor.toggled);
+    expectEqual("Background flags", hud.background.flags, og277Ctor.backgroundFlags);
+    expectEqual("Background frame", hud.background.frame, og277Ctor.backgroundFrame);
+    expectEqual("Background photo", hud.background.photoTaken, og277Ctor.photo);
+    expectEqual("Background timer", hud.background.timer, og277Ctor.timer);
+    for (uint16_t slot = hudAnalogStick; slot <= hudWeaponSelectorExtra; slot += 4)
+        if (og277Tracked(slot))
+            expectEqual("ctor visible " + std::to_string(slot), hud.componentVisible(slot),
+                        ((og277CtorVisibleMask >> (slot / 4)) & 1) != 0);
+}
+
+// CHudManager::sniping 0x323abd interleaved with show / hide / walking / driving / showCash.
+void testOg277Session(const RetailSprite& sprite)
+{
+    RetailHud hud(sprite);
+    bool cutscene = false;
+    ScriptedPlayer player;
+    RecordedControls controls;
+    RetailWorldHud world(hud, cutscene, player, controls);
+    size_t index = 0;
+    for (const auto& step : og277Session) {
+        const std::string op = step.op;
+        const std::string where = "OG-277 session step " + std::to_string(index++) + " " + op + "(" + std::to_string(step.arg) + ")";
+        controls.calls.clear();
+        if (op == "show") world.show();
+        else if (op == "hide") world.hide();
+        else if (op == "walking") world.walking();
+        else if (op == "driving") {
+            player.metatype = step.arg ? std::optional<int32_t>(step.arg) : std::nullopt;
+            world.driving();
+        } else if (op == "sniping") {
+            player.weapon = step.arg;
+            world.sniping();
+        } else if (op == "showCash") world.showCash(step.arg != 0);
+        else throw std::runtime_error(where + ": unknown op");
+        expectSnap(where, hud, controls, step.snap);
+    }
+}
+
+// CHudManager::blink 0x323705: every component's visible / blinking bits and blink timer.
+void testOg277Blink(const RetailSprite& sprite)
+{
+    for (const auto& row : og277Blink) {
+        const std::string where = "OG-277 blink(" + std::to_string(row.element) + ") visible " + std::to_string(row.visible);
+        RetailHud hud(sprite);
+        bool cutscene = false;
+        ScriptedPlayer player;
+        RecordedControls controls;
+        RetailWorldHud world(hud, cutscene, player, controls);
+        const auto componentAt = [&](uint16_t slot) -> RetailHudElement* {
+            if (auto* c = hud.component(slot)) return c;
+            return controls.controlElement(slot);
+        };
+        for (const auto& c : row.components)
+            if (auto* e = componentAt(c.slot)) {
+                e->flags = (e->flags & ~1u) | uint32_t(row.visible);
+                e->blinkTimer = 0x77;
+            }
+        world.blink(row.element);
+        size_t compared = 0;
+        for (const auto& c : row.components)
+            if (const auto* e = componentAt(c.slot)) {
+                expectEqual(where + " +" + std::to_string(c.slot) + " visible / blinking", e->flags & 0x11u, c.flags & 0x11u);
+                expectEqual(where + " +" + std::to_string(c.slot) + " timer", e->blinkTimer, c.timer);
+                ++compared;
+            }
+        expectEqual(where + " components compared", compared >= 30, true);
+    }
+}
+
+// CHudManager::setSteeringMode 0x2ebd29 / setThrottleMode 0x2ebc9d.
+void og277ModesPure()
+{
+    // The flag edits over every traced word (RetailHud keeps the CDrivingHud word private; the hidden rows
+    // are the bare word edits, and the driving-HUD reshow of the visible rows does not touch the word).
+    for (const auto& row : og277Modes) {
+        const std::string where = std::string(row.steer ? "setSteeringMode(" : "setThrottleMode(") + std::to_string(row.mode) +
+                                  ") flags " + std::to_string(row.flags) + " visible " + std::to_string(row.visible);
+        const uint32_t before = row.before.flags[1];
+        if (!row.visible) expectEqual(where + " word before", before, row.flags);
+        if (row.steer) {
+            const auto steer = retailHudSteeringFlags(before, row.mode);
+            const uint32_t after = steer.throttle ? retailHudThrottleFlags(steer.flags, *steer.throttle) : steer.flags;
+            expectEqual(where + " CDrivingHud flags", after, row.after.flags[1]);
+            expectEqual(where + " +0x1c", steer.throttle ? *steer.throttle : row.before.throttle, row.after.throttle);
+            expectEqual(where + " +0x18", row.mode, row.after.steering);
+        } else {
+            expectEqual(where + " CDrivingHud flags", retailHudThrottleFlags(before, row.mode), row.after.flags[1]);
+            expectEqual(where + " +0x1c", row.mode, row.after.throttle);
+            expectEqual(where + " +0x18", row.before.steering, row.after.steering);
+        }
+    }
+}
+
+void testOg277Modes(const RetailSprite& sprite)
+{
+    // The whole call through RetailWorldHud over the rows whose CDrivingHud word is the ctor's.
+    size_t full = 0;
+    for (const auto& row : og277Modes) {
+        RetailHud hud(sprite);
+        if (hud.drivingFlags() != row.flags) continue;
+        const std::string where = std::string(row.steer ? "world setSteeringMode(" : "world setThrottleMode(") +
+                                  std::to_string(row.mode) + ") visible " + std::to_string(row.visible);
+        bool cutscene = false;
+        ScriptedPlayer player;
+        player.metatype = 39;
+        RecordedControls controls;
+        RetailWorldHud world(hud, cutscene, player, controls);
+        if (row.visible) {
+            world.show();
+            world.driving();
+        }
+        expectSnap(where + " before", hud, controls, row.before);
+        controls.calls.clear();
+        if (row.steer) world.setSteeringMode(row.mode);
+        else world.setThrottleMode(row.mode);
+        expectSnap(where + " after", hud, controls, row.after);
+        ++full;
+    }
+    // og277_oracle.py FLAGS: the ctor word 0x19c0e198 and 0x19c0e198 & ~0x30004 (the same word).
+    expectEqual("OG-277 modes rows over the ctor word", full, size_t(72));
+}
+
+// Weapon::photo's +0x74 +0x38 store, Background::update / draw2d, ToggleButton::draw2d.
+void testOg277Photo(const RetailSprite& sprite)
+{
+    RetailHud hud(sprite);
+    bool cutscene = false;
+    ScriptedPlayer player;
+    RecordedControls controls;
+    RetailWorldHud world(hud, cutscene, player, controls);
+    world.setPhotoTaken();
+    expectEqual("Weapon::photo Background +0x38", hud.background.photoTaken, og277Photo.stored);
+    auto& bg = hud.background;
+    // The traced Background steps continue from Weapon::photo's store (+0x38 = 1, +0x3c untouched).
+    size_t index = 0;
+    for (const auto& step : og277Background) {
+        const std::string op = step.op;
+        const std::string where = "Background step " + std::to_string(index++) + " " + op;
+        RetailHudDrawList out;
+        if (op == "photo") world.setPhotoTaken();
+        else if (op == "raw") {
+            bg.photoTaken = step.a != 0;
+            bg.timer = step.b;
+        } else if (op == "update") bg.update(fromBits64(step.msBits));
+        else if (op == "draw") {
+            bg.flags = (bg.flags & ~1u) | uint32_t(step.a);
+            bg.draw2d(std::array<int32_t, 2>{1024, 768}, out);
+        } else throw std::runtime_error(where + ": unknown op");
+        expectEqual(where + " +0x38", bg.photoTaken, step.photo);
+        expectEqual(where + " +0x3c", bg.timer, step.timer);
+        expectOg277Draws(where, out, step.draws);
+    }
+    // Without Application::GetScreenDimensions the photo frame's rectangle has no size: the draw throws.
+    bg.photoTaken = true;
+    RetailHudDrawList none;
+    expectThrows("Background::draw2d without screen dimensions", [&] { bg.draw2d(std::nullopt, none); });
+    // The Frame carries the dimensions into RetailHud::draw (the +0x74 slot).
+    RetailHud::Frame frame;
+    frame.screenDimensions = std::array<int32_t, 2>{1024, 768};
+    bg.flags |= 1;
+    const auto all = hud.draw(frame);
+    expectEqual("RetailHud::draw paints the photo rectangle",
+                std::count_if(all.begin(), all.end(), [](const RetailHudCommand& c) { return c.op == RetailHudCommand::Op::drawRectangle; }),
+                std::ptrdiff_t(1));
+    auto& toggle = hud.radioToggle;
+    for (const auto& row : og277Toggle) {
+        toggle.toggled = row.toggled;
+        toggle.flags = row.flags;
+        toggle.blinkTimer = row.timer;
+        RetailHudDrawList out;
+        toggle.draw2d(out);
+        expectOg277Draws("ToggleButton::draw2d toggled " + std::to_string(row.toggled) + " flags " + std::to_string(row.flags) +
+                             " timer " + std::to_string(row.timer),
+                         out, row.paints);
+    }
+    // CControlManager::enterCar: +0x68 +0x40 = toggled; Radio +0x54 bit 0 the inverse (retailHudRadioFlags).
+    for (const bool toggled : {false, true}) {
+        hud.radio.radioFlags = 0xfffffffeu;
+        world.setRadioToggle(toggled);
+        expectEqual("setRadioToggle +0x40", world.radioToggleToggled(), toggled);
+        expectEqual("setRadioToggle Radio +0x54", hud.radio.radioFlags, retailHudRadioFlags(toggled, 0xfffffffeu));
+    }
+}
+
+// The sprite-free OG-277 boundaries.
+void og277Boundaries()
+{
+    struct NoWeapon final : RetailWorldHudPlayer {
+        std::optional<int32_t> vehicleMetatype() override { return std::nullopt; }
+    } player;
+    ++checks;
+    try {
+        player.weaponType();
+        throw std::runtime_error("RetailWorldHudPlayer::weaponType default: expected a throw");
+    } catch (const std::logic_error& error) {
+        if (std::string(error.what()).find("0x323ad4") == std::string::npos)
+            throw std::runtime_error(std::string("weaponType default throw: ") + error.what());
+    }
+    struct NoControls final : RetailWorldHudControls {
+        void analogStickMode(int32_t) override {}
+        void enableAccelerometer() override {}
+        void disableAccelerometer() override {}
+    } controls;
+    expectEqual("RetailWorldHudControls::controlElement default", controls.controlElement(hudAnalogStick) == nullptr, true);
+    og277ModesPure();
+}
 }
 
 int wmain(int argc, wchar_t** argv)
@@ -489,6 +907,7 @@ int wmain(int argc, wchar_t** argv)
     try {
         blockers();
         hit();
+        og277Boundaries();
         std::cout << "World HUD binding checks passed (" << checks << ").\n";
         std::filesystem::path assets;
         for (int i = 1; i + 1 < argc; ++i)
@@ -497,7 +916,9 @@ int wmain(int argc, wchar_t** argv)
             const auto sprite = loadSprite(assets);
             for (const auto& [name, test] : std::vector<std::pair<const char*, void (*)(const RetailSprite&)>>{
                      {"animated", animated}, {"retro", retro},
-                     {"session", session}, {"unbound", unbound}}) {
+                     {"session", session}, {"unbound", unbound}, {"og277ctor", testOg277Ctor},
+                     {"og277session", testOg277Session}, {"og277blink", testOg277Blink}, {"og277modes", testOg277Modes},
+                     {"og277photo", testOg277Photo}}) {
                 try {
                     test(sprite);
                 } catch (const std::exception& error) {

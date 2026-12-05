@@ -22,13 +22,13 @@
 //                                       over the Vehicle's physics world, PhysicAttributes::s_world)
 //   playRadio / stopRadio / nextRadioStation  SoundManager::getInstance 0x2d40cd ->playRadio 0x352f21 /
 //                                       stopRadio 0x353389 / nextRadioStation 0x353a55 (RetailAudio)
+//   setRadioToggle / radioToggleToggled (OG-277) Application +0x4c CHudManager: +0x68 ToggleButton toggled
+//                                       (+0x40) and +0x6c Radio +0x54 bit 0 (enterCar 0x32d3ca / 0x32d42c;
+//                                       onEvent 0x32dd5a): the K11 RetailWorldHud over RetailHud::radioToggle /
+//                                       radio
 //
-// Precise blockers (each throws std::logic_error naming the original symbol and address; see
+// Precise blocker (throws std::logic_error naming the original symbol and address; see
 // port/build/reviews/OG-214/notes.md):
-//   * setRadioToggle / radioToggleToggled: CHudManager +0x68 ToggleButton (ToggleButton::ToggleButton
-//     0x32c385, toggled +0x40) and +0x6c Radio (Radio::Radio 0x32a815, flags +0x54) have no production
-//     instance: the native RetailHud keeps +104 as a RetailHudElement and +108 as an external slot. The
-//     ToggleButton class is ported (retail_controls.h RetailToggleButton) but no HUD builds one.
 //   * vehicleShoot: Vehicle::shoot 0x310909 is unported (the driver's weapon, Lock and bullet / rocket
 //     paths); it throws after resolving the Vehicle (the handler's +8 dereference).
 
@@ -40,6 +40,7 @@
 
 class RetailAudio;
 class RetailPlayerObjectHost;
+class RetailWorldHud;
 class RetailSpawnSeatVehicles;
 class RetailVehicle;
 
@@ -52,6 +53,8 @@ struct RetailWorldControlsDriveOwners {
     std::function<RetailPlayerObjectHost *()> playerHost;
     RetailSpawnSeatVehicles &seats;         // K20: the RetailVehicle behind a Character +188 object
     RetailAudio &audio;                     // SoundManager::getInstance 0x2d40cd (the application's)
+    // OG-277: Application +0x4c CHudManager (K11 RetailWorldHud; the session's, resolved per call).
+    std::function<RetailWorldHud &()> hud;
 };
 
 class RetailWorldControlsDrive final : public RetailControlDrivePart {
@@ -60,8 +63,8 @@ class RetailWorldControlsDrive final : public RetailControlDrivePart {
     RetailWorldControlsDrive(const RetailWorldControlsDrive &) = delete;
     RetailWorldControlsDrive &operator=(const RetailWorldControlsDrive &) = delete;
 
-    void setRadioToggle(bool toggled) override;                    // enterCar 0x32d3ca / 0x32d42c (throws)
-    bool radioToggleToggled() override;                            // onEvent 0x32dd5a (throws)
+    void setRadioToggle(bool toggled) override;                    // enterCar 0x32d3ca / 0x32d42c
+    bool radioToggleToggled() override;                            // onEvent 0x32dd5a
     bool vehicleRadioOn(RetailControlObject) override;             // Vehicle +344 & 0x800000
     void setVehicleRadioOn(RetailControlObject, bool) override;    // Vehicle +344 |= / &= ~0x800000
     void vehicleAccelerate(RetailControlObject, float) override;   // Vehicle::accelerate 0x307d31
@@ -80,5 +83,6 @@ class RetailWorldControlsDrive final : public RetailControlDrivePart {
     RetailVehicle &vehicle(RetailControlObject, const char *callee);
 
   private:
+    RetailWorldHud &hud(const char *callee); // an unbound owner throws naming `callee`
     RetailWorldControlsDriveOwners o;
 };

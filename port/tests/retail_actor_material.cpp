@@ -577,9 +577,69 @@ void catalog(const std::filesystem::path &directory, bool dump) {
               << " records.\n";
 }
 } // namespace
+// OG-273: SMaterial::setTexture(i, texture) 0x21d7e5 (Vehicle::repair 0x30ba94 / Update 0x314862 through
+// CColladaMeshSceneNode::getMaterial 0x2a29dc): 0x21d7f0 `cmp r1, #3; bhi` (layers 0..3 only); 0x21d7f8
+// the layer word (SMaterial +8 + 8 * i) compared first; 0x21d7fe..0x21d804 dirty word +0x58 |= 2; 0x21d82c
+// the store. Nothing else of the material changes.
+void textureLayers() {
+    // Layer 0 bound (the effect image), layer 1 an empty name (unbound), layer 2 bound, layer 3 absent.
+    auto source = fixture();
+    for (auto &entry : source->model.materialCatalog) {
+        entry.material.texture = "body.tga";
+        entry.material.additionalTextures = {"", "lightmap.tga"};
+    }
+    auto actor = std::make_shared<RetailActorScene>(source);
+    auto &material = *actor->root().findUid("body-node")->children().front()->materialOwner(0);
+    const auto texture = material.current().texture;
+    const auto type = material.type();
+    const auto flags = material.state().flags;
+    const int driverA = 0, driverB = 0; // two driver ITexture identities
+    require(!material.texture(0) && !material.texture(2), "a bound layer starts as the decoded image");
+    require(material.texture(1) == std::optional<const void *>(nullptr) &&
+                material.texture(3) == std::optional<const void *>(nullptr),
+            "an unbound layer's word starts NULL");
+    material.state().dirtyFlags = 0;
+    material.setTexture(1, nullptr);
+    material.setTexture(3, nullptr);
+    require(material.state().dirtyFlags == 0, "NULL over an unbound layer's NULL word changes nothing");
+    material.setTexture(0, &driverA);
+    require(material.texture(0) == std::optional<const void *>(&driverA) && material.state().dirtyFlags == 2,
+            "setTexture stores the layer word and dirties mask 2 only");
+    material.state().dirtyFlags = 0;
+    material.setTexture(0, &driverA);
+    require(material.state().dirtyFlags == 0, "the same texture changes nothing (0x21d7fc beq)");
+    material.setTexture(0, &driverB);
+    require(material.texture(0) == std::optional<const void *>(&driverB) && material.state().dirtyFlags == 2,
+            "a different texture replaces the word");
+    material.state().dirtyFlags = 1;
+    material.setTexture(4, &driverA);
+    material.setTexture(0xffffffffu, &driverA);
+    require(material.state().dirtyFlags == 1 && material.texture(0) == std::optional<const void *>(&driverB),
+            "a layer above 3 changes nothing (0x21d7f2 bhi)");
+    rejects([&] { (void)material.texture(4); });
+    material.setTexture(2, nullptr);
+    require(material.texture(2) == std::optional<const void *>(nullptr) && material.state().dirtyFlags == 3 &&
+                material.texture(1) == std::optional<const void *>(nullptr),
+            "a NULL texture over a bound layer is stored on its own layer");
+    material.state().dirtyFlags = 0;
+    material.setTexture(2, nullptr);
+    require(material.state().dirtyFlags == 0, "NULL over NULL changes nothing");
+    material.setTexture(3, &driverA);
+    require(material.texture(3) == std::optional<const void *>(&driverA) && material.state().dirtyFlags == 2,
+            "a texture over an unbound layer's NULL word is stored");
+    require(material.current().texture == texture && material.type() == type && material.state().flags == flags,
+            "setTexture leaves the decoded binding name, the type and the flags");
+    // The unchanged fixture: no decoded image, every word NULL.
+    auto plain = std::make_shared<RetailActorScene>(fixture());
+    auto &bare = *plain->root().findUid("body-node")->children().front()->materialOwner(0);
+    for (std::uint32_t layer = 0; layer < 4; ++layer)
+        require(bare.texture(layer) == std::optional<const void *>(nullptr), "an untextured material's words are NULL");
+}
+
 int main(int argc, char **argv) {
     try {
         controls();
+        textureLayers();
         typeOracle();
         readerFixture();
         if (argc > 1) {

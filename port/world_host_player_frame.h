@@ -16,8 +16,8 @@
 //   rootBonePosition       ISceneNode::getPosition 0x272a2d of the AnimationInfo root (+168)
 //   raiseNpcVehicleEvent   EventManager::raise 0x35494d(EvNPCVehicle 19 {type +8, Vehicle +12})
 //   vehicleIsDead          Vehicle vt+0x54 isDead 0x307b71 (RetailVehicle::isDead)
-//   moveTo                 PlayerTest::moveTo 0x302361: stops at its first unported callee,
-//                          Vehicle::isDoorClear 0x30a731 (see "Strict stops")
+//   moveTo                 PlayerTest::moveTo 0x302361: Vehicle::isDoorClear 0x30a731 (OG-273,
+//                          RetailVehicle::isDoorClear) for both doors, then stops (see "Strict stops")
 //   onObjectKilled         PlayerTest::onObjectKilled 0x304c05 (ported here:
 //                          retailPlayerOnObjectKilled)
 //   orientTowards          PlayerTest::orientTowards 0x302241 (ported here: retailPlayerOrientTowards)
@@ -53,8 +53,8 @@
 // RetailPlayerObserver::call (1) is an observation seam production leaves unset.
 //
 // Strict stops (explicit throws naming the original):
-//   moveTo                 Vehicle::isDoorClear(bool, b2Body*) 0x30a731 has no native owner (the
-//                          body before it only reads positions)
+//   moveTo                 the body after both Vehicle::isDoorClear calls (0x30245a: the door choice,
+//                          the +324 store, setAnim / orientTowards / initDriving) is unported
 //   vehicleName            a Vehicle without a LevelObject name (SpawnGameObject 0x315a15 deletes
 //                          spawned names) cannot be held by the name store
 //   updateAnimation        a Player AnimationInfo whose scene operations the K04 part did not build

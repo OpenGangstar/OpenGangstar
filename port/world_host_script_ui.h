@@ -38,10 +38,9 @@
 //                          +0x98 show / hide and IHud flag bit 25): RetailHud has no SpyGauge component nor a
 //                          writer of its IHud flag words: throws
 //   hudSetSpyGauge         CHudManager +0x98 Gauge::setPercentage 0x327f91: no native SpyGauge: throws
-//   hudBlink               CHudManager::blink 0x323705: element > 6 (unsigned) returns; 6 is HudElement::blink(true,
-//                          false) 0x328819 of weaponSelector +0xb8 / weaponSelectorExtra +0xbc (RetailHudElement::
-//                          blink); 0..5 blink the CHudManager +0x24..+0x54 buttons, which RetailHud keeps private
-//                          (no native accessor): they throw
+//   hudBlink               CHudManager::blink 0x323705 (OG-277): RetailWorldHud::blink, element > 6 (unsigned)
+//                          returns, 0..6 HudElement::blink 0x328819 of the jump-table components (RetailHud's, and
+//                          the AnalogStick / Wheel / SlideControl of the HUD control binding)
 //   hudShow                CHudManager::show 0x3235b1: RetailWorldHud::show
 //   setIntroAnimation      ScriptManager +0x28 AnimObject::SetAnim(int) 0x3493d9 (SetDecal 0x33ae38)
 //   setDialogCharacterAnimation  ScriptManager +0x38 AnimObject::SetAnim(int) 0x3493d9 (Dialog)

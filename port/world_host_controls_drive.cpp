@@ -4,6 +4,7 @@
 #include "retail_audio.h"
 #include "retail_player_object.h"
 #include "retail_vehicle.h"
+#include "world_host_hud.h"
 #include "world_host_spawn.h"
 
 #include <stdexcept>
@@ -32,17 +33,20 @@ RetailVehicle &RetailWorldControlsDrive::vehicle(RetailControlObject id, const c
 
 // ---------------------------------------------------------------- CHudManager radio toggle
 // CControlManager::enterCar 0x32d3ca / 0x32d42c: hud = Application +0x4c; (hud +0x68) +0x40 = toggled;
-// (hud +0x6c) +0x54 &= ~1 (toggled) or |= 1. Neither object exists natively: throw before the first store.
-void RetailWorldControlsDrive::setRadioToggle(bool) {
-    unported("CControlManager::enterCar 0x32d3ca: CHudManager +0x68 ToggleButton (ToggleButton::ToggleButton "
-             "0x32c385, toggled +0x40) and CHudManager +0x6c Radio (Radio::Radio 0x32a815, flags +0x54) have no "
-             "native owner: the native RetailHud keeps +104 as a RetailHudElement and +108 as an external slot.");
+// (hud +0x6c) +0x54 &= ~1 (toggled) or |= 1 (OG-277: RetailHud::radioToggle / radio).
+void RetailWorldControlsDrive::setRadioToggle(bool toggled) {
+    hud("CControlManager::enterCar 0x32d3ca").setRadioToggle(toggled);
 }
 
 // CDrivingControlHandler::onEvent 0x32dd5a: `ldrb [(Application +0x4c) +0x68, #0x40]`.
 bool RetailWorldControlsDrive::radioToggleToggled() {
-    unported("CDrivingControlHandler::onEvent 0x32dd5a: CHudManager +0x68 ToggleButton (ToggleButton::ToggleButton "
-             "0x32c385, toggled +0x40) has no native owner: the native RetailHud keeps +104 as a RetailHudElement.");
+    return hud("CDrivingControlHandler::onEvent 0x32dd5a").radioToggleToggled();
+}
+
+RetailWorldHud &RetailWorldControlsDrive::hud(const char *callee) {
+    if (!o.hud)
+        throw std::logic_error(std::string(callee) + ": Application +0x4c CHudManager (K11 RetailWorldHud) is not bound.");
+    return o.hud();
 }
 
 // ---------------------------------------------------------------- Vehicle words

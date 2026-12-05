@@ -1,5 +1,6 @@
 #include "world_host_targets.h"
 
+#include "retail_actor_graph.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
 #include "retail_camera.h"
@@ -68,9 +69,10 @@ RetailPlayerTargetLock &RetailWorldPlayerTargets::lock() {
 }
 
 // ---- LevelObject target / highlight hosts ---------------------------------------------------------
-RetailWorldLevelObjectTargets::RetailWorldLevelObjectTargets(RetailCharacterHost &characterHost,
-                                                             RetailLockInstance &lock)
-    : characters(characterHost), locks(lock) {}
+RetailWorldLevelObjectTargets::RetailWorldLevelObjectTargets(
+    RetailCharacterHost &characterHost, RetailLockInstance &lock, RetailActorGraph &sceneGraph,
+    std::function<const RetailLevelObjectHighlights *()> highlightOwner)
+    : characters(characterHost), locks(lock), graph(sceneGraph), highlights(std::move(highlightOwner)) {}
 
 RetailCharacterTarget &RetailWorldLevelObjectTargets::player() {
     auto *player = characters.player();
@@ -85,11 +87,17 @@ RetailLevelObjectLock &RetailWorldLevelObjectTargets::lock() {
 }
 
 void RetailWorldLevelObjectTargets::removeChild(RetailActorScene &main, RetailActorScene &highlight) {
-    const auto &children = main.root().children();
-    if (std::find(children.begin(), children.end(), &highlight.root()) == children.end())
-        return; // ISceneNode::removeChild walks Children without a match: returns false.
-    throw std::logic_error("ISceneNode::removeChild: a nested highlight edge exists, which this host cannot "
-                           "detach (showHighlight(icon >= 0) is not ported; the host borrows no RetailActorGraph).");
+    // ISceneNode::removeChild 0x2731f5 on the main scene's root (OG-244 nested edge): a non-child
+    // returns false with no effect; a child loses its Parent / SceneManager and the edge's grab.
+    graph.removeChild(main.root(), &highlight.root());
+}
+
+const RetailLevelObjectHighlights &RetailWorldLevelObjectTargets::highlightTables() {
+    const auto *tables = highlights ? highlights() : nullptr;
+    if (!tables)
+        throw std::logic_error("LevelObject::s_highlights / s_highlightsIcons: the session's RetailSessionHost (the "
+                               "LevelObject::loadHighlights 0x316a85 owner) does not exist yet.");
+    return *tables;
 }
 
 // ---- Explosion's Lock rows --------------------------------------------------------------------

@@ -116,6 +116,11 @@ class RetailScenePoolManager {
     RetailActorScene *grab(int poolID, RetailScenePoolOwner *owner, int parameterCount,
                            void ***parameters);
     bool drop(int poolID, const RetailActorScene *scene);
+    // OG-282: the Node's scene (+4) as the IReferenceCounted object an ISceneNode::addChild
+    // 0x273479 of it grabs. A grabbed pool scene may have no parent edge left to retain (an
+    // earlier removeChild dropped it), so a nested attach takes the pool's own reference. A
+    // scene that is not a node of pool `poolID` throws.
+    std::shared_ptr<RetailActorScene> sceneReference(int poolID, const RetailActorScene &scene) const;
     std::uint32_t crc(const std::string &name) const;
     int getPoolID(int key) const;
     int getPoolID(const std::string &path) const;

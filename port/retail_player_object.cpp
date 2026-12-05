@@ -5,6 +5,7 @@
 #include "retail_actor_position.h"
 #include "retail_actor_scene.h"
 #include "retail_actor_graph.h"
+#include "retail_game_object_list.h"
 #include "retail_scene.h"
 #include "retail_vehicle.h"
 #include "retail_world_load.h"
@@ -327,6 +328,68 @@ void RetailPlayerObject::alignRotationToSceneUp() {
 void RetailPlayerObject::finishedStopDriving() { car.finishedStopDriving(*carHost); }
 void RetailPlayerObject::teleportTo(const RetailPlayerTeleportTarget &destination) {
     car.teleportTo(*carHost, destination);
+}
+
+// ---- Respawn 0x3049e5 (OG-275) ----------------------------------------------------------------
+void RetailPlayerObject::respawn(RetailPlayerRespawnHost &world) {
+    host.raisePlayerEvent(11); // EventManager::raise(EvPlayer(22, 11)) 0x304a1c
+    movementState().movementFlags = 0; // +0xf0
+    unknown424 = false;                // strb 0, +0x1a8
+    note("PlayerTest::_SetTarget(0,0)");
+    setPlayerTarget(nullptr, false);
+    host.processWantedLevel(); // WantedLevelManager::getInstance()->+8 = 0; _processWantedLevel 0x342e05
+    setHealth(getMaxHealth()); // +0xe0 = vt+0x4c (Character::getMaxHealth 0x2f146d)
+    if (car.vehicle) {         // Character +188 (the field, not getVehicle)
+        car.door = RetailPlayerDoor::none; // +324
+        host.exitCar(true);                // CControlManager::exitCar 0x32d501
+        note("PlayerTest::setVehicle(0)");
+        setVehicleName(std::nullopt);      // vt+0x10 PlayerTest::setVehicle 0x301f01 (NULL: the store only)
+        lastUsedVehicle.reset();           // +316 = 0
+        car.carState = RetailPlayerCarState::none; // +372
+        note("PlayerTest::ResetPlayerTest(0)");
+        car.resetPlayerTest(*carHost);     // 0x3013bd (its bool argument is unused)
+        // SoundManager::getInstance; +140 = 1; playEx(GetPlayer()->getAmbientSound(), NULL, true, 1.0f, 0,
+        // true, 1.0f, NULL); +140 = 0 (GetPlayer is this Player).
+        host.playSound(getAmbientSound(), true);
+    }
+    // GameObjectManager::s_gom->getObjectList(2)->GetFirst() and the +0xc chain: the nearest metatype-125
+    // object. The squared distance is computed in this order: dx*dx + dy*dy, then + dz*dz.
+    auto *gom = world.gameObjectLists();
+    if (!gom)
+        nullDereference("GameObjectManager::s_gom->getObjectList(2) (before GameObjectManager::Setup)");
+    RetailLevelObject *nearest = nullptr;
+    float best = -1.f;
+    for (auto *entry = gom->first(2); entry; entry = entry->next()) {
+        if (entry->metatype() != 125) // LevelObject::GetMetatype 0x316a51
+            continue;
+        auto *object = dynamic_cast<RetailLevelObject *>(entry);
+        if (!object)
+            throw std::logic_error("GameObjectManager list 2 holds an object that is not a LevelObject.");
+        const auto self = getPosition();          // vt+0x30 on this Player (+4)
+        const auto other = object->getPosition(); // vt+0x30 on the object
+        const float dx = self[0] - other[0], dy = self[1] - other[1], dz = self[2] - other[2];
+        const float xy = dx * dx + dy * dy;
+        const float distance = xy + dz * dz;
+        if (!nearest || distance < best) { // __aeabi_fcmplt: a NaN never replaces
+            nearest = object;
+            best = distance;
+        }
+    }
+    if (nearest)
+        teleportTo(world.teleportTarget(*nearest)); // PlayerTest::teleportTo 0x304895
+    carHost->showWeapon(true);                      // Weapon::show 0x3303d1 on getWeapon() (vt+0x20)
+    note("PlayerTest::switchWeapon(1)");
+    retailPlayerSwitchWeapon(weaponWords, world.playerWeapons(), owners.weapons, true); // 0x3016b5
+    host.unlockControls();                          // CControlManager::unlock 0x32d445
+    note("PlayerTest::clearPhotoTargets");
+    photoTargets.clear(); // clearPhotoTargets 0x301061: delete the array data; +0x1e4..+0x1ec = 0
+    note("Factions::init");
+    owners.factions.init(); // Factions::init 0x2fbf79
+    note("Character::setAnimation(-1,3f800000,0,0,0)");
+    setAnimation(-1, 1.f, false, false, false); // vt+0xa0 Character::setAnimation 0x2f1d91
+    note("Character::setAnimation(165,3f800000,0,0,0)");
+    setAnimation(165, 1.f, false, false, false);
+    nextAnimationWord() = -1; // +0xf8 (Character +244)
 }
 
 void RetailPlayerObject::onTargetCancelled() {

@@ -668,6 +668,45 @@ class RetailVehicle : public RetailLevelObject {
         pooled.rightDoorAnimator = right;
     }
 
+    // ---- OG-273: the non-pooled Vehicle::Load 0x30ff41 scene block and tail, ~Vehicle's shadow
+    // removeChild and Vehicle::isDoorClear. A non-pooled vehicle keeps the same words a pooled one
+    // copies from its pool parameters (pooledScene()).
+    // Vehicle::Load 0x31016a..0x310394 (s_nodePoolID[metatype] == 0xff; the K09 body of
+    // RetailVehicleHost::loadScene) on this vehicle's LevelObject scene (+16):
+    //   +908 = CRootSceneNode(+16) +0x28 record +8 (host rootRecord; also the damage morph);
+    //   +760 / +764 = constructAnimator(+768 / +772, DefaultFactory) (host constructAnimator), then
+    //     +16 vt+0x7c addAnimator and drop of each (the root's animator list retains it; bindDoorAnimators);
+    //   +316 / +320 / +324 / +328 = getSceneNodeFromUID("dummy_door_front_left-node" /
+    //     "dummy_door_front_right-node" / "car_body-mesh-morpher-skin" / "interior-node");
+    //   +408 / +412 = driver vt+0x54 getTexture("./car_texture.tga" / "./car_texture_damage.tga");
+    //   +416 = getSceneNodeFromUID("car_body-mesh-morpher-skin"); +672 = ("shadow-node");
+    //   (*shadow->getChildren().begin()) vt+0xec setRenderingLayer(1); SetColor(shadow, 0xff000000, 3),
+    //     (0xffffffff, 0), (0xffffffff, 1), (0xffffffff, 2); SetMaterialFlag(shadow, 0x400, false),
+    //     (0x200, false), (4, true);
+    //   +676..+688 = the four wheel nodes, +692 = "car_body-node".
+    // A NULL door animator (the original drops it) or a NULL / childless shadow-node (getChildren is
+    // dereferenced) throws. The scene must be this vehicle's +16.
+    void loadUnpooledScene(RetailActorScene &);
+    // Vehicle::Load 0x310396..0x3103c6 (after the flags4 bit 0 CreateBody): enableSkinning(false),
+    // enableBackfaceCulling(true), toggleInterior(false) (host), then device->getSceneManager()->
+    // getRootSceneNode()->addChild(+672): the shadow subtree moves under the global root
+    // (RetailActorGraph::registerShadow, as setupSceneNode does for a pooled vehicle). The K09 body
+    // of RetailVehicleHost::finishLoadScene.
+    void finishUnpooledScene(RetailActorScene &);
+    // ~Vehicle 0x311608..0x31162c (pool 0xff, +672 non-NULL; the K09 body of RetailVehicleHost::
+    // removeShadow): getRootSceneNode() vt+0x70 removeChild(+672), then +672 = 0.
+    void removeUnpooledShadow();
+    // Vehicle::isDoorClear(bool left, b2Body *ignore) const 0x30a731: the door dummy (+316 left / +320
+    // right) vt+0xb8 getAbsolutePosition (x, y) / 100 as (x, y) in metres; the AABB (x - 0.5, y - 0.5)
+    // .. (x + 0.5, y + 0.5); PhysicAttributes::s_world (this vehicle's world) Query(aabb, shapes, 20)
+    // into a zeroed array, read until a NULL entry. A shape is skipped when: its categoryBits are 0 and
+    // (its groupIndex != PhysicAttributes(+24)->index() + 1 or its maskBits are 0); it is a sensor; its
+    // body is `ignore` (when non-NULL) or this vehicle's main body (+632). Otherwise TestSegment(body
+    // xf, &lambda, &normal, s, 1.0f) of the diagonal (x - 0.5, y - 0.5)-(x + 0.5, y + 0.5) and then of
+    // (x + 0.5, y - 0.5)-(x - 0.5, y + 0.5): a hit (non-zero) returns false. true at the
+    // end. A NULL door dummy throws (the original dereferences it).
+    bool isDoorClear(bool left, b2Body *ignore) const;
+
   private:
     // doorTransitionCallback 0x313955 (timeline callback, data = the Vehicle): without both door
     // animators it returns; left = (leftDoorAnimator vt+0x44 == timeline) (the right one's vt+0x44 is

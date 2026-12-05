@@ -9,6 +9,7 @@
 #include "retail_weapon_manager.h"
 #include "world_host_achievements.h"
 #include "world_host_script_manager.h"
+#include "world_host_hud.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -158,16 +159,21 @@ std::int32_t RetailWorldSave::weaponLimit() { return weapons().weaponLimit(); }
 std::uint8_t RetailWorldSave::playerFlag383() { return player().flag383 ? 1 : 0; }
 
 // ---------------------------------------------------------------- RetailWorldPreferences
+// Application +0x4c (OG-277: the K11 RetailWorldHud).
+RetailWorldHud &RetailWorldPreferences::hud(const char *callee) {
+    if (!o.hud)
+        throw std::logic_error(std::string(callee) + ": Application +0x4c CHudManager (K11 RetailWorldHud) is not bound.");
+    return o.hud();
+}
+
 // Preferences::SampleAndSave 0x343956: Application +0x4c (CHudManager) +0x18.
 std::int32_t RetailWorldPreferences::steeringMode() {
-    unowned("CHudManager +0x18 steering mode (Preferences::SampleAndSave 0x34395a): RetailHud has no "
-            "steering-mode word.");
+    return hud("Preferences::SampleAndSave 0x34395a").steeringMode();
 }
 
 // 0x34396a: CHudManager +0x1c.
 std::int32_t RetailWorldPreferences::throttleMode() {
-    unowned("CHudManager +0x1c throttle mode (Preferences::SampleAndSave 0x34396a): RetailHud has no "
-            "throttle-mode word.");
+    return hud("Preferences::SampleAndSave 0x34396a").throttleMode();
 }
 
 // 0x34397e: Application +0x44 (StringManager) +0x04.
@@ -197,15 +203,13 @@ std::int32_t RetailWorldPreferences::orientation() {
 }
 
 // CHudManager::setSteeringMode 0x2ebd29 (Preferences::LoadAndApply block 0).
-void RetailWorldPreferences::setSteeringMode(std::int32_t) {
-    unowned("CHudManager::setSteeringMode 0x2ebd29: RetailHud has no +0x18 word, CDrivingHud flag store or "
-            "IHud vt+0 / vt+4 / vt+8 reshow.");
+void RetailWorldPreferences::setSteeringMode(std::int32_t mode) {
+    hud("CHudManager::setSteeringMode 0x2ebd29").setSteeringMode(mode);
 }
 
 // CHudManager::setThrottleMode 0x2ebc9d (block 1).
-void RetailWorldPreferences::setThrottleMode(std::int32_t) {
-    unowned("CHudManager::setThrottleMode 0x2ebc9d: RetailHud has no +0x1c word, CDrivingHud flag store or "
-            "IHud vt+0 / vt+4 / vt+8 reshow.");
+void RetailWorldPreferences::setThrottleMode(std::int32_t mode) {
+    hud("CHudManager::setThrottleMode 0x2ebc9d").setThrottleMode(mode);
 }
 
 // StringManager::loadPack 0x34bb9d / switchPack 0x34b315 on Application +0x44 (block 2); their results
@@ -220,11 +224,10 @@ void RetailWorldPreferences::enableAsianFont(bool enabled) {
         o.menu.asianFont = enabled;
 }
 
-// MenuManager::preloadGlyphs 0x2e5e4d (block 2, `all` true).
-void RetailWorldPreferences::preloadGlyphs(bool) {
-    unowned("MenuManager::preloadGlyphs 0x2e5e4d: RenderFX::ClearFonts 0x3eee95, the glyph text files and "
-            "RenderFX::PreloadGlyphs 0x3edc7d (the gameswf glyph cache) have no native owner.");
-}
+// MenuManager::preloadGlyphs 0x2e5e4d (block 2, `all` true) on the menu's host (OG-285a,
+// menu_runtime_fx.h retailMenuPreloadGlyphs): RenderFX::ClearFonts 0x3eee95 and RenderFX::PreloadGlyphs
+// 0x3edc7d (the gameswf glyph caches) have no native owner there, so `all` throws at ClearFonts.
+void RetailWorldPreferences::preloadGlyphs(bool all) { o.menu.renderFx().preloadGlyphs(all); }
 
 // Block 3: a nonzero value stores 1 (0x343c0c..0x343c16), zero stores 0 (0x343c54..0x343c5c), both after
 // ScriptManager::getInstance.

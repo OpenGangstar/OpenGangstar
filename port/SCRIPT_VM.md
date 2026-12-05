@@ -292,10 +292,22 @@ The port follows this:
   StopObject(Player) (99, 0x33a280) in that window; `playerGetsOut` an
   ActorGetOut(Player) (39, 0x33af0c, PlayerTest::stopDriving 0x304700), which no
   route scene has. vulkan's `stopSeatedPlayerBefore` and the fade-before-scene
-  stop read `playerStopped` (an ActorGetOut there throws `unbound host:
-  PlayerTest::stopDriving 0x00304700`). The payphone StopObject (script 17 54) is
+  stop read `playerStopped` (an ActorGetOut there: see OG-291 below). The payphone StopObject (script 17 54) is
   issued by advancePayphone's caller through `stopCityObject` when the checkpoint
   is reached. Test: `city_cinematic_entrance_assets`.
+- OG-291: the per-site Player stops (script 28 22, 29 105, 30 22 / 158, 31 192,
+  33 102) also go through `stopSeatedPlayerBefore`, reading the derived flag
+  (the hand-read van escape debrief now has its entrance, script 31 189-193). An
+  ActorGetOut(Player) in an entrance calls the native PlayerTest::stopDriving(6,
+  true) (case 39's unskipped branch 0x33c782) through `travel.playerCar`, or
+  throws `unbound host` without the native PlayerTest. locoCooperIntro (script 26
+  32-35): the StopObject(Player) is the guard script's own 99, run by the VM; the
+  scene starts with no occupancy gate. script19Closing (script 19 105-110) has no
+  StopObject: the stop is the WaitCheckpoint's (Checkpoint_C2M101 +96 is set, so
+  case 64 calls PlayerTest::Stop); vulkan's own `speed = 0` there is removed.
+  deliveryClosing (script 29 125-127) is the same: WaitCheckpointCar
+  (CheckpointDrive_C2M701, +96 set; case 105 shares case 64's code) and no
+  StopObject, so vulkan's `speed = 0` there is removed too.
 
 Every site that forced the animated exit (`scriptedVehicleExit`), with its
 evidence:

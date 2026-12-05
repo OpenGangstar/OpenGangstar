@@ -1615,6 +1615,126 @@ void RetailVehicle::closeDoor(bool left) {
     setDoorAnim("car_close_door", left);
 }
 
+// ---- OG-273: the non-pooled Vehicle::Load 0x30ff41 scene block / tail and ~Vehicle's shadow.
+void RetailVehicle::loadUnpooledScene(RetailActorScene &scene) {
+    if (sceneNode() != &scene)
+        throw std::logic_error("Vehicle::Load 0x30ff41's scene block runs on the vehicle's own scene (+16).");
+    auto &root = scene.root();
+    // 0x310164..0x310178: ((+16 - 0x64) +0x28) +8 -> +908 (the CarFactory morph, as grabSceneNode's word 0).
+    pooled.repairVisualState = host.rootRecord(scene);
+    damageMorph = static_cast<RetailDeformationMesh *>(pooled.repairVisualState);
+    // 0x31017e..0x31019e: both constructAnimator(+768 / +772, DefaultFactory GOT+0x4940) first, stored at
+    // +760 / +764; then 0x3101a0..0x3101d4 +16 vt+0x7c addAnimator and IReferenceCounted::drop of each.
+    auto left = host.constructAnimator(tune.leftDoorAnimation);
+    auto right = host.constructAnimator(tune.rightDoorAnimation);
+    pooled.leftDoorAnimator = left.get();
+    pooled.rightDoorAnimator = right.get();
+    for (auto *animator : {&left, &right}) {
+        // addAnimator(NULL) is a no-op and the following drop dereferences it.
+        if (!*animator)
+            throw std::runtime_error("Vehicle::Load 0x3101aa: a NULL door animator (original NULL drop).");
+        root.addAnimator(*animator); // the root's animator list retains it
+        animator->reset();            // drop: the construction reference
+    }
+    // 0x3101d6..0x310216: the door dummies, the skin and the interior.
+    pooled.leftDoor = root.findUid("dummy_door_front_left-node");   // +316
+    pooled.rightDoor = root.findUid("dummy_door_front_right-node"); // +320
+    pooled.skin = root.findUid("car_body-mesh-morpher-skin");       // +324
+    pooled.interior = root.findUid("interior-node");                // +328
+    // 0x310218..0x31023e: getVideoDriver() vt+0x54 getTexture.
+    pooled.repairTexture = host.texture("./car_texture.tga");          // +408
+    pooled.damageTexture = host.texture("./car_texture_damage.tga");   // +412
+    pooled.repairMaterial = root.findUid("car_body-mesh-morpher-skin"); // +416
+    // 0x310250..0x3102e0: the shadow node, its first child's rendering layer, colors and flags.
+    auto *shadow = root.findUid("shadow-node"); // +672
+    if (!shadow || shadow->children().empty())
+        throw std::runtime_error("Vehicle::Load 0x31025a: shadow-node->getChildren() of a NULL or childless node "
+                                 "(original NULL dereference).");
+    pooled.shadow = shadow;
+    shadow->children().front()->setRenderingLayer(1); // vt+0xec
+    setRetailActorColor(*shadow, 0xff000000u, 3);
+    setRetailActorColor(*shadow, 0xffffffffu, 0);
+    setRetailActorColor(*shadow, 0xffffffffu, 1);
+    setRetailActorColor(*shadow, 0xffffffffu, 2);
+    setRetailActorMaterialFlag(*shadow, 0x400, false);
+    setRetailActorMaterialFlag(*shadow, 0x200, false);
+    setRetailActorMaterialFlag(*shadow, 4, true);
+    // 0x3102e4..0x31038e: +676..+688 and +692.
+    pooled.wheels = {root.findUid("wheel_front_left-node"), root.findUid("wheel_front_right-node"),
+                     root.findUid("wheel_back_left-node"), root.findUid("wheel_back_right-node")};
+    pooled.exterior = root.findUid("car_body-node");
+}
+
+void RetailVehicle::finishUnpooledScene(RetailActorScene &scene) {
+    if (sceneNode() != &scene)
+        throw std::logic_error("Vehicle::Load 0x30ff41's scene tail runs on the vehicle's own scene (+16).");
+    host.enableSkinning(*this, false);       // 0x31039a
+    host.enableBackfaceCulling(*this, true); // 0x3103a2
+    host.toggleInterior(*this, false);       // 0x3103aa
+    // 0x3103ae..0x3103c6: device vt+0x24 getSceneManager, vt+0x94 getRootSceneNode, vt+0x6c addChild(+672).
+    if (!pooled.shadow) // ISceneNode::addChild(NULL) changes nothing
+        return;
+    world().graph.registerShadow(scene, *pooled.shadow);
+}
+
+void RetailVehicle::removeUnpooledShadow() {
+    // 0x311612..0x311628: getRootSceneNode() vt+0x70 removeChild(+672) (a non-child changes nothing).
+    world().graph.removeChild(pooled.shadow);
+    pooled.shadow = nullptr; // 0x31162c
+}
+
+bool RetailVehicle::isDoorClear(bool left, b2Body *ignore) const {
+    // 0x30a74a: PhysicAttributes::s_world (GOT+0x3aa0 -> 0x4b8ad8); 0x30a75a: memset(shapes, 0, 0x50).
+    std::array<b2Shape *, 20> shapes{};
+    auto *door = left ? pooled.leftDoor : pooled.rightDoor; // 0x30a768 +316 / 0x30a896 +320
+    if (!door)
+        throw std::logic_error(std::string("Vehicle::isDoorClear 0x30a731: the door dummy +") +
+                               (left ? "316" : "320") + " is NULL (vt+0xb8 getAbsolutePosition dereferences it).");
+    // ISceneNode::getAbsolutePosition 0x273b3c: AbsoluteTransformation +0x54 / +0x58.
+    const auto &absolute = door->absolute();
+    const float x = absolute[12] / 100.0f; // 0x30a77a __aeabi_fdiv(x, 100.0f)
+    const float lowerX = x - 0.5f;         // 0x30a782
+    const float y = absolute[13] / 100.0f; // 0x30a78e
+    const float lowerY = y - 0.5f;         // 0x30a796
+    const float upperX = x + 0.5f;         // 0x30a7a2
+    const float upperY = y + 0.5f;         // 0x30a7ae
+    b2AABB box;                            // sp+0x7c
+    box.lowerBound.Set(lowerX, lowerY);
+    box.upperBound.Set(upperX, upperY);
+    b2Segment rising, falling; // sp+0x6c and sp+0x5c
+    rising.p1.Set(lowerX, lowerY);
+    rising.p2.Set(upperX, upperY);
+    falling.p1.Set(upperX, lowerY);
+    falling.p2.Set(lowerX, upperY);
+    float lambda = 1.0f; // sp+0xac (0x30a7b8)
+    b2Vec2 normal(0.0f, 0.0f);
+    physicsWorld.Query(box, shapes.data(), 20); // 0x30a7dc (the count is not read)
+    for (b2Shape *shape : shapes) {
+        if (!shape) // 0x30a7fc
+            break;
+        const b2FilterData &filter = shape->GetFilterData();
+        if (filter.categoryBits == 0) { // 0x30a800..0x30a804
+            // 0x30a7e2..0x30a7ee: ldrsh +0x26 vs ([+24] word 0) + 1; 0x30a864: ldrh +0x24.
+            if (!physicAttributes)
+                throw std::logic_error("Vehicle::isDoorClear 0x30a7e6: PhysicAttributes (+24) is NULL (the original "
+                                       "dereferences it).");
+            if (filter.groupIndex != physicAttributes->index() + 1 || filter.maskBits == 0)
+                continue;
+        }
+        if (shape->IsSensor()) // 0x30a806..0x30a80c
+            continue;
+        b2Body *owner = shape->GetBody();
+        if ((ignore && owner == ignore) || owner == collisionBody) // 0x30a80e..0x30a822, 0x30a884..0x30a88e
+            continue;
+        // 0x30a824..0x30a85e: vt+4 TestSegment(body +4 xf, &lambda, &normal, segment, 1.0f).
+        if (shape->TestSegment(owner->GetXForm(), &lambda, &normal, rising, 1.0f))
+            return false;
+        if (shape->TestSegment(owner->GetXForm(), &lambda, &normal, falling, 1.0f))
+            return false;
+    }
+    return true;
+}
+
 void RetailVehicle::postExplosion() {
     vehicleState.exploding = false;
     vehicleState.explosionFinished = true;

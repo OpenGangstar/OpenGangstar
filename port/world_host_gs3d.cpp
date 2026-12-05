@@ -369,11 +369,15 @@ RetailGs3dObject RetailWorldGs3d::pickable(std::size_t index) {
                                "original's Item* would dangle).");
     return item.get();
 }
+// Vehicle::isDoorClear(left, GS3DStuff::playerTest +184) 0x30a731 (checkVehicleProximity 0x2dc854 left /
+// 0x2dc938 right) over the native RetailVehicle::isDoorClear (OG-273). +184 is the Player Character's
+// collisionBody (its RetailCharacterPhysics body; NULL without one).
 bool RetailWorldGs3d::isDoorClear(RetailGs3dObject vehicle, bool left) {
-    const char *name = vehicle ? vehicle->name() : nullptr;
-    throw std::logic_error(std::string("Vehicle::isDoorClear(bool, b2Body*) 0x30a731 (GS3DStuff::checkVehicleProximity ") +
-                           (left ? "0x2dc854, left" : "0x2dc938, right") + ", Vehicle \"" + (name ? name : "NULL") +
-                           "\") has no native owner (K09 / K06 vehicle doors).");
+    const char *callee = left ? "GS3DStuff::checkVehicleProximity 0x2dc854 (Vehicle::isDoorClear 0x30a731, left)"
+                              : "GS3DStuff::checkVehicleProximity 0x2dc938 (Vehicle::isDoorClear 0x30a731, right)";
+    auto &v = vehicleObject(vehicle, callee);
+    auto *physics = requirePlayer(callee).characterPhysics();
+    return v.isDoorClear(left, physics ? physics->actor().body() : nullptr);
 }
 bool RetailWorldGs3d::hudIsNearShop() { return o.hud.isNearShop(); }
 void RetailWorldGs3d::hudNearCar() { o.hud.nearCar(); }

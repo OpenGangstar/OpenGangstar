@@ -259,6 +259,15 @@ bool RetailScenePoolManager::drop(int poolID, const RetailActorScene *scene) {
     return false;
 }
 
+std::shared_ptr<RetailActorScene> RetailScenePoolManager::sceneReference(int poolID,
+                                                                         const RetailActorScene &scene) const {
+    if (poolID >= 0 && static_cast<std::size_t>(poolID) < pools.size())
+        for (const auto &node : pools[static_cast<std::size_t>(poolID)]->nodes)
+            if (node->sceneNode.get() == &scene)
+                return node->sceneNode;
+    throw std::logic_error("SceneNodeManager: the scene is not a node of the given pool (no reference to grab).");
+}
+
 // manage0x321699: valid pool and owner required; count <= 0 succeeds
 // unchanged; otherwise only nodes lacking parameters are allocated and set up.
 bool RetailScenePoolManager::manage(int poolID, RetailScenePoolOwner *owner, int count) {

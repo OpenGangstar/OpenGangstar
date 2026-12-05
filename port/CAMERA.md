@@ -714,11 +714,11 @@ They now run in production through `RetailWorldCamera`
   - CameraManager::update 0x332771's lrand48 and the shake timer.
   - K12's `SoundManager::setListenerPos` 0x352841 (`bx lr`, OG-199) is
     reused as the listener row.
-- **Strict dependency.** `CHudManager::sniping` 0x323abd is FPSCamera::enter's
-  first callee. It swaps the active IHud to the CHudManager sniper (+0x10) or
-  camera (+0x14) IHud by weapon type, and RetailHud does not model those
-  (K11). The session's owner throws naming it, so a production FPS enter
-  stops before any other side effect.
+- **`CHudManager::sniping` 0x323abd** is FPSCamera::enter's first callee. It
+  swaps the active IHud to the CHudManager sniper (+0x10) or camera (+0x14)
+  IHud by weapon type. OG-277: the session's owner calls the K11
+  RetailWorldHud::sniping (RetailHud sniperHud / cameraHud); it throws naming
+  the call only before that HUD exists.
 
 ### Evidence (OG-202)
 

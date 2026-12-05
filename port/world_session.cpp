@@ -997,7 +997,11 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     lockInstance = std::make_unique<RetailLockInstance>(RetailLockWorld{o.files, *animators, actorGraph, deviceTimer, levelTables});
     // OG-239 (K03): GetPlayer()'s target (the K17 facade's player()) and Lock::getInstance for the
     // level objects; the Explosion Lock rows.
-    levelTargetHost = std::make_unique<RetailWorldLevelObjectTargets>(o.characterHost, *lockInstance);
+    // OG-282: the device graph (nested highlight edges) and LevelObject::s_highlights, which the
+    // RetailSessionHost built below loads (GS3DStuff::load step 11).
+    levelTargetHost = std::make_unique<RetailWorldLevelObjectTargets>(
+        o.characterHost, *lockInstance, actorGraph,
+        [this]() -> const RetailLevelObjectHighlights * { return sessionHost ? &sessionHost->highlights() : nullptr; });
     lockExplosionHost = std::make_unique<RetailLockExplosionTargets>(*lockInstance);
     // OG-211 (K15): the Explosion callees over s_world, s_type, the root, the DefaultFactory animator database,
     // the K03 Lock rows and (per call) the GameObjectManager lists (after step 2), GetPlayer (after step 9) and
@@ -1144,14 +1148,16 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // OG-202 (K24): the camera callees over GetPlayer, the application's MenuManager / TouchScreen /
     // lrand48 stream, the Explosion statics, the K12 SoundManager view, the session host's
     // CControlManager, the K12 vehicle radio host and the K10 GetSpeed; bound into the session host's
-    // RetailPlayerCameraHost. CHudManager::sniping is K11's (its sniper / camera IHud are not modelled).
+    // RetailPlayerCameraHost. OG-277: CHudManager::sniping 0x323abd is the session's K11 RetailWorldHud
+    // (the sniper / camera IHud +0x10 / +0x14 of RetailHud).
     cameraPart = std::make_unique<RetailWorldCamera>(RetailWorldCameraOwners{
         [this]() { return playerTest.get(); }, o.menu, o.touchScreen, o.random, explosion, *soundPart,
         [this]() -> RetailControlManager & { return sessionHost->controlManager(); },
-        []() {
-            throw std::logic_error("CHudManager::sniping 0x323abd (FPSCamera::enter 0x333f86): the CHudManager "
-                                   "sniper / camera IHud (+0x10 / +0x14) are not modelled by RetailHud (K11; "
-                                   "CAMERA.md \"OG-202\")");
+        [this]() {
+            if (!worldHud)
+                throw std::logic_error("CHudManager::sniping 0x323abd (FPSCamera::enter 0x333f86) before the "
+                                       "session's K11 HUD.");
+            worldHud->sniping();
         },
         [this](RetailVehicle &vehicle) -> std::unique_ptr<RetailVehicleRadioHost> {
             return std::make_unique<RetailWorldVehicleRadioHost>(*soundPart, vehicle);

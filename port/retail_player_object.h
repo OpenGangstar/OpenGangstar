@@ -32,6 +32,7 @@
 
 class RetailPlayerObject;
 class RetailActorAnimationBinding;
+class RetailGameObjectManagerLists;
 
 // PhysicAttributes material constants the Player reads (MATERIAL_TYPE_CLIFF .data 0x4b5964 = 5,
 // MATERIAL_TYPE_WATER 0x4b5968 = 6; MATERIAL_TYPE_DEATH_WATER is RetailCharacterGlobals). LoadArrays
@@ -173,6 +174,21 @@ struct RetailPlayerWorld {
     RetailFactions &factions;       // Factions::s_factions (the ctor runs Factions::init, OG-170)
 };
 
+// OG-275: the callees of PlayerTest::Respawn 0x3049e5 that are neither the Player's own functions nor
+// RetailPlayerObjectHost methods. None has a default.
+class RetailPlayerRespawnHost {
+  public:
+    virtual ~RetailPlayerRespawnHost() = default;
+    // GameObjectManager::s_gom (NULL before GameObjectManager::Setup): Respawn walks its list 2
+    // (getObjectList(2) 0x314f25, GameObjectList::GetFirst 0x314b85, then the LevelObject +0xc chain).
+    virtual RetailGameObjectManagerLists *gameObjectLists() = 0;
+    // The four virtual reads PlayerTest::teleportTo 0x304895 makes on its `LevelObject const*`
+    // destination (GetRotation vt+0x34, GetPosition vt+0x30, GetMatID vt+0x28, GetTriID vt+0x2c).
+    virtual RetailPlayerTeleportTarget teleportTarget(RetailLevelObject &destination) = 0;
+    // PlayerTest::switchWeapon(bool) 0x3016b5's CHudManager / Character / NPC callees (K14).
+    virtual RetailPlayerWeaponHost &playerWeapons() = 0;
+};
+
 class RetailPlayerObject : public RetailCharacter {
   public:
     // PlayerTest(b2World*) 0x303701.
@@ -217,6 +233,22 @@ class RetailPlayerObject : public RetailCharacter {
     void finishedStopDriving();
     // PlayerTest::teleportTo 0x304895 (OG-179: RetailPlayer::teleportTo over this Player).
     void teleportTo(const RetailPlayerTeleportTarget &destination);
+    // OG-275: PlayerTest::Respawn 0x3049e5 (SaveGame::LoadAndApply block 4 calls it on GetPlayer()).
+    // Verified against the original ARM execution (port/build/reviews/OG-275/og275_oracle.py):
+    //   EventManager::raise(EvPlayer(22, 11)); flags240 (+0xf0) = 0; +0x1a8 byte = 0;
+    //   _SetTarget(0, false); WantedLevelManager +8 = 0, _processWantedLevel;
+    //   health (+0xe0) = getMaxHealth() (vt+0x4c);
+    //   Character +188 set: door (+324) = 0; CControlManager::exitCar(true); setVehicle(NULL) (vt+0x10);
+    //     lastUsedVehicle (+316) = 0 (a plain store, no rent release); +372 = 0; ResetPlayerTest(false);
+    //     SoundManager +140 = 1, playEx(GetPlayer()->getAmbientSound(), NULL, true, ...), +140 = 0;
+    //   the metatype-125 object of GameObjectManager list 2 nearest to GetPosition() (squared distance
+    //     (dx*dx + dy*dy) + dz*dz; the first one, then only a strictly smaller distance replaces it):
+    //     teleportTo(it) when there is one;
+    //   Weapon::show(getWeapon()); switchWeapon(true); CControlManager::unlock; clearPhotoTargets;
+    //   Factions::init; setAnimation(-1, 1.0f, false, false, false) and (165, ...) (vt+0xa0, the ids
+    //   as given); nextAnimation (+0xf8) = -1.
+    // The destination's four reads are taken before teleportTo runs (they have no side effect).
+    void respawn(RetailPlayerRespawnHost &);
 
     // ---- virtual slots
     virtual void stop();                               // PlayerTest::Stop 0x301a3d (vt+0x14)

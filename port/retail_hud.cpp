@@ -59,6 +59,8 @@ bool operator==(const RetailHudCommand& a, const RetailHudCommand& b)
         a.tinted != b.tinted || a.clip != b.clip || a.transformed != b.transformed || a.component != b.component)
         return false;
     if (a.tinted && a.color != b.color) return false;
+    if (a.op == RetailHudCommand::Op::drawRectangle && (a.color[0] != b.color[0] || a.rectangle != b.rectangle))
+        return false;
     if (a.transformed)
         for (size_t i = 0; i < a.transform.size(); ++i)
             if (bits(a.transform[i]) != bits(b.transform[i])) return false;
@@ -572,6 +574,45 @@ bool RetailHudMessage::isDisplayed() const
     return (timedDisplay && !untimed && timer > 0) || animationId != -1;
 }
 
+// ---------------------------------------------------------------- OG-277 ToggleButton / Background
+RetailHudToggleButton::RetailHudToggleButton(const RetailSprite& sprite, int32_t frameIndex, int32_t inactive)
+    : RetailHudElement(retailHudVirtualButton(sprite, frameIndex, false)), inactiveFrame(inactive)
+{
+}
+
+void RetailHudToggleButton::draw2d(RetailHudDrawList& out) const
+{
+    if (!(flags & 1)) return;
+    if (toggled) RetailHudElement::draw2d(out);
+    else out.push_back(paint(inactiveFrame, 0, 0));
+}
+
+void RetailHudBackground::update(double elapsedMs)
+{
+    if (!photoTaken) return;
+    timer = int32_t(double(timer) + elapsedMs);
+    if (timer > 250) {
+        timer = 0;
+        photoTaken = false;
+    }
+}
+
+void RetailHudBackground::draw2d(const std::optional<std::array<int32_t, 2>>& screenDimensions,
+                                 RetailHudDrawList& out) const
+{
+    if (photoTaken) {
+        if (!screenDimensions)
+            throw std::logic_error("Background::draw2d 0x327568: Application::GetScreenDimensions 0x2d483c was not "
+                                   "supplied (RetailHud::Frame::screenDimensions) while photoTaken (+0x38) is set.");
+        RetailHudCommand rectangle;
+        rectangle.op = RetailHudCommand::Op::drawRectangle;
+        rectangle.color = {0xff000000u, 0xff000000u, 0xff000000u, 0xff000000u};
+        rectangle.rectangle = {0, 0, (*screenDimensions)[0], (*screenDimensions)[1]};
+        out.push_back(rectangle);
+    }
+    RetailHudElement::draw2d(out);
+}
+
 // ---------------------------------------------------------------- CHudManager tables
 const std::array<RetailHudComponent, 39> retailHudComponents{{
     {hudAnalogStick, "AnalogStick", {0, 1}, 2},
@@ -726,6 +767,61 @@ RetailDrivingHudVisibility retailDrivingHudHide(uint32_t flags)
     return result;
 }
 
+// CSniperHud::show 0x325b24 and CCameraHud::show 0x322c5c run CWalkingHud::show 0x3256dd's bit chain first.
+std::vector<uint16_t> retailSniperHudShow(uint32_t flags)
+{
+    auto shown = retailWalkingHudShow(flags);
+    if (flags & (1u << 30)) shown.insert(shown.end(), {hudSniperSight, hudButton120, hudButton124});
+    return shown;
+}
+
+std::vector<uint16_t> retailSniperHudHide()
+{
+    auto hidden = retailWalkingHudHide();
+    hidden.insert(hidden.end(), {hudSniperSight, hudButton120, hudButton124});
+    return hidden;
+}
+
+std::vector<uint16_t> retailCameraHudShow(uint32_t flags)
+{
+    auto shown = retailWalkingHudShow(flags);
+    if (flags & (1u << 31)) shown.insert(shown.end(), {hudBackground, hudButton120, hudButton124});
+    return shown;
+}
+
+std::vector<uint16_t> retailCameraHudHide()
+{
+    auto hidden = retailWalkingHudHide();
+    hidden.insert(hidden.end(), {hudBackground, hudButton120, hudButton124});
+    return hidden;
+}
+
+// ---------------------------------------------------------------- OG-277 setThrottleMode / setSteeringMode
+uint32_t retailHudThrottleFlags(uint32_t flags, int32_t mode)
+{
+    if (mode == 0x1c0000) return (flags | 0x1c0000u) & 0xffbcfff3u;
+    if (mode == 0x400008 || mode == 0x30004) {
+        if (flags & (1u << 23)) return (flags | 0x400008u) & 0xffe0fffbu;
+        return (flags | 0x30004u) & 0xffa3fff7u;
+    }
+    return flags;
+}
+
+RetailSteeringFlags retailHudSteeringFlags(uint32_t flags, int32_t mode)
+{
+    if (mode == 0x200000) flags = (flags | uint32_t(mode)) & 0xff7ffffcu;
+    else if (mode == 0x800000) flags = (flags | uint32_t(mode)) & 0xffdffffcu;
+    else if (mode == 2) flags = (flags | 2u) & 0xff5ffffeu;
+    else flags = (flags | 1u) & 0xff5ffffdu;
+    RetailSteeringFlags out{flags, std::nullopt};
+    if (mode == 0x800000) {
+        if ((flags & 0x30004u) == 0x30004u) out.throttle = 0x400008; // 0x2ebdb6: r1 = [0x2ebe04] 0x400008
+    } else if ((flags & 0x400008u) == 0x400008u) {
+        out.throttle = 0x30004; // 0x2ebdec: r1 = [0x2ebe0c] 0x30004
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- CHudManager::update
 uint32_t retailHudRadioFlags(bool radioToggled, uint32_t radioFlags)
 {
@@ -788,7 +884,10 @@ RetailHud::RetailHud(const RetailSprite& spriteTables)
       weaponSelectorExtra(spriteTables, retailHudComponent(hudWeaponSelectorExtra).args[0],
                           retailHudComponent(hudWeaponSelectorExtra).args[1]),
       radioButton(spriteTables, retailHudComponent(hudRadioButton).args[0], retailHudComponent(hudRadioButton).args[1]),
-      hitWarning(retailHudComponent(hudHitWarning).args[0]), retroEffectElement(0, true),
+      hitWarning(retailHudComponent(hudHitWarning).args[0]),
+      radioToggle(spriteTables, retailHudComponent(hudRadioToggle).args[0], retailHudComponent(hudRadioToggle).args[1]),
+      radio(retailHudComponent(hudRadio).args), background(retailHudComponent(hudBackground).args[0]),
+      retroEffectElement(0, true),
       targetMarkerState(std::make_unique<RetailTargetMarker>()), mapState(std::make_unique<RetailMapState>()),
       sprite(&spriteTables)
 {
@@ -828,6 +927,8 @@ const RetailHudElement* RetailHud::element(uint16_t slot) const
     if (slot == hudRadioButton) return &radioButton;
     if (slot == hudHitWarning) return &hitWarning;
     if (slot == hudRetroEffect) return &retroEffectElement;
+    if (slot == hudRadioToggle) return &radioToggle;
+    if (slot == hudBackground) return &background;
     if (slot / 4 < buttons.size() && buttons[slot / 4]) return &*buttons[slot / 4];
     return nullptr;
 }
@@ -848,17 +949,59 @@ void RetailHud::setVisible(const std::vector<uint16_t>& slots, bool visible)
     }
 }
 
-void RetailHud::showActive(std::optional<int32_t> vehicleMetatype)
+void RetailHud::showHud(HudState& hud, std::optional<int32_t> vehicleMetatype)
 {
-    active->visible = true;
-    if (active == &walkingHud) setVisible(retailWalkingHudShow(active->flags), true);
-    else setVisible(retailDrivingHudShow(active->flags, vehicleMetatype).components, true);
+    hud.visible = true;
+    if (&hud == &walkingHud) setVisible(retailWalkingHudShow(hud.flags), true);
+    else if (&hud == &drivingHud) setVisible(retailDrivingHudShow(hud.flags, vehicleMetatype).components, true);
+    else if (&hud == &sniperHud) setVisible(retailSniperHudShow(hud.flags), true);
+    else setVisible(retailCameraHudShow(hud.flags), true);
 }
 
-void RetailHud::hideActive()
+void RetailHud::hideHud(HudState& hud)
 {
-    active->visible = false;
-    setVisible(active == &walkingHud ? retailWalkingHudHide() : retailDrivingHudHide(active->flags).components, false);
+    hud.visible = false;
+    if (&hud == &walkingHud) setVisible(retailWalkingHudHide(), false);
+    else if (&hud == &drivingHud) setVisible(retailDrivingHudHide(hud.flags).components, false);
+    else if (&hud == &sniperHud) setVisible(retailSniperHudHide(), false);
+    else setVisible(retailCameraHudHide(), false);
+}
+
+RetailHud::ActiveHud RetailHud::activeHud() const
+{
+    if (active == &walkingHud) return ActiveHud::walking;
+    if (active == &drivingHud) return ActiveHud::driving;
+    return active == &sniperHud ? ActiveHud::sniper : ActiveHud::camera;
+}
+
+void RetailHud::sniping(const std::function<int32_t()>& weaponType)
+{
+    const bool wasVisible = active->visible; // vt+8 isVisible
+    hideActive();                            // vt+4 hide
+    const int32_t type = weaponType();       // GetPlayer()->getWeapon()->getWeaponType()
+    active = type == 9 ? &cameraHud : &sniperHud;
+    if (wasVisible) showActive(std::nullopt); // vt+0 show (the sniper / camera show reads no vehicle)
+}
+
+void RetailHud::storeThrottleMode(int32_t mode)
+{
+    throttle = mode; // `str r1, [r0, #0x1c]`
+    drivingHud.flags = retailHudThrottleFlags(drivingHud.flags, mode);
+}
+
+std::optional<int32_t> RetailHud::storeSteeringMode(int32_t mode)
+{
+    steering = mode; // `str r1, [r4, #0x18]`
+    const auto edit = retailHudSteeringFlags(drivingHud.flags, mode);
+    drivingHud.flags = edit.flags;
+    return edit.throttle;
+}
+
+void RetailHud::setRadioToggle(bool toggled)
+{
+    radioToggle.toggled = toggled;                     // `strb toggled, [+0x68, #0x40]`
+    if (toggled) radio.radioFlags &= ~1u;              // `bics` on +0x6c +0x54
+    else radio.radioFlags |= 1u;                       // `orrs`
 }
 
 void RetailHud::show(std::optional<int32_t> vehicleMetatype) { showActive(vehicleMetatype); }
@@ -985,6 +1128,8 @@ void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
     wanted.update(*sprite, frame.wantedCopCount);
     spyGauge.update(frame.elapsedMs);   // SpyGauge::update 0x32b901 (empty)
     hitWarning.update(frame.elapsedMs); // HitWarning::update 0x3284e8
+    // button120 / button124 VirtualButton::update 0x32c475 (touch passes) are not ported here.
+    background.update(frame.elapsedMs); // Background::update 0x3274f0 (OG-277)
     message172.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
     message176.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
 }
@@ -1005,6 +1150,8 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
         else if (slot == hudWeaponSelector) weaponSelector.draw2d(*sprite, out);
         else if (slot == hudWeaponSelectorExtra) weaponSelectorExtra.draw2d(*sprite, out);
         else if (slot == hudHitWarning) hitWarning.draw2d(out);
+        else if (slot == hudRadioToggle) radioToggle.draw2d(out);
+        else if (slot == hudBackground) background.draw2d(frame.screenDimensions, out);
         else if (slot == hudMessage) message172.draw2d(*sprite, out);
         else if (slot == hudMessage176) message176.draw2d(*sprite, out);
         else if (buttons[slot / 4]) buttons[slot / 4]->draw2d(out);

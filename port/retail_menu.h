@@ -188,6 +188,21 @@ public:
     virtual void setTextY(RetailFxRef field, double y) = 0;           // set_member("_y")
     virtual int32_t screenHeight() = 0;                          // Application::GetScreenDimensions
     virtual const char* string(int32_t id) = 0;                  // StringManager::getString
+    // OG-285a: MenuManager's entry points over the MenuFX states (menu_runtime_fx.h). A host without
+    // the MenuFX layer keeps these explicit throws.
+    // MenuManager::getState(name) 0x2e4229 -> MenuState::GetDepth 0x2e7351.
+    virtual int32_t stateDepth(const char* name)
+    {
+        throw RetailMenuError(std::string("RetailMenuHost::stateDepth(\"") + name +
+                              "\"): MenuManager::getState 0x2e4229 (MenuFX::GetState 0x3ecd89) -> MenuState::GetDepth "
+                              "0x2e7351 has no owner on this host.");
+    }
+    // MenuManager::preloadGlyphs 0x2e5e4d.
+    virtual void preloadGlyphs(bool)
+    {
+        throw RetailMenuError("RetailMenuHost::preloadGlyphs: MenuManager::preloadGlyphs 0x2e5e4d has no owner on "
+                              "this host.");
+    }
 };
 
 class RetailMenuManager {
@@ -223,6 +238,7 @@ public:
     std::array<RetailFxRef, retailMenuTextSlots> textFields{};  // +0x150
     int32_t visibleTextCount = 0;                      // +0x194
     bool asianFont = false;                            // +0x198
+    bool animsEnabled = true;                          // +0x199 (areAnimsEnabled 0x2e3f85; the ctor stores 1)
     bool cheatsUnlocked = false;                       // +0x19a
     bool cheatsUnlockAllowed = false;                  // +0x19b
     int32_t consumedCursorCount = 0;                   // +0x19c

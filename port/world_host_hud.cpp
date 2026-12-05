@@ -3,8 +3,10 @@
 #include "retail_controls.h"
 #include "retail_player.h"
 #include "retail_player_object.h"
+#include "retail_weapon.h"
 
 #include <stdexcept>
+#include <string>
 
 // ---------------------------------------------------------------- the session Player read
 std::optional<std::int32_t> RetailWorldHudSessionPlayer::vehicleMetatype()
@@ -16,6 +18,23 @@ std::optional<std::int32_t> RetailWorldHudSessionPlayer::vehicleMetatype()
     const auto &vehicle = player->carState().vehicle;
     if (!vehicle) return std::nullopt;
     return host().metatype(*vehicle); // LevelObject::GetMetatype 0x316a51
+}
+
+std::int32_t RetailWorldHudPlayer::weaponType()
+{
+    throw std::logic_error("CHudManager::sniping 0x323ad4: PlayerTest::GetPlayer() vt+0x20 getWeapon and "
+                           "Weapon::getWeaponType 0x330355 have no Player read in this RetailWorldHudPlayer.");
+}
+
+std::int32_t RetailWorldHudSessionPlayer::weaponType()
+{
+    if (!player)
+        throw RetailPlayerNullDereference("CHudManager::sniping 0x323ad4: PlayerTest::GetPlayer() is NULL (getWeapon vt+0x20).");
+    const RetailWeapon *weapon = player->getWeapon(); // PlayerTest::getWeapon 0x301745
+    if (!weapon)
+        throw RetailPlayerNullDereference("CHudManager::sniping 0x323ade: Weapon::getWeaponType 0x330355 of a NULL "
+                                          "PlayerTest::getWeapon() (WeaponManager::getCurrentWeapon).");
+    return weapon->weaponType(); // Weapon +0x34
 }
 
 // ---------------------------------------------------------------- the control objects
@@ -34,6 +53,17 @@ void RetailWorldHudControlBinding::enableAccelerometer()
 void RetailWorldHudControlBinding::disableAccelerometer()
 {
     handler.disableAccelerometer();
+}
+
+RetailHudElement *RetailWorldHudControlBinding::controlElement(std::uint16_t slot)
+{
+    switch (slot) {
+    case hudAnalogStick: return &stick;
+    case hudWheel: return &wheel;
+    case hudSlide80: return &slide80;
+    case hudSlide84: return &slide84;
+    default: return nullptr;
+    }
 }
 
 // ---------------------------------------------------------------- CHudManager
@@ -95,6 +125,72 @@ void RetailWorldHud::driving()
     retail.driving(metatype);
     controls.analogStickMode(RetailAnalogStick::horizontalMode);
     drivingShown();
+}
+
+// ---------------------------------------------------------------- OG-277
+void RetailWorldHud::sniping()
+{
+    // CDrivingHud::hide (activeHud vt+4 when the driving HUD is active) makes the accelerometer call.
+    drivingHidden();
+    retail.sniping([this]() { return player.weaponType(); });
+}
+
+void RetailWorldHud::blink(std::int32_t element)
+{
+    if (static_cast<std::uint32_t>(element) > 6)
+        return; // `cmp r1, #6; bhi`
+    struct Target {
+        std::uint16_t slot;
+        bool force;
+    };
+    static const std::vector<Target> targets[7] = {
+        {{hudAnalogStick, false}},
+        {{hudSlide84, false}, {hudWheel, false}},
+        {{hudSlide80, false}, {hudButton52, false}, {hudButton60, false}, {hudButton56, false}, {hudButton64, false}},
+        {{hudAttack, false}},
+        {{hudEnterCar, true}},
+        {{hudEnterShop, true}},
+        {{hudWeaponSelector, false}, {hudWeaponSelectorExtra, false}},
+    };
+    // Resolve every component first: a control object this binding lacks throws before any blink.
+    std::vector<std::pair<RetailHudElement *, bool>> elements;
+    for (const auto &target : targets[element]) {
+        RetailHudElement *component = retail.component(target.slot);
+        if (!component) component = controls.controlElement(target.slot);
+        if (!component)
+            throw std::logic_error("CHudManager::blink(" + std::to_string(element) +
+                                   ") 0x323705: HudElement::blink 0x328819 of CHudManager +" +
+                                   std::to_string(target.slot) + " (" + retailHudComponent(target.slot).className +
+                                   "): the HUD control binding holds no such object.");
+        elements.emplace_back(component, target.force);
+    }
+    for (const auto &[component, force] : elements)
+        component->blink(true, force);
+}
+
+void RetailWorldHud::reshowDriving()
+{
+    // drivingHud vt+8 isVisible; vt+4 CDrivingHud::hide 0x323301; vt+0 CDrivingHud::show 0x3230ad (its flag-4
+    // Player read and its flag-23 accelerometer store).
+    if (!retail.drivingHudVisible()) return;
+    drivingHidden();
+    retail.hideDrivingHud();
+    std::optional<std::int32_t> metatype;
+    if (retail.drivingFlags() & 16u) metatype = player.vehicleMetatype();
+    retail.showDrivingHud(metatype);
+    drivingShown();
+}
+
+void RetailWorldHud::setThrottleMode(std::int32_t mode)
+{
+    retail.storeThrottleMode(mode);
+    reshowDriving();
+}
+
+void RetailWorldHud::setSteeringMode(std::int32_t mode)
+{
+    if (const auto throttle = retail.storeSteeringMode(mode)) setThrottleMode(*throttle); // GOT 0x4b4344
+    reshowDriving();
 }
 
 RetailWeaponManager &RetailWorldHud::manager() const

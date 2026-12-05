@@ -1,0 +1,218 @@
+#pragma once
+
+// OG-285a: the MenuFX state stack (menufx.cpp MenuFX, MenuFX::State, MenuState.cpp) and the
+// MenuManager widgets (MenuWidget.cpp, MenuManager +0x1a4 / +0x1a8) of libsanangeles.so, over the
+// port's RenderFX (RetailRenderFX, retail_menu.h) and its GameSWF endpoints (RetailRenderFXHost).
+//
+//   MenuFX (MyMenuFX, 0xf0 bytes): RegisterState 0x3edfb9, GetState 0x3ecd89, GetCurrentState
+//     0x3ecaa9, SetMenu 0x3ed3e1 (SwitchMenu 0x3ed4f1 / PushMenu 0x3ed501), PopMenu 0x3ef375, PopAll
+//     0x3ed60d, SetFocusDefault 0x3ef4b9, Update 0x3f0139, GetStateHandler 0x3f01d1, OnEvent 0x3f02a9,
+//     CanHandleEvent 0x3f0275.
+//   MenuFX::State / MenuState: State 0x2e77d1 (name +0x8, character +0x48, saved focus +0x4c, anim
+//     state +0x50), MenuState 0x2e7d99 (widget indices +0x54, depth +0x64), Show 0x2e9519, Hide
+//     0x2e8655, GotFocus 0x2e86fd, OnEvent 0x2e8551, UpdateLocalization 0x2e7cfd, GetDepth 0x2e7351,
+//     RenderFX::Event::GetCharacterPath 0x2e76e9.
+//   MenuWidget 0x2ec3d1 (character +0x4, RenderFX +0x8, listener +0xc, visible +0x10, enabled +0x11):
+//     Show 0x2ece21, Hide 0x2ecd5d, Enable 0x2ed0ad, Disable 0x2eef95, IsVisible 0x2ebe35.
+//   MenuManager::setup 0x2e574d (the 32 widgets and the 23 registered states), preloadGlyphs 0x2e5e4d,
+//   Menus::OptionGameSettings::Refresh 0x2e7989, Widgets::Arrows::SetPageCount 0x2ebe9d,
+//   Widgets::Tutorial::IsCursorPressed 0x2ebe71.
+//
+// The retail state and widget subclasses override most virtual slots (the GotFocus / LostFocus /
+// Notify / Update of each state, the OnEvent / UpdateLocalization of each widget). Those overrides
+// are not ported: calling one throws RetailMenuError naming the original symbol and address. A slot a
+// class does not override runs the ported base (Menus::Splash overrides nothing, so it runs end to end).
+
+#include "retail_menu.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+class RetailMenuFX;
+class RetailMenuState;
+
+// The GameSWF and application endpoints the MenuFX layer reaches beyond RetailRenderFXHost.
+class RetailMenuFXHost {
+public:
+    virtual ~RetailMenuFXHost() = default;
+    virtual RetailFxRef find(const char* path) = 0;                 // RenderFX::Find(char const*) 0x3edf1d
+    virtual RetailFxRef parent(RetailFxRef character) = 0;          // character +0x84 (weak, proxy +0x80)
+    virtual bool visible(RetailFxRef character) = 0;                // character vt+0x148
+    virtual void setVisible(RetailFxRef character, bool visible) = 0; // character vt+0x144
+    virtual bool isEditText(RetailFxRef character) = 0;             // as_object vt+0x8 is(0x1e)
+    // ResStream / fopen of a retail resource; nullopt when the file is missing.
+    virtual std::optional<std::vector<uint8_t>> resource(const char* name) = 0;
+    virtual bool gameLoaded() = 0;                                  // GSLoading::isGameLoaded 0x2e2b19
+    virtual const char* languageName() = 0;                         // StringManager::LANGUAGES[pack]
+};
+
+// MenuWidget and the Widgets:: subclasses MenuManager::setup constructs.
+class RetailMenuWidget {
+public:
+    struct Override { int32_t slot; const char* symbol; uint32_t address; };
+    struct Kind {
+        const char* className;
+        const char* character;          // the MenuWidget(const char*) name
+        uint32_t size;                  // operator new size in setup
+        std::vector<Override> overrides; // slots not ported
+    };
+
+    RetailMenuWidget(RetailMenuFX& menu, const Kind& kind);
+
+    // vtable slots (0 AutoHide, 4 Show, 8 Hide, 0xc Enable, 0x10 Disable, 0x14 OnEvent,
+    // 0x18 UpdateLocalization)
+    bool autoHide();
+    void show();
+    void hide(bool animate);
+    void enable();
+    void disable();
+    void onEvent(RetailFxEvent& event);
+    void updateLocalization();
+    bool isVisible() const { return visible; }      // 0x2ebe35
+    bool isEnabled() const { return enabled; }      // 0x2ebe3d
+    void setListener(RetailMenuState* state);       // MenuWidget::SetListener 0x2ebe49
+
+    // Fields beyond the base, by original offset (the class's operator new size bounds them).
+    int32_t word(uint32_t offset) const;
+    void setWord(uint32_t offset, int32_t value);
+    uint8_t byte(uint32_t offset) const;
+    void setByte(uint32_t offset, uint8_t value);
+
+    const Kind& kind;
+    RetailFxRef character = nullptr;    // +0x4
+    RetailMenuState* listener = nullptr;// +0xc
+    bool visible = false;               // +0x10
+    bool enabled = true;                // +0x11
+    std::vector<std::pair<uint32_t, RetailFxRef>> references; // character pointers stored in fields
+
+private:
+    [[noreturn]] void unported(int32_t slot) const;
+    const Override* overridden(int32_t slot) const;
+    void baseShow();
+    void baseHide(bool animate);
+    RetailMenuFX& menu;
+    std::vector<uint8_t> fields;
+};
+
+// MenuFX::State + MenuState and the Menus:: subclasses MenuManager::setup registers.
+class RetailMenuState {
+public:
+    struct Override { int32_t slot; const char* symbol; uint32_t address; };
+    struct Kind {
+        const char* className;
+        const char* name;               // the state name (+0x8)
+        uint32_t size;
+        std::vector<int32_t> widgets;   // +0x54 after the constructor chain
+        std::vector<Override> overrides;
+        bool modal = false;             // Menus::Confirm::IsModal 0x2e7349 (returns 1)
+    };
+
+    RetailMenuState(RetailMenuFX& menu, const Kind& kind);
+    virtual ~RetailMenuState() = default;
+
+    // vtable slots: virtual as in the original, which MenuFX and the widgets call through the state's
+    // vtable (the oracle test records them with a subclass).
+    virtual void create();                      // 0x8
+    virtual void show();                        // 0xc
+    virtual void hide();                        // 0x10
+    virtual void gotFocus();                    // 0x14
+    virtual void lostFocus();                   // 0x18
+    virtual void update();                      // 0x1c
+    virtual void update(int32_t milliseconds);  // 0x20
+    virtual void onEvent(RetailFxEvent& event); // 0x24
+    virtual void onFSCommand(const char* command, const char* arguments); // 0x28
+    virtual bool canHandleEvent(RetailFxEvent& event); // 0x2c
+    virtual void updateLocalization();          // 0x30
+    virtual int32_t notify(const RetailMenuWidget* widget, int32_t message); // 0x34
+    virtual bool isModal();                     // 0x38
+    int32_t getDepth() const { return depth; } // MenuState::GetDepth 0x2e7351
+
+    int32_t word(uint32_t offset) const;
+    uint8_t byte(uint32_t offset) const;
+    void setWord(uint32_t offset, int32_t value);
+    void setByte(uint32_t offset, uint8_t value);
+
+    const Kind& kind;
+    std::string name;                   // +0x8
+    RetailFxRef character = nullptr;    // +0x48
+    RetailFxRef savedFocus = nullptr;   // +0x4c
+    int32_t animState = 0;              // +0x50: 1 shown, 2 hiding, 3 focus back, 4 focus out
+    std::vector<int32_t> widgets;       // +0x54 / +0x58
+    int32_t depth = 0;                  // +0x64
+
+    // Menus::InfoHelp::InfoHelp 0x2e8031: the static 0x4b7cec, the sum of (last - first) of the six
+    // help entries at 0x41a654 (computed once).
+    static int32_t infoHelpPages;
+
+private:
+    [[noreturn]] void unported(int32_t slot) const;
+    const Override* overridden(int32_t slot) const;
+    RetailMenuWidget* widget(int32_t index, const char* site) const;
+    RetailMenuFX& menu;
+    std::vector<uint8_t> fields;
+};
+
+class RetailMenuFX {
+public:
+    RetailMenuFX(RetailRenderFX& renderFX, RetailRenderFXHost& fx, RetailMenuFXHost& host, RetailMenuManager& manager);
+    ~RetailMenuFX();
+
+    // MenuManager::setup 0x2e574d after RenderFX::Load / SetInputBehavior: the 32 widgets
+    // (+0x1a4 resized to 32) and the 23 RegisterState(state, "dummy") calls.
+    void setup();
+
+    void registerState(std::unique_ptr<RetailMenuState> state, const char* character); // 0x3edfb9
+    RetailMenuState* getState(const char* name) const;   // 0x3ecd89
+    RetailMenuState* getCurrentState() const;            // 0x3ecaa9
+    bool isStateInStack(const RetailMenuState* state) const; // 0x3ecac5
+    void setMenu(const char* name, bool push);           // 0x3ed3e1
+    void switchMenu(const char* name) { setMenu(name, false); } // 0x3ed4f1
+    void pushMenu(const char* name) { setMenu(name, true); }    // 0x3ed501
+    void popMenu();                                      // 0x3ef375
+    void popAll();                                       // 0x3ed60d
+    void setFocusDefault();                              // 0x3ef4b9
+    void update(int32_t milliseconds, bool paused);      // 0x3f0139
+    RetailMenuState* getStateHandler(RetailFxRef character); // 0x3f01d1
+    void onEvent(RetailFxEvent& event);                  // 0x3f02a9
+    bool canHandleEvent(RetailFxEvent& event);           // 0x3f0275
+    int32_t depth() const { return static_cast<int32_t>(stack.size()); } // +0xe4
+
+    // RenderFX helpers the MenuFX layer calls.
+    void gotoFrame(RetailFxRef character, int32_t frame, bool play); // RenderFX::GotoFrame 0x3ec2dd
+    void setVisible(const char* path, bool visible);                 // RenderFX::SetVisible 0x3ee2ad
+    std::string characterPath(RetailFxRef character);                // Event::GetCharacterPath 0x2e76e9
+
+    // MenuManager +0x1a4 / +0x1a8.
+    int32_t widgetCount() const { return static_cast<int32_t>(widgets.size()); }
+    RetailMenuWidget* widget(int32_t index) const;
+
+    RetailRenderFX& renderFX;
+    RetailRenderFXHost& fx;
+    RetailMenuFXHost& host;
+    RetailMenuManager& manager;
+    std::vector<std::unique_ptr<RetailMenuWidget>> widgets; // MenuManager +0x1a4
+    std::vector<std::unique_ptr<RetailMenuState>> states;   // +0xd0 / +0xd4
+    std::vector<RetailMenuState*> stack;                    // +0xe0 / +0xe4
+};
+
+// MenuManager::getState(name) 0x2e4229 -> MenuState::GetDepth 0x2e7351. An unregistered name is a
+// NULL state, which the original dereferences: it throws.
+int32_t retailMenuStateDepth(const RetailMenuFX& menu, const char* name);
+// Menus::OptionGameSettings::Refresh 0x2e7989.
+void retailMenuRefreshOptionSettings(RetailMenuFX& menu);
+// Widgets::Arrows::SetPageCount 0x2ebe9d.
+void retailMenuArrowsSetPageCount(RetailMenuFX& menu, RetailMenuWidget& arrows, int32_t count, int32_t page, bool force);
+// Widgets::Tutorial::IsCursorPressed 0x2ebe71: the byte +0x20 of the widget.
+bool retailMenuTutorialCursorPressed(const RetailMenuWidget& tutorial);
+// MenuManager::preloadGlyphs 0x2e5e4d.
+void retailMenuPreloadGlyphs(RetailMenuFX& menu, bool all);
+
+// MenuManager::setup's tables, in slot / registration order.
+const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds();
+// The order MenuManager::setup constructs the widget slots in (0x2e5904..0x2e5b10: slot 0x1d, the
+// widgetRetroEffect MenuWidget, is built right after slot 0x19).
+const std::vector<int32_t>& retailMenuWidgetSetupOrder();
+const std::vector<RetailMenuState::Kind>& retailMenuStateKinds();

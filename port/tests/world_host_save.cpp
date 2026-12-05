@@ -14,11 +14,16 @@
 //     Gangstar2.sav of the retail data (read only) is replayed too.
 //   * SaveGame::SampleAndSave over RetailWorldSave writes Gangstar2.sav into a fresh temporary save
 //     directory, and the written blocks are the source reads (s_achievementCount: the catalogue count).
-//   * The explicit-throw boundaries (the nine Preferences callees with no native owner) throw
+//   * The explicit-throw boundaries (the five Preferences callees with no native owner) throw
 //     RetailSaveHostUnowned. No test reads or writes a user save directory.
+//   * OG-277: the CHudManager +0x18 / +0x1c rows route through the K11 RetailWorldHud; an unbound owner
+//     throws naming Application +0x4c, and with --assets a real RetailHud (huds.bsprite) takes the
+//     LoadAndApply block 0 store and is read back by SampleAndSave (the flag edits themselves are checked
+//     against original execution in world_host_hud, og277_oracle.py modes).
 #include "world_host_save.h"
 
 #include "filesystem.h"
+#include "IFileStream.h"
 #include "retail_achievements.h"
 #include "retail_actor_animation_host.h"
 #include "retail_actor_graph.h"
@@ -36,6 +41,7 @@
 #include "retail_weapon_manager.h"
 #include "world_host_achievements.h"
 #include "world_host_script_manager.h"
+#include "world_host_hud.h"
 #include "world_session_strict_hosts.h"
 
 #include <process.h>
@@ -73,11 +79,34 @@ template <class F> bool rejected(F f) {
     }
     return false;
 }
+// OG-277: the CHudManager rows without a bound K11 RetailWorldHud.
+template <class F> bool unboundHud(F f) {
+    try {
+        f();
+    } catch (const RetailSaveHostUnowned &) {
+        return false;
+    } catch (const std::logic_error &error) {
+        return std::string(error.what()).find("Application +0x4c CHudManager") != std::string::npos;
+    }
+    return false;
+}
 template <class F> bool unowned(F f) {
     try {
         f();
     } catch (const RetailSaveHostUnowned &) {
         return true;
+    } catch (const std::exception &) {
+        return false;
+    }
+    return false;
+}
+// OG-285a: preloadGlyphs is the menu host's (RetailMenuHost::preloadGlyphs). StrictMenuHost has no
+// MenuFX layer, so its default throws RetailMenuError naming MenuManager::preloadGlyphs 0x2e5e4d.
+template <class F> bool menuGlyphsThrow(F f) {
+    try {
+        f();
+    } catch (const RetailMenuError &error) {
+        return std::string(error.what()).find("MenuManager::preloadGlyphs 0x2e5e4d") != std::string::npos;
     } catch (const std::exception &) {
         return false;
     }
@@ -978,12 +1007,12 @@ void preferences(const std::filesystem::path *assets) {
     p.switchPack(0);
     require(p.languagePack() == rig.strings.currentPack() && !rig.strings.isPackLoaded(0) && p.languagePack() == -1,
             "loadPack / switchPack without the pack files");
-    // The callees with no native owner.
-    require(unowned([&] { p.steeringMode(); }) && unowned([&] { p.throttleMode(); }) && unowned([&] { p.orientation(); }),
-            "Preferences::SampleAndSave reads without an owner");
-    require(unowned([&] { p.setSteeringMode(0x800000); }) && unowned([&] { p.setThrottleMode(0x30004); }) &&
-                unowned([&] { p.preloadGlyphs(true); }) && unowned([&] { p.setOrientation(1); }),
-            "Preferences::LoadAndApply calls without an owner");
+    // The CHudManager rows (OG-277) with no bound RetailWorldHud, and the callees with no native owner.
+    require(unboundHud([&] { p.steeringMode(); }) && unboundHud([&] { p.throttleMode(); }) &&
+                unboundHud([&] { p.setSteeringMode(0x800000); }) && unboundHud([&] { p.setThrottleMode(0x30004); }),
+            "the CHudManager rows without a bound RetailWorldHud");
+    require(unowned([&] { p.orientation(); }), "Preferences::SampleAndSave reads without an owner");
+    require(unowned([&] { p.setOrientation(1); }), "Preferences::LoadAndApply calls without an owner");
     // OG-254: ScriptManager +0x4e is the K29 owner's byte: SampleAndSave's ldrb 0x343996, LoadAndApply block 3's
     // strb 1 (0x343c16) / strb 0 (0x343c5c).
     require(p.scriptFlag4e() == 1, "ScriptManager +0x4e: the ScriptManager ctor's 1");
@@ -1002,7 +1031,8 @@ void preferences(const std::filesystem::path *assets) {
         require(message.find("ScriptManager::getInstance 0x33d360") != std::string::npos,
                 "an unbound ScriptManager +0x4e owner throws: " + message);
     }
-    require(unowned([&] { retailPreferencesSampleAndSave(p); }), "Preferences::SampleAndSave stops at block 0");
+    require(menuGlyphsThrow([&] { p.preloadGlyphs(true); }), "preloadGlyphs reaches the menu host (RetailMenuHost)");
+    require(unboundHud([&] { retailPreferencesSampleAndSave(p); }), "Preferences::SampleAndSave stops at block 0");
     // Preferences::LoadAndApply over the owned blocks (2, 4, 5): the version, then the pack and volumes.
     SaveBytes file;
     writeRetailBlock(file, -1, std::int32_t{0x30500});
@@ -1020,10 +1050,50 @@ void preferences(const std::filesystem::path *assets) {
     require(retailPreferencesLoadAndApply(file, p) && !rig.tutorials.byte, "LoadAndApply block 3 stores 0 (0x343c5c)");
     file.clear();
     writeRetailBlock(file, 0, std::int32_t{2});
-    require(unowned([&] { retailPreferencesLoadAndApply(file, p); }), "LoadAndApply block 0 (setSteeringMode)");
+    require(unboundHud([&] { retailPreferencesLoadAndApply(file, p); }), "LoadAndApply block 0 (setSteeringMode)");
 
     if (!assets)
         return;
+    // OG-277: the K11 RetailWorldHud over a real RetailHud. LoadAndApply block 0 stores the steering word
+    // through CHudManager::setSteeringMode 0x2ebd29; SampleAndSave then reads +0x18 / +0x1c (blocks 0 / 1)
+    // and the language pack, and stops at the unowned block 3 read.
+    {
+        ResourceFileSystem files(*assets);
+        const std::unique_ptr<IFileStream> stream(files.openResource("huds.bsprite"));
+        require(stream != nullptr, "huds.bsprite");
+        const RetailSprite sprite = readRetailSprite(*stream);
+        RetailHud retail(sprite);
+        bool cutscene = false;
+        struct NoVehicle final : RetailWorldHudPlayer {
+            std::optional<std::int32_t> vehicleMetatype() override { return std::nullopt; }
+        } player;
+        struct NoControls final : RetailWorldHudControls {
+            void analogStickMode(std::int32_t) override {}
+            void enableAccelerometer() override {}
+            void disableAccelerometer() override {}
+        } controls;
+        RetailWorldHud world(retail, cutscene, player, controls);
+        PreferencesRig bound("preferences_hud", nullptr);
+        RetailWorldPreferences hudPreferences{
+            RetailWorldPreferencesOwners{bound.strings, bound.audio, bound.menu,
+                                         [&]() -> RetailScriptManagerTutorials & { return bound.tutorials; },
+                                         [&]() -> RetailWorldHud & { return world; }}};
+        require(hudPreferences.steeringMode() == retail.steeringMode() &&
+                    hudPreferences.throttleMode() == retail.throttleMode(),
+                "the bound rows read CHudManager +0x18 / +0x1c");
+        SaveBytes steering;
+        writeRetailBlock(steering, -1, std::int32_t{0x30500});
+        writeRetailBlock(steering, 0, std::int32_t{0x800000});
+        require(retailPreferencesLoadAndApply(steering, hudPreferences) && retail.steeringMode() == 0x800000 &&
+                    hudPreferences.steeringMode() == 0x800000,
+                "LoadAndApply block 0 stores CHudManager +0x18");
+        hudPreferences.setThrottleMode(0x30004);
+        require(retail.throttleMode() == 0x30004 && hudPreferences.throttleMode() == 0x30004,
+                "setThrottleMode stores CHudManager +0x1c");
+        require(unowned([&] { retailPreferencesSampleAndSave(hudPreferences); }),
+                "SampleAndSave reads blocks 0..5 (CHudManager, version, ScriptManager +0x4e, volumes) and stops at "
+                "block 6 (orientation)");
+    }
     // The retail text packs: StringManager::loadPack then switchPack select pack 0 and 1.
     PreferencesRig real("preferences_assets", assets);
     auto &q = real.preferences;
@@ -1037,9 +1107,9 @@ void preferences(const std::filesystem::path *assets) {
     SaveBytes pack;
     writeRetailBlock(pack, -1, std::int32_t{0x30500});
     writeRetailBlock(pack, 2, std::int32_t{1});
-    require(unowned([&] { retailPreferencesLoadAndApply(pack, q); }) && q.languagePack() == 1 &&
+    require(menuGlyphsThrow([&] { retailPreferencesLoadAndApply(pack, q); }) && q.languagePack() == 1 &&
                 !real.menu.asianFont,
-            "block 2: loadPack, switchPack, enableAsianFont(false), then preloadGlyphs throws");
+            "block 2: loadPack, switchPack, enableAsianFont(false), then the menu host's preloadGlyphs throws");
 }
 
 SaveBytes readFile(const std::filesystem::path &path) {

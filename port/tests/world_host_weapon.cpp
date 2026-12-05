@@ -764,7 +764,9 @@ void contracts(World &w) {
     int unknown = 0;
     require(rejection([&] { h.setVisible(&unknown, true); }).find("no live scene") != std::string::npos,
             "an identity no owner knows");
-    require(rejection([&] { h.setPhotoTaken(); }).find("Background") != std::string::npos, "Weapon::photo's blocker");
+    // OG-277: Weapon::photo stores through the K11 RetailWorldHud (world_host_hud og277photo); none here.
+    require(rejection([&] { h.setPhotoTaken(); }).find("K11 CHudManager (test: none)") != std::string::npos,
+            "Weapon::photo resolves the K11 CHudManager");
     require(rejection([&] { h.playBulletTrace({}, {}, false, {}); }).find("0x2dacd9") != std::string::npos,
             "PlayBulletTrace before step 12");
     require(rejection([&] { h.launchRocket(nullptr, {}); }).find("NULL") != std::string::npos, "launch of NULL");

@@ -230,10 +230,14 @@ public:
   const RetailSceneQuaternion &rotation() const { return localRotation; }
   const std::array<float, 3> &scale() const { return localScale; }
   const RetailSceneMatrix &absolute() const { return cachedAbsolute; }
-  // Original constructor runs update with dirty0x38, clearing this hint.
-  // All supported writes preserve false; no raw matrix/hint setter exists.
-  // This is a constructor/update invariant, never numeric matrix equality.
-  bool absoluteIdentityHint() const { return false; }
+  // The absolute matrix's definitelyIdentity byte (+0x24 + 0x40). The original constructor runs
+  // update with dirty0x38, clearing it; only CMatrix4::mult34 0x272c0d's identity fast paths and the
+  // parentless memcpy of updateAbsolutePosition 0x273141 carry a set relative byte (OG-282:
+  // setRelativeTransformation of a flagged identity) into it. Never numeric matrix equality.
+  bool absoluteIdentityHint() const { return absoluteIdentity; }
+  // The relative matrix's definitelyIdentity byte (+0x68 + 0x40): set only by a flagged
+  // setRelativeTransformation, cleared by every getRelativeTransformation 0x2738b1 recomposition.
+  bool relativeIdentityHint() const { return relativeIdentity; }
   // CarFactory skin nodes (0x307b01) return the skin's immediate source mesh
   // box (ordinary raw box, or the morph's entries[0] box), never the lazy
   // palette box, and leave the skin dirty flag untouched.
@@ -256,7 +260,9 @@ public:
   // ISceneNode::setRelativeTransformation 0x274185 (vt+0x44): setPosition(m translation), setRotation(
   // quaternion(m), 0x1c8db1), setScale(m.getScale(), 0x2583d5), then the +0x68 relative matrix = m
   // (memcpy 0x41) and flags &= ~0x38: the cached relative is m itself, not recomposed from TRS.
-  void setRelativeTransformation(const RetailSceneMatrix &);
+  // `definitelyIdentity` is m's byte +0x40, copied with it (OG-282: LevelObject::showHighlight's
+  // identity stack matrix sets it).
+  void setRelativeTransformation(const RetailSceneMatrix &, bool definitelyIdentity = false);
   void updateAbsolutePosition(bool recursive);
   void setOption(std::uint32_t mask, bool);
   bool option(std::uint32_t mask) const { return (options & mask) != 0; }
@@ -361,6 +367,7 @@ private:
   RetailSceneQuaternion localRotation{0, 0, 0, 1};
   RetailSceneMatrix cachedRelative = retailSceneIdentity,
                     cachedAbsolute = retailSceneIdentity;
+  bool relativeIdentity = false, absoluteIdentity = false;
   RetailSkinBoundingBox emptyNodeBox{{{-1, -1, -1}, {1, 1, 1}}}, transformedBox{};
   bool effectiveVisible = true, localVisible = true, inheritedVisible = true;
   bool dispatching = false, detaching = false;

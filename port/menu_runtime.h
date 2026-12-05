@@ -19,9 +19,10 @@ class TouchScreenBase;
 
 // The GameSWF menu runtime over newmenu.swf (MENUS.md). Input goes through the original RenderFX
 // (retail_menu.h: UpdateCursor, UpdateInput, Update) over the patched fork (gameswf_ext.h); the
-// MenuManager texts (setText) and the edit_text layout are the original's. The page logic that
-// reacts to RenderFX click events stands in for the MenuFX states and widget handlers, which are
-// not ported.
+// MenuManager texts (setText) and the edit_text layout are the original's. MenuManager::setup's
+// widgets and registered MenuFX states are the original's (menu_runtime_fx.h); on the main-menu pages
+// the page logic that reacts to RenderFX click events stands in for the Menus::MainMenu / Options
+// states and the widget handlers, whose overrides are not ported.
 class MenuRuntime {
 public:
     MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, std::string>& exports,
@@ -65,6 +66,14 @@ public:
     // endpoints (Application::GetInstance()->touchScreen +0x2c, the original TouchScreenBase) and
     // timeStamp (the StateMachine argument, StateMachine::getTimeStamp 0x2d6195) throw.
     void bindManagerOwners(TouchScreenBase& touchScreen, const StateMachine& machine);
+    // GSLoading::s_bGameLoaded 0x4b6eec (GSLoading::isGameLoaded 0x2e2b19), which
+    // Menus::OptionGameSettings::Refresh 0x2e7989 reads; unbound, that read throws. The word outlives
+    // the runtime.
+    void bindGameLoaded(const bool& gameLoaded);
+    void bindGameLoaded(const bool&& gameLoaded) = delete;
+    // MenuManager's host (above) also owns the MenuFX state stack and the MenuManager widgets
+    // (OG-285a, menu_runtime_fx.h): in game the stack endpoints are MenuFX's; on a main-menu page the
+    // pages stand in for the retail main-menu states and those endpoints throw.
     RetailMenuHost& menuHost();
     // The MenuManager over menuHost() (its +0xbc RenderFX), the one setText / setDialogArrow drive.
     RetailMenuManager& menuManager();

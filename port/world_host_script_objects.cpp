@@ -130,11 +130,7 @@ bool RetailWorldScriptObjects::isDead(RetailScriptObject value) {
 }
 
 void RetailWorldScriptObjects::showHighlight(RetailScriptObject value, std::int32_t id) {
-    auto &level = RetailWorldScriptGame::levelObject(value, "LevelObject::showHighlight 0x316d09");
-    if (id >= 0)
-        throw std::logic_error("LevelObject::showHighlight 0x316d09 (icon >= 0): the highlight icon pool grab and "
-                               "its icon timeline are not ported.");
-    level.showHighlight(id);
+    RetailWorldScriptGame::levelObject(value, "LevelObject::showHighlight 0x316d09").showHighlight(id);
 }
 
 bool RetailWorldScriptObjects::isPhotographed(RetailScriptObject value) {

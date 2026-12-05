@@ -2,9 +2,24 @@
 
 #include "retail_actor_graph.h"
 #include "retail_actor_material.h"
+#include "retail_collada_animator.h"
 #include "retail_scene.h"
+#include "retail_timeline.h"
+#include "retail_world_resources.h"
 
 #include <stdexcept>
+
+namespace {
+// GS3DStuff::SetMaterialFlag 0x2dc0ed (root, 2 / 4 / 16, true), each recursive over the subtree:
+// LevelObject::Load 0x3170d2 / 0x3170dc / 0x3170ea, grabSceneNode 0x316c8e / 0x316c98 / 0x316ca2 and
+// showHighlight 0x316d54 / 0x316d5e / 0x316d68 (OG-263 FOG.md "LevelObject material flags"; the
+// preview's per-state mirror is cityLevelObjectMaterialFlags).
+void setLevelObjectMaterialFlags(RetailActorSceneNode &root) {
+    setRetailActorMaterialFlag(root, 2, true);
+    setRetailActorMaterialFlag(root, 4, true);
+    setRetailActorMaterialFlag(root, 16, true);
+}
+} // namespace
 
 RetailLevelObjectTables::RetailLevelObjectTables() {
     category[0] = -1; // Retail .data image: only entry 0 is initialized.
@@ -62,16 +77,58 @@ RetailActorScene *RetailLevelObject::grabSceneNode(std::int32_t id, void ***para
     auto &root = scene->root();
     root.setPosition({0, 0, 0});
     root.updateAbsolutePosition(false);
-    setRetailActorMaterialFlag(root, 2, true);
-    setRetailActorMaterialFlag(root, 4, true);
-    setRetailActorMaterialFlag(root, 16, true);
+    setLevelObjectMaterialFlags(root);
     root.setVisible(true);
     return scene;
 }
 
+const RetailLevelObjectHighlights &RetailLevelObjectHighlightHost::highlightTables() {
+    throw std::logic_error("LevelObject::s_highlights / s_highlightsIcons (LevelObject::loadHighlights 0x316a85): "
+                           "this highlight host owns no highlight tables.");
+}
+
 void RetailLevelObject::showHighlight(std::int32_t requested) {
-    if (requested >= 0)
-        throw std::logic_error("LevelObject::showHighlight(icon >= 0) is not ported.");
+    if (requested >= 0) {
+        // 0x316d16..0x316d2a: both table reads precede every test. The tables are .bss NULL until
+        // loadHighlights; an index past them reads beyond the new[] block. Both throw (checked).
+        const auto &tables = owners.highlights.highlightTables();
+        if (!tables.loaded)
+            throw std::runtime_error("LevelObject::showHighlight 0x316d1e: s_highlights / s_highlightsIcons are NULL "
+                                     "(LevelObject::loadHighlights 0x316a85 has not run).");
+        const auto index = static_cast<std::size_t>(requested);
+        if (index >= tables.icons.size() || index >= tables.pools.size())
+            throw std::out_of_range("LevelObject::showHighlight 0x316d20: the highlight index is past "
+                                    "s_highlightsIcons / s_highlights.");
+        icon = tables.icons[index]; // +44
+        const std::int32_t pool = tables.pools[index];
+        if (highlight || !scene)
+            return; // 0x316d2c / 0x316d38
+        // 0x316d3a SceneNodeManager::getInstance, 0x316d46 grab(pool, NULL, 0, NULL); 0x316d4c the
+        // pool's low byte to +48, 0x316d4e the result to +20.
+        auto *grabbed = owners.pools.grab(pool, nullptr, 0, nullptr);
+        highlightPoolId = static_cast<std::uint8_t>(pool);
+        highlight = grabbed;
+        if (!grabbed)
+            throw std::runtime_error("LevelObject::showHighlight 0x316d54: GS3DStuff::SetMaterialFlag 0x2dc0ed of the "
+                                     "NULL SceneNodeManager::grab result (the original dereferences NULL).");
+        auto &root = grabbed->root();
+        setLevelObjectMaterialFlags(root); // 0x316d54 / 0x316d5e / 0x316d68
+        // 0x316d78 sceneNode vt+0x6c addChild(highlight): the grab is the pool node's reference.
+        owners.graph.addChild(scene->root(), RetailActorGraph::reference(owners.pools.sceneReference(pool, *grabbed)));
+        root.setVisible(true); // 0x316d82 vt+0x50
+        // 0x316d86 getAnimators 0x272915, list head word 0 -> entry +8: the first animator; vt+0x44
+        // getTimelineCtrl, then vt+0x40 setLoop(true). Neither the list nor the controller is tested.
+        auto *timeline = retailFirstAnimatorTimeline(root);
+        if (!timeline)
+            throw std::runtime_error("LevelObject::showHighlight 0x316d9a: ITimelineController::setLoop of a NULL "
+                                     "getTimelineCtrl (the original dereferences NULL).");
+        timeline->setLoop(true);
+        // 0x316d9c..0x316dbe: a stack matrix4 (memset, then [0]/[5]/[10]/[15] = 1.0f and the
+        // identity byte +0x40 = 1) passed to vt+0x44 setRelativeTransformation 0x274185, byte included.
+        root.setRelativeTransformation({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, true);
+        root.updateAbsolutePosition(false); // 0x316dca vt+0xd0
+        return;
+    }
     if (!highlight)
         return;
     highlight->root().setVisible(false);
@@ -267,9 +324,7 @@ void RetailLevelObject::load(CityGameObjectBasic data, RetailLevelObjectFactory 
     // Step 5, applied to the prior scene too when sceneName is empty.
     if (scene) {
         auto &root = scene->root();
-        setRetailActorMaterialFlag(root, 2, true);
-        setRetailActorMaterialFlag(root, 4, true);
-        setRetailActorMaterialFlag(root, 16, true);
+        setLevelObjectMaterialFlags(root);
         setRetailActorColor(root, 0xff000000u, 3);
         setRetailActorColor(root, 0xffffffffu, 0);
         setRetailActorColor(root, 0xffffffffu, 1);

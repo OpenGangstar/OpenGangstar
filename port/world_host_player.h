@@ -24,6 +24,9 @@
 #include "retail_actor_animation_host.h"
 #include "retail_minimap.h"
 #include "retail_player_object.h"
+#include "world_host_script_game.h"
+#include "world_host_targets.h"
+#include "world_host_vehicle_scene.h"
 
 #include <cstdint>
 #include <map>
@@ -41,6 +44,7 @@ class RetailSessionHost;
 class RetailVideoDriverTextures;
 class RetailWorldHud;
 class RetailWorldAchievements;
+class RetailWorldScriptObjects;
 
 // ------------------------------------------------------------------ other-cluster parts
 // K05 (HOST_INVENTORY.md): the PlayerTest frame / applyDamage / setVehicle / SaveGame callees.
@@ -206,10 +210,12 @@ struct RetailWorldPlayerContextOwners {
     RetailPlayerHudPart &hud;               // K11: CHudManager
 };
 
-class RetailWorldPlayerContext {
+// The part is also the K08 vehicle scene's texture-filter owner (OG-275): the ITexture filter fields
+// are one store whichever caller of GS3DStuff::SetMaterialFiltering writes them.
+class RetailWorldPlayerContext final : public RetailVehicleSceneTextureFiltering {
   public:
     explicit RetailWorldPlayerContext(const RetailWorldPlayerContextOwners &);
-    ~RetailWorldPlayerContext();
+    ~RetailWorldPlayerContext() override;
     RetailWorldPlayerContext(const RetailWorldPlayerContext &) = delete;
     RetailWorldPlayerContext &operator=(const RetailWorldPlayerContext &) = delete;
 
@@ -244,6 +250,11 @@ class RetailWorldPlayerContext {
     //   neither:                 +0x25 = 0 (dirty 2), +0x24 = 0 (dirty 1)
     // each store (and its dirty bit) only when the value differs.
     void setContextMaterialFiltering(RetailActorScene &, bool bilinear, bool trilinear);
+    // OG-275: RetailVehicleSceneTextureFiltering (world_host_vehicle_scene.h), the node-level
+    // GS3DStuff::SetMaterialFiltering 0x2dc4a9(node, bilinear, trilinear) the K08 vehicle scene calls:
+    // the same body as above from `node` (its materials, then every child), into the same filter
+    // fields (an ITexture shared by a Player and a Vehicle material is one entry).
+    void setMaterialFiltering(RetailActorSceneNode &node, bool bilinear, bool trilinear) override;
     // GS3DStuff::SetCulling 0x2dc079(node, type): ISceneNode::setAutomaticCulling 0x272a31 (+0x120
     // = type) on the node, then recursively on every child.
     void setContextCulling(RetailActorScene &, std::int32_t type);
@@ -317,6 +328,87 @@ class RetailWorldPlayerHud final : public RetailPlayerHudPart {
 
   private:
     RetailWorldHud &hud;
+};
+
+// ------------------------------------------------------------------ K04: PlayerTest::Respawn (OG-275)
+// The production RetailPlayerRespawn (world_host_script_game.h; SaveGame::LoadAndApply block 4):
+// PlayerTest::GetPlayer()->Respawn() is RetailPlayerObject::respawn over these callees:
+//   gameObjectLists   GameObjectManager::s_gom (RetailScriptGameOwners::gameObjectLists)
+//   teleportTarget    the four LevelObject reads of teleportTo's destination: the K33 part's
+//                     rotation / position / materialId / triangleId (RetailWorldScriptObjects)
+//   playerWeapons     PlayerTest::switchWeapon(bool)'s K14 callees (RetailWorldPlayerWeaponHost)
+// The other callees are the Player's own or RetailPlayerObjectHost methods (the K04 facade).
+struct RetailWorldPlayerRespawnOwners {
+    RetailScriptGameOwners &world;        // GetPlayer, s_gom
+    RetailWorldScriptObjects &objects;    // K33: the LevelObject virtual reads
+    RetailPlayerWeaponHost &weapons;      // K14
+};
+
+class RetailWorldPlayerRespawn final : public RetailPlayerRespawn, private RetailPlayerRespawnHost {
+  public:
+    explicit RetailWorldPlayerRespawn(const RetailWorldPlayerRespawnOwners &owners) : o(owners) {}
+    // PlayerTest::Respawn 0x3049e5 on PlayerTest::GetPlayer 0x300dc9 (NULL: the original NULL
+    // dereference, thrown).
+    void respawn() override;
+
+  private:
+    RetailGameObjectManagerLists *gameObjectLists() override;
+    RetailPlayerTeleportTarget teleportTarget(RetailLevelObject &destination) override;
+    RetailPlayerWeaponHost &playerWeapons() override;
+    RetailWorldPlayerRespawnOwners o;
+};
+
+// ------------------------------------------------------------------ K05: the Player's combat view (OG-275)
+// The production RetailPlayerCombatSource (world_host_targets.h): the Player as the OG-143 Character
+// combat code reaches it (RetailCharacterCombatContext), so retailCharacterGoToCombatIdle / Ready /
+// SwitchCombatAnimation / ... run on the canonical RetailPlayerObject through the ONE Character
+// combat interface. The world is the K18 RetailWorldCharacterCombat (the same RetailCharacterCombatHost
+// the NPC contexts use); the Character statics are the application's.
+//
+// The Player's view of each RetailCharacterCombat row (PlayerTest +4 vtable 0x4aaf6c):
+//   fields               the Character words of the RetailPlayerObject (movement flags, animation,
+//                        nextAnimation, punch / kick / accuracy, +156, target +260, s_type category)
+//   combatCategory428 / combatFaction / combatFlags356   NPC words (read for category 5 only; the
+//                        Player is category 8): throw
+//   combatSetAnimation   vt+0xa0 Character::setAnimation 0x2f1d91
+//   combatShoot          vt+0xa4 PlayerTest::shoot 0x303b6d: unported, throws
+//   combatWeaponOrNull   vt+0xd8 PlayerTest::getWeapon 0x301745 (WeaponManager::getCurrentWeapon):
+//                        the RetailWeaponObject's combat view (NULL stays NULL)
+//   combatPosition / Front / Right   vt+0x30 / 0x3c / 0x38 (LevelObject 0x31684d / 0x31782d / 0x317855)
+//   combatRotation / SetRotation     the scene root (sceneNode +16); NULL throws
+//   combatSpecificAnimation / IsPlayer / IsDead / GoToIdle / RemoveCollisions / ResetCollisions / Hide
+//                        the Character functions (0x2f1a31, 0x2f1999, vt+0x54 0x2f1f1d, 0x2f1cfd,
+//                        0x2f2b69, 0x2f3091, 0x2f31bd)
+//   combatRunToLocation  vt+0xd4 PlayerTest::runToLocation 0x3014ed
+//   combatSetNpcHitByCar NPC::setHitByCar on the Player: throws (RetailPlayerObject::setNpcHitByCar)
+//   combatShadowSetVisible   shadowNode (+176) setVisible; NULL throws
+//   combatHijacked / PositionInVehicle / ExitVehicle / GetInVehicle / CloseVehicleDoorFromInside /
+//   ThrowOutDriver       the Character vehicle transitions 0x2f64b9 / 0x2f4a79 / 0x2f6001 / 0x2f390d /
+//                        0x2f1921 / 0x2f4cf9 on the Player: no native owner (the Player's car
+//                        transitions are RetailPlayer's own, OG-140): throw naming them
+//   combatVehicle        Character +188 (the Player's name store) as the K20 seat view the K05 frame
+//                        part's vehicleObject resolves; no vehicle is the original NULL dereference
+struct RetailWorldPlayerCombatOwners {
+    RetailCharacterCombatHost &host;              // K18 RetailWorldCharacterCombat
+    RetailCharacterGlobals &character;            // Character statics (RetailCharacterWorld::globals)
+    RetailCharacterCombatGlobals &globals;        // Character::s_bloodsplash / m_bloodSplash / fists sequence
+    RetailPlayerFramePart &frame;                 // K05: Character +188 -> the K20 seat view
+};
+
+class RetailWorldPlayerCombat final : public RetailPlayerCombatSource {
+  public:
+    explicit RetailWorldPlayerCombat(const RetailWorldPlayerCombatOwners &owners);
+    ~RetailWorldPlayerCombat() override;
+    RetailWorldPlayerCombat(const RetailWorldPlayerCombat &) = delete;
+    RetailWorldPlayerCombat &operator=(const RetailWorldPlayerCombat &) = delete;
+    // `player` must be the canonical RetailPlayerObject (anything else throws). The context's self
+    // view lives as long as this source and is rebuilt when another Player object is passed.
+    RetailCharacterCombatContext playerCombat(RetailTargetEntity &player) override;
+
+  private:
+    class Self;
+    RetailWorldPlayerCombatOwners o;
+    std::unique_ptr<Self> self;
 };
 
 // ------------------------------------------------------------------ the facade

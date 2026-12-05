@@ -197,14 +197,29 @@ bool RetailWorldPlayerFrame::vehicleIsDead(const std::string &name) {
     return vehicle(name, "Vehicle::isDead 0x307b71 (vt+0x54)").isDead();
 }
 
-// PlayerTest::moveTo(Vehicle const&) 0x302361: GetPosition, the door dummies' (+316 / +320) absolute
-// positions and their distances are reads; its first call with an effect is Vehicle::isDoorClear(false,
-// unknown184) 0x30a731, which has no native owner.
+// PlayerTest::moveTo(Vehicle const&) 0x302361: GetPosition and the door dummies' (+316 then +320, both
+// dereferenced: vt+0xb8 getAbsolutePosition) positions and distances are reads; then (OG-273)
+// Vehicle::isDoorClear(false, PlayerTest +184) 0x302448 and isDoorClear(true, +184) 0x302454 over the
+// native RetailVehicle::isDoorClear. +184 is the Player Character's collisionBody (+180 of the
+// Character base: its RetailCharacterPhysics body; NULL without one). The body after them (the door
+// choice, the +324 store, getSpecificAnimation / setAnim / orientTowards / initDriving / isFacingTarget /
+// updatePosition) is not ported here.
 bool RetailWorldPlayerFrame::moveTo(const std::string &name) {
-    (void)player("PlayerTest::moveTo 0x302361");
-    (void)vehicle(name, "PlayerTest::moveTo 0x302361");
-    throw std::logic_error("PlayerTest::moveTo 0x302361: Vehicle::isDoorClear(bool, b2Body*) 0x30a731 has no native "
-                           "owner (K09 / K06 vehicle doors).");
+    auto &p = player("PlayerTest::moveTo 0x302361");
+    auto &v = vehicle(name, "PlayerTest::moveTo 0x302361");
+    const auto &doors = v.pooledScene();
+    if (!doors.leftDoor)
+        nullDereference("PlayerTest::moveTo 0x3023a6: the Vehicle's left door dummy (+316) getAbsolutePosition");
+    if (!doors.rightDoor)
+        nullDereference("PlayerTest::moveTo 0x3023b6: the Vehicle's right door dummy (+320) getAbsolutePosition");
+    auto *physics = p.characterPhysics();
+    b2Body *body = physics ? physics->actor().body() : nullptr; // PlayerTest +184
+    const bool rightClear = v.isDoorClear(false, body);
+    const bool leftClear = v.isDoorClear(true, body);
+    throw std::logic_error(std::string("PlayerTest::moveTo 0x30245a: the body after Vehicle::isDoorClear (right ") +
+                           (rightClear ? "clear" : "blocked") + ", left " + (leftClear ? "clear" : "blocked") +
+                           "; the door choice, the +324 store, setAnim / orientTowards / initDriving) is unported "
+                           "(K05 PlayerTest::moveTo remainder).");
 }
 
 void RetailWorldPlayerFrame::onObjectKilled(RetailLevelObject *target) {

@@ -702,6 +702,34 @@ void retail(const std::filesystem::path &directory) {
     require(cityAgain && cityAgain->name == "minimap_map.bmp" && k04.mapTexture() != cityMapIdentity &&
                 !app->driver.textures.texture(app->driver.textures.size() - 1) && app->hud.map().minX == -80000.f,
             "Map::setMap(0) again");
+    // OG-275: the K08 vehicle scene's texture-filter owner (RetailVehicleSceneTextureFiltering) is this
+    // K04 part: the node-level SetMaterialFiltering 0x2dc4a9(node, false, false) on the jail scene's
+    // root stores 0 into both filter bytes of every layer-0 texture of the subtree (their dirty bits
+    // already set) and keeps the LOD bias; (true, false) stores 1 back.
+    {
+        RetailVehicleSceneTextureFiltering &filtering = k04;
+        auto &jail = *k04.scenes()[1];
+        std::vector<const RetailActorSceneNode *> nodes;
+        subtree(jail.root(), nodes);
+        const auto filtered = [&](std::uint8_t value) {
+            std::size_t count = 0;
+            for (const auto *node : nodes)
+                for (std::size_t i = 0; i < node->materialCount(); ++i) {
+                    const auto &name = node->materialOwner(i)->current().texture;
+                    if (name.empty())
+                        continue;
+                    const auto f = k04.textureFilter(name);
+                    require(f.filter24 == value && f.filter25 == value && f.lodBias == -3.0f && f.dirty == 0xffu,
+                            "SetMaterialFiltering(node) through the vehicle-scene interface: texture " + name);
+                    ++count;
+                }
+            return count;
+        };
+        filtering.setMaterialFiltering(jail.root(), false, false);
+        const auto cleared = filtered(0);
+        filtering.setMaterialFiltering(jail.root(), true, false);
+        require(cleared > 0 && filtered(1) == cleared, "the vehicle-scene SetMaterialFiltering reached the textures");
+    }
     player.setObserver(nullptr);
     std::cout << "switchContext 0 -> 1 -> 0 over the production Player host: original order and state\n";
     (void)app;

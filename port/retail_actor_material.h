@@ -2,8 +2,10 @@
 
 #include "city_assets.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class RetailActorScene;
@@ -52,6 +54,25 @@ class RetailActorMaterial {
     // neither +4 nor bit 0, and the prepared layer-0 texture already is the effect's image. That dirty
     // bit 1 and dynamic CImage replacement are not modelled for actor materials (ACTOR_MATERIAL.md).
     void setType(std::uint32_t type);
+    // OG-273: SMaterial::setTexture(i, texture) 0x21d7e5 on this material's SMaterial (CMaterial +0x20):
+    // i > 3 changes nothing (0x21d7f0 `cmp r1, #3; bhi`); the layer word TextureLayer[i].Texture
+    // (SMaterial +8 + 8 * i, 0x21d7f4..0x21d7f8) equal to `texture` changes nothing; otherwise the dirty
+    // word +0x58 |= 2 (0x21d7fe..0x21d804), the new texture is grabbed, the old one dropped and the word
+    // stored (0x21d82c). `texture` is a video driver ITexture identity (RetailVehicleHost::texture, the
+    // CTextureManager entry; NULL allowed); the driver keeps ownership, as RetailBillboardMaterial.
+    // Initial layer words: a layer the decoded material leaves unbound (layer 0 without
+    // current().texture, layer i > 0 without a non-empty additionalTextures[i - 1]) is NULL, so a NULL
+    // store there changes nothing. Checked native domain: a bound layer this setter has not written
+    // yet is the decoded image, whose driver ITexture identity is not modelled for actor materials
+    // (actor images are not CTextureManager entries here), so the first store to a bound layer always
+    // differs (the original compares it with the effect image's ITexture). CMaterial::get 0x2a2625's
+    // layer-0 image sync, which the original runs in every getMaterial(0) before setTexture (effect
+    // +0x18 image != layer word: dirty bit 1, word re-bound to the effect image), is unported here as
+    // well (see the class note above: dirty bit 1 and dynamic image replacement are not modelled).
+    void setTexture(std::uint32_t layer, const void *texture);
+    // The layer word: NULL for an unbound decoded layer, the setTexture store once written, empty while
+    // the layer is a bound decoded image. layer < 4.
+    std::optional<const void *> texture(std::uint32_t layer) const;
 
   private:
     friend class RetailActorScene;
@@ -60,6 +81,8 @@ class RetailActorMaterial {
     uint32_t index;
     std::string identity;
     CityMaterial prepared;
+    bool decodedBound(std::uint32_t layer) const;
+    std::array<std::optional<const void *>, 4> layers{}; // SMaterial +8 + 8 * i (setTexture stores)
 };
 
 // Original traversal contracts differ: recognized color/alpha nodes stop at

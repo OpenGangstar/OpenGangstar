@@ -190,6 +190,12 @@ struct Host final : RetailVehicleHost {
     b2World *world = nullptr;
     RetailWorldVehiclePhysics *k09 = nullptr;
     Log *log = nullptr;
+    // OG-273: the non-pooled Load block / tail and ~Vehicle's shadow forward to K09 (the K08 facade's
+    // forwarding); off, they answer as the OG-108 fixtures (nothing).
+    bool forwardLoad = false;
+    std::vector<std::string> loadCalls;                         // rootRecord / constructAnimator / texture / skinning
+    std::vector<std::shared_ptr<RetailActorSceneAnimator>> constructed;
+    int repairTexture = 0, damageTexture = 0;                   // the driver ITexture identities
     struct Animator final : RetailActorSceneAnimator {
         void onBind(RetailActorSceneNode &) override {}
         void onUnbind(RetailActorSceneNode &) noexcept override {}
@@ -223,14 +229,33 @@ struct Host final : RetailVehicleHost {
     void selectLights(RetailVehicle &, std::int32_t) override { unused("selectLights"); }
     void lightsOff(RetailVehicle &) override { unused("lightsOff"); }
     void siren(RetailVehicle &, bool) override { unused("siren"); }
-    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) override {}
-    void finishLoadScene(RetailVehicle &, RetailActorScene &) override {}
-    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &) override {
-        return std::make_shared<Animator>();
+    void loadScene(RetailVehicle &v, RetailActorScene &s, const CityVehicleDefinition &d) override {
+        if (forwardLoad)
+            k09->loadScene(v, s, d);
+    }
+    void finishLoadScene(RetailVehicle &v, RetailActorScene &s) override {
+        if (forwardLoad)
+            k09->finishLoadScene(v, s);
+    }
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &name) override {
+        loadCalls.push_back("constructAnimator " + name);
+        constructed.push_back(std::make_shared<Animator>());
+        return constructed.back();
     }
     const void *animatorTimeline(RetailActorSceneAnimator &) override { return nullptr; }
-    const void *texture(const std::string &) override { unused("texture"); }
-    void *rootRecord(RetailActorScene &) override { unused("rootRecord"); }
+    const void *texture(const std::string &name) override {
+        if (!forwardLoad)
+            unused("texture");
+        loadCalls.push_back("texture " + name);
+        return name == "./car_texture.tga" ? &repairTexture : name == "./car_texture_damage.tga" ? &damageTexture
+                                                                                                 : nullptr;
+    }
+    void *rootRecord(RetailActorScene &) override {
+        if (!forwardLoad)
+            unused("rootRecord");
+        loadCalls.push_back("rootRecord");
+        return nullptr; // a scene without a CarFactory morph record (grabSceneNode stores NULL too)
+    }
     std::unique_ptr<RetailActorAnimationSceneHost> sceneOperations(RetailVehicle &, RetailActorScene &) override {
         unused("sceneOperations");
     }
@@ -252,7 +277,11 @@ struct Host final : RetailVehicleHost {
     std::optional<RetailVehicleTimeline> timeline(RetailVehicle &, RetailVehicleNode) override { unused("timeline"); }
     void jumpTimeline(RetailVehicle &, RetailVehicleNode, std::int32_t) override { unused("jumpTimeline"); }
     void setTimelineScale(RetailVehicle &, RetailVehicleNode, float) override { unused("setTimelineScale"); }
-    void enableSkinning(RetailVehicle &, bool) override { unused("enableSkinning"); }
+    void enableSkinning(RetailVehicle &, bool b) override {
+        if (!forwardLoad) // the fixture's +324 is a plain mesh node, not a CSkinnedMeshSceneNode
+            unused("enableSkinning");
+        loadCalls.push_back(std::string("enableSkinning ") + (b ? "1" : "0"));
+    }
     void toggleInterior(RetailVehicle &v, bool b) override { k09->toggleInterior(v, b); }
     void enableBackfaceCulling(RetailVehicle &v, bool b) override { k09->enableBackfaceCulling(v, b); }
     void startExplosionAnimation(RetailVehicle &) override { unused("startExplosionAnimation"); }
@@ -292,7 +321,10 @@ struct Host final : RetailVehicleHost {
     void playerStopMovingTo() override { unused("playerStopMovingTo"); }
     void destroyCarSounds(RetailVehicle &) override {}
     void dropExplosionAnimator(RetailVehicle &) override {}
-    void removeShadow(RetailVehicle &) override {}
+    void removeShadow(RetailVehicle &v) override {
+        if (forwardLoad)
+            k09->removeShadow(v);
+    }
     void vehicleDeactivated(RetailVehicle &v) override { k09->vehicleDeactivated(v); }
     void startCarSounds(RetailVehicle &v) override { k09->startCarSounds(v); }
     void setNodePosition(RetailVehicle &, RetailVehicleNode, const RetailVehiclePoint &) override {
@@ -339,7 +371,7 @@ struct Timer final : RetailScenePoolTimer {
     std::uint32_t now = 4242;
     std::uint32_t getRealTime() override { return now; }
 };
-std::shared_ptr<const RetailActorSceneSource> carSource(bool wheels) {
+std::shared_ptr<const RetailActorSceneSource> carSource(bool wheels, bool doors = false) {
     auto result = std::make_shared<RetailActorSceneSource>();
     auto &m = result->model;
     m.path = "og197_car.bdae";
@@ -371,6 +403,23 @@ std::shared_ptr<const RetailActorSceneSource> carSource(bool wheels) {
         m.nodes.push_back(node("wheel_front_right-node", {-80, 140, 30}));
         m.nodes.push_back(node("wheel_back_left-node", {80, -130, 30}));
         m.nodes.push_back(node("wheel_back_right-node", {-80, -130, 30}));
+    }
+    if (doors) { // OG-273: the non-pooled Load block's door dummies, interior and shadow
+        CityMaterial shadowMaterial; // decoded with 0x400 / 0x200 on, so the block's clears are observable
+        shadowMaterial.state.setFlag(0x400, true);
+        shadowMaterial.state.setFlag(0x200, true);
+        m.materialCatalog.push_back({"shadow-material", shadowMaterial});
+        CityMesh shadowMesh = mesh;
+        shadowMesh.name = "shadow-mesh";
+        m.meshes.push_back(shadowMesh);
+        m.nodes.push_back(node("dummy_door_front_left-node", {150, 0, 50}));
+        m.nodes.push_back(node("dummy_door_front_right-node", {-150, 0, 50}));
+        m.nodes.push_back(node("interior-node", {0, 0, 40}));
+        CityNode shadow = node("shadow-node", {0, 0, 0});
+        shadow.parent = -1; // a scene root sibling: car_body-node's backface-culling recursion never reaches it
+        shadow.geometry.push_back({"", "shadow-mesh", {{"", "", 1}}});
+        shadow.instances.push_back({3, 0, "", "shadow-mesh", false});
+        m.nodes.push_back(shadow);
     }
     m.visualScenes.push_back({"visual", "visual", 0, m.nodes.size()});
     return result;
@@ -526,6 +575,7 @@ struct Rig {
         [this]() -> RetailScenePoolTimer & { return timer; }}};
     Host host;
     std::shared_ptr<RetailVehicle> vehicle;
+    std::string leftDoorText, rightDoorText; // Structs::Car +132 / +172 (init768 / init772)
     Rig(const Buffers &buffers, Point translation, bool wheels) {
         terrain = std::make_unique<Terrain>(buffers, translation);
         tables.setup();
@@ -561,8 +611,10 @@ struct Rig {
         std::copy(std::begin(bmwWords), std::end(bmwWords), d.vehicleWords.begin());
         d.vehicleWords[0] = kind;
         d.vehicleWords[22] = speedWord;
-        for (std::uint32_t offset : {84u, 108u, 116u, 132u, 172u})
+        for (std::uint32_t offset : {84u, 108u, 116u})
             d.textFields[offset] = "";
+        d.textFields[132] = leftDoorText;
+        d.textFields[172] = rightDoorText;
         vehicle->load(d, 3, factory);
         deactivated.vehicle = vehicle.get();
         return *vehicle;
@@ -754,9 +806,13 @@ void hostPart() {
     rejects([&] { rig.k09.closeDoor(v, true); }, "closeDoor over a fixture door animator");
     require(rig.k09.doorInTransition(v, true) && !rig.k09.doorInTransition(v, false),
             "closeDoor's +1004 = 1 precedes setDoorAnim");
+    // OG-273 rows on a vehicle whose fixture loadScene answered nothing: +416 / +316 / +320 are NULL.
+    rejects([&] { rig.k09.setBodyTexture(v, true); }, "setBodyTexture with a NULL +416");
+    rejects([&] { v.isDoorClear(true, nullptr); }, "isDoorClear with a NULL +316");
+    rejects([&] { v.isDoorClear(false, nullptr); }, "isDoorClear with a NULL +320");
+    rig.k09.removeShadow(v); // root->removeChild(NULL): no child matches
+    require(!v.pooledScene().shadow, "removeShadow: +672 = 0");
     // The rows whose original writers are not ported yet stay explicit.
-    rejects([&] { rig.k09.setBodyTexture(v, true); }, "setBodyTexture is open");
-    rejects([&] { rig.k09.removeShadow(v); }, "the non-pooled shadow is open");
     rejects([&] { rig.k09.characterLastHitVehicles(); }, "Character +196 is open");
     rejects([&] { rig.k09.playerLastHitVehicle(); }, "Player Character +196 is open");
     // The LevelObject scene root is the scene node.
@@ -788,6 +844,159 @@ void hostPart() {
     const float h = rig.k09.height(v, {120, 130, 5});
     require(h == info.state(0).cached[2], "GetHeight returns the wrapper's cached height");
 }
+// ---------------------------------------------------------------- OG-273
+// A static box obstacle (Box2D 2.0.1 b2PolygonDef::SetAsBox) in the rig's world.
+b2Body *obstacle(b2World &world, float x, float y, float half, const b2FilterData &filter, bool sensor) {
+    b2BodyDef def;
+    def.position.Set(x, y);
+    b2Body *body = world.CreateBody(&def);
+    b2PolygonDef box;
+    box.SetAsBox(half, half);
+    box.filter = filter;
+    box.isSensor = sensor;
+    body->CreateShape(&box);
+    return body;
+}
+
+// Vehicle::Load 0x30ff41's non-pooled block (0x31016a..0x310394) and tail (0x310396..0x3103c6) through the
+// K09 loadScene / finishLoadScene, ~Vehicle 0x311608's removeChild(+672) through removeShadow, the body
+// texture rows (SMaterial::setTexture 0x21d7e5 on +416's material 0) and Vehicle::isDoorClear 0x30a731.
+void og273() {
+    Rig rig(speedBase, {0, 0, 0}, true);
+    rig.factory.source = carSource(true, true);
+    rig.host.forwardLoad = true;
+    rig.leftDoorText = "anim_door_left.bdae";
+    rig.rightDoorText = "anim_door_right.bdae";
+    auto &v = rig.load(1, 90, speedPositions[0], speedRotations[0]);
+    // The block's host calls in original order: +908, +760 / +764, +408 / +412; the tail's enableSkinning;
+    // then loadExplosion.
+    const std::vector<std::string> calls{"rootRecord",
+                                         "constructAnimator anim_door_left.bdae",
+                                         "constructAnimator anim_door_right.bdae",
+                                         "texture ./car_texture.tga",
+                                         "texture ./car_texture_damage.tga",
+                                         "enableSkinning 0",
+                                         "constructAnimator ./anim_car_explode.bdae"};
+    require(rig.host.loadCalls == calls, "Load block / tail host calls in original order");
+    const auto &p = v.pooledScene();
+    auto &root = v.sceneNode()->root();
+    require(!p.repairVisualState && !v.hasDamageMorph(), "+908 is the root record (NULL here) and the damage morph");
+    require(p.leftDoorAnimator == rig.host.constructed[0].get() && p.rightDoorAnimator == rig.host.constructed[1].get(),
+            "+760 / +764 are the constructAnimator results");
+    require(rig.host.constructed[0].use_count() == 2 && rig.host.constructed[1].use_count() == 2,
+            "the door animators are retained by the scene root after the construction drop");
+    require(p.leftDoor == root.findUid("dummy_door_front_left-node") && p.leftDoor &&
+                p.rightDoor == root.findUid("dummy_door_front_right-node") && p.rightDoor,
+            "+316 / +320 door dummies");
+    auto *skin = root.findUid("car_body-mesh-morpher-skin");
+    require(skin && p.skin == skin && p.repairMaterial == skin && p.interior == root.findUid("interior-node") &&
+                p.interior,
+            "+324 / +416 car_body-mesh-morpher-skin, +328 interior-node");
+    require(p.repairTexture == &rig.host.repairTexture && p.damageTexture == &rig.host.damageTexture,
+            "+408 / +412 driver getTexture results");
+    require(p.wheels[0] == root.findUid("wheel_front_left-node") && p.wheels[3] == root.findUid("wheel_back_right-node") &&
+                p.wheels[0] && p.wheels[1] && p.wheels[2] && p.wheels[3] && p.exterior == root.findUid("car_body-node") &&
+                p.exterior,
+            "+676..+688 wheels, +692 car_body-node");
+    // The shadow: set up in the block, then the tail's addChild under the global root.
+    auto *shadow = p.shadow;
+    require(shadow && shadow->parent() == &rig.graph.root() && !root.findUid("shadow-node") &&
+                rig.graph.root().findUid("shadow-node") == shadow,
+            "+672 moved under the device root (0x3103c6 addChild)");
+    auto &shadowMesh = *shadow->children().front();
+    require(shadowMesh.renderingLayer() == 1, "first shadow child vt+0xec setRenderingLayer(1)");
+    RetailMaterialState expected = CityMaterial{}.state;
+    expected.setColor(0xff666666u, 3); // Load 0x31010e / 0x310126: SetColor(+16, ...) over the whole scene first
+    expected.setColor(0xffe5e5e5u, 2);
+    expected.setColor(0xff000000u, 3);
+    expected.setColor(0xffffffffu, 0);
+    expected.setColor(0xffffffffu, 1);
+    expected.setColor(0xffffffffu, 2);
+    expected.setFlag(0x400, false);
+    expected.setFlag(0x200, false);
+    expected.setFlag(4, true);
+    const auto &shadowState = shadowMesh.materialOwner(0)->state();
+    // flags: LevelObject::Load's own material flags precede the block; the block clears 0x400 / 0x200, sets 4.
+    require((shadowState.flags & 0x604u) == (expected.flags & 0x604u) && shadowState.diffuse == expected.diffuse &&
+                shadowState.ambient == expected.ambient && shadowState.specular == expected.specular &&
+                shadowState.emissive == expected.emissive &&
+                shadowState.vertexColorControl == expected.vertexColorControl,
+            "shadow SetColor (3, 0, 1, 2) and SetMaterialFlag (0x400, 0x200, 4)");
+    // OG-263's non-pooled order (FOG.md "LevelObject material flags", cityLevelObjectSurfaceFlags):
+    // LevelObject::Load 0x30ff66's 2 / 4 / 16 reach the shadow before the block's 0x400 / 0x200 off, 4 on,
+    // so the non-pooled shadow keeps 2 and 16 (fogged).
+    require((shadowState.flags & 0x616u) == 0x16u, "non-pooled shadow: 2 / 4 / 16 on, 0x400 / 0x200 off");
+    require(skin->materialOwner(0) != shadowMesh.materialOwner(0), "the fixture's shadow has its own material");
+    // The tail's toggleInterior(false) reached its K09 body.
+    require(!p.interior->locallyVisible(), "toggleInterior(false): +328 hidden");
+
+    // repair / Update: +416 getMaterial(0).setTexture(0, +412 / +408).
+    auto &bodyMaterial = *skin->materialOwner(0);
+    bodyMaterial.state().dirtyFlags = 0;
+    rig.k09.setBodyTexture(v, true);
+    require(bodyMaterial.texture(0) == std::optional<const void *>(&rig.host.damageTexture) &&
+                bodyMaterial.state().dirtyFlags == 2,
+            "damaged: layer 0 = +412, dirty |= 2");
+    rig.k09.setBodyTexture(v, false);
+    require(bodyMaterial.texture(0) == std::optional<const void *>(&rig.host.repairTexture), "repaired: layer 0 = +408");
+    bodyMaterial.state().dirtyFlags = 0;
+    rig.k09.setBodyTexture(v, false);
+    require(bodyMaterial.state().dirtyFlags == 0, "the same texture again changes nothing");
+
+    // Vehicle::isDoorClear 0x30a731 around the left door dummy's absolute position (metres).
+    const float cx = p.leftDoor->absolute()[12] / 100.0f, cy = p.leftDoor->absolute()[13] / 100.0f;
+    require(v.isDoorClear(true, nullptr) && v.isDoorClear(false, nullptr),
+            "nothing but the vehicle's own main body (+632, skipped) near the doors");
+    struct Case {
+        const char *label;
+        float dx, dy;
+        b2FilterData filter;
+        bool sensor, ignored, clear;
+    };
+    b2FilterData solid; // b2ShapeDef's defaults: categoryBits 1, maskBits 0xffff, groupIndex 0
+    solid.categoryBits = 0x0001;
+    solid.maskBits = 0xffff;
+    solid.groupIndex = 0;
+    const auto index = v.physicAttributesObject()->index();
+    b2FilterData group = solid;
+    group.categoryBits = 0;
+    group.groupIndex = static_cast<int16>(index + 1);
+    b2FilterData groupNoMask = group;
+    groupNoMask.maskBits = 0;
+    b2FilterData otherGroup = group;
+    otherGroup.groupIndex = static_cast<int16>(index + 2);
+    const Case cases[] = {
+        {"a box on both diagonals", 0, 0, solid, false, false, false},
+        {"the same box as the ignored body", 0, 0, solid, false, true, true},
+        {"a sensor", 0, 0, solid, true, false, true},
+        {"inside the AABB, off both diagonals", 0.4f, 0, solid, false, false, true},
+        {"only on the rising diagonal (upper right)", 0.4f, 0.4f, solid, false, false, false},
+        {"only on the falling diagonal (upper left)", -0.4f, 0.4f, solid, false, false, false},
+        {"categoryBits 0, the vehicle's group + 1, a mask", 0, 0, group, false, false, false},
+        {"categoryBits 0, the vehicle's group + 1, maskBits 0", 0, 0, groupNoMask, false, false, true},
+        {"categoryBits 0, another group", 0, 0, otherGroup, false, false, true},
+        {"outside the AABB", 0.8f, 0.8f, solid, false, false, true},
+    };
+    for (const auto &c : cases) {
+        b2Body *body = obstacle(rig.world, cx + c.dx, cy + c.dy, 0.05f, c.filter, c.sensor);
+        const bool left = v.isDoorClear(true, c.ignored ? body : nullptr);
+        const bool right = v.isDoorClear(false, c.ignored ? body : nullptr);
+        rig.world.DestroyBody(body);
+        require(left == c.clear, std::string("isDoorClear(left): ") + c.label);
+        require(right, std::string("isDoorClear(right) is unaffected: ") + c.label);
+    }
+
+    // ~Vehicle 0x311608: root->removeChild(+672), +672 = 0 (a second removal finds no child).
+    rig.k09.removeShadow(v);
+    require(!v.pooledScene().shadow && !rig.graph.root().findUid("shadow-node"), "removeShadow: removeChild, +672 = 0");
+    rig.k09.removeShadow(v);
+
+    // The block runs on the vehicle's own scene (+16) only.
+    auto scene = std::make_shared<RetailActorScene>(carSource(true, true));
+    RetailVehicle stranger(rig.level, rig.world, rig.host);
+    rejects([&] { rig.k09.loadScene(stranger, *scene, CityVehicleDefinition{}); }, "the block on a foreign scene");
+    rejects([&] { rig.k09.finishLoadScene(stranger, *scene); }, "the tail on a foreign scene");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -801,6 +1010,7 @@ int main(int argc, char **argv) {
         const auto clean = cleanCases();
         const auto mounts = lightMountCases();
         hostPart();
+        og273();
         std::cout << "OG-197 K09 matched original execution: PhysicAttributes::Init " << std::size(originalInit)
                   << " cases (" << init << " words), Vehicle::setSpeed " << std::size(originalSetSpeed) << " cases ("
                   << speed << " words), Vehicle::clean " << std::size(originalClean) << " cases (" << clean

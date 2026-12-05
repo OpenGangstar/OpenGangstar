@@ -84,10 +84,10 @@ void RetailWorldScriptUi::menuPush(const std::string &state, bool flag) {
 }
 std::int32_t RetailWorldScriptUi::menuDepth() { return o.menu().getDepth(); } // 0x2e465d
 
+// MenuManager::getState(state) 0x2e4229 (MenuFX::GetState 0x3ecd89 on +0xbc) -> MenuState::GetDepth
+// 0x2e7351 (+0x64): the menu host's registered MenuFX states (OG-285a, menu_runtime_fx.h).
 std::int32_t RetailWorldScriptUi::menuStateDepth(const std::string &state) {
-    unported("menuStateDepth", "MenuManager::getState(\"" + state +
-                                   "\") 0x2e4229 -> MenuFX::GetState 0x3ecd89 (MenuFX +0xbc registered states; "
-                                   "MenuState::GetDepth 0x2e7351 reads +0x64)");
+    return o.menu().renderFx().stateDepth(state.c_str());
 }
 
 void RetailWorldScriptUi::pushBlockingTutorial() {
@@ -122,27 +122,12 @@ void RetailWorldScriptUi::hudSetSpyGauge(float) {
                                "+0x38 * f))");
 }
 
+// CHudManager::blink 0x323705 (OG-277: RetailWorldHud::blink, every jump-table case). Above 6 (unsigned) the
+// original returns before reading the CHudManager, so the owner is resolved only for 0..6.
 void RetailWorldScriptUi::hudBlink(std::int32_t element) {
-    // CHudManager::blink 0x323705: `cmp r1, #6; bhi return` then the jump table.
     if (static_cast<std::uint32_t>(element) > 6)
-        return;
-    if (element == 6) {
-        auto &hud = o.hud().hud();
-        hud.weaponSelector.blink(true, false);      // +0xb8 HudElement::blink 0x328819
-        hud.weaponSelectorExtra.blink(true, false); // +0xbc
-        return;
-    }
-    static constexpr const char *components[6] = {
-        "+0x24 (AnalogStick)",
-        "+0x54 and +0x28",
-        "+0x50, +0x34, +0x3c, +0x38 and +0x40",
-        "+0x4c",
-        "+0x44 (force)",
-        "+0x48 (force)",
-    };
-    unported("hudBlink", "CHudManager::blink(" + std::to_string(element) + ") 0x323705: HudElement::blink 0x328819 of "
-                             "CHudManager " + components[element] +
-                             " (RetailHud keeps those components private)");
+        return; // `cmp r1, #6; bhi`
+    o.hud().blink(element);
 }
 
 void RetailWorldScriptUi::hudShow() { o.hud().show(); } // 0x3235b1

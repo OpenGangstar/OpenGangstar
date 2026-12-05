@@ -42,23 +42,25 @@
 //   loadPack / switchPack        StringManager::loadPack 0x34bb9d / switchPack 0x34b315
 //   enableAsianFont      MenuManager::enableAsianFont 0x2e3f61 (+0x198 byte, RetailMenuManager::asianFont)
 //   setSfxVolume / setMusicVolume  SoundManager::setSfxVolume 0x352bbd / setMusicVolume 0x352d29
+//   preloadGlyphs        MenuManager::preloadGlyphs 0x2e5e4d on the menu's host (RetailMenuHost::
+//                        preloadGlyphs; OG-285a menu_runtime_fx.h retailMenuPreloadGlyphs). That body
+//                        throws RetailMenuError at RenderFX::ClearFonts 0x3eee95 (`all`) or
+//                        RenderFX::PreloadGlyphs 0x3edc7d: the gameswf glyph caches have no native
+//                        owner. A host without the MenuFX layer keeps the default throw.
+//   steeringMode / throttleMode        (OG-277) CHudManager +0x18 / +0x1c (Application +0x4c): the K11
+//                                      RetailWorldHud's words (RetailHud::steeringMode / throttleMode)
+//   setSteeringMode / setThrottleMode  (OG-277) CHudManager::setSteeringMode 0x2ebd29 / setThrottleMode
+//                                      0x2ebc9d: RetailWorldHud::setSteeringMode / setThrottleMode (the word
+//                                      store, the CDrivingHud flag edit and its vt+8 / vt+4 / vt+0 reshow)
 //
 // and the callees with no native owner, which throw RetailSaveHostUnowned:
 //
-//   steeringMode / throttleMode        CHudManager +0x18 / +0x1c (Application +0x4c): RetailHud has
-//   setSteeringMode / setThrottleMode  neither word, nor the CDrivingHud flag edits and IHud vt+0 /
-//                                      vt+4 / vt+8 calls of CHudManager::setSteeringMode 0x2ebd29 /
-//                                      setThrottleMode 0x2ebc9d
 //   orientation                        Menus::OptionGameSettings::GetOrientation 0x2e7355:
 //                                      GS3DStuff::b_isAutoOri 0x4b53a0 ? 2 : (GS3DStuff::s_orientation
 //                                      0x4b539c == 3 ? 0 : 1); neither static has a native owner
 //   setOrientation                     Menus::OptionGameSettings::SetOrientation 0x2e7611 -> 0x2e75f0:
 //                                      GS3DStuff::SetCurrentOrientation(0) 0x2dc289, b_isAutoOri = 0
 //                                      (the argument is not read); no native owner
-//   preloadGlyphs                      MenuManager::preloadGlyphs 0x2e5e4d: RenderFX::ClearFonts
-//                                      0x3eee95, FindCharacters over the MenuFX root, the glyph text
-//                                      files and RenderFX::PreloadGlyphs 0x3edc7d: the gameswf glyph
-//                                      cache has no native owner
 
 #include "retail_save.h"
 #include "world_host_script_game.h"
@@ -77,6 +79,7 @@ class RetailScriptVm;
 class RetailStringManager;
 class RetailWeaponManager;
 class RetailWeaponSaveSource;
+class RetailWorldHud;
 
 // A K41 callee with no native owner (named with its original symbol and address).
 class RetailSaveHostUnowned : public std::logic_error {
@@ -138,6 +141,9 @@ struct RetailWorldPreferencesOwners {
     // ScriptManager::getInstance 0x33d360, resolved per call: its +0x4e byte's owner (K29; the world
     // session's RetailWorldScriptManagerHost). An empty resolver throws.
     std::function<RetailScriptManagerTutorials &()> scriptManager;
+    // OG-277: Application +0x4c CHudManager (the K11 RetailWorldHud over the application RetailHud),
+    // resolved per call; an unbound owner throws naming the call.
+    std::function<RetailWorldHud &()> hud;
 };
 
 class RetailWorldPreferences final : public RetailPreferencesSource, public RetailPreferencesTarget {
@@ -145,20 +151,20 @@ class RetailWorldPreferences final : public RetailPreferencesSource, public Reta
     explicit RetailWorldPreferences(const RetailWorldPreferencesOwners &owners) : o(owners) {}
 
     // ---- RetailPreferencesSource (Preferences::SampleAndSave 0x3438e5)
-    std::int32_t steeringMode() override;   // throws (CHudManager +0x18)
-    std::int32_t throttleMode() override;   // throws (CHudManager +0x1c)
+    std::int32_t steeringMode() override;   // CHudManager +0x18
+    std::int32_t throttleMode() override;   // CHudManager +0x1c
     std::int32_t languagePack() override;
     std::uint8_t scriptFlag4e() override;   // ScriptManager +0x4e (K29)
     float effectsVolume() override;
     float musicVolume() override;
     std::int32_t orientation() override;    // throws (OptionGameSettings::GetOrientation)
     // ---- RetailPreferencesTarget (Preferences::LoadAndApply 0x343a39)
-    void setSteeringMode(std::int32_t mode) override;  // throws
-    void setThrottleMode(std::int32_t mode) override;  // throws
+    void setSteeringMode(std::int32_t mode) override;  // CHudManager::setSteeringMode 0x2ebd29
+    void setThrottleMode(std::int32_t mode) override;  // CHudManager::setThrottleMode 0x2ebc9d
     void loadPack(std::uint32_t pack) override;
     void switchPack(std::uint32_t pack) override;
     void enableAsianFont(bool enabled) override;
-    void preloadGlyphs(bool all) override;             // throws
+    void preloadGlyphs(bool all) override;             // the menu host's (RetailMenuHost::preloadGlyphs)
     void setScriptFlag4e(bool value) override;         // ScriptManager +0x4e (K29)
     void setSfxVolume(float volume) override;
     void setMusicVolume(float volume) override;
@@ -166,5 +172,6 @@ class RetailWorldPreferences final : public RetailPreferencesSource, public Reta
 
   private:
     RetailScriptManagerTutorials &scriptManager(const char *callee);
+    RetailWorldHud &hud(const char *callee);
     RetailWorldPreferencesOwners o;
 };

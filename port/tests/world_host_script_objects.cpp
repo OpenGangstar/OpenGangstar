@@ -10,7 +10,7 @@
 // setAnimationSpeedMultiplier / setNextAnimation(int) / setNextAnimation(const char*), Shop::unlock,
 // Item::place (the type range and the ten valid types) and Item::removeAllPlacedItems. Then the vtable
 // dispatch per class, the LevelObject +4 store of setObjectFlags and the explicit-throw boundaries
-// (Vehicle::enable / disable, showHighlight(icon >= 0), the NULL reads).
+// (Vehicle::enable / disable, showHighlight(icon >= 0) without s_highlights tables, the NULL reads).
 // --assets: Lock::getInstance ->target over the real Lock (./sfx_lock.bdae).
 #include "world_host_script_objects.h"
 
@@ -989,7 +989,9 @@ void boundaries(Rig &rig) {
             "setObjectFlags stores LevelObject +4");
     k.setObjectFlags(handle(t), 0);
     require(t.flags() == 0 && rejects([&] { k.setObjectFlags(0, 1); }), "setObjectFlags: the plain store, NULL throws");
-    require(rejects([&] { k.showHighlight(handle(t), 0); }), "showHighlight(icon >= 0) is unported");
+    // OG-282: icon >= 0 reaches RetailLevelObject::showHighlight, whose s_highlights read goes through the
+    // level's highlight host; this rig's host owns no LevelObject::loadHighlights tables, so it throws.
+    require(rejects([&] { k.showHighlight(handle(t), 0); }), "showHighlight(icon >= 0) without s_highlights tables");
     auto &unset = rig.make<RetailTransformation>(rig.kinds);
     require(rejects([&] { k.materialId(handle(unset)); }) && rejects([&] { k.triangleId(handle(unset)); }),
             "Transformation +0x50 / +0x52 before Load are unwritten");

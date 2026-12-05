@@ -1,4 +1,5 @@
 #include "menu_runtime.h"
+#include "menu_runtime_fx.h"
 #include "menu_runtime_renderfx.h"
 #include "menu_font.h"
 #include "menu_raster.h"
@@ -119,9 +120,11 @@ bitmap_info* load_opengangstar_bitmap(Uint16 id)
 }
 }
 
-// RenderFX's listener (RenderFX +0xc8: the pages below stand in for MenuFX) and MenuManager's endpoints
-// (RetailMenuHost). RenderFX's GameSWF endpoints are the K43 RetailMenuRenderFXHost over this root.
-struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost {
+// RenderFX's listener (RenderFX +0xc8: MenuFX in game; on the main-menu pages, which stand in for the
+// Menus::MainMenu / option states, the page logic below), MenuManager's endpoints (RetailMenuHost) and
+// the MenuFX layer's GameSWF endpoints (RetailMenuFXHost, OG-285a). RenderFX's GameSWF endpoints are
+// the K43 RetailMenuRenderFXHost over this root.
+struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, RetailMenuFXHost {
     std::vector<unsigned char> bytes;
     MenuRaster renderer;
     gameswf::player player;
@@ -129,6 +132,10 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost {
     RetailMenuRenderFXHost fxHost{[this] { return root.get_ptr(); }, *this};
     RetailRenderFX renderFX{fxHost};
     RetailMenuManager menuManager{*static_cast<RetailMenuHost*>(this)};
+    // MenuManager +0xbc MyMenuFX's state stack and MenuManager +0x1a4 widgets (MenuManager::setup
+    // 0x2e574d, run by the constructor).
+    RetailMenuFX menuFX{renderFX, fxHost, *static_cast<RetailMenuFXHost*>(this), menuManager};
+    const bool* gameLoadedWord = nullptr;   // GSLoading::s_bGameLoaded (bindGameLoaded)
     RetailStringManager strings;
     gameswf::character *newGameButton = nullptr, *continueButton = nullptr;
     bool canContinue = false;
@@ -159,31 +166,61 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost {
 
     explicit Runtime(ResourceFileSystem& assets) : strings(assets), assets(assets), preview(assets) {}
 
-    // RenderFX::EventListener: MenuFX::OnEvent 0x3f02a9 hands events to the state's widgets; the
-    // port's pages take the click events (type 2) here.
+    // RenderFX::EventListener: in game MenuFX::OnEvent 0x3f02a9 / CanHandleEvent 0x3f0275 (the state
+    // handler of the event character, RetailMenuFX). On a main-menu page the port's pages take the
+    // click events (type 2) and every event can be handled (MenuFX::State::CanHandleEvent 0x2e7341
+    // returns true, and no retail state overrides it).
     void onEvent(RetailFxEvent& event) override
     {
+        if (page == Page::game) {
+            menuFX.onEvent(event);
+            return;
+        }
         if (event.type != 2) return;
         std::cout << "Clicked menu button " << event.name << ".\n" << std::flush;
         clicked(fx(event.character));
     }
-    // MenuFX::CanHandleEvent 0x3f0275: MenuFX::State::CanHandleEvent 0x2e7341 returns true, and no
-    // retail state overrides it.
-    bool canHandleEvent(RetailFxEvent&) override { return true; }
+    bool canHandleEvent(RetailFxEvent& event) override
+    {
+        return page == Page::game ? menuFX.canHandleEvent(event) : true;
+    }
 
     // ---- RetailMenuHost (K42, OG-229): MenuManager's callees. The touch screen and the state
     // machine are the application's (bindManagerOwners); RenderFX, SoundManager, the Texts fields
     // and StringManager are this runtime's. The MenuFX state stack (MenuFX +0xd0..+0xe4) and the
-    // MenuManager widgets (+0x1a4 / +0x1a8, built by MenuManager::setup 0x2e574d) have no native
-    // owner: the pages above stand in for them, so those endpoints throw.
+    // MenuManager widgets (+0x1a4 / +0x1a8) are menuFX (OG-285a, menu_runtime_fx.h). On a main-menu
+    // page the pages stand in for the Menus::MainMenu / Options states the retail GSMainMenu pushes,
+    // so the stack endpoints throw there; in game they are MenuFX's.
     TouchScreenBase* touchScreen = nullptr;     // Application::GetInstance()->touchScreen (+0x2c)
     const StateMachine* stateMachine = nullptr; // MenuManager::update(StateMachine*) argument
 
     [[noreturn]] static void unowned(const char* method, const char* original)
     {
         throw std::logic_error(std::string("RetailMenuHost::") + method + ": " + original +
-                               " has no native owner (the MenuFX states and MenuManager widgets are not ported; "
-                               "menu_runtime's pages stand in for them).");
+                               " has no native owner on a main-menu page (menu_runtime's pages stand in for the "
+                               "Menus::MainMenu / Options states, whose overrides are not ported).");
+    }
+    // The MenuFX stack in game; on a main-menu page the stand-in pages own the screen.
+    RetailMenuFX& stack(const char* method, const char* original)
+    {
+        if (page != Page::game) unowned(method, original);
+        return menuFX;
+    }
+    RetailMenuWidget& widget(const char* method, int32_t index)
+    {
+        auto* found = menuFX.widget(index);
+        if (!found)
+            throw std::logic_error(std::string("RetailMenuHost::") + method + ": widget " + std::to_string(index) +
+                                   " is outside MenuManager +0x1a4 / +0x1a8 (the original reads NULL).");
+        return *found;
+    }
+    RetailFxRef widgetCharacter(const char* method, int32_t index, const char* original)
+    {
+        const auto character = widget(method, index).character;
+        if (!character)
+            throw std::logic_error(std::string("RetailMenuHost::") + method + ": widget " + std::to_string(index) +
+                                   " has a NULL MenuWidget +0x4 character (" + original + " on NULL).");
+        return character;
     }
     TouchScreenBase& screen(const char* method, const char* original)
     {
@@ -194,13 +231,12 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost {
         return *touchScreen;
     }
 
-    // MenuManager::getDepth 0x2e465d: MenuFX +0xe4, the state stack depth. In game the stack is
-    // empty (GSMainMenu::dtor popAll(true)); on a menu page the depth is the MenuFX stack's, which
-    // the page stand-in does not have.
+    // MenuManager::getDepth 0x2e465d: MenuFX +0xe4, the state stack depth. Entering the game leaves
+    // it empty (GSMainMenu::dtor popAll(true)); on a menu page the retail stack holds the main-menu
+    // states the pages stand in for.
     int32_t depth() override
     {
-        if (page == Page::game) return 0;
-        unowned("depth", "MenuFX +0xe4 (the MenuFX state stack: PushMenu 0x3ed501 / PopMenu 0x3ef375)");
+        return stack("depth", "MenuFX +0xe4 (the MenuFX state stack: PushMenu 0x3ed501 / PopMenu 0x3ef375)").depth();
     }
     // MenuManager::update 0x2e4eb4 / 0x2e5010: StateMachine::getTimeStamp 0x2d6195 of the argument.
     double timeStamp() override
@@ -245,45 +281,36 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost {
     void updateCursor(const RetailFxCursor& cursor, int32_t index) override { renderFX.updateCursor(cursor, index); }
     // MenuFX vt+0x10 MenuFX::Update 0x3f0139 (0x2e501e): RenderFX::Update, then the top state's
     // Update(int) (State vt+0x20) and the hide of every registered state whose animation stopped.
-    void updateMenuFX(int32_t) override
+    void updateMenuFX(int32_t milliseconds) override { menuFX.update(milliseconds, false); }
+    // MenuManager +0x1a8 / +0x1a4 (MenuManager::setup 0x2e574d's 32 widgets).
+    int32_t widgetCount() override { return menuFX.widgetCount(); }
+    bool widgetPresent(int32_t index) override { return menuFX.widget(index) != nullptr; }
+    // MenuWidget::IsVisible 0x2ebe35 (+0x10).
+    bool widgetVisible(int32_t index) override { return widget("widgetVisible", index).isVisible(); }
+    // MenuWidget +0x4 character vt+0x148 / vt+0x8c / vt+0x144 (MenuManager::updateWidgetVisibility
+    // 0x2e49e4 / 0x2e49f2 / 0x2e4a04).
+    bool widgetCharacterVisible(int32_t index) override
     {
-        unowned("updateMenuFX", "MenuFX::Update 0x3f0139 (MenuFX vt+0x10: the state stack +0xe0 / +0xe4 and the "
-                                "registered states +0xd0 / +0xd4)");
+        return visible(widgetCharacter("widgetCharacterVisible", index, "vt+0x148"));
     }
-    int32_t widgetCount() override
+    int32_t widgetCharacterPlayState(int32_t index) override
     {
-        unowned("widgetCount", "MenuManager +0x1a8 (the widget count of MenuManager::setup 0x2e574d)");
+        return fxHost.playState(widgetCharacter("widgetCharacterPlayState", index, "vt+0x8c"));
     }
-    bool widgetPresent(int32_t) override
+    void hideWidgetCharacter(int32_t index) override
     {
-        unowned("widgetPresent", "MenuManager +0x1a4 (the widgets of MenuManager::setup 0x2e574d)");
+        setVisible(widgetCharacter("hideWidgetCharacter", index, "vt+0x144"), false);
     }
-    bool widgetVisible(int32_t) override { unowned("widgetVisible", "MenuWidget::IsVisible 0x2ebe35 (+0x10)"); }
-    bool widgetCharacterVisible(int32_t) override
+    // Widgets::Tutorial::IsCursorPressed 0x2ebe71 (+0x20).
+    bool tutorialCursorPressed(int32_t index) override
     {
-        unowned("widgetCharacterVisible", "MenuWidget +0x4 character vt+0x148 (MenuManager::updateWidgetVisibility 0x2e49e4)");
+        return retailMenuTutorialCursorPressed(widget("tutorialCursorPressed", index));
     }
-    int32_t widgetCharacterPlayState(int32_t) override
-    {
-        unowned("widgetCharacterPlayState", "MenuWidget +0x4 character vt+0x8c (MenuManager::updateWidgetVisibility 0x2e49f2)");
-    }
-    void hideWidgetCharacter(int32_t) override
-    {
-        unowned("hideWidgetCharacter", "MenuWidget +0x4 character vt+0x144 (MenuManager::updateWidgetVisibility 0x2e4a04)");
-    }
-    bool tutorialCursorPressed(int32_t) override
-    {
-        unowned("tutorialCursorPressed", "Widgets::Tutorial::IsCursorPressed 0x2ebe71 (+0x20)");
-    }
-    int32_t optionSettingsDepth() override
-    {
-        unowned("optionSettingsDepth", "MenuManager::getState 0x2e4229 (MenuFX::GetState 0x3ecd89 \"OptionGameSettings\") "
-                                       "-> MenuState::GetDepth 0x2e7351");
-    }
-    void refreshOptionSettings() override
-    {
-        unowned("refreshOptionSettings", "Menus::OptionGameSettings::Refresh 0x2e7989");
-    }
+    // MenuManager::getState("OptionGameSettings") 0x2e4229 -> MenuState::GetDepth 0x2e7351.
+    int32_t optionSettingsDepth() override { return stateDepth("OptionGameSettings"); }
+    void refreshOptionSettings() override { retailMenuRefreshOptionSettings(menuFX); } // 0x2e7989
+    int32_t stateDepth(const char* name) override { return retailMenuStateDepth(menuFX, name); }
+    void preloadGlyphs(bool all) override { retailMenuPreloadGlyphs(menuFX, all); } // 0x2e5e4d
     // SoundManager::playEx 0x352b69 (id, NULL, false, 1.0f, 0, true, 1.0f, NULL) inside the
     // SoundManager +0x8c bracket (0x2e5198 / 0x2e51b0, push 0x2e652c / 0x2e654a, pop 0x2e63e6 / 0x2e63fe).
     void playSound(int32_t id) override
@@ -298,17 +325,33 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost {
         }
         preview.setUnknown140(false);
     }
-    void pushState(const char*) override { unowned("pushState", "MenuFX::PushMenu 0x3ed501 (MenuFX vt+0x24)"); }
-    void switchState(const char*) override { unowned("switchState", "MenuFX::SwitchMenu 0x3ed4f1 (MenuFX vt+0x28)"); }
-    void popState() override { unowned("popState", "MenuFX::PopMenu 0x3ef375 (MenuFX vt+0x2c)"); }
+    void pushState(const char* name) override
+    {
+        stack("pushState", "MenuFX::PushMenu 0x3ed501 (MenuFX vt+0x24)").pushMenu(name);
+    }
+    void switchState(const char* name) override
+    {
+        stack("switchState", "MenuFX::SwitchMenu 0x3ed4f1 (MenuFX vt+0x28)").switchMenu(name);
+    }
+    void popState() override { stack("popState", "MenuFX::PopMenu 0x3ef375 (MenuFX vt+0x2c)").popMenu(); }
+    // MenuFX::GetCurrentState 0x3ecaa9 +0x8 (NULL with an empty stack: the original reads through it).
     std::string currentStateName() override
     {
-        unowned("currentStateName", "MenuFX::GetCurrentState 0x3ecaa9 (+0x8 name)");
+        const auto* state = stack("currentStateName", "MenuFX::GetCurrentState 0x3ecaa9 (+0x8 name)").getCurrentState();
+        if (!state)
+            throw std::logic_error("RetailMenuHost::currentStateName: MenuFX::GetCurrentState 0x3ecaa9 is NULL "
+                                   "(empty state stack) and the original reads its +0x8 name.");
+        return state->name;
     }
+    // MenuFX::GetCurrentState 0x3ecaa9 -> State vt+0x30 (MenuState::UpdateLocalization 0x2e7cfd).
     void refreshCurrentState() override
     {
-        unowned("refreshCurrentState", "MenuFX::GetCurrentState 0x3ecaa9 -> MenuState::UpdateLocalization 0x2e7cfd "
-                                       "(State vt+0x30)");
+        auto* state = stack("refreshCurrentState", "MenuFX::GetCurrentState 0x3ecaa9 -> MenuState::UpdateLocalization "
+                                                   "0x2e7cfd (State vt+0x30)").getCurrentState();
+        if (!state)
+            throw std::logic_error("RetailMenuHost::refreshCurrentState: MenuFX::GetCurrentState 0x3ecaa9 is NULL "
+                                   "(empty state stack) and the original calls its vt+0x30.");
+        state->updateLocalization();
     }
     // RenderFX::Find 0x3edf1d resolves each dotted component through the search index
     // (FindCharacters, then an exact name); here a component is the named member of the previous
@@ -351,6 +394,45 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost {
     void setTextY(RetailFxRef field, double y) override { fx(field)->set_member("_y", y); }
     int32_t screenHeight() override { return ::screenHeight; }
     const char* string(int32_t id) override { return strings.getString(id); }
+
+    // ---- RetailMenuFXHost (OG-285a): the MenuFX layer's GameSWF and application endpoints.
+    RetailFxRef find(const char* path) override { return findText(path); } // RenderFX::Find 0x3edf1d
+    // character +0x84 weak parent (+0x80 proxy): character::get_parent.
+    RetailFxRef parent(RetailFxRef character) override { return ref(fx(character)->get_parent()); }
+    bool visible(RetailFxRef character) override { return fx(character)->get_visible(); }       // vt+0x148
+    void setVisible(RetailFxRef character, bool shown) override { fx(character)->set_visible(shown); } // vt+0x144
+    bool isEditText(RetailFxRef character) override // as_object vt+0x8 is(0x1e) AS_EDIT_TEXT
+    {
+        return gameswf::cast_to<gameswf::edit_text_character>(fx(character)) != nullptr;
+    }
+    // ResStream / fopen of a retail resource (the working directory is the asset root).
+    std::optional<std::vector<uint8_t>> resource(const char* name) override
+    {
+        const std::unique_ptr<IFileStream> file(assets.openResource(name));
+        if (!file) return std::nullopt;
+        std::vector<uint8_t> data(static_cast<size_t>(file->size()));
+        if (!data.empty() && file->read(data.data(), data.size()) != data.size())
+            throw std::runtime_error(std::string("The retail resource ") + name + " is truncated.");
+        return data;
+    }
+    // GSLoading::isGameLoaded 0x2e2b19: GSLoading::s_bGameLoaded 0x4b6eec, the word bound with
+    // MenuRuntime::bindGameLoaded (the world loader's, RetailWorldLoader::gameLoadedWord).
+    bool gameLoaded() override
+    {
+        if (!gameLoadedWord)
+            throw std::logic_error("RetailMenuFXHost::gameLoaded: GSLoading::isGameLoaded 0x2e2b19 reads "
+                                   "GSLoading::s_bGameLoaded 0x4b6eec; bind it with MenuRuntime::bindGameLoaded.");
+        return *gameLoadedWord;
+    }
+    // StringManager::LANGUAGES[Application +0x44 StringManager +0x4 current pack].
+    const char* languageName() override
+    {
+        const auto pack = strings.currentPack();
+        if (pack < 0 || pack >= static_cast<int32_t>(retailLanguagePacks.size()))
+            throw std::logic_error("RetailMenuFXHost::languageName: StringManager::LANGUAGES[" + std::to_string(pack) +
+                                   "] is outside the six packs (no current pack).");
+        return retailLanguageName(retailLanguagePacks[static_cast<size_t>(pack)]);
+    }
 
     // ---- pages
     gameswf::character* pageWidget(Page value) const
@@ -568,14 +650,10 @@ MenuRuntime::MenuRuntime(ResourceFileSystem& assets, const std::map<uint16_t, st
     for (int i = 0; auto* widget = movie->get_character(i); ++i) {
         if (std::strcmp(widget->get_name().c_str(), "Texts") != 0) widget->set_visible(widget == menu);
     }
-    // MainMenu's retail constructor hides the Twitter and alternate purchase clips.
-    for (const char* name : {"btnTwitter", "DoubleOption"}) {
-        gameswf::as_value value;
-        if (menu->get_member(name, &value)) {
-            if (auto* clip = gameswf::cast_to<gameswf::character>(value.to_object()))
-                clip->set_visible(false);
-        }
-    }
+    // MenuManager::setup 0x2e5904..0x2e5dc8: the 32 widgets (each MenuWidget constructor hides its
+    // character; Widgets::MainMenu also hides widgetMainMenu.btnTwitter and .DoubleOption) and the 23
+    // MenuFX::RegisterState(state, "dummy") calls. The main-menu page shows widgetMainMenu again below.
+    runtime->menuFX.setup();
     for (size_t i = 0; i < 4; ++i) {
         const auto name = "btnMain" + std::to_string(i);
         gameswf::as_value button;
@@ -646,9 +724,10 @@ MenuRuntime::~MenuRuntime()
 
 void MenuRuntime::advance(double milliseconds)
 {
-    // MenuFX::Update 0x3f0139 -> RenderFX::Update 0x3f0041: the movie advances, then the clicks
-    // whose release animation stopped are sent.
-    runtime->renderFX.update(static_cast<int32_t>(milliseconds), false);
+    // MenuFX::Update 0x3f0139: RenderFX::Update 0x3f0041 (the movie advances, then the clicks whose
+    // release animation stopped are sent), the top state's Update(int), and the hide of the
+    // registered states whose "hide" animation stopped.
+    runtime->menuFX.update(static_cast<int32_t>(milliseconds), false);
     runtime->applyLabels();
     if (runtime->page == Runtime::Page::sound) {
         try {
@@ -899,6 +978,11 @@ void MenuRuntime::bindManagerOwners(TouchScreenBase& touchScreen, const StateMac
 {
     runtime->touchScreen = &touchScreen;
     runtime->stateMachine = &machine;
+}
+
+void MenuRuntime::bindGameLoaded(const bool& gameLoaded)
+{
+    runtime->gameLoadedWord = &gameLoaded;
 }
 
 RetailMenuHost& MenuRuntime::menuHost()

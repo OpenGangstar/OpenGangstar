@@ -162,6 +162,34 @@ RetailHudCommand toCommand(const Cmd& c)
     return out;
 }
 
+// OG-277: a native command as a trace row (the ToggleButton +0x68 / Background +0x74 splice below).
+Cmd fromCommand(const RetailHudCommand& c)
+{
+    Cmd out{};
+    out.op = int(c.op);
+    out.frame = c.frame;
+    out.x = c.x;
+    out.y = c.y;
+    out.flags = c.flags;
+    out.color = c.tinted ? c.color[0] : 0;
+    out.clip = c.clip;
+    out.transformed = c.transformed;
+    for (size_t i = 0; i < 16; ++i) out.transform[i] = bits(c.transform[i]);
+    out.component = c.component;
+    return out;
+}
+
+// OG-277: the OG-189 / composite traces ran ToggleButton +0x68 and Background +0x74 as endpoints (an external
+// slot command each). Both are ported now; their draw2d is checked against original execution in
+// world_host_hud (og277_oracle.py photo), so the external slot command is replaced by the native draw2d output.
+void spliceNative(const RetailHud& hud, const Cmd& c, std::vector<Cmd>& want)
+{
+    RetailHudDrawList native;
+    if (c.component == hudRadioToggle) hud.radioToggle.draw2d(native);
+    else hud.background.draw2d(std::nullopt, native);
+    for (const auto& n : native) want.push_back(fromCommand(n));
+}
+
 std::string describe(const RetailHudCommand& c)
 {
     std::ostringstream s;
@@ -477,10 +505,14 @@ void composite(const RetailSprite& sprite)
         // slot command is dropped too.
         // OG-242: the SpyGauge +152 is ported. Bit 25 of neither IHud is ever set in the session, so
         // the gauge stays hidden and SpyGauge::draw2d 0x32b961 draws nothing (og242_oracle.py gauge).
+        // OG-277: ToggleButton +0x68 and Background +0x74 are ported (spliceNative).
         std::vector<Cmd> want;
         for (const auto& c : f.draws)
-            if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted ||
-                                                                     c.component == hudSpyGauge)))
+            if (c.op == int(RetailHudCommand::Op::external) &&
+                (c.component == hudRadioToggle || c.component == hudBackground))
+                spliceNative(hud, c, want);
+            else if (!(c.op == int(RetailHudCommand::Op::external) && (c.component == hudMinimap || c.component == hudWanted ||
+                                                                          c.component == hudSpyGauge)))
                 want.push_back(c);
         expectDraws("composite " + label, hud.draw(frame), want);
         ++checks;

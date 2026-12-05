@@ -140,6 +140,12 @@ struct MenuHost final : RetailMenuHost {
     }
     std::string currentStateName() override { return stack.back(); }
     void refreshCurrentState() override { calls.push_back("refresh"); }
+    // OG-285a: MenuManager::getState(name) -> MenuState::GetDepth (+0x64, the depth MenuState::Show stored).
+    std::map<std::string, std::int32_t> stateDepths;
+    std::int32_t stateDepth(const char *name) override {
+        calls.push_back(std::string("stateDepth ") + name);
+        return stateDepths.at(name);
+    }
     RetailFxRef findText(const char *path) override {
         calls.push_back(std::string("find ") + path);
         const auto found = fields.find(path);
@@ -301,11 +307,49 @@ void menus() {
     ui.menuPopAll(false);
     require(host.calls.back() == "playSound 0xda", "menuPopAll(false) plays 0xda");
 
-    // menuStateDepth: MenuFX::GetState has no native owner.
+    // menuStateDepth: MenuManager::getState -> MenuState::GetDepth on the menu host (OG-285a).
     require(hasRow("menu", "getState MenuFX +0xbc GetState 0x3ecd89 depth +0x64"), "oracle getState row");
     host.calls.clear();
-    rejects([&] { ui.menuStateDepth("Tutorial"); }, "MenuFX::GetState 0x3ecd89", "menuStateDepth");
-    require(host.calls.empty(), "menuStateDepth throws before any MenuFX call");
+    host.stateDepths["Tutorial"] = 2;
+    require(ui.menuStateDepth("Tutorial") == 2 && host.calls == std::vector<std::string>{"stateDepth Tutorial"},
+            "menuStateDepth is the menu host's getState -> GetDepth");
+    // A host without the MenuFX layer keeps the default explicit throw.
+    struct NoStates final : RetailMenuHost {
+        [[noreturn]] void unused() { throw std::logic_error("unused"); }
+        std::int32_t depth() override { unused(); }
+        double timeStamp() override { unused(); }
+        std::vector<std::int32_t> touches() override { unused(); }
+        RetailMenuTouch touch(std::int32_t) override { unused(); }
+        bool touchInZone(const RetailMenuZone &) override { unused(); }
+        void clearTouches() override { unused(); }
+        void updateCursor(const RetailFxCursor &, std::int32_t) override { unused(); }
+        void updateMenuFX(std::int32_t) override { unused(); }
+        std::int32_t widgetCount() override { unused(); }
+        bool widgetPresent(std::int32_t) override { unused(); }
+        bool widgetVisible(std::int32_t) override { unused(); }
+        bool widgetCharacterVisible(std::int32_t) override { unused(); }
+        std::int32_t widgetCharacterPlayState(std::int32_t) override { unused(); }
+        void hideWidgetCharacter(std::int32_t) override { unused(); }
+        bool tutorialCursorPressed(std::int32_t) override { unused(); }
+        std::int32_t optionSettingsDepth() override { unused(); }
+        void refreshOptionSettings() override { unused(); }
+        void playSound(std::int32_t) override { unused(); }
+        void pushState(const char *) override { unused(); }
+        void switchState(const char *) override { unused(); }
+        void popState() override { unused(); }
+        std::string currentStateName() override { unused(); }
+        void refreshCurrentState() override { unused(); }
+        RetailFxRef findText(const char *) override { unused(); }
+        bool textVisible(RetailFxRef) override { unused(); }
+        void setTextVisible(RetailFxRef, bool) override { unused(); }
+        void setMenuText(RetailFxRef, const char *, bool) override { unused(); }
+        std::optional<std::int32_t> textHeight(RetailFxRef) override { unused(); }
+        std::optional<std::int32_t> textY(RetailFxRef) override { unused(); }
+        void setTextY(RetailFxRef, double) override { unused(); }
+        std::int32_t screenHeight() override { unused(); }
+        const char *string(std::int32_t) override { unused(); }
+    } noStates;
+    rejects([&] { noStates.stateDepth("Tutorial"); }, "MenuFX::GetState 0x3ecd89", "default stateDepth");
 
     // pushBlockingTutorial: the session's tutorial owner.
     require(hasRow("blockingTutorial", "new 8 GSBlockingTutorial() _pushState"), "oracle pushState row");
@@ -464,11 +508,11 @@ void hudBoundaries() {
     ui.hudBlink(7);
     ui.hudBlink(-1);
     ui.hudBlink(0x7fffffff);
-    for (int element = 0; element < 6; ++element)
-        rejects([&] { ui.hudBlink(element); }, "CHudManager::blink(" + std::to_string(element) + ") 0x323705",
-                "hudBlink(" + std::to_string(element) + ")");
-    // Executed CHudManager::blink: -1 and 7 call nothing; 0..5 blink components other than the selectors
-    // (the throwing cases); 6 blinks exactly +0xb8 then +0xbc with (true, false).
+    // OG-277: 0..6 resolve the K11 RetailWorldHud (absent here: the owner throws).
+    for (int element = 0; element <= 6; ++element)
+        rejects([&] { ui.hudBlink(element); }, "no CHudManager", "hudBlink(" + std::to_string(element) + ")");
+    // Executed CHudManager::blink: -1 and 7 call nothing; 0..5 blink components other than the selectors;
+    // 6 blinks exactly +0xb8 then +0xbc with (true, false).
     require(hasRow("execBlink", "element -1 calls none") && hasRow("execBlink", "element 7 calls none"),
             "executed blink returns above 6 (unsigned)");
     require(hasRow("execBlink", "element 6 calls 0xb8:10 0xbc:10"), "executed blink(6) is the two selectors");
@@ -478,7 +522,7 @@ void hudBoundaries() {
         if (element >= 0 && element < 6)
             require(row.find("calls none") == std::string::npos && row.find("0xb8:") == std::string::npos &&
                         row.find("0xbc:") == std::string::npos,
-                    "executed blink(" + std::to_string(element) + ") reaches the private buttons only");
+                    "executed blink(" + std::to_string(element) + ") reaches components other than the selectors");
     }
     rejects([&] { ui.hudLimitToWeapon(3); }, "no CHudManager", "hudLimitToWeapon without a HUD");
 }
@@ -532,6 +576,17 @@ struct HudControls final : RetailWorldHudControls {
     void analogStickMode(std::int32_t) override {}
     void enableAccelerometer() override {}
     void disableAccelerometer() override {}
+    // OG-277: the CControlManager-owned AnalogStick +0x24, Wheel +0x28 and SlideControl +0x50 / +0x54 (their
+    // HudElement part; blink reaches only HudElement::blink 0x328819). Unbound: NULL (blink throws).
+    bool bound = false;
+    std::map<std::uint16_t, RetailHudElement> elements{{std::uint16_t(hudAnalogStick), RetailHudElement(0, false)},
+                                                        {std::uint16_t(hudWheel), RetailHudElement(0, false)},
+                                                        {std::uint16_t(hudSlide80), RetailHudElement(0, false)},
+                                                        {std::uint16_t(hudSlide84), RetailHudElement(0, false)}};
+    RetailHudElement *controlElement(std::uint16_t slot) override {
+        const auto it = elements.find(slot);
+        return bound && it != elements.end() ? &it->second : nullptr;
+    }
 };
 
 void hud(const std::filesystem::path &root) {
@@ -549,7 +604,8 @@ void hud(const std::filesystem::path &root) {
     o.worldHud = &world;
     RetailWorldScriptUi ui(o);
 
-    // ---- CHudManager::blink's jump table
+    // ---- CHudManager::blink's jump table (OG-277: every case), against the oracle's (offset, force) rows:
+    // exactly the listed components change, each as HudElement::blink(true, force) of its prior state.
     std::map<int, std::vector<std::pair<int, int>>> cases;
     for (const auto &row : rows("blink")) {
         int element = 0, offset = 0, force = 0;
@@ -557,33 +613,57 @@ void hud(const std::filesystem::path &root) {
             cases[element].push_back({offset, force});
     }
     require(cases.size() == 7, "oracle blink has cases 0..6");
+    const auto componentAt = [&](std::uint16_t slot) -> RetailHudElement * {
+        if (auto *c = retail.component(slot))
+            return c;
+        return controls.controlElement(slot);
+    };
+    using Snapshot = std::map<std::uint16_t, std::pair<std::uint32_t, std::int32_t>>;
+    const auto snapshot = [&] {
+        Snapshot out;
+        for (std::uint16_t slot = hudAnalogStick; slot <= hudWeaponSelectorExtra; slot += 4)
+            if (const auto *c = componentAt(slot))
+                out[slot] = {c->flags, c->blinkTimer};
+        return out;
+    };
     for (const auto &[element, targets] : cases) {
-        const auto selector = retail.weaponSelector.flags, extra = retail.weaponSelectorExtra.flags;
-        bool reachable = true;
-        for (const auto &[offset, force] : targets)
-            reachable = reachable && (offset == hudWeaponSelector || offset == hudWeaponSelectorExtra) && force == 0;
-        if (!reachable) {
-            rejects([&] { ui.hudBlink(element); }, "0x323705", "hudBlink(" + std::to_string(element) + ")");
-            require(retail.weaponSelector.flags == selector && retail.weaponSelectorExtra.flags == extra,
-                    "a throwing hudBlink changes no component");
-            continue;
+        // A control object the binding lacks: the throw names it and changes nothing.
+        bool needsControl = false;
+        for (const auto &target : targets)
+            needsControl = needsControl || retail.component(static_cast<std::uint16_t>(target.first)) == nullptr;
+        controls.bound = false;
+        if (needsControl) {
+            const auto before = snapshot();
+            rejects([&] { ui.hudBlink(element); }, "CHudManager::blink(" + std::to_string(element) + ") 0x323705",
+                    "hudBlink(" + std::to_string(element) + ") without the control objects");
+            require(snapshot() == before, "a throwing hudBlink changes no component");
         }
-        RetailHudElement wantSelector = retail.weaponSelector, wantExtra = retail.weaponSelectorExtra;
-        wantSelector.blink(true, false);
-        wantExtra.blink(true, false);
-        ui.hudBlink(element);
-        require(retail.weaponSelector.flags == wantSelector.flags && retail.weaponSelector.blinkTimer == wantSelector.blinkTimer,
-                "hudBlink(6) blinks weaponSelector +0xb8");
-        require(retail.weaponSelectorExtra.flags == wantExtra.flags &&
-                    retail.weaponSelectorExtra.blinkTimer == wantExtra.blinkTimer,
-                "hudBlink(6) blinks weaponSelectorExtra +0xbc");
-        // HudElement::blink: only a visible (or forced) element starts blinking.
-        world.toggleWeaponSelector(true);
-        ui.hudBlink(element);
-        require((retail.weaponSelector.flags & 16) && (retail.weaponSelectorExtra.flags & 16),
-                "hudBlink(6) of the shown selector sets blinking on both");
-        world.toggleWeaponSelector(false);
+        controls.bound = true;
+        for (const bool shown : {false, true}) {
+            for (const auto &target : targets)
+                if (shown)
+                    componentAt(static_cast<std::uint16_t>(target.first))->show();
+            const auto before = snapshot();
+            Snapshot want = before;
+            for (const auto &[offset, force] : targets) {
+                const auto slot = static_cast<std::uint16_t>(offset);
+                require(before.count(slot) == 1, "blink target +" + std::to_string(offset) + " resolves");
+                RetailHudElement copy = *componentAt(slot);
+                copy.blink(true, force != 0);
+                want[slot] = {copy.flags, copy.blinkTimer};
+            }
+            ui.hudBlink(element);
+            require(snapshot() == want, "hudBlink(" + std::to_string(element) + ") shown=" + std::to_string(shown) +
+                                            " blinks exactly the oracle's components");
+            for (const auto &[offset, force] : targets)
+                require(!(shown || force) || componentAt(static_cast<std::uint16_t>(offset))->isBlinking(),
+                        "hudBlink(" + std::to_string(element) + ") starts a visible or forced component blinking");
+            for (const auto &target : targets)
+                componentAt(static_cast<std::uint16_t>(target.first))->reset();
+        }
     }
+    retail.hide();
+    controls.bound = false;
 
     // ---- CHudManager::show
     ui.hudShow();

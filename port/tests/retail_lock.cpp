@@ -162,7 +162,8 @@ struct World {
     World() { tables.setup(); }
     void bind(const RetailLockWorld &lockWorld) {
         locks = std::make_unique<RetailLockInstance>(lockWorld);
-        targets = std::make_unique<RetailWorldLevelObjectTargets>(characters, *locks);
+        targets = std::make_unique<RetailWorldLevelObjectTargets>(
+            characters, *locks, graph, []() -> const RetailLevelObjectHighlights * { return nullptr; });
         level = std::make_unique<RetailLevelObjectWorld>(
             RetailLevelObjectWorld{tables, metatypes, gom, pools, graph, *targets, *targets});
     }

@@ -4,8 +4,9 @@
 // TouchScreenBase, StateMachine, MenuWidget, SoundManager) and the playEx call sites. The test
 // checks that the real endpoints route to those owners (the original TouchScreenBase, the bound
 // StateMachine, RetailRenderFX::updateCursor, RetailAudio::play inside the +0x8c bracket, the Texts
-// fields, StringManager) and that the MenuFX-state / MenuManager-widget endpoints throw naming the
-// original symbol at the oracle's address. With --assets the menu is the retail newmenu.swf.
+// fields, StringManager), that the MenuFX-state endpoints throw on a main-menu page naming the original
+// symbol at the oracle's address, and (OG-285a) that in game they and the MenuManager widgets are the
+// ported MenuFX layer (menu_runtime_fx.h). With --assets the menu is the retail newmenu.swf.
 #include "menu_runtime.h"
 
 #include "StateMachine.h"
@@ -136,10 +137,9 @@ void menuHost(const std::filesystem::path& root)
     requireThrows("timeStamp (unbound)", [&] { host.timeStamp(); },
                   {"StateMachine::getTimeStamp", hex(original("update getTimeStamp target"))});
 
-    // The MenuFX state stack and the MenuManager widgets have no native owner.
+    // On a main-menu page the pages stand in for the Menus::MainMenu / Options states, so the MenuFX
+    // state stack endpoints throw there (OG-285a: in game they are MenuFX's, below).
     requireThrows("depth on a menu page", [&] { host.depth(); }, {"MenuFX +0xe4"});
-    requireThrows("updateMenuFX", [&] { host.updateMenuFX(33); },
-                  {"MenuFX::Update", hex(original("MenuFX vt+0x10"))});
     requireThrows("pushState", [&] { host.pushState("Pause"); },
                   {"MenuFX::PushMenu", hex(original("MenuFX vt+0x24"))});
     requireThrows("switchState", [&] { host.switchState("Pause"); },
@@ -148,21 +148,43 @@ void menuHost(const std::filesystem::path& root)
     requireThrows("currentStateName", [&] { host.currentStateName(); }, {"MenuFX::GetCurrentState", "0x3ecaa9"});
     requireThrows("refreshCurrentState", [&] { host.refreshCurrentState(); },
                   {"MenuState::UpdateLocalization", hex(original("Menus::OptionGameSettings vt+0x30"))});
-    requireThrows("widgetCount", [&] { host.widgetCount(); }, {"MenuManager +0x1a8", "MenuManager::setup 0x2e574d"});
-    requireThrows("widgetPresent", [&] { host.widgetPresent(23); }, {"MenuManager +0x1a4"});
-    requireThrows("widgetVisible", [&] { host.widgetVisible(23); },
-                  {"MenuWidget::IsVisible", hex(original("update IsVisible target")),
-                   hex(original("MenuWidget::IsVisible offset"))});
-    requireThrows("widgetCharacterVisible", [&] { host.widgetCharacterVisible(0); }, {"vt+0x148", "0x2e49"});
-    requireThrows("widgetCharacterPlayState", [&] { host.widgetCharacterPlayState(0); }, {"vt+0x8c", "0x2e49"});
-    requireThrows("hideWidgetCharacter", [&] { host.hideWidgetCharacter(0); }, {"vt+0x144", "0x2e4a"});
-    requireThrows("tutorialCursorPressed", [&] { host.tutorialCursorPressed(23); },
-                  {"Widgets::Tutorial::IsCursorPressed", hex(original("update IsCursorPressed target")),
-                   hex(original("Tutorial::IsCursorPressed offset"))});
-    requireThrows("optionSettingsDepth", [&] { host.optionSettingsDepth(); },
-                  {"MenuManager::getState", hex(original("update getState target")), "MenuState::GetDepth"});
-    requireThrows("refreshOptionSettings", [&] { host.refreshOptionSettings(); },
-                  {"Menus::OptionGameSettings::Refresh", hex(original("update Refresh target"))});
+    // MenuManager +0x1a4 / +0x1a8: the 32 widgets of MenuManager::setup 0x2e574d over newmenu.swf
+    // (menu_runtime_fx.h); each MenuWidget constructor hid its character.
+    require(host.widgetCount() == 32, "MenuManager::setup builds 32 widgets");
+    for (int32_t i = 0; i < 32; ++i) require(host.widgetPresent(i), "widget " + std::to_string(i) + " is present");
+    require(!host.widgetPresent(32) && !host.widgetPresent(-1), "no widget outside +0x1a8");
+    require(!host.widgetVisible(23), "MenuWidget::IsVisible (+0x10) of the hidden tutorial");
+    require(!host.widgetCharacterVisible(23), "the tutorial character is hidden (vt+0x148)");
+    (void)host.widgetCharacterPlayState(23);
+    host.hideWidgetCharacter(23);
+    require(!host.widgetCharacterVisible(23), "hideWidgetCharacter is vt+0x144(false)");
+    require(!host.tutorialCursorPressed(23), "Widgets::Tutorial::IsCursorPressed (+0x20) starts released");
+    requireThrows("widgetVisible outside +0x1a8", [&] { host.widgetVisible(32); }, {"MenuManager +0x1a4 / +0x1a8"});
+    // The 23 registered states start at depth 0.
+    require(host.optionSettingsDepth() == 0, "getState(\"OptionGameSettings\")->GetDepth() is 0");
+    require(host.stateDepth("Splash") == 0, "getState(\"Splash\")->GetDepth() is 0");
+    bool unknownState = false;
+    try {
+        host.stateDepth("Pause");
+    } catch (const RetailMenuError& error) {
+        unknownState = std::string(error.what()).find(hex(original("update getState target"))) != std::string::npos;
+    }
+    require(unknownState, "an unregistered state is MenuManager::getState's NULL");
+    // Menus::OptionGameSettings::Refresh reads GSLoading::isGameLoaded, which must be bound.
+    requireThrows("refreshOptionSettings (unbound)", [&] { host.refreshOptionSettings(); },
+                  {"GSLoading::isGameLoaded", "bindGameLoaded"});
+    bool gameLoaded = false;
+    menu.bindGameLoaded(gameLoaded);
+    host.refreshOptionSettings();
+    require(!host.widgetCharacterVisible(0x12), "Refresh with no loaded game: one page, widgetArrows hidden");
+    // MenuManager::preloadGlyphs(true): RenderFX::ClearFonts has no native owner.
+    bool clearFonts = false;
+    try {
+        host.preloadGlyphs(true);
+    } catch (const RetailMenuError& error) {
+        clearFonts = std::string(error.what()).find("RenderFX::ClearFonts 0x3eee95") != std::string::npos;
+    }
+    require(clearFonts, "preloadGlyphs(true) throws at RenderFX::ClearFonts");
 
     // Bound owners: the original TouchScreenBase and the StateMachine.
     TestScreen screen;
@@ -231,13 +253,34 @@ void menuHost(const std::filesystem::path& root)
     require(manager.setText(2, static_cast<const char*>(nullptr), nullptr) && !host.textVisible(dialog),
             "setText(NULL) hides the dialog");
 
-    // MenuManager over the host: in game the stack is empty, so update reaches the widgets.
+    // MenuManager over the host: in game the stack is MenuFX's and starts empty, so update reaches the
+    // widgets.
     menu.enterGame();
     require(host.depth() == 0, "depth in game is 0");
-    requireThrows("MenuManager::update in game", [&] { manager.update(); }, {"MenuManager +0x1a8"});
-    requireThrows("MenuManager::push", [&] { manager.push("Pause", true); }, {"MenuFX::PushMenu"});
-    requireThrows("MenuManager::switchTo", [&] { manager.switchTo("Pause", true); }, {"MenuFX::SwitchMenu"});
+    manager.update();
     manager.pop(false);  // depth 0: no state to pop, no sound
+    // Menus::Splash overrides nothing: MenuFX::PushMenu / PopMenu run end to end.
+    manager.push("Splash", true);
+    require(host.depth() == 1 && host.currentStateName() == "Splash" && host.stateDepth("Splash") == 1,
+            "MenuFX::PushMenu(\"Splash\")");
+    require(host.widgetVisible(0x19), "Splash shows its widget 0x19");
+    manager.update();
+    manager.pop(true);
+    require(host.depth() == 0 && host.stateDepth("Splash") == 0 && !host.widgetVisible(0x19),
+            "MenuFX::PopMenu hides Splash");
+    // An unregistered state: MenuFX::SetMenu finds no state, and the refresh reads the NULL current state.
+    requireThrows("MenuManager::push of an unregistered state", [&] { manager.push("Pause", true); },
+                  {"MenuFX::GetCurrentState 0x3ecaa9 is NULL"});
+    requireThrows("MenuManager::switchTo of an unregistered state", [&] { manager.switchTo("Pause", true); },
+                  {"MenuFX::GetCurrentState 0x3ecaa9 is NULL"});
+    // A state whose overrides are not ported throws naming the original.
+    bool tutorialShow = false;
+    try {
+        manager.push("Tutorial", true);
+    } catch (const RetailMenuError& error) {
+        tutorialShow = std::string(error.what()).find("Menus::Tutorial::Show 0x2ea435") != std::string::npos;
+    }
+    require(tutorialShow, "MenuFX::PushMenu(\"Tutorial\") reaches Menus::Tutorial::Show");
     std::filesystem::remove_all(saves);
 }
 } // namespace

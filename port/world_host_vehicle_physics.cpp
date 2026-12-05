@@ -10,6 +10,7 @@
 #include "retail_height.h"
 #include "retail_player_object.h"
 #include "retail_random48.h"
+#include "retail_scene.h"
 #include "retail_scene_pool.h"
 #include "retail_timeline.h"
 #include "retail_trail.h"
@@ -343,23 +344,32 @@ bool RetailWorldVehiclePhysics::doorInTransition(RetailVehicle &vehicle, bool le
 // Vehicle::closeDoor 0x30a58d (+1004 / +1005 = 1, setDoorAnim 0x30a52d("car_close_door")).
 void RetailWorldVehiclePhysics::closeDoor(RetailVehicle &vehicle, bool left) { vehicle.closeDoor(left); }
 
-void RetailWorldVehiclePhysics::setBodyTexture(RetailVehicle &, bool) {
-    unported("repairMaterialNode (+416)->getMaterial(0).setTexture(0, +408 / +412) (Vehicle::repair 0x30b9a5, "
-             "Update 0x313b01): RetailActorMaterial has no texture-layer setter.");
+// ---- OG-273
+// Vehicle::repair 0x30ba7a..0x30ba94 / Update 0x314848..0x314862 / explode: +416 vt+0x94 getMaterial(0),
+// then SMaterial::setTexture(0, +408 / +412) 0x21d7e5 (GOT+0x108c).
+void RetailWorldVehiclePhysics::setBodyTexture(RetailVehicle &vehicle, bool damaged) {
+    auto &material = node(vehicle, RetailVehicleNode::repairMaterial, "Vehicle repairMaterialNode (+416) getMaterial");
+    if (material.type() != retailSceneMeshType && material.type() != retailSceneSkinnedMeshType)
+        throw std::logic_error("Vehicle +416 getMaterial (vt+0x94): only CColladaMeshSceneNode::getMaterial 0x2a29dc "
+                               "(mesh and skin nodes) is ported; ISceneNode::getMaterial 0x272920 returns NULL.");
+    if (material.materialCount() == 0)
+        throw std::logic_error("CColladaMeshSceneNode::getMaterial 0x2a29dc(0) on a node without materials (the "
+                               "original reads +0x160[0] past the array).");
+    const auto &p = vehicle.pooledScene();
+    material.materialOwner(0)->setTexture(0, damaged ? p.damageTexture : p.repairTexture);
 }
 
-void RetailWorldVehiclePhysics::loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) {
-    unported("Vehicle::Load 0x30ff41's non-pooled scene block (a metatype without a scene pool) is unported.");
+// Vehicle::Load 0x31016a..0x310394 / 0x310396..0x3103c6, ~Vehicle 0x311608..0x31162c (RetailVehicle's bodies).
+void RetailWorldVehiclePhysics::loadScene(RetailVehicle &vehicle, RetailActorScene &scene,
+                                          const CityVehicleDefinition &) {
+    vehicle.loadUnpooledScene(scene);
 }
 
-void RetailWorldVehiclePhysics::finishLoadScene(RetailVehicle &, RetailActorScene &) {
-    unported("Vehicle::Load 0x30ff41's non-pooled scene tail is unported.");
+void RetailWorldVehiclePhysics::finishLoadScene(RetailVehicle &vehicle, RetailActorScene &scene) {
+    vehicle.finishUnpooledScene(scene);
 }
 
-void RetailWorldVehiclePhysics::removeShadow(RetailVehicle &) {
-    unported("~Vehicle 0x311499 root->removeChild(+672): the non-pooled shadow node of Vehicle::Load 0x30ff41 is "
-             "unported.");
-}
+void RetailWorldVehiclePhysics::removeShadow(RetailVehicle &vehicle) { vehicle.removeUnpooledShadow(); }
 
 std::vector<RetailPhysicsOwnerState **> RetailWorldVehiclePhysics::characterLastHitVehicles() {
     unported("Vehicle::notifyHitNPCofDespawn 0x30a311: Character +196 lastHitVehicle is the K23 ContactListener "

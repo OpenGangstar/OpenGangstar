@@ -197,10 +197,8 @@ RetailWeaponPoint RetailWorldWeaponHost::muzzleOrigin(RetailWeaponNode muzzle) {
     return {absolute[12], absolute[13], absolute[14]};
 }
 
-void RetailWorldWeaponHost::setPhotoTaken() {
-    refuse("Weapon::photo 0x330ecd: CHudManager +0x74 (Background) byte +0x38 is not modelled by RetailHud "
-           "(retail_hud.h, K11).");
-}
+// Weapon::photo 0x330ef2: `strb 1, [(Application +0x4c) +0x74, #0x38]` (OG-277: RetailHud::background).
+void RetailWorldWeaponHost::setPhotoTaken() { o.hud().setPhotoTaken(); }
 
 void RetailWorldWeaponHost::setVisible(RetailWeaponNode identity, bool visible) {
     node(identity, "ISceneNode::setVisible 0x27305d").setVisible(visible);

@@ -23,7 +23,7 @@
 // vectors and the K21 RetailWorldAi). RetailNpc::onDespawn / disable (retail_npc.cpp) implement
 // RetailNpcDespawnCallees over the NPC's own words and owners. Callees with no native owner throw
 // (see "Strict stops" in world_host_gs3d.cpp):
-//   Vehicle::isDoorClear(bool, b2Body*) 0x30a731 (K09 / K06 vehicle doors);
+//   Vehicle::isDoorClear(bool, b2Body*) 0x30a731 (OG-273: the native RetailVehicle::isDoorClear);
 //   Item::isUsable 0x2fc495, Item::add 0x2fca3d, Item::playPickupSound 0x2fcef9 (K27 Item);
 //   Character::positionInVehicle(bool) 0x2f4a79 of an NPC driver (K19), Character::show 0x2f4659 of
 //   the Player as a driver.

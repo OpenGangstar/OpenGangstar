@@ -24,8 +24,8 @@
 //                          Vehicle::enable 0x30bb65 / Vehicle::disable 0x310fa9 are unported: they throw.
 //   isDead                 vt+0x54: RetailLevelObject::isDead (LevelObject 0x2f74f5, Character 0x2f1f1d,
 //                          Vehicle 0x307b71)
-//   showHighlight          LevelObject::showHighlight 0x316d09: icon < 0 is RetailLevelObject::showHighlight;
-//                          icon >= 0 (the highlight icon timeline) is unported and throws
+//   showHighlight          LevelObject::showHighlight 0x316d09: RetailLevelObject::showHighlight, both paths
+//                          (OG-282: icon >= 0 reads the K03 host's LevelObject::s_highlights tables)
 //   isPhotographed         vt+0x68: NPC 0x2fd46d (+356 bit 17, RetailNpc::flags356Value), Vehicle 0x307b45
 //                          (+344 bit 15, RetailVehicle::vehicleFlags), else LevelObject 0x2f1441 (false)
 //   metatype               LevelObject::GetMetatype 0x316a51: RetailLevelObject::metatype

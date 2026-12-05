@@ -1,0 +1,1073 @@
+#include "menu_runtime_fx.h"
+
+#include <cstdio>
+#include <cstring>
+#include <utility>
+
+// OG-285a: see menu_runtime_fx.h. Every body below was read from the ARM ELF at the address its
+// comment names; "unported" slots throw RetailMenuError naming the override.
+
+namespace {
+constexpr uint32_t menuStateBase = 0x68;   // sizeof(MenuState): the Menus:: fields start here
+constexpr uint32_t menuWidgetBase = 0x14;  // sizeof(MenuWidget): the Widgets:: fields start here
+
+const char* slotName(int32_t slot, bool state)
+{
+    if (state) {
+        switch (slot) {
+        case 0x8: return "Create";
+        case 0xc: return "Show";
+        case 0x10: return "Hide";
+        case 0x14: return "GotFocus";
+        case 0x18: return "LostFocus";
+        case 0x1c: return "Update";
+        case 0x20: return "Update(int)";
+        case 0x24: return "OnEvent";
+        case 0x28: return "OnFSCommand";
+        case 0x2c: return "CanHandleEvent";
+        case 0x30: return "UpdateLocalization";
+        case 0x34: return "Notify";
+        case 0x38: return "IsModal";
+        default: return "slot";
+        }
+    }
+    switch (slot) {
+    case 0x0: return "AutoHide";
+    case 0x4: return "Show";
+    case 0x8: return "Hide";
+    case 0xc: return "Enable";
+    case 0x10: return "Disable";
+    case 0x14: return "OnEvent";
+    case 0x18: return "UpdateLocalization";
+    default: return "slot";
+    }
+}
+
+std::string hex(uint32_t value)
+{
+    char text[16];
+    std::snprintf(text, sizeof text, "0x%x", value);
+    return text;
+}
+
+void checkField(uint32_t offset, uint32_t width, uint32_t base, uint32_t size, const char* className)
+{
+    if (offset < base || offset + width > size)
+        throw RetailMenuError(std::string(className) + " has no field at +" + hex(offset) + " (fields +" + hex(base) +
+                              "..+" + hex(size) + ")");
+}
+
+int32_t readWord(const std::vector<uint8_t>& fields, uint32_t offset)
+{
+    int32_t value;
+    std::memcpy(&value, fields.data() + offset, sizeof value);
+    return value;
+}
+
+void writeWord(std::vector<uint8_t>& fields, uint32_t offset, int32_t value)
+{
+    std::memcpy(fields.data() + offset, &value, sizeof value);
+}
+
+int32_t floatBits(float value)
+{
+    int32_t bits;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+// gameswf::array<int>::remove(int) 0x2e9529: a one-element array is resize(0); otherwise the tail
+// moves down. The constructors remove the first entry equal to the value (none: no change).
+void removeFirst(std::vector<int32_t>& list, int32_t value)
+{
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i] != value) continue;
+        if (list.size() == 1) list.clear();
+        else list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+        return;
+    }
+}
+
+// Menus::OptionGameSettings::OptionGameSettings 0x2e80e5: ResStream("./ScriptChapterStartup.array"),
+// DataStream big-endian (endian 1), ReadInt count, then count ReadInt stored from +0x88.
+std::vector<int32_t> chapterStartups(RetailMenuFXHost& host)
+{
+    const auto bytes = host.resource("ScriptChapterStartup.array");
+    if (!bytes)
+        throw RetailMenuError("Menus::OptionGameSettings::OptionGameSettings 0x2e80e5 reads ./ScriptChapterStartup.array, "
+                              "which is missing (ResStream 0x34ef95).");
+    size_t at = 0;
+    const auto readInt = [&] {
+        if (at + 4 > bytes->size())
+            throw RetailMenuError("Menus::OptionGameSettings::OptionGameSettings 0x2e80e5: DataStream::ReadInt 0x34e961 "
+                                  "past the end of ./ScriptChapterStartup.array.");
+        const auto* b = bytes->data() + at;
+        at += 4;
+        return static_cast<int32_t>((uint32_t{b[0]} << 24) | (uint32_t{b[1]} << 16) | (uint32_t{b[2]} << 8) | b[3]);
+    };
+    const int32_t count = readInt();
+    std::vector<int32_t> values;
+    for (int32_t i = 0; i < count; ++i) values.push_back(readInt());
+    return values;
+}
+} // namespace
+
+int32_t RetailMenuState::infoHelpPages = 0;
+
+// ---------------------------------------------------------------- tables
+
+const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
+{
+    // MenuManager::setup 0x2e5904..0x2e5b0a: slot, class, MenuWidget(name), operator new size, and the
+    // vtable slots the class overrides that are not ported (vtables 0x4a9868..0x4a9d20). The Show
+    // overrides of Mission, Money, Arrows, ContentBox, Title and BackgroundInGame only call
+    // MenuWidget::Show; Controls::Show, Dialog::Show, Tutorial::Show, BlockingTutorial::Show and
+    // Achievement::AutoHide are ported (RetailMenuWidget::show / autoHide).
+    static const std::vector<RetailMenuWidget::Kind> kinds{
+        {"Widgets::MainMenu", "widgetMainMenu", 0x38,
+         {{0x14, "Widgets::MainMenu::OnEvent", 0x2ef9fd}, {0x18, "Widgets::MainMenu::UpdateLocalization", 0x2ed389}}},
+        {"Widgets::IGMenu", "widgetIGMenu", 0x4c,
+         {{0x4, "Widgets::IGMenu::Show (Widgets::IGMenu::ShowButtons 0x2ec33d)", 0x2ed005},
+          {0x10, "Widgets::IGMenu::Disable", 0x2ef065},
+          {0x14, "Widgets::IGMenu::OnEvent", 0x2edd6d},
+          {0x18, "Widgets::IGMenu::UpdateLocalization", 0x2edc7d}}},
+        {"Widgets::Objective", "widgetObjective", 0x1c,
+         {{0x4, "Widgets::Objective::Show", 0x2ecf79}, {0x14, "Widgets::Objective::OnEvent", 0x2ef901},
+          {0x18, "Widgets::Objective::UpdateLocalization", 0x2edc1d}}},
+        {"Widgets::Shop", "widgetShop", 0x4c,
+         {{0x14, "Widgets::Shop::OnEvent", 0x2ed17d}, {0x18, "Widgets::Shop::UpdateLocalization", 0x2ed6bd}}},
+        {"Widgets::MapLegend", "widgetMapLegend", 0x38,
+         {{0x4, "Widgets::MapLegend::Show", 0x2ecf0d}, {0x14, "Widgets::MapLegend::OnEvent", 0x2ed299},
+          {0x18, "Widgets::MapLegend::UpdateLocalization", 0x2edb61}}},
+        {"Widgets::Corruption", "widgetCorruption", 0x18,
+         {{0x14, "Widgets::Corruption::OnEvent", 0x2ed139},
+          {0x18, "Widgets::Corruption::UpdateLocalization", 0x2ef0b1}}},
+        {"Widgets::Mission", "widgetMission", 0x18,
+         {{0x14, "Widgets::Mission::OnEvent", 0x2ed215}, {0x18, "Widgets::Mission::UpdateLocalization", 0x2ed8ad}}},
+        {"Widgets::Volumes", "widgetVolumes", 0x18,
+         {{0x4, "Widgets::Volumes::Show", 0x2f01c5}, {0x8, "Widgets::Volumes::Hide (SoundManager playlist)", 0x2ecd99},
+          {0x14, "Widgets::Volumes::OnEvent", 0x2eff19}, {0x18, "Widgets::Volumes::UpdateLocalization", 0x2ef415}}},
+        {"Widgets::Controls", "widgetControls", 0x1c,
+         {{0x14, "Widgets::Controls::OnEvent", 0x2efda5},
+          {0x18, "Widgets::Controls::UpdateLocalization", 0x2ee6ed}}},
+        {"Widgets::Language", "widgetLanguage", 0x18,
+         {{0x4, "Widgets::Language::Show", 0x2ed6a1}, {0x14, "Widgets::Language::OnEvent", 0x2efc31},
+          {0x18, "Widgets::Language::UpdateLocalization", 0x2ed615}}},
+        {"Widgets::Achievement", "widgetAchievement", 0x18,
+         {{0x18, "Widgets::Achievement::UpdateLocalization", 0x2ede5d}}},
+        {"Widgets::Achievements", "widgetAchievements", 0x90,
+         {{0x4, "Widgets::Achievements::Show", 0x2ece59}, {0xc, "Widgets::Achievements::Enable", 0x2ed10d},
+          {0x10, "Widgets::Achievements::Disable", 0x2ef01d}, {0x14, "Widgets::Achievements::OnEvent", 0x2eeda1},
+          {0x18, "Widgets::Achievements::UpdateLocalization", 0x2ee489}}},
+        {"Widgets::Statistics", "widgetStatistics", 0x164,
+         {{0x4, "Widgets::Statistics::Show", 0x2ee409}, {0xc, "Widgets::Statistics::Enable", 0x2ed0f1},
+          {0x10, "Widgets::Statistics::Disable", 0x2eeff9}, {0x14, "Widgets::Statistics::OnEvent", 0x2eec15},
+          {0x18, "Widgets::Statistics::UpdateLocalization", 0x2ee2c1}}},
+        {"Widgets::Help", "widgetHelp", 0x18, {{0x18, "Widgets::Help::UpdateLocalization", 0x2ed541}}},
+        {"Widgets::About", "widgetAbout", 0x58,
+         {{0x4, "Widgets::About::Show", 0x2ece95}, {0xc, "Widgets::About::Enable", 0x2ed11d},
+          {0x10, "Widgets::About::Disable", 0x2ef041}, {0x14, "Widgets::About::OnEvent", 0x2ee811},
+          {0x18, "Widgets::About::UpdateLocalization", 0x2ed459}}},
+        {"Widgets::Title", "widgetTitle", 0x18, {{0x18, "Widgets::Title::UpdateLocalization", 0x2ec0dd}}},
+        {"Widgets::Money", "widgetMoney", 0x14, {{0x18, "Widgets::Money::UpdateLocalization", 0x2edaf1}}},
+        {"Widgets::ContentBox", "widgetContentBox", 0x14, {}},
+        {"Widgets::Arrows", "widgetArrows", 0x1c,
+         {{0x14, "Widgets::Arrows::OnEvent", 0x2f0249}, {0x18, "Widgets::Arrows::UpdateLocalization", 0x2ecc15}}},
+        {"Widgets::BackgroundInGame", "widgetBG", 0x14, {}},
+        {"Widgets::BackgroundMainMenu", "widgetBGMain", 0x14, {}},
+        {"Widgets::Confirm", "widgetConfirm", 0x1c,
+         {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061}, {0x18, "Widgets::Confirm::UpdateLocalization", 0x2edec1}}},
+        {"MenuWidget", "widgetCarRepair", 0x14, {}},
+        {"Widgets::Tutorial", "widgetTutorial", 0x28,
+         {{0x14, "Widgets::Tutorial::OnEvent", 0x2ee979}, {0x18, "Widgets::Tutorial::UpdateLocalization", 0x2ef6f5}}},
+        {"Widgets::BlockingTutorial", "widgetTutoBlock", 0x28,
+         {{0x14, "Widgets::BlockingTutorial::OnEvent", 0x2eebc5},
+          {0x18, "Widgets::BlockingTutorial::UpdateLocalization", 0x2ef8c5}}},
+        {"MenuWidget", "widgetSplash", 0x14, {}},
+        {"Widgets::GameSetting", "widgetGameSetting", 0x1c,
+         {{0x14, "Widgets::GameSetting::OnEvent", 0x2efafd},
+          {0x18, "Widgets::GameSetting::UpdateLocalization", 0x2ed575}}},
+        {"Widgets::BlackBox", "widgetBlackBox", 0x18, {}},
+        {"Widgets::ConfirmPayment", "widgetConfirm", 0x20,
+         {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061},
+          {0x18, "Widgets::ConfirmPayment::UpdateLocalization", 0x2edfbd}}},
+        {"MenuWidget", "widgetRetroEffect", 0x14, {}},
+        {"Widgets::DemoBuy", "widgetBuy", 0x14,
+         {{0x14, "Widgets::DemoBuy::OnEvent", 0x2ed1c5}, {0x18, "Widgets::DemoBuy::UpdateLocalization", 0x2ed809}}},
+        {"Widgets::BackgroundDemoBuy", "widgetBGMain", 0x14, {}},
+    };
+    return kinds;
+}
+
+const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
+{
+    // MenuManager::setup 0x2e5b70..0x2e5dc8: the RegisterState order, the operator new sizes, the
+    // widget list the base constructor chain appends to +0x54 (InGameMenu {0x1b, 1}, Infos / Options /
+    // Services {0x11, 0x13}; the removes of InGameCarRental / InGameWeaponShop / BlockingTutorial /
+    // ConfirmPayment run in RetailMenuState::RetailMenuState), and the overrides of MenuState's slots (vtables 0x4a8fc0..0x4a97e8) that are not
+    // ported. Menus::Confirm::IsModal 0x2e7349 (returns 1) is ported as `modal`; Menus::Map::OnEvent
+    // 0x2e8639 is ported in RetailMenuState::onEvent.
+    using O = RetailMenuState::Override;
+    const O confirmGotFocus{0x14, "Menus::Confirm::GotFocus", 0x2e8899};
+    const O dialogLostFocus{0x18, "Menus::Dialog::LostFocus", 0x2e92b1};
+    const O confirmNotify{0x34, "Menus::Confirm::Notify", 0x2e7591};
+    const O inGameLostFocus{0x18, "Menus::InGameMenu::LostFocus", 0x2e9309};
+    const O optionsNotify{0x34, "Menus::Options::Notify", 0x2eab95};
+    const O infosUpdate{0x1c, "Menus::Infos::Update", 0x2eab21};
+    const O infosNotify{0x34, "Menus::Infos::Notify", 0x2ea7f5};
+    const O tutorialShow{0xc, "Menus::Tutorial::Show", 0x2ea435};
+    static const std::vector<RetailMenuState::Kind> kinds{
+        {"Menus::MainMenu", "MainMenu", 0x6c, {0, 0x14},
+         {{0x14, "Menus::MainMenu::GotFocus", 0x2e87f5}, {0x18, "Menus::MainMenu::LostFocus", 0x2e9285},
+          {0x1c, "Menus::MainMenu::Update", 0x2ea699}, {0x34, "Menus::MainMenu::Notify", 0x2ea479}}},
+        {"Menus::Map", "Map", 0x70, {0x1b, 1, 2, 4},
+         {{0x14, "Menus::Map::GotFocus", 0x2e90cd}, {0x18, "Menus::Map::LostFocus", 0x2e92f5},
+          {0x1c, "Menus::Map::Update", 0x2ebb31}, {0x34, "Menus::Map::Notify", 0x2e78ad}}},
+        {"Menus::ServiceMissions", "ServiceMissions", 0x68, {0x1b, 1, 0x11, 0x13, 6, 0x12, 0xf},
+         {{0x14, "Menus::ServiceMissions::GotFocus", 0x2e8fe9}, {0x18, "Menus::ServiceMissions::LostFocus", 0x2e92c9},
+          {0x34, "Menus::ServiceMissions::Notify", 0x2eb9dd}}},
+        {"Menus::ServiceWeaponShop", "ServiceWeaponShop", 0x74, {0x1b, 1, 0x11, 0x13, 0x11, 0x10, 3, 0x12},
+         {{0x14, "Menus::ServiceWeaponShop::GotFocus", 0x2e8f0d}, {0x18, "Menus::ServiceWeaponShop::LostFocus", 0x2e9461},
+          {0x1c, "Menus::ServiceWeaponShop::Update", 0x2eb45d}, {0x34, "Menus::ServiceWeaponShop::Notify", 0x2eb921}}},
+        {"Menus::ServiceCarRental", "ServiceCarRental", 0x70, {0x1b, 1, 0x11, 0x13, 0x10, 3, 0x12},
+         {{0x14, "Menus::ServiceCarRental::GotFocus", 0x2e8e31}, {0x18, "Menus::ServiceCarRental::LostFocus", 0x2e9435},
+          {0x1c, "Menus::ServiceCarRental::Update", 0x2eb12d}, {0x34, "Menus::ServiceCarRental::Notify", 0x2eb761}}},
+        {"Menus::ServiceCorruption", "ServiceCorruption", 0x68, {0x1b, 1, 0x11, 0x13, 0x10, 5},
+         {{0x14, "Menus::ServiceCorruption::GotFocus", 0x2e8dc9},
+          {0x18, "Menus::ServiceCorruption::LostFocus", 0x2e9409},
+          {0x34, "Menus::ServiceCorruption::Notify", 0x2eb6a9}}},
+        {"Menus::OptionVolumes", "OptionVolumes", 0x6c, {0x1b, 1, 0x11, 0x13, 7},
+         {{0x14, "Menus::OptionVolumes::GotFocus", 0x2e8cc1}, {0x18, "Menus::OptionVolumes::LostFocus", 0x2e8c95},
+          {0x34, "Menus::OptionVolumes::Notify", 0x2eb085}}},
+        {"Menus::OptionControls", "OptionControls", 0x68, {0x1b, 1, 0x11, 0x13, 8},
+         {{0x14, "Menus::OptionControls::GotFocus", 0x2e8c65}, inGameLostFocus, optionsNotify}},
+        {"Menus::OptionLanguage", "OptionLanguage", 0x68, {0x1b, 1, 0x11, 0x13, 9},
+         {{0x14, "Menus::OptionLanguage::GotFocus", 0x2e8c15}, inGameLostFocus, optionsNotify}},
+        {"Menus::OptionGameSettings", "OptionGameSettings", 0xa0, {0x1b, 1, 0x11, 0x13, 0x12, 0x1a},
+         {{0x14, "Menus::OptionGameSettings::GotFocus", 0x2e8b75},
+          {0x18, "Menus::OptionGameSettings::LostFocus", 0x2e93ad},
+          {0x34, "Menus::OptionGameSettings::Notify", 0x2eac65}}},
+        {"Menus::InfoHelp", "InfoHelp", 0x6c, {0x1b, 1, 0x11, 0x13, 0x12, 0xf, 0xd},
+         {{0x14, "Menus::InfoHelp::GotFocus", 0x2e8a55}, {0x18, "Menus::InfoHelp::LostFocus", 0x2e9381}, infosUpdate,
+          {0x34, "Menus::InfoHelp::Notify", 0x2eaa05}}},
+        {"Menus::InfoAbout", "InfoAbout", 0x6c, {0x1b, 1, 0x11, 0x13, 0xe},
+         {{0x14, "Menus::InfoAbout::GotFocus", 0x2e8a25}, inGameLostFocus, infosUpdate,
+          {0x28, "Menus::InfoAbout::OnFSCommand", 0x2e7a75}, infosNotify}},
+        {"Menus::InfoAchievements", "InfoAchievements", 0x6c, {0x1b, 1, 0x11, 0x13, 0xb, 0x12, 0xf},
+         {{0x14, "Menus::InfoAchievements::GotFocus", 0x2e89c1}, {0x18, "Menus::InfoAchievements::LostFocus", 0x2e9335},
+          infosUpdate, {0x28, "Menus::InfoAchievements::OnFSCommand", 0x2e7a25},
+          {0x34, "Menus::InfoAchievements::Notify", 0x2ea925}}},
+        {"Menus::InfoStatistics", "InfoStatistics", 0x6c, {0x1b, 1, 0x11, 0x13, 0xc},
+         {{0x14, "Menus::InfoStatistics::GotFocus", 0x2e8991}, inGameLostFocus, infosUpdate,
+          {0x28, "Menus::InfoStatistics::OnFSCommand", 0x2e79d5}, infosNotify}},
+        {"Menus::Confirm", "Confirm", 0x70, {0x15}, {confirmGotFocus, dialogLostFocus, confirmNotify}, true},
+        {"Menus::Achievement", "Achievement", 0x6c, {0xa},
+         {{0xc, "Menus::Achievement::Show", 0x2ea2e5}, {0x14, "Menus::Achievement::GotFocus", 0x2e91fd},
+          {0x18, "Menus::Achievement::LostFocus", 0x2e948d}, {0x1c, "Menus::Achievement::Update", 0x2e7659}}},
+        {"Menus::BlockingTutorial", "BlockingTutorial", 0x68, {0x17},
+         {tutorialShow, {0x14, "Menus::BlockingTutorial::GotFocus", 0x2e9229},
+          {0x18, "Menus::BlockingTutorial::LostFocus", 0x2e94b9}, {0x34, "Menus::BlockingTutorial::Notify", 0x2ea3b9}}},
+        {"Menus::Tutorial", "Tutorial", 0x68, {0x17},
+         {tutorialShow, {0x14, "Menus::Tutorial::GotFocus", 0x2e9255}, {0x18, "Menus::Tutorial::LostFocus", 0x2e94e5},
+          {0x34, "Menus::Tutorial::Notify", 0x2ea33d}}},
+        {"Menus::InGameWeaponShop", "InGameWeaponShop", 0x74, {0x1b, 1, 0x11, 0x13, 0x11, 0x10, 3, 0x12},
+         {{0x10, "Menus::InGameWeaponShop::Hide (StateMachine::popState 0x2d63f9)", 0x2e86dd},
+          {0x14, "Menus::InGameWeaponShop::GotFocus", 0x2e8fb5},
+          {0x18, "Menus::ServiceWeaponShop::LostFocus", 0x2e9461}, {0x1c, "Menus::ServiceWeaponShop::Update", 0x2eb45d},
+          {0x34, "Menus::ServiceWeaponShop::Notify", 0x2eb921}}},
+        {"Menus::InGameCarRental", "InGameCarRental", 0x70, {0x1b, 1, 0x11, 0x13, 0x10, 3, 0x12},
+         {{0x10, "Menus::InGameCarRental::Hide (StateMachine::popState 0x2d63f9)", 0x2e86bd},
+          {0x14, "Menus::InGameCarRental::GotFocus", 0x2e8ed9},
+          {0x18, "Menus::ServiceCarRental::LostFocus", 0x2e9435}, {0x1c, "Menus::ServiceCarRental::Update", 0x2eb12d},
+          {0x34, "Menus::ServiceCarRental::Notify", 0x2eb761}}},
+        {"Menus::CarRepair", "CarRepair", 0x70, {0x15}, {confirmGotFocus, dialogLostFocus, confirmNotify}, true},
+        {"Menus::CopBribe", "CopBribe", 0x70, {0x15}, {confirmGotFocus, dialogLostFocus, confirmNotify}, true},
+        {"Menus::Splash", "Splash", 0x68, {0x19}, {}},
+    };
+    return kinds;
+}
+
+// ---------------------------------------------------------------- MenuWidget
+
+RetailMenuWidget::RetailMenuWidget(RetailMenuFX& menu, const Kind& kind)
+    : kind(kind), menu(menu), fields(kind.size, 0)
+{
+    // MenuWidget::MenuWidget 0x2ec3d1: +0x8 = MenuManager +0xbc, +0xc = NULL, +0x10 = 0, +0x11 = 1,
+    // +0x4 = RenderFX::Find(name); a found character is hidden (vt+0x144 with +0x10).
+    character = menu.host.find(kind.character);
+    if (character) menu.host.setVisible(character, visible);
+
+    const std::string cls = kind.className;
+    if (cls == "Widgets::MainMenu") { // 0x2ec429
+        setWord(0x34, 4);
+        setWord(0x14, -1);
+        setByte(0x18, 1);
+        for (uint32_t at = 0x1c; at != 0x34; at += 8) {
+            setWord(at, -1);
+            setByte(at + 4, 1);
+        }
+        menu.setVisible("widgetMainMenu.btnTwitter", false);
+        menu.setVisible("widgetMainMenu.DoubleOption", false);
+    } else if (cls == "Widgets::IGMenu") { // 0x2ec8b1
+        setWord(0x44, 5);
+        setWord(0x3c, -1);
+        setWord(0x40, -1);
+        setWord(0x14, -1);
+        setByte(0x18, 1);
+        for (uint32_t at = 0x1c; at != 0x3c; at += 8) {
+            setWord(at, -1);
+            setByte(at + 4, 1);
+        }
+    } else if (cls == "Widgets::Objective") { // 0x2ec879
+        setWord(0x14, -1);
+        setByte(0x18, 0);
+    } else if (cls == "Widgets::Shop") { // 0x2eef45
+        for (uint32_t at = 0x14; at != 0x44; at += 0xc) {
+            setWord(at, -1);
+            setWord(at + 4, 0);
+            setWord(at + 8, 0);
+        }
+        setWord(0x44, -1);
+        setWord(0x48, 0x103b);
+    } else if (cls == "Widgets::MapLegend") { // 0x2ec821
+        setByte(0x34, 0);
+        const int32_t ids[] = {0x105c, 0x105b, 0x1054, 0x1056, 0x1057, 0x105a, 0x1059, 0x1058};
+        for (uint32_t i = 0; i < 8; ++i) setWord(0x14 + 4 * i, ids[i]);
+    } else if (cls == "Widgets::Corruption" || cls == "Widgets::Mission" || cls == "Widgets::Language" ||
+               cls == "Widgets::BlackBox") {
+        setWord(0x14, 0);
+    } else if (cls == "Widgets::Volumes") { // 0x2ec705
+        setWord(0x14, -2);
+    } else if (cls == "Widgets::Controls" || cls == "Widgets::GameSetting") { // 0x2ec6d1 / 0x2ec63d
+        setWord(0x14, -1);
+        setWord(0x18, -1);
+    } else if (cls == "Widgets::Achievement" || cls == "Widgets::Help" || cls == "Widgets::Title") {
+        setWord(0x14, -1);
+    } else if (cls == "Widgets::Achievements") { // 0x2ec505
+        setWord(0x14, 0);
+        setWord(0x1c, 0);
+        setWord(0x20, 0);
+        setWord(0x18, -1);
+        setWord(0x24, -1);
+        setWord(0x8c, 0);
+        const RetailFxRef anim = menu.host.find("widgetAchievements.content.anim");
+        references.emplace_back(0x28, anim);
+        menu.gotoFrame(anim, 0, false);
+    } else if (cls == "Widgets::Statistics") { // 0x2ec49d
+        setWord(0x14, 0);
+        setWord(0x18, -1);
+        setWord(0x1c, 0);
+        setWord(0x20, 0);
+        setWord(0x60, 0);
+        std::memset(fields.data() + 0x64, 0, 0x100);
+        const RetailFxRef anim = menu.host.find("widgetStatistics.anim");
+        references.emplace_back(0x24, anim);
+        menu.gotoFrame(anim, 0, false);
+    } else if (cls == "Widgets::About") { // 0x2ec565
+        setWord(0x14, 0);
+        setWord(0x1c, 0);
+        setWord(0x18, -1);
+        setWord(0x20, 0);
+        setWord(0x24, 0);
+        for (uint32_t i = 0; i < 12; ++i) {
+            char name[16];
+            std::snprintf(name, sizeof name, "txtAbout%u", i);
+            references.emplace_back(0x28 + 4 * i, menu.host.find(name));
+        }
+    } else if (cls == "Widgets::Arrows") { // 0x2ec7ed
+        setWord(0x14, 0);
+        setWord(0x18, 0);
+    } else if (cls == "Widgets::Tutorial" || cls == "Widgets::BlockingTutorial") { // 0x2ec9e5
+        setWord(0x14, -1);
+        setWord(0x18, 0);
+        setWord(0x1c, 0);
+        setByte(0x20, 0);
+        setWord(0x24, 0);
+    } else if (cls == "Widgets::ConfirmPayment") { // 0x2ec981
+        setWord(0x1c, 0);
+    }
+    // Dialog, Confirm, ContentBox, Money, DemoBuy and the Background widgets only set their vtable.
+}
+
+const RetailMenuWidget::Override* RetailMenuWidget::overridden(int32_t slot) const
+{
+    for (const auto& entry : kind.overrides)
+        if (entry.slot == slot) return &entry;
+    return nullptr;
+}
+
+void RetailMenuWidget::unported(int32_t slot) const
+{
+    const auto* entry = overridden(slot);
+    throw RetailMenuError(std::string(kind.className) + " vt+" + hex(static_cast<uint32_t>(slot)) + " " +
+                          slotName(slot, false) + ": " + entry->symbol + " " + hex(entry->address) +
+                          " has no native owner (the Widgets:: overrides are not ported).");
+}
+
+int32_t RetailMenuWidget::word(uint32_t offset) const
+{
+    checkField(offset, 4, menuWidgetBase, kind.size, kind.className);
+    return readWord(fields, offset);
+}
+
+void RetailMenuWidget::setWord(uint32_t offset, int32_t value)
+{
+    checkField(offset, 4, menuWidgetBase, kind.size, kind.className);
+    writeWord(fields, offset, value);
+}
+
+uint8_t RetailMenuWidget::byte(uint32_t offset) const
+{
+    checkField(offset, 1, menuWidgetBase, kind.size, kind.className);
+    return fields[offset];
+}
+
+void RetailMenuWidget::setByte(uint32_t offset, uint8_t value)
+{
+    checkField(offset, 1, menuWidgetBase, kind.size, kind.className);
+    fields[offset] = value;
+}
+
+// Widgets::Achievement::AutoHide 0x2ebe7d returns 0; MenuWidget::AutoHide 0x2ebe39 returns 1.
+bool RetailMenuWidget::autoHide()
+{
+    if (overridden(0x0)) unported(0x0);
+    return std::strcmp(kind.className, "Widgets::Achievement") != 0;
+}
+
+// MenuWidget::Show 0x2ece21: +0x10 = 1, character vt+0x144(true), RenderFX::PlayAnim(character, "show").
+void RetailMenuWidget::baseShow()
+{
+    visible = true;
+    if (!character)
+        throw RetailMenuError(std::string("MenuWidget::Show 0x2ece21 of ") + kind.className + " (" + kind.character +
+                              "): the character is NULL (the original calls its vt+0x144).");
+    menu.host.setVisible(character, true);
+    menu.renderFX.playAnim(character, "show");
+}
+
+void RetailMenuWidget::show()
+{
+    if (overridden(0x4)) unported(0x4);
+    const std::string cls = kind.className;
+    baseShow();
+    if (cls == "Widgets::Controls") {
+        updateLocalization(); // Widgets::Controls::Show 0x2eced5: vt+0x18 after MenuWidget::Show
+    } else if (cls == "Widgets::Confirm" || cls == "Widgets::ConfirmPayment") {
+        setWord(0x18, -1); // Widgets::Dialog::Show 0x2ed015
+    } else if (cls == "Widgets::Tutorial" || cls == "Widgets::BlockingTutorial") {
+        // Widgets::Tutorial::Show 0x2ed025: PlayAnim(character, "show") again, +0x20 = 0, +0x14 = -1,
+        // +0x18 = +0x1c = 0.
+        menu.renderFX.playAnim(character, "show");
+        setByte(0x20, 0);
+        setWord(0x14, -1);
+        setWord(0x18, 0);
+        setWord(0x1c, 0);
+        // Widgets::BlockingTutorial::Show 0x2ed061: then SetVisible("widgetTutoBlock.group.btnClose", false).
+        if (cls == "Widgets::BlockingTutorial") menu.setVisible("widgetTutoBlock.group.btnClose", false);
+    }
+}
+
+// MenuWidget::Hide 0x2ecd5d: +0x10 = 0; unless (animate && PlayAnim(character, "hide")) the character
+// is hidden (vt+0x144 with +0x10).
+void RetailMenuWidget::baseHide(bool animate)
+{
+    visible = false;
+    if (animate && menu.renderFX.playAnim(character, "hide")) return;
+    if (!character)
+        throw RetailMenuError(std::string("MenuWidget::Hide 0x2ecd5d of ") + kind.className + " (" + kind.character +
+                              "): the character is NULL (the original calls its vt+0x144).");
+    menu.host.setVisible(character, visible);
+}
+
+void RetailMenuWidget::hide(bool animate)
+{
+    if (overridden(0x8)) unported(0x8);
+    baseHide(animate);
+}
+
+// MenuWidget::Enable 0x2ed0ad: RenderFX::SetEnabled(true) on FindCharacters(character, "btn", 1); +0x11 = 1.
+void RetailMenuWidget::enable()
+{
+    if (overridden(0xc)) unported(0xc);
+    for (const auto button : menu.fx.findCharacters(character, "btn", 1)) menu.renderFX.setEnabled(button, true);
+    enabled = true;
+}
+
+// MenuWidget::Disable 0x2eef95: SetEnabled(false) on each visible FindCharacters(character, "btn", 2); +0x11 = 0.
+void RetailMenuWidget::disable()
+{
+    if (overridden(0x10)) unported(0x10);
+    for (const auto button : menu.fx.findCharacters(character, "btn", 2))
+        if (menu.host.visible(button)) menu.renderFX.setEnabled(button, false);
+    enabled = false;
+}
+
+// MenuWidget::OnEvent 0x2ebe41 and UpdateLocalization 0x2ebe45 do nothing.
+void RetailMenuWidget::onEvent(RetailFxEvent&)
+{
+    if (overridden(0x14)) unported(0x14);
+}
+
+void RetailMenuWidget::updateLocalization()
+{
+    if (overridden(0x18)) unported(0x18);
+}
+
+// MenuWidget::SetListener 0x2ebe49: the previous listener's Notify(this, 0) (vt+0x34), then +0xc.
+void RetailMenuWidget::setListener(RetailMenuState* state)
+{
+    if (listener) listener->notify(this, 0);
+    listener = state;
+}
+
+// ---------------------------------------------------------------- MenuState
+
+RetailMenuState::RetailMenuState(RetailMenuFX& menu, const Kind& kind)
+    : kind(kind), name(kind.name), widgets(kind.widgets), menu(menu), fields(kind.size, 0)
+{
+    // MenuFX::State::State 0x2e77d1: strcpy(+0x8, name), +0x48 = +0x4c = NULL, +0x50 = 0.
+    // MenuState::MenuState 0x2e7d99: an empty +0x54 array, +0x64 = 0. The subclass constructors:
+    const std::string cls = kind.className;
+    if (cls == "Menus::ServiceCarRental") { // 0x2e8351
+        setWord(0x68, floatBits(1.0f));
+        setWord(0x6c, -1);
+    } else if (cls == "Menus::InGameCarRental") { // 0x2ea14d (over ServiceCarRental)
+        setWord(0x68, floatBits(0.75f));
+        setWord(0x6c, -1);
+    } else if (cls == "Menus::ServiceWeaponShop") { // 0x2e83a1
+        setWord(0x68, floatBits(1.0f));
+        setByte(0x6c, 0);
+        setWord(0x70, -1);
+    } else if (cls == "Menus::InGameWeaponShop") { // 0x2ea1b5 (over ServiceWeaponShop)
+        setWord(0x68, floatBits(0.75f));
+        setByte(0x6c, 1);
+        setWord(0x70, -1);
+    } else if (cls == "Menus::OptionVolumes") { // 0x2e8281
+        setWord(0x68, -2);
+    } else if (cls == "Menus::InfoAbout" || cls == "Menus::InfoAchievements" || cls == "Menus::InfoStatistics") {
+        setByte(0x68, 0); // Menus::Infos::Infos 0x2e7f0d
+        setByte(0x69, 1);
+    } else if (cls == "Menus::InfoHelp") { // 0x2e8031
+        setByte(0x68, 0);
+        if (infoHelpPages == 0) {
+            // The six (first, page, last) help entries at 0x41a654: sum of last - page.
+            const int32_t entries[6][3] = {{0x1061, 0x1062, 0x1063}, {0x1064, 0x1065, 0x1068},
+                                           {0x1069, 0x106a, 0x106d}, {0x106e, 0x106f, 0x1070},
+                                           {0x1071, 0x1072, 0x1074}, {0x107b, 0x107c, 0x107d}};
+            int32_t pages = 0;
+            for (const auto& entry : entries) pages += entry[2] - entry[1];
+            infoHelpPages = pages;
+        }
+    } else if (cls == "Menus::OptionGameSettings") { // 0x2e80e5
+        for (uint32_t at = 0x68; at != 0x88; at += 4) setWord(at, 0);
+        const auto chapters = chapterStartups(menu.host);
+        if (0x88 + 4 * chapters.size() > kind.size)
+            throw RetailMenuError("Menus::OptionGameSettings::OptionGameSettings 0x2e80e5: " +
+                                  std::to_string(chapters.size()) + " chapter startups overrun the 0xa0-byte state.");
+        for (size_t i = 0; i < chapters.size(); ++i) setWord(static_cast<uint32_t>(0x88 + 4 * i), chapters[i]);
+    } else if (cls == "Menus::Map") { // 0x2e8451
+        setWord(0x6c, 0);
+        setByte(0x68, 0);
+        setByte(0x69, 0);
+    } else if (cls == "Menus::Achievement") { // 0x2e84a5
+        setWord(0x68, 0);
+    } else if (cls == "Menus::Confirm" || cls == "Menus::CarRepair" || cls == "Menus::CopBribe") {
+        setByte(0x6c, 0); // Menus::Confirm::Confirm 0x2e7e8d
+    } else if (cls == "Menus::MainMenu") { // 0x2e7dd1
+        setByte(0x68, 0);
+        setByte(0x69, 0);
+        setByte(0x6a, 0);
+    }
+    // The removes of the derived constructors (gameswf::array<int>::remove 0x2e9529 of the first match).
+    if (cls == "Menus::InGameCarRental" || cls == "Menus::InGameWeaponShop") {
+        removeFirst(widgets, 0x13); // 0x2ea16c / 0x2ea1d4
+    } else if (cls == "Menus::BlockingTutorial") { // Menus::BlockingTutorial::BlockingTutorial 0x2ea0d9
+        removeFirst(widgets, 0x17);
+        widgets.push_back(0x18);
+    } else if (cls == "Menus::CarRepair" || cls == "Menus::CopBribe") { // Menus::ConfirmPayment 0x2ea221
+        removeFirst(widgets, 0x15);
+        widgets.push_back(0x1c);
+    }
+}
+
+const RetailMenuState::Override* RetailMenuState::overridden(int32_t slot) const
+{
+    for (const auto& entry : kind.overrides)
+        if (entry.slot == slot) return &entry;
+    return nullptr;
+}
+
+void RetailMenuState::unported(int32_t slot) const
+{
+    const auto* entry = overridden(slot);
+    throw RetailMenuError(std::string(kind.className) + " (\"" + name + "\") vt+" + hex(static_cast<uint32_t>(slot)) +
+                          " " + slotName(slot, true) + ": " + entry->symbol + " " + hex(entry->address) +
+                          " has no native owner (the Menus:: overrides are not ported).");
+}
+
+int32_t RetailMenuState::word(uint32_t offset) const
+{
+    checkField(offset, 4, menuStateBase, kind.size, kind.className);
+    return readWord(fields, offset);
+}
+
+uint8_t RetailMenuState::byte(uint32_t offset) const
+{
+    checkField(offset, 1, menuStateBase, kind.size, kind.className);
+    return fields[offset];
+}
+
+void RetailMenuState::setWord(uint32_t offset, int32_t value)
+{
+    checkField(offset, 4, menuStateBase, kind.size, kind.className);
+    writeWord(fields, offset, value);
+}
+
+void RetailMenuState::setByte(uint32_t offset, uint8_t value)
+{
+    checkField(offset, 1, menuStateBase, kind.size, kind.className);
+    fields[offset] = value;
+}
+
+// MenuManager +0x1a4[index] when 0 <= index < +0x1a8, else NULL: the original then calls through the
+// NULL widget, so that throws.
+RetailMenuWidget* RetailMenuState::widget(int32_t index, const char* site) const
+{
+    if (auto* found = menu.widget(index)) return found;
+    throw RetailMenuError(std::string(site) + " of " + kind.className + ": widget " + std::to_string(index) +
+                          " is outside MenuManager +0x1a4 / +0x1a8 (the original calls through NULL).");
+}
+
+void RetailMenuState::create() // MenuState::Create 0x2e9515: nothing
+{
+    if (overridden(0x8)) unported(0x8);
+}
+
+void RetailMenuState::show() // MenuState::Show 0x2e9519: +0x64 = MenuManager::getDepth()
+{
+    if (overridden(0xc)) unported(0xc);
+    depth = menu.manager.getDepth();
+}
+
+// MenuState::Hide 0x2e8655: at depth 1, every present, visible, auto-hiding widget of the 32 hides
+// (MenuManager::areAnimsEnabled +0x199); then +0x64 = 0.
+void RetailMenuState::hide()
+{
+    if (overridden(0x10)) unported(0x10);
+    const bool animate = menu.manager.animsEnabled;
+    if (depth == 1) {
+        for (int32_t i = 0; i < 32; ++i) {
+            if (i >= menu.widgetCount()) continue;
+            auto* w = menu.widgets[static_cast<size_t>(i)].get();
+            if (!w || !w->isVisible() || !w->autoHide()) continue;
+            w->hide(animate);
+        }
+    }
+    depth = 0;
+}
+
+// MenuState::GotFocus 0x2e86fd. The first loop reads widgets[i] for i < 32 (NULL past +0x1a8, which
+// the original dereferences).
+void RetailMenuState::gotFocus()
+{
+    if (overridden(0x14)) unported(0x14);
+    const auto count = widgets.size();
+    const bool animate = menu.manager.animsEnabled;
+    for (int32_t i = 0; i < 32; ++i) {
+        auto* w = i < menu.widgetCount() ? menu.widgets[static_cast<size_t>(i)].get() : nullptr;
+        if (!w)
+            throw RetailMenuError("MenuState::GotFocus 0x2e86fd of " + std::string(kind.className) + ": widget " +
+                                  std::to_string(i) + " is NULL (the original calls MenuWidget::IsVisible on it).");
+        if (!w->isVisible()) continue;
+        bool listed = false;
+        for (size_t k = 0; k < count && !listed; ++k) listed = widgets[k] == i;
+        if (listed) w->enable();
+        else if (isModal()) w->disable();
+        else if (w->autoHide()) w->hide(animate);
+    }
+    for (size_t k = 0; k < count; ++k) {
+        auto* w = widget(widgets[k], "MenuState::GotFocus 0x2e86fd");
+        if (!w->isVisible()) w->show();
+    }
+}
+
+void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
+{
+    if (overridden(0x18)) unported(0x18);
+}
+
+void RetailMenuState::update() // MenuState::Update 0x2e9511: nothing
+{
+    if (overridden(0x1c)) unported(0x1c);
+}
+
+void RetailMenuState::update(int32_t) // MenuFX::State::Update(int) 0x2e7329: vt+0x1c
+{
+    if (overridden(0x20)) unported(0x20);
+    update();
+}
+
+// MenuState::OnEvent 0x2e8551 (event +0x4 name, +0x8 type, +0x24 handled).
+void RetailMenuState::onEvent(RetailFxEvent& event)
+{
+    if (overridden(0x24)) unported(0x24);
+    // Menus::Map::OnEvent 0x2e8639: while +0x6c > 0 the event is only marked handled.
+    if (std::strcmp(kind.className, "Menus::Map") == 0 && word(0x6c) > 0) {
+        event.handled = true;
+        return;
+    }
+    const auto count = widgets.size();
+    bool focused = false;
+    if (event.type == 8 && event.name.rfind("btn", 0) == 0) {
+        // A roll-over on a "btn" character: RenderFX::SetFocus(GetCharacterPath(event), 0) 0x3ef4f5.
+        menu.renderFX.setFocus(menu.host.find(menu.characterPath(event.character).c_str()), 0);
+        focused = true;
+    }
+    for (size_t k = 0; k < count && !event.handled; ++k) {
+        auto* w = widget(widgets[k], "MenuState::OnEvent 0x2e8551");
+        if (w->isVisible()) w->onEvent(event);
+    }
+    if (event.handled) {
+        menu.manager.consumeCursor();
+    } else if (focused) {
+        event.handled = true;
+        menu.manager.consumeCursor();
+    }
+}
+
+void RetailMenuState::onFSCommand(const char*, const char*) // MenuFX::State::OnFSCommand 0x2e733d: nothing
+{
+    if (overridden(0x28)) unported(0x28);
+}
+
+bool RetailMenuState::canHandleEvent(RetailFxEvent&) // MenuFX::State::CanHandleEvent 0x2e7341: 1
+{
+    if (overridden(0x2c)) unported(0x2c);
+    return true;
+}
+
+// MenuState::UpdateLocalization 0x2e7cfd: vt+0x18 of each listed widget.
+void RetailMenuState::updateLocalization()
+{
+    if (overridden(0x30)) unported(0x30);
+    for (const auto index : widgets) widget(index, "MenuState::UpdateLocalization 0x2e7cfd")->updateLocalization();
+}
+
+int32_t RetailMenuState::notify(const RetailMenuWidget*, int32_t) // MenuState::Notify 0x2e734d: 0
+{
+    if (overridden(0x34)) unported(0x34);
+    return 0;
+}
+
+bool RetailMenuState::isModal() // MenuState::IsModal 0x2e7345: 0 (Menus::Confirm 0x2e7349: 1)
+{
+    if (overridden(0x38)) unported(0x38);
+    return kind.modal;
+}
+
+// ---------------------------------------------------------------- MenuFX
+
+RetailMenuFX::RetailMenuFX(RetailRenderFX& renderFX, RetailRenderFXHost& fx, RetailMenuFXHost& host,
+                           RetailMenuManager& manager)
+    : renderFX(renderFX), fx(fx), host(host), manager(manager)
+{
+}
+
+RetailMenuFX::~RetailMenuFX() = default;
+
+const std::vector<int32_t>& retailMenuWidgetSetupOrder()
+{
+    static const std::vector<int32_t> order{0,    1,    2,    3,    4,    5,    6,    7,    8,    9,    10,
+                                            11,   12,   13,   14,   15,   16,   17,   18,   19,   20,   21,
+                                            22,   23,   24,   0x19, 0x1d, 0x1a, 0x1b, 0x1c, 0x1e, 0x1f};
+    return order;
+}
+
+void RetailMenuFX::setup()
+{
+    // +0x1a4 resized to 32 (NULL slots), then each slot's constructor in setup's order.
+    const auto& kinds = retailMenuWidgetKinds();
+    widgets.clear();
+    widgets.resize(kinds.size());
+    for (const auto slot : retailMenuWidgetSetupOrder())
+        widgets[static_cast<size_t>(slot)] = std::make_unique<RetailMenuWidget>(*this, kinds[static_cast<size_t>(slot)]);
+    for (const auto& kind : retailMenuStateKinds())
+        registerState(std::make_unique<RetailMenuState>(*this, kind), "dummy");
+}
+
+RetailMenuWidget* RetailMenuFX::widget(int32_t index) const
+{
+    if (index < 0 || index >= widgetCount()) return nullptr;
+    return widgets[static_cast<size_t>(index)].get();
+}
+
+// MenuFX::RegisterState 0x3edfb9: +0x4 = this, append to +0xd0, +0x48 = Find(character or the state
+// name), its vt+0x144(false), then the state's Create (vt+0x8).
+void RetailMenuFX::registerState(std::unique_ptr<RetailMenuState> state, const char* character)
+{
+    auto* registered = state.get();
+    states.push_back(std::move(state));
+    registered->character = host.find(character ? character : registered->name.c_str());
+    if (!registered->character)
+        throw RetailMenuError("MenuFX::RegisterState 0x3edfb9 of \"" + registered->name + "\": RenderFX::Find(\"" +
+                              (character ? character : registered->name) +
+                              "\") is NULL (the original calls its vt+0x144).");
+    host.setVisible(registered->character, false);
+    registered->create();
+}
+
+RetailMenuState* RetailMenuFX::getState(const char* name) const // 0x3ecd89: strcmp(+0x8, name)
+{
+    for (const auto& state : states)
+        if (state->name == name) return state.get();
+    return nullptr;
+}
+
+RetailMenuState* RetailMenuFX::getCurrentState() const // 0x3ecaa9
+{
+    return stack.empty() ? nullptr : stack.back();
+}
+
+bool RetailMenuFX::isStateInStack(const RetailMenuState* state) const // 0x3ecac5
+{
+    for (const auto* entry : stack)
+        if (entry == state) return true;
+    return false;
+}
+
+// MenuFX::SetMenu 0x3ed3e1.
+void RetailMenuFX::setMenu(const char* name, bool push)
+{
+    auto* next = getState(name);
+    if (!next) return;
+    if (!stack.empty()) {
+        auto* top = stack.back();
+        top->lostFocus();
+        bool hideAnim = !push;
+        if (push) {
+            if (renderFX.playAnim(top->character, "focus_out")) top->animState = 4;
+            else hideAnim = true;
+        } else {
+            top->hide();
+        }
+        // A switch, or a push whose "focus_out" did not play: PlayAnim(character, "hide") (no Hide call
+        // on the push path, 0x3ed41c).
+        if (hideAnim && renderFX.playAnim(top->character, "hide")) top->animState = 2;
+        top->savedFocus = renderFX.controllers[0].focus; // +0x4c = controller 0 focus (+0x34)
+    }
+    if (!push) {
+        // gameswf::array::resize(depth - 1): with an empty stack the original resizes to -1.
+        if (stack.empty())
+            throw RetailMenuError("MenuFX::SwitchMenu 0x3ed4f1 (SetMenu 0x3ed3e1) of \"" + std::string(name) +
+                                  "\" with an empty state stack: the original resizes +0xe0 to -1.");
+        stack.pop_back();
+    }
+    stack.push_back(next);
+    if (!next->character)
+        throw RetailMenuError("MenuFX::SetMenu 0x3ed3e1: the state \"" + next->name + "\" has no character.");
+    host.setVisible(next->character, true);
+    renderFX.context = next->character;          // RenderFX::SetContext 0x3ec3cd
+    renderFX.playAnim(next->character, "show");
+    if (renderFX.inputBehavior & 1) setFocusDefault(); // vt+0x20
+    next->show();
+    next->gotFocus();
+    next->animState = 1;
+}
+
+// MenuFX::PopMenu 0x3ef375. The original reads stack[depth - 1] with no empty check.
+void RetailMenuFX::popMenu()
+{
+    if (stack.empty())
+        throw RetailMenuError("MenuFX::PopMenu 0x3ef375 with an empty state stack: the original reads +0xe0[-1].");
+    auto* top = stack.back();
+    top->lostFocus();
+    top->hide();
+    renderFX.playAnim(top->character, "hide");
+    top->animState = 2;
+    renderFX.context = fx.rootMovie(); // SetContext(root +0x10)
+    stack.pop_back();
+    if (stack.empty()) return;
+    auto* back = stack.back();
+    host.setVisible(back->character, true);
+    renderFX.context = back->character;
+    if (!renderFX.playAnim(back->character, "focus_in")) renderFX.playAnim(back->character, "show");
+    if ((renderFX.inputBehavior & 1) && back->savedFocus) {
+        renderFX.resetFocus(0);
+        renderFX.setFocus(back->savedFocus, 0);
+    }
+    back->gotFocus();
+    back->animState = 3;
+}
+
+// MenuFX::PopAll 0x3ed60d: Hide (no LostFocus) and +0x50 = 2 down the stack, then SetContext(root movie).
+void RetailMenuFX::popAll()
+{
+    while (!stack.empty()) {
+        stack.back()->hide();
+        stack.back()->animState = 2;
+        stack.pop_back();
+    }
+    renderFX.context = fx.rootMovie();
+}
+
+// MenuFX::SetFocusDefault 0x3ef4b9: the first FindCharacters(context, "btn", 3), else ResetFocus(0).
+void RetailMenuFX::setFocusDefault()
+{
+    const auto buttons = fx.findCharacters(renderFX.context, "btn", 3);
+    if (buttons.empty()) renderFX.resetFocus(0);
+    else renderFX.setFocus(buttons.front(), 0);
+}
+
+// MenuFX::Update 0x3f0139: RenderFX::Update, the top state's Update(int) (vt+0x20), then every
+// registered state hiding (+0x50 == 2) whose character stopped (vt+0x8c == 1) and is visible is
+// hidden once no controller holds a pressed character (+0x40 + 0x28 * i).
+void RetailMenuFX::update(int32_t milliseconds, bool paused)
+{
+    renderFX.update(milliseconds, paused);
+    if (!stack.empty()) stack.back()->update(milliseconds);
+    for (const auto& state : states) {
+        if (state->animState != 2) continue;
+        if (fx.playState(state->character) != 1) continue;
+        if (!host.visible(state->character)) continue;
+        bool pressed = false;
+        for (const auto& controller : renderFX.controllers) pressed = pressed || controller.pressed;
+        if (!pressed) host.setVisible(state->character, false);
+    }
+}
+
+// MenuFX::GetStateHandler 0x3f01d1: from the top down, the state whose character is the event
+// character or one of its live parents; else GetCurrentState.
+RetailMenuState* RetailMenuFX::getStateHandler(RetailFxRef character)
+{
+    for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+        for (RetailFxRef at = character; at; at = host.parent(at))
+            if (at == (*it)->character) return *it;
+    }
+    return getCurrentState();
+}
+
+void RetailMenuFX::onEvent(RetailFxEvent& event) // 0x3f02a9
+{
+    if (stack.empty()) return;
+    getStateHandler(event.character)->onEvent(event);
+}
+
+bool RetailMenuFX::canHandleEvent(RetailFxEvent& event) // 0x3f0275
+{
+    if (stack.empty()) return true;
+    return getStateHandler(event.character)->canHandleEvent(event);
+}
+
+// RenderFX::GotoFrame(character*, int, bool) 0x3ec2dd: a sprite goes to the frame (vt+0x13c) and
+// stops unless play (vt+0x88 with !play).
+void RetailMenuFX::gotoFrame(RetailFxRef character, int32_t frame, bool play)
+{
+    if (!character || !fx.isSprite(character)) return;
+    fx.gotoFrame(character, frame);
+    fx.setPlayState(character, play ? 0 : 1);
+}
+
+// RenderFX::SetVisible(const char*, bool) 0x3ee2ad: Find, then vt+0x144 when found.
+void RetailMenuFX::setVisible(const char* path, bool visible)
+{
+    if (const auto found = host.find(path)) host.setVisible(found, visible);
+}
+
+// RenderFX::Event::GetCharacterPath 0x2e76e9: the non-empty names from the root down, joined by '.'.
+std::string RetailMenuFX::characterPath(RetailFxRef character)
+{
+    std::vector<std::string> names;
+    for (RetailFxRef at = character; at; at = host.parent(at)) {
+        auto name = fx.name(at);
+        if (!name.empty()) names.push_back(std::move(name));
+    }
+    std::string path;
+    for (auto it = names.rbegin(); it != names.rend(); ++it) {
+        if (!path.empty()) path += '.';
+        path += *it;
+    }
+    return path;
+}
+
+// ---------------------------------------------------------------- MenuManager callees
+
+int32_t retailMenuStateDepth(const RetailMenuFX& menu, const char* name)
+{
+    const auto* state = menu.getState(name);
+    if (!state)
+        throw RetailMenuError(std::string("MenuManager::getState(\"") + name +
+                              "\") 0x2e4229: MenuFX::GetState 0x3ecd89 found no registered state, and "
+                              "MenuState::GetDepth 0x2e7351 reads +0x64 of NULL.");
+    return state->getDepth();
+}
+
+void retailMenuArrowsSetPageCount(RetailMenuFX& menu, RetailMenuWidget& arrows, int32_t count, int32_t page, bool force)
+{
+    const bool changed = arrows.word(0x14) != count;
+    arrows.setWord(0x14, count);
+    if (changed || force) arrows.setWord(0x18, (page < 0 || count <= page || force) ? 0 : page);
+    if (arrows.listener && (force || changed)) arrows.listener->notify(&arrows, 2);
+    if (!arrows.character)
+        throw RetailMenuError("Widgets::Arrows::SetPageCount 0x2ebe9d: the widgetArrows character is NULL "
+                              "(the original calls its vt+0x144).");
+    menu.host.setVisible(arrows.character, arrows.word(0x14) > 1);
+}
+
+void retailMenuRefreshOptionSettings(RetailMenuFX& menu)
+{
+    auto* arrows = menu.widgetCount() > 0x12 ? menu.widget(0x12) : nullptr;
+    const bool loaded = menu.host.gameLoaded();
+    const int32_t count = loaded && menu.manager.cheatsUnlocked ? 7 : 1; // MenuManager::areCheatsUnlocked +0x19a
+    if (!arrows)
+        throw RetailMenuError("Menus::OptionGameSettings::Refresh 0x2e7989: MenuManager +0x1a8 has no widget 0x12 "
+                              "(Widgets::Arrows::SetPageCount runs on NULL).");
+    retailMenuArrowsSetPageCount(menu, *arrows, count, 0, true);
+}
+
+bool retailMenuTutorialCursorPressed(const RetailMenuWidget& tutorial)
+{
+    return tutorial.byte(0x20) != 0;
+}
+
+void retailMenuPreloadGlyphs(RetailMenuFX& menu, bool all)
+{
+    const char* language = menu.host.languageName(); // StringManager::LANGUAGES[Application +0x44 +0x4]
+    if (all)
+        throw RetailMenuError("MenuManager::preloadGlyphs 0x2e5e4d: RenderFX::ClearFonts 0x3eee95 "
+                              "(gameswf::glyph_provider::clear 0x3b2ddd, bitmap_glyph_provider::clear 0x3a650d) "
+                              "has no native owner.");
+    if (menu.manager.asianFont) return; // +0x198
+    // Every edit text under the root movie (FindCharacters(root movie, NULL, 0), is(0x1e)) is emptied.
+    for (const auto character : menu.fx.findCharacters(menu.fx.rootMovie(), nullptr, 0))
+        if (menu.host.isEditText(character)) menu.manager.setMenuFXText(character, "", false, false);
+    // s_GlypOptimizerData 0x47afcc: "%s.%s.%s.glyph" read whole into the named field.
+    static const char* const glyphs[14][3] = {
+        {"init", "default", "Texts.txtLoadingPerc"},
+        {"menu", "button", "widgetMainMenu.btnMain0.text"},
+        {"menu", "labelmedium", "widgetMission.txtMessage"},
+        {"menu", "labelsmall", "widgetMission.txtLocationTitle"},
+        {"menu", "labeltiny", "widgetMapLegend.group.txt0"},
+        {"menu", "title", "widgetIGMenu.txtTitle.text"},
+        {"global", "carname", "Texts.txtCarName"},
+        {"global", "dialog", "Texts.txtCutsceneDialog"},
+        {"global", "labelbig", "Texts.txtMissionCompleted"},
+        {"global", "labelmedium", "Texts.txtFailureCause"},
+        {"global", "labelsmall", "Texts.txtTimer"},
+        {"global", "labeltiny", "Texts.txtCopyright"},
+        {"global", "tutorialcontent", "widgetTutorial.group.btnScroll.txtContent"},
+        {"global", "tutorialtitle", "widgetTutorial.group.txtTitle"},
+    };
+    for (const auto& entry : glyphs) {
+        const std::string file = std::string(entry[0]) + "." + entry[1] + "." + language + ".glyph";
+        const auto bytes = menu.host.resource(file.c_str());
+        if (!bytes)
+            throw RetailMenuError("MenuManager::preloadGlyphs 0x2e5e4d: fopen(\"" + file +
+                                  "\") failed and the original reads the NULL FILE (fseek 0x2e5f3c).");
+        const std::string text(bytes->begin(), bytes->end());
+        // MenuManager::setMenuFXText(const char*, ...) 0x2e462d: RenderFX::Find, then the character form.
+        menu.manager.setMenuFXText(menu.host.find(entry[2]), text.c_str(), false, false);
+    }
+    throw RetailMenuError("MenuManager::preloadGlyphs 0x2e5e4d: RenderFX::PreloadGlyphs() 0x3edc7d "
+                          "(gameswf::glyph_texture_cache::get_glyph_region 0x3b3491) has no native owner.");
+}

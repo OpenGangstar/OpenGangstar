@@ -5853,7 +5853,7 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-142",
@@ -8246,7 +8246,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-266",
@@ -8399,7 +8399,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "integration: route OG-272 checkVehicleProximity isDoorClear throw to RetailVehicle::isDoorClear; update VEHICLE.md/HOST_INVENTORY rows"
     },
     {
@@ -8421,7 +8421,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "VERIFIED",
+      "note": "final base c277e08+OG-273-final; strict: SetCurrentJumpShape on Character/Rocket, m_bloodSplash (OG-280)"
     },
     {
       "id": "OG-275",
@@ -8440,7 +8441,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "final patch base 5440a82; follow-up: M6 coverage (Transformation fixture) for OG-280"
     },
     {
@@ -8463,7 +8464,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-277",
@@ -8485,7 +8486,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "DONE"
     },
     {
       "id": "OG-278",
@@ -8504,7 +8505,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "note": "final base 5440a82+OG-254-final; OG-254 now on main (c277e08)"
     },
     {
       "id": "OG-279",
@@ -8523,7 +8525,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-282",
@@ -8542,7 +8544,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE"
     },
     {
       "id": "OG-283",
@@ -8608,7 +8610,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "note": "phase A; phase B -> OG-280b"
     },
     {
       "id": "OG-281",
@@ -8628,7 +8631,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-287",
@@ -8647,7 +8650,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "note": "integration: apply tool, then regenerate HOST_INVENTORY.md/host_inventory.json on integrated tree"
     },
     {
@@ -8689,7 +8692,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-288",
@@ -8767,30 +8770,33 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE"
     },
     {
       "id": "OG-292",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "depends": [
         "OG-270"
       ],
-      "description": "K33 facade strict rows that K37 Race / moveObject call back into: `player` 0x300dc9, `gameObjectByName` 0x315069, `objectCategory` (s_type +0x24), `objectName` (+0x1c), checkpoint radius/min/max wanted/stopsPlayer (+0x54..+0x60), `setPlayerPendingVehicle` (+0x138), `setPlayerCheckpointObject` (+0x170), `setSoundUnknown140` (+0x8c), `playerContext` (+0x1ac): route each to its native owner in the facade; remaining strict rows listed in OG-270 notes"
+      "description": "K33 facade strict rows that K37 Race / moveObject call back into: `player` 0x300dc9, `gameObjectByName` 0x315069, `objectCategory` (s_type +0x24), `objectName` (+0x1c), checkpoint radius/min/max wanted/stopsPlayer (+0x54..+0x60), `setPlayerPendingVehicle` (+0x138), `setPlayerCheckpointObject` (+0x170), `setSoundUnknown140` (+0x8c), `playerContext` (+0x1ac): route each to its native owner in the facade; remaining strict rows listed in OG-270 notes",
+      "note": "final base 379945c; when OG-255 keys Player vehicle by identity, switch storedName too"
     },
     {
       "id": "OG-293",
-      "status": "IN_REVIEW",
-      "description": "WaitEscape (101) NPC targets in the mission script host: LevelObject::isEnabled 0x31683c, ISceneNode::isVisible, showHighlight(icon 0) + minimap marker when hidden (0x33a0a2); blocks Continue cp20/cp25/cp26/cp29 (OG-261 Q1)"
+      "status": "VERIFIED",
+      "description": "WaitEscape (101) NPC targets in the mission script host: LevelObject::isEnabled 0x31683c, ISceneNode::isVisible, showHighlight(icon 0) + minimap marker when hidden (0x33a0a2); blocks Continue cp20/cp25/cp26/cp29 (OG-261 Q1)",
+      "note": "final base 379945c; cp20 rc0; cp29 stale smoke exit expectation -> OG-301"
     },
     {
       "id": "OG-294",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "cp36 WaitKilled on pickup truck needs Vehicle +901 explosion-finished (RetailVehicle::postExplosion 0x30a2ad): RetailVehicle-backed production mission cars (OG-261 Q2)"
     },
     {
       "id": "OG-295",
-      "status": "IN_PROGRESS",
-      "description": "cp28/cp27 chain: CheckpointDrive_bball metatype 23 needs player in vehicle (WaitCheckpoint 0x33a9f2); production way for player to take a world car + drive-in smoke step (OG-261 Q3)"
+      "status": "BLOCKED",
+      "description": "cp28/cp27 chain: CheckpointDrive_bball metatype 23 needs player in vehicle (WaitCheckpoint 0x33a9f2); production way for player to take a world car + drive-in smoke step (OG-261 Q3)",
+      "note": "No faithful world-car entry on this base: placed Vehicles disabled (flags 0x244), only traffic with drivers near cp28. Needs: shared Vehicle::Load data for spawn metatypes (city_assets bindVehicle), spawn geometry with wheel/morph ranges, identity for nameless spawned cars, traffic driver Character, +312 choice (OG-272 + isDoorClear now routed). OG-295.patch (cp28 smoke assertion) not integrated; supersede via session path (OG-290/OG-286)."
     },
     {
       "id": "OG-296",
@@ -8800,33 +8806,65 @@
     },
     {
       "id": "OG-297",
-      "status": "IN_REVIEW",
-      "description": "Program started at scene end must continue in the same frame (original), not next frame; post-scene Waits end one frame late (OG-261 Q5, low priority)"
+      "status": "VERIFIED",
+      "description": "Program started at scene end must continue in the same frame (original), not next frame; post-scene Waits end one frame late (OG-261 Q5, low priority)",
+      "note": "final base 379945c; limitation: port skips player/vehicle/fight/camera updates in scene last frame (original runs every frame)"
     },
     {
       "id": "OG-283a",
-      "status": "IN_PROGRESS",
-      "description": "GS3DStuff orientation statics (b_isAutoOri 0x4b53a0, s_orientation 0x4b539c, SetCurrentOrientation 0x2dc289) owned natively; route the K41 save orientation rows and the K44 controls-UI orientation strict stop (split from OG-283)"
+      "status": "VERIFIED",
+      "description": "GS3DStuff orientation statics (b_isAutoOri 0x4b53a0, s_orientation 0x4b539c, SetCurrentOrientation 0x2dc289) owned natively; route the K41 save orientation rows and the K44 controls-UI orientation strict stop (split from OG-283)",
+      "note": "final base c277e08; follow-up: call RetailGS3DOrientation::initWin32() after Application::Init when app start is ported"
     },
     {
       "id": "OG-285a",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "MenuFX state stack + MenuManager::setup (split from OG-285)"
     },
     {
       "id": "OG-285b",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "GSInGameMenu/GSWeaponShopMenu/GSCarRepairMenu/GSCarRentalMenu + Dialog/Confirm + GSFade (split from OG-285)"
     },
     {
       "id": "OG-298",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Facade strict rows left by OG-292: LevelObject GetSpeed vt+0x58 (0x2f1431 and per-class overrides) and Vehicle::tagForKill 0x30a8f5 (public tag half in RetailVehicle)"
     },
     {
       "id": "OG-299",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist — implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour"
+    },
+    {
+      "id": "OG-283b",
+      "status": "IN_PROGRESS",
+      "description": "PhysicAttributes::Init 0x3200f9 and the K25 no-door vehicle exit (OG-283 remainder after OG-283a)"
+    },
+    {
+      "id": "OG-301",
+      "status": "IN_PROGRESS",
+      "description": "Rewrite the stale cp29 smoke chain (post-WaitEscape briefing: original never exits the car; PlayerTest::Stop 0x301a3c) against script 29 bytecode"
+    },
+    {
+      "id": "OG-302",
+      "status": "IN_PROGRESS",
+      "description": "Consolidate Character +196 lastHitVehicle words (RetailNpc K20 view vs RetailCharacter word); drop notifyHitNPCofDespawn commit protocol"
+    },
+    {
+      "id": "OG-284a",
+      "status": "IN_PROGRESS",
+      "description": "OG-284 slice: RetailLoadingScreen over ./splash.bsprite with GSLoading::draw 0x2e2d45 paint"
+    },
+    {
+      "id": "OG-280b",
+      "status": "AVAILABLE",
+      "description": "Session composition phase B: K33 RetailWorldScriptHost (K33/K34/K35/K36/K38 + RetailScriptFlowFacadeWorld + bindFlow(k37) + bind VM after loadScript; session-backed RetailScriptNpcsOwners, K34 spawn callees, K38 ScriptManager animations), K33 RetailWorldMissionTargets, K38/K42 RetailWorldWantedTutorial. After OG-280 + OG-292 land."
+    },
+    {
+      "id": "OG-303",
+      "status": "AVAILABLE",
+      "description": "Flaky asset tests under parallel ctest (Debug): world_host_save_assets (BATCH16) and retail_world_session_assets (OG-283a review) fail under -j but pass alone; find shared temp/save paths or global state and make tests independent"
     }
   ],
   "orchestrator_resources": [

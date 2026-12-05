@@ -53,6 +53,35 @@ void RetailActorMaterial::setType(std::uint32_t type) {
     prepared.state.dirtyFlags |= 1u;
 }
 
+void RetailActorMaterial::setTexture(std::uint32_t layer, const void *texture) {
+    if (layer > 3) // 0x21d7f0: cmp r1, #3; bhi (return)
+        return;
+    auto &word = layers[layer];
+    if (!word && !decodedBound(layer))
+        word = nullptr; // an unbound decoded layer: its SMaterialLayer Texture word is NULL
+    if (word && *word == texture) // 0x21d7f8: ldr [r0 + 8 * (i + 1)]; cmp; beq (return)
+        return;
+    prepared.state.dirtyFlags |= 2u; // 0x21d7fe..0x21d804: +0x58 |= 2
+    word = texture;                  // 0x21d82c, after grab(new) / drop(old): the driver owns it
+}
+
+std::optional<const void *> RetailActorMaterial::texture(std::uint32_t layer) const {
+    if (layer > 3)
+        throw std::out_of_range("SMaterial has four texture layers.");
+    if (!layers[layer] && !decodedBound(layer))
+        return nullptr;
+    return layers[layer];
+}
+
+bool RetailActorMaterial::decodedBound(std::uint32_t layer) const {
+    // Layer 0 is the effect / base image (current().texture), layers 1..3 additionalTextures[0..2];
+    // an empty name is a layer the loader left unbound (Texture word NULL).
+    if (layer == 0)
+        return !prepared.texture.empty();
+    const auto &more = prepared.additionalTextures;
+    return layer - 1 < more.size() && !more[layer - 1].empty();
+}
+
 void setRetailActorNodeMaterialType(RetailActorSceneNode &node, std::uint32_t type) {
     // 0x2729c8 / 0x2729f4: getMaterialCount (vt+0x98) before every iteration; getMaterial(i) (vt+0x94).
     for (std::size_t i = 0; i < node.materialCount(); ++i)

@@ -655,7 +655,7 @@ if(BUILD_TESTING)
     # OG-180: mission cinematic entrances derived from the retail scripts.
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_executable(city_cinematic_entrance_test tests/city_cinematic_entrance.cpp)
-        target_link_libraries(city_cinematic_entrance_test PRIVATE opengangstar_assets)
+        target_link_libraries(city_cinematic_entrance_test PRIVATE opengangstar_physics opengangstar_assets)
         add_test(NAME city_cinematic_entrance_assets COMMAND city_cinematic_entrance_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
@@ -968,6 +968,21 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-285a: the MenuFX state stack and the MenuManager widgets over RetailRenderFX (menu_runtime_fx.h),
+# against original execution (tests/menu_runtime_fx_original.inc, port/build/reviews/OG-285/og285_oracle.py).
+target_sources(opengangstar_assets PRIVATE menu_runtime_fx.cpp)
+if(MSVC)
+    set_source_files_properties(menu_runtime_fx.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(menu_runtime_fx_test tests/menu_runtime_fx.cpp)
+    target_link_libraries(menu_runtime_fx_test PRIVATE opengangstar_assets ZLIB::ZLIBSTATIC)
+    if(MSVC)
+        target_compile_options(menu_runtime_fx_test PRIVATE /fp:strict)
+    endif()
+    add_test(NAME menu_runtime_fx COMMAND menu_runtime_fx_test)
+endif()
+
 # OG-127 original SaveGame/Persistence/Preferences against original execution (digests in
 # tests/retail_save_oracle.inc), plus the shipped Gangstar2.sav through the existing save test.
 if(BUILD_TESTING)
@@ -1272,6 +1287,17 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_lock_assets COMMAND retail_lock_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+
+# OG-282 LevelObject::showHighlight 0x316d09 (both paths) over the pools, the graph and the K03 host
+# (tests/retail_level_object_highlight_original.inc, port/build/reviews/OG-282/og282_oracle.py).
+if(BUILD_TESTING)
+    add_executable(retail_level_object_highlight_test tests/retail_level_object_highlight.cpp)
+    target_link_libraries(retail_level_object_highlight_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_level_object_highlight_test PRIVATE /fp:strict /we4302 /we4311 /we4312 /bigobj)
+    endif()
+    add_test(NAME retail_level_object_highlight COMMAND retail_level_object_highlight_test)
 endif()
 
 # OG-159 session host (GS3DStuff::load steps 7, 8 and 11..13 on their ported owners) and the
@@ -1750,6 +1776,14 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_player_assets COMMAND world_host_player_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+    # OG-275: PlayerTest::Respawn 0x3049e5 against original execution (tests/retail_player_respawn_original.inc,
+    # port/build/reviews/OG-275/og275_oracle.py), RetailWorldPlayerRespawn and RetailWorldPlayerCombat.
+    add_executable(retail_player_respawn_test tests/retail_player_respawn.cpp)
+    target_link_libraries(retail_player_respawn_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(retail_player_respawn_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_player_respawn COMMAND retail_player_respawn_test)
 endif()
 # OG-203 (HOST_INVENTORY.md K05): RetailWorldPlayerFrame, the K05 part of the Player host facade
 # (world_host_player_frame.h): the PlayerTest frame / applyDamage / setVehicle / switchContext callees over

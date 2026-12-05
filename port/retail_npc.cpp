@@ -528,7 +528,7 @@ void RetailNpc::switchAnim() {
 
 void RetailNpc::tagForKill(bool tagged) {
     if (tagged) {
-        // showHighlight(0) needs the unported icon path (RetailLevelObject rejects).
+        // showHighlight(0): LevelObject::showHighlight 0x316d09's icon path (OG-282).
         flags356 |= 0x100000u;
         setFlags(flags() | 4);
         npcOwners.host.displayOnMinimap(*this, true, true);
