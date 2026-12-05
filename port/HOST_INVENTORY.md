@@ -896,7 +896,7 @@ the 29 methods on native owners (RetailWorldSession composes it as `vehicleScene
 forwards them) and closes the K09 `startExplosionAnimation` /
 `removeExplosionAnimation` rows. Its K12 (`RetailVehicleSceneSound`, the session's RetailWorldSound since OG-199) and texture-filter
 (`RetailVehicleSceneTextureFiltering`) callees are constructor dependencies. The open rows name their
-blocker: `addPooledChild` (`jumpTimeline` / `setTimelineScale` / `setTimelineLoop` / `timeline`: real since OG-246; `setMaterialType`: real since OG-234).
+blocker: none (`addPooledChild`: real since OG-248; `jumpTimeline` / `setTimelineScale` / `setTimelineLoop` / `timeline`: real since OG-246; `setMaterialType`: real since OG-234).
 Oracle `port/build/og193/og193_oracle.py` -> `tests/world_host_vehicle_scene_original.inc`.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
@@ -929,7 +929,7 @@ Oracle `port/build/og193/og193_oracle.py` -> `tests/world_host_vehicle_scene_ori
 | `RetailVehicleHost::dropExplosionAnimator` (retail_vehicle.h:291) | teardown | explosionAnimator->drop() | Vehicle | no callee named (class port: retail_vehicle.h RetailVehicle) | RetailWorldVehicleScene:real (the +952 construction reference drop; `RetailVehicle::takeExplosionAnimator`; NULL throws) | recorded 1; teardown 1 |
 | `RetailVehicleHost::setNodePosition` (retail_vehicle.h:302) | frame | `ISceneNode::setPosition` | ISceneNode | callee not cited natively (class port: retail_actor_scene.h / retail_actor_graph.h (partial scene-graph model)) | RetailWorldVehicleScene:real (vt+0xb4 `setPosition` 0x2736b9; NULL throws) | notReached 1; real 1 |
 | `RetailVehicleHost::setTimelineLoop` (retail_vehicle.h:321) | frame | `ITimelineController::setLoop` | ISceneNode | callee not cited natively (class port: retail_actor_scene.h / retail_actor_graph.h (partial scene-graph model)) | RetailWorldVehicleScene:real (OG-246: the first animator's RetailTimeline, retailFirstAnimatorTimeline; the pooled CGameFactory roots carry constructScene(true)'s animator) | notReached 1; real 1 |
-| `RetailVehicleHost::addPooledChild` (retail_vehicle.h:328) | frame | mount->addChild(child) (ISceneNode vt+0x6c) of a grabbed poo | ISceneNode | no callee named (class port: retail_actor_scene.h / retail_actor_graph.h (partial scene-graph model)) | - (OG-193 blocker: RetailActorGraph has no cross-scene parent edge (setParent rejects any parent but the global root)) | mixed 1; notReached 1 |
+| `RetailVehicleHost::addPooledChild` (retail_vehicle.h:328) | frame | mount->addChild(child) (ISceneNode vt+0x6c) of a grabbed poo | ISceneNode | no callee named (class port: retail_actor_scene.h / retail_actor_graph.h (partial scene-graph model)) | RetailWorldVehicleScene:real (OG-248: grabSceneNode 0x3107b4..0x310828 addChild 0x273479 = RetailActorGraph's OG-244 nested edge, `addChild(mount, retain(child root))`; an edgeless scene root throws) | mixed 1; real 1 |
 
 ### K09 Vehicle physics, lights, damage, doors (Vehicle-owned callees + PhysicAttributes) (37 methods; load 0, teardown 0)
 

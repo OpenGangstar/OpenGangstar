@@ -594,9 +594,9 @@ false returns.
   `setMaterialType`, `resetLights`, `setVisible` and `timeline`.
 * New host methods:
   * `setTimelineLoop` (ITimelineController::setLoop);
-  * `addPooledChild` (mount `addChild`). `RetailActorGraph::setParent`
-    accepts only the global root, so a pooled root under a node of another
-    scene stays the host's edge;
+  * `addPooledChild` (mount `addChild`). At OG-161 `RetailActorGraph::setParent`
+    accepted only the global root, so the edge was the host's; since OG-248 it
+    is RetailActorGraph's OG-244 nested scene edge (K08 table below);
   * `trailManager`.
 * Removed host methods: `updateTireTrail`, `stopTrails`, `freeTrails` and
   `setTrailSegmentWidth`.
@@ -787,7 +787,7 @@ callbacks, `SoundManager::stop` 0x353375, radioStation +0x34, `stopRadio` 0x3533
 | `dropExplosionAnimator` | ~Vehicle 0x3115e6: the +952 construction reference's drop (NULL throws). First it clears the timeline callback when it is this vehicle's VehicleExplosionAnimCallback: the scene may still list the animator (a vehicle destroyed mid-explosion), and the original's callback would then run `postExplosion` on the freed Vehicle. The clear differs from the original only where the original is that use-after-free |
 | `setMaterialType` | OG-234: GS3DStuff::SetMaterialType 0x2dc0a5 = `setRetailActorMaterialType` on the node (its materials' SMaterial +4 and the mesh nodes' +0x155 notification, then every child; MATERIAL_RENDERERS.md "Material type setter") |
 | `timeline` (K09, closed here) / `jumpTimeline` / `setTimelineScale` / `setTimelineLoop` | OG-246: `(*node->getAnimators().begin())->getTimelineCtrl()` with no size test (grabSceneNode 0x3106c4, Update 0x313b3a / 0x313c7e) = `retailFirstAnimatorTimeline` (an empty list throws); `timeline` is its +0x10 / +0x14 (`RetailTimeline::startTime` / `endTime`), NULL is no timeline; then `jumpTo` (vt+0xc), `setScale` (vt+0x48), `setLoop` (vt+0x40); a NULL controller throws (the callers test it first). The pooled `repairGlass` (p_smoke_00) / `repairLight` (p_fire_00) roots carry their `constructScene(true)` 0x297e18 animator since the CGameFactory construction runs the tail (WORLD_LOAD.md "Factory animator tail") |
-| `addPooledChild` | blocker: RetailActorGraph has no cross-scene parent edge |
+| `addPooledChild` | OG-248: grabSceneNode 0x3107b4..0x310828 `mount->addChild(pooled scene)` (vt+0x6c, ISceneNode::addChild 0x273479) = `RetailActorGraph::addChild(mount, retain(child root))`, the OG-244 nested scene edge (SCENE_GRAPH.md): the pool scene leaves its current parent (the global root, or a previous mount) and the mount's edge grabs it. A scene root with no parent edge (not a pool scene) throws before any change |
 
 K09 rows closed here: `startExplosionAnimation` (explode 0x31312a: addAnimator(+952), setClip(0),
 setLoop(false), jumpTo(startTime), callback = VehicleExplosionAnimCallback(this) =

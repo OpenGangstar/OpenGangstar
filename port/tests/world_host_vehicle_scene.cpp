@@ -700,9 +700,13 @@ void hostPart() {
         for (std::size_t i = 0; i < nodes.size(); ++i)
             nodes[i]->materialPasses().changed = changed[i];
     }
-    // Blockers.
-    for (const auto &blocked : {rejection([&] { rig.k08.addPooledChild(v, root, foreign); })})
-        require(!blocked.empty() && blocked.find("0x") != std::string::npos, "blockers name the original");
+    // addPooledChild of a scene that no edge grabs (not a pool scene): the native lifetime refusal.
+    {
+        const auto refused = rejection([&] { rig.k08.addPooledChild(v, root, foreign); });
+        require(refused.find("0x273479") != std::string::npos && foreign.root().parent() == nullptr &&
+                    std::find(root.children().begin(), root.children().end(), &foreign.root()) == root.children().end(),
+                "addPooledChild of an edgeless scene throws before any change, naming the original");
+    }
     // OG-246: the first-animator timeline rows. This fixture vehicle has no smoke dummy, so no pooled
     // repairGlass / repairLight root: the original dereferences the NULL node (the retail pooled roots'
     // timelines are checked in retail_collada_scene_tail_assets).
@@ -771,6 +775,51 @@ void hostPart() {
     require(rig.destroyed.events.size() == 2, "~Vehicle raises EvVehicleDestroyed");
 }
 
+// OG-248: Vehicle::grabSceneNode 0x310499's mount->addChild(pooled scene) (ISceneNode::addChild 0x273479)
+// through the part: the pooled scene (under the global root since SceneNodeManager's Node constructor
+// 0x321659) moves under the vehicle-scene mount by RetailActorGraph's nested edge, which grabs it.
+void pooledChild() {
+    Rig rig;
+    auto &v = rig.load();
+    auto &root = v.sceneNode()->root();
+    auto *mountA = root.findUid("a");
+    auto *mountC = root.findUid("c");
+    require(mountA && mountC, "the fixture's mounts");
+    const int pool = rig.pools.findOrCreatePool("og248_smoke.bdae", 2, &rig.gameScenes);
+    auto *glass = rig.pools.grab(pool, nullptr, 0, nullptr);
+    auto *light = rig.pools.grab(pool, nullptr, 0, nullptr);
+    require(glass && light && glass != light, "two pooled scenes");
+    const auto isChild = [](RetailActorSceneNode &parent, RetailActorSceneNode &child) {
+        return std::find(parent.children().begin(), parent.children().end(), &child) != parent.children().end();
+    };
+    require(glass->root().parent() == &rig.graph.root() && isChild(rig.graph.root(), glass->root()),
+            "a pool scene starts under the global root");
+    const auto before = mountA->children().size();
+    rig.k08.addPooledChild(v, *mountA, *glass);
+    rig.k08.addPooledChild(v, *mountA, *light);
+    require(glass->root().parent() == mountA && light->root().parent() == mountA &&
+                mountA->children().size() == before + 2 && mountA->children()[before] == &glass->root() &&
+                mountA->children()[before + 1] == &light->root(),
+            "addPooledChild appends the pooled roots under the mount in call order");
+    require(!isChild(rig.graph.root(), glass->root()) && !isChild(rig.graph.root(), light->root()),
+            "addChild's remove(): the pooled roots leave the global root");
+    require(RetailActorGraph::edgeReference(glass->root()).actorScene() == glass &&
+                RetailActorGraph::edgeReference(light->root()).actorScene() == light,
+            "the mount's edge grabs the pooled scene");
+    require(glass->root().sceneManager() == &rig.graph && rig.graph.hierarchyChanged(),
+            "setParent inherits the mount's manager and the manager is notified");
+    // The pooled scene stays invisible (the Node constructor's setVisible(false)) under the mount.
+    require(!glass->root().visible(), "visibility re-inherited: the hidden pool scene stays hidden");
+    // addChild of the mount itself changes nothing (0x273484 child == this).
+    rig.k08.addPooledChild(v, glass->root(), *glass);
+    require(glass->root().parent() == mountA && mountA->children().size() == before + 2, "self addChild is a no-op");
+    // Re-adding under another mount moves the scene (a re-grabbed scene still under an old mount).
+    rig.k08.addPooledChild(v, *mountC, *glass);
+    require(glass->root().parent() == mountC && mountC->children().back() == &glass->root() &&
+                mountA->children().size() == before + 1 && mountA->children()[before] == &light->root(),
+            "addPooledChild reparents a scene already under another mount");
+}
+
 // A vehicle destroyed mid-explosion: its explosion animator stays on the (factory-retained) scene and
 // the timeline runs on. The original leaves VehicleExplosionAnimCallback(this) on the timeline (a
 // use-after-free at its end); dropExplosionAnimator clears it, so the end calls nothing.
@@ -800,10 +849,11 @@ int main() {
         const auto cleanup = cleanupCases();
         const auto reset = resetCases();
         hostPart();
+        pooledChild();
         destroyedMidExplosion();
         std::cout << "OG-193 K08 matched original execution: Vehicle::_cleanupSounds (" << cleanup
                   << " call words), CSceneNode::resetTransform (" << reset
-                  << " TRS words); K08 RetailVehicleHost part and the mid-explosion teardown checked.\n";
+                  << " TRS words); K08 RetailVehicleHost part, the pooled-child edge and the mid-explosion teardown checked.\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

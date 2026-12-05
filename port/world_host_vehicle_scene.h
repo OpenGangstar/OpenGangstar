@@ -31,9 +31,9 @@
 //
 // Other clusters' callees are constructor dependencies: the K12 SoundManager (carSoundCallbacks,
 // stop, radio) and the texture-filter owner of GS3DStuff::SetMaterialFiltering 0x2dc4a9 (the ITexture
-// filter fields K04's RetailWorldPlayerContext keeps by texture name). Precise blockers (they throw,
-// naming the unported original): addPooledChild (RetailActorGraph has no cross-scene
-// parent edge).
+// filter fields K04's RetailWorldPlayerContext keeps by texture name). addPooledChild (OG-248) is
+// grabSceneNode's mount->addChild 0x273479 over RetailActorGraph's OG-244 nested scene edge (the
+// pooled scene moves from its current parent under the vehicle-scene mount).
 
 #include "retail_vehicle.h"
 
@@ -147,7 +147,7 @@ class RetailWorldVehicleScene {
     void dropExplosionAnimator(RetailVehicle &); // ~Vehicle 0x3115e6: explosionAnimator->drop()
     void setNodePosition(RetailVehicle &, RetailVehicleNode, const RetailVehiclePoint &); // vt+0xb4
     void setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool loop);            // vt+0x40
-    void addPooledChild(RetailVehicle &, RetailActorSceneNode &mount, RetailActorScene &child); // blocker
+    void addPooledChild(RetailVehicle &, RetailActorSceneNode &mount, RetailActorScene &child); // addChild 0x273479
 
     // ---- K09 rows closed here (OG-197 open rows that are this part's scene operations)
     // explode 0x31312a..0x313160: sceneNode vt+0x7c addAnimator(explosionAnimator), then on

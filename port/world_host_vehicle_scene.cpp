@@ -255,10 +255,20 @@ void RetailWorldVehicleScene::setNodePosition(RetailVehicle &vehicle, RetailVehi
     node(vehicle, which, "ISceneNode::setPosition 0x2736b9").setPosition(position); // vt+0xb4
 }
 
-void RetailWorldVehicleScene::addPooledChild(RetailVehicle &, RetailActorSceneNode &, RetailActorScene &) {
-    throw std::logic_error("Vehicle::grabSceneNode mount->addChild(pooled scene) (ISceneNode vt+0x6c): RetailActorGraph "
-                           "keeps pooled roots under the global root only (setParent rejects any other parent), so "
-                           "the cross-scene parent edge has no native owner.");
+// Vehicle::grabSceneNode 0x310499, 0x3107b4..0x310828: mount->addChild(pooled scene) (ISceneNode vt+0x6c,
+// ISceneNode::addChild 0x273479) for smokeDummy <- repairGlass (+816) / repairLight (+896), the rear /
+// front light mounts <- lights[0..3] (only when both mounts are non-NULL) and the siren mount (+888) <-
+// siren (+884). OG-244: this is RetailActorGraph's nested scene edge on any parent node (grab, child
+// remove() from its current parent, append, setParent, the parent's manager notified, visibility
+// re-inherited; a child that is the mount itself changes nothing). The grab is the pooled scene's
+// current edge: SceneNodeManager's Node constructor 0x321659 put the scene under the global root (a
+// re-grabbed scene may still sit under a previous vehicle's mount, which addChild's remove() leaves).
+void RetailWorldVehicleScene::addPooledChild(RetailVehicle &, RetailActorSceneNode &mount, RetailActorScene &child) {
+    auto &graph = o.graph();
+    if (!RetailActorGraph::edgeReference(child.root()))
+        throw std::logic_error("Vehicle::grabSceneNode 0x3107c0 mount->addChild (ISceneNode::addChild 0x273479): the "
+                               "pooled scene root has no parent edge to grab (not a SceneNodeManager pool scene).");
+    graph.addChild(mount, graph.retain(child.root()));
 }
 
 // ---------------------------------------------------------------- K09 explosion animation

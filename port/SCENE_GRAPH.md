@@ -107,10 +107,11 @@ Production users:
 * `RetailWorldWeaponHost::addChild` / `removeAll` / `remove` / `addToRoot` (K14, OG-210):
   `Weapon::loadWeaponFlash`, `WeaponManager::setWeapon` / `swapWeapon`.
 * `RetailWorldNpcHost::showBloodPuddle` (K17, OG-194).
+* `RetailWorldVehicleScene::addPooledChild` (K08, OG-248): `Vehicle::grabSceneNode`'s mount
+  `addChild` of the pooled smoke / fire / light / siren scenes.
 
 Still unported:
 
 * Authored-node reparenting or drops.
 * The K03 highlight `removeChild` host (no producer, no graph).
-* K08 `addPooledChild` (unbound, OG-193; the graph operation exists).
 * Nested skin-node drawing through a parent scene's draw list.

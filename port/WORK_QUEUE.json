@@ -6986,7 +6986,7 @@
       ],
       "blockers": [],
       "baseline": "2c3dfab",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K09",
       "evidence": "port/build/reviews/OG-197/ (og197_oracle.py, review/). RetailWorldVehiclePhysics: K22 spawn callees (Vehicle::clean 0x310dcd with DestroyWheels 0x309e69, setSpeed 0x30bccd lane tail, PhysicAttributes::Init 0x3200f9, GetHeight) and 13 of 37 K09 host methods, matched against original execution (Init 176 words, setSpeed 312, clean 39). World load stops at K21 AIManager::getInstance 0x2dbae9. 148/148 Release+Debug, smoke exit 0.",
       "follow_ups": "24 open K09 methods with blockers in HOST_INVENTORY.md (light/siren tail needs OG-234; door state; Load scene block; textures/timelines; enableSkinning; SoundManager::playEx K12; Player/Character fields K04/K17). RetailHeightController::initializeSelected (test-fixture helper) near-duplicates init: rebuild on init(slot) or retire. Not yet composed into RetailWorldSession (composition lines in OG-197 report)."
@@ -7041,7 +7041,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K23"
     },
     {
@@ -7878,7 +7878,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "DONE",
+      "integration_note": "Integrated after independent review (ACCEPT; grabSceneNode addChild calls 0x3107c0..0x310828 and ISceneNode::addChild 0x273479 reproduced by RetailActorGraph::append; reviewer fixed stale comments retail_vehicle.h:326-331, VEHICLE.md:597). Release/Debug 176/176, 0 warnings, smoke 0, digest unchanged. Edgeless-scene logic_error guard is a native lifetime guard, unreachable in production. Node dtor detach gap queued as OG-251. OG-197 (in review) expects the old K08 addPooledChild throw in tests/world_session.cpp: update at its integration. host_inventory.json snapshot not regenerated (consistent with earlier tasks)."
     },
     {
       "id": "OG-249",
@@ -7910,6 +7911,22 @@
       "complexity": "high",
       "dependencies": [
         "OG-249"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-251",
+      "description": "Scene pool Node destructor fidelity: native ~Node 0x3215f1 calls remove() for any parent, but retail_scene_pool.cpp ~Node (l.48-60) detaches only scenes parented to the manager root. Reachable via reclaimGarbage 0x3218d9 after dropSceneNode 0x309f0d pool-drops vehicle light/siren/smoke scenes still nested under vehicle mounts (OG-248) and K17 blood puddles. Call graph.remove(root) for any parent, add a reclaimed-nested-pool-scene test, fix the stale 'Only real graph-root edges exist' comment. Found by the OG-248 review.",
+      "resources": [
+        "port/retail_scene_pool.*",
+        "port/tests/retail_scene_pool*"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-248"
       ],
       "blockers": [],
       "baseline": "pending",

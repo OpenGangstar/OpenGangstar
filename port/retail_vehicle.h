@@ -325,10 +325,10 @@ class RetailVehicleHost {
     virtual void setTimelineLoop(RetailVehicle &, RetailVehicleNode, bool loop) = 0;
     // mount->addChild(child) (ISceneNode vt+0x6c) of a grabbed pool scene under
     // a node of this vehicle's pooled scene (the smoke dummy and the
-    // dummy_light_01/02 / cop_lights mounts). RetailActorGraph keeps pooled
-    // roots under the global root only (setParent rejects any other parent), so
-    // this cross-scene edge is the host's. A NULL child is the original no-op
-    // and is never passed.
+    // dummy_light_01/02 / cop_lights mounts): ISceneNode::addChild 0x273479,
+    // RetailActorGraph's OG-244 nested scene edge (OG-248: the pooled scene
+    // leaves its current parent and the mount's edge grabs it). A NULL child
+    // is the original no-op and is never passed.
     virtual void addPooledChild(RetailVehicle &, RetailActorSceneNode &mount, RetailActorScene &child) = 0;
 };
 
