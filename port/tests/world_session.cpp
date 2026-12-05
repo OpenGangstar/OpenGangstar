@@ -27,6 +27,7 @@
 #include "retail_visibility.h"
 #include "retail_achievements.h"
 #include "retail_actor_deformation.h"
+#include "retail_actor_graph.h"
 #include "retail_actor_material.h"
 #include "IFileStream.h"
 #include "retail_save.h"
@@ -256,9 +257,16 @@ RetailWorldSession &bound(RetailWorldSession *session, const char *facade) {
 // K25 RetailControlHost and the K06 Player vehicle part are the session's own (no rig host answers them).
 // OG-193: the K08 part's texture-filter owner (K04). Its K12 callees (the CarSounds callbacks object
 // stored at load, SoundManager::stop, the radio pair) are the session's RetailWorldSound (OG-199).
-struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
-    void setMaterialFiltering(RetailActorSceneNode &, bool, bool) override {
-        retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
+// OG-344: bound as the application binds it, to the session's K04 RetailWorldPlayerContext
+// (playerContextHost(), the texture-filter owner of GS3DStuff::SetMaterialFiltering 0x2dc4a9). The part
+// exists from step 9; a call before the session is bound or before step 9 is the strict K04 stop.
+struct SessionVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
+    RetailWorldSession *session = nullptr;
+    void setMaterialFiltering(RetailActorSceneNode &node, bool bilinear, bool trilinear) override {
+        auto *k04 = session ? session->playerContextHost() : nullptr;
+        if (!k04)
+            retailWorldSessionReach("K04", "GS3DStuff::SetMaterialFiltering texture filters (K08)");
+        k04->setMaterialFiltering(node, bilinear, trilinear);
     }
 };
 
@@ -357,7 +365,7 @@ struct TraceSeats final : RetailWorldAiSeats {
 struct Hosts {
     StrictWeaponReloadSound reloadSound;
     RigExplosionHost explosion;
-    StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part)
+    SessionVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part): the session's playerContextHost()
     StrictHudControls hudControls;
     // The K04 Player host is the session's production RetailWorldPlayerHost (OG-190); its other-cluster
     // parts are strict (its K11 HUD part is the session's RetailWorldPlayerHud, OG-239).
@@ -370,6 +378,7 @@ struct Hosts {
     RigMenuHost menuHost;
     void bind(RetailWorldSession &session) {
         explosion.session = &session;
+        vehicleSceneFiltering.session = &session;
     }
 };
 
@@ -701,8 +710,12 @@ void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManage
     // the K09 enableSkinning(false) over the retail skin, enableBackfaceCulling and toggleInterior: the
     // retail LevelObject::enable completes. OG-336: vt+0x74 is Vehicle::enable 0x30bb65, which then runs
     // Vehicle::init (the body exists), the shadow setVisible(true) and Vehicle::repair 0x30b9a5, whose
-    // GS3DStuff::SetMaterialFiltering is this fixture's strict K04 texture-filter owner: the stop.
-    const std::string k04Stop = "K04 GS3DStuff::SetMaterialFiltering texture filters (K08)";
+    // OG-344: SetMaterialFiltering(repairMaterial, false, true) is the session's K04 RetailWorldPlayerContext
+    // (bound as the application binds it), and repair's vt+0xf8 resetTransform(true) on +16 reaches the
+    // grabSceneNode-mounted pooled scenes' CRootSceneNodes ('daer'; CSceneNode::resetTransform 0x2aed95 over
+    // a NULL +0x16c, then their own containers' SNodes): with resetTransform(+324) and ResetBodyPosition
+    // the retail Vehicle::enable completes.
+    const std::string enableEnd = "ok";
     std::string enableStop = "ok";
     try {
         vehicles.front()->enable();
@@ -710,8 +723,40 @@ void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManage
         enableStop = e.what();
     }
     std::cout << "OG-196 Vehicle enable / grabSceneNode: " << enableStop << '\n';
-    require(enableStop == k04Stop, "OG-197 / OG-336: the retail Vehicle enable passes LevelObject::enable (CreateBody "
-                                   "and the K09 tail) and stops at repair's K04 SetMaterialFiltering: " + enableStop);
+    require(enableStop == enableEnd, "OG-197 / OG-336 / OG-344: the retail Vehicle enable passes LevelObject::enable "
+                                   "(CreateBody and the K09 tail), init and repair, and completes: " + enableStop);
+    require(vehicles.front()->enabled(), "OG-344: Vehicle::enable leaves the Vehicle enabled");
+    // repair 0x30bb1e: every collada::CSceneNode below +16 with an SNode (containers, CustomBillboardSceneNodes)
+    // carries its own SNode's TRS, read from the source of the scene that built it (a pooled scene's root
+    // carries its addChild edge).
+    {
+        auto &scene = *vehicles.front()->sceneNode();
+        std::size_t reset = 0, billboards = 0, pooledRoots = 0;
+        std::function<void(const RetailActorSceneNode &, const RetailActorSceneSource &)> walk =
+            [&](const RetailActorSceneNode &node, const RetailActorSceneSource &inherited) {
+                const auto edge = RetailActorGraph::edgeReference(node);
+                const auto &source = edge.actorScene() ? edge.actorScene()->source()
+                                     : edge.detachedSubtree() ? edge.detachedSubtree()->source()
+                                                              : inherited;
+                // A pooled scene's CRootSceneNode (CSceneNode(db, NULL): no SNode) mounted under +16.
+                pooledRoots += node.type() == retailActorRootType && node.rootScene() && &node != &scene.root();
+                if ((node.type() == retailActorContainerType || node.type() == retailActorRootType) &&
+                    node.sourceIndex()) {
+                    const auto &authored = source.model.nodes.at(*node.sourceIndex());
+                    require(node.position() == authored.translation && node.rotation() == authored.rotation &&
+                                node.scale() == authored.scale,
+                            "OG-344: repair's resetTransform restores the SNode TRS of " + node.uid());
+                    ++reset;
+                    billboards += node.customBillboard() != nullptr;
+                }
+                for (const auto *child : node.children())
+                    walk(*child, source);
+            };
+        walk(scene.root(), scene.source());
+        require(pooledRoots > 0 && reset > 0, "OG-344: repair's resetTransform(+16) reaches the mounted pooled scenes");
+        std::cout << "OG-344 Vehicle::repair resetTransform(+16): " << reset << " SNode nodes, " << pooledRoots
+                  << " pooled CRootSceneNodes, " << billboards << " CustomBillboardSceneNodes\n";
+    }
     // OG-336: the session's canonical creators bound its RetailVehicleDisableHost into every loaded Vehicle, so
     // the vt+0x78 slot of one that is not enabled is Vehicle::disable 0x310fa9's not-enabled return (no callee,
     // no store) instead of the unbound throw.

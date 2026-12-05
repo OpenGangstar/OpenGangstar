@@ -29,6 +29,7 @@ struct CityOpening;
 struct CityAnimationClip;
 struct CityHeightmapContext;
 struct CityPlayerPhysicAttributes;
+class RetailHeightController;
 using CityCameraMatrix = std::array<std::array<float, 4>, 4>;
 using CityTriangle = std::array<std::array<float, 3>, 3>;
 
@@ -579,6 +580,9 @@ struct CityPlayback {
     void updatePlayerFloor(const CityTerrain& terrain);
     // PhysicInfo[0] of the player's PhysicAttributes; null before the first Init.
     const RetailHeightState* playerPhysicInfo() const;
+    // OG-340: the player's PhysicAttributes controller (its PhysicInfo and local cliff bodies); null
+    // before the first Init.
+    const RetailHeightController* playerPhysicAttributesController() const;
     // The player's PhysicAttributes (a one-slot RetailHeightController over a terrain's heightmap
     // context), created at its first Init; copies of this playback share it.
     std::shared_ptr<CityPlayerPhysicAttributes> playerPhysicAttributes;

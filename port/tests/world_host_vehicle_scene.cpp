@@ -31,6 +31,7 @@
 
 namespace {
 #include "world_host_vehicle_scene_original.inc"
+#include "world_host_vehicle_scene_billboard_original.inc"
 
 std::uint32_t bits(float value) {
     std::uint32_t u;
@@ -775,6 +776,115 @@ void hostPart() {
     require(rig.destroyed.events.size() == 2, "~Vehicle raises EvVehicleDestroyed");
 }
 
+// ---------------------------------------------------------------- OG-344: CustomBillboardSceneNode
+// og344_oracle.py's tree: a CCarFactory / CGameFactory billboard 'bb' (billboard=1) with, in child order,
+// a container 'k', a mesh and a nested scene root 'r' (addChild edge) whose container 'g' is an SNode of
+// that scene's own source. The nested scene's visual-scene container (CSceneNode with a NULL SNode, as
+// the oracle's 'r') writes nothing.
+std::size_t billboardResetCases() {
+    const auto outer = std::make_shared<RetailActorSceneSource>();
+    {
+        auto &m = outer->model;
+        m.path = "og344_billboard.bdae";
+        m.materialCatalog = {{"material", CityMaterial{}}};
+        CityMesh mesh;
+        mesh.name = "quad";
+        mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+        mesh.buffers.push_back({"symbol", {0, 1, 2}});
+        mesh.rawBoundsCm = {{{0, 0, 0}, {1, 1, 0}}};
+        m.meshes.push_back(mesh);
+        m.nodes.push_back(authoredNode("bb", -1, {-12.5f, 40.0f, 7.25f}, {0.0f, 0.38268343f, 0.0f, 0.9238795f},
+                                       {2.0f, 2.0f, 0.5f}));
+        m.nodes[0].userProperties = "billboard=1;";
+        m.nodes[0].geometry.push_back({"", "quad", {{"", "material", 0}}});
+        m.nodes[0].instances.push_back({3, 0, "", "quad", false});
+        m.nodes.push_back(authoredNode("k", 0, {3.0f, -4.0f, 5.5f}, {0.5f, -0.5f, 0.5f, 0.5f}, {1.0f, 1.5f, 2.0f}));
+        m.visualScenes.push_back({"visual", "visual", 0, m.nodes.size()});
+    }
+    const auto inner = std::make_shared<RetailActorSceneSource>();
+    {
+        auto &m = inner->model;
+        m.path = "og344_nested.bdae";
+        // The nested scene's own SNode 0 differs from the outer one: resolving 'g' against the outer
+        // source would restore bb's TRS.
+        m.nodes.push_back(authoredNode("g", -1, {0.0f, 0.0f, 250.0f}, {0, 0, 0, 1}, {0.75f, 0.75f, 0.75f}));
+        m.visualScenes.push_back({"visual", "visual", 0, m.nodes.size()});
+    }
+    std::size_t words = 0;
+    for (const auto factory : {RetailActorNodeFactory::carFactory, RetailActorNodeFactory::gameFactory}) {
+        RetailActorGraph graph;
+        auto scene = std::make_shared<RetailActorScene>(outer, factory);
+        auto nested = std::make_shared<RetailActorScene>(inner, factory);
+        graph.attachActor(scene);
+        RetailActorSceneNode *bb = nullptr;
+        for (const auto &node : scene->nodes())
+            if (node->customBillboard())
+                bb = node.get();
+        require(bb && bb->type() == retailActorRootType && bb->sourceIndex() == 0u,
+                "billboard=1: a CustomBillboardSceneNode carrying its SNode (+0x16c)");
+        auto *k = bb->findUid("k");
+        auto *g = nested->root().findUid("g");
+        RetailActorSceneNode *mesh = nullptr;
+        for (auto *child : bb->children())
+            if (child->mesh())
+                mesh = child;
+        require(k && g && mesh, "billboard fixture nodes");
+        graph.addChild(*bb, RetailActorGraph::reference(nested));
+        require(bb->children().back() == &nested->root() && k->parent() == bb, "the nested scene under the billboard");
+        const auto perturb = [&]() {
+            for (auto *n : {bb, k, mesh, &nested->root(), g}) {
+                n->setPosition({1234, 5678, 9});
+                n->setRotation({0.1f, 0.2f, 0.3f, 0.9f});
+                n->setScale({7, 7, 7});
+            }
+        };
+        const auto trs = [](const RetailActorSceneNode &n) {
+            std::vector<std::uint32_t> w;
+            for (float f : n.position())
+                w.push_back(bits(f));
+            for (float f : n.rotation())
+                w.push_back(bits(f));
+            for (float f : n.scale())
+                w.push_back(bits(f));
+            return w;
+        };
+        // Rows per node index (bb k m r g) in call order.
+        const auto expected = [](const std::vector<std::vector<std::int64_t>> &rows, std::size_t node) {
+            std::vector<std::uint32_t> flat;
+            for (const auto &row : rows)
+                if (std::size_t(row[0]) == node)
+                    for (std::size_t i = 2; i < row.size(); ++i)
+                        flat.push_back(std::uint32_t(row[i]));
+            return flat;
+        };
+        require(originalBillboardSNodeWord - originalBillboardSceneNodeOffset == 0x16c,
+                "the original billboard ctor stores its SNode as its CSceneNode's +0x16c");
+        perturb();
+        const auto perturbed = trs(*mesh);
+        retailVehicleSceneResetTransform(*scene, *bb, true);
+        for (auto [node, index] : {std::pair{bb, 0u}, std::pair{k, 1u}, std::pair{g, 4u}}) {
+            const auto e = expected(originalBillboardResetTransformRecursive, index);
+            require(e.size() == 10 && trs(*node) == e,
+                    "CSceneNode::resetTransform(true) on a CustomBillboardSceneNode: node " + std::to_string(index));
+            words += e.size();
+        }
+        require(trs(*mesh) == perturbed && trs(nested->root()) == perturbed,
+                "the mesh (bx lr) and the nested CRootSceneNode (NULL SNode) keep their TRS");
+        perturb();
+        retailVehicleSceneResetTransform(*scene, *bb, false);
+        require(trs(*bb) == expected(originalBillboardResetTransformSingle, 0) && trs(*k) == perturbed &&
+                    trs(*g) == perturbed && expected(originalBillboardResetTransformSingle, 1).empty(),
+                "CSceneNode::resetTransform(false) on a CustomBillboardSceneNode: only its own SNode");
+        // From the outer scene root (repair's +16): the root has no SNode; the billboard and below reset.
+        perturb();
+        retailVehicleSceneResetTransform(*scene, scene->root(), true);
+        require(trs(*bb) == expected(originalBillboardResetTransformRecursive, 0) &&
+                    trs(*g) == expected(originalBillboardResetTransformRecursive, 4),
+                "resetTransform(root, true) reaches the billboard and the nested scene");
+    }
+    return words;
+}
+
 // OG-248: Vehicle::grabSceneNode 0x310499's mount->addChild(pooled scene) (ISceneNode::addChild 0x273479)
 // through the part: the pooled scene (under the global root since SceneNodeManager's Node constructor
 // 0x321659) moves under the vehicle-scene mount by RetailActorGraph's nested edge, which grabs it.
@@ -848,11 +958,13 @@ int main() {
     try {
         const auto cleanup = cleanupCases();
         const auto reset = resetCases();
+        const auto billboard = billboardResetCases();
         hostPart();
         pooledChild();
         destroyedMidExplosion();
         std::cout << "OG-193 K08 matched original execution: Vehicle::_cleanupSounds (" << cleanup
                   << " call words), CSceneNode::resetTransform (" << reset
+                  << " TRS words), the CustomBillboardSceneNode C1 / resetTransform (" << billboard
                   << " TRS words); K08 RetailVehicleHost part, the pooled-child edge and the mid-explosion teardown checked.\n";
         return 0;
     } catch (const std::exception &error) {

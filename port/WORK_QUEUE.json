@@ -8722,8 +8722,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS",
-      "notes": " Dispatched on bc0f12f."
+      "status": "IMPLEMENTED",
+      "notes": " Dispatched on bc0f12f. Worker done (vs bc0f12f+OG-337): ApplicationWorld update order HUD->EventManager->CHudManager 0x324399->StateMachine->RetailMenuManager; _Draw composed with strict stops; switch-on _Draw now stops at ScriptManager::draw 0x33fe71. Material registry consolidated via MenuRuntime::materialRenderers(). Patch port/build/reviews/OG-288/OG-288.patch."
     },
     {
       "id": "OG-289",
@@ -9630,9 +9630,9 @@
     },
     {
       "id": "OG-340",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Checkpoint regression found by OG-315 review: on aa720e2, cp20 / cp29 / cp31 crash with an access violation (cp20 right after \"Entered aPimpCarF_00\") and cp30 exits rc 1 \"Script 30 did not release its destination marker\"; all passed at 499ea14. Bisect 499ea14..main, root-cause and fix faithfully (or convert to a named strict stop if the new behaviour is a legitimate unported path). cp36 \"unbound host: Vehicle::explode 0x003130a1\" is the known OG-323/OG-334 strict stop, not part of this task.",
-      "notes": "From OG-315 review. Worker done (vs f68280b): root cause OG-313 CityPlayerPhysicAttributes unspecified arg order (null b2World); CityHeightmapContext::create() single builder; regression test in city_collision. cp20/29/31 fixed. cp30 + cp25/26 are a separate OG-324 harness issue (OG-346). Review ACCEPT: single create() builds world+terrain; InitWorld 0x31a950 GOT 0x3aa0 confirmed; crash repro 0xC0000005 without fix. Final port/build/reviews/OG-340/review/OG-340-final.patch. cp25/26/30 rc1 belong to OG-346."
+      "notes": "From OG-315 review. Worker done (vs f68280b): root cause OG-313 CityPlayerPhysicAttributes unspecified arg order (null b2World); CityHeightmapContext::create() single builder; regression test in city_collision. cp20/29/31 fixed. cp30 + cp25/26 are a separate OG-324 harness issue (OG-346). Review ACCEPT: single create() builds world+terrain; InitWorld 0x31a950 GOT 0x3aa0 confirmed; crash repro 0xC0000005 without fix. Final port/build/reviews/OG-340/review/OG-340-final.patch. cp25/26/30 rc1 belong to OG-346. Landed BATCH36."
     },
     {
       "id": "OG-342",
@@ -9654,9 +9654,9 @@
     },
     {
       "id": "OG-344",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "CSceneNode::resetTransform 0x2aed95 on a CustomBillboardSceneNode: establish the +0x16c SNode word (CRootSceneNode layout) natively so Vehicle::repair (retail_vehicle.cpp ~2263, host world_host_vehicle_scene.cpp:30) completes for production Vehicle::enable under --retail-session; optionally bind K04 in the world_session test like production (ApplicationWorld::TextureFiltering).",
-      "notes": "From OG-336 review. Dispatched on b758238 + OG-336-final. Worker done (vs b758238+OG-336): resetTransform 0x2aed95 ported for container/daer nodes (+0x16c SNode word = sourceIndex); pooled-root SNode lookup fixed; billboard oracle; Vehicle::enable completes with production K04 in world_session test. Review ACCEPT-WITH-FIXES (comment nits fixed in final). Final port/build/reviews/OG-344/review/OG-344-final.patch on bc0f12f. Follow-up (low): tests/world_session.cpp +16 walk cannot detect resetTransform; oracle test covers recursion. OG-339 must rebase over OG-344 (enable result K04 stop -> ok)."
+      "notes": "From OG-336 review. Dispatched on b758238 + OG-336-final. Worker done (vs b758238+OG-336): resetTransform 0x2aed95 ported for container/daer nodes (+0x16c SNode word = sourceIndex); pooled-root SNode lookup fixed; billboard oracle; Vehicle::enable completes with production K04 in world_session test. Review ACCEPT-WITH-FIXES (comment nits fixed in final). Final port/build/reviews/OG-344/review/OG-344-final.patch on bc0f12f. Follow-up (low): tests/world_session.cpp +16 walk cannot detect resetTransform; oracle test covers recursion. OG-339 must rebase over OG-344 (enable result K04 stop -> ok). Landed BATCH36."
     },
     {
       "id": "OG-345",

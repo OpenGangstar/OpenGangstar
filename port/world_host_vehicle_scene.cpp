@@ -19,21 +19,32 @@
 #include <string>
 
 namespace {
-constexpr std::uint32_t containerType = 0x6e656164; // 'daen' collada::CSceneNode
-} // namespace
+// The source whose SNode a node's collada::CSceneNode +0x16c word points into: the scene (or moved
+// subtree) whose addChild edge the node carries (a pooled scene mounted by grabSceneNode, OG-248),
+// otherwise its parent's (`inherited`). Authored nodes carry no edge: their scene's vectors own them.
+const RetailActorSceneSource &snodeSource(const RetailActorSceneNode &node, const RetailActorSceneSource &inherited) {
+    const auto edge = RetailActorGraph::edgeReference(node);
+    if (const auto *scene = edge.actorScene())
+        return scene->source();
+    if (const auto *subtree = edge.detachedSubtree())
+        return subtree->source();
+    return inherited;
+}
 
-// ---------------------------------------------------------------- ported helpers
-void retailVehicleSceneResetTransform(const RetailActorScene &scene, RetailActorSceneNode &node, bool recursive) {
-    const bool root = &node == &scene.root();
-    if (node.type() != containerType && !(node.type() == retailActorRootType && root)) {
-        if (node.type() == retailActorRootType)
-            throw std::logic_error("CSceneNode::resetTransform 0x2aed95 on a CustomBillboardSceneNode: its +0x16c SNode "
-                                   "word (CRootSceneNode layout) is not established natively.");
-        return; // ISceneNode::resetTransform 0x272ae1: `bx lr`
-    }
-    // 0x2aed9c: SNode (+0x16c). Containers keep their authored SNode; the scene root has none.
+void resetSceneNodeTransform(const RetailActorSceneSource &inherited, RetailActorSceneNode &node, bool recursive) {
+    // vt+0xf8. collada::CSceneNode::resetTransform 0x2aed95 is the slot of every class deriving
+    // collada::CSceneNode: containers ('daen', ctor 0x2af000 stores its SNode argument at +0x16c),
+    // CRootSceneNode ('daer', ctor 0x29d18e: CSceneNode(db, NULL), so +0x16c is NULL) and
+    // CustomBillboardSceneNode ('daer', ctor 0x2f7bf1 stores its SNode argument at +0x1d0 (0x2f7c52), the +0x64
+    // CSceneNode subobject's +0x16c, which is the ISceneNode* createNode returns; vtable 0x4aa228
+    // +0x54 +0xf8). Every other class inherits ISceneNode::resetTransform 0x272ae1, `bx lr`.
+    if (node.type() != retailActorContainerType && node.type() != retailActorRootType)
+        return;
+    const auto &source = snodeSource(node, inherited);
+    // 0x2aed9c: +0x16c. Natively the authored source index of a container or a CustomBillboardSceneNode
+    // (RetailActorScene construction); a scene root has none.
     if (const auto index = node.sourceIndex()) {
-        const auto &authored = scene.source().model.nodes.at(*index);
+        const auto &authored = source.model.nodes.at(*index);
         node.setPosition(authored.translation); // vt+0xb4 setPosition(SNode +0xc)
         node.setRotation(authored.rotation);    // vt+0xac setRotation(SNode +0x18)
         node.setScale(authored.scale);          // vt+0xa4 setScale(SNode +0x28)
@@ -43,7 +54,13 @@ void retailVehicleSceneResetTransform(const RetailActorScene &scene, RetailActor
     // 0x2aedce: the children list (+0xf0) in order, each child vt+0xf8 resetTransform(true).
     const auto children = node.children();
     for (auto *child : children)
-        retailVehicleSceneResetTransform(scene, *child, true);
+        resetSceneNodeTransform(source, *child, true);
+}
+} // namespace
+
+// ---------------------------------------------------------------- ported helpers
+void retailVehicleSceneResetTransform(const RetailActorScene &scene, RetailActorSceneNode &node, bool recursive) {
+    resetSceneNodeTransform(scene.source(), node, recursive);
 }
 
 void retailVehicleExplosionAnimCallback(RetailTimeline &, void *vehicle) {

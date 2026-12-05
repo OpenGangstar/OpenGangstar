@@ -369,3 +369,6 @@ Unresolved (explicit, documented):
   apply until a host sets `system().settings`.
 * **Unmodelled CRootSceneNode state.** The CustomBillboardSceneNode's own CRootSceneNode
   lists and its +0x1d8 writers are not modelled.
+  Its collada::CSceneNode +0x16c SNode word is modelled (OG-344): the ctor 0x2f7bf1 stores its SNode
+  argument at +0x1d0 (the +0x64 CSceneNode subobject's +0x16c), natively the billboard's authored
+  source index, which `CSceneNode::resetTransform` 0x2aed95 reads (world_host_vehicle_scene.h).

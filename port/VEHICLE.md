@@ -815,7 +815,7 @@ callbacks, `SoundManager::stop` 0x353375, radioStation +0x34, `stopRadio` 0x3533
 | `setVisible` / `setNodePosition` | ISceneNode vt+0x50 / vt+0xb4 on that node (NULL throws) |
 | `setMaterialFlag` / `setAlpha` / `setColor` | `setRetailActorMaterialFlag` / `setRetailActorAlpha` / `setRetailActorColor` (GS3DStuff 0x2dc0ed / 0x2df34d / 0x2ded05) |
 | `setMaterialFiltering` | the texture-filter owner, node level |
-| `resetTransform` | `retailVehicleSceneResetTransform`: CSceneNode::resetTransform 0x2aed95 for 'daen' / the scene root (SNode TRS when present, then every child), ISceneNode::resetTransform 0x272ae1 (`bx lr`) for the mesh / skin / particle / light / force classes; a CustomBillboardSceneNode throws (its +0x16c SNode word is not established) |
+| `resetTransform` | `retailVehicleSceneResetTransform`: CSceneNode::resetTransform 0x2aed95 for 'daen' / the scene root (SNode TRS when present, then every child), ISceneNode::resetTransform 0x272ae1 (`bx lr`) for the mesh / skin / particle / light / force classes; OG-344: every 'daer' runs 0x2aed95 too: a CRootSceneNode (`scene`'s root or a pooled scene root grabSceneNode mounted below +16, which the retail repair reaches; ctor 0x29d18e CSceneNode(db, NULL)) writes nothing and recurses, a CustomBillboardSceneNode resets to its own SNode (ctor 0x2f7bf1 stores the SNode argument at +0x1d0, the +0x64 CSceneNode subobject's +0x16c); a child with an addChild edge reads its SNodes from its own scene's source |
 | `stopSound` | K12 `stop(id, -1, 0)` |
 | `saveAndStopRadio` | `_cleanupSounds` 0x309124: the vehicle's OG-165 `RetailVehicleRadio::saveAndStopRadio` (+196 `savedStation` = SoundManager +0x34, `stopRadio`) over the K12 dependency (a `RetailVehicleRadioAudio`) |
 | `stopCarSounds` / `updateCarSounds` | `RetailVehicleSoundFeed::stopDriving` / `update` over the vehicle's CarSounds (NULL throws) |
@@ -845,6 +845,12 @@ setter), `timeline` (the first-animator view above).
 `port/build/og193/og193_oracle.py` runs `Vehicle::_cleanupSounds` 0x3090e9 (5 cases: driver == / != GetPlayer,
 the +793 skid byte) and `collada::CSceneNode::resetTransform` 0x2aed95 (a tree with SNode-less root, CSceneNode
 and ISceneNode classes; recursive and not) under unicorn into `tests/world_host_vehicle_scene_original.inc`.
+OG-344: `port/build/reviews/OG-344/og344_oracle.py` runs the original CustomBillboardSceneNode C1 0x2f7b3c
+(CRootSceneNode C2 and setVisible as endpoints) and then vt+0xf8 through the vptr it wrote at +0x64 (the
+real vtable 0x4aa228: CSceneNode::resetTransform 0x2aed95, the real ISceneNode setters as logging
+endpoints) over a tree with a container, a mesh and a nested CRootSceneNode, into
+`tests/world_host_vehicle_scene_billboard_original.inc`; the native billboard, its container and the
+nested scene's container match bit for bit under both the Car and Game factories.
 `world_host_vehicle_scene_test` compares the natively reachable cleanup cases word for word (stopDriving)
 and the reset TRS bit for bit, and checks every other method over its native owner (the explosion timeline
 runs to its end and calls postExplosion; a vehicle destroyed mid-explosion leaves its animator on the

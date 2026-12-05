@@ -3986,6 +3986,39 @@ void verifyDoorSounds()
         threw = std::string(error.what()).find("PlayerTest::Update 0x3053bc") != std::string::npos;
     }
     require(threw, "The floor on a terrain the player's PhysicAttributes is not bound to must throw.");
+
+    // OG-340: the first PhysicAttributes on a heightmap context creates PhysicAttributes::s_world together
+    // with the terrain, and Init's UpdateEdgesCollisions(0) next to a cliff puts the local cliff body in
+    // that world (b2World::InRange, then CreateBody). The heightmap is one vertical triangle 0/0, its own
+    // cliff face (buffer 0 is Material::cliff; every vertex keys it). When the PhysicAttributes ctor read
+    // the world before the terrain accessor had created it (unspecified argument order; MSVC), the
+    // controller held a NULL b2World and this Init crashed in b2World::InRange (cp20 / cp29 / cp31).
+    const std::array<std::array<float, 3>, 3> face{{{100, 0, 0}, {0, 0, 0}, {100, 0, 100}}};
+    auto cliffed = navigated;
+    cliffed.ground = {face};
+    cliffed.groundNavigation = {{0, 0}};
+    CityMesh cliffMesh;
+    for (const auto& corner : face)
+        cliffMesh.positions.push_back({corner[0] - translation[0], corner[1] - translation[1], corner[2] - translation[2]});
+    cliffMesh.buffers = {{"", {0, 1, 2}}};
+    CityNavigation cliffArrays;
+    cliffArrays.buffers.resize(1);
+    auto& cliffBuffer = cliffArrays.buffers[0];
+    cliffBuffer.roadFlags.assign(1, 0);
+    for (size_t lane = 0; lane < cliffBuffer.neighbors.size(); ++lane)
+        cliffBuffer.neighbors[lane].assign(1, lane < 6 ? UINT16_MAX : 0);
+    cliffBuffer.overlaps.resize(1);
+    cliffArrays.cliffVertexKeys = {0, 1, 1, 1, 2, 1};
+    cliffArrays.cliffTriangles = {0, 0, 0};
+    cliffed.bindHeightmap(cliffMesh, cliffArrays, translation);
+    CityPlayback cliffPlayback = standing;
+    cliffPlayback.playerPhysicAttributes.reset();
+    cliffPlayback.setTeleportedPlayerPosition({50, 0, 0});
+    cliffPlayback.initTeleportedPlayerPhysics(cliffed, 0, 0, {50, 0, 0});
+    const auto* cliffController = cliffPlayback.playerPhysicAttributesController();
+    require(cliffController && cliffController->bodies(0).size() == 1 && cliffController->bodies(0).front() &&
+                cliffPlayback.player->groundTriangle == size_t{0},
+            "PhysicAttributes::Init next to a cliff did not create its local cliff body in s_world.");
 }
 
 // OG-148: the production camera is the original CameraManager (retail_camera, CAMERA.md). These

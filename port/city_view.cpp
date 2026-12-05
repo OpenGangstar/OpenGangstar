@@ -2694,13 +2694,28 @@ struct CityHeightmapContext {
     std::unique_ptr<RetailPhysicAttributesWorld> world;
     std::unique_ptr<RetailHeightTerrain> terrain;
 
+    // OG-340: both accessors create the pair, so neither depends on the other having run first. The
+    // PhysicAttributes ctor reads both in one argument list, whose evaluation order is unspecified: MSVC
+    // read the world first, before the terrain accessor had created it, and the controller kept a
+    // reference to a NULL b2World (b2World::InRange access violation at the first local cliff).
     RetailHeightTerrain& heightTerrain()
+    {
+        create();
+        return *terrain;
+    }
+    b2World& physicAttributesWorld()
+    {
+        create();
+        return world->world();
+    }
+
+  private:
+    void create()
     {
         if (!terrain) {
             world = std::make_unique<RetailPhysicAttributesWorld>();
             terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation, absoluteTranslationCm);
         }
-        return *terrain;
     }
 };
 
@@ -2711,7 +2726,7 @@ struct CityPlayerPhysicAttributes {
     RetailHeightController info;
 
     explicit CityPlayerPhysicAttributes(std::shared_ptr<CityHeightmapContext> heightmap)
-        : context(std::move(heightmap)), info(context->heightTerrain(), context->world->world(), 1, nullptr)
+        : context(std::move(heightmap)), info(context->heightTerrain(), context->physicAttributesWorld(), 1, nullptr)
     {
     }
 };
@@ -2799,6 +2814,11 @@ void CityPlayback::updatePlayerFloor(const CityTerrain& terrain)
 const RetailHeightState* CityPlayback::playerPhysicInfo() const
 {
     return playerPhysicAttributes ? &playerPhysicAttributes->info.state(0) : nullptr;
+}
+
+const RetailHeightController* CityPlayback::playerPhysicAttributesController() const
+{
+    return playerPhysicAttributes ? &playerPhysicAttributes->info : nullptr;
 }
 
 static void pursueMeleeTarget(CityPlayback& playback, const CityOpening& opening, const CityTerrain& terrain,

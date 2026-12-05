@@ -101,6 +101,12 @@ struct RetailWorldVehicleSceneOwners {
 // index) setPosition(SNode +0xc), setRotation(SNode +0x18), setScale(SNode +0x28), then, when
 // recursive, every child's resetTransform(true) in list order. Every other class (mesh, skin, particle,
 // light, force) inherits ISceneNode::resetTransform 0x272ae1, which is `bx lr`.
+// OG-344: a CustomBillboardSceneNode's ctor 0x2f7bf1 stores its SNode argument as that +0x16c word
+// (+0x1d0 of the object, its +0x64 CSceneNode subobject), so it resets to its own SNode TRS like a
+// container; a scene root (CRootSceneNode(db): CSceneNode(db, NULL), ctor 0x29d18e) has none, whether
+// it is `scene`'s root or a pooled scene's root that grabSceneNode mounted below +16 (OG-248; the retail
+// repair reaches those, no billboard). A child carrying an addChild edge resolves its own and its
+// descendants' SNodes in its own scene's source.
 void retailVehicleSceneResetTransform(const RetailActorScene &scene, RetailActorSceneNode &node, bool recursive);
 
 // VehicleExplosionAnimCallback (Vehicle.cpp): static_cast<Vehicle *>(userData)->postExplosion().
