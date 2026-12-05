@@ -226,7 +226,7 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
 | `RetailNpcCombatBindingHost::hijacked` | strict | 0x2f64b9 at world_host_npc_combat_binding.cpp:466 | OG-322 (file) |
-| `RetailNpcCombatBindingHost::positionInVehicle` | strict | 0x2f4a79 at world_host_npc_combat_binding.cpp:470 | OG-318 (address 0x2f4a79) |
+| `RetailNpcCombatBindingHost::positionInVehicle` | strict | 0x2f4a79 at world_host_npc_combat_binding.cpp:470 | OG-333 (address 0x2f4a79) |
 | `RetailNpcCombatBindingHost::exitVehicle` | strict | 0x2f6001 at world_host_npc_combat_binding.cpp:474 | OG-322 (file) |
 | `RetailNpcCombatBindingHost::getInVehicle` | strict | 0x2f390d at world_host_npc_combat_binding.cpp:478 | OG-322 (file) |
 | `RetailNpcCombatBindingHost::closeVehicleDoorFromInside` | strict | 0x2f1921 at world_host_npc_combat_binding.cpp:482 | OG-322 (file) |
@@ -269,14 +269,14 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailWorldMissionTargets::target` | unbound | no production override | OG-280b (interface) |
+| `RetailWorldMissionTargets::target` | unbound | no production override | OG-220 (cluster task (DONE)) |
 
 ### Gate K38: Script VM host S6: menus, HUD, sound, tutorials (2)
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailWorldWantedTutorial::setTutorialIds` | unbound | no production override | OG-280b (interface) |
-| `RetailWorldWantedTutorial::pushBlockingTutorial` | unbound | no production override; part exists: RetailWorldScriptUi::pushBlockingTutorial | OG-280b (interface) |
+| `RetailWorldWantedTutorial::setTutorialIds` | unbound | no production override | OG-225 (cluster task (DONE)) |
+| `RetailWorldWantedTutorial::pushBlockingTutorial` | unbound | no production override; part exists: RetailWorldScriptUi::pushBlockingTutorial | OG-225 (cluster task (DONE)) |
 <!-- END GENERATED: gate -->
 
 ## Minimum set for vulkan.cpp to construct RetailSessionHost and run the load

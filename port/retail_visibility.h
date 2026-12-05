@@ -332,9 +332,11 @@ struct RetailVisibilityWorld {
         RetailSceneMatrix current = retailSceneIdentity;
         RetailSceneMatrix placement = retailSceneIdentity;
         std::array<std::array<float, 3>, 2> placementBox{};
-        // False when an ancestor of the transform node was not updated by this walk: the original then
-        // composes that ancestor's stored (construction-time) AbsoluteTransformation, which is not
-        // reconstructed, so `placement` / `placementBox` are not the original's values.
+        // OG-279b: the values come from a model of every node's stored AbsoluteTransformation, its cached
+        // transformed box and the updateAbsolutePosition 0x273141 dirty flags through constructScene,
+        // AddXRef (entry updates, setPosition / setRotation, parseSceneNodeForLOD's LODSceneNode, addChild),
+        // FindAMesh's updates and this walk. False when one of `current` / `placement` / `placementBox`
+        // rests on a construction-time value the model does not reconstruct (left zero / identity).
         bool freshPlacement = true;
         bool lod = false; // AddXRef's LOD branch (the transform node is under the LODSceneNode)
     };
@@ -342,9 +344,12 @@ struct RetailVisibilityWorld {
     // Counts of nodes whose bounds/flags rest on a documented, unproven rule.
     struct Assumptions {
         int billboardNodeBounds = 0;   // always 0 since OG-139 executed the billboard box
-        int staleBoundsRisk = 0;       // owner box cached before its final parent was attached
-        // OG-279: static-body transform nodes with an ancestor that this CreateStaticBodies walk did
-        // not update (its AbsoluteTransformation would be a construction-time value).
+        // OG-279b: BuildRootNodes box reads that may reuse a Plane getTransformedBoundingBox cache made by
+        // CreateStaticBodies on a detached transform node (0x200 not definitely set again) when that cache
+        // is unknown or differs from the box of the node's final AbsoluteTransformation.
+        int staleBoundsRisk = 0;
+        // OG-279b: static-body markers whose values the transform model cannot determine
+        // (StaticBodyMarker::freshPlacement false).
         int staleStaticBodyTransforms = 0;
     } assumptions;
 };

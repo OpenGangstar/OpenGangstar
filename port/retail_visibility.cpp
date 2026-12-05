@@ -624,6 +624,20 @@ class CityGraph {
         bool generatedChild = false;
         std::optional<Lod> lod;
         RetailVisibilityWorld::NodeOrigin origin; // OG-144 oracle provenance
+        // OG-279b: the node's ISceneNode AbsoluteTransformation (+0x24), its cached
+        // getTransformedBoundingBox (+0xd4) and the flags +0x128 bits that decide whether
+        // updateAbsolutePosition 0x273141 recomputes them (see `update`). Every field records only
+        // what is definitely known: a node built by constructScene starts with its construction-time
+        // matrix / box and flags not reconstructed (nullopt / false), which `update` resolves once
+        // the original definitely recomputes the node (or both outcomes agree).
+        struct Transform {
+            std::optional<RetailSceneMatrix> stored;
+            std::uint32_t dirty = 0;  // 0x08 / 0x10 / 0x20 (setScale / setRotation / setPosition) and
+                                      // 0x80 (setParent 0x273414) definitely set since the last recompute
+            bool changed = false;     // 0x40 definitely set (set by a recompute; only OnAnimate clears it)
+            bool boxDirty = false;    // 0x200 definitely set (set by a recompute; cleared by 0x272b05)
+            std::optional<std::array<std::array<float, 3>, 2>> box; // +0xd4 cache while 0x200 is clear
+        } transform;
     };
     int constructs = 0;
     const CityScene* constructing = nullptr;
@@ -631,8 +645,8 @@ class CityGraph {
     bool constructingGame = false;
     std::vector<Node> nodes;
     int collisions = 0, removedMarkers = 0, hiddenMarkers = 0, lodGroups = 0, replaced = 0;
-    std::vector<int> cachedOwners; // owners whose box CreateStaticBodies cached (Plane path)
-    std::vector<std::pair<int, int>> cacheRoots; // owner, detached root at caching time
+    // OG-279b: the transform node of every Plane getTransformedBoundingBox CreateStaticBodies made (0x2de536).
+    std::vector<int> cachedBoxes;
 
     int add(std::uint32_t type, int parent) {
         nodes.push_back({});
@@ -661,6 +675,57 @@ class CityGraph {
         detach(child);
         nodes[child].parent = parent;
         nodes[parent].children.push_back(child);
+        // ISceneNode::addChild 0x273479 -> setParent 0x273414: flags |= 0x80. constructScene's own
+        // linking is not reconstructed (its nodes' flags start unknown), so only later links count.
+        if (!constructing)
+            nodes[child].transform.dirty |= 0x80;
+    }
+    // OG-279b: ISceneNode::updateAbsolutePosition(false) 0x273141. With a parent it recomputes
+    // AbsoluteTransformation = parent->getAbsoluteTransformation() (the parent's STORED +0x24) x
+    // getRelativeTransformation() when the parent's flags have 0x40 or its own have any 0xbf bit;
+    // parentless, AbsoluteTransformation = getRelativeTransformation() when its own have any 0xbf bit.
+    // A recompute clears 0x38 (getRelativeTransformation 0x2738b1) and 0x80 and sets 0x240. When the
+    // model cannot tell whether it recomputes (unknown flags), the value stays known only if both
+    // outcomes agree. Every node class of the city graph uses this ISceneNode implementation
+    // (vt+0xd0 resolved for CColladaMeshSceneNode, collada::CSceneNode, CRootSceneNode,
+    // CustomBillboardSceneNode, CEmptySceneNode and LODSceneNode).
+    void update(int node) {
+        auto& t = nodes[node].transform;
+        const int parent = nodes[node].parent;
+        const bool recompute = t.dirty != 0 || (parent >= 0 && nodes[parent].transform.changed);
+        std::optional<RetailSceneMatrix> value;
+        if (parent < 0)
+            value = nodes[node].relative;
+        else if (nodes[parent].transform.stored)
+            value = retailSceneMultiply(*nodes[parent].transform.stored, nodes[node].relative);
+        if (recompute) {
+            t.stored = value;
+            t.dirty = 0;
+            t.changed = true;
+            t.boxDirty = true;
+            return;
+        }
+        // Maybe recomputed: 0x40 / 0x200 are set only if it did, so their definite state is unchanged.
+        if (t.stored && !(value && *value == *t.stored))
+            t.stored.reset();
+        if (!t.boxDirty && t.box && !(t.stored && nodes[node].mesh && nodes[node].mesh->rawBoundsCm &&
+                                      retailSceneTransformBoxEx(*t.stored, *nodes[node].mesh->rawBoundsCm) == *t.box))
+            t.box.reset();
+    }
+    // ISceneNode::getTransformedBoundingBox 0x272b05 of a CColladaMeshSceneNode (vt+0x34): when 0x200 is
+    // set, transformBoxEx(AbsoluteTransformation, getBoundingBox()) into +0xd4 and clear 0x200.
+    std::optional<std::array<std::array<float, 3>, 2>> transformedBox(int node) {
+        auto& t = nodes[node].transform;
+        if (!meshType(node) || !nodes[node].mesh || !nodes[node].mesh->rawBoundsCm)
+            throw std::runtime_error("CreateStaticBodies Plane transform node " + nodes[node].uid +
+                                     " has no genuine SMesh box for getTransformedBoundingBox.");
+        if (t.boxDirty) {
+            t.box.reset();
+            if (t.stored)
+                t.box = retailSceneTransformBoxEx(*t.stored, *nodes[node].mesh->rawBoundsCm);
+            t.boxDirty = false;
+        }
+        return t.box;
     }
     // CCustomSceneManager::CleanParents 0x2d7efd.
     void cleanParents(int node) {
@@ -805,6 +870,19 @@ class CityGraph {
     int newLod() {
         const int lod = add(retailVisibilityLodType, -1);
         nodes[lod].lod.emplace();
+        // OG-279b: parseSceneNodeForLOD 0x2dc676 constructs it parentless with position (0, 0, 0),
+        // rotation (0, 0, 0, 1) and scale (1, 1, 1) (literals 0x2dc6d0 / 0x2dc6d4); LODSceneNode's ctor
+        // 0x2d2f50 makes no other transform call. The ISceneNode ctor 0x274215 (flags = 0x38, then
+        // updateAbsolutePosition at 0x274376) stores getRelativeTransformation() of that TRS and leaves
+        // 0x240 set. Nothing updates, attaches or animates it before AddXRef drops it.
+        CityNode trs{};
+        trs.translation = {0, 0, 0};
+        trs.rotation = {0, 0, 0, 1};
+        trs.scale = {1, 1, 1};
+        auto& t = nodes[lod].transform;
+        t.stored = retailSceneRelative(trs);
+        t.changed = true;
+        t.boxDirty = true;
         ++lodGroups;
         return lod;
     }
@@ -826,8 +904,10 @@ class CityGraph {
         eachChild(node, [&](int child) { lod = parseLOD(child, lod); });
         return lod;
     }
-    // GS3DStuff::FindAMesh 0x2dc175.
-    int findAMesh(int node) const {
+    // GS3DStuff::FindAMesh 0x2dc175: updateAbsolutePosition(false) (vt+0xd0, 0x2dc180) on every node it
+    // visits, in preorder, before its type / UID test.
+    int findAMesh(int node) {
+        update(node);
         if (meshType(node) && nodes[node].uid.find("Plane") == std::string::npos &&
             nodes[node].uid.find("Jump") == std::string::npos)
             return node;
@@ -838,61 +918,48 @@ class CityGraph {
         }
         return -1;
     }
-    // OG-279: ISceneNode::updateAbsolutePosition(false) 0x273141 over the current links: the parent's
-    // AbsoluteTransformation times the relative one (a parentless node: its relative one).
-    std::vector<std::uint8_t> updated; // nodes this top-level CreateStaticBodies walk updated
     std::vector<RetailVisibilityWorld::StaticBodyMarker> staticBodies;
     int staleStaticBodyTransforms = 0;
-    RetailSceneMatrix chainAbsolute(int node) const {
-        const int parent = nodes[node].parent;
-        return parent < 0 ? nodes[node].relative : retailSceneMultiply(chainAbsolute(parent), nodes[node].relative);
-    }
-    // The transform node's updateAbsolutePosition reads its parent's stored AbsoluteTransformation:
-    // fresh only when this walk updated every ancestor (a parentless LODSceneNode keeps its identity).
-    bool freshAncestors(int node) const {
-        for (int a = nodes[node].parent; a >= 0; a = nodes[a].parent) {
-            if (nodes[a].parent < 0 && nodes[a].lod)
-                return nodes[a].relative == retailSceneIdentity;
-            if (!updated[static_cast<size_t>(a)])
-                return false;
-        }
-        return true;
-    }
-    void runCreateStaticBodies(int node, int owner, int transform, int detachedRoot) {
-        updated.assign(nodes.size(), 0);
-        createStaticBodies(node, owner, transform, detachedRoot);
-    }
     // GS3DStuff::CreateStaticBodies 0x2ddf79: the scene-graph effects, and (OG-279) the values its body
     // branch reads, for the session's CollisionBodyDef definitions (world_host_gs3d.h).
     void createStaticBodies(int node, int owner, int transform, int detachedRoot) {
-        updated.at(static_cast<size_t>(node)) = 1; // vt+0xd0 updateAbsolutePosition(false) on entry
+        update(node); // vt+0xd0 updateAbsolutePosition(false) on entry
         const bool jump = nodes[node].uid.find("Jump") != std::string::npos;
         if (meshType(node) && (nodes[node].uid.find("Plane") != std::string::npos || jump)) {
             nodes[node].visible = false;
             ++hiddenMarkers;
-            if (!nodes[node].mesh || nodes[node].mesh->positions.size() != 4)
+            // getMesh()->getMeshBuffer(0)->getVertexCount() (0x2de03c..): CColladaMeshBuffer::getVertexCount
+            // 0x2a1679 returns its SMesh's +4 vertex count when SMesh+0 is non-zero (city_assets requires
+            // SMesh+0 == 1: one interleaved stream every buffer shares), i.e. `positions.size()` for buffer 0.
+            if (!nodes[node].mesh || nodes[node].mesh->buffers.empty())
+                throw std::runtime_error("CreateStaticBodies marker " + nodes[node].uid + " has no mesh buffer 0.");
+            if (nodes[node].mesh->positions.size() != 4)
                 return;
             if (transform < 0)
                 throw std::runtime_error("Original CreateStaticBodies dereferences a NULL transform node.");
-            if (!jump)
-                cacheRoots.push_back({transform, detachedRoot});
             RetailVisibilityWorld::StaticBodyMarker marker;
-            marker.freshPlacement = freshAncestors(transform);
             marker.lod = nodes[detachedRoot].lod.has_value();
+            const auto current = nodes[node].transform.stored;
+            update(transform); // the transform node's vt+0xd0 (0x2de0ec)
+            const auto placement = nodes[transform].transform.stored;
+            std::optional<std::array<std::array<float, 3>, 2>> box;
+            if (!jump) {
+                box = transformedBox(transform); // vt+0x34 (0x2de536)
+                cachedBoxes.push_back(transform);
+            }
+            // OG-279b: false only if a value rests on constructScene's construction-time history.
+            marker.freshPlacement = current && placement && (jump || box);
             if (!marker.freshPlacement)
                 ++staleStaticBodyTransforms;
-            updated.at(static_cast<size_t>(transform)) = 1; // the transform node's vt+0xd0 (0x2de0ec)
             marker.jump = jump;
             marker.uid = nodes[node].uid;
             marker.mesh = nodes[node].mesh;
-            marker.current = chainAbsolute(node);
-            marker.placement = chainAbsolute(transform);
-            if (!jump) {
-                if (!meshType(transform) || !nodes[transform].mesh || !nodes[transform].mesh->rawBoundsCm)
-                    throw std::runtime_error("CreateStaticBodies Plane transform node " + nodes[transform].uid +
-                                             " has no genuine SMesh box for getTransformedBoundingBox.");
-                marker.placementBox = retailSceneTransformBoxEx(marker.placement, *nodes[transform].mesh->rawBoundsCm);
-            }
+            if (current)
+                marker.current = *current;
+            if (placement)
+                marker.placement = *placement;
+            if (box)
+                marker.placementBox = *box;
             if (owner < 0)
                 throw std::runtime_error("Original CreateStaticBodies dereferences a NULL owner node.");
             if (nodes[owner].collision < 0)
@@ -910,6 +977,7 @@ class CityGraph {
     }
     // GS3DStuff::AddXRef 0x2deebd.
     void addXRef(const CityAssets& city, int node) {
+        update(node); // OG-279b: vt+0xd0 updateAbsolutePosition(false) on entry (0x2deef4)
         if (nodes[node].type == containerType) {
             bool wasReplaced = false;
             if (const auto* source = nodes[node].source) {
@@ -923,6 +991,7 @@ class CityGraph {
                     const int lod = parseLOD(xref, -1);
                     CityNode placement = *source;
                     nodes[xref].relative = retailSceneRelative(placement, true);
+                    nodes[xref].transform.dirty |= 0x30; // vt+0xb4 setPosition / vt+0xac setRotation (0x2df028 / 0x2df040)
                     nodes[xref].origin.placed = true;
                     nodes[xref].origin.translation = placement.translation;
                     nodes[xref].origin.rotation = placement.rotation;
@@ -939,6 +1008,9 @@ class CityGraph {
                             moved.translation = source->translation;
                             moved.rotation = source->rotation;
                             nodes[level.node].relative = retailSceneRelative(moved);
+                            // setLODNodesPosition 0x2d2be9 / setLODNodesRotation 0x2d2bad: each level's
+                            // vt+0xb4 setPosition / vt+0xac setRotation.
+                            nodes[level.node].transform.dirty |= 0x30;
                             nodes[level.node].origin.placed = true;
                             nodes[level.node].origin.translation = moved.translation;
                             nodes[level.node].origin.rotation = moved.rotation;
@@ -948,10 +1020,10 @@ class CityGraph {
                         nodes[level0].visible = true;
                         const int mesh = findAMesh(level0);
                         if (billboard(level0)) {
-                            runCreateStaticBodies(xref, level0, mesh, lod);
+                            createStaticBodies(xref, level0, mesh, lod);
                             nodes[level0].visible = false;
                         } else {
-                            runCreateStaticBodies(xref, mesh, mesh, lod);
+                            createStaticBodies(xref, mesh, mesh, lod);
                         }
                         const int old = nodes[level0].parent;
                         addChild(parent, level0);
@@ -959,7 +1031,7 @@ class CityGraph {
                             cleanParents(old);
                     } else {
                         const int mesh = findAMesh(xref);
-                        runCreateStaticBodies(xref, mesh, mesh, xref);
+                        createStaticBodies(xref, mesh, mesh, xref);
                         addChild(parent, xref);
                     }
                     detach(node);
@@ -1010,17 +1082,6 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
         }
     };
     place(cityNode);
-    // Detached transforms at CreateStaticBodies time (parentless xref/LOD root).
-    for (const auto& [owner, detachedRoot] : g.cacheRoots) {
-        std::vector<int> chain;
-        for (int n = owner; n >= 0 && n != detachedRoot; n = g.nodes[n].parent)
-            chain.push_back(n);
-        RetailSceneMatrix matrix = g.nodes[detachedRoot].lod ? retailSceneIdentity : g.nodes[detachedRoot].relative;
-        for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-            matrix = retailSceneMultiply(matrix, g.nodes[*it].relative);
-        if (matrix != absolute[owner])
-            ++world.assumptions.staleBoundsRisk;
-    }
     // load step 4: lights to the scene root (getSceneNodesFromType preorder).
     std::vector<int> lights;
     std::function<void(int)> findLights = [&](int node) {
@@ -1035,6 +1096,31 @@ RetailVisibilityWorld retailVisibilityCityWorld(const CityAssets& city) {
         g.detach(light);
         if (parent >= 0)
             g.cleanParents(parent);
+    }
+    {
+        // OG-279b staleBoundsRisk: the boxes CreateStaticBodies' Plane branch cached (getTransformedBoundingBox
+        // 0x272b05 clears 0x200) while the transform node was detached (xref / LOD root parentless) reach
+        // BuildRootNodes only if no recompute set 0x200 again before it reads the node's box. Counted: such
+        // reads where 0x200 is not definitely set and the cache is unknown or differs from the final box.
+        // OctTreeAABB::BuildRootNodes 0x2dbbc9 (load step 4): updateAbsolutePosition(false) on entry, return
+        // at a billboard root, else read a mesh node's getTransformedBoundingBox, then the children. The
+        // model assumes no other transform / box call on these nodes between load steps 3 and 4.
+        std::vector<std::uint8_t> cached(g.nodes.size());
+        for (const int owner : g.cachedBoxes)
+            cached[owner] = 1;
+        std::function<void(int)> build = [&](int node) {
+            g.update(node);
+            if (g.billboard(node))
+                return;
+            if (cached[node]) {
+                const auto& t = g.nodes[node].transform;
+                if (!t.boxDirty &&
+                    (!t.box || *t.box != retailSceneTransformBoxEx(absolute[node], *g.nodes[node].mesh->rawBoundsCm)))
+                    ++world.assumptions.staleBoundsRisk;
+            }
+            g.eachChild(node, build);
+        };
+        build(cityNode);
     }
     // Export the reachable graph in preorder.
     std::vector<int> exported(g.nodes.size(), -1);

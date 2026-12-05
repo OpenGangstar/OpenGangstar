@@ -484,9 +484,11 @@ RetailGs3dCollisionBodies::RetailGs3dCollisionBodies(const RetailVisibilityWorld
         auto &def = at(marker.collision);
         const auto identity = collisionName(marker.collision) + "/" + std::to_string(m) + "/" + marker.uid;
         def.fresh.push_back(marker.freshPlacement);
-        if (!marker.mesh || marker.mesh->positions.size() != 4 || marker.mesh->buffers.size() != 1)
+        // getMeshBuffer(0): getVertexCount 0x2a1679 is the SMesh's shared vertex count (positions), getPosition
+        // 0x2a1785 indexes that shared stream and getIndices 0x2a1795 is buffer 0's (OG-279b).
+        if (!marker.mesh || marker.mesh->positions.size() != 4 || marker.mesh->buffers.empty())
             throw std::runtime_error("GS3DStuff::CreateStaticBodies 0x2ddf79: marker " + identity +
-                                     " is not a single four-vertex mesh buffer (getMeshBuffer(0)->getPosition(0..3)).");
+                                     " has no four-vertex mesh buffer 0 (getMeshBuffer(0)->getPosition(0..3)).");
         if (marker.jump) {
             if (!def.jumps)
                 def.jumps = std::make_unique<RetailJumpSurfaceCatalog>(id);
@@ -537,19 +539,18 @@ const RetailGs3dCollisionBodies::Def &RetailGs3dCollisionBodies::at(std::int32_t
 std::size_t RetailGs3dCollisionBodies::definitions(std::int32_t collision) const {
     return at(collision).order.size();
 }
-// The transform node of a stale marker composed a stored AbsoluteTransformation that this walk had not
-// updated: it holds the value of that node's last updateAbsolutePosition 0x273141 (the ISceneNode
-// constructor 0x274215 sets flags +0x128 = 0x38 and runs it once, storing the construction-time
-// parent x relative product; the 0x40 bit it then sets makes every later call recompute). The matrix
-// the original read is not reconstructed (VISIBILITY.md "OG-279").
+// OG-279b: retailVisibilityCityWorld models every node's stored AbsoluteTransformation and the
+// updateAbsolutePosition 0x273141 dirty flags from AddXRef onward (FindAMesh's updates included); a marker
+// whose matrix or box still depends on a construction-time value (constructScene's own linking and
+// flags, ISceneNode ctor 0x274215) is not reconstructed (VISIBILITY.md "OG-279b"). The retail city has
+// none; the stop stays for any graph that would.
 void RetailGs3dCollisionBodies::requireFresh(const Def &def, std::size_t index) const {
     if (!def.fresh.at(index))
         throw std::logic_error("GS3DStuff::CreateStaticBodies 0x2ddf79: " + def.order.at(index)->identity +
-                               " was built from a transform node (FindAMesh) whose ancestor the CreateStaticBodies "
-                               "walk had not updated; the construction-time AbsoluteTransformation it composes "
-                               "(ISceneNode ctor 0x274215 / updateAbsolutePosition 0x273141 dirty flags) is not "
-                               "reconstructed, so its getTransformedBoundingBox / getAbsoluteTransformation "
-                               "values are unknown (strict stop).");
+                               " reads a getAbsoluteTransformation / getTransformedBoundingBox value that rests on "
+                               "a construction-time AbsoluteTransformation (constructScene, ISceneNode ctor 0x274215) "
+                               "not recomputed by updateAbsolutePosition 0x273141 since; it is not reconstructed "
+                               "(strict stop).");
 }
 bool RetailGs3dCollisionBodies::fresh(std::int32_t collision, std::size_t index) const {
     return at(collision).fresh.at(index);

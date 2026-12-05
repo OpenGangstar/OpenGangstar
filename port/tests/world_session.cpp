@@ -1155,15 +1155,17 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
         return stop;
     };
     // The pass reaches newly visible collisions: OG-279's RetailGs3dCollisionBodies::create of the
-    // CreateStaticBodies 0x2ddf79 CollisionBodyDefs, whose strict stop is a definition built from a
-    // transform node that composed a not-updated ancestor matrix (world_host_gs3d.cpp).
+    // CreateStaticBodies 0x2ddf79 CollisionBodyDefs. OG-279b models the transform history (FindAMesh's
+    // updates included), so every retail definition is determined and the pass completes.
     require(session.collisionBodies() && session.collisionBodies()->size() == 444,
             "OG-279: step 4 built the 444 CollisionBodyDefs");
     const auto visibility = stopOf("GS3DStuff::updateVisibility (row 16)", [&] { session.updateVisibility(33); });
-    require(visibility.find("CreateStaticBodies 0x2ddf79") != std::string::npos &&
-                visibility.find("walk had not updated") != std::string::npos,
-            "OG-254 row 16: updateVisibility runs RetailVisibilityPass::update over the K23 host up to the "
-            "CreateStaticBodies stale-transform stop (OG-279): " + visibility);
+    std::size_t liveBodies = 0;
+    for (std::int32_t c = 0; c < static_cast<std::int32_t>(session.collisionBodies()->size()); ++c)
+        liveBodies += session.collisionBodies()->bodies(c).size();
+    std::cout << "OG-279b row 16: " << liveBodies << " CreateStaticBodies bodies live after the pass\n";
+    require(visibility.empty(),
+            "OG-279b row 16: updateVisibility completes over the K23 host (CollisionBodyDefs created): " + visibility);
     // Row 12: ScriptManager::update over K29 / K31 / K30 runs its world statements, then the script loop's
     // first running script needs the VM's RetailScriptHost, the unported K33 facade (OG-270).
     const auto scripts = stopOf("ScriptManager::update (row 12)", [&] { session.updateScripts(33); });
@@ -1171,7 +1173,7 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
                 session.host().scriptManagerState().failure() == 0,
             "OG-254 row 12: ScriptManager::update reaches the Script VM loop (K33 facade, OG-270): " + scripts);
     std::cout << "OG-254 rows 12 / 16: ScriptManager::update stops at the Script VM's RetailScriptHost (OG-270), "
-                 "updateVisibility at CreateStaticBodies (OG-279)\n";
+                 "updateVisibility completes (OG-279b)\n";
 }
 
 // OG-286: the renderer's static city fed from the session (CityStaticBatches over the session's step-4
@@ -1248,8 +1250,8 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
     // The session's grid has drawn no frame (the session has no draw: GS3DStuff::draw stops at Lock::render).
     for (std::uint32_t tick = 1; tick <= 2; ++tick) {
         const auto &cityFrame = cityPath.update(camera, tick, 0, cityDraw.vertices.data());
-        // The session's updateVisibility stops at CreateStaticBodies 0x2ddf79 over the retail world (OG-279, row 16
-        // of retailUpdateRows), so the session-fed draw takes the City pass's frame and scene host: the drawAll
+        // The session-fed draw takes the City pass's frame and scene host (this check compares the two draws for
+        // one camera; the session's own row-16 pass completes since OG-279b, tested above): the drawAll
         // half (billboard OnAnimate, the session grid's OnRegisterSceneNode / render, the billboard mesh nodes).
         const auto &fedFrame = fed.draw(*cityFrame.visibility, cityPath.cityVisibilityHost(), camera, tick,
                                         sessionDraw.vertices.data());

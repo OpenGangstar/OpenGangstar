@@ -192,9 +192,9 @@ void retailNpcDisable(RetailNpcDespawnCallees &);   // NPC::disable 0x2fec29
 // bodies.push_back. destroy(collision) is 0x2dda52..0x2ddaf8: b2World::DestroyBody of every body, then
 // bodies.used = 0. Reviewed safety adaptation (as retail_height.cpp's cliffs and RetailJumpSurfaceCatalog):
 // a polygon whose AABB is outside the world's proxy range throws before any body of that CollisionBodyDef
-// is created (Box2D 2.0.1 Release would keep a shape with no proxy). Strict stop: a definition whose
-// transform node composed an ancestor's not-updated (construction-time) AbsoluteTransformation is
-// built (a Jump one still consumes its ID, in order) but create() / definition() throw for it.
+// is created (Box2D 2.0.1 Release would keep a shape with no proxy). Strict stop: a definition whose values
+// rest on a construction-time AbsoluteTransformation the city model does not reconstruct (none retail, OG-279b)
+// is built (a Jump one still consumes its ID, in order) but create() / definition() throw for it.
 class b2Body;
 class b2World;
 class RetailJumpSurfaceCatalog;
@@ -216,7 +216,7 @@ class RetailGs3dCollisionBodies {
 
     std::size_t size() const { return defs.size(); } // CollisionBodyDefs
     std::size_t definitions(std::int32_t collision) const;
-    // False for a marker whose transform node had an ancestor the walk did not update
+    // False for a marker whose values the city model cannot determine
     // (RetailVisibilityWorld::StaticBodyMarker::freshPlacement): definition() and create() throw for it.
     bool fresh(std::int32_t collision, std::size_t index) const;
     const RetailJumpSurfaceDefinition &definition(std::int32_t collision, std::size_t index) const;

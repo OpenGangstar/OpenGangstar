@@ -529,6 +529,10 @@ if(BUILD_TESTING)
     add_executable(retail_save_test tests/retail_save.cpp)
     target_link_libraries(retail_save_test PRIVATE opengangstar_assets)
     add_test(NAME retail_save COMMAND retail_save_test)
+
+    add_executable(filesystem_replace_save_test tests/filesystem_replace_save.cpp)
+    target_link_libraries(filesystem_replace_save_test PRIVATE opengangstar_assets)
+    add_test(NAME filesystem_replace_save COMMAND filesystem_replace_save_test)
 endif()
 
 if(MSVC)

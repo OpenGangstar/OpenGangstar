@@ -364,17 +364,41 @@ order:
   `retailStaticPlaneDefinition` (oracle: tests/world_host_gs3d_static_bodies_original.inc), Jump
   definitions by `RetailJumpSurfaceCatalog` (one process-lifetime ID). The two collision methods are
   its `destroy` / `create`. Retail: 1,450 definitions (11 Jump) in 444 CollisionBodyDefs.
-- **Stale transform nodes (OG-279 strict stop).** `ISceneNode::updateAbsolutePosition` 0x273141
-  composes the parent's *stored* AbsoluteTransformation (and recomputes only under the dirty flags
-  +0x128 & 0xbf / the parent's 0x40); the ISceneNode constructor 0x274215 sets the flags to 0x38 and
-  runs it once (storing the construction-time parent x relative product; the 0x40 bit it sets then
-  makes every later call recompute), so an ancestor holds the value of its last update. The walk
-  updates only the nodes it visits, so a FindAMesh transform node visited after the marker, or under
-  the LODSceneNode, composes an ancestor the walk did not update. Retail: 962 such markers (Plane 632
-  + 326 under a LOD, Jump 4), in 312 of the 444 CollisionBodyDefs
-  (`assumptions.staleStaticBodyTransforms`). Their placement values are not reconstructed: the
-  definitions are built (a Jump still consumes its ID) but `create` / `definition` throw for them.
-  132 CollisionBodyDefs (303 bodies) are created and destroyed inside the world range.
+- **Transform history (OG-279b).** `ISceneNode::updateAbsolutePosition` 0x273141 composes the
+  parent's *stored* AbsoluteTransformation (+0x24) with getRelativeTransformation and recomputes only
+  when the parent's flags +0x128 have 0x40 or its own have a 0xbf bit (parentless: its own 0xbf bits);
+  a recompute clears 0x38 (getRelativeTransformation 0x2738b1) and 0x80 and sets 0x240. setPosition /
+  setRotation / setScale set 0x20 / 0x10 / 0x08, setParent 0x273414 (addChild) sets 0x80, only
+  OnAnimate 0x273335 clears 0x40, and getTransformedBoundingBox 0x272b05 recomputes its +0xd4 box only
+  under 0x200 (then clears it). Every city node class uses these ISceneNode implementations (vtables of
+  CColladaMeshSceneNode, collada::CSceneNode, CRootSceneNode, CustomBillboardSceneNode,
+  CEmptySceneNode, LODSceneNode). `retailVisibilityCityWorld` models the stored matrix, box and the
+  definitely-set bits of every node: AddXRef 0x2deebd updates every node it visits (0x2deef4), sets
+  the xref root's position / rotation (0x2df028 / 0x2df040) and each LOD level's (setLODNodesPosition
+  0x2d2be9 / setLODNodesRotation 0x2d2bad); parseSceneNodeForLOD's LODSceneNode is constructed
+  parentless with the identity TRS (0x2dc676; stored = that relative, 0x40 set); FindAMesh 0x2dc175
+  updates every node it visits in preorder (0x2dc180) before AddXRef calls CreateStaticBodies, which
+  updates every node it visits and the transform node (0x2de0ec). constructScene's own nodes start
+  with their stored matrix, box and flags unknown; an update whose recompute is not certain keeps a
+  value only if both outcomes agree. Because FindAMesh recomputes the transform node's whole chain
+  (from the dirty xref root, or from LOD level 0 under the LODSceneNode's constructed matrix) right
+  before the walk, every retail marker's values are determined: `assumptions.staleStaticBodyTransforms`
+  is 0 and all 444 CollisionBodyDefs are created and destroyed inside the world range. The strict stop
+  (`create` / `definition` throw) remains for a marker whose value would still rest on a
+  construction-time matrix. `assumptions.staleBoundsRisk` was 0 vacuously (it rebuilt the "detached"
+  chain from the final links). It now follows the Plane boxes CreateStaticBodies cached on a detached
+  transform node through BuildRootNodes 0x2dbbc9's own updates (entry update, return at a billboard
+  root, box read of mesh nodes) and counts a read whose 0x200 is not definitely set again and whose
+  cache differs from the final box. 16 caches differ (bus_stop_00 meshes under a LOD level later
+  attached below a translated parent, whose 0x200 is still clear at the end of load step 3), but
+  BuildRootNodes definitely recomputes each of them first (a pending 0x80 from addChild above it), so
+  the count is 0. Assumption kept: no
+  other transform or box call on those nodes between load steps 3 and 4.
+- **Buffer 0 vertex count (OG-279b).** The walk's `getMeshBuffer(0)->getVertexCount() == 4` test
+  (0x2de03c..) is CColladaMeshBuffer::getVertexCount 0x2a1679: the SMesh's +4 count when SMesh+0 is
+  non-zero, which city_assets requires (one interleaved stream shared by every buffer). So the
+  marker's `positions.size()` is buffer 0's count; getPosition 0x2a1785 indexes the same stream and
+  getIndices 0x2a1795 is buffer 0's, so a multi-buffer marker builds its Plane from buffer 0.
 
 `world_host_contacts` replays the oracle's `AddRenderables` rows (6 roots x 4 types) over a graph
 built from the oracle's rows. The 3 rows of `AddRenderables(s_bulletManager, ESNT_ANY)` come from

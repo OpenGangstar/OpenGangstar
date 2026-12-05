@@ -8875,10 +8875,11 @@
     },
     {
       "id": "OG-280b",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "description": "Session composition phase B: K33 RetailWorldScriptHost (K33/K34/K35/K36/K38 + RetailScriptFlowFacadeWorld + bindFlow(k37) + bind VM after loadScript; session-backed RetailScriptNpcsOwners, K34 spawn callees, K38 ScriptManager animations), K33 RetailWorldMissionTargets, K38/K42 RetailWorldWantedTutorial. After OG-280 + OG-292 land.",
       "baseline": "origin/main + batch18-tree + OG-280-final",
-      "note": "also route BustedMenuStateHost::hide/showMenuTexts to retailMenuHideTexts/ShowTexts(s.o.menu) (OG-305 review)"
+      "note": "also route BustedMenuStateHost::hide/showMenuTexts to retailMenuHideTexts/ShowTexts(s.o.menu) (OG-305 review)",
+      "notes": " Review ACCEPT-WITH-FIXES (format split). Final: port/build/reviews/OG-280b/review/OG-280b-final.patch (0b92a63). Gate 28->23. Next stop ScriptManager::setState 0x33f1ed (OG-327). Follow-ups: GSBlockingTutorial 0x3391f1/0x2e0cf5/0x2e0c89/0x2e0cd1; mission targets by name vs held pointer; getTutorialIds first+1 branch."
     },
     {
       "id": "OG-303",
@@ -9018,7 +9019,8 @@
       "blockers": [],
       "source": "OG-279",
       "baseline": "origin/main 0b92a63 (review/OG-279b-final.patch)",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "notes": " Landed BATCH21."
     },
     {
       "id": "OG-141b",
@@ -9036,8 +9038,8 @@
       "blockers": [],
       "source": "OG-141 slice",
       "baseline": "origin/main + batch18-tree + OG-141-final",
-      "status": "IN_REVIEW",
-      "notes": "Remaining: RetroEffect draw2d 0x32abe8; AnalogStick 0x326494 / Wheel 0x32ccf4 / SlideControl 0x32b42c draw2d (retail_controls); session owns no RetailStringManager (bindStrings never called; Cash draw would throw once OG-151 drives RetailHud::draw); setDefaultReceiver(CameraManager) and RetailHud::init from GS3DStuff::unload not called; Revive::draw2d 0x338b8d."
+      "status": "VERIFIED",
+      "notes": "Remaining: RetroEffect draw2d 0x32abe8; AnalogStick 0x326494 / Wheel 0x32ccf4 / SlideControl 0x32b42c draw2d (retail_controls); session owns no RetailStringManager (bindStrings never called; Cash draw would throw once OG-151 drives RetailHud::draw); setDefaultReceiver(CameraManager) and RetailHud::init from GS3DStuff::unload not called; Revive::draw2d 0x338b8d. Review ACCEPT-WITH-FIXES (isCurrentState uses retailMenuIsCurrentState 0x2e4239). Final: port/build/reviews/OG-141b/review/OG-141b-final.patch (0b92a63, includes shared files). Follow-ups: StringManager bindStrings before OG-151 routes RetailHud::draw; setDefaultReceiver camera (0x332512); RetailHud::init from GS3DStuff::unload 0x2de97c; RetroEffect draw2d 0x32abe8, Revive::draw2d 0x338b8d."
     },
     {
       "id": "OG-309",
@@ -9161,7 +9163,8 @@
       "blockers": [],
       "source": "OG-303",
       "baseline": "origin/main 0b92a63 (review/OG-314-final.patch)",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "notes": " Landed BATCH21."
     },
     {
       "id": "OG-315",
@@ -9236,7 +9239,8 @@
       "blockers": [],
       "source": "OG-255 / OG-276",
       "baseline": "origin/main + batch19-tree",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "notes": " Review ACCEPT. Final: port/build/reviews/OG-318/review/OG-318-final.patch (0b92a63; regenerate inventory owner column at integration)."
     },
     {
       "id": "OG-319",
@@ -9273,7 +9277,8 @@
       "blockers": [],
       "source": "OG-316 hand-back",
       "baseline": "origin/main 0b92a63",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "notes": "Worker done: released car kept via checkForDespawn 0x2dd0c1 (last-used +316); cp25-27 now stop at script 28 cmd 45 ShowTutorial menuDepth (OG-331); cp28 needs traffic/parked car entry (OG-332). Review port/build/reviews/OG-320/review/."
     },
     {
       "id": "OG-321",
@@ -9347,7 +9352,8 @@
       "blockers": [],
       "source": "OG-313 review F1",
       "baseline": "origin/main 0b92a63 + OG-313-final",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW",
+      "notes": " Worker done (updatePlayerFloor, 48/48 retail targets on ground). Reviewer producing combined OG-313+OG-324 final on 8e67a76. Remaining: non-Init placements (checkpoint load, cinematic-end restore, payphone, script 25, car exit) keep old snap; bit 0x800 stand-in = occupied car."
     },
     {
       "id": "OG-325",
@@ -9404,7 +9410,8 @@
       "blockers": [],
       "source": "OG-280b hand-back",
       "baseline": "origin/main + OG-280b-final",
-      "status": "READY"
+      "status": "IN_PROGRESS",
+      "notes": " Worker dispatched on 8e67a76+OG-280b-final."
     },
     {
       "id": "OG-328",
@@ -9464,6 +9471,76 @@
       "source": "OG-279b review",
       "baseline": "origin/main 0b92a63 + BATCH20 + OG-279b-final",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-331",
+      "description": "Production path for the Player to enter a world car (PlayerTest car interaction: a traffic car with its driver ejected, or a parked/released car such as aHummer_00) that becomes the CityPlayback car; bind the PlayerTest driver interaction lrand48 stream. Unblocks cp25-28 (Script 28 CheckpointDrive_bball, metatype 23 needs PlayerTest +0xf0 bit 0x400 and a vehicle). Also find the original despawn rule for released objects (flag 0x400).",
+      "resources": [
+        "port/vulkan.cpp (CityPlayback car ownership / player car entry)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-316"
+      ],
+      "blockers": [],
+      "source": "OG-316 hand-back",
+      "baseline": "origin/main 0b92a63",
+      "status": "IN_PROGRESS",
+      "title": "Bind tagged-fight tutorial hooks menuDepth (MenuState::GetDepth 0x2e7351) and hideTutorial; review smoke closing check basketballTutorialVisible after script 28 cmd 53 HideTutorial",
+      "depends_on": [
+        "OG-320"
+      ],
+      "notes": "From OG-320 worker findings. Worker dispatched on 8e67a76+OG-320.patch."
+    },
+    {
+      "id": "OG-332",
+      "description": "Production path for the Player to enter a world car (PlayerTest car interaction: a traffic car with its driver ejected, or a parked/released car such as aHummer_00) that becomes the CityPlayback car; bind the PlayerTest driver interaction lrand48 stream. Unblocks cp25-28 (Script 28 CheckpointDrive_bball, metatype 23 needs PlayerTest +0xf0 bit 0x400 and a vehicle). Also find the original despawn rule for released objects (flag 0x400).",
+      "resources": [
+        "port/vulkan.cpp (CityPlayback car ownership / player car entry)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-316"
+      ],
+      "blockers": [],
+      "source": "OG-316 hand-back",
+      "baseline": "origin/main 0b92a63",
+      "status": "QUEUED",
+      "title": "Entering traffic/parked SpawnPoint cars: PlayerTest::initDriving 0x301911 / updateCarInteraction 0x30406d, CityPlayback car from spawned car, driver eject with lrand48 on application stream",
+      "depends_on": [
+        "OG-320"
+      ],
+      "notes": "From OG-320 worker findings."
+    },
+    {
+      "id": "OG-333",
+      "description": "K07 Player strict stops: Vehicle fields 0x307e15, Character::positionInVehicle 0x2f4a79 (blocks getOutOfVehicle in a vehicle), PlayerTest::justStoleCar 0x301759, ScriptManager playerDrives 0x33d141; plus Player hijacked / exitVehicle / getInVehicle / closeVehicleDoorFromInside / throwOutDriver (OG-276 remainder).",
+      "resources": [
+        "port/world_host_player_script.*",
+        "port/world_host_player_vehicle.*",
+        "port/retail_player_object.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-255",
+        "OG-276"
+      ],
+      "blockers": [],
+      "source": "OG-255 / OG-276",
+      "baseline": "origin/main + batch19-tree",
+      "status": "QUEUED",
+      "title": "K07 Player vehicle phase 2: justStoleCar 0x301759 (+0x1f8, resetPreviousPos 0x309d2d, getUniqueId 0x307fb5), hijacked 0x2f64b9, exitVehicle 0x2f6001, getInVehicle 0x2f390d, closeVehicleDoorFromInside 0x2f1921, throwOutDriver 0x2f4cf9; bind playerDrives owners in world_session (lazy scriptManagerHostPart); consolidate vulkan.cpp CityPlayerCarHost vehicleFields/justStoleCar, combatPositionInVehicle, K19 NPC positionInVehicle (SetXForm tail 0x2f4b8a), seat rotation duplicates",
+      "depends_on": [
+        "OG-318",
+        "OG-280b"
+      ],
+      "notes": "From OG-318 review follow-ups."
     }
   ],
   "orchestrator_resources": [

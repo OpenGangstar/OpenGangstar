@@ -53714,7 +53714,7 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-318"
+    "OG-333"
    ],
    "gate_owner_rule": "address 0x2f4a79"
   },
@@ -62500,7 +62500,7 @@
       "retail_collada_animator.h:178 RetailColladaAnimatorDatabase::?",
       "retail_lock.cpp:19 constructScene",
       "retail_scene_pool.h:156 Pool::?",
-      "retail_visibility.cpp:702 construct",
+      "retail_visibility.cpp:767 construct",
       "world_host_boundary.cpp:291 RetailActorLoadedResource::load",
       "world_host_boundary.h:22 ?",
       "world_host_explosion.h:32 ?",
@@ -62788,7 +62788,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_visibility.cpp:829 findAMesh",
+      "retail_visibility.cpp:907 findAMesh",
       "world_host_player.h:264 RetailWorldPlayerContext::bindBodyUserData",
       "world_host_player_context.cpp:184 root",
       "world_host_rocket.cpp:175 scene",
@@ -82292,7 +82292,7 @@
       "retail_collada_animator.h:178 RetailColladaAnimatorDatabase::?",
       "retail_lock.cpp:19 constructScene",
       "retail_scene_pool.h:156 Pool::?",
-      "retail_visibility.cpp:702 construct",
+      "retail_visibility.cpp:767 construct",
       "world_host_boundary.cpp:291 RetailActorLoadedResource::load",
       "world_host_boundary.h:22 ?",
       "world_host_explosion.h:32 ?",
@@ -101363,7 +101363,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_visibility.cpp:829 findAMesh",
+      "retail_visibility.cpp:907 findAMesh",
       "world_host_player.h:264 RetailWorldPlayerContext::bindBodyUserData",
       "world_host_player_context.cpp:184 root",
       "world_host_rocket.cpp:175 scene",
@@ -103516,7 +103516,7 @@
       "retail_collada_animator.h:178 RetailColladaAnimatorDatabase::?",
       "retail_lock.cpp:19 constructScene",
       "retail_scene_pool.h:156 Pool::?",
-      "retail_visibility.cpp:702 construct",
+      "retail_visibility.cpp:767 construct",
       "world_host_boundary.cpp:291 RetailActorLoadedResource::load",
       "world_host_boundary.h:22 ?",
       "world_host_explosion.h:32 ?",
@@ -116382,9 +116382,9 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-280b"
+    "OG-220"
    ],
-   "gate_owner_rule": "interface"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailWorldMissionSession::inCinematic@117",
@@ -130853,9 +130853,9 @@
    "consolidation_target": null,
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-280b"
+    "OG-225"
    ],
-   "gate_owner_rule": "interface"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailWorldWantedTutorial::pushBlockingTutorial@60",
@@ -130907,9 +130907,9 @@
    ],
    "session_reachable": true,
    "gate_owner_tasks": [
-    "OG-280b"
+    "OG-225"
    ],
-   "gate_owner_rule": "interface"
+   "gate_owner_rule": "cluster task (DONE)"
   },
   {
    "id": "RetailWorldWantedSession::events@67",

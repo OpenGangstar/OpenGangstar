@@ -185,9 +185,24 @@ void ResourceFileSystem::replaceSaveFile(const char* name, const std::vector<uns
     if (!FlushFileBuffers(temporary.handle)) fileError("Flush temporary save");
     if (!CloseHandle(temporary.handle)) fileError("Close temporary save");
     temporary.handle = INVALID_HANDLE_VALUE;
-    if (!MoveFileExW(temporary.path.c_str(), (saves / relative).c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        fileError("Replace save");
+    // Host-platform robustness only; no counterpart in the original game and no change to
+    // game behaviour. A Windows scanner or indexer (e.g. Defender) can briefly hold the save
+    // or the temporary file open without FILE_SHARE_DELETE, so the atomic replace fails with
+    // ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION. Retry only those two errors, a bounded
+    // number of times (sleeps 10+20+40+80+160 ms = 310 ms worst case). Any other error fails
+    // at once; when the last attempt fails, its MoveFileExW error is reported unchanged as the
+    // same "Replace save" system_error as without the retry.
+    constexpr int replaceAttempts = 6;
+    for (int attempt = 0;; ++attempt) {
+        if (MoveFileExW(temporary.path.c_str(), (saves / relative).c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            break;
+        const DWORD error = GetLastError();
+        if ((error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) ||
+            attempt + 1 == replaceAttempts)
+            fileError("Replace save", error);
+        Sleep(10u << attempt);
+    }
     temporary.exists = false;
 }
 

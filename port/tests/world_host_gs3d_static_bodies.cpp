@@ -9,6 +9,7 @@
 //   host      RetailWorldVisibilityHost routes destroyCollisionBodies / createCollisionBodies to the owner,
 //             and RetailVisibilityPass drives them in the original's order
 //   --assets  the retail city: every marker's definition, every CollisionBodyDef created and destroyed
+//             (OG-279b: the transform-history model determines every marker's matrices and box)
 
 #include "world_host_gs3d.h"
 #include "world_host_visibility.h"
@@ -260,6 +261,23 @@ void owner() {
     require(stopOf([&] { RetailGs3dCollisionBodies x(shortIndices.world, id2, world); }).find("getIndices()[3..5]") !=
                 std::string::npos,
             "a Plane index buffer shorter than six is a strict stop");
+    // OG-279b: getMeshBuffer(0) of a multi-buffer marker: the vertex count and getPosition are the SMesh's
+    // shared stream (CColladaMeshBuffer 0x2a1679 / 0x2a1785), getIndices buffer 0's own (0x2a1795).
+    Synthetic twoBuffers;
+    twoBuffers.plane2.buffers.push_back({"n", {3, 2, 1, 0, 1, 3}});
+    RetailJumpSurfaceSequence id4;
+    RetailGs3dCollisionBodies twoBodies(twoBuffers.world, id4, world);
+    const auto &single = bodies.definition(0, 0).polygon;
+    const auto &multi = twoBodies.definition(0, 0).polygon;
+    bool samePolygon = single.vertexCount == multi.vertexCount;
+    for (int k = 0; samePolygon && k < single.vertexCount; ++k)
+        samePolygon = single.vertices[k].x == multi.vertices[k].x && single.vertices[k].y == multi.vertices[k].y;
+    require(samePolygon, "a second mesh buffer does not change the Plane built from buffer 0");
+    Synthetic noBuffer;
+    noBuffer.plane2.buffers.clear();
+    require(stopOf([&] { RetailGs3dCollisionBodies x(noBuffer.world, id2, world); }).find("mesh buffer 0") !=
+                std::string::npos,
+            "a marker without mesh buffer 0 is a strict stop");
     std::cout << "owner: CollisionBodyDefs in call order, create / destroy over b2World, strict stops\n";
 }
 
@@ -374,6 +392,11 @@ void retail(const std::filesystem::path &root) {
     require(stale[0][0] + stale[0][1] + stale[1][0] + stale[1][1] ==
                 static_cast<std::size_t>(world.assumptions.staleStaticBodyTransforms),
             "the stale count is the markers' freshPlacement");
+    // OG-279b: FindAMesh 0x2dc175 updates the transform node's chain (preorder from the xref root / LOD
+    // level 0) right before CreateStaticBodies, so the modelled flags determine every value.
+    require(world.assumptions.staleStaticBodyTransforms == 0, "OG-279b: every retail marker's values are modelled");
+    require(world.assumptions.staleBoundsRisk == 0,
+            "OG-279b: every Plane box cached on a detached transform node equals its final box");
     RetailPhysicAttributesWorld physics;
     RetailJumpSurfaceSequence id;
     RetailGs3dCollisionBodies bodies(world, id, physics.world());
@@ -388,8 +411,13 @@ void retail(const std::filesystem::path &root) {
         }
         definitions += bodies.definitions(c);
         if (fresh) {
+            // One CollisionBodyDef at a time: all 1,450 bodies at once would exceed b2_maxProxies (1024), and
+            // the pass only creates the queried ones.
             bodies.create(c);
             created += bodies.bodies(c).size();
+            require(physics.world().GetBodyCount() == base + static_cast<std::int32_t>(bodies.bodies(c).size()),
+                    "a fresh CollisionBodyDef is created inside the world range");
+            bodies.destroy(c);
         } else {
             const auto count = physics.world().GetBodyCount();
             require(stopOf([&] { bodies.create(c); }).find("CreateStaticBodies 0x2ddf79") != std::string::npos &&
@@ -401,10 +429,7 @@ void retail(const std::filesystem::path &root) {
     require(definitions == world.staticBodies.size(), "one definition per marker");
     require(staleDefinitions == static_cast<std::size_t>(world.assumptions.staleStaticBodyTransforms),
             "every stale marker's definition is flagged");
-    require(physics.world().GetBodyCount() == base + static_cast<std::int32_t>(created),
-            "every fresh CollisionBodyDef is created inside the world range");
-    for (std::int32_t c = 0; c < static_cast<std::int32_t>(bodies.size()); ++c)
-        bodies.destroy(c);
+    require(created == definitions - staleDefinitions, "one body per fresh definition");
     require(physics.world().GetBodyCount() == base, "and destroyed");
     std::cout << "retail: " << definitions << " definitions in " << bodies.size() << " CollisionBodyDefs; "
               << (bodies.size() - stopped) << " CollisionBodyDefs (" << created << " bodies) created and destroyed, "
