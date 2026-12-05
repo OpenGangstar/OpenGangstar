@@ -227,6 +227,26 @@ Remaining for the renderer feed (OG-286 / OG-288): vulkan.cpp constructs one
 `RetailWorldSessionOwners::loadingScreen`, and presents `rasterize`'s image (or the draw list) on the
 frames `StateMachine::draw` runs GSLoading.
 
+### OG-284b: the application owns the loading screen and ASprite's statics
+
+`RetailApplication::loadingScreen()` is the one `RetailApplicationLoadingScreen` (GSLoading::m_background 0x4b6ee8
+lives as long as the application); a world session borrows it as `RetailWorldSessionOwners::loadingScreen`.
+`RetailApplication::spriteGlobals()` (`RetailSpriteGlobals`, retail_sprite_globals.h) is the one owner of
+`ASprite::s_global_color` (.bss 0x4bb778) and `ASprite::s_global_transform` (.bss 0x4bb734). Application::Init
+0x2d55c2..0x2d55f6 overwrites the static initialiser's identity with the translation (-0.375, -0.375, 0)
+(definitelyIdentityMatrix 0); only TargetMarker::draw and Wheel::draw2d restore the identity afterwards. So the
+first GSLoading::draw paints under that translation, not the identity: the screen records it on each PaintFrame
+command (`RetailHudCommand::transformed`), and `retail_loading_screen_assets` compares four draws and the Init
+matrix with original execution (`retail_loading_screen_init_original.inc`,
+port/build/reviews/OG-284b/og284b_oracle.py). `rasterize` refuses every transform other than the identity, Init's
+translation included, and tints: the splash file texture's magnification filter is GL_LINEAR
+(CCommonGLTexture(IReadFile*) 0x2cf66e..0x2cf682, updateParameters 0x2cea30), so the original's -0.375 move
+blends neighbouring texels, which the unfiltered texel copy does not reproduce. vulkan.cpp presents a completed
+draw list on the frame whose `StateMachine::draw` produced it (`drawState`: _Draw's black clear at the screen
+dimensions, then the list), which happens once a world session runs `enterLoading` on
+`application->stateMachine()`; until the bilinear 2D quad path (draw2DRectangle 0x2c77c5) is ported, that frame
+throws.
+
 ### OG-319: the application owner
 
 Step 1 is done: `RetailApplication` (retail_application.h) is the production Application of

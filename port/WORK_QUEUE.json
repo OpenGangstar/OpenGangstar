@@ -9096,7 +9096,7 @@
       "blockers": [],
       "source": "OG-284a",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "notes": " Worker dispatched on 499ea14. Worker done: RetailSpriteGlobals owner (Application::Init sets s_global_transform to -0.375 x/y translation, not identity), RetailApplication owns loadingScreen, drawState presents GSLoading. Limit: no production session yet; loading frame lacks scene/HUD/ScriptManager/MenuManager layers. Review ACCEPT-WITH-FIXES: splash sampled GL_LINEAR (CCommonGLTexture 0x2cf66e, table 0x412f6c), so rasterize now throws on non-identity transform."
     },
     {
@@ -9185,8 +9185,8 @@
       "blockers": [],
       "source": "OG-307",
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "notes": " Worker dispatched on 499ea14. Worker done: RetailSavedStateTarget no-ops replaced (resetGame, lockAllWeapons, findScript 0x33d021); checkpoint handoff mapping; cp>37 explicit stop (scripts 37+ need production session ScriptManager, OG-151/OG-280). Also covers OG-183 no-ops."
+      "status": "VERIFIED",
+      "notes": " Worker dispatched on 499ea14. Worker done: RetailSavedStateTarget no-ops replaced (resetGame, lockAllWeapons, findScript 0x33d021); checkpoint handoff mapping; cp>37 explicit stop (scripts 37+ need production session ScriptManager, OG-151/OG-280). Also covers OG-183 no-ops. Review ACCEPT. Nits: tests/retail_save.cpp:127 loop omits cp33; retail_save.h:255 resetGame comment overclaims; vulkan.cpp:10078 double script load."
     },
     {
       "id": "OG-316",
@@ -9322,8 +9322,8 @@
       "blockers": [],
       "source": "OG-276 review",
       "baseline": "origin/main + OG-276-final",
-      "status": "IN_REVIEW",
-      "notes": " Worker dispatched on 90b7fda."
+      "status": "VERIFIED",
+      "notes": " Worker dispatched on 90b7fda. Review ACCEPT (final patch on aa720e2). Nit: retail_player_object.h:247 comment could note no +0x1f1 sorted-flag field."
     },
     {
       "id": "OG-323",
@@ -9542,12 +9542,12 @@
       "blockers": [],
       "source": "OG-307 review",
       "baseline": "origin/main 0b92a63 + OG-307-final",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "depends_on": [
         "OG-323"
       ],
       "description": "After OG-323 lands: route explode tail showHighlight(-1) to OG-306 cityMissionCarMarks (forward-declare, owns(hideHighlight), retailMissionCarShowHighlight(..., -1, true)); update test production sets; record cp36 new strict stop (0x3130ce +344 highlight check, applyExplosionDamage, EventManager::raise, stopSiren, cleanupTargetDetection) as expected. Hunk in port/build/reviews/OG-323/review/review.md.",
-      "notes": "From OG-323 review. Worker dispatched on aa720e2."
+      "notes": "From OG-323 review. Worker dispatched on aa720e2. Worker done: vulkan.cpp CityMissionCarExplosion owns/calls hideHighlight; cp36 stop now names five owners."
     },
     {
       "id": "OG-335",
@@ -9608,7 +9608,7 @@
       "blockers": [],
       "source": "OG-284a",
       "baseline": "pending",
-      "status": "BLOCKED",
+      "status": "AVAILABLE",
       "depends_on": [
         "OG-284b"
       ],
@@ -9626,6 +9626,12 @@
       "status": "AVAILABLE",
       "description": "Pooled NPC/Vehicle OnSpawn must restore the LevelObject current scene (K17/K09): retail_world_session_assets row 16 stops deterministically with \"LevelObject position requires its current scene.\" after the first post-switch GS3DStuff::update (found by OG-327 review with the OG-335 stepped clock). Port the original OnSpawn scene restore with disassembly evidence. Blocked until OG-335 + OG-327 land.",
       "notes": "From OG-327 review."
+    },
+    {
+      "id": "OG-340",
+      "status": "IN_PROGRESS",
+      "description": "Checkpoint regression found by OG-315 review: on aa720e2, cp20 / cp29 / cp31 crash with an access violation (cp20 right after \"Entered aPimpCarF_00\") and cp30 exits rc 1 \"Script 30 did not release its destination marker\"; all passed at 499ea14. Bisect 499ea14..main, root-cause and fix faithfully (or convert to a named strict stop if the new behaviour is a legitimate unported path). cp36 \"unbound host: Vehicle::explode 0x003130a1\" is the known OG-323/OG-334 strict stop, not part of this task.",
+      "notes": "From OG-315 review."
     }
   ],
   "orchestrator_resources": [

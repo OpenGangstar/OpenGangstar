@@ -1,9 +1,11 @@
 #include "retail_loading_screen.h"
 
+#include <cstdlib>
 #include <stdexcept>
 #include <utility>
 
-RetailApplicationLoadingScreen::RetailApplicationLoadingScreen(FileSystemBase &f) : files(f) {}
+RetailApplicationLoadingScreen::RetailApplicationLoadingScreen(FileSystemBase &f, const RetailSpriteGlobals &g)
+    : files(f), globals(g) {}
 
 RetailLoadingBackground &RetailApplicationLoadingScreen::createBackground() {
     if (value)
@@ -52,8 +54,19 @@ void RetailApplicationLoadingScreen::paintFrame(const RetailLoadingBackground &b
     command.x = x;
     command.y = y;
     command.flags = flags;
+    // PaintModule 0x349e15 reads both statics per module (literals 0x34a008 / 0x34a00c); nothing GSLoading::draw
+    // runs writes them, so every module of this PaintFrame sees the same values.
+    if (globals.color) {
+        command.tinted = true;
+        command.color = *globals.color;
+    }
+    if (!globals.isIdentity()) {
+        command.transformed = true;
+        command.transform = globals.transform;
+    }
     open->paints.push_back(command);
     open->images.insert(open->images.end(), images.begin(), images.end());
+    open->imagePaints.insert(open->imagePaints.end(), images.size(), open->paints.size() - 1);
 }
 
 void RetailApplicationLoadingScreen::endDraw() {
@@ -62,6 +75,7 @@ void RetailApplicationLoadingScreen::endDraw() {
     open->ended = true;
     last = std::move(open);
     open.reset();
+    ++drawCount;
 }
 
 const RetailLoadingDrawList &RetailApplicationLoadingScreen::lastDraw() const {
@@ -82,12 +96,31 @@ void RetailApplicationLoadingScreen::rasterize(Image &target) const {
     if (!value)
         throw std::logic_error("RetailApplicationLoadingScreen::rasterize: m_background 0x4b6ee8 is NULL "
                                "(GSLoading::LoadingPaused 0x2e2bb4 deleted it after the last GSLoading::draw).");
+    for (const auto &paint : list.paints) {
+        if (paint.tinted)
+            throw std::logic_error("ASprite::PaintModule 0x349e15: draw2DImage (vt+0xc4) with ASprite::s_global_color "
+                                   "set is not rasterised.");
+        // Any s_global_transform other than the identity, Application::Init's (-0.375, -0.375, 0) translation
+        // included: a file texture's GL_TEXTURE_MAG_FILTER is GL_LINEAR (CCommonGLTexture(IReadFile*) 0x2cf66e..
+        // 0x2cf682 sets magFilter 1; updateParameters 0x2cea30 maps it through 0x412f6c {GL_NEAREST, GL_LINEAR}),
+        // and draw2DRectangle 0x2c77c5 takes the UVs as source / texture size, so a sub-pixel move blends
+        // neighbouring texels. paintRetailSpriteDraws copies texels (no filtering): it would not be those pixels.
+        if (paint.transformed)
+            throw std::logic_error("ASprite::PaintModule 0x349e15: setTransform(1, ASprite::s_global_transform) "
+                                   "(vt+0x3c) other than the identity is not rasterised (CCommonGLDriver::"
+                                   "draw2DImage 0x2c5a91 samples the module GL_LINEAR under the world transform).");
+    }
     std::vector<RetailSpriteDraw> draws;
     draws.reserve(list.images.size());
     for (const auto &image : list.images) {
         if (image.clip != image.dest)
             throw std::logic_error("ASprite::PaintModule 0x349e15: a clip rectangle other than the module's "
                                    "destination is not rasterised.");
+        // paintRetailSpriteDraws copies the module unscaled: a destination of another size is not rasterised.
+        if (image.dest[2] - image.dest[0] != std::abs(image.source[2] - image.source[0]) ||
+            image.dest[3] - image.dest[1] != std::abs(image.source[3] - image.source[1]))
+            throw std::logic_error("ASprite::PaintModule 0x349e15: a destination of another size than its source "
+                                   "rectangle is not rasterised.");
         draws.push_back({image.module, image.dest[0], image.dest[1], image.flipX, image.flipY});
     }
     paintRetailSpriteDraws(value->sprite, atlas(), draws, target);

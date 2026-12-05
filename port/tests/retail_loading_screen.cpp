@@ -10,11 +10,20 @@
 //                                               original execution of port/build/reviews/OG-284a/og284a_oracle.py
 //                                               (retail_loading_screen_original.inc: GSLoading::draw 0x2e2d45
 //                                               with the real PaintFrame / PaintFModule / PaintModule).
+//                                               OG-284b: also the production owner, RetailApplication: its
+//                                               ASprite::s_global_transform after Application::Init and its
+//                                               loadingScreen()'s GSLoading::draw under it, against the original
+//                                               execution of port/build/reviews/OG-284b/og284b_oracle.py
+//                                               (retail_loading_screen_init_original.inc).
 #include "retail_loading_screen.h"
 
 #include "filesystem.h"
+#include "retail_application.h"
+#include "win32_touch.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -28,6 +37,7 @@ struct Row {
 };
 const Row originalRows[] = {
 #include "retail_loading_screen_original.inc"
+#include "retail_loading_screen_init_original.inc"
 };
 
 int checks = 0;
@@ -91,6 +101,41 @@ std::vector<std::string> driverCalls(const RetailLoadingDrawList &list) {
     return out;
 }
 
+// The 16 words of an irr::core::matrix4 as the OG-284b oracle prints them (%08x per float).
+std::string words(const std::array<float, 16> &m) {
+    std::string text;
+    for (const float f : m) {
+        std::uint32_t bits;
+        std::memcpy(&bits, &f, sizeof bits);
+        char buffer[9];
+        std::snprintf(buffer, sizeof buffer, "%08x", static_cast<unsigned>(bits));
+        text += (text.empty() ? "" : " ") + std::string(buffer);
+    }
+    return text;
+}
+
+// driverCalls with the matrix setTransform(1, s_global_transform) passes: each image's PaintFrame command's
+// transform (the identity when the command is not transformed).
+std::vector<std::string> driverCallsWithMatrix(const RetailLoadingDrawList &list) {
+    std::vector<std::string> out;
+    require(list.imagePaints.size() == list.images.size(), "one PaintFrame index per draw2DImage");
+    if (list.begun)
+        out.push_back("beginScene2D");
+    for (std::size_t i = 0; i < list.images.size(); ++i) {
+        const auto &image = list.images[i];
+        const auto &paint = list.paints.at(list.imagePaints[i]);
+        require(!paint.tinted, "GSLoading::draw runs with ASprite::s_global_color NULL");
+        out.push_back("setTransform 1 s_global_transform " +
+                      words(paint.transformed ? paint.transform : RetailSpriteGlobals::identity));
+        out.push_back("draw2DImage texture dest " + rect(image.dest) + " src " + rect(image.source) + " clip " +
+                      rect(image.clip) + " colors 0 alpha 1");
+        out.push_back("setTransform 0 IdentityMatrix " + words(RetailSpriteGlobals::identity));
+    }
+    if (list.ended)
+        out.push_back("endScene2D");
+    return out;
+}
+
 void compare(const std::string &section, const std::vector<std::string> &native) {
     const auto expected = original(section);
     require(native == expected, "Section \"" + section + "\" differs from the original.\n  original:" +
@@ -120,7 +165,8 @@ struct Callees final : RetailGSLoadingHost {
 
 void refusals() {
     ResourceFileSystem empty(std::filesystem::temp_directory_path() / "og284a-missing-resources");
-    RetailApplicationLoadingScreen screen(empty);
+    const RetailSpriteGlobals globals; // the static initialiser's state
+    RetailApplicationLoadingScreen screen(empty, globals);
     require(screen.background() == nullptr, "m_background is NULL before GSLoading::ctor");
     refuses(rejection([&] { screen.lastDraw(); }), "0x2e2d45", "lastDraw before any GSLoading::draw refuses");
     refuses(rejection([&] { screen.atlas(); }), "0x2e2ce5", "atlas before m_background refuses");
@@ -161,7 +207,9 @@ void drawAt(RetailApplicationLoadingScreen &screen, std::int32_t percent) {
 
 void assets(const std::string &directory) {
     ResourceFileSystem files(directory);
-    RetailApplicationLoadingScreen screen(files);
+    // The OG-284a oracle ran with ASprite's statics as the static initialiser leaves them (no Application::Init).
+    const RetailSpriteGlobals globals;
+    RetailApplicationLoadingScreen screen(files, globals);
     Callees callees(screen);
     RetailLoadingState state;
     RetailGSLoading gsl(RetailGSLoadingOwners{state, callees});
@@ -247,6 +295,91 @@ void assets(const std::string &directory) {
     std::cout << "splash.bsprite: " << background->sprite.frames.size() << " frames; GSLoading::draw at percent 101 "
               << progress.size() << " draw2DImage calls, " << changed << " progress pixels\n";
 }
+// ---------------------------------------------------------------- OG-284b: the application's screen
+std::filesystem::path freshDirectory(const char *name) {
+    auto path = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(path);
+    std::filesystem::create_directories(path);
+    return path;
+}
+
+std::string globalsRow(const char *label, const RetailSpriteGlobals &g) {
+    return std::string(label) + " s_global_transform " + words(g.transform) + " flag " +
+           (g.definitelyIdentity ? "1" : "0");
+}
+
+void application(const std::string &directory) {
+    // ASprite's statics: the static initialiser 0x34a184, then Application::Init 0x2d55c2..0x2d55f6.
+    const auto init = original("Application::Init");
+    require(init.size() == 3, "three Application::Init rows");
+    require(globalsRow("static initialiser", RetailSpriteGlobals{}) == init[0],
+            "RetailSpriteGlobals{} is the static initialiser's matrix4()\n  original: " + init[0]);
+    const auto saves = freshDirectory("og284b_retail_loading_screen_saves");
+    {
+        ResourceFileSystem files(directory, saves);
+        Win32TouchInput touch(568, 320);
+        RetailApplication app(RetailApplicationOwners{files, touch, RetailLanguage::english, {568, 320}});
+        const auto &globals = app.spriteGlobals();
+        require(globalsRow("Application::Init", globals) == init[1],
+                "RetailApplication's s_global_transform is Application::Init's\n  original: " + init[1] +
+                    "\n  native:   " + globalsRow("Application::Init", globals));
+        require(!globals.color && init[2] == "s_global_color 0", "Application::Init leaves s_global_color NULL");
+
+        // GSLoading on the application's own screen: GSLoading::ctor creates m_background, then GSLoading::draw
+        // paints under Init's s_global_transform.
+        auto &screen = app.loadingScreen();
+        require(screen.background() == nullptr && screen.completedDraws() == 0,
+                "the application's m_background is NULL before GSLoading::ctor");
+        Callees callees(screen);
+        RetailLoadingState state;
+        RetailGSLoading gsl(RetailGSLoadingOwners{state, callees});
+        gsl.ctor(nullptr);
+        require(screen.background() != nullptr, "GSLoading::ctor created the application's m_background");
+        gsl.draw(nullptr);
+        require(screen.completedDraws() == 1, "one completed GSLoading::draw");
+        compare("init percent 0 unknown33 0", driverCallsWithMatrix(screen.lastDraw()));
+        for (const auto &paint : screen.lastDraw().paints)
+            require(paint.transformed && !paint.tinted && paint.transform == globals.transform,
+                    "each PaintFrame command carries Init's s_global_transform, untinted");
+        for (const std::int32_t percent : {50, 101}) {
+            drawAt(screen, percent);
+            compare("init percent " + std::to_string(percent) + " unknown33 0",
+                    driverCallsWithMatrix(screen.lastDraw()));
+        }
+        screen.background()->unknown33 = true;
+        drawAt(screen, 55);
+        compare("init percent 55 unknown33 1", driverCallsWithMatrix(screen.lastDraw()));
+        screen.background()->unknown33 = false;
+        require(screen.completedDraws() == 4, "four completed GSLoading::draw calls");
+
+        // Under Init's (-0.375, -0.375) translation the original samples the file texture GL_LINEAR across a
+        // sub-pixel move (not ported): rasterize refuses it, naming draw2DImage 0x2c5a91. The same draw under the
+        // static initialiser's identity rasterises.
+        drawAt(screen, 37);
+        Image refused{568, 320, std::vector<std::uint32_t>(568u * 320u)};
+        refuses(rejection([&] { screen.rasterize(refused); }), "0x2c5a91", "Init's sub-pixel translation refuses");
+        const RetailSpriteGlobals identity;
+        RetailApplicationLoadingScreen reference(files, identity);
+        reference.createBackground().unknown33 = false; // as GSLoading::ctor leaves the application's sprite
+        drawAt(reference, 37);
+        require(!reference.lastDraw().paints.front().transformed, "the reference screen paints untransformed");
+        Image underIdentity{568, 320, std::vector<std::uint32_t>(568u * 320u, 0xff000000u)};
+        reference.rasterize(underIdentity);
+        require(std::any_of(underIdentity.bgra.begin(), underIdentity.bgra.end(),
+                            [](std::uint32_t pixel) { return pixel != 0xff000000u; }),
+                "the identity screen rasterises the splash");
+
+        // A tint refuses naming s_global_color.
+        auto &mutableGlobals = app.spriteGlobals();
+        mutableGlobals.color = std::array<std::uint32_t, 4>{0x80ffffffu, 0x80ffffffu, 0x80ffffffu, 0x80ffffffu};
+        drawAt(screen, 37);
+        require(screen.lastDraw().paints.front().tinted, "a set s_global_color tints the PaintFrame command");
+        refuses(rejection([&] { screen.rasterize(refused); }), "s_global_color", "a tinted paint refuses");
+        mutableGlobals.color.reset();
+        std::cout << "RetailApplication loading screen: Init's s_global_transform and 4 GSLoading::draw calls match\n";
+    }
+    std::filesystem::remove_all(saves);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -260,8 +393,10 @@ int main(int argc, char **argv) {
                 throw std::invalid_argument("usage: retail_loading_screen_test [--assets <dir>]");
         }
         refusals();
-        if (!directory.empty())
+        if (!directory.empty()) {
             assets(directory);
+            application(directory);
+        }
         std::cout << "retail_loading_screen: " << checks << " checks passed\n";
         return 0;
     } catch (const std::exception &e) {

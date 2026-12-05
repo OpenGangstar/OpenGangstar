@@ -224,12 +224,12 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailNpcCombatBindingHost::hijacked` | strict | 0x2f64b9 at world_host_npc_combat_binding.cpp:466 | OG-322 (file) |
-| `RetailNpcCombatBindingHost::positionInVehicle` | strict | 0x2f4a79 at world_host_npc_combat_binding.cpp:470 | OG-322 (file) |
-| `RetailNpcCombatBindingHost::exitVehicle` | strict | 0x2f6001 at world_host_npc_combat_binding.cpp:474 | OG-322 (file) |
-| `RetailNpcCombatBindingHost::getInVehicle` | strict | 0x2f390d at world_host_npc_combat_binding.cpp:478 | OG-322 (file) |
-| `RetailNpcCombatBindingHost::closeVehicleDoorFromInside` | strict | 0x2f1921 at world_host_npc_combat_binding.cpp:482 | OG-322 (file) |
-| `RetailNpcCombatBindingHost::throwOutDriver` | strict | 0x2f4cf9 at world_host_npc_combat_binding.cpp:487 | OG-322 (file) |
+| `RetailNpcCombatBindingHost::hijacked` | strict | 0x2f64b9 at world_host_npc_combat_binding.cpp:466 | OG-207 (cluster task (DONE)) |
+| `RetailNpcCombatBindingHost::positionInVehicle` | strict | 0x2f4a79 at world_host_npc_combat_binding.cpp:470 | OG-207 (cluster task (DONE)) |
+| `RetailNpcCombatBindingHost::exitVehicle` | strict | 0x2f6001 at world_host_npc_combat_binding.cpp:474 | OG-207 (cluster task (DONE)) |
+| `RetailNpcCombatBindingHost::getInVehicle` | strict | 0x2f390d at world_host_npc_combat_binding.cpp:478 | OG-207 (cluster task (DONE)) |
+| `RetailNpcCombatBindingHost::closeVehicleDoorFromInside` | strict | 0x2f1921 at world_host_npc_combat_binding.cpp:482 | OG-207 (cluster task (DONE)) |
+| `RetailNpcCombatBindingHost::throwOutDriver` | strict | 0x2f4cf9 at world_host_npc_combat_binding.cpp:487 | OG-207 (cluster task (DONE)) |
 
 ### Gate K20: NPC / combat vehicle seats (RetailNpcVehicle, RetailCharacterVehicle, RetailCombatSeatVehicle) (2)
 
@@ -3493,10 +3493,10 @@ world_host_menu_assets.
 | `RetailGSMenusHost::setDrawAll` (retail_gs_menus.h:58) | routed | frame | `Application::SetDrawAll` 0x2d3c95 | RetailApplicationGSMenus | real 1 |  |
 | `RetailGSMenusHost::pauseScripts` (retail_gs_menus.h:60) | routed | frame | `ScriptManager::pause` 0x33d105 | RetailApplicationGSMenus | real 1 |  |
 | `RetailGSMenusHost::resumeScripts` (retail_gs_menus.h:61) | routed | frame | `ScriptManager::resume` 0x33cffd | RetailApplicationGSMenus | real 1 |  |
-| `RetailGSMenusHost::hideHud` (retail_gs_menus.h:63) | strict | frame | `CHudManager::hide` 0x323d69 | 0x323d69 at retail_application.cpp:102 | real 1 |  |
-| `RetailGSMenusHost::showHud` (retail_gs_menus.h:64) | strict | frame | `CHudManager::show` 0x3235b1 | 0x3235b1 at retail_application.cpp:103 | real 1 |  |
-| `RetailGSMenusHost::lockHud` (retail_gs_menus.h:65) | strict | frame | `CHudManager::lock` 0x3235e5 | 0x3235e5 at retail_application.cpp:104 | real 1 |  |
-| `RetailGSMenusHost::unlockHud` (retail_gs_menus.h:66) | strict | frame | `CHudManager::unlock` 0x3235ed | 0x3235ed at retail_application.cpp:105 | real 1 |  |
+| `RetailGSMenusHost::hideHud` (retail_gs_menus.h:63) | strict | frame | `CHudManager::hide` 0x323d69 | 0x323d69 at retail_application.cpp:112 | real 1 |  |
+| `RetailGSMenusHost::showHud` (retail_gs_menus.h:64) | strict | frame | `CHudManager::show` 0x3235b1 | 0x3235b1 at retail_application.cpp:113 | real 1 |  |
+| `RetailGSMenusHost::lockHud` (retail_gs_menus.h:65) | strict | frame | `CHudManager::lock` 0x3235e5 | 0x3235e5 at retail_application.cpp:114 | real 1 |  |
+| `RetailGSMenusHost::unlockHud` (retail_gs_menus.h:66) | strict | frame | `CHudManager::unlock` 0x3235ed | 0x3235ed at retail_application.cpp:115 | real 1 |  |
 | `RetailGSMenusHost::menuDepth` (retail_gs_menus.h:68) | routed | frame | `MenuManager::getDepth` 0x2e465d | RetailApplicationGSMenus | real 1 |  |
 | `RetailGSMenusHost::hideMenuTexts` (retail_gs_menus.h:69) | routed | frame | `MenuManager::hideTexts` 0x2e4185 | RetailApplicationGSMenus | real 1 |  |
 | `RetailGSMenusHost::showMenuTexts` (retail_gs_menus.h:70) | routed | frame | `MenuManager::showTexts` 0x2e4161 | RetailApplicationGSMenus | real 1 |  |
@@ -3504,27 +3504,27 @@ world_host_menu_assets.
 | `RetailGSMenusHost::topMenuSetVisible` (retail_gs_menus.h:72) | routed | frame | `MenuManager::topSetVisible` 0x2e4669 | RetailApplicationGSMenus | real 1 |  |
 | `RetailGSMenusHost::isCurrentMenuState` (retail_gs_menus.h:73) | routed | frame | `MenuManager::isCurrentState` 0x2e4239 | RetailApplicationGSMenus | real 1 |  |
 | `RetailGSMenusHost::menuState` (retail_gs_menus.h:74) | routed | frame | `MenuManager::getState` 0x2e4229 | RetailApplicationGSMenus | real 1 |  |
-| `RetailGSMenusHost::repairCost` (retail_gs_menus.h:75) | partial | frame | `MenuManager::getRepairCost` 0x2e3eb9 | 0x2e4895 at retail_application.cpp:129 | real 1 |  |
+| `RetailGSMenusHost::repairCost` (retail_gs_menus.h:75) | partial | frame | `MenuManager::getRepairCost` 0x2e3eb9 | 0x2e4895 at retail_application.cpp:139 | real 1 |  |
 | `RetailGSMenusHost::setDialogMessage` (retail_gs_menus.h:76) | routed | frame | `Menus::Dialog::SetMessage` 0x2e75dd | RetailApplicationGSMenus | real 1 |  |
 | `RetailGSMenusHost::setConfirmPaymentPrice` (retail_gs_menus.h:77) | routed | frame | `Menus::ConfirmPayment::SetPrice` 0x2e8529 | RetailApplicationGSMenus | real 1 |  |
 | `RetailGSMenusHost::confirmed` (retail_gs_menus.h:78) | routed | frame | `Menus::Confirm::Confirmed` 0x2e7385 | RetailApplicationGSMenus | real 1 |  |
-| `RetailGSMenusHost::pauseAllSounds` (retail_gs_menus.h:80) | strict | frame | `SoundManager::pauseAllSounds` 0x353349 | 0x353349 at retail_application.cpp:141 | real 1 |  |
-| `RetailGSMenusHost::resumeAllSounds` (retail_gs_menus.h:81) | strict | frame | `SoundManager::resumeAllSounds` 0x352dc9 | 0x352dc9 at retail_application.cpp:142 | real 1 |  |
-| `RetailGSMenusHost::playSound` (retail_gs_menus.h:83) | strict | frame | `SoundManager::playEx` 0x352b69 | 0x352b69 at retail_application.cpp:143 | real 1 |  |
-| `RetailGSMenusHost::setCameraTouchScreenInputs` (retail_gs_menus.h:85) | strict | frame | `CameraManager::setTouchScreenInputs` 0x331de5 | 0x331de5 at retail_application.cpp:144 | real 1 |  |
-| `RetailGSMenusHost::stopPlayer` (retail_gs_menus.h:87) | strict | frame | `PlayerTest::Stop` 0x301a3d | 0x301a3d at retail_application.cpp:148 | real 1 |  |
-| `RetailGSMenusHost::playerVehicle` (retail_gs_menus.h:88) | strict | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at retail_application.cpp:149 | real 1 |  |
-| `RetailGSMenusHost::playerAmbientSound` (retail_gs_menus.h:89) | strict | frame | `PlayerTest::getAmbientSound` 0x300e0d | 0x300e0d at retail_application.cpp:150 | real 1 |  |
-| `RetailGSMenusHost::subPlayerCash` (retail_gs_menus.h:90) | strict | frame | `PlayerTest::subCash` 0x30189d | 0x30189d at retail_application.cpp:153 | real 1 |  |
-| `RetailGSMenusHost::stopVehicle` (retail_gs_menus.h:92) | strict | frame | `Vehicle::Stop` 0x309ead | 0x309ead at retail_application.cpp:154 | real 1 |  |
-| `RetailGSMenusHost::repairVehicle` (retail_gs_menus.h:93) | strict | frame | `Vehicle::repair` 0x30b9a5 | 0x30b9a5 at retail_application.cpp:155 | real 1 |  |
-| `RetailGSMenusHost::updateCarSounds` (retail_gs_menus.h:94) | strict | frame | `Vehicle::UpdateCarSounds` 0x30822d | 0x30822d at retail_application.cpp:156 | real 1 |  |
-| `RetailGSMenusHost::immobilizeVehicle` (retail_gs_menus.h:95) | strict | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at retail_application.cpp:159 | real 1 |  |
-| `RetailGSMenusHost::mobilizeVehicle` (retail_gs_menus.h:96) | strict | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at retail_application.cpp:162 | real 1 |  |
-| `RetailGSMenusHost::recordRepair` (retail_gs_menus.h:98) | strict | frame | `AchievementManager::recordRepair` 0x345ac5; `AchievementManager::s_achievementManager` | 0x345ac5 at retail_application.cpp:163 | real 1 |  |
+| `RetailGSMenusHost::pauseAllSounds` (retail_gs_menus.h:80) | strict | frame | `SoundManager::pauseAllSounds` 0x353349 | 0x353349 at retail_application.cpp:151 | real 1 |  |
+| `RetailGSMenusHost::resumeAllSounds` (retail_gs_menus.h:81) | strict | frame | `SoundManager::resumeAllSounds` 0x352dc9 | 0x352dc9 at retail_application.cpp:152 | real 1 |  |
+| `RetailGSMenusHost::playSound` (retail_gs_menus.h:83) | strict | frame | `SoundManager::playEx` 0x352b69 | 0x352b69 at retail_application.cpp:153 | real 1 |  |
+| `RetailGSMenusHost::setCameraTouchScreenInputs` (retail_gs_menus.h:85) | strict | frame | `CameraManager::setTouchScreenInputs` 0x331de5 | 0x331de5 at retail_application.cpp:154 | real 1 |  |
+| `RetailGSMenusHost::stopPlayer` (retail_gs_menus.h:87) | strict | frame | `PlayerTest::Stop` 0x301a3d | 0x301a3d at retail_application.cpp:158 | real 1 |  |
+| `RetailGSMenusHost::playerVehicle` (retail_gs_menus.h:88) | strict | frame | `PlayerTest::getVehicle` 0x301231 | 0x301231 at retail_application.cpp:159 | real 1 |  |
+| `RetailGSMenusHost::playerAmbientSound` (retail_gs_menus.h:89) | strict | frame | `PlayerTest::getAmbientSound` 0x300e0d | 0x300e0d at retail_application.cpp:160 | real 1 |  |
+| `RetailGSMenusHost::subPlayerCash` (retail_gs_menus.h:90) | strict | frame | `PlayerTest::subCash` 0x30189d | 0x30189d at retail_application.cpp:163 | real 1 |  |
+| `RetailGSMenusHost::stopVehicle` (retail_gs_menus.h:92) | strict | frame | `Vehicle::Stop` 0x309ead | 0x309ead at retail_application.cpp:164 | real 1 |  |
+| `RetailGSMenusHost::repairVehicle` (retail_gs_menus.h:93) | strict | frame | `Vehicle::repair` 0x30b9a5 | 0x30b9a5 at retail_application.cpp:165 | real 1 |  |
+| `RetailGSMenusHost::updateCarSounds` (retail_gs_menus.h:94) | strict | frame | `Vehicle::UpdateCarSounds` 0x30822d | 0x30822d at retail_application.cpp:166 | real 1 |  |
+| `RetailGSMenusHost::immobilizeVehicle` (retail_gs_menus.h:95) | strict | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at retail_application.cpp:169 | real 1 |  |
+| `RetailGSMenusHost::mobilizeVehicle` (retail_gs_menus.h:96) | strict | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at retail_application.cpp:172 | real 1 |  |
+| `RetailGSMenusHost::recordRepair` (retail_gs_menus.h:98) | strict | frame | `AchievementManager::recordRepair` 0x345ac5; `AchievementManager::s_achievementManager` | 0x345ac5 at retail_application.cpp:173 | real 1 |  |
 | `RetailGSMenusHost::screenDimensions` (retail_gs_menus.h:100) | routed | frame | `Application::GetScreenDimensions` 0x2d483d | RetailApplicationGSMenus | real 1 |  |
-| `RetailGSMenusHost::bindVideoDriver` (retail_gs_menus.h:101) | strict | frame | Application +0x24 device vt+0x18 (getVideoDriver) | no address at retail_application.cpp:169 | real 1 |  |
-| `RetailGSMenusHost::drawRectangle` (retail_gs_menus.h:103) | strict | frame | IVideoDriver vt+0xc8 draw2DRectangle(SColor color, rect<s32> | no address at retail_application.cpp:172 | real 1 |  |
+| `RetailGSMenusHost::bindVideoDriver` (retail_gs_menus.h:101) | strict | frame | Application +0x24 device vt+0x18 (getVideoDriver) | no address at retail_application.cpp:179 | real 1 |  |
+| `RetailGSMenusHost::drawRectangle` (retail_gs_menus.h:103) | strict | frame | IVideoDriver vt+0xc8 draw2DRectangle(SColor color, rect<s32> | no address at retail_application.cpp:182 | real 1 |  |
 | `RetailGSMenusHost::popApplicationState` (retail_gs_menus.h:106) | routed | frame | `StateMachine::getInstance` 0x2d44c5; `StateMachine::popState` 0x2d63f9 | RetailApplicationGSMenus | real 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:159) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
 | `RetailMenuHost::timeStamp` (retail_menu.h:160) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:242 | notReached 3; real 7 |  |
@@ -5231,10 +5231,10 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailGameObjectFactory::createSpawnPoint` | partial | IndexCreators:throw; RetailCanonicalGameObjectFactory:mixed | 0x306b11 at retail_events.cpp:36 |
 | `RetailHudControls::draw2d` | partial | RetailControlHudDrawables:mixed | no address at retail_controls.cpp:414 |
 | `RetailScenePoolFactory::constructScene` | partial | IndexCreators:throw; RetailColladaSceneFactory:mixed; RetailGameBillboardFactory:mixed | no address at retail_events.cpp:37 |
-| `RetailLoadingScreen::createBackground` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2ce5 at retail_loading_screen.cpp:8 |
-| `RetailLoadingScreen::beginDraw` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2d45 at retail_loading_screen.cpp:34 |
-| `RetailLoadingScreen::paintFrame` | partial | RetailApplicationLoadingScreen:mixed | 0x34a0f1 at retail_loading_screen.cpp:41 |
-| `RetailLoadingScreen::endDraw` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2d45 at retail_loading_screen.cpp:59 |
+| `RetailLoadingScreen::createBackground` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2ce5 at retail_loading_screen.cpp:10 |
+| `RetailLoadingScreen::beginDraw` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2d45 at retail_loading_screen.cpp:36 |
+| `RetailLoadingScreen::paintFrame` | partial | RetailApplicationLoadingScreen:mixed | 0x34a0f1 at retail_loading_screen.cpp:43 |
+| `RetailLoadingScreen::endDraw` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2d45 at retail_loading_screen.cpp:72 |
 | `RetailWeaponObjects::createWeapon` | partial | RetailWeaponGameObjects:mixed | 0x315969 at retail_weapon_manager.cpp:436 |
 | `RetailWeaponObjects::addGameObjectOfType` | partial | RetailWeaponGameObjects:mixed | 0x314eed at retail_weapon_manager.cpp:446 |
 | `RetailNpcDespawnCallees::removeAndDestroyWeapon` | partial | NpcDespawnCallees:real | no address at world_host_npc.cpp:386 |
@@ -5255,8 +5255,8 @@ Strict methods whose throwing body and declaration comment cite no original addr
 | `RetailSoundSlotHost::update` | strict | retail_audio.cpp:1049 | CSound vt+0x1c Update |
 | `RetailSoundSlotHost::destroy` | strict | retail_audio.cpp:1050 | CSound vt+0x04 deleting destructor |
 | `RetailSoundSlotHost::resume` | strict | retail_audio.cpp:1051 | CSound vt+0x14 Resume |
-| `RetailGSMenusHost::bindVideoDriver` | strict | retail_application.cpp:169 | Application +0x24 IrrlichtDevice vt+0x18 getVideoDriver |
-| `RetailGSMenusHost::drawRectangle` | strict | retail_application.cpp:172 | IVideoDriver vt+0xc8 draw2DRectangle |
+| `RetailGSMenusHost::bindVideoDriver` | strict | retail_application.cpp:179 | Application +0x24 IrrlichtDevice vt+0x18 getVideoDriver |
+| `RetailGSMenusHost::drawRectangle` | strict | retail_application.cpp:182 | IVideoDriver vt+0xc8 draw2DRectangle |
 | `RetailScriptManagerHost::hideAchievement` | strict | world_host_script_manager.cpp:230 | hideAchievement |
 <!-- END GENERATED: noaddr -->
 

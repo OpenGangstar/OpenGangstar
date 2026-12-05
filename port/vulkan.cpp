@@ -7242,6 +7242,30 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                                      static_cast<std::int32_t>(image.height)}});
     StateMachine previewMachine;
     StateMachine& machine = application ? application->stateMachine() : previewMachine;
+    // OG-284b: GSLoading::draw 0x2e2d45 paints through the application's RetailApplicationLoadingScreen
+    // (RetailApplication::loadingScreen, a world session's RetailWorldSessionOwners::loadingScreen). A
+    // StateMachine::draw that completed one presents it: Application::_Draw's clear (setClearColor(SColor(255, 0,
+    // 0, 0)), clearBuffers(3), 0x2d501e..0x2d5046) at GetScreenDimensions 0x2d483d, then the list's draw2DImage
+    // calls (rasterize; ./splash.bsprite is authored for 568 x 320). _Draw's other layers (scene / HUD drawables,
+    // ScriptManager::draw 0x2d509e, MenuManager::draw 0x2d50bc) are not composed with it. vulkan.cpp builds no
+    // world session yet, so no StateMachine::draw here runs GSLoading until one calls enterLoading. rasterize
+    // refuses Application::Init's s_global_transform (GL_LINEAR sampling under a sub-pixel move is not ported),
+    // so that first loading frame throws rather than present pixels the original does not draw.
+    const auto drawState = [&] {
+        if (!application) {
+            machine.draw();
+            return;
+        }
+        auto& loading = application->loadingScreen();
+        const auto drawn = loading.completedDraws();
+        machine.draw();
+        if (loading.completedDraws() == drawn) return;
+        const auto [width, height] = application->screenDimensions();
+        Image frame{uint32_t(width), uint32_t(height),
+                    std::vector<uint32_t>(size_t(uint32_t(width)) * uint32_t(height), 0xff000000u)};
+        loading.rasterize(frame);
+        draw(frame, {frame.width, frame.height}, viewport, {{0, 0, 0, 0, frame.width, frame.height}}, nullptr);
+    };
     StartupFrame* logoFrame = nullptr;
     std::optional<MovieFrame> nextFrame;
     std::optional<MovieFrame> currentFrame;
@@ -7255,7 +7279,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     size_t shownFadeFrame = 0;
     const auto showSplash = [&] {
         machine._switchState(new StartupFrame(drawImage));
-        machine.draw();
+        drawState();
     };
     const auto showMovieFrame = [&] {
         const auto& pixels = currentFrame->image;
@@ -7280,7 +7304,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     } else {
         machine._switchState(new StartupFrame(drawImage));
     }
-    machine.draw();
+    drawState();
     const auto update = [&](double milliseconds, bool scriptedPress = false) {
         machine.update(milliseconds);
         if (cityRender) {
@@ -9975,7 +9999,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 machine._switchState(new StartupFrame([&] {
                     drawFull(blendSplash(*splash, splash->opacities.at(shownFadeFrame)));
                 }));
-                machine.draw();
+                drawState();
                 return false;
             }
             *fadeTime += milliseconds;
@@ -9983,7 +10007,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             const auto frame = std::min(last, size_t(*fadeTime / splash->frameMs));
             if (frame != shownFadeFrame) {
                 shownFadeFrame = frame;
-                machine.draw();
+                drawState();
             }
             if (frame != last) return false;
             std::cout << "Completed widgetSplash hide timeline and displayed the main-menu background.\n" << std::flush;
@@ -10014,7 +10038,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             nextFrame = movie->next();
             redraw = true;
         }
-        if (redraw) machine.draw();
+        if (redraw) drawState();
         if (nextFrame && !smokeTest) return false;
         if (!smokeTest && movieTime < movie->durationMs()) return false;
         movie->stopAudio();

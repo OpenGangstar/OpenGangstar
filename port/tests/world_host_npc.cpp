@@ -540,7 +540,10 @@ struct Application {
     // OG-249: the application StateMachine (Application +0x40). OG-311: GSLoading's screen is the
     // application's production RetailApplicationLoadingScreen (m_background over ./splash.bsprite / ./splash.bmp).
     StateMachine stateMachine;
-    RetailApplicationLoadingScreen loadingScreen{files};
+    // OG-284b: ASprite::s_global_color / s_global_transform as the static initialiser leaves them (this
+    // fixture runs no Application::Init; RetailApplication::spriteGlobals is the production owner).
+    RetailSpriteGlobals spriteGlobals;
+    RetailApplicationLoadingScreen loadingScreen{files, spriteGlobals};
     StrictWeaponReloadSound reloadSound;
     RigExplosionHost explosion;
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part)

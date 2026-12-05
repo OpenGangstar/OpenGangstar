@@ -12,6 +12,14 @@
 
 namespace {
 
+// ASprite's statics as Application::Init 0x2d55f6 leaves them: the static initialiser's identity overwritten with
+// matrix4().setTranslation(-0.375, -0.375, 0); s_global_color is untouched (NULL).
+RetailSpriteGlobals applicationInitSpriteGlobals() {
+    RetailSpriteGlobals globals;
+    globals.applicationInit();
+    return globals;
+}
+
 // A GS* menu callee whose original owner the production application does not hold.
 [[noreturn]] void unowned(const char *callee, const char *owner) {
     throw std::logic_error(std::string("RetailApplicationGSMenus: ") + callee + " has no owner on the production "
@@ -38,7 +46,9 @@ constexpr const char *noDriver2D = "the Vulkan renderer has no IVideoDriver draw
 // ---------------------------------------------------------------- RetailApplication
 RetailApplication::RetailApplication(const RetailApplicationOwners &owners)
     : o(owners), pack(static_cast<std::int32_t>(retailLanguagePack(owners.language))),
-      driverState(std::make_unique<RetailVideoDriverState>(owners.files)), stringManager(owners.files),
+      driverState(std::make_unique<RetailVideoDriverState>(owners.files)),
+      spriteGlobalsObject(applicationInitSpriteGlobals()), loadingScreenObject(owners.files, spriteGlobalsObject),
+      stringManager(owners.files),
       gs3dOrientation(driverState->orientation), applicationStates(std::make_unique<RetailApplicationStates>(machine)) {
     // Application::Init 0x2d5680..0x2d56a2: +0x44 = new StringManager; loadPack(+0x54); switchPack(+0x54);
     // loadStyles("./TextStyles.gmap") (literal 0x413db0).

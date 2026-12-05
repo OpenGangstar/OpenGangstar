@@ -10,7 +10,8 @@
 //             0x2d583a  +0x2c TouchScreenWin32          the application's TouchScreenBase (lent)
 //             0x2d5848  +0x30 AccelerometerWin32        not built: no native AccelerometerWin32
 //   Init      0x2d5598  +0x24 device, driver / receiver the Vulkan renderer (vulkan.cpp), not this class
-//             0x2d55f6  ASprite::s_global_transform     retail_loading_screen's identity (OG-284a)
+//             0x2d55f6  ASprite::s_global_transform     spriteGlobals(): Init's (-0.375, -0.375, 0) translation
+//                                                       (OG-284b, retail_sprite_globals.h)
 //             0x2d55fc  +0x38 EventManager              not built here: the world session's RetailEventManager
 //             0x2d565a  +0x48 CControlManager           not built here: the world session's (OG-151)
 //             0x2d566a  +0x40 StateMachine::getInstance stateMachine()
@@ -32,6 +33,10 @@
 //             0x2d5750  s_materialRenderer = new CCustomMaterialRenderer_VERTEX_COLOR_ALPHA: not built here
 //   InitWin32 0x2d588c  orientation().initWin32(): SetOrientation(GetOrientation())
 //
+// GSLoading::m_background 0x4b6ee8 (the ASprite GSLoading::ctor 0x2e2ce5 creates and only GSLoading::LoadingPaused
+// / LoadingResumed replace) is a .bss static of the application's lifetime: loadingScreen() owns it (OG-284b), lent
+// to a world session as RetailWorldSessionOwners::loadingScreen.
+//
 // The members are declared (so constructed) in that order. The GS* menu states' callees
 // (RetailGSMenusHost, retail_gs_menus.h) are gsMenus(), bound into states() with
 // RetailApplicationStates::bindMenus at construction: every callee whose original owner this application
@@ -42,6 +47,8 @@
 #include "StateMachine.h"
 #include "retail_gs3d_orientation.h"
 #include "retail_gs_menus.h"
+#include "retail_loading_screen.h"
+#include "retail_sprite_globals.h"
 #include "retail_text.h"
 
 #include <array>
@@ -135,6 +142,10 @@ class RetailApplication {
     // The video driver's textures, fog and orientation words (K02) and GS3DStuff's orientation statics.
     RetailVideoDriverState &driver() { return *driverState; }
     RetailGS3DOrientation &orientation() { return gs3dOrientation; }
+    // ASprite::s_global_color .bss 0x4bb778 / s_global_transform .bss 0x4bb734 after Application::Init 0x2d55f6.
+    RetailSpriteGlobals &spriteGlobals() { return spriteGlobalsObject; }
+    // GSLoading::m_background 0x4b6ee8 and its GSLoading::draw 0x2e2d45 paint (RetailWorldSessionOwners::loadingScreen).
+    RetailApplicationLoadingScreen &loadingScreen() { return loadingScreenObject; }
     // Application +0x68 (Application() 0x2d522a stores 0; SetDrawAll 0x2d3c95 writes it).
     bool drawAll() const { return drawAllFlag; }
     void setDrawAll(bool value) { drawAllFlag = value; }
@@ -158,6 +169,8 @@ class RetailApplication {
     RetailApplicationOwners o;
     std::int32_t pack;
     std::unique_ptr<RetailVideoDriverState> driverState; // the IVideoDriver of Application +0x24 (before Init)
+    RetailSpriteGlobals spriteGlobalsObject;     // Init 0x2d55c2..0x2d55f6 (constructor: applicationInit)
+    RetailApplicationLoadingScreen loadingScreenObject; // GSLoading::m_background 0x4b6ee8 (NULL until GSLoading::ctor)
     StateMachine machine;                        // +0x40
     RetailStringManager stringManager;           // +0x44
     RetailGS3DOrientation gs3dOrientation;       // GS3DStuff .data statics (InitWin32's SetOrientation)

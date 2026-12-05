@@ -19,14 +19,17 @@
 // The screen records each GSLoading::draw as a RetailLoadingDrawList: the three PaintFrame calls as
 // RetailHudCommand paintFrame commands (the form the renderer's HUD layers consume) and PaintModule's
 // draw2DImage calls (the module-level paint, retailSpritePaintFrameImages in retail_sprite.h; rasterised by
-// rasterize()). The Vulkan presentation of the
-// list is the renderer feed's (OG-286 / OG-288).
+// rasterize()). OG-284b: RetailApplication owns the screen (RetailApplication::loadingScreen) next to the
+// ASprite statics it paints under (RetailSpriteGlobals, retail_sprite_globals.h), and vulkan.cpp presents a
+// completed list on the frame whose StateMachine::draw ran GSLoading::draw.
 
 #include "retail_hud.h"
 #include "retail_sprite.h"
+#include "retail_sprite_globals.h"
 #include "retail_state_machine.h"
 #include "texture.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -38,14 +41,21 @@ class FileSystemBase;
 struct RetailLoadingDrawList {
     bool begun = false;                         // driver beginScene2D (vt+0x28)
     bool ended = false;                         // driver endScene2D (vt+0x2c)
-    RetailHudDrawList paints;                   // the ASprite::PaintFrame calls, in order
+    // The ASprite::PaintFrame calls, in order, each with the ASprite::s_global_color / s_global_transform it
+    // ran under (RetailHudCommand tinted / color, transformed / transform).
+    RetailHudDrawList paints;
     std::vector<RetailSpriteImageDraw> images;  // their PaintModule draw2DImage calls, in order
+    std::vector<std::size_t> imagePaints;       // images[i] is a module of paints[imagePaints[i]]
 };
 
 class RetailApplicationLoadingScreen final : public RetailLoadingScreen {
   public:
     // files: the application's FileSystemBase (Application::GetFileSystem, read by ASprite::ASprite(const char*)).
-    explicit RetailApplicationLoadingScreen(FileSystemBase &files);
+    // spriteGlobals: ASprite::s_global_color / s_global_transform (RetailApplication::spriteGlobals), read by
+    // every PaintModule 0x349e15 of paintFrame.
+    RetailApplicationLoadingScreen(FileSystemBase &files, const RetailSpriteGlobals &spriteGlobals);
+    RetailApplicationLoadingScreen(const RetailApplicationLoadingScreen &) = delete;
+    RetailApplicationLoadingScreen &operator=(const RetailApplicationLoadingScreen &) = delete;
 
     RetailLoadingBackground *background() override { return value.get(); }
     // GSLoading::ctor 0x2e2d22: m_background = new ASprite("./splash.bsprite"). ASprite::ASprite 0x349ac1 also
@@ -54,14 +64,16 @@ class RetailApplicationLoadingScreen final : public RetailLoadingScreen {
     // call throws.
     RetailLoadingBackground &createBackground() override;
     void beginDraw() override; // driver beginScene2D: a new draw list (throws inside an open one)
-    // ASprite::PaintFrame on m_background (throws outside beginDraw / endDraw or for another sprite).
-    // ASprite::s_global_color / s_global_transform have no native owner: the decompiled writers (HudElement,
-    // HitWarning, AnalogStick, AnimatedButton draw2d) restore s_global_color to NULL after their paints and
-    // s_global_transform is the static identity, so the commands are untinted with the identity transform
-    // (the RetailHudCommand defaults, as the HUD ports record outside their own tinted paints).
+    // ASprite::PaintFrame on m_background (throws outside beginDraw / endDraw or for another sprite). The command
+    // records the spriteGlobals PaintModule reads: s_global_color (NULL outside the widgets' own draw2d) and
+    // s_global_transform (Application::Init's (-0.375, -0.375, 0) translation until a TargetMarker::draw /
+    // Wheel::draw2d restores the identity; retail_sprite_globals.h).
     void paintFrame(const RetailLoadingBackground &, std::int32_t frame, std::int32_t x, std::int32_t y,
                     std::int32_t flags) override;
     void endDraw() override; // driver endScene2D: the list becomes lastDraw() (throws without beginDraw)
+    // The number of completed GSLoading::draw calls (endDraw): the renderer presents lastDraw() when a
+    // StateMachine::draw changed it.
+    std::uint64_t completedDraws() const { return drawCount; }
 
     // GSLoading::LoadingPaused 0x2e2bb4 (static): delete m_background (ASprite vt+4, ~ASprite removes the
     // driver texture) when not NULL; m_background = NULL; MenuManager::setText(7, (const char*)NULL, NULL)
@@ -78,11 +90,19 @@ class RetailApplicationLoadingScreen final : public RetailLoadingScreen {
     const Image &atlas() const;
     // Paints lastDraw()'s draw2DImage calls into target (screen pixels, alpha blended in issue order;
     // paintRetailSpriteDraws). A clip rectangle other than the destination throws (not ported: the
-    // background's clip is the constructor's).
+    // background's clip is the constructor's). So do a tinted paint (s_global_color set), a destination of
+    // another size than its source, and any s_global_transform other than the identity, Application::Init's
+    // (-0.375, -0.375, 0) translation included: the splash texture is a file texture, whose magnification filter
+    // is GL_LINEAR (CCommonGLTexture(IReadFile*) 0x2cf66e..0x2cf682, updateParameters 0x2cea30, table
+    // 0x412f6c), so the original's sub-pixel move blends neighbouring texels; paintRetailSpriteDraws copies texels
+    // unfiltered. The bilinear quad path (CCommonGLDriver::draw2DImage 0x2c5a91 -> draw2DRectangle 0x2c77c5,
+    // drawQuads 0x2c5b3c) and its 2D projection are not ported.
     void rasterize(Image &target) const;
 
   private:
     FileSystemBase &files;
+    const RetailSpriteGlobals &globals;
+    std::uint64_t drawCount = 0;
     std::unique_ptr<RetailLoadingBackground> value;
     std::optional<Image> texture;
     std::optional<RetailLoadingDrawList> open, last;

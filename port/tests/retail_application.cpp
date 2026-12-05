@@ -131,6 +131,16 @@ void checkInitWin32(RetailApplication &app, Win32TouchInput &touch, const char *
     require(!app.drawAll(), l + ": Application +0x68 drawAll starts 0");
     require(app.menuStatics().additionMenuDepth == 0 && !app.menuStatics().skipFadeIn,
             l + ": iAdditionMenuDepth / s_skipFadeIn start 0");
+    // OG-284b: Application::Init 0x2d55f6 leaves ASprite::s_global_transform the (-0.375, -0.375, 0) translation
+    // (definitelyIdentityMatrix 0) and s_global_color NULL; GSLoading::m_background 0x4b6ee8 is NULL until
+    // GSLoading::ctor.
+    auto expected = RetailSpriteGlobals::identity;
+    expected[12] = expected[13] = -0.375f;
+    require(app.spriteGlobals().transform == expected && !app.spriteGlobals().definitelyIdentity &&
+                !app.spriteGlobals().color,
+            l + ": Application::Init's ASprite::s_global_transform / s_global_color");
+    require(app.loadingScreen().background() == nullptr && app.loadingScreen().completedDraws() == 0,
+            l + ": the application's GSLoading::m_background starts NULL");
 }
 
 void unitChecks() {
