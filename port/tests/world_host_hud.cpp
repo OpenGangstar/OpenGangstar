@@ -18,6 +18,7 @@
 #include "IFileStream.h"
 #include "retail_audio.h"
 #include "retail_controls.h"
+#include "retail_mission_lifecycle.h"
 #include "retail_player.h"
 
 #include <algorithm>
@@ -239,6 +240,66 @@ struct Og141ButtonCase {
 };
 #include "world_host_hud_og141_original.inc"
 
+// OG-141b (world_host_hud_og141b_original.inc, port/build/reviews/OG-141b/og141b_oracle.py + og141b_gen.py).
+struct Og141bCmd {
+    int kind; // 0 ASprite::PaintFrame, 1 setTransform(ETS_WORLD, identity), 2 StringManager::formatAmount
+    Og277Draw paint;
+    int32_t amount, html, currency;
+};
+struct Og141bCashStep {
+    bool draw; // Cash::draw2d, else Cash::update
+    bool player;
+    int32_t playerCash, before, amount;
+    const char* text; // the scripted formatAmount result
+    uint32_t flags;
+    std::vector<Og141bCmd> cmds;
+};
+struct Og141bCashCase {
+    const char* label;
+    std::array<int32_t, 5> args;
+    int place; // 0 none, 1 AlignLeft + SetPosition(8, 152), 2 AlignRight + SetPosition(300, 20)
+    uint32_t flags;
+    int32_t frame, amount;
+    std::array<int32_t, 15> words; // +0x3c..+0x74
+    int32_t x;
+    bool left;
+    int32_t alignedX;
+    bool alignedLeft, alignedScreen;
+    int32_t placedX, placedY;
+    std::vector<Og141bCashStep> steps;
+};
+struct Og141bCashSnap {
+    uint32_t flags;
+    int32_t amount, x, y;
+    bool left;
+};
+struct Og141bRewardStep {
+    const char* op; // message(a amount, b duration) / update(ms, b cinematic) / draw(a cinematic, b player)
+    int32_t a;
+    uint64_t msBits;
+    int32_t b;
+    uint32_t flags;
+    int32_t frame, anim13, timer, current;
+    bool counting, active;
+    Anim anim;
+    Og141bCashSnap cash;
+    std::vector<Og141bCmd> cmds;
+};
+struct Og141bAnimatedStep {
+    uint32_t inFlags;
+    int32_t initiated, inRegion;
+    bool inWas;
+    int32_t setAnim; // -2: none
+    std::vector<Og141Event> events;
+    uint32_t flags;
+    bool was;
+    std::array<uint32_t, 4> region;
+    int32_t type;
+    Anim anim;
+    std::vector<Og277Draw> draws;
+};
+#include "world_host_hud_og141b_original.inc"
+
 size_t checks = 0;
 
 uint32_t bits(float value)
@@ -430,6 +491,18 @@ struct Og141Input final : RetailHudInput {
         events.push_back({"next", 0, 0, 0, {}});
         station = next;
     }
+    // OG-141b: StringManager::formatAmount, scripted by amount (og141b_oracle.py Fixture state['strings']), and the
+    // TouchScreenBase vt+0x54 id list.
+    std::map<int32_t, std::string> strings;
+    std::vector<int32_t> ids;
+    std::string formatAmount(int32_t amount, bool html, bool currency) override
+    {
+        events.push_back({"format", amount, html ? 1 : 0, currency ? 1 : 0, {}});
+        const auto it = strings.find(amount);
+        if (it == strings.end()) throw std::logic_error("formatAmount(" + std::to_string(amount) + ") is not scripted");
+        return it->second;
+    }
+    std::vector<int32_t> touchIds() override { return ids; }
 };
 
 RetailSprite loadSprite(const std::filesystem::path& root)
@@ -509,6 +582,9 @@ void session(const RetailSprite& sprite)
     // OG-141: Radio::show (the driving show's bit 24) reads the SoundManager: flags 0, station 0.
     Og141Input input;
     hud.bindInput(&input);
+    // OG-141b: Cash::draw2d 0x327be9 formats PlayerTest +0x1a4 (0 in the session) through
+    // StringManager::formatAmount, which the regenerated og189 session rig scripts as "$%d".
+    input.strings[0] = "$0";
     // The session's Weapon objects, by label (identity only: setAmmoWeapon stores the pointer).
     std::map<std::string, std::unique_ptr<int>> labels;
     std::map<const RetailWeaponState*, std::string> names;
@@ -1187,6 +1263,7 @@ void testOg141Hud(const RetailSprite& sprite)
     expectThrowNaming("driving show, unbound Radio::show", "Radio::show 0x32a661", [&] { world.driving(); });
     Og141Input in;
     in.station = 4;
+    in.strings[0] = "$0"; // OG-141b: the driving HUD's Cash +0xa0 draw (PlayerTest +0x1a4 = 0)
     hud.bindInput(&in);
     world.walking();
     world.driving();
@@ -1249,6 +1326,422 @@ void testOg141Hud(const RetailSprite& sprite)
                       [&] { hud.update(frame, texts); });
 }
 
+// ---------------------------------------------------------------- OG-141b
+// og141b_oracle.py's draw events: paints and the setTransform into the draw list, formatAmount calls into
+// the input's events.
+RetailHudDrawList og141bDraws(const std::vector<Og141bCmd>& cmds, std::vector<Og141Event>& formats)
+{
+    RetailHudDrawList out;
+    for (const auto& c : cmds) {
+        if (c.kind == 0) out.push_back(og277Command(c.paint));
+        else if (c.kind == 1) {
+            RetailHudCommand reset;
+            reset.op = RetailHudCommand::Op::resetWorldTransform;
+            out.push_back(reset);
+        } else formats.push_back({"format", c.amount, c.html, c.currency, {}});
+    }
+    return out;
+}
+
+void expectCommands(const std::string& where, const RetailHudDrawList& actual, const RetailHudDrawList& want)
+{
+    ++checks;
+    if (actual == want) return;
+    std::ostringstream s;
+    s << where << ": draw list differs\n  expected:";
+    for (const auto& c : want) s << "\n    " << describe(c);
+    s << "\n  actual:";
+    for (const auto& c : actual) s << "\n    " << describe(c);
+    throw std::runtime_error(s.str());
+}
+
+// Cash +0xa0 (and the Reward's): Cash::Cash 0x327db0, AlignLeft 0x327a4d / AlignRight 0x327a29, SetPosition
+// 0x3279e9, update 0x327bbc, draw2d 0x327be8 and drawCash 0x327a70 against og141b_oracle.py cash.
+void testOg141bCash(const RetailSprite& sprite)
+{
+    for (const auto& k : og141bCash) {
+        const std::string label = std::string("Cash ") + k.label;
+        RetailHudCash cash(k.args[0], k.args[1], k.args[2], k.args[3], k.args[4]);
+        expectEqual(label + " ctor flags", cash.flags, k.flags);
+        expectEqual(label + " ctor frame", cash.frame, k.frame);
+        expectEqual(label + " ctor +0x38", cash.amount, k.amount);
+        std::array<int32_t, 15> words{};
+        for (size_t i = 0; i < 10; ++i) words[i] = cash.characterFrames[i];
+        words[10] = cash.firstFrame;
+        words[11] = cash.unknown68;
+        words[12] = cash.unknown6c;
+        words[13] = cash.unknown70;
+        words[14] = cash.unknown74;
+        expectEqual(label + " ctor +0x3c..+0x74", words == k.words, true);
+        expectEqual(label + " ctor +0x7c", cash.x, k.x);
+        expectEqual(label + " ctor +0x84", cash.leftAligned, k.left);
+        // Application::GetScreenDimensions: the oracle's 480 x 320.
+        if (k.place == 1) cash.alignLeft(480);
+        if (k.place == 2) cash.alignRight(480);
+        expectEqual(label + " aligned +0x7c", cash.x, k.alignedX);
+        expectEqual(label + " aligned +0x84", cash.leftAligned, k.alignedLeft);
+        expectEqual(label + " align reads the screen", k.place != 0, k.alignedScreen);
+        if (k.place == 1) cash.setPosition(8, 152);
+        if (k.place == 2) cash.setPosition(300, 20);
+        expectEqual(label + " placed +0x7c", cash.x, k.placedX);
+        expectEqual(label + " placed +0x80", cash.y, k.placedY);
+        Og141Input in;
+        size_t index = 0;
+        for (const auto& step : k.steps) {
+            const std::string where = label + " step " + std::to_string(index++);
+            if (!step.draw) {
+                expectEqual(where + " +0x38 before", cash.amount, step.before);
+                cash.update(step.player ? std::optional<int32_t>(step.playerCash) : std::nullopt);
+                expectEqual(where + " +0x38", cash.amount, step.amount);
+                continue;
+            }
+            cash.amount = step.amount;
+            cash.flags = step.flags;
+            in.strings = {{step.amount, step.text}};
+            in.events.clear();
+            RetailHudDrawList out;
+            cash.draw2d(sprite, step.player, &in, out);
+            std::vector<Og141Event> formats;
+            const auto want = og141bDraws(step.cmds, formats);
+            expectCommands(where + " \"" + step.text + "\"", out, want);
+            expectEvents(where + " formatAmount", in.events, formats);
+        }
+    }
+    // Unbound: without a Player or hidden nothing is reached; a visible draw throws naming the StringManager call.
+    RetailHudCash cash(87, 86, 97, 172, -1);
+    RetailHudDrawList none;
+    cash.flags = 9;
+    cash.draw2d(sprite, false, nullptr, none);
+    cash.flags = 8;
+    cash.draw2d(sprite, true, nullptr, none);
+    expectEqual("Cash::draw2d hidden / no Player", none.empty(), true);
+    cash.flags = 9;
+    expectThrowNaming("Cash::draw2d unbound", "Cash::drawCash 0x327a71", [&] { cash.draw2d(sprite, true, nullptr, none); });
+    // The 33-entry stack table: 33 entries paint; a 34th byte (any byte stores at table[count]) overflows it.
+    Og141Input in;
+    cash.amount = 1;
+    in.strings = {{1, std::string(33, '1')}};
+    RetailHudDrawList out;
+    cash.draw2d(sprite, true, &in, out);
+    expectEqual("Cash::drawCash 33 entries", out.size(), size_t(34));
+    in.strings = {{1, std::string(33, '1') + "x"}};
+    out.clear();
+    expectThrows("Cash::drawCash past its 33 entries", [&] { cash.draw2d(sprite, true, &in, out); });
+    // CHudManager +0xa0: RetailHud's own Cash, updated from the Frame's PlayerTest +0x1a4 and drawn at its slot.
+    RetailHud hud(sprite);
+    Og141Input hudIn;
+    hudIn.strings = {{1234, "$1,234"}};
+    hud.bindInput(&hudIn);
+    hud.show();
+    RetailHud::Frame frame;
+    frame.contextArmor = 0;
+    frame.playerCash = 1234;
+    std::vector<RetailHudText> texts;
+    hud.update(frame, texts);
+    expectEqual("RetailHud::update Cash::update", hud.cash.amount, 1234);
+    RetailHudDrawList cashOnly;
+    hud.cash.draw2d(sprite, true, &hudIn, cashOnly);
+    expectEqual("Cash visible in the walking HUD", hud.componentVisible(hudCash) && cashOnly.size() > 1, true);
+    const auto all = hud.draw(frame);
+    expectEqual("RetailHud::draw has no external Cash slot",
+                std::none_of(all.begin(), all.end(),
+                             [](const RetailHudCommand& c) {
+                                 return c.op == RetailHudCommand::Op::external && c.component == hudCash;
+                             }),
+                true);
+    expectEqual("RetailHud::draw paints Cash::draw2d",
+                std::search(all.begin(), all.end(), cashOnly.begin(), cashOnly.end()) != all.end(), true);
+    frame.playerPresent = false;
+    frame.playerCash = 99;
+    hud.update(frame, texts);
+    expectEqual("RetailHud::update without a Player keeps +0x38", hud.cash.amount, 1234);
+}
+
+// The Reward's RetailRewardHost calls over its own AnimObject +0x38 and Cash +0x4c, as
+// world_host_mission_flow.cpp RetailWorldRewardHost does (Reward::Reward 0x32ae69: SetAnim(-1), Cash(sprite,
+// 75, 74, 85, 85, 72), AlignLeft, SetPosition(8, 152)); world_host_mission_flow tests that host itself.
+struct Og141bRewardHost final : RetailRewardHost, RetailHudRewardSource {
+    const RetailSprite& sprite;
+    bool cinematic = false;
+    RetailReward reward{13};
+    RetailAnimObject animation;
+    RetailHudCash cash{75, 74, 85, 85, 72};
+    explicit Og141bRewardHost(const RetailSprite& value) : sprite(value)
+    {
+        animation.setAnim(-1);
+        cash.alignLeft(480);
+        cash.setPosition(8, 152);
+    }
+    bool inCinematic() override { return cinematic; }
+    void setAnimation(int32_t id) override { animation.setAnim(id); }
+    void updateAnimation(int32_t) override { animation.update(sprite); }
+    bool animationOver() override { return animation.isAnimOver(sprite); }
+    void setCash(int32_t amount) override { cash.setCash(amount); }
+    void showCash() override { cash.show(); }
+    void hideCash() override { cash.hide(); }
+    bool rewardActive() const override { return reward.active; }
+    const RetailAnimObject& rewardAnimation() const override { return animation; }
+    const RetailHudCash& rewardCash() const override { return cash; }
+    void updateReward(double elapsedMs) override { reward.update(*this, elapsedMs); }
+};
+
+void expectReward(const std::string& where, const Og141bRewardHost& host, const Og141bRewardStep& s)
+{
+    expectEqual(where + " +0x3c", host.reward.rewardAnimation, s.anim13);
+    expectEqual(where + " +0x40", host.reward.timer, s.timer);
+    expectEqual(where + " +0x44", host.reward.currentAnimation, s.current);
+    expectEqual(where + " +0x48", host.reward.countingDown, s.counting);
+    expectEqual(where + " +0x50", host.reward.active, s.active);
+    expectAnim(where + " +0x38", host.animation, s.anim);
+    expectEqual(where + " cash flags", host.cash.flags, s.cash.flags);
+    expectEqual(where + " cash +0x38", host.cash.amount, s.cash.amount);
+    expectEqual(where + " cash +0x7c", host.cash.x, s.cash.x);
+    expectEqual(where + " cash +0x80", host.cash.y, s.cash.y);
+    expectEqual(where + " cash +0x84", host.cash.leftAligned, s.cash.left);
+}
+
+// Reward (CHudManager +0xb4): setMessage 0x32ad75, update 0x32addd and draw2d 0x32adb1 against og141b_oracle.py
+// reward; then RetailHud::bindReward runs it at its regUpdatableComponents / regDrawableComponents slots.
+void testOg141bReward(const RetailSprite& sprite)
+{
+    Og141bRewardHost host(sprite);
+    expectReward("Reward ctor", host, og141bRewardCtor);
+    Og141Input in;
+    in.strings = {{500, "$500"}, {75, "$75"}, {2000, "$2,000"}};
+    size_t index = 0;
+    for (const auto& s : og141bReward) {
+        const std::string op = s.op;
+        const std::string where = "Reward step " + std::to_string(index++) + " " + op;
+        in.events.clear();
+        RetailHudDrawList out;
+        if (op == "message") host.reward.setMessage(host, s.a, s.b);
+        else if (op == "update") {
+            host.cinematic = s.b != 0;
+            host.reward.update(host, fromBits64(s.msBits));
+        } else if (op == "draw") {
+            retailHudRewardDraw2d(sprite, s.a != 0, host.reward.active, host.animation, host.cash, s.b != 0, &in, out);
+        } else throw std::runtime_error(where + ": unknown op");
+        expectReward(where, host, s);
+        std::vector<Og141Event> formats;
+        expectCommands(where, out, og141bDraws(s.cmds, formats));
+        expectEvents(where + " formatAmount", in.events, formats);
+    }
+    // RetailHud: unbound, the +0xb4 slot stays an external command; bound, RetailHud::update runs Reward::update
+    // and RetailHud::draw paints Reward::draw2d there.
+    RetailHud hud(sprite);
+    hud.bindInput(&in);
+    hud.show();
+    RetailHud::Frame frame;
+    frame.contextArmor = 0;
+    in.strings[0] = "$0";
+    const auto external = hud.draw(frame);
+    expectEqual("unbound Reward is external",
+                std::any_of(external.begin(), external.end(),
+                            [](const RetailHudCommand& c) {
+                                return c.op == RetailHudCommand::Op::external && c.component == hudReward;
+                            }),
+                true);
+    Og141bRewardHost bound(sprite);
+    hud.bindReward(&bound);
+    bound.reward.setMessage(bound, 500, 1000);
+    std::vector<RetailHudText> texts;
+    frame.elapsedMs = 33.0;
+    hud.update(frame, texts);
+    Og141bRewardHost twin(sprite);
+    twin.reward.setMessage(twin, 500, 1000);
+    twin.reward.update(twin, 33.0);
+    expectAnim("RetailHud::update Reward::update", bound.animation,
+               Anim{twin.animation.animation, bits(twin.animation.frame), twin.animation.frameLimit});
+    expectEqual("RetailHud::update Reward timer", bound.reward.timer, twin.reward.timer);
+    RetailHudDrawList rewardOnly;
+    retailHudRewardDraw2d(sprite, false, true, bound.animation, bound.cash, true, &in, rewardOnly);
+    expectEqual("Reward::draw2d paints", rewardOnly.empty(), false);
+    const auto all = hud.draw(frame);
+    expectEqual("bound Reward is not external",
+                std::none_of(all.begin(), all.end(),
+                             [](const RetailHudCommand& c) {
+                                 return c.op == RetailHudCommand::Op::external && c.component == hudReward;
+                             }),
+                true);
+    expectEqual("RetailHud::draw paints Reward::draw2d",
+                std::search(all.begin(), all.end(), rewardOnly.begin(), rewardOnly.end()) != all.end(), true);
+    frame.inCinematic = true;
+    const auto cinematic = hud.draw(frame);
+    expectEqual("Reward::draw2d in a cinematic paints nothing",
+                std::search(cinematic.begin(), cinematic.end(), rewardOnly.begin(), rewardOnly.end()) == cinematic.end(),
+                true);
+    hud.bindReward(nullptr);
+}
+
+// AnimatedButton (radioButton +0x80's class): update 0x327034 and draw2d 0x327058 against og141b_oracle.py
+// animated (42, 11).
+void testOg141bAnimated(const RetailSprite& sprite)
+{
+    RetailHudAnimatedButton button(sprite, 42, 11);
+    const auto check = [&](const std::string& where, const Og141bAnimatedStep& s) {
+        expectEqual(where + " flags", button.flags, s.flags);
+        expectEqual(where + " +0x28", button.wasInRegionLastFrame, s.was);
+        expectEqual(where + " region", Og141Input::regionBits(button.touchRegion) == s.region, true);
+        expectEqual(where + " +0x38", button.buttonType, s.type);
+        expectAnim(where, button.animation, s.anim);
+    };
+    check("AnimatedButton ctor", og141bAnimatedCtor);
+    // Unbound: a hidden button reads no touch; a visible one throws naming VirtualButton::update.
+    RetailHudAnimatedButton unbound(sprite, 42, 11);
+    unbound.flags = 4;
+    unbound.update(sprite);
+    unbound.flags = 5;
+    expectThrowNaming("AnimatedButton::update unbound", "VirtualButton::update 0x32c475", [&] { unbound.update(sprite); });
+    Og141Input in;
+    button.input = &in;
+    size_t index = 0;
+    for (const auto& s : og141bAnimated) {
+        const std::string where = "AnimatedButton step " + std::to_string(index++);
+        if (s.setAnim != -2) button.setAnim(s.setAnim);
+        button.flags = s.inFlags;
+        button.wasInRegionLastFrame = s.inWas;
+        in.initiated = s.initiated;
+        in.inRegion = s.inRegion;
+        in.events.clear();
+        button.update(sprite);
+        expectEvents(where + " calls", in.events, s.events);
+        check(where, s);
+        RetailHudDrawList out;
+        button.draw2d(sprite, out);
+        expectOg277Draws(where, out, s.draws);
+    }
+}
+
+// CHudManager::update 0x324399's RetailHud part: the radio flags, then, unless locked (+0xd0), the
+// resetElements routing pass with the default receiver (+0xcc).
+void testOg141bManager(const RetailSprite& sprite)
+{
+    RetailHud hud(sprite);
+    RecordedControls controls;
+    const auto control = [&](uint16_t slot) { return controls.controlElement(slot); };
+    expectEqual("ctor unlocked", hud.isLocked(), false);
+    expectThrowNaming("updateManager unbound", "CHudManager::update 0x324399", [&] { hud.updateManager(33.0, control); });
+    Og141Input in;
+    hud.bindInput(&in);
+    expectThrowNaming("updateManager without the control objects", "CHudManager::update 0x324399",
+                      [&] { hud.updateManager(33.0, {}); });
+    in.events.clear();
+    hud.updateManager(33.0, control);
+    size_t initiated = 0, inRegion = 0;
+    for (const auto& e : in.events) {
+        initiated += std::string(e.kind) == "initiated";
+        inRegion += std::string(e.kind) == "inRegion";
+    }
+    expectEqual("routing reads every resetElements region", initiated, retailHudResetElements.size());
+    expectEqual("routing reads every wasInRegionLastFrame region", inRegion, retailHudResetElements.size());
+    // The radio flags run whatever the lock: ToggleButton +0x68's toggle sets Radio +0x54 bit 0.
+    hud.lock();
+    expectEqual("lock", hud.isLocked(), true);
+    in.events.clear();
+    hud.radioToggle.toggled = !hud.radioToggle.toggled;
+    const uint32_t radioBefore = hud.radio.radioFlags;
+    hud.updateManager(33.0, control);
+    expectEqual("locked: no routing read", in.events.empty(), true);
+    expectEqual("locked: the radio flags still update", hud.radio.radioFlags != radioBefore, true);
+    hud.unlock();
+    expectEqual("unlock", hud.isLocked(), false);
+    // The default receiver (+0xcc, the CameraManager's): a touch no element took goes to it, else a used one releases.
+    struct Og141bReceiver final : RetailHudTouchReceiver {
+        bool used = false;
+        int32_t touched = -1;
+        bool released = false;
+        void processTouch(int32_t id) override { touched = id; }
+        void processTouchRelease() override { released = true; }
+        bool isUsed() const override { return used; }
+    } receiver;
+    hud.setDefaultReceiver(&receiver);
+    expectEqual("getDefaultReceiver", hud.getDefaultReceiver() == &receiver, true);
+    in.ids = {5};
+    hud.updateManager(33.0, control);
+    expectEqual("default receiver processTouch", receiver.touched, 5);
+    in.ids = {};
+    receiver.used = true;
+    hud.updateManager(33.0, control);
+    expectEqual("default receiver processTouchRelease", receiver.released, true);
+    // CHudManager::init 0x3235a4 (GS3DStuff::unload): +0xcc = 0, +4 = +8 (the walking HUD).
+    hud.driving(39);
+    hud.init();
+    expectEqual("init clears +0xcc", hud.getDefaultReceiver() == nullptr, true);
+    expectEqual("init activates the walking HUD", hud.drivingActive(), false);
+}
+
+// CHudManager::update 0x324399's menu rule over the driving IHud (RetailWorldHud::update).
+struct Og141bMenu final : RetailWorldHudMenu {
+    std::vector<int32_t> depths;
+    size_t next = 0;
+    bool blocking = false;
+    std::vector<std::string> calls;
+    int32_t depth() override
+    {
+        calls.push_back("getDepth");
+        return depths.at(std::min(next++, depths.size() - 1));
+    }
+    bool isCurrentState(const char* name) override
+    {
+        calls.push_back(std::string("isCurrentState ") + name);
+        return blocking;
+    }
+};
+
+void testOg141bWorldUpdate(const RetailSprite& sprite)
+{
+    RetailHud hud(sprite);
+    bool cutscene = false;
+    ScriptedPlayer player;
+    RecordedControls controls;
+    RetailWorldHud world(hud, cutscene, player, controls);
+    Og141Input in;
+    hud.bindInput(&in);
+    // The walking HUD: no menu read (an unbound menu is not reached).
+    world.show();
+    world.update(33.0);
+    world.driving();
+    expectThrowNaming("driving update without bindMenu", "CHudManager::update 0x324592", [&] { world.update(33.0); });
+    Og141bMenu menu;
+    world.bindMenu(&menu);
+    const uint32_t shown = hud.drivingFlags();
+    // getDepth() == 0: bits 0x1000000 | 0x10 set; a bit 24 change hides and reshows the driving HUD.
+    hud.setDrivingFlags(shown & ~0x1000010u);
+    menu.depths = {0};
+    world.update(33.0);
+    expectEqual("depth 0 sets 0x1000010", hud.drivingFlags() & 0x1000010u, 0x1000010u);
+    expectEqual("depth 0 reads", menu.calls == std::vector<std::string>{"getDepth"}, true);
+    expectEqual("reshow keeps the driving HUD visible", hud.drivingActive() && hud.isVisible(), true);
+    // A menu open over a BlockingTutorial keeps them.
+    menu.calls.clear();
+    menu.depths = {1};
+    menu.next = 0;
+    menu.blocking = true;
+    world.update(33.0);
+    expectEqual("BlockingTutorial keeps 0x1000010", hud.drivingFlags() & 0x1000010u, 0x1000010u);
+    expectEqual("BlockingTutorial reads",
+                menu.calls == std::vector<std::string>{"getDepth", "getDepth", "isCurrentState BlockingTutorial"}, true);
+    // Any other menu clears them.
+    menu.calls.clear();
+    menu.next = 0;
+    menu.blocking = false;
+    world.update(33.0);
+    expectEqual("a menu clears 0x1000010", hud.drivingFlags() & 0x1000010u, 0u);
+    // A second getDepth() of 0 (the menu closed between the reads) leaves the flags.
+    hud.setDrivingFlags(shown | 0x1000010u);
+    menu.calls.clear();
+    menu.depths = {1, 0};
+    menu.next = 0;
+    world.update(33.0);
+    expectEqual("a second depth 0 leaves the flags", hud.drivingFlags() & 0x1000010u, 0x1000010u);
+    expectEqual("a second depth 0 reads", menu.calls == std::vector<std::string>{"getDepth", "getDepth"}, true);
+    // lock / unlock / isLocked forward to RetailHud.
+    world.lock();
+    expectEqual("RetailWorldHud::lock", hud.isLocked() && world.isLocked(), true);
+    world.unlock();
+    expectEqual("RetailWorldHud::unlock", hud.isLocked() || world.isLocked(), false);
+}
+
 // The production RetailWorldHudInput over the original (Win32-patched) TouchScreenBase, an EventManager and the
 // SoundManager.
 struct Og141Screen final : TouchScreenBase {
@@ -1304,6 +1797,18 @@ void og141ProductionInput()
                 true);
     expectEqual("SoundManager +0x38", input.soundFlags(), audio.managerFlags());
     expectEqual("SoundManager +0x34", input.radioStation(), audio.radioStationIndex());
+    // OG-141b: TouchScreenBase vt+0x54 getTouchIDList and StringManager::formatAmount 0x34b3c5.
+    expectEqual("getTouchIDList empty", input.touchIds().empty(), true);
+    const long second = screen.id(2);
+    screen.touchBegan(Point2D<short>(30, 30), second);
+    expectEqual("getTouchIDList", input.touchIds() == std::vector<int32_t>{int32_t(second)}, true);
+    expectThrowNaming("formatAmount without bindStrings", "StringManager::formatAmount 0x34b3c5",
+                      [&] { input.formatAmount(1234, false, true); });
+    ResourceFileSystem files(std::filesystem::current_path());
+    RetailStringManager strings(files); // currentPack -1 (ctor 0x34b745)
+    input.bindStrings(&strings);
+    expectEqual("formatAmount through the StringManager", input.formatAmount(1234567, false, true),
+                retailFormatAmount(-1, 1234567, false, true));
     RetailWorldHudInput unbound(screen, {}, audio);
     expectThrowNaming("an empty EventManager resolver", "EventManager::raise 0x35494d",
                       [&] { unbound.raiseVirtualButton(0, 8); });
@@ -1351,7 +1856,9 @@ int wmain(int argc, wchar_t** argv)
                      {"session", session}, {"unbound", unbound}, {"og277ctor", testOg277Ctor},
                      {"og277session", testOg277Session}, {"og277blink", testOg277Blink}, {"og277modes", testOg277Modes},
                      {"og277photo", testOg277Photo}, {"og141radio", testOg141Radio}, {"og141toggle", testOg141Toggle},
-                     {"og141buttons", testOg141Buttons}, {"og141hud", testOg141Hud}}) {
+                     {"og141buttons", testOg141Buttons}, {"og141hud", testOg141Hud}, {"og141bCash", testOg141bCash},
+                     {"og141bReward", testOg141bReward}, {"og141bAnimated", testOg141bAnimated},
+                     {"og141bManager", testOg141bManager}, {"og141bWorldUpdate", testOg141bWorldUpdate}}) {
                 try {
                     test(sprite);
                 } catch (const std::exception& error) {

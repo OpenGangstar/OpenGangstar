@@ -152,6 +152,26 @@ void synthetic() {
     RetailColladaSceneFactory car(files, animators, RetailColladaSceneFactory::Kind::carFactory, &bindings);
     require(rejection([&] { car.constructNode("./a.bdae", "b-node"); }).find("CCarFactory) 0x2971c9") != std::string::npos,
             "CCarFactory constructNode is the reported blocker");
+
+    // OG-280b (K38 / K42): the session's tutorial owner over the application MenuManager. MenuManager() 0x2e477d
+    // stores -1 at +0x48 / +0x4c (0x2e47b2 / 0x2e47b4); setTutorialIds 0x2e3e8d stores its two arguments there
+    // (getTutorialIds 0x2e3e95 reads them back); pushState<GSBlockingTutorial> 0x3391f1 has no native state.
+    {
+        StrictMenuHost menuHost; // the stores reach no MenuFX
+        RetailMenuManager menu(menuHost);
+        std::int32_t first = 0, second = 0;
+        menu.getTutorialIds(first, second);
+        require(first == -1 && second == -1, "MenuManager() stores -1 at +0x48 / +0x4c");
+        RetailWorldSessionTutorial tutorial(menu);
+        tutorial.setTutorialIds(0x3080, 0x3081); // WantedLevelManager::_processWantedLevel 0x342e05's pair
+        menu.getTutorialIds(first, second);
+        require(first == 0x3080 && second == 0x3081 && menu.tutorialIds[0] == 0x3080 && menu.tutorialIds[1] == 0x3081,
+                "RetailWorldSessionTutorial::setTutorialIds is MenuManager::setTutorialIds 0x2e3e8d (+0x48 / +0x4c)");
+        const auto push = rejection([&] { tutorial.pushBlockingTutorial(); });
+        require(push.find("pushState<GSBlockingTutorial> 0x3391f1") != std::string::npos &&
+                    push.find("GSBlockingTutorial::ctor 0x2e0cf5") != std::string::npos,
+                "pushBlockingTutorial throws, naming the unported GSBlockingTutorial state: " + push);
+    }
     std::cout << "K01 synthetic checks passed\n";
 }
 
@@ -278,21 +298,8 @@ struct StrictHudControls final : RetailWorldHudControls {
     }
 };
 // OG-219 / OG-239: the K32 wanted host is the session's production RetailWorldWantedHost over its
-// K11 RetailWorldHud and K13 RetailWorldAchievements; its tutorial owners (K38 / K42) are strict.
-struct StrictWantedTutorial final : RetailWorldWantedTutorial {
-    void setTutorialIds(std::int32_t, std::int32_t) override {
-        retailWorldSessionReach("K38", "RetailWorldWantedTutorial::setTutorialIds");
-    }
-    void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
-};
-
-// OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict
-// (its K12 sound is the session's RetailWorldSound, OG-199).
-struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
-    std::optional<RetailMissionTargetState> target(std::string_view) override {
-        retailWorldSessionReach("K33", "RetailWorldMissionTargets::target");
-    }
-};
+// K11 RetailWorldHud and K13 RetailWorldAchievements; OG-280b: its tutorial owner (K38 / K42) is the session's
+// RetailWorldSessionTutorial and the K30 Mission's K33 targets are the session's RetailWorldSessionMissionTargets.
 // OG-209: the K20 seat of the spawnNPCInVehicle case (Character::initInVehicle's vehicle view):
 // a test RetailNpcVehicle at a fixed pose that records every call, with the GOM state at the call.
 struct TraceSeat final : RetailNpcVehicle {
@@ -349,10 +356,8 @@ struct Hosts {
     // K28 (OG-192, composed by the session since OG-239): its other-cluster callees.
     StrictPlayerRespawn respawn;    // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
-    // K30 (OG-217): the session's RetailWorldMissionHost is production; its K33 targets are strict (its K41
-    // save source and K31 Reward are the session's since OG-254).
-    StrictMissionTargets missionTargets;   // K33
-    StrictWantedTutorial wantedTutorial; // K32's K38 / K42 tutorial owners
+    // K30 (OG-217): the session's RetailWorldMissionHost is production (its K41 save source and K31 Reward are the
+    // session's since OG-254, its K33 targets since OG-280b).
     RigMenuHost menuHost;
     void bind(RetailWorldSession &session) {
         explosion.session = &session;
@@ -465,10 +470,9 @@ struct Application {
                                         hosts.respawn,
                                         driver,
                                         orientation,
-                                        RetailWorldSessionMissionOwners{hudSprites, hosts.missionTargets,
+                                        RetailWorldSessionMissionOwners{hudSprites,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
-                                        hosts.wantedTutorial,
                                         stateMachine,
                                         loadingScreen};
     }
@@ -1113,6 +1117,55 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
                                             static_cast<std::int32_t>(session.host().scripts()->vm().scriptCount()),
             "OG-254: the K41 save source reads the session's ScriptManager +8");
 
+    // OG-280b: phase B composition. The tutorial owner of K27 / K32 / K44 / K33 / K38 is the session's one
+    // RetailWorldSessionTutorial over the application MenuManager (+0x48 / +0x4c).
+    {
+        const auto savedIds = app.menu.tutorialIds;
+        session.kindsHost().setTutorialIds(0x3074, 0x3075); // K27 (Checkpoint::enable)
+        require(app.menu.tutorialIds[0] == 0x3074 && app.menu.tutorialIds[1] == 0x3075,
+                "OG-280b: the K27 kinds host's MenuManager::setTutorialIds is the application MenuManager's");
+        session.scriptHost().setTutorialIds(0x307e, 0x307f); // the K33 facade's world row
+        require(app.menu.tutorialIds[0] == 0x307e && app.menu.tutorialIds[1] == 0x307f,
+                "OG-280b: the K33 facade's setTutorialIds reaches the same MenuManager +0x48 / +0x4c");
+        require(rejection([&] { session.scriptHost().pushBlockingTutorial(); }).find("GSBlockingTutorial") !=
+                    std::string::npos,
+                "OG-280b: the K38 pushBlockingTutorial row is the session tutorial owner's strict GSBlockingTutorial");
+        app.menu.tutorialIds = savedIds;
+    }
+    // The K33 facade: its K37 rows run on the bound K37 part (no "before bindFlow" stop), its world rows on the
+    // session's owners (ScriptManager::s_playerTest is the session host's scriptPlayer).
+    require(session.scriptHost().cinematicState() == k29.cinematicState() &&
+                session.scriptHost().tutorialsEnabled() == k29.tutorialsEnabled(),
+            "OG-280b: the facade's K37 rows reach the K29 host through the bound K37 part");
+    require(session.scriptHost().player() == RetailWorldScriptGame::handle(session.host().scriptPlayer()) &&
+                session.scriptHost().player() != 0,
+            "OG-280b: the facade's player row is ScriptManager::findObject \"Player\" (the session host's scriptPlayer)");
+    // K33 Mission targets: GetGameObjectByName over s_gom; nullopt for a name no object has, else the condition
+    // reads of that object (position, isDead, Vehicle +0x1a5, isPhotographed).
+    require(!session.missionTargets().target("OG-280b no such object"),
+            "OG-280b: a target name no GameObjectManager object has is nullopt");
+    {
+        std::size_t named = 0;
+        for (const auto object : session.scriptHost().gameObjects()) {
+            const auto name = session.scriptHost().objectName(object);
+            if (!name)
+                continue;
+            const auto first = session.scriptHost().gameObjectByName(*name, false); // the lookup's object
+            const auto state = session.missionTargets().target(*name);
+            const auto position = session.scriptHost().position(first);
+            require(state && state->position == std::array<float, 3>{position.x, position.y, position.z} &&
+                        state->dead == session.scriptHost().isDead(first) &&
+                        state->photographed == session.scriptHost().isPhotographed(first) &&
+                        state->exploded == (dynamic_cast<RetailVehicle *>(&RetailWorldScriptGame::levelObject(
+                                                first, "target")) != nullptr &&
+                                            session.scriptHost().vehicleExploding(first)),
+                    "OG-280b: the Mission target of '" + *name + "' is its GameObjectManager object's state");
+            ++named;
+        }
+        require(named > 0, "OG-280b: the loaded GameObjectManager has named objects to target");
+        std::cout << "OG-280b: " << named << " named GameObjectManager objects answer as Mission targets\n";
+    }
+
     // Row 14: WantedLevelManager::update(double) 0x342fc9 on the session host's manager over the K32 host. A
     // pending escape starts the no-contact timer; an elapsed one sets the CHudManager WantedMeter timer (+80) to 1.
     auto &wanted = session.host().wantedInstance();
@@ -1166,13 +1219,16 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     std::cout << "OG-279b row 16: " << liveBodies << " CreateStaticBodies bodies live after the pass\n";
     require(visibility.empty(),
             "OG-279b row 16: updateVisibility completes over the K23 host (CollisionBodyDefs created): " + visibility);
-    // Row 12: ScriptManager::update over K29 / K31 / K30 runs its world statements, then the script loop's
-    // first running script needs the VM's RetailScriptHost, the unported K33 facade (OG-270).
+    // Row 12: ScriptManager::update over K29 / K31 / K30 runs its world statements, then the script loop runs on
+    // the session's K33 facade (OG-280b) up to a cinematic-start command's ScriptManager::setState 0x33f1ed, the
+    // K29 host's strict stop. The facade is bound only for the update (the previous binding, none, is restored).
     const auto scripts = stopOf("ScriptManager::update (row 12)", [&] { session.updateScripts(33); });
-    require(scripts.find("Script VM has no bound RetailScriptHost") != std::string::npos &&
-                session.host().scriptManagerState().failure() == 0,
-            "OG-254 row 12: ScriptManager::update reaches the Script VM loop (K33 facade, OG-270): " + scripts);
-    std::cout << "OG-254 rows 12 / 16: ScriptManager::update stops at the Script VM's RetailScriptHost (OG-270), "
+    require(scripts.find("ScriptManager::setState 0x33f1ed") != std::string::npos &&
+                session.host().scriptManagerState().failure() == 0 && session.host().scripts() &&
+                session.host().scripts()->vm().boundHost() == nullptr,
+            "OG-280b row 12: ScriptManager::update runs the Script VM loop on the K33 facade up to the K29 "
+            "ScriptManager::setState stop: " + scripts);
+    std::cout << "OG-254 rows 12 / 16: ScriptManager::update stops at the K29 ScriptManager::setState 0x33f1ed (OG-280b), "
                  "updateVisibility completes (OG-279b)\n";
 }
 
@@ -1460,16 +1516,17 @@ void retail(const std::filesystem::path &directory) {
     // whose +4 (0x20b) has none of 0x490, is kept; its scene node is visible, so it runs its vt+0x6c Update
     // and (+4 bit 8) becomes the one pickable (no Vehicle). OG-280: PlayerTest::Update 0x304ec9 (GS3DStuff::update
     // 0x2e08a4) runs over the session's K25 / K26 / K44 RetailWorldControlHost, then the physics leaf, the vehicle
-    // and proximity rows; the update stops at row 12, ScriptManager::update 0x33f511 (0x2e0a46): its Script::execute
-    // needs the Script VM's RetailScriptHost, the K33 facade (OG-270), which the session does not compose yet.
-    // Update these expectations when it falls.
+    // and proximity rows; then row 12, ScriptManager::update 0x33f511 (0x2e0a46): since OG-280b its Script::execute
+    // runs on the session's K33 facade, and the first script's cinematic-start command (MenuManager::popTo over the
+    // application MenuManager, then ScriptManager::setState) stops at the K29 host's ScriptManager::setState
+    // 0x33f1ed. Update these expectations when it falls.
     std::cout << "GS3DStuff::update physics leaf: completedSteps " << session->worldStep().completedSteps
               << ", accumulator " << session->worldStep().accumulatorSeconds << '\n';
     require(lastCompleted == 13 && loading.step() == 17 && switched && switchedAt == updates &&
-                stop == "Script VM has no bound RetailScriptHost.",
+                stop.find("RetailScriptManagerHost::setManagerState: ScriptManager::setState 0x33f1ed") == 0,
             "The world session completes steps 0..13, switches to GS3DStuff at step 17 and stops in the next "
-            "StateMachine::update's GS3DStuff::update 0x2e078d, after PlayerTest::Update and the physics leaf, at "
-            "ScriptManager::update's Script VM without the K33 RetailScriptHost: " + stop);
+            "StateMachine::update's GS3DStuff::update 0x2e078d, after PlayerTest::Update and the physics leaf, in "
+            "ScriptManager::update's Script VM on the K33 facade at the K29 ScriptManager::setState 0x33f1ed: " + stop);
     require(!session->doorVehicle() && session->eligibleVehicles().size() == 0 && session->pickables().size() == 1 &&
                 session->worldStep().completedSteps > 0,
             "OG-250 / OG-272: GS3DStuff::update stopped at ScriptManager::update, after the list-0 pass (one "

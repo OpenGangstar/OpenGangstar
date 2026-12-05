@@ -185,6 +185,92 @@ void RetailHudVirtualButton::processTouchRelease()
     flags &= ~2u;
 }
 
+// ---------------------------------------------------------------- OG-141b Cash
+RetailHudCash::RetailHudCash(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e)
+    : RetailHudElement(a, false), firstFrame(a), unknown68(b), unknown6c(c), unknown70(d), unknown74(e)
+{
+    // +0x3c = a + 9; +0x40 = a; +0x44..+0x60 = a + 1 .. a + 8.
+    characterFrames[0] = a + 9;
+    for (size_t i = 1; i < characterFrames.size(); ++i) characterFrames[i] = a + int32_t(i) - 1;
+}
+
+void RetailHudCash::alignLeft(int32_t screenWidth)
+{
+    leftAligned = true; // `strb 1, [+0x84]`
+    x = int32_t(uint32_t(screenWidth) - uint32_t(x));
+}
+
+void RetailHudCash::alignRight(int32_t screenWidth)
+{
+    leftAligned = false; // `strb 0, [+0x84]`
+    x = int32_t(uint32_t(screenWidth) - uint32_t(x));
+}
+
+void RetailHudCash::update(std::optional<int32_t> playerCash)
+{
+    if (playerCash) amount = *playerCash; // `ldr [player, #0x1a4]; str [+0x38]`
+}
+
+void RetailHudCash::drawCash(const RetailSprite& sprite, RetailHudInput& in, int32_t value, int32_t& penX, int32_t penY,
+                             RetailHudDrawList& out) const
+{
+    const std::string text = in.formatAmount(value, false, true); // formatAmount(amount, 0, 1)
+    std::vector<int32_t> entries; // the sp+0x10 table: frames, -1 for a gap
+    int32_t symbols = 0;
+    for (const char ch : text) {
+        // Every byte first stores -1 at table[count] (0x327ad6): a 34th store is past the 33 entries.
+        if (entries.size() >= 33)
+            throw std::length_error("Cash::drawCash 0x327a71: more than 33 entries overflow its 0x84-byte stack table.");
+        const auto byte = uint8_t(ch);
+        if (uint8_t(byte - '0') <= 9) {
+            entries.push_back(characterFrames[byte - '0']); // this[byte * 4 - 0x84]
+        } else if (byte == '$' || byte == ',' || byte == '.') {
+            const int32_t symbol = byte == '$' ? unknown68 : byte == ',' ? unknown6c : unknown70;
+            entries.push_back(symbol);
+            symbols += retailSpriteFrameWidth(sprite, symbol); // ASprite::GetFrameWidth 0x2d4551 (GOT 0x4b2e84)
+        } else if (byte == ' ') {
+            entries.push_back(-1);
+            symbols += 8;
+        }
+    }
+    if (!leftAligned) penX -= symbols;
+    for (const auto frameIndex : entries) {
+        if (frameIndex == -1) {
+            penX += 8;
+            continue;
+        }
+        out.push_back(paint(frameIndex, penX, penY));
+        penX += retailSpriteFrameWidth(sprite, frameIndex);
+    }
+}
+
+void RetailHudCash::draw2d(const RetailSprite& sprite, bool playerPresent, RetailHudInput* in, RetailHudDrawList& out) const
+{
+    if (!playerPresent || !(flags & 1u)) return;
+    RetailHudCommand reset; // Application +0x24 vt+0x18, then vt+0x3c setTransform(1, identity)
+    reset.op = RetailHudCommand::Op::resetWorldTransform;
+    out.push_back(reset);
+    auto& strings = boundInput(in, "Cash::drawCash 0x327a71 (Application +0x44 StringManager::formatAmount 0x34b3c5)");
+    int32_t penX = x;
+    if (leftAligned) {
+        if (unknown74 != -1) {
+            out.push_back(paint(unknown74, penX, y));
+            penX = penX + 1 + retailSpriteFrameWidth(sprite, unknown74);
+            out.push_back(paint(unknown74, penX, y));
+            penX = penX + 1 + retailSpriteFrameWidth(sprite, unknown74);
+        }
+        drawCash(sprite, strings, amount, penX, y, out);
+    } else {
+        drawCash(sprite, strings, amount, penX, y, out);
+        if (unknown74 != -1) {
+            penX = penX + 1 - retailSpriteFrameWidth(sprite, unknown74);
+            out.push_back(paint(unknown74, penX, y));
+            penX = penX + 1 - retailSpriteFrameWidth(sprite, unknown74);
+            out.push_back(paint(unknown74, penX, y));
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Gauge family
 RetailHudBar::RetailHudBar(const RetailSprite& sprite, int32_t frameIndex, int32_t fill, int32_t overlay)
     : RetailHudElement(frameIndex, false), fillFrame(fill), overlayFrame(overlay)
@@ -448,7 +534,7 @@ void RetailHudWantedMeter::draw2d(const RetailSprite& sprite, int32_t level, Ret
 
 // ---------------------------------------------------------------- AnimatedButton (OG-189)
 RetailHudAnimatedButton::RetailHudAnimatedButton(const RetailSprite& sprite, int32_t animationId, int32_t type)
-    : RetailHudElement(animationId, true), buttonType(type)
+    : RetailHudVirtualButton(sprite, animationId, type, true)
 {
     animation.setAnim(animationId);
     // GetFrameFromAFrame(animation, 0) -> GetFrame -> GetFModule(firstModule) -> GetModule: the part's
@@ -458,6 +544,20 @@ RetailHudAnimatedButton::RetailHudAnimatedButton(const RetailSprite& sprite, int
     const auto& module = sprite.modules.at(part.index);
     const float x = float(part.x), y = float(part.y);
     touchRegion = {x, y, x + float(int16_t(module.width)), y + float(int16_t(module.height))};
+}
+
+void RetailHudAnimatedButton::update(const RetailSprite& sprite)
+{
+    RetailHudVirtualButton::update(); // VirtualButton::update 0x32c475
+    animation.update(sprite);         // AnimObject::UpdateFrame 0x3495b1
+}
+
+void retailHudRewardDraw2d(const RetailSprite& sprite, bool inCinematic, bool active, const RetailAnimObject& animation,
+                           const RetailHudCash& cash, bool playerPresent, RetailHudInput* input, RetailHudDrawList& out)
+{
+    if (inCinematic || !active) return; // ScriptManager::isInCinematic, then `ldrb [+0x50]`
+    animation.draw(sprite, out);                             // AnimObject::Draw 0x34950d
+    cash.draw2d(sprite, playerPresent, input, out);          // Cash vt+0x3c
 }
 
 void RetailHudAnimatedButton::setWeaponAnim(int32_t weaponType)
@@ -977,6 +1077,8 @@ RetailHud::RetailHud(const RetailSprite& spriteTables)
       weaponSelectorExtra(spriteTables, retailHudComponent(hudWeaponSelectorExtra).args[0],
                           retailHudComponent(hudWeaponSelectorExtra).args[1]),
       radioButton(spriteTables, retailHudComponent(hudRadioButton).args[0], retailHudComponent(hudRadioButton).args[1]),
+      cash(retailHudComponent(hudCash).args[0], retailHudComponent(hudCash).args[1], retailHudComponent(hudCash).args[2],
+           retailHudComponent(hudCash).args[3], retailHudComponent(hudCash).args[4]),
       hitWarning(retailHudComponent(hudHitWarning).args[0]),
       radioToggle(spriteTables, retailHudComponent(hudRadioToggle).args[0], retailHudComponent(hudRadioToggle).args[1]),
       radio(spriteTables, retailHudComponent(hudRadio).args), background(retailHudComponent(hudBackground).args[0]),
@@ -1001,6 +1103,34 @@ void RetailHud::bindInput(RetailHudInput* value)
         if (button) button->input = value;
     radioToggle.input = value;
     radio.input = value;
+    // OG-141b: the AnimatedButtons are VirtualButtons; Cash::draw2d's StringManager and the routing pass.
+    weaponSelector.input = weaponSelectorExtra.input = radioButton.input = value;
+    input = value;
+}
+
+void RetailHud::updateManager(double elapsedMs, const std::function<RetailHudElement*(uint16_t)>& control)
+{
+    updateRadioFlags(); // 0x3243aa..0x3243ee
+    if (locked) return; // `ldrb [+0xd0]`
+    std::vector<RetailHudElement*> elements;
+    for (const auto slot : retailHudResetElements) {
+        RetailHudElement* owned = element(slot);
+        if (!owned && control) owned = control(slot);
+        if (!owned)
+            throw std::logic_error("CHudManager::update 0x324399: the resetElements routing pass reaches CHudManager +" +
+                                   std::to_string(slot) + " (" + retailHudComponent(slot).className +
+                                   "), which no control binding supplies.");
+        elements.push_back(owned);
+    }
+    // Application +0x2c TouchScreenBase vt+0x38 / vt+0x3c / vt+0x54 through the bound input.
+    struct Screen final : RetailHudTouchScreen {
+        RetailHudInput& in;
+        explicit Screen(RetailHudInput& value) : in(value) {}
+        int32_t touchInitiatedIn(const std::array<float, 4>& region) override { return in.touchInitiatedIn(region); }
+        int32_t touchIn(const std::array<float, 4>& region) override { return in.touchIn(region); }
+        std::vector<int32_t> touchIds() override { return in.touchIds(); }
+    } screen(boundInput(input, "CHudManager::update 0x324399 (Application +0x2c TouchScreenBase)"));
+    retailHudRouteTouches(elements, screen, defaultReceiver, elapsedMs); // +0xcc
 }
 
 RetailHud::~RetailHud() = default;
@@ -1030,6 +1160,7 @@ const RetailHudElement* RetailHud::element(uint16_t slot) const
     if (slot == hudBackground) return &background;
     if (slot == hudRadio) return &radio;
     if (slot == hudSniperSight) return &sniperSight;
+    if (slot == hudCash) return &cash;
     if (slot / 4 < buttons.size() && buttons[slot / 4]) return &*buttons[slot / 4];
     return nullptr;
 }
@@ -1227,14 +1358,18 @@ void RetailHud::update(const Frame& frame, std::vector<RetailHudText>& texts)
     if (frame.playerPresent) health.updateHealth(frame.health, frame.maxHealth, frame.elapsedMs);
     armor.updateArmor(frame.playerPresent ? frame.contextArmor : std::nullopt, drivingActive());
     if (frame.playerPresent && frame.inVehicle) carBar.updateCar(frame.vehicleHealth, frame.vehicleMaxHealth);
+    // Ammo::update 0x325ed9 is `bx lr`. OG-141b Cash::update 0x327bbd.
+    cash.update(frame.playerPresent ? std::optional<int32_t>(frame.playerCash) : std::nullopt);
     wanted.update(*sprite, frame.wantedCopCount);
     spyGauge.update(frame.elapsedMs);   // SpyGauge::update 0x32b901 (empty)
     hitWarning.update(frame.elapsedMs); // HitWarning::update 0x3284e8
     buttons[hudButton120 / 4]->update(); // OG-141 VirtualButton::update 0x32c475
     buttons[hudButton124 / 4]->update();
     background.update(frame.elapsedMs); // Background::update 0x3274f0 (OG-277)
+    radioButton.update(*sprite);        // OG-141b AnimatedButton::update 0x327035
     message172.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
     message176.update(*sprite, frame.elapsedMs, frame.inCinematic, texts);
+    if (rewardSource) rewardSource->updateReward(frame.elapsedMs); // OG-141b Reward::update 0x32addd
 }
 
 RetailHudDrawList RetailHud::draw(const Frame& frame) const
@@ -1252,6 +1387,12 @@ RetailHudDrawList RetailHud::draw(const Frame& frame) const
         }
         else if (slot == hudWeaponSelector) weaponSelector.draw2d(*sprite, out);
         else if (slot == hudWeaponSelectorExtra) weaponSelectorExtra.draw2d(*sprite, out);
+        else if (slot == hudRadioButton) radioButton.draw2d(*sprite, out); // OG-141b AnimatedButton::draw2d 0x327059
+        else if (slot == hudCash) cash.draw2d(*sprite, frame.playerPresent, input, out); // OG-141b 0x327be9
+        else if (slot == hudReward && rewardSource) // OG-141b Reward::draw2d 0x32adb1
+            retailHudRewardDraw2d(*sprite, frame.inCinematic, rewardSource->rewardActive(),
+                                  rewardSource->rewardAnimation(), rewardSource->rewardCash(), frame.playerPresent, input,
+                                  out);
         else if (slot == hudHitWarning) hitWarning.draw2d(out);
         else if (slot == hudRadioToggle) radioToggle.draw2d(out);
         else if (slot == hudBackground) background.draw2d(frame.screenDimensions, out);

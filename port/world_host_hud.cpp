@@ -4,7 +4,10 @@
 #include "retail_audio.h"
 #include "retail_controls.h"
 #include "retail_player.h"
+#include "menu_runtime_fx.h"
+#include "retail_menu.h"
 #include "retail_player_object.h"
+#include "retail_text.h"
 #include "retail_weapon.h"
 
 #include <stdexcept>
@@ -66,6 +69,24 @@ std::uint32_t RetailWorldHudInput::soundFlags() { return audio.managerFlags(); }
 std::int32_t RetailWorldHudInput::radioStation() { return audio.radioStationIndex(); }
 void RetailWorldHudInput::lastRadioStation() { audio.lastRadioStation(); }
 void RetailWorldHudInput::nextRadioStation() { audio.nextRadioStation(); }
+
+std::string RetailWorldHudInput::formatAmount(std::int32_t amount, bool html, bool currency)
+{
+    if (!strings)
+        throw std::logic_error("StringManager::formatAmount 0x34b3c5 (Cash::drawCash 0x327a71): Application +0x44 "
+                               "StringManager is not bound to this RetailWorldHudInput (bindStrings).");
+    return strings->formatAmount(amount, html, currency);
+}
+
+std::vector<std::int32_t> RetailWorldHudInput::touchIds() { return RetailControlHudScreen(screen).touchIds(); }
+
+// ---------------------------------------------------------------- OG-141b the menu reads
+std::int32_t RetailWorldHudMenuBinding::depth() { return menu.getDepth(); }
+
+// MenuManager::isCurrentState 0x2e4239: MenuFX::GetState(name) == GetCurrentState() (menu_runtime_fx.h).
+bool RetailWorldHudMenuBinding::isCurrentState(const char *name) {
+    return retailMenuIsCurrentState(menu.renderFx().menuFXStack(), name);
+}
 
 // ---------------------------------------------------------------- the control objects
 void RetailWorldHudControlBinding::analogStickMode(std::int32_t mode)
@@ -221,6 +242,34 @@ void RetailWorldHud::setSteeringMode(std::int32_t mode)
 {
     if (const auto throttle = retail.storeSteeringMode(mode)) setThrottleMode(*throttle); // GOT 0x4b4344
     reshowDriving();
+}
+
+// ---------------------------------------------------------------- OG-141b CHudManager::update
+void RetailWorldHud::update(double elapsedMs)
+{
+    retail.updateManager(elapsedMs, [this](std::uint16_t slot) { return controls.controlElement(slot); });
+    // 0x324578: activeHud == drivingHud, then activeHud vt+8 isVisible.
+    if (!retail.drivingActive() || !retail.isVisible()) return;
+    if (!menuReads)
+        throw std::logic_error("CHudManager::update 0x324592: MenuManager::getInstance (getDepth 0x2e465d / "
+                               "isCurrentState 0x2e4239) is not bound to this RetailWorldHud (bindMenu).");
+    const std::uint32_t before = retail.drivingFlags(); // `ldr r4, [+0xc, #8]`
+    // retailDrivingHudMenuFlags is the flag edit; the original reads getDepth a second time before
+    // isCurrentState("BlockingTutorial") (0x324616), and a second 0 leaves the flags.
+    RetailDrivingMenuFlags edit{before, false};
+    const std::int32_t depth = menuReads->depth();
+    if (depth == 0) edit = retailDrivingHudMenuFlags(before, 0, false);
+    else if (menuReads->depth() != 0)
+        edit = retailDrivingHudMenuFlags(before, depth, menuReads->isCurrentState("BlockingTutorial"));
+    retail.setDrivingFlags(edit.flags);
+    if (!edit.reshow) return;
+    // activeHud vt+4 (CDrivingHud::hide 0x323301), then vt+0 (CDrivingHud::show 0x3230ad).
+    drivingHidden();
+    retail.hideDrivingHud();
+    std::optional<std::int32_t> metatype;
+    if (retail.drivingFlags() & 16u) metatype = player.vehicleMetatype();
+    retail.showDrivingHud(metatype);
+    drivingShown();
 }
 
 RetailWeaponManager &RetailWorldHud::manager() const

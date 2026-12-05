@@ -1129,7 +1129,7 @@ IFACE_CLUSTER = {
     'RetailPlayerObserver': 'K05', 'RetailPlayerShop': 'K05', 'RetailDirectPlayerHost': 'K05',
     'RetailVehiclePhysicAttributes': 'K45', 'RetailWorldVehicles': 'K45',
     'RetailSoundSlotHost': 'K12', 'CarSoundCallbacks': 'K12', 'RetailVehicleRadioHost': 'K12',
-    'RetailWeaponHud': 'K11', 'RetailHudInput': 'K11',
+    'RetailWeaponHud': 'K11', 'RetailHudInput': 'K11', 'RetailHudRewardSource': 'K11',
     'RetailWeaponHost': 'K14', 'RetailWeaponManagerHost': 'K14', 'RetailPlayerWeaponHost': 'K14',
     'RetailExplosionHost': 'K15', 'RetailRocketHost': 'K16', 'RetailRocketObjectHost': 'K16',
     'RetailNpcHost': 'K17', 'RetailAiBoundNpcHost': 'K17', 'RetailCharacterHost': 'K17', 'RetailNpcPathHost': 'K17',

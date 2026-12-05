@@ -12,20 +12,6 @@
 #include <string>
 #include <utility>
 
-// ---------------------------------------------------------------- Cash
-RetailHudCash::RetailHudCash(std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d, std::int32_t e)
-    : RetailHudElement(a, false), firstFrame(a), unknown68(b), unknown6c(c), unknown70(d), unknown74(e) {
-    // +0x3c = a + 9; +0x40 = a; +0x44..+0x60 = a + 1 .. a + 8.
-    characterFrames[0] = a + 9;
-    for (std::size_t i = 1; i < characterFrames.size(); ++i)
-        characterFrames[i] = a + static_cast<std::int32_t>(i) - 1;
-}
-
-void RetailHudCash::alignLeft(std::int32_t screenWidth) {
-    leftAligned = true;
-    x = static_cast<std::int32_t>(static_cast<std::uint32_t>(screenWidth) - static_cast<std::uint32_t>(x));
-}
-
 // ---------------------------------------------------------------- the session binding
 namespace {
 RetailPlayerObject &sessionPlayer(RetailWorldSession &session, const char *read) {

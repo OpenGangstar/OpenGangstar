@@ -27,6 +27,7 @@
 #include "startup_logo.h"
 #include "win32_touch.h"
 #include "StateMachine.h"
+#include "retail_application.h" // OG-319
 #include "filesystem.h"
 #include "retail_constants.h"
 #include "retail_events.h"
@@ -34,6 +35,10 @@
 #include "retail_script_vm.h"
 #include "retail_collada_animator.h" // OG-294
 #include "retail_vehicle.h"          // OG-294
+#include "retail_mission_car_marks.h" // OG-306
+#include "retail_scene_pool.h"       // OG-306
+#include "retail_world_resources.h"  // OG-306
+#include "world_session.h"           // OG-306: RetailColladaSceneFactory (CGameFactory), RetailDeviceTimer
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -995,6 +1000,23 @@ struct CityRender {
     // is the opening playback's stand-in (no LevelObjects here), not the session's identity store: a
     // recorded consolidation target with the session Player hosts (port/build/reviews/OG-255/notes.md).
     std::vector<std::string> scriptPlayerObjectNames;
+    // OG-306: LevelObject::loadHighlights 0x316a85 (GS3DStuff::load step 11, "./Highlights.array"): the
+    // SceneNodeManager pools of the highlight scenes (CGameFactory constructions) and LevelObject::
+    // s_highlights / s_highlightsIcons. Loaded with the city.
+    struct LevelObjectHighlights {
+        explicit LevelObjectHighlights(RetailColladaAnimatorDatabase& animators, FileSystemBase& files)
+            : gameFactory(files, animators, RetailColladaSceneFactory::Kind::gameFactory), pools(graph, timer) {}
+        RetailActorGraph graph;
+        RetailDeviceTimer timer;
+        RetailColladaSceneFactory gameFactory;
+        RetailScenePoolManager pools;
+        RetailLevelObjectHighlights tables;
+    };
+    std::unique_ptr<LevelObjectHighlights> levelObjectHighlights;
+    // OG-306: the LevelObject words WaitKilled (87) writes on the production mission car (+44 icon, +20
+    // highlight, +4 bit 0x20 and its MiniMap registration), kept for the car they were written on.
+    std::string missionCarMarksVehicle;
+    RetailMissionCarMarks missionCarMarks;
     bool scriptPlayerCinematic = false; // ScriptManager::isInCinematic as the frame loop knows it
     CityCinematicRun payphoneTeleports, missionCommands; // OG-179, OG-232
     std::optional<RetailScriptExecution> nextMissionScript;
@@ -4530,6 +4552,38 @@ CityMissionCarExplosion* cityMissionCarExplosion(CityRender& city)
     return held.get();
 }
 
+// OG-306: the LevelObject words of the production mission car (the CityPlayback car, the opening vehicle
+// actor, as cityMissionCarExplosion and bindRetailScriptWorld's vehicleExplosionFinished resolve it). Marks
+// written on an earlier car are dropped when the current car is another actor or no car is held. Any other
+// name has no production LevelObject: `callee` throws.
+static RetailMissionCarMarks& cityMissionCarMarks(CityRender& city, std::string_view name, const char* callee)
+{
+    const std::string_view current = city.playback.vehicle && city.opening.vehicleActor
+        ? std::string_view(city.opening.actors.at(*city.opening.vehicleActor).name) : std::string_view{};
+    if (city.missionCarMarksVehicle != current) {
+        city.missionCarMarksVehicle = std::string(current);
+        city.missionCarMarks = {};
+    }
+    if (name.empty() || name != current)
+        throw RetailScriptError(std::string("unbound host: ") + callee + " (" + std::string(name) +
+                                " is not the production mission car)");
+    return city.missionCarMarks;
+}
+
+// OG-306: WaitKilled (87, Script::executeCommand 0x33a526) on the production mission car. shown: the
+// not-done path 0x33bfb8, LevelObject::showHighlight(target, 0) 0x316d09 then ScriptManager::
+// displayOnMinimap(target, true, true) 0x33e975; hidden: the done path 0x33a568, showHighlight(target, -1)
+// then displayOnMinimap(target, false, true). s_highlights / s_highlightsIcons are the city's
+// loadHighlights tables; the spawned car has its scene node (+16); the MiniMap is CHudManager +0x88.
+static void markCityMissionCarKillTarget(CityRender& city, std::string_view name, bool shown)
+{
+    auto& marks = cityMissionCarMarks(city, name, "LevelObject::showHighlight 0x00316d09");
+    static const RetailLevelObjectHighlights unloaded;
+    retailMissionCarShowHighlight(marks, city.levelObjectHighlights ? city.levelObjectHighlights->tables : unloaded,
+                                  shown ? 0 : -1, true);
+    retailMissionCarDisplayOnMinimap(marks, city.retailMinimap.has_value(), shown);
+}
+
 // OG-294: one frame of the mission car's explosion stage, after CityPlayback::updateMission. The dead
 // car's Vehicle::Update timer (CityVehiclePose::updateExplosion, deathTimer > 4999) is the
 // Vehicle::explode 0x3130a1 call: CityVehiclePose::exploded is +421; the stage stores +900 and starts the
@@ -6054,9 +6108,6 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
             } else if (city.payphoneLockMarker) {
                 target = Target::fightActor;
                 targetPosition = &city.payphoneLockMarker->position;
-            } else if (vehicle && vehicle->health > 0 && city.script36PickupScript) {
-                target = Target::nextVehicle;
-                targetPosition = &vehicle->position;
             } else if (vehicle && (city.postBasketballVehicleScript ||
                                   ((city.vanAcquisitionScript || city.vanReentryScript || city.vanPoliceEscapeScript ||
                                     city.missionCarDriveScript) &&
@@ -6120,6 +6171,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     trackedPositions.push_back(record->position);
                 }
             }
+            // OG-306: the production mission car while MiniMap::registerForMapTracking 0x329679 lists it
+            // (WaitKilled's ScriptManager::displayOnMinimap with its +44 icon set; cityMissionCarMarks).
+            if (vehicle && city.missionCarMarks.tracked && city.opening.vehicleActor &&
+                city.missionCarMarksVehicle == city.opening.actors.at(*city.opening.vehicleActor).name)
+                trackedPositions.push_back(vehicle->position);
             // OG-124: the original MiniMap::update and draw2d. The followed object is the player or
             // the occupied vehicle at its speed; the camera is this frame's CameraManager pose. Its
             // front is not bound (TargetMarker's arrow keeps its unrotated overlay), so it is zero.
@@ -6933,7 +6989,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         if (retailFrameRate <= 0) throw std::runtime_error("Invalid retail game loop frame rate.");
         logoDuration = 100.0 * 1000 / retailFrameRate;
     }
-    StateMachine machine;
+    // OG-319: the game start path (assets and the Win32 touch screen) is Application::InitWin32 0x2d5821:
+    // RetailApplication owns the application StateMachine (Application +0x40), the StringManager (+0x44)
+    // and the GS* menu callees, and leaves GS3DStuff's orientation at InitWin32's SetOrientation(GetOrientation()).
+    // The --texture preview is not the game application and keeps a local StateMachine.
+    std::optional<RetailApplication> application;
+    if (assets && touch)
+        application.emplace(RetailApplicationOwners{*assets, *touch, language,
+                                                    {static_cast<std::int32_t>(image.width),
+                                                     static_cast<std::int32_t>(image.height)}});
+    StateMachine previewMachine;
+    StateMachine& machine = application ? application->stateMachine() : previewMachine;
     StartupFrame* logoFrame = nullptr;
     std::optional<MovieFrame> nextFrame;
     std::optional<MovieFrame> currentFrame;
@@ -8501,7 +8567,19 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     mission.actorKilled = [&](std::string_view target) {
                         return target == "aPickup_00" && playback.vehicle && playback.vehicle->health <= 0;
                     };
-                    mission.clearKilledTarget = [](std::string_view) {};
+                    // OG-306: WaitKilled (87) 0x33a526 on aPickup_00: the adapter's showHighlight(0) /
+                    // displayOnMinimap(true) is markLockTarget(true), showHighlight(-1) / displayOnMinimap(false)
+                    // clearKilledTarget. The program (57, 87, 99, 57; loadCityAssets checks it) has no other
+                    // showHighlight caller: a hide through markLockTarget (WaitForLock 108) stays unbound.
+                    mission.markLockTarget = [&](std::string_view target, bool marked) {
+                        if (!marked)
+                            throw RetailScriptError("unbound host: LevelObject::showHighlight 0x00316d09 (markLockTarget "
+                                                    "hide of " + std::string(target) + " at the Script 36 pickup)");
+                        markCityMissionCarKillTarget(*cityRender, target, true);
+                    };
+                    mission.clearKilledTarget = [&](std::string_view target) {
+                        markCityMissionCarKillTarget(*cityRender, target, false);
+                    };
                     auto& script = *cityRender->script36PickupScript;
                     RetailTravelHooks scriptWorld;
                     bindRetailScriptWorld(*cityRender, scriptWorld);
@@ -9304,6 +9382,12 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     auto geometry = prepareCityView(city, opening);
                     auto render = std::make_unique<CityRender>(vk);
                     render->animatorDatabase.emplace(*assets); // OG-294: Vehicle::loadExplosion's CColladaDatabase
+                    // OG-306: GS3DStuff::load step 11's LevelObject::loadHighlights 0x316a85 ("./Highlights.array"):
+                    // findOrCreatePool(name, 6, CGameFactory) per highlight scene, then s_highlightsIcons.
+                    render->levelObjectHighlights =
+                        std::make_unique<CityRender::LevelObjectHighlights>(*render->animatorDatabase, *assets);
+                    retailLoadHighlights(*assets, "./Highlights.array", render->levelObjectHighlights->pools,
+                                         render->levelObjectHighlights->gameFactory, render->levelObjectHighlights->tables);
                     render->factions.init(); // the world load's PlayerTest ctor: Factions::init (0x3039e6)
                     render->opening = opening;
                     try {
@@ -9648,6 +9732,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
             if (frame != last) return false;
             std::cout << "Completed widgetSplash hide timeline and displayed the main-menu background.\n" << std::flush;
             menu = std::make_unique<MenuRuntime>(*assets, splash->exports, language);
+            application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
             touch->startMenuPointer();
             drawFull(menu->draw(splash->background));
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;
@@ -9688,6 +9773,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         if (logo) {
             update(logoDuration);
             menu = std::make_unique<MenuRuntime>(*assets, splash->exports, language);
+            application->bindMenu(&menu->menuManager(), &menu->menuHost()); // OG-319: MenuManager::getInstance
             menu->advance(1000.0 / 30);
             drawFull(menu->draw(splash->background));
             std::cout << "Presented the GameSWF menu through Vulkan.\n" << std::flush;
@@ -11510,6 +11596,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(1000);
                         if (!render.script36PickupScript || playback.vehicle->health <= 0)
                             throw std::runtime_error("Script 36 skipped the pickup destruction wait.");
+                        // OG-306: WaitKilled's showHighlight(aPickup_00, 0) / displayOnMinimap(true, true): +44 is
+                        // s_highlightsIcons[0] of ./Highlights.array, +20 held, +4 bit 0x20 and the MiniMap entry.
+                        const auto& highlightTables = render.levelObjectHighlights->tables;
+                        const auto pickupMarked = [&] {
+                            const auto& marks = render.missionCarMarks;
+                            return render.missionCarMarksVehicle == "aPickup_00" && marks.highlight &&
+                                (marks.flags & 0x20u) && marks.tracked && !highlightTables.icons.empty() &&
+                                marks.icon == highlightTables.icons[0];
+                        };
+                        if (!highlightTables.loaded || !pickupMarked())
+                            throw std::runtime_error("Script 36's WaitKilled did not mark the pickup.");
                         const auto remainingJuanHealth = juan.health;
                         playback.vehicle->health = 0;
                         // OG-294: WaitKilled (87) 0x33a526 on a vehicle also needs Vehicle +901. The dead
@@ -11542,6 +11639,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(1);
                         if (render.script36PickupScript || render.pendingHummerCinematic != &route.script36Reinforcements)
                             throw std::runtime_error("Script 36 did not queue the reinforcements.");
+                        // OG-306: WaitKilled's release, showHighlight(-1) / displayOnMinimap(false, true); +44 stays.
+                        if (render.missionCarMarks.highlight || (render.missionCarMarks.flags & 0x20u) ||
+                            render.missionCarMarks.tracked || render.missionCarMarks.icon != highlightTables.icons[0])
+                            throw std::runtime_error("Script 36's WaitKilled release did not unmark the pickup.");
                         update(0);
                         const auto& scene = route.script36Reinforcements;
                         if (!render.postFightCinematic || render.activeMissionCinematic != &scene ||

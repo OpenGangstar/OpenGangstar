@@ -71,6 +71,9 @@ bool retailVehicleNearestDoorIsLeft(const RetailActorHeadingPoint &left, const R
 //   vt+0xbc getVehicle (Character::getVehicle 0x2f1459 / PlayerTest::getVehicle 0x301231): Character +188 as
 //       the Vehicle LevelObject behind the seat (RetailSpawnSeatVehicles::vehicle); a NULL seat answers NULL
 //   Character +236 movementFlags
+// OG-280b: retailSeatVehicleObject is the one NULL-seat mapping (a Character +188 / PlayerTest +372 seat as its
+// Vehicle LevelObject); RetailWorldAi::vehicleObject (K21) and retailCharacterVehicleObject (K19) both use it.
+RetailLevelObject *retailSeatVehicleObject(RetailCharacterVehicle *seat, RetailSpawnSeatVehicles &);
 RetailLevelObject *retailCharacterVehicleObject(RetailCharacter &, RetailSpawnSeatVehicles &);
 std::uint32_t retailCharacterMovementFlags(RetailCharacter &);
 

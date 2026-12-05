@@ -42,10 +42,14 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 class RetailAnalogStick;
 class RetailAudio;
+class RetailMenuManager;
+class RetailStringManager;
 class RetailDrivingControlHandler;
 class RetailEventManager;
 class TouchScreenBase;
@@ -103,10 +107,14 @@ class RetailWorldHudControlBinding final : public RetailWorldHudControls {
 //   soundFlags / radioStation / lastRadioStation / nextRadioStation
 //                                   SoundManager (RetailAudio) +0x38 / +0x34, lastRadioStation 0x353a35 /
 //                                   nextRadioStation 0x353a55
+//   formatAmount (OG-141b)          Application +0x44 StringManager::formatAmount 0x34b3c5 (retail_text.h
+//                                   RetailStringManager, bindStrings; unbound throws: the world session owns none)
+//   touchIds (OG-141b)              TouchScreenBase vt+0x54 getTouchIDList (RetailControlHudScreen)
 class RetailWorldHudInput final : public RetailHudInput {
   public:
     RetailWorldHudInput(TouchScreenBase &screen, std::function<RetailEventManager &()> events, RetailAudio &audio)
         : screen(screen), events(std::move(events)), audio(audio) {}
+    void bindStrings(const RetailStringManager *value) { strings = value; }
     std::int32_t touchInitiatedIn(const std::array<float, 4> &region) override;
     std::int32_t touchIn(const std::array<float, 4> &region) override;
     std::int32_t swipeDirection(std::int32_t id) override;
@@ -116,11 +124,35 @@ class RetailWorldHudInput final : public RetailHudInput {
     std::int32_t radioStation() override;
     void lastRadioStation() override;
     void nextRadioStation() override;
+    std::string formatAmount(std::int32_t amount, bool html, bool currency) override;
+    std::vector<std::int32_t> touchIds() override;
 
   private:
     TouchScreenBase &screen;
     std::function<RetailEventManager &()> events;
     RetailAudio &audio;
+    const RetailStringManager *strings = nullptr;
+};
+
+// OG-141b: the MenuManager reads of CHudManager::update 0x324399's driving-HUD menu rule.
+class RetailWorldHudMenu {
+  public:
+    virtual ~RetailWorldHudMenu() = default;
+    virtual std::int32_t depth() = 0;                    // MenuManager::getDepth 0x2e465d
+    virtual bool isCurrentState(const char *name) = 0;   // MenuManager::isCurrentState 0x2e4239
+};
+
+// The production binding over the application RetailMenuManager. isCurrentState 0x2e4239 compares
+// MenuFX::GetState(name) with MenuFX::GetCurrentState() (pointers): retailMenuIsCurrentState over the host's
+// MenuManager +0xbc MenuFX stack (RetailMenuHost::menuFXStack).
+class RetailWorldHudMenuBinding final : public RetailWorldHudMenu {
+  public:
+    explicit RetailWorldHudMenuBinding(RetailMenuManager &menu) : menu(menu) {}
+    std::int32_t depth() override;
+    bool isCurrentState(const char *name) override;
+
+  private:
+    RetailMenuManager &menu;
 };
 
 // The read CDrivingHud::show 0x3230ad makes for flag bit 4 (the radio button +128):
@@ -166,6 +198,20 @@ class RetailWorldHud final : public RetailWeaponHud {
     // native RetailWorldSession builds it at step 9 (world_session.h), so the application binds it
     // then. switchWeapon before that throws (no WeaponManager exists to read).
     void bindWeaponManager(RetailWeaponManager *manager) { weapons = manager; }
+    // OG-141b: MenuManager::getInstance for CHudManager::update's driving-HUD menu rule (nullptr unbinds; the rule
+    // then throws when it runs).
+    void bindMenu(RetailWorldHudMenu *value) { menuReads = value; }
+
+    // OG-141b CHudManager::update(double) 0x324399 (the CHudManager IUpdatable): RetailHud::updateManager (radio
+    // +0x54 bit 0, then, unlocked, the resetElements routing pass with the control objects of
+    // RetailWorldHudControls::controlElement), then, while the active IHud is the driving one and visible, the menu
+    // rule: getDepth() == 0 sets bits 0x1000000 | 0x10; otherwise a second getDepth() != 0 and
+    // !isCurrentState("BlockingTutorial") clear them. A change of bit 24 runs the driving IHud's hide (vt+4) and
+    // show (vt+0) with their bit-23 accelerometer and bit-4 Player reads.
+    void update(double elapsedMs);
+    void lock() { retail.lock(); }                    // CHudManager::lock 0x3235e5
+    void unlock() { retail.unlock(); }                // CHudManager::unlock 0x3235ed
+    bool isLocked() const { return retail.isLocked(); } // CHudManager::isLocked 0x3235f5
 
     // ---- CHudManager
     void show();                       // 0x3235b0: bIsInCutscene = false; activeHud->show()
@@ -244,4 +290,5 @@ class RetailWorldHud final : public RetailWeaponHud {
     RetailWorldHudPlayer &player;
     RetailWorldHudControls &controls;
     RetailWeaponManager *weapons = nullptr;
+    RetailWorldHudMenu *menuReads = nullptr;
 };

@@ -227,6 +227,19 @@ Remaining for the renderer feed (OG-286 / OG-288): vulkan.cpp constructs one
 `RetailWorldSessionOwners::loadingScreen`, and presents `rasterize`'s image (or the draw list) on the
 frames `StateMachine::draw` runs GSLoading.
 
+### OG-319: the application owner
+
+Step 1 is done: `RetailApplication` (retail_application.h) is the production Application of
+`Application::InitWin32` 0x2d5821 / `Application::Init` 0x2d5591. vulkan.cpp's game start path builds one and
+runs its startup frames on `RetailApplication::stateMachine()` (Application +0x40); the `--texture` preview keeps
+a local machine. It also owns the Init StringManager (+0x44: loadPack / switchPack(+0x54),
+loadStyles("./TextStyles.gmap")), the video driver's K02 state with GS3DStuff's orientation (InitWin32's
+SetOrientation(GetOrientation()) runs after the StringManager), and `RetailApplicationGSMenus`, the production
+`RetailGSMenusHost`, bound into its own `RetailApplicationStates`. MenuRuntime is bound with `bindMenu` where
+vulkan.cpp constructs it. The world session is still not constructed: the owners it lacks are listed in
+`port/build/reviews/OG-319/notes.md`; when one exists, bind `session.applicationStates()` to
+`application.gsMenus()` (the session builds a second RetailApplicationStates over the same machine).
+
 ## Tests
 
 `retail_state_machine` compares, against `retail_state_machine_original.inc` (234 rows, unicorn

@@ -506,20 +506,8 @@ struct StrictHudControls final : RetailWorldHudControls {
     }
 };
 // OG-219 / OG-239: the K32 wanted host is the session's production RetailWorldWantedHost over its
-// K11 RetailWorldHud and K13 RetailWorldAchievements; its tutorial owners (K38 / K42) are strict.
-struct StrictWantedTutorial final : RetailWorldWantedTutorial {
-    void setTutorialIds(std::int32_t, std::int32_t) override {
-        retailWorldSessionReach("K38", "RetailWorldWantedTutorial::setTutorialIds");
-    }
-    void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
-};
-// OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict
-// (its K12 sound is the session's RetailWorldSound, OG-199).
-struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
-    std::optional<RetailMissionTargetState> target(std::string_view) override {
-        retailWorldSessionReach("K33", "RetailWorldMissionTargets::target");
-    }
-};
+// K11 RetailWorldHud and K13 RetailWorldAchievements; OG-280b: its tutorial owner (K38 / K42) and the K30
+// Mission's K33 targets are the session's (RetailWorldSessionTutorial, RetailWorldSessionMissionTargets).
 
 // CHudManager's sprite (huds.bsprite, as the application loads it).
 RetailSprite hudSprite(ResourceFileSystem &files) {
@@ -565,10 +553,8 @@ struct Application {
     StrictHudControls hudControls;
     StrictPlayerCombatSource combat;
     StrictPlayerRespawn respawn;
-    // K30 (OG-217): the session's RetailWorldMissionHost is production; its K33 targets are strict (its K41
-    // save source and K31 Reward are the session's since OG-254).
-    StrictMissionTargets missionTargets;   // K33
-    StrictWantedTutorial wantedTutorial;
+    // K30 (OG-217): the session's RetailWorldMissionHost is production (its K41 save source and K31 Reward are the
+    // session's since OG-254, its K33 targets since OG-280b).
     RigMenuHost menuHost;
     RetailAudio audio;
     RetailCameraManager camera;
@@ -634,10 +620,10 @@ struct Application {
                                         materialRenderers, applicationMaterialRenderer, menu, touch, hud, inCutscene,
                                         hudControls, randomizer, random, failure, reloadSound, explosion, ai,
                                         vehicleSceneFiltering, combat, respawn, driver, orientation,
-                                        RetailWorldSessionMissionOwners{hudSprites, missionTargets,
+                                        RetailWorldSessionMissionOwners{hudSprites,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
-                                        wantedTutorial, stateMachine, loadingScreen};
+                                        stateMachine, loadingScreen};
     }
 };
 

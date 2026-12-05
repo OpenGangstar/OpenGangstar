@@ -1172,16 +1172,21 @@ RetailScriptState RetailScriptExecution::state(uint32_t id) const
 template <class F> void RetailScriptExecution::withHost(const Call& call, F&& body)
 {
     RetailMissionScriptHost host(*this, call);
+    // OG-280b: a world session binds its K33 facade around ScriptManager::update; a ScriptManager call that a
+    // script command reaches inside that update (freezeRunningScripts, unlockFrozenScripts) runs here and must
+    // leave the facade bound for the rest of the loop, so the previous binding is restored, not cleared.
+    auto* const previous = machine->boundHost();
     machine->bind(&host);
     struct Unbind {
         RetailScriptExecution& owner;
+        RetailScriptHost* previous;
         ~Unbind()
         {
-            owner.machine->bind(nullptr);
+            owner.machine->bind(previous);
             owner.executing.reset();
             owner.fusedCommand.reset();
         }
-    } guard{*this};
+    } guard{*this, previous};
     try {
         body(static_cast<RetailScriptHost&>(host));
     } catch (const RetailScriptError& error) {

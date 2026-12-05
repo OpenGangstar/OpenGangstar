@@ -1204,11 +1204,11 @@ class (the test passes strict or rig hosts):
 | `RetailControlHost` (+ `RetailControlUiPart`) | K25 / K26 / K44 | `RetailWorldControlHost` exists; K44 part not on main | OG-215 (in progress), then composition II |
 | `RetailWorldContactParts`, `RetailWorldVisibilityParts` | K05 / K17 / K20, K15 / K18 | none | new |
 | `RetailWorldAiSight` (`LevelObject::canSeeLevelObject` 0x317381) | K10 / K21 | none: `PhysicAttributes::IntersectSegmentWithHeightMap` 0x31da29 is unported | new |
-| `RetailWorldMissionTargets` | K33 | none | composition II |
+| `RetailWorldMissionTargets` | K33 | OG-280b: the session's `RetailWorldSessionMissionTargets` (GetGameObjectByName 0x315069 on s_gom; vt+0x30 / vt+0x54 / Vehicle +0x1a5 / vt+0x68 reads over the K33 / K34 parts) | done (OG-280b) |
 | `RetailSaveSource` | K41 | `RetailWorldSave` (OG-228), composed by the session since OG-254 (`saveSource()`, the K30 host's and the K05 frame's) | done (OG-254) |
 | `RetailRewardHost`, `RetailReviveHost`, `RetailMissionManagerHost`, `RetailScriptManagerHost` | K31, K29 | composed by the session since OG-254 in the OG-259 order (`RetailWorldScriptManagerSetupObjects`, `RetailWorldRewardHost` / `RetailWorldReviveHost` / `RetailWorldMissionManagerHost`, then `RetailWorldScriptManagerHost` with the K31 Revive slot); new owners `RetailWorldSessionMissionOwners::hudSprite` / `setDialogArrow` (MenuRuntime::setDialogArrow); vulkan.cpp `CityRewardHost` / `CityReviveHost` / `CityMissionHost` remain duplicates | GSFailure / GSBustedMenu: OG-266 |
-| `RetailWorldWantedTutorial` | K38 / K42 | none (`MenuManager::setTutorialIds` 0x2e3e8d, `pushState<GSBlockingTutorial>`) | composition II |
-| `RetailScriptHost` (182 rows) | K33 facade | only `RetailMissionScriptHost` (retail_mission.cpp, the vulkan.cpp hook adapter: 41 hook, 61 throwing rows); the K33..K38 parts exist as plain classes | new: K33 facade |
+| `RetailWorldWantedTutorial` | K38 / K42 | OG-280b: the session's `RetailWorldSessionTutorial`: `MenuManager::setTutorialIds` 0x2e3e8d (RetailMenuManager +0x48 / +0x4c); `pushState<GSBlockingTutorial>` 0x3391f1 throws (GSBlockingTutorial unported) | GSBlockingTutorial: new |
+| `RetailScriptHost` (182 rows) | K33 facade | OG-280b: the session composes `RetailWorldScriptHost` (OG-270 / OG-292) over its K33..K38 parts (K37 bound through `RetailScriptFlowFacadeWorld`); `RetailWorldSession::updateScripts` binds it to the Script VM for each ScriptManager::update | done (OG-280b) |
 | `RetailSideMissionHost` (66 rows) | K39 / K40 | not on main | OG-226 (verified), OG-227 (in progress) |
 | `RetailLoadingScreen`, `RetailWorldAi`, `StateMachine`, `RetailHud`, `RetailMenuManager` host | application | vulkan.cpp builds none of them for a session (it has its own startup `StateMachine`, vulkan.cpp:6473) | new: vulkan.cpp construction |
 
@@ -1226,7 +1226,7 @@ class (the test passes strict or rig hosts):
 | `Vehicle::UpdatePhysic` 0x30c035 per eligible Vehicle | native K45 / K09; K09 door / texture rows strict (table C) | OG-252 + new |
 | `GS3DStuff::checkVehicleProximity` 0x2dc715 | throws, world_session.cpp:559 | new |
 | `GS3DStuff::checkPickableProximity` 0x2deba1 | throws, world_session.cpp:563 | new |
-| `ScriptManager::update` 0x33f511 | routed (OG-254): `RetailSessionHost::updateScripts`, RetailScriptManager::update over the K29 host (K31 Revive slot, K30 Mission); over the retail world it stops at the Script VM loop's unbound `RetailScriptHost` | the K33 facade (OG-270) |
+| `ScriptManager::update` 0x33f511 | routed (OG-254): `RetailSessionHost::updateScripts`, RetailScriptManager::update over the K29 host (K31 Revive slot, K30 Mission); OG-280b: the Script VM runs on the session's K33 facade; over the retail world script 94's opcode 17 (startup cinematic start 0x33b460) stops at the K29 `ScriptManager::setState` 0x33f1ed (`RetailWorldScriptManagerHost::setManagerState`) | new: ScriptManager::setState |
 | `CameraManager::update` | native (K24, OG-202) | - |
 | `WantedLevelManager::update` 0x342fc9 | native (OG-254): `RetailSessionHost::updateWantedLevel` over the K32 host; OG-278: the session's receiver is `RetailWantedEventReceiver` (retail_session.h), which runs `RetailWantedLevelManager::onEvent` 0x343141 with `retailWantedEventFields` of the producers' `RetailAiEvent` (EvPlayer 22 +8, EvNPCVehicle 19 +8, EvNPC 16 +8 and the +12 NPC's +428); default ids read no payload | — |
 | `TrailMgr::Update` 0x3490f9 | native | - |

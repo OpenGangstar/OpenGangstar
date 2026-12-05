@@ -1264,10 +1264,14 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                                 return *worldAchievements;
                             }});
     shopMenus = std::make_unique<ShopMenus>(appStates); // OG-249: K42 over the application StateMachine
+    // OG-280b: MenuManager::setTutorialIds over the application MenuManager (K38 / K42) and the K30 Mission's K33
+    // condition targets (resolved per call).
+    tutorialPart = std::make_unique<RetailWorldSessionTutorial>(o.menu);
+    missionTargetsPart = std::make_unique<RetailWorldSessionMissionTargets>(*this);
     kindsSessionPart =
         std::make_unique<RetailWorldKindsSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     kindsHostPart = std::make_unique<RetailWorldKindsHost>(RetailWorldKindsOwners{
-        *kindsSessionPart, o.files, *animators, levelTables, *scenePools, o.camera, o.hud.minimap(), o.menu, o.wantedTutorial, npcVehiclesPart,
+        *kindsSessionPart, o.files, *animators, levelTables, *scenePools, o.camera, o.hud.minimap(), o.menu, *tutorialPart, npcVehiclesPart,
         *shopMenus});
     canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
         physicsWorld.world(), *vehicleHostPart, *cCarFactory, *cGameFactory,
@@ -1316,6 +1320,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         o.audio);
     o.hud.bindInput(hudInput.input.get());
     hudInput.hud = &o.hud;
+    // OG-141b: CHudManager::update 0x324399's driving-HUD menu rule reads the application MenuManager.
+    hudInput.menu = std::make_unique<RetailWorldHudMenuBinding>(o.menu);
+    worldHud->bindMenu(hudInput.menu.get());
     playerHudPart = std::make_unique<RetailWorldPlayerHud>(*worldHud);
     // OG-239 (K09): Application +0x38 EventManager and GS3DStuff::s_TrailMgr are the session host's,
     // GetPlayer the step-9 slot, the device clock this session's.
@@ -1389,7 +1396,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // K44 (OG-215): the ScriptManager / CHudManager / CameraManager / SoundManager / MenuManager / tutorial
     // callees over this session and the application CameraManager / MenuManager / tutorial owner.
     controlsUiOwners =
-        std::make_unique<RetailWorldSessionControlsUiOwners>(*this, o.camera, o.menu, o.wantedTutorial, npcVehiclesPart,
+        std::make_unique<RetailWorldSessionControlsUiOwners>(*this, o.camera, o.menu, *tutorialPart, npcVehiclesPart,
                                                              o.orientation);
     controlsUiPart = std::make_unique<RetailWorldControlsUi>(*controlsUiOwners);
     controlHostPart = std::make_unique<RetailWorldControlHost>(*controlsFootPart, *controlsDrivePart, *controlsUiPart);
@@ -1450,6 +1457,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                                                          *scriptManagerObjectsPart, *missionFlowStatesPart,
                                                          o.mission.hudSprite, o.mission.screenDimensions};
     rewardHostPart = std::make_unique<RetailWorldRewardHost>(missionFlowOwners); // CHudManager +0xb4 Reward
+    o.hud.bindReward(rewardHostPart.get()); // OG-141b: RetailHud's +0xb4 update / draw2d slots
     reviveHostPart = std::make_unique<RetailWorldReviveHost>(missionFlowOwners);
     missionManagerHostPart = std::make_unique<RetailWorldMissionManagerHost>(missionFlowOwners, *reviveHostPart);
     // OG-217 (K30): Mission.cpp's callees over the application's MenuManager / CameraManager / TouchScreen /
@@ -1460,7 +1468,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     missionHostObject = std::make_unique<RetailWorldMissionHost>(RetailWorldMissionOwners{
         *missionSessionPart, o.files, o.menu, o.camera, o.touchScreen, o.hudInCutscene, *worldHud,
         RetailWorldMissionDependencies{*soundPart, *saveSourcePart, rewardHostPart->reward(), *rewardHostPart,
-                                       o.mission.targets, o.mission.screenDimensions}});
+                                       *missionTargetsPart, o.mission.screenDimensions}});
     // OG-264: the Mission's condition objects reach Application::GetHudManager()'s +152 SpyGauge, the
     // application RetailHud (StayBetween / ProtectCar ctors and dtors, opcode 72, the DriveBad HUD calls).
     missionHostObject->conditions().bindSpyGauge(&o.hud);
@@ -1480,6 +1488,37 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                                        o.hudInCutscene, *worldHud, o.mission.hudSprite, *missionHostObject,
                                        *missionManagerHostPart},
         loadRetailScriptManagerSprites(o.files, o.windowWidth));
+    // OG-280b (K33, OG-270 / OG-292): the Script VM's RetailScriptHost facade over the K33..K38 parts, in the
+    // world_host_script_facade.h order: the parts (their owners resolve this session per call), the facade over
+    // its world-row owners (ScriptManager::s_playerTest, GetPlayer, s_gom, s_type, SoundManager, WantedLevelManager,
+    // the Mission, the application CameraManager and the session's tutorial owner), then K37 over the facade
+    // (RetailScriptFlowFacadeWorld) and the K29 host, bound into the facade.
+    scriptObjectsOwners = std::make_unique<RetailWorldSessionScriptObjectsOwners>(*this);
+    scriptObjectsPart = std::make_unique<RetailWorldScriptObjects>(*scriptObjectsOwners);
+    // K34: s_gom and the K09 RetailWorldVehiclePhysics (Vehicle::setSpeed 0x30bccd, PhysicAttributes::Init
+    // 0x3200f9).
+    scriptVehiclesPart = std::make_unique<RetailWorldScriptVehicles>(retailWorldSessionScriptVehicleOwners(*this));
+    // K35: the application K21 owner (AIManager::getInstance 0x2dbae9, its AI views, the K20 seats and the K17
+    // getOutOfVehicle, which RetailWorldSessionAiParts forwards to this session).
+    scriptNpcsOwners = std::make_unique<RetailWorldAiScriptNpcsOwners>(o.ai);
+    scriptNpcsPart = std::make_unique<RetailWorldScriptNpcs>(*scriptNpcsOwners);
+    scriptPlayerOwners = std::make_unique<RetailWorldSessionScriptPlayerOwners>(*this, o.camera);
+    scriptPlayerPart = std::make_unique<RetailWorldScriptPlayer>(*scriptPlayerOwners);
+    // K38: the application MenuManager, the session's tutorial owner and the K29 host's ScriptManager +0x28 /
+    // +0x38 AnimObjects.
+    scriptUiOwners = std::make_unique<RetailWorldSessionScriptUiOwners>(
+        *this, o.menu, *tutorialPart,
+        RetailScriptUiScriptManagerAnimations{
+            [this]() -> RetailAnimObject * { return &scriptManagerHostPart->introAnimationObject(); },
+            [this]() -> RetailAnimObject * { return &scriptManagerHostPart->characterAnimation(); }});
+    scriptUiPart = std::make_unique<RetailWorldScriptUi>(*scriptUiOwners);
+    scriptHostOwners = std::make_unique<RetailWorldSessionScriptHostOwners>(*this, o.camera, *tutorialPart);
+    scriptHostPart = std::make_unique<RetailWorldScriptHost>(*scriptHostOwners, *scriptObjectsPart, *scriptVehiclesPart,
+                                                             *scriptNpcsPart, *scriptPlayerPart, *scriptUiPart);
+    scriptFlowWorld = std::make_unique<RetailScriptFlowFacadeWorld>(*scriptHostPart, *this);
+    scriptFlowOwners = std::make_unique<RetailWorldSessionScriptFlowOwners>(*this, *scriptManagerHostPart);
+    scriptFlowPart = std::make_unique<RetailWorldScriptFlow>(*scriptFlowOwners, *scriptFlowWorld);
+    scriptHostPart->bindFlow(*scriptFlowPart);
     // OG-202 (K24): the camera callees over GetPlayer, the application's MenuManager / TouchScreen /
     // lrand48 stream, the Explosion statics, the K12 SoundManager view, the session host's
     // CControlManager, the K12 vehicle radio host and the K10 GetSpeed; bound into the session host's
@@ -1514,7 +1553,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // context), its K11 CHudManager WantedMeter and its K13 AchievementManager.
     wantedSessionPart = std::make_unique<RetailWorldWantedSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     wantedHostObject = std::make_unique<RetailWorldWantedHost>(
-        RetailWorldWantedOwners{*wantedSessionPart, *worldHud, *worldAchievements, o.wantedTutorial, {}});
+        RetailWorldWantedOwners{*wantedSessionPart, *worldHud, *worldAchievements, *tutorialPart, {}});
     // OG-281 (K39 / K40): SideMissionManager's statics and their host over the parts above, the K21 owner and its
     // K17 / K20 dependencies, the application MenuManager / TouchScreen, appStates and the bound ScriptManager;
     // the manager reads this session's MATERIAL_TYPE_* table.
@@ -1539,8 +1578,9 @@ RetailWorldSession::~RetailWorldSession() {
     } catch (const std::exception &e) {
         retailTeardownAbort("Application::Quit StateMachine::popState 0x2d63f9", e.what());
     }
-    // OG-141: the application RetailHud outlives the session's input binding.
+    // OG-141: the application RetailHud outlives the session's input binding (OG-141b: and its Reward host).
     o.hud.bindInput(nullptr);
+    o.hud.bindReward(nullptr);
     // GS3DStuff::unload 0x2de944 / tearDown 0x2df426: AIManager::getInstance()->clean() 0x3406a9
     // before GameObjectManager::Clear (the session ends with the world it loaded).
     o.ai.clean();
@@ -1573,7 +1613,57 @@ RetailWorldSession::~RetailWorldSession() {
 RetailWorldLoadHost &RetailWorldSession::frontier() { return *frontierHost; }
 
 // ---------------------------------------------------------------- OG-254: GS3DStuff::update rows 12 / 16
-void RetailWorldSession::updateScripts(std::int32_t elapsed) { sessionHost->updateScripts(*scriptManagerHostPart, elapsed); }
+// OG-280b: the Script VM's world calls (Script::execute 0x33cf55's opcodes) reach the ScriptManager / Mission /
+// game singletons directly in the original; natively they are the VM's bound RetailScriptHost. The session binds
+// its K33 facade for the ScriptManager::update and restores the previous binding after it (a ScriptManager call
+// reached from a script command, RetailScriptExecution::withHost, restores the facade the same way).
+void RetailWorldSession::updateScripts(std::int32_t elapsed) {
+    auto *scripts = sessionHost->scripts();
+    if (!scripts) // RetailSessionHost::updateScripts throws the before-loadScript stop
+        return sessionHost->updateScripts(*scriptManagerHostPart, elapsed);
+    auto &vm = scripts->vm();
+    struct Rebind {
+        RetailScriptVm &vm;
+        RetailScriptHost *previous;
+        ~Rebind() { vm.bind(previous); }
+    } rebind{vm, vm.boundHost()};
+    vm.bind(scriptHostPart.get());
+    sessionHost->updateScripts(*scriptManagerHostPart, elapsed);
+}
+
+// ---------------------------------------------------------------- OG-280b: tutorial owner, Mission targets
+// MenuManager::setTutorialIds 0x2e3e8d: str r1, [r0, #0x48]; str r2, [r0, #0x4c].
+void RetailWorldSessionTutorial::setTutorialIds(std::int32_t first, std::int32_t second) {
+    manager.setTutorialIds(first, second);
+}
+void RetailWorldSessionTutorial::pushBlockingTutorial() {
+    throw std::logic_error("StateMachine::pushState<GSBlockingTutorial> 0x3391f1: the GSBlockingTutorial state "
+                           "(GSBlockingTutorial::ctor 0x2e0cf5 / update 0x2e0c89 / dtor 0x2e0cd1) has no native "
+                           "owner.");
+}
+
+std::optional<RetailMissionTargetState> RetailWorldSessionMissionTargets::target(std::string_view name) {
+    auto *manager = s.loader().manager();
+    if (!manager)
+        throw std::logic_error("Mission condition target \"" + std::string(name) +
+                               "\": GameObjectManager::GetGameObjectByName 0x315069 on a NULL s_gom (before "
+                               "GameObjectManager::Setup).");
+    auto *entry = manager->lists().getGameObjectByName(name, false);
+    if (!entry)
+        return std::nullopt;
+    auto *level = dynamic_cast<RetailLevelObject *>(entry);
+    if (!level)
+        throw std::logic_error("Mission condition target \"" + std::string(name) +
+                               "\": the GameObjectManager list holds an object that is not a LevelObject.");
+    const auto object = RetailWorldScriptGame::handle(level);
+    RetailMissionTargetState state;
+    const auto position = s.scriptObjects().position(object); // vt+0x30 GetPosition
+    state.position = {position.x, position.y, position.z};
+    state.dead = s.scriptObjects().isDead(object); // vt+0x54 isDead
+    state.exploded = dynamic_cast<RetailVehicle *>(level) && s.scriptVehicles().vehicleExploding(object); // +0x1a5
+    state.photographed = s.scriptObjects().isPhotographed(object); // vt+0x68 isPhotographed
+    return state;
+}
 
 RetailVisibilityBox RetailWorldSession::visibilityBox() {
     // CameraManager::getInstance 0x332538, getCamera 0x331dd5 (+8, the application CameraManager node), vt+0x150

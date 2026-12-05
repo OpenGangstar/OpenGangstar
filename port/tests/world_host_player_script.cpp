@@ -7,6 +7,9 @@
 // application RetailCameraManager with the OG-173 RetailPlayerCameraHost, a RetailRandom48 stream and the Player's
 // PhysicAttributes height controller, and requires the original rows, the native owners' state (each compared with
 // the same call made on the owner directly) and the explicit-throw boundaries.
+// OG-318: world_host_player_script_seat.inc is the original Character::positionInVehicle 0x2f4a79 on the Player
+// (port/build/reviews/OG-318/og318_oracle.py, 240 cases); the vehicleFields / playerDrives / positionInVehicle rows
+// run over Vehicles that Vehicle::Load (RetailVehicle::load with the OG-273 unpooled scene block) loaded.
 #include "world_host_player_script.h"
 
 #include "city_assets.h"
@@ -16,9 +19,11 @@
 #include "retail_ai.h"
 #include "retail_camera.h"
 #include "retail_character.h"
+#include "retail_collada_animator.h"
 #include "retail_controls.h"
 #include "retail_events.h"
 #include "retail_height.h"
+#include "retail_mission.h"
 #include "retail_player_camera.h"
 #include "retail_player_object.h"
 #include "retail_random48.h"
@@ -50,6 +55,9 @@ struct OracleLine {
 };
 const OracleLine oracle[] = {
 #include "world_host_player_script_original.inc"
+};
+const OracleLine seatOracle[] = {
+#include "world_host_player_script_seat.inc"
 };
 
 std::size_t checks = 0;
@@ -171,6 +179,24 @@ struct Scenes final : RetailLevelObjectFactory {
     std::shared_ptr<RetailActorScene> constructScene(const std::string &path) override {
         auto source = std::make_shared<RetailActorSceneSource>();
         source->model.path = path;
+        if (path == carModel) { // OG-318: the nodes the OG-273 unpooled Load block finds
+            const auto add = [&](const std::string &name, int parent, const std::array<float, 3> &t) {
+                CityNode n{};
+                n.name = name;
+                n.parent = parent;
+                n.translation = t;
+                n.rotation = {0, 0, 0, 1};
+                n.scale = {1, 1, 1};
+                source->model.nodes.push_back(n);
+            };
+            add("car_body-node", -1, {0, 0, 0});
+            add("dummy_door_front_left-node", 0, {95.5f, 12.25f, 41.0f});
+            add("dummy_door_front_right-node", 0, {-97.25f, 11.5f, 39.5f});
+            add("shadow-node", -1, {0, 0, 0});
+            add("shadow-child", 3, {0, 0, 0});
+            source->model.visualScenes.push_back({"visual", "visual", 0, source->model.nodes.size()});
+            return std::make_shared<RetailActorScene>(std::shared_ptr<const RetailActorSceneSource>(source));
+        }
         CityNode node{};
         node.name = "body";
         node.parent = -1;
@@ -187,6 +213,28 @@ struct Scenes final : RetailLevelObjectFactory {
     std::shared_ptr<RetailActorScene> constructNode(const std::string &, const std::string &) override {
         throw std::logic_error("the K07 fixtures construct no node");
     }
+    static constexpr const char *carModel = "./og318_car.bdae";
+};
+// The door clips of setDoorAnim 0x30a52d (the Load door animators), as tests/retail_vehicle.cpp.
+std::shared_ptr<CityAnimationLibrary> doorLibrary() {
+    auto library = std::make_shared<CityAnimationLibrary>();
+    library->path = "./door.bdae";
+    library->commonCacheMetadata = 0;
+    library->animationCount = 1;
+    CityAnimationLibraryTrack track{0, "source", "door-node", CityAnimationTransform::translation, 1, 0, 1,
+                                    {{0, {0, 0, 0, 0}}, {300, {1, 0, 0, 0}}}};
+    library->tracks.push_back(track);
+    library->clips.push_back({"car_open_door", 100, {}, CityAnimationSource{0, 0, 100}});
+    library->clips.push_back({"car_close_door", 100, {}, CityAnimationSource{1, 100, 200}});
+    library->clips.push_back({"car_exit_car", 100, {}, CityAnimationSource{2, 200, 300}});
+    return library;
+}
+struct NoCarSounds final : CarSoundCallbacks {
+    bool isSoundPlaying(int, int) override { throw std::logic_error("no car sounds in the K07 fixtures"); }
+    int play(int, bool, float, float) override { throw std::logic_error("no car sounds in the K07 fixtures"); }
+    void stop(int, int) override { throw std::logic_error("no car sounds in the K07 fixtures"); }
+    void setPitch(int, int, float) override { throw std::logic_error("no car sounds in the K07 fixtures"); }
+    void setVolume(int, int, float) override { throw std::logic_error("no car sounds in the K07 fixtures"); }
 };
 b2AABB worldBounds() {
     b2AABB value;
@@ -197,8 +245,65 @@ b2AABB worldBounds() {
 struct VehicleHost final : StrictVehicleHost {
     Rig *rig = nullptr;
     RetailTrailManager trails;
+    NoCarSounds sounds;
     const RetailLevelObject *player() override;
     RetailTrailManager &trailManager() override { return trails; }
+    // OG-318: Vehicle::Load over the test scene: the OG-273 unpooled block (RetailVehicle::loadUnpooledScene) with
+    // real door animators; no explosion animator (loadExplosion keeps NULL), no textures / root record, and no
+    // finishLoadScene work (the K09 skinning / interior callees are not part of the K07 reads).
+    void loadScene(RetailVehicle &v, RetailActorScene &scene, const CityVehicleDefinition &) override {
+        v.loadUnpooledScene(scene);
+    }
+    void finishLoadScene(RetailVehicle &, RetailActorScene &) override {}
+    std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &resource) override {
+        if (resource == "./anim_car_explode.bdae")
+            return nullptr;
+        return RetailColladaAnimator::create(doorLibrary());
+    }
+    const void *texture(const std::string &) override { return nullptr; }
+    void *rootRecord(RetailActorScene &) override { return nullptr; }
+    CarSoundCallbacks &carSoundCallbacks() override { return sounds; }
+};
+// OG-318: the K29 callees of ScriptManager::playerDrives 0x33d141 (+0x34 AnimObject::SetAnim, MenuManager::setText),
+// recorded; every other K29 row is not reached.
+struct ScriptHost final : RetailScriptManagerHost {
+    std::vector<std::string> log;
+    [[noreturn]] static void no(const char *what) { throw std::logic_error(std::string("K29 row not reached: ") + what); }
+    std::int32_t vehicleNameAnimation() override { no("vehicleNameAnimation"); }
+    bool vehicleNameAnimationOver() override { no("vehicleNameAnimationOver"); }
+    void updateVehicleNameAnimation(std::int32_t) override { no("updateVehicleNameAnimation"); }
+    void setVehicleNameAnimation(std::int32_t animation) override { log.push_back(fmt("SetAnim %d", animation)); }
+    void setText(std::int32_t slot, std::int32_t text) override { log.push_back(fmt("setText %d %d", slot, text)); }
+    std::int32_t textId(std::int32_t) override { no("textId"); }
+    std::optional<std::int32_t> playerVehicleNameText() override { no("playerVehicleNameText"); }
+    std::int32_t cinematicState() override { no("cinematicState"); }
+    void setInCutscene() override { no("setInCutscene"); }
+    void updateSkipButton() override { no("updateSkipButton"); }
+    bool skipButtonTouched() override { no("skipButtonTouched"); }
+    void checkScreenPress() override { no("checkScreenPress"); }
+    void setBarsAnimation(std::int32_t) override { no("setBarsAnimation"); }
+    std::int32_t barsAnimation() override { no("barsAnimation"); }
+    bool barsAnimationOver() override { no("barsAnimationOver"); }
+    void updateBars(std::int32_t) override { no("updateBars"); }
+    void setManagerState(std::int32_t) override { no("setManagerState"); }
+    std::uint32_t playerFlags() override { no("playerFlags"); }
+    bool playerUnknown424() override { no("playerUnknown424"); }
+    std::int32_t missionState() override { no("missionState"); }
+    void enterFailure() override { no("enterFailure"); }
+    void missionUpdate(std::int32_t) override { no("missionUpdate"); }
+    bool hasNewCompletedAchievements() override { no("hasNewCompletedAchievements"); }
+    void showNextAchievement() override { no("showNextAchievement"); }
+    void hideAchievement() override { no("hideAchievement"); }
+    bool tutorialsEnabled() override { no("tutorialsEnabled"); }
+    std::int32_t menuDepth() override { no("menuDepth"); }
+    bool hudMessageDisplayed() override { no("hudMessageDisplayed"); }
+    bool playerFlag383() override { no("playerFlag383"); }
+    bool hudWeaponVisible() override { no("hudWeaponVisible"); }
+    void showWeaponTutorial() override { no("showWeaponTutorial"); }
+    std::int32_t introAnimation() override { no("introAnimation"); }
+    bool introAnimationOver() override { no("introAnimationOver"); }
+    void updateIntroAnimation(std::int32_t) override { no("updateIntroAnimation"); }
+    bool updateRevive(std::int32_t) override { no("updateRevive"); }
 };
 // The CControlManager world callees of enterCar 0x32d38d / exitCar 0x32d501, recorded.
 struct ControlHost final : StrictControlHost {
@@ -274,6 +379,10 @@ struct Rig {
     RetailCameraManager cameraManager;
     RetailPlayerCameraHost playerCamera{cameraManager, playerSlot};
     RetailRandom48 random;
+    // OG-318: the application ScriptManager and its K29 host (bound on request).
+    bool scriptManagerBound = false;
+    RetailScriptManager scriptManager;
+    ScriptHost scriptHost;
     std::unique_ptr<RetailWorldPlayerScript> part;
 
     Rig() {
@@ -297,7 +406,9 @@ struct Rig {
             [this]() -> RetailEventManager & { return events; },
             cameraManager,
             [this]() -> RetailPlayerCameraHost & { return playerCamera; },
-            random});
+            random,
+            [this]() { return scriptManagerBound ? &scriptManager : nullptr; },
+            [this]() -> RetailScriptManagerHost * { return scriptManagerBound ? &scriptHost : nullptr; }});
     }
     // GS3DStuff::load step 9's PlayerTest (never destroyed).
     RetailPlayerObject &player() {
@@ -345,6 +456,33 @@ struct Rig {
     RetailVehicle &vehicle(const std::string &name) {
         auto &slot = *new std::shared_ptr<RetailVehicle>(std::make_shared<RetailVehicle>(level, *world, vehicleHost));
         loadScene(*slot, name, {0, 0, 0});
+        objects[name] = slot;
+        return *slot;
+    }
+    // OG-318: a Vehicle that Vehicle::Load loaded (RetailVehicle::load, not enabled: no CreateBody).
+    RetailVehicle &loadedVehicle(const std::string &name, const std::array<float, 3> &position,
+                                 const std::array<float, 3> &rotation, bool low, std::int32_t vehicleIndex) {
+        auto &slot = *new std::shared_ptr<RetailVehicle>(std::make_shared<RetailVehicle>(level, *world, vehicleHost));
+        CityVehicleDefinition d{};
+        d.name = name;
+        d.model = Scenes::carModel;
+        d.objectFields = {2, 0, 0, -1};
+        d.poolSize = 1;
+        d.position = position;
+        d.rotation = rotation;
+        d.scale = {1, 1, 1};
+        d.vehicleWords.fill(0);
+        d.vehicleWords[(80 - 72) / 4] = vehicleIndex; // +0x1a8
+        d.vehicleWords[(112 - 72) / 4] = 0x14000;     // entryAnimationScale 1.25 (+308)
+        d.vehicleWords[(120 - 72) / 4] = 0x18000;     // doorAnimationScale 1.5 (+312)
+        d.vehicleWords[(176 - 72) / 4] = 99;          // no Init*Sounds
+        d.textFields[84] = low ? "car_close_door_low" : "car_close_door_hi";
+        d.textFields[108] = low ? "car_enter_car_low" : "car_enter_car_hi";
+        d.textFields[116] = low ? "car_exit_car_low" : "car_exit_car_hi";
+        d.textFields[132] = "./door_left.bdae";
+        d.textFields[172] = "./door_right.bdae";
+        slot->load(d, 3, factory);
+        slot->sceneNode()->root().updateAbsolutePosition(true);
         objects[name] = slot;
         return *slot;
     }
@@ -516,15 +654,42 @@ void scriptRows() {
     RetailRandom48 reference;
     for (int i = 0; i < 4; ++i)
         require(r.part->lrand48() == static_cast<std::uint32_t>(reference.lrand48()), "lrand48 is the application stream");
-    // ScriptManager::playerDrives 0x33d141: no session RetailScriptManager.
+    // ScriptManager::playerDrives 0x33d141 (OG-318): unbound owners throw naming the callee.
     r.vehicle("car_01");
-    require(contains(rejection([&] { r.part->playerDrives({}); }), "ScriptManager::playerDrives 0x33d141"),
-            "playerDrives(NULL) is a strict stop");
-    require(contains(rejection([&] { r.part->playerDrives(r.word("car_01")); }), "ScriptManager::playerDrives 0x33d141"),
-            "playerDrives(vehicle) is a strict stop");
+    require(contains(rejection([&] { r.part->playerDrives({}); }), "unbound host: ScriptManager::playerDrives 0x33d141"),
+            "playerDrives without the application ScriptManager throws");
+    r.scriptManagerBound = true;
+    const auto drives = [&](RetailPlayerObjectWord word, bool cinematic) {
+        r.scriptHost.log.clear();
+        r.cinematic = cinematic;
+        r.part->playerDrives(word);
+        return r.scriptHost.log;
+    };
+    using Log = std::vector<std::string>;
+    // 0x33d154..0x33d170: SetAnim(-1) on +0x34, +0x50 = 0, MenuManager::setText(0, -1, 0).
+    r.scriptManager.playerDrives(r.scriptHost, 4, false); // a running name timer
+    require(drives({}, true) == Log{"SetAnim -1", "setText 0 -1"} && r.scriptManager.vehicleNameTimer() == 0,
+            "playerDrives(NULL): reset (isInCinematic not asked)");
+    r.loadedVehicle("named", {0, 0, 0}, {0, 0, 0}, false, 7);
+    r.loadedVehicle("plain", {0, 0, 0}, {0, 0, 0}, true, -1);
+    // 0x33d176..0x33d18a: +0x1a8 != -1: SetAnim(25), +0x50 = 3000.
+    require(drives(r.word("named"), false) == Log{"SetAnim 25"} && r.scriptManager.vehicleNameTimer() == 3000,
+            "playerDrives(vehicle 7): SetAnim(0x19), timer 0xbb8");
+    // +0x1a8 == -1 (`adds r3, #1; beq`): nothing.
+    require(drives(r.word("plain"), false).empty() && r.scriptManager.vehicleNameTimer() == 3000,
+            "playerDrives(vehicle -1): no call, no store");
+    // In a cinematic: the reset path, the +0x1a8 word unread.
+    require(drives(r.word("named"), true) == Log{"SetAnim -1", "setText 0 -1"} && r.scriptManager.vehicleNameTimer() == 0,
+            "playerDrives(vehicle) in a cinematic: reset");
+    r.cinematic = false;
+    r.scriptHost.log.clear();
     require(throwsType<std::logic_error>([&] { r.part->playerDrives(RetailPlayerObjectWord(9999)); }) &&
-                !contains(rejection([&] { r.part->playerDrives(RetailPlayerObjectWord(9999)); }), "AnimObject"),
-            "an unknown object word throws first");
+                r.scriptHost.log.empty(),
+            "an unknown object word throws before any K29 call");
+    r.object("crate");
+    require(contains(rejection([&] { r.part->playerDrives(r.word("crate")); }), "is not a Vehicle") &&
+                r.scriptHost.log.empty(),
+            "playerDrives of a non-Vehicle throws before any K29 call");
 }
 
 // ------------------------------------------------------------------ Character / Vehicle / PlayerTest
@@ -552,8 +717,6 @@ void characterRows() {
             "a non-Character driver word throws");
     // The strict stops: each names its original symbol and address.
     for (const auto &[name, call] : std::vector<std::pair<std::string, std::function<void()>>>{
-             {"Vehicle::getEnterAnim 0x307e15", [&] { a.part->vehicleFields(a.word("car_01")); }},
-             {"Character::positionInVehicle 0x2f4a79", [&] { a.part->positionInVehicle(true); }},
              {"PlayerTest::justStoleCar 0x301759", [&] { a.part->justStoleCar(a.word("car_01")); }}}) {
         const auto message = rejection(call);
         require(contains(message, name) && contains(message, "OG-205 strict stop"), name + " throws naming itself: " + message);
@@ -568,6 +731,156 @@ void characterRows() {
     require(contains(rejection([&] { empty.part->positionInVehicle(false); }), "no PlayerTest"), "no PlayerTest throws");
     require(contains(rejection([&] { empty.part->initPhysicAttributes(0, 0, {1, 2, 3}); }), "no PlayerTest"),
             "no PlayerTest throws");
+}
+
+// ------------------------------------------------------------------ Character::positionInVehicle 0x2f4a79 (OG-318)
+std::vector<float> floats(const std::string &text, std::size_t count) {
+    std::vector<float> out;
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto value = static_cast<std::uint32_t>(std::stoul(text.substr(at, 8), nullptr, 16));
+        float f;
+        std::memcpy(&f, &value, 4);
+        out.push_back(f);
+        at += 9;
+    }
+    return out;
+}
+std::string hexes(const float *values, std::size_t count) {
+    std::string out;
+    for (std::size_t i = 0; i < count; ++i)
+        out += (i ? " " : "") + fmt("%08x", bits(values[i]));
+    return out;
+}
+void seatOracleRows() {
+    std::map<std::string, std::vector<std::string>> cases;
+    std::vector<std::string> order;
+    for (const auto &l : seatOracle) {
+        if (!cases.count(l.section))
+            order.emplace_back(l.section);
+        cases[l.section].emplace_back(l.line);
+    }
+    require(order.size() == 240, "240 original positionInVehicle cases");
+    std::size_t lefts = 0, lows = 0;
+    for (const auto &name : order) {
+        const auto &rows = cases[name];
+        int left = -1, low = -1;
+        require(std::sscanf(rows.at(0).c_str(), "in left=%d low=%d", &left, &low) == 2, name + ": inputs");
+        const auto take = [&](std::size_t row, const std::string &prefix, std::size_t count) {
+            require(rows.at(row).rfind(prefix, 0) == 0, name + ": " + prefix);
+            return floats(rows[row].substr(prefix.size()), count);
+        };
+        const auto m = take(1, "in matrix ", 16);
+        const auto right = take(2, "in right ", 3);
+        const auto front = take(3, "in front ", 3);
+        const auto leftDoor = take(4, "in leftDoor ", 3);
+        const auto rightDoor = take(5, "in rightDoor ", 3);
+        std::array<float, 16> matrix{};
+        std::copy(m.begin(), m.end(), matrix.begin());
+        const auto vec3 = [](const std::vector<float> &v) { return std::array<float, 3>{v[0], v[1], v[2]}; };
+        // The K07 positionInVehicle sequence with the helpers' values.
+        std::vector<std::string> port{"Vehicle sceneNode getAbsoluteTransformation"};
+        if (!left) {
+            const auto q = retailCharacterSeatRotation(matrix);
+            port.push_back("Player sceneNode setRotation " + hexes(q.data(), 4));
+        }
+        port.emplace_back("Vehicle::isLowVehicle");
+        port.emplace_back(left ? "door left getAbsolutePosition" : "door right getAbsolutePosition");
+        port.emplace_back("Vehicle GetRight");
+        port.emplace_back("Vehicle GetFront");
+        port.emplace_back("Character::isPlayer");
+        const auto p = retailCharacterSeatPosition(left != 0, low != 0, vec3(left ? leftDoor : rightDoor), vec3(right),
+                                                   vec3(front));
+        port.push_back("Player SetPosition " + hexes(p.data(), 3));
+        compare(name, std::vector<std::string>(rows.begin() + 6, rows.end()), port);
+        lefts += left != 0;
+        lows += low != 0;
+    }
+    require(lefts == 120 && lows == 120, "both sides and both heights covered");
+}
+
+void seatRows() {
+    // The Player in a loaded Vehicle: K07 positionInVehicle reads the Vehicle owners and sets the Player.
+    for (bool low : {true, false})
+        for (bool left : {true, false}) {
+            auto &r = rig();
+            auto &player = r.placedPlayer({10, 20, 30});
+            auto &v = r.loadedVehicle("car", {1250.5f, -340.25f, 17.75f}, {0.0f, 0.0f, low ? 37.0f : 212.5f}, low, 3);
+            player.carState().vehicle = r.word("car"); // Character +188
+            const auto rotationBefore = player.sceneNode()->root().rotation();
+            r.part->positionInVehicle(left);
+            const auto &pooled = v.pooledScene();
+            require(pooled.leftDoor && pooled.rightDoor, "Load found the door dummies");
+            const auto &dm = (left ? pooled.leftDoor : pooled.rightDoor)->absolute();
+            const auto expected =
+                retailCharacterSeatPosition(left, low, {dm[12], dm[13], dm[14]}, v.getRight(), v.getFront());
+            require(player.getPosition() == expected,
+                    fmt("positionInVehicle(%d) low=%d: SetPosition of the seat (%g %g %g)", left, low, expected[0],
+                        expected[1], expected[2]));
+            const auto rotation = player.sceneNode()->root().rotation();
+            if (left)
+                require(rotation == rotationBefore, "the left side sets no rotation");
+            else
+                require(rotation == retailCharacterSeatRotation(v.sceneNode()->root().absolute()),
+                        "the right side: setRotation(set(0, 0, pi / 2) * the Vehicle transform)");
+        }
+    // On foot (+188 NULL): the original NULL dereference.
+    {
+        auto &r = rig();
+        r.placedPlayer({0, 0, 0});
+        require(throwsType<RetailPlayerNullDereference>([&] { r.part->positionInVehicle(true); }),
+                "positionInVehicle without a Vehicle is a NULL dereference");
+    }
+    // A Vehicle before Load: the right side's setRotation runs, then isLowVehicle's strcmp of the unwritten +284.
+    {
+        auto &r = rig();
+        auto &player = r.placedPlayer({0, 0, 0});
+        auto &v = r.vehicle("bare");
+        player.carState().vehicle = r.word("bare");
+        const auto message = rejection([&] { r.part->positionInVehicle(false); });
+        require(!message.empty() && player.sceneNode()->root().rotation() ==
+                                        retailCharacterSeatRotation(v.sceneNode()->root().absolute()),
+                "setRotation precedes isLowVehicle: " + message);
+        require(rejection([&] { r.part->positionInVehicle(false); }) == rejection([&] { (void)v.isLowVehicle(); }),
+                "the pre-Load stop is RetailVehicle::isLowVehicle's");
+        // A word that holds a non-Vehicle.
+        r.object("crate");
+        player.carState().vehicle = r.word("crate");
+        require(contains(rejection([&] { r.part->positionInVehicle(true); }), "is not a Vehicle"), "+188 is a Vehicle*");
+    }
+}
+
+// ------------------------------------------------------------------ Vehicle field reads (OG-318)
+void vehicleFieldRows() {
+    auto &r = rig();
+    auto &player = r.placedPlayer({0, 0, 0});
+    auto &low = r.loadedVehicle("low", {0, 0, 0}, {0, 0, 0}, true, 5);
+    auto fields = r.part->vehicleFields(r.word("low"));
+    require(fields.enterAnim == "car_enter_car_low" && fields.exitAnim == "car_exit_car_low" &&
+                fields.closeDoorAnim == "car_close_door_low" && retailVehicleIsLow(fields) == low.isLowVehicle(),
+            "getEnterAnim / getExitAnim / getCloseDoorAnim are the Load words");
+    require(fields.leftDoorClosed && fields.rightDoorClosed && !fields.driver && fields.entryAnimationScale == 1.25f &&
+                fields.doorAnimationScale == 1.5f && !fields.immobilized,
+            "Vehicle(int) door words, NULL driver, Load scales, +1006 clear");
+    // closeDoor 0x30a58d: the transition byte only, the closed words unchanged.
+    low.closeDoor(true);
+    fields = r.part->vehicleFields(r.word("low"));
+    require(fields.leftDoorClosed == low.isDoorClosed(true) && fields.rightDoorClosed == low.isDoorClosed(false),
+            "isDoorClosed(left) +1002 / (right) +1003");
+    // +0x2b8: Vehicle::setDriver's identity, issued as the Player's word.
+    low.setDriver(&player, nullptr);
+    require(r.part->vehicleFields(r.word("low")).driver == r.word("player"), "the driver word is the Player's identity");
+    auto &hi = r.loadedVehicle("hi", {0, 0, 0}, {0, 0, 0}, false, 6);
+    require(r.part->vehicleFields(r.word("hi")).enterAnim == "car_enter_car_hi" && !hi.isLowVehicle(), "a hi Vehicle");
+    // Before Load the text words are unwritten.
+    r.vehicle("bare");
+    const auto message = rejection([&] { r.part->vehicleFields(r.word("bare")); });
+    require(contains(message, "Vehicle::getEnterAnim 0x307e15") && contains(message, "unwritten"),
+            "vehicleFields before Load: " + message);
+    r.object("crate");
+    require(contains(rejection([&] { r.part->vehicleFields(r.word("crate")); }), "is not a Vehicle"),
+            "vehicleFields of a non-Vehicle");
+    require(throwsType<RetailPlayerNullDereference>([&] { r.part->vehicleFields({}); }), "vehicleFields(NULL)");
 }
 
 // ------------------------------------------------------------------ PhysicAttributes::Init 0x3200f9
@@ -607,6 +920,9 @@ int main() {
         scriptRows();
         characterRows();
         physicsRows();
+        seatOracleRows();
+        seatRows();
+        vehicleFieldRows();
     } catch (const std::exception &e) {
         std::cerr << "world_host_player_script_test: " << e.what() << '\n';
         return 1;

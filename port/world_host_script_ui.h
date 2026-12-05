@@ -93,8 +93,8 @@ class RetailScriptUiOwners {
 
 // The production owners: the session's K11 RetailWorldHud, K12 RetailWorldSound and WeaponManager; the
 // application's K42 MenuManager (MenuRuntime::menuManager, which runs over MenuRuntime::menuHost as its +0xbc
-// RenderFX) and the session's tutorial owner (RetailWorldSessionOwners::wantedTutorial), which the session does
-// not expose; the K29 ScriptManager host's +0x28 / +0x38 AnimObjects (OG-216), resolved per call.
+// RenderFX) and the session's tutorial owner (OG-280b: RetailWorldSession::tutorial()); the K29 ScriptManager
+// host's +0x28 / +0x38 AnimObjects (OG-216), resolved per call.
 struct RetailScriptUiScriptManagerAnimations {
     std::function<RetailAnimObject *()> intro;     // ScriptManager +0x28
     std::function<RetailAnimObject *()> character; // ScriptManager +0x38

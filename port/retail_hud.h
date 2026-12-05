@@ -113,6 +113,12 @@ public:
     virtual int32_t radioStation() = 0;  // SoundManager +0x34
     virtual void lastRadioStation() = 0; // SoundManager::lastRadioStation 0x353a35
     virtual void nextRadioStation() = 0; // SoundManager::nextRadioStation 0x353a55
+    // OG-141b: Application +0x44 StringManager::formatAmount(int, bool html, bool currency) 0x34b3c5, the string
+    // Cash::drawCash 0x327a71 paints (it calls formatAmount(amount, false, true)).
+    virtual std::string formatAmount(int32_t amount, bool html, bool currency) = 0;
+    // OG-141b: Application +0x2c TouchScreenBase vt+0x54, the active touch ids in list order (CHudManager::update
+    // 0x32451e, after the resetElements routing pass).
+    virtual std::vector<int32_t> touchIds() = 0;
 };
 // EvVirtualButton::Action (+8).
 inline constexpr int32_t retailHudButtonPressed = 0, retailHudButtonHeld = 1, retailHudButtonReleased = 2,
@@ -137,6 +143,51 @@ public:
 
     int32_t buttonType;              // +0x38 EvVButton::ButtonType
     RetailHudInput* input = nullptr; // RetailHud::bindInput
+};
+
+// OG-141b Cash (ui/Cash.cpp, 0x88 bytes; no decompilation, ported from the ARM). HudElement (0x38) and the stores
+// of Cash::Cash(ASprite*, a, b, c, d, e) 0x327db1: HudElement(sprite, a, hand false); +0x40 = a, +0x44..+0x60 =
+// a + 1 .. a + 8, +0x3c = a + 9 (the digit frames '0'..'9' at +0x3c + 4 * digit), +0x64 = a, +0x68 = b ('$'),
+// +0x6c = c (','), +0x70 = d ('.'), +0x74 = e (the symbol frame; -1 none), +0x7c = 6, +0x80 = 97, +0x84 = 1.
+// CHudManager +0xa0 is Cash(sprite, 87, 86, 97, 172, -1); the Reward +0x4c and Revive +0x18 build their own.
+// (Moved here from world_host_mission_flow.h, where OG-221 declared the object without update / draw2d.)
+class RetailHudCash : public RetailHudElement {
+public:
+    RetailHudCash(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e);
+    void setCash(int32_t value) { amount = value; }             // SetCash 0x3279f1: +0x38
+    int32_t getCash() const { return amount; }                  // GetCash 0x3279f5
+    void setPosition(int32_t px, int32_t py) { x = px; y = py; } // SetPosition 0x3279e9: +0x7c, +0x80
+    // AlignLeft 0x327a4d: +0x84 = 1; Application::GetScreenDimensions(w, h); +0x7c = w - +0x7c.
+    void alignLeft(int32_t screenWidth);
+    // AlignRight 0x327a29: +0x84 = 0; Application::GetScreenDimensions(w, h); +0x7c = w - +0x7c.
+    void alignRight(int32_t screenWidth);
+    // Cash::update(double) 0x327bbd: PlayerTest::GetPlayer() non-null (`playerCash` present) copies the Player's
+    // cash (PlayerTest +0x1a4) into +0x38; a null Player leaves it.
+    void update(std::optional<int32_t> playerCash);
+    // Cash::draw2d 0x327be9: nothing without a Player (PlayerTest::GetPlayer() null: `playerPresent`) or while
+    // hidden (flag 1). Else IVideoDriver::setTransform(ETS_WORLD, identity) (Application +0x24 vt+0x18, vt+0x3c),
+    // x = +0x7c, then
+    //   left aligned (+0x84): when +0x74 != -1, PaintFrame(+0x74, x, y, 0), x += 1 + GetFrameWidth(+0x74), the
+    //                         same paint again, x += 1 + width; then drawCash(+0x38, x, +0x80);
+    //   right aligned:        drawCash(+0x38, x, +0x80); then, when +0x74 != -1, x += 1 - width, paint, twice.
+    // The StringManager formatAmount drawCash calls goes through `input` (an unbound one throws).
+    void draw2d(const RetailSprite& sprite, bool playerPresent, RetailHudInput* input, RetailHudDrawList& out) const;
+    // Cash::drawCash(int, const int*, int&, int) 0x327a71 (its table argument is overwritten before use: the digit
+    // frames are always +0x3c): text = StringManager::formatAmount(amount, false, true); for each byte, in order:
+    // '0'..'9' the digit frame; '$' +0x68, ',' +0x6c and '.' +0x70, each adding GetFrameWidth to `symbols`; ' ' a
+    // gap (-1) adding 8 to `symbols`; any other byte nothing. Right aligned (+0x84 == 0): x -= symbols. Then each
+    // entry in order: a frame paints at (x, y) and x += GetFrameWidth(frame); a gap moves x += 8. The 33-entry
+    // stack table (0x84 bytes at sp+0x10) overflows past 33 entries: the port throws there.
+    void drawCash(const RetailSprite& sprite, RetailHudInput& input, int32_t value, int32_t& penX, int32_t penY,
+                  RetailHudDrawList& out) const;
+
+    // +0x38: not stored by the constructor (operator new memory in the original); natively 0.
+    int32_t amount = 0;
+    std::array<int32_t, 10> characterFrames{}; // +0x3c..+0x60: the frames of '0'..'9'
+    int32_t firstFrame;                        // +0x64
+    int32_t unknown68, unknown6c, unknown70, unknown74; // '$', ',', '.' and the symbol frame (-1: none)
+    int32_t x = 6, y = 97;                     // +0x7c / +0x80
+    bool leftAligned = true;                   // +0x84
 };
 
 // Gauge (Gauge.cpp) with the HealthBar, ArmorBar and CarBar updates and draws.
@@ -255,11 +306,17 @@ struct RetailAnimObject {
 // OG-189 AnimatedButton (AnimatedButton.cpp): VirtualButton(sprite, animation, type, hand = true) with
 // an AnimObject at +0x3c. CHudManager builds three: weaponSelector +184 (15, -1),
 // weaponSelectorExtra +188 (0, 6) and radioButton +128 (42, 11).
-class RetailHudAnimatedButton : public RetailHudElement {
+// OG-141b: an AnimatedButton is a VirtualButton (vtable 0x4abf98: vt+0x28 / +0x2c are VirtualButton::processTouch
+// 0x32c729 / processTouchRelease 0x32c68d), so its touch paths are RetailHudVirtualButton's.
+class RetailHudAnimatedButton : public RetailHudVirtualButton {
 public:
-    // AnimatedButton::AnimatedButton 0x3270f8: the AnimObject's SetAnim(animation), then the touch
-    // region of GetFrameFromAFrame(animation, 0)'s first part: (x, y, x + width, y + height).
+    // AnimatedButton::AnimatedButton 0x3270f8: VirtualButton(sprite, animation, type, hand true) 0x32c4d1, the
+    // AnimObject's SetAnim(animation), then the touch region of GetFrameFromAFrame(animation, 0)'s first part:
+    // (x, y, x + width, y + height).
     RetailHudAnimatedButton(const RetailSprite& sprite, int32_t animation, int32_t buttonType);
+    // OG-141b AnimatedButton::update(double) 0x327035: VirtualButton::update 0x32c475, then AnimObject::UpdateFrame
+    // 0x3495b1 (whatever the visibility).
+    void update(const RetailSprite& sprite);
     void setAnim(int32_t id) { animation.setAnim(id); } // AnimatedButton::setAnim 0x327024
     // AnimatedButton::setWeaponAnim 0x326fa0: weapon types 0..9 select animations
     // 15, 16, 23, 18, 21, 17, 22, 19, 20, 24; any other type leaves the animation unchanged.
@@ -270,8 +327,24 @@ public:
     void draw2d(const RetailSprite& sprite, RetailHudDrawList& out) const;
 
     RetailAnimObject animation; // +0x3c
-    int32_t buttonType;         // VirtualButton EvVButton::ButtonType (+0x38)
 };
+
+// OG-141b Reward (Reward.cpp): CHudManager +0xb4 Reward(sprite, 13). Its state and Reward::update 0x32addd are
+// retail_mission_lifecycle.h RetailReward over a RetailRewardHost; the production object is world_host_mission_flow.h
+// RetailWorldRewardHost (its AnimObject +0x38 and Cash +0x4c). RetailHud::bindReward binds it so the HUD's
+// regUpdatableComponents / regDrawableComponents slots run it.
+class RetailHudRewardSource {
+public:
+    virtual ~RetailHudRewardSource() = default;
+    virtual bool rewardActive() const = 0;                       // Reward +0x50
+    virtual const RetailAnimObject& rewardAnimation() const = 0; // Reward +0x38
+    virtual const RetailHudCash& rewardCash() const = 0;         // Reward +0x4c
+    virtual void updateReward(double elapsedMs) = 0;             // Reward::update(double) 0x32addd
+};
+// Reward::draw2d 0x32adb1: only when ScriptManager::isInCinematic is false and +0x50 is set: AnimObject::Draw
+// 0x34950d, then the Cash's draw2d (vt+0x3c, Cash::draw2d 0x327be9).
+void retailHudRewardDraw2d(const RetailSprite& sprite, bool inCinematic, bool active, const RetailAnimObject& animation,
+                           const RetailHudCash& cash, bool playerPresent, RetailHudInput* input, RetailHudDrawList& out);
 
 // OG-189 HitWarning (HitWarning.cpp, 88 bytes): CHudManager +168 HitWarning(sprite, 116), the four
 // directional damage flashes. Character::shoot stores 255 into timers[index] (retail_character.cpp).
@@ -528,6 +601,8 @@ public:
         // OG-277: Application::GetScreenDimensions 0x2d483c (width, height), read by Background::draw2d
         // only while a photo is being taken. Not supplied then: draw throws.
         std::optional<std::array<int32_t, 2>> screenDimensions;
+        // OG-141b: PlayerTest +0x1a4 (the Player's cash), which Cash::update 0x327bbd copies while playerPresent.
+        int32_t playerCash = 0;
     };
     void show(std::optional<int32_t> vehicleMetatype = std::nullopt); // CHudManager::show 0x3235b1
     void hide();                                                      // CHudManager::hide 0x323d69
@@ -560,6 +635,8 @@ public:
     // (CDrivingHud::hide 0x323301) and show vt+0 (CDrivingHud::show 0x3230ad, vehicleMetatype as for
     // show()).
     bool drivingHudVisible() const { return drivingHud.visible; }
+    // OG-141b: the CDrivingHud +8 stores of CHudManager::update's menu rule (0x3245a8 / 0x324642).
+    void setDrivingFlags(uint32_t flags) { drivingHud.flags = flags; }
     void hideDrivingHud() { hideHud(drivingHud); }
     void showDrivingHud(std::optional<int32_t> vehicleMetatype) { showHud(drivingHud, vehicleMetatype); }
     // ---- OG-277 CControlManager::enterCar 0x32d3ca / 0x32d42c: ToggleButton +0x68 toggled (+0x40) =
@@ -571,8 +648,34 @@ public:
     // OG-141: the TouchScreenBase / EventManager / SoundManager the touch components call (every VirtualButton,
     // ToggleButton +0x68 and Radio +0x6c). nullptr unbinds; a call reaching an unbound input throws.
     void bindInput(RetailHudInput* input);
+    // OG-141b: the CHudManager +0xb4 Reward object (RetailWorldRewardHost in production). nullptr unbinds: the
+    // Reward slot then stays an `external` draw command and RetailHud::update does not run Reward::update (the
+    // Reward state lives outside RetailHud).
+    void bindReward(RetailHudRewardSource* reward) { rewardSource = reward; }
+    // OG-141b CHudManager::lock 0x3235e5 / unlock 0x3235ed / isLocked 0x3235f5: the +0xd0 byte (GSBlockingTutorial
+    // and GSInGameMenu ctor / dtor).
+    void lock() { locked = true; }
+    void unlock() { locked = false; }
+    bool isLocked() const { return locked; }
+    // OG-141b CHudManager::update 0x324399 up to the driving-HUD menu rule (RetailWorldHud::update runs that):
+    // radio +0x54 bit 0 from the toggle (updateRadioFlags); then, unless locked, the routing pass
+    // (retailHudRouteTouches) over the 28 resetElements in push order through the bound input's TouchScreenBase
+    // reads. `control` supplies the four elements RetailHud does not own (+0x24 AnalogStick, +0x28 Wheel,
+    // +0x50 / +0x54 SlideControl); a missing one throws before any routing. The default receiver is +0xcc.
+    void updateManager(double elapsedMs, const std::function<RetailHudElement*(uint16_t)>& control);
+    // OG-141b CHudManager +0xcc, the routing pass's default receiver. The library has three stores: the ctor and
+    // CHudManager::init 0x3235a5 (NULL), and CameraManager::CameraManager 0x332512 (`str this, [hud, #0xcc]`:
+    // retail_controls.h RetailControlCameraReceiver is that receiver).
+    void setDefaultReceiver(RetailHudTouchReceiver* receiver) { defaultReceiver = receiver; }
+    RetailHudTouchReceiver* getDefaultReceiver() const { return defaultReceiver; }
+    // OG-141b CHudManager::init 0x3235a5 (GS3DStuff::unload 0x2de97c): +0xcc = NULL; activeHud (+4) = +8 (walking).
+    void init()
+    {
+        defaultReceiver = nullptr;
+        active = &walkingHud;
+    }
     // The HudElement of a CHudManager component slot this HUD owns (nullptr: AnalogStick, Wheel,
-    // SlideControl, Cash, Reward and the Messages, whose HudElement part is not here).
+    // SlideControl, Reward and the Messages, whose HudElement part is not here).
     RetailHudElement* component(uint16_t slot) { return element(slot); }
     const RetailHudElement* component(uint16_t slot) const { return element(slot); }
     // CHudManager::isNearShop 0x323a44 / nearShop 0x323a74 / notNearShop 0x323a5c, nearCar 0x323aa4 /
@@ -607,9 +710,10 @@ public:
     void useDriveWellBGInSpyGauge() override { spyGauge.useDriveWellBG(); }
     void setSpyGaugePercentage(float percentage) override { spyGauge.setPercentage(percentage); }
     const RetailHudSpyGauge& spyGaugeComponent() const override { return spyGauge; }
-    // The per-frame updatables this port covers: MiniMap, HealthBar, ArmorBar, CarBar, WantedMeter,
+    // The per-frame updatables this port covers: MiniMap, HealthBar, ArmorBar, CarBar, Cash (OG-141b), WantedMeter,
     // SpyGauge (empty), HitWarning, button120 / button124 (OG-141 VirtualButton::update 0x32c475), Background,
-    // message172 and message176, in regUpdatableComponents order.
+    // radioButton (OG-141b AnimatedButton::update 0x327035), message172, message176 and the bound Reward
+    // (OG-141b), in regUpdatableComponents order. Ammo::update 0x325ed9 (+0x9c) is `bx lr`.
     void update(const Frame& frame, std::vector<RetailHudText>& texts);
     RetailHudDrawList draw(const Frame& frame) const; // Application's HUD pass over regDrawableComponents
     RetailHudMessage& message() { return message172; }
@@ -622,11 +726,10 @@ public:
     RetailHudMessage message172, message176;
     RetailHudWantedMeter wanted; // CHudManager +164 (OG-121)
     // OG-189: weaponSelector +184 AnimatedButton(15, -1) and weaponSelectorExtra +188
-    // AnimatedButton(0, 6), drawn natively. radioButton +128 AnimatedButton(42, 11) keeps its state
-    // (toggleRadioCB) but stays an external draw: it is a regUpdatableComponents entry whose
-    // AnimatedButton::update 0x327034 (VirtualButton::update 0x32c474's touch pass, then
-    // AnimObject::UpdateFrame) is not ported.
+    // AnimatedButton(0, 6), drawn natively. OG-141b: radioButton +128 AnimatedButton(42, 11) is drawn natively
+    // too, and RetailHud::update runs its AnimatedButton::update 0x327035 (a regUpdatableComponents entry).
     RetailHudAnimatedButton weaponSelector, weaponSelectorExtra, radioButton;
+    RetailHudCash cash; // OG-141b CHudManager +0xa0 Cash(sprite, 87, 86, 97, 172, -1)
     RetailHudHitWarning hitWarning; // CHudManager +168 HitWarning(sprite, 116)
     // OG-277: CHudManager +0x68 ToggleButton(sprite, 145, 147), +0x6c Radio(sprite, 144, 26, 32, 37, 146,
     // 31) and +0x74 Background(sprite, 131). The +0x78 / +0x7c VirtualButtons are VirtualButton table entries.
@@ -669,4 +772,8 @@ private:
     HudState* active = &walkingHud;
     int32_t steering = retailHudInitialSteeringMode; // +0x18
     int32_t throttle = retailHudInitialThrottleMode; // +0x1c
+    bool locked = false;                             // +0xd0
+    RetailHudTouchReceiver* defaultReceiver = nullptr; // +0xcc
+    RetailHudInput* input = nullptr;                 // bindInput (Cash::draw2d's StringManager, the routing pass)
+    RetailHudRewardSource* rewardSource = nullptr;   // bindReward
 };

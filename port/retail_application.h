@@ -1,0 +1,171 @@
+#pragma once
+
+// OG-319: the production application owner (the original `Application`, app/Application.cpp of
+// libsanangeles.so) for the slice the native port supports today. The Win32 entry point appInit 0x2d27e2
+// runs Application::InitWin32 0x2d5821, which builds the platform objects and then runs Application::Init
+// 0x2d5591 and SetOrientation(GetOrientation()) (0x2d588c / 0x2d5890). Application::Init, in original order
+// (llvm-objdump --mcpu=arm1136jf-s; port/build/reviews/OG-319/notes.md has the full table):
+//
+//   InitWin32 0x2d582a  +0x28 FileSystemWin32           the application's ResourceFileSystem (lent)
+//             0x2d583a  +0x2c TouchScreenWin32          the application's TouchScreenBase (lent)
+//             0x2d5848  +0x30 AccelerometerWin32        not built: no native AccelerometerWin32
+//   Init      0x2d5598  +0x24 device, driver / receiver the Vulkan renderer (vulkan.cpp), not this class
+//             0x2d55f6  ASprite::s_global_transform     retail_loading_screen's identity (OG-284a)
+//             0x2d55fc  +0x38 EventManager              not built here: the world session's RetailEventManager
+//             0x2d565a  +0x48 CControlManager           not built here: the world session's (OG-151)
+//             0x2d566a  +0x40 StateMachine::getInstance stateMachine()
+//             0x2d5670  +0x50 WeaponManager             not built here: the world session's (K14)
+//             0x2d5680  +0x44 StringManager             strings(): StringManager() 0x34b745, loadPack(+0x54)
+//                                                       0x34bb9d, switchPack(+0x54) 0x34b315,
+//                                                       loadStyles("./TextStyles.gmap") 0x34bd51
+//             0x2d56a8  +0x4c CHudManager               not built here (vulkan.cpp CityRender::hud)
+//             0x2d56b4  ScriptManager::getInstance()->setup() 0x33ea89: not built here; the world session's
+//                                                       RetailSessionHost holds the ScriptManager and its
+//                                                       setup objects (bindScriptManager below)
+//             0x2d56c0  RegisterForUpdate / RegisterForDrawingInScene: the owners above
+//             0x2d56ea  srand48, +0x58 = 60, AchievementManager load / init: vulkan.cpp's own owners
+//             0x2d5708  MenuManager::getInstance()->setup(+0x54 == 5) 0x2e574d: menu_runtime's
+//                                                       MenuRuntime (constructed by vulkan.cpp after the splash
+//                                                       fade; bound here with bindMenu)
+//             0x2d571c  FileManager::Init, Preferences::LoadAndApply: main.cpp / vulkan.cpp
+//             0x2d573a  switchState<GSMoviePlayer> 0x2d456d: vulkan.cpp's startup frames on stateMachine()
+//             0x2d5750  s_materialRenderer = new CCustomMaterialRenderer_VERTEX_COLOR_ALPHA: not built here
+//   InitWin32 0x2d588c  orientation().initWin32(): SetOrientation(GetOrientation())
+//
+// The members are declared (so constructed) in that order. The GS* menu states' callees
+// (RetailGSMenusHost, retail_gs_menus.h) are gsMenus(), bound into states() with
+// RetailApplicationStates::bindMenus at construction: every callee whose original owner this application
+// holds is routed to it; the others (PlayerTest, Vehicle, CHudManager, SoundManager, CameraManager,
+// AchievementManager, the 2D driver, an unbound ScriptManager or MenuManager) throw std::logic_error naming
+// the original call, the owner and why it is not reachable here.
+
+#include "StateMachine.h"
+#include "retail_gs3d_orientation.h"
+#include "retail_gs_menus.h"
+#include "retail_text.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+
+class FileSystemBase;
+class RetailApplicationStates; // retail_state_machine.h
+class RetailMenuHost;
+class RetailMenuManager;
+class RetailWorldScriptManagerInstance;
+class TouchScreenBase;
+struct RetailVideoDriverState; // world_host_boundary.h
+
+struct RetailApplicationOwners {
+    FileSystemBase &files;        // Application +0x28 (InitWin32 0x2d5830 FileSystemWin32)
+    TouchScreenBase &touchScreen; // Application +0x2c (InitWin32 0x2d5840 TouchScreenWin32)
+    RetailLanguage language;      // Application +0x54 (the StringManager pack, StringManager::LANGUAGES order)
+    // Application::GetScreenDimensions 0x2d483d: the video driver's screen size {width, height}.
+    std::array<std::int32_t, 2> screenDimensions;
+};
+
+class RetailApplication;
+
+// The production RetailGSMenusHost: GSInGameMenu / GSWeaponShopMenu / GSCarRepairMenu / GSCarRentalMenu /
+// GSFade's callees over the application's owners.
+class RetailApplicationGSMenus final : public RetailGSMenusHost {
+  public:
+    explicit RetailApplicationGSMenus(RetailApplication &application) : app(application) {}
+    RetailApplicationGSMenus(const RetailApplicationGSMenus &) = delete;
+    RetailApplicationGSMenus &operator=(const RetailApplicationGSMenus &) = delete;
+
+    RetailGSMenuStatics &statics() override;
+    void clearTouchScreen() override;
+    void setDrawAll(bool drawAll) override;
+    void pauseScripts() override;
+    void resumeScripts() override;
+    void hideHud() override;
+    void showHud() override;
+    void lockHud() override;
+    void unlockHud() override;
+    std::int32_t menuDepth() override;
+    void hideMenuTexts() override;
+    void showMenuTexts() override;
+    void pushMenu(const char *name, bool silent) override;
+    void topMenuSetVisible(bool visible) override;
+    bool isCurrentMenuState(const char *name) override;
+    RetailMenuState *menuState(const char *name) override;
+    std::int32_t repairCost() override;
+    void setDialogMessage(RetailMenuState *dialog, std::int32_t message) override;
+    void setConfirmPaymentPrice(RetailMenuState *dialog, std::int32_t price) override;
+    bool confirmed(RetailMenuState *confirm) override;
+    void pauseAllSounds() override;
+    void resumeAllSounds() override;
+    void playSound(std::int32_t id, bool loop) override;
+    void setCameraTouchScreenInputs(bool enabled) override;
+    void stopPlayer() override;
+    RetailVehicle *playerVehicle() override;
+    std::int32_t playerAmbientSound() override;
+    void subPlayerCash(std::int32_t amount) override;
+    void stopVehicle(RetailVehicle &) override;
+    void repairVehicle(RetailVehicle &) override;
+    void updateCarSounds(RetailVehicle &) override;
+    void immobilizeVehicle(RetailVehicle &) override;
+    void mobilizeVehicle(RetailVehicle &) override;
+    void recordRepair(std::int32_t amount) override;
+    std::array<std::int32_t, 2> screenDimensions() override;
+    void bindVideoDriver() override;
+    void drawRectangle(std::uint32_t color, std::int32_t width, std::int32_t height) override;
+    void popApplicationState() override;
+
+  private:
+    RetailApplication &app;
+};
+
+class RetailApplication {
+  public:
+    // Application::InitWin32 0x2d5821 -> Application::Init 0x2d5591 -> SetOrientation(GetOrientation()), the
+    // members in that order (above). Throws when "./TextStyles.gmap" is missing or malformed (loadStyles).
+    explicit RetailApplication(const RetailApplicationOwners &owners);
+    ~RetailApplication();
+    RetailApplication(const RetailApplication &) = delete;
+    RetailApplication &operator=(const RetailApplication &) = delete;
+
+    FileSystemBase &files() { return o.files; }                 // +0x28
+    TouchScreenBase &touchScreen() { return o.touchScreen; }    // +0x2c
+    StateMachine &stateMachine() { return machine; }            // +0x40
+    RetailStringManager &strings() { return stringManager; }    // +0x44
+    std::int32_t languagePack() const { return pack; }          // +0x54
+    std::array<std::int32_t, 2> screenDimensions() const { return o.screenDimensions; } // 0x2d483d
+    // The video driver's textures, fog and orientation words (K02) and GS3DStuff's orientation statics.
+    RetailVideoDriverState &driver() { return *driverState; }
+    RetailGS3DOrientation &orientation() { return gs3dOrientation; }
+    // Application +0x68 (Application() 0x2d522a stores 0; SetDrawAll 0x2d3c95 writes it).
+    bool drawAll() const { return drawAllFlag; }
+    void setDrawAll(bool value) { drawAllFlag = value; }
+    // iAdditionMenuDepth .bss 0x4b67ac / GSInGameMenu::s_skipFadeIn .bss 0x4b6e68.
+    RetailGSMenuStatics &menuStatics() { return gsMenuStatics; }
+    // pushState<GS*Menu> on stateMachine(), bound to gsMenus().
+    RetailApplicationStates &states() { return *applicationStates; }
+    RetailApplicationGSMenus &gsMenus() { return gsMenusHost; }
+
+    // MenuManager::getInstance 0x2e4895 (its +0xbc MenuFX is host.menuFXStack()): the MenuRuntime the
+    // application builds; nullptr unbinds. Unbound, the GS* menus' MenuManager rows throw.
+    void bindMenu(RetailMenuManager *manager, RetailMenuHost *host);
+    RetailMenuManager &menuManager(const char *callee);
+    RetailMenuHost &menuHost(const char *callee);
+    // ScriptManager::getInstance 0x33d361: the world session's ScriptManager instance (RetailSessionHost and
+    // its K29 / K31 hosts); nullptr unbinds. Unbound, ScriptManager::pause / resume throw.
+    void bindScriptManager(RetailWorldScriptManagerInstance *instance) { scriptManager = instance; }
+    RetailWorldScriptManagerInstance &scriptManagerInstance(const char *callee);
+
+  private:
+    RetailApplicationOwners o;
+    std::int32_t pack;
+    std::unique_ptr<RetailVideoDriverState> driverState; // the IVideoDriver of Application +0x24 (before Init)
+    StateMachine machine;                        // +0x40
+    RetailStringManager stringManager;           // +0x44
+    RetailGS3DOrientation gs3dOrientation;       // GS3DStuff .data statics (InitWin32's SetOrientation)
+    bool drawAllFlag = false;                    // +0x68
+    RetailGSMenuStatics gsMenuStatics;
+    RetailApplicationGSMenus gsMenusHost{*this};
+    std::unique_ptr<RetailApplicationStates> applicationStates; // over machine
+    RetailMenuManager *menuManagerObject = nullptr;
+    RetailMenuHost *menuHostObject = nullptr;
+    RetailWorldScriptManagerInstance *scriptManager = nullptr;
+};

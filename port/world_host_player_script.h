@@ -38,20 +38,32 @@
 // died, or an object of the wrong class where the original holds a Vehicle* / Character*, throws
 // std::logic_error.
 //
-// Explicit throws (the callee has no native owner; see port/build/reviews/OG-205/notes.md):
-//   vehicleFields          the Vehicle words of Vehicle::getEnterAnim 0x307e15 / getExitAnim 0x307e1d /
-//                          getCloseDoorAnim 0x307e25 (+0x11c / +0x120 / +0x124, Car text fields) and
-//                          isDoorClosed 0x307e79 / isDoorOpened 0x307e59 (+1002 / +1003) are not RetailVehicle
-//                          state (the OG-197 / OG-204 door stop)
-//   playerDrives           ScriptManager::playerDrives 0x33d141: AnimObject::SetAnim 0x3493d9 on ScriptManager
-//                          +0x34 (the vehicle-name AnimObject), the +0x50 timer and MenuManager::setText
-//                          0x2e564d; the session has no RetailScriptManager instance (its ScriptManager::update
-//                          host is unported)
-//   positionInVehicle      Character::positionInVehicle 0x2f4a79 is unported (no decompiled body; the K18 / K20
-//                          NPC binding of the same callee stops there too)
-//   justStoleCar           PlayerTest::justStoleCar 0x301759 with a Vehicle: Vehicle::getHasBeenStolen 0x307fad
-//                          (+0x1f8) is not RetailVehicle state and Vehicle::resetPreviousPos 0x309d2d is private
-//                          to RetailVehicle (a NULL Vehicle returns at 0x301764, as natively)
+//   vehicleFields          (OG-318) the Vehicle words of Vehicle::getEnterAnim 0x307e15 / getExitAnim 0x307e1d /
+//                          getCloseDoorAnim 0x307e25 (+0x11c / +0x120 / +0x124: RetailVehicle::enterAnim / exitAnim /
+//                          closeDoorAnim, the Vehicle::Load 0x310078 stores), isDoorClosed 0x307e79 (+1002 left /
+//                          +1003 right), the driver +0x2b8 (RetailVehicle::driverObject, issued as the Player's object
+//                          word), entryAnimationScale +308 / doorAnimationScale +312 (Tuning) and immobilized +1006.
+//                          Field reads, no call. A text word Load has not written yet (Vehicle(int) 0x30a955 leaves
+//                          it unwritten) throws, as RetailVehicle::isLowVehicle does
+//   playerDrives           (OG-318) ScriptManager::playerDrives 0x33d141 = RetailScriptManager::playerDrives over the
+//                          K29 RetailScriptManagerHost: isInCinematic only for a non-NULL Vehicle, the +0x1a8
+//                          vehicleIndex (Tuning::vehicleIndex) only for a Vehicle outside a cinematic. The
+//                          application ScriptManager instance and its K29 host are the scriptManager /
+//                          scriptManagerHost owners; an unbound one throws (see OG-318 notes: RetailSession keeps
+//                          the instance private)
+//   positionInVehicle      (OG-318) Character::positionInVehicle 0x2f4a79 on the Player (Character::isPlayer is true):
+//                          the +188 Vehicle (carState().vehicle) sceneNode (+0x10) vt+0x38 getAbsoluteTransformation;
+//                          for the right side the Player sceneNode (+0x10) vt+0xac setRotation(retailCharacterSeat
+//                          Rotation); Vehicle::isLowVehicle 0x308ef1 (RetailVehicle); the door dummy (+0x13c left /
+//                          +0x140 right) vt+0xb8 getAbsolutePosition, GetRight vt+0x38, GetFront vt+0x3c; then the
+//                          Player vt+0x40 SetPosition(retailCharacterSeatPosition). Each NULL the original
+//                          dereferences throws RetailPlayerNullDereference
+//
+// Explicit throws (the callee has no native owner; see port/build/reviews/OG-205/notes.md, OG-318/notes.md):
+//   justStoleCar           PlayerTest::justStoleCar 0x301759 with a Vehicle: Vehicle::getHasBeenStolen 0x307fad /
+//                          setHasBeenStolen 0x307fa1 (the +0x1f8 byte) are not RetailVehicle state,
+//                          Vehicle::resetPreviousPos 0x309d2d is private to RetailVehicle and Vehicle::getUniqueId
+//                          0x307fb5 (+0x1a8 - 12335) has no accessor (a NULL Vehicle returns at 0x301764, as natively)
 
 #include "world_host_player.h"
 
@@ -69,7 +81,20 @@ class RetailLevelObject;
 class RetailPlayerCameraHost;
 class RetailPlayerObject;
 class RetailRandom48;
+class RetailScriptManager;
+class RetailScriptManagerHost;
 class RetailVehicle;
+
+// Character::positionInVehicle 0x2f4a79's arithmetic (OG-318; checked against the original under unicorn,
+// tests/world_host_player_script_seat.inc). The NPC binding of the same callee (K19
+// RetailWorldNpcCombatBindings::positionInVehicle) is a consolidation target for these.
+// 0x2f4c70..0x2f4cb4 (left == false only): quaternion = the Vehicle absolute transformation (CMatrix4 copy,
+// quaternion::operator=), then quaternion::set(0, 0, 1.5707964f) * it.
+std::array<float, 4> retailCharacterSeatRotation(const std::array<float, 16> &vehicleAbsolute);
+// 0x2f4ab2..0x2f4b7c / 0x2f4bd4..0x2f4c6e: side = isLowVehicle ? 111 : 118, ahead = isLowVehicle ? 11 : 21;
+// the right side negates GetRight (`adds rN, rN, #0x80000000`); position = (side * right + door) + ahead * front.
+std::array<float, 3> retailCharacterSeatPosition(bool left, bool lowVehicle, const std::array<float, 3> &door,
+                                                 const std::array<float, 3> &right, const std::array<float, 3> &front);
 
 // What the part borrows. Each function resolves the current owner at the call, as the original resolves
 // its singleton; all outlive the part.
@@ -82,6 +107,11 @@ struct RetailWorldPlayerScriptOwners {
     RetailCameraManager &camera;                                        // CameraManager::getInstance 0x332539
     std::function<RetailPlayerCameraHost &()> cameraHost;               // its RetailCameraHost (OG-173 / K24)
     RetailRandom48 &random;                                             // libc lrand48
+    // OG-318: ScriptManager::getInstance 0x33d361 (the application ScriptManager; NULL: unbound) and the K29 host
+    // of its playerDrives callees (+0x34 AnimObject::SetAnim, MenuManager::setText). Optional: playerDrives
+    // throws when either is unbound.
+    std::function<RetailScriptManager *()> scriptManager = {};
+    std::function<RetailScriptManagerHost *()> scriptManagerHost = {};
 };
 
 class RetailWorldPlayerScript final : public RetailPlayerScriptPart {

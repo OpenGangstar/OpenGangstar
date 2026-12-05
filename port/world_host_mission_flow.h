@@ -12,7 +12,7 @@
 //                          unread) / IsAnimOver 0x349445 over huds.bsprite (RetailAnimObject)
 //   setCash / showCash / hideCash
 //                          Reward +0x4c Cash: SetCash 0x3279f1 / HudElement::show 0x325e0d (vt+0x10) /
-//                          HudElement::hide 0x325dfd (vt+0xc) (RetailHudCash below)
+//                          HudElement::hide 0x325dfd (vt+0xc) (retail_hud.h RetailHudCash)
 // RetailWorldReviveHost (Revive::Revive(bool) 0x338e79's AnimObjects +4 / +8 and Cash +0x18):
 //   wantedLevel            WantedLevelManager::getInstance 0x2dba05 +8 (the session's manager)
 //   playerCash / setPlayerCash / subCash / richAsCroesus / lockSwitchWeapon / unlockSwitchWeapon
@@ -101,27 +101,7 @@ class RetailWorldSession;
 struct RetailPlayerWeaponState;
 
 // ---------------------------------------------------------------- Cash (Cash.cpp)
-// Cash (0x88 bytes): HudElement (0x38) and the stores of Cash::Cash(ASprite*, a, b, c, d, e) 0x327db1:
-// HudElement(sprite, a, hand false); +0x40 = a, +0x44..+0x60 = a + 1 .. a + 8, +0x3c = a + 9, +0x64 = a,
-// +0x68 = b, +0x6c = c, +0x70 = d, +0x74 = e, +0x7c = 6, +0x80 = 97, +0x84 = 1. Cash::update 0x327bbd and
-// draw2d 0x327be9 are not ported (the renderer reads these fields).
-class RetailHudCash : public RetailHudElement {
-  public:
-    RetailHudCash(std::int32_t a, std::int32_t b, std::int32_t c, std::int32_t d, std::int32_t e);
-    void setCash(std::int32_t value) { amount = value; }                 // SetCash 0x3279f1: +0x38
-    std::int32_t getCash() const { return amount; }                      // GetCash 0x3279f5
-    void setPosition(std::int32_t px, std::int32_t py) { x = px; y = py; } // SetPosition 0x3279e9
-    // AlignLeft 0x327a4d: +0x84 = 1; Application::GetScreenDimensions(w, h); +0x7c = w - +0x7c.
-    void alignLeft(std::int32_t screenWidth);
-
-    // +0x38: not stored by the constructor (operator new memory in the original); natively 0.
-    std::int32_t amount = 0;
-    std::array<std::int32_t, 10> characterFrames{}; // +0x3c..+0x60
-    std::int32_t firstFrame;                        // +0x64
-    std::int32_t unknown68, unknown6c, unknown70, unknown74;
-    std::int32_t x = 6, y = 97;                     // +0x7c / +0x80
-    bool leftAligned = true;                        // +0x84
-};
+// RetailHudCash (the Cash object, with OG-141b's Cash::update 0x327bbd / draw2d 0x327be9) is retail_hud.h's.
 
 // ---------------------------------------------------------------- the owners
 // The session rows the K31 callees read (K01 / K02 / K11 / K13 / K14 / K30). The Player rows are
@@ -309,7 +289,7 @@ struct RetailWorldMissionFlowOwners {
 };
 
 // ---------------------------------------------------------------- Reward (CHudManager +0xb4)
-class RetailWorldRewardHost final : public RetailRewardHost {
+class RetailWorldRewardHost final : public RetailRewardHost, public RetailHudRewardSource {
   public:
     // Reward::Reward(huds.bsprite, 13) 0x32ae69: HudElement(sprite, -1, hand true); +0x40 = +0x44 = -1;
     // +0x3c = 13; +0x48 = +0x50 = 0; +0x38 = new AnimObject (sprite) SetAnim(-1); +0x4c = new
@@ -328,6 +308,12 @@ class RetailWorldRewardHost final : public RetailRewardHost {
     RetailReward &reward() { return rewardObject; }
     const RetailAnimObject &animationObject() const { return animation; }
     const RetailHudCash &cashObject() const { return cash; }
+
+    // ---- OG-141b RetailHudRewardSource: the CHudManager +0xb4 slots of RetailHud (RetailHud::bindReward).
+    bool rewardActive() const override { return rewardObject.active; }
+    const RetailAnimObject &rewardAnimation() const override { return animation; }
+    const RetailHudCash &rewardCash() const override { return cash; }
+    void updateReward(double elapsedMs) override { rewardObject.update(*this, elapsedMs); } // Reward::update 0x32addd
 
   private:
     RetailWorldMissionFlowOwners o;

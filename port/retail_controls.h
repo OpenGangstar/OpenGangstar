@@ -154,6 +154,9 @@ public:
     int32_t radioStation() override;
     void lastRadioStation() override;
     void nextRadioStation() override;
+    // StringManager::formatAmount 0x34b3c5 (Application +0x44) has no owner in this input: throws RetailControlError.
+    std::string formatAmount(int32_t amount, bool html, bool currency) override;
+    std::vector<int32_t> touchIds() override; // TouchScreenBase vt+0x54 getTouchIDList (RetailControlHudScreen)
 
 private:
     TouchScreenBase& screen;

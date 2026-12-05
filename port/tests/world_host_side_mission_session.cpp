@@ -251,17 +251,6 @@ struct RigLoadingScreen final : RetailLoadingScreen {
     }
     void endDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
 };
-struct StrictWantedTutorial final : RetailWorldWantedTutorial {
-    void setTutorialIds(std::int32_t, std::int32_t) override {
-        retailWorldSessionReach("K38", "RetailWorldWantedTutorial::setTutorialIds");
-    }
-    void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
-};
-struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
-    std::optional<RetailMissionTargetState> target(std::string_view) override {
-        retailWorldSessionReach("K33", "RetailWorldMissionTargets::target");
-    }
-};
 [[noreturn]] void strictAi(const char *what) { retailWorldSessionReach("K21", what); }
 struct StrictAiCharacters final : RetailWorldAiCharacterCallees {
     RetailNpcCombatContext combat(RetailNpc &) override { strictAi("NPC combat context (K21 AI binding)"); }
@@ -320,8 +309,6 @@ struct Hosts {
     StrictPlayerCombatSource combat;
     StrictControlHost control;
     StrictPlayerRespawn respawn;
-    StrictMissionTargets missionTargets;
-    StrictWantedTutorial wantedTutorial;
     RigMenuHost menuHost;
 };
 
@@ -408,10 +395,9 @@ struct Application {
                                         hosts.respawn,
                                         driver,
                                         orientation,
-                                        RetailWorldSessionMissionOwners{hudSprites, hosts.missionTargets,
+                                        RetailWorldSessionMissionOwners{hudSprites,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
-                                        hosts.wantedTutorial,
                                         stateMachine,
                                         loadingScreen};
     }

@@ -358,6 +358,42 @@ OG-309: retail_controls.h no longer ports VirtualButton / ToggleButton separatel
 RetailHudInput over a TouchScreenBase and a RetailEventManager (its SoundManager reads throw), and
 `RetailVirtualButton` (the ScriptManager +0x48 skip button) is a `RetailHudVirtualButton` that owns one.
 
+## OG-141b: Cash, Reward, radioButton and the manager update
+
+- **Cash +0xa0.** `RetailHudCash` (retail_hud.h, moved from world_host_mission_flow.h) ports the ctor 0x327db0,
+  `update` 0x327bbc, `draw2d` 0x327be8 and `drawCash` 0x327a70. `update` copies PlayerTest +0x1a4
+  (`RetailHud::Frame::playerCash`) while a Player exists. `draw2d` needs a Player and flag 1. It resets the world
+  transform, then paints the +0x74 symbol twice around `drawCash` (before it when left aligned, after it when right
+  aligned). `drawCash` formats through `StringManager::formatAmount(amount, false, true)` (`RetailHudInput::
+  formatAmount`), maps digits / '$' / ',' / '.' / ' ' to frames and gaps, and throws past its 33-entry stack table.
+  The +0xa0 slot is no longer `external`.
+- **Reward +0xb4.** `retailHudRewardDraw2d` ports `Reward::draw2d` 0x32adb1 (nothing in a cinematic or while
+  +0x50 is clear; else AnimObject::Draw, then the Cash's draw2d). `RetailHud::bindReward(RetailHudRewardSource*)`
+  binds the session's `RetailWorldRewardHost`, so `RetailHud::update` runs `Reward::update` 0x32addd and
+  `RetailHud::draw` paints the slot. Unbound, the slot stays `external`.
+- **radioButton +0x80.** `RetailHudAnimatedButton` now derives from `RetailHudVirtualButton`.
+  `AnimatedButton::update` 0x327034 is `VirtualButton::update`, then `AnimObject::UpdateFrame` (always).
+  `RetailHud::update` runs it after Background; its draw2d is native.
+- **CHudManager::update 0x324399.** `RetailHud::updateManager` runs the radio flags and, unless `lock()`ed
+  (+0xd0, 0x3235e4 / 0x3235ec / 0x3235f4), the resetElements routing pass over the bound input
+  (`RetailHudInput::touchIds` is TouchScreenBase vt+0x54) with the default receiver
+  (`setDefaultReceiver`, +0xcc; CameraManager::CameraManager 0x332512 stores itself there). `init()` is
+  CHudManager::init 0x3235a4. The control slots (AnalogStick, Wheel, SlideControls) come from
+  `RetailWorldHudControls::controlElement`; a slot no binding supplies throws. `RetailWorldHud::update` adds the
+  driving menu rule over `RetailWorldHudMenu` (`bindMenu`; production `RetailWorldHudMenuBinding` over the
+  application MenuManager).
+
+Evidence: `port/build/reviews/OG-141b/og141b_oracle.py` (Cash, Reward and AnimatedButton under unicorn) and
+`og141b_gen.py`, which writes `tests/world_host_hud_og141b_original.inc`. The OG-189 / OG-123 oracle copies in
+`OG-141b/regen/` now run Cash and VirtualButton::update for real (formatAmount scripted as "$%d", no touches) and
+regenerated `world_host_hud_original.inc` and `retail_hud_original.inc`.
+
+Not yet ported: RetroEffect `draw2d` 0x32abe8 and the AnalogStick 0x326494 / Wheel 0x32ccf4 / SlideControl
+0x32b42c `draw2d` (retail_controls owners). The session binds no StringManager to `RetailWorldHudInput`
+(`bindStrings`), so a production Cash draw throws naming `StringManager::formatAmount 0x34b3c5`; no production
+path calls `RetailHud::draw` or `RetailWorldHud::update` yet (OG-151), and nothing calls `setDefaultReceiver`
+with the camera receiver.
+
 ## Vulkan integration (vulkan.cpp, HUD code only)
 
 - `CityRender` loads the huds sprite through `readRetailSprite` and uploads the six OBJECTIVE frames
@@ -449,8 +485,8 @@ approximation whose comparison is not exact:
 - **message176's -2/-3 animations are not ported.** `IsAnimOver` would read `GetAnimDuration(-2)`
   outside the animation table, so the port throws for negative animation ids. message176 is safe
   while nothing calls `setMessage` on it.
-- **External component `draw2d` methods are unported.** Cash and the other `external` components
-  above are this kind (OG-189 ported AnimatedButton +184 / +188 and HitWarning). `retail_sprite` keeps its current approximate users. The MiniMap is ported
+- **External component `draw2d` methods are unported.** RetroEffect and the other `external` components
+  above are this kind (OG-141b ported Cash and Reward) (OG-189 ported AnimatedButton +184 / +188 and HitWarning). `retail_sprite` keeps its current approximate users. The MiniMap is ported
   (OG-124, MINIMAP.md). VirtualButton press states (`processTouch` overrides) are not ported.
   OG-149 read the Cash and Revive code in the disassembly:
   - `Cash::update(double)` 0x327bbd (0x16 bytes) does no count-down. If `PlayerTest::GetPlayer()`
@@ -464,9 +500,8 @@ approximation whose comparison is not exact:
     original's behavior, not an approximation.
   - `Revive::draw2d` 0x338b8d (0x20 bytes) does the following in state 3 only:
     `cashLost->Draw()`, then `cashRemaining->Draw()`, then the Cash's `draw2d` (vt+0x3c). It is
-    not ported, because `Cash::draw2d` 0x327be9 (0x144 bytes) and `Cash::drawCash` 0x327a71
-    (0x14c bytes) are not ported. Those two make video-driver material calls, PaintFrame calls and
-    frame-width calls. Production draws no Revive.
+    not ported. OG-141b ported `Cash::draw2d` 0x327be9 and `Cash::drawCash` 0x327a71
+    (`RetailHudCash::draw2d`), so only the Revive draw itself remains. Production draws no Revive.
 - **Clip rectangle in the renderer.** The clip rectangle is the one `PaintModule` applies. The
   renderer's meaning of it (module-local in the existing gauge code) is not part of this proof.
 - **Fixed update rate.** The update cadence of `1000 / retailFrameRate` ms is the port's existing

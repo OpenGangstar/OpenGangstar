@@ -56,9 +56,9 @@
 //     checkPickableProximity 0x2deba1; Lock::render 0x2fd291 (GS3DStuff::draw). OG-254 routes
 //     ScriptManager::update 0x33f511 (updateScripts), WantedLevelManager::update 0x342fc9
 //     (RetailSessionHost::updateWantedLevel) and GS3DStuff::updateVisibility 0x2dd7e1 (updateVisibility);
-//     the Script VM's RetailScriptHost (the K33 facade, OG-270) and, for the visibility pass, a CreateStaticBodies
+//     the Script VM runs on the session's K33 facade (OG-280b); for the visibility pass, a CreateStaticBodies
 //     0x2ddf79 CollisionBodyDef whose transform node composed a not-updated ancestor matrix (OG-279,
-//     RetailGs3dCollisionBodies) are their remaining strict stops.
+//     RetailGs3dCollisionBodies) is its remaining strict stop.
 //   * RetailLevelObjectFactory::constructNode with CCarFactory: the CarFactory composition of one SNode
 //     subtree (no caller). The CGameFactory construction is ported (OG-247, RetailActorScene::constructNode).
 //   * The particle, force, light and billboard node limits of RetailActorScene (ACTOR_SCENE.md,
@@ -130,10 +130,17 @@
 //   K06  RetailWorldPlayerVehicle (OG-204): the Player host's vehicle part and GS3DStuff::s_vehicle
 //   K25 / K26 / K44  RetailWorldControlsFoot / Drive / Ui under RetailWorldControlHost (OG-213 / OG-214 /
 //        OG-215): the session host's CControlManager RetailControlHost
+// OG-280b: phase B:
+//   K33  RetailWorldScriptHost (OG-270 / OG-292), the Script VM's RetailScriptHost over the K33 RetailWorldScriptObjects,
+//        K34 RetailWorldScriptVehicles (the K09 part's callees), K35 RetailWorldScriptNpcs (the application K21
+//        owner's RetailWorldAiScriptNpcsOwners), K36 RetailWorldScriptPlayer, K38 RetailWorldScriptUi (the K29
+//        host's +0x28 / +0x38 AnimObjects) and K37 RetailWorldScriptFlow (over RetailScriptFlowFacadeWorld,
+//        bindFlow); updateScripts binds it to the Script VM for each ScriptManager::update
+//   K33  RetailWorldSessionMissionTargets: the K30 Mission conditions' targets
+//   K38 / K42  RetailWorldSessionTutorial: MenuManager::setTutorialIds (pushState<GSBlockingTutorial> throws)
 // The facades whose other methods are unported (K15, K23, K27) forward the rows of these parts to the
-// accessors below. The facades, the unported dependencies of these parts (K07 / K33 / K38, K04 Respawn)
-// and the application owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or
-// a stub.
+// accessors below. The facades, the unported dependencies of these parts (K04 Respawn) and the
+// application owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
 #include "city_assets.h"
@@ -176,6 +183,7 @@
 #include "world_host_player.h"
 #include "world_host_rocket.h"
 #include "world_host_save.h"
+#include "world_host_script_facade.h"
 #include "world_host_script_manager.h"
 #include "world_host_player_frame.h"
 #include "world_host_player_vehicle.h"
@@ -201,6 +209,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class RetailWorldSideMissions;
@@ -288,11 +297,11 @@ class RetailColladaSceneFactory final : public RetailLevelObjectFactory {
 // OG-199: the K30 mission host's other-cluster owners except its K12 sound, which is the session's
 // RetailWorldSound (the session builds the host's RetailWorldMissionDependencies from both). OG-254: its
 // K41 save source and K31 Reward are the session's (RetailWorldSave, RetailWorldRewardHost); these are the
-// application owners the session's K29 / K31 hosts read and the K33 targets.
+// application owners the session's K29 / K31 hosts read. OG-280b: the K33 targets are the session's
+// (RetailWorldSessionMissionTargets, missionTargets()).
 struct RetailWorldSessionMissionOwners {
     // CHudManager +0x20 "./huds.bsprite" (Application::Init): the Reward / Revive / skip-button sprite.
     const RetailSprite &hudSprite;
-    RetailWorldMissionTargets &targets; // K33
     // Application::GetScreenDimensions 0x2d483d: the video driver's screen size {width, height} (also the
     // CCameraSceneNode aspect of GS3DStuff::updateVisibility's view frustum).
     std::function<std::array<std::int32_t, 2>()> screenDimensions;
@@ -357,12 +366,12 @@ struct RetailWorldSessionOwners {
     // OG-283a: GS3DStuff::s_orientation 0x4b539c / b_isAutoOri, the application's one RetailGS3DOrientation
     // (next to its RetailVideoDriverState); OG-280: lent to the session's K44 RetailWorldControlsUi.
     RetailGS3DOrientation &orientation;
-    // K30 (OG-217): the session composes RetailWorldMissionHost; these are its other-cluster callees
-    // (K31 Reward host, K33 targets, K41 SaveGame source; its K12 sound is the session's, OG-199) and the
-    // CHudManager Reward and screen size of the application.
+    // K30 (OG-217): the session composes RetailWorldMissionHost; these are its application owners (the
+    // CHudManager sprite, the screen size and the dialog arrow). Its K31 Reward host, K41 SaveGame source, K12
+    // sound and (OG-280b) K33 targets are the session's.
     RetailWorldSessionMissionOwners mission;
-    // K32 (OG-219): the session composes RetailWorldWantedHost; these are its tutorial owners.
-    RetailWorldWantedTutorial &wantedTutorial;  // K38 / K42: setTutorialIds + GSBlockingTutorial
+    // OG-280b: the tutorial owner of K32 / K27 / K44 / K33 / K38 (MenuManager::setTutorialIds +
+    // pushState<GSBlockingTutorial>, K38 / K42) is the session's RetailWorldSessionTutorial over `menu`.
     // OG-249: the application StateMachine (Application +0x40 = StateMachine::getInstance(), Application::Init
     // 0x2d566c). GSLoading / GS3DStuff run on it; the K27 host's Shop::trigger pushState<GS*Menu> (K42, formerly
     // the borrowed kindsMenus) push onto it through the session's RetailApplicationStates.
@@ -413,6 +422,44 @@ class RetailWorldSessionAiParts final : public RetailWorldAiCharacterCallees,
   private:
     RetailWorldSession &session(const char *row);
     std::function<RetailWorldSession *()> current;
+};
+
+// OG-280b (K38 / K42): the in-game tutorial owner of the K32 wanted host, the K27 kinds host, the K44 controls,
+// the K33 facade's world rows and the K38 script UI part, over the application's MenuManager:
+//   setTutorialIds        MenuManager::setTutorialIds 0x2e3e8d: +0x48 = first, +0x4c = second
+//                         (RetailMenuManager::setTutorialIds)
+//   pushBlockingTutorial  StateMachine::getInstance 0x2d44c5 ->pushState<GSBlockingTutorial> 0x3391f1: the
+//                         GSBlockingTutorial state (ctor 0x2e0cf5: TouchScreenBase::clear, ScriptManager::pause,
+//                         CHudManager::lock, MenuManager popAll / getDepth / hideTexts / push; update 0x2e0c89;
+//                         dtor 0x2e0cd1) is unported: throws, naming it
+class RetailWorldSessionTutorial final : public RetailWorldWantedTutorial {
+  public:
+    explicit RetailWorldSessionTutorial(RetailMenuManager &menu) : manager(menu) {}
+    void setTutorialIds(std::int32_t first, std::int32_t second) override;
+    void pushBlockingTutorial() override;
+
+  private:
+    RetailMenuManager &manager;
+};
+
+// OG-280b (K33): the K30 Mission's condition targets (RetailMissionConditionSlots::Frame::findTarget) over this
+// session. The original condition objects keep the LevelObject* that ScriptManager::missionRegisterCondition
+// 0x33e869's opcode passed; the native conditions keep its LevelObject +0x1c name (RetailWorldScriptFlow). The
+// object is GameObjectManager::GetGameObjectByName 0x315069 of that name on s_gom (lists 0, 2, 1; no respawn),
+// nullopt when no object has it, and its state is what the condition evaluates read:
+//   position      LevelObject vt+0x30 GetPosition (MissionConditionStayWithin::evaluate 0x33820d, StayBetween)
+//   dead          LevelObject vt+0x54 isDead (MissionConditionProtectNPC::evaluate 0x337931, ProtectCar 0x3376b9)
+//   exploded      Vehicle +0x1a5 (ProtectCar 0x3376ce): the K34 vehicleExploding read; false for another class
+//   photographed  LevelObject vt+0x68 isPhotographed (MissionConditionPhotographQuickly::evaluate 0x337477): the
+//                 K33 isPhotographed read
+// Throws before GameObjectManager::Setup (no s_gom).
+class RetailWorldSessionMissionTargets final : public RetailWorldMissionTargets {
+  public:
+    explicit RetailWorldSessionMissionTargets(RetailWorldSession &session) : s(session) {}
+    std::optional<RetailMissionTargetState> target(std::string_view name) override;
+
+  private:
+    RetailWorldSession &s;
 };
 
 class RetailWorldSession {
@@ -630,6 +677,22 @@ class RetailWorldSession {
     // K06 (OG-204): the Player host's vehicle part; it holds GS3DStuff::s_vehicle (doorVehicle()).
     RetailWorldPlayerVehicle &playerVehicle() { return *playerVehiclePart; }
 
+    // ---- OG-280b: session composition II, phase B (the Script VM's world and its tutorial / target owners)
+    // K38 / K42: MenuManager::setTutorialIds + pushState<GSBlockingTutorial> (K32, K27, K44, K33, K38 borrow it).
+    RetailWorldSessionTutorial &tutorial() { return *tutorialPart; }
+    // K33: the K30 Mission conditions' targets.
+    RetailWorldSessionMissionTargets &missionTargets() { return *missionTargetsPart; }
+    // K33 facade (OG-270 / OG-292): the RetailScriptHost of the Script VM over the K33..K38 parts (K37 bound
+    // through RetailScriptFlowFacadeWorld). updateScripts binds it to the session host's Script VM for each
+    // ScriptManager::update.
+    RetailWorldScriptHost &scriptHost() { return *scriptHostPart; }
+    RetailWorldScriptObjects &scriptObjects() { return *scriptObjectsPart; }   // K33
+    RetailWorldScriptVehicles &scriptVehicles() { return *scriptVehiclesPart; } // K34
+    RetailWorldScriptNpcs &scriptNpcs() { return *scriptNpcsPart; }             // K35
+    RetailWorldScriptPlayer &scriptPlayer() { return *scriptPlayerPart; }       // K36
+    RetailWorldScriptFlow &scriptFlow() { return *scriptFlowPart; }             // K37
+    RetailWorldScriptUi &scriptUi() { return *scriptUiPart; }                   // K38
+
     // ---- OG-266: GSFailure / GSBustedMenu (OG-256) on the application StateMachine
     // StateMachine::getInstance()->pushState<GSFailure> 0x33e775 / <GSBustedMenu> 0x338bc9 over this
     // session's two state hosts (the K31 RetailWorldMissionFlowStateMachine; the ScriptManager s_failure
@@ -668,6 +731,10 @@ class RetailWorldSession {
     // OG-249: pushState<GS*Menu> on the application StateMachine; the K27 host's Shop menus forward here.
     RetailApplicationStates appStates{o.stateMachine};
     std::unique_ptr<ShopMenus> shopMenus;
+    // OG-280b: the tutorial owner (borrows the application MenuManager) and the K33 Mission targets (resolve the
+    // session per call); released after every part that borrows them (K27, K44, K30, K32, the K33 facade).
+    std::unique_ptr<RetailWorldSessionTutorial> tutorialPart;
+    std::unique_ptr<RetailWorldSessionMissionTargets> missionTargetsPart;
     // ---- scene graph, pools, tables (WORLD_LOAD.md "Ownership" 1)
     RetailActorGraph actorGraph;
     RetailDeviceTimer deviceTimer;
@@ -737,8 +804,13 @@ class RetailWorldSession {
     struct HudInputBinding {
         RetailHud *hud = nullptr;
         std::unique_ptr<RetailWorldHudInput> input;
+        // OG-141b: CHudManager::update's MenuManager reads (RetailWorldHud::bindMenu).
+        std::unique_ptr<RetailWorldHudMenuBinding> menu;
         ~HudInputBinding() {
-            if (hud) hud->bindInput(nullptr);
+            if (hud) {
+                hud->bindInput(nullptr);
+                hud->bindReward(nullptr); // OG-141b: the K31 Reward host (rewardHostPart)
+            }
         }
     } hudInput;
     std::unique_ptr<RetailWorldPlayerHud> playerHudPart;
@@ -825,6 +897,23 @@ class RetailWorldSession {
     // and the K31 slot owner it borrows; released before both.
     std::unique_ptr<RetailWorldScriptManagerSessionBinding> scriptManagerSessionPart;
     std::unique_ptr<RetailWorldScriptManagerHost> scriptManagerHostPart;
+    // OG-280b: the K33 RetailScriptHost facade and its K33..K38 parts, after the K29 host the K37 / K38 parts
+    // borrow (released before it). The owners resolve the session per call. The facade borrows the parts
+    // (declared before it); K37 borrows the facade through RetailScriptFlowFacadeWorld (bindFlow).
+    std::unique_ptr<RetailWorldSessionScriptObjectsOwners> scriptObjectsOwners;
+    std::unique_ptr<RetailWorldScriptObjects> scriptObjectsPart;   // K33
+    std::unique_ptr<RetailWorldScriptVehicles> scriptVehiclesPart; // K34
+    std::unique_ptr<RetailWorldAiScriptNpcsOwners> scriptNpcsOwners;
+    std::unique_ptr<RetailWorldScriptNpcs> scriptNpcsPart;         // K35
+    std::unique_ptr<RetailWorldSessionScriptPlayerOwners> scriptPlayerOwners;
+    std::unique_ptr<RetailWorldScriptPlayer> scriptPlayerPart;     // K36
+    std::unique_ptr<RetailWorldSessionScriptUiOwners> scriptUiOwners;
+    std::unique_ptr<RetailWorldScriptUi> scriptUiPart;             // K38
+    std::unique_ptr<RetailWorldSessionScriptHostOwners> scriptHostOwners;
+    std::unique_ptr<RetailWorldScriptHost> scriptHostPart;         // K33 facade
+    std::unique_ptr<RetailScriptFlowFacadeWorld> scriptFlowWorld;
+    std::unique_ptr<RetailWorldSessionScriptFlowOwners> scriptFlowOwners;
+    std::unique_ptr<RetailWorldScriptFlow> scriptFlowPart;         // K37
     // OG-202 (K24): bound into sessionHost's RetailPlayerCameraHost after both exist; the destructor
     // unbinds it, and it is released before the session host.
     std::unique_ptr<RetailWorldCamera> cameraPart;

@@ -3,6 +3,7 @@
 // (port/build/reviews/OG-121/tools/og121_oracle.py, WANTED.md).
 #include "retail_wanted.h"
 #include "retail_hud.h"
+#include "retail_hud_test_input.h"
 #include "retail_mission.h"
 #include "retail_wanted_test_host.h"
 #include "filesystem.h"
@@ -296,6 +297,9 @@ void meterCases(const RetailSprite& sprite)
 void hudIntegration(const RetailSprite& sprite)
 {
     RetailHud hud(sprite);
+    // OG-141b: Cash::draw2d 0x327be9 now paints through StringManager::formatAmount (the oracle rig's input).
+    RetailHudOracleInput input;
+    hud.bindInput(&input);
     require(!hud.componentVisible(hudWanted), "WantedMeter visible before show");
     hud.show();
     require(hud.componentVisible(hudWanted), "walking HUD did not show the WantedMeter");

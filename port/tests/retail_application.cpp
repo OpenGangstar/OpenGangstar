@@ -1,0 +1,328 @@
+// OG-319: RetailApplication (retail_application.h), the production application owner: Application::InitWin32
+// 0x2d5821 -> Application::Init 0x2d5591's StateMachine (+0x40) and StringManager (+0x44: loadPack(+0x54),
+// switchPack(+0x54), loadStyles("./TextStyles.gmap")), then SetOrientation(GetOrientation()) 0x2d588c /
+// 0x2d5890; and RetailApplicationGSMenus, the production RetailGSMenusHost bound into its
+// RetailApplicationStates: the routed callees reach the application's owners, every other callee throws
+// naming the original call.
+#include "retail_application.h"
+
+#include "filesystem.h"
+#include "menu_runtime_fx.h"
+#include "retail_menu.h"
+#include "retail_state_machine.h"
+#include "win32_touch.h"
+#include "world_host_boundary.h"
+#include "world_host_mission_flow.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <process.h>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+int checks = 0;
+
+void require(bool condition, const std::string &what) {
+    if (!condition)
+        throw std::runtime_error(what);
+    ++checks;
+}
+
+// The std::logic_error text of `call`, or "" when it does not throw one.
+std::string logicError(const std::function<void()> &call) {
+    try {
+        call();
+    } catch (const std::logic_error &error) {
+        return error.what();
+    }
+    return "";
+}
+
+void requireThrows(const std::function<void()> &call, const std::vector<std::string> &parts, const std::string &what) {
+    const auto text = logicError(call);
+    require(!text.empty(), what + ": throws std::logic_error");
+    for (const auto &part : parts)
+        require(text.find(part) != std::string::npos, what + ": names \"" + part + "\" (got: " + text + ")");
+}
+
+// ScriptManager::getInstance's pause / resume, recorded.
+struct RecordingScriptManager final : RetailWorldScriptManagerInstance {
+    std::vector<std::string> calls;
+    void pause() override { calls.push_back("pause"); }
+    void resume() override { calls.push_back("resume"); }
+    std::int32_t failureCause() override { throw std::logic_error("unexpected failureCause"); }
+    void respawnFromBustedOrDie(bool) override { throw std::logic_error("unexpected respawnFromBustedOrDie"); }
+    const RetailSprite &cinematicsHudSprite() override { throw std::logic_error("unexpected cinematicsHudSprite"); }
+};
+
+// A MenuManager +0xbc host whose MenuFX stack depth is a fixed value; every other endpoint is unexpected.
+struct DepthMenuHost final : RetailMenuHost {
+    [[noreturn]] static void unexpected(const char *what) { throw std::runtime_error(std::string("unexpected ") + what); }
+    int32_t depth() override { return 7; }
+    double timeStamp() override { unexpected("timeStamp"); }
+    std::vector<int32_t> touches() override { unexpected("touches"); }
+    RetailMenuTouch touch(int32_t) override { unexpected("touch"); }
+    bool touchInZone(const RetailMenuZone &) override { unexpected("touchInZone"); }
+    void clearTouches() override { unexpected("clearTouches"); }
+    void updateCursor(const RetailFxCursor &, int32_t) override { unexpected("updateCursor"); }
+    void updateMenuFX(int32_t) override { unexpected("updateMenuFX"); }
+    int32_t widgetCount() override { unexpected("widgetCount"); }
+    bool widgetPresent(int32_t) override { unexpected("widgetPresent"); }
+    bool widgetVisible(int32_t) override { unexpected("widgetVisible"); }
+    bool widgetCharacterVisible(int32_t) override { unexpected("widgetCharacterVisible"); }
+    int32_t widgetCharacterPlayState(int32_t) override { unexpected("widgetCharacterPlayState"); }
+    void hideWidgetCharacter(int32_t) override { unexpected("hideWidgetCharacter"); }
+    bool tutorialCursorPressed(int32_t) override { unexpected("tutorialCursorPressed"); }
+    int32_t optionSettingsDepth() override { unexpected("optionSettingsDepth"); }
+    void refreshOptionSettings() override { unexpected("refreshOptionSettings"); }
+    void playSound(int32_t) override { unexpected("playSound"); }
+    void pushState(const char *) override { unexpected("pushState"); }
+    void switchState(const char *) override { unexpected("switchState"); }
+    void popState() override { unexpected("popState"); }
+    std::string currentStateName() override { unexpected("currentStateName"); }
+    void refreshCurrentState() override { unexpected("refreshCurrentState"); }
+    RetailFxRef findText(const char *) override { unexpected("findText"); }
+    bool textVisible(RetailFxRef) override { unexpected("textVisible"); }
+    void setTextVisible(RetailFxRef, bool) override { unexpected("setTextVisible"); }
+    void setMenuText(RetailFxRef, const char *, bool) override { unexpected("setMenuText"); }
+    std::optional<int32_t> textHeight(RetailFxRef) override { unexpected("textHeight"); }
+    std::optional<int32_t> textY(RetailFxRef) override { unexpected("textY"); }
+    void setTextY(RetailFxRef, double) override { unexpected("setTextY"); }
+    int32_t screenHeight() override { unexpected("screenHeight"); }
+    const char *string(int32_t) override { unexpected("string"); }
+};
+
+// A state below the menus (records pause / resume / dtor).
+struct Below final : StateBase {
+    std::vector<std::string> &calls;
+    explicit Below(std::vector<std::string> &c) : calls(c) {}
+    void pause(const StateMachine *) override { calls.push_back("pause"); }
+    void resume(const StateMachine *) override { calls.push_back("resume"); }
+    void dtor(const StateMachine *) override { calls.push_back("dtor"); }
+};
+
+std::filesystem::path freshDirectory(const char *name) {
+    auto path = std::filesystem::temp_directory_path() / (std::string(name) + "_" + std::to_string(_getpid()));
+    std::filesystem::remove_all(path);
+    std::filesystem::create_directories(path);
+    return path;
+}
+
+// Application::InitWin32's state after construction, common to both data sets.
+void checkInitWin32(RetailApplication &app, Win32TouchInput &touch, const char *label) {
+    const std::string l = label;
+    // StateMachine::getInstance (+0x40): empty until vulkan.cpp's startup frames.
+    require(!app.stateMachine().isDrawable(), l + ": the application StateMachine starts empty (not drawable)");
+    require(&app.touchScreen() == &touch, l + ": +0x2c is the lent TouchScreenBase");
+    // SetOrientation(GetOrientation()) 0x2d588c / 0x2d5890: SetCurrentOrientation(0), b_isAutoOri = 0; the
+    // driver's vt+0x19c / vt+0x1a4 words are 0.
+    require(app.orientation().orientation() == 0 && !app.orientation().autoOrientation(),
+            l + ": InitWin32 leaves s_orientation 0 / b_isAutoOri 0");
+    require(app.driver().orientation.ortho == 0 && app.driver().orientation.orientation3D == 0,
+            l + ": InitWin32's SetCurrentOrientation(0) reached the driver's ortho / 3D orientation");
+    require(app.orientation().optionOrientation() == 1, l + ": GetOrientation after InitWin32 is 1");
+    // Application() 0x2d522a: +0x68 = 0.
+    require(!app.drawAll(), l + ": Application +0x68 drawAll starts 0");
+    require(app.menuStatics().additionMenuDepth == 0 && !app.menuStatics().skipFadeIn,
+            l + ": iAdditionMenuDepth / s_skipFadeIn start 0");
+}
+
+void unitChecks() {
+    const auto root = freshDirectory("og319_retail_application");
+    {
+        // An empty TextStyles.gmap (DataStream count 0); no string sheets.
+        std::ofstream(root / "TextStyles.gmap", std::ios::binary).write("\0\0\0\0", 4);
+    }
+    const auto saves = freshDirectory("og319_retail_application_saves_unit");
+    ResourceFileSystem files(root, saves);
+    Win32TouchInput touch(480, 320);
+    RetailApplication app(RetailApplicationOwners{files, touch, RetailLanguage::german, {480, 320}});
+    checkInitWin32(app, touch, "unit");
+    // StringManager: loadPack(+0x54), switchPack(+0x54) of the German pack (LANGUAGES index 2) without sheet
+    // files; getString reads NULL; loadStyles read zero records.
+    require(app.languagePack() == 2, "+0x54 is the German pack (2)");
+    // switchPack 0x34b315 refuses a pack whose sheet 0 is not loaded: no sheet file, no current pack.
+    require(!app.strings().isPackLoaded(2) && app.strings().currentPack() == -1,
+            "no German sheet 0: switchPack(+0x54) left no current pack");
+    require(app.strings().getString(0x3000) == nullptr, "no sheet file: getString reads NULL");
+    require(app.strings().styles().empty(), "loadStyles(\"./TextStyles.gmap\") read zero records");
+
+    // A missing TextStyles.gmap is Application::Init's ResStream failure: construction throws.
+    {
+        const auto bare = freshDirectory("og319_retail_application_bare");
+        ResourceFileSystem bareFiles(bare, saves);
+        bool threw = false;
+        try {
+            RetailApplication missing(RetailApplicationOwners{bareFiles, touch, RetailLanguage::english, {480, 320}});
+        } catch (const std::runtime_error &error) {
+            threw = std::string(error.what()).find("TextStyles.gmap") != std::string::npos;
+        }
+        require(threw, "a missing ./TextStyles.gmap throws from the constructor");
+        std::filesystem::remove_all(bare);
+    }
+
+    auto &host = app.gsMenus();
+    RetailGSMenusHost &base = host;
+    require(&base.statics() == &app.menuStatics(), "statics() are the application's iAdditionMenuDepth / s_skipFadeIn");
+    // Application::SetDrawAll 0x2d3c95 (+0x68).
+    host.setDrawAll(true);
+    require(app.drawAll(), "SetDrawAll(true) wrote +0x68");
+    host.setDrawAll(false);
+    require(!app.drawAll(), "SetDrawAll(false) wrote +0x68");
+    // Application::GetScreenDimensions 0x2d483d.
+    require(host.screenDimensions() == std::array<std::int32_t, 2>{480, 320}, "GetScreenDimensions");
+    // TouchScreenBase::clear 0x34c399 on +0x2c (no touches: the clear completes).
+    host.clearTouchScreen();
+    require(touch.getTouchIDList().count == 0, "TouchScreenBase::clear left no touch");
+
+    // ScriptManager::pause / resume: unbound throws; bound reaches the instance.
+    requireThrows([&] { host.pauseScripts(); }, {"ScriptManager::pause 0x33d105", "ScriptManager::getInstance 0x33d361"},
+                  "unbound ScriptManager::pause");
+    requireThrows([&] { host.resumeScripts(); }, {"ScriptManager::resume 0x33cffd"}, "unbound ScriptManager::resume");
+    RecordingScriptManager scripts;
+    app.bindScriptManager(&scripts);
+    host.pauseScripts();
+    host.resumeScripts();
+    require(scripts.calls == std::vector<std::string>{"pause", "resume"}, "bound ScriptManager pause / resume");
+    app.bindScriptManager(nullptr);
+
+    // MenuManager rows: unbound throw; bound reach the MenuManager and its +0xbc host.
+    requireThrows([&] { host.menuDepth(); }, {"MenuManager::getDepth 0x2e465d", "MenuManager::getInstance 0x2e4895"},
+                  "unbound getDepth");
+    requireThrows([&] { host.hideMenuTexts(); }, {"MenuManager::hideTexts 0x2e4185", "+0xbc"}, "unbound hideTexts");
+    requireThrows([&] { host.pushMenu("Map", false); }, {"MenuManager::push 0x2e64bd"}, "unbound push");
+    requireThrows([&] { host.repairCost(); }, {"MenuManager::getRepairCost 0x2e3eb9"}, "unbound getRepairCost");
+    requireThrows([&] { host.menuState("CarRepair"); }, {"MenuManager::getState 0x2e4229"}, "unbound getState");
+    DepthMenuHost menuHost;
+    RetailMenuManager manager(menuHost);
+    manager.repairCost = 77;
+    {
+        bool threw = false;
+        try {
+            app.bindMenu(&manager, nullptr);
+        } catch (const std::invalid_argument &) {
+            threw = true;
+        }
+        require(threw, "bindMenu binds MenuManager and its +0xbc host together");
+    }
+    app.bindMenu(&manager, &menuHost);
+    require(host.menuDepth() == 7, "getDepth 0x2e465d: MenuFX +0xe4 of the bound host");
+    require(host.repairCost() == 77, "getRepairCost 0x2e3eb9: MenuManager +0x50");
+    // The +0xbc MenuFX of this host has no owner (RetailMenuHost::menuFXStack's own throw reaches the caller).
+    {
+        bool threw = false;
+        try {
+            host.showMenuTexts();
+        } catch (const RetailMenuError &error) {
+            threw = std::string(error.what()).find("menuFXStack") != std::string::npos;
+        }
+        require(threw, "showTexts reaches the bound host's menuFXStack (MenuManager +0xbc)");
+    }
+    app.bindMenu(nullptr, nullptr);
+
+    // The callees whose owner the production application does not hold.
+    const std::vector<std::pair<std::function<void()>, std::string>> unowned{
+        {[&] { host.hideHud(); }, "CHudManager::hide 0x323d69"},
+        {[&] { host.showHud(); }, "CHudManager::show 0x3235b1"},
+        {[&] { host.lockHud(); }, "CHudManager::lock 0x3235e5"},
+        {[&] { host.unlockHud(); }, "CHudManager::unlock 0x3235ed"},
+        {[&] { host.pauseAllSounds(); }, "SoundManager::pauseAllSounds 0x353349"},
+        {[&] { host.resumeAllSounds(); }, "SoundManager::resumeAllSounds 0x352dc9"},
+        {[&] { host.playSound(214, false); }, "SoundManager::playEx 0x352b69"},
+        {[&] { host.setCameraTouchScreenInputs(false); }, "CameraManager::setTouchScreenInputs 0x331de5"},
+        {[&] { host.stopPlayer(); }, "PlayerTest::Stop 0x301a3d"},
+        {[&] { host.playerVehicle(); }, "PlayerTest::getVehicle 0x301231"},
+        {[&] { host.playerAmbientSound(); }, "PlayerTest::getAmbientSound 0x300e0d"},
+        {[&] { host.subPlayerCash(1); }, "PlayerTest::subCash 0x30189d"},
+        {[&] { host.recordRepair(1); }, "AchievementManager::recordRepair 0x345ac5"},
+        {[&] { host.bindVideoDriver(); }, "getVideoDriver"},
+        {[&] { host.drawRectangle(0xff000000u, 480, 320); }, "draw2DRectangle"},
+    };
+    for (const auto &[call, name] : unowned)
+        requireThrows(call, {name, "production application"}, name);
+
+    // StateMachine::getInstance()->popState 0x2d63f9 on Application +0x40.
+    std::vector<std::string> below;
+    app.stateMachine()._switchState(new Below(below));
+    require(app.stateMachine().isDrawable(), "a state on the application machine");
+    host.popApplicationState();
+    require(!app.stateMachine().isDrawable() && below == std::vector<std::string>{"dtor"},
+            "popApplicationState pops the application machine (the popped state's dtor ran)");
+
+    // pushState<GSFade> 0x346cc1 on the application machine goes through the bound host (not the
+    // unbound-RetailApplicationStates refusal): GSFade::ctor 0x2e1b99 runs TouchScreenBase::clear and
+    // ScriptManager::pause, then CHudManager::hide, which the production application refuses. The pushed GSFade
+    // stays on that machine (_pushState pushed it before its ctor) and its dtor's CHudManager::show would be
+    // refused too, so this application is deliberately not destroyed.
+    {
+        auto pushed = std::make_unique<RetailApplication>(
+            RetailApplicationOwners{files, touch, RetailLanguage::english, {480, 320}});
+        RecordingScriptManager fadeScripts;
+        pushed->bindScriptManager(&fadeScripts);
+        std::vector<std::string> fadeBelow;
+        pushed->stateMachine()._switchState(new Below(fadeBelow));
+        requireThrows([&] { pushed->states().pushFade(); }, {"CHudManager::hide 0x323d69", "production application"},
+                      "pushState<GSFade> reaches the bound host");
+        require(fadeBelow == std::vector<std::string>{"pause"} && fadeScripts.calls == std::vector<std::string>{"pause"},
+                "_pushState paused the state below, then GSFade::ctor ran ScriptManager::pause before CHudManager::hide");
+        static_cast<void>(pushed.release());
+    }
+
+    std::filesystem::remove_all(root);
+    std::filesystem::remove_all(saves);
+}
+
+void assetChecks(const std::filesystem::path &assets) {
+    const auto saves = freshDirectory("og319_retail_application_saves");
+    ResourceFileSystem files(assets, saves);
+    Win32TouchInput touch(480, 320);
+    for (const auto language : retailLanguagePacks) {
+        RetailApplication app(RetailApplicationOwners{files, touch, language, {480, 320}});
+        const std::string label = std::string("assets ") + retailLanguageName(language);
+        checkInitWin32(app, touch, label.c_str());
+        // The same StringManager calls on a separate instance give the same pack, sheets and styles.
+        RetailStringManager reference(files);
+        reference.loadPack(retailLanguagePack(language));
+        reference.switchPack(retailLanguagePack(language));
+        reference.loadStyles(retailTextStylesPath);
+        require(app.strings().currentPack() == reference.currentPack(), label + ": current pack");
+        require(app.strings().isPackSheetLoaded(retailLanguagePack(language), 0) &&
+                    !app.strings().isPackSheetLoaded(retailLanguagePack(language), 3),
+                label + ": loadPack loaded sheet 0 only");
+        require(app.strings().styles().size() == 14, label + ": 14 text styles");
+        for (std::size_t i = 0; i < reference.styles().size(); ++i)
+            require(app.strings().styles()[i].fontName == reference.styles()[i].fontName &&
+                        app.strings().styles()[i].fontSize == reference.styles()[i].fontSize,
+                    label + ": text style " + std::to_string(i));
+        for (const int id : {0x0000, 0x1000, 0x3000, 0x5001}) {
+            const char *a = app.strings().getString(id);
+            const char *b = reference.getString(id);
+            require((a == nullptr) == (b == nullptr) && (!a || std::string(a) == b),
+                    label + ": getString " + std::to_string(id));
+        }
+    }
+    std::filesystem::remove_all(saves);
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t **argv) {
+    try {
+        unitChecks();
+        if (argc == 3 && std::wstring(argv[1]) == L"--assets")
+            assetChecks(argv[2]);
+        else if (argc != 1)
+            throw std::runtime_error("usage: retail_application_test [--assets <retail data>]");
+        std::cout << "retail_application: " << checks << " checks passed\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "retail_application: " << error.what() << '\n';
+        return 1;
+    }
+}

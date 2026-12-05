@@ -273,6 +273,14 @@ void RetailControlHudInput::nextRadioStation()
                              "RetailControlHudInput.");
 }
 
+std::string RetailControlHudInput::formatAmount(int32_t, bool, bool)
+{
+    throw RetailControlError("StringManager::formatAmount 0x34b3c5 (Cash::drawCash 0x327a71): no Application +0x44 "
+                             "StringManager is bound to this RetailControlHudInput.");
+}
+
+std::vector<int32_t> RetailControlHudInput::touchIds() { return RetailControlHudScreen(screen).touchIds(); }
+
 // ================================================================ SlideControl
 RetailSlideControl::RetailSlideControl(const RetailSprite& sprite, int32_t trackFrame, int32_t handle, Mode slideMode,
                                        TouchScreenBase& screen, RetailEventManager& events)

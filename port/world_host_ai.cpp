@@ -200,9 +200,7 @@ RetailRandomPosition &RetailWorldAi::randomPosition(const char *caller) {
 }
 
 RetailLevelObject *RetailWorldAi::vehicleObject(RetailCharacterVehicle *seat) {
-    if (!seat)
-        return nullptr;
-    return &o.dependencies.seats.vehicle(*seat);
+    return retailSeatVehicleObject(seat, o.dependencies.seats); // OG-280b: the one NULL-seat mapping
 }
 
 // ---------------------------------------------------------------- RetailAiWorld
@@ -405,7 +403,7 @@ RetailAiObject RetailWorldAiDetect::objectVehicle(RetailAiObject object) {
     if (!character)
         throw RetailAiError("NPC::_detect calls vt+0xbc getVehicle of a LevelObject that is not a Character.");
     // vt+0xbc (Character::getVehicle 0x2f1459 / PlayerTest 0x301231): the K20 Vehicle behind the seat.
-    return retailCharacterVehicleObject(*character, ai.owners().dependencies.seats);
+    return ai.vehicleObject(character->getVehicle().get());
 }
 
 RetailAiPoint RetailWorldAiDetect::objectPosition(RetailAiObject object) {

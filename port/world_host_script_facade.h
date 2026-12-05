@@ -100,9 +100,9 @@ class RetailScriptHostOwners {
 // scriptPlayer, GetPlayer GS3DStuff::playerTest, s_gom the loader's manager, s_type the session's tables, the
 // SoundManager the session's K12 RetailWorldSound's RetailAudio, the WantedLevelManager the session host's (with its
 // K32 wanted host), the Mission the session host's ScriptManager +0x3c with the K30 RetailWorldMissionHost. The
-// application's RetailCameraManager and the session's tutorial owner (RetailWorldSessionOwners::camera /
-// wantedTutorial) are borrowed: the session does not expose them (as RetailWorldSessionScriptPlayerOwners /
-// RetailWorldSessionScriptUiOwners take them).
+// application's RetailCameraManager (RetailWorldSessionOwners::camera, which the session does not expose) and the
+// session's tutorial owner (OG-280b: RetailWorldSession::tutorial()) are constructor arguments (as
+// RetailWorldSessionScriptPlayerOwners / RetailWorldSessionScriptUiOwners take them).
 class RetailWorldSessionScriptHostOwners final : public RetailScriptHostOwners {
   public:
     RetailWorldSessionScriptHostOwners(RetailWorldSession &session, RetailCameraManager &camera,

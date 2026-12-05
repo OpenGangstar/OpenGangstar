@@ -1,6 +1,7 @@
 // OG-123 HUD manager tests. Every expectation in retail_hud_original.inc is a trace of the original
 // libsanangeles.so HUD code executed under unicorn (port/build/reviews/OG-123/og123_oracle.py, HUD.md).
 #include "retail_hud.h"
+#include "retail_hud_test_input.h"
 #include "filesystem.h"
 #include "IFileStream.h"
 
@@ -469,20 +470,11 @@ void gauges(const RetailSprite& sprite)
     }
 }
 
-// OG-141: the SoundManager reads of Radio::show 0x32a661 (the driving show's bit 24): flags 0, station 0. The
-// session touches nothing, so no TouchScreenBase / EventManager call is reached.
-struct SoundOnlyInput final : RetailHudInput {
-    [[noreturn]] static void unreached(const char* call) { throw std::logic_error(std::string(call) + " is not scripted"); }
-    int32_t touchInitiatedIn(const std::array<float, 4>&) override { unreached("getTouchIDInitiatedInRegion"); }
-    int32_t touchIn(const std::array<float, 4>&) override { unreached("getTouchIDInRegion"); }
-    int32_t swipeDirection(int32_t) override { unreached("getSwipeDirection"); }
-    void clearTouchPoint(int32_t) override { unreached("clearTouchPoint"); }
-    void raiseVirtualButton(int32_t, int32_t) override { unreached("EventManager::raise"); }
-    uint32_t soundFlags() override { return 0; }
-    int32_t radioStation() override { return 0; }
-    void lastRadioStation() override { unreached("lastRadioStation"); }
-    void nextRadioStation() override { unreached("nextRadioStation"); }
-};
+// OG-141: the SoundManager reads of Radio::show 0x32a661 (the driving show's bit 24): flags 0, station 0.
+// OG-141b: AnimatedButton::update 0x327034 (radioButton +0x80) now runs VirtualButton::update, whose
+// TouchScreenBase region reads return -1 as in the oracle (og189_oracle.py TouchScreen vobj), and
+// Cash::drawCash 0x327a71 formats through StringManager::formatAmount, which the oracle scripts as "$%d".
+using SoundOnlyInput = RetailHudOracleInput; // OG-141b: tests/retail_hud_test_input.h
 
 // The whole HUD over a scripted walking -> driving -> walking session.
 void composite(const RetailSprite& sprite)

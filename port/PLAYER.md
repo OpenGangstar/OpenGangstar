@@ -232,3 +232,11 @@ syncBodyToPosition, faceAwayFromVehicleRight, rotateSceneToVehicle, copyVehicleP
 switchContext and the turn completion / scripted destination / locked target / +368 branches of
 Update are ported but not executed in the original comparison (their callees are host methods);
 the world-load comparison executes the real constructor (WORLD_LOAD.md, OG-158).
+
+OG-318: the K07 host part (world_host_player_script.cpp) now runs Character::positionInVehicle
+0x2f4a79 on the Player (oracle: tests/world_host_player_script_seat.inc, 240 original cases),
+the Vehicle field reads of vehicleFields (0x307e15 / 0x307e1d / 0x307e25 / 0x307e79, +0x2b8,
++308 / +312 / +1006) and ScriptManager::playerDrives 0x33d141 (RetailScriptManager::playerDrives;
+the production binding of the application ScriptManager is pending). PlayerTest::justStoleCar
+0x301759 with a Vehicle still throws: RetailVehicle has no +0x1f8 stolen byte, getUniqueId or
+public resetPreviousPos.

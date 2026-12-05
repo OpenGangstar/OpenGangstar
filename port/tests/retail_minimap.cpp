@@ -2,6 +2,7 @@
 // libsanangeles.so MiniMap/Map code executed under unicorn (port/build/reviews/OG-124/og124_oracle.py,
 // MINIMAP.md). The sprite-driven checks need the retail huds.bsprite (--assets).
 #include "retail_minimap.h"
+#include "retail_hud_test_input.h"
 #include "filesystem.h"
 #include "IFileStream.h"
 
@@ -369,6 +370,9 @@ void hudIntegration(const RetailSprite& sprite)
 {
     const auto& d = originalDraws[5]; // a visible MiniMap with six tracked objects
     RetailHud hud(sprite);
+    // OG-141b: Cash::draw2d 0x327be9 now paints through StringManager::formatAmount (the oracle rig's input).
+    RetailHudOracleInput input;
+    hud.bindInput(&input);
     hud.map() = mapFor(d.map);
     RetailMinimapFollowed followed{vec(d.position), vec(d.front), fromBits(d.speed)};
     std::map<uint64_t, RetailMinimapObject> objects;

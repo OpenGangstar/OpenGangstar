@@ -334,6 +334,8 @@ public:
     // with opcode 4 enter State2 once a host is bound (activateStartupScripts).
     explicit RetailScriptVm(std::vector<std::vector<RetailScriptCommand>> scripts);
     void bind(RetailScriptHost* host) { world = host; }
+    // OG-280b: the host bound now (NULL when none), so a nested binding can restore it.
+    RetailScriptHost* boundHost() const { return world; }
 
     // loadScript tail: setState(State2, AnyContext) for opcode-4 scripts. Returns unknown92.
     int32_t activateStartupScripts();

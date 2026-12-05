@@ -232,11 +232,15 @@ public:
     void popAll(bool silent);                          // 0x2e6461
     void switchTo(const char* name, bool silent);      // 0x2e62cd
     void consumeCursor() { ++consumedCursorCount; }    // 0x2e3f21
+    // OG-280b: setTutorialIds 0x2e3e8d (str r1, [r0, #0x48]; str r2, [r0, #0x4c]) and getTutorialIds 0x2e3e95.
+    void setTutorialIds(int32_t first, int32_t second) { tutorialIds = {first, second}; }
+    void getTutorialIds(int32_t& first, int32_t& second) const { first = tutorialIds[0]; second = tutorialIds[1]; }
     int32_t getDepth() const { return host.depth(); }  // 0x2e465d: MenuFX (+0xbc) +0xe4 (OG-195)
     RetailMenuHost& renderFx() const { return host; }  // +0xbc (showDialogArrow's RenderFX::SetVisible)
 
     // state, by original offset
     int32_t mapView = 0;                               // +0x44 (depth of the "Map" state, isInGameMenu)
+    std::array<int32_t, 2> tutorialIds{-1, -1};        // +0x48 / +0x4c (the ctor 0x2e47b2 / 0x2e47b4 store -1)
     int32_t repairCost = 0;                            // +0x50
     std::array<RetailFxCursor, 4> cursors{};           // +0x68
     std::array<int32_t, 4> cursorIds{-1, -1, -1, -1};  // +0xa8

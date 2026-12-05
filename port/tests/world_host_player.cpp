@@ -121,20 +121,8 @@ struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
 
 // OG-219 / OG-239: the K32 wanted world (the K02 boundary's RetailWantedHost) is the session's
 // production RetailWorldWantedHost over its K11 RetailWorldHud (the application RetailHud's +164
-// WantedMeter, checked below); its tutorial owners (K38 / K42) are strict.
-struct StrictWantedTutorial final : RetailWorldWantedTutorial {
-    void setTutorialIds(std::int32_t, std::int32_t) override {
-        retailWorldSessionReach("K38", "RetailWorldWantedTutorial::setTutorialIds");
-    }
-    void pushBlockingTutorial() override { retailWorldSessionReach("K38", "RetailWorldWantedTutorial::pushBlockingTutorial"); }
-};
-// OG-217 (K30): the session's RetailWorldMissionHost is production; its other-cluster callees are strict
-// (its K12 sound is the session's RetailWorldSound, OG-199).
-struct StrictMissionTargets final : RetailWorldMissionTargets { // K33
-    std::optional<RetailMissionTargetState> target(std::string_view) override {
-        retailWorldSessionReach("K33", "RetailWorldMissionTargets::target");
-    }
-};
+// WantedMeter, checked below); OG-280b: its tutorial owner (K38 / K42) and the K30 Mission's K33 targets are
+// the session's (RetailWorldSessionTutorial, RetailWorldSessionMissionTargets).
 
 // OG-201 / OG-239: the K22 host and its K09 callees are the session's; their other-cluster callees are strict.
 // OG-196: the K45 controller behind a Vehicle's PhysicAttributes is the session's RetailWorldVehicleAttributes.
@@ -206,10 +194,8 @@ struct Hosts {
     // K28 (the session's since OG-239): its other-cluster callee (its K14 callees are the session's, OG-210).
     StrictPlayerRespawn respawn;          // K04
     // K02 (OG-191): the session's boundary is production; its other-cluster callees.
-    // K30 (OG-217): the session's RetailWorldMissionHost is production; its K33 targets are strict (its K41
-    // save source and K31 Reward are the session's since OG-254).
-    StrictMissionTargets missionTargets;   // K33
-    StrictWantedTutorial wantedTutorial;   // K32's K38 / K42 tutorial owners
+    // K30 (OG-217): the session's RetailWorldMissionHost is production (its K41 save source and K31 Reward are the
+    // session's since OG-254, its K33 targets since OG-280b).
     RigMenuHost menuHost;
 };
 
@@ -308,10 +294,9 @@ struct Application {
                                         hosts.respawn,
                                         driver,
                                         orientation,
-                                        RetailWorldSessionMissionOwners{hudSprites, hosts.missionTargets,
+                                        RetailWorldSessionMissionOwners{hudSprites,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
-                                        hosts.wantedTutorial,
                                         stateMachine,
                                         loadingScreen};
     }
