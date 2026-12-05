@@ -4,6 +4,7 @@
 #include "IFileStream.h"
 #include "retail_actor_resource.h"
 #include "retail_player_object.h"
+#include "retail_visibility.h"
 
 #include <cstring>
 #include <functional>
@@ -234,6 +235,8 @@ struct RetailWorldSessionBoundary::ActiveCamera final : RetailSceneActiveCamera 
 // Application::_Draw 0x2d4b6d is not wired on the switch-on path (SCENE_MANAGER.md): every row but the
 // driver test is a strict stop naming the original.
 struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHost {
+    RetailWorldSessionBoundary &b;
+    explicit SceneDrawAllHost(RetailWorldSessionBoundary &boundary) : b(boundary) {}
     bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
     [[noreturn]] void setDepthRange(float, float) override {
         throw std::logic_error("CCommonGLDriver::setDepthRange 0x2c50d9 (CCustomSceneManager::drawAll 0x2d87da): the "
@@ -247,11 +250,11 @@ struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHo
         throw std::logic_error("COpenGLESDriver::drawStencilShadow 0x2d0885 (CCustomSceneManager::drawAll 0x2d89da): no "
                                "native stencil shadow owner.");
     }
-    [[noreturn]] void registerSceneNodes(RetailSceneManager &) override {
-        throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: the batch grid node (+0x3d8) and the "
-                               "collectAllNodes list (+0x3ac) need one native root-child list (RetailActorGraph and the "
-                               "boundary's root children keep separate lists; bulletManagerOnRegisterSceneNode is the "
-                               "BulletTraceManager's entry).");
+    void registerSceneNodes(RetailSceneManager &manager) override {
+        if (&manager != &b.scene)
+            throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 on a manager other than the "
+                                   "session's.");
+        b.registerSceneNodes();
     }
     [[noreturn]] std::int32_t windowWidth() override {
         throw std::logic_error("sWindowWidth 0x4b538c (CCustomSceneManager::drawAll 0x2d88dc): the surface width is the "
@@ -259,16 +262,211 @@ struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHo
     }
 };
 
+// ---------------------------------------------------------------- the root children (OG-366)
+// A root child this boundary owns, as RetailActorGraph's root Children list holds it. Each method is that node's
+// own virtual (vtable slots from libsanangeles.so: OnAnimate vt+0x14, OnRegisterSceneNode vt+0x10, getType
+// vt+0xd4; SCENE_MANAGER.md "The root's Children").
+struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
+    RetailWorldSessionBoundary &b;
+    RetailSessionRootChild kind;
+    std::size_t index;
+    std::size_t childCount = 0; // cityLight: the light node's children in the decoded city graph
+    RootChild(RetailWorldSessionBoundary &boundary, RetailSessionRootChild k, std::size_t i)
+        : b(boundary), kind(k), index(i) {}
+
+    void onAnimate(std::uint32_t timeMs) override {
+        switch (kind) {
+        case RetailSessionRootChild::cityNode:
+            throw std::logic_error(
+                "ISceneNode::OnAnimate 0x273335 on GS3DStuff::loadCityPart 0x2df1f5's city node (the CEmptySceneNode "
+                "addEmptySceneNode 0x2df2c8 made a root child; vtable 0x48aa80 keeps the base OnAnimate): its children "
+                "are the city parts' scenes (constructScene 0x297ddc -> constructScene(true) 0x297d8d, the parts' "
+                "animators on their roots), which the session decodes into RetailVisibilityWorld rather than live "
+                "scene nodes, so their OnAnimate (animators, updateAbsolutePosition, CColladaMeshSceneNode::OnAnimate "
+                "0x2a2749, LODSceneNode::OnAnimate 0x2d29a9, CustomBillboardSceneNode::OnAnimate 0x2f800d) is not "
+                "composed.");
+        case RetailSessionRootChild::cityLight:
+            throw std::logic_error("ISceneNode::OnAnimate 0x273335 on load step 4's city light " +
+                                   std::to_string(index) +
+                                   " (collada::CLightSceneNode, vtable 0x49c0b0; root addChild 0x2dfd50): the light is "
+                                   "a RetailVisibilityWorld index, not a live scene node (its visibility, flags and "
+                                   "updateAbsolutePosition vt+0xd0 are not held).");
+        case RetailSessionRootChild::camera:
+            throw std::logic_error("ISceneNode::OnAnimate 0x273335 on the CameraManager camera (CCameraSceneNode, vtable "
+                                   "0x489040; addCameraSceneNode 0x218a45's root child): RetailCameraManager's node "
+                                   "has no ISceneNode side (visibility, animators, updateAbsolutePosition, its children).");
+        case RetailSessionRootChild::skyBox:
+            throw std::logic_error("ISceneNode::OnAnimate 0x273335 on load step 7's CustomSkyBoxSceneNode (vtable "
+                                   "0x4aa988): the sky box node's visibility, flags and absolute transformation "
+                                   "(updateAbsolutePosition vt+0xd0) are not held natively.");
+        case RetailSessionRootChild::sunGlowBillboard:
+            throw std::logic_error("ISceneNode::OnAnimate 0x273335 on load step 8's sun glow CBillboardSceneNode (vtable "
+                                   "0x486fd0) while a root child: its ISceneNode state is not held natively.");
+        case RetailSessionRootChild::trailMesh: {
+            // CMeshSceneNode (vtable 0x48b4c0) keeps ISceneNode::OnAnimate 0x273335: 0x27333a..0x273344 return at
+            // once while +0x12c (isVisible; the root is visible) is clear. Trail::CreateMeshSceneNode leaves it
+            // hidden; RetailTrail::visible() is the node's setVisible state.
+            const auto &node = b.trails.at(index);
+            if (!node.trail->visible())
+                return;
+            throw std::logic_error("ISceneNode::OnAnimate 0x273335 on a visible Trail::CreateMeshSceneNode 0x348cfd "
+                                   "CMeshSceneNode: its option word, animators and updateAbsolutePosition (vt+0xd0) "
+                                   "are not held natively.");
+        }
+        case RetailSessionRootChild::bulletManager:
+            (void)timeMs;
+            b.bulletManagerOnAnimate(); // BulletTraceManager::OnAnimate 0x2f064d (vtable 0x4a9d48; the time is unused)
+            return;
+        }
+        throw std::logic_error("Unknown RetailSessionRootChild.");
+    }
+
+    Collected collect() override {
+        // CSceneManager::collectAllNodes 0x219535: listed unless getType is 'emty' / 'dmmy' / 'daen' / 'smgr'; the
+        // +0x3c0 list when getAnimators is not empty; then the children.
+        switch (kind) {
+        case RetailSessionRootChild::cityNode:
+            // 'emty' (CEmptySceneNode::getType 0x2587b9) is not listed itself; its descendants (the parts' nodes) are
+            // not live natively: this entry stands for their entries in both lists, whatever their count.
+            return {true, true};
+        case RetailSessionRootChild::cityLight:
+            // 'lght' (CLightSceneNode::getType 0x258c3d) is listed. A light with children in the decoded city graph
+            // keeps them (the reparent moves the subtree); they are not live nodes natively, so its entry stands for
+            // their entries in both lists, as the city node's does.
+            return {true, childCount != 0};
+        case RetailSessionRootChild::camera:
+            if (b.glow.cameraChild)
+                throw std::logic_error("CSceneManager::collectAllNodes 0x219535 below the CameraManager camera: its "
+                                       "child, the sun glow billboard (camera addChild 0x2e019e), has no native entry.");
+            return {true, false}; // 'cam_' (CCameraSceneNode::getType 0x256255)
+        case RetailSessionRootChild::skyBox:           // 'sky_' (0x2f8479)
+        case RetailSessionRootChild::sunGlowBillboard: // 'bill' (0x251f25)
+        case RetailSessionRootChild::trailMesh:        // 'mesh' (0x259b41)
+        case RetailSessionRootChild::bulletManager:    // 'unkn' (ISceneNode::getType 0x272a99)
+            return {true, false}; // no animators, no children (the ctors and the load add none)
+        }
+        throw std::logic_error("Unknown RetailSessionRootChild.");
+    }
+
+    void onRegisterSceneNode() override {
+        switch (kind) {
+        case RetailSessionRootChild::cityNode:
+            throw std::logic_error("CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the city parts' collected nodes "
+                                   "(GS3DStuff::loadCityPart 0x2df1f5; CColladaMeshSceneNode::OnRegisterSceneNode "
+                                   "0x2a2a09, collada::CParticleSystemSceneNode 0x2a6261, CustomBillboardSceneNode): "
+                                   "they are not live scene nodes natively.");
+        case RetailSessionRootChild::cityLight:
+            throw std::logic_error("irr::scene::CLightSceneNode::OnRegisterSceneNode 0x259335 (doLightRecalc, "
+                                   "ESNRP_LIGHT) on load step 4's city light " + std::to_string(index) +
+                                   ": the light pass has no native owner.");
+        case RetailSessionRootChild::camera:
+            throw std::logic_error("irr::scene::CCameraSceneNode::OnRegisterSceneNode 0x256fbd (collected camera): the "
+                                   "projection / view recalculation and its pass-0 registration have no native driver "
+                                   "transform owner.");
+        case RetailSessionRootChild::skyBox:
+            throw std::logic_error("CustomSkyBoxSceneNode::OnRegisterSceneNode 0x2f8495: the sky box's pass-2 "
+                                   "registration has no native RetailSceneRenderNode.");
+        case RetailSessionRootChild::sunGlowBillboard:
+            throw std::logic_error("irr::scene::CBillboardSceneNode::OnRegisterSceneNode 0x2521f1 on the sun glow "
+                                   "billboard: no native RetailSceneRenderNode.");
+        case RetailSessionRootChild::trailMesh:
+            // CMeshSceneNode::OnRegisterSceneNode 0x259c31: 0x259c3c..0x259c46 return while +0x12c is clear.
+            if (!b.trails.at(index).trail->visible())
+                return;
+            throw std::logic_error("irr::scene::CMeshSceneNode::OnRegisterSceneNode 0x259c31 on a visible Trail mesh "
+                                   "node: its per-material registration has no native RetailSceneRenderNode.");
+        case RetailSessionRootChild::bulletManager:
+            b.bulletManagerOnRegisterSceneNode(); // BulletTraceManager::OnRegisterSceneNode 0x2f035d
+            return;
+        }
+        throw std::logic_error("Unknown RetailSessionRootChild.");
+    }
+};
+
 // ---------------------------------------------------------------- the boundary
 RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionBoundaryOwners &owners)
     : o(owners), bulletHost(std::make_unique<BulletHost>(*this)), bulletNode(std::make_unique<BulletSceneNode>(*this)),
-      camera(std::make_unique<ActiveCamera>(*this)), drawAllHost(std::make_unique<SceneDrawAllHost>()) {
+      camera(std::make_unique<ActiveCamera>(*this)), drawAllHost(std::make_unique<SceneDrawAllHost>(*this)) {
     // CameraManager::CameraManager's addCameraSceneNode (makeActive): the camera is the active camera
     // before the world session exists (Application::Init).
     scene.setActiveCamera(camera.get());
 }
 
-RetailWorldSessionBoundary::~RetailWorldSessionBoundary() = default;
+RetailWorldSessionBoundary::~RetailWorldSessionBoundary() {
+    // The root keeps no reference natively: this boundary's root children leave the root's list with it.
+    for (auto &child : rootNodes)
+        o.graph.releaseRootChild(*child);
+}
+
+RetailWorldSessionBoundary::RootChild &RetailWorldSessionBoundary::addRootChild(RetailSessionRootChild kind,
+                                                                                std::size_t index) {
+    rootNodes.push_back(std::make_unique<RootChild>(*this, kind, index));
+    auto &child = *rootNodes.back();
+    try {
+        o.graph.addRootChild(child); // root addChild (vt+0x6c): appended to the root's Children list
+    } catch (...) {
+        rootNodes.pop_back();
+        throw;
+    }
+    return child;
+}
+
+std::vector<std::pair<RetailSessionRootChild, std::size_t>> RetailWorldSessionBoundary::rootChildren() const {
+    std::vector<std::pair<RetailSessionRootChild, std::size_t>> out;
+    for (const auto *entry : o.graph.root().children())
+        for (const auto &child : rootNodes)
+            if (entry->rootChild() == child.get())
+                out.emplace_back(child->kind, child->index);
+    return out;
+}
+
+void RetailWorldSessionBoundary::addCityNode() {
+    if (cityNode)
+        throw std::logic_error("GS3DStuff::loadCityPart 0x2df1f5 added a second city node (city was not NULL).");
+    cityNode = &addRootChild(RetailSessionRootChild::cityNode, 0); // addEmptySceneNode(NULL, -1) 0x2df2c8
+}
+
+void RetailWorldSessionBoundary::buildCityRoot(const RetailVisibilityWorld &world) {
+    if (!cityNode)
+        throw std::logic_error("GS3DStuff::load step 4 before step 3's city node.");
+    if (batchRoot)
+        throw std::logic_error("GS3DStuff::load step 4 ran twice (setBatchRoot).");
+    // 0x2dfd2a..0x2dfd78: per light, getParent, root addChild 0x2dfd50, CleanParents(parent) 0x2dfd58 (the city's
+    // decoded graph, RetailVisibilityWorld, already holds the detach), setPosition(getAbsolutePosition).
+    for (std::size_t i = 0; i < world.lights.size(); ++i) {
+        auto &light = addRootChild(RetailSessionRootChild::cityLight, i);
+        light.childCount = world.graph.at(world.lights[i]).children.size();
+    }
+    batchRoot = true;         // setBatchRoot(city) 0x2dfde4 (CCustomSceneManager +0x3d8)
+    o.graph.collectAllNodes(); // CSceneManager::collectAllNodes() 0x2dfdf4 (+0x3d4 dirty: rebuilt)
+}
+
+void RetailWorldSessionBoundary::addCameraNode() {
+    if (cameraNode)
+        return; // CameraManager::getInstance after the first: the singleton exists, nothing is added
+    cameraNode = &addRootChild(RetailSessionRootChild::camera, 0);
+}
+
+void RetailWorldSessionBoundary::registerSceneNodes() {
+    // CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: the batch grid node (+0x3d8) when set (setBatchRoot, load
+    // step 4) and not compiling, then every node of the collectAllNodes list (+0x3ac, read by index against its
+    // count each iteration), vt+0x10. The list is the last collectAllNodes snapshot (load step 4's): the game's
+    // manager never recollects it (its update 0x2d7179 does not).
+    if (batchRoot)
+        throw std::logic_error("CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 (CCustomSceneManager::"
+                               "OnRegisterSceneNode 0x2d7ab6, the +0x3d8 batch root): the session's RetailBatchGrid "
+                               "registration is not composed onto its RetailSceneManager.");
+    const auto &nodes = o.graph.collectedNodes();
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        auto *child = nodes[i]->rootChild();
+        if (!child)
+            throw std::logic_error("OnRegisterSceneNode (vt+0x10, CCustomSceneManager::OnRegisterSceneNode 0x2d7a8a) "
+                                   "of an actor scene node (CColladaMeshSceneNode 0x2a2a09, CRootSceneNode 0x29c495, "
+                                   "collada::CParticleSystemSceneNode 0x2a6261): RetailActorSceneDraw registers actor "
+                                   "nodes into its own lists, not onto the session's RetailSceneManager.");
+        child->onRegisterSceneNode();
+    }
+}
 
 RetailActorScene &RetailWorldSessionBoundary::impact(std::size_t i) {
     if (i >= impacts.size())
@@ -321,27 +519,24 @@ void RetailWorldSessionBoundary::attachSkyBox(RetailSkyBox &box) {
     if (sky)
         throw std::logic_error("GS3DStuff::load step 7 attached a second sky box.");
     // root addChild (vt+0x6c), setRotation(quaternion::set(-pi/2, 0, 0)), drop: the root keeps it.
+    addRootChild(RetailSessionRootChild::skyBox, 0);
     sky = SkyBoxNode{&box, retailSkyBoxRelative()};
-    root.emplace_back(RetailSessionRootChild::skyBox, 0);
 }
 
 void RetailWorldSessionBoundary::addSunGlowBillboard() {
     if (glow.created)
         throw std::logic_error("GS3DStuff::load step 8 created a second sun glow billboard.");
-    glow.created = true; // addBillboardSceneNode(NULL, ...): parent NULL is the root
-    root.emplace_back(RetailSessionRootChild::sunGlowBillboard, 0);
+    sunGlowChild = &addRootChild(RetailSessionRootChild::sunGlowBillboard, 0); // addBillboardSceneNode(NULL, ...)
+    glow.created = true; // parent NULL is the root
 }
 
 void RetailWorldSessionBoundary::attachSunGlow(const RetailSunGlow &value) {
     if (!glow.created || glow.cameraChild)
         throw std::logic_error("Sun glow statements without step 8's addBillboardSceneNode.");
     glow.glow = &value;
-    // The active camera's addChild: removed from the root's children, the camera's child.
-    for (auto it = root.begin(); it != root.end(); ++it)
-        if (it->first == RetailSessionRootChild::sunGlowBillboard) {
-            root.erase(it);
-            break;
-        }
+    // The active camera's addChild (0x2e019e): child->remove() takes it out of the root's Children list; it is
+    // the camera's child (RetailCameraManager's node holds no Children list: SunGlowNode::cameraChild).
+    o.graph.removeRootChild(*sunGlowChild);
     glow.cameraChild = true;
 }
 
@@ -359,7 +554,12 @@ void RetailWorldSessionBoundary::createTrailMesh(const RetailTrail &trail) {
     // effect on the node, so the order is unobservable here.
     const auto trailTexture = o.driver.textures.getTexture(retailTrailTexturePath);
     trails.push_back(retailTrailCreateMeshSceneNode(trail, trailTexture));
-    root.emplace_back(RetailSessionRootChild::trailMesh, trails.size() - 1);
+    try {
+        addRootChild(RetailSessionRootChild::trailMesh, trails.size() - 1); // addMeshSceneNode(mesh, NULL, ...)
+    } catch (...) {
+        trails.pop_back();
+        throw;
+    }
 }
 
 void RetailWorldSessionBoundary::applyFog(const RetailSessionFog &fog) {
@@ -424,19 +624,6 @@ struct SceneUpdateHost final : RetailSceneUpdateHost {
     void animateRoot(std::uint32_t time) override { root(time); }    // 0x2d71b4 root vt+0x14
 };
 
-const char *rootChildName(RetailSessionRootChild child) {
-    switch (child) {
-    case RetailSessionRootChild::skyBox:
-        return "load step 7's CustomSkyBoxSceneNode (ctor 0x2f96e9)";
-    case RetailSessionRootChild::sunGlowBillboard:
-        return "load step 8's sun glow CBillboardSceneNode (addBillboardSceneNode)";
-    case RetailSessionRootChild::trailMesh:
-        return "Trail::CreateMeshSceneNode 0x348cfd's CMeshSceneNode";
-    case RetailSessionRootChild::bulletManager:
-        return "load step 12's BulletTraceManager (OnAnimate 0x2f064d)";
-    }
-    return "an unknown root child";
-}
 } // namespace
 
 void RetailWorldSessionBoundary::updateScene(float timeMs, bool dontAnimate, RetailVirtualTimer &timer) {
@@ -448,30 +635,11 @@ void RetailWorldSessionBoundary::animateSceneRoot(std::uint32_t time) {
     // ISceneNode::OnAnimate 0x273335 on the root (the manager's ISceneNode subobject, secondary vtable 0x4a73a0
     // slot +0x14): its visibility (+0x12c) and option 1, its animators (+0xfc), updateAbsolutePosition(false)
     // (vt+0xd0), every child's OnAnimate (vt+0x14) in Children (+0xf0) order, then flags (+0x128) &= ~0x40.
-    // RetailActorGraph's root is that node; its children are the root children the graph owns (scene-pool
-    // actors, the Player, weapons, explosions, impacts). The root's other children are held elsewhere:
-    // * GS3DStuff::loadCityPart 0x2df1f5's city node (addEmptySceneNode(NULL, -1) 0x2df2c8 at the first part,
-    //   the city parts' scenes below it; load step 4 adds the lights), decoded into RetailVisibilityWorld
-    //   rather than live scene nodes;
-    // * the CameraManager camera (addCameraSceneNode 0x218a45: a root child from CameraManager::getInstance
-    //   0x332539's first call, load step 5 0x2dfee6), RetailCameraManager's node;
-    // * this boundary's root children (rootChildren()).
-    // No native list records their order among the graph's children, so the walk stops strictly once any exists.
-    // The city node precedes the camera and this boundary's children (load steps 3, 5 and 7 onward).
-    if (o.city)
-        throw std::logic_error("ISceneNode::OnAnimate 0x273335 on the scene-manager root (CCustomSceneManager::update "
-                               "0x2d7179): GS3DStuff::loadCityPart 0x2df1f5 added the city node (addEmptySceneNode "
-                               "0x2df2c8, a root child holding the city parts' scenes); the session keeps the city as "
-                               "RetailVisibilityWorld's decoded graph, not live scene nodes, so its OnAnimate "
-                               "(animators, updateAbsolutePosition, children) and its order among the root's children "
-                               "(RetailActorGraph, the CameraManager camera, the boundary's root children) are not "
-                               "composed.");
-    if (!root.empty())
-        throw std::logic_error(std::string("ISceneNode::OnAnimate 0x273335 on the scene-manager root "
-                                           "(CCustomSceneManager::update 0x2d7179): the root child ") +
-                               rootChildName(root.front().first) +
-                               " is held by RetailWorldSessionBoundary, outside RetailActorGraph's root children; "
-                               "their order is not recorded.");
+    // RetailActorGraph's root is that node. OG-366: its Children list is the root's one list: the actor scenes the
+    // graph owns (scene-pool actors, the Player, weapons, explosions, impacts) and this boundary's root children
+    // (the city node from load step 3, the city lights from step 4, the camera from step 5, the sky box, the sun
+    // glow billboard until the camera takes it, trail meshes, the BulletTraceManager), each appended at its
+    // original addChild. Each child's own OnAnimate runs in that order; the first unported one throws.
     o.graph.animateRoot(time);
 }
 
@@ -484,8 +652,8 @@ void RetailWorldSessionBoundary::attachBulletManager(RetailBulletTraceManager &m
         throw std::logic_error("GS3DStuff::load step 12 attached a second BulletTraceManager.");
     if (!material)
         throw std::logic_error("BulletTraceManager attached before its ctor's material and impacts.");
-    bullets = &manager; // root addChild, drop: the root keeps it
-    root.emplace_back(RetailSessionRootChild::bulletManager, 0);
+    addRootChild(RetailSessionRootChild::bulletManager, 0); // root addChild 0x2e03a0, drop: the root keeps it
+    bullets = &manager;
 }
 
 std::vector<RetailBulletTraceDraw> RetailWorldSessionBoundary::takeBulletTraceDraws() {

@@ -36,6 +36,10 @@
 //                          is the CameraManager node (addCameraSceneNode makes it active), whose
 //                          OnRegisterSceneNode 0x256fbd throws (no native driver transform owner)
 //
+//   root children          OG-366: every root child above (and the step-3 city node, the step-4 city lights, the
+//                          step-5 camera) is a RetailSceneRootChild in RetailActorGraph's root Children list, the
+//                          root's one ordered list (updateScene's walk, collectAllNodes, OnRegisterSceneNode)
+//
 // The other clusters' callees are constructor dependencies (RetailWorldSessionOwners):
 //   scriptGameWorld  K28 RetailScriptGameWorld (ScriptManager::loadGame / resetGame callees)
 //   missionHost      K30 RetailMissionHost (Mission::idle callees)
@@ -77,6 +81,7 @@
 
 class FileSystemBase;
 class RetailPlayerObject;
+struct RetailVisibilityWorld;
 
 // ---------------------------------------------------------------- the video driver's textures
 // CTextureManager (CNullDriver +8). getTexture(name) 0x2b8665: fileSystem->getAbsolutePath(name)
@@ -195,8 +200,17 @@ struct RetailBulletTraceDraw {
     std::uint32_t vertexCount = 0, primitiveCount = 0;
 };
 
-// The scene-manager root's children the boundary adds (actor scenes go to RetailActorGraph).
-enum class RetailSessionRootChild : std::uint8_t { skyBox, sunGlowBillboard, trailMesh, bulletManager };
+// The scene-manager root's children the boundary adds (actor scenes go to RetailActorGraph). OG-366: each is a
+// RetailSceneRootChild registered into RetailActorGraph's root Children list, the root's one ordered list.
+enum class RetailSessionRootChild : std::uint8_t {
+    skyBox,           // load step 7: CustomSkyBoxSceneNode (ctor 0x2f96e9), root addChild 0x2e0034
+    sunGlowBillboard, // load step 8: addBillboardSceneNode(NULL, ...) 0x2e00a8, until the camera's addChild 0x2e019e
+    trailMesh,        // load step 12: Trail::CreateMeshSceneNode 0x348cfd's CMeshSceneNode
+    bulletManager,    // load step 12: root addChild(BulletTraceManager) 0x2e03a0
+    cityNode,         // load step 3: GS3DStuff::loadCityPart 0x2df1f5's addEmptySceneNode(NULL, -1) 0x2df2c8
+    cityLight,        // load step 4: the city's ESNT_LIGHT nodes, root addChild 0x2dfd50 (getSceneNodesFromType order)
+    camera,           // load step 5: CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root)
+};
 
 // ---------------------------------------------------------------- the boundary
 struct RetailWorldSessionBoundaryOwners {
@@ -259,12 +273,22 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     // drawAll's driver / OnRegisterSceneNode / sWindowWidth calls: strict stops (_Draw is not wired).
     RetailSceneDrawAllHost &sceneDrawAllHost();
     // OG-358: CCustomSceneManager::update 0x2d7179 on sceneManager() (Application::_Draw 0x2d4fe1's vt+0xc8 call at
-    // 0x2d5054). `timer` is the device's virtual timer (os::Timer::getTime 0x1e088c). The root's OnAnimate
-    // (ISceneNode::OnAnimate 0x273335) is RetailActorGraph::animateRoot while every root child is a graph child;
-    // once GS3DStuff::loadCityPart 0x2df1f5 has added the city node (or a root child of this boundary exists) it
-    // throws: those root children have no native OnAnimate and their order among the graph's is not recorded
-    // (SCENE_MANAGER.md "update").
+    // 0x2d5054). `timer` is the device's virtual timer (os::Timer::getTime 0x1e088c). OG-366: the root's OnAnimate
+    // (ISceneNode::OnAnimate 0x273335) is RetailActorGraph::animateRoot over the root's one Children list: the actor
+    // scenes and this boundary's root children in addChild order, each child's own OnAnimate (SCENE_MANAGER.md
+    // "The root's Children"). The first child whose OnAnimate is not ported throws (the city node, from step 3).
     void updateScene(float timeMs, bool dontAnimate, RetailVirtualTimer &timer);
+    // ---- OG-366: the root children GS3DStuff::load adds outside the actor scenes (registered in load order)
+    // Step 3, the first GS3DStuff::loadCityVisual: loadCityPart 0x2df1f5's addEmptySceneNode(NULL, -1) 0x2df2c8 (a
+    // CEmptySceneNode, root child) that `city` holds; later parts are its children (0x2df2a0).
+    void addCityNode();
+    // Step 4 (0x2dfce2): each ESNT_LIGHT node of the city (getSceneNodesFromType 0x272f8d order, `world.lights`) is
+    // reparented to the root (addChild 0x2dfd50, CleanParents of its old parent); setBatchRoot(city) 0x2dfde4; then
+    // CSceneManager::collectAllNodes 0x2dfdf4 over the root's Children (RetailActorGraph::collectAllNodes).
+    void buildCityRoot(const RetailVisibilityWorld &world);
+    // Step 5: the first CameraManager::getInstance 0x2dfee6 constructs the manager, whose addCameraSceneNode
+    // (vt+0x44, parent NULL) 0x218a45 makes the camera a root child (0x218aa8). Later calls add nothing.
+    void addCameraNode();
 
     // ---- state views (OG-151's renderer)
     struct SkyBoxNode {
@@ -282,9 +306,12 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     const RetailBulletTraceManager *bulletManager() const { return bullets; }
     const RetailBillboardMaterial *bulletMaterial() const { return material ? &*material : nullptr; }
     const std::vector<std::shared_ptr<RetailActorScene>> &bulletImpacts() const { return impacts; }
-    // The root children in addChild order (a reparented or removed child is gone); the index is
-    // into trailMeshes() for trailMesh and 0 otherwise.
-    const std::vector<std::pair<RetailSessionRootChild, std::size_t>> &rootChildren() const { return root; }
+    // This boundary's root children in the root's Children order (a view of RetailActorGraph's root list: the
+    // actor scenes between them are skipped; a reparented or removed child is gone); the index is into
+    // trailMeshes() for trailMesh, into the step-4 light order for cityLight, and 0 otherwise.
+    std::vector<std::pair<RetailSessionRootChild, std::size_t>> rootChildren() const;
+    // CCustomSceneManager +0x3d8 (setBatchRoot at load step 4): the batch grid node OnRegisterSceneNode visits first.
+    bool batchRootSet() const { return batchRoot; }
     // The render calls recorded since the last take (BulletTraceManager::render runs once per frame
     // in which it is registered).
     std::vector<RetailBulletTraceDraw> takeBulletTraceDraws();
@@ -298,8 +325,12 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     struct BulletSceneNode;
     struct ActiveCamera;
     struct SceneDrawAllHost;
+    struct RootChild;
     RetailActorScene &impact(std::size_t i);
+    RootChild &addRootChild(RetailSessionRootChild kind, std::size_t index); // root addChild (vt+0x6c)
     void animateSceneRoot(std::uint32_t timeMs); // the root's ISceneNode::OnAnimate 0x273335 (updateScene)
+    // CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 (drawAll's vt+0x188).
+    void registerSceneNodes();
     RetailBulletTraceManager &attachedBulletManager(const char *callee);
     RetailWorldSessionBoundaryOwners o;
     RetailSceneManager scene;
@@ -311,7 +342,11 @@ class RetailWorldSessionBoundary final : public RetailSessionBoundary {
     std::vector<std::shared_ptr<RetailActorScene>> impacts;
     std::shared_ptr<RetailActorLoadedResource> impactResource;           // one CResFileManager load
     RetailBulletTraceManager *bullets = nullptr;
-    std::vector<std::pair<RetailSessionRootChild, std::size_t>> root;
+    // OG-366: the root children this boundary owns, registered in RetailActorGraph's root Children list (that
+    // list holds their order; this keeps their lifetime).
+    std::vector<std::unique_ptr<RootChild>> rootNodes;
+    RootChild *cityNode = nullptr, *cameraNode = nullptr, *sunGlowChild = nullptr;
+    bool batchRoot = false;
     std::vector<RetailBulletTraceDraw> draws;
     std::optional<RetailBillboardMaterial> pendingMaterial; // the driver's current material (setMaterial)
     std::unique_ptr<BulletHost> bulletHost;

@@ -153,36 +153,75 @@ OnAnimate is `RetailActorGraph::animateRoot`: RetailActorGraph's root node is th
 `onAnimate` is ISceneNode::OnAnimate 0x273335 (visibility, option 1, animators, `updateAbsolutePosition(false)`,
 children in order, then flags &= ~0x40; SCENE_GRAPH.md). Graph mutation during the walk is refused.
 
-The graph's children are the root children it owns (scene-pool actors, the Player, weapons, explosions, impacts).
-Three other kinds of root child are held elsewhere:
-* `GS3DStuff::loadCityPart` 0x2df1f5's city node: at the first part, `addEmptySceneNode(NULL, -1)` (0x2df2c8), then
-  `city->addChild(part scene)` (0x2df2a0) for each part; load step 4 adds the lights. The session decodes the city
-  into `RetailVisibilityWorld`; there are no live city scene nodes.
-* The CameraManager camera. `CSceneManager::addCameraSceneNode` 0x218a45 replaces a NULL parent by the root
-  (0x218aa8), so it is a root child from `CameraManager::getInstance` 0x332539's first call (GS3DStuff::load step
-  5, 0x2dfee6). `RetailCameraManager`'s node has no ISceneNode side.
-* The boundary's root children (`rootChildren()`: sky box, sun glow billboard, trail meshes, BulletTraceManager).
+### The root's Children (OG-366)
 
-Nothing records their order among the graph's children. The walk therefore throws a `std::logic_error` naming
-ISceneNode::OnAnimate 0x273335 and `GS3DStuff::loadCityPart 0x2df1f5` once the city exists (GS3DStuff::city is
-built at the first loadCityVisual). It throws naming the boundary's first root child if one exists without the city.
-The city comes first in the load (steps 3, then 5 and 7 on), so until step 3 every root child is a graph child and
-the walk is complete.
+The root has ONE ordered Children list: RetailActorGraph's root node's `children()`. The actor scenes the graph owns
+(scene-pool actors, the Player, weapons, explosions, impacts) are in it, and so is every other root child, as a
+`RetailSceneRootChild` registered with `RetailActorGraph::addRootChild` at its original addChild. irr list semantics
+(og366_root_children.py runs the original ISceneNode::addChild 0x273479 / removeChild 0x2731f5): addChild appends at
+the tail; adding a listed child removes it first (child->remove()) and appends it again; removeChild erases it and
+returns false for a non-child; each change notifies the manager (vt+0xc0, the hierarchy-dirty byte). A root child's
+owner keeps it alive (no addChild grab natively); `releaseRootChild` unlinks it at the owner's teardown.
+
+The root children outside the actor scenes, from `GS3DStuff::load`'s step table (jump table at 0x2dfb68; steps 0..13
+decoded: 0x2dfbd6, 0x2dfc06, 0x2dfc36, 0x2dfc6e, 0x2dfce2, 0x2dfe70, 0x2dff04, 0x2dffb8, 0x2e006c, 0x2e0214, 0x2e028c,
+0x2e02fa, 0x2e037a, 0x2dfb72), all owned by `RetailWorldSessionBoundary` (`rootChildren()` is its view of the list):
+
+| Step | Node | Added at | OnAnimate (vt+0x14) | collectAllNodes | OnRegisterSceneNode (vt+0x10) |
+| --- | --- | --- | --- | --- | --- |
+| 3 | city node, CEmptySceneNode (vtable 0x48aa80) | first loadCityVisual: loadCityPart's addEmptySceneNode(NULL, -1) 0x2df2c8 (`addCityNode`) | ISceneNode 0x273335 over the city parts: **throws** (no live city nodes) | 'emty' not listed; its entry stands for the parts' entries | **throws** |
+| 4 | each city light, collada::CLightSceneNode (0x49c0b0) | root addChild 0x2dfd50, getSceneNodesFromType order (`buildCityRoot`) | ISceneNode 0x273335: **throws** | 'lght' listed; a light with children (the reparent keeps them) stands for their entries too | CLightSceneNode 0x259335: **throws** |
+| 5 | CameraManager camera, CCameraSceneNode (0x489040) | first CameraManager::getInstance 0x2dfee6, addCameraSceneNode 0x218a45 (NULL -> root) (`addCameraNode`) | ISceneNode 0x273335: **throws** | 'cam_' listed; its child (the sun glow, step 8) throws | 0x256fbd: **throws** |
+| 7 | CustomSkyBoxSceneNode (0x4aa988) | root addChild 0x2e0034 (`attachSkyBox`) | ISceneNode 0x273335: **throws** | 'sky_' listed | 0x2f8495: **throws** |
+| 8 | sun glow CBillboardSceneNode (0x486fd0) | addBillboardSceneNode(NULL) 0x2e00a8; removed by the camera's addChild 0x2e019e | ISceneNode 0x273335: **throws** | 'bill' listed | 0x2521f1: **throws** |
+| 12 | BulletTraceManager (0x4a9d48) | root addChild 0x2e03a0, after its ctor's 8 impact scenes (actor scenes) | 0x2f064d (ported) | 'unkn' listed | 0x2f035d (ported) |
+| 12 | Trail mesh, CMeshSceneNode (0x48b4c0) | Trail::CreateMeshSceneNode 0x348cfd | ISceneNode 0x273335: returns while hidden (0x273340); visible: **throws** | 'mesh' listed | 0x259c31: returns while hidden; visible: **throws** |
+
+Steps 0, 1, 2, 6, 9, 10, 11 and 13 add no root child outside the actor scenes (step 6's heightmap scene is not
+attached; step 9's Player and step 2's pools are actor scenes). OctTreeAABB::BuildRootNodes 0x2dbbc9 (step 4) hides
+the billboard roots (setVisible(false)) but makes no addChild call.
+
+The actor scenes are not a segment of their own: each is appended at its own addChild, so actor scenes and the
+children above interleave in call order, and an actor spawned after the load follows the trail meshes. In the retail
+session at step 7 the list is the city node, the 2 lights, 174 actor scenes added after step 4's collect and before the
+camera (step 5 runs SpawnPoint::CreateAllSpawnInstances 0x2dfee2 before CameraManager::getInstance 0x2dfee6), the camera, the sky box, then
+later actor scenes and children (tests/world_session.cpp prints this as "OG-366 root Children shape").
+
+`RetailWorldSessionBoundary::animateSceneRoot` is `RetailActorGraph::animateRoot`: the root's OnAnimate visits every
+child in list order, each child's own OnAnimate. The first child whose OnAnimate is not ported throws a
+`std::logic_error` naming it; the children before it have run. The city node is the first non-actor root child (step
+3), so from step 3 every walk stops at it, after any actor scene added before it (none in the retail session): its subtree is the city parts' scenes
+(constructScene 0x297ddc calls constructScene(true), so part roots carry their animators), with
+CColladaMeshSceneNode::OnAnimate 0x2a2749, LODSceneNode::OnAnimate 0x2d29a9 and CustomBillboardSceneNode::OnAnimate
+0x2f800d below it, and the session keeps the city as RetailVisibilityWorld's decoded graph, not live scene nodes.
+
+Load step 4 runs CSceneManager::collectAllNodes() 0x2dfdf4 over the list (`buildCityRoot`: the lights first, then
+setBatchRoot 0x2dfde4, then the collect). The game's manager never collects again (its update 0x2d7179 and
+OnRegisterSceneNode 0x2d7a59 do not call it), so the +0x3ac list is that snapshot. `registerSceneNodes` (drawAll's
+vt+0x188) runs CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over it: the batch root (set at step 4) **throws**
+(CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 is not composed onto the session's manager), then each listed
+entry's own OnRegisterSceneNode in order; an actor node **throws** (RetailActorSceneDraw registers actor nodes into its
+own lists).
 
 Evidence: `og358_scene_update.py` (port/build/reviews/OG-358) runs the original 0x2d7179 and the os::Timer functions
 listed above unmodified under unicorn, over the real statics. gettimeofday and the root's vt+0x14 are captured.
 `tests/retail_scene_manager.cpp` replays its 42 rows: the sentinel and additive paths, dontAnimate, a negative and a
 NaN time, the 2^24 + 1 ui2f rounding, saturation, speeds 2.5 and -3, nested stop / start, the counter-1 stop,
 LastVirtualTime and real-clock wraps. `tests/world_session.cpp` drives the production `updateScene` over the
-retail load: 3 complete updates (steps 0 to 2), then the strict city stop at step 3.
+retail load: 3 complete updates (steps 0 to 2), then the strict stop at the city node's OnAnimate at step 3. It also
+checks the boundary's root children after step 7 (city node, the step-4 lights, the camera, the sky box).
+`og366_root_children.py` (port/build/reviews/OG-366) runs the original addChild / removeChild / remove /
+OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode over hand-built nodes;
+`tests/retail_actor_graph.cpp` (`rootChildren`) checks the same order rules on the native list.
 
 ## Switch-on path: what is drawn
 
 On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358, above) before the drawAll test and
 the StateMachine draw (OG-284b). drawAll (when Application +0x68 is set) still throws. Blockers:
 * The switch-on smoke stops at `_Draw` update 1 at ScriptManager::draw 0x33fe71 (STATE_MACHINE.md). Behind it,
-  the update's root walk stops from load step 3 on (above).
-* CCustomSceneManager::OnRegisterSceneNode's collectAllNodes list needs the same single root-child list.
+  the update's root walk stops from load step 3 on, at the city node's OnAnimate (above).
+* CCustomSceneManager::OnRegisterSceneNode walks the step-4 collectAllNodes snapshot of the one list; it stops at the
+  batch root (CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1) and at actor or city entries (above).
 * The camera's OnRegisterSceneNode 0x256fbd (above).
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
   no consumer there.

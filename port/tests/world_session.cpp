@@ -1768,7 +1768,7 @@ void retail(const std::filesystem::path &directory) {
     // RetailActorGraph) until the city node exists, then stops strictly.
     std::cout << "scene manager updates: " << sceneUpdates << ", stop at step " << sceneStopStep << ": " << sceneStop
               << '\n';
-    require(sceneUpdates >= 1 && sceneStopStep >= 3 &&
+    require(sceneUpdates >= 1 && sceneStopStep == 3 &&
                 sceneStop.find("GS3DStuff::loadCityPart 0x2df1f5") != std::string::npos &&
                 session->boundary().sceneManager().time() == sceneStopTime &&
                 session->virtualTimer().tickCount() == firstSessionTicks + 1 + static_cast<std::uint32_t>(updates),
@@ -2001,9 +2001,56 @@ void retail(const std::filesystem::path &directory) {
                     sunTexture && sunTexture->name == "add-sun.tga" && sun && sun->translation[0] == -70649.f &&
                     std::abs(sun->translation[1] + 88895.8f) < 0.05f && std::abs(sun->translation[2] - 7196.5f) < 0.05f,
                 "K02 step 7: the sky box over getTexture(./backgroundTex.tga) and the city's sun_dummy-node");
-        require(boundary.skyBoxNode()->relative == retailSkyBoxRelative() && std::count_if(boundary.rootChildren().begin(), boundary.rootChildren().end(), [](const auto &c) { return c.first == RetailSessionRootChild::skyBox; }) == 1 &&
-                    boundary.rootChildren()[0].first == RetailSessionRootChild::skyBox,
-                "K02 step 7: root addChild, setRotation(quaternion::set(-pi/2, 0, 0))");
+        // OG-366: the boundary's root children in the root's one Children list: step 3's city node, step 4's lights
+        // (getSceneNodesFromType order), step 5's camera, then step 7's sky box.
+        const auto children = boundary.rootChildren();
+        const auto lights = session->visibilityWorld()->lights.size();
+        // (GSLoading may have run later steps already: the step-12 children follow.)
+        bool ordered = children.size() >= lights + 3 && children.front().first == RetailSessionRootChild::cityNode &&
+                       children[lights + 1].first == RetailSessionRootChild::camera &&
+                       children[lights + 2].first == RetailSessionRootChild::skyBox &&
+                       std::count_if(children.begin(), children.end(), [](const auto &c) {
+                           return c.first == RetailSessionRootChild::skyBox;
+                       }) == 1;
+        for (std::size_t i = 0; ordered && i < lights; ++i)
+            ordered = children[i + 1].first == RetailSessionRootChild::cityLight && children[i + 1].second == i;
+        std::cout << "OG-366 boundary root children:";
+        for (const auto &c : children)
+            std::cout << ' ' << static_cast<int>(c.first) << ':' << c.second;
+        std::cout << " (" << lights << " city lights); root Children list " << session->graph().root().children().size()
+                  << ", collectAllNodes (step 4) " << session->graph().collectedNodes().size() << " listed\n";
+        // OG-366 review: the actor scenes are not a segment of their own. Step 5's SpawnPoint::CreateAllSpawnInstances
+        // 0x2dfee2 runs before CameraManager::getInstance 0x2dfee6, so its actor scenes sit between the last city light
+        // and the camera in the one list (A = actor scenes, R = a boundary root child).
+        // Every non-actor root child here is the boundary's, so the k-th one is children[k].
+        std::size_t rootChild = 0, run = 0, actorsBetweenLightsAndCamera = 0;
+        std::cout << "OG-366 root Children shape:";
+        for (const auto *entry : session->graph().root().children()) {
+            if (!entry->rootChild()) {
+                ++run;
+                continue;
+            }
+            if (run)
+                std::cout << " A" << run;
+            if (rootChild == lights + 1 && rootChild < children.size() &&
+                children[rootChild].first == RetailSessionRootChild::camera)
+                actorsBetweenLightsAndCamera = run; // the run right after the last light, before the camera
+            run = 0;
+            ++rootChild;
+            std::cout << " R";
+        }
+        if (run)
+            std::cout << " A" << run;
+        std::cout << '\n';
+        ordered = ordered && rootChild == children.size() && actorsBetweenLightsAndCamera > 0;
+        // OG-366 review: load step 4's collectAllNodes 0x2dfdf4 snapshot (never recollected): the city node's entry,
+        // then the lights.
+        const auto &snapshot = session->graph().collectedNodes();
+        ordered = ordered && snapshot.size() == lights + 1 &&
+                  snapshot[0] == session->graph().root().children().front() && snapshot[0]->rootChild();
+        require(boundary.skyBoxNode()->relative == retailSkyBoxRelative() && ordered,
+                "K02 step 7: root addChild, setRotation(quaternion::set(-pi/2, 0, 0)); OG-366: after the city node, "
+                "the lights and the camera in the root's Children list");
     }
     // Step 8.
     require(once(8, "createSunGlow (step 8)", [&] { session->host().createSunGlow("./add-glow.tga"); }) &&
@@ -2011,7 +2058,12 @@ void retail(const std::filesystem::path &directory) {
                 boundary.sunGlowNode().glow == &*session->host().sunGlow() &&
                 textures.texture(session->host().sunGlow()->billboard.material().textures[0]) &&
                 textures.texture(session->host().sunGlow()->billboard.material().textures[0])->name == "add-glow.tga" &&
-                std::count_if(boundary.rootChildren().begin(), boundary.rootChildren().end(), [](const auto &c) { return c.first == RetailSessionRootChild::sunGlowBillboard; }) == 0,
+                [&] { // OG-366: rootChildren() is a view built per call
+                    const auto children = boundary.rootChildren();
+                    return std::count_if(children.begin(), children.end(), [](const auto &c) {
+                               return c.first == RetailSessionRootChild::sunGlowBillboard;
+                           }) == 0;
+                }(),
             "K02 step 8: the sun glow billboard over add-glow.tga, the active camera's child");
     require(f.hasMinimap(), "Step 9: CHudManager +0x88 is the application MiniMap");
     // Step 9: the real PlayerTest(b2World*) (OG-158) with the rig's StepNineHost answers.

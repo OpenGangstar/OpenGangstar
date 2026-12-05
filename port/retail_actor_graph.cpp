@@ -267,6 +267,59 @@ void RetailActorGraph::addChild(RetailActorSceneNode *child) {
     append(*rootNode, retain(*child));
 }
 void RetailActorGraph::addChild(const RetailActorGraphReference &child) { append(*rootNode, child); }
+RetailActorSceneNode *RetailActorGraph::rootChildEntry(const RetailSceneRootChild &child) const {
+    for (const auto &entry : rootChildEntries)
+        if (entry->rootChildOwner == &child)
+            return entry->parentNode == rootNode.get() ? entry.get() : nullptr;
+    return nullptr;
+}
+RetailActorSceneNode &RetailActorGraph::addRootChild(RetailSceneRootChild &child) {
+    checkMutation();
+    RetailActorSceneNode *entry = nullptr;
+    for (const auto &owned : rootChildEntries)
+        if (owned->rootChildOwner == &child)
+            entry = owned.get();
+    if (!entry) {
+        rootChildEntries.emplace_back(new RetailActorSceneNode);
+        entry = rootChildEntries.back().get();
+        entry->rootChildOwner = &child;
+    }
+    MutationScope scope(*this, {});
+    rootNode->childNodes.reserve(rootNode->childNodes.size() + 1);
+    // addChild 0x273479 on the root: child->remove() (0x27349c), the Children entry appended at the tail
+    // (0x2734a2..0x2734cc), setParent 0x273415 (parent pointer, flag 0x80, the root's manager), the manager
+    // notified (0x2734e6). The child's own visibility stays its owner's (no actor visibility propagation).
+    if (entry->parentNode)
+        removeLink(*entry->parentNode, entry);
+    rootNode->childNodes.push_back(entry);
+    assignParent(*entry, rootNode.get());
+    notifyHierarchyChanged();
+    return *entry;
+}
+bool RetailActorGraph::removeRootChild(RetailSceneRootChild &child) {
+    checkMutation();
+    auto *entry = rootChildEntry(child);
+    if (!entry)
+        return false;
+    MutationScope scope(*this, {});
+    return removeLink(*rootNode, entry); // removeChild 0x2731f5: Parent / SceneManager cleared, erased, notified
+}
+void RetailActorGraph::releaseRootChild(RetailSceneRootChild &child) noexcept {
+    for (auto it = rootChildEntries.begin(); it != rootChildEntries.end(); ++it) {
+        auto &entry = **it;
+        if (entry.rootChildOwner != &child)
+            continue;
+        if (entry.parentNode) {
+            auto &siblings = entry.parentNode->childNodes;
+            siblings.erase(std::remove(siblings.begin(), siblings.end(), &entry), siblings.end());
+        }
+        // A stale collected snapshot must not keep the entry.
+        collected.erase(std::remove(collected.begin(), collected.end(), &entry), collected.end());
+        animated.erase(std::remove(animated.begin(), animated.end(), &entry), animated.end());
+        rootChildEntries.erase(it);
+        return;
+    }
+}
 bool RetailActorGraph::removeChild(RetailActorSceneNode *child) { return removeChild(*rootNode, child); }
 void RetailActorGraph::addChild(RetailActorSceneNode &parent, const RetailActorGraphReference &child) {
     append(parent, child);
@@ -276,7 +329,7 @@ bool RetailActorGraph::removeChild(RetailActorSceneNode &parent, RetailActorScen
     const auto found = std::find(parent.childNodes.begin(), parent.childNodes.end(), child);
     if (found == parent.childNodes.end())
         return false; // the Children loop ends without a match: no drop, no notification
-    if (!child->edgeGrabbed())
+    if (!child->edgeGrabbed() && !child->rootChildOwner) // OG-366: a non-actor root child's owner keeps it
         throw std::logic_error("ISceneNode::removeChild 0x2731f5 of the authored node '" + child->uid() +
                                "': its drop would free a node its scene's vectors own (unported).");
     MutationScope scope(*this, {parent.sceneManager()});
@@ -285,7 +338,7 @@ bool RetailActorGraph::removeChild(RetailActorSceneNode &parent, RetailActorScen
 void RetailActorGraph::removeAll(RetailActorSceneNode &parent) {
     checkMutation();
     for (auto *child : parent.childNodes)
-        if (!child->edgeGrabbed())
+        if (!child->edgeGrabbed() && !child->rootChildOwner)
             throw std::logic_error("ISceneNode::removeAll 0x273b4d of '" + parent.uid() + "' with the authored child '" +
                                    child->uid() + "': its drop would free a node its scene's vectors own (unported).");
     auto *manager = parent.sceneManager();
@@ -359,6 +412,15 @@ void RetailActorGraph::releaseActor(RetailActorScene &actor, RetailActorSceneNod
     removeChild(&actor.root());
 }
 void RetailActorGraph::collect(RetailActorSceneNode &node) {
+    if (node.rootChildOwner) {
+        // OG-366: a non-actor root child's own collectAllNodes 0x219535 visit (its entry stands for its subtree).
+        const auto entered = node.rootChildOwner->collect();
+        if (entered.listed)
+            collected.push_back(&node);
+        if (entered.animated)
+            animated.push_back(&node);
+        return;
+    }
     const auto type = node.type();
     if (type != 0x79746d65 && type != 0x796d6d64 && type != 0x6e656164 && type != 0x72676d73)
         collected.push_back(&node);

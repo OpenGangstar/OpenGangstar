@@ -444,6 +444,9 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             withoutDot(d.scenePath) != withoutDot(part.scene.path) || withoutDot(d.unknown20) != withoutDot(part.additionalPath))
             throw std::runtime_error("GS3DStuff::loadCityVisual: descriptor " + d.objectsPath +
                                      " is not city part " + std::to_string(s.visualPartCount) + " of the decoded city.");
+        // OG-366: the first part's GS3DStuff::city is NULL: addEmptySceneNode(NULL, -1) 0x2df2c8, a root child.
+        if (s.visualPartCount == 0)
+            s.boundaryHost->addCityNode();
         ++s.visualPartCount;
     }
 
@@ -456,6 +459,9 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         if (s.visibility)
             throw std::logic_error("GS3DStuff::load step 4 ran twice.");
         s.visibility = std::make_unique<RetailVisibilityWorld>(retailVisibilityCityWorld(*s.cityAssets));
+        // OG-366: the lights' root addChild (0x2dfd50), setBatchRoot 0x2dfde4 and collectAllNodes 0x2dfdf4 over the
+        // root's one Children list.
+        s.boundaryHost->buildCityRoot(*s.visibility);
         s.batches = std::make_unique<RetailBatchCityStream>(
             retailBatchCityStream(*s.cityAssets, *s.visibility, s.o.windowWidth));
         s.grid = std::make_unique<RetailBatchGrid>(s.batches->draws);
@@ -472,7 +478,10 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         s.spawnSystem->createAllSpawnInstances(); // 0x3065e5
     }
     // CameraManager::getInstance 0x332539 (twice), getCamera 0x331dd5 ()->setFarValue (vt+0x144).
-    void setCameraFarValue(float value) override { s.o.camera.node.farValue = value; }
+    void setCameraFarValue(float value) override {
+        s.boundaryHost->addCameraNode(); // OG-366: the first getInstance 0x2dfee6's addCameraSceneNode: a root child
+        s.o.camera.node.farValue = value;
+    }
 
     // ---- K01: step 6
     // constructScene(path, DefaultFactory), PhysicAttributes::CreateNeighborTris 0x31cc69(node, 0):

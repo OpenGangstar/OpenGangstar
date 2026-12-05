@@ -47,6 +47,30 @@ class RetailActorGraphReference {
     std::shared_ptr<RetailActorSubtree> subtree;
 };
 
+// OG-366: a child of the scene manager's root that no actor scene owns: GS3DStuff::loadCityPart 0x2df1f5's
+// city node, load step 4's city lights, the CameraManager camera, the sky box, the sun glow billboard,
+// Trail::CreateMeshSceneNode's mesh nodes and the BulletTraceManager (SCENE_MANAGER.md "The root's Children").
+// Its owner registers it at the original addChild (RetailActorGraph::addRootChild) into the root's ONE
+// Children list, beside the actor scenes; the root walks reach it in that order. Each method is the node's
+// own virtual; an unported one throws a std::logic_error naming the original function and address.
+class RetailSceneRootChild {
+  public:
+    virtual ~RetailSceneRootChild() = default;
+    // vt+0x14 OnAnimate, as the root's ISceneNode::OnAnimate 0x273335 calls it.
+    virtual void onAnimate(std::uint32_t timeMs) = 0;
+    // CSceneManager::collectAllNodes(ISceneNode*) 0x219535 on this node and its subtree: `listed` when the node
+    // (getType vt+0xd4 not emty / dmmy / daen / smgr) or a descendant enters the +0x3ac list, `animated` when one
+    // has animators (the +0x3c0 list). The entry stands for its whole subtree in both lists; a subtree the port
+    // does not hold as live nodes is one such entry, whose onRegisterSceneNode throws.
+    struct Collected {
+        bool listed = false;
+        bool animated = false;
+    };
+    virtual Collected collect() = 0;
+    // vt+0x10 OnRegisterSceneNode, as CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 calls it per listed node.
+    virtual void onRegisterSceneNode() = 0;
+};
+
 // Bounded real global manager/root: actual ordered children and retained owners.
 // Camera, culling, renderer and float-clock conversion remain separate hosts.
 class RetailActorGraph {
@@ -84,6 +108,18 @@ class RetailActorGraph {
     void addChild(RetailActorSceneNode *);
     void addChild(const RetailActorGraphReference &);
     bool removeChild(RetailActorSceneNode *);
+    // OG-366: the root's addChild 0x273479 of a non-actor root child (RetailSceneRootChild): the child's entry is
+    // appended to the root's Children list (root().children(), the same list the actor scenes are in); a child
+    // already listed is removed first and appended again (child->remove()). The owner keeps the child alive while
+    // it is listed (natively the owner's object, not an addChild grab); it is not visited by actor visibility.
+    RetailActorSceneNode &addRootChild(RetailSceneRootChild &);
+    // The root's removeChild 0x2731f5 of a listed non-actor child (a reparent's child->remove(), e.g. the sun glow
+    // billboard's camera addChild): false when it is not listed.
+    bool removeRootChild(RetailSceneRootChild &);
+    // The listed entry of a non-actor root child (NULL when it is not a root child).
+    RetailActorSceneNode *rootChildEntry(const RetailSceneRootChild &) const;
+    // The owner's teardown: the entry unlinked without the mutation guard or a hierarchy notification.
+    void releaseRootChild(RetailSceneRootChild &) noexcept;
     // OG-244 nested scene edges (SCENE_GRAPH.md): the ISceneNode operations on ANY parent node,
     // the global root included (the root-only forms above are these with parent = root()).
     //   addChild 0x273479: grab, child->remove(), append, setParent 0x273415 (parent pointer,
@@ -144,5 +180,7 @@ class RetailActorGraph {
     // reference its parent's Children entry holds, for every parent). Hierarchy, order, lookup
     // and frame dispatch use the nodes' childNodes.
     std::vector<RetailActorSceneNode *> collected, animated;
+    // OG-366: the root Children entries of the non-actor root children (RetailSceneRootChild), listed or not.
+    std::vector<std::unique_ptr<RetailActorSceneNode>> rootChildEntries;
     bool framing = false, mutating = false;
 };

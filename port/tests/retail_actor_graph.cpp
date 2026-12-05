@@ -587,9 +587,104 @@ void retail(const std::filesystem::path &directory, bool emit) {
     }
 }
 } // namespace
+// OG-366: non-actor root children in the root's one Children list (irr::core::list order: addChild appends,
+// a re-add moves to the tail, removeChild erases), the root walk and collectAllNodes over that list.
+struct ForeignChild final : RetailSceneRootChild {
+    std::vector<std::string> &events;
+    std::string name;
+    Collected entered{true, false};
+    bool fail = false;
+    std::function<void()> during;
+    ForeignChild(std::vector<std::string> &e, std::string n) : events(e), name(std::move(n)) {}
+    void onAnimate(std::uint32_t time) override {
+        events.push_back(name + " animate " + std::to_string(time));
+        if (during)
+            during();
+        if (fail)
+            throw std::logic_error(name + " OnAnimate unported");
+    }
+    Collected collect() override {
+        events.push_back(name + " collect");
+        return entered;
+    }
+    void onRegisterSceneNode() override { events.push_back(name + " register"); }
+};
+void rootChildren() {
+    std::vector<std::string> events;
+    RetailActorGraph graph;
+    auto a = std::make_shared<RetailActorScene>(sourceFixture());
+    auto b = std::make_shared<RetailActorScene>(sourceFixture());
+    auto pa = std::make_shared<Probe>(events, "A");
+    auto pb = std::make_shared<Probe>(events, "B");
+    a->root().addAnimator(pa);
+    b->root().addAnimator(pb);
+    ForeignChild city(events, "city"), camera(events, "camera");
+    graph.attachActor(a);
+    auto &cityEntry = graph.addRootChild(city);
+    graph.attachActor(b);
+    auto &cameraEntry = graph.addRootChild(camera);
+    require(graph.root().children() ==
+                std::vector<RetailActorSceneNode *>{&a->root(), &cityEntry, &b->root(), &cameraEntry},
+            "OG-366: one Children list in addChild order");
+    require(cityEntry.parent() == &graph.root() && cityEntry.sceneManager() == &graph && cityEntry.rootChild() == &city &&
+                graph.rootChildEntry(city) == &cityEntry && graph.hierarchyChanged(),
+            "OG-366: a root child entry is the root's child of this manager");
+    events.clear();
+    graph.animateRoot(7);
+    require(events == std::vector<std::string>{"A frame", "city animate 7", "B frame", "camera animate 7"},
+            "OG-366: the root walk runs every child's own OnAnimate in Children order");
+    // addChild of a listed child: child->remove(), then the tail.
+    require(&graph.addRootChild(city) == &cityEntry &&
+                graph.root().children() ==
+                    std::vector<RetailActorSceneNode *>{&a->root(), &b->root(), &cameraEntry, &cityEntry},
+            "OG-366: re-adding a root child moves its entry to the tail");
+    // collectAllNodes: preorder over the one list; a foreign entry stands for its subtree.
+    city.entered = {true, true};
+    camera.entered = {false, false};
+    graph.notifyHierarchyChanged();
+    events.clear();
+    graph.collectAllNodes();
+    const auto &listed = graph.collectedNodes();
+    require(std::find(listed.begin(), listed.end(), &cityEntry) == listed.end() - 1 &&
+                std::find(listed.begin(), listed.end(), &cameraEntry) == listed.end() &&
+                std::find(listed.begin(), listed.end(), &b->root()) < listed.end() - 1 &&
+                graph.ordinaryAnimatedNodes().back() == &cityEntry &&
+                events == std::vector<std::string>{"camera collect", "city collect"},
+            "OG-366: collectAllNodes visits the root children in list order");
+    // Mutation during the walk is refused; a throwing child leaves the graph usable.
+    bool refused = false;
+    camera.during = [&] {
+        try {
+            graph.removeRootChild(city);
+        } catch (const std::logic_error &) {
+            refused = true;
+        }
+    };
+    camera.fail = true;
+    events.clear();
+    rejects([&] { graph.animateRoot(8); });
+    require(refused && events == std::vector<std::string>{"A frame", "B frame", "camera animate 8"},
+            "OG-366: the walk stops strictly at the first unported child, after its predecessors");
+    camera.during = nullptr;
+    camera.fail = false;
+    require(graph.removeRootChild(city) && !graph.removeRootChild(city) && !graph.rootChildEntry(city) &&
+                !cityEntry.parent() && !cityEntry.sceneManager() &&
+                graph.root().children() == std::vector<RetailActorSceneNode *>{&a->root(), &b->root(), &cameraEntry},
+            "OG-366: removeChild 0x2731f5 of a root child");
+    require(&graph.addRootChild(city) == &cityEntry && graph.root().children().back() == &cityEntry,
+            "OG-366: a removed root child can be added again");
+    graph.releaseRootChild(camera);
+    require(graph.root().children() == std::vector<RetailActorSceneNode *>{&a->root(), &b->root(), &cityEntry} &&
+                !graph.rootChildEntry(camera),
+            "OG-366: the owner's release unlinks its entry");
+    graph.removeAll(graph.root());
+    require(graph.root().children().empty() && !graph.rootChildEntry(city), "OG-366: removeAll over root children");
+}
+
 int main(int argc, char **argv) {
     try {
         unit();
+        rootChildren();
         for (uint8_t pool : {0, 17, 254, 255})
             for (bool present : {false, true})
                 lifetime(pool, present);

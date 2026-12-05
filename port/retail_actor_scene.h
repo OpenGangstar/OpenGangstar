@@ -22,6 +22,7 @@ class RetailActorDeformationPipeline;
 class RetailMorphState;
 struct RetailSkinningOutput;
 struct RetailActorGraphState;
+class RetailSceneRootChild;
 
 // Original skin-node class built by the composing factory's createSkinNode.
 // DefaultFactory 0x29d4a5 builds CSkinnedMeshSceneNode; CCarFactory 0x309359
@@ -309,6 +310,8 @@ public:
   // OG-246: the scene whose CRootSceneNode this node is (the IRootSceneNode a CSceneNodeAnimator's
   // forceBind 0x2b363e reaches by casting its bound node); NULL for every other node.
   RetailActorScene *rootScene() const { return rootOwner; }
+  // OG-366: the non-actor root child this root entry stands for (RetailActorGraph::addRootChild); NULL otherwise.
+  RetailSceneRootChild *rootChild() const { return rootChildOwner; }
 
   // OG-231 node-kind state; each is null for every other kind.
   RetailActorParticleSystem *particleSystem() const { return particleState.get(); }
@@ -357,6 +360,9 @@ private:
   std::shared_ptr<RetailActorSubtree> edgeSubtree;
   RetailActorSceneMesh *runtimeMesh = nullptr;
   RetailActorScene *rootOwner = nullptr;
+  // OG-366: the non-actor scene-manager root child this entry of the root's Children list stands for
+  // (RetailActorGraph::addRootChild); NULL for every actor node.
+  RetailSceneRootChild *rootChildOwner = nullptr;
   std::vector<std::shared_ptr<RetailActorMaterial>> materials;
   RetailActorMaterialPasses passes;
   RetailActorGraph *manager = nullptr;

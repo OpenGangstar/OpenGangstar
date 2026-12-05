@@ -265,6 +265,17 @@ void synthetic() {
     for (std::size_t i = 0; i < trails.size(); ++i)
         b.createTrailMesh(trails.trail(i));
     require(b.trailMeshes().size() == 4 && b.rootChildren().size() == 5, "Four TrailMesh root children");
+    // OG-366: the city node and the camera join the same list at their addChild; the camera only once.
+    b.addCityNode();
+    b.addCameraNode();
+    b.addCameraNode();
+    require(b.rootChildren().size() == 7 && b.rootChildren()[5].first == RetailSessionRootChild::cityNode &&
+                b.rootChildren()[6].first == RetailSessionRootChild::camera && w.graph.root().children().size() == 7 &&
+                !rejection([&] { b.addCityNode(); }).empty(),
+            "OG-366: addEmptySceneNode / addCameraSceneNode root children, appended in order");
+    // The root walk runs each child's own OnAnimate in list order: the sky box (first) is not ported.
+    require(rejection([&] { w.graph.animateRoot(3); }).find("CustomSkyBoxSceneNode") != std::string::npos,
+            "OG-366: the root walk stops at the first unported child (the sky box)");
     RetailBillboardMaterial expected;
     expected.setType(25);
     expected.state.setFlag(256, false);
@@ -354,8 +365,21 @@ void retail(const std::filesystem::path &directory) {
     RetailBulletTraceManager manager(b.bulletTraceHost());
     b.createBulletImpacts();
     b.attachBulletManager(manager);
-    require(b.bulletImpacts().size() == 8 && w.graph.root().children().size() == 8 && b.bulletManager() == &manager,
+    // OG-366: the root's one Children list: the four trail meshes, the eight impact scenes (BulletTraceManager()'s
+    // root addChild), then the manager (load step 12's root addChild 0x2e03a0).
+    const auto &rootList = w.graph.root().children();
+    bool listOrder = rootList.size() == 13 && b.rootChildren().size() == 5 &&
+                     b.rootChildren()[4].first == RetailSessionRootChild::bulletManager &&
+                     rootList[12]->rootChild() && !rootList[11]->rootChild();
+    for (std::size_t i = 0; listOrder && i < 4; ++i)
+        listOrder = rootList[i]->rootChild() && b.rootChildren()[i].first == RetailSessionRootChild::trailMesh;
+    for (std::size_t i = 0; listOrder && i < 8; ++i)
+        listOrder = rootList[4 + i] == &b.bulletImpacts()[i]->root();
+    require(b.bulletImpacts().size() == 8 && listOrder && b.bulletManager() == &manager,
             "Eight ./beretta_flash.bdae scenes are root children; the manager is attached");
+    // OG-366: the root walk (updateScene's root OnAnimate) over that list: the hidden trail meshes return
+    // (ISceneNode::OnAnimate 0x273340), the hidden impacts return, the manager's OnAnimate 0x2f064d runs.
+    w.graph.animateRoot(5);
     for (const auto &impact : b.bulletImpacts())
         require(!impact->root().visible() && impact->root().parent() == &w.graph.root(),
                 "Each impact is hidden under the root");
@@ -415,6 +439,17 @@ void retail(const std::filesystem::path &directory) {
         driverStop = std::string(e.what()).find("CCommonGLDriver::setDepthRange 0x2c50d9") != std::string::npos;
     }
     require(driverStop && scene.transparentList().size() == 1, "The production drawAll host stops at setDepthRange");
+    // OG-366: CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over the collectAllNodes snapshot of the root's one
+    // list: none taken yet (empty); after a collect, the hidden trail meshes return (0x259c3c) and the first impact
+    // node (an actor node) stops.
+    const auto callsBefore = scene.registrationCalls();
+    b.sceneDrawAllHost().registerSceneNodes(scene);
+    w.graph.collectAllNodes();
+    require(w.graph.collectedNodes().size() > 5 && w.graph.collectedNodes()[0]->rootChild() &&
+                rejection([&] { b.sceneDrawAllHost().registerSceneNodes(scene); }).find("RetailActorSceneDraw") !=
+                    std::string::npos &&
+                scene.registrationCalls() == callsBefore,
+            "OG-366: OnRegisterSceneNode walks the collected list in order and stops at an actor node");
     struct TestCamera final : RetailSceneActiveCamera {
         RetailBatchVector position;
         void onRegisterSceneNode(RetailSceneManager &) override {}

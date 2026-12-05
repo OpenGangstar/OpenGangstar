@@ -78,6 +78,14 @@ OG-358: the game's manager is a CCustomSceneManager, whose vt+0xc8 (the call at
 0x2d5054) is CCustomSceneManager::update 0x2d7179, not 0x219b09: it runs the
 root OnAnimate without the collection rebuild. `animateRoot` is that walk
 (SCENE_MANAGER.md "update"); lateFrame keeps the base's order.
+OG-366: the root node's Children list is the scene manager root's ONE list. Root
+children no actor scene owns (the city node, the step-4 city lights, the
+CameraManager camera, the sky box, the sun glow billboard, trail meshes, the
+BulletTraceManager) register into it with `addRootChild` (a
+`RetailSceneRootChild`: its own OnAnimate / collectAllNodes visit /
+OnRegisterSceneNode) at their original addChild, so `animateRoot` and
+`collectAllNodes` visit actor scenes and those children in addChild order
+(SCENE_MANAGER.md "The root's Children").
 The caller's float timer/sentinel conversion and the separate OnUpdateTime true
 pass are not substituted. The existing manually sampled bound pose is not added
 to ordinary animator dispatch merely to update global shadow caches.

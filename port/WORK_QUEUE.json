@@ -9788,8 +9788,8 @@
     {
       "id": "OG-366",
       "title": "Single ordered scene root-child list (city node 0x2df2c8, camera 0x218aa8, RetailActorGraph children, boundary children) for ISceneNode::OnAnimate 0x273335 walk and CCustomSceneManager::OnRegisterSceneNode collectAllNodes",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-343 / OG-358. Blocks scene update beyond load step 3 and drawAll on the retail session. Worker done: RetailSceneRootChild (K02) ordered root list in RetailActorGraph (addChild 0x273479 semantics); boundary adds city (0x2df2c8), lights+collectAllNodes (0x2dfd50/0x2dfdf4), camera (0x2dfee6); OnAnimate/collectAllNodes 0x219535/OnRegisterSceneNode 0x2d7a59 iterate it. Stop now at city node OnAnimate. Oracle 11 rows."
+      "status": "DONE",
+      "notes": "From OG-343 / OG-358. Blocks scene update beyond load step 3 and drawAll on the retail session. Worker done: RetailSceneRootChild (K02) ordered root list in RetailActorGraph (addChild 0x273479 semantics); boundary adds city (0x2df2c8), lights+collectAllNodes (0x2dfd50/0x2dfdf4), camera (0x2dfee6); OnAnimate/collectAllNodes 0x219535/OnRegisterSceneNode 0x2d7a59 iterate it. Stop now at city node OnAnimate. Oracle 11 rows. Review ACCEPT-WITH-FIXES (doc + test fixes in final). Actors interleave faithfully (append at own call sites). Low: world_host_boundary.cpp:336 light animated flag guessed; :390 ctor comment says camera exists at Application::Init (actually load step 5)."
     },
     {
       "id": "OG-367",
@@ -9800,13 +9800,13 @@
     {
       "id": "OG-368",
       "title": "Player Character vehicle transitions: a Player RetailCharacterVehicleTransition (~60 rows) so world_host_player_context.cpp:334-342 and the Player getOutOfVehicle in world_host_script_npcs.cpp run the OG-350 bodies [rescoped: original never runs the ten transitions with Player as this; Player throws are correct strict stops, made precise]",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-350 review and OG-362. After OG-362 lands. Worker: no Player Transition (unreachable: transitions not virtual/address-taken, all callers NPC paths; ActorGetOut opcode 39 routes Player to PlayerTest::stopDriving). Stale positionInVehicle reason fixed; tests + 4 mutations."
+      "status": "REVIEWED",
+      "notes": "From OG-350 review and OG-362. After OG-362 lands. Worker: no Player Transition (unreachable: transitions not virtual/address-taken, all callers NPC paths; ActorGetOut opcode 39 routes Player to PlayerTest::stopDriving). Stale positionInVehicle reason fixed; tests + 4 mutations. Review ACCEPT-WITH-FIXES (could not falsify; opcode 39 case entry 0x33af0c; VehicleController state-11 reasoning recorded). Messages/comments/tests only."
     },
     {
       "id": "OG-369",
       "title": "Store SViewFrustum at native camera OnRegisterSceneNode in RetailSceneManager::drawAll; viewFrustum/visibilityBox read the stored value (original lags one draw)",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-363 review. Observable when camera changes after last draw (CameraManager::updateUpVector, FPSCamera setFOV, no draw yet). See world_session.h deviation doc. After OG-366 (camera OnRegister currently strict)."
     },
     {
@@ -9830,7 +9830,7 @@
     {
       "id": "OG-373",
       "title": "Port city subtree scene node kinds (CEmptySceneNode children, light OnAnimate/OnRegister, camera node OnAnimate/OnRegister incl. frustum recalc, sky box, sun glow) so the root walk passes GS3DStuff::load step 3",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-366. After OG-366 lands. Pairs with OG-369 (stored frustum at camera OnRegisterSceneNode)."
     },
     {

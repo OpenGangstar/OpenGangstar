@@ -456,6 +456,11 @@ and stops at `ScriptManager::draw 0x33fe71 (cinematic bars, AnimObjects, fade, M
 not ported.` `_Update` still runs 400 updates without a stop (GS3DStuff at update 34). Behind ScriptManager::draw, the
 scene update itself stops strictly from GS3DStuff::load step 3 on (the city node; tests/world_session.cpp).
 
+OG-366 (with OG-354 ScriptManager::draw on the base): the root walk runs over the root's one Children list
+(SCENE_MANAGER.md "The root's Children"). The switch-on smoke completes 3 GSLoading draws, then `_Draw` stops in the
+scene update at the city node's OnAnimate (`ISceneNode::OnAnimate 0x273335 on GS3DStuff::loadCityPart 0x2df1f5's city
+node ...`); `_Update` still runs 400 updates without a stop (GS3DStuff at update 34).
+
 CityRender keeps its own HUD fields and `updateCityHud` / `selectCityCaptions` / `syncCityMenuTexts`: the default
 (switch-off) path still uses them, so none is retired until OG-290 removes the switch.
 

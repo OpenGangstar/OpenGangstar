@@ -275,6 +275,11 @@ void RetailActorSceneNode::setVisible(bool visible) {
       byte = 0;
 }
 void RetailActorSceneNode::onAnimate(std::uint32_t time) {
+  if (rootChildOwner) {
+    // OG-366: a non-actor root child (RetailActorGraph::addRootChild): its own OnAnimate (vt+0x14).
+    rootChildOwner->onAnimate(time);
+    return;
+  }
   if (billboardState) {
     // CustomBillboardSceneNode::OnAnimate 0x2f800d (it never reaches the mesh-node tail below).
     animateBillboard(time);
