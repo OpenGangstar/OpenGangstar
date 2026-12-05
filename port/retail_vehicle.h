@@ -481,7 +481,11 @@ class RetailVehicle : public RetailLevelObject {
     void setSpeed(RetailHeightController &physicInfo);
     // OG-197: the vehicle-owned PhysicAttributes (+24, CreateBody's createPhysicAttributes; NULL
     // before CreateBody and after clean / ~Vehicle). Read-only identity for its owner (K45).
-    RetailVehiclePhysicAttributes *physicAttributesObject() const { return physicAttributes.get(); }
+    // OG-339: the one LevelObject +24 word (RetailLevelObject::physics, adopted by CreateBody), so every
+    // LevelObject +24 reader of a Vehicle (AIManager GetNextRandomPos, the sight ray) sees it.
+    RetailVehiclePhysicAttributes *physicAttributesObject() const {
+        return static_cast<RetailVehiclePhysicAttributes *>(physics());
+    }
 
     // ---- OG-109 vehicle state machine.
     void update(std::int32_t elapsed) override; // Vehicle::Update0x313b01
@@ -787,6 +791,27 @@ class RetailVehicle : public RetailLevelObject {
     // 0x30b9a5 and the +504 byte (hasBeenStolen) = 0. Every callee is Vehicle state or an existing
     // RetailVehicleHost row (no further host).
     void enable() override;
+    // OG-339: Vehicle::OnSpawn 0x30bbbd (vt+0x18), the SpawnPoint::spawn 0x3067d5 pool re-use. When the metatype
+    // is pooled (LevelObject::s_nodePoolID[+0x24 byte] != 0xff) and +0x10 (sceneNode) is NULL: vt+0x00
+    // grabSceneNode(0, NULL) (Vehicle::grabSceneNode 0x310499). Then +504 (hasBeenStolen) = 0, +344 |= 1 << 23,
+    // +4 |= 2, LevelObject::OnSpawn 0x317819 (+4 |= 0x81), vt+0x7c Vehicle::init 0x30fedd, sceneNode vt+0x50
+    // setVisible(true) (no NULL test: throws), Vehicle::ResetBodyPosition 0x30b68d, +672 vt+0x50 setVisible(true),
+    // +4 |= 4, Vehicle::_resetLights 0x30805d, +344 &= ~2.
+    void onSpawn() override;
+    // OG-339: Vehicle::OnDespawn 0x310e75 (vt+0x1c) over the RetailVehicleDisableHost bound at creation (OG-336;
+    // AIManager::removeAI of vt+0x80 clean, cleanTargets, the PlayerTest stores), so GameObjectManager::despawn
+    // 0x316579's vt+0x1c reaches it. Unbound: throws naming it, never falls back to LevelObject::OnDespawn.
+    void onDespawn() override;
+    // Vehicle::OnDespawn 0x310e75: LevelObject::OnDespawn 0x31780d (+4 &= ~1); +960 = -5000; +4 &= ~0x800;
+    // stopSiren 0x308171 (through the GOT); cleanupTargetDetection 0x310881; repair 0x30b9a5; vt+0x70 Stop
+    // 0x309ead; vt+0x80 clean 0x310dcd (removeAI(this), then clean()); vt+0xa0 cleanTargets 0x30a491; +0x8c
+    // (aiTarget) = NULL. Then p = PlayerTest::GetPlayer 0x300dc9 (no NULL test: throws): p +0xc8 == this: = NULL;
+    // p +0x108 == this: p+4 vt+0xdc SetTarget(NULL) and PlayerTest::_SetTarget(NULL, true) 0x301261; p vt+0x1c
+    // getVehicle == this: p vt+0x10 setVehicle(NULL); p +0x170 == this: = NULL; p +0x138 == this: = NULL.
+    // EventManager::raise(EvVehicleDeactivated(this)) 0x310f18; +344 = 0x800000; pooled: vt+0x04 dropSceneNode
+    // 0x309f0d, else sceneNode vt+0x50 setVisible(false). Unlike disable 0x310fa9: no tagForKill, no
+    // minimap / exit-car / camera rows, no _cleanupSounds and no LevelObject::disable.
+    void despawnVehicle(RetailVehicleDisableHost &);
     // Vehicle::getHasBeenStolen 0x307fad / setHasBeenStolen 0x307fa1: the +504 byte (Vehicle(int) 0x30ab1e
     // stores 0; setHasBeenStolen stores 1; Vehicle::enable 0x30bbb2 stores 0).
     bool hasBeenStolen() const { return beenStolen; }
@@ -860,9 +885,6 @@ class RetailVehicle : public RetailLevelObject {
     b2Joint *wheelJoint = nullptr, *rearWheelJoint = nullptr;
     RetailPhysicsOwnerState ownerState{};
     std::unique_ptr<RetailPhysicsBodyData> bodyData;
-    // LevelObject+24 PhysicAttributes: ~Vehicle deletes it before its own
-    // tail (0x311532), earlier than ~LevelObject, so the vehicle owns it.
-    std::unique_ptr<RetailVehiclePhysicAttributes> physicAttributes;
     b2FilterData collisionFilter{};
     // Vehicle fields.
     RetailVehiclePoint euler{}; // rotationX/Y/Z (+148/+152/+144)

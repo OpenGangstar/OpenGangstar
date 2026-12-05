@@ -1513,6 +1513,10 @@ std::shared_ptr<const RetailActorSceneSource> source(std::size_t pool, std::uint
         mesh.buffers.push_back({"symbol", {0, 1, 2}});
         mesh.rawBoundsCm = RetailSkinBoundingBox{{{-1, -2, -3}, {1, 2, 3}}};
         m.meshes.push_back(mesh);
+        CityMesh skin = mesh;
+        skin.name = "car_body-mesh-morpher-skin";
+        skin.rawBoundsCm = RetailSkinBoundingBox{{{-90, -220, 0}, {90, 220, 140}}};
+        m.meshes.push_back(skin);
     }
     auto node = [](const std::string &name, std::int32_t parent, const RetailVehiclePoint &t) {
         CityNode n{};
@@ -1537,6 +1541,13 @@ std::shared_ptr<const RetailActorSceneSource> source(std::size_t pool, std::uint
             if (name == "dummy_light_02-node")
                 t = {-12.5f, 190.0f, 58.0f};
             CityNode n = node(name, 0, t);
+            if (name == "car_body-mesh-morpher-skin") {
+                // OG-339: Vehicle::OnSpawn's init CreateBody reads the skin's box (+324); a real skin mesh
+                // instance (as carSource) keeps the Box2D polygon non-degenerate (Debug b2PolygonShape assert).
+                n.name += "-holder";
+                n.geometry.push_back({"", "car_body-mesh-morpher-skin", {{"", "", 0}}});
+                n.instances.push_back({3, 0, "", "car_body-mesh-morpher-skin", false});
+            }
             if (name == "shadow-node") {
                 // An ordinary geometry instance: registerShadow needs its genuine first mesh child.
                 n.geometry.push_back({"", "shadow-geometry", {{"", "material", 0}}});
@@ -2228,6 +2239,249 @@ void og336UnboundDisable() {
     }
 }
 
+// ---- OG-339: Vehicle::OnSpawn 0x30bbbd / Vehicle::OnDespawn 0x310e75 against the original execution
+// (og339_oracle.py: LevelObject::OnSpawn / OnDespawn and Character::SetTarget run, every other callee is an
+// endpoint there). Natively every callee runs: the RetailVehicleDisableHost rows are compared in the oracle's
+// words, the host setVisible / resetLights order and the scene by their effects, the "= ..." rows word for word.
+namespace og339 {
+struct OracleRow {
+    const char *section;
+    const char *line;
+};
+const OracleRow spawnOracle[] = {
+#include "world_host_vehicle_spawn_original.inc"
+};
+std::vector<std::string> rows(const std::string &section) {
+    std::vector<std::string> out;
+    for (const auto &row : spawnOracle)
+        if (section == row.section)
+            out.emplace_back(row.line);
+    if (out.empty())
+        throw std::runtime_error("no OG-339 oracle section " + section);
+    return out;
+}
+std::string result(const std::string &section) {
+    for (const auto &line : rows(section))
+        if (line.rfind("= ", 0) == 0)
+            return line.substr(2);
+    throw std::runtime_error("no OG-339 result row in " + section);
+}
+constexpr std::uint32_t shadow = 1; // nodeId(RetailVehicleNode::shadow)
+
+// The OnSpawn "= ..." row of a native Vehicle; `grabbed` names the scene OnSpawn grabbed.
+std::string spawnResult(RetailVehicle &v, bool grabbed) {
+    char text[128];
+    std::snprintf(text, sizeof text, "+4 %#x +344 %#x +504 %d +0x10 %s", v.flags(), v.aiFlags(),
+                  int(v.hasBeenStolen()), !v.sceneNode() ? "none" : grabbed ? "grabbed" : "scene");
+    return text;
+}
+// setVisible(shadow, true) precedes _resetLights (host code 37), both once.
+void spawnOrder(const Log &log, const char *section) {
+    const std::uint32_t visible[] = {21u, shadow, 1u};
+    const auto shown = std::search(log.begin(), log.end(), std::begin(visible), std::end(visible));
+    const auto lights = std::find(shown == log.end() ? log.end() : shown + 3, log.end(), 37u);
+    require(shown != log.end() && lights != log.end(), std::string("OG-339 shadow setVisible / _resetLights: ") + section);
+}
+
+// The OnDespawn rows the RetailVehicleDisableHost records (og308::hostRow, without Vehicle::GetPlayer / stopSiren).
+std::vector<std::string> hostRows(const std::string &section) {
+    std::vector<std::string> out;
+    for (const auto &line : rows(section))
+        if (line.rfind("= ", 0) != 0 && og308::hostRow(line) && line != "PlayerTest vt+0x1c getVehicle")
+            out.push_back(line);
+    return out;
+}
+
+std::size_t unpooled() {
+    std::size_t compared = 0;
+    const OriginalScenario &s = originalScenarios[0];
+    struct Case {
+        const char *section;
+        bool spawn, drives, words;
+    };
+    const Case cases[] = {
+        {"onspawn unpooled scene", true, false, false},
+        {"ondespawn unpooled", false, false, false},
+        {"ondespawn unpooled all", false, true, true},
+    };
+    for (const auto &c : cases) {
+        Rig rig;
+        rig.host.loadBoundaries = false;
+        rig.metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+        auto &record = rig.metatypes.records[s.metatype];
+        record.type = 3;
+        record.name = s.name;
+        record.sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+        rig.factory.source = carSource({{{s.box[0], s.box[1], s.box[2]}, {s.box[3], s.box[4], s.box[5]}}},
+                                       {s.front[0], s.front[1], s.front[2]}, {s.rear[0], s.rear[1], s.rear[2]});
+        rig.host.nodes = ~0u;
+        rig.vehicle = std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+        RetailVehicle &v = *rig.vehicle;
+        auto playerObject = std::make_shared<RetailLevelObject>(rig.level);
+        auto other = std::make_shared<RetailLevelObject>(rig.level);
+        rig.host.playerIdentity = playerObject.get();
+        RetailCharacterTarget playerTarget(*playerObject);
+        rig.targets.playerTarget = &playerTarget;
+        v.load(definitionOf(s), 3, rig.factory);
+        DamageMorph morph;
+        v.bindDamageMorph(morph.morph);
+        require(v.enabled() && v.body() && v.sceneNode() && rig.tables.poolId[v.cachedMetatype()] == RetailLevelObjectTables::noPool,
+                "OG-339: the loaded unpooled Vehicle is enabled with its scene and bodies");
+        rig.log.clear();
+        if (c.spawn) {
+            v.storeFlags4(0x1001u);
+            v.aiFlags() = 0x00000002u;
+            v.setHasBeenStolen();
+            v.sceneNode()->root().setVisible(false);
+            v.onSpawn();
+            require(spawnResult(v, false) == result(c.section),
+                    std::string("OG-339 result: ") + c.section + ": " + spawnResult(v, false));
+            spawnOrder(rig.log, c.section);
+            require(v.sceneNode()->root().locallyVisible(), "OG-339: OnSpawn's sceneNode vt+0x50 setVisible(true)");
+            compared += rows(c.section).size();
+        } else {
+            v.storeFlags4(c.drives ? 0x0882u : 0x1883u);
+            v.aiFlags() = c.drives ? 0u : 0x02010012u;
+            v.setAiTarget(other.get());
+            auto otherCarOwner = std::make_unique<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+            rig.host.playerCar = c.drives ? &v : otherCarOwner.get();
+            RetailPhysicsOwnerState otherHit{3, 0, 0, 0};
+            rig.host.playerHit = c.words ? &v.ownerIdentity() : &otherHit;
+            playerTarget.setRaw(c.words ? std::shared_ptr<RetailTargetEntity>(rig.vehicle)
+                                        : std::shared_ptr<RetailTargetEntity>(other));
+            rig.host.moveTarget = c.words ? &v : otherCarOwner.get();
+            rig.host.nearVehicle = c.words ? static_cast<const RetailLevelObject *>(&v) : otherCarOwner.get();
+            og308::Recorder d;
+            d.targets = &rig.targets;
+            d.self = &v;
+            bool raised = false;
+            rig.host.onDeactivated = [&](RetailVehicle &vehicle) {
+                // 0x310f18: after clean / cleanTargets / +0x8c and the PlayerTest rows, before +344 = 0x800000 and
+                // the scene hide (Vehicle::clean raises it first, with a body).
+                if (!v.body())
+                    raised = &vehicle == &v && !v.aiTarget() && v.aiFlags() != 0x800000u &&
+                             v.sceneNode()->root().locallyVisible();
+            };
+            v.sceneNode()->root().setVisible(true);
+            v.despawnVehicle(d);
+            require(d.log == hostRows(c.section), std::string("OG-339 host rows: ") + c.section);
+            const auto st = v.state();
+            auto word = [&](bool cleared, bool named) { return cleared ? "NULL" : named ? "this" : "other"; };
+            const std::string target =
+                !playerTarget.knownNull() ? (playerTarget.refersTo(v) ? "this" : "other") : "NULL";
+            char native[256];
+            std::snprintf(native, sizeof native,
+                          "+4 %#x +344 %#x +960 %d +0x8c %s player +0xc8 %s +0x108 %s +0x170 %s +0x138 %s", v.flags(),
+                          v.aiFlags(), st.fadeTimer, v.aiTarget() ? "?" : "0x0",
+                          word(rig.host.playerHit == nullptr, rig.host.playerHit == &v.ownerIdentity()), target.c_str(),
+                          word(d.moveTargetCleared, c.words), word(d.nearVehicleCleared, c.words));
+            require(native == result(c.section), std::string("OG-339 result: ") + c.section + ": " + native);
+            require(raised && !v.body() && !v.sceneNode()->root().locallyVisible(),
+                    std::string("OG-339 clean / EvVehicleDeactivated / setVisible(false): ") + c.section);
+            compared += rows(c.section).size();
+            otherCarOwner.reset();
+        }
+        if (v.linked())
+            rig.gom.remove(v);
+        rig.vehicle.reset();
+        rig.targets.playerTarget = nullptr;
+    }
+    // The hostless vt+0x1c slot throws (no LevelObject::OnDespawn fallback).
+    {
+        Rig rig;
+        RetailVehicle detached(rig.level, rig.physics.world, rig.host);
+        rejects([&] { detached.onDespawn(); }, "OG-339: Vehicle::OnDespawn without a RetailVehicleDisableHost");
+    }
+    return compared;
+}
+
+// The pooled Vehicle of the OG-161 grab rig: OnSpawn grabs the pool scene (vt+0x00), runs Vehicle::init's
+// CreateBody on it; OnDespawn returns it (vt+0x04 dropSceneNode).
+std::size_t pooled() {
+    grab::GrabRig rig;
+    const OriginalScenario &s = originalScenarios[0];
+    constexpr std::int32_t car = 7;
+    rig.metatypes.records.resize(car + 1);
+    rig.metatypes.records[car].type = 3;
+    rig.metatypes.records[car].name = "CarGrab";
+    rig.metatypes.records[car].sourceNameLength = 7;
+    auto definition = definitionOf(s);
+    definition.name = "CarGrab";
+    definition.model = grab::poolNames[0];
+    definition.objectFields[0] = 0x202; // pooled, not enabled (no CreateBody)
+    definition.poolSize = 2;
+    definition.textFields[132] = "./door_left.bdae";
+    definition.textFields[172] = "./door_right.bdae";
+    rig.vehicles.push_back(std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host));
+    auto &v = *rig.vehicles.back();
+    v.load(definition, 3, rig.factory);
+    v.warmUp();
+    require(rig.tables.poolId[v.cachedMetatype()] != RetailLevelObjectTables::noPool && !v.sceneNode() && !v.body(),
+            "OG-339: the pooled Vehicle starts without a scene or body");
+    auto playerObject = std::make_shared<RetailLevelObject>(rig.level);
+    rig.host.playerIdentity = playerObject.get();
+    RetailCharacterTarget playerTarget(*playerObject);
+    rig.targets.playerTarget = &playerTarget;
+    std::size_t compared = 0;
+    rig.host.nodes = ~0u; // every host node present (repair / clean reach the repair, shadow and scene nodes)
+    // OnSpawn, "onspawn pooled noscene".
+    v.storeFlags4(0x1000u);
+    v.aiFlags() = 0x00010012u;
+    v.setHasBeenStolen();
+    rig.log.clear();
+    v.onSpawn();
+    require(spawnResult(v, true) == result("onspawn pooled noscene"),
+            "OG-339 result: onspawn pooled noscene: " + spawnResult(v, true));
+    require(v.body() && v.sceneNode()->root().locallyVisible(),
+            "OG-339: OnSpawn's grab, Vehicle::init CreateBody and sceneNode setVisible(true)");
+    spawnOrder(rig.log, "onspawn pooled noscene");
+    compared += rows("onspawn pooled noscene").size();
+    // OnSpawn again with the scene present ("onspawn pooled scene"): no second grab.
+    const auto *scene = v.sceneNode();
+    v.storeFlags4(0x1000u);
+    v.aiFlags() = 0x00010012u;
+    rig.log.clear();
+    v.onSpawn();
+    require(v.sceneNode() == scene && spawnResult(v, false) == result("onspawn pooled scene"),
+            "OG-339 result: onspawn pooled scene: " + spawnResult(v, false));
+    compared += rows("onspawn pooled scene").size();
+    // OnDespawn, "ondespawn pooled": the pool takes the scene back.
+    auto other = std::make_shared<RetailLevelObject>(rig.level);
+    auto otherCarOwner = std::make_unique<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+    rig.host.playerCar = otherCarOwner.get();
+    RetailPhysicsOwnerState otherHit{3, 0, 0, 0};
+    rig.host.playerHit = &otherHit;
+    playerTarget.setRaw(other);
+    rig.host.moveTarget = otherCarOwner.get();
+    rig.host.nearVehicle = otherCarOwner.get();
+    v.storeFlags4(0x1883u);
+    v.aiFlags() = 0x02010012u;
+    v.setAiTarget(other.get());
+    og308::Recorder d;
+    d.targets = &rig.targets;
+    d.self = &v;
+    // The vt+0x1c slot over the host bound at creation (OG-336's bindDisableHost; GameObjectManager::despawn's
+    // object.onDespawn() reaches it).
+    v.bindDisableHost(d);
+    static_cast<RetailLevelObject &>(v).onDespawn();
+    require(d.log == hostRows("ondespawn pooled"), "OG-339 host rows: ondespawn pooled");
+    char native[256];
+    std::snprintf(native, sizeof native,
+                  "+4 %#x +344 %#x +960 %d +0x8c %s player +0xc8 other +0x108 other +0x170 other +0x138 other",
+                  v.flags(), v.aiFlags(), v.state().fadeTimer, v.aiTarget() ? "?" : "0x0");
+    require(native == result("ondespawn pooled") && !v.sceneNode() && !v.body() && !d.moveTargetCleared &&
+                !d.nearVehicleCleared && rig.host.playerHit == &otherHit && playerTarget.refersTo(*other),
+            std::string("OG-339 result: ondespawn pooled: ") + native);
+    compared += rows("ondespawn pooled").size();
+    if (v.linked())
+        rig.gom.remove(v);
+    rig.targets.playerTarget = nullptr;
+    return compared;
+}
+
+std::size_t run() { return unpooled() + pooled(); }
+} // namespace og339
+
 void og252() {
     const OriginalScenario &s = originalScenarios[0];
     // The door animators outlive the Vehicle (its scene root / pool retains them), also on a failing row.
@@ -2428,6 +2682,7 @@ int main(int argc, char **argv) {
         const std::size_t disableRows = og308::run();
         og336UnboundDisable();
         const std::size_t enableRows = og329::run();
+        const std::size_t spawnRows = og339::run();
         const std::size_t math = mathRows();
         std::size_t loads = 0;
         if (argc == 3 && std::string(argv[1]) == "--assets")
@@ -2488,6 +2743,8 @@ int main(int argc, char **argv) {
                   << disableRows << " compared rows.\n";
         std::cout << "Vehicle::enable matched original execution: " << std::size(og329::cases) << " scenarios, "
                   << enableRows << " compared rows.\n";
+        std::cout << "Vehicle::OnSpawn / OnDespawn matched original execution: 7 scenarios, " << spawnRows
+                  << " compared rows.\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

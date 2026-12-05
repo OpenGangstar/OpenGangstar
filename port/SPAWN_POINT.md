@@ -433,8 +433,12 @@ port/build/x64/Release/retail_spawn_point_test.exe --assets <extracted gangstar>
   value, as Vehicle and Character do. They are not full `RetailNpc` / `RetailVehicle`,
   which need complete scene, physics and AI hosts. The oracle uses the same
   base-LevelObject capture. Per-class `OnSpawn`/`clean`/`setPosition` behaviour
-  belongs to those classes. `RetailVehicle` has no `OnSpawn` (0x30bbbd) or
-  `clean` (0x310dcd) override yet. `RetailNpc::onDespawn` rejects as unported.
+  belongs to those classes. OG-339: `RetailVehicle::onSpawn` is `Vehicle::OnSpawn`
+  0x30bbbd and `RetailVehicle::despawnVehicle` is `Vehicle::OnDespawn` 0x310e75 (the vt+0x1c
+  `onDespawn` runs it over the OG-336 `RetailVehicleDisableHost` bound at creation, so
+  `GameObjectManager::despawn` reaches it; unbound it throws), both against the original execution
+  (`port/build/reviews/OG-339/og339_oracle.py`, `tests/world_host_vehicle_spawn_original.inc`,
+  checked by `retail_vehicle_test`). `RetailNpc::onDespawn` rejects as unported.
 * `PhysicAttributes::Init/GetHeight`, `Vehicle::setSpeed`, `AIManager::addAI`
   and the vehicle node calls are host boundaries. Their effects were captured,
   not executed.

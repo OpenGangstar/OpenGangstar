@@ -9625,9 +9625,9 @@
     },
     {
       "id": "OG-339",
-      "status": "IMPLEMENTED",
+      "status": "DONE",
       "description": "Pooled NPC/Vehicle OnSpawn must restore the LevelObject current scene (K17/K09): retail_world_session_assets row 16 stops deterministically with \"LevelObject position requires its current scene.\" after the first post-switch GS3DStuff::update (found by OG-327 review with the OG-335 stepped clock). Port the original OnSpawn scene restore with disassembly evidence. Blocked until OG-335 + OG-327 land.",
-      "notes": "From OG-327 review. Dispatched on b758238. Worker done: Vehicle::OnSpawn 0x30bbbd / OnDespawn 0x310e75 overrides, removed RetailVehicle physicAttributes shadow of LevelObject +24, oracle og339_oracle.py 85 rows. Patch + shared.patch in port/build/reviews/OG-339 on b758238; conflicts vs main in retail_vehicle.h / tests/retail_vehicle.cpp (OG-336) -> reviewer rebases onto main f28a5f6 + OG-344."
+      "notes": "From OG-327 review. Dispatched on b758238. Worker done: Vehicle::OnSpawn 0x30bbbd / OnDespawn 0x310e75 overrides, removed RetailVehicle physicAttributes shadow of LevelObject +24, oracle og339_oracle.py 85 rows. Patch + shared.patch in port/build/reviews/OG-339 on b758238; conflicts vs main in retail_vehicle.h / tests/retail_vehicle.cpp (OG-336) -> reviewer rebases onto main f28a5f6 + OG-344. Review (fresh) ACCEPT-WITH-FIXES on a97fe89: despawn via OG-336 bound RetailVehicleDisableHost; grab rig real mesh (Debug Box2D assert); row 16 expects 1 Vehicle + 1 Character (Character source unexplained -> OG-375)."
     },
     {
       "id": "OG-340",
@@ -9811,7 +9811,7 @@
     },
     {
       "id": "OG-370",
-      "title": "Fold RetailVehicle skinnedMesh into pooled.skin (+324 stored twice)",
+      "title": "Fold RetailVehicle skinnedMesh into pooled.skin (+324 stored twice) (also wheelNodes/pooled.wheels and exterior/pooled.exterior +692)",
       "status": "AVAILABLE",
       "notes": "From OG-363 review. retail_vehicle.* reserved until OG-339 lands."
     },
@@ -9836,8 +9836,14 @@
     {
       "id": "OG-374",
       "title": "libgcc sweep: audit the remaining __aeabi_d2iz call sites (117 in original) for port divergence; CityDiffuseColorKey signed key times; particle loader rejects equal adjacent key times (original accepts)",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-371. After OG-371 lands. From OG-371 review: retail_hud.cpp raw int32_t(double) casts at ~608/691/795/1057 -> retailD2iz (verify d2iz in original); particle loader strict-increase comment must say original does no validation."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-371. After OG-371 lands. From OG-371 review: retail_hud.cpp raw int32_t(double) casts at ~608/691/795/1057 -> retailD2iz (verify d2iz in original); particle loader strict-increase comment must say original does no validation. Worker done: 117 d2iz sites mapped (24 game, 76 gameswf, 11 libpng, 2 CNullDriver, 4 JNI shim); HUD + menu_runtime raw casts fixed; CityDiffuseColorKey signed; particle search = original loop (lo=1,hi=n-1), loader order check removed (equal times give +-inf then clamp). Follow-ups: gameswf native casts (third-party fork); HUD signed-wrap arithmetic on saturated values."
+    },
+    {
+      "id": "OG-375",
+      "title": "Explain the Character spawned by retail_world_session_assets row 16 (SpawnPoint pool reuse); OG-339 review changed expectation 1/0 -> 1/1 without finding which landing adds it",
+      "status": "AVAILABLE",
+      "notes": "From OG-339 review. Verify against original SpawnPoint::spawn 0x3067d5 / CreateAllSpawnInstances; if faithful document, else fix."
     }
   ],
   "orchestrator_resources": [

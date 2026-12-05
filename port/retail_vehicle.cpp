@@ -192,7 +192,9 @@ RetailVehicle::~RetailVehicle() {
         physicsWorld.DestroyBody(collisionBody);
         collisionBody = nullptr;
     }
-    physicAttributes.reset(); // delete unknown24 (~PhysicAttributes0x321325)
+    // LevelObject +24 PhysicAttributes: ~Vehicle deletes it before its own tail (0x311532), earlier than
+    // ~LevelObject (whose step 6 then finds it NULL).
+    releasePhysics(); // delete unknown24 (~PhysicAttributes0x321325)
     host.vehicleDestroyed(*this);
     host.destroyCarSounds(*this);
     carSounds.reset(); // delete carSounds: the native CarSounds Init owner (OG-157)
@@ -216,9 +218,9 @@ void RetailVehicle::freeTireTrails() {
 }
 
 RetailVehiclePhysicAttributes &RetailVehicle::attributes() {
-    if (!physicAttributes)
+    if (!physics())
         throw std::logic_error("Vehicle physics requires its PhysicAttributes (CreateBody).");
-    return *physicAttributes;
+    return *physicAttributesObject();
 }
 
 const RetailSceneMatrix &RetailVehicle::absolute() {
@@ -680,13 +682,13 @@ void RetailVehicle::clean() {
     physicsWorld.DestroyBody(collisionBody);
     collisionBody = nullptr;
     host.setVisible(*this, RetailVehicleNode::shadow, false); // +672 vt+0x50, no NULL test
-    physicAttributes.reset(); // ~PhysicAttributes0x321325 + delete, +24 = NULL (when set)
+    releasePhysics(); // ~PhysicAttributes0x321325 + delete, +24 = NULL (when set)
     host.vehicleDeactivated(*this); // EventManager::raise(EvVehicleDeactivated(this)) 0x310e50
 }
 
 // Vehicle::setSpeed0x30bccd (OG-197).
 void RetailVehicle::setSpeed(RetailHeightController &physicInfo) {
-    if (!physicAttributes)
+    if (!physics())
         throw std::logic_error("Vehicle::setSpeed reads PhysicAttributes +24 (NULL in the original crashes).");
     std::uint32_t lanes = physicInfo.wrongWay(0) >> 6;
     if (!lanes)
@@ -728,10 +730,10 @@ void RetailVehicle::createBody() {
     auto created = host.createPhysicAttributes(*this, 5, *collisionBody);
     if (!created)
         throw std::logic_error("Vehicle CreateBody requires its PhysicAttributes.");
-    if (physicAttributes)
+    if (physics())
         throw std::logic_error("Vehicle already owns PhysicAttributes.");
     RetailVehiclePhysicAttributes &physic = *created;
-    physicAttributes = std::move(created);
+    adoptPhysics(std::move(created));
     for (std::size_t slot = 1; slot <= 4; ++slot)
         physic.setIsOnGround(slot, true);
 
@@ -1523,6 +1525,77 @@ void RetailVehicle::enable() {
     beenStolen = false; // 0x30bbb2: strb 0, +504
 }
 
+// Vehicle::OnSpawn 0x30bbbd (OG-339).
+void RetailVehicle::onSpawn() {
+    if (hasSceneNodePool() && !sceneNode()) // 0x30bbc8..0x30bbd6: s_nodePoolID[+0x24] != 0xff, +0x10 == NULL
+        grabSceneNode(0, nullptr);           // 0x30bc38 vt+0x00
+    beenStolen = false;                      // 0x30bbe2: strb 0, +504
+    flags344 |= 1u << 23;                    // 0x30bbe4..0x30bbec
+    setFlags(flags() | 2u);                  // 0x30bbee..0x30bbf6: +4 |= 2
+    RetailLevelObject::onSpawn();            // 0x30bbf8 LevelObject::OnSpawn 0x317819
+    init();                                  // 0x30bc02 vt+0x7c Vehicle::init 0x30fedd
+    if (!sceneNode())                        // 0x30bc04: +0x10 vt+0x50 with no NULL test
+        throw std::logic_error("Vehicle::OnSpawn 0x30bc04: sceneNode (+0x10) is NULL (the original calls its vt+0x50 "
+                               "setVisible without a test).");
+    sceneNode()->root().setVisible(true);
+    resetBodyPosition();                                     // 0x30bc10 Vehicle::ResetBodyPosition 0x30b68d
+    host.setVisible(*this, RetailVehicleNode::shadow, true); // 0x30bc18 +672 vt+0x50 (no NULL test)
+    setFlags(flags() | 4u);                                  // 0x30bc22..0x30bc2a: +4 |= 4
+    host.resetLights(*this);                                 // 0x30bc2c Vehicle::_resetLights 0x30805d
+    flags344 &= ~2u;                                         // 0x30bc30..0x30bc34
+}
+
+// Vehicle::OnDespawn 0x310e75 as the vt+0x1c slot: over the host bound at creation (OG-336's disableHost).
+void RetailVehicle::onDespawn() {
+    if (!disableHost)
+        throw std::logic_error("Vehicle::OnDespawn 0x310e75 (vt+0x1c): this Vehicle was created without a bound "
+                               "RetailVehicleDisableHost (its AIManager / PlayerTest callees).");
+    despawnVehicle(*disableHost);
+}
+
+// Vehicle::OnDespawn 0x310e75 (OG-339).
+void RetailVehicle::despawnVehicle(RetailVehicleDisableHost &d) {
+    RetailLevelObject::onDespawn();   // 0x310e7a LevelObject::OnDespawn 0x31780d
+    vehicleState.fadeTimer = -5000;   // 0x310e7e..0x310e84: +960 = 0xffffec78
+    setFlags(flags() & ~0x800u);      // 0x310e86..0x310e90: +4 &= 0xfffff7ff
+    stopSiren();                      // 0x310e9a through the GOT (Vehicle::stopSiren 0x308171 is weak)
+    cleanupTargetDetection();         // 0x310e9e
+    repair();                         // 0x310ea4
+    stop();                           // 0x310eae vt+0x70 Vehicle::Stop 0x309ead
+    d.removeAI(*this);                // 0x310eb8 vt+0x80 Vehicle::clean 0x310dcd: AIManager::removeAI(this) first
+    clean();
+    cleanTargets(d);                  // 0x310ec2 vt+0xa0
+    target140 = nullptr;              // 0x310ec6 +0x8c
+    // 0x310ec8 PlayerTest::GetPlayer 0x300dc9: +0xc8 is read with no NULL test.
+    if (!host.player())
+        throw std::logic_error("Vehicle::OnDespawn 0x310ece: PlayerTest::GetPlayer() is NULL (the original reads its "
+                               "+0xc8).");
+    RetailCharacterLastHitVehicle &lastHit = host.playerLastHitVehicle(); // p +0xc8 (Character +196)
+    if (lastHit.lastHitVehicleIdentity() == &ownerState)
+        lastHit.clearLastHitVehicle(); // 0x310f54
+    auto &playerTarget = world().targets.player(); // p +0x108 (Character +260)
+    if (playerTarget.refersTo(*this)) {
+        playerTarget.setRaw(nullptr); // 0x310f72 p+4 vt+0xdc: Character::SetTarget 0x2f147d (the raw store)
+        d.playerSetTarget(true);      // 0x310f7a PlayerTest::_SetTarget(NULL, true) 0x301261
+    }
+    if (host.playerVehicle() == this) // 0x310ee6 p vt+0x1c PlayerTest::getVehicle 0x301231
+        d.playerClearVehicle();       // 0x310f88 p vt+0x10 setVehicle(NULL)
+    if (host.playerMoveTarget() == this) // p +0x170
+        d.playerClearMoveTarget();
+    if (host.playerUnknown312() == this) // p +0x138
+        d.playerClearNearVehicle();
+    host.vehicleDeactivated(*this); // 0x310f18 EventManager::raise(EvVehicleDeactivated(this))
+    flags344 = 0x800000u;           // 0x310f24: the whole +344 word
+    if (hasSceneNodePool()) {       // 0x310f2a..0x310f32: s_nodePoolID[+0x24] != 0xff
+        dropSceneNode();            // 0x310f3a vt+0x04 Vehicle::dropSceneNode 0x309f0d
+    } else {
+        if (!sceneNode()) // 0x310f48: +0x10 vt+0x50 with no NULL test
+            throw std::logic_error("Vehicle::OnDespawn 0x310f48: sceneNode (+0x10) is NULL (the original calls its "
+                                   "vt+0x50 setVisible without a test).");
+        sceneNode()->root().setVisible(false);
+    }
+}
+
 // Vehicle::init 0x30fedd (OG-329; vt+0x7c, reached only from Vehicle::enable).
 void RetailVehicle::init() {
     if (!collisionBody) // 0x30fee2: +632 == NULL
@@ -1844,10 +1917,10 @@ bool RetailVehicle::isDoorClear(bool left, b2Body *ignore) const {
         const b2FilterData &filter = shape->GetFilterData();
         if (filter.categoryBits == 0) { // 0x30a800..0x30a804
             // 0x30a7e2..0x30a7ee: ldrsh +0x26 vs ([+24] word 0) + 1; 0x30a864: ldrh +0x24.
-            if (!physicAttributes)
+            if (!physics())
                 throw std::logic_error("Vehicle::isDoorClear 0x30a7e6: PhysicAttributes (+24) is NULL (the original "
                                        "dereferences it).");
-            if (filter.groupIndex != physicAttributes->index() + 1 || filter.maskBits == 0)
+            if (filter.groupIndex != physicAttributesObject()->index() + 1 || filter.maskBits == 0)
                 continue;
         }
         if (shape->IsSensor()) // 0x30a806..0x30a80c

@@ -1383,12 +1383,34 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     // OG-327: setState(State4)'s GS3DStuff::forceDespawn(3) / (5) put NPCs and Vehicles in the SpawnPoint pool
     // (releaseSpawnObject 0x306569). On the OG-335 stepped device clock (the world update's first GS3DStuff::update
     // elapsed 33 ms per loading frame) a SpawnPoint timer has expired by this pass: SpawnPoint::Update 0x307781 ->
-    // spawn 0x3067d5 reuses a pooled object (getSpawnObject 0x306735) whose vt+0x18 OnSpawn leaves it without a
-    // scene, and its vt+0x30 GetPosition (physicInit's argument) is the stop. Gap: the pooled NPC / Vehicle
-    // OnSpawn / OnDespawn scene ownership (K17 / K09). Update this expectation when it falls.
-    require(visibility == "LevelObject position requires its current scene.",
-            "OG-327 row 16: updateVisibility stops at the GetPosition of a forceDespawn-pooled object that "
-            "SpawnPoint::spawn reuses: " + visibility);
+    // spawn 0x3067d5 reuses a pooled object (getSpawnObject 0x306735). OG-339: a Vehicle's vt+0x1c / vt+0x18 are
+    // Vehicle::OnDespawn 0x310e75 (its pooled scene back to the pool) and Vehicle::OnSpawn 0x30bbbd (the pooled
+    // scene grabbed again, Vehicle::init's CreateBody, ResetBodyPosition), so the spawned object's vt+0x30 GetPosition
+    // and AIManager::addAI's GetNextRandomPos (the one LevelObject +24 PhysicAttributes) have their owners and the
+    // pass completes.
+    require(visibility.empty(), "OG-339 row 16: updateVisibility completes over the pooled spawns: " + visibility);
+    std::size_t spawnedVehicles = 0, spawnedCharacters = 0;
+    for (auto *entity = session.loader().manager()->lists().first(0); entity; entity = entity->next()) {
+        auto *object = dynamic_cast<RetailLevelObject *>(entity);
+        if (!object || !(object->flags() & 0x80u) || !(object->flags() & 1u)) // LevelObject::OnSpawn's +4 |= 0x81
+            continue;
+        if (auto *vehicle = dynamic_cast<RetailVehicle *>(object)) {
+            require(vehicle->sceneNode() && vehicle->body() && vehicle->physicAttributesObject() &&
+                        (vehicle->aiFlags() & 0x800000u),
+                    "OG-339: a spawned Vehicle owns its pooled scene, body and PhysicAttributes (OnSpawn)");
+            ++spawnedVehicles;
+        } else if (dynamic_cast<RetailCharacter *>(object)) {
+            require(object->sceneNode() != nullptr, "OG-339: a spawned Character owns its pooled scene (OnSpawn)");
+            ++spawnedCharacters;
+        }
+    }
+    // The stepped clock makes this deterministic: one Vehicle and one Character spawned with their scenes (since the
+    // a97fe89 rebase; on b758238 the pass spawned no Character).
+    require(spawnedVehicles == 1 && spawnedCharacters == 1,
+            "OG-339 row 16: the pass spawns exactly one pooled Vehicle and one Character: " +
+                std::to_string(spawnedVehicles) + " / " + std::to_string(spawnedCharacters));
+    std::cout << "OG-339 row 16: " << spawnedVehicles << " spawned Vehicles, " << spawnedCharacters
+              << " spawned Characters with their scenes after the pass\n";
     // Row 12: ScriptManager::update over K29 / K31 / K30 runs its world statements, then the script loop runs on
     // the session's K33 facade (OG-280b). OG-327: the world update's cinematic-start command already ran the K29
     // ScriptManager::setState 0x33f1ed (State4); this update's opcode 17 blocks until state 5, so the update
@@ -1402,7 +1424,7 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
             "startup cinematic (ScriptManager +0x10 = 4): state " + std::to_string(session.host().cinematicState()) +
                 ", failure " + std::to_string(session.host().scriptManagerState().failure()) + " " + scripts);
     std::cout << "OG-254 rows 12 / 16: ScriptManager::update completes in State4 (OG-327), "
-                 "updateVisibility stops at the pooled-spawn GetPosition (OG-327)\n";
+                 "updateVisibility completes over the pooled spawns (OG-339)\n";
 }
 
 // OG-286: the renderer's static city fed from the session (CityStaticBatches over the session's step-4
