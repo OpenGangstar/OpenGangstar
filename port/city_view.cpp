@@ -2513,15 +2513,10 @@ void CityPlayback::advancePayphone(const CityOpening& opening, double deltaMs, R
     }
     if (payphoneActive) {
         const auto offset = add(position, scale(route.destination.position, -1));
+        // Script 17 follows the payphone WaitCheckpoint with StopObject(Player) (opcode 99, 0x33a280).
+        // OG-180: the caller issues it through the bound travel.stopObject (PlayerTest::Stop 0x301a3c,
+        // vulkan.cpp stopCityObject) when payphoneReached turns true.
         payphoneReached = std::sqrt(dot(offset, offset)) < route.destination.radius;
-        if (payphoneReached) {
-            // Script 17 follows the payphone WaitCheckpoint with StopObject(Player) (opcode 99,
-            // 0x33a280): PlayerTest::Stop 0x301a3c stops the player and the car and zeroes their
-            // velocity. It is no exit: the player stays seated until the payphone cinematic's
-            // MoveTo(Marker_C2M0_CAR_P, Player) teleports them out (PlayerTest::teleportTo, teleportCityPlayer).
-            if (vehicle && vehicle->occupied) vehicle->speed = 0;
-            player->walking = false;
-        }
     }
 }
 

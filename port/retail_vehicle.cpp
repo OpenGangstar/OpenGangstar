@@ -3,10 +3,12 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
+#include "retail_collada_animator.h"
 #include "retail_deformation.h"
 #include "retail_height.h"
 #include "retail_scene.h"
 #include "retail_steering.h"
+#include "retail_timeline.h"
 
 #include <cmath>
 #include <cstdint>
@@ -148,6 +150,15 @@ RetailVehicle::RetailVehicle(RetailLevelObjectWorld &world, b2World &physics, Re
 RetailVehicle::~RetailVehicle() {
     // ~Vehicle0x311499 order. Then ~LevelObject (D2) runs with the
     // PhysicAttributes slot already empty, as the original nulls +24.
+    // OG-252 review: setDoorAnim 0x30a52d leaves this Vehicle as the door timelines' callback
+    // userdata (+0xc). ~Vehicle does not clear it, so a pooled door timeline completing after this
+    // object is gone (the next grabbing vehicle's first update) would call doorTransitionCallback
+    // 0x313955 on freed memory (original use-after-free). Checked adaptation: while the door
+    // animators are still bound (they are this vehicle's), unhook their callbacks.
+    for (auto *word : {pooled.leftDoorAnimator, pooled.rightDoorAnimator})
+        if (auto *collada = dynamic_cast<RetailColladaAnimator *>(static_cast<RetailActorSceneAnimator *>(word)))
+            if (auto *timeline = collada->timeline().get())
+                timeline->setCallback(nullptr, nullptr);
     cleanupSounds();
     stopSiren();
     if (flags344 & 0x10000u) {
@@ -296,6 +307,10 @@ void RetailVehicle::load(const CityVehicleDefinition &car, std::int32_t objectTy
     tune.doorAnimationScale = fixed(car, 120);
     tune.leftDoorAnimation = text(car, 132);  // init768
     tune.rightDoorAnimation = text(car, 172); // init772
+    // OG-252: 0x310072..0x310088 `ldr [car, #0x6c / #0x74 / #0x54]; str [this, #284 / #288 / #292]`.
+    enterAnimText = text(car, 108);
+    exitAnimText = text(car, 116);
+    closeDoorAnimText = text(car, 84);
     if (!hasSceneNodePool()) {
         auto *scene = sceneNode();
         if (!scene)
@@ -1451,6 +1466,9 @@ void RetailVehicle::stopDriving() {
 
 void RetailVehicle::immobilize() {
     if (!host.blockingCommandsSkipped()) {
+        if (!collisionBody || !leftCollisionBody || !rightCollisionBody) // OG-252: public now
+            throw std::logic_error("Vehicle::immobilize 0x30a231 dereferences the three bodies (+632 / +636 / "
+                                   "+640); one is NULL (original NULL dereference).");
         b2MassData none;
         none.mass = 0.0f;
         none.center.Set(0.0f, 0.0f);
@@ -1464,6 +1482,136 @@ void RetailVehicle::immobilize() {
         vehicleState.immobilized = true;
     }
     stop();
+}
+
+// Vehicle::mobilize 0x30a3e5 (OG-252). 0x30a402..0x30a434: body (+632) SetMassFromShapes, then
+// SetMass({float(mass +168) / 3.0f, center = body +0x1c / +0x20 (GetLocalCenter), I = body +0x7c
+// (GetInertia)}); 0x30a438..0x30a46e: front (+636) and rear (+640) SetMassFromShapes, the same record
+// built from the front wheel, SetMass on both; 0x30a474 strb +1006 = 0 (the skipped flag); 0x30a476
+// vt+0x70 Stop on both paths. The bodies have no NULL test (an absent body throws).
+void RetailVehicle::mobilize() {
+    if (!host.blockingCommandsSkipped()) {
+        if (!collisionBody || !leftCollisionBody || !rightCollisionBody)
+            throw std::logic_error("Vehicle::mobilize 0x30a3e5 dereferences the three bodies (+632 / +636 / +640); "
+                                   "one is NULL (original NULL dereference).");
+        collisionBody->SetMassFromShapes();
+        b2MassData body;
+        body.I = collisionBody->GetInertia();
+        body.center = collisionBody->GetLocalCenter();
+        body.mass = static_cast<float>(tune.mass) / 3.0f;
+        collisionBody->SetMass(&body);
+        leftCollisionBody->SetMassFromShapes();
+        rightCollisionBody->SetMassFromShapes();
+        b2MassData wheel;
+        wheel.I = leftCollisionBody->GetInertia();
+        wheel.center = leftCollisionBody->GetLocalCenter();
+        wheel.mass = static_cast<float>(tune.mass) / 3.0f;
+        leftCollisionBody->SetMass(&wheel);
+        rightCollisionBody->SetMass(&wheel);
+        vehicleState.immobilized = false;
+    }
+    stop();
+}
+
+// isLowVehicle 0x308ef1 / getSeatedAnimation 0x308f1d (OG-252).
+bool RetailVehicle::isLowVehicle() const {
+    if (!enterAnimText)
+        throw std::logic_error("Vehicle::isLowVehicle 0x308ef1 strcmp reads enterAnim (+284), which Vehicle(int) "
+                               "leaves unwritten before Vehicle::Load 0x310078 stores it.");
+    return *enterAnimText == "car_enter_car_low";
+}
+
+std::int32_t RetailVehicle::getSeatedAnimation() const { return isLowVehicle() ? 25 : 24; }
+
+// NPC::UpdateCarPosIfUnderWheel 0x2fe785 (0x2fe81e..0x2fe824): Vehicle +656 + 4 * wheel = height.
+void RetailVehicle::setWheelGroundHeight(std::size_t wheel, float height) {
+    if (wheel >= wheelGroundHeights.size())
+        throw std::out_of_range("Vehicle wheel ground height (+656 + 4 * wheel) beyond the four wheels.");
+    wheelGroundHeights[wheel] = height;
+}
+
+// ---- OG-252: the door words and setDoorAnim.
+RetailColladaAnimator &RetailVehicle::doorAnimator(bool left, const char *caller) const {
+    auto *animator = static_cast<RetailActorSceneAnimator *>(left ? pooled.leftDoorAnimator : pooled.rightDoorAnimator);
+    if (!animator)
+        throw std::logic_error(std::string(caller) + ": the door animator (" + (left ? "+760" : "+764") +
+                               ") is NULL (original NULL virtual call).");
+    auto *collada = dynamic_cast<RetailColladaAnimator *>(animator);
+    if (!collada)
+        throw std::invalid_argument(std::string(caller) + ": the door animator is not a CSceneNodeAnimator "
+                                                          "construction (constructAnimator 0x298069).");
+    return *collada;
+}
+
+// ISceneNodeAnimator::getAnimationClipIndex 0x288239 / setAnimationClip 0x288219 dereference the
+// timeline (+8) without a NULL test.
+RetailTimeline &RetailVehicle::doorTimeline(bool left, const char *caller) const {
+    auto *timeline = doorAnimator(left, caller).timeline().get();
+    if (!timeline)
+        throw std::logic_error(std::string(caller) + ": the door animator's timeline (+8) is NULL "
+                                                     "(ISceneNodeAnimator 0x288239 / 0x288219 dereference it).");
+    return *timeline;
+}
+
+void RetailVehicle::setDoorAnim(const char *name, bool left) {
+    auto &timeline = doorTimeline(left, "Vehicle::setDoorAnim 0x30a52d");
+    clipIndex964 = timeline.clipIndex(name); // 0x30a542 vt+0x38, 0x30a54a str +964
+    timeline.setClip(clipIndex964);          // 0x30a552 vt+0x30
+    // 0x30a55a vt+0x44 getTimelineCtrl (the same, non-NULL timeline): setScale(+312), +0xc / +8.
+    timeline.setScale(tune.doorAnimationScale);
+    timeline.setCallback(&RetailVehicle::doorTransitionCallback, this);
+}
+
+bool RetailVehicle::isDoorAnim(const char *name, bool left) const {
+    auto &timeline = doorTimeline(left, "Vehicle::isDoorAnim 0x307e95");
+    const auto clip = timeline.clipIndex(name);  // vt+0x38
+    return clip == timeline.currentClipIndex(); // vt+0x44, then CTimelineController vt+0x38
+}
+
+void RetailVehicle::onDoorClosed() {
+    if (isDoorClosed(false) && isDoorClosed(true)) {
+        host.toggleInterior(*this, false);
+        host.enableSkinning(*this, false);
+        host.enableBackfaceCulling(*this, true);
+    }
+    if (doorSoundSuppressionWord) {
+        --doorSoundSuppressionWord;
+        return;
+    }
+    host.playSound(113, false, true); // 0x313940 playEx(113, 0, false, 1, 0, true, 1, 0), +0x8c bracket
+}
+
+void RetailVehicle::doorTransitionCallback(RetailTimeline &timeline, void *data) {
+    auto &vehicle = *static_cast<RetailVehicle *>(data);
+    if (!vehicle.pooled.leftDoorAnimator || !vehicle.pooled.rightDoorAnimator)
+        return;
+    // 0x313976 / 0x313984: both vt+0x44 reads (no NULL test needed: only compared).
+    const auto *leftTimeline =
+        vehicle.doorAnimator(true, "doorTransitionCallback 0x313955").timeline().get();
+    vehicle.doorAnimator(false, "doorTransitionCallback 0x313955");
+    const bool left = leftTimeline == &timeline;
+    if (vehicle.isDoorAnim("car_close_door", left) || vehicle.isDoorAnim("car_exit_car", left)) {
+        vehicle.doorClosed[left ? 0 : 1] = true;      // +1002 / +1003
+        vehicle.doorTransition[left ? 0 : 1] = false; // +1004 / +1005
+        vehicle.onDoorClosed();
+    }
+}
+
+void RetailVehicle::openDoorWithClip(const char *clip, bool left) {
+    doorClosed[left ? 0 : 1] = false;
+    host.toggleInterior(*this, true);
+    host.enableSkinning(*this, true);
+    host.enableBackfaceCulling(*this, false);
+    setDoorAnim(clip, left);
+    host.playSound(122, false, true); // playEx(122, 0, false, 1, 0, true, 1, 0), +0x8c bracket
+}
+
+void RetailVehicle::openDoor(bool left) { openDoorWithClip("car_open_door", left); }
+void RetailVehicle::openDoorFromInside(bool left) { openDoorWithClip("car_exit_car", left); }
+
+void RetailVehicle::closeDoor(bool left) {
+    doorTransition[left ? 0 : 1] = true; // 0x30a5a0 / 0x30a5b4
+    setDoorAnim("car_close_door", left);
 }
 
 void RetailVehicle::postExplosion() {

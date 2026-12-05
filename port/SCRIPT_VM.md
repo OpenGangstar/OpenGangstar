@@ -280,9 +280,22 @@ The port follows this:
 - OG-178: every StopObject a site issues for its scene goes through
   `stopCityObject` (vulkan), which calls the VM's own binding
   (`bindRetailScriptWorld`'s `travel.stopObject`: PlayerTest::Stop for the
-  Player, Vehicle::Stop for the production car). `stopSeatedPlayerBefore` uses it
-  for the OG-176 scenes. The names at the sites are the objects city_assets reads
-  and checks there (it throws when the script names another object).
+  Player, Vehicle::Stop for the production car). The names at the sites are the
+  objects city_assets reads and checks there (it throws when the script names
+  another object).
+- OG-180: no per-scene table says which scenes stop the Player. city_assets
+  derives each mission cinematic's entrance at load
+  (`CityMissionCinematic::entrance`, `CityScriptMap::sceneEntrance`): the
+  commands from the world wait (or cinematic end, 16) that triggers the scene to
+  the scene's first Dialog (56), MoveTo(Player) (24) or world wait. Script::
+  executeCommand runs these without yielding to the world. `playerStopped` is a
+  StopObject(Player) (99, 0x33a280) in that window; `playerGetsOut` an
+  ActorGetOut(Player) (39, 0x33af0c, PlayerTest::stopDriving 0x304700), which no
+  route scene has. vulkan's `stopSeatedPlayerBefore` and the fade-before-scene
+  stop read `playerStopped` (an ActorGetOut there throws `unbound host:
+  PlayerTest::stopDriving 0x00304700`). The payphone StopObject (script 17 54) is
+  issued by advancePayphone's caller through `stopCityObject` when the checkpoint
+  is reached. Test: `city_cinematic_entrance_assets`.
 
 Every site that forced the animated exit (`scriptedVehicleExit`), with its
 evidence:

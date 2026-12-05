@@ -1,0 +1,303 @@
+// OG-180: the Player commands before each mission cinematic, derived at load from the retail
+// scripts (CityMissionCinematic::entrance, city_assets CityScriptMap::sceneEntrance).
+//
+// Script::executeCommand (libsanangeles.so):
+// - case 39 ActorGetOut, 0x33af0c: ScriptManager::findObject(name, false); for the Player
+//   (PlayerTest::GetPlayer() + 4) the branch at 0x33bf8c reaches PlayerTest::stopDriving 0x304700
+//   (r2 = 1), the exit; any other character calls Character::getOutOfVehicle(1, 0) 0x2f4eac.
+// - case 99 StopObject, 0x33a280: ScriptManager::findObject(name, false), then LevelObject::Stop
+//   through vtable +0x70 (PlayerTest::Stop 0x301a3c for the Player). It returns 1: no wait, no exit.
+//
+// Before OG-180 vulkan.cpp held two hand-written per-scene tables: OG-176's cinematicStartsSeated
+// (removed in OG-178, the scenes below that start with the player still seated) and
+// stopSeatedPlayerBefore (the scenes whose StopObject(Player) it issues), plus the inline list of
+// fade-before-scene StopObject sites. This test checks that the derived entrance gives the same
+// answers for every scene those tables named, and that the entrance follows the rule on the script
+// data decoded independently by the Script VM decoder (decodeRetailScriptProgram).
+#include "city_assets.h"
+#include "filesystem.h"
+#include "retail_script_vm.h"
+
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+void require(bool value, const std::string& message)
+{
+    if (!value) throw std::runtime_error(message);
+}
+
+using Route = CityPostFightScene::MissionCheckpoint;
+using Scenes = std::vector<std::pair<const char*, const CityMissionCinematic Route::*>>;
+
+// Every mission cinematic of the route (city_assets.h MissionCheckpoint).
+const Scenes& routeScenes()
+{
+    static const Scenes scenes = {
+        {"cinematic", &Route::cinematic},
+        {"pierCinematic", &Route::pierCinematic},
+        {"weaponShopCinematic", &Route::weaponShopCinematic},
+        {"lcClosingCinematic", &Route::lcClosingCinematic},
+        {"postLcIntro", &Route::postLcIntro},
+        {"postLcAmbush", &Route::postLcAmbush},
+        {"postLcTail", &Route::postLcTail},
+        {"postLcConfrontation", &Route::postLcConfrontation},
+        {"postLcPhone", &Route::postLcPhone},
+        {"postLcFightIntro", &Route::postLcFightIntro},
+        {"locoNextIntro", &Route::locoNextIntro},
+        {"locoCooperIntro", &Route::locoCooperIntro},
+        {"cooperNextIntro", &Route::cooperNextIntro},
+        {"cooperNextArrival", &Route::cooperNextArrival},
+        {"cooperNextClosing", &Route::cooperNextClosing},
+        {"brawlNextIntro", &Route::brawlNextIntro},
+        {"basketballArrival", &Route::basketballArrival},
+        {"basketballClosing", &Route::basketballClosing},
+        {"postBasketballIntro", &Route::postBasketballIntro},
+        {"postBasketballAmbush", &Route::postBasketballAmbush},
+        {"postBasketballBriefing", &Route::postBasketballBriefing},
+        {"repairArrival", &Route::repairArrival},
+        {"deliveryClosing", &Route::deliveryClosing},
+        {"elToroIntro", &Route::elToroIntro},
+        {"elToroArrival", &Route::elToroArrival},
+        {"elToroInterlude", &Route::elToroInterlude},
+        {"elToroDeparture", &Route::elToroDeparture},
+        {"elToroClosing", &Route::elToroClosing},
+        {"vanMissionIntro", &Route::vanMissionIntro},
+        {"vanBriefing", &Route::vanBriefing},
+        {"vanArrival", &Route::vanArrival},
+        {"vanReentryBriefing", &Route::vanReentryBriefing},
+        {"vanSecondArrival", &Route::vanSecondArrival},
+        {"vanProtectionApproach", &Route::vanProtectionApproach},
+        {"vanHandshake", &Route::vanHandshake},
+        {"vanHandshakeBriefing", &Route::vanHandshakeBriefing},
+        {"vanThirdArrival", &Route::vanThirdArrival},
+        {"vanPoliceReveal", &Route::vanPoliceReveal},
+        {"vanEscapeDebrief", &Route::vanEscapeDebrief},
+        {"vanFourthArrival", &Route::vanFourthArrival},
+        {"vanClosing", &Route::vanClosing},
+        {"script19Intro", &Route::script19Intro},
+        {"script19Arrival", &Route::script19Arrival},
+        {"script19Interlude", &Route::script19Interlude},
+        {"script19SecondDebrief", &Route::script19SecondDebrief},
+        {"script19Closing", &Route::script19Closing},
+        {"script20Intro", &Route::script20Intro},
+        {"script20Arrival", &Route::script20Arrival},
+        {"script20Interlude", &Route::script20Interlude},
+        {"script20Retreat", &Route::script20Retreat},
+        {"script20Closing", &Route::script20Closing},
+        {"script32Intro", &Route::script32Intro},
+        {"script33Intro", &Route::script33Intro},
+        {"script33RaceIntro", &Route::script33RaceIntro},
+        {"script33Closing", &Route::script33Closing},
+        {"script36Intro", &Route::script36Intro},
+        {"script36Arrival", &Route::script36Arrival},
+        {"script36Debrief", &Route::script36Debrief},
+        {"script36Reinforcements", &Route::script36Reinforcements},
+        {"script36Closing", &Route::script36Closing},
+    };
+    return scenes;
+}
+
+// OG-176 cinematicStartsSeated (vulkan.cpp before f6b177a): the scenes that start with the player
+// still seated, with the retail commands it cited.
+const std::vector<const char*> oldStartsSeated = {
+    "vanHandshake",         // script 31 115-: MoveTo(Marker_C2M9P02) at 125
+    "script20Interlude",    // script 20 96-: StopObject(Player), no MoveTo
+    "script20Retreat",      // script 20 147-: MoveTo(Marker_C2M11P03A) at 156
+    "script20Closing",      // script 20 226-229: StopObject(Player), Dialog
+    "script19SecondDebrief",// script 19 85-88: StopObject(Player), Dialog
+    "script36Debrief",      // script 36 147-177: StopObject(Player), no MoveTo
+    "script36Closing",      // script 36 222-: MoveTo(Marker_Pedro_C3M2_03)
+    "elToroInterlude",      // script 30 86-: MoveTo(Marker_C2M8P02)
+    "elToroDeparture",      // script 30 121-: MoveTo(Marker_C2M8P03)
+    "basketballClosing",    // script 28 52-75: no StopObject, no MoveTo
+    "cooperNextClosing",    // script 27 84-: StopObject, MoveTo(Marker_C2M5P02)
+    "script36Arrival",      // script 36 65-69: StopObject, MoveTo(..._C3M2_02)
+    "script36Intro",        // script 36 0-11: StopObject, MoveTo(..._C3M2_01A)
+    "script33Intro",        // script 33 0-5: StopObject, MoveTo(..._C3M1_01A)
+};
+
+// stopSeatedPlayerBefore's table (vulkan.cpp 2eaf46f): the scenes it stopped the Player for.
+const std::set<std::string> oldStopBefore = {
+    "script20Interlude", "script20Closing", "script19SecondDebrief", "script36Debrief",
+    "cooperNextClosing", "script36Arrival", "script36Intro", "script33Intro",
+};
+
+// The pending scenes that start after a FadeOut (vulkan.cpp fadeBeforeScene, 2eaf46f) and the ones
+// whose fade end issued stopCityObject(Player) there: briefing (script 29), script 19 arrival and
+// interlude; script 20 arrival and script 32 intro have no StopObject.
+const std::vector<std::pair<const char*, bool>> oldFadeStops = {
+    {"postBasketballBriefing", true}, {"script19Arrival", true}, {"script19Interlude", true},
+    {"script20Arrival", false}, {"script32Intro", false},
+};
+
+bool worldWait(int32_t opcode)
+{
+    // The Script VM's world waits (retailScriptOpcodes; 91 is the tagged-kill wait 0x33a470, 104
+    // the race-end wait 0x339f64) and the cinematic end (16).
+    for (const auto wait : {5, 16, 49, 64, 87, 88, 89, 90, 91, 101, 104, 105, 108, 116})
+        if (opcode == wait) return true;
+    return false;
+}
+
+bool sceneContent(const RetailScriptCommand& command)
+{
+    return worldWait(command.opcode) || command.opcode == 56 ||
+           (command.opcode == 24 && command.text(2) == "Player");
+}
+
+void checkRule(const char* name, const CityMissionCinematic::ScriptEntrance& entrance,
+               const std::vector<std::vector<RetailScriptCommand>>& scripts)
+{
+    const std::string scene = name;
+    require(entrance.script < scripts.size(), scene + ": entrance script out of range");
+    const auto& commands = scripts[entrance.script];
+    require(entrance.firstCommand <= entrance.startCommand && entrance.startCommand <= entrance.lastCommand &&
+                entrance.lastCommand < commands.size(),
+            scene + ": entrance window out of range");
+    // The window starts after a world wait (the scene's trigger), or at the script's start.
+    require(entrance.firstCommand == 0 || worldWait(commands[entrance.firstCommand - 1].opcode),
+            scene + ": entrance does not start after a world wait");
+    // No world wait between the trigger and the scene's start, and the window ends at the first
+    // Dialog, MoveTo(Player) or world wait at or after the start, or at the script's end.
+    for (auto i = entrance.firstCommand; i < entrance.startCommand; ++i)
+        require(!worldWait(commands[i].opcode), scene + ": entrance crosses a world wait at " + std::to_string(i));
+    require(!worldWait(commands[entrance.startCommand].opcode) || entrance.startCommand + 1 == commands.size(),
+            scene + ": scene starts at its trigger");
+    for (auto i = entrance.startCommand; i < entrance.lastCommand; ++i)
+        require(!sceneContent(commands[i]), scene + ": entrance crosses scene content at " + std::to_string(i));
+    require(sceneContent(commands[entrance.lastCommand]) || entrance.lastCommand + 1 == commands.size(),
+            scene + ": entrance does not end at scene content");
+    bool getsOut = false, stopped = false;
+    for (auto i = entrance.firstCommand; i <= entrance.lastCommand; ++i) {
+        const auto& command = commands[i];
+        if (command.opcode == 39 && command.text(1) == "Player") getsOut = true;
+        if (command.opcode == 99 && command.text(1) == "Player") stopped = true;
+    }
+    require(getsOut == entrance.playerGetsOut, scene + ": derived ActorGetOut(Player) differs from the script");
+    require(stopped == entrance.playerStopped, scene + ": derived StopObject(Player) differs from the script");
+}
+
+void testRetail(const char* root)
+{
+    ResourceFileSystem files(root);
+    const auto program = loadCityScriptProgram(files);
+    const auto scripts = decodeRetailScriptProgram(program);
+
+    // ActorGetOut(Player) occurs only in scripts 5, 53, 59, 62 and 64 (none of them on the route).
+    std::set<size_t> getOutScripts;
+    for (size_t script = 0; script < scripts.size(); ++script)
+        for (const auto& command : scripts[script])
+            if (command.opcode == 39 && command.text(1) == "Player") getOutScripts.insert(script);
+    require(getOutScripts == std::set<size_t>{5, 53, 59, 62, 64}, "retail ActorGetOut(Player) scripts changed");
+
+    const auto city = loadCityAssets(files);
+    const auto opening = loadCityOpening(files, city);
+    require(opening.payphone && opening.payphone->postFight.nextCheckpoint, "retail route missing");
+    const auto& route = *opening.payphone->postFight.nextCheckpoint;
+    const auto entranceOf = [&](const std::string& name) -> const CityMissionCinematic::ScriptEntrance& {
+        for (const auto& [sceneName, member] : routeScenes())
+            if (name == sceneName) {
+                const auto& entrance = (route.*member).entrance;
+                require(entrance.has_value(), name + ": no derived script entrance");
+                return *entrance;
+            }
+        throw std::runtime_error("unknown scene " + name);
+    };
+
+    size_t derived = 0, stopped = 0;
+    for (const auto& [name, member] : routeScenes()) {
+        const auto& entrance = (route.*member).entrance;
+        if (!entrance) {
+            std::cout << name << " no entrance\n";
+            continue;
+        }
+        ++derived;
+        checkRule(name, *entrance, scripts);
+        require(!entrance->playerGetsOut, std::string(name) + ": ActorGetOut(Player) before a route scene");
+        stopped += entrance->playerStopped;
+        std::cout << name << " script " << entrance->script << ' ' << entrance->firstCommand << '/'
+                  << entrance->startCommand << '-' << entrance->lastCommand << (entrance->playerStopped ? " StopObject(Player)" : "") << '\n';
+    }
+
+    // cinematicStartsSeated: every scene it named starts seated (no ActorGetOut(Player)).
+    for (const auto* name : oldStartsSeated) require(!entranceOf(name).playerGetsOut, std::string(name) + " seated");
+    // stopSeatedPlayerBefore: the derived StopObject(Player) is the old table for every scene
+    // that reaches it (the tagged-fight next scenes, script 20's closing, scripts 33 and 36).
+    for (const auto* name : oldStartsSeated)
+        require(entranceOf(name).playerStopped == (oldStopBefore.count(name) != 0),
+                std::string(name) + ": derived StopObject(Player) differs from stopSeatedPlayerBefore");
+    for (const auto& [name, stops] : oldFadeStops)
+        require(entranceOf(name).playerStopped == stops,
+                std::string(name) + ": derived StopObject(Player) differs from the fade-before-scene stop");
+
+    // The windows of the scenes the old tables named: script, trigger + 1, scene start, end.
+    const auto window = [&](const char* name, uint32_t script, uint32_t first, uint32_t start, uint32_t last) {
+        const auto& entrance = entranceOf(name);
+        require(entrance.script == script && entrance.firstCommand == first && entrance.startCommand == start &&
+                    entrance.lastCommand == last,
+                std::string(name) + " entrance " + std::to_string(entrance.script) + " " +
+                    std::to_string(entrance.firstCommand) + "/" + std::to_string(entrance.startCommand) + "-" +
+                    std::to_string(entrance.lastCommand));
+    };
+    window("vanHandshake", 31, 114, 115, 125);          // MoveTo(Marker_C2M9P02, Player) at 125
+    window("script20Interlude", 20, 95, 98, 131);       // 96 cinematic start, 97 StopObject(Player)
+    window("script20Retreat", 20, 146, 148, 156);       // MoveTo(Marker_C2M11P03A, Player) at 156
+    window("script20Closing", 20, 225, 226, 228);       // 227 StopObject(Player), 228 Dialog
+    window("script19SecondDebrief", 19, 81, 85, 87);    // 85 StopObject(Player), 87 Dialog
+    window("script36Debrief", 36, 146, 148, 160);       // 147 StopObject(Player)
+    window("script36Closing", 36, 220, 222, 223);       // MoveTo(Marker_Pedro_C3M2_03, Player) at 223
+    window("elToroInterlude", 30, 85, 86, 89);          // MoveTo(Marker_C2M8P02, Player) at 89
+    window("elToroDeparture", 30, 120, 121, 130);       // MoveTo(Marker_C2M8P03, Player) at 130
+    window("basketballClosing", 28, 52, 54, 61);
+    window("cooperNextClosing", 27, 80, 84, 90);        // 89 StopObject(Player), 90 MoveTo(Marker_C2M5P02)
+    window("script36Arrival", 36, 66, 69, 69);          // 66 StopObject(Player), 69 MoveTo
+    window("script36Intro", 36, 1, 4, 11);              // 1 StopObject(Player), 11 MoveTo
+    window("script33Intro", 33, 1, 4, 5);               // 1 StopObject(Player), 5 MoveTo
+    window("postBasketballBriefing", 29, 93, 96, 97);   // 93 cinematic start, 94 FadeOut, 95 StopObject(Player)
+    window("script19Arrival", 19, 30, 33, 46);          // 32 StopObject(Player), 33 cinematic start
+    window("script19Interlude", 19, 60, 63, 67);        // 62 StopObject(Player), 63 cinematic start
+    window("script20Arrival", 20, 31, 32, 33);          // MoveTo(Marker_C2M11P01, Player) at 33
+    window("script32Intro", 32, 2, 3, 3);               // MoveTo(Marker_Pedro_C3M0_01A, Player) at 3
+    // Every route scene whose entrance stops the Player, and where the port issues that StopObject:
+    std::set<std::string> stopping;
+    for (const auto& [name, member] : routeScenes())
+        if ((route.*member).entrance && (route.*member).entrance->playerStopped) stopping.insert(name);
+    require(stopping == std::set<std::string>{
+                // stopSeatedPlayerBefore (vulkan.cpp):
+                "script20Interlude", "script20Closing", "script19SecondDebrief", "script36Debrief",
+                "cooperNextClosing", "script36Arrival", "script36Intro", "script33Intro",
+                // the fade-before-scene stop (vulkan.cpp fadeBeforeScene):
+                "postBasketballBriefing", "script19Arrival", "script19Interlude",
+                // stopCityObject at the scene's own site (script 30 21-26 / 157-164, script 28 21-41,
+                // script 29 103-114, script 33 100-112):
+                "elToroArrival", "elToroClosing", "basketballArrival", "repairArrival", "script33Closing",
+                // the Script VM's own 99 (script36PickupCommands: 57, 87, 99, 57):
+                "script36Reinforcements",
+                // script 26 32-35 (WaitKilled, Wait, StopObject(Player), cinematic start): the port
+                // starts this scene with the player on foot and issues no stop (OG-180 notes).
+                "locoCooperIntro"},
+            "derived StopObject(Player) scenes changed");
+    std::cout << "derived entrances " << derived << " with StopObject(Player) " << stopped << '\n';
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try {
+        if (argc != 3 || std::string(argv[1]) != "--assets") {
+            std::cerr << "usage: city_cinematic_entrance_test --assets <retail assets>\n";
+            return 2;
+        }
+        testRetail(argv[2]);
+        std::cout << "city_cinematic_entrance ok\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

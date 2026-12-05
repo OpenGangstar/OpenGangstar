@@ -3739,10 +3739,11 @@ void verifyDoorSounds()
     PlaybackMission payphoneMission(playback, world);
     playback.advancePayphone(world, 0, payphoneMission.mission, payphoneMission);
     // OG-176: the payphone checkpoint is followed by StopObject(Player) (99, PlayerTest::Stop): the
-    // car stops and the player stays seated; there is no exit animation.
+    // player stays seated; there is no exit animation. OG-180: the stop itself is the caller's, through
+    // the bound travel.stopObject (vulkan.cpp stopCityObject); advancePayphone keeps no copy of it.
     require(playback.payphoneReached && !playback.scriptedVehicleExit && playback.vehicle->occupied &&
-            playback.vehicle->speed == 0 && !playback.vehicle->doorAction,
-            "Payphone StopObject(Player) must stop the car without an exit.");
+            playback.vehicle->speed == 500 && !playback.vehicle->doorAction,
+            "Payphone checkpoint must be reached without an exit or a second StopObject copy.");
     check(0, false, false, false);
     require(playback.vehicle->occupied && !playback.vehicle->doorAction,
             "A stopped car must keep the player seated until the cinematic's MoveTo.");

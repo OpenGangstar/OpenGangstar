@@ -20,16 +20,13 @@
 // the +28 name), Vehicle::setDriver 0x308e49 (retailVehicleSetDriver, OG-209), the pooled door
 // dummies +316 / +320 (Vehicle::grabSceneNode 0x310499 words 3 / 4) and their cached absolute
 // position (ISceneNode vt+0xb8 getAbsolutePosition).
-//
-// Explicit throws (no native writer / field on RetailVehicle or RetailLevelObject yet; see
-// RetailWorldNpcVehicleError):
-//   Vehicle::isLowVehicle 0x308ef1 / getSeatedAnimation 0x308f1d   enterAnim (+284, Vehicle::Load
-//       0x310078 stores Structs::Car +108) is not kept by RetailVehicle::load
-//   Vehicle::mobilize 0x30a3e5   its immobilized (+1006) = 0 store has no RetailVehicle writer
-//   LevelObject +4 |= 0x80 (Character::switchMoveAnimation's seat completion)   flags4 has no
-//       public writer (RetailLevelObject::setFlags is protected)
-//   NPC::UpdateCarPosIfUnderWheel 0x2fe785's Vehicle +656 + 4 * wheel store   the wheel ground
-//       heights (RetailVehicle::groundHeights) have no writer outside UpdatePhysic
+// OG-252 closed the former explicit throws over their RetailVehicle / RetailLevelObject owners:
+//   Vehicle::isLowVehicle 0x308ef1 / getSeatedAnimation 0x308f1d   RetailVehicle::isLowVehicle /
+//       getSeatedAnimation over the Load enterAnim word (+284, Structs::Car +108)
+//   Vehicle::mobilize 0x30a3e5   RetailVehicle::mobilize
+//   LevelObject +4 |= 0x80 (Character::switchMoveAnimation 0x2f69c2..0x2f69c8)   RetailLevelObject::storeFlags4
+//   NPC::UpdateCarPosIfUnderWheel 0x2fe785's Vehicle +656 + 4 * wheel store   RetailVehicle::setWheelGroundHeight
+// Remaining RetailWorldNpcVehicleError rejections are the original NULL / range boundaries.
 
 #include "retail_character.h"
 #include "retail_npc.h"
@@ -78,8 +75,8 @@ class RetailWorldNpcVehicle final : public RetailNpcVehicle, public RetailCombat
 
     // RetailCharacterVehicle.
     void setDriver(RetailCharacter *) override;                      // Vehicle::setDriver 0x308e49
-    bool isLowVehicle() override;                                     // Vehicle::isLowVehicle 0x308ef1 (throws)
-    std::int32_t seatedAnimation() override;                         // getSeatedAnimation 0x308f1d (throws)
+    bool isLowVehicle() override;                                     // Vehicle::isLowVehicle 0x308ef1
+    std::int32_t seatedAnimation() override;                         // getSeatedAnimation 0x308f1d
     Point getPosition() override;                                     // vt+0x30 LevelObject::GetPosition 0x31684d
     Point getRight() override;                                        // vt+0x38 LevelObject::GetRight 0x317855
     Point getFront() override;                                        // vt+0x3c LevelObject::GetFront 0x31782d
@@ -96,14 +93,14 @@ class RetailWorldNpcVehicle final : public RetailNpcVehicle, public RetailCombat
     const void *nearestDoorDummy(const Point &) override;             // getNearestDoorDummy 0x30b22d
     std::array<Point, 4> collisionRect(float margin) override;        // getCollisionRect 0x30ae3d
     Point wheelPosition(std::size_t wheel) override;                  // +512 + 12 * wheel
-    void setWheelGroundHeight(std::size_t wheel, float z) override;   // +656 + 4 * wheel (throws)
+    void setWheelGroundHeight(std::size_t wheel, float z) override;   // +656 + 4 * wheel
     RetailLevelObject &levelObject() override;
     // RetailCombatSeatVehicle (seatedAnimation is the shared override above).
     bool immobilized() override;                                      // +1006
-    void mobilize() override;                                         // Vehicle::mobilize 0x30a3e5 (throws)
+    void mobilize() override;                                         // Vehicle::mobilize 0x30a3e5
     RetailCombatObject driver() override;                             // getDriver (+696)
     bool named() override;                                            // LevelObject +28 != NULL
-    void setFlags4Bit80() override;                                   // LevelObject +4 |= 0x80 (throws)
+    void setFlags4Bit80() override;                                   // LevelObject +4 |= 0x80
     void setAiTarget(RetailCombatObject) override;                    // +140
     RetailCombatObject aiTarget() override;                           // +140
     std::uint32_t &flags344() override;                               // +344

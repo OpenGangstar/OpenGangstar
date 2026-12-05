@@ -19,6 +19,8 @@
 #include "retail_actor_graph.h"
 #include "retail_actor_resource.h"
 #include "retail_actor_scene.h"
+#include "retail_collada_animator.h"
+#include "retail_timeline.h"
 #include "retail_world.h"
 
 #include <algorithm>
@@ -369,9 +371,10 @@ struct Host : RetailVehicleHost {
     void recordVehicleSpeed(std::int32_t n) override { put({58u, std::uint32_t(n)}); }
     void recordDamage(std::int32_t n) override { put({59u, std::uint32_t(n)}); }
     void recordDestroyedVehicle(RetailVehicle &) override { log.push_back(60); }
+    bool skipBlocking = false; // OG-252 immobilize / mobilize skipped-path rows
     bool blockingCommandsSkipped() override {
         log.push_back(61);
-        return false;
+        return skipBlocking;
     }
     void drawExplosion(const RetailVehiclePoint &p, const RetailVehiclePoint &size) override {
         put({65u, bits(p[0]), bits(p[1]), bits(p[2]), bits(size[0]), bits(size[1]), bits(size[2])});
@@ -1800,6 +1803,203 @@ void contracts() {
     require(detached.vehicleFlags() == ((8388608u & ~RetailVehicleControls::flagMask) | RetailVehicleControls::flagMask),
             "controls replace only controller-owned flag bits");
 }
+
+// ---- OG-252: disassembly-cited rows (llvm-objdump --mcpu=arm1136jf-s of libsanangeles.so; see
+// port/build/reviews/OG-252/notes.md): Load's door-animation words, isLowVehicle / getSeatedAnimation,
+// immobilize / mobilize, the wheel ground height store, and the door words over a genuine
+// RetailColladaAnimator door timeline (setDoorAnim / doorTransitionCallback / onDoorClosed).
+std::shared_ptr<CityAnimationLibrary> doorLibrary() {
+    auto library = std::make_shared<CityAnimationLibrary>();
+    library->path = "./door.bdae";
+    library->commonCacheMetadata = 0;
+    library->animationCount = 1;
+    CityAnimationLibraryTrack track{0, "source", "door-node", CityAnimationTransform::translation, 1, 0, 1,
+                                    {{0, {0, 0, 0, 0}}, {300, {1, 0, 0, 0}}}};
+    library->tracks.push_back(track);
+    library->clips.push_back({"car_open_door", 100, {}, CityAnimationSource{0, 0, 100}});
+    library->clips.push_back({"car_close_door", 100, {}, CityAnimationSource{1, 100, 200}});
+    library->clips.push_back({"car_exit_car", 100, {}, CityAnimationSource{2, 200, 300}});
+    return library;
+}
+
+void og252() {
+    const OriginalScenario &s = originalScenarios[0];
+    // The door animators outlive the Vehicle (its scene root / pool retains them), also on a failing row.
+    auto leftAnimator = RetailColladaAnimator::create(doorLibrary());
+    auto rightAnimator = RetailColladaAnimator::create(doorLibrary());
+    Rig rig;
+    rig.metatypes.records.resize(static_cast<std::size_t>(s.metatype) + 1);
+    rig.metatypes.records[s.metatype].type = 3;
+    rig.metatypes.records[s.metatype].name = s.name;
+    rig.metatypes.records[s.metatype].sourceNameLength = static_cast<std::uint32_t>(std::strlen(s.name));
+    rig.factory.source = carSource({{{s.box[0], s.box[1], s.box[2]}, {s.box[3], s.box[4], s.box[5]}}},
+                                   {s.front[0], s.front[1], s.front[2]}, {s.rear[0], s.rear[1], s.rear[2]});
+    rig.host.nodes = 1u << nodeId(Node::shadow);
+    rig.vehicle = std::make_shared<RetailVehicle>(rig.level, rig.physics.world, rig.host);
+    RetailVehicle &v = *rig.vehicle;
+
+    // Vehicle(int) 0x30a955 leaves +284 unwritten (no store of 0x8e << 1); isLowVehicle's strcmp
+    // 0x308f04 reads it. The door words: 0x30adca / 0x30adce +1002 / +1003 = 1, 0x30add4..0x30addc
+    // +1004..+1006 = 0, 0x30ad42 +904 = 0, 0x30ad9a +964 = 999999.
+    require(!v.enterAnim() && !v.exitAnim() && !v.closeDoorAnim(), "Vehicle(int) leaves +284 / +288 / +292 unwritten");
+    rejects([&] { (void)v.isLowVehicle(); }, "isLowVehicle before Load rejects");
+    rejects([&] { (void)v.getSeatedAnimation(); }, "getSeatedAnimation before Load rejects");
+    require(v.isDoorClosed(true) && v.isDoorClosed(false) && !v.isDoorOpened(true) && !v.isDoorOpened(false) &&
+                !v.doorInTransition(true) && !v.doorInTransition(false) && v.doorSoundSuppression() == 0 &&
+                v.animationClipIndex() == 999999 && !v.state().immobilized,
+            "Vehicle(int) door words");
+    rejects([&] { v.openDoor(true); }, "openDoor with a NULL +760 rejects");
+
+    // Load 0x310072..0x310088: +284 = car +0x6c (108), +288 = car +0x74 (116), +292 = car +0x54 (84).
+    CityVehicleDefinition d = definitionOf(s);
+    d.objectFields[0] |= 1; // enabled: Load runs CreateBody
+    d.textFields[108] = "car_enter_car_low";
+    d.textFields[116] = "car_exit_car_low";
+    d.textFields[84] = "car_close_door_low";
+    d.vehicleWords[(120 - 72) / 4] = 0x18000; // doorAnimationScale (+312 = car +0x78) 1.5
+    v.load(d, 3, rig.factory);
+    require(v.enterAnim() == std::optional<std::string>("car_enter_car_low") &&
+                v.exitAnim() == std::optional<std::string>("car_exit_car_low") &&
+                v.closeDoorAnim() == std::optional<std::string>("car_close_door_low"),
+            "Load stores enterAnim / exitAnim / closeDoorAnim");
+    // isLowVehicle 0x308ef1: strcmp("car_enter_car_low" (GOT 0x4b0048 + 0xfff6deb0), +284) == 0.
+    require(v.isLowVehicle() && v.getSeatedAnimation() == 25, "low: getSeatedAnimation 0x308f28 movs #0x19");
+    {
+        auto orphanDoor = RetailColladaAnimator::create(doorLibrary()); // outlives the Vehicle (a pool scene)
+        Rig other;
+        other.metatypes.records = rig.metatypes.records;
+        other.factory.source = rig.factory.source;
+        other.host.nodes = rig.host.nodes;
+        other.vehicle = std::make_shared<RetailVehicle>(other.level, other.physics.world, other.host);
+        auto hi = d;
+        hi.textFields[108] = "car_enter_car_hi";
+        other.vehicle->load(hi, 3, other.factory);
+        require(!other.vehicle->isLowVehicle() && other.vehicle->getSeatedAnimation() == 24,
+                "hi: getSeatedAnimation 0x308f2e movs #0x18");
+        // Review: a Vehicle destroyed mid door clip unhooks its door timeline callbacks, so the
+        // surviving (pooled) timeline completing later does not reach the freed Vehicle.
+        other.vehicle->bindDoorAnimators(orphanDoor.get(), orphanDoor.get());
+        other.vehicle->closeDoor(true);
+        other.vehicle.reset();
+        auto &orphan = *orphanDoor->timeline();
+        orphan.update(0);
+        orphan.update(1000);
+        require(orphan.currentClipIndex() == 1, "the orphaned door timeline completes without a Vehicle callback");
+    }
+    require(v.body() && v.frontWheelBody() && v.rearWheelBody(), "the enabled Load creates the three bodies");
+
+    // immobilize 0x30a231: SetMassFromShapes then SetMass({0}) on +632, +636 / +640 the same,
+    // 0x30a292 strb +1006 = 1, vt+0x70 Stop.
+    const float bodyMass = v.body()->GetMass(), bodyInertia = v.body()->GetInertia();
+    const float wheelMass = v.frontWheelBody()->GetMass(), wheelInertia = v.frontWheelBody()->GetInertia();
+    require(bodyMass == static_cast<float>(v.tuning().mass) / 3.0f && wheelMass == bodyMass,
+            "CreateBody / CreateWheels mass +168 / 3");
+    rig.log.clear();
+    v.immobilize();
+    require(v.state().immobilized && v.body()->GetMass() == 0.0f && v.frontWheelBody()->GetMass() == 0.0f &&
+                v.rearWheelBody()->GetMass() == 0.0f && rig.log.size() >= 1 && rig.log[0] == 61,
+            "immobilize: areBlockingCommandsSkipped, zero masses, +1006 = 1");
+    // mobilize 0x30a3e5: {float(+168) / 3.0f (literal 0x40400000), GetLocalCenter (+0x1c / +0x20),
+    // GetInertia (+0x7c)} for +632; the +636 record for +636 and +640; 0x30a474 +1006 = 0; Stop.
+    rig.log.clear();
+    v.mobilize();
+    require(!v.state().immobilized && v.body()->GetMass() == bodyMass && v.body()->GetInertia() == bodyInertia &&
+                v.frontWheelBody()->GetMass() == wheelMass && v.frontWheelBody()->GetInertia() == wheelInertia &&
+                v.rearWheelBody()->GetMass() == wheelMass && rig.log.size() >= 1 && rig.log[0] == 61,
+            "mobilize restores the CreateBody masses, +1006 = 0");
+    // The skipped path (0x30a244 / 0x30a3fc bne): no mass or +1006 change, Stop still runs.
+    rig.host.skipBlocking = true;
+    v.immobilize();
+    require(!v.state().immobilized && v.body()->GetMass() == bodyMass, "skipped immobilize changes nothing");
+    rig.host.skipBlocking = false;
+
+    // NPC::UpdateCarPosIfUnderWheel 0x2fe824: +656 + 4 * wheel.
+    v.setWheelGroundHeight(2, -3.25f);
+    require(v.groundHeights()[2] == -3.25f, "the +656 + 4 * wheel store");
+    bool outOfRange = false;
+    try {
+        v.setWheelGroundHeight(4, 0.0f);
+    } catch (const std::out_of_range &) {
+        outOfRange = true;
+    }
+    require(outOfRange, "wheel 4 is beyond the four wheels");
+
+    // ---- Doors over genuine CSceneNodeAnimator constructions (constructAnimator's DefaultFactory).
+    auto &leftTimeline = *leftAnimator->timeline();
+    auto &rightTimeline = *rightAnimator->timeline();
+    v.bindDoorAnimators(leftAnimator.get(), rightAnimator.get());
+    std::int32_t clock = 0;
+    const auto finish = [&](RetailTimeline &timeline) { // run the selected clip past its end
+        timeline.update(clock);
+        clock += 1000;
+        timeline.update(clock);
+    };
+    // openDoor 0x313a7d (left): 0x313a90 +1002 = 0; toggleInterior(1), enableSkinning(1),
+    // enableBackfaceCulling(0); setDoorAnim("car_open_door" GOT + 0xfff6dea0); playEx(0x7a = 122, ...).
+    rig.log.clear();
+    v.openDoor(true);
+    require(v.isDoorOpened(true) && !v.isDoorClosed(true) && v.isDoorClosed(false), "openDoor: +1002 = 0");
+    require(rig.log == Log{33u, 1u, 32u, 1u, 34u, 0u, 41u, 122u, 0u, 1u}, "openDoor call order");
+    require(v.animationClipIndex() == 0 && leftTimeline.currentClipIndex() == 0 &&
+                leftTimeline.getScale() == 1.5f && rightTimeline.currentClipIndex() == 0,
+            "setDoorAnim 0x30a52d: +964 = getClipIndex, setClip, setScale(+312)");
+    // The open clip ends: doorTransitionCallback 0x313955 runs, neither close nor exit clip: no change.
+    rig.log.clear();
+    finish(leftTimeline);
+    require(v.isDoorOpened(true) && rig.log.empty(), "the open clip's callback changes nothing");
+    // closeDoor 0x30a58d: 0x30a5a0 +1004 = 1, setDoorAnim("car_close_door" GOT + 0xfff6f6bc).
+    v.closeDoor(true);
+    require(v.doorInTransition(true) && !v.doorInTransition(false) && v.animationClipIndex() == 1 &&
+                leftTimeline.currentClipIndex() == 1 && v.isDoorOpened(true),
+            "closeDoor: +1004 = 1, clip car_close_door");
+    // Its end: left (0x313988 leftTimeline == timeline), isDoorAnim(close): 0x3139b6 +1002 = 1,
+    // +1004 = 0; onDoorClosed: both closed: toggleInterior(0), enableSkinning(0),
+    // enableBackfaceCulling(1); +904 == 0: playEx(0x71 = 113, ...).
+    rig.log.clear();
+    finish(leftTimeline);
+    require(v.isDoorClosed(true) && !v.doorInTransition(true), "callback: +1002 = 1, +1004 = 0");
+    require(rig.log == Log{33u, 0u, 32u, 0u, 34u, 1u, 41u, 113u, 0u, 1u}, "onDoorClosed both doors closed + sound");
+    // openDoorFromInside 0x3139f9 (right): 0x313a60 +1003 = 0, clip "car_exit_car" (GOT + 0xfff6f754);
+    // repair's +904 = 2 suppresses the closing sound: 0x3138f2 +904 -= 1.
+    v.setDoorSoundSuppression(2);
+    rig.log.clear();
+    v.openDoorFromInside(false);
+    require(v.isDoorOpened(false) && v.isDoorClosed(true) && rightTimeline.currentClipIndex() == 2 &&
+                v.animationClipIndex() == 2,
+            "openDoorFromInside: +1003 = 0, clip car_exit_car");
+    require(rig.log == Log{33u, 1u, 32u, 1u, 34u, 0u, 41u, 122u, 0u, 1u}, "openDoorFromInside call order");
+    rig.log.clear();
+    finish(rightTimeline);
+    // Right (timeline != left): isDoorAnim(close) false, isDoorAnim(exit) true: 0x3139a0 +1003 = 1,
+    // 0x3139a8 +1005 = 0; onDoorClosed: both closed, +904 2 -> 1, no sound.
+    require(v.isDoorClosed(false) && v.doorSoundSuppression() == 1, "exit clip closes the right door");
+    require(rig.log == Log{33u, 0u, 32u, 0u, 34u, 1u}, "suppressed onDoorClosed");
+    // A left door closing while the right one is open: onDoorClosed's isDoorClosed(false) is 0
+    // (0x3138e6), the scene toggles are skipped; +904 1 -> 0.
+    v.openDoor(false);
+    v.closeDoor(true);
+    rig.log.clear();
+    finish(leftTimeline);
+    require(v.isDoorClosed(true) && v.isDoorOpened(false) && v.doorSoundSuppression() == 0 && rig.log.empty(),
+            "one door still open: no scene toggles, suppression consumed");
+    // Without both door animators the callback returns at 0x31396a / 0x313974.
+    v.closeDoor(false);
+    v.bindDoorAnimators(leftAnimator.get(), nullptr);
+    rig.log.clear();
+    finish(rightTimeline);
+    require(v.isDoorOpened(false) && v.doorInTransition(false) && rig.log.empty(),
+            "callback without +764 returns");
+    v.bindDoorAnimators(nullptr, nullptr);
+    rejects([&] { v.openDoorFromInside(true); }, "openDoorFromInside with a NULL +760 rejects");
+    struct Foreign final : RetailActorSceneAnimator {
+        void onBind(RetailActorSceneNode &) override {}
+        void onUnbind(RetailActorSceneNode &) noexcept override {}
+        void animateNode(RetailActorSceneNode &, std::uint32_t) override {}
+    } foreign;
+    v.bindDoorAnimators(&foreign, &foreign);
+    rejects([&] { v.closeDoor(true); }, "a non-CSceneNodeAnimator door animator rejects");
+    v.bindDoorAnimators(nullptr, nullptr);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1818,6 +2018,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         contracts();
+        og252();
         const std::size_t math = mathRows();
         std::size_t loads = 0;
         if (argc == 3 && std::string(argv[1]) == "--assets")

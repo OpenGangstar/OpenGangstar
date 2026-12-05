@@ -12,6 +12,7 @@
 #include "retail_actor_physics.h"
 #include "retail_actor_scene.h"
 #include "retail_character.h"
+#include "retail_collada_animator.h"
 #include "retail_height.h"
 #include "retail_player_object.h"
 #include "retail_random48.h"
@@ -211,7 +212,36 @@ struct VehicleHost final : StrictVehicleHost {
     void startCarSounds(RetailVehicle &) override { log.push_back("startCarSounds"); }
     RetailTrailManager &trailManager() override { return trails; }
     void closeDoor(RetailVehicle &, bool left) override { log.push_back(left ? "closeDoor left" : "closeDoor right"); }
+    // OG-252: the callees of Vehicle::immobilize / mobilize / openDoor / openDoorFromInside.
+    bool blockingCommandsSkipped() override {
+        log.push_back("blockingCommandsSkipped");
+        return false;
+    }
+    void toggleInterior(RetailVehicle &, bool v) override { log.push_back(std::string("toggleInterior ") + (v ? "1" : "0")); }
+    void enableSkinning(RetailVehicle &, bool v) override { log.push_back(std::string("enableSkinning ") + (v ? "1" : "0")); }
+    void enableBackfaceCulling(RetailVehicle &, bool v) override {
+        log.push_back(std::string("enableBackfaceCulling ") + (v ? "1" : "0"));
+    }
+    std::int32_t playSound(std::int32_t id, bool loop, bool flag) override {
+        log.push_back("playSound " + std::to_string(id) + (loop ? " 1" : " 0") + (flag ? " 1" : " 0"));
+        return 0;
+    }
 };
+
+// OG-252: a CSceneNodeAnimator door construction (constructAnimator's DefaultFactory) with the three
+// door clips setDoorAnim 0x30a52d selects.
+std::shared_ptr<RetailColladaAnimator> doorAnimator() {
+    auto library = std::make_shared<CityAnimationLibrary>();
+    library->path = "./door.bdae";
+    library->commonCacheMetadata = 0;
+    library->animationCount = 1;
+    library->tracks.push_back({0, "source", "door-node", CityAnimationTransform::translation, 1, 0, 1,
+                               {{0, {0, 0, 0, 0}}, {300, {1, 0, 0, 0}}}});
+    library->clips.push_back({"car_open_door", 100, {}, CityAnimationSource{0, 0, 100}});
+    library->clips.push_back({"car_close_door", 100, {}, CityAnimationSource{1, 100, 200}});
+    library->clips.push_back({"car_exit_car", 100, {}, CityAnimationSource{2, 200, 300}});
+    return RetailColladaAnimator::create(library);
+}
 
 CityMetatypeCatalog metatypeCatalog() {
     CityMetatypeCatalog catalog;
@@ -496,15 +526,36 @@ void vehicleRows() {
     r.part->closeDoor("car_01", true);
     r.part->closeDoor("car_01", false);
     require(r.vehicleHost.log == std::vector<std::string>{"closeDoor left", "closeDoor right"}, "Vehicle::closeDoor");
-    // The explicit throws: each names its original symbol and address.
+    // OG-252: Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5 are RetailVehicle's: after
+    // areBlockingCommandsSkipped they dereference the three bodies, which this LevelObject-loaded car
+    // has not created (the original NULL dereference). The body rows are retail_vehicle_test's.
     for (const auto &[name, call] : std::vector<std::pair<std::string, std::function<void()>>>{
              {"Vehicle::immobilize 0x30a231", [&] { r.part->immobilize("car_01"); }},
-             {"Vehicle::mobilize 0x30a3e5", [&] { r.part->mobilize("car_01"); }},
-             {"Vehicle::openDoor 0x313a7d", [&] { r.part->openDoor("car_01", true); }},
-             {"Vehicle::openDoorFromInside 0x3139f9", [&] { r.part->openDoorFromInside("car_01", false); }}}) {
+             {"Vehicle::mobilize 0x30a3e5", [&] { r.part->mobilize("car_01"); }}}) {
+        r.vehicleHost.log.clear();
         const auto message = rejection(call);
-        require(message.find(name) != std::string::npos, name + " throws naming itself: " + message);
+        require(message.find(name) != std::string::npos &&
+                    r.vehicleHost.log == std::vector<std::string>{"blockingCommandsSkipped"},
+                name + " reaches RetailVehicle: " + message);
     }
+    // openDoor 0x313a7d / openDoorFromInside 0x3139f9 over the vehicle's door animators (+760 / +764).
+    r.vehicleHost.log.clear();
+    require(rejection([&] { r.part->openDoor("car_01", true); }).find("+760") != std::string::npos &&
+                !car.isDoorClosed(true),
+            "openDoor without a door animator: +1002 = 0, then setDoorAnim's NULL +760 call");
+    auto left = doorAnimator(), right = doorAnimator();
+    car.bindDoorAnimators(left.get(), right.get());
+    r.vehicleHost.log.clear();
+    r.part->openDoor("car_01", true);
+    r.part->openDoorFromInside("car_01", false);
+    const std::vector<std::string> opened{"toggleInterior 1", "enableSkinning 1", "enableBackfaceCulling 0",
+                                          "playSound 122 0 1"};
+    auto twice = opened;
+    twice.insert(twice.end(), opened.begin(), opened.end());
+    require(r.vehicleHost.log == twice && car.isDoorOpened(true) && car.isDoorOpened(false) &&
+                left->timeline()->currentClipIndex() == 0 && right->timeline()->currentClipIndex() == 2,
+            "Vehicle::openDoor (car_open_door) / openDoorFromInside (car_exit_car)");
+    car.bindDoorAnimators(nullptr, nullptr);
     // Names: no object, and a non-Vehicle where the original word is a Vehicle*.
     require(throwsType<std::logic_error>([&] { r.part->vehicleSpeed("nobody"); }), "an unknown name throws");
     require(throwsType<std::logic_error>([&] { r.part->vehicleStartDriving("driver_07"); }),

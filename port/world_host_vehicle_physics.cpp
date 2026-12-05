@@ -326,26 +326,22 @@ void RetailWorldVehiclePhysics::playerStopMovingTo() {
     player.movementState().movementFlags &= ~0x1000u; // flags240 &= 0xffffefff
 }
 
-void RetailWorldVehiclePhysics::setDoorSoundSuppression(RetailVehicle &, std::int32_t) {
-    unported("Vehicle +904 (door sound suppression: Vehicle(int) 0x30a955, repair 0x30b9a5, onDoorClosed 0x3138d5, "
-             "UpdateCarSounds, startDriving, playHorn) is not a RetailVehicle field; its door-state writers are "
-             "unported.");
+// ---- OG-252: the door rows are RetailVehicle's own words and bodies.
+// repair 0x30b9a5's doorSoundSuppression (+904) = 2.
+void RetailWorldVehiclePhysics::setDoorSoundSuppression(RetailVehicle &vehicle, std::int32_t value) {
+    vehicle.setDoorSoundSuppression(value);
 }
 
-bool RetailWorldVehiclePhysics::isDoorOpened(RetailVehicle &, bool) {
-    unported("Vehicle::isDoorOpened 0x307e59 reads +1002 / +1003, whose writers (Vehicle(int) 0x30a955, openDoor "
-             "0x313a7d, openDoorFromInside 0x3139f9, doorTransitionCallback 0x313955) are unported.");
+// Vehicle::isDoorOpened 0x307e59: !+1002 (left) / !+1003 (right).
+bool RetailWorldVehiclePhysics::isDoorOpened(RetailVehicle &vehicle, bool left) { return vehicle.isDoorOpened(left); }
+
+// leftDoorTransition +1004 / rightDoorTransition +1005.
+bool RetailWorldVehiclePhysics::doorInTransition(RetailVehicle &vehicle, bool left) {
+    return vehicle.doorInTransition(left);
 }
 
-bool RetailWorldVehiclePhysics::doorInTransition(RetailVehicle &, bool) {
-    unported("Vehicle +1004 / +1005 (door transition bytes of closeDoor 0x30a58d / openDoor 0x313a7d / "
-             "doorTransitionCallback 0x313955) are not RetailVehicle fields.");
-}
-
-void RetailWorldVehiclePhysics::closeDoor(RetailVehicle &, bool) {
-    unported("Vehicle::closeDoor 0x30a58d: +1004 / +1005 = 1 and setDoorAnim 0x30a52d (door animator +760 / +764 "
-             "vt+0x38 / vt+0x30 clip calls, +964, doorTransitionCallback 0x313955) are unported.");
-}
+// Vehicle::closeDoor 0x30a58d (+1004 / +1005 = 1, setDoorAnim 0x30a52d("car_close_door")).
+void RetailWorldVehiclePhysics::closeDoor(RetailVehicle &vehicle, bool left) { vehicle.closeDoor(left); }
 
 void RetailWorldVehiclePhysics::setBodyTexture(RetailVehicle &, bool) {
     unported("repairMaterialNode (+416)->getMaterial(0).setTexture(0, +408 / +412) (Vehicle::repair 0x30b9a5, "

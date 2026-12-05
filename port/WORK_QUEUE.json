@@ -6681,7 +6681,8 @@
       ],
       "blockers": [],
       "baseline": "2eaf46f",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "landed": "BATCH10"
     },
     {
       "id": "OG-181",
@@ -7167,7 +7168,7 @@
       ],
       "blockers": [],
       "baseline": "f506819",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "cluster": "K19"
     },
     {
@@ -7545,7 +7546,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K40"
     },
     {
@@ -7998,7 +7999,8 @@
       ],
       "blockers": [],
       "baseline": "dbacb78",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "landed": "BATCH10"
     },
     {
       "id": "OG-253",
@@ -8037,7 +8039,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-255",
@@ -8254,7 +8256,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-267",
@@ -8289,7 +8291,7 @@
       ],
       "blockers": [],
       "baseline": "5e260dd",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-269",
@@ -8569,7 +8571,7 @@
     },
     {
       "id": "OG-280",
-      "description": "Session composition II: production `RetailVehicleHost` facade (move the test forwarding into the session), K17 `RetailWorldNpcHost` + `RetailWorldAiCharacterCallees` / `RetailNpcSeatPart` / `RetailNpcScriptPart` adapters, K18, K19, K20 `RetailWorldNpcVehicles`, K06 `RetailWorldPlayerVehicle`, K07, K25 / K26 / K44 `RetailWorldControlHost`, K33 `RetailWorldMissionTargets`, K38 / K42 `RetailWorldWantedTutorial`, the K33 facade (OG-270); drop the matching strict / rig hosts from tests/world_session*.{cpp,h} and move the assets run past `isInCinematic`",
+      "description": "Session composition II: production `RetailVehicleHost` facade (move the test forwarding into the session), K17 `RetailWorldNpcHost` + `RetailWorldAiCharacterCallees` / `RetailNpcSeatPart` / `RetailNpcScriptPart` adapters, K18, K19, K20 `RetailWorldNpcVehicles`, K06 `RetailWorldPlayerVehicle`, K07, K25 / K26 / K44 `RetailWorldControlHost`, K33 `RetailWorldMissionTargets`, K38 / K42 `RetailWorldWantedTutorial`, the K33 facade (OG-270); drop the matching strict / rig hosts from tests/world_session*.{cpp,h} and move the assets run past `isInCinematic` Also (OG-207 review): bind K19 weapon to RetailWorldNpcHost::weaponState; one shared objectMovementFlags/objectVehicle helper over the K20 view for K19/K21; one RetailActorGraph lookup replacing K19 liveNode and K14 attachedScene.",
       "resources": [
         "world_session.*",
         "tests/world_session*.{cpp",
@@ -8747,7 +8749,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     }
   ],
   "orchestrator_resources": [

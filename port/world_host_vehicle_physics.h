@@ -154,11 +154,13 @@ class RetailWorldVehiclePhysics final : public RetailSpawnVehicleCallees, public
     // flags240 &= ~0x1000. No Player throws.
     void playerStopMovingTo();
 
-    // ---- K09 rows whose dependency is unported: each throws, naming the original and its blocker.
-    void setDoorSoundSuppression(RetailVehicle &, std::int32_t);   // +904
+    // ---- OG-252: the door rows, over RetailVehicle's own door words and bodies.
+    void setDoorSoundSuppression(RetailVehicle &, std::int32_t);   // +904 (RetailVehicle::setDoorSoundSuppression)
     bool isDoorOpened(RetailVehicle &, bool left);                 // Vehicle::isDoorOpened 0x307e59
     bool doorInTransition(RetailVehicle &, bool left);             // +1004 / +1005
     void closeDoor(RetailVehicle &, bool left);                    // Vehicle::closeDoor 0x30a58d
+
+    // ---- K09 rows whose dependency is unported: each throws, naming the original and its blocker.
     void setBodyTexture(RetailVehicle &, bool damaged);            // +416 getMaterial(0).setTexture(0, ..)
     void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &); // Load 0x30ff41
     void finishLoadScene(RetailVehicle &, RetailActorScene &);     // Load 0x30ff41 tail

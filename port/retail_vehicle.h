@@ -20,9 +20,11 @@
 
 class RetailActorSceneAnimator;
 class RetailActorSceneNode;
+class RetailColladaAnimator;
 class RetailDeformationMesh;
 class RetailHeightController;
 class RetailNpcPath;
+class RetailTimeline;
 class RetailVehicle;
 
 using RetailVehiclePoint = std::array<float, 3>;
@@ -607,7 +609,74 @@ class RetailVehicle : public RetailLevelObject {
     std::unique_ptr<RetailCarSounds> takeCarSounds() { return std::move(carSounds); }
     std::shared_ptr<RetailActorSceneAnimator> takeExplosionAnimator() { return std::move(explosionAnimator); }
 
+    // ---- OG-252: the Load door-animation words, the door state words, immobilize / mobilize and
+    // the NPC wheel ground height store.
+    // Vehicle::Load 0x310078 / 0x310080 / 0x310088 stores the Structs::Car text words +108 / +116 / +84
+    // as enterAnim (+284), exitAnim (+288) and closeDoorAnim (+292) (getEnterAnim 0x307e15 /
+    // getExitAnim 0x307e1d / getCloseDoorAnim 0x307e25). Vehicle(int) 0x30a955 leaves them unwritten:
+    // empty before Load.
+    const std::optional<std::string> &enterAnim() const { return enterAnimText; }
+    const std::optional<std::string> &exitAnim() const { return exitAnimText; }
+    const std::optional<std::string> &closeDoorAnim() const { return closeDoorAnimText; }
+    // isLowVehicle 0x308ef1: strcmp("car_enter_car_low", enterAnim) == 0 (before Load the original
+    // strcmp reads an unwritten word: throws). getSeatedAnimation 0x308f1d: isLowVehicle ? 25 : 24.
+    bool isLowVehicle() const;
+    std::int32_t getSeatedAnimation() const;
+    // Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5: unless ScriptManager::areBlockingCommandsSkipped
+    // (host blockingCommandsSkipped), the three bodies' SetMassFromShapes / SetMass (immobilize: a zero
+    // b2MassData; mobilize: {mass +168 / 3, the body's GetLocalCenter, GetInertia}, the front wheel's
+    // data reused for the rear) and immobilized (+1006) = 1 / 0; then vt+0x70 Stop 0x309ead.
+    void immobilize();
+    void mobilize();
+    // NPC::UpdateCarPosIfUnderWheel 0x2fe785's store (0x2fe824 `str r11, [r5, #656]`) of a wheel ground
+    // height (+656 + 4 * wheel, groundHeights(), the word UpdatePhysic 0x30e2fe writes). wheel < 4.
+    void setWheelGroundHeight(std::size_t wheel, float height);
+    // Door words: leftDoorClosed / rightDoorClosed (+1002 / +1003, Vehicle(int) 1), the transition bytes
+    // (+1004 / +1005, Vehicle(int) 0), doorSoundSuppression (+904, Vehicle(int) 0; repair 0x30b9a5 stores
+    // 2) and animationClipIndex (+964, Vehicle(int) 999999; setDoorAnim stores the door clip index).
+    bool isDoorOpened(bool left) const { return !doorClosed[left ? 0 : 1]; } // 0x307e59
+    bool isDoorClosed(bool left) const { return doorClosed[left ? 0 : 1]; }  // 0x307e79
+    bool doorInTransition(bool left) const { return doorTransition[left ? 0 : 1]; }
+    std::int32_t doorSoundSuppression() const { return doorSoundSuppressionWord; }
+    void setDoorSoundSuppression(std::int32_t value) { doorSoundSuppressionWord = value; }
+    std::int32_t animationClipIndex() const { return clipIndex964; }
+    // openDoor 0x313a7d / openDoorFromInside 0x3139f9: the side's closed word = 0, toggleInterior(true),
+    // enableSkinning(true), enableBackfaceCulling(false), setDoorAnim("car_open_door" / "car_exit_car"),
+    // then SoundManager playEx(122, 0, false, 1, 0, true, 1, 0) with +0x8c set around it (host playSound).
+    void openDoor(bool left);
+    void openDoorFromInside(bool left);
+    // closeDoor 0x30a58d: the side's transition byte = 1, then setDoorAnim("car_close_door").
+    void closeDoor(bool left);
+    // setDoorAnim 0x30a52d over the door animator (+760 left / +764 right): +964 = vt+0x38
+    // getAnimationClipIndex(name) (ISceneNodeAnimator 0x288239: timeline +8 vt+0x18 getClipIndex),
+    // vt+0x30 setAnimationClip(+964) (0x288219: timeline vt+0x10 setClip(int)), then when vt+0x44
+    // getTimelineCtrl is non-NULL: vt+0x48 setScale(doorAnimationScale +312), +0xc = this,
+    // +8 = doorTransitionCallback 0x313955. The animator is a RetailColladaAnimator construction.
+    void setDoorAnim(const char *name, bool left);
+    // isDoorAnim 0x307e95: getAnimationClipIndex(name) == getTimelineCtrl()->getCurrentClipIndex().
+    bool isDoorAnim(const char *name, bool left) const;
+    // onDoorClosed 0x3138d5: both doors closed (isDoorClosed(false) first): toggleInterior(false),
+    // enableSkinning(false), enableBackfaceCulling(true); then +904 != 0: --+904, else playEx(113, ...)
+    // bracketed by +0x8c (host playSound(113, false, true)).
+    void onDoorClosed();
+    // The non-pooled Vehicle::Load 0x310190 / 0x31019e stores of the two door animators (+760 / +764,
+    // the constructAnimator results that host loadScene constructs and adds to the scene); a pooled
+    // vehicle's grabSceneNode copies them from its pool words 1 / 2. Borrowed: the scene root's
+    // animator list retains them.
+    void bindDoorAnimators(RetailActorSceneAnimator *left, RetailActorSceneAnimator *right) {
+        pooled.leftDoorAnimator = left;
+        pooled.rightDoorAnimator = right;
+    }
+
   private:
+    // doorTransitionCallback 0x313955 (timeline callback, data = the Vehicle): without both door
+    // animators it returns; left = (leftDoorAnimator vt+0x44 == timeline) (the right one's vt+0x44 is
+    // also read); when isDoorAnim("car_close_door") or isDoorAnim("car_exit_car") of that side: its
+    // closed word = 1, transition byte = 0, onDoorClosed.
+    static void doorTransitionCallback(RetailTimeline &, void *vehicle);
+    RetailColladaAnimator &doorAnimator(bool left, const char *caller) const;
+    RetailTimeline &doorTimeline(bool left, const char *caller) const;
+    void openDoorWithClip(const char *clip, bool left);
     const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
     void loadExplosion(const char *name);       // loadExplosion0x309045
     void initSounds(std::int32_t type);         // Init4CylNa/V6na/V6Turbo/V8Z06Sounds
@@ -618,7 +687,6 @@ class RetailVehicle : public RetailLevelObject {
     void cleanupSounds();                       // _cleanupSounds0x3090e9
     void cleanupTargetDetection();              // 0x310881
     void untagForKill();                        // tagForKill(false)0x30a8f5
-    void immobilize();                          // 0x30a231
     void timelineMiddle(RetailVehicleNode);
     void timelineStart(RetailVehicleNode);
     void createWheels();
@@ -692,4 +760,10 @@ class RetailVehicle : public RetailLevelObject {
     // OG-161.
     std::array<RetailTrail *, 4> wheelTrails{};                  // +796..+808 (Vehicle(int) NULL)
     RetailVehiclePooledScene pooled;
+    // OG-252 (Vehicle(int) 0x30a955 values: 0x30adca / 0x30add4..0x30addc / 0x30ad42 / 0x30ad9a).
+    std::optional<std::string> enterAnimText, exitAnimText, closeDoorAnimText; // +284 / +288 / +292
+    std::array<bool, 2> doorClosed{true, true};      // +1002 left / +1003 right
+    std::array<bool, 2> doorTransition{false, false}; // +1004 left / +1005 right
+    std::int32_t doorSoundSuppressionWord = 0;       // +904
+    std::int32_t clipIndex964 = 999999;              // +964 animationClipIndex
 };

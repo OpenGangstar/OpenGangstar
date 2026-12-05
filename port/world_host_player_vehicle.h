@@ -32,21 +32,16 @@
 //                          the Player's RetailCharacterPhysics and the K45 controller of Vehicle +24
 //   metatype               LevelObject::GetMetatype 0x316a51 (RetailLevelObject::metatype)
 //   closeDoor              Vehicle::closeDoor 0x30a58d: the RetailVehicleHost row of the same callee
-//                          (the K08 facade; its body is K09's, OG-197)
+//                          (the K08 facade; K09 forwards it to RetailVehicle::closeDoor, OG-252)
+//   immobilize / mobilize  Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5 (RetailVehicle, OG-252)
+//   openDoor / openDoorFromInside  Vehicle::openDoor 0x313a7d / openDoorFromInside 0x3139f9 (RetailVehicle,
+//                          OG-252: the +1002 / +1003 door words and setDoorAnim 0x30a52d)
 //   nearestDoor            Vehicle::getNearestDoorDummy 0x30b22d(Player GetPosition) and
 //                          Vehicle::isLeftDoor 0x307e41 (retailVehicleNearestDoorIsLeft)
 //   setDriverToPlayer      Vehicle::setDriver 0x308e49(Player Character) (retailVehicleSetDriver, K21)
 //   vehicleStartDriving    Vehicle::startDriving 0x311149 (RetailVehicle::startDriving)
 //   vehicleStopDriving     Vehicle::stopDriving 0x309189 (RetailVehicle::stopDriving)
 //   vehicleSpeed           Vehicle vt+0x58 Vehicle::GetSpeed 0x307ba5 (RetailVehicle::getSpeedKmh)
-//
-// Explicit throws (the callee has no reachable native owner; see notes of OG-204):
-//   immobilize             Vehicle::immobilize 0x30a231: RetailVehicle::immobilize is private to RetailVehicle
-//   mobilize               Vehicle::mobilize 0x30a3e5: unported (the +1006 word and body masses are
-//                          RetailVehicle-private)
-//   openDoor / openDoorFromInside  Vehicle::openDoor 0x313a7d / openDoorFromInside 0x3139f9: unported (the
-//                          +1002 / +1003 door words and setDoorAnim 0x30a52d's door animator clip / timeline;
-//                          the OG-197 K09 door stop)
 
 #include "world_host_npc_vehicle.h"
 #include "world_host_player.h"

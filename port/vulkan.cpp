@@ -4270,16 +4270,26 @@ static void stopCityObject(CityRender& city, std::string_view name)
     travel.stopObject(name);
 }
 
+// OG-180: whether the scene's script stops the Player in the scene's entrance, from the entrance
+// city_assets derives at load (CityMissionCinematic::entrance: a StopObject(Player), opcode 99, in
+// the commands between the scene's trigger and its first Dialog / MoveTo(Player)). An
+// ActorGetOut(Player) (39) there is PlayerTest::stopDriving, the forced exit no route scene has.
+static bool playerStoppedBefore(const CityMissionCinematic& scene)
+{
+    if (!scene.entrance) throw std::logic_error("Mission cinematic without its derived script entrance.");
+    if (scene.entrance->playerGetsOut)
+        throw RetailScriptError("unbound host: PlayerTest::stopDriving 0x00304700 (ActorGetOut(Player) before a "
+                                "mission cinematic, Script::executeCommand 0x0033af0c)");
+    return scene.entrance->playerStopped;
+}
+
 // StopObject(Player) at the start of the tagged-fight and next-mission scenes whose scripts issue it
-// before the scene (script 20 96-97 / 226-227, script 19 85, script 36 147 / 1 / 66, script 27 89,
-// script 33 1).
+// in the scene's entrance (script 20 96-97 / 226-227, script 19 85, script 36 147 / 1 / 66, script 27
+// 89, script 33 1), through the bound travel.stopObject.
 static void stopSeatedPlayerBefore(CityRender& city, const CityMissionCinematic* scene)
 {
-    const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
-    for (const auto* stopping : {&route.script20Interlude, &route.script20Closing, &route.script19SecondDebrief,
-                                 &route.script36Debrief, &route.cooperNextClosing, &route.script36Arrival,
-                                 &route.script36Intro, &route.script33Intro})
-        if (scene == stopping) stopCityObject(city, "Player");
+    if (!scene) throw std::logic_error("StopObject before a missing mission cinematic.");
+    if (playerStoppedBefore(*scene)) stopCityObject(city, "Player");
 }
 
 void activateReturnToLc(CityRender& city)
@@ -6971,8 +6981,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 fade = previous + delta;
                 const auto wait = pendingScript19Arrival ? pendingRoute->script19ArrivalWaitMs : 0;
                 const auto stopAt = double(hummerArrivalFadeDuration(*cityRender)) + wait;
-                if ((pendingBriefing || pendingScript19Arrival || pendingScript19Interlude) &&
-                    previous < stopAt && *fade >= stopAt)
+                // OG-180: the briefing and the script 19 arrival and interlude stop the Player in their
+                // entrance (CityMissionCinematic::entrance); script 20's arrival and script 32's intro do not.
+                if (playerStoppedBefore(*cityRender->pendingHummerCinematic) && previous < stopAt && *fade >= stopAt)
                     stopCityObject(*cityRender, "Player");
             }
             const bool pendingVanClosing = pendingRoute && cityRender->pendingHummerCinematic == &pendingRoute->vanClosing;
@@ -8202,6 +8213,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const bool payphoneReached = playback.payphoneReached;
                 bindCityMission(*cityRender);
                 playback.advancePayphone(cityRender->opening, delta, cityRender->mission, *cityRender->missionHost);
+                // OG-180: script 17 follows the payphone WaitCheckpoint with StopObject(Player) (city_assets
+                // checks it): the bound travel.stopObject (PlayerTest::Stop). It is no exit; the payphone
+                // cinematic's MoveTo(Marker_C2M0_CAR_P, Player) is (teleportCityPlayer).
+                if (!payphoneReached && playback.payphoneReached) stopCityObject(*cityRender, "Player");
                 const bool nowOccupied = playback.vehicle && playback.vehicle->occupied;
                 if (cityRender->repairShop == RepairShop::approach || cityRender->repairShop == RepairShop::entrance) {
                     const auto& route = *cityRender->opening.payphone->postFight.nextCheckpoint;

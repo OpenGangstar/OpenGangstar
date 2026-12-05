@@ -125,34 +125,22 @@ std::int32_t RetailWorldPlayerVehicle::metatype(const std::string &object) {
 }
 
 // ---- the Vehicle's own callees
+// OG-252: Vehicle::immobilize 0x30a231 / mobilize 0x30a3e5 / openDoor 0x313a7d / openDoorFromInside
+// 0x3139f9 are RetailVehicle's own public bodies.
 void RetailWorldPlayerVehicle::immobilize(const std::string &vehicle) {
-    requireVehicle(vehicle, "Vehicle::immobilize 0x30a231");
-    throw std::logic_error("Vehicle::immobilize 0x30a231 (" + vehicle +
-                           "): RetailVehicle::immobilize is private to RetailVehicle (retail_vehicle.h); no public "
-                           "native owner reaches it (OG-204 strict stop).");
+    requireVehicle(vehicle, "Vehicle::immobilize 0x30a231").immobilize();
 }
 
 void RetailWorldPlayerVehicle::mobilize(const std::string &vehicle) {
-    requireVehicle(vehicle, "Vehicle::mobilize 0x30a3e5");
-    throw std::logic_error("Vehicle::mobilize 0x30a3e5 (" + vehicle +
-                           ") is unported: its SetMassFromShapes / SetMass restores and the +1006 immobilized word "
-                           "are RetailVehicle-private (OG-204 strict stop).");
+    requireVehicle(vehicle, "Vehicle::mobilize 0x30a3e5").mobilize();
 }
 
 void RetailWorldPlayerVehicle::openDoor(const std::string &vehicle, bool left) {
-    requireVehicle(vehicle, "Vehicle::openDoor 0x313a7d");
-    throw std::logic_error("Vehicle::openDoor 0x313a7d (" + vehicle + (left ? ", left" : ", right") +
-                           ") is unported: the +1002 / +1003 door words are not RetailVehicle state and "
-                           "Vehicle::setDoorAnim 0x30a52d's door animator clip / timeline API is unported (the "
-                           "OG-197 K09 door stop).");
+    requireVehicle(vehicle, "Vehicle::openDoor 0x313a7d").openDoor(left);
 }
 
 void RetailWorldPlayerVehicle::openDoorFromInside(const std::string &vehicle, bool left) {
-    requireVehicle(vehicle, "Vehicle::openDoorFromInside 0x3139f9");
-    throw std::logic_error("Vehicle::openDoorFromInside 0x3139f9 (" + vehicle + (left ? ", left" : ", right") +
-                           ") is unported: the +1002 / +1003 door words are not RetailVehicle state and "
-                           "Vehicle::setDoorAnim 0x30a52d's door animator clip / timeline API is unported (the "
-                           "OG-197 K09 door stop).");
+    requireVehicle(vehicle, "Vehicle::openDoorFromInside 0x3139f9").openDoorFromInside(left);
 }
 
 void RetailWorldPlayerVehicle::closeDoor(const std::string &vehicle, bool left) {

@@ -699,6 +699,20 @@ struct CityMissionCinematic {
     uint32_t nextScript = 0;
     std::optional<uint32_t> followCameraMs, missionOverMs;
     uint32_t followCameraTransitionMs = 0;
+    // OG-180: the scene's entrance in its retail script, derived at load from the command where the
+    // loader starts the scene (city_assets CityScriptMap::sceneEntrance). The window runs from the
+    // world wait that triggers the scene (WaitCheckpoint, WaitKilled, the tagged-kill wait 91,
+    // WaitEscape, the race-end wait 104, ...; or a cinematic end, 16) to the scene's first Dialog
+    // (56), MoveTo(Player) (24) or world wait at or after the scene's start. firstCommand /
+    // lastCommand are its inclusive command indices, startCommand the scene's first command.
+    // playerGetsOut: an ActorGetOut (39) of the Player in it (Script::executeCommand 0x33af0c:
+    // PlayerTest::stopDriving 0x304700); playerStopped: a StopObject (99) of the Player in it
+    // (0x33a280: LevelObject::Stop through vtable +0x70, PlayerTest::Stop 0x301a3c).
+    struct ScriptEntrance {
+        uint32_t script = 0, firstCommand = 0, startCommand = 0, lastCommand = 0;
+        bool playerGetsOut = false, playerStopped = false;
+    };
+    std::optional<ScriptEntrance> entrance;
 };
 
 struct CityPostFightScene : CityMissionCinematic {

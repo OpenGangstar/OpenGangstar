@@ -259,14 +259,26 @@ void seatView(Rig &rig) {
     require(v.aiSpeed() == v.unknown188(), "+776 = +188");
     require(combat.object() == &v, "the Vehicle as LevelObject");
 
-    // Explicit throws: callees with no native owner.
-    rejects([&] { character.isLowVehicle(); }, "0x308ef1", "isLowVehicle throws");
-    rejects([&] { character.seatedAnimation(); }, "0x308f1d", "getSeatedAnimation throws");
-    rejects([&] { combat.seatedAnimation(); }, "0x308f1d", "combat getSeatedAnimation throws");
-    rejects([&] { combat.mobilize(); }, "0x30a3e5", "mobilize throws");
-    rejects([&] { combat.setFlags4Bit80(); }, "|= 0x80", "LevelObject +4 |= 0x80 throws");
-    require((v.flags() & 0x80u) == 0, "flags4 untouched by the rejected store");
-    rejects([&] { npc.setWheelGroundHeight(0, 1.0f); }, "0x2fe785", "the +656 store throws");
+    // OG-252: the former explicit throws over their RetailVehicle / RetailLevelObject owners.
+    // isLowVehicle 0x308ef1 strcmp reads enterAnim (+284), which Vehicle(int) leaves unwritten until
+    // Vehicle::Load 0x310078 (the loaded cases are retail_vehicle_test's OG-252 rows).
+    rejects([&] { character.isLowVehicle(); }, "0x308ef1", "isLowVehicle before Load reads an unwritten +284");
+    rejects([&] { character.seatedAnimation(); }, "0x308ef1", "getSeatedAnimation 0x308f1d calls isLowVehicle");
+    rejects([&] { combat.seatedAnimation(); }, "0x308ef1", "combat getSeatedAnimation calls isLowVehicle");
+    // mobilize 0x30a3e5 (StrictVehicleHost answers areBlockingCommandsSkipped only through K10):
+    // the strict host rejects at the first callee, before any field changes.
+    rejects([&] { combat.mobilize(); }, "blockingCommandsSkipped", "mobilize reaches ScriptManager first");
+    require(!v.state().immobilized, "+1006 unchanged");
+    // Character::switchMoveAnimation 0x2f69c2..0x2f69c8: ldr +4; orrs 0x80; str +4.
+    const auto before = v.flags();
+    combat.setFlags4Bit80();
+    require(v.flags() == (before | 0x80u), "LevelObject +4 |= 0x80 (storeFlags4)");
+    v.storeFlags4(before);
+    // NPC::UpdateCarPosIfUnderWheel 0x2fe824: Vehicle +656 + 4 * wheel = z.
+    for (std::size_t i = 0; i < 4; ++i) {
+        npc.setWheelGroundHeight(i, 10.5f + static_cast<float>(i));
+        require(v.groundHeights()[i] == 10.5f + static_cast<float>(i), "the +656 + 4 * wheel store");
+    }
     rejects([&] { npc.setWheelGroundHeight(4, 1.0f); }, "four wheels", "wheel 4 ground height rejects");
 }
 

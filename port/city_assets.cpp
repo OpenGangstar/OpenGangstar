@@ -310,7 +310,9 @@ public:
         for (uint32_t script = 0; script < count; ++script) {
             starts.push_back(stream.position());
             const auto commands = stream.integer();
+            auto& offsets = records.emplace_back();
             for (uint32_t i = 0; i < commands; ++i) {
+                offsets.push_back(stream.position());
                 auto command = stream.record();
                 const auto opcode = command.integer();
                 ++inventory.commands;
@@ -392,12 +394,72 @@ public:
         return reader;
     }
 
+    // OG-180: the entrance of a scene whose first command the loader reads at `position` (the
+    // stream's next record). Script::executeCommand runs the commands between two world waits
+    // without yielding to the world; the window is the run that holds the scene's start, from the
+    // wait that triggers the scene (or a cinematic end, 16) to the scene's first Dialog,
+    // MoveTo(Player) or world wait at or after its start (CityMissionCinematic::ScriptEntrance).
+    CityMissionCinematic::ScriptEntrance sceneEntrance(size_t position) const
+    {
+        for (uint32_t script = 0; script < records.size(); ++script) {
+            const auto& offsets = records[script];
+            const auto found = std::lower_bound(offsets.begin(), offsets.end(), position);
+            if (found == offsets.end() || *found != position) continue;
+            const auto commands = static_cast<uint32_t>(offsets.size());
+            struct Command {
+                uint32_t opcode;
+                std::string object; // 39 / 99: the object; 24: the moved object.
+            };
+            const auto read = [&](uint32_t index) {
+                CityDataReader reader(path, bytes);
+                reader.skip(offsets[index]);
+                auto command = reader.record();
+                Command result{command.integer(), {}};
+                if (result.opcode == 39 || result.opcode == 99) result.object = readScriptObject(command);
+                else if (result.opcode == 24) {
+                    command.string(); // The target marker.
+                    result.object = command.string();
+                    command.finish();
+                }
+                return result;
+            };
+            // The world waits (WaitForStop, WaitPathEnded, WaitCheckpoint, WaitKilled, WaitShot,
+            // WaitStolen, WaitWantedLevel, the tagged-kill wait 91, WaitEscape, the race-end wait 104,
+            // WaitCheckpointCar, WaitForLock, WaitIfNotPhotographed) and the cinematic end.
+            const auto worldWait = [](uint32_t opcode) {
+                for (const auto wait : {5u, 16u, 49u, 64u, 87u, 88u, 89u, 90u, 91u, 101u, 104u, 105u, 108u, 116u})
+                    if (opcode == wait) return true;
+                return false;
+            };
+            auto anchor = static_cast<uint32_t>(found - offsets.begin());
+            // A scene read from its own trigger starts after it.
+            while (anchor + 1 < commands && worldWait(read(anchor).opcode)) ++anchor;
+            CityMissionCinematic::ScriptEntrance entrance{script, anchor, anchor, anchor};
+            while (entrance.firstCommand && !worldWait(read(entrance.firstCommand - 1).opcode)) --entrance.firstCommand;
+            for (;; ++entrance.lastCommand) {
+                const auto command = read(entrance.lastCommand);
+                if (worldWait(command.opcode) || command.opcode == 56 ||
+                    (command.opcode == 24 && command.object == "Player") || entrance.lastCommand + 1 == commands)
+                    break;
+            }
+            for (auto i = entrance.firstCommand; i <= entrance.lastCommand; ++i) {
+                const auto command = read(i);
+                if (command.object != "Player") continue;
+                if (command.opcode == 39) entrance.playerGetsOut = true;
+                if (command.opcode == 99) entrance.playerStopped = true;
+            }
+            return entrance;
+        }
+        throw std::runtime_error("Retail cinematic entrance is not a script command.");
+    }
+
     CityScriptInventory inventory;
 
 private:
     const std::string path;
     const std::vector<unsigned char> bytes;
     std::vector<size_t> starts;
+    std::vector<std::vector<size_t>> records; // Each script's record offsets.
 };
 
 template<class Object>
@@ -3140,6 +3202,8 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                                    std::optional<uint32_t>* captureVanEntry = nullptr,
                                    std::optional<int32_t>* captureWanted = nullptr) -> void {
         if (depth > 8) throw std::runtime_error("Invalid retail cinematic script nesting.");
+        // OG-180: the scene's entrance, from the command the scene starts at.
+        if (!depth && !scene.entrance && remaining) scene.entrance = scripts.sceneEntrance(stream.position());
         for (uint32_t i = 0; i < remaining; ++i) {
             auto command = stream.record();
             const auto opcode = command.integer();
@@ -5026,6 +5090,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                 if (secondFightFade.integer() != 41) throw std::runtime_error("Missing Script 19 second fight fade.");
                 route.script19SecondFightFadeMs = readFadeCommand(secondFightFade, 41, 0).durationMs;
                 readFightCommands(secondFightNames, route.script19SecondFightCommands);
+                route.script19SecondDebrief.entrance = scripts.sceneEntrance(unlockedVanScript.position());
                 auto secondExit = unlockedVanScript.record(), secondBegin = unlockedVanScript.record();
                 auto secondDialogue = unlockedVanScript.record(), secondEnd = unlockedVanScript.record();
                 if (secondExit.integer() != 99 || readScriptObject(secondExit) != "Player" ||
@@ -5208,6 +5273,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                     command.finish();
                     route.script20RetreatCommands.emplace_back(expected, std::move(payload));
                 }
+                route.script20Closing.entrance = scripts.sceneEntrance(nextScript.position());
                 auto closingTransition = nextScript.record(), script20ClosingExit = nextScript.record(),
                     closingLine = nextScript.record(), closingEnd = nextScript.record(), closingUnlock = nextScript.record();
                 if (closingTransition.integer() != 15 || script20ClosingExit.integer() != 99 ||

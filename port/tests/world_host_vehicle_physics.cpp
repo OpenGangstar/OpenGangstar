@@ -739,11 +739,22 @@ void hostPart() {
         rejects([&] { rig.k09.rearDamage(v); }, "rearDamage with a NULL +908");
     rejects([&] { rig.k09.playerLeaveDestroyedVehicle(); }, "~Vehicle Player rows without a Player");
     rejects([&] { rig.k09.playerStopMovingTo(); }, "~Vehicle Player rows without a Player");
+    // OG-252: the door rows are RetailVehicle's own words (Vehicle(int) 0x30adca: +1002 / +1003 = 1,
+    // 0x30add4..0x30addc: +1004 / +1005 = 0) and bodies.
+    require(v.doorSoundSuppression() == 0, "Vehicle(int) 0x30ad42: +904 = 0");
+    rig.k09.setDoorSoundSuppression(v, 2); // repair 0x30b9a5's store
+    require(v.doorSoundSuppression() == 2, "setDoorSoundSuppression is the +904 word");
+    v.setDoorSoundSuppression(0);
+    require(!rig.k09.isDoorOpened(v, true) && !rig.k09.isDoorOpened(v, false) && v.isDoorClosed(true) &&
+                v.isDoorClosed(false),
+            "isDoorOpened 0x307e59: !+1002 / !+1003");
+    require(!rig.k09.doorInTransition(v, true) && !rig.k09.doorInTransition(v, false), "+1004 / +1005");
+    // closeDoor 0x30a58d stores +1004 = 1, then setDoorAnim calls vt+0x38 on the door animator: this
+    // fixture's +760 is not a CSceneNodeAnimator construction (or NULL), which rejects.
+    rejects([&] { rig.k09.closeDoor(v, true); }, "closeDoor over a fixture door animator");
+    require(rig.k09.doorInTransition(v, true) && !rig.k09.doorInTransition(v, false),
+            "closeDoor's +1004 = 1 precedes setDoorAnim");
     // The rows whose original writers are not ported yet stay explicit.
-    rejects([&] { rig.k09.setDoorSoundSuppression(v, 1); }, "+904 is open");
-    rejects([&] { rig.k09.isDoorOpened(v, true); }, "isDoorOpened is open");
-    rejects([&] { rig.k09.doorInTransition(v, false); }, "+1004 / +1005 are open");
-    rejects([&] { rig.k09.closeDoor(v, true); }, "closeDoor is open");
     rejects([&] { rig.k09.setBodyTexture(v, true); }, "setBodyTexture is open");
     rejects([&] { rig.k09.removeShadow(v); }, "the non-pooled shadow is open");
     rejects([&] { rig.k09.characterLastHitVehicles(); }, "Character +196 is open");

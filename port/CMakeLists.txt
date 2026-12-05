@@ -652,6 +652,12 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME retail_script_vm_assets COMMAND retail_script_vm_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+    # OG-180: mission cinematic entrances derived from the retail scripts.
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_executable(city_cinematic_entrance_test tests/city_cinematic_entrance.cpp)
+        target_link_libraries(city_cinematic_entrance_test PRIVATE opengangstar_assets)
+        add_test(NAME city_cinematic_entrance_assets COMMAND city_cinematic_entrance_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()
 
 # OG-129 Android SoundManager, CarSounds and vehicle sound feed parity.

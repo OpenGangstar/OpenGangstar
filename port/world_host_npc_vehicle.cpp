@@ -86,18 +86,10 @@ RetailVehicle &RetailWorldNpcVehicle::vehicle() {
 
 void RetailWorldNpcVehicle::setDriver(RetailCharacter *driver) { retailVehicleSetDriver(vehicle(), driver); }
 
-bool RetailWorldNpcVehicle::isLowVehicle() {
-    vehicle();
-    reject("Vehicle::isLowVehicle 0x308ef1 compares enterAnim (Vehicle +284, which Vehicle::Load 0x310078 stores "
-           "from Structs::Car +108) with \"car_enter_car_low\"; RetailVehicle::load does not keep that record text "
-           "(no native owner).");
-}
+// Vehicle::isLowVehicle 0x308ef1 / getSeatedAnimation 0x308f1d over the Load enterAnim word (+284, OG-252).
+bool RetailWorldNpcVehicle::isLowVehicle() { return vehicle().isLowVehicle(); }
 
-std::int32_t RetailWorldNpcVehicle::seatedAnimation() {
-    vehicle();
-    reject("Vehicle::getSeatedAnimation 0x308f1d (isLowVehicle 0x308ef1 ? 25 : 24) reads enterAnim (Vehicle +284, "
-           "Structs::Car +108), which RetailVehicle::load does not keep (no native owner).");
-}
+std::int32_t RetailWorldNpcVehicle::seatedAnimation() { return vehicle().getSeatedAnimation(); }
 
 RetailWorldNpcVehicle::Point RetailWorldNpcVehicle::getPosition() { return vehicle().getPosition(); }
 RetailWorldNpcVehicle::Point RetailWorldNpcVehicle::getRight() { return vehicle().getRight(); }
@@ -165,25 +157,19 @@ RetailWorldNpcVehicle::Point RetailWorldNpcVehicle::wheelPosition(std::size_t wh
     return v.wheelPositions()[wheel];
 }
 
-void RetailWorldNpcVehicle::setWheelGroundHeight(std::size_t wheel, float) {
-    vehicle();
+// NPC::UpdateCarPosIfUnderWheel 0x2fe785's Vehicle +656 + 4 * wheel store (0x2fe824), the OG-252 setter.
+void RetailWorldNpcVehicle::setWheelGroundHeight(std::size_t wheel, float z) {
+    auto &v = vehicle();
     if (wheel >= 4)
         reject("Vehicle wheel ground height (+656 + 4 * wheel) beyond the four wheels.");
-    reject("NPC::UpdateCarPosIfUnderWheel 0x2fe785 stores Vehicle +656 + 4 * wheel (the wheel ground height "
-           "Vehicle::UpdatePhysic 0x30e2fe writes); RetailVehicle::groundHeights has no writer outside UpdatePhysic "
-           "(no native owner).");
+    v.setWheelGroundHeight(wheel, z);
 }
 
 RetailLevelObject &RetailWorldNpcVehicle::levelObject() { return vehicle(); }
 
 bool RetailWorldNpcVehicle::immobilized() { return vehicle().state().immobilized; }
 
-void RetailWorldNpcVehicle::mobilize() {
-    vehicle();
-    reject("Vehicle::mobilize 0x30a3e5 (unless ScriptManager::areBlockingCommandsSkipped: the three bodies' "
-           "SetMassFromShapes / SetMass(mass +168 / 3), immobilized +1006 = 0; then vt+0x70 Vehicle::Stop 0x309ead) "
-           "has no native owner: RetailVehicle has no writer of its immobilized state.");
-}
+void RetailWorldNpcVehicle::mobilize() { vehicle().mobilize(); } // Vehicle::mobilize 0x30a3e5 (OG-252)
 
 RetailCombatObject RetailWorldNpcVehicle::driver() {
     // Vehicle +696 holds the Character; the combat code compares its LevelObject identity.
@@ -192,10 +178,11 @@ RetailCombatObject RetailWorldNpcVehicle::driver() {
 
 bool RetailWorldNpcVehicle::named() { return vehicle().name() != nullptr; } // LevelObject +28
 
+// Character::switchMoveAnimation 0x2f69c2..0x2f69c8 (`ldr r3, [r0, #4]; orrs #0x80; str`): Vehicle +4 |= 0x80, the
+// faithful LevelObject +4 store RetailLevelObject::storeFlags4 (no setFlags side effects).
 void RetailWorldNpcVehicle::setFlags4Bit80() {
-    vehicle();
-    reject("Character::switchMoveAnimation's seat completion stores Vehicle (LevelObject) +4 |= 0x80; "
-           "RetailLevelObject's flags4 has no public writer (setFlags is protected, no native owner).");
+    auto &v = vehicle();
+    v.storeFlags4(v.flags() | 0x80u);
 }
 
 void RetailWorldNpcVehicle::setAiTarget(RetailCombatObject value) { vehicle().setAiTarget(value); }
