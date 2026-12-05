@@ -18,7 +18,8 @@
 //
 // The screen records each GSLoading::draw as a RetailLoadingDrawList: the three PaintFrame calls as
 // RetailHudCommand paintFrame commands (the form the renderer's HUD layers consume) and PaintModule's
-// draw2DImage calls (the module-level paint, rasterised by rasterize()). The Vulkan presentation of the
+// draw2DImage calls (the module-level paint, retailSpritePaintFrameImages in retail_sprite.h; rasterised by
+// rasterize()). The Vulkan presentation of the
 // list is the renderer feed's (OG-286 / OG-288).
 
 #include "retail_hud.h"
@@ -26,36 +27,12 @@
 #include "retail_state_machine.h"
 #include "texture.h"
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
 
 class FileSystemBase;
-
-// One ASprite::PaintModule 0x349e15 draw2DImage call (driver vt+0xc4), issued between
-// setTransform(1, s_global_transform) and setTransform(0, IdentityMatrix). Rectangles are
-// irr::core::rect<s32> (left, top, right, bottom).
-struct RetailSpriteImageDraw {
-    std::uint16_t module = 0;                // the sprite module (rasterize's atlas region)
-    bool flipX = false, flipY = false;       // PaintModule flags 0x10 / 0x20: the source rectangle is swapped
-    std::array<std::int32_t, 4> dest{};      // (x, y, x + |source width|, y + |source height|)
-    std::array<std::int32_t, 4> source{};    // module (x, y, x + width, y + height), swapped by the flips
-    std::array<std::int32_t, 4> clip{};      // (x + clip left, y + clip top, x + clip width, y + clip height)
-};
-bool operator==(const RetailSpriteImageDraw &, const RetailSpriteImageDraw &);
-inline bool operator!=(const RetailSpriteImageDraw &a, const RetailSpriteImageDraw &b) { return !(a == b); }
-
-// ASprite::PaintFrame(frame, x, y, flags) 0x34a0f1 over PaintFModule 0x34a015 and PaintModule 0x349e15
-// for an ASprite in its paint mode (+0x20 == 0) with a texture (+0xc != NULL) and the ASprite constructor's
-// clip rectangle (+0x24..+0x30 = 0, 0, -1, -1: a negative width / height is the module's). unknown33 is
-// ASprite +0x21: PaintModule adds (165, -80) to every module position while it is set (0x349ec4..0x349ed8).
-// flags: PaintFrame's 0x10 / 0x20 flips; any other bit throws (not ported). An out-of-range frame throws
-// (the original reads past the frame table).
-std::vector<RetailSpriteImageDraw> retailSpritePaintFrameImages(const RetailSprite &, std::int32_t frame,
-                                                                std::int32_t x, std::int32_t y, std::int32_t flags,
-                                                                bool unknown33);
 
 // One GSLoading::draw 0x2e2d45.
 struct RetailLoadingDrawList {

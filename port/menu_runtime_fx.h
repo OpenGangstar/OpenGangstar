@@ -226,8 +226,14 @@ bool retailMenuIsCurrentState(const RetailMenuFX& menu, const char* name);
 // character vt+0x144(visible).
 void retailMenuTopSetVisible(RetailMenuFX& menu, bool visible);
 // MenuManager::showTexts 0x2e4161 / hideTexts 0x2e4185: RenderFX::SetVisible("Texts", true / false).
+// Both read MenuManager +0xbc and tail into RenderFX::SetVisible 0x3ee2ad (RenderFX::Find 0x3edf1d, then
+// the character's vt+0x144 when found); nothing else. OG-305: the port's only implementation of them.
 void retailMenuShowTexts(RetailMenuFX& menu);
 void retailMenuHideTexts(RetailMenuFX& menu);
+// The same two for callers holding the MenuManager: its +0xbc is RetailMenuHost::menuFXStack. A host
+// without the MenuFX stack throws naming MenuManager::showTexts 0x2e4161 / hideTexts 0x2e4185.
+void retailMenuShowTexts(const RetailMenuManager& manager);
+void retailMenuHideTexts(const RetailMenuManager& manager);
 // Menus::Dialog::SetMessage(message) 0x2e75dd: this vt+0x3c GetWidget (Menus::Confirm::GetWidget 0x2e7439:
 // widget 0x15 while +0x1a8 > 0x15; Menus::ConfirmPayment::GetWidget 0x2e7415 of ConfirmPayment / CarRepair /
 // CopBribe: widget 0x1c while +0x1a8 > 0x1c; else NULL), then Widgets::Dialog::SetMessage 0x2ebe85 (+0x14 =

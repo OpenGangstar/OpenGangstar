@@ -1,56 +1,7 @@
 #include "retail_loading_screen.h"
 
 #include <stdexcept>
-#include <string>
 #include <utility>
-
-bool operator==(const RetailSpriteImageDraw &a, const RetailSpriteImageDraw &b) {
-    return a.module == b.module && a.flipX == b.flipX && a.flipY == b.flipY && a.dest == b.dest &&
-           a.source == b.source && a.clip == b.clip;
-}
-
-std::vector<RetailSpriteImageDraw> retailSpritePaintFrameImages(const RetailSprite &sprite, std::int32_t frame,
-                                                                std::int32_t x, std::int32_t y, std::int32_t flags,
-                                                                bool unknown33) {
-    if (frame < 0 || static_cast<std::size_t>(frame) >= sprite.frames.size())
-        throw std::out_of_range("ASprite::PaintFrame 0x34a0f1: frame " + std::to_string(frame) +
-                                " is outside the sprite's frame table (the original reads past it).");
-    // PaintFModule 0x34a015 reads the frame flips as PaintFrame flags 0x10 / 0x20 and XORs each frame
-    // module's low flag bits shifted by 4 (0x34a092..0x34a09c): composeRetailSpriteFrame's flips 1 / 2.
-    if (flags & ~0x30)
-        throw std::invalid_argument("ASprite::PaintFrame 0x34a0f1: flags " + std::to_string(flags) +
-                                    " beyond the 0x10 / 0x20 flips are not ported.");
-    std::vector<RetailSpriteImageDraw> images;
-    for (const auto &draw : composeRetailSpriteFrame(sprite, static_cast<std::size_t>(frame), x, y,
-                                                     static_cast<std::uint8_t>(flags >> 4))) {
-        // PaintModule 0x349e15. readRetailSprite admits only kind-0 modules, so the kind-5 marker return
-        // (0x349ebe) never applies; +0x20 == 0 (paint mode) and the texture is present.
-        const auto &module = sprite.modules.at(draw.module);
-        std::int32_t px = draw.x, py = draw.y;
-        if (unknown33) { // ASprite +0x21 (0x349ec4): x += 0xa5, y -= 0x50
-            px += 0xa5;
-            py -= 0x50;
-        }
-        const std::int32_t mx = module.x, my = module.y, mw = module.width, mh = module.height;
-        RetailSpriteImageDraw image;
-        image.module = draw.module;
-        image.flipX = draw.flipX;
-        image.flipY = draw.flipY;
-        // Source rectangle sp+0x28: (mx, my, mx + mw, my + mh); flag 0x10 swaps left / right, 0x20 top / bottom.
-        image.source = {mx, my, mx + mw, my + mh};
-        if (draw.flipX)
-            std::swap(image.source[0], image.source[2]);
-        if (draw.flipY)
-            std::swap(image.source[1], image.source[3]);
-        // Destination sp+0x18: (x, y, x + |right - left|, y + |bottom - top|).
-        image.dest = {px, py, px + mw, py + mh};
-        // Clip sp+0x38: (x + clip left +0x24, y + clip top +0x28, x + (clip width +0x2c < 0 ? mw : it),
-        // y + (clip height +0x30 < 0 ? mh : it)); the ASprite constructor's clip is (0, 0, -1, -1).
-        image.clip = {px, py, px + mw, py + mh};
-        images.push_back(image);
-    }
-    return images;
-}
 
 RetailApplicationLoadingScreen::RetailApplicationLoadingScreen(FileSystemBase &f) : files(f) {}
 

@@ -24,6 +24,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <process.h>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -118,7 +119,9 @@ std::map<uint16_t, std::string> menuExports(ResourceFileSystem& files)
 
 void menuHost(const std::filesystem::path& root)
 {
-    const auto saves = std::filesystem::temp_directory_path() / "opengangstar_world_host_menu_saves";
+    // Per process: both configurations (and other worktrees) share the temporary directory.
+    const auto saves =
+        std::filesystem::temp_directory_path() / ("opengangstar_world_host_menu_saves_" + std::to_string(_getpid()));
     std::filesystem::remove_all(saves);
     std::filesystem::create_directories(saves);
     ResourceFileSystem files(root, saves);

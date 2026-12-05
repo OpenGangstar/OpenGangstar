@@ -10,9 +10,11 @@
 #include "retail_player_object.h"
 #include "retail_random_position.h"
 #include "retail_script_vm.h"
+#include "retail_state_machine.h"
 #include "retail_text.h"
 #include "world_host_hud.h"
 #include "world_host_mission.h"
+#include "world_host_mission_flow.h"
 #include "world_session.h"
 
 #include <string>
@@ -25,8 +27,6 @@
 // tests/world_host_side_mission_ui_original.inc (port/build/reviews/OG-227/og227_oracle.py).
 
 namespace {
-[[noreturn]] void unported(const std::string &what) { throw RetailSideMissionError(what); }
-
 RetailPlayerObject &sessionPlayer(RetailWorldSession &session, const char *read) {
     // PlayerTest::GetPlayer 0x300dc9 returns PlayerTest::s_player, NULL before world-load step 9.
     const auto &player = session.player();
@@ -37,15 +37,6 @@ RetailPlayerObject &sessionPlayer(RetailWorldSession &session, const char *read)
     return *player;
 }
 } // namespace
-
-// ---------------------------------------------------------------- MenuManager::hideTexts / showTexts
-void retailMenuManagerSetTextsVisible(const RetailMenuManager &menu, bool visible) {
-    // RenderFX::SetVisible(const char*, bool) 0x3ee2ad on MenuManager +0xbc: Find(path) 0x3edf1d; when found,
-    // vt+0x144(visible).
-    RetailMenuHost &menuFx = menu.renderFx();
-    if (const RetailFxRef texts = menuFx.findText("Texts"))
-        menuFx.setTextVisible(texts, visible);
-}
 
 // ---------------------------------------------------------------- the session binding
 void RetailWorldSideMissionSessionBinding::freezeRunningScripts() {
@@ -64,15 +55,15 @@ void RetailWorldSideMissionSessionBinding::unlockFrozenScripts() {
 
 RetailMission *RetailWorldSideMissionSessionBinding::mission() { return session().host().mission(); }
 
-RetailScriptManager &RetailWorldSideMissionSessionBinding::scriptManager() {
-    throw RetailSideMissionError("ScriptManager::pause 0x33d105 / resume 0x33cffd: the world session composes no "
-                                 "ScriptManager::update owner (+0x4c paused, +0x68 achievement timer: "
-                                 "RetailScriptManager, retail_mission.h).");
+// ScriptManager::pause 0x33d105 (GSSideMissionMenu::ctor 0x2e342c) on the application ScriptManager:
+// RetailScriptManager::pause with its K29 host (RetailWorldScriptManagerInstanceBinding::pause).
+void RetailWorldSideMissionSessionBinding::pause() {
+    scriptManager("ScriptManager::pause 0x33d105 (GSSideMissionMenu::ctor 0x2e342c)").pause();
 }
 
-RetailScriptManagerHost &RetailWorldSideMissionSessionBinding::scriptManagerHost() {
-    throw RetailSideMissionError("ScriptManager::pause 0x33d105: the world session composes no RetailScriptManagerHost "
-                                 "(MenuManager widget 10 Hide of the achievement timer).");
+// ScriptManager::resume 0x33cffd (GSSideMissionMenu::dtor 0x2e340a).
+void RetailWorldSideMissionSessionBinding::resume() {
+    scriptManager("ScriptManager::resume 0x33cffd (GSSideMissionMenu::dtor 0x2e340a)").resume();
 }
 
 RetailAchievementState &RetailWorldSideMissionSessionBinding::achievements() { return session().achievementState(); }
@@ -100,10 +91,10 @@ int32_t RetailWorldSideMissionHost::missionState() {
 }
 
 // ScriptManager::pause 0x33d105 (GSSideMissionMenu::ctor 0x2e342c).
-void RetailWorldSideMissionHost::pauseScripts() { u.session.scriptManager().pause(u.session.scriptManagerHost()); }
+void RetailWorldSideMissionHost::pauseScripts() { u.session.pause(); }
 
 // ScriptManager::resume 0x33cffd (GSSideMissionMenu::dtor 0x2e340a): strb 0, [sm, #0x4c].
-void RetailWorldSideMissionHost::resumeScripts() { u.session.scriptManager().resume(); }
+void RetailWorldSideMissionHost::resumeScripts() { u.session.resume(); }
 
 // ---------------------------------------------------------------- HUD and menus
 // CHudManager +172 Message::setMessage(int, int, MenuManager::eText) 0x329189.
@@ -123,7 +114,7 @@ void RetailWorldSideMissionHost::message176Text(const std::string &text, int32_t
 
 // Application +0x44 StringManager::getString(int) 0x34bb5d.
 std::string RetailWorldSideMissionHost::getString(int32_t id) {
-    const char *text = u.strings.getString(id);
+    const char *text = u.strings().getString(id);
     if (!text)
         throw RetailSideMissionError("StringManager::getString 0x34bb5d of id " + std::to_string(id) +
                                      " reads outside the loaded string pack (the original reads out of bounds).");
@@ -163,9 +154,9 @@ void RetailWorldSideMissionHost::showHud() { u.hud.show(); }
 // MenuManager::getDepth 0x2e465d.
 int32_t RetailWorldSideMissionHost::menuDepth() { return u.menu.getDepth(); }
 
-// MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161.
-void RetailWorldSideMissionHost::hideMenuTexts() { retailMenuManagerSetTextsVisible(u.menu, false); }
-void RetailWorldSideMissionHost::showMenuTexts() { retailMenuManagerSetTextsVisible(u.menu, true); }
+// MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161 (the menu layer's, menu_runtime_fx.h).
+void RetailWorldSideMissionHost::hideMenuTexts() { retailMenuHideTexts(u.menu); }
+void RetailWorldSideMissionHost::showMenuTexts() { retailMenuShowTexts(u.menu); }
 
 // MenuManager::getState("Confirm") 0x2e4229 then Menus::Dialog::SetMessage(int) 0x2e75dd.
 // (OG-285b: menu_runtime_fx.h over MenuManager +0xbc, the host's MenuFX stack.)
@@ -182,22 +173,18 @@ bool RetailWorldSideMissionHost::confirmed() {
     return retailMenuConfirmConfirmed(retailMenuGetState(u.menu.renderFx().menuFXStack(), "Confirm"));
 }
 
-// StateMachine::pushState<GSFade> 0x346cc1 (SideMission::fadeInFadeOut 0x346ce1).
-void RetailWorldSideMissionHost::pushFade() {
-    unported("StateMachine::pushState<GSFade> 0x346cc1: operator new(0x14), GSFade::GSFade 0x2e1be1 (ported as "
-             "RetailGSFade, retail_gs_menus.h; RetailApplicationStates::pushFade) runs without a bound "
-             "RetailGSMenusHost: its ctor / update callees (ScriptManager::pause, CHudManager::hide, "
-             "PlayerTest::getVehicle, Vehicle::immobilize / mobilize / UpdateCarSounds) have no production owner.");
-}
+// StateMachine::pushState<GSFade> 0x346cc1 (SideMission::fadeInFadeOut 0x346ce1): operator new(0x14), GSFade()
+// 0x2e1be1, _pushState 0x2d65dd, the OG-285b RetailApplicationStates::pushFade (unbound, it throws naming the push).
+void RetailWorldSideMissionHost::pushFade() { u.states.pushFade(); }
 
 // StateMachine::pushState<GSSideMissionMenu> 0x347a31: operator new(0x18), GSSideMissionMenu() 0x2e34b1,
 // StateMachine::_pushState 0x2d65dd (pause of the old top, push_back, then the new state's ctor).
 void RetailWorldSideMissionHost::pushSideMissionMenu() {
-    u.stateMachine._pushState(new RetailGSSideMissionMenu(*this, u.sideMissions));
+    u.states.machine()._pushState(new RetailGSSideMissionMenu(*this, u.sideMissions, &liveMenu));
 }
 
 // StateMachine::popState 0x2d63f9.
-void RetailWorldSideMissionHost::popState() { u.stateMachine.popState(); }
+void RetailWorldSideMissionHost::popState() { u.states.machine().popState(); }
 
 // lrand48 (SideMissionManager::setNextMissionTimer 0x3477ed).
 int32_t RetailWorldSideMissionHost::lrand48() { return owners().random.lrand48(); }

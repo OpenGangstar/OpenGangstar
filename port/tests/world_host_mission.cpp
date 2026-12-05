@@ -272,6 +272,14 @@ std::filesystem::path freshSaves() {
     auto path = std::filesystem::temp_directory_path() / ("og217_world_host_mission_" + std::to_string(_getpid()));
     std::filesystem::remove_all(path);
     std::filesystem::create_directories(path);
+    // Removed when the process exits: the directory is per process and reused by every call.
+    static const struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } cleanup{path};
     return path;
 }
 RetailSprite readSprite(ResourceFileSystem &files, const char *name) {

@@ -50,8 +50,8 @@ fields it writes are host setters.
 | SniperControlHandler::onEvent / onKeyboardEvent and handle* | 0x32f391 / 0x32f201, 0x32f0e9..0x32f18d | `RetailSniperControlHandler` (the file-static `fov` is the `fov` member, never reset) |
 | AnalogStick ctor / reset / update / processTouch / processTouchRelease / switchMode | 0x326581 / 0x326431 / 0x326449 / 0x3268e1 / 0x326d3d / 0x326341 | `RetailAnalogStick` |
 | Wheel ctor / update / processTouch / processTouchRelease | 0x32cbe1 / 0x32cba9 / 0x32cfcd / 0x32d131 | `RetailWheel` |
-| VirtualButton ctor / update / processTouch / processTouchRelease | 0x32c4d1 / 0x32c475 / 0x32c729 / 0x32c68d | `RetailVirtualButton` |
-| ToggleButton ctor / processTouch / processTouchRelease | 0x32c385 / 0x32c249 / 0x32c369 | `RetailToggleButton` |
+| VirtualButton ctor / update / processTouch / processTouchRelease | 0x32c4d1 / 0x32c475 / 0x32c729 / 0x32c68d | retail_hud.h `RetailHudVirtualButton` (OG-309: `RetailVirtualButton` derives from it and owns a `RetailControlHudInput`) |
+| ToggleButton ctor / processTouch / processTouchRelease | 0x32c385 / 0x32c249 / 0x32c369 | retail_hud.h `RetailHudToggleButton` (bind a `RetailControlHudInput`) |
 | SlideControl ctor / reset / update / processTouch / processTouchRelease | 0x32b1f5 / 0x32b1dd / 0x32b3e1 / 0x32b665 / 0x32b5ad | `RetailSlideControl` |
 
 The touch controls derive from `RetailHudElement` (retail_hud.h), so they are the
@@ -251,7 +251,7 @@ world-load integration (GS3DStuff::load steps 11-13).
      99/0, 174/2, 173/0, 111/3, 2/2, 3/0, 133/10 and 132/0;
    - the AnimatedButtons as `RetailVirtualButton` with types 6 and 11;
    - `RetailSlideControl` 100/101 vertical and 102/103 horizontal;
-   - `RetailToggleButton(145, 147)`.
+   - `RetailHudToggleButton(145, 147)` with its `input` bound to a `RetailControlHudInput`.
 
    All of them use the `huds` sprite, the `Win32TouchInput` (which is the
    TouchScreenBase) and the event manager. The event manager must outlive the

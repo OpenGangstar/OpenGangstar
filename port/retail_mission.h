@@ -466,6 +466,16 @@ private:
     Explode explodeVehicle;
 };
 
+// OG-307: Vehicle::explode 0x003130a1 of a Vehicle whose only native owner is its explosion stage's
+// +900 byte (RetailVehicleExplosionStage, OG-294): the production mission car, which has no
+// RetailVehicle. `exploding` is that +900. Explode's gate (0x3130b2 ldrb +900; bne 0x3132c6) returns
+// at once while it is set, which is the whole call. Otherwise explode reaches callees that vehicle has
+// no owner for (unconditionally Explosion::applyExplosionDamage 0x0032f769 and EventManager::raise
+// 0x0035494d EvVehicleDestroyed, and the Vehicle +344 word read at 0x003130ce and by
+// cleanupTargetDetection 0x00310881), so this throws RetailScriptError naming them before any store:
+// nothing is skipped or stored partially (not even +900).
+void retailExplodeStageOnlyVehicle(std::string_view vehicle, bool exploding);
+
 class RetailPhotographQuickly {
 public:
     explicit RetailPhotographQuickly(int32_t durationMs) : remaining(durationMs) {}
@@ -480,21 +490,36 @@ private:
 
 enum class RetailProtectionTarget { character, vehicle };
 bool retailProtectionPasses(RetailProtectionTarget kind, bool dead, bool exploded);
+// The mission timer text MenuManager text 15 shows: sprintf(char[8], "%02d:%02d:%d", d / 60000,
+// (d / 1000) % 60, (d % 1000) / 100) in MissionConditionBeQuick::evaluate 0x336af9 (buffer sp+0x14),
+// MissionConditionPhotographQuickly::evaluate 0x3373d1 (sp+0x14) and MissionConditionStayWithin::evaluate
+// 0x33820d (sp+0x3c). Each buffer is followed by the stack-guard copy (sp+0x1c / sp+0x1c / sp+0x44), so a
+// text of 8 characters or more (d >= retailMissionTimerTextLimitMs: three-digit minutes) overwrites the
+// guard and the evaluate ends in __stack_chk_fail 0x1c42e0 (OG-310 oracle). That process abort is an
+// explicit throw here. The three evaluates format only d >= 0 (BeQuick / PhotographQuickly test d > 0
+// first, StayWithin stores max(0, d)); a negative d is outside the original's domain and throws too.
+constexpr int32_t retailMissionTimerTextLimitMs = 6000000;
 std::string formatRetailMissionTimer(int32_t durationMs);
 
+// MissionConditionStayWithin (ctor 0x3381a9, evaluate 0x33820d, dtor setText(15/16, NULL)):
+// +8 distanceSquared = (distance / 100) * (distance / 100) (`muls`, int32 wrap), +0xc timer, +0x10 timer
+// limit (both 10000), +0x14 the warning text id.
 struct RetailStayWithin {
     explicit RetailStayWithin(int32_t distanceCm, int32_t warningTextId);
 
     bool evaluate(const std::array<float, 3>& position, const std::array<float, 3>& target, int32_t elapsedMs);
     std::optional<int32_t> warningText() const;
-    int32_t remainingMs() const { return timer; }
+    // The timer text 15 this evaluate set (formatRetailMissionTimer of it), or nullopt when it set NULL.
+    std::optional<int32_t> timerText() const;
+    int32_t remainingMs() const { return timer; } // +0xc
 
 private:
-    static constexpr int32_t graceMs = 10000;
-    int64_t radiusSquared;
+    static constexpr int32_t graceMs = 10000; // +0x10, ctor literal 0x2710
+    int32_t radiusSquared;
     int32_t textId;
     int32_t timer = graceMs;
     bool outside = false;
+    bool timerShown = false;
 };
 
 // MissionConditionStayBetween (ctor 0x337eb4, evaluate 0x337db8, onEvent 0x337d5c, dtor 0x338110):

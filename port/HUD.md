@@ -354,10 +354,9 @@ Evidence comes from `port/build/reviews/OG-141/og141_oracle.py`, which runs the 
 ToggleButton and VirtualButton code under unicorn. `og141_gen.py` turns the traces into
 `tests/world_host_hud_og141_original.inc`, which the `retail_world_host_hud_assets` test checks.
 
-retail_controls.h `RetailVirtualButton` / `RetailToggleButton` duplicate this logic over TouchScreenBase /
-RetailEventManager directly. The ScriptManager skip button and the controls tests use them, and no HUD builds
-them. They are a consolidation target (OG-309): they could derive from `RetailHudVirtualButton` with a `RetailHudInput`
-over their screen and events.
+OG-309: retail_controls.h no longer ports VirtualButton / ToggleButton separately. `RetailControlHudInput` is the
+RetailHudInput over a TouchScreenBase and a RetailEventManager (its SoundManager reads throw), and
+`RetailVirtualButton` (the ScriptManager +0x48 skip button) is a `RetailHudVirtualButton` that owns one.
 
 ## Vulkan integration (vulkan.cpp, HUD code only)
 

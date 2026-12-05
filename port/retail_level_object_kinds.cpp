@@ -209,7 +209,7 @@ void RetailPlacedItems::pushBack(RetailItem &item) {
     std::weak_ptr<const RetailLevelObject> alive = item.weak_from_this();
     if (alive.expired())
         throw std::logic_error("Item::s_placedItems push_back (Item::place 0x2fc638): the Item has no manager owner.");
-    entries.push_back({&item, std::move(alive)});
+    entries.push_back({&item, std::move(alive)}); // irr::core::array<Item*>::push_back 0x2fc1e1 (data[used++])
 }
 
 RetailItem *RetailPlacedItems::at(std::size_t index) const {

@@ -15,6 +15,7 @@
 #include "TouchScreenBase.h"
 #include "city_assets.h"
 #include "filesystem.h"
+#include "menu_runtime_fx.h"
 #include "retail_achievements.h"
 #include "retail_actor_graph.h"
 #include "retail_game_object_manager.h"
@@ -25,9 +26,11 @@
 #include "retail_mission_lifecycle.h"
 #include "retail_random48.h"
 #include "retail_sprite.h"
+#include "retail_state_machine.h"
 #include "retail_text.h"
 #include "world_host_ai.h"
 #include "world_host_hud.h"
+#include "world_host_mission_flow.h"
 #include "world_host_mission.h"
 #include "world_host_spawn.h"
 #include "world_session_strict_hosts.h"
@@ -157,6 +160,49 @@ struct MenuHost final : RetailMenuHost {
     void setTextY(RetailFxRef, double) override { unused("setTextY"); }
     std::int32_t screenHeight() override { unused("screenHeight"); }
     const char *string(std::int32_t) override { unused("string"); }
+    // MenuManager +0xbc as the MenuFX stack (OG-305: MenuManager::showTexts / hideTexts run there); unbound
+    // (nullptr) keeps RetailMenuHost's explicit throw.
+    RetailMenuFX *fxStack = nullptr;
+    RetailMenuFX &menuFXStack() override { return fxStack ? *fxStack : RetailMenuHost::menuFXStack(); }
+};
+// The MenuFX stack's RenderFX endpoints: no K40 path reaches these.
+struct RenderHost final : RetailRenderFXHost {
+    [[noreturn]] static void unused(const char *what) { throw std::logic_error(std::string("RetailRenderFXHost::") + what); }
+    std::int32_t orientation() override { unused("orientation"); }
+    RetailFxGeometry geometry() override { unused("geometry"); }
+    RetailFxRef rootMovie() override { unused("rootMovie"); }
+    void notifyMouseState(std::int32_t, std::int32_t, std::int32_t) override { unused("notifyMouseState"); }
+    RetailFxRef topmostEntity(RetailFxRef, float, float) override { unused("topmostEntity"); }
+    RetailFxMatrix worldMatrix(RetailFxRef) override { unused("worldMatrix"); }
+    bool isSprite(RetailFxRef) override { unused("isSprite"); }
+    bool gotoLabeledFrame(RetailFxRef, const char *) override { unused("gotoLabeledFrame"); }
+    void gotoFrame(RetailFxRef, std::int32_t) override { unused("gotoFrame"); }
+    void setPlayState(RetailFxRef, std::int32_t) override { unused("setPlayState"); }
+    std::int32_t playState(RetailFxRef) override { unused("playState"); }
+    bool spriteEnabled(RetailFxRef) override { unused("spriteEnabled"); }
+    void setSpriteEnabled(RetailFxRef, bool) override { unused("setSpriteEnabled"); }
+    bool characterMouseFlag(RetailFxRef) override { unused("characterMouseFlag"); }
+    std::string name(RetailFxRef) override { unused("name"); }
+    void setCursorMatrix(RetailFxRef, const RetailFxMatrix &) override { unused("setCursorMatrix"); }
+    std::vector<RetailFxRef> findCharacters(RetailFxRef, const char *, std::int32_t) override { unused("findCharacters"); }
+    void invokeASCallback(RetailFxRef, const char *) override { unused("invokeASCallback"); }
+    void advance(float, bool) override { unused("advance"); }
+    void onEvent(RetailFxEvent &) override { unused("onEvent"); }
+    bool canHandleEvent(RetailFxEvent &) override { unused("canHandleEvent"); }
+};
+// The MenuFX stack's RenderFX::Find / character vt+0x144: the same recorded "Texts" character as MenuHost.
+struct MenuFXHost final : RetailMenuFXHost {
+    MenuHost &menu;
+    explicit MenuFXHost(MenuHost &m) : menu(m) {}
+    [[noreturn]] static void unused(const char *what) { throw std::logic_error(std::string("RetailMenuFXHost::") + what); }
+    RetailFxRef find(const char *path) override { return menu.findText(path); }
+    RetailFxRef parent(RetailFxRef) override { unused("parent"); }
+    bool visible(RetailFxRef) override { unused("visible"); }
+    void setVisible(RetailFxRef character, bool value) override { menu.setTextVisible(character, value); }
+    bool isEditText(RetailFxRef) override { unused("isEditText"); }
+    std::optional<std::vector<std::uint8_t>> resource(const char *) override { unused("resource"); }
+    bool gameLoaded() override { unused("gameLoaded"); }
+    const char *languageName() override { unused("languageName"); }
 };
 // Application +0x2c.
 struct Touch final : TouchScreenBase {
@@ -247,8 +293,8 @@ struct Session final : RetailWorldSideMissionSession {
         log.push_back("unlockFrozenScripts player " + std::to_string(context));
     }
     RetailMission *mission() override { return missionObject; }
-    RetailScriptManager &scriptManager() override { return manager; }
-    RetailScriptManagerHost &scriptManagerHost() override { return managerHost; }
+    void pause() override { manager.pause(managerHost); }
+    void resume() override { manager.resume(); }
     RetailAchievementState &achievements() override { return state; }
 };
 
@@ -302,6 +348,14 @@ std::filesystem::path freshSaves() {
     auto path = std::filesystem::temp_directory_path() / ("og227_world_host_side_mission_ui_" + std::to_string(_getpid()));
     std::filesystem::remove_all(path);
     std::filesystem::create_directories(path);
+    // Removed when the process exits: the directory is per process and reused by every call.
+    static const struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } cleanup{path};
     return path;
 }
 RetailSprite readSprite(ResourceFileSystem &files, const char *name) {
@@ -309,6 +363,27 @@ RetailSprite readSprite(ResourceFileSystem &files, const char *name) {
     require(file != nullptr, name);
     return readRetailSprite(*file);
 }
+
+// The application ScriptManager instance the session binds: pause / resume over the ported RetailScriptManager;
+// the GSFailure / GSBustedMenu rows are not side-mission paths.
+struct InstanceProbe final : RetailWorldScriptManagerInstance {
+    Log &calls;
+    RetailScriptManager &manager;
+    RetailScriptManagerHost &host;
+    InstanceProbe(Log &c, RetailScriptManager &m, RetailScriptManagerHost &h) : calls(c), manager(m), host(h) {}
+    void pause() override {
+        calls.push_back("pause");
+        manager.pause(host);
+    }
+    void resume() override {
+        calls.push_back("resume");
+        manager.resume();
+    }
+    [[noreturn]] static void other(const char *what) { throw std::logic_error(std::string("not a K40 row: ") + what); }
+    std::int32_t failureCause() override { other("ScriptManager::getFailureCause"); }
+    void respawnFromBustedOrDie(bool) override { other("ScriptManager::respawnFromBustedOrDie"); }
+    const RetailSprite &cinematicsHudSprite() override { other("ScriptManager::getCinematicsHudSprite"); }
+};
 
 // ---------------------------------------------------------------- the rig
 struct Rig {
@@ -320,6 +395,10 @@ struct Rig {
     RetailStringManager strings{files};
     MenuHost menuHost{log};
     RetailMenuManager menu{menuHost};
+    RenderHost renderHost;
+    RetailRenderFX renderFX{renderHost};
+    MenuFXHost menuFXHost{menuHost};
+    RetailMenuFX menuFX{renderFX, renderHost, menuFXHost, menu};
     Touch touch;
     RetailHud hud{hudSprite};
     bool inCutscene = false;
@@ -367,13 +446,16 @@ struct Rig {
                                                   missionHost};
     // The StateMachine is destroyed before the host (its states' dtor calls the host).
     std::unique_ptr<StateMachine> machine = std::make_unique<StateMachine>();
+    RetailApplicationStates states{*machine}; // no RetailGSMenusHost bound: pushState<GSFade> throws
     std::unique_ptr<RetailWorldSideMissionHost> host;
 
     Rig(ResourceFileSystem &f, RetailSprite &sprite) : files(f), hudSprite(sprite), achievements(readRetailAchievements(f)) {
         host = std::make_unique<RetailWorldSideMissionHost>(
-            worldOwners, RetailWorldSideMissionUiOwners{session, worldHud, strings, menu, touch, sound, *machine,
-                                                        sideMissions});
+            worldOwners, RetailWorldSideMissionUiOwners{session, worldHud,
+                                                        [this]() -> RetailStringManager & { return strings; }, menu,
+                                                        touch, sound, states, sideMissions});
         worldHud.show();
+        menuHost.fxStack = &menuFX; // MenuManager +0xbc: hide / showTexts (GSSideMissionMenu ctor / dtor too)
     }
     ~Rig() { machine.reset(); }
 };
@@ -500,6 +582,7 @@ std::string playRow(const std::string &line) {
 
 // ---------------------------------------------------------------- checks
 void textRows(Rig &r) {
+    // OG-305: hide / show run the menu layer's retailMenuHideTexts / retailMenuShowTexts on MenuManager +0xbc.
     for (const auto &expected : cases("texts")) {
         const bool hide = mentions(expected[0], "hideTexts");
         r.menuHost.textsPresent = mentions(expected[0], "found=1");
@@ -508,6 +591,17 @@ void textRows(Rig &r) {
         compare(expected[0], r.log, Log(expected.begin() + 1, expected.end()));
     }
     r.menuHost.textsPresent = true;
+    // Without the MenuFX stack the host throws naming the original before any RenderFX call.
+    r.menuHost.fxStack = nullptr;
+    r.log.clear();
+    const std::string hideError = rejection([&] { r.host->hideMenuTexts(); });
+    require(mentions(hideError, "MenuManager::hideTexts 0x2e4185") && mentions(hideError, "RetailMenuHost::menuFXStack"),
+            "an unbound MenuManager +0xbc: " + hideError);
+    const std::string showError = rejection([&] { r.host->showMenuTexts(); });
+    require(mentions(showError, "MenuManager::showTexts 0x2e4161") && mentions(showError, "RetailMenuHost::menuFXStack"),
+            "an unbound MenuManager +0xbc: " + showError);
+    require(r.log.empty(), "an unbound MenuManager +0xbc reaches no RenderFX call");
+    r.menuHost.fxStack = &r.menuFX;
 }
 
 void scriptRows(Rig &r) {
@@ -613,14 +707,17 @@ void menuRows(Rig &r) {
     r.menuHost.depthValue = 0;
 
     // The Confirm state's getState / SetMessage / Confirmed run over the host's MenuFX stack (OG-285b
-    // menu_runtime_fx.h; covered by retail_gs_menus): this fake host has none. GSFade has no production
-    // RetailGSMenusHost.
+    // menu_runtime_fx.h; covered by retail_gs_menus): this fake host has none. pushState<GSFade> is the OG-285b
+    // RetailApplicationStates::pushFade, which throws while no RetailGSMenusHost is bound.
+    r.menuHost.fxStack = nullptr;
     require(mentions(rejection([&] { r.host->setConfirmMessage(0x30e8); }), "RetailMenuHost::menuFXStack"),
             "setConfirmMessage reads the host's MenuFX stack");
     require(mentions(rejection([&] { r.host->confirmed(); }), "RetailMenuHost::menuFXStack"),
             "confirmed reads the host's MenuFX stack");
-    require(mentions(rejection([&] { r.host->pushFade(); }), "StateMachine::pushState<GSFade> 0x346cc1"),
-            "pushFade throws naming the original");
+    r.menuHost.fxStack = &r.menuFX;
+    require(mentions(rejection([&] { r.host->pushFade(); }), "StateMachine::pushState<GSFade> 0x346cc1") &&
+                mentions(rejection([&] { r.host->pushFade(); }), "RetailApplicationStates::bindMenus"),
+            "pushFade is RetailApplicationStates::pushFade (unbound, it throws naming the push)");
 
     // StringManager::getString: the current pack's sheet (id >> 12) & 15, index id & 0xfff.
     require(mentions(rejection([&] { r.host->getString(0x30e9); }), "StringManager::getString 0x34bb5d"),
@@ -679,8 +776,9 @@ void pushRows(Rig &r) {
     require(standalone.isDrawable(), "GSSideMissionMenu::isDrawable is StateBase's");
 
     // The production push: _pushState pauses the old top, pushes, then runs GSSideMissionMenu::ctor 0x2e3415
-    // through this host; the ctor stops at setConfirmMessage (this fake host has no MenuFX stack), after the
-    // touch clear, ScriptManager::pause, CHudManager::hide, getDepth and hideTexts.
+    // through this host; the ctor stops at setConfirmMessage (this fake host's MenuFX stack registers no
+    // "Confirm" state: Menus::Dialog::SetMessage on NULL), after the touch clear, ScriptManager::pause,
+    // CHudManager::hide, getDepth and hideTexts.
     // GSSideMissionMenu::ctor reads s_currentMission->getStartMessage() (the setConfirmMessage argument):
     // SideMissionManager::update step 0 initMission picks a taxi first.
     r.sideMissions.init(logged);
@@ -691,12 +789,18 @@ void pushRows(Rig &r) {
     r.log.clear();
     r.menuHost.depthValue = 3;
     const auto error = rejection([&] { r.host->pushSideMissionMenu(); });
-    require(mentions(error, "RetailMenuHost::menuFXStack"), "pushSideMissionMenu stops at the Confirm state: " + error);
+    require(mentions(error, "Menus::Dialog::SetMessage 0x2e75dd on a NULL state"),
+            "pushSideMissionMenu stops at the Confirm state: " + error);
     compare("pushSideMissionMenu", r.log, {"probe pause", "RenderFX::Find fx Texts", "Texts vt+0x144 0"});
     require(r.session.manager.isPaused() && !r.hud.isVisible(), "the ctor's pause and hide ran");
     // The pushed state is the top: popState runs GSSideMissionMenu::dtor 0x2e33f1, then resumes the probe.
     r.log.clear();
+    // OG-281: the host records the state it pushed until the StateMachine deletes it (its owner pops it at
+    // teardown).
+    require(r.host->sideMissionMenu() != nullptr && r.host->sideMissionMenu()->isKindOf(20),
+            "the host records its live GSSideMissionMenu");
     r.host->popState();
+    require(r.host->sideMissionMenu() == nullptr, "popState deleted the recorded GSSideMissionMenu");
     compare("popState", r.log, {"RenderFX::Find fx Texts", "Texts vt+0x144 1", "probe resume"});
     require(!r.session.manager.isPaused() && r.hud.isVisible(), "the dtor's show and resume ran");
     r.machine->popState();
@@ -816,14 +920,34 @@ void run(const std::filesystem::path &directory) {
     }
     {
         Rig r(files, huds);
-        // The production session binding: the world session composes no ScriptManager::update owner.
-        RetailWorldSideMissionSessionBinding binding([]() -> RetailWorldSession & {
-            throw std::logic_error("no session in this rig");
-        });
-        require(mentions(rejection([&] { binding.scriptManager(); }), "ScriptManager::pause 0x33d105"),
-                "the binding's ScriptManager::update owner");
-        require(mentions(rejection([&] { binding.scriptManagerHost(); }), "ScriptManager::pause 0x33d105"),
-                "the binding's ScriptManager::update host");
+        // The production session binding (OG-281): ScriptManager::pause / resume are the application
+        // ScriptManager's, resolved per call through the session (RetailWorldSession::bindScriptManager), each
+        // call naming its original callee. The ported pause / resume bodies are the oracle's (scriptRows).
+        Log calls;
+        InstanceProbe instance(calls, r.session.manager, r.session.managerHost);
+        RetailWorldSideMissionSessionBinding binding(
+            []() -> RetailWorldSession & { throw std::logic_error("no session in this rig"); },
+            [&](const char *callee) -> RetailWorldScriptManagerInstance & {
+                calls.push_back(callee);
+                return instance;
+            });
+        binding.pause();
+        require(r.session.manager.isPaused(), "the binding's pause is ScriptManager::pause");
+        binding.resume();
+        require(!r.session.manager.isPaused(), "the binding's resume is ScriptManager::resume");
+        compare("binding", calls,
+                {"ScriptManager::pause 0x33d105 (GSSideMissionMenu::ctor 0x2e342c)", "pause",
+                 "ScriptManager::resume 0x33cffd (GSSideMissionMenu::dtor 0x2e340a)", "resume"});
+        // Unbound (the session's resolver throws naming the callee).
+        RetailWorldSideMissionSessionBinding unbound(
+            []() -> RetailWorldSession & { throw std::logic_error("no session in this rig"); },
+            [](const char *callee) -> RetailWorldScriptManagerInstance & {
+                throw std::logic_error(std::string("unbound host: ") + callee);
+            });
+        require(mentions(rejection([&] { unbound.pause(); }), "ScriptManager::pause 0x33d105"),
+                "the unbound binding's ScriptManager::pause");
+        require(mentions(rejection([&] { unbound.resume(); }), "ScriptManager::resume 0x33cffd"),
+                "the unbound binding's ScriptManager::resume");
     }
 }
 } // namespace

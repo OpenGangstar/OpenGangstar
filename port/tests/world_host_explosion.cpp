@@ -47,6 +47,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <process.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -634,10 +635,13 @@ int main(int argc, char **argv) {
                 throw std::invalid_argument("usage: world_host_explosion_test [--assets <dir>]");
         }
         require(sizeof oracle / sizeof oracle[0] == 64, "oracle rows");
-        const auto empty = std::filesystem::temp_directory_path() / "opengangstar_og211_empty";
+        // A per-process empty directory: world_host_explosion and world_host_explosion_assets run concurrently.
+        const auto empty =
+            std::filesystem::temp_directory_path() / ("opengangstar_og211_empty_" + std::to_string(_getpid()));
         std::filesystem::create_directories(empty);
         damageRows(empty, false);
         boundaryRows(empty);
+        std::filesystem::remove_all(empty);
         if (!assetsDir.empty()) {
             damageRows(assetsDir, true);
             sceneRows(assetsDir);

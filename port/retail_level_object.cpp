@@ -174,7 +174,7 @@ void RetailLevelObject::setPosition(const std::array<float, 3> &position) {
 void RetailLevelObject::setRotationEuler(const std::array<float, 3> &degrees) {
     if (!scene)
         return;
-    constexpr float radians = 0.017453292f; // Original float multiply.
+    constexpr float radians = 0.017453292f; // Original float multiply (LevelObject SetRotation(vector3d) 0x316bc5).
     scene->root().setRotation(
         retailSceneEulerQuaternion(degrees[0] * radians, degrees[1] * radians, degrees[2] * radians));
 }

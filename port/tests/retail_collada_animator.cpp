@@ -26,6 +26,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <process.h>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -369,7 +370,8 @@ void synthetic() {
 
     // Database: a missing resource is NULL (CResFileManager::load NULL).
     const auto directory = std::filesystem::temp_directory_path() /
-                           ("og169-empty-" + std::to_string(reinterpret_cast<std::uintptr_t>(&flat)));
+                           ("og169-empty-" + std::to_string(_getpid()) + "-" +
+                            std::to_string(reinterpret_cast<std::uintptr_t>(&flat)));
     std::filesystem::create_directories(directory);
     {
         ResourceFileSystem files(directory);

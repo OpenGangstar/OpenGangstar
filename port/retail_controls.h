@@ -136,32 +136,46 @@ private:
     RetailEventManager& events;
 };
 
-// VirtualButton (ui/VirtualButton.cpp) and ToggleButton (ui/ToggleButton.cpp).
-class RetailVirtualButton : public RetailHudElement {
+// VirtualButton (ui/VirtualButton.cpp) and ToggleButton (ui/ToggleButton.cpp) are ported once, in retail_hud.h
+// (RetailHudVirtualButton: ctor 0x32c4d1, update 0x32c475, processTouch 0x32c729, processTouchRelease 0x32c68d;
+// RetailHudToggleButton: ctor 0x32c385, processTouch 0x32c249, processTouchRelease 0x32c369). OG-309: their
+// touch paths reach the Application objects through a bound RetailHudInput; RetailControlHudInput is that input
+// over the Win32-patched TouchScreenBase (Application +0x2c) and a RetailEventManager (Application +0x38).
+class RetailControlHudInput final : public RetailHudInput {
 public:
-    // VirtualButton::VirtualButton(ASprite*, int, ButtonType, bool hand) 0x32c4d1.
-    RetailVirtualButton(const RetailSprite& sprite, int32_t frame, int32_t buttonType, bool hand, TouchScreenBase& screen,
-                        RetailEventManager& events);
-    void update(double elapsed);              // 0x32c475
-    void processTouch(int32_t id) override;   // 0x32c729
-    void processTouchRelease() override;      // 0x32c68d
+    RetailControlHudInput(TouchScreenBase& screen, RetailEventManager& events) : screen(screen), events(events) {}
+    int32_t touchInitiatedIn(const std::array<float, 4>& region) override; // vt+0x38 getTouchIDInitiatedInRegion
+    int32_t touchIn(const std::array<float, 4>& region) override;          // vt+0x3c getTouchIDInRegion
+    int32_t swipeDirection(int32_t id) override;                           // vt+0x50 getSwipeDirection
+    void clearTouchPoint(int32_t id) override;                             // TouchScreenBase::clearTouchPoint 0x34c3b9
+    void raiseVirtualButton(int32_t action, int32_t buttonType) override;  // EventManager::raise 0x35494d (EvVirtualButton)
+    // SoundManager::getInstance 0x2d40cd has no owner in this input: these throw RetailControlError naming the read.
+    uint32_t soundFlags() override;
+    int32_t radioStation() override;
+    void lastRadioStation() override;
+    void nextRadioStation() override;
 
-    int32_t buttonType;               // +56
-
-protected:
+private:
     TouchScreenBase& screen;
     RetailEventManager& events;
 };
-class RetailToggleButton final : public RetailVirtualButton {
-public:
-    // ToggleButton::ToggleButton(ASprite*, int, int inactive) 0x32c385: type 8, not hand, toggled.
-    RetailToggleButton(const RetailSprite& sprite, int32_t frame, int32_t inactiveFrame, TouchScreenBase& screen,
-                       RetailEventManager& events);
-    void processTouch(int32_t) override { flags |= 2; }  // 0x32c249
-    void processTouchRelease() override;                  // 0x32c369
 
-    int32_t inactiveFrame;            // +60
-    bool toggled = true;              // +64
+// A VirtualButton outside CHudManager that owns its input binding: the ScriptManager +0x48 skip button
+// (ScriptManager setup 0x33ebac..0x33ebbe: operator new(0x3c), VirtualButton::VirtualButton 0x32c4d1 with the
+// VirtualButton vtable, so update/processTouch/processTouchRelease are the 0x32c475 / 0x32c729 / 0x32c68d bodies).
+class RetailVirtualButton final : public RetailHudVirtualButton {
+public:
+    RetailVirtualButton(const RetailSprite& sprite, int32_t frame, int32_t buttonType, bool hand, TouchScreenBase& screen,
+                        RetailEventManager& events)
+        : RetailHudVirtualButton(sprite, frame, buttonType, hand), binding(screen, events)
+    {
+        input = &binding;
+    }
+    RetailVirtualButton(const RetailVirtualButton&) = delete;
+    RetailVirtualButton& operator=(const RetailVirtualButton&) = delete;
+
+private:
+    RetailControlHudInput binding;
 };
 
 // SlideControl (ui/SlideControl.cpp): Horizontal raises left/right events relative to the
@@ -474,7 +488,7 @@ struct RetailControlTarget {
     std::array<float, 2> origin{};     // where the finger lands
     std::array<float, 2> reach{};      // stick/wheel/slide: offset for a full deflection (x right, y down)
 };
-RetailControlTarget retailControlTarget(const RetailVirtualButton&);
+RetailControlTarget retailControlTarget(const RetailHudVirtualButton&);
 RetailControlTarget retailControlTarget(const RetailAnalogStick&);
 RetailControlTarget retailControlTarget(const RetailWheel&);
 RetailControlTarget retailControlTarget(const RetailSlideControl&);

@@ -3,9 +3,12 @@
 #include "IFileStream.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace {
 class SpriteReader {
@@ -341,6 +344,12 @@ void paintRetailSpriteDraws(const RetailSprite& sprite, const Image& atlas,
         const auto& m = sprite.modules.at(draw.module);
         if (m.image || uint32_t(m.x) + m.width > atlas.width || uint32_t(m.y) + m.height > atlas.height)
             throw std::runtime_error("Invalid sprite atlas module.");
+        // PaintModule 0x349e15 sign-extends the module rectangle (retailSpriteModuleRect): a halfword of 0x8000
+        // or above is a negative source coordinate / extent, which this atlas copy does not rasterise.
+        const auto signedRect = retailSpriteModuleRect(m);
+        if (signedRect.x < 0 || signedRect.y < 0 || signedRect.width < 0 || signedRect.height < 0)
+            throw std::runtime_error("ASprite::PaintModule 0x349e15: module " + std::to_string(draw.module) +
+                                     " has a sign-extended negative source rectangle (not rasterised).");
         const auto x0 = std::max<int64_t>(0, draw.x);
         const auto y0 = std::max<int64_t>(0, draw.y);
         const auto x1 = std::min<int64_t>(target.width, int64_t(draw.x) + m.width);
@@ -386,7 +395,15 @@ std::vector<RetailSpriteDraw> composeRetailSpriteFrame(const RetailSprite& sprit
         if (depth >= 64 || active.at(index)) throw std::runtime_error("Cyclic or too deeply nested sprite frame.");
         active[index] = true;
         const auto& entry = sprite.frames[index];
-        for (size_t i = entry.first; i < size_t(entry.first) + entry.count; ++i) {
+        // PaintFrame 0x34a0f1: ldrh count, lsls / asrs #16 (0x34a112..0x34a132): no part unless it is positive.
+        const auto count = int32_t(int16_t(entry.count));
+        // PaintFModule 0x34a015: ldrsh first (0x34a02e).
+        const auto first = int32_t(int16_t(entry.first));
+        if (count > 0 && first < 0)
+            throw std::out_of_range("ASprite::PaintFModule 0x34a015: frame " + std::to_string(index) +
+                                    " starts at part " + std::to_string(first) +
+                                    " (ldrsh; the original reads before the part table).");
+        for (size_t i = size_t(std::max(first, 0)); i < size_t(std::max(first, 0)) + size_t(std::max(count, 0)); ++i) {
             if (++expandedParts > 65536) throw std::runtime_error("Retail sprite frame exceeds composition limits.");
             const auto& part = sprite.parts.at(i);
             const auto combined = uint8_t(transform ^ (part.flags & (flipX | flipY)));
@@ -396,7 +413,8 @@ std::vector<RetailSpriteDraw> composeRetailSpriteFrame(const RetailSprite& sprit
                 // PaintFModule adds nested-frame offsets before applying that frame's flags.
                 self(self, part.index, originX + part.x, originY + part.y, combined, depth + 1);
             } else {
-                const auto& module = sprite.modules.at(part.index);
+                // PaintFModule 0x34a068..0x34a090: a flipped part subtracts the module's ldrsh width / height.
+                const auto module = retailSpriteModuleRect(sprite.modules.at(part.index));
                 const auto left = originX + ((transform & flipX) ? -int(part.x) - module.width : part.x);
                 const auto top = originY + ((transform & flipY) ? -int(part.y) - module.height : part.y);
                 if (left < std::numeric_limits<int32_t>::min() || left > std::numeric_limits<int32_t>::max() ||
@@ -421,4 +439,56 @@ std::vector<RetailSpriteDraw> composeRetailSpriteAnimationFrame(const RetailSpri
     const auto& entry = sprite.animationFrames.at(sequence.first + frame);
     // PaintAFrame uses the low four bits of the last byte and leaves the anchor unchanged.
     return composeRetailSpriteFrame(sprite, entry.frame, x, y, uint8_t(flags ^ (entry.parameters.back() & 15)));
+}
+
+bool operator==(const RetailSpriteImageDraw &a, const RetailSpriteImageDraw &b) {
+    return a.module == b.module && a.flipX == b.flipX && a.flipY == b.flipY && a.dest == b.dest &&
+           a.source == b.source && a.clip == b.clip;
+}
+
+std::vector<RetailSpriteImageDraw> retailSpritePaintFrameImages(const RetailSprite &sprite, std::int32_t frame,
+                                                                std::int32_t x, std::int32_t y, std::int32_t flags,
+                                                                bool unknown33) {
+    if (frame < 0 || static_cast<std::size_t>(frame) >= sprite.frames.size())
+        throw std::out_of_range("ASprite::PaintFrame 0x34a0f1: frame " + std::to_string(frame) +
+                                " is outside the sprite's frame table (the original reads past it).");
+    // PaintFModule 0x34a015 reads the frame flips as PaintFrame flags 0x10 / 0x20 and XORs each frame
+    // module's low flag bits shifted by 4 (0x34a092..0x34a09c): composeRetailSpriteFrame's flips 1 / 2.
+    if (flags & ~0x30)
+        throw std::invalid_argument("ASprite::PaintFrame 0x34a0f1: flags " + std::to_string(flags) +
+                                    " beyond the 0x10 / 0x20 flips are not ported.");
+    std::vector<RetailSpriteImageDraw> images;
+    for (const auto &draw : composeRetailSpriteFrame(sprite, static_cast<std::size_t>(frame), x, y,
+                                                     static_cast<std::uint8_t>(flags >> 4))) {
+        // PaintModule 0x349e15. readRetailSprite admits only kind-0 modules, so the kind-5 marker return
+        // (0x349ebe) never applies; +0x20 == 0 (paint mode) and the texture is present.
+        const auto &module = sprite.modules.at(draw.module);
+        std::int32_t px = draw.x, py = draw.y;
+        if (unknown33) { // ASprite +0x21 (0x349ec4): x += 0xa5, y -= 0x50
+            px += 0xa5;
+            py -= 0x50;
+        }
+        // ldrh x / y, sign-extended (0x349f02..0x349f08); ldrsh width / height (0x349e5e, 0x349e68).
+        const auto rect = retailSpriteModuleRect(module);
+        const std::int32_t mx = rect.x, my = rect.y, mw = rect.width, mh = rect.height;
+        RetailSpriteImageDraw image;
+        image.module = draw.module;
+        image.flipX = draw.flipX;
+        image.flipY = draw.flipY;
+        // Source rectangle sp+0x28: (mx, my, mx + mw, my + mh); flag 0x10 swaps left / right, 0x20 top / bottom.
+        image.source = {mx, my, mx + mw, my + mh};
+        if (draw.flipX)
+            std::swap(image.source[0], image.source[2]);
+        if (draw.flipY)
+            std::swap(image.source[1], image.source[3]);
+        // Destination sp+0x18: (x, y, x + |right - left|, y + |bottom - top|) (rsbs on a negative difference,
+        // 0x349f64..0x349f78 / 0x349ff8..0x349ffe).
+        image.dest = {px, py, px + std::abs(mw), py + std::abs(mh)};
+        // Clip sp+0x38: (x + clip left +0x24, y + clip top +0x28, x + (clip width +0x2c < 0 ? mw : it),
+        // y + (clip height +0x30 < 0 ? mh : it)); the ASprite constructor's clip is (0, 0, -1, -1). The signed
+        // module width / height, so a negative one leaves the clip short of the destination.
+        image.clip = {px, py, px + mw, py + mh};
+        images.push_back(image);
+    }
+    return images;
 }

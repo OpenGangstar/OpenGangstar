@@ -33,6 +33,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <process.h>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -485,7 +486,7 @@ void dependencyRows(Rig &rig) {
 }
 
 void synthetic() {
-    const auto directory = std::filesystem::temp_directory_path() / "og195-kinds-empty";
+    const auto directory = std::filesystem::temp_directory_path() / ("og195-kinds-empty-" + std::to_string(_getpid()));
     std::filesystem::create_directories(directory);
     {
         Rig rig(directory);

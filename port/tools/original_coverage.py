@@ -464,9 +464,17 @@ THIRD_PARTY_REPLACEMENT = {
 # at most "partial" for the named original families; each note cites the
 # STATUS.md/native evidence. Families are matched exactly.
 CURATED_PARTIAL = [
-    (("Script", "ScriptManager", "EventManager"), "retail_mission.cpp",
-     "RetailScriptExecution: context-gated activation, PlayScript/Lock/Unlock, Wait, Dialog, movement and "
-     "selected opcodes (STATUS.md 'script interpreter'); live dispatch of remaining opcodes open"),
+    # OG-317: Script, ScriptManager, EventManager, SaveGame and Persistence notes rewritten from
+    # SCRIPT_VM.md / SAVES.md and the cited native owners.
+    (("Script",), "retail_script_vm.cpp",
+     "RetailScriptVm decodes and dispatches every loadCommand opcode (SCRIPT_VM.md); executeCommand 0x339cb9 "
+     "is partial in production: the world session binds no RetailScriptHost and the city playback's "
+     "RetailMissionScriptHost throws for 59 host methods (SCRIPT_VM.md 'Production reach of executeCommand')"),
+    (("ScriptManager",), "retail_script_vm.cpp",
+     "script table, update script loop, resetGame/loadGame and blocking-command control (RetailScriptVm, "
+     "RetailScriptManager, SCRIPT_VM.md) and the K29 RetailWorldScriptManagerHost; the setState 0x33f1ed "
+     "state switch has no native owner (world_host_script_manager.cpp)"),
+    (("EventManager",), "retail_events.cpp", "RetailEventManager (SCRIPT_VM.md 'EventManager (OG-115)')"),
     (("MissionConditionBeQuick", "MissionConditionStayWithin", "MissionConditionStayBetween",
       "MissionConditionPhotographQuickly", "MissionConditionProtectCar", "MissionConditionProtectNPC"),
      "retail_mission.cpp", "RetailBeQuick/RetailStayWithin/RetailStayBetween/RetailPhotographQuickly/"
@@ -478,8 +486,12 @@ CURATED_PARTIAL = [
     (("Radio", "RadioStationController"), "retail_radio.cpp",
      "Radio catalogue, station queue/selector and tuning cue; radio HUD and saved station open"),
     (("Preferences",), "retail_save.cpp", "Preferences volume fields read/write (Preferences::SampleAndSave)"),
-    (("SaveGame", "Persistence"), "retail_save.cpp",
-     "Retail save block layout decode and restored state (RetailSavedState); full SaveGame write/restore open"),
+    (("SaveGame",), "retail_save.cpp",
+     "LoadAndApply 0x34425d and SampleAndSave 0x344821 (retailLoadAndApply / retailSampleAndSave, SAVES.md); "
+     "the world session applies through K28 RetailWorldScriptGame and writes through K41 RetailWorldSave, "
+     "the city playback leaves the write unbound (SAVES.md 'Production status (OG-149)')"),
+    (("Persistence",), "retail_save.cpp",
+     "block codec: the constructor, PeekBlock, ReadBlock, WriteBlock and SeekBlock (SAVES.md)"),
     (("AchievementManager",), "retail_achievements.cpp", "RetailAchievementState rules/stats/notifications"),
     (("MiniMap",), "retail_minimap.cpp", "Minimap assets/frame/raster steps"),
     (("ASprite", "ASpriteData"), "retail_sprite.cpp", "ASprite module/frame/animation decode and raster"),
@@ -952,7 +964,9 @@ def classify(funcs, port):
             if hit:
                 native_file, cnote, exists = hit
                 if exists:
-                    note = "uncited native adaptation in %s: %s" % (native_file, cnote)
+                    # Text only: a family with cited evidence is no longer an uncited adaptation.
+                    note = "%snative adaptation in %s: %s" % ("" if impl or part else "uncited ",
+                                                              native_file, cnote)
                     if status == "unported":
                         status = "partial"
                     if "compiled" in cnote and status != "ported":

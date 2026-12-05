@@ -304,6 +304,14 @@ std::filesystem::path scratchDirectory() {
     std::filesystem::remove_all(path);
     std::filesystem::create_directories(path / "data");
     std::filesystem::create_directories(path / "saves");
+    // Removed when the process exits: the directory is per process and reused by every call.
+    static const struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } cleanup{path};
     return path;
 }
 

@@ -790,6 +790,22 @@ void managerCallees() {
         retailMenuHideTexts(r.menu);
         translate();
         compare(std::string("MenuManager over MenuFX, ") + k.title, lines);
+        // OG-305: the MenuManager overloads resolve +0xbc through RetailMenuHost::menuFXStack; this host has
+        // none, so they throw naming the original before any RenderFX call.
+        r.world.log.clear();
+        for (const bool show : {true, false}) {
+            std::string error;
+            try {
+                show ? retailMenuShowTexts(r.manager) : retailMenuHideTexts(r.manager);
+            } catch (const RetailMenuError &e) {
+                error = e.what();
+            }
+            const char *symbol = show ? "MenuManager::showTexts 0x2e4161" : "MenuManager::hideTexts 0x2e4185";
+            require(error.find(symbol) != std::string::npos &&
+                        error.find("RetailMenuHost::menuFXStack") != std::string::npos,
+                    std::string("unbound MenuManager +0xbc throws naming ") + symbol + ": " + error);
+        }
+        require(r.world.log.empty(), "an unbound MenuManager +0xbc reaches no RenderFX call");
     }
 }
 } // namespace

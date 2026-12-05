@@ -46,10 +46,10 @@ extern const RetailAiTransition civPassive, npcScripted, civAgressive, gangMembe
 }
 
 // ---- Events the AI raises and receives (IEvent layout: id +4, then +8/+12).
-// EvNPC 16 {state +8, npc +12}; EvNPCDeath 17 / EvNPCDespawn 18 {target +8};
-// EvNPCVehicle 19 {type +8, vehicle +12}; EvVehicleDestroyed 20 /
-// EvVehicleDeactivated 21 {vehicle +8}; EvPlayer 22 {state +8};
-// EvWantedLevelChanged 23 and 24 (no payload read by the AI).
+// EvNPC 16 {state +8, npc +12}; EvNPCDeath 17 / EvNPCDespawn 18 {target +8}; EvNPCVehicle 19 {type +8,
+// vehicle +12}; EvVehicleDestroyed 20 / EvVehicleDeactivated 21 {vehicle +8}; EvPlayer 22 {state +8};
+// EvWantedLevelChanged 23 and 24 (no payload read by the AI). ~EvNPC D1 0x2f5159 / D0 0x2f626d (EvNPC
+// then IEvent vtable stores; D0 then operator delete) are the implicit ~RetailAiEvent.
 class RetailAiEvent : public RetailEvent {
   public:
     RetailAiEvent(std::int32_t id, std::int32_t value, RetailAiObject subject)

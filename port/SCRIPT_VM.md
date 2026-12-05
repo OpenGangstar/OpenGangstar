@@ -1,9 +1,12 @@
 # Original mission Script VM (OG-114)
 
 `retail_script_vm.h/.cpp` is a native port of the retail Script VM in
-`libsanangeles.so`. It ports `Script::executeCommand` 0x00339cb9 (all opcodes),
-`Script::execute` 0x0033cf55, `Script::nextCommand` 0x0033ce19,
-`Script::rewind` 0x003399f1 and the Script methods those functions reach:
+`libsanangeles.so`. The VM decodes and dispatches every opcode of
+`Script::executeCommand` 0x00339cb9, but in production a subset of opcodes reaches host
+methods with no backing (see "Production reach of executeCommand (OG-317)").
+It ports `Script::execute` 0x0033cf55, `Script::nextCommand` 0x0033ce19,
+`Script::rewind` 0x003399f1 and the Script methods those functions and
+`executeCommand` reach:
 `setState` 0x0033922d, `finalize` 0x00339c81, `lockScript` 0x0033993d,
 `unlockScript` 0x00339269, `executeSubScript` 0x0033cf15,
 `setScriptObjectAction` 0x0033999d, `unsetScriptObjectAction` 0x003398b5, and
@@ -510,6 +513,8 @@ them.
 described below. 91 opcodes are host-bound, meaning they can reach a world
 host method. Six use only VM state: 1 and 3 read only `playerContext` through
 `setState`, and 4, 9, 57 and 91 read nothing. The host has 182 methods.
+This is VM coverage against recording hosts. Which opcodes do their world work in the game
+depends on the bound host (section "Production reach of executeCommand (OG-317)").
 
 ## Host interface
 
@@ -852,14 +857,15 @@ Every original reader (from the matched sources and functions.tsv):
 | GS3DStuff::checkVehicleProximity (inline refreshNearCar) | 0x002dc715 | +312, +368 | not ported |
 | Vehicle::disable | 0x00310fa9 | +312, +368 | not ported (OG-108 Vehicle core has no player link) |
 | Vehicle::OnDespawn | 0x00310e75 | +312, +368 | not ported |
-| Vehicle::~Vehicle | 0x00311251 / 0x00311499 | +368 | not ported |
+| Vehicle::~Vehicle | 0x00311251 / 0x00311499 | +368 | `~RetailVehicle` (`RetailVehicleHost::playerMoveTarget`; updated in OG-317) |
 | Vehicle::_processAIFlags (inline isDrivenByPlayer) | see Vehicle.cpp:4725 | +312, +368 | not ported |
 
 The other writers are the PlayerTest ctor 0x00303701, initMoveTo 0x00300dc1,
 onTargetCancelled 0x00301569 and the Vehicle teardown functions above. The
 OG-140 `RetailPlayer` reads and stores +312/+368 through
 `RetailPlayerScriptState` (its `script` pointer); the other readers above are
-still not ported.
+still not ported. OG-317 updated only the ~Vehicle row; ORIGINAL_COVERAGE.md has the current
+state of the other readers.
 
 ### PlayerTest +372 car state (OG-140)
 
@@ -1299,3 +1305,134 @@ compared with the save's blocks. In the oracle, Shop::lock is an endpoint, so th
 Shops of the replay have flags4 bit 0 clear (their `disable` returns at once). A separate case shows
 that an enabled Shop's `disable` moves it to list 2 and the walk continues there, as in the
 original.
+
+## Production reach of executeCommand (OG-317)
+
+The VM side of `executeCommand` is complete: every `loadCommand` opcode is decoded and dispatched, and the
+differential trace ("Evidence") runs all 97 against recording hosts. Whether an opcode does its world work in
+the running game depends on the `RetailScriptHost` bound to the VM, and no production host answers every
+method. ORIGINAL_COVERAGE.md therefore counts the function as partial (the VM itself, not the opcode count,
+is what the earlier "all opcodes" wording described). This audit is from the sources at the OG-317 base;
+`port/build/reviews/OG-317/work/` holds the extraction scripts.
+
+There are three paths:
+
+1. **World session (GS3DStuff::update step, `RetailWorldSession::updateScripts`).** The session's ScriptManager
+   update runs `RetailScriptVm::executeRunningScripts` with no host bound. `RetailScriptExecution::withHost`
+   (retail_mission.cpp) is the only `RetailScriptVm::bind` caller, and `RetailScriptVm::host` throws
+   `RetailScriptError("Script VM has no bound RetailScriptHost.")`. `RetailScriptVm::execute` reads the host
+   before its first command, so a running script throws before any opcode runs; tests/world_session.cpp
+   (row 12, `session.updateScripts(33)`) expects that stop. No opcode does its work on this path.
+2. **City playback (vulkan.cpp / city_view through `RetailScriptExecution`).** The host is the hook-based
+   `RetailMissionScriptHost` (retail_mission.cpp). Of its 182 methods, `host_inventory.json` records 59 that
+   always throw `unbound host: ...`, 46 that throw on some branches (mixed), 41 that work only when vulkan.cpp
+   binds the `RetailMissionHooks` / `RetailTravelHooks` function for that call (hook), and 36 that are real
+   (35) or recorded (1).
+   The table below classifies each opcode by the worst host method it can reach.
+3. **K33 facade (`RetailWorldScriptHost`, world_host_script_facade.h).** It routes all 182 methods to native
+   owners, but nothing outside the tests composes it (retiring `RetailMissionScriptHost` is OG-289). Its
+   direct strict stops on the executeCommand path are: `enable` / `disable` of a Vehicle (opcodes 21, 22,
+   23, 37, 64/105, 65 and a released checkpoint in 2 when the object is a Vehicle); `setManagerState` with a
+   changed state (the K29 ScriptManager host has no owner for the state switch: 15, 16, 17, 18);
+   `goToVehicle` for a Character that is not an NPC (38); `getOutOfVehicle` for the Player (39);
+   `hudShowSpyGauge` / `hudSetSpyGauge` (86); and `playerAttack` when the current weapon needs the
+   unported snipe, photo or target-acquisition steps (29). The audit followed each part method into its
+   named native owner; deeper host bindings are tracked in HOST_INVENTORY.md.
+
+City playback classes: `real` reaches only real methods; `vm` reaches no host method; `hook` needs a bound
+hook; `mixed` reaches a method that throws on some branches; `strict` can reach a method that always throws
+(on the branch that calls it). Opcode 1 lists only its own host call; in reach mode it executes the child's
+commands, which have their own classes. Counts of retail commands (opcode table) per class: real 573, vm
+2,919, hook 3,518, mixed 2,774, strict 2,666 (12,450 in all).
+
+| Op | Class | Always-throwing methods | Branch-throwing methods | Hook-backed methods |
+|---|---|---|---|---|
+| 0 | real | - | - | - |
+| 1 | real | - | - | - |
+| 2 | hook | - | - | `disable`, `displayOnMinimap` |
+| 3 | real | - | - | - |
+| 5 | mixed | - | `playerFlags` | - |
+| 6 | hook | - | - | `setAnimation` |
+| 7 | mixed | - | `setNextAnimation` | `setAnimation` |
+| 8 | strict | `setAnimationSpeedMultiplier` | - | - |
+| 12 | hook | - | - | `cameraEnterMode` |
+| 13 | mixed | - | `isEnabled`, `vehicle` | `cameraEnterMode` |
+| 15 | hook | - | - | `cinematicState`, `menuPopTo`, `setManagerState` |
+| 16 | strict | `vehicleStartDriving` | `playerFlags`, `setPlayerFlags`, `vehicle` | `cinematicState`, `setManagerState` |
+| 17 | hook | - | - | `cinematicState`, `menuPopTo`, `setManagerState` |
+| 18 | strict | `vehicleStartDriving` | `playerFlags`, `setPlayerFlags`, `vehicle` | `cinematicState`, `setManagerState` |
+| 21 | strict | `shopTrigger`, `vehicleAiState` | `aiAddNpc`, `aiAddVehicle`, `initPhysics`, `isEnabled`, `materialId`, `npcCategory`, `objectFlags`, `position`, `rotation`, `setNpcSearchOrigin`, `setPosition`, `setRotation`, `triangleId` | `disable`, `enable` |
+| 22 | hook | - | - | `disable` |
+| 23 | mixed | - | `objectFlags` | `disable`, `setObjectFlags` |
+| 24 | strict | `initInVehicle`, `raiseNpcDespawn`, `startTurn` | `front`, `position`, `setTurnDirection`, `vehicle` | `moveObject` |
+| 25/26 | mixed | - | `front`, `position`, `setTurnDirection` | `moveObject` |
+| 29 | mixed | - | `npcAttackTarget`, `playerAttack`, `setFactionAsEnemy`, `setNextAnimationIndex`, `setTarget` | `npcFaction` |
+| 32 | strict | `setFollowTarget` | - | - |
+| 33 | strict | `setFollowTarget` | - | - |
+| 34/35 | mixed | - | `aiAddNpc`, `aiRemoveNpc`, `setNextAnimationIndex`, `setNpcFlags` | `npcSetPath` |
+| 36 | strict | `npcLoopPath`, `vehicleLoopPath` | - | - |
+| 37 | strict | `aiRemoveVehicle`, `initInVehicle`, `lrand48`, `setNpcChaseVehicle`, `setVehicleAiTarget`, `setVehicleFlags`, `setVehicleTargetSpeed`, `vehicleCruiseSpeed`, `vehicleFlags` | `aiAddNpc`, `aiAddVehicle`, `isEnabled`, `npcCategory`, `playerFlags`, `vehicle` | `enable` |
+| 38 | strict | `goToVehicle` | `playerInitDriving` | - |
+| 39 | strict | `getOutOfVehicle` | `playerFinishedStopDriving`, `playerStopDriving` | - |
+| 41 | hook | - | - | `cinematicState`, `controlLock`, `controlUnlock` |
+| 42 | hook | - | - | `cinematicState`, `controlLock`, `controlUnlock` |
+| 43 | hook | - | - | `setIntroAnimation` |
+| 44/45 | hook | - | - | `setNpcFaction` |
+| 46 | mixed | - | `npcAttackTarget`, `setNextAnimationIndex` | `gameObjects`, `npcFaction` |
+| 47 | hook | - | - | `menuPopAll`, `menuPush`, `menuStateDepth`, `tutorialsEnabled` |
+| 48 | hook | - | - | `menuDepth`, `menuPopTo` |
+| 49 | strict | `npcPath`, `npcWaypoint`, `pathSize`, `vehiclePath`, `vehicleSetPath`, `vehicleWaypoint` | - | - |
+| 52 | strict | `vehicleDriveTo`, `vehicleSetSpeed` | `position` | `moveObject` |
+| 53 | strict | `setVehicleTargetSpeed` | - | - |
+| 55 | strict | `aiRemoveVehicle`, `vehicleSetPath`, `vehicleSetSpeed` | `aiAddVehicle` | - |
+| 56 | strict | `dialogBottomLimit`, `screenDimensions`, `screenPressed`, `showDialogArrow`, `textId` | `hideDialogArrow`, `setDialogCharacterAnimation` | `setTextId` |
+| 57 | vm | - | - | - |
+| 60 | mixed | - | `soundPlayEx` | - |
+| 61/63 | mixed | - | `soundStop` | - |
+| 62 | mixed | - | `soundPlayPriority`, `soundStop` | - |
+| 64/105 | strict | `shopTrigger`, `vehicleAiState` | `aiAddNpc`, `aiAddVehicle`, `isEnabled`, `metatype`, `npcCategory`, `playerFlags`, `playerStopDriving`, `position`, `setPlayerCarState`, `setPlayerFlags`, `stop`, `vehicle` | `cinematicState`, `disable`, `displayOnMinimap`, `enable`, `missionObjective`, `missionState`, `moveObject`, `playerCarState`, `shopTriggered`, `shopUnlock`, `showHighlight`, `wantedLevel` |
+| 65 | hook | - | - | `disable`, `displayOnMinimap`, `menuPopTo`, `missionStart`, `missionState` |
+| 66 | hook | - | - | `missionObjective` |
+| 67 | hook | - | - | `missionOver` |
+| 68 | mixed | - | `missionClearConditions` | - |
+| 69 | mixed | - | `missionRegisterCondition` | - |
+| 70 | mixed | - | `missionRegisterCondition` | - |
+| 71 | mixed | - | `missionRegisterCondition` | - |
+| 72 | mixed | - | `missionRegisterCondition`, `vehicle` | - |
+| 73 | mixed | - | `missionRegisterCondition` | - |
+| 74 | mixed | - | `missionRegisterCondition` | - |
+| 76 | hook | - | - | `shopLock` |
+| 77 | hook | - | - | `shopUnlock` |
+| 79 | strict | `hudSwitchWeapon`, `unlockWeapon` | - | - |
+| 80 | hook | - | - | `hudLimitToWeapon` |
+| 81 | hook | - | - | `hudLimitToWeapon`, `weaponLimitedTo` |
+| 82 | strict | `npcEquipWeapon`, `npcSetWeapon` | - | - |
+| 83 | strict | `placeItem` | `position` | - |
+| 84 | strict | `removeAllPlacedItems` | - | - |
+| 85 | real | - | - | - |
+| 86 | strict | `setVehicleEventFlags`, `vehicleEventFlags`, `vehicleHealth`, `vehicleSkid`, `vehicleWheelContacts` | `vehicle` | `displayOnMinimap`, `missionObjective`, `showHighlight`, `wantedLevel` |
+| 87 | mixed | - | `isDead`, `vehicleExplosionFinished` | `displayOnMinimap`, `showHighlight` |
+| 88 | strict | `isPhotographed` | - | `displayOnMinimap`, `showHighlight` |
+| 89 | mixed | - | `missionFail`, `vehicle` | `displayOnMinimap`, `moveObject`, `showHighlight`, `vehicleExploding` |
+| 90 | hook | - | - | `wantedLevel` |
+| 91 | vm | - | - | - |
+| 96 | real | - | - | - |
+| 97 | hook | - | - | `wantedLevel` |
+| 98 | hook | - | - | `wantedLevel` |
+| 99 | mixed | - | `stop` | - |
+| 100 | mixed | - | `missionRegisterCondition` | - |
+| 101 | mixed | - | `isDead`, `isEnabled`, `playerFlags`, `position`, `sceneNodeVisible`, `vehicle` | `displayOnMinimap`, `showHighlight` |
+| 102 | strict | `hudShow`, `raceGo`, `raceReady`, `raceSetPlayerPath`, `setTextString` | `soundPlayEx` | `missionObjective`, `setTextId` |
+| 103 | strict | `raceAddOpponent` | - | - |
+| 104 | strict | `raceEvaluate`, `racePlayerWinner`, `raceReset` | `missionFail` | `setTextId` |
+| 106 | hook | - | - | `vehicleExplode` |
+| 107 | strict | `setHealth` | - | - |
+| 108 | mixed | - | `isDead` | `displayOnMinimap`, `lockTarget`, `showHighlight` |
+| 109/110 | strict | `playerAmbientSound`, `playerSwitchContext` | `soundPlayEx`, `soundStop` | - |
+| 111 | hook | - | - | `hudBlink`, `tutorialsEnabled` |
+| 112 | hook | - | - | `pushBlockingTutorial`, `tutorialsEnabled` |
+| 113 | hook | - | - | `recordEndChapter` |
+| 114 | strict | `playerAddPhotoTarget` | - | `displayOnMinimap`, `showHighlight` |
+| 115 | strict | `setVehicleFlags`, `vehicleFlags` | - | - |
+| 116 | strict | `isPhotographed` | - | - |
+| 117 | mixed | - | `missionRegisterCondition` | - |

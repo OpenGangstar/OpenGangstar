@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 // OG-285a: see menu_runtime_fx.h. Every body below was read from the ARM ELF at the address its
@@ -1099,6 +1101,30 @@ void retailMenuTopSetVisible(RetailMenuFX& menu, bool visible)
 
 void retailMenuShowTexts(RetailMenuFX& menu) { menu.setVisible("Texts", true); }  // 0x2e4161
 void retailMenuHideTexts(RetailMenuFX& menu) { menu.setVisible("Texts", false); } // 0x2e4185
+
+namespace {
+// MenuManager +0xbc (ldr r0, [this, #0xbc]) of showTexts / hideTexts: an unbound
+// RetailMenuHost::menuFXStack rethrows its error, same type, naming the original callee.
+RetailMenuFX& textsMenuFX(const RetailMenuManager& manager, const char* symbol)
+{
+    try {
+        return manager.renderFx().menuFXStack();
+    } catch (const RetailMenuError& error) {
+        throw RetailMenuError(std::string(symbol) + " (MenuManager +0xbc): " + error.what());
+    } catch (const std::logic_error& error) {
+        throw std::logic_error(std::string(symbol) + " (MenuManager +0xbc): " + error.what());
+    }
+}
+} // namespace
+
+void retailMenuShowTexts(const RetailMenuManager& manager)
+{
+    retailMenuShowTexts(textsMenuFX(manager, "MenuManager::showTexts 0x2e4161"));
+}
+void retailMenuHideTexts(const RetailMenuManager& manager)
+{
+    retailMenuHideTexts(textsMenuFX(manager, "MenuManager::hideTexts 0x2e4185"));
+}
 
 namespace {
 // Menus::Confirm::GetWidget 0x2e7439 / Menus::ConfirmPayment::GetWidget 0x2e7415: MenuManager +0x1a4[index]

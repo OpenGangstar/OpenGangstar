@@ -1466,6 +1466,16 @@ if(BUILD_TESTING)
         add_test(NAME retail_loading_screen_assets COMMAND retail_loading_screen_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-311: ASprite::PaintFrame / PaintFModule / PaintModule (retail_sprite.h) over a hand-built sprite,
+# compared with original execution (tests/retail_sprite_paint_original.inc, port/build/reviews/OG-311/og311_oracle.py).
+if(BUILD_TESTING)
+    add_executable(retail_sprite_paint_test tests/retail_sprite_paint.cpp)
+    target_link_libraries(retail_sprite_paint_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_sprite_paint_test PRIVATE /fp:strict /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_sprite_paint COMMAND retail_sprite_paint_test)
+endif()
 # OG-256: the GSFailure and GSBustedMenu application states (retail_gs_failure.h, retail_gs_busted_menu.h);
 # retail_gs_failure compares both with original execution (tests/retail_gs_failure_original.inc).
 target_sources(opengangstar_session PRIVATE retail_gs_failure.cpp retail_gs_busted_menu.cpp)
@@ -1644,6 +1654,14 @@ if(BUILD_TESTING)
         target_compile_options(retail_mission_bomb_test PRIVATE /fp:strict /bigobj)
     endif()
     add_test(NAME retail_mission_bomb COMMAND retail_mission_bomb_test)
+    # OG-307: RetailMissionHooks::explodeVehicle over a stage-only Vehicle (the production mission car):
+    # retailExplodeStageOnlyVehicle with RetailVehicleExplosionStage, opcodes 106 and 74.
+    add_executable(retail_mission_stage_explode_test tests/retail_mission_stage_explode.cpp)
+    target_link_libraries(retail_mission_stage_explode_test PRIVATE opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_mission_stage_explode_test PRIVATE /fp:strict /bigobj)
+    endif()
+    add_test(NAME retail_mission_stage_explode COMMAND retail_mission_stage_explode_test)
 endif()
 
 # OG-304: MissionConditionPhotographQuickly (retail_mission.h RetailPhotographQuickly; evaluate 0x3373d1, the
@@ -1656,6 +1674,19 @@ if(BUILD_TESTING)
         target_compile_options(retail_mission_photograph_test PRIVATE /fp:strict /bigobj)
     endif()
     add_test(NAME retail_mission_photograph COMMAND retail_mission_photograph_test)
+endif()
+
+# OG-310: MissionConditionStayWithin (retail_mission.h RetailStayWithin; ctor 0x3381a9, evaluate 0x33820d) and
+# the shared mission timer text (formatRetailMissionTimer: char[8] overflow -> __stack_chk_fail, explicit throw).
+# The test replays og310_oracle.py's traces (tests/retail_mission_stay_within_original.inc,
+# port/build/reviews/OG-310/work/og310_oracle.py).
+if(BUILD_TESTING)
+    add_executable(retail_mission_stay_within_test tests/retail_mission_stay_within.cpp)
+    target_link_libraries(retail_mission_stay_within_test PRIVATE opengangstar_assets)
+    if(MSVC)
+        target_compile_options(retail_mission_stay_within_test PRIVATE /fp:strict /bigobj)
+    endif()
+    add_test(NAME retail_mission_stay_within COMMAND retail_mission_stay_within_test)
 endif()
 
 # OG-219 (cluster K32, HOST_INVENTORY.md): the production RetailWantedHost (RetailWorldWantedHost over
@@ -2328,6 +2359,26 @@ if(BUILD_TESTING)
     endif()
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_side_mission_ui_assets COMMAND world_host_side_mission_ui_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+# OG-281 (K39 / K40 in the session): RetailWorldSideMissions (world_host_side_mission_session.h), the world
+# session's SideMissionManager state and production RetailSideMissionHost over the session's owners, with the
+# manager bound to the session's MATERIAL_TYPE_* table. Retail never calls SideMissionManager::init / update /
+# start / draw / clean (tests/world_host_side_mission_session_original.inc, port/build/reviews/OG-281/og281_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_side_mission_session.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_side_mission_session.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_side_mission_session_test tests/world_host_side_mission_session.cpp)
+    target_link_libraries(world_host_side_mission_session_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_side_mission_session_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_side_mission_session COMMAND world_host_side_mission_session_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_side_mission_session_assets COMMAND world_host_side_mission_session_test
+                 --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
 # OG-272: GS3DStuff::update's list-0 / proximity callees (checkForDespawn 0x2dd0c1, checkVehicleProximity

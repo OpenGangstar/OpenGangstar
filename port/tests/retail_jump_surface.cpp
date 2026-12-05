@@ -10,6 +10,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <process.h>
 #include <stdexcept>
 #include <string>
 
@@ -460,10 +461,10 @@ void rawSceneChildIdentity(bool emit) {
             std::filesystem::remove(directory, ignored);
         }
     } temporary{std::filesystem::temp_directory_path() /
-                ("OpenGangstar-jump-child-" +
+                ("OpenGangstar-jump-child-" + std::to_string(_getpid()) + "-" +
                  std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
-    require(std::filesystem::create_directory(temporary.directory),
-            "Create raw generated-child fixture folder");
+    temporary.owned = std::filesystem::create_directory(temporary.directory);
+    require(temporary.owned, "Create raw generated-child fixture folder");
     library.write(temporary.directory / "zero-model.bdae");
     outer.write(temporary.directory / "zero-root.bdae");
     ResourceFileSystem files(temporary.directory);

@@ -25,6 +25,7 @@
 #include "win32_touch.h"
 #include "IFileStream.h"
 #include "retail_save.h"
+#include "retail_loading_screen.h"
 #include "retail_sprite.h"
 #include "world_host_achievements.h"
 #include "world_host_ai.h"
@@ -113,24 +114,6 @@ struct StrictVehicleSceneFiltering final : RetailVehicleSceneTextureFiltering {
 };
 // OG-280: the K08 RetailVehicleHost facade and the K17 RetailNpcHost / RetailCharacterHost are the
 // session's own (VehicleHost, RetailWorldNpcHost).
-
-// OG-249: GSLoading's application screen (RetailLoadingScreen, OG-151's vulkan.cpp paints): m_background
-// over the retail ./splash.bsprite. GSLoading::draw (StateMachine::draw) is not run by this test.
-struct RigLoadingScreen final : RetailLoadingScreen {
-    FileSystemBase &files;
-    std::unique_ptr<RetailLoadingBackground> value;
-    explicit RigLoadingScreen(FileSystemBase &f) : files(f) {}
-    RetailLoadingBackground *background() override { return value.get(); }
-    RetailLoadingBackground &createBackground() override {
-        value = retailLoadLoadingBackground(files);
-        return *value;
-    }
-    void beginDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
-    void paintFrame(const RetailLoadingBackground &, std::int32_t, std::int32_t, std::int32_t, std::int32_t) override {
-        throw std::logic_error("GSLoading::draw is not run by this test");
-    }
-    void endDraw() override { throw std::logic_error("GSLoading::draw is not run by this test"); }
-};
 
 // OG-210: the K14 hosts (Weapon.cpp / WeaponManager.cpp's callees) are the session's production
 // RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost; their K12 SoundManager
@@ -242,15 +225,24 @@ std::filesystem::path freshSaves() {
     auto path = std::filesystem::temp_directory_path() / ("og239_world_host_player_" + std::to_string(_getpid()));
     std::filesystem::remove_all(path);
     std::filesystem::create_directories(path);
+    // Removed when the process exits: the directory is per process and reused by every call.
+    static const struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } cleanup{path};
     return path;
 }
 
 struct Application {
     ResourceFileSystem files;
     Hosts hosts;
-    // OG-249: the application StateMachine (Application +0x40) and GSLoading's screen.
+    // OG-249: the application StateMachine (Application +0x40). OG-311: GSLoading's screen is the
+    // application's production RetailApplicationLoadingScreen (m_background over ./splash.bsprite / ./splash.bmp).
     StateMachine stateMachine;
-    RigLoadingScreen loadingScreen{files};
+    RetailApplicationLoadingScreen loadingScreen{files};
     RetailAudio audio;
     RetailCameraManager camera;
     RetailMainMenuState mainMenu;

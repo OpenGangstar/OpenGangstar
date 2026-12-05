@@ -7,6 +7,7 @@
 #include "retail_vehicle.h"
 #include "retail_weapon_manager.h"
 #include "world_host_npc.h"
+#include "world_host_side_mission_session.h"
 
 #include <cstdlib>
 #include <stdexcept>
@@ -1514,6 +1515,12 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     wantedSessionPart = std::make_unique<RetailWorldWantedSessionBinding>([this]() -> RetailWorldSession & { return *this; });
     wantedHostObject = std::make_unique<RetailWorldWantedHost>(
         RetailWorldWantedOwners{*wantedSessionPart, *worldHud, *worldAchievements, o.wantedTutorial, {}});
+    // OG-281 (K39 / K40): SideMissionManager's statics and their host over the parts above, the K21 owner and its
+    // K17 / K20 dependencies, the application MenuManager / TouchScreen, appStates and the bound ScriptManager;
+    // the manager reads this session's MATERIAL_TYPE_* table.
+    sideMissionsPart = std::make_unique<RetailWorldSideMissions>(RetailWorldSideMissionsOwners{
+        *this, o.ai, npcVehiclesPart, *npcHostPart, o.menu, o.touchScreen,
+        [this](const char *callee) -> RetailWorldScriptManagerInstance & { return scriptManager(callee); }});
 }
 
 RetailWorldSession::~RetailWorldSession() {
@@ -1523,10 +1530,11 @@ RetailWorldSession::~RetailWorldSession() {
     // GSBustedMenu / GSFailure of this session sits above GS3DStuff and is popped first, while every owner its
     // dtor reaches (HUD, ScriptManager binding, CControlManager, Player, MenuManager) is alive. GSBustedMenu::dtor
     // reaches MenuManager::showTexts, which has no owner (its ctor already stopped at hideTexts): that teardown
-    // aborts loudly.
+    // aborts loudly. OG-281: a GSSideMissionMenu the side-mission host pushed is popped with them (its dtor 0x2e33f1
+    // reaches MenuManager::showTexts, CHudManager::show and ScriptManager::resume).
     try {
-        while (missionFlowStatesPart->bustedMenuState() || missionFlowStatesPart->failureState() || gsLoading ||
-               gs3dStuff)
+        while (missionFlowStatesPart->bustedMenuState() || missionFlowStatesPart->failureState() ||
+               sideMissionsPart->menuLive() || gsLoading || gs3dStuff)
             o.stateMachine.popState();
     } catch (const std::exception &e) {
         retailTeardownAbort("Application::Quit StateMachine::popState 0x2d63f9", e.what());

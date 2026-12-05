@@ -203,6 +203,8 @@
 #include <string>
 #include <vector>
 
+class RetailWorldSideMissions;
+
 // ---------------------------------------------------------------- device clock
 // Application::GetDevice()->getTimer()->getRealTime(): unsigned milliseconds of one clock epoch.
 // The original is os::Timer::getRealTime 0x1e0910: gettimeofday wall-clock milliseconds as a u32
@@ -468,8 +470,7 @@ class RetailWorldSession {
     RetailVideoDriverOptions &driverOptions() { return o.driverOptions; }
     std::int32_t targetFrameRate() const { return o.targetFrameRate; } // Application +0x58
     // PhysicAttributes::MATERIAL_TYPE_* (step 6). Character, NPC, Player and canonical vehicles are
-    // bound to it by the session; the application's RetailSideMissionManager binds it too
-    // (bindMaterialTypes; OG-151).
+    // bound to it by the session, and so are the session's side missions (sideMissions(), OG-281).
     const RetailPhysicMaterialTypes &materialTypes() const { return materialTypeTable; }
     std::uint32_t lastTime() const { return worldLoader->lastTime(); }
     const CityAssets *city() const { return cityAssets.get(); }
@@ -592,6 +593,10 @@ class RetailWorldSession {
     RetailWorldRocketHost &rocketHost() { return *rocketHostPart; }
     // K30 (OG-217): Mission.cpp's callees, the K02 boundary's missionHost().
     RetailWorldMissionHost &missionHost() { return *missionHostObject; }
+    // OG-281 (K39 / K40): SideMissionManager's statics and their production RetailSideMissionHost over this
+    // session's parts. Retail never calls SideMissionManager::init / update / start / draw / clean, so the
+    // session adds no caller (world_host_side_mission_session.h).
+    RetailWorldSideMissions &sideMissions() { return *sideMissionsPart; }
     // K27 (OG-195): the Item / Checkpoint / Shop / Path callees, the host of every canonical kind object.
     RetailWorldKindsHost &kindsHost() { return *kindsHostPart; }
     // K12 (OG-199): the SoundManager part over owners.audio (the facade owners' K12 rows forward to it;
@@ -833,6 +838,9 @@ class RetailWorldSession {
     // state reads) borrows it through `wantedWorld`, which resolves it per call.
     std::unique_ptr<RetailWorldWantedSessionBinding> wantedSessionPart;
     std::unique_ptr<RetailWorldWantedHost> wantedHostObject;
+    // OG-281: the side missions, built last in the constructor over the K09 / K11 / K12 / K30 parts above (and,
+    // per call, the loader, the K13 state, the session host and the bound ScriptManager); released before them.
+    std::unique_ptr<RetailWorldSideMissions> sideMissionsPart;
     RetailLoadingState loadingState;
     std::string loadingTextBuffer;
     // OG-249: GSLoading / GS3DStuff callees over the owners above, and the states this session put on the

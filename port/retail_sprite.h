@@ -78,8 +78,47 @@ std::vector<RetailSpriteRasterStep> rasterRetailSpriteAnimation(FileSystemBase& 
     bool keepBitmapAlpha = false);
 void paintRetailSpriteDraws(const RetailSprite& sprite, const Image& atlas,
                            const std::vector<RetailSpriteDraw>& draws, Image& target);
+// ASprite::PaintFrame 0x34a0f1 / PaintFModule 0x34a015 module placement: the frame's parts at (x, y), nested
+// frames (part flag 8) expanded, flags 1 / 2 the frame flips (PaintFrame flags 0x10 / 0x20). The frame's part
+// count is the sign-extended halfword (ldrh, lsls / asrs #16, 0x34a112..0x34a132): 0x8000 and above paint
+// nothing. Its first part is ldrsh (0x34a02e): a negative one throws (the original reads before the part
+// table). A flipped part subtracts the module's ldrsh width / height (0x34a076, 0x34a08e).
 std::vector<RetailSpriteDraw> composeRetailSpriteFrame(const RetailSprite& sprite, size_t frame,
                                                       int32_t x = 0, int32_t y = 0, uint8_t flags = 0);
 std::vector<RetailSpriteDraw> composeRetailSpriteAnimationFrame(const RetailSprite& sprite, size_t animation,
                                                                size_t frame, int32_t x = 0, int32_t y = 0,
                                                                uint8_t flags = 0);
+
+// ASprite::GetModule's rectangle as PaintModule 0x349e15 reads it: x (+2) and y (+4) are ldrh, then
+// sign-extended (lsls / asrs #16, 0x349f02..0x349f08) for the source rectangle; width (+6) and height (+8)
+// are ldrsh (0x349e5e, 0x349e68). RetailSpriteModule keeps the file's unsigned halfwords.
+struct RetailSpriteModuleRect {
+    int32_t x, y, width, height;
+};
+inline RetailSpriteModuleRect retailSpriteModuleRect(const RetailSpriteModule& module)
+{
+    return {int16_t(module.x), int16_t(module.y), int16_t(module.width), int16_t(module.height)};
+}
+
+// One ASprite::PaintModule 0x349e15 draw2DImage call (driver vt+0xc4), issued between
+// setTransform(1, s_global_transform) and setTransform(0, IdentityMatrix). Rectangles are
+// irr::core::rect<s32> (left, top, right, bottom).
+struct RetailSpriteImageDraw {
+    std::uint16_t module = 0;                // the sprite module (rasterize's atlas region)
+    bool flipX = false, flipY = false;       // PaintModule flags 0x10 / 0x20: the source rectangle is swapped
+    std::array<std::int32_t, 4> dest{};      // (x, y, x + |width|, y + |height|)
+    std::array<std::int32_t, 4> source{};    // module (x, y, x + width, y + height) signed, swapped by the flips
+    std::array<std::int32_t, 4> clip{};      // constructor clip: (x, y, x + width, y + height), signed extents
+};
+bool operator==(const RetailSpriteImageDraw &, const RetailSpriteImageDraw &);
+inline bool operator!=(const RetailSpriteImageDraw &a, const RetailSpriteImageDraw &b) { return !(a == b); }
+
+// ASprite::PaintFrame(frame, x, y, flags) 0x34a0f1 over PaintFModule 0x34a015 and PaintModule 0x349e15
+// for an ASprite in its paint mode (+0x20 == 0) with a texture (+0xc != NULL) and the ASprite constructor's
+// clip rectangle (+0x24..+0x30 = 0, 0, -1, -1: a negative width / height is the module's). unknown33 is
+// ASprite +0x21: PaintModule adds (165, -80) to every module position while it is set (0x349ec4..0x349ed8).
+// flags: PaintFrame's 0x10 / 0x20 flips; any other bit throws (not ported). An out-of-range frame throws
+// (the original reads past the frame table). Module rectangles are retailSpriteModuleRect's (signed).
+std::vector<RetailSpriteImageDraw> retailSpritePaintFrameImages(const RetailSprite &, std::int32_t frame,
+                                                                std::int32_t x, std::int32_t y, std::int32_t flags,
+                                                                bool unknown33);

@@ -240,60 +240,37 @@ void RetailWheel::processTouch(int32_t id)
     flags |= 2u;
 }
 
-// ================================================================ VirtualButton / ToggleButton
-RetailVirtualButton::RetailVirtualButton(const RetailSprite& sprite, int32_t frameIndex, int32_t type, bool hand,
-                                         TouchScreenBase& screen, RetailEventManager& events)
-    : RetailHudElement(frameIndex, hand), buttonType(type), screen(screen), events(events)
+// ================================================================ VirtualButton / ToggleButton input (OG-309)
+// The button bodies are retail_hud.cpp RetailHudVirtualButton / RetailHudToggleButton; this is their input.
+int32_t RetailControlHudInput::touchInitiatedIn(const std::array<float, 4>& region) { return initiatedIn(screen, region); }
+int32_t RetailControlHudInput::touchIn(const std::array<float, 4>& region) { return touchedIn(screen, region); }
+int32_t RetailControlHudInput::swipeDirection(int32_t id) { return int32_t(screen.getSwipeDirection(id)); }
+void RetailControlHudInput::clearTouchPoint(int32_t id) { screen.clearTouchPoint(id); }
+
+void RetailControlHudInput::raiseVirtualButton(int32_t action, int32_t buttonType)
 {
-    const auto& part = firstPart(sprite, frameIndex);
-    const float x = float(part.x), y = float(part.y);
-    const float width = float(moduleWidth(sprite, part));
-    touchRegion = {x, y, x + width, y + float(moduleHeight(sprite, part))};
+    events.raise(RetailVirtualButtonEvent(action, buttonType));
 }
 
-void RetailVirtualButton::update(double)
+uint32_t RetailControlHudInput::soundFlags()
 {
-    if (!(flags & 1u)) return;
-    const int32_t id = initiatedIn(screen, touchRegion);
-    if (id != -1)
-        processTouch(id);
-    else if (isUsed())
-        processTouchRelease();
-    wasInRegionLastFrame = touchedIn(screen, touchRegion) != -1;
+    throw RetailControlError("SoundManager +0x38 (SoundManager::getInstance 0x2d40cd): no SoundManager is bound to "
+                             "this RetailControlHudInput.");
 }
-
-void RetailVirtualButton::processTouchRelease()
+int32_t RetailControlHudInput::radioStation()
 {
-    if ((flags & 1u) && (flags & 2u)) {
-        events.raise(RetailVirtualButtonEvent(
-            wasInRegionLastFrame ? RetailVirtualButtonEvent::released : RetailVirtualButtonEvent::canceled, buttonType));
-        flags &= ~2u;
-    }
+    throw RetailControlError("SoundManager +0x34 (SoundManager::getInstance 0x2d40cd): no SoundManager is bound to "
+                             "this RetailControlHudInput.");
 }
-
-void RetailVirtualButton::processTouch(int32_t)
+void RetailControlHudInput::lastRadioStation()
 {
-    if (!(flags & 1u)) return;
-    if (flags & 2u) {
-        events.raise(RetailVirtualButtonEvent(RetailVirtualButtonEvent::held, buttonType));
-    } else {
-        events.raise(RetailVirtualButtonEvent(RetailVirtualButtonEvent::pressed, buttonType));
-        flags |= 2u;
-    }
+    throw RetailControlError("SoundManager::lastRadioStation 0x353a35: no SoundManager is bound to this "
+                             "RetailControlHudInput.");
 }
-
-RetailToggleButton::RetailToggleButton(const RetailSprite& sprite, int32_t frameIndex, int32_t inactive, TouchScreenBase& screen,
-                                       RetailEventManager& events)
-    : RetailVirtualButton(sprite, frameIndex, RetailButtonType::radioToggle, false, screen, events), inactiveFrame(inactive)
+void RetailControlHudInput::nextRadioStation()
 {
-}
-
-void RetailToggleButton::processTouchRelease()
-{
-    if (flags & 1u) {
-        toggled = !toggled;
-        RetailVirtualButton::processTouchRelease();
-    }
+    throw RetailControlError("SoundManager::nextRadioStation 0x353a55: no SoundManager is bound to this "
+                             "RetailControlHudInput.");
 }
 
 // ================================================================ SlideControl
@@ -1159,7 +1136,7 @@ std::array<float, 2> regionCenter(const std::array<float, 4>& region)
 }
 }
 
-RetailControlTarget retailControlTarget(const RetailVirtualButton& button)
+RetailControlTarget retailControlTarget(const RetailHudVirtualButton& button)
 {
     RetailControlTarget target;
     target.kind = RetailControlTarget::button;

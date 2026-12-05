@@ -15,12 +15,14 @@
 //   missionState           ScriptManager::getMission 0x33d08d (+0x3c) ->Mission::getState 0x335c99 (+0x1c):
 //                          the session's RetailMission (NULL before ScriptManager::loadMissions throws)
 //   pauseScripts           ScriptManager::pause 0x33d105: RetailScriptManager::pause (+0x4c = 1; a running
-//                          +0x68 achievement timer is cleared and MenuManager widget 10 vt+8 Hide(true))
+//                          +0x68 achievement timer is cleared and MenuManager widget 10 vt+8 Hide(true)); in the
+//                          session the application ScriptManager it binds (RetailWorldScriptManagerInstance, OG-281)
 //   resumeScripts          ScriptManager::resume 0x33cffd: RetailScriptManager::resume (+0x4c = 0)
 //   message172 / message176  CHudManager +172 / +176 Message::setMessage(int, int, eText) 0x329189:
 //                          RetailHudMessage::setMessage on the K11 RetailHud's message172 / message176
 //   message176Text         CHudManager +176 Message::setMessage(const char*, int) 0x328e9d
-//   getString              Application +0x44 StringManager::getString 0x34bb5d (RetailStringManager); the
+//   getString              Application +0x44 StringManager::getString 0x34bb5d (RetailStringManager, resolved
+//                          per call: the application binds it to the session's part, OG-281); the
 //                          native NULL (an out-of-bounds read in the original) throws
 //   setMenuText            MenuManager::setText(eText, const char*, NULL) 0x2e51fd (RetailMenuManager). The
 //                          original caller (SideMissionManager::draw 0x34783d) passes a stack buffer that
@@ -36,17 +38,16 @@
 //   menuDepth              MenuManager::getDepth 0x2e465d (RetailMenuManager)
 //   hideMenuTexts / showMenuTexts  MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161: MenuManager +0xbc
 //                          RenderFX::SetVisible("Texts", visible) 0x3ee2ad = RenderFX::Find("Texts"), then
-//                          character vt+0x144 set_visible when found (findText / setTextVisible of the
-//                          MenuManager's K42 RetailMenuHost, RetailMenuManager::renderFx):
-//                          retailMenuManagerSetTextsVisible
+//                          character vt+0x144 set_visible when found: the menu layer's retailMenuHideTexts /
+//                          retailMenuShowTexts (menu_runtime_fx.h, OG-305) over RetailMenuHost::menuFXStack
 //   setConfirmMessage      MenuManager::getState("Confirm") 0x2e4229 (MenuFX::GetState 0x3ecd89) ->
 //                          Menus::Dialog::SetMessage 0x2e75dd (OG-285b retailMenuGetState /
 //                          retailMenuDialogSetMessage over RetailMenuHost::menuFXStack)
 //   pushConfirm            MenuManager::push("Confirm", false) 0x2e64bd (RetailMenuManager::push)
 //   confirmed              MenuManager::getState("Confirm") ->Menus::Confirm::Confirmed 0x2e7385 (+0x6c)
 //                          (OG-285b retailMenuConfirmConfirmed over RetailMenuHost::menuFXStack)
-//   pushFade               StateMachine::pushState<GSFade> 0x346cc1: GSFade is ported (RetailGSFade) but has no
-//                          production RetailGSMenusHost binding (throws)
+//   pushFade               StateMachine::pushState<GSFade> 0x346cc1: RetailApplicationStates::pushFade (OG-285b
+//                          RetailGSFade; it throws naming the push while no RetailGSMenusHost is bound)
 //   pushSideMissionMenu    StateMachine::pushState<GSSideMissionMenu> 0x347a31: operator new(0x18),
 //                          GSSideMissionMenu() 0x2e34b1, StateMachine::_pushState 0x2d65dd on the application
 //                          StateMachine; the state is RetailGSSideMissionMenu below
@@ -72,18 +73,14 @@
 #include <string>
 
 class RetailAchievementState;
+class RetailApplicationStates;
 class RetailMission;
-class RetailScriptManager;
-class RetailScriptManagerHost;
 class RetailStringManager;
 class RetailWorldHud;
 class RetailWorldMissionSound;
+class RetailWorldScriptManagerInstance;
 class RetailWorldSession;
 class TouchScreenBase;
-
-// MenuManager::hideTexts 0x2e4185 / showTexts 0x2e4161: RenderFX::SetVisible("Texts", visible) 0x3ee2ad on
-// MenuManager +0xbc (RetailMenuManager::renderFx: RenderFX::Find, then vt+0x144 when the character exists).
-void retailMenuManagerSetTextsVisible(const RetailMenuManager &menu, bool visible);
 
 // The ScriptManager / PlayerTest / AchievementManager rows K40 reads from the world session (K01 / K02).
 class RetailWorldSideMissionSession {
@@ -95,41 +92,46 @@ class RetailWorldSideMissionSession {
     // ScriptManager::unlockFrozenScripts 0x33ecc1 (GetPlayer() +0x1ac read first; throws while it is NULL).
     virtual void unlockFrozenScripts() = 0;
     virtual RetailMission *mission() = 0; // ScriptManager::getMission 0x33d08d (+0x3c; NULL before loadMissions)
-    // ScriptManager +0x4c (paused) / +0x68 (the achievement widget timer) and pause's MenuManager widget 10:
-    // the ScriptManager::update owner (RetailScriptManager) and its host.
-    virtual RetailScriptManager &scriptManager() = 0;
-    virtual RetailScriptManagerHost &scriptManagerHost() = 0;
+    // ScriptManager::pause 0x33d105 (+0x4c = 1; +0x68 achievement timer and MenuManager widget 10) / resume
+    // 0x33cffd (+0x4c = 0) on the application ScriptManager (RetailScriptManager with its host).
+    virtual void pause() = 0;
+    virtual void resume() = 0;
     virtual RetailAchievementState &achievements() = 0; // AchievementManager (K13)
 };
 
 // RetailWorldSideMissionSession over the production RetailWorldSession, resolved per call: host() (the
-// ScriptManager and its Mission), player() (PlayerTest::GetPlayer) and achievementState(). The session
-// composes no ScriptManager::update owner (its GS3DStuff::update row throws, world_session.cpp), so
-// scriptManager / scriptManagerHost throw naming ScriptManager::pause / resume.
+// ScriptManager's Script table and its Mission), player() (PlayerTest::GetPlayer) and achievementState().
+// ScriptManager::pause / resume are the application ScriptManager's (RetailScriptManager with the K29 host):
+// `scriptManager` resolves the RetailWorldScriptManagerInstance the application binds to the session
+// (RetailWorldSession::bindScriptManager; unbound it throws naming the callee).
 class RetailWorldSideMissionSessionBinding final : public RetailWorldSideMissionSession {
   public:
-    explicit RetailWorldSideMissionSessionBinding(std::function<RetailWorldSession &()> session)
-        : session(std::move(session)) {}
+    RetailWorldSideMissionSessionBinding(std::function<RetailWorldSession &()> session,
+                                         std::function<RetailWorldScriptManagerInstance &(const char *)> scriptManager)
+        : session(std::move(session)), scriptManager(std::move(scriptManager)) {}
     void freezeRunningScripts() override;
     void unlockFrozenScripts() override;
     RetailMission *mission() override;
-    RetailScriptManager &scriptManager() override;
-    RetailScriptManagerHost &scriptManagerHost() override;
+    void pause() override;
+    void resume() override;
     RetailAchievementState &achievements() override;
 
   private:
     std::function<RetailWorldSession &()> session;
+    std::function<RetailWorldScriptManagerInstance &(const char *)> scriptManager;
 };
 
 // The application and other-cluster owners of the K40 callees (borrowed; each outlives the host).
 struct RetailWorldSideMissionUiOwners {
     RetailWorldSideMissionSession &session; // K01 / K02 / K13
     RetailWorldHud &hud;                    // K11: CHudManager (Application +0x4c)
-    RetailStringManager &strings;           // Application +0x44 StringManager
+    // Application +0x44 StringManager, resolved per call (the application's MenuRuntime owns it).
+    std::function<RetailStringManager &()> strings;
     RetailMenuManager &menu;                // MenuManager::getInstance (+0xbc RenderFX / MenuFX: renderFx, K42)
     TouchScreenBase &touchScreen;           // Application +0x2c
     RetailWorldMissionSound &sound;         // K12: SoundManager (the +0x8c bracketed playEx)
-    StateMachine &stateMachine;             // StateMachine::getInstance (Application +0x40)
+    // StateMachine::getInstance (Application +0x40, machine()) and its pushState<GS*> (OG-285b).
+    RetailApplicationStates &states;
     // SideMissionManager's statics (s_currentMission, s_step, ...): what GSSideMissionMenu reads and drives.
     RetailSideMissionManager &sideMissions;
 };
@@ -137,11 +139,23 @@ struct RetailWorldSideMissionUiOwners {
 // GSSideMissionMenu (0x18 bytes: vtable 0x4a8e68, +4..+0x14 zeroed by GSSideMissionMenu() 0x2e34b1). The
 // vtable's pause / resume / sleep / wakeup / isDrawable are StateBase's (0x2daca1 .. 0x2dacbd); ctor 0x2e3415,
 // update 0x2e365d and dtor 0x2e33f1 are the ported RetailSideMissionMenu over the host's callees, draw
-// 0x2e33cd / draw2d 0x2e33d1 are `bx lr`.
+// 0x2e33cd / draw2d 0x2e33d1 are `bx lr`. `live` (optional, OG-281) is the pushing host's record of its
+// live state: set here, cleared when the StateMachine deletes the state, so the host's owner can pop it
+// while the host is alive (StateBase has no other liveness signal).
 class RetailGSSideMissionMenu final : public StateBase {
   public:
-    RetailGSSideMissionMenu(RetailSideMissionHost &host, RetailSideMissionManager &manager)
-        : host(host), manager(manager) {}
+    RetailGSSideMissionMenu(RetailSideMissionHost &host, RetailSideMissionManager &manager,
+                            RetailGSSideMissionMenu **live = nullptr)
+        : host(host), manager(manager), live(live) {
+        if (live)
+            *live = this;
+    }
+    ~RetailGSSideMissionMenu() override {
+        if (live && *live == this)
+            *live = nullptr;
+    }
+    RetailGSSideMissionMenu(const RetailGSSideMissionMenu &) = delete;
+    RetailGSSideMissionMenu &operator=(const RetailGSSideMissionMenu &) = delete;
     void ctor(const StateMachine *) override { menu.ctor(host, manager); }
     void dtor(const StateMachine *) override { menu.dtor(host); }
     // Either branch ends in StateMachine::popState, which deletes this state (the original reads no member
@@ -155,6 +169,7 @@ class RetailGSSideMissionMenu final : public StateBase {
   private:
     RetailSideMissionHost &host;
     RetailSideMissionManager &manager;
+    RetailGSSideMissionMenu **live;
     RetailSideMissionMenu menu; // +0x10 depth, +0x14 stopped vehicle
 };
 
@@ -198,8 +213,12 @@ class RetailWorldSideMissionHost final : public RetailWorldSideMissionWorld {
     void recordDeliverySideMission() override;
     void recordAmbulanceSideMission() override;
 
+    // The GSSideMissionMenu this host pushed that the StateMachine still holds (NULL when none).
+    RetailGSSideMissionMenu *sideMissionMenu() const { return liveMenu; }
+
   private:
     RetailWorldSideMissionUiOwners u;
+    RetailGSSideMissionMenu *liveMenu = nullptr;
     // The MenuManager +0x10c text of each eText slot this host set (see setMenuText).
     std::array<std::unique_ptr<std::string>, retailMenuTextSlots> menuTexts;
 };

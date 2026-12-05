@@ -1,9 +1,9 @@
 // OG-284a: the application's GSLoading screen (retail_loading_screen.h).
 //
-//   retail_loading_screen_test                  checks ASprite::PaintFrame's module paint
-//                                               (retailSpritePaintFrameImages) over a hand-built sprite
-//                                               against the PaintFModule 0x34a015 / PaintModule 0x349e15
-//                                               disassembly, and every explicit refusal of the screen.
+//   retail_loading_screen_test                  checks every explicit refusal of the screen (OG-311: the
+//                                               hand-built sprite rows of ASprite::PaintFrame's module paint,
+//                                               retailSpritePaintFrameImages, moved to retail_sprite_paint_test
+//                                               with the function, retail_sprite.h).
 //   retail_loading_screen_test --assets <dir>   also creates m_background over the retail ./splash.bsprite
 //                                               and ./splash.bmp, runs RetailGSLoading::ctor / draw on it,
 //                                               and compares each GSLoading::draw's driver calls with the
@@ -95,67 +95,6 @@ void compare(const std::string &section, const std::vector<std::string> &native)
     const auto expected = original(section);
     require(native == expected, "Section \"" + section + "\" differs from the original.\n  original:" +
                                     join(expected) + "\n  native:" + join(native));
-}
-
-// ---------------------------------------------------------------- the hand-built sprite
-// Module 0 (2, 3, 10 x 5), module 1 (20, 4, 6 x 7); frame 0: module 0 at (1, 2), module 1 at (-3, 4) with
-// its flag 1 (PaintModule flag 0x10); frame 1: frame 0 nested (flag 8) at (5, 6).
-RetailSprite handSprite() {
-    RetailSprite sprite;
-    sprite.images = {{64, 64}};
-    sprite.modules = {{0, 2, 3, 10, 5}, {0, 20, 4, 6, 7}};
-    sprite.parts = {{0, 1, 2, 0, 0}, {1, -3, 4, 0, 1}, {0, 5, 6, 0, 8}};
-    sprite.frames = {{0, 2, "A", {}}, {2, 1, "B", {}}};
-    return sprite;
-}
-
-RetailSpriteImageDraw image(std::uint16_t module, bool flipX, bool flipY, std::array<std::int32_t, 4> dest,
-                            std::array<std::int32_t, 4> source) {
-    RetailSpriteImageDraw out;
-    out.module = module;
-    out.flipX = flipX;
-    out.flipY = flipY;
-    out.dest = dest;
-    out.source = source;
-    out.clip = dest;
-    return out;
-}
-
-void paintFrame() {
-    const auto sprite = handSprite();
-    using V = std::vector<RetailSpriteImageDraw>;
-    // PaintFModule without frame flips: x + part x, y + part y; PaintModule: source (mx, my, mx + mw, my + mh),
-    // swapped left / right by the part's flag 0x10; dest (x, y, x + mw, y + mh); clip = dest.
-    require(retailSpritePaintFrameImages(sprite, 0, 100, 50, 0, false) ==
-                V{image(0, false, false, {101, 52, 111, 57}, {2, 3, 12, 8}),
-                  image(1, true, false, {97, 54, 103, 61}, {26, 4, 20, 11})},
-            "PaintFrame(0, 100, 50, 0)");
-    // ASprite +0x21 set: PaintModule adds (0xa5, -0x50) to each module position (dest and clip).
-    require(retailSpritePaintFrameImages(sprite, 0, 100, 50, 0, true) ==
-                V{image(0, false, false, {266, -28, 276, -23}, {2, 3, 12, 8}),
-                  image(1, true, false, {262, -26, 268, -19}, {26, 4, 20, 11})},
-            "PaintFrame(0, 100, 50, 0) with +0x21");
-    // Frame flag 0x10: x - part x - module width (0x34a068..0x34a078), the part's flip XORed.
-    require(retailSpritePaintFrameImages(sprite, 0, 100, 50, 0x10, false) ==
-                V{image(0, true, false, {89, 52, 99, 57}, {12, 3, 2, 8}),
-                  image(1, false, false, {97, 54, 103, 61}, {20, 4, 26, 11})},
-            "PaintFrame(0, 100, 50, 0x10)");
-    // Frame flag 0x20: y - part y - module height (0x34a05c..0x34a090).
-    require(retailSpritePaintFrameImages(sprite, 0, 100, 50, 0x20, false) ==
-                V{image(0, false, true, {101, 43, 111, 48}, {2, 8, 12, 3}),
-                  image(1, true, true, {97, 39, 103, 46}, {26, 11, 20, 4})},
-            "PaintFrame(0, 100, 50, 0x20)");
-    // A nested frame (flag 8): PaintFModule calls PaintFrame at (x + part x, y + part y) (0x34a0ea).
-    require(retailSpritePaintFrameImages(sprite, 1, 100, 50, 0, false) ==
-                V{image(0, false, false, {106, 58, 116, 63}, {2, 3, 12, 8}),
-                  image(1, true, false, {102, 60, 108, 67}, {26, 4, 20, 11})},
-            "PaintFrame(1, 100, 50, 0)");
-    refuses(rejection([&] { retailSpritePaintFrameImages(sprite, 2, 0, 0, 0, false); }), "0x34a0f1",
-            "A frame past the table refuses");
-    refuses(rejection([&] { retailSpritePaintFrameImages(sprite, -1, 0, 0, 0, false); }), "0x34a0f1",
-            "A negative frame refuses");
-    refuses(rejection([&] { retailSpritePaintFrameImages(sprite, 0, 0, 0, 0x40, false); }), "0x34a0f1",
-            "PaintFrame flags beyond the flips refuse");
 }
 
 // GSLoading's callees besides the screen: MenuManager::setText is recorded (LoadingPaused / LoadingResumed).
@@ -320,7 +259,6 @@ int main(int argc, char **argv) {
             else
                 throw std::invalid_argument("usage: retail_loading_screen_test [--assets <dir>]");
         }
-        paintFrame();
         refusals();
         if (!directory.empty())
             assets(directory);

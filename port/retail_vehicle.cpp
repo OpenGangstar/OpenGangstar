@@ -150,8 +150,8 @@ RetailVehicle::RetailVehicle(RetailLevelObjectWorld &world, b2World &physics, Re
 }
 
 RetailVehicle::~RetailVehicle() {
-    // ~Vehicle0x311499 order. Then ~LevelObject (D2) runs with the
-    // PhysicAttributes slot already empty, as the original nulls +24.
+    // ~Vehicle0x311499 order (deleting D0 0x311251: this D2 body, then operator delete). Then ~LevelObject (D2)
+    // runs with the PhysicAttributes slot already empty, as the original nulls +24.
     // OG-252 review: setDoorAnim 0x30a52d leaves this Vehicle as the door timelines' callback
     // userdata (+0xc). ~Vehicle does not clear it, so a pooled door timeline completing after this
     // object is gone (the next grabbing vehicle's first update) would call doorTransitionCallback

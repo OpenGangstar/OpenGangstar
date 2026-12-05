@@ -155,7 +155,7 @@ std::int32_t RetailWorldScriptManagerHost::cinematicState() { return o.session.c
 void RetailWorldScriptManagerHost::setInCutscene() { o.inCutscene = true; }
 
 // 0x33f8ca: skipButton (+0x48) vt+8 update(0.0).
-void RetailWorldScriptManagerHost::updateSkipButton() { skip->update(0.0); }
+void RetailWorldScriptManagerHost::updateSkipButton() { skip->update(); } // VirtualButton::update(0.0) 0x32c475
 
 // 0x33f8d6: Application +0x2c TouchScreen vt+0x38 getTouchIDInitiatedInRegion(skipButton->getTouchRegion()).
 bool RetailWorldScriptManagerHost::skipButtonTouched()

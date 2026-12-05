@@ -3529,6 +3529,8 @@ void bindCityMission(CityRender& city)
     if (!city.missionClock) city.missionClock.emplace(city.retailFrameRate);
 }
 
+void explodeCityMissionVehicle(CityRender& city, std::string_view name); // OG-307, defined below
+
 // RetailMissionHooks::mission/missionHost/conditions for a Script VM site: ScriptManager's mission
 // wrappers run the one Mission, whose condition objects are CityPlayback::missionConditions
 // (OG-149: MissionRegisterCondition/MissionClearConditions go through Mission at every site).
@@ -3540,6 +3542,9 @@ void bindMissionLifecycle(CityRender& city, RetailMissionHooks& hooks)
     hooks.conditions = &city.playback.missionConditions;
     // OG-162: the Script VM's WantedLevelManager calls reach the one manager at every site.
     hooks.wanted = &city.wanted;
+    // OG-307: Vehicle::explode 0x3130a1 of DestroyCar (106) and of SetUsUpTheBomb's condition (74, which
+    // keeps a copy past this site: it captures only the CityRender).
+    hooks.explodeVehicle = [&city](std::string_view name) { explodeCityMissionVehicle(city, name); };
 }
 
 // OG-149: the route's MissionClearConditions and the production resets that delete the running
@@ -4540,6 +4545,24 @@ void updateCityMissionCarExplosion(CityRender& city, double deltaMs)
         car->stage.explode();
     }
     car->stage.animate(static_cast<uint32_t>(car->deviceMs));
+}
+
+// OG-307: RetailMissionHooks::explodeVehicle, Vehicle::explode 0x3130a1 on the named Vehicle. The one
+// production Vehicle with a native explode owner is the mission car (the CityPlayback car, by the opening
+// vehicle actor's name, as vehicleExplosionFinished / vehicleExploding resolve it), and that owner is
+// only its explosion stage's +900 (OG-294): retailExplodeStageOnlyVehicle returns while it is exploding
+// (the explode gate) and otherwise throws naming the callees without a production owner. Any other name
+// is no production Vehicle.
+void explodeCityMissionVehicle(CityRender& city, std::string_view name)
+{
+    const bool missionCar = city.playback.vehicle && city.opening.vehicleActor && !name.empty() &&
+        name == city.opening.actors.at(*city.opening.vehicleActor).name;
+    if (!missionCar)
+        throw RetailScriptError("unbound host: Vehicle::explode 0x003130a1 (" + std::string(name) +
+                                " is not the production mission car)");
+    auto* car = cityMissionCarExplosion(city);
+    if (!car) throw std::logic_error("Production mission car without its explosion stage.");
+    retailExplodeStageOnlyVehicle(name, car->stage.state().exploding);
 }
 
 // OG-115: the live playback state the Script VM's world calls read. Each binding is the same
@@ -10073,9 +10096,35 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || !render.basketballRouteScript || !render.basketballMarker ||
                             render.opening.payphone->postFight.nextCheckpoint->brawlNextObjective.empty() || !render.basketballFirstSurface)
                             throw std::runtime_error("Script 28 did not activate its basketball checkpoint.");
+                        // OG-316: script 28 21 WaitCheckpoint(CheckpointDrive_bball): level record metatype 23,
+                        // radius 450. For metatype 23 WaitCheckpoint (0x33a9f2 -> 0x33c08c) requires PlayerTest
+                        // +0xf0 & 0x400 and a vehicle; on foot inside the radius it raises message 0x3023
+                        // (ScriptManager::message -> Mission::message) and keeps waiting with the checkpoint
+                        // shown. Only a player who drives in releases it.
                         playback.player->position = route.basketballCheckpoint->position;
                         update(0);
-                        if (render.basketballMarker || render.basketballRouteScript ||
+                        if (!render.basketballRouteScript || !render.basketballMarker || render.pendingHummerCinematic ||
+                            render.scriptMissionText.hud.textId != 0x3023)
+                            throw std::runtime_error("Script 28 admitted the player on foot to its drive checkpoint.");
+                        // Script 27 70 Release(aHummer_00) and script 28 enables no vehicle: the original player
+                        // takes a world car. Production has one CityPlayback car and no path to enter a world
+                        // (traffic or parked) vehicle, so the chain cannot reach the release by input.
+                        if (!playback.vehicle)
+                            throw std::runtime_error("Script 28 drive checkpoint needs a world vehicle: no production owner "
+                                                     "for entering a world car (PlayerTest car interaction, OG-320).");
+                        // Seated path: not exercised by any current chain (playback.vehicle is absent after
+                        // the postLc restore). OG-320 must validate it once a world-car entry exists.
+                        auto& car = *playback.vehicle;
+                        playback.player->position = car.position;
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(0);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
+                        if (!car.occupied) throw std::runtime_error("Could not enter a car for the basketball checkpoint.");
+                        car.position = route.basketballCheckpoint->position;
+                        update(0);
+                        // 21 WaitCheckpoint, 22 StopObject(Player): PlayerTest::Stop stops the seated player's car.
+                        if (render.basketballMarker || render.basketballRouteScript || !car.occupied || car.speed != 0 ||
                             render.pendingHummerCinematic != &route.basketballArrival)
                             throw std::runtime_error("Script 28 did not release the basketball marker.");
                         update(0);

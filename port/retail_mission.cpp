@@ -1489,6 +1489,32 @@ RetailMissionConditionResult RetailSetUsUpTheBomb::evaluate(int32_t elapsedMs, b
     return state;     // false
 }
 
+// OG-307: Vehicle::explode 0x3130a1 (llvm-objdump --mcpu=arm1136jf-s) over a Vehicle that holds only its
+// +900 byte. 0x3130ac..0x3130c0: `ldrb r3, [r0, #900]; cmp r3, #0; beq 0x3130c2; b 0x3132c6` (the epilogue).
+// The rest, in call order, with the owners the stage-only vehicle lacks:
+//   0x3130c6 strb +900 = 1 (the stage's, but stored only on the way to the callees below);
+//   0x3130ce +344 bit 0x10000 -> LevelObject::showHighlight(-1) 0x316d09 / ScriptManager::displayOnMinimap
+//            0x33e975 (no +344 word);
+//   0x3130ec..0x313160 SetMaterialFlag / SetColor(25,25,35,255) / enableSkinning / toggleInterior /
+//            enableBackfaceCulling / the explosion timeline; 0x313162 the +908 damage morph; 0x3131cc the
+//            +0x1a0 damage texture; 0x3131e2 health = 0; 0x3131ec PlayerTest +0xe0 = 0;
+//            0x313220 SoundManager::playEx(110); 0x313240 Explosion::drawExplosion 0x32f6dd;
+//   0x31325a Explosion::applyExplosionDamage 0x32f769 (radius 700, damage 800): no owner;
+//   0x313260 Vehicle::stopDriving 0x309188, 0x31326c LevelObject vt+0x70 Stop;
+//   0x31328e EventManager::raise 0x35494d (EvVehicleDestroyed, type 0x14): no owner;
+//   0x3132a4 stopSiren / 0x3132a8 cleanupTargetDetection 0x310881 (+344 bits 27 / 14);
+//   0x3132b2 +421 = 1, 0x3132b6 showHighlight(-1);
+//   0x3132c2 AchievementManager::recordDestroyedVehicle 0x345ae5 (RetailAchievementState has it).
+void retailExplodeStageOnlyVehicle(std::string_view vehicle, bool exploding)
+{
+    if (exploding) return; // 0x3130be..0x3130c0 -> 0x3132c6
+    throw RetailScriptError("unbound host: Vehicle::explode 0x003130a1 (" + std::string(vehicle) +
+                            "): no native owner of Vehicle +344 (0x003130ce, showHighlight 0x00316d09 / "
+                            "ScriptManager::displayOnMinimap 0x0033e975), Explosion::applyExplosionDamage 0x0032f769, "
+                            "EventManager::raise 0x0035494d (EvVehicleDestroyed) and Vehicle::cleanupTargetDetection "
+                            "0x00310881 (+344)");
+}
+
 RetailMissionConditionResult RetailPhotographQuickly::evaluate(int32_t elapsedMs, bool targetPhotographed)
 {
     if (!photographed && targetPhotographed) {
@@ -1511,30 +1537,77 @@ bool retailProtectionPasses(RetailProtectionTarget kind, bool dead, bool explode
 
 std::string formatRetailMissionTimer(int32_t durationMs)
 {
-    const auto ms = std::max(0, durationMs);
-    char text[24];
-    std::snprintf(text, sizeof text, "%02d:%02d:%d", ms / 60000, (ms / 1000) % 60, (ms % 1000) / 100);
+    if (durationMs < 0)
+        throw std::logic_error("formatRetailMissionTimer(" + std::to_string(durationMs) +
+                               "): MissionConditionBeQuick::evaluate 0x00336af9, MissionConditionPhotographQuickly::"
+                               "evaluate 0x003373d1 and MissionConditionStayWithin::evaluate 0x0033820d format only "
+                               "a timer >= 0.");
+    if (durationMs >= retailMissionTimerTextLimitMs)
+        throw std::runtime_error(
+            "formatRetailMissionTimer(" + std::to_string(durationMs) +
+            "): the original sprintf(\"%02d:%02d:%d\") into char[8] (MissionConditionBeQuick::evaluate 0x00336af9 / "
+            "MissionConditionPhotographQuickly::evaluate 0x003373d1 sp+0x14, MissionConditionStayWithin::evaluate "
+            "0x0033820d sp+0x3c) overwrites the stack guard and aborts in __stack_chk_fail 0x001c42e0.");
+    char text[8];
+    std::snprintf(text, sizeof text, "%02d:%02d:%d", durationMs / 60000, (durationMs / 1000) % 60,
+                  (durationMs % 1000) / 100);
     return text;
 }
 
+namespace {
+// __aeabi_f2iz (libgcc): truncation toward zero, saturating, NaN -> 0.
+int32_t retailF2iz(float value)
+{
+    if (value != value) return 0;
+    if (value >= 2147483648.f) return std::numeric_limits<int32_t>::max();
+    if (value <= -2147483648.f) return std::numeric_limits<int32_t>::min();
+    return static_cast<int32_t>(value);
+}
+} // namespace
+
 RetailStayWithin::RetailStayWithin(int32_t distanceCm, int32_t warningTextId)
-    : radiusSquared(int64_t(distanceCm / 100) * (distanceCm / 100)), textId(warningTextId)
+    // ctor 0x3381e8: __aeabi_idiv(distance, 100), `muls r3, r0, r3` (int32 wrap) -> +8
+    : radiusSquared(static_cast<int32_t>(static_cast<uint32_t>(distanceCm / 100) *
+                                         static_cast<uint32_t>(distanceCm / 100))),
+      textId(warningTextId)
 {
 }
 
 bool RetailStayWithin::evaluate(const std::array<float, 3>& position, const std::array<float, 3>& target,
                                  int32_t elapsedMs)
 {
+    // evaluate 0x33820d: fsub (player - target) x/y/z, fmul/fadd (x*x + y*y) + z*z, fdiv 10000.f (0x461c4000),
+    // __aeabi_f2iz, then the signed `ble` against +8 at 0x3382fc.
     const float x = position[0] - target[0], y = position[1] - target[1], z = position[2] - target[2];
-    // Retail truncates the squared distance in metres before testing the threshold.
-    outside = std::floor((x * x + y * y + z * z) / 10000.f) > radiusSquared;
-    timer = outside ? std::max(0, timer - std::max(0, elapsedMs)) : graceMs;
+    outside = retailF2iz((x * x + y * y + z * z) / 10000.f) > radiusSquared;
+    if (!outside) {
+        // 0x33839a: +0xc = +0x10; then +0xc == +0x10 -> setText(15, NULL) (0x3383c6); return +0xc > 0.
+        timer = graceMs;
+        timerShown = false;
+        return timer > 0;
+    }
+    // 0x338300 `subs r7, r3, r7`: the elapsed time as is, no clamp (int32 wrap). OG-310: was max(0, elapsed).
+    timer = static_cast<int32_t>(static_cast<uint32_t>(timer) - static_cast<uint32_t>(elapsedMs));
+    if (timer == graceMs) {
+        // 0x33831a beq: setText(15, NULL), return +0xc > 0 (the timer is not clamped or shown).
+        timerShown = false;
+        return true;
+    }
+    if (timer < 0) timer = 0; // 0x33831e blt -> 0x3383d6: +0xc = 0
+    // 0x338360 sprintf(sp+0x3c) of +0xc, setText(15, text): >= 6000000 aborts in __stack_chk_fail.
+    formatRetailMissionTimer(timer);
+    timerShown = true;
     return timer > 0;
 }
 
 std::optional<int32_t> RetailStayWithin::warningText() const
 {
     return outside ? std::optional{textId} : std::nullopt;
+}
+
+std::optional<int32_t> RetailStayWithin::timerText() const
+{
+    return timerShown ? std::optional{timer} : std::nullopt;
 }
 
 std::optional<float> RetailStayBetween::gauge(const std::array<float, 3>& position,
@@ -1762,7 +1835,7 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
     if (auto* distance = std::get_if<RetailStayWithin>(&entry.condition)) {
         const bool passes = distance->evaluate(playerPosition, target->position, elapsedMs);
         result.warningText = distance->warningText();
-        result.timerMs = result.warningText ? std::optional{distance->remainingMs()} : std::nullopt;
+        result.timerMs = distance->timerText();
         return passes;
     }
     const auto kind = std::get<RetailProtectionTarget>(entry.condition);

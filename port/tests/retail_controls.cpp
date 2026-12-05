@@ -14,6 +14,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -218,7 +219,8 @@ struct Scene {
             this->buttons.push_back(std::make_unique<RetailVirtualButton>(sprite, frame, type, true, screen, events));
         slideV = std::make_unique<RetailSlideControl>(sprite, 100, 101, RetailSlideControl::vertical, screen, events);
         slideH = std::make_unique<RetailSlideControl>(sprite, 102, 103, RetailSlideControl::horizontal, screen, events);
-        toggle = std::make_unique<RetailToggleButton>(sprite, 145, 147, screen, events);
+        toggle = std::make_unique<RetailHudToggleButton>(sprite, 145, 147);
+        toggle->input = &toggleInput;
         exit = std::make_unique<RetailVirtualButton>(sprite, 133, 10, true, screen, events);
         manager = std::make_unique<RetailControlManager>(host, events);
     }
@@ -246,8 +248,8 @@ struct Scene {
             else if (index == 1) wheel->update(0);
             else if (index == 6) slideV->update(0);
             else if (index == 7) slideH->update(0);
-            else if (index == 8) toggle->update(0);
-            else static_cast<RetailVirtualButton&>(e).update(0);
+            else if (index == 8) toggle->update();
+            else static_cast<RetailVirtualButton&>(e).update();
             break;
         case 1: e.processTouch(arg); break;
         case 2: e.processTouchRelease(); break;
@@ -340,11 +342,12 @@ struct Scene {
     TestScreen screen;
     RetailEventManager events;
     Recorder recorder;
+    RetailControlHudInput toggleInput{screen, events};
     std::unique_ptr<RetailAnalogStick> stick;
     std::unique_ptr<RetailWheel> wheel;
     std::vector<std::unique_ptr<RetailVirtualButton>> buttons;
     std::unique_ptr<RetailSlideControl> slideV, slideH;
-    std::unique_ptr<RetailToggleButton> toggle;
+    std::unique_ptr<RetailHudToggleButton> toggle;
     std::unique_ptr<RetailVirtualButton> exit;
     std::unique_ptr<RetailControlManager> manager;
 };
@@ -686,6 +689,34 @@ void cameraReleasePoint(const RetailSprite* sprite)
     }
 }
 
+// OG-309: RetailControlHudInput raises EvVirtualButton on its event manager; its SoundManager reads throw.
+void controlHudInput()
+{
+    TestScreen screen;
+    RetailEventManager events;
+    Recorder recorder;
+    events.attach(RetailControlEventId::virtualButton, &recorder);
+    RetailControlHudInput input(screen, events);
+    std::vector<Row> got;
+    trace = &got;
+    input.raiseVirtualButton(RetailVirtualButtonEvent::released, RetailButtonType::skip);
+    trace = nullptr;
+    require(got == std::vector<Row>{{100, 13, 2, 18}}, "RetailControlHudInput raises EvVirtualButton(Released, skip)");
+    const auto requireThrows = [](const std::function<void()>& call, const std::string& name) {
+        bool threw = false;
+        try {
+            call();
+        } catch (const RetailControlError&) {
+            threw = true;
+        }
+        require(threw, name + " throws without a SoundManager");
+    };
+    requireThrows([&] { (void)input.soundFlags(); }, "soundFlags");
+    requireThrows([&] { (void)input.radioStation(); }, "radioStation");
+    requireThrows([&] { input.lastRadioStation(); }, "lastRadioStation");
+    requireThrows([&] { input.nextRadioStation(); }, "nextRadioStation");
+}
+
 RetailSprite loadSprite(const std::filesystem::path& root)
 {
     ResourceFileSystem files(root);
@@ -701,6 +732,7 @@ int wmain(int argc, wchar_t** argv)
         nativeHandlers();
         platformMapping();
         cameraReleasePoint(nullptr);
+        controlHudInput();
         std::cout << "Control handler, platform mapping and camera routing checks passed (" << checks << ").\n";
         std::filesystem::path assets;
         for (int i = 1; i + 1 < argc; ++i)
