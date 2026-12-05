@@ -8722,8 +8722,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IMPLEMENTED",
-      "notes": " Dispatched on bc0f12f. Worker done (vs bc0f12f+OG-337): ApplicationWorld update order HUD->EventManager->CHudManager 0x324399->StateMachine->RetailMenuManager; _Draw composed with strict stops; switch-on _Draw now stops at ScriptManager::draw 0x33fe71. Material registry consolidated via MenuRuntime::materialRenderers(). Patch port/build/reviews/OG-288/OG-288.patch."
+      "status": "VERIFIED",
+      "notes": " Dispatched on bc0f12f. Worker done (vs bc0f12f+OG-337): ApplicationWorld update order HUD->EventManager->CHudManager 0x324399->StateMachine->RetailMenuManager; _Draw composed with strict stops; switch-on _Draw now stops at ScriptManager::draw 0x33fe71. Material registry consolidated via MenuRuntime::materialRenderers(). Patch port/build/reviews/OG-288/OG-288.patch. Review ACCEPT-WITH-FIXES: _Draw now throws at CCustomSceneManager::update 0x2d7179 (-123456.0f,false) layer 0x2d5054 (vulkan.cpp:7888); RetroEffect NULL widget 29 throws. Final port/build/reviews/OG-288/review/OG-288-final.patch on f3e38ff. Switch-on _Draw stop is now the 0x2d5054 layer. Land after BATCH38."
     },
     {
       "id": "OG-289",
@@ -9666,9 +9666,9 @@
     },
     {
       "id": "OG-346",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Checkpoint smoke harness placement: the smokes write player->position directly while the PhysicAttributes height state stays from the last real Init, so OG-324's per-frame updatePlayerFloor floors to the wrong triangle (cp30 destination marker Z -51 -> 751: \"Script 30 did not release its destination marker.\"; cp25/26 Z -864 -> -498: \"Script 26 did not wait for the live Cooper escape distance.\"). Add one placement helper doing what teleportTo does (SetPosition then PhysicAttributes::Init on the ground triangle under the position), use it for every direct smoke placement, and compute the Cooper escape boundary from the floored 3D position. Keep the original floor behaviour. vulkan.cpp smoke code.",
-      "notes": "From OG-340. Dispatched on bc0f12f + OG-340. Worker done: placeSmokePlayer (groundContact + setPosition + initPhysicAttributes as teleportTo 0x304902..0x304944); cp25/26/30 rc 0; base bc0f12f+OG-340; patch port/build/reviews/OG-346/OG-346.patch (vulkan.cpp only). OG-332 parked-car placement should use placeSmokePlayer when it lands. Review ACCEPT-WITH-NITS, no fixes; final = OG-346.patch. Nits: N1 notes \"+0x1c\" is pointer load; N2 setTeleportedPlayerPosition resets clipTimeMs/walking/groundTriangle (harness-only); N3 groundContact nearest-Z on stacked ground; N4 script-28 direct write (OG-332 block) should use placeSmokePlayer. Land after BATCH37 (OG-332)."
+      "notes": "From OG-340. Dispatched on bc0f12f + OG-340. Worker done: placeSmokePlayer (groundContact + setPosition + initPhysicAttributes as teleportTo 0x304902..0x304944); cp25/26/30 rc 0; base bc0f12f+OG-340; patch port/build/reviews/OG-346/OG-346.patch (vulkan.cpp only). OG-332 parked-car placement should use placeSmokePlayer when it lands. Review ACCEPT-WITH-NITS, no fixes; final = OG-346.patch. Nits: N1 notes \"+0x1c\" is pointer load; N2 setTeleportedPlayerPosition resets clipTimeMs/walking/groundTriangle (harness-only); N3 groundContact nearest-Z on stacked ground; N4 script-28 direct write (OG-332 block) should use placeSmokePlayer. Land after BATCH37 (OG-332). Landed BATCH38."
     },
     {
       "id": "OG-347",
@@ -9729,6 +9729,18 @@
       "title": "Session RetailStageExplodeHost + Vehicle explode stage host K08 (5 unbound rows) (held: after OG-339)",
       "status": "AVAILABLE",
       "notes": "From planner (post-BATCH36)."
+    },
+    {
+      "id": "OG-357",
+      "title": "Smoke harness: script-28 parked-car placements (vulkan.cpp ~11230/11246/11248 direct player->position writes) via placeSmokePlayer; rerun cp matrix",
+      "status": "AVAILABLE",
+      "notes": "From OG-346 review N4 after OG-332 landed. Harness-only. Needs make_checkpoint matrix rerun."
+    },
+    {
+      "id": "OG-358",
+      "title": "CCustomSceneManager::update 0x2d7179 (Application::_Draw layer at 0x2d5054, args -123456.0f,false) on RetailSceneManager",
+      "status": "AVAILABLE",
+      "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288."
     }
   ],
   "orchestrator_resources": [

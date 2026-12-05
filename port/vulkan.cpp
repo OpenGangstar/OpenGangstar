@@ -4644,6 +4644,32 @@ void teleportCityPlayer(CityRender& city, const CityCinematicPlacement& cue, boo
     host.initPhysicAttributes(destination.material, destination.triangle, host.position());
 }
 
+// OG-346: the checkpoint smoke harness's placement of the player pose (not an original path). The original
+// moves the player only by movement, floored every frame from the PhysicInfo's neighbouring triangles, or by
+// PlayerTest::teleportTo 0x304895, which ends with Character::SetPosition (vt+0x40, 0x304908..0x304916) and
+// PhysicAttributes::Init 0x3200f9(GetMatID, GetTriID, GetPosition()) (0x304918..0x304944). A direct write of
+// the pose leaves the PhysicInfo on the last Init's triangle, and PlayerTest::Update's floor (OG-324,
+// CityPlayback::updatePlayerFloor) then starts GetHeight there, far from the pose. This runs teleportTo's two
+// pose callees on the production host (CityPlayerCarHost::setPosition / initPhysicAttributes): the position
+// on the ground triangle under it (CityTerrain::groundContact within `window` cm, at that triangle's height),
+// then Init on that triangle's heightmap reference (CityTerrain::groundNavigation). Returns the placed
+// position. No ground in the window is a harness error.
+std::array<float, 3> placeSmokePlayer(CityRender& city, std::array<float, 3> position, float window = 300)
+{
+    const auto ground = city.terrain.groundContact(position, std::nullopt, window, window);
+    if (!ground || ground->triangle >= city.terrain.groundNavigation.size())
+        throw std::runtime_error("Smoke player placement has no heightmap ground within " + std::to_string(window) +
+                                 " cm of (" + std::to_string(position[0]) + ", " + std::to_string(position[1]) + ", " +
+                                 std::to_string(position[2]) + ").");
+    position[2] = ground->height;
+    if (!city.scriptPlayerCarHost) city.scriptPlayerCarHost = std::make_unique<CityPlayerCarHost>(city);
+    auto& host = *city.scriptPlayerCarHost; // teleportTo's host (teleportCityPlayer)
+    host.setPosition(position);
+    const auto& triangle = city.terrain.groundNavigation[ground->triangle];
+    host.initPhysicAttributes(triangle.buffer, triangle.indexOffset, host.position());
+    return position;
+}
+
 // OG-293: the LevelObjects WaitEscape (101, Script::executeCommand 0x33a0a2) reads and marks, as the
 // production playback holds them (it has no RetailLevelObject for them):
 // - a fight opponent (CityFightOpponent): enabled until Disable, on foot (no opponent is seated), dead at
@@ -10801,7 +10827,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (postLc && !postLoco) {
                         auto& render = *cityRender;
                         const auto& mission = *render.opening.payphone->postFight.nextCheckpoint;
-                        render.playback.player->position = mission.marker.position;
+                        placeSmokePlayer(render, mission.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 2 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 25 marker did not start its retail fade.");
@@ -10869,8 +10895,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto lastTarget = cityTailingActorPosition(tail, "Loco_00", render.terrain,
                                                                          tail.durationMs - 1.);
                         if (!lastTarget) throw std::runtime_error("Script 25 lost its tailing actor during the fade.");
-                        playback.player->position = *lastTarget;
-                        playback.player->position[0] += 500;
+                        placeSmokePlayer(render, {(*lastTarget)[0] + 500, (*lastTarget)[1], (*lastTarget)[2]});
                         update(tail.fades.back().durationMs - 1.);
                         if (!citySpyGaugeShown(render) || playback.missionFailure ||
                             cityTrackBrightness(tail.fades, *render.postLcTailMs) >= 0.01f)
@@ -10884,15 +10909,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.postFightCinematic || playback.missionFailure)
                             throw std::runtime_error("Script 25 confrontation did not hand off to its next objective.");
                         const auto& checkpoints = mission.postLcWalkCheckpoints;
-                        playback.player->position = checkpoints[1]->position;
+                        placeSmokePlayer(render, checkpoints[1]->position);
                         update(0);
                         if (!render.postLcWalkMarker || render.postLcWalkMarker->index != 0)
                             throw std::runtime_error("Script 25 accepted the walking checkpoints out of order.");
-                        playback.player->position = checkpoints[0]->position;
+                        placeSmokePlayer(render, checkpoints[0]->position);
                         update(0);
                         if (!render.postLcWalkMarker || render.postLcWalkMarker->index != 1)
                             throw std::runtime_error("Script 25 did not activate its second walking checkpoint.");
-                        playback.player->position = checkpoints[1]->position;
+                        placeSmokePlayer(render, checkpoints[1]->position);
                         update(0);
                         if (render.postLcWalkScript || render.postLcWalkMarker || playback.missionFailure ||
                             render.activeMissionCinematic != &mission.postLcPhone || !render.postFightCinematic)
@@ -10903,7 +10928,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.postLcWalkMarker || render.postLcWalkMarker->index != 2 ||
                             render.postFightCinematic || playback.missionFailure || playback.player->position != phonePosition)
                             throw std::runtime_error("Script 25 phone scene did not restore control and activate C2M204.");
-                        playback.player->position = checkpoints[2]->position;
+                        placeSmokePlayer(render, checkpoints[2]->position);
                         update(0);
                         if (render.postLcWalkMarker || render.postLcWalkScript || !render.postFightCinematic ||
                             render.activeMissionCinematic != &mission.postLcFightIntro)
@@ -10950,7 +10975,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (postLc && !postCooper) {
                         auto& render = *cityRender;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        render.playback.player->position = route.marker.position;
+                        placeSmokePlayer(render, route.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 3 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 26 did not start at the retail LC checkpoint.");
@@ -10968,7 +10993,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& guard = playback.locoOpponents.at(route.locoGuardPlacement->actor);
                         if (guard.health != 100 || guard.attacking)
                             throw std::runtime_error("Script 26 guard did not start in its authored state.");
-                        playback.player->position = guard.pose.position;
+                        placeSmokePlayer(render, guard.pose.position);
                         playback.punchLocoOpponent(render.opening, render.terrain, 0, true, true);
                         for (int step = 0; step < 20 && !guard.attacking; ++step) update(50);
                         if (!guard.attacking || guard.health >= 100 || !render.locoGuardScript)
@@ -10999,13 +11024,36 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 26 did not hand off the Cooper objective.");
                         const auto chaseStart = render.locoCooper->position;
                         const int cashBeforeEscape = playback.playerCash;
-                        playback.player->position = chaseStart;
-                        playback.player->position[0] += 19999;
+                        // OG-346: WaitEscape (101) compares its authored minimum with the 3D length from the
+                        // player, whom PlayerTest::Update's floor (OG-324) has put on the ground before
+                        // ScriptManager::update, to the Cooper. The probe places the player (placeSmokePlayer) east
+                        // of the Cooper at the x offset whose ground position lies 1 cm inside, then 1 cm outside,
+                        // that distance.
+                        const auto escapeCm = static_cast<float>(
+                            decodeCityWaitEscape({101, route.cooperEscapeCommands.front().second}).distanceCm);
+                        const auto placeAtEscapeLength = [&](float length) {
+                            std::array<float, 3> at{chaseStart[0] + length, chaseStart[1], chaseStart[2]};
+                            for (int pass = 0; pass < 8; ++pass) {
+                                const auto placed = placeSmokePlayer(render, at, 1500);
+                                const float dz = placed[2] - chaseStart[2];
+                                const float placedLength = std::sqrt((placed[0] - chaseStart[0]) * (placed[0] - chaseStart[0]) +
+                                                                     (placed[1] - chaseStart[1]) * (placed[1] - chaseStart[1]) +
+                                                                     dz * dz);
+                                if (std::abs(placedLength - length) < 0.25f) return placedLength;
+                                if (std::abs(dz) >= length) break;
+                                at = {chaseStart[0] + std::sqrt(length * length - dz * dz), chaseStart[1], placed[2]};
+                            }
+                            throw std::runtime_error("Script 26 escape probe found no ground at " + std::to_string(length) +
+                                                     " cm from the Cooper.");
+                        };
+                        if (!(placeAtEscapeLength(escapeCm - 1) < escapeCm))
+                            throw std::runtime_error("Script 26 escape probe is not inside the escape distance.");
                         update(0);
                         if (!render.locoCooperScript || playback.playerCash != cashBeforeEscape ||
                             !render.locoCooper->occupied)
                             throw std::runtime_error("Script 26 did not wait for the live Cooper escape distance.");
-                        playback.player->position[0] += 1;
+                        if (!(placeAtEscapeLength(escapeCm + 1) >= escapeCm))
+                            throw std::runtime_error("Script 26 escape probe is not outside the escape distance.");
                         update(0);
                         update(0);
                         if (render.locoCooperScript || !playback.openingMissionsPaid[3] ||
@@ -11019,7 +11067,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        playback.player->position = route.marker.position;
+                        placeSmokePlayer(render, route.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 4 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 27 did not start at the LC checkpoint.");
@@ -11034,7 +11082,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.hummerRouteScript || render.hummerRouteMarker || !playback.vehicle ||
                             render.opening.payphone->postFight.nextCheckpoint->cooperNextDriveObjective.empty() || !render.cooperNextDriveFirstSurface)
                             throw std::runtime_error("Script 27 did not wait for entry into the protected Hummer.");
-                        playback.player->position = playback.vehicle->position;
+                        placeSmokePlayer(render, playback.vehicle->position);
                         playback.drive(render.opening, render.terrain, {}, 0, true);
                         update(0);
                         // OG-174: WaitStolen / WaitCheckpointCar see the player in the car once
@@ -11079,7 +11127,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.taggedFightScript || !lastOpponent.taggedForKill ||
                             lastOpponent.disablePending || lastOpponent.disabled)
                             throw std::runtime_error("Script 27 released the fight while a target was alive.");
-                        playback.player->position = lastOpponent.pose.position;
+                        placeSmokePlayer(render, lastOpponent.pose.position);
                         lastOpponent.health = 1;
                         playback.punchLocoOpponent(render.opening, render.terrain, 0, true, true);
                         for (int step = 0; step < 20 && lastOpponent.health > 0; ++step)
@@ -11110,7 +11158,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        playback.player->position = route.marker.position;
+                        placeSmokePlayer(render, route.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 5 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 28 did not start at the retail LC checkpoint.");
@@ -11130,7 +11178,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // +0xf0 & 0x400 and a vehicle; on foot inside the radius it raises message 0x3023
                         // (ScriptManager::message -> Mission::message) and keeps waiting with the checkpoint
                         // shown. Only a player who drives in releases it.
-                        playback.player->position = route.basketballCheckpoint->position;
+                        placeSmokePlayer(render, route.basketballCheckpoint->position);
                         update(0);
                         if (!render.basketballRouteScript || !render.basketballMarker || render.pendingHummerCinematic ||
                             render.scriptMissionText.hud.textId != 0x3023)
@@ -11264,7 +11312,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 28 player could not leave the car for the guard fight.");
                         if (!render.taggedFightScript || !lastGuard.taggedForKill)
                             throw std::runtime_error("Script 28 cleared the fight while the player left the car.");
-                        playback.player->position = lastGuard.pose.position;
+                        placeSmokePlayer(render, lastGuard.pose.position);
                         lastGuard.health = 1;
                         playback.punchLocoOpponent(render.opening, render.terrain, 0, true, true);
                         for (int step = 0; step < 20 && lastGuard.health > 0; ++step)
@@ -11295,7 +11343,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (postBasketball && !postDelivery) {
                         auto& render = *cityRender;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        render.playback.player->position = route.marker.position;
+                        placeSmokePlayer(render, route.marker.position);
                         update(0);
                         if (render.missionTitleIndex != 6 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 29 did not start at the retail LC checkpoint.");
@@ -11314,7 +11362,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.postBasketballFirstSurface || render.checkpointMeshes[15].empty())
                             throw std::runtime_error("Script 29 did not activate its first objective.");
                         auto& playback = render.playback;
-                        playback.player->position = route.postBasketballDestination->position;
+                        placeSmokePlayer(render, route.postBasketballDestination->position);
                         update(0);
                         if (render.postBasketballRouteScript || render.postBasketballMarker ||
                             !render.postBasketballVehicleScript || !playback.vehicle ||
@@ -11323,7 +11371,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             throw std::runtime_error("Script 29 did not stage its car and guards.");
                         // OG-261: WaitStolen (89) sees the player in the car once PlayerTest::startDriving
                         // seats them, at the end of the native entry animation (OG-174), as at script 31.
-                        playback.player->position = playback.vehicle->position;
+                        placeSmokePlayer(render, playback.vehicle->position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -11386,11 +11434,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (!render.repairDriveScript || render.repairDriveMarker || playback.nextMissionVehicleAcquired)
                             throw std::runtime_error("Script 29 did not hide the repair checkpoint and highlight the car on foot.");
-                        playback.player->position = repair.position;
+                        placeSmokePlayer(render, repair.position);
                         update(0);
                         if (!render.repairDriveScript || render.repairDriveMarker)
                             throw std::runtime_error("Script 29 admitted the player to the repair checkpoint on foot.");
-                        playback.player->position = car.position;
+                        placeSmokePlayer(render, car.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -11494,11 +11542,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
                         if (!render.elToroFirstSurface || render.checkpointMeshes[19].empty())
                             throw std::runtime_error("Missing retail El Toro checkpoint geometry.");
-                        render.playback.player->position = route.marker.position;
+                        placeSmokePlayer(render, route.marker.position);
                         update(0);
                         if (!render.nextMissionMarker || render.nextMissionFadeMs)
                             throw std::runtime_error("Script 30 incorrectly started at the old LC checkpoint.");
-                        render.playback.player->position = route.elToroCheckpoint->position;
+                        placeSmokePlayer(render, route.elToroCheckpoint->position);
                         update(0);
                         if (render.missionTitleIndex != 7 || !render.nextMissionFadeMs || render.nextMissionMarker)
                             throw std::runtime_error("Script 30 did not start at the retail El Toro checkpoint.");
@@ -11517,7 +11565,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.elToroDestinationFirstSurface || render.checkpointMeshes[20].empty())
                             throw std::runtime_error("Script 30 did not activate the authored destination.");
                         auto& playback = render.playback;
-                        playback.player->position = route.elToroDestination->position;
+                        placeSmokePlayer(render, route.elToroDestination->position);
                         update(0);
                         if (render.elToroDestinationMarker || render.elToroDestinationScript ||
                             render.pendingHummerCinematic != &route.elToroArrival)
@@ -11608,11 +11656,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(0);
                         if (!render.elToroDriveScript || render.elToroDriveMarker || playback.nextMissionVehicleAcquired)
                             throw std::runtime_error("Script 30 did not hide its checkpoint and highlight the Cooper on foot.");
-                        playback.player->position = gate.position;
+                        placeSmokePlayer(render, gate.position);
                         update(0);
                         if (!render.elToroDriveScript)
                             throw std::runtime_error("Script 30 accepted the Cooper destination on foot.");
-                        playback.player->position = car.position;
+                        placeSmokePlayer(render, car.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -11645,7 +11693,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (postCooperDelivery && !postVan) {
                         auto& render = *cityRender;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        render.playback.player->position = route.elToroCheckpoint->position;
+                        placeSmokePlayer(render, route.elToroCheckpoint->position);
                         update(0);
                         if (render.missionTitleIndex != 8 || !render.nextMissionFadeMs)
                             throw std::runtime_error("Script 31 did not start at El Toro after Continue.");
@@ -11664,7 +11712,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->vanMissionObjective.empty() ||
                             render.opening.actors.at(*render.opening.vehicleActor).name != "aVan_00")
                             throw std::runtime_error("Script 31 did not stage and track the required van.");
-                        playback.player->position = playback.vehicle->position;
+                        placeSmokePlayer(render, playback.vehicle->position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -11704,7 +11752,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         van.position = gate.position;
                         van.position[2] = ground->height;
                         van.groundTriangle = ground->triangle;
-                        playback.player->position = van.position;
+                        placeSmokePlayer(render, van.position);
                         update(0);
                         // OG-178: WaitCheckpointCar, then StopObject(aVan_00): the van stops, the player stays
                         // seated, and the scene's MoveTo(Marker_C2M9P01, Player) teleports them out.
@@ -11720,7 +11768,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (render.postFightCinematic || !render.vanReentryScript || van.occupied ||
                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag))
                             throw std::runtime_error("Script 31 did not teleport the player out and wait for reentry to the van.");
-                        playback.player->position = van.position;
+                        placeSmokePlayer(render, van.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -11846,7 +11894,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.vanPoliceEscapeScript || render.vanEnteredForEscape || render.wanted.level() != 2 ||
                             render.achievements->stat(26) != 2 || !render.wantedStars[1].descriptor)
                             throw std::runtime_error("Script 31 did not apply its wanted level and van objective.");
-                        playback.player->position = van.position;
+                        placeSmokePlayer(render, van.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -11909,10 +11957,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->vanFourthDriveObjective.empty() || render.checkpointMeshes[25].empty())
                             throw std::runtime_error("Script 31 did not display the fourth van objective and checkpoint.");
                         const auto& fourth = *route.vanFourthDriveCheckpoint;
-                        playback.player->position = fourth.position;
+                        placeSmokePlayer(render, fourth.position);
                         update(0);
                         if (!render.vanDriveScript) throw std::runtime_error("The fourth checkpoint accepted the player on foot.");
-                        playback.player->position = van.position;
+                        placeSmokePlayer(render, van.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -11939,7 +11987,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->vanFinalEntryObjective.empty() ||
                             !staged || van.position != staged->position || playback.nextMissionVehicleAcquired)
                             throw std::runtime_error("The fourth arrival did not stage the final van reentry.");
-                        playback.player->position = van.position;
+                        placeSmokePlayer(render, van.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -11982,7 +12030,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        playback.player->position = route.elToroCheckpoint->position;
+                        placeSmokePlayer(render, route.elToroCheckpoint->position);
                         update(0);
                         if (render.missionTitleIndex != 9 || !render.nextMissionFadeMs ||
                             route.script19EntranceFadeMs != 200 || route.script19Title->id != 2)
@@ -12002,7 +12050,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.actors.at(*render.opening.vehicleActor).name != route.postBasketballVehicle)
                             throw std::runtime_error("Script 19 did not activate the vehicle acquisition objective.");
                         auto& car = *playback.vehicle;
-                        playback.player->position = car.position;
+                        placeSmokePlayer(render, car.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -12140,7 +12188,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                              (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
                         if (car.occupied || car.doorAction)
                             throw std::runtime_error("Script 19 player could not leave the car for the return checkpoint.");
-                        playback.player->position = returnGate.position;
+                        placeSmokePlayer(render, returnGate.position);
                         update(0);
                         if (render.taggedFightScript || render.script19ReturnMarker ||
                             render.pendingHummerCinematic != &route.script19Closing)
@@ -12174,7 +12222,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        playback.player->position = route.elToroCheckpoint->position;
+                        placeSmokePlayer(render, route.elToroCheckpoint->position);
                         update(0);
                         if (render.missionTitleIndex != 10 || !render.nextMissionFadeMs ||
                             route.script20EntranceFadeMs != 250 || route.script20Title->id != 3)
@@ -12193,7 +12241,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->script20DriveObjective.empty())
                             throw std::runtime_error("Script 20 did not activate its vehicle objective.");
                         auto& car = *playback.vehicle;
-                        playback.player->position = car.position;
+                        placeSmokePlayer(render, car.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -12301,14 +12349,15 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& firstPursuer = playback.locoOpponents.at("Loco_00");
                         // OG-261/OG-297: the retreat program took its first step in the retreat scene's last frame, which
                         // only loaded Wait(1000)'s counter (Wait 0x33ad06; SCRIPT_VM.md, Wait 57).
-                        playback.player->position = firstPursuer.pose.position;
+                        placeSmokePlayer(render, firstPursuer.pose.position);
                         update(1000);
                         if (firstPursuer.rangedTarget) throw std::runtime_error("Script 20 attack began before the retail wait.");
                         update(1);
                         if (!render.script20RetreatScript || firstPursuer.rangedTarget != "Player" ||
                             firstPursuer.disablePending)
                             throw std::runtime_error("Script 20 did not wait for escape from the first pursuer.");
-                        playback.player->position[0] += 30000;
+                        placeSmokePlayer(render, {playback.player->position[0] + 30000, playback.player->position[1],
+                                                  playback.player->position[2]}, 1500);
                         update(0);
                         const auto allDisabling = std::all_of(playback.locoOpponents.begin(), playback.locoOpponents.end(),
                             [](const auto& entry) { return entry.second.disabled || entry.second.disablePending; });
@@ -12349,7 +12398,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // runs resetGame(true, -1) 0x33ed95, whose missionIdle 0x33d2e1 runs Mission::idle.
                         if (render.mission.fields().currentMissionId != -1 || render.mission.getState() != 0)
                             throw std::runtime_error("Continue did not leave the Mission idle as LoadAndApply does.");
-                        playback.player->position = route.script32Checkpoint->position;
+                        placeSmokePlayer(render, route.script32Checkpoint->position);
                         update(0);
                         if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script32Intro ||
                             route.script32EntranceFadeMs != 500)
@@ -12390,7 +12439,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        playback.player->position = route.script33Checkpoint->position;
+                        placeSmokePlayer(render, route.script33Checkpoint->position);
                         update(0);
                         if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script33Intro)
                             throw std::runtime_error("Script 33 did not start at its retail mission marker.");
@@ -12412,7 +12461,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.missionCarDriveObjectiveActive || render.opening.payphone->postFight.nextCheckpoint->script33EntryObjective.empty())
                             throw std::runtime_error("Script 33 did not activate the Lincoln objective.");
                         auto& car = *playback.vehicle;
-                        playback.player->position = car.position;
+                        placeSmokePlayer(render, car.position);
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
@@ -12512,11 +12561,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& render = *cityRender;
                         auto& playback = render.playback;
                         const auto& route = *render.opening.payphone->postFight.nextCheckpoint;
-                        playback.player->position = route.script33UnlockedCheckpoints[1]->position;
+                        placeSmokePlayer(render, route.script33UnlockedCheckpoints[1]->position);
                         update(0);
                         if (!render.nextMissionMarker || render.pendingHummerCinematic)
                             throw std::runtime_error("The parallel race marker triggered Script 36.");
-                        playback.player->position = route.script33UnlockedCheckpoints[0]->position;
+                        placeSmokePlayer(render, route.script33UnlockedCheckpoints[0]->position);
                         update(0);
                         if (render.nextMissionMarker || render.pendingHummerCinematic != &route.script36Intro)
                             throw std::runtime_error("Script 36 did not trigger at CheckpointMission_C3M2.");
@@ -12537,7 +12586,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             render.opening.payphone->postFight.nextCheckpoint->script36TravelObjective.empty() || render.checkpointMeshes[35].empty() ||
                             route.script36TravelCheckpoint->name != "Checkpoint_C3M2_01")
                             throw std::runtime_error("Script 36 did not show its first travel objective.");
-                        playback.player->position = route.script36TravelCheckpoint->position;
+                        placeSmokePlayer(render, route.script36TravelCheckpoint->position);
                         update(0);
                         if (render.script36Travel || render.nextMissionMarker ||
                             render.pendingHummerCinematic != &route.script36Arrival)
