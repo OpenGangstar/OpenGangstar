@@ -481,9 +481,11 @@ grid that was not compiled from the stream it is given.
 
 - It owns no visibility pass. In the session, `GS3DStuff::update` runs
   `GS3DStuff::updateVisibility` (`RetailWorldSession::updateVisibility`, the K23 host).
-- `CityStaticBatches::draw(visibility, host, camera, tick, vertices)` is the drawAll half:
-  billboard OnAnimate (IsVisible from `host`), the grid's OnRegisterSceneNode / render, then the
-  billboard mesh nodes. The City path's `update` is now its own pass followed by the same `draw`.
+- `CityStaticBatches::draw(visibility, scene, camera, tick, vertices)` is the drawAll half: the
+  grid's OnRegisterSceneNode / render, then the billboard mesh nodes at the stored matrices of
+  `scene`, the RetailCityScene whose root walk ran the billboard OnAnimate (OG-378: draw runs none
+  of its own; on the session that is `RetailWorldSession::cityScene()`). The City path's `update`
+  is its own pass, the billboard roots' OnAnimate on its own RetailCityScene, then the same `draw`.
 - `update` and `cityVisibilityHost` throw on a session-fed instance.
 
 `retail_world_session_assets` (`retailStaticCityFeed`, tests/world_session.cpp) compares both over

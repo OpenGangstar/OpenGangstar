@@ -212,9 +212,9 @@ file when at most two tasks reserve it (`file`), else the cluster's own host tas
 
 | Interface::method | Status | Strict stop / detail | Owner task |
 | --- | --- | --- | --- |
-| `RetailSceneRenderNode::renderVertexCount` | strict | 0x29f205 at world_host_boundary.cpp:214 | OG-381, OG-382 (file) |
-| `RetailSceneDrawAllHost::drawStencilShadow` | strict | 0x2d0885 at world_host_boundary.cpp:286 | OG-381, OG-382 (file) |
-| `RetailSessionBoundary::decodePreloadSound` | strict | 0x352f4d at world_host_boundary.cpp:712 | OG-381, OG-382 (file) |
+| `RetailSceneRenderNode::renderVertexCount` | strict | 0x29f205 at world_host_boundary.cpp:214 | OG-191 (cluster task (DONE)) |
+| `RetailSceneDrawAllHost::drawStencilShadow` | strict | 0x2d0885 at world_host_boundary.cpp:286 | OG-191 (cluster task (DONE)) |
+| `RetailSessionBoundary::decodePreloadSound` | strict | 0x352f4d at world_host_boundary.cpp:712 | OG-191 (cluster task (DONE)) |
 
 ### Gate K27: Level-object kinds host (Item / Checkpoint / Shop / Path callees) (3)
 
@@ -1261,7 +1261,7 @@ tests/world_host_player_frame_original.inc (the original ARM bodies under unicor
 | `RetailPlayerAttackSelf::showBloodSplash` (world_host_player_attack.h:115) | routed | frame | `Character::showBloodSplash` 0x2f30d5 | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::goToIdle` (world_host_player_attack.h:116) | routed | frame | `Character::goToIdle` 0x2f1cfd | PlayerSide | recorded 1 |  |
 | `RetailPlayerAttackSelf::shoot` (world_host_player_attack.h:117) | routed | frame | `PlayerTest::shoot` 0x303b6d | PlayerSide | recorded 1 |  |
-| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:7968 | mixed 1; real 1; throw 4 |  |
+| `RetailPlayerCombatSource::playerCombat` (world_host_targets.h:64) | partial | frame | (no comment) | 0x2f4a79 at vulkan.cpp:7971 | mixed 1; real 1; throw 4 |  |
 <!-- END GENERATED: table K05 -->
 
 ### K06 Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) (42 host methods: routed 36, partial 6; open load 0, teardown 0)
@@ -3609,10 +3609,10 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::playerAmbientSound` (retail_application.h:92) | routed | frame | `PlayerTest::getAmbientSound` 0x300e0d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::subPlayerCash` (retail_application.h:93) | routed | frame | `PlayerTest::subCash` 0x30189d | GSMenuRows | recorded 1 |  |
 | `RetailApplicationWorldRows::stopVehicle` (retail_application.h:94) | routed | frame | `Vehicle::Stop` 0x309ead | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:95) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:7600 | recorded 1 |  |
+| `RetailApplicationWorldRows::repairVehicle` (retail_application.h:95) | partial | frame | `Vehicle::repair` 0x30b9a5 | 0x30ba30 at vulkan.cpp:7603 | recorded 1 |  |
 | `RetailApplicationWorldRows::updateCarSounds` (retail_application.h:96) | routed | frame | `Vehicle::UpdateCarSounds` 0x30822d | GSMenuRows | recorded 1 |  |
-| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:97) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:7606 | recorded 1 |  |
-| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:98) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:7607 | recorded 1 |  |
+| `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:97) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:7609 | recorded 1 |  |
+| `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:98) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:7610 | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:99) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:159) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
 | `RetailMenuHost::timeStamp` (retail_menu.h:160) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:244 | notReached 3; real 7 |  |

@@ -6153,6 +6153,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     cityReleasedCarCheck(city, cameraPose);
     // OG-138: the original frame. updateVisibility and the batch grid see the CameraManager
     // camera node: position, target, up, FOV, near and far (OG-148) and the device aspect.
+    // OG-378: between them, the root walk's billboard-root OnAnimate runs on the CityStaticBatches'
+    // own RetailCityScene, this switch-off path's one owner of that state (no RetailWorldSession here).
     const CityStaticBatches::Frame* staticFrame = nullptr;
     if (city.staticBatches) {
         RetailVisibilityCamera retailCamera;
@@ -6420,7 +6422,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         void* mapped = nullptr;
         check(VK_CALL(vkMapMemory)(vk.device, city.geometryMemory, 0, city.indexOffset, 0, &mapped),
               "vkMapMemory (actor skinning)");
-        // OG-144: the camera-facing billboard mesh nodes posed by CityStaticBatches::update.
+        // OG-144: the camera-facing billboard mesh nodes posed by CityStaticBatches::update (OG-378: at
+        // the stored matrices its RetailCityScene's root walk left).
         if (staticFrame)
             for (const auto& [first, count] : staticFrame->posedVertices)
                 std::memcpy(static_cast<char*>(mapped) + size_t(first) * sizeof(CityVertex),

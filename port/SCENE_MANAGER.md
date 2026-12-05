@@ -254,6 +254,15 @@ No city node has an animator: constructScene(bool) 0x297d8d adds constructAnimat
 SAnimation or a frame-list image, and the city reader rejects both. og373_city_walk.py (port/build/reviews/OG-373)
 runs 0x273335, 0x273141, 0x29c541, 0x2d29a9, 0x2a2749, 0x2f800d (hidden) and 0x2d7efd unmodified under unicorn.
 
+OG-378: RetailCityScene is the only owner of the billboard OnAnimate state. `CityStaticBatches::draw` (drawAll's
+half) runs no OnAnimate and poses the billboard mesh nodes at the stored matrices of the RetailCityScene it is
+given. The switch-off CityRender has no session, so its `CityStaticBatches` builds its own step-3 / step-4
+RetailCityScene and its `update` runs the billboard roots' `animateBillboardRoot` between updateVisibility and the
+draw: the root parent is the never-moved manager root (identity, 0x40 clear after the load's first walk, byte clear;
+tests/world_session.cpp checks the session's root has these values), and the camera position is the camera's
+stored +0x24 from the previous walk (the camera follows the billboard roots in the Children list). The walk time
+there is the `batchTick` stand-in above; the city node and light walks are not composed on that path.
+
 The actor scenes are not a segment of their own: each is appended at its own addChild, so actor scenes and the
 children above interleave in call order, and an actor spawned after the load follows the trail meshes. In the retail
 session at step 7 the list is the city node, the 2 lights, 174 actor scenes added after step 4's collect and before the

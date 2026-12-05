@@ -728,14 +728,17 @@ struct RetailVisibilityCamera;
 struct RetailVisibilityFrame;
 struct RetailVisibilityWorld;
 class RetailBatchGrid;
+class RetailCityScene;
 class RetailVisibilityHost;
 class RetailVisibilityOctTree;
 class CityStaticBatches {
 public:
     // The City path: windowWidth is sWindowWidth at load step 4 (the surface width; drawAll sorts
-    // above 800). It builds its own step-4 city (retailVisibilityCityWorld, retailBatchCityStream,
-    // RetailBatchGrid, OctTreeAABB(city, 20)), the step-6 visibility arrays and a scene host
-    // (CityVisibilityHost) for update().
+    // above 800). It builds its own step-3 / step-4 city on a RetailCityScene it owns (OG-378: loadPart per
+    // part, buildWorld, retailBatchCityStream, compileBatch's detachCompiled, RetailBatchGrid,
+    // OctTreeAABB(city, 20)), the step-6 visibility arrays and a scene host (CityVisibilityHost) for update().
+    // The switch-off CityRender has no RetailWorldSession, so that scene is the one owner of the city's
+    // scene-node state on this path (cityScene()).
     CityStaticBatches(const CityAssets& city, CityDrawData& draw, int32_t windowWidth = 480);
     // OG-286: fed from the world session (RetailWorldSession::city(), visibilityWorld(), batchStream(),
     // batchGrid() and octTree(): GS3DStuff::load step 4's objects). The grid is borrowed: its
@@ -776,7 +779,7 @@ public:
         const RetailVisibilityFrame* visibility = nullptr;  // updateVisibility renderables, original order
         uint64_t drawListDigest = 0;                        // retailBatchFrameDigest(*batches)
         uint64_t renderableDigest = 0;
-        size_t animatedBillboards = 0;                      // visible CustomBillboardSceneNode::OnAnimate calls
+        size_t animatedBillboards = 0;                      // CustomBillboardSceneNodes the scene's last walk showed
         // OG-144: billboard subtrees are not compiled (BATCH_GRID.md); the visibility pass
         // returns them as renderables and their mesh nodes register after the batch grid
         // node. One entry per registered mesh buffer, registration order; `transparent`
@@ -786,22 +789,38 @@ public:
         // Vertex ranges [first, first + count) rewritten this frame (camera-facing pose).
         std::vector<std::pair<uint32_t, uint32_t>> posedVertices;
     };
-    // One original frame: updateVisibility(camera frustum box, elapsedMs), the billboard
-    // OnAnimate calls (camera-facing rotation and the absolute updates below them), then
-    // the batch grid's OnRegisterSceneNode/render with `tick` (os::Timer::TickCount; must
-    // differ between frames), then the registered billboard mesh nodes. `vertices` is the
-    // CityDrawData vertex array the billboard ranges live in (posed in place).
-    // City path only (throws for a session-fed instance): updateVisibility over this object's pass
-    // and CityVisibilityHost, then draw().
+    // One original frame (City path only; throws for a session-fed instance):
+    //  1. GS3DStuff::update's updateVisibility over this object's pass and CityVisibilityHost (camera frustum
+    //     box, elapsedMs);
+    //  2. Application::_Draw's CCustomSceneManager::update root walk over the city's billboard roots (OG-378):
+    //     RetailCityScene::animateBillboardRoot of each, in BuildRootNodes order, with `tick` as the walk time,
+    //     the scene manager root as their parent (cityStaticBatchesRootParent) and the CameraManager camera's
+    //     stored +0x24 translation (cameraStoredPosition: the value the previous walk's camera OnAnimate
+    //     stored, because the camera follows the billboard roots in the root's Children) with its live target;
+    //  3. the camera's own OnAnimate: its stored +0x24 translation becomes `camera.position`;
+    //  4. draw() over this object's scene.
+    // `tick` stands for both os::Timer::TickCount and the walk's virtual time on the switch-off path (the
+    // batchTick stand-in, SCENE_MANAGER.md; OG-290 retires it). The city node and light walks are not composed
+    // here: nothing on this path reads their state. `vertices` is the CityDrawData vertex array the billboard
+    // ranges live in (posed in place).
     const Frame& update(const RetailVisibilityCamera& camera, uint32_t tick, uint32_t elapsedMs,
                         CityVertex* vertices = nullptr);
-    // OG-286: the drawAll half of the frame (GS3DStuff::draw). `visibility` is this frame's
-    // GS3DStuff::updateVisibility result and `host` the scene host it ran over (the billboard roots'
-    // IsVisible). CustomBillboardSceneNode::OnAnimate of every billboard root, the batch grid's
-    // OnRegisterSceneNode / render with `tick`, then the registered billboard mesh nodes. The
-    // returned frame's `visibility` points at `visibility`.
-    const Frame& draw(const RetailVisibilityFrame& visibility, const RetailVisibilityHost& host,
+    // OG-286 / OG-378: the drawAll half of the frame (GS3DStuff::draw). `visibility` is this frame's
+    // GS3DStuff::updateVisibility result. `scene` is the owner of the city's scene-node state whose root walk
+    // already ran CustomBillboardSceneNode::OnAnimate this frame (RetailWorldSession::cityScene() on the
+    // session, cityScene() on the City path); draw() runs no OnAnimate of its own. Then the batch grid's
+    // OnRegisterSceneNode / render with `tick`, then the registered billboard mesh nodes at the stored
+    // AbsoluteTransformation `scene` holds for them (a node whose value the scene model cannot determine
+    // throws). `scene` must be the one this object's world was exported from (its billboard roots are
+    // checked). The returned frame's `visibility` points at `visibility`.
+    const Frame& draw(const RetailVisibilityFrame& visibility, const RetailCityScene& scene,
                       const RetailVisibilityCamera& camera, uint32_t tick, CityVertex* vertices = nullptr);
+    // The City path's live city scene (throws for a session-fed instance: the session's is
+    // RetailWorldSession::cityScene()).
+    const RetailCityScene& cityScene() const;
+    // The CameraManager camera's stored +0x24 translation as the City path's last root walk left it (before
+    // the first walk: addCameraSceneNode 0x218a45's (0,0,0)).
+    const std::array<float, 3>& cameraStoredPosition() const;
     // The City path's scene host (throws for a session-fed instance).
     const RetailVisibilityHost& cityVisibilityHost() const;
     bool sessionFed() const;

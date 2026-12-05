@@ -1551,13 +1551,40 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
     require(camera.fovRadians == word(0x3f5f66f3) && camera.nearValue == word(0x42480000) &&
                 camera.farValue == word(0x460ca000),
             "OG-286: the opening camera's CameraManager projection words");
+    // OG-378: the City path's root parent (city_view.cpp cityStaticBatchesRootParent: identity, 0x40 clear, byte
+    // clear) is the session's root as its walks leave it after load step 4.
+    {
+        const auto &root = session.graph().root();
+        require(root.absolute() == retailSceneIdentity && !(root.transformFlags() & 0x40u) && !root.absoluteIdentityHint(),
+                "OG-378: the scene manager root after load step 4 is the identity, 0x40 clear, identity byte clear");
+    }
+    require(cityPath.cameraStoredPosition() == RetailCameraNode{}.position,
+            "OG-378: before its first root walk the City path's camera +0x24 is addCameraSceneNode's (0,0,0)");
+    std::vector<CityVertex> firstPose;
     // The session's grid has drawn no frame (the session composes no scene draw: GS3DStuff::draw is only Lock::render).
     for (std::uint32_t tick = 1; tick <= 2; ++tick) {
         const auto &cityFrame = cityPath.update(camera, tick, 0, cityDraw.vertices.data());
-        // The session-fed draw takes the City pass's frame and scene host (this check compares the two draws for
-        // one camera; the session's own row-16 pass completes since OG-279b, tested above): the drawAll
-        // half (billboard OnAnimate, the session grid's OnRegisterSceneNode / render, the billboard mesh nodes).
-        const auto &fedFrame = fed.draw(*cityFrame.visibility, cityPath.cityVisibilityHost(), camera, tick,
+        // OG-378: the City path's root walk ran CustomBillboardSceneNode::OnAnimate on its own RetailCityScene (the
+        // one owner): each shown one ran CRootSceneNode::OnAnimate with this tick, and the camera's +0x24 follows.
+        const auto &scene = cityPath.cityScene();
+        std::size_t shown = 0, walked = 0;
+        for (std::size_t i = 0; i < scene.billboardRootCount(); ++i) {
+            const auto *billboard = scene.customBillboard(i);
+            if (!billboard || !billboard->visible())
+                continue;
+            ++shown;
+            const auto node = scene.exportedNode(scene.billboardRootNode(i));
+            walked += node.rootTime == tick && node.absolute.has_value();
+        }
+        require(shown > 0 && shown == cityFrame.animatedBillboards && walked == shown &&
+                    cityPath.cameraStoredPosition() == camera.position,
+                "OG-378: the City path's billboard OnAnimate state is its RetailCityScene's (" + std::to_string(walked) +
+                    "/" + std::to_string(shown) + " shown roots walked at tick " + std::to_string(tick) + ")");
+        // The session-fed draw takes the City pass's frame and the City path's scene (this check compares the two
+        // draws for one camera; the session's own row-16 pass completes since OG-279b, tested above): the drawAll
+        // half (the session grid's OnRegisterSceneNode / render, the billboard mesh nodes at the scene's stored
+        // matrices; no OnAnimate of its own).
+        const auto &fedFrame = fed.draw(*cityFrame.visibility, cityPath.cityScene(), camera, tick,
                                         sessionDraw.vertices.data());
         std::size_t draws = 0, indices = 0;
         for (const auto &registration : fedFrame.batches->registrations)
@@ -1584,11 +1611,55 @@ void retailStaticCityFeed(RetailWorldSession &session, Application &app) {
             require(fedFrame.billboardDraws[i].surface == cityFrame.billboardDraws[i].surface &&
                         fedFrame.billboardDraws[i].transparent == cityFrame.billboardDraws[i].transparent,
                     "OG-286: billboard draw " + std::to_string(i) + " differs");
+        // OG-378: the first walk's shown billboards faced the camera's stored (0,0,0); the second faces the camera.
+        if (tick == 1) {
+            firstPose = cityDraw.vertices;
+        } else {
+            require(!cityFrame.posedVertices.empty(), "OG-378: the opening camera's second frame poses billboard mesh nodes");
+            const auto &[first, count] = cityFrame.posedVertices.front();
+            require(std::memcmp(&firstPose[first], &cityDraw.vertices[first], count * sizeof(CityVertex)) != 0,
+                    "OG-378: the second walk reads the camera +0x24 the first walk's camera OnAnimate stored");
+        }
+    }
+    // OG-378: the session-fed draw over the session's own state: its last updateVisibility frame and its
+    // RetailCityScene (OG-373's root walk owns the billboard OnAnimate state). draw() runs no OnAnimate of its own,
+    // so the scene's CustomBillboardSceneNode state is unchanged by it.
+    {
+        const auto &scene = *session.cityScene();
+        std::vector<std::optional<std::uint32_t>> before;
+        std::size_t shown = 0;
+        for (std::size_t i = 0; i < scene.billboardRootCount(); ++i) {
+            before.push_back(scene.exportedNode(scene.billboardRootNode(i)).rootTime);
+            const auto *billboard = scene.customBillboard(i);
+            shown += billboard && billboard->visible();
+        }
+        // The session's CameraManager camera (RetailWorldSession::viewFrustum's words; the rig's 3:2 screen).
+        RetailVisibilityCamera sessionCamera;
+        const auto &node = app.camera.node;
+        sessionCamera.position = node.position;
+        sessionCamera.target = node.target;
+        sessionCamera.up = node.up;
+        sessionCamera.fovRadians = node.fov;
+        sessionCamera.nearValue = node.nearValue;
+        sessionCamera.farValue = node.farValue;
+        sessionCamera.aspect = camera.aspect;
+        const auto &frame =
+            fed.draw(session.visibilityPass()->frame(), scene, sessionCamera, 3, sessionDraw.vertices.data());
+        bool unchanged = true;
+        for (std::size_t i = 0; i < scene.billboardRootCount(); ++i)
+            unchanged = unchanged && scene.exportedNode(scene.billboardRootNode(i)).rootTime == before[i];
+        std::cout << "OG-378 session-fed draw over the session's city scene: " << frame.animatedBillboards
+                  << " billboards shown by its last walk, " << frame.visibility->renderables.size() << " renderables, "
+                  << frame.billboardDraws.size() << " billboard draws\n";
+        require(frame.animatedBillboards == shown && unchanged,
+                "OG-378: the session-fed draw reads the session scene's OnAnimate state and runs none of its own");
     }
     // The session-fed instance never runs a visibility pass of its own, and only the City path has CityVisibilityHost.
     require(rejection([&] { fed.update(camera, 3, 0); }).find("GS3DStuff::updateVisibility 0x2dd7e1") != std::string::npos &&
-                rejection([&] { fed.cityVisibilityHost(); }).find("K23") != std::string::npos,
-            "OG-286: a session-fed instance refuses update() and has no City visibility host");
+                rejection([&] { fed.cityVisibilityHost(); }).find("K23") != std::string::npos &&
+                rejection([&] { fed.cityScene(); }).find("RetailWorldSession::cityScene()") != std::string::npos &&
+                rejection([&] { fed.cameraStoredPosition(); }).find("cameraAbsolute") != std::string::npos,
+            "OG-286 / OG-378: a session-fed instance refuses update() and has no City visibility host, scene or camera");
     {
         auto stream = *session.batchStream();
         stream.draws.pop_back();

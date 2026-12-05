@@ -9860,7 +9860,7 @@
     {
       "id": "OG-378",
       "title": "CityStaticBatches::draw (city_view.cpp ~3914) is a second owner of billboard OnAnimate state (own clock, placement, root treated as identity, no visibility/option checks below the root); merge with the RetailCityScene OnAnimate path",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-373 review F1. Paths do not run together today; merge before drawAll (OG-377) makes them meet."
     },
     {
@@ -9912,7 +9912,7 @@
         "OG-377"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-377 worker. Next retail-session draw stop. Coordinate with OG-378 (billboard OnAnimate owner)."
     },
     {
@@ -9930,6 +9930,23 @@
       "blockers": [],
       "status": "AVAILABLE",
       "notes": "From OG-377 worker. Retail sets orientation 0."
+    },
+    {
+      "id": "OG-383",
+      "description": "Interactive --retail-session (without --opening-smoke-test) crashed twice during GSLoading with exit 139 in the OG-378 review build. Reproduce on main, find the faulting site (debugger / Debug build / crash dump), and fix it faithfully or turn it into a named strict stop. Also: neither smoke digest (retailBatchFrameDigest, cityRenderableDigest) hashes billboard vertices, matrices or draws - add a billboard-pose digest to the opening smoke; fix the vt+0x110 getTarget comment at world_host_boundary.cpp:~306 (getTarget is vt+0x11c, 0x25627d).",
+      "resources": [
+        "port/vulkan.cpp",
+        "port/world_host_boundary.cpp",
+        "port/city_view.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-378"
+      ],
+      "blockers": [],
+      "status": "IN_PROGRESS",
+      "notes": "From OG-378 review."
     }
   ],
   "orchestrator_resources": [

@@ -3621,6 +3621,23 @@ uint64_t cityRenderableDigest(const std::vector<RetailVisibilityEntry>& list)
     return h;
 }
 
+// OG-378: the scene manager's root (CSceneManager's own ISceneNode) as the parent of the city's root children on
+// the switch-off path. Nothing moves the root: its relative stays the ctor's identity, so its stored +0x24 is the
+// identity, and updateAbsolutePosition 0x273141 never recomputes it (parentless, no 0xbf flag bit). The ctor
+// leaves 0x40 set (flags 0x240, RetailActorSceneNode) and the first root walk's ISceneNode::OnAnimate 0x273335
+// clears it (0x273392); that walk is one of the load loop's Application::_Draw scene updates (every load update
+// walks the root, OG-373), so every walk after the load sees it clear. The absolute's definitelyIdentity byte is clear (the ctor's update recomposes).
+// RetailWorldSession reads the same three values from its RetailActorGraph root (tests/world_session.cpp checks
+// that they are these).
+RetailCityScene::RootParent cityStaticBatchesRootParent()
+{
+    RetailCityScene::RootParent root;
+    root.absolute = retailSceneIdentity;
+    root.changed = false;
+    root.identity = false;
+    return root;
+}
+
 } // namespace
 
 struct CityStaticBatches::State {
@@ -3636,9 +3653,13 @@ struct CityStaticBatches::State {
     CityVisibilityHost host;
     std::unique_ptr<RetailVisibilityOctTree> tree;
     std::unique_ptr<RetailVisibilityPass> pass;
-    struct Billboard { uint32_t node; RetailCustomBillboard state; RetailSceneQuaternion rotation{0, 0, 0, 1}; };
-    std::vector<Billboard> billboards;
-    std::vector<int32_t> billboardOf;          // graph node -> index into billboards (roots), -1
+    // OG-378: City path only: the live city scene (GS3DStuff::load steps 3 and 4), the one owner of the city's
+    // scene-node state on the switch-off path, and the CameraManager camera's stored +0x24 translation its root
+    // walk reads (addCameraSceneNode 0x218a45 stores (0,0,0); RetailCameraNode).
+    std::unique_ptr<RetailCityScene> scene;
+    std::array<float, 3> cameraStored = RetailCameraNode{}.position;
+    // world.roots.billboardNodes: the billboard roots the scene passed to draw() must have.
+    std::vector<uint32_t> billboardRootNodes;
     // OG-144: one record per drawable billboard mesh node (not 'emty': render() filters those).
     struct BillboardMesh {
         uint32_t node = 0;
@@ -3650,10 +3671,6 @@ struct CityStaticBatches::State {
     };
     std::vector<BillboardMesh> billboardMeshes;
     std::vector<int32_t> billboardMeshOf;      // graph node -> index into billboardMeshes, -1
-    std::vector<uint32_t> billboardRootOf;     // graph node -> its billboard root (subtree nodes)
-    std::vector<RetailSceneMatrix> absolute;   // per graph node: current AbsoluteTransformation
-    std::vector<RetailVisibilityWorld::NodeOrigin> origins;
-    std::vector<RetailVisibilityGraphNode> graph;
     Frame frame;
 };
 
@@ -3661,9 +3678,15 @@ CityStaticBatches::CityStaticBatches(const CityAssets& city, CityDrawData& draw,
     : state(std::make_unique<State>())
 {
     auto& s = *state;
-    // GS3DStuff::load step 4 as RetailWorldSession's buildCity performs it (world_session.cpp).
-    const auto world = retailVisibilityCityWorld(city);
+    // GS3DStuff::load steps 3 and 4 as RetailWorldSession's loadCityVisual / buildCity perform them
+    // (world_session.cpp), on this path's own live scene (OG-378): loadCityPart per part, step 4's buildWorld
+    // under the root, compileBatch's CleanParents of every registered node. The world is the one
+    // retailVisibilityCityWorld exports (the same loadPart / buildWorld).
+    s.scene = std::make_unique<RetailCityScene>(city);
+    for (size_t part = 0; part < city.districts.size(); ++part) s.scene->loadPart(part);
+    const auto world = s.scene->buildWorld(cityStaticBatchesRootParent());
     const auto stream = retailBatchCityStream(city, world, windowWidth);
+    s.scene->detachCompiled(stream.registeredNodes);
     s.ownedGrid = std::make_unique<RetailBatchGrid>(stream.draws);
     s.grid = s.ownedGrid.get();
     s.tree = std::make_unique<RetailVisibilityOctTree>(world.roots.roots, 20);
@@ -3795,27 +3818,15 @@ void CityStaticBatches::build(const CityAssets& city, const RetailVisibilityWorl
 
     summary.octreeNodes = static_cast<size_t>(tree.nodeCount());
     summary.billboardRoots = world.billboardRoots.size();
-    s.billboardOf.assign(world.graph.size(), -1);
-    for (const auto& root : world.billboardRoots)
-        if (root.customBillboard) {
-            s.billboardOf[root.node] = static_cast<int32_t>(s.billboards.size());
-            s.billboards.push_back({root.node, RetailCustomBillboard{}});
-        }
-    summary.customBillboards = s.billboards.size();
+    summary.customBillboards = static_cast<size_t>(std::count_if(
+        world.billboardRoots.begin(), world.billboardRoots.end(), [](const auto& root) { return root.customBillboard; }));
+    s.billboardRootNodes = world.roots.billboardNodes;
 
     // OG-144: billboard subtrees stay attached and dynamic. Each drawable mesh node gets its
-    // own surfaces and a vertex range holding the mesh-local vertices; update() poses them
-    // with the node's current AbsoluteTransformation (the camera-facing root rotation).
-    s.origins = world.origins;
-    s.graph = world.graph;
-    s.absolute.assign(world.graph.size(), retailSceneIdentity);
-    for (size_t i = 0; i < world.graph.size(); ++i)
-        if (world.meshBindings[i].mesh) s.absolute[i] = world.meshBindings[i].absolute;
-    for (const auto& root : world.billboardRoots) s.absolute[root.node] = root.absolute;
+    // own surfaces and a vertex range holding the mesh-local vertices; draw() poses them with
+    // the stored AbsoluteTransformation the city scene's root walk left (OG-378).
     s.billboardMeshOf.assign(world.graph.size(), -1);
-    s.billboardRootOf.assign(world.graph.size(), UINT32_MAX);
-    std::function<void(uint32_t, uint32_t)> collect = [&](uint32_t node, uint32_t root) {
-        s.billboardRootOf[node] = root;
+    std::function<void(uint32_t)> collect = [&](uint32_t node) {
         const auto& binding = world.meshBindings[node];
         if (binding.mesh && world.graph[node].type != retailSceneEmptyType) {
             const auto& mesh = *binding.mesh;
@@ -3863,9 +3874,9 @@ void CityStaticBatches::build(const CityAssets& city, const RetailVisibilityWorl
             s.billboardMeshOf[node] = static_cast<int32_t>(s.billboardMeshes.size());
             s.billboardMeshes.push_back(std::move(record));
         }
-        for (const auto child : world.graph[node].children) collect(child, root);
+        for (const auto child : world.graph[node].children) collect(child);
     };
-    for (const auto root : world.roots.billboardNodes) collect(root, root);
+    for (const auto root : world.roots.billboardNodes) collect(root);
     summary.billboardMeshNodes = s.billboardMeshes.size();
     s.endSurface = draw.surfaces.size();
 }
@@ -3887,6 +3898,22 @@ const RetailVisibilityHost& CityStaticBatches::cityVisibilityHost() const
     return state->host;
 }
 
+const RetailCityScene& CityStaticBatches::cityScene() const
+{
+    if (state->sessionFed)
+        throw std::logic_error("CityStaticBatches: a session-fed instance owns no city scene; the session's is "
+                               "RetailWorldSession::cityScene() (OG-373).");
+    return *state->scene;
+}
+
+const std::array<float, 3>& CityStaticBatches::cameraStoredPosition() const
+{
+    if (state->sessionFed)
+        throw std::logic_error("CityStaticBatches: a session-fed instance walks no root; the session's camera +0x24 "
+                               "is RetailWorldSessionBoundary::cameraAbsolute().");
+    return state->cameraStored;
+}
+
 const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibilityCamera& camera, uint32_t tick,
                                                           uint32_t elapsedMs, CityVertex* vertices)
 {
@@ -3897,46 +3924,44 @@ const CityStaticBatches::Frame& CityStaticBatches::update(const RetailVisibility
                                "with draw().");
     // GS3DStuff::update: updateVisibility with the camera's view-frustum box.
     const auto& visibility = s.pass->update(s.host, retailVisibilityFrustum(camera).boundingBox, elapsedMs);
-    return draw(visibility, s.host, camera, tick, vertices);
+    // OG-378: Application::_Draw's CCustomSceneManager::update root walk, its billboard-root children in the
+    // root's Children order (BuildRootNodes'): CustomBillboardSceneNode::OnAnimate 0x2f800d (or a DefaultFactory
+    // root's ISceneNode::OnAnimate 0x273335) on the live scene, IsVisible below the root from updateVisibility's
+    // host. A visible one reads CameraManager::getInstance()->getCamera() (0x2f8058): getAbsolutePosition (vt+0xb8,
+    // ISceneNode 0x273b3d: the camera's stored +0x24 translation, which the camera's own OnAnimate stores after the
+    // billboard roots) and getTarget (vt+0x11c, CCameraSceneNode 0x25627d: +0x150, live).
+    const auto root = cityStaticBatchesRootParent();
+    const auto view = [&] {
+        RetailCityScene::BillboardCamera result;
+        result.position = s.cameraStored;
+        result.target = camera.target;
+        return result;
+    };
+    for (size_t i = 0; i < s.scene->billboardRootCount(); ++i)
+        s.scene->animateBillboardRoot(i, tick, root, s.host, view);
+    // The camera's ISceneNode::OnAnimate 0x273335 (a later root child): updateAbsolutePosition stores
+    // mult34(root absolute, relative); the root's identity absolute (byte clear) keeps the translation.
+    s.cameraStored = camera.position;
+    return draw(visibility, *s.scene, camera, tick, vertices);
 }
 
 const CityStaticBatches::Frame& CityStaticBatches::draw(const RetailVisibilityFrame& visibility,
-                                                        const RetailVisibilityHost& host,
+                                                        const RetailCityScene& scene,
                                                         const RetailVisibilityCamera& camera, uint32_t tick,
                                                         CityVertex* vertices)
 {
     auto& s = *state;
+    if (scene.billboardRootCount() != s.billboardRootNodes.size())
+        throw std::invalid_argument("CityStaticBatches::draw: the city scene is not the one this world was exported from.");
+    for (size_t i = 0; i < s.billboardRootNodes.size(); ++i)
+        if (scene.billboardRootNode(i) != s.billboardRootNodes[i])
+            throw std::invalid_argument("CityStaticBatches::draw: the city scene is not the one this world was exported from.");
     const auto frustum = retailVisibilityFrustum(camera);
-    // drawAll: OnAnimate (CustomBillboardSceneNode::OnAnimate faces every visible billboard
-    // root toward the camera; its compiled children were detached, so nothing it rotates is
-    // drawn), then OnRegisterSceneNode (the batch grid) and the render passes.
+    // OG-378: drawAll runs no OnAnimate: the scene's root walk (CCustomSceneManager::update) already ran
+    // CustomBillboardSceneNode::OnAnimate on every billboard root. Count the CustomBillboardSceneNodes it showed.
     size_t animated = 0;
-    for (auto& billboard : s.billboards) {
-        billboard.state.setVisible(host.visible(billboard.node));
-        RetailCustomBillboard::AnimateInput input;
-        input.time = tick;
-        input.cameraPosition = camera.position;
-        input.cameraTarget = camera.target;
-        const auto result = billboard.state.onAnimate(input);
-        animated += result.ran;
-        if (!result.ran) continue;
-        // setRotation, then CRootSceneNode::OnAnimate: updateAbsolutePosition of the root
-        // (a scene-root child since BuildRootNodes) and of every node below it, preorder.
-        billboard.rotation = result.rotation;
-        CityNode trs{};
-        const auto& origin = s.origins[billboard.node];
-        trs.translation = origin.translation;
-        trs.rotation = result.rotation;
-        trs.scale = origin.scale;
-        s.absolute[billboard.node] = retailSceneRelative(trs);
-        std::function<void(uint32_t)> place = [&](uint32_t node) {
-            for (const auto child : s.graph[node].children) {
-                s.absolute[child] = retailSceneMultiply(s.absolute[node], s.origins[child].relative);
-                place(child);
-            }
-        };
-        place(billboard.node);
-    }
+    for (size_t i = 0; i < scene.billboardRootCount(); ++i)
+        if (const auto* billboard = scene.customBillboard(i); billboard && billboard->visible()) ++animated;
     const auto& batches = s.grid->frame(frustum, tick);
     s.frame.batches = &batches;
     s.frame.visibility = &visibility;
@@ -3951,7 +3976,14 @@ const CityStaticBatches::Frame& CityStaticBatches::draw(const RetailVisibilityFr
     for (const auto& entry : visibility.renderables) {
         if (!entry || *entry >= s.billboardMeshOf.size() || s.billboardMeshOf[*entry] < 0) continue;
         auto& record = s.billboardMeshes[static_cast<size_t>(s.billboardMeshOf[*entry])];
-        const auto& A = s.absolute[record.node];
+        // The node's stored AbsoluteTransformation (+0x24) as the scene's walk left it
+        // (getTransformedBoundingBox, render's setTransform(ETS_WORLD)).
+        const auto stored = scene.exportedNode(record.node).absolute;
+        if (!stored)
+            throw std::logic_error("CColladaMeshSceneNode::OnRegisterSceneNode of billboard mesh node " +
+                                   std::to_string(record.node) + ": its stored AbsoluteTransformation is not "
+                                   "determined by the city scene model (RetailCityScene).");
+        const auto& A = *stored;
         if (!record.mesh->rawBoundsCm) throw std::runtime_error("Billboard mesh without its SMesh box.");
         const auto box = retailSceneTransformBoxEx(A, *record.mesh->rawBoundsCm);
         if (!retailBatchFrustumIntersects(frustum, {box[0], box[1]})) continue;

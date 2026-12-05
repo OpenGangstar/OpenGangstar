@@ -192,14 +192,25 @@ hidden at load step 4, and ISceneNode+0x12c is hierarchical (BATCH_GRID.md, exec
 the OG-144 oracle). The edge-on palms of OG-138 came from compiling the mesh children at
 their load-time matrices.
 
-Each frame, `CityStaticBatches::update` does the following:
+OG-378: one owner per billboard. The OnAnimate state (RetailCustomBillboard, the root's
+relative and stored absolute matrices, the subtree's stored matrices) lives in
+`RetailCityScene` only: the session's (`RetailWorldSession::cityScene()`, walked by the
+scene manager root walk, OG-373) or, on the switch-off CityRender, which has no session, the
+one `CityStaticBatches` builds for its own step-3 / step-4 city (`cityScene()`).
 
-1. It runs `RetailCustomBillboard::onAnimate` for every root the visibility pass shows.
-2. It sets the root's relative matrix from its SNode or LOD-placement translation and
-   scale, with the returned rotation. The root is a scene-root child, so this matrix is
-   also its absolute matrix.
-3. It recomputes the subtree's absolute matrices with `retailSceneMultiply`.
-4. Every billboard mesh node in that frame's renderable list is then drawn after the batch
+Each frame, `CityStaticBatches::update` (switch-off path) does the following:
+
+1. It runs the visibility pass (GS3DStuff::update's updateVisibility).
+2. It runs the root walk's billboard roots in BuildRootNodes order:
+   `RetailCityScene::animateBillboardRoot` (CustomBillboardSceneNode::OnAnimate 0x2f800d, then
+   CRootSceneNode::OnAnimate 0x29c541 over the subtree). IsVisible below the root is the
+   visibility pass's, option 1 and the dirty / 0x40 flags are the scene model's, and the parent
+   is the scene manager root: identity, 0x40 clear (the load's first walk cleared it), identity
+   byte clear. A visible billboard reads the camera's stored +0x24 translation, which the
+   camera's own OnAnimate stores after the billboard roots (the previous walk's position;
+   (0,0,0) from addCameraSceneNode before the first walk), and its live target.
+3. It stores the camera's +0x24 translation (the camera's OnAnimate).
+4. `draw`: every billboard mesh node in that frame's renderable list is then drawn after the batch
    grid node, unless its transformed SMesh box fails SViewFrustum::intersects:
    - Mesh nodes of `emty` type (database-path filter) are skipped, because render() draws
      nothing for them.
@@ -208,8 +219,15 @@ Each frame, `CityStaticBatches::update` does the following:
 
 Not modelled:
 
-- `CRootSceneNode::OnRegisterSceneNode` tests the root against its own cached box
-  (+0x1e0) before it calls OnAnimate; production animates every shown root.
+- `CRootSceneNode::OnRegisterSceneNode` 0x29c495 (the override vtable 0x4aa228 keeps
+  for CustomBillboardSceneNode) tests the root against its cached box (+0x1e0) and calls OnAnimate(+0x1dc) only when
+  +0x1d8 is 0. The billboard ctor's CRootSceneNode ctor stores +0x1d8 = 1 (0x2f7af2) and
+  nothing else writes it, so a billboard root registers through ISceneNode::OnRegisterSceneNode
+  directly and +0x1dc has no reader (OG-378 review). The root's register itself is not composed.
+- On the switch-off path the walk time is the `batchTick` stand-in (SCENE_MANAGER.md), and
+  the city node / light walks are not composed there (nothing on that path reads them). The
+  city billboards have no parent and no armed animation, so the time only lands in +0x208 /
+  +0x1dc.
 - Any billboard animation clip. The retail city billboards have none.
 
 Opening smoke test, frame 10 (the four palms of the opening shot), before and after:
