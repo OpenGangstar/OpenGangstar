@@ -605,8 +605,8 @@ void RetailHudHitWarning::hit(int32_t index)
 
 void RetailHudHitWarning::update(double elapsedMs)
 {
-    // 0x3fe051eb80000000 is (double)0.51f; __aeabi_d2iz truncates toward zero.
-    const auto amount = int32_t(elapsedMs * double(0.51f));
+    // 0x3fe051eb80000000 is (double)0.51f; __aeabi_dmul 0x3284f4, __aeabi_d2iz 0x3284f8 (retailD2iz).
+    const auto amount = retailD2iz(elapsedMs * double(0.51f));
     for (auto& timer : timers)
         if (timer > 0) timer -= amount;
 }
@@ -689,7 +689,8 @@ void RetailHudMessage::update(const RetailSprite& sprite, double elapsedMs, bool
     if (inCinematic) clearMessage(true);
     if (timedDisplay) {
         if (!untimed) {
-            timer = int32_t(double(timer) - elapsedMs);
+            // Message::update: __aeabi_i2d 0x328f3c, __aeabi_dsub 0x328f44, __aeabi_d2iz 0x328f48 (retailD2iz).
+            timer = retailD2iz(double(timer) - elapsedMs);
             if (timer <= 0) {
                 setAnim(defaultAnimation);
                 timedDisplay = false;
@@ -698,6 +699,8 @@ void RetailHudMessage::update(const RetailSprite& sprite, double elapsedMs, bool
     } else if (animationId == -1) {
         setId(-1);
     } else {
+        // __aeabi_d2iz 0x328f60 converts elapsed for AnimObject::Update(int) 0x349639, which ignores it
+        // (it only calls UpdateFrame 0x3495b1), so no conversion is made here.
         animation.update(sprite);
         if (animationId == messageAnimation) {
             if (animation.isAnimOver(sprite) || animationId == -2) {
@@ -793,7 +796,8 @@ void RetailHudRadio::processTouch(int32_t id)
 void RetailHudBackground::update(double elapsedMs)
 {
     if (!photoTaken) return;
-    timer = int32_t(double(timer) + elapsedMs);
+    // Background::update: __aeabi_i2d 0x327504, __aeabi_dadd 0x32750c, __aeabi_d2iz 0x327510 (retailD2iz).
+    timer = retailD2iz(double(timer) + elapsedMs);
     if (timer > 250) {
         timer = 0;
         photoTaken = false;
@@ -1055,7 +1059,8 @@ void retailHudRouteTouches(const std::vector<RetailHudElement*>& elements, Retai
             element->blink(false, false);
             element->processTouchRelease();
         }
-        if (element->isVisible() && element->isBlinking()) element->updateBlinkTimer(int32_t(elapsedMs));
+        // CHudManager::update: __aeabi_d2iz 0x3244a4 (retailD2iz) into HudElement::updateBlinkTimer 0x32884d.
+        if (element->isVisible() && element->isBlinking()) element->updateBlinkTimer(retailD2iz(elapsedMs));
         element->wasInRegionLastFrame = screen.touchIn(element->touchRegion) != -1;
     }
     std::sort(used.begin(), used.end());

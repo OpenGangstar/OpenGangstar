@@ -886,7 +886,7 @@ void tutorialRows()
                 };
                 rig.menuHost.heightOf = [&](RetailFxRef field) -> std::optional<int32_t> {
                     rig.world.log.push_back("get_member " + rig.renderHost.name(field) + " textHeight");
-                    return static_cast<int32_t>(height); // menu_runtime: (int32_t)as_value::to_number
+                    return static_cast<int32_t>(height); // menu_runtime: retailD2iz(as_value::to_number), equal for these values
                 };
                 widget.setWord(0x24, 0x1234);
                 rig.fxHost.logFinds = true;

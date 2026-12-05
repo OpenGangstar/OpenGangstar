@@ -469,8 +469,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:363 findText",
-      "menu_runtime.cpp:406 find",
+      "menu_runtime.cpp:364 findText",
+      "menu_runtime.cpp:410 find",
       "menu_runtime_fx.h:244 RetailMenuFX::retailMenuShowTexts"
      ]
     }
@@ -481,7 +481,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:406",
+     "at": "menu_runtime.cpp:410",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -524,7 +524,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:408",
+     "at": "menu_runtime.cpp:412",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -565,7 +565,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:409",
+     "at": "menu_runtime.cpp:413",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -606,7 +606,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:410",
+     "at": "menu_runtime.cpp:414",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -649,7 +649,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:411",
+     "at": "menu_runtime.cpp:415",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -690,7 +690,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:416",
+     "at": "menu_runtime.cpp:420",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -709,7 +709,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "The retail resource ",
-   "strict_at": "menu_runtime.cpp:416",
+   "strict_at": "menu_runtime.cpp:420",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -736,7 +736,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:425 gameLoaded",
+      "menu_runtime.cpp:429 gameLoaded",
       "menu_runtime.h:72 MenuRuntime::bindGameLoaded",
       "retail_achievements.h:39 RetailAchievements::?",
       "world_host_save.cpp:81 RetailWorldSave::gameLoaded",
@@ -750,7 +750,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:427",
+     "at": "menu_runtime.cpp:431",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -771,7 +771,7 @@
     "0x2e2b19"
    ],
    "strict_message": "RetailMenuFXHost::gameLoaded: GSLoading::isGameLoaded 0x2e2b19 reads ",
-   "strict_at": "menu_runtime.cpp:427",
+   "strict_at": "menu_runtime.cpp:431",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -798,7 +798,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:434 languageName",
+      "menu_runtime.cpp:438 languageName",
       "retail_application.h:73 RetailApplicationOwners::?",
       "retail_text.h:14 retailLanguage"
      ]
@@ -810,7 +810,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:435",
+     "at": "menu_runtime.cpp:439",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -829,7 +829,7 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "RetailMenuFXHost::languageName: StringManager::LANGUAGES[",
-   "strict_at": "menu_runtime.cpp:435",
+   "strict_at": "menu_runtime.cpp:439",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -854,7 +854,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:174",
+     "at": "menu_runtime.cpp:175",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -893,7 +893,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:184",
+     "at": "menu_runtime.cpp:185",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -9389,8 +9389,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3649 record",
-      "city_assets.h:711 VehicleDrive::?",
+      "city_assets.cpp:3652 record",
+      "city_assets.h:712 VehicleDrive::?",
       "city_view.cpp:2634 std::sqrt",
       "retail_mission.cpp:215 t",
       "retail_mission.h:120 RetailTravelHooks::void",
@@ -12730,8 +12730,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3052 retailVehicleEnterAnimIsLow",
-      "city_assets.h:1254 CityBresTexture::loadCitySpawnCars",
+      "city_assets.cpp:3055 retailVehicleEnterAnimIsLow",
+      "city_assets.h:1255 CityBresTexture::loadCitySpawnCars",
       "retail_character_vehicle.h:20 ?",
       "retail_player.cpp:11 retailVehicleIsLow",
       "retail_player.h:54 RetailPlayerVehicleFields::retailVehicleEnterAnimIsLow",
@@ -13512,7 +13512,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -22884,7 +22884,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:710 VehicleDrive::?",
+      "city_assets.h:711 VehicleDrive::?",
       "city_view.cpp:2782 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -23103,7 +23103,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
@@ -23119,7 +23119,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -23837,8 +23837,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3052 retailVehicleEnterAnimIsLow",
-      "city_assets.h:1254 CityBresTexture::loadCitySpawnCars",
+      "city_assets.cpp:3055 retailVehicleEnterAnimIsLow",
+      "city_assets.h:1255 CityBresTexture::loadCitySpawnCars",
       "retail_character_vehicle.h:20 ?",
       "retail_player.cpp:11 retailVehicleIsLow",
       "retail_player.h:54 RetailPlayerVehicleFields::retailVehicleEnterAnimIsLow",
@@ -27181,7 +27181,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:710 VehicleDrive::?",
+      "city_assets.h:711 VehicleDrive::?",
       "city_view.cpp:2782 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -30008,7 +30008,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1250 CityBresTexture::?",
+      "city_assets.h:1251 CityBresTexture::?",
       "city_view.h:195 CitySurfaceNode::?",
       "retail_vehicle.cpp:1820 RetailVehicle::loadUnpooledScene",
       "retail_vehicle.h:418 RetailVehicle::load",
@@ -30043,10 +30043,10 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:3004 bindCityVehicleRecord",
-      "city_assets.cpp:3079 readCityVehicleDefinition",
-      "city_assets.h:385 CityMetatypeCatalog::readCityVehicleDefinition",
-      "city_assets.h:1250 CityBresTexture::?",
+      "city_assets.cpp:3007 bindCityVehicleRecord",
+      "city_assets.cpp:3082 readCityVehicleDefinition",
+      "city_assets.h:386 CityMetatypeCatalog::readCityVehicleDefinition",
+      "city_assets.h:1251 CityBresTexture::?",
       "retail_game_object_manager.h:24 RetailVehicleRecord::?",
       "retail_game_object_manager.h:41 RetailVehicleRecord::?",
       "retail_player.h:55 RetailPlayerVehicleFields::retailVehicleEnterAnimIsLow",
@@ -30544,7 +30544,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:653 CityCinematicPlacement::cityTransformationTriangle",
+      "city_assets.h:654 CityCinematicPlacement::cityTransformationTriangle",
       "retail_level_object_kinds.h:224 RetailTransformation::load",
       "retail_world_load.h:151 RetailCanonicalGameObjectFactory::createTransformation"
      ]
@@ -30569,9 +30569,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.cpp:3787 signedInteger",
-      "city_assets.h:648 CityCinematicPlacement::?",
-      "city_assets.h:653 CityCinematicPlacement::cityTransformationTriangle",
+      "city_assets.cpp:3790 signedInteger",
+      "city_assets.h:649 CityCinematicPlacement::?",
+      "city_assets.h:654 CityCinematicPlacement::cityTransformationTriangle",
       "city_view.cpp:2652 ?",
       "retail_game_object_manager.cpp:234 finish",
       "retail_level_object_kinds.h:224 RetailTransformation::load",
@@ -30968,8 +30968,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -31401,7 +31401,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -31758,8 +31758,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -31984,7 +31984,7 @@
       "retail_application.cpp:155 RetailApplicationGSMenus::hideHud",
       "retail_application.cpp:157 RetailApplicationGSMenus::hideHud",
       "retail_application.h:117 RetailApplicationGSMenus::bindWorldOwners",
-      "retail_hud.cpp:1263 hideActive",
+      "retail_hud.cpp:1268 hideActive",
       "retail_hud.h:624 Frame::hide",
       "world_host_hud.h:218 RetailWorldHud::hide",
       "world_host_mission.h:28 ?",
@@ -32121,7 +32121,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -32305,7 +32305,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:310 optionSettingsDepth",
+      "menu_runtime.cpp:311 optionSettingsDepth",
       "menu_runtime_fx.cpp:1149 getDepth",
       "menu_runtime_fx.cpp:1228 getState",
       "menu_runtime_fx.h:216 RetailMenuFX::retailMenuStateDepth",
@@ -32464,7 +32464,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:310 optionSettingsDepth",
+      "menu_runtime.cpp:311 optionSettingsDepth",
       "menu_runtime_fx.cpp:1149 getDepth",
       "menu_runtime_fx.cpp:1228 getState",
       "menu_runtime_fx.h:216 RetailMenuFX::retailMenuStateDepth",
@@ -32654,7 +32654,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
@@ -32670,7 +32670,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -32973,8 +32973,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -33036,7 +33036,7 @@
       "retail_application.cpp:155 RetailApplicationGSMenus::hideHud",
       "retail_application.cpp:157 RetailApplicationGSMenus::hideHud",
       "retail_application.h:117 RetailApplicationGSMenus::bindWorldOwners",
-      "retail_hud.cpp:1263 hideActive",
+      "retail_hud.cpp:1268 hideActive",
       "retail_hud.h:624 Frame::hide",
       "world_host_hud.h:218 RetailWorldHud::hide",
       "world_host_mission.h:28 ?",
@@ -33591,13 +33591,13 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime_map.h:30 ?",
+      "retail_hud.cpp:702 update",
       "retail_hud.h:306 RetailAnimObject::update",
       "retail_mission_production.h:36 RetailMissionClock::load",
       "world_host_mission.cpp:159 RetailWorldMissionHost::updateIntroAnimation",
       "world_host_mission.h:23 ?",
       "world_host_mission_flow.cpp:214 RetailWorldRewardHost::updateAnimation",
-      "world_host_mission_flow.cpp:318 RetailWorldReviveHost::updateAnimation",
-      "world_host_mission_flow.cpp:320 anim"
+      "world_host_mission_flow.cpp:318 RetailWorldReviveHost::updateAnimation"
      ]
     }
    ],
@@ -33651,7 +33651,7 @@
      "native_citations": [
       "retail_gs_failure.h:39 RetailGSFailureDraw::?",
       "retail_hud.cpp:569 draw",
-      "retail_hud.cpp:777 draw",
+      "retail_hud.cpp:780 draw",
       "retail_hud.h:308 RetailAnimObject::draw",
       "retail_hud.h:406 RetailHudRadio::draw2d",
       "retail_mission_production.h:36 RetailMissionClock::load",
@@ -34657,7 +34657,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
@@ -35169,8 +35169,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3649 record",
-      "city_assets.h:711 VehicleDrive::?",
+      "city_assets.cpp:3652 record",
+      "city_assets.h:712 VehicleDrive::?",
       "city_view.cpp:2634 std::sqrt",
       "retail_mission.cpp:215 t",
       "retail_mission.h:120 RetailTravelHooks::void",
@@ -35965,8 +35965,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -36196,7 +36196,7 @@
       "retail_application.cpp:155 RetailApplicationGSMenus::hideHud",
       "retail_application.cpp:157 RetailApplicationGSMenus::hideHud",
       "retail_application.h:117 RetailApplicationGSMenus::bindWorldOwners",
-      "retail_hud.cpp:1263 hideActive",
+      "retail_hud.cpp:1268 hideActive",
       "retail_hud.h:624 Frame::hide",
       "world_host_hud.h:218 RetailWorldHud::hide",
       "world_host_mission.h:28 ?",
@@ -36421,7 +36421,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -36761,7 +36761,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:310 optionSettingsDepth",
+      "menu_runtime.cpp:311 optionSettingsDepth",
       "menu_runtime_fx.cpp:1149 getDepth",
       "menu_runtime_fx.cpp:1228 getState",
       "menu_runtime_fx.h:216 RetailMenuFX::retailMenuStateDepth",
@@ -37156,7 +37156,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -37272,8 +37272,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3649 record",
-      "city_assets.h:711 VehicleDrive::?",
+      "city_assets.cpp:3652 record",
+      "city_assets.h:712 VehicleDrive::?",
       "city_view.cpp:2634 std::sqrt",
       "retail_mission.cpp:215 t",
       "retail_mission.h:120 RetailTravelHooks::void",
@@ -38722,7 +38722,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_hud.cpp:1361 show",
+      "retail_hud.cpp:1366 show",
       "world_host_script_ui.cpp:116 x323841",
       "world_host_script_ui.h:37 ?"
      ]
@@ -38735,7 +38735,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_hud.cpp:1361 show",
+      "retail_hud.cpp:1366 show",
       "world_host_script_ui.cpp:116 x323841",
       "world_host_script_ui.h:37 ?"
      ]
@@ -38747,7 +38747,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "retail_hud.cpp:1359",
+     "at": "retail_hud.cpp:1364",
      "cls": "RetailHud",
      "kind": "real"
     }
@@ -39264,7 +39264,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_hud.cpp:1139",
+     "at": "retail_hud.cpp:1144",
      "cls": "Screen",
      "kind": "real",
      "forwards_to": [
@@ -39274,7 +39274,8 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/retail_hud.cpp:Screen"
+     "tests/retail_hud.cpp:Screen",
+     "tests/world_host_hud.cpp:NoTouch"
     ]
    },
    "cluster": null,
@@ -39312,7 +39313,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_hud.cpp:1140",
+     "at": "retail_hud.cpp:1145",
      "cls": "Screen",
      "kind": "real",
      "forwards_to": [
@@ -39322,7 +39323,8 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/retail_hud.cpp:Screen"
+     "tests/retail_hud.cpp:Screen",
+     "tests/world_host_hud.cpp:NoTouch"
     ]
    },
    "cluster": null,
@@ -39360,7 +39362,7 @@
      "kind": "real"
     },
     {
-     "at": "retail_hud.cpp:1141",
+     "at": "retail_hud.cpp:1146",
      "cls": "Screen",
      "kind": "real",
      "forwards_to": [
@@ -39370,7 +39372,8 @@
    ],
    "test_implementations": {
     "real": [
-     "tests/retail_hud.cpp:Screen"
+     "tests/retail_hud.cpp:Screen",
+     "tests/world_host_hud.cpp:NoTouch"
     ]
    },
    "cluster": null,
@@ -41392,7 +41395,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -41412,7 +41415,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
@@ -42054,7 +42057,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -44609,7 +44612,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:170 onEvent",
+      "menu_runtime.cpp:171 onEvent",
       "menu_runtime_renderfx.h:49 ?"
      ]
     }
@@ -44714,7 +44717,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:238",
+     "at": "menu_runtime.cpp:239",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -44766,7 +44769,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:242 timeStamp",
+      "menu_runtime.cpp:243 timeStamp",
       "vulkan.cpp:7725 bindManagerOwners"
      ]
     }
@@ -44777,7 +44780,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:243",
+     "at": "menu_runtime.cpp:244",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -44805,7 +44808,7 @@
     "0x2d6195"
    ],
    "strict_message": "RetailMenuHost::timeStamp: StateMachine::getTimeStamp 0x2d6195 needs the ",
-   "strict_at": "menu_runtime.cpp:243",
+   "strict_at": "menu_runtime.cpp:244",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -44830,7 +44833,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:251",
+     "at": "menu_runtime.cpp:252",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -44880,7 +44883,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:260",
+     "at": "menu_runtime.cpp:261",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -44909,7 +44912,7 @@
     "0x2e509e"
    ],
    "strict_message": "touch",
-   "strict_at": "menu_runtime.cpp:260",
+   "strict_at": "menu_runtime.cpp:261",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -44934,7 +44937,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:274",
+     "at": "menu_runtime.cpp:275",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -44988,8 +44991,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -45004,7 +45007,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:280",
+     "at": "menu_runtime.cpp:281",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45059,7 +45062,7 @@
      "source": "trailing",
      "native_citations": [
       "gameswf_ext.h:179 setLocalMatrix",
-      "menu_runtime.cpp:281 updateCursor",
+      "menu_runtime.cpp:282 updateCursor",
       "retail_menu.cpp:170 RetailRenderFX::updateCursor",
       "retail_menu.h:5 ?",
       "retail_menu.h:113 RetailRenderFX::updateCursor"
@@ -45072,7 +45075,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:282",
+     "at": "menu_runtime.cpp:283",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45122,7 +45125,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:285",
+     "at": "menu_runtime.cpp:286",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45172,7 +45175,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:287",
+     "at": "menu_runtime.cpp:288",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45222,7 +45225,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:288",
+     "at": "menu_runtime.cpp:289",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45276,7 +45279,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:289 widgetVisible",
+      "menu_runtime.cpp:290 widgetVisible",
       "menu_runtime_fx.h:16 ?",
       "menu_runtime_fx.h:83 Kind::isVisible",
       "vulkan.cpp:7885 widgetCount",
@@ -45290,7 +45293,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:290",
+     "at": "menu_runtime.cpp:291",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45340,7 +45343,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:293",
+     "at": "menu_runtime.cpp:294",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45390,7 +45393,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:297",
+     "at": "menu_runtime.cpp:298",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45440,7 +45443,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:301",
+     "at": "menu_runtime.cpp:302",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45506,7 +45509,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:306",
+     "at": "menu_runtime.cpp:307",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45556,7 +45559,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:311",
+     "at": "menu_runtime.cpp:312",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45610,7 +45613,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:312 refreshOptionSettings",
+      "menu_runtime.cpp:313 refreshOptionSettings",
       "menu_runtime.h:73 MenuRuntime::bindGameLoaded",
       "menu_runtime_fx.h:18 ?",
       "menu_runtime_fx.h:219 RetailMenuFX::retailMenuRefreshOptionSettings"
@@ -45623,7 +45626,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:312",
+     "at": "menu_runtime.cpp:313",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45677,7 +45680,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -45694,7 +45697,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:322",
+     "at": "menu_runtime.cpp:323",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -45724,7 +45727,7 @@
     "0x352b69"
    ],
    "strict_message": "RetailMenuHost::playSound: negative retail sound id.",
-   "strict_at": "menu_runtime.cpp:322 (address from the declaration comment)",
+   "strict_at": "menu_runtime.cpp:323 (address from the declaration comment)",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -45749,7 +45752,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:335",
+     "at": "menu_runtime.cpp:336",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45801,7 +45804,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:339",
+     "at": "menu_runtime.cpp:340",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45851,7 +45854,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:343",
+     "at": "menu_runtime.cpp:344",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -45903,7 +45906,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:345",
+     "at": "menu_runtime.cpp:346",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -45931,7 +45934,7 @@
     "0x3ecaa9"
    ],
    "strict_message": "currentStateName",
-   "strict_at": "menu_runtime.cpp:345",
+   "strict_at": "menu_runtime.cpp:346",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -45956,7 +45959,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:354",
+     "at": "menu_runtime.cpp:355",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -45987,7 +45990,7 @@
     "0x2e7cfd"
    ],
    "strict_message": "refreshCurrentState",
-   "strict_at": "menu_runtime.cpp:354",
+   "strict_at": "menu_runtime.cpp:355",
    "consolidation_target": null,
    "session_reachable": false
   },
@@ -46017,8 +46020,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:363 findText",
-      "menu_runtime.cpp:406 find",
+      "menu_runtime.cpp:364 findText",
+      "menu_runtime.cpp:410 find",
       "menu_runtime_fx.cpp:298 find",
       "menu_runtime_fx.cpp:1217 setMenuFXText",
       "menu_runtime_fx.h:244 RetailMenuFX::retailMenuShowTexts",
@@ -46033,7 +46036,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:366",
+     "at": "menu_runtime.cpp:367",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46085,7 +46088,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:380",
+     "at": "menu_runtime.cpp:381",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46135,7 +46138,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:381",
+     "at": "menu_runtime.cpp:382",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46194,7 +46197,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:382 setMenuText",
+      "menu_runtime.cpp:383 setMenuText",
       "menu_runtime_fx.cpp:601 tutorialPart",
       "vulkan.cpp:3898 ?"
      ]
@@ -46206,7 +46209,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:384",
+     "at": "menu_runtime.cpp:385",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46258,7 +46261,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:389",
+     "at": "menu_runtime.cpp:390",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46308,7 +46311,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:395",
+     "at": "menu_runtime.cpp:398",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46358,7 +46361,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:401",
+     "at": "menu_runtime.cpp:405",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46431,7 +46434,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:402",
+     "at": "menu_runtime.cpp:406",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46499,7 +46502,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:403",
+     "at": "menu_runtime.cpp:407",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46877,10 +46880,10 @@
       "menu_runtime_map.h:28 ?",
       "retail_hud.cpp:533 size_t",
       "retail_hud.cpp:562 update",
+      "retail_hud.cpp:703 update",
       "retail_hud.h:306 RetailAnimObject::update",
       "retail_hud.h:323 RetailHudAnimatedButton::update",
-      "world_host_mission.cpp:159 RetailWorldMissionHost::updateIntroAnimation",
-      "world_host_mission.h:23 ?"
+      "world_host_mission.cpp:159 RetailWorldMissionHost::updateIntroAnimation"
      ]
     }
    ],
@@ -48413,13 +48416,13 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime_map.h:30 ?",
+      "retail_hud.cpp:702 update",
       "retail_hud.h:306 RetailAnimObject::update",
       "retail_mission_production.h:36 RetailMissionClock::load",
       "world_host_mission.cpp:159 RetailWorldMissionHost::updateIntroAnimation",
       "world_host_mission.h:23 ?",
       "world_host_mission_flow.cpp:214 RetailWorldRewardHost::updateAnimation",
-      "world_host_mission_flow.cpp:318 RetailWorldReviveHost::updateAnimation",
-      "world_host_mission_flow.cpp:320 anim"
+      "world_host_mission_flow.cpp:318 RetailWorldReviveHost::updateAnimation"
      ]
     }
    ],
@@ -48550,14 +48553,14 @@
      ],
      "source": "trailing",
      "native_citations": [
+      "menu_runtime.cpp:394 retailD2iz",
+      "menu_runtime.cpp:402 retailD2iz",
       "menu_runtime.h:56 MenuRuntime::setText",
       "retail_hud.h:52 RetailHudCommand::?",
       "retail_loading_screen.h:79 RetailApplicationLoadingScreen::loadingPaused",
       "retail_loading_screen.h:83 RetailApplicationLoadingScreen::loadingResumed",
       "retail_mission.h:452 ?",
-      "retail_mission_production.h:59 RetailMissionIntro::set",
-      "retail_state_machine.h:112 RetailGSLoading::ctor",
-      "vulkan.cpp:843 ?"
+      "retail_mission_production.h:59 RetailMissionIntro::set"
      ]
     }
    ],
@@ -49726,7 +49729,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -51612,13 +51615,13 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime_map.h:30 ?",
+      "retail_hud.cpp:702 update",
       "retail_hud.h:306 RetailAnimObject::update",
       "retail_mission_production.h:36 RetailMissionClock::load",
       "world_host_mission.cpp:159 RetailWorldMissionHost::updateIntroAnimation",
       "world_host_mission.h:23 ?",
       "world_host_mission_flow.cpp:214 RetailWorldRewardHost::updateAnimation",
-      "world_host_mission_flow.cpp:318 RetailWorldReviveHost::updateAnimation",
-      "world_host_mission_flow.cpp:320 anim"
+      "world_host_mission_flow.cpp:318 RetailWorldReviveHost::updateAnimation"
      ]
     }
    ],
@@ -51696,7 +51699,7 @@
      "native_citations": [
       "retail_gs_failure.h:39 RetailGSFailureDraw::?",
       "retail_hud.cpp:569 draw",
-      "retail_hud.cpp:777 draw",
+      "retail_hud.cpp:780 draw",
       "retail_hud.h:308 RetailAnimObject::draw",
       "retail_hud.h:406 RetailHudRadio::draw2d",
       "retail_mission_production.h:36 RetailMissionClock::load",
@@ -51943,7 +51946,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -52105,7 +52108,7 @@
       "retail_application.cpp:155 RetailApplicationGSMenus::hideHud",
       "retail_application.cpp:157 RetailApplicationGSMenus::hideHud",
       "retail_application.h:117 RetailApplicationGSMenus::bindWorldOwners",
-      "retail_hud.cpp:1263 hideActive",
+      "retail_hud.cpp:1268 hideActive",
       "retail_hud.h:624 Frame::hide",
       "world_host_hud.h:218 RetailWorldHud::hide",
       "world_host_mission.h:28 ?",
@@ -54428,7 +54431,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -56196,14 +56199,14 @@
      ],
      "source": "trailing",
      "native_citations": [
+      "menu_runtime.cpp:394 retailD2iz",
+      "menu_runtime.cpp:402 retailD2iz",
       "menu_runtime.h:56 MenuRuntime::setText",
       "retail_hud.h:52 RetailHudCommand::?",
       "retail_loading_screen.h:79 RetailApplicationLoadingScreen::loadingPaused",
       "retail_loading_screen.h:83 RetailApplicationLoadingScreen::loadingResumed",
       "retail_mission.h:452 ?",
-      "retail_mission_production.h:59 RetailMissionIntro::set",
-      "retail_state_machine.h:112 RetailGSLoading::ctor",
-      "vulkan.cpp:843 ?"
+      "retail_mission_production.h:59 RetailMissionIntro::set"
      ]
     }
    ],
@@ -71399,7 +71402,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:644 CityCinematicPlacement::?",
+      "city_assets.h:645 CityCinematicPlacement::?",
       "city_view.h:563 CityPlayback::setTeleportedPlayerRotation",
       "retail_player.cpp:425 stopDriving",
       "retail_player.cpp:465 reset",
@@ -73305,7 +73308,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:425 gameLoaded",
+      "menu_runtime.cpp:429 gameLoaded",
       "menu_runtime.h:72 MenuRuntime::bindGameLoaded",
       "retail_achievements.h:39 RetailAchievements::?",
       "world_host_save.cpp:81 RetailWorldSave::gameLoaded",
@@ -74269,7 +74272,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:425 gameLoaded",
+      "menu_runtime.cpp:429 gameLoaded",
       "menu_runtime.h:72 MenuRuntime::bindGameLoaded",
       "retail_achievements.h:39 RetailAchievements::?",
       "world_host_save.cpp:81 RetailWorldSave::gameLoaded",
@@ -76411,7 +76414,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:314 preloadGlyphs",
+      "menu_runtime.cpp:315 preloadGlyphs",
       "menu_runtime_fx.h:17 ?",
       "menu_runtime_fx.h:225 RetailMenuFX::retailMenuPreloadGlyphs",
       "retail_menu.h:202 RetailMenuHost::preloadGlyphs",
@@ -78006,7 +78009,7 @@
      "native_citations": [
       "retail_gs_failure.h:39 RetailGSFailureDraw::?",
       "retail_hud.cpp:569 draw",
-      "retail_hud.cpp:777 draw",
+      "retail_hud.cpp:780 draw",
       "retail_hud.h:308 RetailAnimObject::draw",
       "retail_hud.h:406 RetailHudRadio::draw2d",
       "retail_mission_production.h:36 RetailMissionClock::load",
@@ -78103,7 +78106,7 @@
      "native_citations": [
       "retail_gs_failure.h:39 RetailGSFailureDraw::?",
       "retail_hud.cpp:569 draw",
-      "retail_hud.cpp:777 draw",
+      "retail_hud.cpp:780 draw",
       "retail_hud.h:308 RetailAnimObject::draw",
       "retail_hud.h:406 RetailHudRadio::draw2d",
       "retail_mission_production.h:36 RetailMissionClock::load",
@@ -78258,7 +78261,7 @@
      "native_citations": [
       "retail_gs_failure.h:39 RetailGSFailureDraw::?",
       "retail_hud.cpp:569 draw",
-      "retail_hud.cpp:777 draw",
+      "retail_hud.cpp:780 draw",
       "retail_hud.h:308 RetailAnimObject::draw",
       "retail_hud.h:406 RetailHudRadio::draw2d",
       "retail_mission_production.h:36 RetailMissionClock::load",
@@ -78318,7 +78321,7 @@
      "native_citations": [
       "retail_gs_failure.h:39 RetailGSFailureDraw::?",
       "retail_hud.cpp:569 draw",
-      "retail_hud.cpp:777 draw",
+      "retail_hud.cpp:780 draw",
       "retail_hud.h:308 RetailAnimObject::draw",
       "retail_hud.h:406 RetailHudRadio::draw2d",
       "retail_mission_production.h:36 RetailMissionClock::load",
@@ -78586,7 +78589,7 @@
      "native_citations": [
       "retail_gs_failure.h:39 RetailGSFailureDraw::?",
       "retail_hud.cpp:569 draw",
-      "retail_hud.cpp:777 draw",
+      "retail_hud.cpp:780 draw",
       "retail_hud.h:308 RetailAnimObject::draw",
       "retail_hud.h:406 RetailHudRadio::draw2d",
       "retail_mission_production.h:36 RetailMissionClock::load",
@@ -79788,8 +79791,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:3649 record",
-      "city_assets.h:711 VehicleDrive::?",
+      "city_assets.cpp:3652 record",
+      "city_assets.h:712 VehicleDrive::?",
       "city_view.cpp:2634 std::sqrt",
       "retail_application.cpp:214 rows",
       "retail_mission.cpp:215 t",
@@ -84845,7 +84848,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:710 VehicleDrive::?",
+      "city_assets.h:711 VehicleDrive::?",
       "city_view.cpp:2782 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -85850,7 +85853,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:705 ?",
+      "menu_runtime.cpp:709 ?",
       "menu_runtime.h:58 MenuRuntime::setDialogArrow",
       "vulkan.cpp:3924 setDialogArrow",
       "world_host_mission_flow.cpp:137 RetailWorldMissionFlowMenuBinding::hideDialogArrow",
@@ -86238,7 +86241,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -86306,7 +86309,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:310 optionSettingsDepth",
+      "menu_runtime.cpp:311 optionSettingsDepth",
       "menu_runtime_fx.cpp:1150 getDepth",
       "menu_runtime_fx.h:13 ?",
       "menu_runtime_fx.h:33 ?",
@@ -86324,7 +86327,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:310 optionSettingsDepth",
+      "menu_runtime.cpp:311 optionSettingsDepth",
       "menu_runtime_fx.cpp:1149 getDepth",
       "menu_runtime_fx.cpp:1228 getState",
       "menu_runtime_fx.h:216 RetailMenuFX::retailMenuStateDepth",
@@ -87898,7 +87901,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -90092,8 +90095,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.cpp:5642 std::runtime_error",
-      "city_assets.h:644 CityCinematicPlacement::?",
+      "city_assets.cpp:5645 std::runtime_error",
+      "city_assets.h:645 CityCinematicPlacement::?",
       "retail_player.cpp:388 stopDriving",
       "retail_player.h:244 Owned::moveIntoVehicle",
       "vulkan.cpp:4621 teleportCityPlayer",
@@ -93342,7 +93345,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -93406,8 +93409,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -93472,7 +93475,7 @@
       "retail_application.cpp:155 RetailApplicationGSMenus::hideHud",
       "retail_application.cpp:157 RetailApplicationGSMenus::hideHud",
       "retail_application.h:117 RetailApplicationGSMenus::bindWorldOwners",
-      "retail_hud.cpp:1263 hideActive",
+      "retail_hud.cpp:1268 hideActive",
       "retail_hud.h:624 Frame::hide",
       "world_host_hud.h:218 RetailWorldHud::hide",
       "world_host_mission.h:28 ?",
@@ -93597,7 +93600,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -93789,7 +93792,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:310 optionSettingsDepth",
+      "menu_runtime.cpp:311 optionSettingsDepth",
       "menu_runtime_fx.cpp:1149 getDepth",
       "menu_runtime_fx.cpp:1228 getState",
       "menu_runtime_fx.h:216 RetailMenuFX::retailMenuStateDepth",
@@ -93934,7 +93937,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:310 optionSettingsDepth",
+      "menu_runtime.cpp:311 optionSettingsDepth",
       "menu_runtime_fx.cpp:1149 getDepth",
       "menu_runtime_fx.cpp:1228 getState",
       "menu_runtime_fx.h:216 RetailMenuFX::retailMenuStateDepth",
@@ -99244,8 +99247,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -99561,8 +99564,8 @@
      ],
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -99743,7 +99746,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
@@ -99759,7 +99762,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -99881,8 +99884,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:279 clearTouches",
       "menu_runtime.cpp:280 clearTouches",
+      "menu_runtime.cpp:281 clearTouches",
       "retail_application.cpp:144 RetailApplicationGSMenus::clearTouchScreen",
       "world_host_mission.cpp:195 clear",
       "world_host_side_mission_ui.cpp:147 RetailWorldSideMissionHost::clearTouchScreen",
@@ -103565,7 +103568,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "city_assets.h:1250 CityBresTexture::?",
+      "city_assets.h:1251 CityBresTexture::?",
       "city_view.h:195 CitySurfaceNode::?",
       "retail_vehicle.cpp:1820 RetailVehicle::loadUnpooledScene",
       "retail_vehicle.h:418 RetailVehicle::load",
@@ -108449,7 +108452,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:710 VehicleDrive::?",
+      "city_assets.h:711 VehicleDrive::?",
       "city_view.cpp:2782 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -113409,7 +113412,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -117193,7 +117196,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:1214 CityMissionDefinition::loadCityNavigation",
+      "city_assets.h:1215 CityMissionDefinition::loadCityNavigation",
       "city_view.cpp:2687 ?",
       "city_view.h:108 VehicleFootprint::bindHeightmap",
       "retail_physic_material_types.h:4 ?",
@@ -122817,7 +122820,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
@@ -127077,7 +127080,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:235 depth",
+      "menu_runtime.cpp:236 depth",
       "menu_runtime_fx.h:32 ?",
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
@@ -127943,7 +127946,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
@@ -128121,7 +128124,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -129775,7 +129778,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:705 ?",
+      "menu_runtime.cpp:709 ?",
       "menu_runtime.h:58 MenuRuntime::setDialogArrow",
       "vulkan.cpp:3924 setDialogArrow",
       "world_host_mission_flow.cpp:137 RetailWorldMissionFlowMenuBinding::hideDialogArrow",
@@ -138045,7 +138048,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
@@ -139623,7 +139626,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:710 VehicleDrive::?",
+      "city_assets.h:711 VehicleDrive::?",
       "city_view.cpp:2782 ?",
       "retail_player.cpp:300 playSound",
       "retail_player.h:239 Owned::stopDriving",
@@ -139891,7 +139894,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:318 playSound",
+      "menu_runtime.cpp:319 playSound",
       "menu_runtime_fx.cpp:759 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
@@ -140200,7 +140203,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "city_assets.h:644 CityCinematicPlacement::?",
+      "city_assets.h:645 CityCinematicPlacement::?",
       "city_view.h:563 CityPlayback::setTeleportedPlayerRotation",
       "retail_player.cpp:425 stopDriving",
       "retail_player.cpp:465 reset",
@@ -141144,7 +141147,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:425 gameLoaded",
+      "menu_runtime.cpp:429 gameLoaded",
       "menu_runtime.h:72 MenuRuntime::bindGameLoaded",
       "retail_achievements.h:39 RetailAchievements::?",
       "world_host_save.cpp:81 RetailWorldSave::gameLoaded",
@@ -144469,7 +144472,7 @@
      ],
      "source": "above",
      "native_citations": [
-      "retail_hud.cpp:764 boundInput",
+      "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",

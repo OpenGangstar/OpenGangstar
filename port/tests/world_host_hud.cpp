@@ -25,6 +25,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -1814,6 +1815,68 @@ void og141ProductionInput()
                       [&] { unbound.raiseVirtualButton(0, 8); });
 }
 
+// OG-374: HitWarning::update (__aeabi_d2iz 0x3284f8), Background::update (0x327510) and Message::update (0x328f48)
+// convert through retailD2iz (libgcc __fixdfsi): NaN gives 0 and |v| >= 2^31 saturates by sign. A native x64
+// cvttsd2si gives 0x80000000 for every one of these, which the rows below tell apart.
+void og374D2iz()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    RetailHudHitWarning warning(116);
+    warning.timers = {255, 255, 255, 255};
+    warning.update(nan); // amount 0
+    expectEqual("HitWarning NaN elapsed", warning.timers[0], 255);
+    warning.update(inf); // amount INT32_MAX: 255 - INT32_MAX
+    expectEqual("HitWarning +inf elapsed", warning.timers[0], 255 - INT32_MAX);
+    warning.timers = {255, 255, 255, 255};
+    warning.update(1.0e10); // 1e10 * 0.51 saturates to INT32_MAX
+    expectEqual("HitWarning 1e10 elapsed", warning.timers[1], 255 - INT32_MAX);
+    warning.timers = {255, 255, 255, 255};
+    warning.update(-1.9); // -0.969 truncates to 0
+    expectEqual("HitWarning -1.9 elapsed", warning.timers[2], 255);
+    RetailHudBackground background(0);
+    background.photoTaken = true;
+    background.timer = 10;
+    background.update(nan); // d2iz(10 + NaN) = 0: not over 250, the photo stays
+    expectEqual("Background NaN timer", background.timer, 0);
+    expectEqual("Background NaN photo", background.photoTaken, true);
+    background.update(inf); // INT32_MAX > 250: both reset
+    expectEqual("Background +inf timer", background.timer, 0);
+    expectEqual("Background +inf photo", background.photoTaken, false);
+    background.photoTaken = true;
+    background.timer = 10;
+    background.update(-inf); // INT32_MIN: not over 250
+    expectEqual("Background -inf timer", background.timer, INT32_MIN);
+    expectEqual("Background -inf photo", background.photoTaken, true);
+    // Message::update's timed branch (str +0x48 at 0x328f4c, `cmp r0, #0; ble` at 0x328f4e) uses no sprite data.
+    RetailSprite noSprite;
+    std::vector<RetailHudText> texts;
+    RetailHudMessage message(9, 1, 2);
+    message.timedDisplay = true;
+    message.timer = 10;
+    message.update(noSprite, -inf, false, texts); // d2iz(10 + inf) = INT32_MAX: still displayed
+    expectEqual("Message -inf elapsed timer", message.timer, INT32_MAX);
+    expectEqual("Message -inf elapsed display", message.timedDisplay, true);
+    message.timer = 10;
+    message.update(noSprite, nan, false, texts); // d2iz(NaN) = 0: <= 0 ends the display
+    expectEqual("Message NaN elapsed timer", message.timer, 0);
+    expectEqual("Message NaN elapsed display", message.timedDisplay, false);
+    expectEqual("Message NaN elapsed animation", message.animationId, 2);
+    // CHudManager::update's touch pass: __aeabi_d2iz 0x3244a4 into HudElement::updateBlinkTimer 0x32884d.
+    struct NoTouch final : RetailHudTouchScreen {
+        int32_t touchInitiatedIn(const std::array<float, 4>&) override { return -1; }
+        int32_t touchIn(const std::array<float, 4>&) override { return -1; }
+        std::vector<int32_t> touchIds() override { return {}; }
+    } noTouch;
+    RetailHudElement blinking(0, false);
+    blinking.flags = 1u | 0x10u; // visible, blinking
+    blinking.blinkTimer = 5;
+    retailHudRouteTouches({&blinking}, noTouch, nullptr, nan); // + d2iz(NaN) = 0
+    expectEqual("blink NaN elapsed", blinking.blinkTimer, 5);
+    blinking.blinkTimer = -5;
+    retailHudRouteTouches({&blinking}, noTouch, nullptr, 1.0e10); // + INT32_MAX (saturated)
+    expectEqual("blink 1e10 elapsed", blinking.blinkTimer, INT32_MAX - 5);
+}
+
 // The sprite-free OG-277 boundaries.
 void og277Boundaries()
 {
@@ -1845,6 +1908,7 @@ int wmain(int argc, wchar_t** argv)
         hit();
         og277Boundaries();
         og141ProductionInput();
+        og374D2iz();
         std::cout << "World HUD binding checks passed (" << checks << ").\n";
         std::filesystem::path assets;
         for (int i = 1; i + 1 < argc; ++i)

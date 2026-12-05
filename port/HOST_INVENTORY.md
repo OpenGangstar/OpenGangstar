@@ -552,7 +552,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | `RetailHudInput` | retail_hud.h | host | 11 | 10 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | yes | RetailControlHudInput, RetailWorldHudInput | 2 | K11 |
 | `RetailHudRewardSource` | retail_hud.h | host | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | yes | RetailWorldRewardHost | 1 | K11 |
 | `RetailHudTouchReceiver` | retail_hud.h | seam | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailControlCameraReceiver | 2 | - |
-| `RetailHudTouchScreen` | retail_hud.h | seam | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailControlHudScreen, Screen | 1 | - |
+| `RetailHudTouchScreen` | retail_hud.h | seam | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | - | RetailControlHudScreen, Screen | 2 | - |
 | `RetailItemPickupCallees` | world_host_gs3d.h | host | 5 | 2 | 0 | 0 | 3 | 0 | 0 | 3 | 0 | 0 | yes | ItemPickup | 1 | K27 |
 | `RetailItemPickupHost` | retail_level_object_kinds.h | host | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | yes | RetailWorldKindsHost | 1 | K27 |
 | `RetailLevelObjectFactory` | retail_level_object.h | host | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 1 | 0 | yes | IndexCreators, RetailColladaSceneFactory | 25 | K01 |
@@ -3623,9 +3623,9 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:98) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:7601 | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:99) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
 | `RetailMenuHost::depth` (retail_menu.h:159) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
-| `RetailMenuHost::timeStamp` (retail_menu.h:160) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:243 | notReached 3; real 7 |  |
+| `RetailMenuHost::timeStamp` (retail_menu.h:160) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:244 | notReached 3; real 7 |  |
 | `RetailMenuHost::touches` (retail_menu.h:161) | routed | frame | TouchScreen vt+0x54 (ids) | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::touch` (retail_menu.h:162) | partial | frame | TouchScreen vt+0x40 | 0x34c44d at menu_runtime.cpp:260 | notReached 3; real 7 |  |
+| `RetailMenuHost::touch` (retail_menu.h:162) | partial | frame | TouchScreen vt+0x40 | 0x34c44d at menu_runtime.cpp:261 | notReached 3; real 7 |  |
 | `RetailMenuHost::touchInZone` (retail_menu.h:163) | routed | frame | TouchScreen vt+0x34 | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::clearTouches` (retail_menu.h:164) | routed | frame | `TouchScreenBase::clear` 0x34c399 | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::updateCursor` (retail_menu.h:165) | routed | frame | `RenderFX::UpdateCursor` 0x3ef511 | Runtime | notReached 3; real 7 |  |
@@ -3639,12 +3639,12 @@ world_host_menu_assets.
 | `RetailMenuHost::tutorialCursorPressed` (retail_menu.h:173) | routed | frame | `Widgets::Tutorial` | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::optionSettingsDepth` (retail_menu.h:174) | routed | frame | getState(...)->GetDepth() | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::refreshOptionSettings` (retail_menu.h:175) | routed | frame | `Menus::OptionGameSettings::Refresh` 0x2e7989 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::playSound` (retail_menu.h:176) | partial | frame | `SoundManager::playEx` 0x352b69 | 0x352b69 at menu_runtime.cpp:322 | notReached 3; real 5; recorded 2 |  |
+| `RetailMenuHost::playSound` (retail_menu.h:176) | partial | frame | `SoundManager::playEx` 0x352b69 | 0x352b69 at menu_runtime.cpp:323 | notReached 3; real 5; recorded 2 |  |
 | `RetailMenuHost::pushState` (retail_menu.h:178) | routed | frame | MenuFX state stack MenuFX vt+0x24 | Runtime | notReached 3; real 5; recorded 2 |  |
 | `RetailMenuHost::switchState` (retail_menu.h:179) | routed | frame | MenuFX vt+0x28 | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::popState` (retail_menu.h:180) | routed | frame | MenuFX vt+0x2c | Runtime | notReached 3; real 6; recorded 1 |  |
-| `RetailMenuHost::currentStateName` (retail_menu.h:181) | partial | frame | GetCurrentState()+8 | 0x3ecaa9 at menu_runtime.cpp:345 | notReached 3; real 7 |  |
-| `RetailMenuHost::refreshCurrentState` (retail_menu.h:182) | partial | frame | GetCurrentState() vt+0x30 | 0x3ecaa9 at menu_runtime.cpp:354 | notReached 3; real 5; recorded 2 |  |
+| `RetailMenuHost::currentStateName` (retail_menu.h:181) | partial | frame | GetCurrentState()+8 | 0x3ecaa9 at menu_runtime.cpp:346 | notReached 3; real 7 |  |
+| `RetailMenuHost::refreshCurrentState` (retail_menu.h:182) | partial | frame | GetCurrentState() vt+0x30 | 0x3ecaa9 at menu_runtime.cpp:355 | notReached 3; real 5; recorded 2 |  |
 | `RetailMenuHost::findText` (retail_menu.h:184) | routed | frame | `RenderFX::Find` | Runtime | notReached 3; real 5; recorded 2 |  |
 | `RetailMenuHost::textVisible` (retail_menu.h:185) | routed | frame | vt+0x148 | Runtime | notReached 3; real 7 |  |
 | `RetailMenuHost::setTextVisible` (retail_menu.h:186) | routed | frame | vt+0x144 | Runtime | empty 2; notReached 3; real 3; recorded 2 |  |
@@ -5435,9 +5435,9 @@ Host methods with status `routed` (the cluster tables list them too).
 
 | Interface::method | Status | Production implementation | Strict stop / detail |
 | --- | --- | --- | --- |
-| `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:416 |
-| `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:427 |
-| `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:435 |
+| `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:420 |
+| `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:431 |
+| `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:439 |
 | `RetailActorAnimationSceneHost::constructAnimator` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:47 |
 | `RetailActorAnimationSceneHost::retainAnimatorTimeline` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:62 |
 | `RetailActorAnimationSceneHost::bindAnimatorToActor` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:74 |

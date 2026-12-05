@@ -175,7 +175,8 @@ enum class CityParticleParameter : uint32_t {
 
 // timeMs is the signed source word (CAnimationTrack::applyValue 0x28dc6d compares and converts it as int32).
 struct CityParticleKey { int32_t timeMs; float value; };
-struct CityDiffuseColorKey { uint32_t timeMs; std::array<float, 4> rgba; };
+// OG-374: timeMs is the signed source word as well (the same CAnimationTrack::applyValue key array).
+struct CityDiffuseColorKey { int32_t timeMs; std::array<float, 4> rgba; };
 
 struct CityParticleEmitter {
     std::string name;

@@ -7,6 +7,7 @@
 #include "gameswf_ext.h"
 #include "retail_achievements.h"
 #include "retail_hud.h"
+#include "retail_libgcc.h" // retailD2iz: __aeabi_d2iz 0x2e52de / 0x2e5616 / 0x2ef7cc
 #include "retail_menu.h"
 #include "win32_touch.h"
 #include "retail_audio.h"
@@ -390,13 +391,16 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
     {
         gameswf::as_value value;
         if (!fx(field)->get_member("textHeight", &value)) return std::nullopt;
-        return static_cast<int32_t>(value.to_number());
+        // as_value::to_number 0x3e0ae1 then __aeabi_d2iz (retailD2iz): MenuManager::setText 0x2e52de,
+        // Widgets::Tutorial::UpdateLocalization 0x2ef7cc.
+        return retailD2iz(value.to_number());
     }
     std::optional<int32_t> textY(RetailFxRef field) override
     {
         gameswf::as_value value;
         if (!fx(field)->get_member("_y", &value)) return std::nullopt;
-        return static_cast<int32_t>(value.to_number());
+        // MenuManager::setText: to_number 0x2e5612, __aeabi_d2iz 0x2e5616, stored to +0x1a0 (dialogBottom).
+        return retailD2iz(value.to_number());
     }
     void setTextY(RetailFxRef field, double y) override { fx(field)->set_member("_y", y); }
     int32_t screenHeight() override { return ::screenHeight; }

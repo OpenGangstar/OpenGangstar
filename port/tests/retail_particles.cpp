@@ -175,6 +175,32 @@ void signedKeyTimes()
     expect(bits(at(INT32_MAX)), bits(3.f), "after the last key");
 }
 
+// OG-374: applyValue's own search (0x28dc88..0x28dcac: lo = 1, hi = count - 1, mid = (lo + hi) >> 1, signed `blt`)
+// over arrays the original never validates. Equal adjacent times: the bracket before them divides by zero and the
+// `fcmplt` clamps (0x28dd0c / 0x28dd1a) take -inf to 0 and +inf to 1. Out of order: the original's midpoints pick
+// key 3 at time 50 below, where std::upper_bound's would probe key 5 and return the last key.
+void unorderedKeyTimes()
+{
+    CityParticleEmitter emitter{};
+    auto& track = emitter.tracks[CityParticleParameter::birthRate];
+    const auto at = [&](int32_t time) {
+        return cityParticleParameter(emitter, CityParticleParameter::birthRate, time, -1.f);
+    };
+    track = {{0, 1.f}, {0, 5.f}, {10, 9.f}};
+    expect(bits(at(-5)), bits(1.f), "equal times: -5 / 0 is -inf, clamped 0");
+    expect(bits(at(0)), bits(5.f), "equal times: the later key exact");
+    expect(bits(at(5)), bits(7.f), "equal times: bracket after them");
+    track = {{1, 2.f}, {1, 6.f}, {5, 10.f}};
+    // i2f(INT32_MIN - 1) wraps to INT32_MAX: +inf, clamped 1.
+    expect(bits(at(INT32_MIN)), bits(6.f), "equal times: wrapped +inf clamps to 1");
+    track = {{0, 0.f}, {10, 1.f}, {20, 2.f}, {30, 3.f}, {100, 4.f}, {40, 5.f}};
+    // lo 1 hi 5: mid 3 (30 <= 50) lo 4; mid 4 (50 < 100) hi 3: key 3, bracket 30..100.
+    expect(bits(at(50)), bits(3.f + (4.f - 3.f) * (float(20) / float(70))), "out of order: the original's bracket");
+    track = {{500, 1.f}, {100, 2.f}, {200, 3.f}};
+    // Key 0 is never probed: at 50, hi 0; (50 - 500) / (100 - 500) = 1.125, clamped 1.
+    expect(bits(at(50)), bits(2.f), "out of order: amount above 1 clamps");
+}
+
 std::vector<unsigned char> readResource(FileSystemBase& files, const char* name)
 {
     IFileStream* file = files.openResource(name);
@@ -225,18 +251,13 @@ private:
     std::vector<unsigned char> bytes;
 };
 
-// OG-371: the BRES emitter track loader keeps each key time word as the int32 applyValue reads. p_smoke_00's
-// birthRate key time 0 rewritten to the word 0x80000000 (2^31 ms) loads as INT32_MIN; the former uint32 reader
-// rejected every word above INT32_MAX.
-void signedKeyWordLoad(FileSystemBase& assets)
+// p_smoke_00 with the birthRate key time word `keyIndex` rewritten to `word` in memory. Every source time array
+// holding the same words is a candidate; the birthRate one is the patch that changes that track.
+CityScene patchedBirthRateKeyTime(FileSystemBase& assets, const std::vector<CityParticleKey>& keys, size_t keyIndex,
+                                  uint32_t word)
 {
     const char* path = "p_smoke_00.bdae";
-    const auto scene = loadCityScene(assets, path);
-    const auto& keys = scene.particleEmitters.at(0).tracks.at(CityParticleParameter::birthRate);
-    if (keys.size() < 2 || keys[0].timeMs != 0) throw std::runtime_error("p_smoke_00 birthRate keys changed");
     const auto original = readResource(assets, path);
-    // Every source time array holding the same words; the birthRate one is the patch that changes that track.
-    const uint32_t twoTo31 = 0x80000000u;
     std::vector<CityScene> loaded;
     for (size_t at = 0; at + keys.size() * 4 <= original.size(); at += 4) {
         bool same = true;
@@ -247,7 +268,7 @@ void signedKeyWordLoad(FileSystemBase& assets)
         }
         if (!same) continue;
         auto bytes = original;
-        std::memcpy(bytes.data() + at, &twoTo31, 4);
+        std::memcpy(bytes.data() + at + keyIndex * 4, &word, 4);
         PatchedFiles patched(assets, path, std::move(bytes));
         CityScene candidate;
         try {
@@ -255,11 +276,25 @@ void signedKeyWordLoad(FileSystemBase& assets)
         } catch (const std::runtime_error&) {
             continue; // another track's array, whose own reader rejects the word
         }
-        if (candidate.particleEmitters.at(0).tracks.at(CityParticleParameter::birthRate).at(0).timeMs != 0)
+        const auto& changed = candidate.particleEmitters.at(0).tracks.at(CityParticleParameter::birthRate);
+        if (changed.size() == keys.size() && changed.at(keyIndex).timeMs != keys[keyIndex].timeMs)
             loaded.push_back(std::move(candidate));
     }
     if (loaded.size() != 1) throw std::runtime_error("p_smoke_00 birthRate time array not found once");
-    const auto& emitter = loaded.front().particleEmitters.at(0);
+    return std::move(loaded.front());
+}
+
+// OG-371: the BRES emitter track loader keeps each key time word as the int32 applyValue reads. p_smoke_00's
+// birthRate key time 0 rewritten to the word 0x80000000 (2^31 ms) loads as INT32_MIN; the former uint32 reader
+// rejected every word above INT32_MAX.
+void signedKeyWordLoad(FileSystemBase& assets)
+{
+    const auto scene = loadCityScene(assets, "p_smoke_00.bdae");
+    const auto& keys = scene.particleEmitters.at(0).tracks.at(CityParticleParameter::birthRate);
+    if (keys.size() < 2 || keys[0].timeMs != 0) throw std::runtime_error("p_smoke_00 birthRate keys changed");
+    const uint32_t twoTo31 = 0x80000000u;
+    const auto patched = patchedBirthRateKeyTime(assets, keys, 0, twoTo31);
+    const auto& emitter = patched.particleEmitters.at(0);
     const auto& signedKeys = emitter.tracks.at(CityParticleParameter::birthRate);
     expect(static_cast<uint32_t>(signedKeys.at(0).timeMs), twoTo31, "2^31 ms key word loads as INT32_MIN");
     const auto at = [&](int32_t time) {
@@ -269,6 +304,26 @@ void signedKeyWordLoad(FileSystemBase& assets)
     // i2f(10 - INT32_MIN) / i2f(keys[1] - INT32_MIN): both wrap negative and round to -2^31, amount 1.
     expect(bits(at(10)), bits(keys[1].value), "bracket from the 2^31 ms key");
     expect(bits(at(keys[1].timeMs)), bits(keys[1].value), "second key exact");
+}
+
+// OG-374: the original does no validation of the key order. p_smoke_00's birthRate key 1 time rewritten to key 0's
+// (0, equal adjacent times) loads; at 0 the search takes key 1 (exact), and at -1 the bracket key 0 / key 1
+// divides -1 by 0: -inf, clamped to 0 by the `fcmplt` at 0x28dd0c, so key 0's value.
+void unorderedKeyWordLoad(FileSystemBase& assets)
+{
+    const auto scene = loadCityScene(assets, "p_smoke_00.bdae");
+    const auto& keys = scene.particleEmitters.at(0).tracks.at(CityParticleParameter::birthRate);
+    if (keys.size() < 2 || keys[0].timeMs != 0 || keys[1].timeMs == 0)
+        throw std::runtime_error("p_smoke_00 birthRate keys changed");
+    const auto patched = patchedBirthRateKeyTime(assets, keys, 1, 0u);
+    const auto& emitter = patched.particleEmitters.at(0);
+    expect(static_cast<uint32_t>(emitter.tracks.at(CityParticleParameter::birthRate).at(1).timeMs), 0u,
+           "equal adjacent key time loads");
+    const auto at = [&](int32_t time) {
+        return cityParticleParameter(emitter, CityParticleParameter::birthRate, time, -1.f);
+    };
+    expect(bits(at(0)), bits(keys[1].value), "equal adjacent times: key 1 exact");
+    expect(bits(at(-1)), bits(keys[0].value), "equal adjacent times: -1 / 0 clamps to key 0");
 }
 
 void trailCases()
@@ -331,6 +386,7 @@ int main(int argc, char** argv)
 {
     try {
         signedKeyTimes();
+        unorderedKeyTimes();
         const auto keyWords = compared;
         std::cout << "Particle key times: " << keyWords << " signed (int32) samples.\n";
         trailCases();
@@ -361,6 +417,8 @@ int main(int argc, char** argv)
                       << " samples identical to original execution.\n";
             signedKeyWordLoad(assets);
             std::cout << "Emitter key time word 2^31: loads and samples as INT32_MIN.\n";
+            unorderedKeyWordLoad(assets);
+            std::cout << "Emitter key times out of order: load and sample through the original's search.\n";
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

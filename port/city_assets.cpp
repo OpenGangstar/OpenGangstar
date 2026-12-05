@@ -1340,9 +1340,10 @@ void readParticleEmitters(const BresReader& bres, CityScene& scene, bool standal
                 bres.checkSpan(times, keyCount, 4);
                 bres.checkSpan(values, keyCount, bytesPerKey);
                 for (uint32_t k = 0; k < keyCount; ++k) {
-                    const auto ms = bres.word(times + k * 4);
-                    if (ms > INT32_MAX || (!scene.diffuseColors.empty() &&
-                        ms <= scene.diffuseColors.back().timeMs)) bres.fail();
+                    // OG-374: these are CAnimationTrack key times too, read as int32 by applyValue 0x28dc6d
+                    // (the signed `blt` at 0x28dca6) like CityParticleKey: any word loads, one at or above
+                    // 2^31 being a negative time. The original does no order validation, so none is done here.
+                    const auto ms = signedBresWord(bres, times + k * 4);
                     const auto at = values + k * bytesPerKey;
                     std::array<float, 4> rgba{1, 1, 1, bres.byte(at + bytesPerKey - 1) / 255.f};
                     if (bytesPerKey == 4)
@@ -1363,8 +1364,10 @@ void readParticleEmitters(const BresReader& bres, CityScene& scene, bool standal
                 // OG-371: CAnimationTrack::applyValue 0x28dc6d reads the key time words as int32 (the
                 // signed `blt` at 0x28dca6, `__aeabi_i2f` of the differences at 0x28dce8 / 0x28dcf6): a
                 // word at or above 2^31 is a negative time, not one past INT32_MAX.
+                // OG-374: the original does no validation of the key order (applyValue binary-searches the
+                // raw array); cityParticleParameter runs the original's own search, so equal or decreasing
+                // times load and sample as they do there.
                 const auto ms = signedBresWord(bres, times + k * 4);
-                if (!keys.empty() && ms <= keys.back().timeMs) bres.fail();
                 keys.push_back({ms, bres.scalar(values + k * 4)});
             }
         }

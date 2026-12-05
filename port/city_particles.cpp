@@ -53,15 +53,26 @@ float cityParticleParameter(const CityParticleEmitter& emitter, CityParticlePara
     const auto found = emitter.tracks.find(parameter);
     if (found == emitter.tracks.end() || found->second.empty()) return authored;
     const auto& keys = found->second;
-    // applyValue 0x28dc6d: binary search for the last key not after time (else key 0); the key
-    // alone at an exact or last key, otherwise CFloat interpolation with the int32-wrapped time
-    // differences and the bracket amount clamped to [0, 1]. The key times are int32: the signed
-    // `cmp` / `blt` at 0x28dca4 / 0x28dca6 and `subs`, `__aeabi_i2f` at 0x28dce4 / 0x28dce8 and 0x28dcf4 / 0x28dcf6.
-    const auto next = std::upper_bound(keys.begin(), keys.end(), time,
-        [](int32_t ms, const CityParticleKey& key) { return ms < key.timeMs; });
-    const size_t index = next == keys.begin() ? 0 : size_t(next - keys.begin()) - 1;
+    // applyValue 0x28dc6d: the key alone at an exact or last key, otherwise CFloat interpolation with
+    // the int32-wrapped time differences and the bracket amount clamped. The key times are int32: the
+    // signed `cmp` / `blt` at 0x28dca4 / 0x28dca6 and `subs`, `__aeabi_i2f` at 0x28dce4 / 0x28dce8 and
+    // 0x28dcf4 / 0x28dcf6.
+    // OG-374: the search is the original's own loop over the raw key array (0x28dc88..0x28dcac), not
+    // std::upper_bound: last = count - 1 (`subs r0`), lo = 1, hi = last; while lo <= hi, mid = (lo + hi) >> 1
+    // (`asrs`), time < key[mid] (signed `blt`) gives hi = mid - 1, else lo = mid + 1; the key is hi. A
+    // single key (last <= 0, `ble` 0x28dc8c) takes key last. The original never validates the order, so
+    // the loader accepts any array (equal and decreasing times included) and this loop picks the
+    // original's bracket for each of them.
+    const int32_t last = int32_t(keys.size()) - 1;
+    int32_t hi = last;
+    for (int32_t lo = 1; lo <= hi;) {
+        const int32_t mid = (lo + hi) >> 1;
+        if (time < keys[size_t(mid)].timeMs) hi = mid - 1;
+        else lo = mid + 1;
+    }
+    const size_t index = size_t(hi);
     const auto& first = keys[index];
-    if (time == first.timeMs || index + 1 == keys.size()) return first.value;
+    if (time == first.timeMs || hi == last) return first.value;
     const auto& second = keys[index + 1];
     const auto difference = [](int32_t a, int32_t b) {
         const uint32_t bits = uint32_t(a) - uint32_t(b);
@@ -69,8 +80,13 @@ float cityParticleParameter(const CityParticleEmitter& emitter, CityParticlePara
         std::memcpy(&value, &bits, 4);
         return value;
     };
-    const float amount = std::clamp(float(difference(time, first.timeMs)) /
-                                    float(difference(second.timeMs, first.timeMs)), 0.f, 1.f);
+    // __aeabi_fdiv 0x28dcfe, then the two `__aeabi_fcmplt` clamps at 0x28dd0c / 0x28dd1a: amount < 0
+    // gives 0, then !(amount < 1) gives 1. Equal adjacent times divide by zero: the dividend is never 0
+    // there (time == key[hi] took the exact branch above), so the quotient is +-inf and the clamps
+    // give 1 or 0; a NaN would also give 1, as here (std::clamp would keep it).
+    float amount = float(difference(time, first.timeMs)) / float(difference(second.timeMs, first.timeMs));
+    if (amount < 0.f) amount = 0.f;
+    if (!(amount < 1.f)) amount = 1.f;
     return first.value + (second.value - first.value) * amount;
 }
 
