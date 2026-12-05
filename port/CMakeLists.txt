@@ -1636,6 +1636,23 @@ if(BUILD_TESTING)
         add_test(NAME world_host_camera_assets COMMAND world_host_camera_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-200 (HOST_INVENTORY.md K23): RetailWorldContactHost (the ContactListener's game bindings over the
+# session's objects, world_host_contacts.h) and RetailWorldVisibilityHost (GS3DStuff::updateVisibility's
+# scene host, world_host_visibility.h), against original execution (tests/world_host_contacts_original.inc,
+# port/build/reviews/OG-200/og200_oracle.py). The retail-asset coverage is the K23 section of
+# world_session_assets (tests/world_session.cpp).
+target_sources(opengangstar_session PRIVATE world_host_contacts.cpp world_host_visibility.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_contacts.cpp world_host_visibility.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_contacts_test tests/world_host_contacts.cpp)
+    target_link_libraries(world_host_contacts_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_contacts_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_contacts COMMAND world_host_contacts_test)
+endif()
 # OG-192 (HOST_INVENTORY.md K28): the production RetailScriptGameWorld (world_host_script_game.h), the
 # ScriptManager::resetGame / loadGame callees over the native owners, replayed against the OG-171
 # original-execution digests (tests/retail_script_game_original.inc) through the production world.

@@ -4,7 +4,6 @@
 
 #include "retail_audio.h"
 #include "retail_character.h"
-#include "retail_contacts.h"
 #include "retail_controls.h"
 #include "retail_level_object.h"
 #include "retail_level_object_kinds.h"
@@ -21,6 +20,8 @@
 #include "retail_weapon.h"
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
+#include "world_host_contacts.h"
+#include "world_host_visibility.h"
 #include "world_session_reach.h"
 
 struct StrictLevelObjectTargetHost : RetailLevelObjectTargetHost {
@@ -299,34 +300,6 @@ struct StrictSpawnPointHost : RetailSpawnPointHost {
     void addNpcAI(RetailLevelObject &npc) override { retailWorldSessionReach("K22", "RetailSpawnPointHost::addNpcAI"); }
     void clean(RetailLevelObject &) override { retailWorldSessionReach("K22", "RetailSpawnPointHost::clean"); }
     void releaseName(RetailLevelObject &) override { retailWorldSessionReach("K22", "RetailSpawnPointHost::releaseName"); }
-};
-
-struct StrictContactHost : RetailContactHost {
-    RetailContactNpcState& npc(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::npc"); }
-    RetailContactVehicleState& vehicle(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::vehicle"); }
-    RetailContactRocketState& rocket(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::rocket"); }
-    RetailContactCharacterState& character(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::character"); }
-    RetailPhysicsOwnerState* playerOwner() override { retailWorldSessionReach("K23", "RetailContactHost::playerOwner"); }
-    RetailPhysicsOwnerState* playerVehicle() override { retailWorldSessionReach("K23", "RetailContactHost::playerVehicle"); }
-    RetailContactVector position(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::position"); }
-    RetailContactVector front(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::front"); }
-    RetailContactVector right(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::right"); }
-    float speed(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::speed"); }
-    bool dead(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::dead"); }
-    bool dying(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::dying"); }
-    std::int32_t health(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::health"); }
-    std::int32_t metatype(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::metatype"); }
-    RetailContactVector destination(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::destination"); }
-    void setDestination(RetailPhysicsOwnerState&, RetailContactVector, int limitCm) override { retailWorldSessionReach("K23", "RetailContactHost::setDestination"); }
-    void runToLocationBase(RetailPhysicsOwnerState&, RetailContactVector) override { retailWorldSessionReach("K23", "RetailContactHost::runToLocationBase"); }
-    void setTarget(RetailPhysicsOwnerState&, RetailPhysicsOwnerState& vehicle) override { retailWorldSessionReach("K23", "RetailContactHost::setTarget"); }
-    void hitByCar(RetailPhysicsOwnerState&, int direction, float amount, RetailPhysicsOwnerState& vehicle) override { retailWorldSessionReach("K23", "RetailContactHost::hitByCar"); }
-    void lockPlayerControls() override { retailWorldSessionReach("K23", "RetailContactHost::lockPlayerControls"); }
-    void playerOnObjectKilled(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::playerOnObjectKilled"); }
-    void playHorn(RetailPhysicsOwnerState&) override { retailWorldSessionReach("K23", "RetailContactHost::playHorn"); }
-    void explode(RetailPhysicsOwnerState&, bool drawEffect) override { retailWorldSessionReach("K23", "RetailContactHost::explode"); }
-    void collision(RetailPhysicsOwnerState&, RetailContactVector, int otherCategory) override { retailWorldSessionReach("K23", "RetailContactHost::collision"); }
-    void raisePlayerEvent4() override { retailWorldSessionReach("K23", "RetailContactHost::raisePlayerEvent4"); }
 };
 
 struct StrictPlayerObjectHost : RetailPlayerObjectHost {
@@ -620,4 +593,13 @@ struct StrictPlayerWeaponHost : RetailPlayerWeaponHost {
     RetailLevelObject *target() override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::target"); }
     std::int32_t category(RetailLevelObject *) override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::category"); }
     void notifyTargeted(RetailLevelObject *npc) override { retailWorldSessionReach("K14", "RetailPlayerWeaponHost::notifyTargeted"); }
+};
+
+struct StrictWorldContactParts : RetailWorldContactParts {
+    RetailContactCharacterState &character(RetailCharacter &) override { retailWorldSessionReach("K20", "RetailWorldContactParts::character"); }
+};
+
+struct StrictWorldVisibilityParts : RetailWorldVisibilityParts {
+    RetailActorSceneNode &explosionNode(void *explosion) override { retailWorldSessionReach("K15", "RetailWorldVisibilityParts::explosionNode"); }
+    RetailActorSceneNode &bloodSplashNode(void *bloodSplash) override { retailWorldSessionReach("K18", "RetailWorldVisibilityParts::bloodSplashNode"); }
 };

@@ -574,7 +574,8 @@ struct Hosts {
     SessionAiSound aiSound;                    // K12: the session's RetailWorldSound (OG-199)
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08 part)
     StrictSpawnSeats spawnSeats;
-    StrictContactHost contact;
+    StrictWorldContactParts contactParts;       // OG-200: the K23 hosts' parts
+    StrictWorldVisibilityParts visibilityParts;
     StrictHudControls hudControls;
     // The K04 Player host is the session's production RetailWorldPlayerHost (OG-190); its other-cluster
     // parts are strict (its K11 HUD part is the session's RetailWorldPlayerHud, OG-239).
@@ -697,7 +698,8 @@ struct Application {
                                         hosts.reloadSound,
                                         hosts.explosion,
                                         hosts.rocket,
-                                        hosts.contact,
+                                        hosts.contactParts,
+                                        hosts.visibilityParts,
                                         hosts.control,
                                         ai,
                                         hosts.spawnSeats,
@@ -841,6 +843,212 @@ void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManage
             "OG-196: the eligible vehicle vector keeps the GameObjectManager order");
     (void)direct("OG-196 eligible vehicle 0 UpdatePhysic", [&] { eligible.updatePhysics(0, 1.f / 60.f); });
     eligible.clear();
+}
+
+// OG-200 (K23): the session's ContactListener host and GS3DStuff::updateVisibility host over the retail
+// world. Every loaded Vehicle and NPC answers its own Box2D owner identity with its own records and
+// reads; the session's ContactListener counts a Vehicle sensor contact through the production host
+// (Add / Remove over Box2D bodies carrying the objects' identities) and accumulates an NPC's Persist
+// normal; the visibility host's city graph is the step-4 graph (BuildRootNodes' hidden nodes, the
+// compile's detached mesh nodes), AddRenderables walks it, and dynamicScene reads the session's scene.
+void retailContactsVisibility(RetailWorldSession &session, RetailGameObjectManager &manager) {
+    auto &contacts = session.contactHost();
+    const auto same = [](RetailContactVector a, const std::array<float, 3> &b) {
+        return a.x == b[0] && a.y == b[1] && a.z == b[2];
+    };
+    std::vector<RetailVehicle *> vehicles;
+    std::vector<RetailNpc *> npcs;
+    for (std::int32_t list = 0; list < 3; ++list)
+        for (auto *entry = manager.lists().first(list); entry; entry = entry->next()) {
+            if (auto *vehicle = dynamic_cast<RetailVehicle *>(entry))
+                vehicles.push_back(vehicle);
+            if (auto *npc = dynamic_cast<RetailNpc *>(entry))
+                npcs.push_back(npc);
+        }
+    require(!vehicles.empty(), "OG-200: the retail world loaded Vehicles");
+    std::size_t placed = 0;
+    for (auto *vehicle : vehicles) {
+        auto &owner = vehicle->ownerIdentity();
+        require(&contacts.object(owner) == vehicle && &contacts.vehicle(owner) == &vehicle->contactState() &&
+                    contacts.metatype(owner) == vehicle->metatype() && contacts.dead(owner) == vehicle->isDead() &&
+                    contacts.speed(owner) == retailLevelObjectGetSpeed(*vehicle),
+                "OG-200 K23: a retail Vehicle answers its owner identity with its own record and reads");
+        bool positioned = true;
+        try {
+            const auto p = vehicle->getPosition();
+            require(same(contacts.position(owner), p) && same(contacts.front(owner), vehicle->getFront()) &&
+                        same(contacts.right(owner), vehicle->getRight()),
+                    "OG-200 K23: GetPosition / GetFront / GetRight of a retail Vehicle");
+        } catch (const std::runtime_error &) {
+            positioned = false;
+        }
+        placed += positioned;
+        require(rejection([&] { contacts.npc(owner); }) != "" && rejection([&] { contacts.health(owner); }) != "",
+                "OG-200 K23: a Vehicle has no NPC record and no Character health");
+    }
+    std::size_t loadedNpcs = 0;
+    for (auto *npc : npcs) {
+        auto &owner = npc->physicsIdentity();
+        require(&contacts.object(owner) == npc && contacts.health(owner) == npc->getHealth() &&
+                    contacts.dying(owner) == npc->isDying() && contacts.metatype(owner) == npc->metatype() &&
+                    same(contacts.destination(owner), npc->movementState().destinationCm),
+                "OG-200 K23: a retail NPC answers its owner identity with its Character reads");
+        if (rejection([&] { contacts.npc(owner); }) == "") {
+            require(&contacts.npc(owner) == &npc->contactState(), "OG-200 K23: the NPC record is RetailNpc::contactState");
+            ++loadedNpcs;
+        }
+    }
+    require(contacts.playerOwner() == &session.playerOwner() &&
+                &contacts.object(session.playerOwner()) == session.player().get(),
+            "OG-200 K23: GetPlayer()+4 is the session's Player owner identity");
+    // The session's ContactListener over Box2D bodies whose user data names a retail object (the
+    // listener dispatches on the owner identity's category, which the object's own CreateBody /
+    // PhysicAttributes wrote: an object without its body is not dispatched, as in the original).
+    b2AABB bounds;
+    bounds.lowerBound.Set(-2000.0f, -2000.0f);
+    bounds.upperBound.Set(2000.0f, 2000.0f);
+    b2World world(bounds, b2Vec2(0, 0), true);
+    const auto shape = [&](RetailPhysicsBodyData *user, bool sensor) {
+        b2BodyDef body;
+        body.userData = user;
+        b2CircleDef circle;
+        circle.radius = 0.5f;
+        circle.isSensor = sensor;
+        return world.CreateBody(&body)->CreateShape(&circle);
+    };
+    std::string listened;
+    RetailVehicle *bodied = nullptr; // Vehicle::CreateBody 0x30fac9 wrote its identity (s_type 3)
+    for (auto *candidate : vehicles)
+        if (candidate->ownerIdentity().levelCategory == 3) {
+            bodied = candidate;
+            break;
+        }
+    if (bodied) {
+        auto &record = bodied->contactState();
+        const auto saved = record;
+        record.turnSoundPlaying = true; // a horn already sounding: Add only counts (no Player test)
+        RetailPhysicsBodyData data{&bodied->ownerIdentity(), std::nullopt, {0, 0, 0, 0}, false};
+        b2ContactPoint point{};
+        point.shape1 = shape(&data, true);
+        point.shape2 = shape(nullptr, false);
+        point.normal.Set(1, 0);
+        session.contactListener().Add(&point);
+        const auto added = record.sensorContactCount;
+        session.contactListener().Remove(&point);
+        const auto removed = record.sensorContactCount;
+        record = saved;
+        require(added == saved.sensorContactCount + 1 && removed == saved.sensorContactCount,
+                "OG-200 K23: ContactListener Add / Remove count a retail Vehicle's sensor contacts (+784)");
+        listened += " Vehicle sensor Add / Remove;";
+    } else {
+        listened += " no Vehicle has its CreateBody identity (OG-196: CreateBody stops at the K08 SetMaterialType "
+                    "blocker);";
+    }
+    RetailNpc *bodiedNpc = nullptr; // NPC PhysicAttributes (s_type 5) with NPC::Load's +428
+    for (auto *candidate : npcs)
+        if (candidate->physicsIdentity().levelCategory == 5 &&
+            rejection([&] { contacts.npc(candidate->physicsIdentity()); }).empty()) {
+            bodiedNpc = candidate;
+            break;
+        }
+    if (bodiedNpc) {
+        auto &state = bodiedNpc->contactState();
+        const auto before = state.accumulatedNormal;
+        const bool eligible = (state.state428 >= 0 && state.state428 <= 2) && !state.hasPathToFollow;
+        state.accumulatedNormal = {0, 0, 0};
+        RetailPhysicsBodyData npcData{&bodiedNpc->physicsIdentity(), std::nullopt, {0, 0, 0, 0}, false};
+        b2ContactPoint persist{};
+        persist.shape1 = shape(&npcData, false);
+        persist.shape2 = shape(nullptr, false);
+        persist.normal.Set(0.6f, 0.8f);
+        session.contactListener().Persist(&persist);
+        const auto accumulated = state.accumulatedNormal;
+        state.accumulatedNormal = before;
+        require(eligible ? (accumulated.x == 0.6f && accumulated.y == 0.8f && accumulated.z == 0.0f)
+                         : (accumulated.x == 0.0f && accumulated.y == 0.0f),
+                "OG-200 K23: Persist accumulates an eligible retail NPC's contact normal (+296)");
+        listened += std::string(" NPC Persist (") + (eligible ? "eligible" : "not eligible") + ");";
+    } else {
+        listened += " no NPC with a PhysicAttributes identity and +428;";
+    }
+    // The Player's identity (PlayerTest's PhysicAttributes, s_type[254] = 8) against a body without
+    // user data: Add reaches no game binding.
+    {
+        RetailPhysicsBodyData playerData{&session.playerOwner(), std::nullopt, {0, 0, 0, 0}, false};
+        b2ContactPoint point{};
+        point.shape1 = shape(&playerData, false);
+        point.shape2 = shape(nullptr, false);
+        point.normal.Set(1, 0);
+        session.contactListener().Add(&point);
+        session.contactListener().Remove(&point);
+        listened += " Player Add / Remove.";
+    }
+    std::cout << "OG-200 K23 contacts: " << vehicles.size() << " Vehicles (" << placed << " with a scene), "
+              << npcs.size() << " NPCs (" << loadedNpcs << " with NPC::Load's +428), "
+              << contacts.cachedOwners() << " cached owners; session listener:" << listened << '\n';
+
+    // GS3DStuff::updateVisibility's scene host over the step-4 city.
+    auto &visibility = session.visibilityHost();
+    const auto &city = *session.visibilityWorld();
+    const auto &stream = *session.batchStream();
+    const auto n = visibility.cityNodes();
+    require(n == city.graph.size() && visibility.bulletManagerNode() == n, "OG-200 K23: N city nodes");
+    // Step 4: BuildRootNodes' hidden roots; SetVisibility(city, true) shows the mesh / skinned ones again
+    // (materials), the moved billboard roots and the LOD roots stay hidden.
+    std::set<std::uint32_t> hidden(city.roots.billboardNodes.begin(), city.roots.billboardNodes.end());
+    std::size_t lodRoots = 0;
+    for (const auto node : city.roots.hiddenNodes)
+        if (city.graph[node].type == retailVisibilityLodType && hidden.insert(node).second)
+            ++lodRoots;
+    std::set<std::uint32_t> detached(stream.registeredNodes.begin(), stream.registeredNodes.end());
+    std::size_t edges = 0;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        require(visibility.type(i) == city.graph[i].type && visibility.visible(i) == (hidden.count(i) == 0),
+                "OG-200 K23: getType / IsVisible of the step-4 graph");
+        const auto kids = visibility.children(i);
+        for (const auto child : kids)
+            require(detached.count(child) == 0, "OG-200 K23: the compile drawAll detached its mesh nodes");
+        require(kids.size() + static_cast<std::size_t>(std::count_if(
+                                  city.graph[i].children.begin(), city.graph[i].children.end(),
+                                  [&](std::uint32_t c) { return detached.count(c) != 0; })) ==
+                    city.graph[i].children.size(),
+                "OG-200 K23: the remaining children in graph order");
+        edges += kids.size();
+    }
+    // AddRenderables(root, mesh) over every billboard root: the mesh nodes of the attached subtrees.
+    std::size_t meshes = 0;
+    for (const auto root : city.roots.billboardNodes) {
+        std::vector<RetailVisibilityEntry> list;
+        retailVisibilityAddRenderables(visibility, root, list, retailVisibilityMeshType);
+        for (const auto &entry : list)
+            require(entry && visibility.type(*entry) == retailVisibilityMeshType && detached.count(*entry) == 0,
+                    "OG-200 K23: AddRenderables(mesh) pushes attached mesh nodes");
+        meshes += list.size();
+    }
+    std::string scene = "ok";
+    try {
+        const auto dynamic = visibility.dynamicScene();
+        std::size_t list0 = 0;
+        for (auto *entry = manager.lists().first(0); entry; entry = entry->next())
+            ++list0;
+        require(dynamic.objects.size() == list0 && dynamic.lights == city.lights &&
+                    dynamic.skyBox.has_value() == session.boundary().skyBoxNode().has_value() &&
+                    (dynamic.bulletManager == std::optional<std::uint32_t>(n)) ==
+                        (session.boundary().bulletManager() != nullptr),
+                "OG-200 K23: dynamicScene reads GetFirst(0), the boundary's nodes and GS3DStuff::lightsNodes");
+        if (dynamic.skyBox)
+            require(visibility.type(*dynamic.skyBox) == retailVisibilitySkyBoxType && visibility.children(*dynamic.skyBox).empty(),
+                    "OG-200 K23: the sky box node");
+        scene = "ok: " + std::to_string(dynamic.objects.size()) + " list-0 objects, " + std::to_string(dynamic.lights.size()) +
+                " lights";
+    } catch (const std::exception &e) {
+        scene = std::string("stops: ") + e.what();
+    }
+    std::cout << "OG-200 K23 visibility: " << n << " city nodes (" << hidden.size() << " hidden: "
+              << city.roots.billboardNodes.size() << " billboard roots, " << lodRoots << " LOD roots; " << detached.size()
+              << " detached, " << edges << " attached edges), AddRenderables(mesh) over "
+              << city.roots.billboardNodes.size() << " billboard roots: " << meshes << " meshes; dynamicScene " << scene
+              << '\n';
 }
 
 void retail(const std::filesystem::path &directory) {
@@ -1537,6 +1745,7 @@ void retail(const std::filesystem::path &directory) {
                 "OG-209: the original spawnNPCInVehicle order, s_type[48] = 5 as the oracle's NPC");
     }
     retailVehicleAttributes(*session, manager, direct);
+    retailContactsVisibility(*session, manager); // OG-200 (K23), over the Vehicles' K45 bodies
     // OG-249: switchState<GS3DStuff> runs once per GSLoading: with GS3DStuff live, no GSLoading is on the
     // application StateMachine, so the direct enterGame refuses.
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),

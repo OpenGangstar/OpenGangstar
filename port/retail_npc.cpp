@@ -69,6 +69,15 @@ std::int32_t RetailNpc::requireCategory428() {
 }
 std::int32_t RetailNpc::npcCategory428() { return requireCategory428(); }
 
+// OG-200 (K23): ContactListener::Add 0x320351 / Persist 0x31d7a1 read +428 and NPC::getPathToFollow
+// 0x2fd4f8 (ldr r0, [r0, #0x1b8]) when they ask; +356 and +296 are the record's own fields
+// (contactRecord), so the listener's writes are this NPC's state.
+RetailContactNpcState &RetailNpc::contactState() {
+    contactRecord.state428 = requireCategory428();
+    contactRecord.hasPathToFollow = path.pathToFollow != nullptr;
+    return contactRecord;
+}
+
 void RetailNpc::setPlayerHitByCar() {
     throw std::logic_error("PlayerTest byte 384 is Player-only; an NPC is never GetPlayer().");
 }
@@ -546,7 +555,7 @@ bool RetailNpc::isOutsideSearchRadius() {
 void RetailNpc::update(std::int32_t elapsed) {
     auto &owners = characterWorld();
     auto &host = npcOwners.host;
-    unknown296 = {0, 0, 0};
+    contactRecord.accumulatedNormal = {0, 0, 0}; // +296
     auto riding = [](RetailCharacter &c) { return (c.flags240() & 0x400u) && c.getVehicle(); };
 
     // 0x2ffe34: lost pursuit/escort target.

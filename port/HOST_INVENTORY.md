@@ -299,7 +299,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | B (frame services) | K09 | Vehicle physics, lights, damage, doors (Vehicle-owned callees + PhysicAttributes) | 37 | 0 | 0 | 6 | K08; K20, K21, K45 (OG-197: 13 of 37 + the 4 K22 spawn callees, dependencies) | port/world_host_vehicle_physics.h, port/world_host_vehicle_physics.cpp, port/world_host_world_vehicles.cpp (RetailWorldVehicles over the GOM list; OG-196: answered by K45's RetailWorldEligibleVehicles) |
 | B (frame services) | K10 | Vehicle player / mission / event callees (PlayerTest stats, ScriptManager, EventManager, Explosion) | 16 | 0 | 0 | 7 | K08, K13 (OG-198: done; K15, K21 dependencies) | port/world_host_vehicle_world.h, port/world_host_vehicle_world.cpp |
 | B (frame services) | K12 | SoundManager / CSound / CarSounds / radio callees across world hosts | 30 | 0 | 1 | 5 | K01 (OG-199: done) | port/world_host_sound.h, port/world_host_sound.cpp |
-| B (frame services) | K23 | Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost) | 33 | 0 | 0 | 0 | K01 | port/world_host_contacts.cpp, port/world_host_visibility.cpp |
+| B (frame services) | K23 | Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost) | 33 | 0 | 0 | 0 | K01 (OG-200: done, 33 of 33; K15 / K18 / K20 parts, collision bodies strict) | port/world_host_contacts.h, port/world_host_contacts.cpp, port/world_host_visibility.h, port/world_host_visibility.cpp (OG-200: production, composed by RetailWorldSession) |
 | B (frame services) | K22 | Spawn points (RetailSpawnPointHost, RetailSpawnPointActor) | 18 | 2 | 0 | 0 | K09, K20, K21 (OG-201: done, dependencies) | port/world_host_spawn.h, port/world_host_spawn.cpp |
 | B (frame services) | K24 | Camera host: vehicle / FPS / touch / listener / shake callees | 16 | 0 | 0 | 1 | K09, K12 (OG-202: done; K11 CHudManager::sniping dependency) | port/world_host_camera.h, port/world_host_camera.cpp (OG-202: production, composed by RetailWorldSession into RetailPlayerCameraHost) |
 | C (actors) | K05 | Player object frame host (PlayerTest update callees, observer, shop, direct controller) | 33 | 0 | 0 | 6 | K04 | port/world_host_player_frame.cpp |
@@ -654,7 +654,7 @@ RetailSessionHost's own (its frontier call is `setDriverOption`).
 | `setCameraFarValue` | `RetailCameraManager::node.farValue` (application camera) |
 | `createNeighborTris` | `loadCityScene` of the heightmap (the one mesh) |
 | `loadArrays` | `loadCityNavigation` (city_assets, newly exposed), the session's `RetailPhysicMaterialTypes` (all eight MATERIAL_TYPE_* words, read by Character, NPC, Player, Vehicle, side missions), `RetailHeightTerrain` |
-| `contactListener` | `RetailContactListener` over the K23 `RetailContactHost` |
+| `contactListener` | `RetailContactListener` over the K23 `RetailWorldContactHost` (OG-200) |
 | `contactFilter` | `RetailContactFilter` (live lookup of the Player's owner; SetCurrentJumpShape handler borrowed) |
 | `allocateVisibilityArrays` | `RetailVisibilityPass` over the step-4 tree |
 | `createSkyBox` | RetailSessionHost (frontier part: `setDriverOption(16, ...)`) |
@@ -1592,44 +1592,53 @@ CreateAllSpawnInstances reaches releaseName and clean. Oracle `port/build/og201/
 
 ### K23 Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost) (33 methods; load 0, teardown 0)
 
-Files: `port/world_host_contacts.cpp`, `port/world_host_visibility.cpp`. Depends on: K01.
-city_view CityVisibilityHost is the duplicate implementation.
+Files: `port/world_host_contacts.h`, `port/world_host_contacts.cpp`, `port/world_host_visibility.h`,
+`port/world_host_visibility.cpp`. Depends on: K01; K15, K18, K20 (parts).
+city_view CityVisibilityHost is the duplicate implementation (VISIBILITY.md "OG-200": for OG-151).
+OG-200 status: `RetailWorldSession` composes `RetailWorldContactHost` (`contactHost()`, the session
+ContactListener's host, replacing the borrowed `RetailContactHost`) and `RetailWorldVisibilityHost`
+(`visibilityHost()`), resolving the session's owners per call; `RetailWorldSessionOwners::contactHost` became
+`contactParts` (Character +196 / PlayerTest +372, K20 / K17) and `visibilityParts` (Explosion / blood-splash
+scene nodes, K15 / K18). All 33 methods are bound; the two collision-body methods are strict dependencies
+(CreateStaticBodies 0x2ddf79 definitions have no native owner). CONTACT_LISTENER.md / VISIBILITY.md "OG-200".
+Oracle `port/build/reviews/OG-200/og200_oracle.py` -> `tests/world_host_contacts_original.inc` (592 rows;
+world_host_contacts; retail coverage in retail_world_session_assets).
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailContactHost::npc` (retail_contacts.h:35) | frame | (no comment) | ? | no callee named | - | mixed 1; throw 1 |
-| `RetailContactHost::vehicle` (retail_contacts.h:36) | frame | (no comment) | ? | no callee named | - | mixed 2 |
-| `RetailContactHost::rocket` (retail_contacts.h:37) | frame | (no comment) | ? | no callee named | - | mixed 1; throw 1 |
-| `RetailContactHost::character` (retail_contacts.h:38) | frame | (no comment) | ? | no callee named | - | mixed 1; throw 1 |
-| `RetailContactHost::playerOwner` (retail_contacts.h:39) | frame | (no comment) | ? | no callee named | - | real 2 |
-| `RetailContactHost::playerVehicle` (retail_contacts.h:40) | frame | (no comment) | ? | no callee named | - | real 2 |
-| `RetailContactHost::position` (retail_contacts.h:41) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::front` (retail_contacts.h:42) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::right` (retail_contacts.h:43) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::speed` (retail_contacts.h:44) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::dead` (retail_contacts.h:45) | frame | (no comment) | ? | no callee named | - | mixed 1; real 1 |
-| `RetailContactHost::dying` (retail_contacts.h:46) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::health` (retail_contacts.h:47) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::metatype` (retail_contacts.h:48) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::destination` (retail_contacts.h:49) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::setDestination` (retail_contacts.h:50) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::runToLocationBase` (retail_contacts.h:51) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::setTarget` (retail_contacts.h:52) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::hitByCar` (retail_contacts.h:53) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::lockPlayerControls` (retail_contacts.h:54) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::playerOnObjectKilled` (retail_contacts.h:55) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::playHorn` (retail_contacts.h:56) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::explode` (retail_contacts.h:57) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::collision` (retail_contacts.h:58) | frame | (no comment) | ? | no callee named | - | real 1; throw 1 |
-| `RetailContactHost::raisePlayerEvent4` (retail_contacts.h:59) | frame | Original EvPlayer event type22, code4. | EventManager | no callee named (class port: retail_events.h RetailEventManager) | - | real 1; throw 1 |
-| `RetailVisibilityHost::type` (retail_visibility.h:192) | frame | (no comment) | ? | no callee named | CityVisibilityHost:real | real 2 |
-| `RetailVisibilityHost::visible` (retail_visibility.h:193) | frame | (no comment) | ? | no callee named | CityVisibilityHost:real | real 2 |
-| `RetailVisibilityHost::setVisible` (retail_visibility.h:194) | frame | (no comment) | ? | no callee named | CityVisibilityHost:real | real 1; recorded 1 |
-| `RetailVisibilityHost::children` (retail_visibility.h:196) | frame | Current ordered child list (re-read on every visit, as the o | ? | no callee named | CityVisibilityHost:real | real 2 |
-| `RetailVisibilityHost::updateSpawnPoint` (retail_visibility.h:197) | frame | (no comment) | ? | no callee named | CityVisibilityHost:empty | real 1; recorded 1 |
-| `RetailVisibilityHost::destroyCollisionBodies` (retail_visibility.h:199) | frame | b2World::DestroyBody for every body / CreateBody+CreateShape | b2World | no callee named (class port: Box2D (third party)) | CityVisibilityHost:empty | empty 1; recorded 1 |
-| `RetailVisibilityHost::createCollisionBodies` (retail_visibility.h:200) | frame | (no comment) | ? | no callee named | CityVisibilityHost:empty | empty 1; recorded 1 |
-| `RetailVisibilityHost::dynamicScene` (retail_visibility.h:202) | frame | `SpawnPoint::Update` 0x307781 | SpawnPoint | cited: retail_spawn_point.h:9 ?; retail_spawn_point.h:111 RetailSpawnPoint::update | CityVisibilityHost:real | real 1; recorded 1 |
+| `RetailContactHost::npc` (retail_contacts.h:35) | frame | Add 0x320351 / Persist 0x31d7a1 NPC +296 / +356 / +428 / +440 | NPC | native: RetailNpc::contactState() (+296 / +356 its own fields; +428 requireCategory428, +440 pathToFollow re-read) (OG-200) | RetailWorldContactHost:real (owner -> NPC; other class throws) | mixed 1; throw 1 |
+| `RetailContactHost::vehicle` (retail_contacts.h:36) | frame | Add / Remove Vehicle +784 / +792 / +344 / +696 / +924 | Vehicle | native: RetailVehicle::contactState() (OG-200) | RetailWorldContactHost:real (owner -> Vehicle; other class throws) | mixed 2 |
+| `RetailContactHost::rocket` (retail_contacts.h:37) | frame | Add 0x320612.. Rocket +60 / +92 | Rocket | native: RetailRocketObject::owner() identity (Player: playerOwner, NPC: physicsIdentity) / RetailRocket::explodedPending, re-read per call (RetailObjectViews) (OG-200) | RetailWorldContactHost:real | mixed 1; throw 1 |
+| `RetailContactHost::character` (retail_contacts.h:38) | frame | Add 0x320baa Character +196, 0x320764 PlayerTest +372 | Character / PlayerTest | native: RetailWorldContactParts::character (K20 NPC lastHitVehicle / K17 Player field: no native owner) (OG-200) | RetailWorldContactHost:mixed (resolution real; record is the K20 part, strict in the session rigs) | mixed 1; throw 1 |
+| `RetailContactHost::playerOwner` (retail_contacts.h:39) | frame | `PlayerTest::GetPlayer` 0x300dc9 (+4) | PlayerTest | native: the session playerPhysicsOwner when GetPlayer() exists (OG-200) | RetailWorldContactHost:real | real 2 |
+| `RetailContactHost::playerVehicle` (retail_contacts.h:40) | frame | PlayerTest vt+0x1c `getVehicle` 0x301231 | PlayerTest | native: RetailPlayerObject::getVehicle -> K20 RetailSpawnSeatVehicles::vehicle -> ownerIdentity (OG-200) | RetailWorldContactHost:real | real 2 |
+| `RetailContactHost::position` (retail_contacts.h:41) | frame | LevelObject vt+0x30 GetPosition | LevelObject | native: RetailLevelObject::getPosition (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::front` (retail_contacts.h:42) | frame | LevelObject vt+0x3c GetFront | LevelObject | native: RetailLevelObject::getFront (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::right` (retail_contacts.h:43) | frame | LevelObject vt+0x38 GetRight | LevelObject | native: RetailLevelObject::getRight (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::speed` (retail_contacts.h:44) | frame | LevelObject vt+0x58 GetSpeed | LevelObject | native: retailLevelObjectGetSpeed (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::dead` (retail_contacts.h:45) | frame | LevelObject vt+0x54 isDead | LevelObject | native: RetailLevelObject::isDead (OG-200) | RetailWorldContactHost:real | mixed 1; real 1 |
+| `RetailContactHost::dying` (retail_contacts.h:46) | frame | `Character::isDying` 0x2f15a1 | Character | native: RetailCharacter::isDying (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::health` (retail_contacts.h:47) | frame | Character vt+0x50 getHealth 0x2f1475 | Character | native: RetailCharacter::getHealth (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::metatype` (retail_contacts.h:48) | frame | `LevelObject::GetMetatype` 0x316a51 | LevelObject | native: RetailLevelObject::metatype (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::destination` (retail_contacts.h:49) | frame | Character +0x5c..+0x64 | Character | native: RetailCharacter::movementState().destinationCm (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::setDestination` (retail_contacts.h:50) | frame | `Character::setDestination` 0x2f2105 | Character | native: RetailCharacter::setDestination (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::runToLocationBase` (retail_contacts.h:51) | frame | `Character::runToLocation` 0x2f3fa5 | Character | native: RetailCharacter::characterRunToLocation (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::setTarget` (retail_contacts.h:52) | frame | Character vt+0xdc SetTarget | Character | native: RetailCharacter::setTarget(Vehicle shared_from_this) (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::hitByCar` (retail_contacts.h:53) | frame | `Character::hitByCar` 0x2f6299 | Character | native: RetailCharacter::hitByCar (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::lockPlayerControls` (retail_contacts.h:54) | frame | `CControlManager::lock` 0x32d1bd | CControlManager | native: RetailControlManager::lock (session host controlManager) (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::playerOnObjectKilled` (retail_contacts.h:55) | frame | `PlayerTest::onObjectKilled` 0x304c05 | PlayerTest | native: RetailPlayerObjectHost::onObjectKilled (K04 facade) (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::playHorn` (retail_contacts.h:56) | frame | `Vehicle::playHorn` 0x312fb9 | Vehicle | native: retailVehiclePlayHorn (ported here) over RetailVehicle, RetailRandom48, RetailWorldSound::playBracketed (K12) (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::explode` (retail_contacts.h:57) | frame | `Rocket::explode` 0x32fbd5 | Rocket | native: RetailRocketObject::explode (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::collision` (retail_contacts.h:58) | frame | `Vehicle::collision` 0x313385 | Vehicle | native: RetailVehicle::collision (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailContactHost::raisePlayerEvent4` (retail_contacts.h:59) | frame | `EventManager::raise` 0x35494d (EvPlayer 22, 4) | EventManager | native: RetailEventManager::raise(RetailAiEvent(22, 4)) (OG-200) | RetailWorldContactHost:real | real 1; throw 1 |
+| `RetailVisibilityHost::type` (retail_visibility.h:192) | frame | ISceneNode vt+0xd4 getType | ISceneNode | native: RetailVisibilityWorld::graph type / ESNT_UNKNOWN bullet manager / sky_ / mesh (trail) / RetailActorSceneNode::type (OG-200) | RetailWorldVisibilityHost:real | real 2 |
+| `RetailVisibilityHost::visible` (retail_visibility.h:193) | frame | ISceneNode IsVisible | ISceneNode | native: city flags (BuildRootNodes 0x2dbbc9 hiddenNodes) / RetailActorSceneNode::locallyVisible / RetailTrail::visible (OG-200) | RetailWorldVisibilityHost:real | real 2 |
+| `RetailVisibilityHost::setVisible` (retail_visibility.h:194) | frame | ISceneNode vt+0x50 setVisible | ISceneNode | native: city flags / RetailActorSceneNode::setVisible (others throw: never written by the pass) (OG-200) | RetailWorldVisibilityHost:real | real 1; recorded 1 |
+| `RetailVisibilityHost::children` (retail_visibility.h:196) | frame | `ISceneNode::getChildren` 0x272a84 | ISceneNode | native: graph children minus RetailBatchCityStream::registeredNodes (compile drawAll detach) / RetailActorSceneNode::children (OG-200) | RetailWorldVisibilityHost:real | real 2 |
+| `RetailVisibilityHost::updateSpawnPoint` (retail_visibility.h:197) | frame | `SpawnPoint::Update` 0x307781 | SpawnPoint | native: RetailSpawnPointSystem::point(i).update (OG-200) | RetailWorldVisibilityHost:real | real 1; recorded 1 |
+| `RetailVisibilityHost::destroyCollisionBodies` (retail_visibility.h:199) | frame | b2World::DestroyBody (inline in 0x2dd7e1) | CollisionBodyDef | native: CreateStaticBodies 0x2ddf79 definitions have no native owner (OG-200) | RetailWorldVisibilityHost:throw (strict dependency) | empty 1; recorded 1 |
+| `RetailVisibilityHost::createCollisionBodies` (retail_visibility.h:200) | frame | b2World::CreateBody + CreateShape (inline in 0x2dd7e1) | CollisionBodyDef | native: CreateStaticBodies 0x2ddf79 definitions have no native owner (OG-200) | RetailWorldVisibilityHost:throw (strict dependency) | empty 1; recorded 1 |
+| `RetailVisibilityHost::dynamicScene` (retail_visibility.h:202) | frame | GS3DStuff::updateVisibility 0x2ddb2e.. reads | GS3DStuff | native: GOM list 0 objects, K02 boundary sky / sun glow / trails / bullet manager + impacts, Player, Lock billboard, lightsNodes; Explosion (K15) / blood splash (K18) nodes through RetailWorldVisibilityParts (OG-200) | RetailWorldVisibilityHost:mixed (K15 / K18 parts) | real 1; recorded 1 |
 
 ### K24 Camera host: vehicle / FPS / touch / listener / shake callees (16 methods; load 0, teardown 0)
 

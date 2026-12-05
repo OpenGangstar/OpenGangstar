@@ -674,7 +674,8 @@ struct Application {
     StrictAiSight aiSight;
     SessionSound aiSound; // K12: the session's RetailWorldSound (OG-199)
     StrictSpawnSeats spawnSeats;
-    StrictContactHost contact;
+    StrictWorldContactParts contactParts;       // OG-200: the K23 hosts' parts
+    StrictWorldVisibilityParts visibilityParts;
     StrictHudControls hudControls;
     StrictPlayerFramePart frame;
     StrictPlayerVehiclePart vehiclePart;
@@ -744,7 +745,7 @@ struct Application {
         return RetailWorldSessionOwners{files, 480, driverOptions, targetFrameRate, audio, camera, mainMenu,
                                         materialRenderers, applicationMaterialRenderer, menu, touch, hud, inCutscene,
                                         hudControls, randomizer, random, failure, vehicle, *npcHost, *npcHost,
-                                        reloadSound, explosion, rocket, contact, control,
+                                        reloadSound, explosion, rocket, contactParts, visibilityParts, control,
                                         ai, spawnSeats, vehicleSceneFiltering,
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");

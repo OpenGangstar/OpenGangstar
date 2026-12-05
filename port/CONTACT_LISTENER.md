@@ -160,3 +160,50 @@ terrain/controller/AI/damage/event bindings remain incomplete. Missing mandatory
 bindings are fatal errors: the old b2World cannot safely resume after an exception
 escapes Step. Negative binding tests call the listener directly, outside Step.
 No manual gameplay or progression was used.
+
+## Production host (OG-200, HOST_INVENTORY.md K23)
+
+`RetailWorldContactHost` (`world_host_contacts.h`) is the listener's production host;
+`RetailWorldSession` composes it (`contactHost()`) and installs the session listener over it.
+The original reads `Box2DUserInfo +0` (the LevelObject) of each body's user data. Natively the
+body user data is `RetailPhysicsBodyData`, and its `owner` is the object's Box2D owner identity
+(`RetailVehicle::ownerIdentity`, `RetailNpc::physicsIdentity`, the session's Player owner, a
+Rocket body's owner). The host answers each owner from the object that owns it. It walks the
+GameObjectManager lists 0..2 and the SpawnPoint pool, then caches the result by weak identity. An
+object being destroyed (its body's `DestroyBody` runs `Remove` from the destructor) keeps
+answering through its cached entry. An owner that nothing ever answered throws. The records are
+the objects' own fields:
+
+- the NPC record is `RetailNpc::contactState()` (+296 and +356 are the NPC's fields; +428 and
+  +440 are re-read on each call);
+- the Vehicle record is `RetailVehicle::contactState()`;
+- the Rocket record re-reads Rocket +60 (the launcher's identity) and +92 on each call;
+- the Character +196 / PlayerTest +372 record comes from the K20 / K17 part
+  `RetailWorldContactParts`, which is strict in the session rigs.
+
+Every other method calls the native body of the original callee (HOST_INVENTORY.md K23 table).
+`Vehicle::playHorn` 0x312fb9 is ported here as `retailVehiclePlayHorn`, because only the listener
+reaches it:
+
+- column `lrand48() % 7`;
+- if +972 is -1, it becomes `lrand48() % 2`;
+- the .rodata rows are {0xe2, 0xef, 0xe6, 0xe8, 0xe5, 0xf4, 0xf3} for +972 == 0 and
+  {0xe2, 0xef, 0xe6, 0xe8, 0xec, 0xe3, 0xea} otherwise;
+- the sound plays through the bracketed `playEx` of the K12 `RetailWorldSound`;
+- +792 is set to 1.
+
+`port/build/reviews/OG-200/og200_oracle.py` (unicorn, og108 framework) runs the original Add /
+Persist / Remove over 64 scenarios. In each, two shapes' bodies name two Vehicles, an NPC, the
+Player, a Rocket, another LevelObject, or no user data, and every callee is recorded. The oracle
+also runs `Vehicle::playHorn` with 5 seeds x 4 behaviours x 3 calls, and `GS3DStuff::AddRenderables`.
+Its output is `tests/world_host_contacts_original.inc` (592 rows). `world_host_contacts` checks:
+
+- the listener's dispatch by user data, replayed over native Box2D bodies;
+- `retailVehiclePlayHorn` over a native Vehicle and a seeded `RetailRandom48`, with
+  `RetailWorldSound` on a recording `RetailAudio`;
+- the production bindings over native Vehicles, an NPC and the PlayerTest.
+
+`retail_world_session_assets` resolves every retail Vehicle and NPC through the session's host,
+and sends the Player's identity through the session listener. Retail Vehicles have no
+`CreateBody` identity yet: OG-196's `CreateBody` stops at the K08 `SetMaterialType` blocker. So
+the retail sensor count is reported as not reached instead of being written by hand.

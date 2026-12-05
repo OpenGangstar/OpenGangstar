@@ -467,7 +467,35 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     animationGlobals = std::make_unique<RetailActorAnimationGlobals>(o.files);
     character.animation = animationGlobals.get(); // s_timelineController stays NULL until step 9
     character.materialTypes = npc.materialTypes = playerStatics.materialTypes = &materialTypeTable;
-    listener = std::make_unique<RetailContactListener>(o.contactHost);
+    // OG-200 (K23): the listener's game bindings over the session's objects (resolved per call).
+    contactHostPart = std::make_unique<RetailWorldContactHost>(RetailWorldContactOwners{
+        [this]() -> RetailGameObjectManagerLists * {
+            auto *m = worldLoader ? worldLoader->manager() : nullptr;
+            return m ? &m->lists() : nullptr;
+        }, [this]() { return spawnSystem.get(); },
+        [this]() { return playerTest.get(); }, playerPhysicsOwner,
+        [this]() -> RetailPlayerObjectHost * { return playerHostFacade.get(); },
+        [this]() -> RetailControlManager & {
+            if (!sessionHost)
+                throw std::logic_error("CControlManager::lock 0x32d1bd before the session host exists.");
+            return sessionHost->controlManager();
+        },
+        [this]() -> RetailEventManager & {
+            if (!sessionHost)
+                throw std::logic_error("EventManager::raise 0x35494d before the session host exists.");
+            return sessionHost->events();
+        },
+        [this]() -> RetailWorldSound & { return *soundPart; }, o.random, o.spawnSeats, o.contactParts});
+    listener = std::make_unique<RetailContactListener>(*contactHostPart);
+    visibilityHostPart = std::make_unique<RetailWorldVisibilityHost>(RetailWorldVisibilityOwners{
+        [this]() -> const RetailVisibilityWorld * { return visibility.get(); },
+        [this]() -> const RetailBatchCityStream * { return batches.get(); }, [this]() { return spawnSystem.get(); },
+        [this]() -> RetailGameObjectManagerLists * {
+            auto *m = worldLoader ? worldLoader->manager() : nullptr;
+            return m ? &m->lists() : nullptr;
+        }, [this]() { return playerTest.get(); },
+        [this]() { return boundaryHost.get(); }, [this]() -> RetailLockInstance & { return *lockInstance; },
+        explosion, combat, o.visibilityParts});
     // OG-196: the jump-surface branch's owner->+24->SetCurrentJumpShape: a Vehicle's PhysicAttributes
     // are the K45 part's (resolved per call), any other owner's the borrowed handler's.
     filter = std::make_unique<RetailContactFilter>(

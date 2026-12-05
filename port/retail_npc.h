@@ -9,6 +9,7 @@
 // their original addresses; none has a default. See NPC.md.
 
 #include "retail_character.h"
+#include "retail_contacts.h"
 #include "retail_game_object_manager.h"
 #include "retail_npc_path.h"
 
@@ -243,6 +244,11 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
 
     // ---- State.
     std::uint32_t flags356Value() const { return flags356; }
+    // OG-200 (K23): the ContactListener's NPC record over this NPC's own words. flags356 (+356) and
+    // the +296 accumulated contact normal are the record's own fields; state428 (+428, the loaded
+    // NPC's word) and hasPathToFollow (+440 != NULL, NPC::getPathToFollow 0x2fd4f8) are re-read at
+    // every call, so the record never holds a stale copy when the listener reads it.
+    RetailContactNpcState &contactState();
     const RetailNpcPathState &pathState() const { return path; }
     std::shared_ptr<RetailNpcVehicle> lastHitVehicle() const;
     std::shared_ptr<RetailNpcVehicle> avoidVehicle() const;
@@ -298,7 +304,9 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
     bool lastHitKnown = false;
     RetailActorSceneNode *skinMesh = nullptr;       // Character+172
     // NPC fields (offsets are evidence only).
-    Point unknown296{};                             // +296, zeroed every Update
+    // OG-200: the ContactListener record. accumulatedNormal is +296 (zeroed every Update) and
+    // flags356 is +356 (the reference below); declared first so that reference binds to it.
+    RetailContactNpcState contactRecord{0, false, 0, {0, 0, 0}};
     RetailWeapon *weapon = nullptr;                 // +308 (GOM-owned weapon object)
     const void *leftHand = nullptr, *rightHand = nullptr; // +324/+328, unwritten by the ctor
     std::weak_ptr<RetailNpcVehicle> avoid;          // +320
@@ -306,7 +314,7 @@ class RetailNpc : private RetailNpcPhysicsIdentity, public RetailCharacter {
     RetailNpcPathState path;                        // +332/+336/+440/+444
     std::int32_t unknown340 = 0, unknown344 = 0;
     std::int32_t waitDuration = 0, waitElapsed = -1; // +348/+352
-    std::uint32_t flags356 = 0;
+    std::uint32_t &flags356 = contactRecord.flags356; // +356
     Point searchOrigin{}, unknown372{};             // +360/+372
     float searchRadiusScale = 1.f, searchRadiusSquared = 0.f; // +384/+388
     std::optional<std::int32_t> weaponType;         // +392

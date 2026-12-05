@@ -6986,7 +6986,7 @@
       ],
       "blockers": [],
       "baseline": "2c3dfab",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K09",
       "evidence": "port/build/reviews/OG-197/ (og197_oracle.py, review/). RetailWorldVehiclePhysics: K22 spawn callees (Vehicle::clean 0x310dcd with DestroyWheels 0x309e69, setSpeed 0x30bccd lane tail, PhysicAttributes::Init 0x3200f9, GetHeight) and 13 of 37 K09 host methods, matched against original execution (Init 176 words, setSpeed 312, clean 39). World load stops at K21 AIManager::getInstance 0x2dbae9. 148/148 Release+Debug, smoke exit 0.",
       "follow_ups": "24 open K09 methods with blockers in HOST_INVENTORY.md (light/siren tail needs OG-234; door state; Load scene block; textures/timelines; enableSkinning; SoundManager::playEx K12; Player/Character fields K04/K17). RetailHeightController::initializeSelected (test-fixture helper) near-duplicates init: rebuild on init(slot) or retire. Not yet composed into RetailWorldSession (composition lines in OG-197 report)."
@@ -7041,8 +7041,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K23"
+      "status": "DONE",
+      "cluster": "K23",
+      "integration_note": "Integrated after independent review (ACCEPT; oracle rerun byte-identical 592 rows; 3 ESNT_ANY bullet rows correctly rejected per literal 'unkn' at 0x2dde18; playHorn jump tables resolved from ELF). Release/Debug 177/177, 0 warnings, smoke 0, static and visibility digests unchanged. Follow-ups: owner cache in RetailWorldContactHost never pruned (prune on GOM unlink); RetailNpc::lastHitVehicle/setLastHitVehicle second model of Character +196 to reconcile; city_view CityVisibilityHost duplicate for OG-151; session visibility pass to be driven by OG-250 updateVisibility; createCollisionBodies/destroyCollisionBodies strict (CreateStaticBodies 0x2ddf79)."
     },
     {
       "id": "OG-201",
@@ -7094,7 +7095,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K05"
     },
     {
@@ -7111,7 +7112,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K06"
     },
     {
@@ -7143,7 +7144,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K18"
     },
     {
@@ -7176,7 +7177,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K20"
     },
     {
@@ -7231,7 +7232,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K15"
     },
     {
@@ -7248,7 +7249,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K16"
     },
     {
@@ -7266,7 +7267,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K25"
     },
     {
@@ -7353,7 +7354,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K31"
     },
     {
@@ -7388,7 +7389,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K33"
     },
     {
@@ -7405,7 +7406,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K34"
     },
     {
@@ -7423,7 +7424,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K35"
     },
     {
@@ -7528,7 +7529,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K41"
     },
     {
@@ -7542,7 +7543,7 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K42"
     },
     {
@@ -7914,7 +7915,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
     },
     {
       "id": "OG-251",
@@ -7930,7 +7931,26 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
+    },
+    {
+      "id": "OG-252",
+      "description": "RetailVehicle missing original fields/writers found by OG-208 (K20): Vehicle::Load 0x310078 stores enterAnim +284 (car record +108), exitAnim +288 (+116), closeDoorAnim +292 (+84) which RetailVehicle::load drops (unblocks isLowVehicle 0x308ef1 / getSeatedAnimation 0x308f1d); Vehicle::mobilize 0x30a3e5 (clear immobilized +1006) as one RetailVehicle::mobilize shared by the K20 seat view, RetailPlayerHost and RetailSideMissionHost; wheel ground height writer +656+4*wheel (NPC::UpdateCarPosIfUnderWheel 0x2fe785); public LevelObject +4 |= 0x80 setter. Consolidate retail_player.cpp retailVehicleIsLow / retailVehicleSeatedAnimation onto it. Then make the K20 throws real. Also from OG-204 (K06): public seam for RetailVehicle::immobilize 0x30a231; openDoor 0x313a7d / openDoorFromInside 0x3139f9 with door-closed words +1002/+1003 and setDoorAnim 0x30a52d (shared with K09 door rows); one shared Vehicle::getNearestDoorDummy 0x30b22d (ported separately in K06 and K20).",
+      "resources": [
+        "port/retail_vehicle.*",
+        "port/retail_level_object.*",
+        "port/retail_player.cpp (vehicle helpers)",
+        "port/world_host_npc_vehicle.*"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-208",
+        "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [

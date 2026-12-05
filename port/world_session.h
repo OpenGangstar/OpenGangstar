@@ -115,6 +115,7 @@
 #include "world_host_achievements.h"
 #include "world_host_ai.h"
 #include "world_host_boundary.h"
+#include "world_host_contacts.h"
 #include "world_host_hud.h"
 #include "world_host_kinds.h"
 #include "world_host_mission.h"
@@ -128,6 +129,7 @@
 #include "world_host_vehicle_physics.h"
 #include "world_host_vehicle_scene.h"
 #include "world_host_vehicle_world.h"
+#include "world_host_visibility.h"
 #include "world_host_wanted.h"
 #include "world_host_weapon.h"
 
@@ -266,7 +268,11 @@ struct RetailWorldSessionOwners {
     RetailWeaponReloadSound &reloadSound;       // Character::checkForWeaponReload's sound
     RetailExplosionHost &explosionHost;         // K15 (its K03 Lock rows: lockExplosionTargets())
     RetailRocketObjectHost &rocketHost;         // K16
-    RetailContactHost &contactHost;             // K23 (the ContactListener's game bindings)
+    // K23 (OG-200): the session composes RetailWorldContactHost / RetailWorldVisibilityHost; these are
+    // their other-cluster parts: Character +196 / PlayerTest +372 (K05 / K17 / K20) and the scene nodes
+    // of Explosion::s_explosion (K15) and Character::m_bloodSplash (K18).
+    RetailWorldContactParts &contactParts;
+    RetailWorldVisibilityParts &visibilityParts;
     RetailControlHost &controlHost;             // K25 facade
     // ---- unported dependencies of the session's parts
     // K21 (OG-209): the AIManager::getInstance 0x2dbae9 owner and the AI views (the K09 / K22 spawn
@@ -372,6 +378,9 @@ class RetailWorldSession {
     const CityNavigation &navigation() const { return worldNavigation; }
     RetailHeightTerrain *terrain() { return heightTerrain.get(); }
     RetailContactListener &contactListener() { return *listener; }
+    // K23 (OG-200): the listener's game bindings and GS3DStuff::updateVisibility's scene host.
+    RetailWorldContactHost &contactHost() { return *contactHostPart; }
+    RetailWorldVisibilityHost &visibilityHost() { return *visibilityHostPart; }
     RetailContactFilter &contactFilter() { return *filter; }
     RetailSpawnPointSystem *spawnPoints() { return spawnSystem.get(); }
     RetailWorldSpawnHost &spawnHost() { return *spawnHostObject; } // K22 (OG-201)
@@ -460,6 +469,7 @@ class RetailWorldSession {
     std::unique_ptr<RetailActorAnimationGlobals> animationGlobals;
     // ---- PhysicAttributes::s_world (3) and its listener / filter (they outlive the b2World)
     RetailPhysicsOwnerState playerPhysicsOwner{8, 0, 0, 0}; // the Player's identity (s_type[254] = 8)
+    std::unique_ptr<RetailWorldContactHost> contactHostPart; // K23: outlives the listener (OG-200)
     std::unique_ptr<RetailContactListener> listener;
     std::unique_ptr<RetailContactFilter> filter;
     RetailPhysicAttributesWorld physicsWorld;
@@ -524,6 +534,7 @@ class RetailWorldSession {
     std::unique_ptr<RetailBatchGrid> grid;
     std::unique_ptr<RetailVisibilityOctTree> tree;
     std::unique_ptr<RetailVisibilityPass> pass;
+    std::unique_ptr<RetailWorldVisibilityHost> visibilityHostPart; // K23 (OG-200): resolves the session per call
     std::unique_ptr<CityScene> heightmap;
     CityNavigation worldNavigation; // PhysicAttributes' arrays (the spawn system borrows it from step 2)
     std::unique_ptr<RetailHeightTerrain> heightTerrain;

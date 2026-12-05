@@ -304,7 +304,8 @@ struct Hosts {
     SessionAiSound aiSound;                    // K12: the session's RetailWorldSound (OG-199)
     StrictVehicleSceneFiltering vehicleSceneFiltering; // K04 (K08)
     StrictSpawnSeats spawnSeats;
-    StrictContactHost contact;
+    StrictWorldContactParts contactParts;       // OG-200: the K23 hosts' parts
+    StrictWorldVisibilityParts visibilityParts;
     StrictPlayerFramePart frame;
     StrictPlayerVehiclePart vehiclePart;
     StrictPlayerScriptPart script;
@@ -406,7 +407,8 @@ struct Application {
                                         hosts.reloadSound,
                                         hosts.explosion,
                                         hosts.rocket,
-                                        hosts.contact,
+                                        hosts.contactParts,
+                                        hosts.visibilityParts,
                                         hosts.control,
                                         ai,
                                         hosts.spawnSeats,

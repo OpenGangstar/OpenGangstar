@@ -338,3 +338,40 @@ order:
   smoke test prints both. `OPENGANGSTAR_FRAME_DUMP=<dir>|<presentCity indices>`
   writes BMP dumps of those frames when the swapchain allows TRANSFER_SRC.
   These are validation tools only; they do not change what is drawn.
+
+## Production scene host (OG-200, HOST_INVENTORY.md K23)
+
+`RetailWorldVisibilityHost` (`world_host_visibility.h`) is the production `RetailVisibilityHost`.
+`RetailWorldSession` composes it (`visibilityHost()`).
+
+- **City nodes.** Nodes [0, N) are the step-4 graph. IsVisible starts in the step-4 state:
+  `BuildRootNodes` hid its roots, then `SetVisibility(city, true)` showed again every city node
+  with materials. So only the moved billboard roots and LOD roots stay hidden; the retail city has
+  801 hidden billboard roots and 0 hidden LOD roots. Children are the graph's children minus the
+  nodes the compile `drawAll` detached (`RetailBatchCityStream::registeredNodes`).
+- **Bullet manager.** Node N is the boundary's BulletTraceManager (ESNT_UNKNOWN, no children).
+- **Dynamic nodes.** Nodes N+1 and above are numbered per `dynamicScene()` call. They are:
+  - the boundary's sky box, sun glow and trail mesh nodes;
+  - the RetailActorSceneNodes of the GameObjectManager list-0 objects, the Player, the Lock
+    billboard and the bullet impacts;
+  - the Explosion and blood-splash nodes, through the K15 / K18 parts.
+- **Spawn points.** `updateSpawnPoint` is `RetailSpawnPoint::update`.
+- **Collision bodies.** The CollisionBodyDef bodies (`CreateStaticBodies` 0x2ddf79) have no
+  native owner in the session, so both collision methods throw.
+
+`world_host_contacts` replays the oracle's `AddRenderables` rows (6 roots x 4 types) over a graph
+built from the oracle's rows. The 3 rows of `AddRenderables(s_bulletManager, ESNT_ANY)` come from
+a call that `updateVisibility` never makes (it passes ESNT_UNKNOWN: the call at 0x2ddbfc). The host rejects
+that call instead of inventing a visibility flag for the BulletTraceManager.
+
+**Duplicate for OG-151.** `city_view.cpp` `CityVisibilityHost` (line 3314) duplicates this host
+for the city viewer, and `vulkan.cpp` drives it through `CityStaticBatches`. It differs from the
+production host:
+
+- Its initial flags hide only `roots.billboardNodes`, which equals the step-4 state on the retail
+  city.
+- `updateSpawnPoint`, `destroyCollisionBodies` and `createCollisionBodies` are empty.
+- `dynamicScene` holds only the bullet manager and the lights.
+
+OG-200 does not edit `city_view.cpp` or `vulkan.cpp`. OG-151 should replace `CityVisibilityHost`
+with `RetailWorldVisibilityHost` over the world session.
