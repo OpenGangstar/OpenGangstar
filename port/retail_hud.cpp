@@ -211,12 +211,6 @@ RetailHudSpyGauge::RetailHudSpyGauge(const RetailSprite& sprite, int32_t frameIn
 {
 }
 
-void RetailHudSpyGauge::setPercentage(float value)
-{
-    RetailHudBar::setPercentage(value);
-    percentage = value;
-}
-
 void RetailHudSpyGauge::draw2d(bool playerPresent, RetailHudDrawList& out) const
 {
     if (!playerPresent || !(flags & 1)) return;

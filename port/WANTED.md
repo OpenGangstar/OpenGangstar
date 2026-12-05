@@ -189,8 +189,8 @@ WantedLevelManager +8 is `RetailWantedState::level()`. OG-219 ported the +511 st
 `RetailVehicle::setStopFlags`, the `strb` of `MissionConditionDriveWell::evaluate` at 0x3370b6
 (`+511 &= ~2` after `bics` at 0x3370b4). The adapter no longer throws for it. The spy gauge calls
 (showSpyGauge 0x323841, useDriveWellBGInSpyGauge 0x323831, useSpyBGInSpyGauge 0x323811,
-Gauge::setPercentage 0x327f91) stay the slot's `Hud` state, which the renderer reads through
-`RetailMissionConditionUpdate::spyGauge`. `RetailHud` has no CHudManager +152 SpyGauge (a K11 gap).
+Gauge::setPercentage 0x327f91) reach the bound CHudManager +152 SpyGauge (`RetailHud::spyGauge`,
+OG-242), which production draws (OG-264).
 
 **Removed fallback.** `RetailWantedState::NativeHost` is gone. `host()` throws
 `unbound host: ...` before `bindHost`. Production always binds a host: the session binds

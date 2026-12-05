@@ -7549,7 +7549,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "cluster": "K40"
     },
     {
@@ -8172,7 +8172,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-262",
@@ -8226,7 +8226,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "landed": "BATCH13"
     },
     {
       "id": "OG-265",
@@ -8261,7 +8262,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "note": "integration: drop setMinimapFollowed hunk (OG-215 landed canonical)"
     },
     {
       "id": "OG-267",
@@ -8315,7 +8317,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED",
+      "note": "integration: K39 immobilize/mobilize forwarding also in OG-227-final; keep one"
     },
     {
       "id": "OG-270",
@@ -8335,7 +8338,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-271",
@@ -8391,7 +8394,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-274",
@@ -8532,7 +8535,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-283",
@@ -8573,7 +8576,8 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS",
+      "note": "OG-285a in review; OG-285b dispatched"
     },
     {
       "id": "OG-280",
@@ -8636,7 +8640,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-284",
@@ -8767,7 +8771,7 @@
     },
     {
       "id": "OG-293",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "WaitEscape (101) NPC targets in the mission script host: LevelObject::isEnabled 0x31683c, ISceneNode::isVisible, showHighlight(icon 0) + minimap marker when hidden (0x33a0a2); blocks Continue cp20/cp25/cp26/cp29 (OG-261 Q1)"
     },
     {
@@ -8782,12 +8786,12 @@
     },
     {
       "id": "OG-296",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "cp25: StayBetween ctor 0x337eb4 shows the spy gauge immediately; bind HUD gauge (bindSpyGauge) in renderer after OG-264 (OG-261 Q4)"
     },
     {
       "id": "OG-297",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Program started at scene end must continue in the same frame (original), not next frame; post-scene Waits end one frame late (OG-261 Q5, low priority)"
     }
   ],

@@ -590,7 +590,6 @@ struct CityRender {
         destroyTexture(weaponShopInsufficientCash);
         for (const auto& gauge : statusGauges)
             for (const auto& texture : gauge.layers) destroyTexture(texture);
-        for (const auto& texture : spyLayers) destroyTexture(texture);
         for (const auto& texture : wantedStars) destroyTexture(texture);
         for (const auto& texture : cashGlyphs) destroyTexture(texture);
         destroyTexture(failureTitle);
@@ -598,6 +597,7 @@ struct CityRender {
         for (const auto& texture : missionRewardCash) destroyTexture(texture);
         for (const auto& frame : missionRewardFrames) destroyTexture(frame);
         for (const auto& frame : hudMessageFrames) destroyTexture(frame.texture);
+        for (const auto& frame : spyGaugeFrames) destroyTexture(frame.texture);
         destroyTexture(failurePrompt);
         destroyTexture(cinematicBars);
         destroyTexture(cinematicSkip);
@@ -731,7 +731,6 @@ struct CityRender {
     struct WalkingMarker { size_t index; double startMs; };
     std::optional<WalkingMarker> postLcWalkMarker;
     std::optional<double> postLcTailMs;
-    std::optional<float> spyGauge;
     std::optional<double> hummerArrivalFadeMs;
     CityTexture weaponShopTutorial;
     std::array<CityTexture, 2> weaponShopInventory;
@@ -743,11 +742,8 @@ struct CityRender {
         uint32_t fillWidth = 0;
     };
     std::array<StatusGauge, statusGaugeCount> statusGauges;
-    std::array<CityTexture, 4> spyLayers;
     std::array<CityTexture, 5> wantedStars;
     std::array<uint32_t, 5> wantedStarVertices{};
-    std::array<uint32_t, 4> spyVertices{};
-    uint32_t spyWidth = 0;
     RetailHealthBlink healthBlink;
     std::array<CityTexture, retailCashCharacters.size()> cashGlyphs;
     std::array<uint32_t, retailCashCharacters.size()> cashGlyphVertices{}, cashGlyphWidths{};
@@ -777,6 +773,13 @@ struct CityRender {
     double hudMessageStepMs = 0;
     std::vector<HudSpriteFrame> hudMessageFrames;
     uint32_t hudMessageVertex = 0;
+    // OG-264: the application CHudManager over hudSprite. Production reaches its +152 SpyGauge only
+    // (RetailSpyGaugeHud: playback.missionConditions and the Script VM sites bind it, bindCitySpyGauge);
+    // the other components are still CityRender's own (wantedMeter, hudMessage, statusGauges: OG-264
+    // notes). SpyGauge::draw2d's PaintFrame frames (frame, the three backgrounds, overlay, cursor) are
+    // full-screen layers drawn at their commands' x, like hudMessageFrames.
+    std::optional<RetailHud> hud;
+    std::vector<HudSpriteFrame> spyGaugeFrames;
     // OG-147: the MISSION_END steps of huds.bsprite (Reward animation 13, one texture per AFrame)
     // and the rasterised Cash::SetCash amount of each title's reward.
     std::vector<CityTexture> missionRewardFrames;
@@ -1474,6 +1477,18 @@ void updateVehicleEffects(CityRender& city, double deltaMs)
     }
 }
 
+// OG-264: Application::GetInstance()->GetHudManager() as the condition objects of CityPlayback::
+// missionConditions reach it: CityRender::hud. Run when the HUD is created and after every rebuild of
+// city.playback (the binding is a pointer into this CityRender).
+void bindCitySpyGauge(CityRender& city)
+{
+    if (!city.hud) throw std::logic_error("CityPlayback::missionConditions bound before CHudManager was loaded.");
+    city.playback.missionConditions.bindSpyGauge(&*city.hud);
+}
+
+// CHudManager +152 SpyGauge flag 1: shown by a StayBetween / DriveWell ctor, hidden by its destructor.
+bool citySpyGaugeShown(const CityRender& city) { return city.hud && city.hud->spyGauge.isVisible(); }
+
 void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDrawData& draw,
                          const RetailMinimapAssets* minimap, const RetailStatusHud* statusHud,
                          RetailLanguage language)
@@ -1811,6 +1826,8 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         rewardFrames = rasterRetailSpriteAnimation(assets, "huds.bsprite", "MISSION_END", 480, 320, true);
     // OG-123: message172's frames are the OBJECTIVE steps (60..65); OBJECTIVE_END reuses them.
     std::vector<RetailSpriteRasterStep> hudMessageSteps;
+    std::vector<Image> spyGaugeImages; // OG-264: one per CityRender::spyGaugeFrames entry
+    std::optional<Image> hudAtlas;
     {
         const std::unique_ptr<IFileStream> file(assets.openResource("huds.bsprite"));
         if (!file) throw std::runtime_error("Missing retail HUD sprite.");
@@ -1820,6 +1837,21 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
         // entry. Its stars paint the STAR_0n frames (wantedStars) and, blinking, the EMPTY frame.
         city.wantedMeter.emplace(sprite, retailHudComponent(hudWanted).args[0]);
         city.wantedMeter->show();
+        // OG-264: CHudManager (Application +0x4c) and its +152 SpyGauge(sprite, 140, 141, 143, 109, 177).
+        city.hud.emplace(sprite);
+        bindCitySpyGauge(city);
+        const auto& gauge = city.hud->spyGauge;
+        for (const int32_t frame : {gauge.frame, gauge.spyFrame, gauge.driveWellFrame, gauge.driveBadFrame,
+                                    gauge.overlayFrame, RetailHudSpyGauge::cursorFrame}) {
+            if (frame < 0 || size_t(frame) >= sprite.frames.size())
+                throw std::runtime_error("SpyGauge frame " + std::to_string(frame) + " is outside huds.bsprite.");
+            city.spyGaugeFrames.push_back({frame, {}});
+            // PaintFrame(frame, 0, 0, 0) on the 480x320 screen; draw2d's x translates the layer.
+            Image layer{480, 320, std::vector<uint32_t>(size_t(480) * 320)};
+            if (!hudAtlas) hudAtlas = loadRetailSpriteAtlas(assets, "huds.bsprite", sprite, true);
+            paintRetailSpriteDraws(sprite, *hudAtlas, composeRetailSpriteFrame(sprite, size_t(frame)), layer);
+            spyGaugeImages.push_back(std::move(layer));
+        }
         const auto frameNamed = [&](const std::string& name) {
             const auto found = std::find_if(sprite.frames.begin(), sprite.frames.end(),
                                             [&](const RetailSpriteFrame& frame) { return frame.name == name; });
@@ -1859,11 +1891,11 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
     const auto count = static_cast<uint32_t>(city.textures.size() + city.materialBindings.size() + tutorialCount +
                                              (next ? 10 : 0) +
                                              (statusHud ? statusHud->gauges.size() * statusHud->gauges.front().layers.size() +
-                                                          statusHud->cashGlyphs.size() + statusHud->spyLayers.size() + statusHud->wantedStars.size() : 0) +
+                                                          statusHud->cashGlyphs.size() + statusHud->wantedStars.size() : 0) +
                                              (hasBars ? 1 : 0) + (city.startup ? 1 : 0) +
                                              failure.size() + hasFailureTitle + hasFailurePrompt +
                                              rewardFrames.size() + cashLabels + 1 +
-                                             hudMessageSteps.size() + titleTextures + city.portraits.size() +
+                                             hudMessageSteps.size() + spyGaugeImages.size() + titleTextures + city.portraits.size() +
                                              (minimap ? city.minimapTextures.size() + minimap->checkpointAnimation.size() : 0));
     const VkDescriptorPoolSize sizes[]{
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 2},
@@ -1966,9 +1998,6 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
                 upload(gauge.layers[layer], source.layers[layer].image);
             gauge.fillWidth = source.layers[1].image.width;
         }
-        for (size_t i = 0; i < statusHud->spyLayers.size(); ++i)
-            upload(city.spyLayers[i], statusHud->spyLayers[i].image);
-        city.spyWidth = statusHud->spyLayers.front().image.width;
         for (size_t i = 0; i < statusHud->wantedStars.size(); ++i)
             upload(city.wantedStars[i], statusHud->wantedStars[i].image);
         city.cashLanguage = language;
@@ -1997,6 +2026,7 @@ void prepareCityTextures(CityRender& city, FileSystemBase& assets, const CityDra
             upload(city.missionRewardCash[i], rasterRetailMissionCash(assets, title->cashReward, language));
     }
     for (size_t i = 0; i < hudMessageSteps.size(); ++i) upload(city.hudMessageFrames.at(i).texture, hudMessageSteps[i].image);
+    for (size_t i = 0; i < spyGaugeImages.size(); ++i) upload(city.spyGaugeFrames.at(i).texture, spyGaugeImages[i]);
     if (!rewardFrames.empty()) {
         city.missionRewardFrames.resize(rewardFrames.size());
         for (size_t i = 0; i < rewardFrames.size(); ++i) upload(city.missionRewardFrames[i], rewardFrames[i].image);
@@ -4317,6 +4347,7 @@ void restoreOpeningCheckpoint(CityRender& city, const RetailSavedState& checkpoi
     if (!ground) throw std::runtime_error("No walkable ground at the saved checkpoint.");
     auto& playback = city.playback;
     playback = CityPlayback{};
+    bindCitySpyGauge(city); // OG-264: the new condition list reaches the same CHudManager
     const auto& route = *opening.payphone;
     const auto& next = *route.postFight.nextCheckpoint;
     const auto script = checkpoint.completedScripts.empty() ? windowsOpeningCheckpointScript :
@@ -4534,7 +4565,6 @@ void activatePostLcDrive(CityRender& city)
     playback.locoLockTarget.reset();
     city.postLcWalkMarker.reset();
     city.postLcTailMs.reset();
-    city.spyGauge.reset();
     city.hummerArrivalFadeMs.reset();
     city.pendingHummerCinematic = nullptr;
     auto& script = city.hummerRouteScript.emplace(CityScriptProgram{{{89, mission.postLcVehicleWait},
@@ -5762,8 +5792,6 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
     if (city.missionHost) {
         city.missionConditionSlots.beginDraw();
         city.mission.draw(*city.missionHost);
-        // OG-149: the spy gauge is what the StayBetween condition object draws in this loop.
-        city.spyGauge = city.missionConditionSlots.drawn().spyGauge;
     }
     const float missionCover = city.missionDraw.rectangleAlpha ? *city.missionDraw.rectangleAlpha / 255.f : 0.f;
     const auto sceneBrightness = city.startup ? city.startup->brightness() :
@@ -6241,12 +6269,23 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                     overlay(city.wantedStars[i].descriptor, screen, city.wantedStarVertices[i], 6);
             }
         }
-        if (city.spyGauge && city.spyWidth) {
-            for (size_t i = 0; i < city.spyLayers.size() - 1; ++i)
-                overlay(city.spyLayers[i].descriptor, screen, city.spyVertices[i], 6);
-            auto cursor = screen;
-            cursor[0][3] = static_cast<int>(city.spyWidth * (1.f - *city.spyGauge)) / 240.f;
-            overlay(city.spyLayers.back().descriptor, cursor, city.spyVertices.back(), 6);
+        // OG-264: CHudManager +152 SpyGauge::draw2d 0x32b961 (PlayerTest::GetPlayer() is the playback
+        // player): HudElement::draw2d's frame, the fill background, the overlay and the cursor frame 142
+        // at x = fillRight, each a full-screen PaintFrame layer translated by its command's x.
+        if (city.hud) {
+            RetailHudDrawList gauge;
+            city.hud->spyGauge.draw2d(city.playback.player.has_value(), gauge);
+            for (const auto& command : gauge) {
+                const auto found = std::find_if(city.spyGaugeFrames.begin(), city.spyGaugeFrames.end(),
+                                                [&](const auto& frame) { return frame.frame == command.frame; });
+                if (found == city.spyGaugeFrames.end() || command.op != RetailHudCommand::Op::paintFrame ||
+                    command.y || command.flags || command.tinted || command.transformed ||
+                    command.clip != std::array<int32_t, 4>{0, 0, -1, -1})
+                    throw std::logic_error("SpyGauge issued an unexpected HUD command.");
+                auto at = screen;
+                at[0][3] = static_cast<float>(command.x) / 240.f;
+                overlay(found->texture.descriptor, at, city.hudMessageVertex, 6);
+            }
         }
     }
     if (showMinimap) {
@@ -8638,15 +8677,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     time = std::min(time + (postFight ? 0 : delta), double(tail.durationMs));
                     if (time >= tail.durationMs) {
                         clearCityMissionConditions(*cityRender);
-                        cityRender->spyGauge.reset();
                         cityRender->postLcTailMs.reset();
                         cityRender->postLcAmbushFinished = false;
                         cityRender->activeMissionCinematic = &route.postLcConfrontation;
                         cityRender->postFightCinematic.emplace();
                     }
                     // OG-149: the tail's StayBetween is evaluated by Mission::update state 4
-                    // (cityMissionConditionFrame tracks the tailing actors at postLcTailMs) and its
-                    // gauge is presented by Mission::draw's condition loop (presentCity).
+                    // (cityMissionConditionFrame tracks the tailing actors at postLcTailMs); OG-264: it
+                    // drives CityRender::hud's +152 SpyGauge, which presentCity draws.
                 }
             } else playback.updateMission(cityRender->opening, delta, cityRender->mission);
             // OG-149: a Mission::fail this frame (failures + 1) that no production failure source
@@ -8939,12 +8977,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                                     (x + int32_t(layer.image.width)) / 240.f - 1, layer.y / 160.f - 1,
                                     (layer.y + int32_t(layer.image.height)) / 160.f - 1);
                             }
-                        }
-                        for (size_t i = 0; i < statusHud->spyLayers.size(); ++i) {
-                            const auto& layer = statusHud->spyLayers[i];
-                            render->spyVertices[i] = appendOverlay(layer.x / 240.f - 1,
-                                (layer.x + int32_t(layer.image.width)) / 240.f - 1, layer.y / 160.f - 1,
-                                (layer.y + int32_t(layer.image.height)) / 160.f - 1);
                         }
                         for (size_t i = 0; i < statusHud->wantedStars.size(); ++i) {
                             const auto& layer = statusHud->wantedStars[i];
@@ -9314,14 +9346,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(1000, true);
                         if (!render.postLcAmbushFinished || render.opening.payphone->postFight.nextCheckpoint->postLcAmbushObjective.empty() ||
                             playback.vehicle || playback.postLcVehicleActive || !render.postLcTailMs ||
-                            !render.spyGauge || !render.spyWidth || playback.missionFailure)
+                            !citySpyGaugeShown(render) || playback.missionFailure)
                             throw std::runtime_error("Script 25 Loco cinematic did not hand off to its live tailing objective.");
                         const auto beforeTail = cityTailingActorPosition(mission.postLcTail, "Loco_00", render.terrain, 0);
                         update(mission.postLcTail.motions.front().travel.startMs);
                         update(200);
                         const auto duringTail = cityTailingActorPosition(mission.postLcTail, "Loco_00", render.terrain,
                                                                         *render.postLcTailMs);
-                        if (!beforeTail || !duringTail || duringTail == beforeTail || !render.spyGauge)
+                        if (!beforeTail || !duringTail || duringTail == beforeTail || !citySpyGaugeShown(render))
                             throw std::runtime_error("Script 25 Loco did not advance along its tailing route.");
                         const auto& tail = mission.postLcTail;
                         *render.postLcTailMs = tail.fades.back().startMs;
@@ -9331,11 +9363,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         playback.player->position = *lastTarget;
                         playback.player->position[0] += 500;
                         update(tail.fades.back().durationMs - 1.);
-                        if (!render.spyGauge || playback.missionFailure ||
+                        if (!citySpyGaugeShown(render) || playback.missionFailure ||
                             cityTrackBrightness(tail.fades, *render.postLcTailMs) >= 0.01f)
                             throw std::runtime_error("Script 25 did not render the final tailing fade.");
                         update(1);
-                        if (render.postLcTailMs || render.spyGauge || playback.missionFailure ||
+                        if (render.postLcTailMs || citySpyGaugeShown(render) || playback.missionFailure ||
                             render.activeMissionCinematic != &mission.postLcConfrontation)
                             throw std::runtime_error("Script 25 did not clear the tailing state and start the confrontation.");
                         for (int step = 0; step < 64 && render.postFightCinematic; ++step) update(1000, true);
@@ -10495,13 +10527,14 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             if (!opponent.taggedForKill) {
                                 if (opponent.side != Side::friendly)
                                     throw std::runtime_error("Script 20 did not preserve its friendly actors.");
-                                auto conditions = playback.missionConditions;
-                                const auto result = conditions.update(0, false, playback.player->position,
+                                // OG-264: a speculative evaluate (wouldFail), not a copy's update(): copies
+                                // share the CHudManager binding.
+                                const auto cause = playback.missionConditions.wouldFail(false, playback.player->position,
                                     [&](std::string_view actor) -> std::optional<RetailMissionTargetState> {
                                         const auto& target = playback.locoOpponents.at(std::string(actor));
                                         return RetailMissionTargetState{target.pose.position, actor == name};
                                     });
-                                if (result.failureCause != -1)
+                                if (cause != -1)
                                     throw std::runtime_error("Script 20 did not protect a friendly actor.");
                                 continue;
                             }
@@ -10544,12 +10577,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.taggedFightScript)
                             throw std::runtime_error("Script 20 skipped its second fight's 500 ms wait.");
                         update(1);
-                        auto conditions = playback.missionConditions;
                         if (render.taggedFightScript || render.pendingHummerCinematic != &route.script20Retreat ||
-                            conditions.update(0, false, playback.player->position,
+                            playback.missionConditions.wouldFail(false, playback.player->position,
                                 [](std::string_view) -> std::optional<RetailMissionTargetState> {
                                     return RetailMissionTargetState{{}, true};
-                                }).failureCause)
+                                }))
                             throw std::runtime_error("Script 20 did not clear ally protection after its second fight.");
                         const auto& retreat = route.script20Retreat;
                         update(0);
@@ -10818,11 +10850,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         auto& first = playback.locoOpponents.at("Loco_01");
                         auto& second = playback.locoOpponents.at("Loco_02");
                         update(0);
-                        auto conditions = playback.missionConditions;
-                        if (conditions.update(0, false, playback.player->position,
+                        if (playback.missionConditions.wouldFail(false, playback.player->position,
                                 [](std::string_view actor) -> std::optional<RetailMissionTargetState> {
                                     return RetailMissionTargetState{{}, actor == "Juan_00"};
-                                }).failureCause != -1)
+                                }) != -1)
                             throw std::runtime_error("Script 36 did not register Juan's protection.");
                         update(1000);
                         update(1000);

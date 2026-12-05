@@ -298,11 +298,8 @@ it was reported unbound.
    `RetailMissionConditions::clear` also destroys every remaining entry, which covers
    opcode 68 without a Mission and `update()`'s clear-on-failure.
 5. `drawCondition` reaches `MissionConditionDriveWell::draw` 0x336dc1, which is empty. The gauge
-   is drawn by the HUD: while `hud().shown`, the slot presents the last `Gauge::setPercentage`
-   value as `RetailMissionConditionUpdate::spyGauge`. Mission::draw's condition loop collects
-   it in `RetailMissionConditionSlots::drawn()`, and production draws that as
-   `CityRender::spyGauge` (`spyWidth * (1 - gauge)`, the same as `Gauge::setPercentage`'s
-   `fillRight`).
+   is drawn by the HUD (OG-264): production draws the bound `CityRender::hud`'s
+   `SpyGauge::draw2d` 0x32b961 (cursor at `fillRight`); the slot presents nothing.
 
 `RetailSideMissionHost` maps onto existing components as follows.
 
@@ -371,9 +368,9 @@ it was reported unbound.
 | `wheelContacts` | `RetailVehicle::wheelContacts()` (`unknown506..509`) |
 | `skidAmount` | `RetailVehicle::skid()` (`skidAmount`) |
 | `wantedLevel` | `RetailMissionHooks::wanted`, read as `RetailWantedState::level()` (WantedLevelManager +8). It is only read; the wanted owner is unchanged |
-| `showSpyGauge` | `RetailDriveWellSlot::hud().shown`. While shown, the slot presents its gauge (`CityRender::spyGauge`) |
-| `setSpyGauge` | `hud().percentage`, presented as `RetailMissionConditionUpdate::spyGauge` |
-| `useDriveWellBackground` / `useSpyBackground` | `hud().driveWellBackground` (`SpyGauge::fillFrame`). **No production consumer:** `CityRender` draws one fixed spy-gauge fill frame |
+| `showSpyGauge` | the bound `RetailSpyGaugeHud` (`RetailHud::showSpyGauge`); read back as `RetailDriveWellSlot::hud().shown` |
+| `setSpyGauge` | `Gauge::setPercentage` on the bound gauge; read back as `hud().fillRight` |
+| `useDriveWellBackground` / `useSpyBackground` | `SpyGauge::fillFrame` of the bound gauge (`hud().driveWellBackground`); production draws that fill frame (OG-264) |
 | `log` | `printf` of `retailDriveWellLog` to stdout, or `RetailMissionHooks::driveWellLog` when set |
 
 ## Limitations

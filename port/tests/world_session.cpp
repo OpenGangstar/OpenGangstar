@@ -1540,7 +1540,10 @@ void retail(const std::filesystem::path &directory) {
                 session->achievementState().gameLoaded() == (lastCompleted >= 11) && session->loader().gameLoaded() == (lastCompleted >= 11) &&
                 &session->scriptGame() == &session->boundary().scriptGameWorld(),
             "OG-239: the K04 HUD part is the session's CHudManager, K13 reads s_bGameLoaded, K28 is the boundary's");
-    // K09 playerVehicle: PlayerTest::getVehicle 0x301231 on the step-9 Player reads the K07 cinematic word first
+    // OG-264: Mission +0xc4's condition objects reach the application CHudManager's +152 SpyGauge.
+    require(session->missionHost().conditions().spyGaugeHud() == static_cast<RetailSpyGaugeHud *>(&app->hud),
+            "OG-264: the session's mission condition list is bound to the application RetailHud");
+        // K09 playerVehicle: PlayerTest::getVehicle 0x301231 on the step-9 Player reads the K07 cinematic word first
     // (OG-205: the session's RetailWorldPlayerScript); the Player has no vehicle.
     require(rejection([&] { session->vehiclePhysics().playerVehicle(); }).empty() &&
                 !session->vehiclePhysics().playerVehicle() && !session->lockExplosionTargets().lockTarget(),

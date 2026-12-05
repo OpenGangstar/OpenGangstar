@@ -371,13 +371,12 @@ void driveWell(RetailWantedState &wanted, RetailHud &hudManager) {
             "MissionConditionDriveWell ctor 0x337151 over the Vehicle and WantedLevelManager +8");
     car.flags = 2 | 1;
     car.tune.health = 990;
-    RetailMissionConditionUpdate presentation;
-    require(slot.evaluate(100, presentation), "evaluate passes");
+    require(slot.evaluate(100), "evaluate passes");
     // evaluate 0x336e11: +511 &= ~2 (0x3370b4 bics / 0x3370b6 strb) and the run-over penalty print.
     require(car.flags == 1 && car.stores == 1, "evaluate stores Vehicle +511 & ~2 through setStopFlags");
     require(log.size() == 2 && log[0] == std::make_pair(0, 50.0) && log[1] == std::make_pair(1, 20.0),
             "evaluate's health and run-over penalties");
-    require(slot.evaluate(100, presentation) && car.stores == 1, "bit 1 clear: no +511 store");
+    require(slot.evaluate(100) && car.stores == 1, "bit 1 clear: no +511 store");
     slot.destroy();
     require(!slot.hud().shown, "~MissionConditionDriveWell hides the spy gauge");
     checks += 6;

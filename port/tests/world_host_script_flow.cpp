@@ -362,6 +362,9 @@ class FakeOwners final : public RetailScriptFlowOwners {
         const RetailHudSpyGauge &spyGaugeComponent() const override { return gauge; }
     } spyGauge;
     RetailSpyGaugeHud &spyGaugeHud() override { return spyGauge; }
+    // OG-264: the condition list reaches the same CHudManager (StayBetween / ProtectCar ctors and dtors), as
+    // the world session binds RetailWorldMissionHost::conditions to the application RetailHud.
+    FakeOwners() { conditionList.bindSpyGauge(&spyGauge); }
 };
 
 // ---- oracle replay

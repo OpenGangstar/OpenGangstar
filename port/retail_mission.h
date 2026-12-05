@@ -501,8 +501,8 @@ struct RetailMissionConditionUpdate;
 //   - WantedLevelManager +8 = RetailWantedState::level() (read only),
 //   - OG-242: the one CHudManager +152 SpyGauge (RetailSpyGaugeHud, retail_hud.h; RetailHud in
 //     production): showSpyGauge 0x323841, useDriveWellBGInSpyGauge 0x323831, useSpyBGInSpyGauge 0x323811
-//     and Gauge::setPercentage 0x327f91 reach it; the slot keeps no gauge state of its own. evaluate
-//     presents the gauge's percentage as RetailMissionConditionUpdate::spyGauge while it is shown,
+//     and Gauge::setPercentage 0x327f91 reach it; the slot keeps no gauge state of its own (the HUD
+//     draws the gauge: SpyGauge::draw2d 0x32b961),
 //   - printf of evaluate's penalty log (retailDriveWellLog) to stdout, or to `log` when set.
 // Copies share the one condition object, as the Mission's pointer does.
 class RetailDriveWellSlot {
@@ -513,13 +513,13 @@ public:
     struct Hud {
         bool shown = false;               // SpyGauge flag 1 (CHudManager::showSpyGauge)
         bool driveWellBackground = false; // SpyGauge::fillFrame == driveWellFrame
-        std::optional<float> percentage;  // the last Gauge::setPercentage argument
+        int32_t fillRight = -1;           // Gauge +0x40 (Gauge::setPercentage 0x327f91)
     };
     // new MissionConditionDriveWell(vehicle) 0x337151 with Application::GetHudManager() = `hud`.
     RetailDriveWellSlot(RetailDriveWellVehicle& vehicle, const RetailWantedState& wanted, RetailSpyGaugeHud& hud,
                         Log log = {});
     // IMissionCondition::evaluate (vt+8) = MissionConditionDriveWell::evaluate 0x336e11.
-    bool evaluate(int32_t elapsedMs, RetailMissionConditionUpdate& presentation);
+    bool evaluate(int32_t elapsedMs);
     // delete (vt+4) = ~MissionConditionDriveWell 0x337311 (0x337359). Runs once; later calls do nothing.
     void destroy();
     bool destroyed() const;
@@ -547,7 +547,8 @@ struct RetailMissionConditionUpdate {
     std::optional<int32_t> timerMs;
     std::optional<int32_t> warningText;
     bool clearPhotoTargets = false;
-    std::optional<float> spyGauge;
+    // OG-264: the spy gauge is not a condition presentation: the conditions drive the one CHudManager
+    // +152 SpyGauge (RetailMissionConditions::bindSpyGauge) and the HUD draws it.
 };
 
 using RetailMissionTargetLookup = std::function<std::optional<RetailMissionTargetState>(std::string_view)>;
@@ -564,8 +565,8 @@ public:
 
     // OG-147: one condition object of Mission +0xc4 (slot = registration order). evaluate is the
     // condition's IMissionCondition::evaluate (vt+8): the same per-condition test update() applies,
-    // writing what the condition presents (timer, warning, gauge) into `presentation`, and without
-    // update()'s clear-on-failure (Mission::fail deletes the conditions itself).
+    // writing what the condition presents (timer, warning; the spy gauge is the bound HUD's) into
+    // `presentation`, and without update()'s clear-on-failure (Mission::fail deletes the conditions itself).
     size_t size() const { return conditions.size(); }
     bool evaluate(size_t slot, int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
                   const RetailMissionTargetLookup& findTarget, RetailMissionConditionUpdate& presentation);
@@ -576,17 +577,35 @@ public:
     // OG-166: the DriveWell object of a slot, or null for another kind.
     const RetailDriveWellSlot* driveWell(size_t slot) const;
 
-    // OG-242: Application::GetInstance()->GetHudManager() as the condition objects reach it: the one
-    // CHudManager +152 SpyGauge (RetailHud in production). When bound:
-    //   - a StayBetween runs its ctor's useSpyBGInSpyGauge 0x323811 and showSpyGauge(true) 0x323841 when
-    //     added (before the capacity test: the original constructs a ninth condition too), its
-    //     evaluate's Gauge::setPercentage 0x327f91 on a passing evaluate, and its destructor's
-    //     showSpyGauge(false) on destroy; it presents the gauge's percentage while the gauge is shown;
+    // OG-264: a speculative evaluate of every condition (in order, as update() evaluates them, with no
+    // elapsed time) that changes nothing: the conditions' copies are evaluated, a StayBetween only tests
+    // its range (no Gauge::setPercentage) and no CHudManager call is made. Returns the failure cause of
+    // the first condition that would fail, or nullopt. A MissionConditionDriveWell slot throws: its
+    // evaluate mutates the one shared condition object and the gauge.
+    std::optional<int32_t> wouldFail(bool cinematic, const std::array<float, 3>& playerPosition,
+                                     const RetailMissionTargetLookup& findTarget) const;
+
+    // OG-242 / OG-264: Application::GetInstance()->GetHudManager() as the condition objects reach it: the
+    // one CHudManager +152 SpyGauge (RetailHud in production and in the world session). Bound:
+    //   - MissionConditionStayBetween: ctor 0x337eb4 useSpyBGInSpyGauge 0x323811 and showSpyGauge(true)
+    //     0x323841 when added (before the capacity test: the original constructs a ninth condition too),
+    //     evaluate 0x337db8's Gauge::setPercentage 0x327f91 on a passing evaluate, and dtor 0x338110 (D0
+    //     0x338094) showSpyGauge(false) on destroy;
+    //   - MissionConditionProtectCar (RetailProtectionTarget::vehicle): ctor 0x337718
+    //     useDriveBadBGInSpyGauge 0x323821 when added (before the capacity test), and dtor 0x3378dc (D0
+    //     0x3378a0) useSpyBGInSpyGauge 0x323811 on destroy (its evaluate 0x3376b8 and draw 0x3376e0 make
+    //     no HUD call);
     //   - the Script VM's MissionConditionDriveWell (opcode 72) and its DriveBad action HUD calls
     //     (RetailMissionHooks::conditions) reach the same HUD.
-    // Unbound, opcode 72 and the Script VM spy-gauge calls are explicitly unbound, and a StayBetween
-    // keeps only the OG-147 presentation (its gauge value as RetailMissionConditionUpdate::spyGauge,
-    // which vulkan.cpp draws); see OG-242 notes. Copies share the binding.
+    // Unbound, adding a StayBetween or a ProtectCar, evaluating a StayBetween, opcode 72 and the Script
+    // VM spy-gauge calls throw "unbound host: CHudManager ..." (nothing is registered). Copies share the
+    // binding: speculative evaluates use wouldFail, never a copy's update().
+    // Not modelled by the list (strict stops recorded in OG-264 notes): StayBetween's ctor
+    // EventManager::attach 0x354860 (Application +0x38, event 16, receiver this+4) and
+    // LevelObject::showHighlight 0x316d08 (target +8, 0: the icon >= 0 branch is not ported,
+    // RetailLevelObject::showHighlight), and its dtor's EventManager::detach 0x35488c and
+    // showHighlight(-1). The type-16 event the receiver handles (onEvent 0x337d5c) reaches the list
+    // through targetRemoved, called by the event's owner.
     void bindSpyGauge(RetailSpyGaugeHud* hud) { spyGauge = hud; }
     RetailSpyGaugeHud* spyGaugeHud() const { return spyGauge; }
 
@@ -597,9 +616,12 @@ private:
         int32_t failureCause;
         bool deleted = false; // its destructor ran (destroy)
     };
+    // `speculative` (wouldFail): a StayBetween makes no Gauge::setPercentage and a DriveWell throws.
     bool evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic, const std::array<float, 3>& playerPosition,
-                       const RetailMissionTargetLookup& findTarget, RetailMissionConditionUpdate& result);
+                       const RetailMissionTargetLookup& findTarget, RetailMissionConditionUpdate& result,
+                       bool speculative = false) const;
     Entry& entry(size_t slot);
+    RetailSpyGaugeHud& boundSpyGauge(const char* callee) const; // throws "unbound host" when unbound
     std::vector<Entry> conditions;
     RetailSpyGaugeHud* spyGauge = nullptr;
 };

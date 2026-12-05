@@ -215,7 +215,7 @@ class RetailWorldMissionHost final : public RetailMissionHost {
     // (RetailMissionHooks::conditions, K37).
     RetailMissionConditions &conditions() { return conditionList; }
     // IMissionCondition::draw's presentations: beginConditionDraw before Mission::draw, then what the
-    // drawn conditions present (timer, warning text, spy gauge).
+    // drawn conditions present (timer, warning text; OG-264: the spy gauge is the bound RetailHud's).
     void beginConditionDraw() { slots.beginDraw(); }
     const RetailMissionConditionUpdate &drawnConditions() const { return slots.drawn(); }
     // Mission +0x78 introSprite (null before the first Mission::start) and +0x20 introAnimation.

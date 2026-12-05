@@ -5,6 +5,7 @@
 #include "retail_animation.h"
 #include "retail_events.h"
 #include "retail_factions.h"
+#include "retail_hud.h"
 #include "retail_material.h"
 #include "retail_mission.h"
 #include "retail_wanted_test_host.h"
@@ -43,15 +44,36 @@ void require(bool condition, const char* message)
     if (!condition) throw std::runtime_error(message);
 }
 
+// OG-264: the CHudManager +152 SpyGauge a condition list is bound to (StayBetween / ProtectCar reach it):
+// RetailHudSpyGauge(140, 141, 143, 109, 177) over a sprite whose frame 140 has a 100-wide first module.
+struct TestSpyGauge final : RetailSpyGaugeHud {
+    RetailSprite sprite = [] {
+        RetailSprite value;
+        value.modules.push_back({0, 0, 0, 100, 16});
+        value.parts.push_back({0, 0, 0, 0, 0});
+        value.frames.resize(141);
+        return value;
+    }();
+    RetailHudSpyGauge gauge{sprite, 140, 141, 143, 109, 177};
+    void showSpyGauge(bool show) override { show ? gauge.show() : gauge.hide(); }
+    void useSpyBGInSpyGauge() override { gauge.useSpyBG(); }
+    void useDriveBadBGInSpyGauge() override { gauge.useDriveBadBG(); }
+    void useDriveWellBGInSpyGauge() override { gauge.useDriveWellBG(); }
+    void setSpyGaugePercentage(float value) override { gauge.setPercentage(value); }
+    const RetailHudSpyGauge& spyGaugeComponent() const override { return gauge; }
+};
+
 // OG-149: the one Mission over a playback's condition list, bound as production binds it
 // (CityRender::mission with CityMissionHost's RetailMissionConditionSlots and the frame tail's
-// CityPlayback::presentMissionFailure). Callees outside the conditions change nothing here.
+// CityPlayback::presentMissionFailure; OG-264: the list reaches a CHudManager spy gauge). Callees outside
+// the conditions change nothing here.
 class PlaybackMission final : public RetailMissionHost {
 public:
     PlaybackMission(CityPlayback& playback, const CityOpening& opening)
         : playback(playback), opening(opening), slots(playback.missionConditions), mission(text)
     {
         mission.load({{-1, 0, -1, {}, 0, 0, "intro", -1, 0}});
+        playback.missionConditions.bindSpyGauge(&spyGauge);
     }
     // Mission::start(0, 0), then Mission::update until state 4 (the conditions are evaluated there).
     void play()
@@ -118,6 +140,7 @@ public:
     RetailMissionTextState text;
     RetailMission mission;
     int32_t presented = 0;
+    TestSpyGauge spyGauge;
 };
 
 // OG-115 script checks: RetailScriptExecution delegates to the Script VM. Fixtures build the
@@ -1193,6 +1216,8 @@ void verifyScriptConditions()
     std::vector<uint32_t> sounds;
     const std::function<void(const CityAudioCue&)> audio = [&](const CityAudioCue& cue) { sounds.push_back(cue.soundId); };
     RetailMissionConditions conditions;
+    TestSpyGauge spyGauge; // OG-264: the script's ProtectCar / StayBetween reach a CHudManager
+    conditions.bindSpyGauge(&spyGauge);
     std::optional<uint32_t> objective;
     const RetailMissionHooks mission{&conditions, [&](uint32_t textId) { objective = textId; }};
     execution.unlock(0, -1, 0);
@@ -2965,6 +2990,8 @@ void poseRetailDoor(const std::filesystem::path& root)
     bool tutorialShown = false, tutorialDismissed = false;
     RetailMissionHooks tutorialHost;
     RetailMissionConditions hummerProtection;
+    TestSpyGauge hummerSpyGauge; // OG-264: the ProtectCar ctor reaches a CHudManager
+    hummerProtection.bindSpyGauge(&hummerSpyGauge);
     tutorialHost.conditions = &hummerProtection;
     tutorialHost.tutorialsEnabled = [] { return true; };
     tutorialHost.wantedLevel = [] { return 0; };
@@ -4181,25 +4208,28 @@ void verifyVehicleCameraAfterOpening()
 void verifyStayBetween()
 {
     RetailMissionConditions conditions;
+    TestSpyGauge hud;
+    conditions.bindSpyGauge(&hud);
     const CityMissionConditionCommand command{25, 0, CityMissionConditionType::stayBetween, "Loco_00", 2000, -1, 200};
     const auto lookup = [](std::string_view name) -> std::optional<RetailMissionTargetState> {
         if (name == "Loco_00") return RetailMissionTargetState{{0, 0, 0}};
         return std::nullopt;
     };
-    require(conditions.add(command), "Could not register StayBetween.");
-    require(conditions.update(0, false, {0, 0, 200}, lookup).spyGauge == 0.f &&
-            conditions.update(0, false, {1100, 0, 0}, lookup).spyGauge == 0.5f &&
-            conditions.update(0, false, {0, 2000, 0}, lookup).spyGauge == 1.f,
+    require(conditions.add(command) && hud.gauge.isVisible(), "Could not register StayBetween.");
+    // OG-264: the gauge value reaches Gauge::setPercentage: fillRight = (int)(100 - 100 * p).
+    const auto fillRight = [&](std::array<float, 3> player) {
+        return conditions.update(0, false, player, lookup).failureCause ? -2 : hud.gauge.fillRight;
+    };
+    require(fillRight({0, 0, 200}) == 100 && fillRight({1100, 0, 0}) == 50 && fillRight({0, 2000, 0}) == 0,
             "StayBetween lost its inclusive 3D range or normalized gauge.");
-    require(conditions.update(0, false, {0, 2001, 0}, lookup).failureCause == -1,
+    require(conditions.update(0, false, {0, 2001, 0}, lookup).failureCause == -1 && !hud.gauge.isVisible(),
             "StayBetween did not fail immediately outside the maximum.");
     conditions.add(command);
     require(conditions.update(0, false, {0, 0, 199}, lookup).failureCause == -1,
             "StayBetween did not fail immediately inside the minimum.");
     conditions.add(command);
     conditions.targetRemoved("Another actor");
-    require(conditions.update(0, false, {0, 0, 200}, lookup).spyGauge == 0.f,
-            "StayBetween reacted to an unrelated actor-removal event.");
+    require(fillRight({0, 0, 200}) == 100, "StayBetween reacted to an unrelated actor-removal event.");
     conditions.targetRemoved("Loco_00");
     require(conditions.update(0, false, {0, 0, 200}, lookup).failureCause == -1,
             "StayBetween did not latch its target-removal event.");
@@ -4253,6 +4283,8 @@ void verifyMissionConditions()
 void verifyMissionConditionOrder()
 {
     RetailMissionConditions conditions;
+    TestSpyGauge hud;
+    conditions.bindSpyGauge(&hud);
     require(conditions.add(RetailProtectionTarget::vehicle, "car", 81), "Could not register vehicle protection.");
     require(conditions.add(RetailProtectionTarget::character, "contact", 82), "Could not register NPC protection.");
     require(conditions.add(RetailPhotographQuickly(500), "camera"), "Could not register photo condition.");

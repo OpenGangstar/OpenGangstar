@@ -87,6 +87,31 @@ private:
     RetailMissionConditionSlots& slots;
 };
 
+// OG-242: the one CHudManager +152 SpyGauge a site's condition list is bound to: the native
+// RetailHudSpyGauge(140, 141, 143, 109, 177) over a sprite whose frame 140 has huds.bsprite's 171-wide
+// first module (Gauge::Gauge reads only that width).
+struct SiteSpyGauge final : RetailSpyGaugeHud {
+    RetailSprite tables = [] {
+        RetailSprite sprite;
+        sprite.modules.push_back({0, 0, 0, 171, 16});
+        sprite.parts.push_back({0, 0, 0, 0, 0});
+        sprite.frames.resize(141);
+        return sprite;
+    }();
+    RetailHudSpyGauge gauge{tables, 140, 141, 143, 109, 177};
+    void showSpyGauge(bool show) override { show ? gauge.show() : gauge.hide(); }
+    void useSpyBGInSpyGauge() override { gauge.useSpyBG(); }
+    void useDriveBadBGInSpyGauge() override { gauge.useDriveBadBG(); }
+    void useDriveWellBGInSpyGauge() override { gauge.useDriveWellBG(); }
+    void setSpyGaugePercentage(float value) override
+    {
+        gauge.setPercentage(value);
+        lastPercentage = value; // the test's record of the call (OG-264: the gauge keeps only fillRight)
+    }
+    const RetailHudSpyGauge& spyGaugeComponent() const override { return gauge; }
+    std::optional<float> lastPercentage;
+};
+
 const std::vector<CityMissionDefinition> records{{3, 250, 0x4001, "c", 0, 0, "sprite7", 0x4002, 0}};
 
 // Mission::update state 4 evaluates every slot through the adapter, which gives the same pass/fail,
@@ -95,6 +120,10 @@ const std::vector<CityMissionDefinition> records{{3, 250, 0x4001, "c", 0, 0, "sp
 void testConditionSlots()
 {
     RetailMissionConditions conditions, reference;
+    // OG-264: ProtectCar's ctor and dtor reach the CHudManager spy gauge.
+    SiteSpyGauge conditionsGauge, referenceGauge;
+    conditions.bindSpyGauge(&conditionsGauge);
+    reference.bindSpyGauge(&referenceGauge);
     RetailMissionConditionSlots slots(conditions);
     SlotHost host(slots);
     RetailMissionTextState textState;
@@ -516,26 +545,6 @@ private:
     Tokens& tokens;
 };
 
-// OG-242: the one CHudManager +152 SpyGauge a site's condition list is bound to: the native
-// RetailHudSpyGauge(140, 141, 143, 109, 177) over a sprite whose frame 140 has huds.bsprite's 171-wide
-// first module (Gauge::Gauge reads only that width).
-struct SiteSpyGauge final : RetailSpyGaugeHud {
-    RetailSprite tables = [] {
-        RetailSprite sprite;
-        sprite.modules.push_back({0, 0, 0, 171, 16});
-        sprite.parts.push_back({0, 0, 0, 0, 0});
-        sprite.frames.resize(141);
-        return sprite;
-    }();
-    RetailHudSpyGauge gauge{tables, 140, 141, 143, 109, 177};
-    void showSpyGauge(bool show) override { show ? gauge.show() : gauge.hide(); }
-    void useSpyBGInSpyGauge() override { gauge.useSpyBG(); }
-    void useDriveBadBGInSpyGauge() override { gauge.useDriveBadBG(); }
-    void useDriveWellBGInSpyGauge() override { gauge.useDriveWellBG(); }
-    void setSpyGaugePercentage(float value) override { gauge.setPercentage(value); }
-    const RetailHudSpyGauge& spyGaugeComponent() const override { return gauge; }
-};
-
 // One production Script VM site with the Mission bound: RetailMissionHooks::mission/missionHost/
 // conditions/wanted and RetailTravelHooks::occupiedVehicle/driveWellVehicle.
 struct DriveWellSite {
@@ -663,17 +672,18 @@ void testDriveWellMission()
             for (const auto* slot : shown) {
                 require(slot != nullptr, where + " a slot is not a DriveWell");
                 const auto& hud = slot->hud();
-                const auto bits = hud.percentage ? std::optional<int64_t>(floatBits(*hud.percentage)) : std::nullopt;
                 require(hud.shown == gauge.shown && hud.driveWellBackground == gauge.driveWellBackground &&
-                            bits == gauge.percentageBits,
+                            hud.fillRight == site.spyGauge.gauge.fillRight,
                         where + " spy gauge differs from the original CHudManager");
             }
-            if (drew) {
-                const auto presented = site.slots.drawn().spyGauge;
-                const auto bits = presented ? std::optional<int64_t>(floatBits(*presented)) : std::nullopt;
-                require(bits == (gauge.shown ? gauge.percentageBits : std::nullopt),
-                        where + " Mission::draw did not present the shown spy gauge");
-            }
+            // The last Gauge::setPercentage argument the one gauge received is the original's.
+            const auto& last = site.spyGauge.lastPercentage;
+            require((last ? std::optional<int64_t>(floatBits(*last)) : std::nullopt) == gauge.percentageBits,
+                    where + " Gauge::setPercentage argument differs from the original CHudManager");
+            // OG-264: Mission::draw presents no gauge value; the HUD draws its gauge while it is shown.
+            if (drew)
+                require(site.spyGauge.gauge.isVisible() == gauge.shown,
+                        where + " the drawn spy gauge's visibility differs from the original");
             std::vector<int64_t> actual{site.mission.getState(), site.mission.registeredConditions(),
                                         site.mission.failureCause(), site.mission.failureCount()};
             require(static_cast<size_t>(site.mission.registeredConditions()) == site.conditions.size(),

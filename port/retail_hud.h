@@ -127,10 +127,8 @@ public:
     void useDriveWellBG() { fillFrame = driveWellFrame; } // 0x32b905: +0x54 = +0x5c
     void useDriveBadBG() { fillFrame = driveBadFrame; }   // 0x32b90d: +0x54 = +0x60
     void useSpyBG() { fillFrame = spyFrame; }             // 0x32b915: +0x54 = +0x64
-    // Gauge::setPercentage 0x327f91 (RetailHudBar::setPercentage). The argument is also kept as
-    // `percentage` (not a retail field): the value presenters drawing at another width read (the
-    // OG-147 RetailMissionConditionUpdate::spyGauge the production renderer draws).
-    void setPercentage(float value);
+    // Gauge::setPercentage 0x327f91 is RetailHudBar::setPercentage: only fillRight (+0x40) keeps the
+    // argument. Presenters draw the gauge from draw2d (OG-264: no presentation-only percentage).
     // SpyGauge::update(double) 0x32b901 is `bx lr`: the regUpdatableComponents entry does nothing.
     void update(double) {}
     // SpyGauge::draw2d 0x32b961: only with PlayerTest::GetPlayer() non-null (`playerPresent`) and flag 1:
@@ -140,7 +138,6 @@ public:
 
     static constexpr int32_t cursorFrame = 142; // the `movs r1, #0x8e` of draw2d 0x32b9a0
     int32_t driveWellFrame, driveBadFrame, spyFrame;
-    std::optional<float> percentage; // the last setPercentage argument (port-side; see above)
 };
 
 // OG-242: the CHudManager spy-gauge surface (CHudManager +152) the mission conditions and the Script VM

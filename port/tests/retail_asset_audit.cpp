@@ -9,6 +9,7 @@
 #include "retail_constants.h"
 #include "retail_sprite.h"
 #include "retail_minimap.h"
+#include "retail_hud.h"
 #include "retail_mission.h"
 
 #include <algorithm>
@@ -273,6 +274,25 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
                 ++resolved;
             }
             RetailMissionConditions conditions;
+            // OG-264: StayBetween and ProtectCar reach a CHudManager +152 SpyGauge: a RetailHudSpyGauge whose
+            // frame 140 has a 1000-wide first module (Gauge::Gauge reads only that width).
+            struct SpyGauge final : RetailSpyGaugeHud {
+                RetailSprite sprite = [] {
+                    RetailSprite value;
+                    value.modules.push_back({0, 0, 0, 1000, 16});
+                    value.parts.push_back({0, 0, 0, 0, 0});
+                    value.frames.resize(141);
+                    return value;
+                }();
+                RetailHudSpyGauge gauge{sprite, 140, 141, 143, 109, 177};
+                void showSpyGauge(bool show) override { show ? gauge.show() : gauge.hide(); }
+                void useSpyBGInSpyGauge() override { gauge.useSpyBG(); }
+                void useDriveBadBGInSpyGauge() override { gauge.useDriveBadBG(); }
+                void useDriveWellBGInSpyGauge() override { gauge.useDriveWellBG(); }
+                void setSpyGaugePercentage(float value) override { gauge.setPercentage(value); }
+                const RetailHudSpyGauge& spyGaugeComponent() const override { return gauge; }
+            } hud;
+            conditions.bindSpyGauge(&hud);
             if (!conditions.add(command)) throw std::runtime_error("Could not register retail mission condition.");
             RetailMissionTargetState target{*position};
             const auto lookup = [&](std::string_view name) -> std::optional<RetailMissionTargetState> {
@@ -288,8 +308,9 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
             case Type::stayBetween: {
                 auto far = *position;
                 far[2] += float(command.argument) + 1;
-                valid = valid && initial.spyGauge && std::abs(*initial.spyGauge - 0.5f) < 0.001f &&
-                        conditions.update(0, false, far, lookup).failureCause == -1;
+                // The midpoint sets the gauge to 0.5: fillRight (int)(1000 - 1000 * p) within one pixel.
+                valid = valid && hud.gauge.isVisible() && std::abs(hud.gauge.fillRight - 500) <= 1 &&
+                        conditions.update(0, false, far, lookup).failureCause == -1 && !hud.gauge.isVisible();
                 break;
             }
             case Type::stayWithin: {
@@ -301,6 +322,7 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
                 break;
             }
             case Type::protectCar:
+                valid = valid && hud.gauge.fillFrame == hud.gauge.driveBadFrame; // ctor 0x337718
                 target.exploded = true;
                 [[fallthrough]];
             case Type::protectNpc:

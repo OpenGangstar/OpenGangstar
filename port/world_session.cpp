@@ -841,6 +841,9 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         *missionSessionPart, o.files, o.menu, o.camera, o.touchScreen, o.hudInCutscene, *worldHud,
         RetailWorldMissionDependencies{*soundPart, o.mission.saveSource, o.mission.reward, o.mission.rewardHost,
                                        o.mission.targets, o.mission.screenDimensions}});
+    // OG-264: the Mission's condition objects reach Application::GetHudManager()'s +152 SpyGauge, the
+    // application RetailHud (StayBetween / ProtectCar ctors and dtors, opcode 72, the DriveBad HUD calls).
+    missionHostObject->conditions().bindSpyGauge(&o.hud);
     boundaryHost = std::make_unique<RetailWorldSessionBoundary>(RetailWorldSessionBoundaryOwners{
         o.files, o.driver, o.camera, o.random, actorGraph, *animators, cityAssets, playerTest, contextWord,
         *scriptGamePart, *missionHostObject, *wantedWorld});

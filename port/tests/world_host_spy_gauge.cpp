@@ -14,8 +14,11 @@
 //   stay     MissionConditionStayBetween ctor 0x337eb4 / evaluate 0x337db8 / onEvent 0x337d5c / dtor
 //            0x338110 against that CHudManager: the spy-gauge calls, evaluate results and the gauge state,
 //            replayed through RetailMissionConditions bound to RetailHud (--assets) and to a recorder.
-// Explicit boundaries: opcode 72 (MissionConditionDriveWell) without a bound CHudManager is unbound and
-// registers nothing; an unbound StayBetween keeps the OG-147 presentation only.
+// OG-264: MissionConditionProtectCar ctor 0x337718 (useDriveBadBGInSpyGauge 0x323820) and dtors 0x3378dc /
+// 0x3378a0 (useSpyBGInSpyGauge 0x323810), from the disassembly (no oracle trace): the calls and their order
+// against the ninth-condition capacity test; RetailMissionConditions::wouldFail makes no CHudManager call.
+// Explicit boundaries: opcode 72 (MissionConditionDriveWell), a StayBetween or a ProtectCar without a bound
+// CHudManager is unbound and registers nothing; wouldFail rejects a DriveWell slot.
 #include "retail_hud.h"
 #include "retail_mission.h"
 #include "retail_script_vm.h"
@@ -27,6 +30,7 @@
 #include <array>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -169,7 +173,6 @@ void replayGauge(RetailHudSpyGauge& gauge)
         require(gauge.fillRight == s.right && gauge.fillFrame == s.fill && gauge.flags == s.flags,
                 where + ": fillRight " + std::to_string(gauge.fillRight) + " / " + std::to_string(s.right) +
                     ", fillFrame " + std::to_string(gauge.fillFrame) + " / " + std::to_string(s.fill));
-        if (op == "percent") require(gauge.percentage && floatBits(*gauge.percentage) == s.arg, where + ": percentage");
         expectPaints(where, draws, s.paints);
         ++checks;
     }
@@ -283,14 +286,7 @@ void replayStay(const char* label, RetailSpyGaugeHud& hud, const RetailHud* flag
                     want.emplace_back(name, call.arg);
             }
             require(recorder.calls == want, where + ": CHudManager spy-gauge calls differ");
-            if (s.ret >= 0) {
-                require(passed && *passed == (s.ret != 0), where + ": evaluate result");
-                // A passing evaluate presents the gauge it just set (shown since the ctor).
-                require(*passed ? presentation.spyGauge &&
-                                      floatBits(*presentation.spyGauge) == want.at(0).second
-                                : !presentation.spyGauge,
-                        where + ": presentation");
-            }
+            if (s.ret >= 0) require(passed && *passed == (s.ret != 0), where + ": evaluate result");
             const auto& gauge = hud.spyGaugeComponent();
             require(gauge.flags == s.spyFlags && gauge.fillRight == s.right && gauge.fillFrame == s.fill,
                     where + ": SpyGauge state");
@@ -305,27 +301,7 @@ void replayStay(const char* label, RetailSpyGaugeHud& hud, const RetailHud* flag
               << " steps) matches\n";
 }
 
-// Unbound: the OG-147 presentation only (vulkan.cpp draws RetailMissionConditionUpdate::spyGauge), the
-// same gauge value the bound condition hands Gauge::setPercentage.
-void stayUnbound()
-{
-    RetailMissionConditions conditions;
-    require(conditions.add(RetailStayBetween{2000, 200}, "target"), "add");
-    std::array<float, 3> target{1100, 0, 0};
-    const RetailMissionTargetLookup lookup = [&](std::string_view) {
-        return std::optional<RetailMissionTargetState>{RetailMissionTargetState{target}};
-    };
-    RetailMissionConditionUpdate presentation;
-    require(conditions.evaluate(0, 16, false, {0, 0, 0}, lookup, presentation) && presentation.spyGauge == 0.5f,
-            "unbound StayBetween presentation");
-    target = {0, 0, 199};
-    presentation = {};
-    require(!conditions.evaluate(0, 16, false, {0, 0, 0}, lookup, presentation) && !presentation.spyGauge,
-            "unbound StayBetween below its minimum");
-    checks += 2;
-}
-
-// ---------------------------------------------------------------- DriveWell
+// A Vehicle the DriveWell slots read: full health, standing, all wheels down.
 class Car final : public RetailDriveWellVehicle {
 public:
     int32_t health() override { return 1000; }
@@ -336,6 +312,140 @@ public:
     float skid() override { return 0; }
 };
 
+std::string unboundError(const std::function<void()>& call)
+{
+    try {
+        call();
+    } catch (const RetailScriptError& error) {
+        return error.what();
+    }
+    return {};
+}
+
+// Unbound (OG-264: no presentation-only path): the StayBetween and ProtectCar ctors, a StayBetween evaluate
+// and the destructors need the CHudManager and throw "unbound host"; nothing is registered.
+void stayUnbound()
+{
+    RetailMissionConditions conditions;
+    const auto stay = unboundError([&] { conditions.add(RetailStayBetween{2000, 200}, "target"); });
+    require(stay.find("unbound host: CHudManager +152 SpyGauge (MissionConditionStayBetween ctor 0x00337eb5)") == 0 &&
+                conditions.size() == 0,
+            "an unbound StayBetween was not rejected: " + stay);
+    const auto car = unboundError([&] { conditions.add(RetailProtectionTarget::vehicle, "car", 9); });
+    require(car.find("unbound host: CHudManager::useDriveBadBGInSpyGauge 0x00323821") == 0 && conditions.size() == 0,
+            "an unbound ProtectCar was not rejected: " + car);
+    // ProtectNPC 0x337914 makes no CHudManager call.
+    require(conditions.add(RetailProtectionTarget::character, "npc", 7) && conditions.size() == 1,
+            "ProtectNPC needs no CHudManager");
+    conditions.clear();
+    // A list unbound after its StayBetween was added: evaluate's setPercentage and the dtor are unbound.
+    Fake hud;
+    conditions.bindSpyGauge(&hud);
+    require(conditions.add(RetailStayBetween{2000, 200}, "target"), "add");
+    conditions.bindSpyGauge(nullptr);
+    const auto before = hud.gauge.fillRight;
+    const RetailMissionTargetLookup lookup = [](std::string_view) {
+        return std::optional<RetailMissionTargetState>{RetailMissionTargetState{{1100, 0, 0}}};
+    };
+    RetailMissionConditionUpdate presentation;
+    require(unboundError([&] { conditions.evaluate(0, 16, false, {0, 0, 0}, lookup, presentation); })
+                    .find("unbound host: CHudManager +152 Gauge::setPercentage 0x00327f91") == 0,
+            "an unbound StayBetween evaluate was not rejected");
+    require(unboundError([&] { conditions.destroy(0); }).find("unbound host: CHudManager::showSpyGauge 0x00323841") == 0,
+            "an unbound ~MissionConditionStayBetween was not rejected");
+    require(hud.gauge.isVisible() && hud.gauge.fillRight == before, "the unbound calls reached no gauge");
+    checks += 5;
+}
+
+// OG-264: MissionConditionProtectCar(Vehicle*, int) 0x337718 stores +4 / +8, then
+// Application::GetInstance()->GetHudManager()->useDriveBadBGInSpyGauge() 0x323820; ~MissionConditionProtectCar
+// 0x3378dc (D0 0x3378a0) calls useSpyBGInSpyGauge 0x323810. evaluate 0x3376b8 and draw 0x3376e0 make no HUD
+// call; MissionConditionProtectNPC (ctor 0x337914, dtor 0x337b04) makes none. A ninth ProtectCar is
+// constructed (its ctor runs) and dropped without its destructor.
+void protectCar()
+{
+    Fake hud;
+    Recorder recorder(hud);
+    RetailMissionConditions conditions;
+    conditions.bindSpyGauge(&recorder);
+    using Calls = std::vector<std::pair<std::string, int64_t>>;
+    require(conditions.add(RetailProtectionTarget::vehicle, "car", 9), "add ProtectCar");
+    require(recorder.calls == Calls{{"useDriveBadBG", 0}} && hud.gauge.fillFrame == 177 && !hud.gauge.isVisible(),
+            "MissionConditionProtectCar ctor 0x337718: useDriveBadBGInSpyGauge only (the gauge stays hidden)");
+    recorder.calls.clear();
+    const RetailMissionTargetLookup lookup = [](std::string_view name) -> std::optional<RetailMissionTargetState> {
+        if (name != "car") return std::nullopt;
+        return RetailMissionTargetState{{}, true, false};
+    };
+    RetailMissionConditionUpdate presentation;
+    require(conditions.evaluate(0, 16, false, {}, lookup, presentation) && recorder.calls.empty(),
+            "MissionConditionProtectCar::evaluate 0x3376b8 makes no CHudManager call");
+    require(conditions.add(RetailProtectionTarget::character, "npc", 7) && recorder.calls.empty(),
+            "MissionConditionProtectNPC ctor 0x337914 makes no CHudManager call");
+    for (int i = 0; i < 6; ++i) require(conditions.add(RetailBeQuick(1000)), "fill the Mission slots");
+    hud.gauge.useSpyBG();
+    require(!conditions.add(RetailProtectionTarget::vehicle, "car", 10) && conditions.size() == 8 &&
+                recorder.calls == Calls{{"useDriveBadBG", 0}} && hud.gauge.fillFrame == 177,
+            "a ninth ProtectCar runs its ctor and is dropped");
+    recorder.calls.clear();
+    conditions.destroy(1); // ProtectNPC
+    require(recorder.calls.empty(), "~MissionConditionProtectNPC 0x337b04 makes no CHudManager call");
+    conditions.destroy(0);
+    require(recorder.calls == Calls{{"useSpyBG", 0}} && hud.gauge.fillFrame == 141,
+            "~MissionConditionProtectCar 0x3378dc: useSpyBGInSpyGauge");
+    recorder.calls.clear();
+    conditions.clear();
+    require(recorder.calls.empty() && conditions.size() == 0, "clear runs no second destructor");
+    checks += 7;
+}
+
+// OG-264: wouldFail evaluates copies (no elapsed time) and calls no CHudManager: production's speculative
+// checks read the live list instead of updating a copy that shares the binding.
+void wouldFail()
+{
+    Fake hud;
+    Recorder recorder(hud);
+    RetailMissionConditions conditions;
+    conditions.bindSpyGauge(&recorder);
+    require(conditions.add(RetailBeQuick(500)) && conditions.add(RetailStayBetween{2000, 200}, "target") &&
+                conditions.add(RetailProtectionTarget::vehicle, "car", 9) &&
+                conditions.add(RetailStayWithin(5000, 77), "target", 4),
+            "add");
+    recorder.calls.clear();
+    std::array<float, 3> target{1100, 0, 0};
+    bool exploded = false;
+    const RetailMissionTargetLookup lookup = [&](std::string_view name) -> std::optional<RetailMissionTargetState> {
+        if (name == "target") return RetailMissionTargetState{target};
+        if (name == "car") return RetailMissionTargetState{{}, true, exploded};
+        return std::nullopt;
+    };
+    const auto before = hud.gauge.fillRight;
+    require(!conditions.wouldFail(false, {0, 0, 0}, lookup) && recorder.calls.empty() && hud.gauge.fillRight == before,
+            "wouldFail: every condition passes, no Gauge::setPercentage");
+    exploded = true;
+    require(conditions.wouldFail(false, {0, 0, 0}, lookup) == 9 && recorder.calls.empty() && conditions.size() == 4,
+            "wouldFail: the exploded ProtectCar's cause, the list kept");
+    exploded = false;
+    target = {0, 0, 2001};
+    require(conditions.wouldFail(false, {0, 0, 0}, lookup) == -1 && recorder.calls.empty() && hud.gauge.isVisible(),
+            "wouldFail: the StayBetween beyond its maximum, no destructor");
+    Car car;
+    RetailWantedState wanted;
+    conditions.clear();
+    conditions.add(RetailDriveWellSlot(car, wanted, recorder, [](int32_t, double) {}), "car");
+    recorder.calls.clear();
+    bool rejected = false;
+    try {
+        conditions.wouldFail(false, {0, 0, 0}, lookup);
+    } catch (const std::logic_error&) {
+        rejected = true;
+    }
+    require(rejected && recorder.calls.empty(), "wouldFail rejects a MissionConditionDriveWell slot");
+    conditions.clear();
+    checks += 4;
+}
+
+// ---------------------------------------------------------------- DriveWell
 // Two MissionConditionDriveWell objects over one CHudManager read and write its one gauge: no slot
 // keeps a gauge of its own.
 void driveWellOneOwner()
@@ -349,9 +459,10 @@ void driveWellOneOwner()
             "MissionConditionDriveWell ctor 0x337151: showSpyGauge(true), useDriveWellBGInSpyGauge");
     require(hud.gauge.isVisible() && hud.gauge.fillFrame == 109 && first.hud().shown && first.hud().driveWellBackground,
             "the ctor shows the one gauge with its DriveWell background");
-    RetailMissionConditionUpdate presentation;
-    require(first.evaluate(100, presentation) && hud.gauge.percentage == 0.f && hud.gauge.fillRight == 171 &&
-                presentation.spyGauge == 0.f,
+    recorder.calls.clear();
+    require(first.evaluate(100) && hud.gauge.fillRight == 171 && first.hud().fillRight == 171 &&
+                std::count(recorder.calls.begin(), recorder.calls.end(),
+                           std::pair<std::string, int64_t>{"setPercentage", 0}) == 1,
             "evaluate 0x336e11: setPercentage((1000 - score) / 1000) on the one gauge");
     RetailDriveWellSlot second(car, wanted, recorder, [](int32_t, double) {});
     recorder.calls.clear();
@@ -361,8 +472,7 @@ void driveWellOneOwner()
             "~MissionConditionDriveWell 0x337359: showSpyGauge(false), useSpyBGInSpyGauge");
     require(!first.hud().shown && !first.hud().driveWellBackground && !hud.gauge.isVisible() && hud.gauge.fillFrame == 141,
             "the other slot reads the same (hidden) gauge");
-    presentation = {};
-    require(first.evaluate(100, presentation) && !presentation.spyGauge, "a hidden gauge presents nothing");
+    require(first.evaluate(100) && !hud.gauge.isVisible(), "evaluate does not show the hidden gauge");
     first.destroy();
     checks += 6;
 }
@@ -452,7 +562,6 @@ void session(const RetailSprite& sprite)
                 require(found, where + ": RetailHud::draw does not paint the SpyGauge");
             }
             // PlayerTest::GetPlayer() null: nothing.
-            frame.playerPresent = false;
             RetailHudDrawList none;
             hud.spyGauge.draw2d(false, none);
             require(none.empty(), where + ": SpyGauge::draw2d without a player");
@@ -481,6 +590,8 @@ int wmain(int argc, wchar_t** argv)
             replayStay("gauge-only", fake, nullptr);
         }
         stayUnbound();
+        protectCar();
+        wouldFail();
         driveWellOneOwner();
         driveWellUnbound();
         std::filesystem::path assets;

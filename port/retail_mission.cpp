@@ -1507,13 +1507,10 @@ RetailDriveWellSlot::RetailDriveWellSlot(RetailDriveWellVehicle& vehicle, const 
     state->condition.emplace(*state);
 }
 
-bool RetailDriveWellSlot::evaluate(int32_t elapsedMs, RetailMissionConditionUpdate& presentation)
+bool RetailDriveWellSlot::evaluate(int32_t elapsedMs)
 {
     if (state->deleted) throw std::logic_error("MissionConditionDriveWell::evaluate after its destructor.");
-    const bool passes = state->condition->evaluate(*state, elapsedMs);
-    const auto gauge = hud();
-    presentation.spyGauge = gauge.shown ? gauge.percentage : std::nullopt;
-    return passes;
+    return state->condition->evaluate(*state, elapsedMs);
 }
 
 void RetailDriveWellSlot::destroy()
@@ -1527,7 +1524,7 @@ bool RetailDriveWellSlot::destroyed() const { return state->deleted; }
 RetailDriveWellSlot::Hud RetailDriveWellSlot::hud() const
 {
     const auto& gauge = state->hudManager.spyGaugeComponent();
-    return {gauge.isVisible(), gauge.fillFrame == gauge.driveWellFrame, gauge.percentage};
+    return {gauge.isVisible(), gauge.fillFrame == gauge.driveWellFrame, gauge.fillRight};
 }
 RetailMissionConditionDriveWell::Fields RetailDriveWellSlot::fields() const { return state->condition->fields(); }
 
@@ -1543,9 +1540,22 @@ void RetailMissionConditions::destroy(size_t slot)
     if (destroyed.deleted) return;
     destroyed.deleted = true;
     if (auto* drive = std::get_if<RetailDriveWellSlot>(&destroyed.condition)) drive->destroy();
-    // OG-242: ~MissionConditionStayBetween 0x338110: CHudManager::showSpyGauge(false) (its EventManager
-    // detach and LevelObject::showHighlight(-1) are outside the condition list).
-    if (spyGauge && std::holds_alternative<RetailStayBetween>(destroyed.condition)) spyGauge->showSpyGauge(false);
+    // OG-242: ~MissionConditionStayBetween 0x338110: CHudManager::showSpyGauge(false) 0x323841 (its
+    // EventManager::detach 0x35488c and LevelObject::showHighlight(-1) 0x316d08 are outside the list).
+    if (std::holds_alternative<RetailStayBetween>(destroyed.condition))
+        boundSpyGauge("CHudManager::showSpyGauge 0x00323841 (~MissionConditionStayBetween 0x00338111)")
+            .showSpyGauge(false);
+    // OG-264: ~MissionConditionProtectCar 0x3378dc: CHudManager::useSpyBGInSpyGauge 0x323811.
+    if (const auto* kind = std::get_if<RetailProtectionTarget>(&destroyed.condition);
+        kind && *kind == RetailProtectionTarget::vehicle)
+        boundSpyGauge("CHudManager::useSpyBGInSpyGauge 0x00323811 (~MissionConditionProtectCar 0x003378dd)")
+            .useSpyBGInSpyGauge();
+}
+
+RetailSpyGaugeHud& RetailMissionConditions::boundSpyGauge(const char* callee) const
+{
+    if (!spyGauge) unbound((std::string(callee) + " (RetailMissionConditions::bindSpyGauge)").c_str());
+    return *spyGauge;
 }
 
 const RetailDriveWellSlot* RetailMissionConditions::driveWell(size_t slot) const
@@ -1559,10 +1569,15 @@ bool RetailMissionConditions::add(RetailMissionCondition condition, std::string 
     if (!std::holds_alternative<RetailBeQuick>(condition) && target.empty())
         throw std::invalid_argument("Retail mission condition requires a target.");
     // OG-242: MissionConditionStayBetween ctor 0x337eb4: useSpyBGInSpyGauge, then showSpyGauge(true).
-    if (spyGauge && std::holds_alternative<RetailStayBetween>(condition)) {
-        spyGauge->useSpyBGInSpyGauge();
-        spyGauge->showSpyGauge(true);
+    if (std::holds_alternative<RetailStayBetween>(condition)) {
+        auto& hud = boundSpyGauge("CHudManager +152 SpyGauge (MissionConditionStayBetween ctor 0x00337eb5)");
+        hud.useSpyBGInSpyGauge();
+        hud.showSpyGauge(true);
     }
+    // OG-264: MissionConditionProtectCar ctor 0x337718: useDriveBadBGInSpyGauge 0x323821.
+    if (const auto* kind = std::get_if<RetailProtectionTarget>(&condition); kind && *kind == RetailProtectionTarget::vehicle)
+        boundSpyGauge("CHudManager::useDriveBadBGInSpyGauge 0x00323821 (MissionConditionProtectCar ctor 0x00337719)")
+            .useDriveBadBGInSpyGauge();
     if (conditions.size() == capacity) return false;
     conditions.push_back({std::move(condition), std::move(target), failureCause});
     return true;
@@ -1606,10 +1621,15 @@ void RetailMissionConditions::targetRemoved(std::string_view name)
 bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, bool cinematic,
                                             const std::array<float, 3>& playerPosition,
                                             const RetailMissionTargetLookup& findTarget,
-                                            RetailMissionConditionUpdate& result)
+                                            RetailMissionConditionUpdate& result, bool speculative) const
 {
     // OG-166: DriveWell reads its own Vehicle and WantedLevelManager, not the frame's targets.
-    if (auto* drive = std::get_if<RetailDriveWellSlot>(&entry.condition)) return drive->evaluate(elapsedMs, result);
+    if (auto* drive = std::get_if<RetailDriveWellSlot>(&entry.condition)) {
+        if (speculative)
+            throw std::logic_error("RetailMissionConditions::wouldFail: MissionConditionDriveWell::evaluate 0x336e11 "
+                                   "changes its one condition object and the spy gauge; it has no speculative evaluate.");
+        return drive->evaluate(elapsedMs);
+    }
     if (auto* timer = std::get_if<RetailBeQuick>(&entry.condition)) {
         const auto state = timer->evaluate(elapsedMs, cinematic);
         result.timerMs = state.timerMs;
@@ -1618,14 +1638,12 @@ bool RetailMissionConditions::evaluateEntry(Entry& entry, int32_t elapsedMs, boo
     if (const auto* distance = std::get_if<RetailStayBetween>(&entry.condition)) {
         const auto target = findTarget(entry.target);
         const auto value = target && !target->dead ? distance->gauge(playerPosition, target->position) : std::nullopt;
-        if (!spyGauge) {
-            result.spyGauge = value;
-            return value.has_value();
-        }
         if (!value) return false;
-        spyGauge->setSpyGaugePercentage(*value); // the +152 (0x98) load and Gauge::setPercentage 0x337ea8
-        const auto& gauge = spyGauge->spyGaugeComponent();
-        if (gauge.isVisible()) result.spyGauge = gauge.percentage;
+        if (speculative) return true; // wouldFail: evaluate 0x337db8's tests without its Gauge::setPercentage
+        // the +152 (0x98) load and Gauge::setPercentage 0x327f91 (the bl at 0x337ea8)
+        boundSpyGauge("CHudManager +152 Gauge::setPercentage 0x00327f91 (MissionConditionStayBetween::evaluate "
+                      "0x00337db9)")
+            .setSpyGaugePercentage(*value);
         return true;
     }
     const auto target = findTarget(entry.target);
@@ -1694,7 +1712,6 @@ void RetailMissionConditionSlots::draw(int32_t slot)
     const auto& shown = last[index];
     if (shown.timerMs) presented.timerMs = shown.timerMs;
     if (shown.warningText) presented.warningText = shown.warningText;
-    if (shown.spyGauge) presented.spyGauge = shown.spyGauge;
     presented.clearPhotoTargets |= shown.clearPhotoTargets;
 }
 
@@ -1723,10 +1740,23 @@ RetailMissionConditionUpdate RetailMissionConditions::update(
             result.failureCause = entry.failureCause;
             result.timerMs.reset();
             result.warningText.reset();
-            result.spyGauge.reset();
             clear();
             break;
         }
     }
     return result;
+}
+
+std::optional<int32_t> RetailMissionConditions::wouldFail(bool cinematic, const std::array<float, 3>& playerPosition,
+                                                          const RetailMissionTargetLookup& findTarget) const
+{
+    // update()'s per-condition test (evaluateEntry, speculative) on a copy of each condition, with no
+    // elapsed time; the copies and their presentation are dropped. A DriveWell copy would share its one
+    // condition object, so evaluateEntry throws before evaluating it.
+    for (const auto& entry : conditions) {
+        Entry copy = entry;
+        RetailMissionConditionUpdate ignored;
+        if (!evaluateEntry(copy, 0, cinematic, playerPosition, findTarget, ignored, true)) return entry.failureCause;
+    }
+    return std::nullopt;
 }
