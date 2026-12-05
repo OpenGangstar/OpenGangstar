@@ -7489,6 +7489,12 @@ class ApplicationWorld {
                      MenuRuntime& menu, RetailRandom48& random48, RetailVirtualTimer& virtualTimer,
                      bool gameContinue);
     ~ApplicationWorld();
+    // OG-385: Application::Quit 0x2d4cd0's popState loop (0x2d4d0a..0x2d4d1a) and the session's GS3DStuff::tearDown
+    // 0x2d4d1c steps (~RetailWorldSession), with the bindings into the application's MenuRuntime / GS* menus ended
+    // first. The application-level tearDown steps (MenuManager::tearDown, Map::clean, CarSounds::Clean,
+    // SoundManager::clear) are the quit sequence's (presentImages). Runs once; the destructor runs it if the
+    // sequence did not.
+    void quit();
     ApplicationWorld(const ApplicationWorld&) = delete;
     ApplicationWorld& operator=(const ApplicationWorld&) = delete;
 
@@ -7757,8 +7763,13 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     app.gsMenus().bindVideoDriver2D(&driver2D);                    // OG-361: the GS* states' draw2DRectangle
 }
 
-ApplicationWorld::~ApplicationWorld()
+// OG-385: the application's quit sequence (presentImages, after the Win32 message loop) calls quit() before
+// MenuManager::tearDown; a world destroyed any other way (an exception out of presentImages) runs it here.
+ApplicationWorld::~ApplicationWorld() { quit(); }
+
+void ApplicationWorld::quit()
 {
+    if (!world) return; // already run by the quit sequence
     // Application::Quit 0x2d4cd0: the session pops its states (they borrow its parts) before its owners die. The
     // application keeps its ScriptManager binding while they pop: the GS* menu dtors (retail_gs_menus.h) reach
     // ScriptManager::resume 0x33cffd through it.
@@ -8121,9 +8132,9 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // RetailWorldSessionBoundary::updateScene, whose root walk stops strictly), ISceneManager drawAll (Application
     // +0x68; OG-377: RetailSceneManager::drawAll, whose first unported row throws), StateMachine::draw (the scene drawables list +0xc; GSLoading's list rasterised),
     // then ApplicationWorld::drawOverlays (HUD drawables, StateMachine::draw2d, ScriptManager::draw, MenuManager::draw).
-    // OG-383: the menu runtime is declared before the ApplicationWorld that borrows it, so it outlives the world on
-    // every exit, an exception included (Application::Quit order, STATE_MACHINE.md "OG-284": the session, then the
-    // application binding, before the menu runtime). ~ApplicationWorld unbinds its rows from the MenuRuntime.
+    // OG-385: the MenuRuntime (MenuManager::getInstance) is declared first so that it outlives the ApplicationWorld
+    // that borrows it on every exit path; the quit sequence (quitApplication) releases both in Application::Quit's
+    // order.
     std::unique_ptr<MenuRuntime> menu;
     std::unique_ptr<ApplicationWorld> applicationWorld;
     const auto drawState = [&] {
@@ -8170,6 +8181,48 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     unsigned displayedFrames = 0;
     bool introFinished = false;
     std::unique_ptr<CityRender> cityRender;
+    // OG-385: Application::Quit 0x2d4cd0, the application's quit sequence at the end of the Win32 message loop (WM_QUIT;
+    // the retail-session opening smoke runs it too, after its recorded frames, so the sequence is exercised),
+    // in the original's order (llvm-objdump --mcpu=arm1136jf-s of the pinned libsanangeles.so):
+    //   0x2d4cda GSLoading::isGameLoaded; when loaded and Mission::getState() != 4, SaveGame::SampleAndSave(
+    //            GetDefaultFilename()) (0x2d4dfc..0x2d4e26). Documented gap: no native quit save (the retail-session
+    //            world has no SaveGame::SampleAndSave owner yet), so quitting saves nothing.
+    //   0x2d4ce6 Application::stopSoundThread 0x2d4440 (when +0x98: the sound thread stop, SoundManager::stopLowFpsMusic,
+    //            +0x98 = 0) and 0x2d4cf4 UnRegisterForUpdate(SoundManager): documented gap, startSoundThread is not
+    //            composed (ApplicationWorld::update, OG-290), so there is no thread to stop and no registration.
+    //   0x2d4cfe AchievementManager::clear 0x345e54 (the achievement arrays): documented gap, the native
+    //            RetailAchievementState is the world session's and is released with it below.
+    //   0x2d4d0a..0x2d4d1a popState while the StateMachine is not empty, then 0x2d4d1c GS3DStuff::tearDown 0x2df418:
+    //            ApplicationWorld::quit (~RetailWorldSession: the popState loop over the session's states, then the
+    //            session's tearDown steps, WORLD_LOAD.md "GS3DStuff::tearDown order"). The legacy CityRender world
+    //            (the switch off) is released at the same point.
+    //   tearDown's application-level steps, in their relative order. Their owners are the application's, which outlive
+    //   the session, so each runs after the session's remaining steps: the original runs 0x2df44a between
+    //   ScriptManager::tearDown and the lightsNodes, so natively the session's steps from 0x2df44e to 0x2df50a run
+    //   with the MenuRuntime still alive (documented order difference; the original's MenuManager has no MenuFX then):
+    //   0x2df44a MenuManager::tearDown 0x2e6148 (the rental entries, MyMenuFX::ClearStates, the +0x1a4 widgets, delete
+    //            MenuFX +0xbc, RenderFX::Finalize, the s_textures removeTexture loop): the MenuRuntime's destructor,
+    //            after RetailApplication::bindMenu(nullptr) (MenuManager::getInstance is not reached after Quit).
+    //   0x2df514 Map::clean 0x328b10 (driver removeTexture(+0), +0 = NULL), 0x2df518 CarSounds::Clean 0x35020c
+    //            (SoundFade::Clean, CarSounds::UnregisterCallbacks), 0x2df522 SoundManager::clear 0x352750 (delete the
+    //            SoundManager, s_instance = NULL): the ApplicationWorld's own owners, released by its destruction in
+    //            member order: RetailHud (its Map, RetailHud::map(): Map::setMap's texture load is not composed, the
+    //            RetailMapState holds only the texture's size, so there is no driver texture to remove), then
+    //            RetailAudio (its RetailCarSounds / CarSounds callbacks and its media output, in RetailAudio's member
+    //            order rather than as two separate calls).
+    //   0x2d4d20.. the Application owners (+0x3c .. +0x38, Vehicle::UnRegisterCarSoundsCallbacks 0x308398, the device
+    //            +0x24, FileManager::Destroy): presentImages' remaining locals (RetailApplication, the touch screen,
+    //            the resource file system, the Vulkan device) as the function returns.
+    const auto quitApplication = [&] {
+        if (applicationWorld) applicationWorld->quit();
+        cityRender.reset();
+        if (menu) {
+            if (application) application->bindMenu(nullptr, nullptr);
+            menu.reset(); // MenuManager::tearDown 0x2e6148
+        }
+        applicationWorld.reset(); // Map::clean 0x328b10, CarSounds::Clean 0x35020c, SoundManager::clear 0x352750
+    };
+
     double nextMenuFrame = 0;
     std::optional<double> fadeTime;
     size_t shownFadeFrame = 0;
@@ -11099,6 +11152,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                           << "Retail session draw stop: " << (drawStop.empty() ? std::string("none") : drawStop) << "\n"
                           << "Retail session update stop: " << (updateStop.empty() ? std::string("none") : updateStop)
                           << "\n" << std::flush;
+                // OG-385: the quit sequence a WM_QUIT runs (quitApplication: Application::Quit's popState loop and
+                // GS3DStuff::tearDown over the loaded session, MenuManager::tearDown, then the world's application
+                // owners), after the recorded frames and before any recorded stop fails the smoke.
+                const bool inGame = session.gameState() != nullptr;
+                quitApplication();
+                if (applicationWorld || menu || cityRender)
+                    throw std::runtime_error("OG-385: the quit sequence left the world or the menu runtime.");
+                std::cout << "Retail session quit: Application::Quit popped the session's states"
+                          << (inGame ? " (GS3DStuff on top)" : "")
+                          << " and tore the session down, then released the menu runtime and the world.\n"
+                          << std::flush;
                 if (!drawStop.empty() || !updateStop.empty())
                     throw std::runtime_error("The retail session smoke stopped (see the recorded stops).");
                 return;
@@ -13674,6 +13738,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         DispatchMessageW(&message);
     }
     if (result < 0) throw std::runtime_error("Could not read the Win32 message queue.");
+    quitApplication();
 }
 }
 

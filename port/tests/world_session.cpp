@@ -34,6 +34,8 @@
 #include "retail_loading_screen.h"
 #include "retail_sprite.h"
 #include "win32_touch.h"
+#include "menu_runtime.h"
+#include "menu_swf.h"
 #include "world_host_ai.h"
 #include "world_host_mission.h"
 #include "world_host_player_parts.h"
@@ -253,28 +255,16 @@ struct RigMedia final : StrictMediaBackend {
     void playBig(unsigned, float, bool) override { RIG("native", "RetailMediaBackend::playBig"); }
 };
 
-// The loading screen's MenuFX: RenderFX::Find of the txtLoading field finds nothing, so
-// MenuManager::setText returns at its `!textFields[slot]` test (retail_menu.cpp 0x2e51fd).
-struct RigMenuHost final : StrictMenuHost {
-    RetailFxRef findText(const char *) override {
-        RIG("K42", "RetailMenuHost::findText");
-        return nullptr;
-    }
-    // OG-249: GSLoading::ctor's MenuManager::setText(7, 0x5000) reads StringManager::getString first; the
-    // text is not shown (findText finds no field).
-    const char *string(std::int32_t) override {
-        RIG("K42", "RetailMenuHost::string");
-        return "";
-    }
-    // OG-266: MenuManager::popAll / getDepth (the s_failure block, GSBustedMenu::ctor) read MenuFX +0xe4: the
-    // world rig pushes no menu state.
-    std::int32_t depth() override {
-        RIG("K42", "RetailMenuHost::depth");
-        return 0;
-    }
-    // MenuManager::popAll(false)'s SoundManager::playEx of the menu sound: not played by the rig.
-    void playSound(std::int32_t) override { RIG("K42", "RetailMenuHost::playSound"); }
-};
+// OG-385: the application MenuManager is the production one, MenuRuntime's (menu_runtime.h) over the retail
+// newmenu.swf, as vulkan.cpp's ApplicationWorld lends it to its session (RetailWorldSessionOwners::menu). The
+// original's MenuManager +0xbc is the MyMenuFX MenuManager::setup 0x2e574d builds at Application::Init, so no
+// original MenuManager call runs without it; its RenderFX, StringManager and Texts fields answer every MenuManager
+// row of this run (the K42 RigMenuHost rig answers are gone).
+std::map<std::uint16_t, std::string> menuExports(ResourceFileSystem &files) {
+    const std::unique_ptr<IFileStream> stream(files.openResource("newmenu.swf"));
+    require(stream != nullptr, "MenuManager::setup 0x2e574d: newmenu.swf");
+    return readSwfSplash(*stream).exports;
+}
 
 // The live construction owner of a scene the session's CGameFactory or CCarFactory built.
 std::shared_ptr<RetailActorScene> builtScene(RetailWorldSession &s, RetailActorScene &scene) {
@@ -423,7 +413,6 @@ struct Hosts {
     // K02 (OG-191): the session's boundary is production; its other-cluster callees are strict.
     // K30 (OG-217): the session's RetailWorldMissionHost is production (its K41 save source and K31 Reward are the
     // session's since OG-254, its K33 targets since OG-280b).
-    RigMenuHost menuHost;
     void bind(RetailWorldSession &session) {
         explosion.session = &session;
         vehicleSceneFiltering.session = &session;
@@ -470,7 +459,11 @@ struct Application {
     RetailMaterialRendererRegistry materialRenderers;
     std::shared_ptr<RetailMaterialRenderer> gameSwfRenderer;
     std::shared_ptr<RetailMaterialRenderer> applicationMaterialRenderer = retailCreateApplicationMaterialRenderer();
-    RetailMenuManager menu{hosts.menuHost};
+    // OG-385: MenuManager::getInstance 0x2e4895, set up by Application::Init's MenuManager::setup 0x2e574d: the
+    // production MenuRuntime over newmenu.swf (vulkan.cpp builds it after the splash fade and lends menuManager()
+    // to the session as RetailWorldSessionOwners::menu).
+    MenuRuntime menuRuntime{files, menuExports(files)};
+    RetailMenuManager &menu = menuRuntime.menuManager();
     Win32TouchInput touch{480, 320};
     // CHudManager (Application::Init): its MiniMap and Map; bIsInCutscene.
     RetailSprite hudSprites = hudSprite(files);
@@ -513,7 +506,14 @@ struct Application {
         retailCreateMaterialRenderers(materialRenderers);
         require(retailRenderHandlerMaterialRenderer(materialRenderers, gameSwfRenderer) == 27,
                 "The GameSWF renderer is not id 27");
+        // OG-385: as ApplicationWorld binds them: MenuManager::update 0x2e4e7d's TouchScreenBase and
+        // StateMachine::getTimeStamp 0x2d6195, MenuManager's SoundManager::playEx on the application SoundManager,
+        // then MenuRuntime::enterGame (vulkan.cpp's load start: the menu widgets hidden, the MenuFX stack in game).
+        menuRuntime.bindManagerOwners(touch, stateMachine);
+        menuRuntime.bindSoundManager(&audio);
+        menuRuntime.enterGame();
     }
+    ~Application() { menuRuntime.bindSoundManager(nullptr); }
     RetailWorldSessionOwners owners() {
         return RetailWorldSessionOwners{files,
                                         480,
@@ -542,7 +542,7 @@ struct Application {
                                         orientation,
                                         RetailWorldSessionMissionOwners{hudSprites,
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
-                                                                       [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
+                                                                       [this](bool visible) { menuRuntime.setDialogArrow(visible); }},
                                         stateMachine,
                                         loadingScreen,
                                         &clock,
@@ -1145,42 +1145,65 @@ void retailContactsVisibility(RetailWorldSession &session, RetailGameObjectManag
 // through the K31 hook (RetailWorldSession::missionFlowStates) by the ScriptManager s_failure block (K29
 // enterFailure, forwarded to its K31 owner), with the application ScriptManager bound: RetailScriptManager,
 // the K31 RetailWorldMissionManagerHost and the K29 RetailWorldScriptManagerHost over the session and the
-// retail setup sprites. Run last: GSBustedMenu and (OG-351) GSBlockingTutorial stop at MenuManager::hideTexts
-// (the rig's MenuManager host has no +0xbc MenuFX) and stay on the machine.
-void retailFailureStates(Application &app, RetailWorldSession &session) {
+// retail setup sprites. OG-385: the application MenuManager is MenuRuntime's, so its +0xbc MenuFX is the
+// production one (newmenu.swf) and every MenuManager call of the block and the state ctors completes.
+//
+// OG-385: ScriptManager::getInstance 0x33d361 is the application's singleton for the whole run (the original never
+// unbinds it): FailureScriptManager is that binding, as vulkan.cpp's ApplicationWorld holds it (the session host's
+// ScriptManager instance role is played here by the K29 / K31 hosts over a RetailScriptManager). It is created by
+// retailFailureStates and outlives the session: Application::Quit 0x2d4cd0's popState loop (~RetailWorldSession)
+// reaches ScriptManager::resume 0x33cffd from GSFailure::dtor, GSBlockingTutorial::dtor 0x2e0cd1 and
+// GSBustedMenu::dtor 0x2e0f91.
+struct FailureScriptManager {
+    FailureScriptManager(Application &app, RetailWorldSession &session)
+        : resolve([&session]() -> RetailWorldSession & { return session; }), flowSession(resolve),
+          // MenuManager::hideDialogArrow 0x2e41a9: the production MenuRuntime's RenderFX "dialogArrow" (vulkan.cpp).
+          flowMenu(app.menu, [&app](bool visible) { app.menuRuntime.setDialogArrow(visible); }),
+          setupObjects([this]() -> RetailWorldScriptManagerHost & { return *k29; }),
+          flowOwners{flowSession, flowMenu, setupObjects, session.missionFlowStates(), app.hudSprites,
+                     [] { return std::array<std::int32_t, 2>{480, 320}; }},
+          reviveHost(flowOwners), k31(flowOwners, reviveHost), k29Session(resolve, session.npcVehicles()),
+          k29(std::make_unique<RetailWorldScriptManagerHost>(
+              RetailWorldScriptManagerOwners{k29Session, app.menu, app.touch, session.host().events(), app.inCutscene,
+                                             session.hud(), app.hudSprites, session.missionHost(), k31},
+              loadRetailScriptManagerSprites(app.files, 480))),
+          instance(scriptManager, *k29, k31) {}
+    std::function<RetailWorldSession &()> resolve;
+    RetailWorldMissionFlowSessionBinding flowSession;
+    RetailWorldMissionFlowMenuBinding flowMenu;
+    RetailWorldScriptManagerSetupObjects setupObjects;
+    const RetailWorldMissionFlowOwners flowOwners;
+    RetailWorldReviveHost reviveHost;
+    RetailWorldMissionManagerHost k31;
+    RetailWorldScriptManagerSessionBinding k29Session;
+    std::unique_ptr<RetailWorldScriptManagerHost> k29;
+    RetailScriptManager scriptManager;
+    RetailWorldScriptManagerInstanceBinding instance;
+};
+
+std::unique_ptr<FailureScriptManager> retailFailureStates(Application &app, RetailWorldSession &session) {
     require(session.gameState() && !session.failureState() && !session.bustedMenuState() &&
                 &session.missionFlowStates().machine() == &app.stateMachine,
             "OG-266: no GSFailure / GSBustedMenu before the push; the hook is on the application StateMachine");
-    const auto resolve = [&session]() -> RetailWorldSession & { return session; };
-    bool dialogArrow = true; // MenuRuntime::setDialogArrow's RenderFX "dialogArrow" (the vulkan.cpp menu runtime)
-    RetailWorldMissionFlowSessionBinding flowSession(resolve);
-    RetailWorldMissionFlowMenuBinding flowMenu(app.menu, [&dialogArrow](bool visible) { dialogArrow = visible; });
-    std::unique_ptr<RetailWorldScriptManagerHost> k29;
-    RetailWorldScriptManagerSetupObjects setupObjects([&k29]() -> RetailWorldScriptManagerHost & { return *k29; });
-    const RetailWorldMissionFlowOwners flowOwners{flowSession, flowMenu, setupObjects, session.missionFlowStates(),
-                                                  app.hudSprites,
-                                                  [] { return std::array<std::int32_t, 2>{480, 320}; }};
-    RetailWorldReviveHost reviveHost(flowOwners);
-    RetailWorldMissionManagerHost k31(flowOwners, reviveHost);
-    RetailWorldScriptManagerSessionBinding k29Session(resolve, session.npcVehicles());
-    k29 = std::make_unique<RetailWorldScriptManagerHost>(
-        RetailWorldScriptManagerOwners{k29Session, app.menu, app.touch, session.host().events(), app.inCutscene,
-                                       session.hud(), app.hudSprites, session.missionHost(), k31},
-        loadRetailScriptManagerSprites(app.files, 480));
-    RetailScriptManager scriptManager;
-    RetailWorldScriptManagerInstanceBinding instance(scriptManager, *k29, k31);
-    session.bindScriptManager(&instance);
+    auto &menuHost = app.menuRuntime.menuHost();
+    const RetailFxRef texts = menuHost.findText("Texts");
+    require(texts != nullptr && menuHost.textVisible(texts) && app.menu.getDepth() == 0,
+            "OG-385: the production MenuFX: newmenu.swf's \"Texts\" is visible, no menu state pushed in game");
+    auto rig = std::make_unique<FailureScriptManager>(app, session);
+    auto &scriptManager = rig->scriptManager;
+    session.bindScriptManager(&rig->instance);
 
-    // ScriptManager::update's s_failure block (K29 enterFailure forwards it to K31) stops in this rig at its
-    // MenuManager::setText(2, -1): the rig's MenuFX has no txtCutsceneDialog (the block runs over fakes in
-    // tests/world_host_mission_flow.cpp). Its last statement, pushState<GSFailure>, is the hook below.
-    const auto block = rejection([&] { k29->enterFailure(); });
-    require(block.find("txtCutsceneDialog") != std::string::npos && !session.failureState() && dialogArrow,
-            "OG-266: the s_failure block reaches the K31 owner (popAll, Mission::idle, then setText(2, -1)): " + block);
-    session.missionFlowStates().pushFailure();
+    // ScriptManager::update's s_failure block (K29 enterFailure forwards it to K31): setState(State0),
+    // MenuManager::popAll(false) (depth 0: nothing), Mission::idle, the camera-shake store, MenuManager::setText(2, -1)
+    // (OG-385: newmenu.swf's txtCutsceneDialog, hidden), hideDialogArrow, the character AnimObject SetAnim(-1), then
+    // its last statement, pushState<GSFailure> through the K31 hook.
+    app.menuRuntime.setDialogArrow(true);
+    const auto block = rejection([&] { rig->k29->enterFailure(); });
     auto *failure = session.failureState();
     const auto *animation = session.failureAnimation();
-    require(failure && failure->entered() && failure->timer() == 1000 && failure->hasAnimation(),
+    require(block.empty() && !app.menuRuntime.dialogArrowVisible() && failure,
+            "OG-266: the s_failure block runs to its pushState<GSFailure> on the production MenuFX: " + block);
+    require(failure->entered() && failure->timer() == 1000 && failure->hasAnimation(),
             "OG-266: pushState<GSFailure> pushed and recorded GSFailure");
     require(scriptManager.isPaused() && !session.hud().isVisible() && !app.camera.touchScreenInputs && animation &&
                 animation->frameLimit == 0 && (animation->animation == 4 || animation->animation == 5 ||
@@ -1200,32 +1223,71 @@ void retailFailureStates(Application &app, RetailWorldSession &session) {
                 session.hud().isVisible() && session.gameState(),
             "OG-266: popState runs GSFailure::dtor and clears the record; GS3DStuff is the top again");
 
-    // pushState<GSBustedMenu>: its ctor reaches MenuManager::hideTexts on the application MenuManager's +0xbc
-    // MenuFX (OG-351); the rig's MenuManager host has none, so it stops there. The state stays pushed, owned by
-    // the machine and recorded.
+    // pushState<GSBustedMenu>: GSBustedMenu::ctor 0x2e0fb5 on the production MenuFX (OG-385): TouchScreenBase::clear,
+    // ScriptManager::pause, CHudManager::hide, getDepth (0), the keep-weapons cost, MenuManager::hideTexts 0x2e4185
+    // (RenderFX::SetVisible("Texts", false)), the "CopBribe" Dialog::SetMessage / ConfirmPayment::SetPrice, then its
+    // last statement MenuManager::push("CopBribe", false), whose MenuFX::PushMenu stops at the state's vt+0x14
+    // GotFocus (Menus::Confirm::GotFocus 0x2e8899: the Menus:: overrides are not ported, menu_runtime_fx.cpp). The
+    // state stays pushed, owned by the machine and recorded.
     const auto busted = rejection([&] { session.missionFlowStates().pushBustedMenu(); });
-    require(busted.find("MenuManager::hideTexts 0x2e4185 (MenuManager +0xbc)") != std::string::npos &&
-                session.bustedMenuState() && session.bustedMenuState()->entered() && scriptManager.isPaused() &&
-                !session.hud().isVisible(),
-            "OG-266: GSBustedMenu::ctor stops at the rig's MenuManager +0xbc: " + busted);
+    auto *bustedMenu = session.bustedMenuState();
+    require(busted.find("Menus::Confirm::GotFocus 0x2e8899") != std::string::npos && bustedMenu &&
+                bustedMenu->entered() && scriptManager.isPaused() && !session.hud().isVisible() &&
+                !menuHost.textVisible(texts),
+            "OG-266 / OG-385: GSBustedMenu::ctor hides the Texts and stops at CopBribe's GotFocus: " + busted);
     // OG-351: the K38 pushBlockingTutorial row (Script::execute's blocking ShowTutorial) pushes the session
-    // tutorial owner's GSBlockingTutorial on the application StateMachine: TouchScreenBase::clear,
-    // ScriptManager::pause, CHudManager::lock, MenuManager::popAll(false), getDepth, then hideTexts, where the
-    // rig's MenuManager host stops it (no MenuFX). It stays pushed above GSBustedMenu, owned and recorded.
+    // tutorial owner's GSBlockingTutorial on the application StateMachine. GSBlockingTutorial::ctor 0x2e0cf5:
+    // TouchScreenBase::clear, ScriptManager::pause, CHudManager::lock, then MenuManager::popAll(false), which pops the
+    // CopBribe state GSBustedMenu's push left on the MenuFX stack and stops at its vt+0x18 LostFocus
+    // (Menus::Dialog::LostFocus 0x2e92b1, not ported), before getDepth / hideTexts / push("BlockingTutorial"). It
+    // stays pushed above GSBustedMenu, owned and recorded.
     require(!session.blockingTutorialState() && !session.hud().isLocked(), "OG-351: no GSBlockingTutorial yet");
     const auto blocking = rejection([&] { session.scriptHost().pushBlockingTutorial(); });
-    require(blocking.find("MenuManager::hideTexts 0x2e4185 (MenuManager +0xbc)") != std::string::npos &&
+    require(blocking.find("Menus::Dialog::LostFocus 0x2e92b1") != std::string::npos &&
                 session.blockingTutorialState() && session.blockingTutorialState()->entered() &&
-                session.blockingTutorialState()->depth() == 0 && scriptManager.isPaused() && session.hud().isLocked(),
-            "OG-351: GSBlockingTutorial::ctor stops at the rig's MenuManager +0xbc: " + blocking);
-    // Unbound application ScriptManager: GSFailure::ctor's ScriptManager::pause throws, naming the callee.
+                scriptManager.isPaused() && session.hud().isLocked() && !menuHost.textVisible(texts),
+            "OG-351 / OG-385: GSBlockingTutorial::ctor locks the HUD and stops at popAll's CopBribe LostFocus: " +
+                blocking);
+    // Unbound application ScriptManager (a native condition: the original's getInstance never returns NULL):
+    // pushState<GSFailure>'s ctor stops at ScriptManager::pause, naming the callee. The state is pushed, owned by
+    // the machine and recorded (entered()); the binding is restored, as the application owns it.
     session.bindScriptManager(nullptr);
     const auto unbound = rejection([&] { session.missionFlowStates().pushFailure(); });
     require(unbound.find("unbound host: ScriptManager::pause 0x33d105") != std::string::npos && session.failureState(),
             "OG-266: GSFailure without the application ScriptManager: " + unbound);
-    std::cout << "OG-266: the s_failure block reaches K31 (stops at the rig's setText(2, -1)); GSFailure pushed, "
-                 "updated, drawn and popped; GSBustedMenu and GSBlockingTutorial stop at the rig's "
-                 "MenuManager::hideTexts\n";
+    session.bindScriptManager(&rig->instance);
+    std::cout << "OG-266 / OG-385: the s_failure block pushes GSFailure (updated, drawn and popped); on the production "
+                 "MenuFX GSBustedMenu hides the Texts and stops at CopBribe's GotFocus, GSBlockingTutorial at its "
+                 "LostFocus\n";
+    return rig;
+}
+
+// OG-385: Application::Quit 0x2d4cd0 over the retail run's loaded session: GSLoading::isGameLoaded (save),
+// stopSoundThread, UnRegisterForUpdate and AchievementManager::clear are application steps this rig does not compose;
+// then the popState loop (0x2d4d0a..0x2d4d1a) and GS3DStuff::tearDown (0x2d4d1c), which ~RetailWorldSession runs.
+// The loop pops, top first: GSFailure (its dtor: setText(4 / 5 / 6, -1), CHudManager::show, ScriptManager::resume,
+// unlock, Stop), GSBlockingTutorial (dtor 0x2e0cd1: MenuManager::showTexts 0x2e4161, CHudManager::unlock, resume),
+// GSBustedMenu (dtor 0x2e0f91: showTexts, CHudManager::show 0x3235b1, resume) and GS3DStuff, every vt+0xc dtor before
+// its vt+4 D0 (StateMachine::popState 0x2d63f9). showTexts is RenderFX::SetVisible("Texts", true) on the production
+// MenuFX; resume is the strb 0 at ScriptManager +0x4c (RetailScriptManager::isPaused).
+void retailRunTeardown(Application &app, RetailWorldSession *session, std::unique_ptr<FailureScriptManager> rig) {
+    auto &menuHost = app.menuRuntime.menuHost();
+    const RetailFxRef texts = menuHost.findText("Texts");
+    auto &scriptManager = rig->scriptManager;
+    require(session->failureState() && session->blockingTutorialState() && session->bustedMenuState() &&
+                scriptManager.isPaused() && !menuHost.textVisible(texts) && session->hud().isLocked() &&
+                !session->hud().isVisible(),
+            "OG-385: before Quit: GSFailure, GSBlockingTutorial and GSBustedMenu are on the machine, scripts paused, "
+            "the Texts hidden, the HUD locked and hidden");
+    app.menuRuntime.unbindGameLoaded();
+    delete session;
+    app.session = nullptr;
+    require(!scriptManager.isPaused() && menuHost.textVisible(texts) && !app.hud.isLocked() && app.hud.isVisible(),
+            "OG-385: the popped dtors ran: ScriptManager::resume (+0x4c = 0), MenuManager::showTexts, "
+            "CHudManager::unlock and show");
+    rig.reset();
+    std::cout << "OG-385: the retail-run session destroyed: popState loop over GSFailure, GSBlockingTutorial, "
+                 "GSBustedMenu and GS3DStuff (showTexts, show / unlock, resume), then GS3DStuff::tearDown\n";
 }
 
 // OG-254: GS3DStuff::update rows 12 (ScriptManager::update 0x33f511), 14 (WantedLevelManager::update 0x342fc9)
@@ -1893,22 +1955,16 @@ void retail(const std::filesystem::path &directory) {
     log.entries.clear();
     // OG-280: the K08 / K17 teardown host methods (HOST_INVENTORY.md "Minimum world-load set") are the session's
     // own production facades. OG-372: the never-loaded sessions below are destroyed (retailNeverLoadedTeardown) and
-    // a second application destroys a loaded one (retailLoadedTeardown). The loaded session of this application and
-    // the application itself are leaked: retailFailureStates (last) leaves GSBustedMenu and GSBlockingTutorial on
-    // the application StateMachine, stopped at the rig MenuManager's missing +0xbc MenuFX, and its K29 / K31
-    // ScriptManager binding is gone. Their dtors (GSBustedMenu D2 0x2e12a9, GSBlockingTutorial D2 0x2e0f09) reach
-    // MenuManager::showTexts 0x2e4161 and ScriptManager::resume 0x33cffd, so the popState loop of ~RetailWorldSession
-    // would abort (retailTeardownAbort), as that destructor documents. OG-380 (llvm-objdump): those D2s only store
-    // the vtables; StateMachine::popState 0x2d63f9 reaches the two callees through each state's vt+0xc
-    // GameState::dtor before its vt+4 D0: GSBustedMenu::dtor 0x2e0f91 (MenuManager::showTexts 0x2e4161,
-    // CHudManager::show 0x3235b1, ScriptManager::resume 0x33cffd) and GSBlockingTutorial::dtor 0x2e0cd1
-    // (showTexts, CHudManager::unlock 0x3235ed, resume). showTexts is RenderFX::SetVisible("Texts", true) on
-    // MenuManager +0xbc (0x2e4162..0x2e4172), the MyMenuFX MenuManager::setup 0x2e574d builds at Application::Init:
-    // the original never runs it without one. resume is a strb 0 at ScriptManager +0x4c. The rig cannot supply
-    // that state for this session: its owners.menu is the RigMenuHost RetailMenuManager for the whole run, and the
-    // production MenuFX is MenuRuntime's (menu_runtime.cpp, newmenu.swf; tests/world_host_menu.cpp builds one), so
-    // swapping it changes every K42 row of this run and retailFailureStates' hideTexts stops; the K29 / K31
-    // ScriptManager is a local of retailFailureStates, unbound before it returns. WORLD_LOAD.md "OG-380".
+    // a second application destroys a loaded one (retailLoadedTeardown). OG-385: the loaded session of this
+    // application is destroyed too (retailRunTeardown), then the application. retailFailureStates (last) leaves
+    // GSFailure, GSBlockingTutorial and GSBustedMenu on the application StateMachine; StateMachine::popState 0x2d63f9
+    // runs each state's vt+0xc GameState::dtor before its vt+4 D0 (OG-380: the D2s 0x2e12a9 / 0x2e0f09 only store the
+    // vtables): GSBustedMenu::dtor 0x2e0f91 (MenuManager::showTexts 0x2e4161, CHudManager::show 0x3235b1,
+    // ScriptManager::resume 0x33cffd) and GSBlockingTutorial::dtor 0x2e0cd1 (showTexts, CHudManager::unlock 0x3235ed,
+    // resume). showTexts is RenderFX::SetVisible("Texts", true) on MenuManager +0xbc (0x2e4162..0x2e4172), the MyMenuFX
+    // MenuManager::setup 0x2e574d builds at Application::Init, so the application's MenuManager is the production
+    // MenuRuntime's (newmenu.swf); resume is a strb 0 at ScriptManager +0x4c, so the application ScriptManager
+    // (FailureScriptManager) stays bound until the session is gone. WORLD_LOAD.md "OG-385".
     auto *app = new Application(directory);
     // OG-367: os::Timer's virtual timer is the device's, so two sessions of one process see one continuous virtual
     // time. A first session borrows it for a few appRun ticks; the session below continues from it (the original's
@@ -1949,6 +2005,9 @@ void retail(const std::filesystem::path &directory) {
     }
     app->clock.now += 33;
     auto *session = new RetailWorldSession(app->owners());
+    // OG-385: GSLoading::s_bGameLoaded 0x4b6eec for the menu's Options refresh is the session loader's word, bound as
+    // ApplicationWorld binds it (unbound again before the session is destroyed, retailRunTeardown).
+    app->menuRuntime.bindGameLoaded(session->loader().gameLoadedWord());
     require(&session->virtualTimer() == &app->virtualTimer && session->virtualTimer().tickCount() == firstSessionTicks &&
                 session->virtualTimer().getTime() == firstSessionTime,
             "OG-367: a second session continues the device's virtual timer (no restart at 0)");
@@ -2257,10 +2316,12 @@ void retail(const std::filesystem::path &directory) {
     require(app->ai.managerBuilt() && app->ai.manager().npcControllers().empty() &&
                 app->ai.manager().vehicleControllers().empty(),
             "K21: the spawn pool's cleans built the AIManager (getInstance) and found no controller to remove");
-    require(!log.entries.empty() && log.entries.front().method == "RetailMenuHost::string" &&
-                log.entries.front().step == -1,
-            "The first other-cluster method is GSLoading::ctor's MenuManager::setText(7, 0x5000) "
-            "(StringManager::getString, K42)");
+    // OG-385: GSLoading::ctor's MenuManager::setText(7, 0x5000), setLoadingText's setText(8) and Mission::idle's
+    // setText(10 / 9, -1) run on the production MenuRuntime (StringManager::getString, RenderFX::Find over newmenu.swf),
+    // so no K42 rig answer is left: the only other-cluster reach of the load is GS3DStuff::ctor's looping ambient sound.
+    require(log.entries.size() == 1 && log.entries.front().method == "RetailMediaBackend::playBig" &&
+                log.entries.front().step == 16,
+            "OG-385: the load's only other-cluster reach is GS3DStuff::ctor's playBig (no K42 rig answer)");
     require(session->loadingText() == "100%",
             "The last loading text is sprintf(\"%i%%\", 100) (step 13's): '" + session->loadingText() + "'");
     // Step 1.
@@ -2704,47 +2765,26 @@ void retail(const std::filesystem::path &directory) {
     // setAnimation("move_idle"), then LoadAndApply of the fresh save directory (no Gangstar2.sav), so
     // resetGame(false, -1), whose first statement ScriptManager::missionIdle (Mission::idle) runs on the
     // session's production K30 RetailWorldMissionHost (OG-217): MenuManager::setText(10 / 9, -1) on the
-    // application RetailMenuManager (the loading MenuFX finds no text field: K42 rig answers). The
-    // statements after it run on the K28 script game; PlayerTest::switchWeapon(true) runs on the session's
-    // K14 hosts (OG-210, as the direct K28 statements above), so loadScript completes: every other-cluster
-    // reach is a rig answer (no strict refusal).
+    // application MenuManager (OG-385: the production MenuRuntime, whose newmenu.swf Texts fields of
+    // slots 10 / 9 are hidden; before, K42 rig answers). The statements after it run on the K28
+    // script game; PlayerTest::switchWeapon(true) runs on the session's K14 hosts (OG-210, as the direct K28
+    // statements above), so loadScript completes with no other-cluster reach (OG-280: loadGame's
+    // setAnimation("move_idle") guard, ScriptManager::isInCinematic, is the session's K17 RetailWorldNpcHost).
     // Since OG-247 GSLoading runs step 11 itself; its reaches are the log entries of step 11.
     once(11, "loadMissions (step 11)", [&] { session->host().loadMissions("Missions.gmap"); });
     {
-        auto before = log.entries.size();
-        auto end = before;
-        if (lastCompleted >= 11) {
-            before = 0;
-            while (before < log.entries.size() && log.entries[before].step != 11)
-                ++before;
-            end = before;
-            // GSLoading::update's setLoadingText("%i%%") lookup precedes load(11); step 11 ends after loadScript's.
-            if (before < log.entries.size() && log.entries[before].method == "RetailMenuHost::findText")
-                end = ++before;
-            while (end < log.entries.size() && log.entries[end].step == 11)
-                ++end;
-        }
+        const auto reachesAt11 = [&] {
+            return std::count_if(log.entries.begin(), log.entries.end(), [](const auto &e) { return e.step == 11; });
+        };
+        const auto before = log.entries.size();
         require(once(11, "loadScript (step 11)", [&] { session->host().loadScript("allscripts.gmap", false); }) &&
-                    (lastCompleted >= 11 || (end = log.entries.size()) > before) && end > before,
+                    log.entries.size() == before && reachesAt11() == 0,
                 "K02 step 11: loadScript runs the production K28 loadGame, K30 missionIdle and K14 switchWeapon "
-                "to completion");
-        std::size_t menuTexts = 0;
-        for (auto i = before; i < end; ++i) {
-            require(log.entries[i].answered, "K02 step 11: loadScript reaches no strict host (" + log.entries[i].cluster +
-                                                 ' ' + log.entries[i].method + ")");
-            require(log.entries[i].cluster != "K28" && log.entries[i].cluster != "K13" &&
-                        log.entries[i].cluster != "K11" && log.entries[i].cluster != "K30" &&
-                        log.entries[i].cluster != "K14",
-                    "K02 step 11: no K28 / K13 / K11 / K30 / K14 rig host is reached (" + log.entries[i].method + ")");
-            menuTexts += log.entries[i].method == "RetailMenuHost::findText";
-        }
-        require(menuTexts == 2, "K30 Mission::idle: MenuManager::setText(10, -1) and (9, -1) look their fields up");
-        // OG-280: loadGame's setAnimation("move_idle") guard, ScriptManager::isInCinematic, is the session's K17
-        // RetailWorldNpcHost (no rig reach); the two findText are the only other-cluster reaches.
-        require(end - before == 2,
-                "K02 step 11: loadScript's only other-cluster reaches are the two findText (K17 is the session's)");
-        std::cout << "K02 step 11: loadScript completes after " << (end - before)
-                  << " answered other-cluster reaches (" << menuTexts << " RetailMenuHost::findText)\n";
+                "to completion with no other-cluster reach");
+        require(!app->menuRuntime.textVisible(10) && !app->menuRuntime.textVisible(9),
+                "K30 Mission::idle: MenuManager::setText(10, -1) and (9, -1) leave both fields hidden");
+        std::cout << "K02 step 11: loadScript completes with no other-cluster reach (Mission::idle's setText(10 / 9, "
+                     "-1) on the production MenuRuntime)\n";
     }
     // OG-217 (K30): the boundary's mission host is the session's RetailWorldMissionHost; its session rows
     // against the original callee bodies (tests/world_host_mission_original.inc).
@@ -2966,7 +3006,14 @@ void retail(const std::filesystem::path &directory) {
     // application StateMachine, so the direct enterGame refuses.
     require(!direct("enterGame", [&] { session->loadingHost().enterGame(); }) && session->gameState(),
             "GSLoading: enterGame refuses without this session's GSLoading on the application StateMachine");
-    retailFailureStates(*app, *session); // OG-266: last (it leaves GSBustedMenu / GSBlockingTutorial stopped at hideTexts)
+    // OG-266: last (it leaves GSFailure, GSBlockingTutorial and GSBustedMenu on the application StateMachine).
+    auto failureScriptManager = retailFailureStates(*app, *session);
+    retailRunTeardown(*app, session, std::move(failureScriptManager)); // OG-385
+    delete app;
+    std::cout << "OG-385: the retail-run application destroyed after its session" << std::endl;
+    // OG-385 review: the second application (retailLoadedTeardown) builds its MenuRuntime after this one's was
+    // destroyed, so its GameSWF player is the first after the last one died (cmake/GameSWF.cmake: the builtin method
+    // maps and the tag loaders are rebuilt; before, this construction faulted with SIGSEGV).
     retailLoadedTeardown(directory);
 }
 } // namespace

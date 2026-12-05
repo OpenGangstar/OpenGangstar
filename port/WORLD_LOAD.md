@@ -2143,7 +2143,7 @@ call, and where `~RetailWorldSession` runs it:
 | 0x2df432 | GameObjectManager::Clear 0x314fa0 (s_gom) | explicit, the loader manager's `clearLists()` |
 | 0x2df436 / 0x2df43a | SceneNodeManager::getInstance / tearDown 0x3221ad | member destruction: `scenePools` (its destructor 0x322209 runs tearDown) after the loader, the Player and the weapons. Documented gap: each pool Node holds its scene's only construction reference, and native objects destroyed after 0x2df43a reach their pooled scenes from their destructors: the GameObjectManager's owned objects in no list (the original's Clear has emptied every list by then) and the session's WeaponManager weapons (the original's Application +0x50 WeaponManager also outlives tearDown, D2 0x331265 -> clean 0x3311e9, so for the weapons the fault is the native objects' hold on a pooled scene, not the original's order); run explicitly, Debug world_host_npc_assets faults (SIGSEGV) in the member destruction |
 | 0x2df43e / 0x2df442 | ScriptManager::getInstance / tearDown 0x33fda9 (frees only) | member destruction: the K29 host's skip button, AnimObjects, ASprites; the session host's raceObject / missionObject / scriptExecution |
-| 0x2df446 / 0x2df44a | MenuManager::getInstance / tearDown 0x2e6149 | not a session step: the application MenuManager (RetailWorldSessionOwners::menu) outlives the session |
+| 0x2df446 / 0x2df44a | MenuManager::getInstance / tearDown 0x2e6149 | not a session step: the application MenuManager (RetailWorldSessionOwners::menu) outlives the session; OG-385: vulkan.cpp's quit sequence releases the MenuRuntime after the session ("Application::Quit owner") |
 | 0x2df44e..0x2df484 | lightsNodes: each `remove()` (vt+0x78), free the array | member destruction: `visibility` (light ids, no scene nodes) |
 | 0x2df486..0x2df49a | freeGameData(root) 0x2dbfe5 (CollisionBodyDef game data) | member destruction: `collisionBodiesPart` |
 | 0x2df49e..0x2df4b4 | sunNode->drop() | member destruction: the step-4 sun CityNode (cityScenePart / cityAssets) |
@@ -2157,7 +2157,7 @@ call, and where `~RetailWorldSession` runs it:
 | 0x2df4ea | PhysicAttributes::CleanWorld 0x319e51 | member destruction: listener, filter, physicsWorld (after every body owner) |
 | 0x2df4ee..0x2df508 | s_TrailMgr->CleanUp 0x349149, delete, = NULL | explicit, `RetailSessionHost::deleteTrailManager()` (OG-380) |
 | 0x2df50a | LevelObject::freeHighlights 0x316909 | member destruction: the session host's highlight tables |
-| 0x2df50e..0x2df522 | Map::clean 0x328b11, CarSounds::Clean 0x35020d, SoundManager::clear 0x352751 | not session steps: application owners |
+| 0x2df50e..0x2df522 | Map::clean 0x328b11, CarSounds::Clean 0x35020d, SoundManager::clear 0x352751 | not session steps: application owners; OG-385: the ApplicationWorld's RetailHud (Map) and RetailAudio (CarSounds, SoundManager), released by the quit sequence after the MenuRuntime ("Application::Quit owner") |
 | 0x2df526..0x2df590 | the five visibility arrays | member destruction: `pass` |
 
 The test `retailNeverLoadedTeardown` (tests/world_session.cpp) pins the unconditional CameraManager::clean: the
@@ -2165,7 +2165,7 @@ application CameraManager is back in its ctor state after a never-loaded session
 
 OG-380: tests/world_host_npc.cpp, world_host_player.cpp, world_host_side_mission_session.cpp and
 retail_script_manager_draw.cpp destroy their sessions and applications. The main retail-run session of
-tests/world_session.cpp stays leaked: popState reaches GSBustedMenu::dtor 0x2e0f91 and GSBlockingTutorial::dtor
+tests/world_session.cpp stayed leaked (OG-385 destroys it, below): popState reaches GSBustedMenu::dtor 0x2e0f91 and GSBlockingTutorial::dtor
 0x2e0cd1 (vt+0xc, before the vt+4 D0s 0x2e127d / 0x2e0edd, whose D2s 0x2e12a9 / 0x2e0f09 only store vtables), which
 call MenuManager::showTexts 0x2e4161 (RenderFX::SetVisible("Texts", true) on MenuManager +0xbc, 0x2e4162..0x2e4172)
 and ScriptManager::resume 0x33cffd (strb 0 at +0x4c). The original's +0xbc is the MyMenuFX MenuManager::setup
@@ -2174,6 +2174,49 @@ and ScriptManager::resume 0x33cffd (strb 0 at +0x4c). The original's +0xbc is th
 RigMenuHost RetailMenuManager as owners.menu from construction, and its K29 / K31 ScriptManager is a local of
 retailFailureStates, unbound before it returns. Binding the MenuRuntime MenuManager changes every K42 row of the
 run and the hideTexts stops retailFailureStates pins; that is a rig change of its own (follow-up).
+
+#### The retail-run session destroyed; Application::Quit owner (OG-385)
+
+tests/world_session.cpp's application MenuManager is the production one: `MenuRuntime` over newmenu.swf (the
+Application rig builds it from the retail data, binds its TouchScreenBase / StateMachine and the application
+SoundManager, `enterGame()`, and the main session's GSLoading::s_bGameLoaded word, as vulkan.cpp's ApplicationWorld
+does). The K42 `RigMenuHost` rig answers are gone, and the expectations follow what the original does with a MenuFX:
+
+| Check | Before (rig MenuFX) | OG-385 (production MenuFX) |
+| --- | --- | --- |
+| first other-cluster reach of the load | GSLoading::ctor's setText(7, 0x5000) StringManager::getString (K42 rig) | none before GS3DStuff::ctor's playBig (step 16), the only reach of the load |
+| step 11 loadScript | 2 K42 findText (Mission::idle's setText(10 / 9, -1)) | no other-cluster reach; slots 10 / 9 hidden |
+| s_failure block (K31 enterFailure) | stops at setText(2, -1) (no txtCutsceneDialog); the test pushes GSFailure | runs to its last statement, pushState<GSFailure>; hideDialogArrow on the MenuRuntime |
+| GSBustedMenu::ctor | stops at hideTexts 0x2e4185 | hideTexts ("Texts" hidden), the CopBribe dialog, then push("CopBribe") stops at Menus::Confirm::GotFocus 0x2e8899 (Menus:: overrides not ported) |
+| GSBlockingTutorial::ctor | stops at hideTexts | clear, pause, CHudManager::lock, then popAll(false) pops CopBribe and stops at Menus::Dialog::LostFocus 0x2e92b1 |
+
+The K29 / K31 ScriptManager binding (`FailureScriptManager`) is the application's singleton: retailFailureStates
+returns it and it stays bound (also after the unbound-ScriptManager check, which restores it) until the session is
+gone. `retailRunTeardown` then deletes the session: Application::Quit's popState loop pops GSFailure,
+GSBlockingTutorial (dtor 0x2e0cd1), GSBustedMenu (dtor 0x2e0f91) and GS3DStuff; afterwards ScriptManager +0x4c is 0
+(resume), "Texts" is visible (showTexts), the HUD is shown and unlocked. The application is deleted next, before the
+second application of retailLoadedTeardown builds its MenuRuntime. That construction is the first GameSWF player after
+the last one died, which faulted (SIGSEGV / heap corruption 0xc0000374, Release and Debug) in the fetched GameSWF:
+`~player` at `s_player_count == 0` deletes the builtin method maps without clearing their pointers (the next
+`standard_method_map_init` added into a freed map) and empties the tag loader table while
+`ensure_loaders_registered`'s `s_registered` stays set. cmake/GameSWF.cmake patches both (OG-385 review); the test
+order pins it.
+
+Application::Quit 0x2d4cd0 owner (vulkan.cpp `quitApplication`, after the Win32 message loop; the retail-session
+opening smoke also runs it after its recorded frames, "Retail session quit: ..."), in Quit's order:
+
+| Original | Native |
+| --- | --- |
+| 0x2d4cda isGameLoaded, SaveGame::SampleAndSave unless Mission state 4 (0x2d4dfc..0x2d4e26) | documented gap: no native quit save |
+| 0x2d4ce6 stopSoundThread 0x2d4440, 0x2d4cf4 UnRegisterForUpdate(SoundManager) | documented gap: startSoundThread is not composed (OG-290) |
+| 0x2d4cfe AchievementManager::clear 0x345e54 | documented gap: RetailAchievementState is the session's, released with it |
+| 0x2d4d0a..0x2d4d1c popState loop, GS3DStuff::tearDown | `ApplicationWorld::quit()` (~RetailWorldSession); the legacy CityRender is released here |
+| tearDown 0x2df44a MenuManager::tearDown 0x2e6148 | `RetailApplication::bindMenu(nullptr)`, then the MenuRuntime's destructor (after the session's remaining steps, which natively run with the MenuRuntime alive) |
+| tearDown 0x2df514 Map::clean, 0x2df518 CarSounds::Clean, 0x2df522 SoundManager::clear | `applicationWorld.reset()`: RetailHud (its RetailMapState; Map::setMap's texture load is not composed, so there is no driver texture to remove), then RetailAudio (its RetailCarSounds / CarSounds callbacks and its media output, freed in RetailAudio's member order rather than as two separate calls) |
+| 0x2d4d20.. the Application owners, Vehicle::UnRegisterCarSoundsCallbacks, the device, FileManager::Destroy | presentImages' remaining locals as it returns |
+
+The MenuRuntime is now declared before the ApplicationWorld that borrows it, so an exception out of presentImages
+also destroys the world first (before, ~ApplicationWorld reached a destroyed MenuRuntime).
 
 `RetailWorldSession::update()` became `update(double ms)`: callers call `enterLoading()` once first.
 GSLoading's +4 / +8 words stay in the session's `RetailLoadingState` (documented deviation, they outlive

@@ -9928,7 +9928,7 @@
         "OG-377"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
+      "status": "REVIEWED",
       "notes": "From OG-377 worker. Retail sets orientation 0."
     },
     {
@@ -9962,7 +9962,7 @@
         "OG-380"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
+      "status": "REVIEWED",
       "notes": "From OG-380. OG-380 review: the original's WeaponManager (Application +0x50) is deleted after tearDown with the application owners (D0 0x33123c, clean 0x3311e8); the weapon crash comes from native pooled-scene ownership. Also: tests do not observe camera-clean-before-Player, lockInstance->clean, or deleteTrailManager order (mutations M1/M2/M6 survive); deleteTrailManager before member destruction could make freeTireTrails throw from a destructor for an owned-but-unlisted Vehicle with a live trail."
     },
     {
@@ -9978,8 +9978,8 @@
         "OG-380"
       ],
       "blockers": [],
-      "status": "REVIEWED",
-      "notes": "From OG-380."
+      "status": "DONE",
+      "notes": "From OG-380. Landed BATCH71: production MenuFX in the retail run; Application::Quit sequence (quitApplication) in presentImages; GameSWF standard-method map / loader re-registration fixed for a second player; OG-383 billboard pin hunks restored at integration."
     },
     {
       "id": "OG-386",
@@ -10031,6 +10031,12 @@
       "blockers": [],
       "status": "AVAILABLE",
       "notes": "From OG-385 worker."
+    },
+    {
+      "id": "OG-389",
+      "status": "IN_PROGRESS",
+      "description": "Decode the global actor animation library (anim_ingame.bdae) once per session and share it: today city_assets.cpp (~1981, ~3081, ~5818), RetailActorAnimationGlobals and retail_collada_animator.cpp (~308) each decode it (~1.5 MB each). Also readClip(const CityScene&) (city_assets.cpp ~1624) decodes the whole scene library per call. One immutable owner, original load order preserved (OG-386 review open items).",
+      "notes": ""
     }
   ],
   "orchestrator_resources": [

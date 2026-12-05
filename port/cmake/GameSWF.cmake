@@ -115,6 +115,18 @@ patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_movie_def.cpp"
 
 	movie_def_impl::~movie_def_impl()]=])
 
+# OG-385: a player built after the last one was destroyed. ~player (s_player_count 0) runs
+# clear_standard_method_map, which deletes the builtin method maps without clearing the pointers, so the next
+# player's standard_method_map_init (new_standard_method_map) adds into a freed map (SIGSEGV in a second
+# MenuRuntime construction); and clears_tag_loaders empties the tag loader table while
+# ensure_loaders_registered's s_registered stays true, so the next load would find no tag loader.
+patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_player.cpp"
+    [=[				delete s_standard_method_map[i];]=]
+    [=[				delete s_standard_method_map[i];
+				s_standard_method_map[i] = NULL;]=])
+patch_gameswf("${gameswf_SOURCE_DIR}/gameswf/gameswf_impl.cpp"
+    [=[if (s_registered == false)]=]
+    [=[if (s_registered == false || get_tag_loader(0, NULL) == false)]=])
 # Gameloft GameSWF extensions missing from the fork (OG-131, GAMESWF.md).
 include("${CMAKE_CURRENT_LIST_DIR}/gameswf/gameloft_extensions.cmake")
 file(WRITE "${gameswf_patch_stamp}" "${gameswf_patch_hash}")

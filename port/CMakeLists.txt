@@ -1579,8 +1579,12 @@ if(MSVC)
 endif()
 if(BUILD_TESTING)
     # OG-286: city_view.cpp for the session-fed CityStaticBatches (the renderer's static city) comparison.
-    add_executable(retail_world_session_test tests/world_session.cpp city_view.cpp)
-    target_link_libraries(retail_world_session_test PRIVATE opengangstar_session)
+    # OG-385: the application MenuManager is the production MenuRuntime over newmenu.swf (as world_host_menu_test).
+    add_executable(retail_world_session_test tests/world_session.cpp city_view.cpp menu_runtime.cpp menu_font.cpp
+        menu_raster.cpp menu_swf.cpp menu_runtime_renderfx.cpp)
+    target_include_directories(retail_world_session_test PRIVATE "${WIN32_GAME_SOURCE}/ai")
+    target_link_libraries(retail_world_session_test PRIVATE gdi32 ole32 user32 winmm ZLIB::ZLIBSTATIC gameswf_core
+        opengangstar_session opengangstar_assets opengangstar_physics)
     if(MSVC)
         target_compile_options(retail_world_session_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
