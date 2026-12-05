@@ -31,21 +31,29 @@
 //   * attack: PlayerTest::acquireTarget 0x3035d1 (and its getAttackableTarget 0x303315),
 //     PlayerTest::snipe 0x30577d and PlayerTest::photo 0x303079 are unported; attack runs its original
 //     statements up to the first of them.
-//   * exitVehicleToSidewalk: PhysicAttributes::Init 0x3200f9 is unported and PhysicAttributes::
-//     GetRandomDestination 0x31aa5d has no public native owner (RetailRandomPosition's private leaf);
-//     the sequence throws before its first statement (stopDriving), so no partial exit is left behind.
+//
+// OG-253: exitVehicleToSidewalk (the no-door exit) runs its original statements over the native owners:
+// PhysicAttributes::GetRandomDestination 0x31aa5d is RetailRandomPosition::randomDestination, and
+// PhysicAttributes::Init 0x3200f9 / GetHeight 0x31ff49 of the Player's +0x1c are the K09
+// RetailSpawnPhysicCallees (RetailWorldVehiclePhysics::init / height).
 
 #include "retail_controls.h"
 
+#include "retail_physic_material_types.h"
+
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
+class RetailCharacterVehicle;
 class RetailPlayerCombatSource;
 class RetailPlayerObject;
 class RetailPlayerTargetHost;
 class RetailPlayerWeaponHost;
+class RetailRandomPosition;
+class RetailSpawnPhysicCallees;
 class RetailWeaponManager;
 
 // ------------------------------------------------------------------ other-cluster parts
@@ -111,6 +119,16 @@ struct RetailWorldControlsFootOwners {
                                                            // Character::goToCombatIdle on the Player)
     std::function<RetailPlayerWeaponHost &()> playerWeapons; // K14 RetailWorldPlayerWeaponHost (switchWeapon)
     RetailPlayerCombatSource &playerCombat;                // K05: the Player's combat view (Character::ready)
+    // OG-253, the no-door exit (CDrivingControlHandler::onEvent 0x32e20c..0x32e2ee):
+    // the CDrivingControlHandler +8 Vehicle of a vehicle name (K04 RetailPlayerObjectHost::vehicleObject);
+    // NULL throws (the original dereferences it for vt+0x30 GetPosition).
+    std::function<std::shared_ptr<RetailCharacterVehicle>(const std::string &)> vehicleObject;
+    // PhysicAttributes' static navigation tables and the shared lrand48 (GetRandomDestination 0x31aa5d).
+    std::function<RetailRandomPosition &()> randomDestinations;
+    RetailSpawnPhysicCallees &physics; // K09: PhysicAttributes::Init 0x3200f9 / GetHeight 0x31ff49 of +0x1c
+    // PhysicAttributes::MATERIAL_TYPE_SIDEWALK (GOT 0x970), read at each call: the world session's
+    // runtime table (LoadArrays); unbound, the .data image.
+    const RetailPhysicMaterialTypes *materialTypes = &retailPhysicMaterialTypeDefaults();
 };
 
 class RetailWorldControlsFoot {

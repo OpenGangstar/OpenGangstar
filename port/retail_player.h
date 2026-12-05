@@ -93,7 +93,11 @@ public:
     virtual void exitCar(bool restoreCamera) = 0;              // CControlManager::exitCar
     virtual void switchHudWeapon() = 0;                        // CHudManager::switchWeapon() 0x3238ad
     virtual void cameraFollowPlayer() = 0;                     // CameraManager::enterMode(0, player, 0, 1)
-    virtual void cameraGoBehind(const std::string& vehicle) = 0; // CameraManager::goBehind
+    // CameraManager::goBehind 0x332201 of +368. PlayerTest::initDriving 0x301911 passes +368 = +312
+    // unchecked, so nullopt is the original NULL: FollowCamera::goBehind 0x3339bd returns on it and
+    // CameraManager::goBehind still starts its 0.3 s transitions (RetailCameraManager::goBehind of
+    // retailCameraNull).
+    virtual void cameraGoBehind(const std::optional<std::string>& vehicle) = 0;
     virtual void cameraGoToSide(bool left) = 0;                // CameraManager::goToSide
     virtual void setTouchScreenInputs(bool enabled) = 0;       // CameraManager::setTouchScreenInputs
     virtual void raisePlayerEvent(int32_t id) = 0;             // EventManager::raise(EvPlayer(id)) 0x35494d

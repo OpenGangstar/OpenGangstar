@@ -207,6 +207,11 @@ class RetailPlayerObject : public RetailCharacter {
     // PlayerTest::initDriving 0x301911 (OG-140 RetailPlayer::initDriving over this Player): what
     // COnFootControlHandler::handleEnterCarPressed calls (OG-213 K25 RetailWorldControlsFoot).
     void initDriving(bool value);
+    // q = quaternion(0, 0, 0, 1).rotationFromTo((0, 0, 1), scene node vt+0x38 absolute words
+    // +0x20..+0x28) 0x2f03a1; SetRotation(q * GetRotation()) (operator* 0x24eb35). The shared body of
+    // PlayerTest::switchAnim cases 7/8/13..16 (RetailPlayerHost::alignRotationToSceneUp) and
+    // CDrivingControlHandler::onEvent's no-door exit 0x32e258..0x32e2aa (K25). A NULL scene node throws.
+    void alignRotationToSceneUp();
     // PlayerTest::finishedStopDriving 0x301df9 (OG-140 RetailPlayer::finishedStopDriving over this
     // Player): what the Script VM's playerFinishedStopDriving calls (OG-223 K36 RetailWorldScriptPlayer).
     void finishedStopDriving();

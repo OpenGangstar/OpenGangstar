@@ -22,6 +22,14 @@ class RetailRandomPosition {
     // tests. Production height controllers use the overload above, preserving
     // one actual PhysicInfo-equivalent state per slot.
     RetailHeightPoint next(RetailHeightState&, int mode, RetailHeightPoint position);
+    // PhysicAttributes::GetRandomDestination(material, triangle&, position, minimum, maximum)
+    // 0x31aa5d (static): one shared lrand48 roll, then the scan of `material`'s navigation buffer
+    // for a triangle centre between minimum and maximum of `position` (else the nearest to their
+    // mean). `offset` is output only (the index offset of the chosen triangle); the original never
+    // reads its input value. Callers: GetNextRandomPos 0x31cf75 (next() above), the no-door exit of
+    // CDrivingControlHandler::onEvent 0x32e248 (K25) and the side missions' addCheckpoint.
+    RetailHeightPoint randomDestination(std::uint16_t material, std::uint16_t& offset,
+                                        const RetailHeightPoint& position, float minimum, float maximum);
 
   private:
     const RetailHeightTerrain& terrain;
@@ -32,6 +40,4 @@ class RetailRandomPosition {
     std::uint8_t wrongWay(CityNavigation::TriangleRef) const;
     RetailHeightPoint vertex(CityNavigation::TriangleRef, std::size_t corner) const;
     RetailHeightPoint center(CityNavigation::TriangleRef) const;
-    RetailHeightPoint randomDestination(std::uint16_t buffer, std::uint16_t& offset,
-                                        const RetailHeightPoint&, float minimum, float maximum);
 };

@@ -3876,15 +3876,21 @@ public:
     {
         cityCameraEnterMode(city.camera, cityCameraScene(city), 0, CityCameraWorld::player, 0.0f, 1);
     }
-    void cameraGoBehind(const std::string& object) override
+    void cameraGoBehind(const std::optional<std::string>& object) override
     {
         // OG-174: goBehind(+368). initDriving 0x301911 stores +312 (the car in proximity) into
         // +368 just before this call, so the object is the car the player is entering. The one
         // production car with a camera identity is the player car (CityCameraWorld::vehicle);
-        // any other name has no camera object and stays unbound.
+        // any other name has no camera object and stays unbound. OG-253: a NULL +312 passes NULL,
+        // which CameraManager::goBehind 0x332201 takes (FollowCamera::goBehind 0x3339bd returns on
+        // it; the 0.3 s transitions still start): retailCameraNull.
+        if (!object) {
+            cityCameraGoBehind(city.camera, cityCameraScene(city), retailCameraNull);
+            return;
+        }
         const auto& car = city.playback.vehicle;
-        if (!car || !city.opening.vehicleActor || city.opening.actors.at(*city.opening.vehicleActor).name != object)
-            throw RetailScriptError("unbound host: CameraManager::goBehind (" + object + ", no camera object)");
+        if (!car || !city.opening.vehicleActor || city.opening.actors.at(*city.opening.vehicleActor).name != *object)
+            throw RetailScriptError("unbound host: CameraManager::goBehind (" + *object + ", no camera object)");
         cityCameraGoBehind(city.camera, cityCameraScene(city), CityCameraWorld::vehicle);
     }
     void cameraGoToSide(bool left) override { cityCameraGoToSide(city.camera, cityCameraScene(city), left); }

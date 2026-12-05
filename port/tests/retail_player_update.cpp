@@ -427,7 +427,7 @@ struct PlayerHost final : RetailPlayerObjectHost {
     void exitCar(bool camera) override { log("CControlManager::exitCar(" + std::to_string(camera) + ")"); }
     void switchHudWeapon() override { log("CHudManager::switchWeapon()"); }
     void cameraFollowPlayer() override { notReached("camera"); }
-    void cameraGoBehind(const std::string &) override { notReached("camera"); }
+    void cameraGoBehind(const std::optional<std::string> &) override { notReached("camera"); }
     void cameraGoToSide(bool) override { notReached("camera"); }
     void setTouchScreenInputs(bool on) override { log("CameraManager::setTouchScreenInputs(" + std::to_string(on) + ")"); }
     void raisePlayerEvent(std::int32_t id) override { log("EventManager::raise(type=22,id=" + std::to_string(id) + ")"); }

@@ -406,7 +406,7 @@ void blockers()
         void exitCar(bool) override { throw std::logic_error("unused"); }
         void switchHudWeapon() override { throw std::logic_error("unused"); }
         void cameraFollowPlayer() override { throw std::logic_error("unused"); }
-        void cameraGoBehind(const std::string&) override { throw std::logic_error("unused"); }
+        void cameraGoBehind(const std::optional<std::string>&) override { throw std::logic_error("unused"); }
         void cameraGoToSide(bool) override { throw std::logic_error("unused"); }
         void setTouchScreenInputs(bool) override { throw std::logic_error("unused"); }
         void raisePlayerEvent(int32_t) override { throw std::logic_error("unused"); }

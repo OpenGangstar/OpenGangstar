@@ -346,7 +346,7 @@ void RetailPlayer::initDriving(RetailPlayerHost& host, bool value)
     if (!moveToTarget()) {
         moveToTarget() = nearVehicle();
         if (host.isInCinematic()) return;
-        host.cameraGoBehind(require(moveToTarget(), "CameraManager::goBehind (+368)"));
+        host.cameraGoBehind(moveToTarget()); // +368 unchecked: NULL when +312 is NULL (0x3019aa)
         host.setTouchScreenInputs(false);
         return;
     }

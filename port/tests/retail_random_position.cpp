@@ -395,12 +395,39 @@ void retail(const std::filesystem::path &path, bool dump) {
               << ".\n";
     require(checked > 1000, "Actual supplied pedestrian/vehicle navigation enumeration");
 }
+// OG-253: PhysicAttributes::GetRandomDestination 0x31aa5d, public for the no-door exit of
+// CDrivingControlHandler::onEvent 0x32e248 (K25). One shared roll, the start triangle (roll % count) / 3, the
+// output-only triangle offset, the first centre inside [minimum, maximum], else the nearest to their mean.
+void publicDestination() {
+    Fixture f;
+    RetailHeightTerrain terrain(f.mesh, f.nav);
+    Random random;
+    random.values = {0, 6};
+    RetailRandomPosition query(terrain, random);
+    const auto centre = [&](std::uint16_t a, std::uint16_t b, std::uint16_t c) {
+        const auto &p = f.mesh.positions;
+        Point result;
+        for (std::size_t k = 0; k < 3; ++k)
+            result[k] = (p[c][k] + (p[a][k] + p[b][k])) * (1.f / 3.f);
+        return result;
+    };
+    // The no-door exit's call (minimum = maximum = 0): the centre nearest the position, whatever the input.
+    std::uint16_t offset = 1234;
+    auto point = query.randomDestination(3, offset, {370, 70, 0}, 0.f, 0.f);
+    require(offset == 9 && point == centre(5, 7, 6) && random.consumed == 1,
+            "GetRandomDestination(0, 0) answers the nearest centre and overwrites the triangle");
+    // Roll 6: start triangle 2, whose centre lies inside [0, 1000] of the origin: returned at once.
+    point = query.randomDestination(3, offset, {0, 0, 0}, 0.f, 1000.f);
+    require(offset == 6 && point == centre(4, 5, 6) && random.consumed == 2,
+            "GetRandomDestination answers the first centre inside its range");
+}
 } // namespace
 int wmain(int argc, wchar_t **argv) {
     try {
         const bool dump = argc >= 2 && std::wstring(argv[argc - 1]) == L"--oracle-dump";
         synthetic(dump);
         ownershipAndErrors();
+        publicDestination();
         if (argc >= 2 && std::wstring(argv[1]) != L"--oracle-dump")
             retail(argv[1], dump);
         std::cout << "Original random-position cursor/candidate/fallback fixtures passed.\n";

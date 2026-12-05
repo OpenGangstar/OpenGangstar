@@ -295,7 +295,7 @@ struct StrictPlayerObjectHost : RetailPlayerObjectHost {
     void exitCar(bool restoreCamera) override { retailWorldSessionReach("K07", "RetailPlayerHost::exitCar"); }
     void switchHudWeapon() override { retailWorldSessionReach("K11", "RetailPlayerHost::switchHudWeapon"); }
     void cameraFollowPlayer() override { retailWorldSessionReach("K07", "RetailPlayerHost::cameraFollowPlayer"); }
-    void cameraGoBehind(const std::string& vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::cameraGoBehind"); }
+    void cameraGoBehind(const std::optional<std::string>& vehicle) override { retailWorldSessionReach("K07", "RetailPlayerHost::cameraGoBehind"); }
     void cameraGoToSide(bool left) override { retailWorldSessionReach("K07", "RetailPlayerHost::cameraGoToSide"); }
     void setTouchScreenInputs(bool enabled) override { retailWorldSessionReach("K07", "RetailPlayerHost::setTouchScreenInputs"); }
     void raisePlayerEvent(int32_t id) override { retailWorldSessionReach("K07", "RetailPlayerHost::raisePlayerEvent"); }

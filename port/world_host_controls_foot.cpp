@@ -3,7 +3,9 @@
 #include "retail_character.h"
 #include "retail_character_target.h"
 #include "retail_player_object.h"
+#include "retail_random_position.h"
 #include "retail_weapon_manager.h"
+#include "world_host_spawn.h"
 #include "world_host_camera.h"
 #include "world_host_targets.h"
 #include "world_host_weapon.h"
@@ -215,17 +217,39 @@ void RetailWorldControlsFoot::stopDriving(std::int32_t state, bool left) {
     player("PlayerTest::stopDriving 0x304701").stopDriving(state, left);
 }
 
-// CDrivingControlHandler::onEvent's no-door exit 0x32e20c..0x32e2ee: stopDriving(MovingOut, true)
-// 0x32e216, PhysicAttributes::GetRandomDestination 0x32e248, SetPosition, the rotation, PhysicAttributes::
-// Init 0x32e2c6, GetHeight 0x32e2d2, SetPosition, _SetTarget(0, true), goToIdle. PhysicAttributes::Init
-// is unported and GetRandomDestination has no public native owner (only RetailRandomPosition's private
-// leaf), so it throws before its first statement.
+// CDrivingControlHandler::onEvent's no-door exit 0x32e20c..0x32e2ee (OG-253), in order:
+//   p = GetPlayer(); p->stopDriving(MovingOut (7), true)                         0x32e216
+//   material = MATERIAL_TYPE_SIDEWALK (GOT 0x970); (handler +8) vt+0x30 GetPosition
+//   dest = PhysicAttributes::GetRandomDestination(material, triangle, vehiclePosition, 0, 0) 0x32e248
+//   (p +4) vt+0x40 SetPosition(dest)
+//   q = quaternion(0, 0, 0, 1).rotationFromTo((0, 0, 1), (p +0x14) vt+0x38 getAbsoluteTransformation
+//       words +0x20..+0x28, its Z axis) 0x2f03a1; (p +4) vt+0x48 SetRotation(q * vt+0x34 GetRotation())
+//       (quaternion::operator* 0x24eb35)
+//   (p +0x1c)->Init(material, triangle, (p +4) vt+0x30 GetPosition())         0x32e2c6
+//   dest.Z = (p +0x1c)->GetHeight(dest, 0, false)                             0x32e2d2
+//   (p +4) vt+0x40 SetPosition(dest); p->_SetTarget(0, true); (p +4)->goToIdle()
+// The handler's +8 is the Vehicle `vehicle` names; GetPosition reads it after stopDriving, which leaves
+// the Character vehicle (+188) in place.
 void RetailWorldControlsFoot::exitVehicleToSidewalk(RetailControlObject vehicle) {
-    player("CDrivingControlHandler::onEvent 0x32e20c");
-    vehicleName(vehicle);
-    unported("CDrivingControlHandler::onEvent 0x32e20c (the no-door exit): PhysicAttributes::Init 0x3200f9 is "
-             "unported and PhysicAttributes::GetRandomDestination 0x31aa5d has no public native owner "
-             "(RetailRandomPosition::randomDestination is private).");
+    auto &p = player("CDrivingControlHandler::onEvent 0x32e20c");
+    const auto car = o.vehicleObject(vehicleName(vehicle));
+    if (!car)
+        throw std::logic_error("CDrivingControlHandler +8 Vehicle '" + vehicleName(vehicle) +
+                               "' has no Vehicle object (original NULL dereference of vt+0x30 GetPosition).");
+    p.stopDriving(RetailPlayerCarState::movingOut, true);
+    const auto material = static_cast<std::uint16_t>(o.materialTypes->sidewalk());
+    std::uint16_t triangle = 0; // output only (GetRandomDestination never reads it)
+    auto destination = o.randomDestinations().randomDestination(material, triangle, car->getPosition(), 0.f, 0.f);
+    p.setPosition(destination);
+    if (!p.sceneNode())
+        throw std::logic_error("CDrivingControlHandler::onEvent 0x32e270: getAbsoluteTransformation of a NULL "
+                               "Player scene node (original NULL dereference).");
+    p.alignRotationToSceneUp();
+    o.physics.init(p, material, triangle, p.getPosition());
+    destination[2] = o.physics.height(p, destination);
+    p.setPosition(destination);
+    p.setPlayerTarget(nullptr, true);
+    p.goToIdle();
 }
 
 // SniperControlHandler::onKeyboardEvent 0x32f2f4..0x32f328 ('A' / 'D'): (GetPlayer() +4) vt+0x48

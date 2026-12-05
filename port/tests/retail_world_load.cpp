@@ -1073,7 +1073,7 @@ struct StepNineHost final : RetailPlayerObjectHost {
     OG158_UNREACHED(void exitCar(bool))
     OG158_UNREACHED(void switchHudWeapon())
     OG158_UNREACHED(void cameraFollowPlayer())
-    OG158_UNREACHED(void cameraGoBehind(const std::string &))
+    OG158_UNREACHED(void cameraGoBehind(const std::optional<std::string> &))
     OG158_UNREACHED(void cameraGoToSide(bool))
     OG158_UNREACHED(void setTouchScreenInputs(bool))
     OG158_UNREACHED(void raisePlayerEvent(std::int32_t))

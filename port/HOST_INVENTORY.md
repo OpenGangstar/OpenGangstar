@@ -1712,12 +1712,12 @@ Files: `port/world_host_controls.h`, `port/world_host_controls_foot.cpp`. Depend
 OG-213 status: all 25 K25 rows have a production body in `RetailWorldControlsFoot` (world_host_controls.h /
 world_host_controls_foot.cpp) over the native Player (`RetailPlayerObject`, GS3DStuff::playerTest), the
 WeaponManager, the K03 targets (Character::goToCombatIdle, CameraManager +0x10) and the K14 PlayerTest::switchWeapon
-part; 23 are real (initDriving through `RetailPlayerObject::initDriving`, the OG-140 RetailPlayer::initDriving
+part; 24 are real (initDriving through `RetailPlayerObject::initDriving`, the OG-140 RetailPlayer::initDriving
 0x301911; goFromCombatToIdle over the K14 `RetailPlayerWeaponSwitch` view; rotatePlayer through
-`retailWorldRotatePlayer`, shared with RetailWorldCamera) and 2 throw naming unported callees: attack
-(PlayerTest::acquireTarget 0x3035d1 / snipe 0x30577d / photo 0x303079; the statements before them run) and
-exitVehicleToSidewalk (PhysicAttributes::Init 0x3200f9 unported, GetRandomDestination 0x31aa5d only
-RetailRandomPosition's private leaf; it throws before its first statement). The facade `RetailWorldControlHost final : RetailControlHost`
+`retailWorldRotatePlayer`, shared with RetailWorldCamera; OG-253: exitVehicleToSidewalk over
+`RetailRandomPosition::randomDestination` (GetRandomDestination 0x31aa5d) and the K09 `RetailSpawnPhysicCallees`
+(PhysicAttributes::Init 0x3200f9 / GetHeight 0x31ff49)) and 1 throws naming unported callees: attack
+(PlayerTest::acquireTarget 0x3035d1 / snipe 0x30577d / photo 0x303079; the statements before them run). The facade `RetailWorldControlHost final : RetailControlHost`
 forwards the K26 rows to `RetailControlDrivePart` and the K44 rows to `RetailControlUiPart` (interfaces K26 / K44
 implement in their own files). A RetailControlObject is a K25 identity of the Player's vehicle name
 (`RetailWorldControlsFoot::vehicleName`). Oracle: tests/world_host_controls_foot_original.inc
@@ -1748,7 +1748,7 @@ implement in their own files). A RetailControlObject is a K25 identity of the Pl
 | `RetailControlHost::hasClosestShop` (retail_controls.h:234) | frame | PlayerTest closestShop != NULL | PlayerTest | no callee named (class port: retail_player_object.h RetailPlayerObject (+ retail_player.h RetailPlayer)) | RetailWorldControlsFoot:real (RetailPlayerObject::closestShop) | notReached 1; real 2 |
 | `RetailControlHost::triggerClosestShop` (retail_controls.h:235) | frame | closestShop->trigger(true) | ? | no callee named | RetailWorldControlsFoot:real (RetailPlayerShop::trigger(true)) | empty 1; notReached 1; real 1 |
 | `RetailControlHost::stopDriving` (retail_controls.h:236) | frame | `PlayerTest::stopDriving` 0x304701 | PlayerTest | cited: retail_player.cpp:299 playSound; retail_player.h:201 Owned::stopDriving | RetailWorldControlsFoot:real (RetailPlayerObject::stopDriving) | empty 1; notReached 1; real 1 |
-| `RetailControlHost::exitVehicleToSidewalk` (retail_controls.h:240) | frame | The no-door exit, in order: stopDriving(MovingOut, true), Ge | ? | no callee named | RetailWorldControlsFoot:throw (GetRandomDestination 0x31aa5d / PhysicAttributes::Init 0x3200f9 unported) | empty 1; notReached 1; real 1 |
+| `RetailControlHost::exitVehicleToSidewalk` (retail_controls.h:240) | frame | The no-door exit, in order: stopDriving(MovingOut, true), Ge | ? | no callee named | RetailWorldControlsFoot (OG-253: RetailRandomPosition::randomDestination, K09 RetailSpawnPhysicCallees) | empty 1; notReached 1; real 1 |
 | `RetailControlHost::rotatePlayer` (retail_controls.h:241) | frame | SetRotation(GetRotation() * quaternion(0, 0, angle)) | ? | no callee named | RetailWorldControlsFoot:real (retailWorldRotatePlayer, shared with RetailWorldCamera::rotatePlayer) | empty 1; notReached 1; real 1 |
 
 ### K26 Control host B: driving / vehicle / radio callees (14 methods; load 0, teardown 0)

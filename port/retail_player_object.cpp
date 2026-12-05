@@ -53,7 +53,7 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
     void exitCar(bool camera) override { h.exitCar(camera); }
     void switchHudWeapon() override { h.switchHudWeapon(); }
     void cameraFollowPlayer() override { h.cameraFollowPlayer(); }
-    void cameraGoBehind(const std::string &v) override { h.cameraGoBehind(v); }
+    void cameraGoBehind(const std::optional<std::string> &v) override { h.cameraGoBehind(v); }
     void cameraGoToSide(bool left) override { h.cameraGoToSide(left); }
     void setTouchScreenInputs(bool on) override { h.setTouchScreenInputs(on); }
     void raisePlayerEvent(std::int32_t id) override { h.raisePlayerEvent(id); }
@@ -86,13 +86,9 @@ struct RetailPlayerObject::CarHost final : RetailPlayerHost, RetailPlayerCombatC
     void moveToDoor(const std::string &v, RetailPlayerDoor door) override { h.moveToDoor(v, door); }
     void syncBodyToPosition() override { h.syncBodyToPosition(); }
     void faceAwayFromVehicleRight(const std::string &v) override { h.faceAwayFromVehicleRight(v); }
-    void alignRotationToSceneUp() override {
-        // switchAnim cases 7/8/13..16: rotation.rotationFromTo((0,0,1), absolute column 2);
-        // SetRotation(rotation * GetRotation()) (LevelObject vt+0x48, vt+0x34).
-        const auto &matrix = p.scene().root().absolute();
-        const auto rotation = retailSceneRotationFromTo({0.f, 0.f, 1.f}, {matrix[8], matrix[9], matrix[10]});
-        p.setRotation(retailActorQuaternionMultiply(rotation, p.scene().root().rotation()));
-    }
+    // switchAnim cases 7/8/13..16: rotation.rotationFromTo((0,0,1), absolute column 2);
+    // SetRotation(rotation * GetRotation()) (LevelObject vt+0x48, vt+0x34).
+    void alignRotationToSceneUp() override { p.alignRotationToSceneUp(); }
     void rotateSceneToVehicle(const std::string &v) override { h.rotateSceneToVehicle(v); }
     void copyVehiclePhysicInfo(const std::string &v) override { h.copyVehiclePhysicInfo(v); }
     void setTarget(bool camera) override { p.setPlayerTarget(nullptr, camera); } // _SetTarget(0, camera)
@@ -323,6 +319,11 @@ void RetailPlayerObject::stopMoving(bool fast) {
 void RetailPlayerObject::startDriving() { car.startDriving(*carHost); }
 void RetailPlayerObject::stopDriving(std::int32_t state, bool left) { car.stopDriving(*carHost, state, left); }
 void RetailPlayerObject::initDriving(bool value) { car.initDriving(*carHost, value); }
+void RetailPlayerObject::alignRotationToSceneUp() {
+    const auto &matrix = scene().root().absolute();
+    const auto rotation = retailSceneRotationFromTo({0.f, 0.f, 1.f}, {matrix[8], matrix[9], matrix[10]});
+    setRotation(retailActorQuaternionMultiply(rotation, scene().root().rotation()));
+}
 void RetailPlayerObject::finishedStopDriving() { car.finishedStopDriving(*carHost); }
 void RetailPlayerObject::teleportTo(const RetailPlayerTeleportTarget &destination) {
     car.teleportTo(*carHost, destination);

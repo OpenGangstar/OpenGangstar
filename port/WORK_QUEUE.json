@@ -6681,7 +6681,7 @@
       ],
       "blockers": [],
       "baseline": "2eaf46f",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-181",
@@ -8014,7 +8014,8 @@
       ],
       "blockers": [],
       "baseline": "f506819",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "landed": "BATCH8"
     },
     {
       "id": "OG-254",
@@ -8146,7 +8147,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "DONE",
+      "resolution": "Absorbed into OG-270 (K33 facade with one shared object/handle helper); RetailPath* storage moves with OG-273."
     },
     {
       "id": "OG-261",
@@ -8266,7 +8268,9 @@
       ],
       "blockers": [],
       "baseline": "5e260dd",
-      "status": "IN_PROGRESS"
+      "status": "DONE",
+      "resolution": "Analysis delivered; WORLD_LOAD.md blocker table (shared.patch, doc only).",
+      "landed": "BATCH8"
     },
     {
       "id": "OG-268",
@@ -8300,6 +8304,430 @@
         "OG-253"
       ],
       "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-270",
+      "description": "K33 production `RetailScriptHost` facade over the K33..K38 parts (all 182 rows; the hook-only rows of `RetailMissionScriptHost` mapped to their part), plus one shared object/handle helper (absorbs OG-260)",
+      "resources": [
+        "new port/world_host_script_facade.h/.cpp",
+        "port/world_host_script_*.h (signatures only)",
+        "test"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-224",
+        "OG-260"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-271",
+      "description": "`PhysicAttributes::IntersectSegmentWithHeightMap` 0x31da29 (-> 0x31b9a9), `LevelObject::canSeeLevelObject` 0x317381, `LevelObject::CastRay` 0x3179d5; production `RetailWorldAiSight`; K18 `castRay` real",
+      "resources": [
+        "new port/retail_raycast.h/.cpp",
+        "port/world_host_ai.* (sight class)",
+        "port/world_host_npc_combat.cpp (castRay only)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-272",
+      "description": "GS3DStuff list-0 / proximity callees: `checkForDespawn` 0x2dd0c1, `NPC::OnDespawn` 0x2fee69, `NPC::disable` 0x2fec29, `checkVehicleProximity` 0x2dc715, `checkPickableProximity` 0x2deba1, `Vehicle::initializeDriver` 0x30a8bd",
+      "resources": [
+        "new port/world_host_gs3d.h/.cpp",
+        "port/retail_npc.cpp (two methods); shared world_session.cpp hunk"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-252"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-273",
+      "description": "K09 / K05 / K33 vehicle leftovers after OG-252: +904, `isDoorOpened` 0x307e59, +1004/+1005, `closeDoor` 0x30a58d, `doorTransitionCallback` 0x313955, `isDoorClear` 0x30a731, `RetailActorMaterial` texture-layer setter for repair, non-pooled `Vehicle::Load` block / tail / shadow, `Vehicle::enable` 0x30bb65 / `disable` 0x310fa9",
+      "resources": [
+        "port/retail_vehicle.*",
+        "port/world_host_vehicle_physics.cpp",
+        "port/world_host_player_frame.cpp (isDoorClear)",
+        "port/world_host_script_objects.cpp (enable / disable rows)",
+        "port/retail_actor_material.*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-252"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-274",
+      "description": "Contact / visibility parts: `RetailWorldContactParts` (Character +196, PlayerTest +372), `Vehicle::notifyHitNPCofDespawn` 0x30a311, `switchCombatAnimation` 0x2f5542 Player clear (+0xc8, +0x180 store), `RetailWorldVisibilityParts` (explosion, blood splash), Character `SetCurrentJumpShape` 0x31ccf1 handler",
+      "resources": [
+        "port/world_host_contacts.*",
+        "port/world_host_visibility.*",
+        "port/retail_character.* (+196 field)",
+        "port/world_host_vehicle_physics.cpp (2 rows)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-271",
+        "OG-273"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-275",
+      "description": "K04 / K05 Player leftovers: `PlayerTest::Respawn` 0x3049e5 (`RetailPlayerRespawn`), `RetailPlayerCombatSource` (the Player's Character combat context), `RetailVehicleSceneTextureFiltering` adapter",
+      "resources": [
+        "port/retail_player_object.*",
+        "port/world_host_player_context.cpp",
+        "port/world_host_player.h"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-205"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-276",
+      "description": "Player attack / vehicle weapon: `PlayerTest::snipe` 0x30577d, `photo` 0x303079, `acquireTarget` 0x3035d1 / `getAttackableTarget` 0x303315, `Vehicle::shoot` 0x310909, `Character::goToVehicle` / `getOutOfVehicle` for the Player (K35 rows)",
+      "resources": [
+        "port/retail_player_object.* (after OG-275)",
+        "port/world_host_controls_foot.cpp",
+        "port/world_host_controls_drive.cpp (shoot)",
+        "port/world_host_script_npcs.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-275",
+        "OG-277",
+        "OG-205"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-277",
+      "description": "RetailHud components the hosts need: ToggleButton +0x68, Radio +0x6c, sniper / camera IHud +0x10 / +0x14 (`sniping` 0x323abd), Background +0x74 byte (photo), steering / throttle words +0x18 / +0x1c with `setSteeringMode` 0x2ebd29 / `setThrottleMode` 0x2ebc9d, `HudElement::blink` 0x328819 (`CHudManager::blink` 0x323705); route the K26 / K38 / K41 / K14 rows",
+      "resources": [
+        "port/retail_hud.*",
+        "port/world_host_hud.*",
+        "port/world_host_controls_drive.cpp (radio rows)",
+        "port/world_host_save.cpp (HUD rows)",
+        "port/world_host_script_ui.cpp (blink)",
+        "port/world_host_weapon.cpp (setPhotoTaken); shared world_session.cpp:838"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-264"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-278",
+      "description": "Wanted event payloads: route the session `WantedReceiver::onEvent` to `RetailWantedLevelManager::onEvent` 0x343141 with the EvNPC / EvNPCVehicle / EvPlayer fields their native producers (K17 / K21 / K05 / K10) now raise",
+      "resources": [
+        "port/retail_session.* (receiver)",
+        "port/retail_events.* or port/retail_ai.* (payload types)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-240",
+        "OG-254"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-279",
+      "description": "`GS3DStuff::CreateStaticBodies` 0x2ddf79 definitions owned by the session; `updateVisibility`'s create / destroy of them",
+      "resources": [
+        "port/world_host_visibility.cpp (2 rows)",
+        "new port/retail_static_bodies.h/.cpp; shared world_session.*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-254",
+        "OG-274"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-282",
+      "description": "`LevelObject::showHighlight` 0x316d09 icon >= 0: highlight icon pool grab, icon timeline, nested highlight removeChild",
+      "resources": [
+        "port/retail_level_object.*",
+        "port/world_host_targets.*",
+        "port/world_host_script_objects.cpp (row 140)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-273"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-283",
+      "description": "`PhysicAttributes::Init` 0x3200f9 and the K25 no-door exit; `GS3DStuff` orientation statics (`b_isAutoOri` 0x4b53a0, `s_orientation` 0x4b539c, `SetCurrentOrientation` 0x2dc289) for K41",
+      "resources": [
+        "port/retail_random_position*",
+        "port/retail_physics.*",
+        "port/world_host_controls_foot.cpp (row 226)",
+        "port/world_host_save.cpp (orientation rows)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-253",
+        "OG-276",
+        "OG-277"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-285",
+      "description": "MenuFX state stack + MenuManager widgets in menu_runtime (K42 unowned rows, K38 `menuStateDepth`, K41 `preloadGlyphs`), then GSInGameMenu 0x2e28d5 / GSWeaponShopMenu 0x2e3c49 / GSCarRepairMenu 0x2e1639 / GSCarRentalMenu 0x2e1329 states",
+      "resources": [
+        "port/menu_runtime*.cpp",
+        "port/retail_state_machine.*",
+        "new port/retail_gs_menus.*; world_host_script_ui.cpp row 88"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "XL (split: 285a MenuFX / widgets, 285b four GS states)",
+      "dependencies": [
+        "OG-215"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-280",
+      "description": "Session composition II: production `RetailVehicleHost` facade (move the test forwarding into the session), K17 `RetailWorldNpcHost` + `RetailWorldAiCharacterCallees` / `RetailNpcSeatPart` / `RetailNpcScriptPart` adapters, K18, K19, K20 `RetailWorldNpcVehicles`, K06 `RetailWorldPlayerVehicle`, K07, K25 / K26 / K44 `RetailWorldControlHost`, K33 `RetailWorldMissionTargets`, K38 / K42 `RetailWorldWantedTutorial`, the K33 facade (OG-270); drop the matching strict / rig hosts from tests/world_session*.{cpp,h} and move the assets run past `isInCinematic`",
+      "resources": [
+        "world_session.*",
+        "tests/world_session*.{cpp",
+        "h}",
+        "tools/gen_world_session_strict_hosts.py"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-205",
+        "OG-207",
+        "OG-215",
+        "OG-254",
+        "OG-270"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-281",
+      "description": "Side missions in the session: K39 / K40 `RetailSideMissionHost`, `RetailSideMissionManager` composed with `bindMaterialTypes`",
+      "resources": [
+        "world_session.*",
+        "world_host_side_mission*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "size": "M",
+      "dependencies": [
+        "OG-226",
+        "OG-227",
+        "OG-280"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-287",
+      "description": "HOST_INVENTORY refresh: extend the OG-184 cluster map to the 172 interfaces / 2030 methods (final.py fails today) and regenerate host_inventory.json / HOST_INVENTORY.md; acceptance gate \"no open host method reachable from the session\"",
+      "resources": [
+        "port/HOST_INVENTORY.md",
+        "port/host_inventory.json",
+        "the OG-184 scripts"
+      ],
+      "priority": 1,
+      "complexity": "low",
+      "size": "S",
+      "dependencies": [
+        "OG-280"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-284",
+      "description": "Construct the application owners (application `StateMachine`, `RetailHud` CHudManager, `RetailWorldAi`, `RetailLoadingScreen` over `./splash.bsprite` with the GSLoading::draw 0x2e2d45 paint, `RetailMenuManager` over `MenuRuntime`, `RetailAudio`, `RetailCameraManager`, driver state) and `RetailWorldSession`; `enterLoading` from the MainMenu Continue / New Game path; `update(elapsed)` per Application::_Update; loading splash drawn; a run-time switch keeps the old path until OG-288",
+      "resources": [
+        "port/vulkan.cpp (application / startup section)",
+        "port/main.cpp"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-280",
+        "OG-281",
+        "OG-266",
+        "OG-272",
+        "OG-278",
+        "OG-279"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-286",
+      "description": "Renderer feed from the session: static batches from `batchStream()` / `batchGrid()` + `visibilityPass()`, sky / sun glow / fog from the K02 boundary, `retailActors` from the canonical actor scenes (Player, NPCs, Vehicles, Items, Lock billboard: `Lock::render` 0x2fd291), camera from `RetailCameraManager`; retire `CityStaticBatches`, `prepareCitySky`, `batchClock`, city_view `farValue`; check the actor-path renderer stops of 1.D against the retail scenes",
+      "resources": [
+        "port/vulkan.cpp (render section)",
+        "port/city_view.* (batches / camera)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-284"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-288",
+      "description": "HUD and menus from `RetailHud` / `RetailMenuManager`: draw the CHudManager components; retire the CityRender HUD fields and `updateCityHud` / `selectCityCaptions` / `syncCityMenuTexts`",
+      "resources": [
+        "port/vulkan.cpp (HUD section)"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "L",
+      "dependencies": [
+        "OG-284",
+        "OG-264",
+        "OG-277"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-289",
+      "description": "Retire the mission / script / player duplicates: `CityWantedHost`, `CityMissionHost`, `CityRewardHost`, `CityReviveHost`, `CityCheckpointHost`, `CityPlayerCarHost`, `missionUnboundCalls`, the per-mission `RetailScriptExecution` fields and `activate*` staging, `stopCityObject`, `RetailMissionScriptHost` (retail_mission.cpp); checkpoint save / restore through K41 SaveGame / K28 loadGame; port the checkpoint smokes to the session (OG-261 data)",
+      "resources": [
+        "port/vulkan.cpp (mission sections)",
+        "port/retail_mission.*",
+        "smoke tooling"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "XL (split: 289a hosts + script fields, 289b checkpoint / save smokes)",
+      "dependencies": [
+        "OG-284",
+        "OG-270",
+        "OG-288"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-290",
+      "description": "Retire object decoding and approximate playback: `CityDistrict::vehicles` / `spawnPoints` decoding, `loadCityOpening` actors, `CitySpawnPool` / `CitySpawnScheduler` / `updateCitySpawns`, `CityPlayback` actor / vehicle / pedestrian / traffic / race / fight, `CityVisibilityHost`, `CityCameraHost` / `CityCameraWorld`, `CityTerrain`; remove the run-time switch",
+      "resources": [
+        "port/city_view.*",
+        "port/city_assets.*",
+        "port/vulkan.cpp",
+        "tests depending on city_view"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "size": "XL",
+      "dependencies": [
+        "OG-286",
+        "OG-288",
+        "OG-289"
+      ],
+      "blockers": [],
+      "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
       "status": "AVAILABLE"
     }

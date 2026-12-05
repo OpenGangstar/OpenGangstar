@@ -1154,46 +1154,123 @@ checked only as the NULL-suffix branch). Production still does not construct the
   * Both comparisons are unchanged: `retail_session_assets` still matches all 30,950 lines and
     the 41 tail landmarks.
 
-### Not done: precise blockers
+### Not done: precise blockers (OG-267 inventory, base 5e260dd)
 
 The acceptance of the production integration ("a production build reaches
 `RetailLoadingState::update() == true` over the retail data with no stubbed or throwing host
-method") cannot be met without fabricating results. The retail load reaches the following callees,
-and none of them has a native port. (OG-167 removed the step-0 `loadPerformanceProfile` row: "Performance
-profile (OG-167)".) The test hosts make them recording endpoints or configured
-values on both sides of the comparison. In production they would need real behaviour.
+method", then runs `GS3DStuff::update`) is still not met. OG-267 re-took the inventory on 5e260dd from
+the code (every `throw` in `world_host_*.cpp`, `world_session.cpp`, `retail_session.cpp`,
+`retail_state_machine.cpp`, `retail_gs_*.cpp`, `menu_runtime.cpp` and the `retail_*.cpp` strict
+stops), from the OG-184 inventory scripts re-run on 5e260dd, and from a `retail_world_session_assets`
+run. The full per-method list, the vulkan.cpp / city_view duplicates and the proposed queue slices are
+in `port/build/reviews/OG-267/notes.md`.
 
-| Step | Host method | Original callee | What is missing |
-| ---: | --- | --- | --- |
-| 0 | `addMaterialRenderer` | `Application::GetMaterialRenderer`, `CNullDriver::addMaterialRenderer` 0x2c28cd | **ported (OG-168)**: `RetailSessionHost::addMaterialRenderer` registers `RetailSessionOwners::applicationMaterialRenderer` in the driver's `RetailMaterialRendererRegistry` (id 28 after `retailCreateMaterialRenderers` and the GameSWF render handler); production must build that registry at start-up (MATERIAL_RENDERERS.md) |
-| 5 | `RetailVehicleHost::constructAnimator` / `animatorTimeline` | `CColladaDatabase::constructAnimator` 0x298069 (`./anim_car_explode.bdae`, `Vehicle::loadExplosion`), animator vt+0x44 | **ported (OG-169)**: `RetailVehicleSceneBindings::constructAnimator` / `animatorTimeline` over `RetailColladaAnimatorDatabase`; see "OG-169" below |
-| 5 | `RetailVehicleHost::rootRecord` | the CRootSceneNode record (node - 100 + 0x28) | **ported (OG-169)**: `RetailVehicleSceneBindings::rootRecord` (`retailRootSceneNodeRecord`); the CarFactory factory registers its composition |
-| 5 | `RetailLevelObjectKindsHost::setupItemSceneNode` | the Item pool `setupSceneNode` (item model, `badge_glow.bdae` with CGameBillboardFactory) | **ported (OG-169)**: `retailItemSetupSceneNode` with `RetailGameBillboardFactory` |
-| 9 | `RetailPlayerObjectHost::targetWorld` (reached by the real PlayerTest ctor's `_SetTarget(0, false)`) | `CameraManager::getInstance` 0x332539 (mode +0x10), `Lock::getInstance` 0x2fd1cd / `Lock::setTarget` 0x2fd205 (the Lock billboard's `CustomBillboardSceneNode::setParent`) | OG-170 ported `_SetTarget` and `Factions::init` (section "OG-170"). **OG-187:** the production host returns `RetailWorldPlayerTargets` (world_host_targets.h). Its camera is the application `RetailCameraManager` through `RetailWorldTargetCamera`, and its Lock is the native `RetailLockInstance` (retail_lock.h: the ctor 0x2fd079 builds the `sfx_lock.bdae` billboard). See LOCK.md. |
-| 9 | `switchPlayerContext0` | `PlayerTest::switchContext`: `constructContextScene`, `bindContextAnimation`, `setContextMaterialFiltering` (`GS3DStuff::SetMaterialFiltering` 0x2dc4a9), `setContextCulling` (`GS3DStuff::SetCulling` 0x2dc079), `bindBodyUserData` (Box2DUserInfo) | OG-170 runs the rest of the new scene's preparation natively (SetMaterialFlag x3, SetColor x4, CleanNode). Texture-layer filtering and automatic culling are renderer state that `RetailActorScene` does not model; the body user data needs a `RetailActorPhysics` metadata rebind. The session rig runs only the timeline statements of the binding, over a fixture actor. |
-| 11 | `RetailSessionBoundary::scriptGameWorld` / `missionHost` | `ScriptManager::loadGame` 0x33ef25 and `resetGame` 0x33ed95 are ported (OG-171, `RetailSessionHost::loadGame`). Their remaining callees: the GOM list 0 / minimap / scene-node / `Shop::lock` calls, PlayerTest `setAnimation` / `getMaxHealth` / `setCash` / `switchWeapon` / health and armor words, the seven tutorial / cutscene statics, `WeaponManager::lockAllWeapons`, `AchievementManager::resetNumMissionStat`, the `Gangstar2.sav` file and `LoadAndApply`'s world callees, and `Mission::idle`'s MenuManager / HUD callees | no production `RetailScriptGameWorld` / `RetailMissionHost` (their PlayerTest, WeaponManager and AchievementManager owners have no production binding) |
-| 11 | `cameraEnterPlayerMode` | `CameraManager::enterMode(0, player, 0, 0)` 0x3322bd | **ported (OG-173)**: `RetailSessionHost::cameraEnterPlayerMode` is `RetailPlayerCameraHost::enterPlayerMode` (retail_player_camera.h) on the application `RetailCameraManager`: `GetPosition` / `GetFront` of the Player's context scene, `SetPhysicInfo` + `GetHeight` on the FollowCamera's own PhysicAttributes (`RetailFollowCameraPhysics`, bound from the Player's height context on the first call), `setCameraOffset` into `RetailPlayerObject::cameraOffset`. It needs the step-9 context scene (row above). The vehicle, FPS, touch, sound-listener, lrand48 and camera-shake callees of `CameraManager::update` have no owner in this host (they throw); see CAMERA.md "OG-173". |
+**Former rows of this table.** Every row of the OG-151 table is resolved on main: step 0
+`addMaterialRenderer` (OG-168); step 5 `constructAnimator` / `animatorTimeline` / `rootRecord` /
+`setupItemSceneNode` (OG-169); step 9 `targetWorld` (OG-187) and `switchPlayerContext0` (OG-190, with
+the production K04 context part: SetMaterialFiltering 0x2dc4a9, SetCulling 0x2dc079, Box2DUserInfo
+rebind); step 11 `scriptGameWorld` / `missionHost` (OG-192 K28, OG-217 K30, composed by OG-239) and
+`cameraEnterPlayerMode` (OG-173, OG-202 K24). The application state machine (OG-249) and
+`GS3DStuff::update` 0x2e078d (OG-250) are ported in the session.
 
-The production side also has missing structure, which is not fabrication but follows the
-unported calls above. The renderer keeps its own `CityStaticBatches`, sky and CityAssets district
-geometry, built directly in vulkan.cpp, instead of the step-3/4 `loadCityVisual` / `buildCity`
-and the step-7 `RetailSkyBox`. No production `RetailLevelObjectFactory` (CGameFactory /
-CCarFactory over `loadRetailActorSceneSource`) or `RetailScenePoolManager` timer exists. Since
-OG-172 a renderer path draws `RetailActorScene`s (`CityRender::retailActors`,
-ACTOR_RENDERING.md), but production adds no scene to it. The ~380 world-host methods that gameplay reaches
-(`RetailVehicleHost`, `RetailNpcHost`, `RetailPlayerObjectHost`, `RetailCharacterHost`,
-`RetailLevelObjectKindsHost`, `RetailWeaponHost`, `RetailExplosionHost`, `RetailRocketObjectHost`,
-`RetailSpawnPointHost`, `RetailControlHost`, `RetailWantedHost`, `RetailCameraHost`) have no
-production implementation except city_view's `CityCameraHost`, which is written over the
-approximate playback.
+**Where the session stops now.** `retail_world_session_assets` completes GSLoading steps 0..13 over the
+retail data (34 updates; 9 city parts, 4,903 OctTreeAABB roots, 715 compiled batches, 80 scene pools,
+92 Items, 10 context-0 weapons), switches to GS3DStuff at step 17 (OG-249), and stops in the first
+`GS3DStuff::update`: `SpawnPoint::UpdateSpawnCenters` 0x307101 -> K22 `playerVehicle` ->
+`PlayerTest::getVehicle` 0x301231 -> `ScriptManager::isInCinematic` 0x33d04d, the borrowed K07
+`RetailPlayerScriptPart` (OG-205, in progress). The other-cluster methods the load reaches are rig
+answers in the test and must be production in OG-151: K42 `RetailMenuHost::string` / `findText` (the
+production `MenuRuntime` answers them), K17 `RetailNpcHost::animationScene` / `removeAI` /
+`createWeapon` / `weaponCategory` and `RetailCharacterHost::inCinematic` (the production
+`RetailWorldNpcHost`, OG-194, is not yet composed into the session).
 
-Consequences: vulkan.cpp does not construct the session and does not call
-`RetailLoadingState::update`. Stage 2 (the per-frame `GS3DStuff::update` order) has no loaded
-canonical objects to update. Stage 3 removes nothing: city_view's `CityDistrict::objects`
-decoding, `CitySpawnScheduler` and the approximate actor / vehicle playback stay, because no
-canonical object replaces them in production. Each row of the table is a porting task with its
-own original-execution evidence. After those tasks, the production host can bind it as WORLD_LOAD.md
-"Host bindings" specifies.
+#### A. Session construction: borrowed owners with no production implementation
+
+`RetailWorldSessionOwners` cannot be filled in production while these interfaces have no production
+class (the test passes strict or rig hosts):
+
+| Owner / interface | Cluster | Production state | Covered by |
+| --- | --- | --- | --- |
+| `RetailVehicleHost` facade (90 rows) | K08 | no production facade class; the test's `RigVehicleHost` forwards 80 rows to the session's K08 / K09 / K10 / K12 / K13 / K45 parts; the other 10 are the K09 strict rows (table C) | new: production facade in the session |
+| `RetailNpcHost` / `RetailCharacterHost`, `RetailWorldAiCharacterCallees` | K17 | `RetailWorldNpcHost` (OG-194) exists, not composed; no `RetailWorldAiCharacterCallees` adapter | new: session composition II |
+| `RetailNpcSeatPart`, `RetailNpcScriptPart` (K17 parts) | K20, K29 | no adapter class | session composition II (after OG-259) |
+| `RetailNpcCombatHost`, `RetailNpcCombatBindingHost` | K19 | not on main | OG-207 (in review) |
+| `RetailSpawnSeatVehicles`, `RetailWorldAiSeats` | K20 | `RetailWorldNpcVehicles` (OG-208), not composed | session composition II |
+| `RetailPlayerVehiclePart` | K06 | `RetailWorldPlayerVehicle` (OG-204), not composed | session composition II; its strict rows: OG-252 |
+| `RetailPlayerScriptPart` | K07 | none | OG-205 (in progress) |
+| `RetailPlayerCombatSource` | K05 | none (the Player's Character combat context) | new |
+| `RetailPlayerRespawn` | K04 | none (`PlayerTest::Respawn` 0x3049e5 unported) | new |
+| `RetailVehicleSceneTextureFiltering` | K04 | none (node-level `GS3DStuff::SetMaterialFiltering` 0x2dc4a9) | new |
+| `RetailControlHost` (+ `RetailControlUiPart`) | K25 / K26 / K44 | `RetailWorldControlHost` exists; K44 part not on main | OG-215 (in progress), then composition II |
+| `RetailWorldContactParts`, `RetailWorldVisibilityParts` | K05 / K17 / K20, K15 / K18 | none | new |
+| `RetailWorldAiSight` (`LevelObject::canSeeLevelObject` 0x317381) | K10 / K21 | none: `PhysicAttributes::IntersectSegmentWithHeightMap` 0x31da29 is unported | new |
+| `RetailWorldMissionTargets` | K33 | none | composition II |
+| `RetailSaveSource` | K41 | `RetailWorldSave` (OG-228), not composed | OG-254 |
+| `RetailRewardHost`, `RetailReviveHost`, `RetailMissionManagerHost`, `RetailScriptManagerHost` | K31, K29 | only vulkan.cpp `CityRewardHost` / `CityReviveHost` / `CityMissionHost` | OG-259 (in review), OG-254, OG-266 |
+| `RetailWorldWantedTutorial` | K38 / K42 | none (`MenuManager::setTutorialIds` 0x2e3e8d, `pushState<GSBlockingTutorial>`) | composition II |
+| `RetailScriptHost` (182 rows) | K33 facade | only `RetailMissionScriptHost` (retail_mission.cpp, the vulkan.cpp hook adapter: 41 hook, 61 throwing rows); the K33..K38 parts exist as plain classes | new: K33 facade |
+| `RetailSideMissionHost` (66 rows) | K39 / K40 | not on main | OG-226 (verified), OG-227 (in progress) |
+| `RetailLoadingScreen`, `RetailWorldAi`, `StateMachine`, `RetailHud`, `RetailMenuManager` host | application | vulkan.cpp builds none of them for a session (it has its own startup `StateMachine`, vulkan.cpp:6473) | new: vulkan.cpp construction |
+
+#### B. `GS3DStuff::update` 0x2e078d, in original order
+
+| Call (address) | Native state | Covered by |
+| --- | --- | --- |
+| `Vehicle::initializeDriver` 0x30a8bd (s_vehicle set) | throws, world_session.cpp:485 | new (despawn / proximity slice) |
+| `SceneNodeManager::update`, real time, `getCamera` | native | - |
+| `SpawnPoint::UpdateSpawnCenters` 0x307101 | stops at K07 `isInCinematic` | OG-205 |
+| GOM list-1 and list-0 `vt+0x6c Update` | native objects; NPC update reaches K19 (OG-207) and the K18 `castRay` stop (table C) | OG-207, new |
+| `GS3DStuff::checkForDespawn` 0x2dd0c1 | throws, world_session.cpp:506; its `NPC::OnDespawn` 0x2fee69 / `NPC::disable` 0x2fec29 throw (retail_npc.cpp:272-273) | new |
+| `PlayerTest::Update` 0x304ec9 | K05 part; strict at `Vehicle::isDoorClear` 0x30a731 (world_host_player_frame.cpp:206) and the K25 attack rows | OG-252 + new |
+| physics leaf, `stopPlayerBody`, `updateSceneNode` | native (OG-196, OG-250) | - |
+| `Vehicle::UpdatePhysic` 0x30c035 per eligible Vehicle | native K45 / K09; K09 door / texture rows strict (table C) | OG-252 + new |
+| `GS3DStuff::checkVehicleProximity` 0x2dc715 | throws, world_session.cpp:559 | new |
+| `GS3DStuff::checkPickableProximity` 0x2deba1 | throws, world_session.cpp:563 | new |
+| `ScriptManager::update` 0x33f511 | throws, world_session.cpp:567 | OG-254 after OG-259, plus the K33 facade |
+| `CameraManager::update` | native (K24, OG-202) | - |
+| `WantedLevelManager::update` 0x342fc9 | throws, world_session.cpp:573; the session's `WantedReceiver::onEvent` throws for every event (retail_session.cpp:44) although `RetailWantedLevelManager::onEvent` 0x343141 exists | OG-254, OG-240; onEvent: new |
+| `TrailMgr::Update` 0x3490f9 | native | - |
+| `GS3DStuff::updateVisibility` 0x2dd7e1 | throws, world_session.cpp:586; behind it `CreateStaticBodies` 0x2ddf79 definitions have no owner (world_host_visibility.cpp:200, 207) | OG-254; static bodies: new |
+| `EventManager::attach(4)` | native | - |
+| `GS3DStuff::draw` 0x2db999 -> `Lock::render` 0x2fd291 | throws, world_session.cpp:479 | new (renderer) |
+
+#### C. Other strict stops that gameplay reaches
+
+| Original | Site | Covered by |
+| --- | --- | --- |
+| `Vehicle::immobilize` 0x30a231, `mobilize` 0x30a3e5, `openDoor` 0x313a7d, `openDoorFromInside` 0x3139f9 | world_host_player_vehicle.cpp:130-154 | OG-252 |
+| `Vehicle::isLowVehicle` 0x308ef1, `getSeatedAnimation` 0x308f1d, `mobilize`, wheel ground height (`NPC::UpdateCarPosIfUnderWheel` 0x2fe785), LevelObject +4 bit 0x80 | world_host_npc_vehicle.cpp:91-198 | OG-252 |
+| Vehicle +904, `isDoorOpened` 0x307e59, +1004/+1005, `closeDoor` 0x30a58d, repair texture layer, non-pooled `Vehicle::Load` 0x30ff41 block / tail / shadow, `notifyHitNPCofDespawn` 0x30a311 | world_host_vehicle_physics.cpp:330-376 | OG-252 (doors), new (texture layer, non-pooled load, hit records) |
+| `LevelObject::CastRay` 0x3179d5; `switchCombatAnimation` 0x2f5542 Player clear | world_host_npc_combat.cpp:167, 196 | new |
+| `PlayerTest::snipe` 0x30577d, `photo` 0x303079, `acquireTarget` 0x3035d1; `PhysicAttributes::Init` 0x3200f9 | world_host_controls_foot.cpp:171-176, 226 | new; OG-253 (GetRandomDestination) |
+| CHudManager ToggleButton +0x68 / Radio +0x6c; `Vehicle::shoot` 0x310909 | world_host_controls_drive.cpp:37, 44, 80 | new |
+| `CHudManager::sniping` 0x323abd; `Weapon::photo` 0x330ecd Background byte | world_session.cpp:838; world_host_weapon.cpp:200 | new |
+| `Vehicle::enable` 0x30bb65 / `disable` 0x310fa9; `LevelObject::showHighlight` 0x316d09 (icon >= 0) | world_host_script_objects.cpp:120, 128, 140; retail_level_object.cpp:74; world_host_targets.cpp:91 | new |
+| `Character::goToVehicle` 0x2f2ed9 / `getOutOfVehicle` 0x2f4ead on the Player | world_host_script_npcs.cpp:118, 126 | new |
+| `MissionConditionSetUsUpTheBomb` 0x337bc9 | world_host_script_flow.cpp:419 | OG-265 |
+| `MenuManager::getState` 0x2e4229, `CHudManager::showSpyGauge` 0x323841 / SpyGauge `setPercentage` 0x327f91, `CHudManager::blink` 0x323705 | world_host_script_ui.cpp:88-146 | OG-264 (SpyGauge); new |
+| HUD steering / throttle words, ScriptManager +0x4e, orientation statics, `MenuManager::preloadGlyphs` 0x2e5e4d | world_host_save.cpp:161-234 | OG-254 (+0x4e); new |
+| MenuFX state stack and MenuManager widgets | menu_runtime.cpp:203-310 | new |
+| `pushState<GSInGameMenu / GSWeaponShopMenu / GSCarRepairMenu / GSCarRentalMenu>` | retail_state_machine.cpp:194-212 | new |
+| `StateMachine::pushState<GSBustedMenu>`, GSFailure binding | vulkan.cpp CityReviveHost:3386 | OG-266 |
+
+Data-dependent stops that the retail load does not reach (kept as documented strict stops):
+`setOption(0x80, false)` (world_session.cpp:45), the CCarFactory `constructNode` (world_session.cpp:109),
+`decodePreloadSound` (world_host_boundary.cpp:282), a particle emitter in a Player context scene
+(world_host_player_context.cpp:94), `applyDamage` / `getHealth` of a LevelObject class without a body
+(world_host_explosion.cpp:134, 155), a second `Rocket::launch` (world_host_rocket.cpp:179).
+
+#### D. Duplicates production must retire
+
+vulkan.cpp does not include `world_session.h`. Its parallel owners are listed with file:line in
+`port/build/reviews/OG-267/notes.md` ("Duplicates"): `CityWantedHost` (3079), `CityMissionHost` (3184),
+`CityRewardHost` (3318), `CityReviveHost` (3339), `CityCheckpointHost` (3402), `CityPlayerCarHost`
+(3827, with empty bodies for controls, collisions and doors), the `missionUnboundCalls` counters (944),
+the per-mission `RetailScriptExecution` fields of `CityRender`, the HUD fields drawn without
+`RetailHud`, `CityStaticBatches`, sky, sun glow and fog, `batchClock` (841), and in city_view /
+city_assets the district object decoding (city_assets.cpp:2610-2612), `CitySpawnPool` /
+`CitySpawnScheduler` (city_view.cpp:921-990), `CityVisibilityHost` (3341) and `CityCameraHost` (3741).
+These go only after the session drives production (notes.md, proposed slices).
 
 ## RetailActorScene renderer path (OG-172)
 

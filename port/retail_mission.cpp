@@ -519,9 +519,15 @@ public:
         // Without a native PlayerTest: accepted only when the car state already has that value.
         if (playerCarState() != state) unbound("PlayerTest +372 car state store");
     }
-    // ActorGetIn's initDriving(false) stores +368 for PlayerTest::moveTo 0x00302361 (the walk to the
-    // door), which no native path runs; the call stays unbound until that walk is ported.
-    void playerInitDriving(bool) override { unbound("PlayerTest::initDriving 0x00301911 (PlayerTest::moveTo not ported)"); }
+    // ActorGetIn 0x0033af38: PlayerTest::initDriving 0x00301911 (RetailPlayer::initDriving, the body
+    // RetailPlayerObject::initDriving runs over the Player's car host). initDriving itself never calls
+    // PlayerTest::moveTo 0x00302361: it stores +368 (and +377) and returns; the walk to the door is a
+    // later PlayerTest::Update consumer of +368.
+    void playerInitDriving(bool value) override
+    {
+        if (!t().playerCar || !t().playerCarHost) unbound("PlayerTest::initDriving 0x00301911");
+        t().playerCar->initDriving(*t().playerCarHost, value);
+    }
     void playerStopDriving(int32_t state, bool left) override
     {
         if (!t().playerCar || !t().playerCarHost) unbound("PlayerTest::stopDriving 0x00304701");

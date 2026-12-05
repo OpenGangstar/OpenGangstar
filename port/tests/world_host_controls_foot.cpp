@@ -6,20 +6,25 @@
 // the ten WeaponManager::init weapons, and recording K03 / K14 hosts, and requires the original rows: the
 // attack rows up to the first unported callee (acquireTarget / snipe / photo), which the part throws
 // naming. It also checks the Character reads, the RetailControlObject identities, the explicit-throw
-// boundaries (the no-door exit, the NULL Player), initDriving over PlayerTest::initDriving 0x301911 and
-// the facade's forwarding to the K26 /
-// K44 parts.
+// boundaries (the NULL Player), initDriving over PlayerTest::initDriving 0x301911 (OG-253: its NULL +368
+// CameraManager::goBehind), the no-door exit CDrivingControlHandler::onEvent 0x32e20c..0x32e2ee (OG-253:
+// over RetailRandomPosition::randomDestination and the K09 PhysicAttributes callees) and the facade's
+// forwarding to the K26 / K44 parts.
 #include "world_host_controls.h"
 
 #include "city_assets.h"
+#include "retail_actor_animation.h"
 #include "retail_actor_graph.h"
+#include "retail_actor_scene.h"
 #include "retail_character.h"
 #include "retail_character_target.h"
 #include "retail_height.h"
 #include "retail_player_object.h"
 #include "retail_random48.h"
+#include "retail_random_position.h"
 #include "retail_weapon_effects.h"
 #include "retail_weapon_manager.h"
+#include "world_host_spawn.h"
 #include "world_host_targets.h"
 #include "world_session_strict_hosts.h"
 
@@ -118,15 +123,91 @@ struct TestPhysics final : RetailCharacterPhysics {
 };
 // A Vehicle object of the Player's vehicle name (PlayerTest::getVehicle's non-NULL answer).
 struct CarObject final : RetailCharacterVehicle {
+    RetailActorHeadingPoint position{};
+    std::vector<std::string> *log = nullptr;
     void setDriver(RetailCharacter *) override { throw std::logic_error("CarObject::setDriver"); }
     bool isLowVehicle() override { throw std::logic_error("CarObject::isLowVehicle"); }
     std::int32_t seatedAnimation() override { throw std::logic_error("CarObject::seatedAnimation"); }
-    RetailActorHeadingPoint getPosition() override { throw std::logic_error("CarObject::getPosition"); }
+    RetailActorHeadingPoint getPosition() override { // Vehicle vt+0x30 GetPosition (recorded)
+        if (log)
+            log->push_back("Vehicle::GetPosition");
+        return position;
+    }
     RetailActorHeadingPoint getRight() override { throw std::logic_error("CarObject::getRight"); }
     RetailActorHeadingPoint getFront() override { throw std::logic_error("CarObject::getFront"); }
     RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("CarObject::absoluteTransformation"); }
     RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("CarObject::leftDoor"); }
 };
+// The no-door exit's Player scene (OG-253): switchContext(0, false)'s constructScene and Character::
+// bindAnimation over a fixture actor, as tests/retail_player_object.cpp / tests/world_host_script_game.cpp.
+std::shared_ptr<const RetailActorSceneSource> sourceFixture() {
+    auto result = std::make_shared<RetailActorSceneSource>();
+    auto &m = result->model;
+    m.path = "char_pthug.bdae";
+    CityMaterial value;
+    m.materialCatalog = {{"material", value}};
+    CityMesh mesh;
+    mesh.name = "body";
+    mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    mesh.buffers.push_back({"symbol", {0, 1, 2}});
+    mesh.rawBoundsCm = RetailSkinBoundingBox{{{-1, -1, -1}, {1, 1, 1}}};
+    m.meshes.push_back(mesh);
+    CityNode node{};
+    node.name = "body-node";
+    node.parent = -1;
+    node.rotation = {0, 0, 0, 1};
+    node.scale = {1, 1, 1};
+    node.geometry.push_back({"", "body", {{"", "", 0}}});
+    node.instances.push_back({3, 0, "", "body", false});
+    m.nodes.push_back(node);
+    m.visualScenes.push_back({"visual", "visual", 0, 1});
+    return result;
+}
+std::vector<CityAnimationClip> clipFixture() {
+    std::vector<CityAnimationClip> result;
+    for (std::uint32_t i = 0; i < 213; ++i) {
+        CityAnimationClip clip{"clip" + std::to_string(i), 101, {}};
+        clip.source = CityAnimationSource{i, std::int32_t(i * 1000), std::int32_t(i * 1000 + 101)};
+        clip.channels.push_back(
+            {{}, CityAnimationTransform::translation, {{0, {0, 0, 0, 0}}, {101, {1, 0, 0, 0}}}, "Bip01-node"});
+        result.push_back(std::move(clip));
+    }
+    return result;
+}
+struct AnimationScene final : RetailActorAnimationSceneHost {
+    CityScene model;
+    RetailActorSceneNode &shadowNode;
+    int actor = 1, root = 2, mesh = 4;
+    explicit AnimationScene(RetailActorSceneNode &shadow) : shadowNode(shadow) {
+        CityNode n{};
+        n.name = "Bip01-node";
+        n.parent = -1;
+        model.nodes.push_back(n);
+        n.name = "shadow-node";
+        model.nodes.push_back(n);
+    }
+    const CityScene &sourceModel() const override { return model; }
+    const void *actorInstance() const override { return &actor; }
+    void constructAnimator(std::string_view) override {}
+    bool hasSharedTimeline() const override { return true; }
+    void retainAnimatorTimeline(const std::array<std::int32_t, 7> &) override {}
+    void clearAnimatorTimeline() override {}
+    void bindAnimatorToActor() override {}
+    void releaseAnimatorReference() override {}
+    const void *findNodeByUID(std::string_view uid) override {
+        if (uid == "Bip01-node")
+            return &root;
+        if (uid == "shadow-node")
+            return &shadowNode;
+        return nullptr;
+    }
+    void setFirstChildRenderingLayer(const void *, std::int32_t) override {}
+    void setColor(const void *, std::uint32_t, std::uint32_t) override {}
+    void setMaterialFlag(const void *, std::uint32_t, bool) override {}
+    void registerShadow(const void *) override {}
+    const void *findMesh() override { return &mesh; }
+};
+
 struct Rig;
 // The Player's host and its K03 targeting world: CameraManager +0x10 (mode), enterMode, combatIdle and the
 // Lock::setTarget of _SetTarget are recorded.
@@ -143,7 +224,9 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
     std::int32_t realTime() override { return 0; }
     bool isInCinematic() override { return cinematic; }
     // PlayerTest::initDriving 0x301911's CameraManager / justStoleCar callees (recorded).
-    void cameraGoBehind(const std::string &vehicle) override { note("CameraManager::goBehind " + vehicle); }
+    void cameraGoBehind(const std::optional<std::string> &vehicle) override {
+        note("CameraManager::goBehind " + vehicle.value_or("NULL"));
+    }
     void setTouchScreenInputs(bool on) override { note(fmt("CameraManager::setTouchScreenInputs %d", on ? 1 : 0)); }
     void justStoleCar(const std::optional<std::string> &vehicle) override {
         note("PlayerTest::justStoleCar " + vehicle.value_or("NULL"));
@@ -164,8 +247,82 @@ struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, Retail
     void setTarget(const std::shared_ptr<RetailTargetEntity> &target) override {
         note(target ? "Lock::setTarget object" : "Lock::setTarget NULL");
     }
+    std::shared_ptr<CarObject> car = std::make_shared<CarObject>();
     std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override {
-        return vehicleExists ? std::make_shared<CarObject>() : nullptr;
+        return vehicleExists ? car : nullptr;
+    }
+    // ---- switchContext 0x301a75 (the no-door exit's Player scene; recorded)
+    std::shared_ptr<const RetailActorSceneSource> source = sourceFixture();
+    RetailActorAnimationCatalog catalog{clipFixture()};
+    std::vector<std::shared_ptr<RetailActorScene>> shadows;
+    std::vector<std::unique_ptr<AnimationScene>> scenes;
+    std::vector<std::unique_ptr<RetailActorAnimationBinding>> bindings;
+    void freezeRunningScripts(std::int32_t) override { note("ScriptManager::freezeRunningScripts"); }
+    void unlockFrozenScripts() override { note("ScriptManager::unlockFrozenScripts"); }
+    void resetWantedLevel() override { note("WantedLevelManager::resetWantedLevel"); }
+    std::shared_ptr<RetailActorScene> constructContextScene(const char *) override {
+        return std::make_shared<RetailActorScene>(source);
+    }
+    RetailPlayerContextAnimation bindContextAnimation(RetailActorScene &, const char *) override;
+    void setContextMaterialFiltering(RetailActorScene &, bool, bool) override {}
+    void setContextCulling(RetailActorScene &, std::int32_t) override {}
+    void bindBodyUserData(RetailActorScene &) override {}
+    void hudSwitchWeapon(std::int32_t) override { note("CHudManager::switchWeapon"); }
+    void hudShowCash(bool) override { note("CHudManager::showCash"); }
+    void updateContextSky(bool) override { note("GS3DStuff sky"); }
+    void setMap(std::int32_t) override { note("Map::setMap"); }
+    void retroEffect(bool) override { note("CHudManager::retroEffect"); }
+    // ---- PlayerTest::stopDriving 0x304701's callees (recorded)
+    void playSound(std::int32_t sound, bool loop) override { note(fmt("SoundManager::playEx %d %d", sound, loop ? 1 : 0)); }
+    bool areBlockingCommandsSkipped() override {
+        note("ScriptManager::areBlockingCommandsSkipped");
+        return false;
+    }
+    void positionInVehicle(bool left) override { note(fmt("Character::positionInVehicle %d", left ? 1 : 0)); }
+    void rotateSceneToVehicle(const std::string &v) override { note("rotateSceneToVehicle " + v); }
+    void vehicleStopDriving(const std::string &v) override { note("Vehicle::stopDriving " + v); }
+    void lockControls() override { note("CControlManager::lock"); }
+    void copyVehiclePhysicInfo(const std::string &v) override { note("PhysicAttributes::SetPhysicInfo " + v); }
+    float vehicleSpeed(const std::string &v) override {
+        note("Vehicle::GetSpeed " + v);
+        return 0.f;
+    }
+    void raisePlayerEvent(std::int32_t id) override { note(fmt("EventManager::raise EvPlayer %d", id)); }
+    void playerDrives(const std::optional<std::string> &v) override {
+        note("ScriptManager::playerDrives " + v.value_or("NULL"));
+    }
+};
+// GetRandomDestination's shared lrand48 (counted).
+struct Rolls final : RetailRandomPositionSource {
+    std::vector<std::int32_t> values;
+    std::size_t consumed = 0;
+    std::int32_t lrand48() override {
+        if (consumed == values.size())
+            throw std::logic_error("unexpected lrand48 consumption");
+        return values[consumed++];
+    }
+};
+// K09 PhysicAttributes::Init 0x3200f9 / GetHeight(p, 0, false) 0x31ff49 of a Character's +0x1c: the
+// RetailWorldVehiclePhysics::init / height bodies over the Character's height controller (recorded).
+struct PhysicCallees final : RetailSpawnPhysicCallees {
+    std::vector<std::string> *log = nullptr;
+    static RetailHeightController &controller(RetailLevelObject &object) {
+        auto *character = dynamic_cast<RetailCharacter *>(&object);
+        auto *physics = character ? dynamic_cast<RetailCharacterPhysics *>(character->physics()) : nullptr;
+        if (!physics)
+            throw std::logic_error("not a Character PhysicAttributes");
+        return physics->actor().heightController();
+    }
+    void init(RetailLevelObject &object, std::uint16_t material, std::uint16_t triangle,
+              const RetailSpawnVector &position) override {
+        log->push_back(fmt("PhysicAttributes::Init %u %u %.3f %.3f %.3f", unsigned(material), unsigned(triangle),
+                           double(position[0]), double(position[1]), double(position[2])));
+        controller(object).init(material, triangle, position);
+    }
+    float height(RetailLevelObject &object, const RetailSpawnVector &position) override {
+        log->push_back(fmt("PhysicAttributes::GetHeight %.3f %.3f %.3f", double(position[0]), double(position[1]),
+                           double(position[2])));
+        return controller(object).height(position, 0, false);
     }
 };
 // Weapon.cpp's callees: the device clock (Weapon::isReady 0x330a49 reads it once; recorded) and the
@@ -275,27 +432,40 @@ struct Rig {
     // ---- the K25 part's owners
     PlayerWeapons playerWeapons;
     Combat combat;
+    Rolls rolls;
+    std::unique_ptr<RetailRandomPosition> randomPosition;
+    PhysicCallees physics;
     bool bound = true;
     RetailWorldControlsFoot foot{RetailWorldControlsFootOwners{
         [this]() { return bound ? &player() : nullptr; }, [this]() { return weapons; },
         [this]() -> RetailPlayerTargetHost * { return &playerHost; },
-        [this]() -> RetailPlayerWeaponHost & { return playerWeapons; }, combat}};
+        [this]() -> RetailPlayerWeaponHost & { return playerWeapons; }, combat,
+        [this](const std::string &name) { return playerHost.vehicleObject(name); },
+        [this]() -> RetailRandomPosition & { return *randomPosition; }, physics}};
 
     Rig() {
         tables.setup();
-        mesh.positions = {{0, 0, 10}, {100, 0, 10}, {0, 100, 10}};
-        mesh.buffers.push_back({"", {0, 1, 2}});
-        navigation.buffers.resize(1);
-        for (std::size_t i = 0; i < 8; ++i)
-            navigation.buffers[0].neighbors[i] = {std::uint16_t(i < 6 ? UINT16_MAX : 0)};
-        navigation.buffers[0].roadFlags = {0};
-        navigation.buffers[0].overlaps.resize(1);
-        navigation.cliffVertexKeys.resize(6);
-        navigation.materialBuffers.fill(0);
+        // Eight material buffers (LoadArrays' order; MATERIAL_TYPE_* = their .data images 0..7), each with
+        // two isolated triangles: one near the origin (Z 10) and one 1000 away on X (Z 30).
+        mesh.positions = {{0, 0, 10}, {100, 0, 10}, {0, 100, 10}, {1000, 0, 30}, {1100, 0, 30}, {1000, 100, 30}};
+        mesh.buffers.resize(8);
+        navigation.buffers.resize(8);
+        for (std::size_t b = 0; b < 8; ++b) {
+            mesh.buffers[b].indices = {0, 1, 2, 3, 4, 5};
+            for (std::size_t i = 0; i < 8; ++i)
+                navigation.buffers[b].neighbors[i].assign(2, std::uint16_t(i < 6 ? UINT16_MAX : 0));
+            navigation.buffers[b].roadFlags = {0, 0};
+            navigation.buffers[b].overlaps.resize(2);
+            navigation.materialBuffers[b] = static_cast<std::uint16_t>(b);
+        }
+        navigation.cliffVertexKeys.resize(mesh.positions.size() * 2);
         terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation);
+        randomPosition = std::make_unique<RetailRandomPosition>(*terrain, rolls);
         weapons->init();
         playerHost.log = &log;
+        playerHost.car->log = &log;
         weaponHost.log = &log;
+        physics.log = &log;
     }
     // GS3DStuff::load step 9's PlayerTest (never destroyed).
     RetailPlayerObject &player() {
@@ -317,6 +487,15 @@ struct Rig {
 
 std::unique_ptr<RetailCharacterPhysics> PlayerHost::createPhysicAttributes(RetailPhysicsOwnerState &owner) {
     return std::make_unique<TestPhysics>(*rig->terrain, *rig->world, owner);
+}
+RetailPlayerContextAnimation PlayerHost::bindContextAnimation(RetailActorScene &, const char *) {
+    auto shadow = std::make_shared<RetailActorScene>(source);
+    rig->graph.attachActor(shadow);
+    shadows.push_back(shadow);
+    scenes.push_back(std::make_unique<AnimationScene>(shadow->root()));
+    auto &m = rig->playerObject->movementState();
+    bindings.push_back(std::make_unique<RetailActorAnimationBinding>(catalog, *scenes.back(), m.animation, m.movementFlags));
+    return {bindings.back().get(), &shadow->root()};
 }
 
 std::unique_ptr<Rig> rig() { return std::make_unique<Rig>(); } // the rig is too large for the Debug stack
@@ -489,7 +668,9 @@ void playerRows() {
     // startDriving / stopDriving reach the native PlayerTest functions (their first host callees).
     require(contains(rejection([&] { foot.startDriving(); }), "stopSound"), "startDriving is PlayerTest::startDriving");
     p.carState().vehicleVisibleInCinematic = true;
-    require(contains(rejection([&] { foot.stopDriving(RetailPlayerCarState::exitDoor, true); }), "playSound"),
+    // (OG-253: the fixture host now answers stopDriving's sound / script callees; with no Character vehicle the
+    // native body stops at its NULL vehicle.)
+    require(contains(rejection([&] { foot.stopDriving(RetailPlayerCarState::exitDoor, true); }), "Character vehicle"),
             "stopDriving is PlayerTest::stopDriving");
     require(!p.carState().vehicleVisibleInCinematic, "PlayerTest::stopDriving's first store");
     // rotatePlayer: GetRotation without a scene node is the original NULL dereference.
@@ -518,12 +699,78 @@ void vehicleRows() {
             "unknown identity refused");
     r->playerHost.vehicleExists = false;
     require(foot.playerVehicle() == 0, "a name without a Vehicle object: getVehicle NULL");
-    // The no-door exit throws before its first statement (stopDriving's +376 store).
+    // The no-door exit of a Vehicle name without a Vehicle object (the handler's NULL +8) throws before
+    // its first statement (stopDriving's +376 store).
     p.carState().vehicleVisibleInCinematic = true;
     const auto exit = rejection([&] { foot.exitVehicleToSidewalk(a); });
-    require(contains(exit, "GetRandomDestination 0x31aa5d") && contains(exit, "PhysicAttributes::Init 0x3200f9"),
-            "exitVehicleToSidewalk names its unported callees");
+    require(contains(exit, "has no Vehicle object") && contains(exit, "GetPosition"),
+            "exitVehicleToSidewalk of a NULL Vehicle refused");
     require(p.carState().vehicleVisibleInCinematic, "exitVehicleToSidewalk leaves no partial exit");
+}
+
+// ------------------------------------------------------------------ the no-door exit (OG-253)
+// CDrivingControlHandler::onEvent 0x32e20c..0x32e2ee: stopDriving(MovingOut, true); GetRandomDestination(
+// MATERIAL_TYPE_SIDEWALK, triangle, (handler +8) GetPosition, 0, 0); SetPosition; SetRotation(rotationFromTo(
+// (0, 0, 1), node Z) * GetRotation); Init(material, triangle, GetPosition); dest.Z = GetHeight(dest, 0,
+// false); SetPosition(dest); _SetTarget(0, true); goToIdle.
+void exitRows() {
+    auto r = rig();
+    auto &foot = r->foot;
+    auto &p = r->player();
+    r->playerContext = -1; // the ctor's word (the rig pre-stores step 9's 0)
+    p.switchContext(0, false); // world-load step 9: the Player's scene, shadow and animation binding
+    p.carState().vehicle = "car";
+    p.carState().flags240 |= RetailPlayer::inVehicleFlag;
+    const auto id = foot.playerVehicle();
+    require(id != 0, "the Player's vehicle identity");
+    r->playerHost.car->position = {1050.f, 40.f, 0.f};
+    r->rolls.values = {7};
+    // What the native PlayerTest::_SetTarget(NULL, true) 0x301261 records on these hosts.
+    r->log.clear();
+    p.setPlayerTarget(nullptr, true);
+    const auto setTarget = r->log;
+    r->log.clear();
+    const auto rotationBefore = p.sceneNode()->root().rotation();
+    foot.exitVehicleToSidewalk(id);
+    // The sidewalk buffer (1): the centre nearest the vehicle (minimum = maximum = 0: the mean 0, i.e. the
+    // nearest) is triangle 1 (index offset 3), (3100 / 3, 100 / 3, 30).
+    const float third = 1.f / 3.f;
+    const RetailHeightPoint centre{(1000.f + (1000.f + 1100.f)) * third, (100.f + (0.f + 0.f)) * third,
+                                   (30.f + (30.f + 30.f)) * third};
+    std::vector<std::string> expected{"SoundManager::playEx 101 1",
+                                      "ScriptManager::areBlockingCommandsSkipped",
+                                      "Character::positionInVehicle 1",
+                                      "rotateSceneToVehicle car",
+                                      "Vehicle::stopDriving car",
+                                      "CControlManager::lock",
+                                      "PhysicAttributes::SetPhysicInfo car",
+                                      "Vehicle::GetSpeed car",
+                                      "EventManager::raise EvPlayer 10",
+                                      "ScriptManager::playerDrives NULL",
+                                      "Vehicle::GetPosition",
+                                      fmt("PhysicAttributes::Init 1 3 %.3f %.3f %.3f", double(centre[0]),
+                                          double(centre[1]), double(centre[2])),
+                                      fmt("PhysicAttributes::GetHeight %.3f %.3f %.3f", double(centre[0]),
+                                          double(centre[1]), double(centre[2]))};
+    expected.insert(expected.end(), setTarget.begin(), setTarget.end());
+    compare("exitVehicleToSidewalk", expected, r->log);
+    require(r->rolls.consumed == 1, "GetRandomDestination consumes one shared lrand48");
+    require(p.carState().carState == RetailPlayerCarState::movingOut, "stopDriving(MovingOut)");
+    require(!(p.carState().flags240 & RetailPlayer::inVehicleFlag), "stopDriving clears the in-vehicle bit");
+    require(p.carState().vehicle == std::optional<std::string>("car"),
+            "the Character vehicle stays for finishedStopDriving");
+    const auto &info = PhysicCallees::controller(p).state(0);
+    require(info.triangle.buffer == 1 && info.triangle.indexOffset == 3, "PhysicInfo[0] = the sidewalk triangle");
+    const auto at = p.sceneNode()->root().position();
+    require(at[0] == centre[0] && at[1] == centre[1] && at[2] == 30.f,
+            fmt("SetPosition(dest, Z = GetHeight): %.4f %.4f %.4f", double(at[0]), double(at[1]), double(at[2])));
+    // The fixture scene's absolute Z axis is (0, 0, 1): rotationFromTo is the identity quaternion.
+    require(p.sceneNode()->root().rotation() == rotationBefore, "SetRotation(identity * GetRotation)");
+    require(p.isCurrentAnimation(p.getSpecificAnimation(165)), "goToIdle selects the idle animation");
+    // The no-door exit before world-load step 9 is the original NULL dereference.
+    r->bound = false;
+    require(contains(rejection([&] { foot.exitVehicleToSidewalk(id); }), "PlayerTest::GetPlayer() is NULL"),
+            "exitVehicleToSidewalk without a Player");
 }
 
 // ------------------------------------------------------------------ PlayerTest::initDriving 0x301911
@@ -575,6 +822,15 @@ void initDrivingRows() {
             "initDriving with +368 set reaches PlayerTest::setAnim");
     require(r->log == then({"CameraManager::setTouchScreenInputs 1"}),
             "initDriving with +368 set: _SetTarget, setTouchScreenInputs(true) before setAnim");
+    // OG-253: +368 NULL and +312 NULL (0x301992..0x3019ac): +368 = NULL and CameraManager::goBehind(NULL)
+    // (FollowCamera::goBehind returns on it), then setTouchScreenInputs(false). No throw.
+    script.nearVehicle.reset();
+    script.moveToTarget.reset();
+    r->log.clear();
+    foot.initDriving(false);
+    require(r->log == then({"CameraManager::goBehind NULL", "CameraManager::setTouchScreenInputs 0"}),
+            "initDriving with +312 NULL: goBehind(NULL), setTouchScreenInputs(false)");
+    require(!script.moveToTarget && !script.nearVehicle, "initDriving with +312 NULL leaves +368 NULL");
 }
 
 // ------------------------------------------------------------------ explicit-throw boundaries
@@ -587,7 +843,9 @@ void boundaryRows() {
     RetailWorldControlsFoot noWeapon{RetailWorldControlsFootOwners{
         [&]() { return &empty->player(); }, [&]() { return &bare; },
         [&]() -> RetailPlayerTargetHost * { return &empty->playerHost; },
-        [&]() -> RetailPlayerWeaponHost & { return empty->playerWeapons; }, empty->combat}};
+        [&]() -> RetailPlayerWeaponHost & { return empty->playerWeapons; }, empty->combat,
+        [&](const std::string &name) { return empty->playerHost.vehicleObject(name); },
+        [&]() -> RetailRandomPosition & { return *empty->randomPosition; }, empty->physics}};
     require(!rejection([&] { noWeapon.currentWeaponType(); }).empty(), "currentWeaponType before WeaponManager::init");
     // Before world-load step 9 every Player callee is the original NULL dereference.
     r->bound = false;
@@ -740,6 +998,7 @@ int main() {
         attackRows();
         playerRows();
         vehicleRows();
+        exitRows();
         initDrivingRows();
         boundaryRows();
         facadeRows();

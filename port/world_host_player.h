@@ -107,7 +107,7 @@ class RetailPlayerScriptPart {
     virtual void enterCar(bool changeCamera) = 0;              // CControlManager::enterCar
     virtual void exitCar(bool restoreCamera) = 0;              // CControlManager::exitCar
     virtual void cameraFollowPlayer() = 0;
-    virtual void cameraGoBehind(const std::string &vehicle) = 0;
+    virtual void cameraGoBehind(const std::optional<std::string> &vehicle) = 0; // NULL: retailCameraNull
     virtual void cameraGoToSide(bool left) = 0;
     virtual void setTouchScreenInputs(bool enabled) = 0;
     virtual void raisePlayerEvent(std::int32_t id) = 0;        // EventManager::raise(EvPlayer(id))
@@ -407,7 +407,7 @@ class RetailWorldPlayerHost final : public RetailPlayerObjectHost {
     void enterCar(bool changeCamera) override;
     void exitCar(bool restoreCamera) override;
     void cameraFollowPlayer() override;
-    void cameraGoBehind(const std::string &vehicle) override;
+    void cameraGoBehind(const std::optional<std::string> &vehicle) override;
     void cameraGoToSide(bool left) override;
     void setTouchScreenInputs(bool enabled) override;
     void raisePlayerEvent(std::int32_t id) override;

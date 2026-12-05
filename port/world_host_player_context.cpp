@@ -355,7 +355,7 @@ void RetailWorldPlayerHost::unlockControls() { parts.script.unlockControls(); }
 void RetailWorldPlayerHost::enterCar(bool changeCamera) { parts.script.enterCar(changeCamera); }
 void RetailWorldPlayerHost::exitCar(bool restoreCamera) { parts.script.exitCar(restoreCamera); }
 void RetailWorldPlayerHost::cameraFollowPlayer() { parts.script.cameraFollowPlayer(); }
-void RetailWorldPlayerHost::cameraGoBehind(const std::string &vehicle) { parts.script.cameraGoBehind(vehicle); }
+void RetailWorldPlayerHost::cameraGoBehind(const std::optional<std::string> &vehicle) { parts.script.cameraGoBehind(vehicle); }
 void RetailWorldPlayerHost::cameraGoToSide(bool left) { parts.script.cameraGoToSide(left); }
 void RetailWorldPlayerHost::setTouchScreenInputs(bool enabled) { parts.script.setTouchScreenInputs(enabled); }
 void RetailWorldPlayerHost::raisePlayerEvent(std::int32_t id) { parts.script.raisePlayerEvent(id); }

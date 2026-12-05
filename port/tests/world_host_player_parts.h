@@ -54,7 +54,7 @@ struct StrictPlayerScriptPart : RetailPlayerScriptPart {
     void enterCar(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::enterCar"); }
     void exitCar(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::exitCar"); }
     void cameraFollowPlayer() override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::cameraFollowPlayer"); }
-    void cameraGoBehind(const std::string &) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::cameraGoBehind"); }
+    void cameraGoBehind(const std::optional<std::string> &) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::cameraGoBehind"); }
     void cameraGoToSide(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::cameraGoToSide"); }
     void setTouchScreenInputs(bool) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::setTouchScreenInputs"); }
     void raisePlayerEvent(std::int32_t) override { retailWorldSessionReach("K07", "RetailPlayerScriptPart::raisePlayerEvent"); }
