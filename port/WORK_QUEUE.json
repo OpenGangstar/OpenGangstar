@@ -710,7 +710,7 @@
       },
       "findings": [
         "Original b2_version at0x4b6068 independently verified as{2,0,1}; source compatibility still under investigation.",
-        "Recovered InitWorld config:AABB±2000m,zero gravity,allowSleep true,positionCorrection true,continuousPhysics false,custom contact listener/filter.",
+        "Recovered InitWorld config:AABB\u00b12000m,zero gravity,allowSleep true,positionCorrection true,continuousPhysics false,custom contact listener/filter.",
         "Official Google Code2.0.1 archive verified:866019bytes,SHA1 27a1a0bd08c81bbf661fa008645ee5c538bb2767,SHA256 62857048aa089b558561074154430883cee491eedd71247f75f488cba859e21f; historical zlib-style license.",
         "Native alignment adaptations required:4-byte allocation prefix and unaligned stack storage cannot be reused on x64.",
         "SolveTOI comparison difference resolved by original-finline-limit=40; retail maxProxies1024/maxPairs8192 verified. All36World methods match sizes/non-relocation bytes except alignment-padding candidates; whole-engine exact parity not claimed."
@@ -8123,7 +8123,7 @@
     },
     {
       "id": "OG-259",
-      "description": "Reconcile and integrate OG-216 (K29 ScriptManager) + OG-218 (K31) on current main: K29 owns setup objects (+0x1c/+0x20/+0x24 sprites, +0x28..+0x38 AnimObjects, +0x48 skip button) — OG-218 replaces RetailWorldScriptManagerSetupUnported with an adapter over K29 (skipButton(), introAnimationObject(), &sprites().intro, characterAnimation()) and fixes its VirtualButton comment (frame 1, type 0x12). K31 owns +0x40 Revive slot (writer respawnFromBustedOrDie 0x33e7ed, deleteRevive frees AnimObjects/Cash) — K29 drops revive/setRevive/currentRevive, updateRevive forwards to K31, K29 Revive test moves to K31. Record RetailWorldMissionManagerHost / RetailMissionManager::update duplicate rows as consolidation target.",
+      "description": "Reconcile and integrate OG-216 (K29 ScriptManager) + OG-218 (K31) on current main: K29 owns setup objects (+0x1c/+0x20/+0x24 sprites, +0x28..+0x38 AnimObjects, +0x48 skip button) \u2014 OG-218 replaces RetailWorldScriptManagerSetupUnported with an adapter over K29 (skipButton(), introAnimationObject(), &sprites().intro, characterAnimation()) and fixes its VirtualButton comment (frame 1, type 0x12). K31 owns +0x40 Revive slot (writer respawnFromBustedOrDie 0x33e7ed, deleteRevive frees AnimObjects/Cash) \u2014 K29 drops revive/setRevive/currentRevive, updateRevive forwards to K31, K29 Revive test moves to K31. Record RetailWorldMissionManagerHost / RetailMissionManager::update duplicate rows as consolidation target.",
       "resources": [
         "port/world_host_script_manager*",
         "port/world_host_mission_flow*",
@@ -8217,7 +8217,7 @@
     },
     {
       "id": "OG-264",
-      "description": "OG-242 review follow-ups. F1: production SpyGauge owner in vulkan.cpp — own one gauge (preferably the application RetailHud) in CityRender, call playback.missionConditions.bindSpyGauge after every playback rebuild / save restore, replace the draw at ~6218, delete spyGauge/spyLayers/spyVertices/spyWidth (~593, 734-750, 1855, 1962-1964, 8906), switch reads at ~4514/5743/8604 and script-25 checks ~9280-9301 to the gauge visible flag, then remove RetailHudSpyGauge::percentage and the presentation-only branch. Speculative-copy hazard (~10461/10510/10769): copies must not move the live gauge — add a const wouldFail-style query or bindSpyGauge(nullptr) on copies + no DriveWell slots in copies. F2: world_session.cpp conditionList.bindSpyGauge(&o.hud) + test. F3: dead store tests/world_host_spy_gauge.cpp:455. F4: StayBetween EventManager attach/detach + highlight, ProtectCar useDriveBadBG.",
+      "description": "OG-242 review follow-ups. F1: production SpyGauge owner in vulkan.cpp \u2014 own one gauge (preferably the application RetailHud) in CityRender, call playback.missionConditions.bindSpyGauge after every playback rebuild / save restore, replace the draw at ~6218, delete spyGauge/spyLayers/spyVertices/spyWidth (~593, 734-750, 1855, 1962-1964, 8906), switch reads at ~4514/5743/8604 and script-25 checks ~9280-9301 to the gauge visible flag, then remove RetailHudSpyGauge::percentage and the presentation-only branch. Speculative-copy hazard (~10461/10510/10769): copies must not move the live gauge \u2014 add a const wouldFail-style query or bindSpyGauge(nullptr) on copies + no DriveWell slots in copies. F2: world_session.cpp conditionList.bindSpyGauge(&o.hud) + test. F3: dead store tests/world_host_spy_gauge.cpp:455. F4: StayBetween EventManager attach/detach + highlight, ProtectCar useDriveBadBG.",
       "resources": [
         "port/vulkan.cpp (spy gauge)",
         "port/retail_mission.*",
@@ -8851,7 +8851,7 @@
     {
       "id": "OG-299",
       "status": "DONE",
-      "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist — implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour",
+      "description": "Resolve the 5 documented no-op host methods found by OG-287: CarSoundCallbacks::setPitch, RetailGS3DStuffHost::getCamera, RetailWorldLoadHost::initIPod / useIPodRadio / setPlaylist \u2014 implement faithfully from the original or make explicit, evidenced PC-equivalent behaviour",
       "note": "final base c277e08; HOST_INVENTORY hunk: drop and regenerate (OG-287 landed); remaining documented-noop RetailGSFailureHost::bindVideoDriver"
     },
     {
@@ -9067,7 +9067,7 @@
     },
     {
       "id": "OG-310",
-      "description": "formatRetailMissionTimer (shared by BeQuick / StayWithin / PhotographQuickly): original evaluate formats into an 8-byte stack buffer at sp+0x14; durations >= 6,000,000 ms overrun it and hit __stack_chk_fail. Decide and document faithful handling (explicit throw naming the original abort vs longer string); add oracle evidence. Also: RetailStayWithin::evaluate has max(0, ...) clamps — check against its original and fix like BeQuick/PhotographQuickly.",
+      "description": "formatRetailMissionTimer (shared by BeQuick / StayWithin / PhotographQuickly): original evaluate formats into an 8-byte stack buffer at sp+0x14; durations >= 6,000,000 ms overrun it and hit __stack_chk_fail. Decide and document faithful handling (explicit throw naming the original abort vs longer string); add oracle evidence. Also: RetailStayWithin::evaluate has max(0, ...) clamps \u2014 check against its original and fix like BeQuick/PhotographQuickly.",
       "resources": [
         "port/retail_mission.cpp (formatRetailMissionTimer, RetailStayWithin)"
       ],
@@ -9928,7 +9928,7 @@
         "OG-377"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-377 worker. Retail sets orientation 0."
     },
     {
@@ -9945,8 +9945,8 @@
         "OG-378"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
-      "notes": "From OG-378 review."
+      "status": "DONE",
+      "notes": "From OG-378 review. Landed BATCH68: menu declared before applicationWorld in presentImages; billboard pose digest 0x8742c517af531b05 (11 draws) pinned in opening smoke."
     },
     {
       "id": "OG-384",
@@ -9962,7 +9962,7 @@
         "OG-380"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-380. OG-380 review: the original's WeaponManager (Application +0x50) is deleted after tearDown with the application owners (D0 0x33123c, clean 0x3311e8); the weapon crash comes from native pooled-scene ownership. Also: tests do not observe camera-clean-before-Player, lockInstance->clean, or deleteTrailManager order (mutations M1/M2/M6 survive); deleteTrailManager before member destruction could make freeTireTrails throw from a destructor for an owned-but-unlisted Vehicle with a live trail."
     },
     {
@@ -9978,7 +9978,7 @@
         "OG-380"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-380."
     },
     {
@@ -10015,6 +10015,22 @@
       "blockers": [],
       "status": "IN_PROGRESS",
       "notes": "From OG-381 worker."
+    },
+    {
+      "id": "OG-388",
+      "description": "Port Menus::Confirm::GotFocus 0x2e8899 and Menus::Dialog::LostFocus 0x2e92b1 (menu_runtime_fx.cpp) so GSBustedMenu::ctor and GSBlockingTutorial::ctor complete (CopBribe push/popAll). Also: building a MenuRuntime after another was destroyed segfaults (Release and Debug) - find and fix the root cause (static/global state in menu_runtime or gameswf).",
+      "resources": [
+        "port/menu_runtime*.cpp",
+        "port/menu_runtime*.h"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-385"
+      ],
+      "blockers": [],
+      "status": "AVAILABLE",
+      "notes": "From OG-385 worker."
     }
   ],
   "orchestrator_resources": [

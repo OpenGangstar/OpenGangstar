@@ -779,6 +779,9 @@ public:
         const RetailVisibilityFrame* visibility = nullptr;  // updateVisibility renderables, original order
         uint64_t drawListDigest = 0;                        // retailBatchFrameDigest(*batches)
         uint64_t renderableDigest = 0;
+        // OG-383: the billboard pose (draw(): per registered billboard mesh node, its stored
+        // AbsoluteTransformation, posed vertices and draws). drawListDigest covers none of them.
+        uint64_t billboardDigest = 0;
         size_t animatedBillboards = 0;                      // CustomBillboardSceneNodes the scene's last walk showed
         // OG-144: billboard subtrees are not compiled (BATCH_GRID.md); the visibility pass
         // returns them as renderables and their mesh nodes register after the batch grid

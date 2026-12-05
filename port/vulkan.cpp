@@ -929,6 +929,8 @@ struct CityRender {
     std::chrono::steady_clock::time_point batchClock = std::chrono::steady_clock::now();
     struct StaticFrameRecord {
         uint64_t drawListDigest = 0, renderableDigest = 0;
+        uint64_t billboardDigest = 0; // OG-383: CityStaticBatches::Frame::billboardDigest
+        size_t billboardDraws = 0;
         size_t registrations = 0, draws = 0, indices = 0, renderables = 0, animatedBillboards = 0;
         std::array<uint32_t, 10> cameraBits{}; // eye, target, aspect, fov, near, far
     };
@@ -5812,6 +5814,10 @@ void dumpMenuImage(const Image& image, const char* name)
 constexpr std::array<uint32_t, 10> openingCameraBits{0xc745e356, 0xc6ff72d3, 0x447add9a, 0xc74c5463, 0xc70b9d70,
                                                   0x4460d266, 0x3fc00000, 0x3f5f66f3, 0x42480000, 0x460ca000};
 constexpr uint64_t openingDrawListDigest = 0x51cf5fe1673f877full; // OG-144 compile stream (BATCH_GRID.md)
+// OG-383: the opening billboard pose (CityStaticBatches::Frame::billboardDigest: 11 registered billboard draws).
+// A port regression pin (identical in Release and Debug), not an original-oracle value.
+constexpr uint64_t openingBillboardPoseDigest = 0x8742c517af531b05ull;
+constexpr size_t openingBillboardDraws = 11;
 
 // OG-144: the SMaterial words SMaterial::operator< compares for a production surface
 // (STransparentNodeEntry tie-break). The original compares ITexture pointers, which are
@@ -5854,10 +5860,15 @@ void checkOpeningStaticFrame(const CityRender& city)
               << frame.drawListDigest << "; visibility pass renderables " << std::dec << frame.renderables
               << " (digest 0x" << std::hex << frame.renderableDigest << std::dec << "), "
               << frame.animatedBillboards << " visible billboards animated.\n";
+    // OG-383: the billboard pose (CityStaticBatches::Frame::billboardDigest), beside the draw-list digests.
+    std::cout << "Opening billboard pose: " << frame.billboardDraws << " billboard draws, digest 0x" << std::hex
+              << frame.billboardDigest << std::dec << ".\n";
     if (frame.cameraBits != openingCameraBits)
         throw std::runtime_error("The opening camera changed; the original-oracle draw-list fixture does not apply.");
     if (frame.drawListDigest != openingDrawListDigest)
         throw std::runtime_error("The opening static city draw list differs from the original-oracle registration order.");
+    if (frame.billboardDraws != openingBillboardDraws || frame.billboardDigest != openingBillboardPoseDigest)
+        throw std::runtime_error("The opening billboard pose differs from its OG-383 regression pin.");
     if (!frame.registrations || !frame.draws)
         throw std::runtime_error("The opening camera registered no static city batches.");
     std::cout << "Opening static city draw list matches the original-oracle registration order.\n";
@@ -6177,6 +6188,8 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         CityRender::StaticFrameRecord record;
         record.drawListDigest = staticFrame->drawListDigest;
         record.renderableDigest = staticFrame->renderableDigest;
+        record.billboardDigest = staticFrame->billboardDigest;
+        record.billboardDraws = staticFrame->billboardDraws.size();
         record.registrations = staticFrame->batches->registrations.size();
         for (const auto& registration : staticFrame->batches->registrations)
             for (const auto& draw : registration.draws) {
@@ -8108,6 +8121,10 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     // RetailWorldSessionBoundary::updateScene, whose root walk stops strictly), ISceneManager drawAll (Application
     // +0x68; OG-377: RetailSceneManager::drawAll, whose first unported row throws), StateMachine::draw (the scene drawables list +0xc; GSLoading's list rasterised),
     // then ApplicationWorld::drawOverlays (HUD drawables, StateMachine::draw2d, ScriptManager::draw, MenuManager::draw).
+    // OG-383: the menu runtime is declared before the ApplicationWorld that borrows it, so it outlives the world on
+    // every exit, an exception included (Application::Quit order, STATE_MACHINE.md "OG-284": the session, then the
+    // application binding, before the menu runtime). ~ApplicationWorld unbinds its rows from the MenuRuntime.
+    std::unique_ptr<MenuRuntime> menu;
     std::unique_ptr<ApplicationWorld> applicationWorld;
     const auto drawState = [&] {
         if (!application) {
@@ -8152,7 +8169,6 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
     double movieTime = 0;
     unsigned displayedFrames = 0;
     bool introFinished = false;
-    std::unique_ptr<MenuRuntime> menu;
     std::unique_ptr<CityRender> cityRender;
     double nextMenuFrame = 0;
     std::optional<double> fadeTime;

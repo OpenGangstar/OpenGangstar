@@ -429,7 +429,8 @@ struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
         case RetailSessionRootChild::cityBillboard:
             // CustomBillboardSceneNode::OnAnimate 0x2f800d (or a DefaultFactory root's ISceneNode::OnAnimate).
             // A visible one reads CameraManager::getInstance()->getCamera() (0x2f8030): its getAbsolutePosition
-            // (vt+0xb8, the camera's stored +0x24 translation) and getTarget (vt+0x110, +0x150).
+            // (vt+0xb8, the camera's stored +0x24 translation) and getTarget (vt+0x11c, CCameraSceneNode::getTarget
+            // 0x25627d: +0x150).
             b.city->animateBillboardRoot(index, timeMs, rootParent(), *b.cityVisibility, [this] {
                 if (!b.cameraNode)
                     throw std::logic_error("CustomBillboardSceneNode::OnAnimate 0x2f800d (CameraManager::getInstance "

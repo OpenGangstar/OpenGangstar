@@ -3631,6 +3631,13 @@ public:
     }
 };
 
+// OG-383: FNV-1a over raw bytes (the billboard pose digest; the float words are hashed bit-exactly).
+void cityDigestBytes(uint64_t& h, const void* data, size_t size)
+{
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < size; ++i) h = (h ^ bytes[i]) * 0x100000001b3ull;
+}
+
 uint64_t cityRenderableDigest(const std::vector<RetailVisibilityEntry>& list)
 {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -3993,6 +4000,9 @@ const CityStaticBatches::Frame& CityStaticBatches::draw(const RetailVisibilityFr
     // (EAC_FRUSTUM_BOX: SViewFrustum::intersects with the transformed mesh box).
     s.frame.billboardDraws.clear();
     s.frame.posedVertices.clear();
+    // OG-383: billboardDigest hashes, per registered billboard mesh node in registration order, the node, its
+    // stored AbsoluteTransformation (16 float words), its posed vertices (when `vertices` is given) and its draws.
+    uint64_t billboardDigest = 0xcbf29ce484222325ull;
     for (const auto& entry : visibility.renderables) {
         if (!entry || *entry >= s.billboardMeshOf.size() || s.billboardMeshOf[*entry] < 0) continue;
         auto& record = s.billboardMeshes[static_cast<size_t>(s.billboardMeshOf[*entry])];
@@ -4007,6 +4017,8 @@ const CityStaticBatches::Frame& CityStaticBatches::draw(const RetailVisibilityFr
         if (!record.mesh->rawBoundsCm) throw std::runtime_error("Billboard mesh without its SMesh box.");
         const auto box = retailSceneTransformBoxEx(A, *record.mesh->rawBoundsCm);
         if (!retailBatchFrustumIntersects(frustum, {box[0], box[1]})) continue;
+        cityDigestBytes(billboardDigest, &record.node, sizeof record.node);
+        cityDigestBytes(billboardDigest, A.data(), sizeof(float) * A.size());
         if (vertices) {
             const auto transform = affine(A);
             const auto normals = normalTransform(transform);
@@ -4020,13 +4032,25 @@ const CityStaticBatches::Frame& CityStaticBatches::draw(const RetailVisibilityFr
                 }
             }
             s.frame.posedVertices.push_back({record.firstVertex, static_cast<uint32_t>(record.mesh->positions.size())});
+            // The words the pose writes: position, normal and reflectionNormal.
+            for (size_t i = 0; i < record.mesh->positions.size(); ++i) {
+                const auto& v = vertices[record.firstVertex + i];
+                cityDigestBytes(billboardDigest, v.position.data(), sizeof v.position);
+                cityDigestBytes(billboardDigest, v.normal.data(), sizeof v.normal);
+                cityDigestBytes(billboardDigest, v.reflectionNormal.data(), sizeof v.reflectionNormal);
+            }
         }
         record.renderNode->origin = {A[12], A[13], A[14]};
         for (size_t k = 0; k < record.surfaceCount; ++k) {
             const auto surface = record.firstSurface + k;
             s.frame.billboardDraws.push_back({surface, record.transparent[k]});
+            const uint64_t surfaceWord = surface;
+            const uint8_t transparentByte = record.transparent[k] ? 1 : 0;
+            cityDigestBytes(billboardDigest, &surfaceWord, sizeof surfaceWord);
+            cityDigestBytes(billboardDigest, &transparentByte, sizeof transparentByte);
         }
     }
+    s.frame.billboardDigest = billboardDigest;
     return s.frame;
 }
 
