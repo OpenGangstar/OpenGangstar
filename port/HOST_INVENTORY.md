@@ -2099,6 +2099,17 @@ RetailMissionScriptHost answers via RetailMissionHooks/RetailTravelHooks bound i
 ### K34 Script VM host S2: vehicles (22 methods; load 0, teardown 0)
 
 Files: `port/world_host_script_vehicles.cpp`. Depends on: K33, K09.
+OG-221 status: all 22 methods have a production body in the plain part `RetailWorldScriptVehicles`
+(world_host_script_vehicles.h) that the K33 RetailScriptHost facade forwards to (same names and
+signatures). Fields are the native RetailVehicle's (+344 aiFlags, +140 setAiTarget, +188 unknown188, +776
+setAiSpeed, +240 kind240, +421 / +901 state(), +511 stopFlags, +506..+509 wheelContacts, +648 skid, +920
+tuning().health then the Script's i2f); the Vehicle methods are RetailVehicle's (getPathToFollow,
+getCurrentWaypoint, setPathToFollow, loopPathToFollow, driveToLocation, explode, startDriving); Vehicle::setSpeed
+and PhysicAttributes::Init are the K09 RetailSpawnVehicleCallees / RetailSpawnPhysicCallees
+(RetailWorldVehiclePhysics; `retailWorldSessionScriptVehicleOwners` binds the session's). Native identity
+adaptation: vehiclePath recovers the Path handle of Vehicle +300 from the GameObjectManager lists (the
+RetailPath whose waypoints() the vehicle keeps). tests/world_host_script_vehicles.cpp replays original
+execution (tests/world_host_script_vehicles_original.inc, port/build/reviews/OG-221/og221_oracle.py).
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |

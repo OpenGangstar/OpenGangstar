@@ -109,6 +109,10 @@ Production users:
 * `RetailWorldNpcHost::showBloodPuddle` (K17, OG-194).
 * `RetailWorldVehicleScene::addPooledChild` (K08, OG-248): `Vehicle::grabSceneNode`'s mount
   `addChild` of the pooled smoke / fire / light / siren scenes.
+* `RetailScenePoolManager::Node::~Node` (OG-251): `SceneNodeManager::Node::~Node` 0x3215f1 calls
+  `remove` (vt+0x78, 0x321604) on any parent before its construction `drop`, so a pooled scene
+  still under a K08 mount or a K17 Character scene leaves that nested edge when `reclaimGarbage`
+  or pool teardown deletes its Node. Before OG-251 only a global-root parent was removed.
 
 Still unported:
 

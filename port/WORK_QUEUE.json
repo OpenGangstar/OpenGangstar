@@ -4814,7 +4814,7 @@
       ],
       "blockers": [],
       "baseline": null,
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "source": "OG-105 ledger proposal",
       "validation": [
         "Original-evidence tests (execution or disassembly-cited)",
@@ -7294,7 +7294,7 @@
       ],
       "blockers": [],
       "baseline": "f506819",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K26"
     },
     {
@@ -7419,9 +7419,10 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "cluster": "K34",
-      "review": "Reviewer ACCEPT, no edits; 184/184 both configs on f506819; oracle reproduced. Follow-up: RetailVehicle store const RetailPath* at +300 (removes vehiclePath GOM walk, per-frame in WaitPathEnded); HOST_INVENTORY K34 rows; K33 facade composition."
+      "review": "Reviewer ACCEPT, no edits; 184/184 both configs on f506819; oracle reproduced. Follow-up: RetailVehicle store const RetailPath* at +300 (removes vehiclePath GOM walk, per-frame in WaitPathEnded); HOST_INVENTORY K34 rows; K33 facade composition.",
+      "integration": "Integrated in BATCH3 on c0f2ddd (CMakeLists block conflict resolved): Release+Debug 0 warnings, ctest 194/194 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-222",
@@ -7438,8 +7439,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW",
-      "cluster": "K35"
+      "status": "VERIFIED",
+      "cluster": "K35",
+      "review": "Reviewer ACCEPT-WITH-EDITS: setNpcFaction real via RetailNpc::setFaction424 (+424 str at 0x33ac94/0x33acc0); CMake endif restored. 184/184 both configs on f506819; oracle 50 rows reproduced."
     },
     {
       "id": "OG-223",
@@ -7472,7 +7474,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K37"
     },
     {
@@ -7490,7 +7492,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K38"
     },
     {
@@ -7508,7 +7510,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K39"
     },
     {
@@ -7576,7 +7578,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K43"
     },
     {
@@ -7681,7 +7683,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-237",
@@ -7715,7 +7717,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-239",
@@ -7787,7 +7789,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-243",
@@ -7948,8 +7950,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "review": "Reviewer ACCEPT (MountRelease guard in test, SCENE_GRAPH/SCENE_POOL notes); 176/176 both configs on 935d4c6; digests unchanged."
+      "status": "DONE",
+      "review": "Reviewer ACCEPT (MountRelease guard in test, SCENE_GRAPH/SCENE_POOL notes); 176/176 both configs on 935d4c6; digests unchanged.",
+      "integration": "Integrated in BATCH3 on c0f2ddd (CMakeLists block conflict resolved): Release+Debug 0 warnings, ctest 194/194 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-252",
@@ -8081,14 +8084,34 @@
       "description": "Reconcile and integrate OG-216 (K29 ScriptManager) + OG-218 (K31) on current main: K29 owns setup objects (+0x1c/+0x20/+0x24 sprites, +0x28..+0x38 AnimObjects, +0x48 skip button) — OG-218 replaces RetailWorldScriptManagerSetupUnported with an adapter over K29 (skipButton(), introAnimationObject(), &sprites().intro, characterAnimation()) and fixes its VirtualButton comment (frame 1, type 0x12). K31 owns +0x40 Revive slot (writer respawnFromBustedOrDie 0x33e7ed, deleteRevive frees AnimObjects/Cash) — K29 drops revive/setRevive/currentRevive, updateRevive forwards to K31, K29 Revive test moves to K31. Record RetailWorldMissionManagerHost / RetailMissionManager::update duplicate rows as consolidation target.",
       "resources": [
         "port/world_host_script_manager*",
-        "port/world_host_mission_manager*",
-        "port/world_host_revive*"
+        "port/world_host_mission_flow*",
+        "port/tests/world_host_script_manager*",
+        "port/tests/world_host_mission_flow*"
       ],
       "priority": 1,
       "complexity": "medium",
       "dependencies": [
         "OG-216",
         "OG-218"
+      ],
+      "blockers": [],
+      "baseline": "c0f2ddd",
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-260",
+      "description": "Script VM part consolidation (OG-221/222 reviews): one shared object()/handle helper for K33/K34/K35(/K36/K38) parts (RetailWorldScriptNpcs::object is byte-identical to RetailWorldScriptObjects::object; put it next to RetailWorldScriptGame::handle in world_host_script_game.h); store the RetailPath* (not only RetailNpcPath*) in RetailNpcPathState and RetailVehicle +300 so npcPath / vehiclePath stop walking GOM lists every frame (WaitPathEnded); K35 vehicle() repeats K21 objectVehicle.",
+      "resources": [
+        "port/world_host_script_*",
+        "port/retail_npc.*",
+        "port/retail_vehicle.*",
+        "port/retail_ai.cpp"
+      ],
+      "priority": 2,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-221",
+        "OG-222"
       ],
       "blockers": [],
       "baseline": "pending",

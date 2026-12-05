@@ -65,6 +65,8 @@ class RetailScenePoolManager {
         friend class RetailScenePoolManager;
         Node(RetailActorGraph &, std::shared_ptr<RetailActorScene>);
         void setupUnmanaged(int parameterCount);
+        // The manager's borrowed graph: the port's entry for ISceneNode::remove.
+        RetailActorGraph &sceneGraph;
         bool available = true;
         std::shared_ptr<RetailActorScene> sceneNode;
         std::unique_ptr<void *[]> unmanaged;

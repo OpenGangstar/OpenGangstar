@@ -1800,6 +1800,22 @@ if(BUILD_TESTING)
         add_test(NAME world_host_save_assets COMMAND world_host_save_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
+# OG-221 (HOST_INVENTORY.md K34): RetailWorldScriptVehicles, the Script VM host part S2 (the Vehicle
+# methods of RetailScriptHost, world_host_script_vehicles.h) over the native RetailVehicle / RetailPath and
+# the K09 callees, against original execution (tests/world_host_script_vehicles_original.inc,
+# port/build/reviews/OG-221/og221_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_script_vehicles.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_vehicles.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_vehicles_test tests/world_host_script_vehicles.cpp)
+    target_link_libraries(world_host_script_vehicles_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_script_vehicles_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_script_vehicles COMMAND world_host_script_vehicles_test)
+endif()
 # OG-194 (HOST_INVENTORY.md K17): RetailWorldNpcHost, the production RetailNpcHost / RetailCharacterHost
 # facade and its K17 bodies (world_host_npc.h) over the world session's owners (the session library),
 # against original execution (tests/world_host_npc_original.inc, port/build/og194/og194_oracle.py).

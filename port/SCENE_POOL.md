@@ -41,7 +41,8 @@ manager.
   mode 0. Node fields: free flag, scene, unmanaged parameters (NULL) and
   last-return time (0).
 - Node0x321659 hides its scene, then adds it to the root. ~Node0x3215f1 removes
-  the scene, drops it, then deletes its parameters. ~Pool0x322155 deletes the
+  the scene from its current parent (any parent: the root or a nested mount, OG-251), drops it,
+  then deletes its parameters. ~Pool0x322155 deletes the
   name, then each Node in vector order. `tearDown`0x3221ad deletes the pools in
   order, clears the vector, then clears the map. The destructor0x322209 calls
   `tearDown`. `setup`0x32141d is empty.

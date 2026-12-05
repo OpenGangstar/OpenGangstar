@@ -38,22 +38,21 @@ template <class... Args> void appendFormat(std::string &out, const char *format,
 // Node constructor0x321659: free=1, scene, parameters=NULL, stamp=0; then
 // scene->setVisible(false) (vtable+0x50) and global root addChild (+0x6c).
 RetailScenePoolManager::Node::Node(RetailActorGraph &graph, std::shared_ptr<RetailActorScene> scene)
-    : sceneNode(std::move(scene)) {
+    : sceneGraph(graph), sceneNode(std::move(scene)) {
     sceneNode->root().setVisible(false);
     graph.attachActor(sceneNode);
 }
 
-// Node destructor0x3215f1: scene->remove() (vtable+0x78), then the original
-// IReferenceCounted::drop of the construction reference, then delete[] params.
+// Node destructor0x3215f1: when scene is set (0x3215fc), scene->remove()
+// (vtable+0x78, 0x321604), then the original IReferenceCounted::drop of the
+// construction reference (0x321614), then delete[] params (0x32161c).
 RetailScenePoolManager::Node::~Node() {
     if (sceneNode) {
-        auto &root = sceneNode->root();
-        // ISceneNode::remove detaches from the current parent, whichever global
-        // root that is. Only real graph-root edges exist for native scene roots.
-        if (auto *parent = root.parent()) {
-            if (auto *manager = root.sceneManager(); manager && parent == &manager->root())
-                manager->removeChild(&root);
-        }
+        // ISceneNode::remove 0x2728fd detaches from the current parent, whatever
+        // it is: the global root the Node constructor attached it to, or a nested
+        // mount (a vehicle light/siren/smoke dummy, a blood-puddle host) an owner
+        // re-parented the scene under through the OG-244 nested addChild edge.
+        sceneGraph.remove(sceneNode->root());
         sceneNode.reset();
     }
     unmanaged.reset();

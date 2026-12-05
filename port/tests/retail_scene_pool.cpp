@@ -449,6 +449,61 @@ void reclaimSwapOrderAndUnsigned() {
     require(wrap.pool(0).size() == 2, "used first entry blocks reclaim");
 }
 
+// OG-251: Node destructor 0x3215f1 calls ISceneNode::remove (vtable+0x78) on any parent.
+// A pooled scene an owner re-parented under a nested mount (vehicle light/siren/smoke
+// dummies through K08 addPooledChild, the blood puddle through K17 showBloodPuddle) and
+// then dropped back to the pool must leave that mount when reclaimGarbage deletes its
+// Node, and only then lose its last reference. Manager teardown does the same for a
+// still-used nested scene.
+void nestedMountRemoval() {
+    World world;
+    Clock clock(world);
+    Factory factory(world);
+    auto mountScene = std::make_shared<RetailActorScene>(world.source);
+    world.graph.attachActor(mountScene);
+    RetailActorSceneNode &mount = mountScene->root();
+    // Releases the mount (and any scene a failed check left under it) while World's
+    // event vectors still exist; World's graph is its first member, destroyed last.
+    struct MountRelease {
+        RetailActorGraph &graph;
+        RetailActorSceneNode &mount;
+        ~MountRelease() { graph.remove(mount); }
+    } release{world.graph, mount};
+    const auto mounted = [&](int n) {
+        const auto &children = mount.children();
+        return std::find(children.begin(), children.end(), world.roots[static_cast<std::size_t>(n)]) !=
+               children.end();
+    };
+    {
+        RetailScenePoolManager manager(world.graph, clock);
+        manager.findOrCreatePool(poolName, 1, &factory);
+        auto *s0 = manager.grab(0, nullptr, 0, nullptr);
+        auto *s1 = manager.grab(0, nullptr, 0, nullptr);
+        require(world.index(s0) == 0 && world.index(s1) == 1, "nested: grab identities");
+        world.take(); // checks hide/attach to the global root before re-parenting
+        world.graph.addChild(mount, RetailActorGraph::reference(world.scenes[0].lock()));
+        world.graph.addChild(mount, RetailActorGraph::reference(world.scenes[1].lock()));
+        require(mounted(0) && mounted(1) && world.roots[0]->parent() == &mount && !world.member(world.roots[0]),
+                "nested: both pooled scenes listed under the non-root mount");
+        clock.now = 10;
+        require(manager.drop(0, s0), "nested: drop keeps the scene under its mount");
+        require(mounted(0) && !world.scenes[0].expired(), "nested: dropped scene stays mounted until reclaimed");
+        world.take();
+        clock.now = 10 + 60001;
+        manager.reclaimGarbage();
+        require(manager.pool(0).size() == 1 && world.index(&manager.pool(0).node(0).scene()) == 1,
+                "nested: reclaim deletes the aged free node");
+        // DestroyProbe terminates unless the root had already left every parent.
+        require(!mounted(0) && world.scenes[0].expired(), "nested: reclaimed scene removed from the mount and released");
+        require(world.take() == std::vector<std::string>({"time 60011", "remove 0", "drop 0"}),
+                "nested: reclaim events");
+        require(mounted(1), "nested: the used sibling stays mounted");
+    }
+    require(!mounted(1) && world.scenes[1].expired(),
+            "nested: teardown removes the used scene from its mount and releases it");
+    require(world.take() == std::vector<std::string>({"remove 1", "drop 1"}), "nested: teardown events");
+}
+
 void boundariesAndIdentity() {
     World world;
     Clock clock(world);
@@ -560,12 +615,13 @@ int main() {
         originalPolicyPhases();
         extendWithFreePrefix();
         reclaimSwapOrderAndUnsigned();
+        nestedMountRemoval();
         boundariesAndIdentity();
         reportAndTeardown();
     } catch (const std::exception &error) {
         std::cerr << "retail_scene_pool: " << error.what() << '\n';
         return 1;
     }
-    std::cout << "retail_scene_pool: 16 original policy phases, adapted extend and boundaries passed\n";
+    std::cout << "retail_scene_pool: 16 original policy phases, adapted extend, nested-mount removal and boundaries passed\n";
     return 0;
 }
