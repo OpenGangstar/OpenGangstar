@@ -87,6 +87,8 @@ struct World {
     std::vector<std::string> log;
     std::map<std::string, std::vector<uint8_t>> resources;
     std::string language = "en";
+    // OG-392: +0x88 names of characters built by index (a button under a widget clip), read before the interned paths.
+    std::map<int, std::string> names;
 
     RetailFxRef ref(int i) { return reinterpret_cast<RetailFxRef>(&storage[static_cast<size_t>(i)]); }
     int index(RetailFxRef r) const
@@ -145,16 +147,40 @@ public:
     std::string name(RetailFxRef c) override
     {
         const int i = w.index(c);
+        if (const auto built = w.names.find(i); built != w.names.end()) return built->second;
         for (const auto& [path, at] : w.named)
             if (at == i) return path;
         unexpected("name");
     }
     void setCursorMatrix(RetailFxRef, const RetailFxMatrix&) override { unexpected("setCursorMatrix"); }
     std::vector<RetailFxRef> findCharacters(RetailFxRef, const char*, int32_t) override { return {}; }
-    void invokeASCallback(RetailFxRef, const char*) override { unexpected("invokeASCallback"); }
+    void invokeASCallback(RetailFxRef c, const char* callback) override
+    {
+        if (!listener) unexpected("invokeASCallback");
+        w.log.push_back("as " + std::to_string(w.index(c)) + " " + callback);
+    }
     void advance(float, bool) override { unexpected("advance"); }
-    void onEvent(RetailFxEvent&) override { unexpected("onEvent"); }
-    bool canHandleEvent(RetailFxEvent&) override { unexpected("canHandleEvent"); }
+    // OG-392: RenderFX +0xc8, the EventListener (MenuFX::OnEvent 0x3f02a9 / CanHandleEvent 0x3f0275), as the
+    // production RetailMenuRenderFXHost forwards it; unset, an event is unexpected.
+    void onEvent(RetailFxEvent& event) override
+    {
+        if (!listener) unexpected("onEvent");
+        listener->onEvent(event);
+    }
+    bool canHandleEvent(RetailFxEvent& event) override
+    {
+        if (!listener) unexpected("canHandleEvent");
+        return listener->canHandleEvent(event);
+    }
+    RetailMenuFX* listener = nullptr;
+    // OG-392: character vt+0x120 get_bound.
+    RetailFxRect bound(RetailFxRef c) override
+    {
+        if (!boundOf) unexpected("bound");
+        w.log.push_back("bound " + std::to_string(w.index(c)));
+        return boundOf(c);
+    }
+    std::function<RetailFxRect(RetailFxRef)> boundOf;
 
 private:
     World& w;
@@ -270,6 +296,23 @@ public:
         if (!amountOf) unexpected("formatAmount");
         return amountOf(amount, html, currency);
     }
+    // OG-392: Widgets::Volumes::OnEvent's SoundManager volumes and Preferences save, recorded into `volumes`.
+    void setSfxVolume(float volume) override
+    {
+        if (!volumes) unexpected("setSfxVolume");
+        volumes->push_back("sfx " + std::to_string(volume));
+    }
+    void setMusicVolume(float volume) override
+    {
+        if (!volumes) unexpected("setMusicVolume");
+        volumes->push_back("music " + std::to_string(volume));
+    }
+    void sampleAndSavePreferences() override
+    {
+        if (!volumes) unexpected("sampleAndSavePreferences");
+        volumes->push_back("save");
+    }
+    std::vector<std::string>* volumes = nullptr;
 
     // OG-342: the endpoints the Tutorial state reaches (empty: an unexpected call).
     std::function<void(int32_t)> onSound;
@@ -381,6 +424,9 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2edec1, // Widgets::Confirm::UpdateLocalization (OG-388)
     0x2edfbd, // Widgets::ConfirmPayment::UpdateLocalization (OG-388)
     0x2ef8c5, // Widgets::BlockingTutorial::UpdateLocalization (OG-388)
+    0x2ee061, // Widgets::Dialog::OnEvent (OG-392; Widgets::Confirm / Widgets::ConfirmPayment)
+    0x2eebc5, // Widgets::BlockingTutorial::OnEvent (OG-392)
+    0x2eff19, // Widgets::Volumes::OnEvent (OG-392)
 };
 
 void staticRows()
@@ -1106,6 +1152,308 @@ void confirmRows()
             "Menus::BlockingTutorial::LostFocus 0x2e94b9: MenuManager +0x1a8 has no widget 0x18");
 }
 
+// ---------------------------------------------------------------- OG-392: the widget button events
+
+// A character built by index with its +0x88 name and its parent (the clip it sits in).
+RetailFxRef built(World& w, int index, const char* name, RetailFxRef parent)
+{
+    if (static_cast<size_t>(index) >= w.storage.size()) w.storage.resize(static_cast<size_t>(index) + 1);
+    w.names[index] = name;
+    if (parent) w.parents[index] = w.index(parent);
+    return w.ref(index);
+}
+
+// RenderFX::SendEvent 0x3ef139 of a character event (RetailRenderFX::characterEvent's fields): the RenderFX +0xc8
+// listener (MenuFX::OnEvent), then the ActionScript callback when nothing handled it.
+RetailFxEvent sendEvent(Rig& rig, RetailFxRef character, int32_t type, float x = 0)
+{
+    RetailFxEvent event;
+    event.character = character;
+    event.name = rig.renderHost.name(character);
+    event.type = type;
+    event.x = x;
+    rig.renderFX.sendEvent(event);
+    return event;
+}
+
+void dialogEventRows()
+{
+    Rig rig;
+    rig.world.resources["ScriptChapterStartup.array"] = bigEndian({0});
+    rig.menu.setup();
+    rig.renderHost.listener = &rig.menu;
+    rig.menuHost.stateName = [&] { return rig.menu.getCurrentState()->name; };
+    rig.menuHost.onPop = [&] { rig.menu.popMenu(); };
+    auto& log = rig.world.log;
+    auto* bribe = rig.menu.getState("CopBribe");
+    auto* repair = rig.menu.getState("CarRepair");
+    auto* confirm = rig.menu.getState("Confirm");
+    auto* payment = rig.menu.widget(0x1c);
+    auto* dialog = rig.menu.widget(0x15);
+    require(payment->character == dialog->character && rig.renderHost.name(payment->character) == "widgetConfirm",
+            "widgets 0x15 and 0x1c are both MenuWidget(\"widgetConfirm\")");
+    // "widgetConfirm.btnYes" / ".btnNo" / ".btnFoo" (the event path, RenderFX::Event::GetCharacterPath 0x2e76e9) and a
+    // "btnYes" outside the widget ("widgetOther.btnYes").
+    const RetailFxRef yes = built(rig.world, 300, "btnYes", payment->character);
+    const RetailFxRef no = built(rig.world, 301, "btnNo", payment->character);
+    const RetailFxRef unknown = built(rig.world, 302, "btnFoo", payment->character);
+    const RetailFxRef otherClip = built(rig.world, 303, "widgetOther", nullptr);
+    const RetailFxRef outside = built(rig.world, 304, "btnYes", otherClip);
+    require(rig.menu.characterPath(yes) == "widgetConfirm.btnYes" && rig.menu.characterPath(outside) == "widgetOther.btnYes",
+            "the event paths");
+
+    // GSBustedMenu's confirm: CopBribe pushed, a "btnYes" release through RenderFX::SendEvent -> MenuFX::OnEvent ->
+    // MenuState::OnEvent -> Widgets::Dialog::OnEvent: +0x18 = 0xb, Notify(1) -> Menus::Confirm::Notify (+0x6c = 1,
+    // MenuManager::pop(true)); the event is handled (no ActionScript callback) and the cursor consumed.
+    rig.menu.pushMenu("CopBribe");
+    require(payment->listener == bribe && payment->word(0x18) == -1, "CopBribe listens to widget 0x1c, no button");
+    const int32_t consumed = rig.manager.consumedCursorCount;
+    log.clear();
+    auto event = sendEvent(rig, yes, 6);
+    require(event.handled && payment->word(0x18) == 0xb && bribe->byte(0x6c) == 1 && retailMenuConfirmConfirmed(bribe) &&
+                rig.menu.depth() == 0 && payment->listener == nullptr && !payment->isVisible(),
+            "a btnYes release confirms CopBribe (+0x18 = 0xb, +0x6c = 1) and pops it");
+    require(rig.manager.consumedCursorCount == consumed + 1, "MenuState::OnEvent consumes the cursor of the handled event");
+    for (const auto& row : log)
+        require(row.rfind("as ", 0) != 0, "a handled release runs no ActionScript callback: " + row);
+
+    // GSBustedMenu's refuse: CarRepair (also widget 0x1c), "btnNo": +0x18 = 0xd, +0x6c = 0, popped.
+    rig.menu.pushMenu("CarRepair");
+    repair->setByte(0x6c, 1);
+    event = sendEvent(rig, no, 6);
+    require(event.handled && payment->word(0x18) == 0xd && repair->byte(0x6c) == 0 && !retailMenuConfirmConfirmed(repair) &&
+                rig.menu.depth() == 0,
+            "a btnNo release refuses (+0x18 = 0xd, +0x6c = 0) and pops");
+
+    // An unknown "widgetConfirm.btn*" name keeps +0x18 (Widgets::Dialog::Show's -1) and still notifies: a refusal.
+    rig.menu.pushMenu("CopBribe");
+    event = sendEvent(rig, unknown, 6);
+    require(event.handled && payment->word(0x18) == -1 && bribe->byte(0x6c) == 0 && rig.menu.depth() == 0,
+            "an unknown button name keeps +0x18 and still notifies (refused, popped)");
+
+    // Not a release, or a path outside "widgetConfirm.btn": nothing; the event stays unhandled (ActionScript callback).
+    rig.menu.pushMenu("CopBribe");
+    log.clear();
+    event = sendEvent(rig, yes, 4);
+    require(!event.handled && payment->word(0x18) == -1 && rig.menu.depth() == 1, "a press does nothing");
+    event = sendEvent(rig, outside, 6);
+    require(!event.handled && payment->word(0x18) == -1 && rig.menu.depth() == 1 && bribe->byte(0x6c) == 0,
+            "a btnYes release outside widgetConfirm does nothing");
+    // strstr(path, "widgetConfirm.btn") must return the path itself: "widgetConfirm.btn" further in the path is not
+    // the widget's button (reviewer row).
+    const RetailFxRef nested =
+        built(rig.world, 307, "btnYes", built(rig.world, 306, "widgetConfirm", built(rig.world, 305, "outer", nullptr)));
+    require(rig.menu.characterPath(nested) == "outer.widgetConfirm.btnYes", "the nested event path");
+    event = sendEvent(rig, nested, 6);
+    require(!event.handled && payment->word(0x18) == -1 && rig.menu.depth() == 1 && bribe->byte(0x6c) == 0,
+            "a btnYes release whose path only contains widgetConfirm.btn further in does nothing");
+    require(log == std::vector<std::string>{"as 300 onPress", "as 304 onRelease", "as 307 onRelease"},
+            "the unhandled events reach their ActionScript callbacks");
+    // No listener: +0x18 is stored, nothing is notified, the event is handled.
+    payment->listener = nullptr;
+    event = sendEvent(rig, yes, 6);
+    require(event.handled && payment->word(0x18) == 0xb && rig.menu.depth() == 1 && bribe->byte(0x6c) == 0,
+            "without a listener the button is stored and nothing pops");
+    payment->listener = bribe;
+    rig.menu.popMenu();
+
+    // The strcmp table: index = button id; Menus::Confirm (widget 0x15) confirms only 0xb.
+    const char* const buttons[] = {"btnOk",   "btnOpen",    "btnSave",   "btnCancel", "btnClose",    "btnDiscard",
+                                   "btnApply", "btnReset",  "btnRestoreDefaults", "btnHelp", "btnSaveAll", "btnYes",
+                                   "btnYesToAll", "btnNo",  "btnNoToAll", "btnAbort", "btnRetry",    "btnIgnore"};
+    for (int32_t id = 0; id < 18; ++id) {
+        const RetailFxRef button = built(rig.world, 310 + id, buttons[id], dialog->character);
+        rig.menu.pushMenu("Confirm");
+        event = sendEvent(rig, button, 6);
+        require(event.handled && dialog->word(0x18) == id && confirm->byte(0x6c) == (id == 0xb ? 1 : 0) &&
+                    rig.menu.depth() == 0,
+                std::string("Widgets::Dialog::OnEvent: ") + buttons[id] + " is button " + std::to_string(id));
+    }
+
+    // The "%s%s" of the widget name and ".btn" into the 0x80-byte buffer: a longer name overruns it.
+    rig.menu.pushMenu("Confirm");
+    rig.world.names[rig.world.index(dialog->character)] = std::string(0x7c, 'w');
+    rejects([&] { sendEvent(rig, built(rig.world, 340, "btnYes", dialog->character), 6); },
+            "overruns the original's 0x80-byte sprintf buffer");
+    rig.world.names[rig.world.index(dialog->character)] = std::string(0x7b, 'w');
+    event = sendEvent(rig, built(rig.world, 341, "btnYes", dialog->character), 6);
+    require(event.handled && confirm->byte(0x6c) == 1 && rig.menu.depth() == 0, "a 0x7f-byte prefix fits");
+}
+
+void blockingTutorialEventRows()
+{
+    Rig rig;
+    rig.world.resources["ScriptChapterStartup.array"] = bigEndian({0});
+    rig.menu.setup();
+    rig.renderHost.listener = &rig.menu;
+    rig.menuHost.stateName = [&] { return rig.menu.getCurrentState()->name; };
+    rig.menuHost.onPop = [&] { rig.menu.popMenu(); };
+    std::vector<int32_t> sounds;
+    rig.menuHost.onSound = [&](int32_t id) { sounds.push_back(id); };
+    auto* state = rig.menu.getState("BlockingTutorial");
+    auto* widget = rig.menu.widget(0x18);
+    const RetailFxRef ok = built(rig.world, 300, "btnOk", widget->character);
+    const RetailFxRef cancel = built(rig.world, 301, "btnCancel", widget->character);
+
+    // GSBlockingTutorial's dismissal: Widgets::Tutorial::OnEvent first (a release other than "btnClose": +0x14 = -1,
+    // +0x20 = 0, consumeCursor, not handled), then "btnOk" notifies message 1 -> Menus::BlockingTutorial::Notify
+    // (MenuManager::pop(true), sound 0xd2).
+    rig.menu.pushMenu("BlockingTutorial");
+    require(rig.menu.depth() == 1 && widget->listener == state && sounds == std::vector<int32_t>{0xd5},
+            "BlockingTutorial pushed and listening to widget 0x18");
+    widget->setWord(0x14, 7);
+    widget->setByte(0x20, 1);
+    const int32_t consumed = rig.manager.consumedCursorCount;
+    auto event = sendEvent(rig, ok, 6);
+    require(event.handled && rig.menu.depth() == 0 && state->getDepth() == 0 && widget->listener == nullptr &&
+                sounds == std::vector<int32_t>{0xd5, 0xd2},
+            "a btnOk release pops BlockingTutorial (sound 0xd2)");
+    require(widget->word(0x14) == -1 && widget->byte(0x20) == 0 && rig.manager.consumedCursorCount == consumed + 2,
+            "Widgets::Tutorial::OnEvent ran first (+0x14 = -1, +0x20 = 0, consumeCursor), then MenuState::OnEvent's");
+
+    // Another release, a btnOk press: nothing pops (the release reaches its ActionScript callback).
+    rig.menu.pushMenu("BlockingTutorial");
+    sounds.clear();
+    rig.world.log.clear();
+    event = sendEvent(rig, cancel, 6);
+    require(!event.handled && rig.menu.depth() == 1 && sounds.empty(), "a btnCancel release does not dismiss");
+    event = sendEvent(rig, ok, 4);
+    require(event.handled && rig.menu.depth() == 1 && retailMenuTutorialCursorPressed(*widget),
+            "a btnOk press is Widgets::Tutorial's (handled, cursor pressed), not a dismissal");
+    require(rig.world.log == std::vector<std::string>{"as 301 onRelease"}, "the unhandled release's callback");
+    // No listener: handled, nothing pops.
+    widget->listener = nullptr;
+    event = sendEvent(rig, ok, 6);
+    require(event.handled && rig.menu.depth() == 1 && sounds.empty(), "btnOk without a listener is only handled");
+    widget->listener = state;
+    // "btnClose" is Widgets::Tutorial::OnEvent's own Notify(1) (handled there): it pops too.
+    event = sendEvent(rig, built(rig.world, 302, "btnClose", widget->character), 6);
+    require(event.handled && rig.menu.depth() == 0 && sounds == std::vector<int32_t>{0xd2},
+            "btnClose is notified by Widgets::Tutorial::OnEvent and pops once");
+    // An event already handled when it reaches vt+0x14 (MenuState::OnEvent stops at a handled event, so only a direct
+    // vt+0x14 call carries one): 0x2eebd4 reads +0x24 first and a "btnOk" release notifies nothing.
+    rig.menu.pushMenu("BlockingTutorial");
+    sounds.clear();
+    RetailFxEvent handled;
+    handled.character = ok;
+    handled.name = "btnOk";
+    handled.type = 6;
+    handled.handled = true;
+    widget->onEvent(handled);
+    require(handled.handled && rig.menu.depth() == 1 && sounds.empty(), "a handled btnOk release is not a dismissal");
+    rig.menu.popMenu();
+}
+
+void volumesEventRows()
+{
+    Rig rig;
+    rig.world.resources["ScriptChapterStartup.array"] = bigEndian({0});
+    rig.menu.setup();
+    rig.renderHost.listener = &rig.menu;
+    auto& log = rig.world.log;
+    std::vector<std::string> calls;
+    rig.menuHost.volumes = &calls;
+    std::vector<int32_t> sounds;
+    rig.menuHost.onSound = [&](int32_t id) {
+        if (rig.manager.isClearingFocus()) throw std::logic_error("a volume sound inside MenuManager::clearFocus");
+        sounds.push_back(id);
+        calls.push_back("sound " + hex(static_cast<uint32_t>(id)));
+    };
+    auto* volumes = rig.menu.widget(7);
+    require(std::strcmp(volumes->kind.className, "Widgets::Volumes") == 0, "widget 7 is Widgets::Volumes");
+    // A state listing only widget 7, on the MenuFX stack with the widget visible (Menus::OptionVolumes::GotFocus
+    // 0x2e8cc1 and Widgets::Volumes::Show 0x2f01c5 are not ported, so the stack is set directly).
+    static const RetailMenuState::Kind volumesKind{"Test::Volumes", "testVolumes", 0x68, {7}, {}};
+    RetailMenuState host(rig.menu, volumesKind);
+    rig.menu.stack.push_back(&host);
+    volumes->visible = true;
+    RecordingState listener(rig.menu, rig.world, "listener");
+    volumes->listener = &listener;
+    const RetailFxRef sfx = built(rig.world, 300, "barSFX", volumes->character);
+    const RetailFxRef music = built(rig.world, 301, "barMusic", volumes->character);
+    const RetailFxRef sfxVolume = built(rig.world, 302, "btnVolume", sfx);
+    const RetailFxRef musicVolume = built(rig.world, 303, "btnVolume", music);
+    const RetailFxRef sfxMute = built(rig.world, 304, "btnMute", sfx);
+    const RetailFxRef musicMute = built(rig.world, 305, "btnMute", music);
+    const RetailFxRef left = built(rig.world, 306, "btnLeft", volumes->character);
+    const RetailFxRef right = built(rig.world, 307, "btnRight", volumes->character);
+    const RetailFxRef loose = built(rig.world, 308, "btnVolume", volumes->character);
+    const RetailFxRef looseMute = built(rig.world, 309, "btnMute", volumes->character);
+    rig.renderHost.boundOf = [](RetailFxRef) { return RetailFxRect{-40.0f, 160.0f, 0.0f, 30.0f}; };
+    const char* stop = "Widgets::Volumes::UpdateLocalization 0x2ef415";
+    // Every handled event ends in the save tail: Preferences::SampleAndSave, then this vt+0x18 (still unported).
+    const auto handled = [&](RetailFxRef character, int32_t type, float x, std::vector<std::string> expected) {
+        calls.clear();
+        rejects([&] { sendEvent(rig, character, type, x); }, stop);
+        expected.push_back("save");
+        require(calls == expected, "Widgets::Volumes::OnEvent " + rig.menu.characterPath(character) + " type " +
+                                       std::to_string(type) + ": " + std::to_string(calls.size()) + " calls");
+    };
+    const auto ignored = [&](RetailFxRef character, int32_t type) {
+        calls.clear();
+        auto event = sendEvent(rig, character, type);
+        require(!event.handled && calls.empty(), "Widgets::Volumes::OnEvent ignores " + rig.menu.characterPath(character) +
+                                                     " type " + std::to_string(type));
+    };
+
+    // Drag / press of btnVolume: x / (x_max - x_min) + 0.05, clamped to [0, 1].
+    handled(sfxVolume, 5, 100.0f, {"sfx " + std::to_string(100.0f / 200.0f + 0.05f)});
+    require(log.back() == "bound 302", "the drag reads the event character's get_bound");
+    handled(musicVolume, 4, 30.0f, {"music " + std::to_string(30.0f / 200.0f + 0.05f)});
+    handled(sfxVolume, 5, 250.0f, {"sfx " + std::to_string(1.0f)});
+    handled(musicVolume, 5, -50.0f, {"music " + std::to_string(0.0f)});
+    handled(loose, 5, 10.0f, {}); // neither bar: handled, saved, no volume
+    ignored(sfxMute, 5);
+    ignored(sfxMute, 4);
+
+    // btnVolume release / focus out (MenuManager +0xc5 clear): the SFX bar's sound 0xe1, MenuManager::clearFocus.
+    rig.renderFX.controllers[0].focus = nullptr;
+    handled(sfxVolume, 6, 0, {"sound 0xe1"});
+    handled(musicVolume, 1, 0, {});
+    require(!rig.manager.isClearingFocus(), "+0xc5 is back to 0");
+    // btnMute release (not a focus out): volume 0 on its bar; neither bar: not handled.
+    handled(sfxMute, 6, 0, {"sfx " + std::to_string(0.0f)});
+    handled(musicMute, 6, 0, {"music " + std::to_string(0.0f)});
+    ignored(looseMute, 6);
+    ignored(sfxMute, 1);
+    // btnLeft / btnRight release: sound 0xdc, the listener's Notify(this, 1 / 2).
+    log.clear();
+    handled(left, 6, 0, {"sound 0xdc"});
+    handled(right, 6, 0, {"sound 0xdc"});
+    require(log == std::vector<std::string>{"notify=1", "notify=2"}, "btnLeft / btnRight notify messages 1 / 2");
+    ignored(left, 1);
+    ignored(right, 0);
+    ignored(sfxVolume, 7);
+
+    // MenuManager::isClearingFocus: MenuManager::clearFocus's RenderFX::SetFocus(NULL, 0) sends the focus out of a
+    // focused, enabled btnVolume through the real event path (SendEvent -> MenuFX::OnEvent -> MenuState::OnEvent); while
+    // +0xc5 is set Widgets::Volumes::OnEvent skips it (no sound, no nested clearFocus, no save), so the event stays
+    // unhandled and reaches "on_focus_out".
+    rig.renderHost.enabledOf = [](RetailFxRef) { return true; };
+    rig.world.labels[{302, "focus_out"}] = true;
+    rig.renderFX.controllers[0].focus = sfxVolume;
+    calls.clear();
+    log.clear();
+    retailMenuClearFocus(rig.menu);
+    require(calls.empty() && rig.renderFX.controllers[0].focus == nullptr && !rig.manager.isClearingFocus(),
+            "the clearFocus focus-out of btnVolume is skipped (+0xc5 set)");
+    require(!log.empty() && log.back() == "as 302 on_focus_out", "the skipped focus-out reaches its ActionScript callback");
+    // The same focus out outside clearFocus (RenderFX::SetFocus to another character) is a release: sound 0xe1, then
+    // MenuManager::clearFocus, whose nested SetFocus(NULL, 0) re-sends the focus out of the still focused btnVolume
+    // with +0xc5 set (skipped), then the save tail.
+    rig.renderFX.controllers[0].focus = sfxVolume;
+    calls.clear();
+    log.clear();
+    rejects([&] { rig.renderFX.setFocus(left, 0); }, stop);
+    require(calls == std::vector<std::string>{"sound 0xe1", "save"}, "a focus out of btnVolume: sound, clearFocus, save");
+    int32_t focusOuts = 0;
+    for (const auto& row : log) focusOuts += row == "as 302 on_focus_out";
+    require(focusOuts == 1 && rig.renderFX.controllers[0].focus == nullptr,
+            "the nested clearFocus focus-out was skipped (its callback ran once) and left controller 0 unfocused");
+    rig.renderHost.enabledOf = nullptr;
+    rig.menu.stack.pop_back();
+}
+
 int main()
 {
     try {
@@ -1115,6 +1463,9 @@ int main()
         setupAndCallees();
         tutorialRows();
         confirmRows();
+        dialogEventRows();
+        blockingTutorialEventRows();
+        volumesEventRows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;

@@ -41,6 +41,16 @@
 // widgets run Widgets::Confirm::UpdateLocalization 0x2edec1, Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd
 // (StringManager::formatAmount 0x34b3c5 through RetailMenuHost::formatAmount) and
 // Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5.
+//
+// OG-392: the widget button presses reach the states through the RenderFX event path (RenderFX::UpdateCursor 0x3ef511
+// / SetFocus 0x3ef201 -> RenderFX::SendEvent 0x3ef139 -> the RenderFX +0xc8 EventListener MenuFX::OnEvent 0x3f02a9 ->
+// MenuFX::GetStateHandler 0x3f01d1 -> MenuState::OnEvent 0x2e8551 -> each visible listed widget's vt+0x14):
+// Widgets::Dialog::OnEvent 0x2ee061 (a "<widget>.btn*" release stores the pressed button at +0x18 and notifies the
+// listener with message 1: Menus::Confirm::Notify confirms / refuses and pops), Widgets::BlockingTutorial::OnEvent
+// 0x2eebc5 (Widgets::Tutorial::OnEvent, then a "btnOk" release notifies message 1: Menus::BlockingTutorial::Notify pops)
+// and Widgets::Volumes::OnEvent 0x2eff19 (volume drag / release / mute / page arrows, skipping focus-outs while
+// MenuManager::isClearingFocus; its save tail reaches RetailMenuHost::sampleAndSavePreferences and the still unported
+// Widgets::Volumes::UpdateLocalization 0x2ef415).
 
 #include "retail_menu.h"
 
@@ -125,6 +135,11 @@ private:
     void setText(RetailFxRef field, const char* text, int32_t id, const char* site);
     void setStringText(const std::string& path, int32_t id, const char* site);
     std::string confirmPath(const char* site, const char* suffix) const;
+    // OG-392: Widgets::Dialog::OnEvent 0x2ee061 (Widgets::Confirm / Widgets::ConfirmPayment), Widgets::BlockingTutorial::
+    // OnEvent 0x2eebc5 and Widgets::Volumes::OnEvent 0x2eff19.
+    void dialogOnEvent(RetailFxEvent& event);
+    void blockingTutorialOnEvent(RetailFxEvent& event);
+    void volumesOnEvent(RetailFxEvent& event);
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };

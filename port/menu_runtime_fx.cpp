@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -149,7 +150,7 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
          {{0x14, "Widgets::Mission::OnEvent", 0x2ed215}, {0x18, "Widgets::Mission::UpdateLocalization", 0x2ed8ad}}},
         {"Widgets::Volumes", "widgetVolumes", 0x18,
          {{0x4, "Widgets::Volumes::Show", 0x2f01c5}, {0x8, "Widgets::Volumes::Hide (SoundManager playlist)", 0x2ecd99},
-          {0x14, "Widgets::Volumes::OnEvent", 0x2eff19}, {0x18, "Widgets::Volumes::UpdateLocalization", 0x2ef415}}},
+          {0x18, "Widgets::Volumes::UpdateLocalization", 0x2ef415}}},
         {"Widgets::Controls", "widgetControls", 0x1c,
          {{0x14, "Widgets::Controls::OnEvent", 0x2efda5},
           {0x18, "Widgets::Controls::UpdateLocalization", 0x2ee6ed}}},
@@ -179,19 +180,20 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         {"Widgets::BackgroundInGame", "widgetBG", 0x14, {}},
         {"Widgets::BackgroundMainMenu", "widgetBGMain", 0x14, {}},
         // OG-388: Widgets::Confirm::UpdateLocalization 0x2edec1, Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd
-        // and Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5 are ported.
-        {"Widgets::Confirm", "widgetConfirm", 0x1c, {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061}}},
+        // and Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5 are ported. OG-392: Widgets::Dialog::OnEvent
+        // 0x2ee061 (Confirm / ConfirmPayment), Widgets::BlockingTutorial::OnEvent 0x2eebc5 and Widgets::Volumes::OnEvent
+        // 0x2eff19 are ported.
+        {"Widgets::Confirm", "widgetConfirm", 0x1c, {}},
         {"MenuWidget", "widgetCarRepair", 0x14, {}},
         // OG-342: Widgets::Tutorial::OnEvent 0x2ee979 and UpdateLocalization 0x2ef6f5 are ported.
         {"Widgets::Tutorial", "widgetTutorial", 0x28, {}},
-        {"Widgets::BlockingTutorial", "widgetTutoBlock", 0x28,
-         {{0x14, "Widgets::BlockingTutorial::OnEvent", 0x2eebc5}}},
+        {"Widgets::BlockingTutorial", "widgetTutoBlock", 0x28, {}},
         {"MenuWidget", "widgetSplash", 0x14, {}},
         {"Widgets::GameSetting", "widgetGameSetting", 0x1c,
          {{0x14, "Widgets::GameSetting::OnEvent", 0x2efafd},
           {0x18, "Widgets::GameSetting::UpdateLocalization", 0x2ed575}}},
         {"Widgets::BlackBox", "widgetBlackBox", 0x18, {}},
-        {"Widgets::ConfirmPayment", "widgetConfirm", 0x20, {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061}}},
+        {"Widgets::ConfirmPayment", "widgetConfirm", 0x20, {}},
         {"MenuWidget", "widgetRetroEffect", 0x14, {}},
         {"Widgets::DemoBuy", "widgetBuy", 0x14,
          {{0x14, "Widgets::DemoBuy::OnEvent", 0x2ed1c5}, {0x18, "Widgets::DemoBuy::UpdateLocalization", 0x2ed809}}},
@@ -505,7 +507,116 @@ void RetailMenuWidget::disable()
 void RetailMenuWidget::onEvent(RetailFxEvent& event)
 {
     if (overridden(0x14)) unported(0x14);
-    if (std::strcmp(kind.className, "Widgets::Tutorial") == 0) tutorialOnEvent(event);
+    const std::string cls = kind.className;
+    if (cls == "Widgets::Tutorial") {
+        tutorialOnEvent(event);
+    } else if (cls == "Widgets::BlockingTutorial") {
+        blockingTutorialOnEvent(event);
+    } else if (cls == "Widgets::Confirm" || cls == "Widgets::ConfirmPayment") {
+        dialogOnEvent(event); // both classes' vt+0x14 is Widgets::Dialog::OnEvent 0x2ee061
+    } else if (cls == "Widgets::Volumes") {
+        volumesOnEvent(event);
+    }
+}
+
+// OG-392: Widgets::Dialog::OnEvent 0x2ee061 (vt+0x14 of Widgets::Confirm and Widgets::ConfirmPayment; event +0x0
+// character, +0x4 name, +0x8 type, +0x24 handled). MenuWidget::OnEvent 0x2ebe41 (nothing), then for a release
+// (type 6) only:
+//   sprintf(buf[0x80], "%s%s" 0x419e70, the +0x4 character's +0x88 tu_string name, ".btn" 0x41b010);
+//   strstr(RenderFX::Event::GetCharacterPath 0x2e76e9, buf) == GetCharacterPath (the event path starts with
+//   "<widget>.btn"); then the event name is matched with strcmp, in this order, against btnOk 0, btnOpen 1, btnSave 2,
+//   btnCancel 3, btnClose 4, btnDiscard 5, btnApply 6, btnReset 7, btnRestoreDefaults 8, btnHelp 9, btnSaveAll 0xa,
+//   btnYes 0xb, btnYesToAll 0xc, btnNo 0xd, btnNoToAll 0xe, btnAbort 0xf, btnRetry 0x10, btnIgnore 0x11
+//   (0x41b018..0x41b0d4); a match stores its index at +0x18 (Widgets::Dialog::GetPressedButton 0x2ebe89), an unknown
+//   name leaves +0x18 (0x2ee258 branches to the notify either way). Then a non-NULL +0xc listener gets vt+0x34
+//   Notify(this, 1) and the event is handled (+0x24 = 1).
+void RetailMenuWidget::dialogOnEvent(RetailFxEvent& event)
+{
+    if (event.type != 6) return;
+    const char* site = "Widgets::Dialog::OnEvent 0x2ee061";
+    const std::string prefix = confirmPath(site, ".btn"); // the 0x80-byte buffer (stack guard at sp+0x84)
+    if (menu.characterPath(event.character).rfind(prefix, 0) != 0) return;
+    static constexpr const char* buttons[] = {
+        "btnOk",     "btnOpen",    "btnSave",     "btnCancel", "btnClose",    "btnDiscard",
+        "btnApply",  "btnReset",   "btnRestoreDefaults", "btnHelp", "btnSaveAll", "btnYes",
+        "btnYesToAll", "btnNo",    "btnNoToAll",  "btnAbort",  "btnRetry",    "btnIgnore"};
+    for (int32_t index = 0; index < static_cast<int32_t>(std::size(buttons)); ++index) {
+        if (event.name != buttons[index]) continue;
+        setWord(0x18, index);
+        break;
+    }
+    if (listener) listener->notify(this, 1); // the listener's vt+0x34
+    event.handled = true;
+}
+
+// OG-392: Widgets::BlockingTutorial::OnEvent 0x2eebc5: Widgets::Tutorial::OnEvent 0x2ee979 (which leaves a release of
+// anything but "btnClose" unhandled), then an unhandled release (type 6) named "btnOk" (0x41b018) notifies the +0xc
+// listener (vt+0x34 Notify(this, 1)) when there is one, and is handled (+0x24 = 1).
+void RetailMenuWidget::blockingTutorialOnEvent(RetailFxEvent& event)
+{
+    tutorialOnEvent(event);
+    if (event.handled || event.type != 6 || event.name != "btnOk") return;
+    if (listener) listener->notify(this, 1);
+    event.handled = true;
+}
+
+// OG-392: Widgets::Volumes::OnEvent 0x2eff19. The event path is RenderFX::Event::GetCharacterPath 0x2e76e9 (read
+// first, for every event); "contains" below is strstr of it ("barSFX" 0x41b634, "barMusic" 0x41b63c).
+//   type 4 / 5 (press / drag) named "btnVolume" (0x41b628): the event character's vt+0x120 get_bound, value =
+//     event x (+0xc) / (x_max - x_min) + 0.05f (0x3d4ccccd), clamped to <= 1.0f then >= 0.0f; setSfxVolume(value) when
+//     the path contains "barSFX", else setMusicVolume(value) when it contains "barMusic"; handled.
+//   type 1 / 6 (focus out / release) while MenuManager::isClearingFocus 0x2e3f05 (+0xc5) is 0:
+//     "btnVolume": with "barSFX" in the path SoundManager +0x8c = 1, playEx(0xe1, NULL, false, 1.0f, 0, true, 1.0f,
+//       NULL), +0x8c = 0; then MenuManager::clearFocus 0x2e44ed; handled.
+//     type 6 "btnMute" (0x41b648): setSfxVolume(0) ("barSFX") or setMusicVolume(0) ("barMusic"; neither: nothing,
+//       unhandled).
+//     type 6 "btnLeft" / "btnRight" (0x41b5fc / 0x41b604): sound 0xdc in the +0x8c bracket, the listener's vt+0x34
+//       Notify(this, 1 / 2) when there is one; handled.
+//   Then, whenever the event is handled (also on entry), the save tail 0x2eff58: a stack Preferences,
+//   Preferences::SampleAndSave(Preferences::GetDefaultFilename()), this vt+0x18 UpdateLocalization
+//   (Widgets::Volumes::UpdateLocalization 0x2ef415), ~Preferences.
+void RetailMenuWidget::volumesOnEvent(RetailFxEvent& event)
+{
+    auto& host = menu.manager.renderFx();
+    const std::string path = menu.characterPath(event.character);
+    const auto contains = [&](const char* part) { return path.find(part) != std::string::npos; };
+    const auto setVolume = [&](float value) {
+        if (contains("barSFX")) host.setSfxVolume(value);
+        else if (contains("barMusic")) host.setMusicVolume(value);
+    };
+    if (event.type == 4 || event.type == 5) {
+        if (event.name == "btnVolume") { // 0x2effea
+            if (!event.character)
+                throw RetailMenuError("Widgets::Volumes::OnEvent 0x2eff19: the \"btnVolume\" event character is NULL "
+                                      "(the original calls its vt+0x120 get_bound).");
+            const RetailFxRect bound = menu.fx.bound(event.character);
+            float value = event.x / (bound.xMax - bound.xMin) + 0.05f;
+            if (value > 1.0f) value = 1.0f; // __aeabi_fcmpgt: a NaN keeps the value
+            if (value < 0.0f) value = 0.0f; // __aeabi_fcmplt
+            setVolume(value);
+            event.handled = true;
+        }
+    } else if ((event.type == 1 || event.type == 6) && !menu.manager.isClearingFocus()) { // 0x2eff88
+        if (event.name == "btnVolume") { // 0x2f0054
+            if (contains("barSFX")) host.playSound(0xe1);
+            retailMenuClearFocus(menu);
+            event.handled = true;
+        } else if (event.type == 6) {
+            if (event.name == "btnMute") {
+                if (contains("barSFX") || contains("barMusic")) {
+                    setVolume(0.0f);
+                    event.handled = true;
+                }
+            } else if (event.name == "btnLeft" || event.name == "btnRight") { // 0x2f00c4 / 0x2f011c
+                host.playSound(0xdc);
+                if (listener) listener->notify(this, event.name == "btnLeft" ? 1 : 2);
+                event.handled = true;
+            }
+        }
+    }
+    if (!event.handled) return; // 0x2eff4c
+    host.sampleAndSavePreferences();
+    updateLocalization();
 }
 
 void RetailMenuWidget::updateLocalization()

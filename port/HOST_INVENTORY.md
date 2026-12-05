@@ -3616,38 +3616,38 @@ world_host_menu_assets.
 | `RetailApplicationWorldRows::immobilizeVehicle` (retail_application.h:97) | partial | frame | `Vehicle::immobilize` 0x30a231 | 0x30a231 at vulkan.cpp:7628 | recorded 1 |  |
 | `RetailApplicationWorldRows::mobilizeVehicle` (retail_application.h:98) | partial | frame | `Vehicle::mobilize` 0x30a3e5 | 0x30a3e5 at vulkan.cpp:7629 | recorded 1 |  |
 | `RetailApplicationWorldRows::recordRepair` (retail_application.h:99) | routed | frame | `AchievementManager::recordRepair` 0x345ac5 | GSMenuRows | recorded 1 |  |
-| `RetailMenuHost::depth` (retail_menu.h:159) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
-| `RetailMenuHost::timeStamp` (retail_menu.h:160) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:244 | notReached 3; real 7 |  |
-| `RetailMenuHost::touches` (retail_menu.h:161) | routed | frame | TouchScreen vt+0x54 (ids) | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::touch` (retail_menu.h:162) | partial | frame | TouchScreen vt+0x40 | 0x34c44d at menu_runtime.cpp:261 | notReached 3; real 7 |  |
-| `RetailMenuHost::touchInZone` (retail_menu.h:163) | routed | frame | TouchScreen vt+0x34 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::clearTouches` (retail_menu.h:164) | routed | frame | `TouchScreenBase::clear` 0x34c399 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::updateCursor` (retail_menu.h:165) | routed | frame | `RenderFX::UpdateCursor` 0x3ef511 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::updateMenuFX` (retail_menu.h:166) | routed | frame | MenuFX vt+0x10 (Update(int, false)) | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::widgetCount` (retail_menu.h:167) | routed | frame | +0x1a8 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::widgetPresent` (retail_menu.h:168) | routed | frame | widgets[index] != nullptr | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::widgetVisible` (retail_menu.h:169) | routed | frame | `MenuWidget::IsVisible` 0x2ebe35 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::widgetCharacterVisible` (retail_menu.h:170) | routed | frame | character vt+0x148 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::widgetCharacterPlayState` (retail_menu.h:171) | routed | frame | character vt+0x8c | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::hideWidgetCharacter` (retail_menu.h:172) | routed | frame | character vt+0x144(false) | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::tutorialCursorPressed` (retail_menu.h:173) | routed | frame | `Widgets::Tutorial` | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::optionSettingsDepth` (retail_menu.h:174) | routed | frame | getState(...)->GetDepth() | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::refreshOptionSettings` (retail_menu.h:175) | routed | frame | `Menus::OptionGameSettings::Refresh` 0x2e7989 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::playSound` (retail_menu.h:176) | partial | frame | `SoundManager::playEx` 0x352b69 | 0x352b69 at menu_runtime.cpp:323 | notReached 3; real 5; recorded 2 |  |
-| `RetailMenuHost::pushState` (retail_menu.h:178) | routed | frame | MenuFX state stack MenuFX vt+0x24 | Runtime | notReached 3; real 5; recorded 2 |  |
-| `RetailMenuHost::switchState` (retail_menu.h:179) | routed | frame | MenuFX vt+0x28 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::popState` (retail_menu.h:180) | routed | frame | MenuFX vt+0x2c | Runtime | notReached 3; real 6; recorded 1 |  |
-| `RetailMenuHost::currentStateName` (retail_menu.h:181) | partial | frame | GetCurrentState()+8 | 0x3ecaa9 at menu_runtime.cpp:346 | notReached 3; real 7 |  |
-| `RetailMenuHost::refreshCurrentState` (retail_menu.h:182) | partial | frame | GetCurrentState() vt+0x30 | 0x3ecaa9 at menu_runtime.cpp:355 | notReached 3; real 5; recorded 2 |  |
-| `RetailMenuHost::findText` (retail_menu.h:184) | routed | frame | `RenderFX::Find` | Runtime | notReached 3; real 5; recorded 2 |  |
-| `RetailMenuHost::textVisible` (retail_menu.h:185) | routed | frame | vt+0x148 | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::setTextVisible` (retail_menu.h:186) | routed | frame | vt+0x144 | Runtime | empty 2; notReached 3; real 3; recorded 2 |  |
-| `RetailMenuHost::setMenuText` (retail_menu.h:187) | routed | frame | `RenderFX::SetText` | Runtime | notReached 3; real 6; recorded 1 |  |
-| `RetailMenuHost::textHeight` (retail_menu.h:188) | routed | frame | get_member("textHeight") | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::textY` (retail_menu.h:189) | routed | frame | get_member("_y") | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::setTextY` (retail_menu.h:190) | routed | frame | set_member("_y") | Runtime | empty 1; notReached 3; real 6 |  |
-| `RetailMenuHost::screenHeight` (retail_menu.h:191) | routed | frame | `Application::GetScreenDimensions` 0x2d483d | Runtime | notReached 3; real 7 |  |
-| `RetailMenuHost::string` (retail_menu.h:192) | routed | frame | `StringManager::getString` 0x34bb5d | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::depth` (retail_menu.h:173) | routed | frame | MenuFX +0xe4 | Runtime | real 10 |  |
+| `RetailMenuHost::timeStamp` (retail_menu.h:174) | partial | frame | `StateMachine::getTimeStamp` 0x2d6195 | 0x2d6195 at menu_runtime.cpp:244 | notReached 3; real 7 |  |
+| `RetailMenuHost::touches` (retail_menu.h:175) | routed | frame | TouchScreen vt+0x54 (ids) | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::touch` (retail_menu.h:176) | partial | frame | TouchScreen vt+0x40 | 0x34c44d at menu_runtime.cpp:261 | notReached 3; real 7 |  |
+| `RetailMenuHost::touchInZone` (retail_menu.h:177) | routed | frame | TouchScreen vt+0x34 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::clearTouches` (retail_menu.h:178) | routed | frame | `TouchScreenBase::clear` 0x34c399 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::updateCursor` (retail_menu.h:179) | routed | frame | `RenderFX::UpdateCursor` 0x3ef511 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::updateMenuFX` (retail_menu.h:180) | routed | frame | MenuFX vt+0x10 (Update(int, false)) | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::widgetCount` (retail_menu.h:181) | routed | frame | +0x1a8 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::widgetPresent` (retail_menu.h:182) | routed | frame | widgets[index] != nullptr | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::widgetVisible` (retail_menu.h:183) | routed | frame | `MenuWidget::IsVisible` 0x2ebe35 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::widgetCharacterVisible` (retail_menu.h:184) | routed | frame | character vt+0x148 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::widgetCharacterPlayState` (retail_menu.h:185) | routed | frame | character vt+0x8c | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::hideWidgetCharacter` (retail_menu.h:186) | routed | frame | character vt+0x144(false) | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::tutorialCursorPressed` (retail_menu.h:187) | routed | frame | `Widgets::Tutorial` | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::optionSettingsDepth` (retail_menu.h:188) | routed | frame | getState(...)->GetDepth() | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::refreshOptionSettings` (retail_menu.h:189) | routed | frame | `Menus::OptionGameSettings::Refresh` 0x2e7989 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::playSound` (retail_menu.h:190) | partial | frame | `SoundManager::playEx` 0x352b69 | 0x352b69 at menu_runtime.cpp:323 | notReached 3; real 5; recorded 2 |  |
+| `RetailMenuHost::pushState` (retail_menu.h:192) | routed | frame | MenuFX state stack MenuFX vt+0x24 | Runtime | notReached 3; real 5; recorded 2 |  |
+| `RetailMenuHost::switchState` (retail_menu.h:193) | routed | frame | MenuFX vt+0x28 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::popState` (retail_menu.h:194) | routed | frame | MenuFX vt+0x2c | Runtime | notReached 3; real 6; recorded 1 |  |
+| `RetailMenuHost::currentStateName` (retail_menu.h:195) | partial | frame | GetCurrentState()+8 | 0x3ecaa9 at menu_runtime.cpp:352 | notReached 3; real 7 |  |
+| `RetailMenuHost::refreshCurrentState` (retail_menu.h:196) | partial | frame | GetCurrentState() vt+0x30 | 0x3ecaa9 at menu_runtime.cpp:361 | notReached 3; real 5; recorded 2 |  |
+| `RetailMenuHost::findText` (retail_menu.h:198) | routed | frame | `RenderFX::Find` | Runtime | notReached 3; real 5; recorded 2 |  |
+| `RetailMenuHost::textVisible` (retail_menu.h:199) | routed | frame | vt+0x148 | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::setTextVisible` (retail_menu.h:200) | routed | frame | vt+0x144 | Runtime | empty 2; notReached 3; real 3; recorded 2 |  |
+| `RetailMenuHost::setMenuText` (retail_menu.h:201) | routed | frame | `RenderFX::SetText` | Runtime | notReached 3; real 6; recorded 1 |  |
+| `RetailMenuHost::textHeight` (retail_menu.h:202) | routed | frame | get_member("textHeight") | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::textY` (retail_menu.h:203) | routed | frame | get_member("_y") | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::setTextY` (retail_menu.h:204) | routed | frame | set_member("_y") | Runtime | empty 1; notReached 3; real 6 |  |
+| `RetailMenuHost::screenHeight` (retail_menu.h:205) | routed | frame | `Application::GetScreenDimensions` 0x2d483d | Runtime | notReached 3; real 7 |  |
+| `RetailMenuHost::string` (retail_menu.h:206) | routed | frame | `StringManager::getString` 0x34bb5d | Runtime | notReached 3; real 7 |  |
 | `RetailWorldKindsMenus::pushCarRentalMenu` (world_host_kinds.h:116) | routed | frame | `GSCarRentalMenu* StateMachine::pushState<GSCarRentalMenu>` 0x305d35 | ShopMenus | real 1 |  |
 | `RetailWorldKindsMenus::pushWeaponShopMenu` (world_host_kinds.h:117) | routed | frame | `GSWeaponShopMenu* StateMachine::pushState<GSWeaponShopMenu>` 0x305cd9 | ShopMenus | real 1 |  |
 | `RetailWorldKindsMenus::pushCarRepairMenu` (world_host_kinds.h:118) | routed | frame | `GSCarRepairMenu* StateMachine::pushState<GSCarRepairMenu>` 0x305cf9 | ShopMenus | real 1 |  |
@@ -3672,36 +3672,36 @@ world_host_menu_map, world_host_menu_map_assets.
 <!-- BEGIN GENERATED: table K43 -->
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailRenderFXHost::orientation` (retail_menu.h:79) | partial | frame | gameswf render_handler vt+0xa4 | 0x3c5e25 at menu_runtime_renderfx.cpp:44 | notReached 2; real 2 |  |
-| `RetailRenderFXHost::geometry` (retail_menu.h:80) | routed | frame | (no comment) | RetailMenuRenderFXHost | notReached 2; real 2 |  |
-| `RetailRenderFXHost::rootMovie` (retail_menu.h:81) | routed | frame | root +0x10 | RetailMenuRenderFXHost | real 4 |  |
-| `RetailRenderFXHost::notifyMouseState` (retail_menu.h:82) | routed | frame | (no comment) | RetailMenuRenderFXHost | notReached 2; real 2 |  |
-| `RetailRenderFXHost::topmostEntity` (retail_menu.h:83) | routed | frame | character vt+0x60 | RetailMenuRenderFXHost | notReached 2; real 2 |  |
-| `RetailRenderFXHost::worldMatrix` (retail_menu.h:84) | routed | frame | (no comment) | RetailMenuRenderFXHost | notReached 2; real 2 |  |
-| `RetailRenderFXHost::isSprite` (retail_menu.h:85) | routed | frame | is(2) | RetailMenuRenderFXHost | real 4 |  |
-| `RetailRenderFXHost::gotoLabeledFrame` (retail_menu.h:86) | routed | frame | vt+0x90 | RetailMenuRenderFXHost | notReached 1; real 2; recorded 1 |  |
-| `RetailRenderFXHost::gotoFrame` (retail_menu.h:87) | routed | frame | vt+0x13c | RetailMenuRenderFXHost | notReached 1; real 1; recorded 1; throw 1 |  |
-| `RetailRenderFXHost::setPlayState` (retail_menu.h:88) | routed | frame | vt+0x88, 0 play 1 stop | RetailMenuRenderFXHost | notReached 1; real 2; recorded 1 |  |
-| `RetailRenderFXHost::playState` (retail_menu.h:89) | routed | frame | vt+0x8c | RetailMenuRenderFXHost | real 4 |  |
-| `RetailRenderFXHost::spriteEnabled` (retail_menu.h:90) | partial | frame | sprite +0x2a4 | no address at menu_runtime_renderfx.cpp:111 | notReached 2; real 2 |  |
-| `RetailRenderFXHost::setSpriteEnabled` (retail_menu.h:91) | partial | frame | (no comment) | 0x3ec271 at menu_runtime_renderfx.cpp:119 | notReached 2; real 2 |  |
-| `RetailRenderFXHost::characterMouseFlag` (retail_menu.h:92) | routed | frame | character +0x133 | RetailMenuRenderFXHost | notReached 2; real 2 |  |
-| `RetailRenderFXHost::name` (retail_menu.h:93) | routed | frame | +0x88 tu_string | RetailMenuRenderFXHost | notReached 2; real 2 |  |
-| `RetailRenderFXHost::setCursorMatrix` (retail_menu.h:94) | routed | frame | +0xe0, +0xf8 | RetailMenuRenderFXHost | notReached 2; real 2 |  |
-| `RetailRenderFXHost::findCharacters` (retail_menu.h:95) | routed | frame | (no comment) | RetailMenuRenderFXHost | mixed 1; real 3 |  |
-| `RetailRenderFXHost::invokeASCallback` (retail_menu.h:96) | routed | frame | (no comment) | RetailMenuRenderFXHost | notReached 2; real 2 |  |
-| `RetailRenderFXHost::advance` (retail_menu.h:97) | partial | frame | root::advance | 0x3cea71 at menu_runtime_renderfx.cpp:178 | notReached 2; real 2 |  |
-| `RetailRenderFXHost::onEvent` (retail_menu.h:99) | routed | frame | `RenderFX::EventListener` | RetailMenuRenderFXHost -> RetailFxEventListener::onEvent | notReached 2; real 2 |  |
-| `RetailRenderFXHost::canHandleEvent` (retail_menu.h:100) | routed | frame | vt+0x8 | RetailMenuRenderFXHost -> RetailFxEventListener::canHandleEvent | notReached 2; real 2 |  |
-| `RetailMenuMapHost::screenDimensions` (retail_menu.h:314) | partial | frame | (no comment) | 0x2d483d at menu_runtime_map.cpp:40 | real 1 |  |
-| `RetailMenuMapHost::playerPosition` (retail_menu.h:315) | routed | frame | player +4 vt+0x30 | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::playerDirection` (retail_menu.h:316) | routed | frame | player +4 vt+0x3c | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::playerInVehicle` (retail_menu.h:317) | routed | frame | player vt+0x1c != nullptr | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::vehiclePosition` (retail_menu.h:318) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::vehicleDirection` (retail_menu.h:319) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::touches` (retail_menu.h:320) | partial | frame | TouchScreen vt+0x54 / vt+0x44 | 0x34c479 at menu_runtime_map.cpp:66 | real 1 |  |
-| `RetailMenuMapHost::trackedObjects` (retail_menu.h:321) | routed | frame | MiniMap +0x3c list: AnimObject, +0x10 | RetailMenuMapWorldHost | real 1 |  |
-| `RetailMenuMapHost::updateTrackedFrame` (retail_menu.h:322) | partial | frame | `AnimObject::UpdateFrame` 0x3495b1 | 0x3495b1 at menu_runtime_map.cpp:95 | real 1 |  |
+| `RetailRenderFXHost::orientation` (retail_menu.h:84) | partial | frame | gameswf render_handler vt+0xa4 | 0x3c5e25 at menu_runtime_renderfx.cpp:44 | notReached 2; real 2 |  |
+| `RetailRenderFXHost::geometry` (retail_menu.h:85) | routed | frame | (no comment) | RetailMenuRenderFXHost | notReached 2; real 2 |  |
+| `RetailRenderFXHost::rootMovie` (retail_menu.h:86) | routed | frame | root +0x10 | RetailMenuRenderFXHost | real 4 |  |
+| `RetailRenderFXHost::notifyMouseState` (retail_menu.h:87) | routed | frame | (no comment) | RetailMenuRenderFXHost | notReached 2; real 2 |  |
+| `RetailRenderFXHost::topmostEntity` (retail_menu.h:88) | routed | frame | character vt+0x60 | RetailMenuRenderFXHost | notReached 2; real 2 |  |
+| `RetailRenderFXHost::worldMatrix` (retail_menu.h:89) | routed | frame | (no comment) | RetailMenuRenderFXHost | notReached 2; real 2 |  |
+| `RetailRenderFXHost::isSprite` (retail_menu.h:90) | routed | frame | is(2) | RetailMenuRenderFXHost | real 4 |  |
+| `RetailRenderFXHost::gotoLabeledFrame` (retail_menu.h:91) | routed | frame | vt+0x90 | RetailMenuRenderFXHost | notReached 1; real 2; recorded 1 |  |
+| `RetailRenderFXHost::gotoFrame` (retail_menu.h:92) | routed | frame | vt+0x13c | RetailMenuRenderFXHost | notReached 1; real 1; recorded 1; throw 1 |  |
+| `RetailRenderFXHost::setPlayState` (retail_menu.h:93) | routed | frame | vt+0x88, 0 play 1 stop | RetailMenuRenderFXHost | notReached 1; real 2; recorded 1 |  |
+| `RetailRenderFXHost::playState` (retail_menu.h:94) | routed | frame | vt+0x8c | RetailMenuRenderFXHost | real 4 |  |
+| `RetailRenderFXHost::spriteEnabled` (retail_menu.h:95) | partial | frame | sprite +0x2a4 | no address at menu_runtime_renderfx.cpp:111 | notReached 2; real 2 |  |
+| `RetailRenderFXHost::setSpriteEnabled` (retail_menu.h:96) | partial | frame | (no comment) | 0x3ec271 at menu_runtime_renderfx.cpp:119 | notReached 2; real 2 |  |
+| `RetailRenderFXHost::characterMouseFlag` (retail_menu.h:97) | routed | frame | character +0x133 | RetailMenuRenderFXHost | notReached 2; real 2 |  |
+| `RetailRenderFXHost::name` (retail_menu.h:98) | routed | frame | +0x88 tu_string | RetailMenuRenderFXHost | notReached 2; real 2 |  |
+| `RetailRenderFXHost::setCursorMatrix` (retail_menu.h:99) | routed | frame | +0xe0, +0xf8 | RetailMenuRenderFXHost | notReached 2; real 2 |  |
+| `RetailRenderFXHost::findCharacters` (retail_menu.h:100) | routed | frame | (no comment) | RetailMenuRenderFXHost | mixed 1; real 3 |  |
+| `RetailRenderFXHost::invokeASCallback` (retail_menu.h:101) | routed | frame | (no comment) | RetailMenuRenderFXHost | notReached 2; real 2 |  |
+| `RetailRenderFXHost::advance` (retail_menu.h:102) | partial | frame | root::advance | 0x3cea71 at menu_runtime_renderfx.cpp:178 | notReached 2; real 2 |  |
+| `RetailRenderFXHost::onEvent` (retail_menu.h:113) | routed | frame | `RenderFX::EventListener` | RetailMenuRenderFXHost -> RetailFxEventListener::onEvent | notReached 2; real 2 |  |
+| `RetailRenderFXHost::canHandleEvent` (retail_menu.h:114) | routed | frame | vt+0x8 | RetailMenuRenderFXHost -> RetailFxEventListener::canHandleEvent | notReached 2; real 2 |  |
+| `RetailMenuMapHost::screenDimensions` (retail_menu.h:352) | partial | frame | (no comment) | 0x2d483d at menu_runtime_map.cpp:40 | real 1 |  |
+| `RetailMenuMapHost::playerPosition` (retail_menu.h:353) | routed | frame | player +4 vt+0x30 | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::playerDirection` (retail_menu.h:354) | routed | frame | player +4 vt+0x3c | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::playerInVehicle` (retail_menu.h:355) | routed | frame | player vt+0x1c != nullptr | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::vehiclePosition` (retail_menu.h:356) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::vehicleDirection` (retail_menu.h:357) | routed | frame | (no comment) | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::touches` (retail_menu.h:358) | partial | frame | TouchScreen vt+0x54 / vt+0x44 | 0x34c479 at menu_runtime_map.cpp:66 | real 1 |  |
+| `RetailMenuMapHost::trackedObjects` (retail_menu.h:359) | routed | frame | MiniMap +0x3c list: AnimObject, +0x10 | RetailMenuMapWorldHost | real 1 |  |
+| `RetailMenuMapHost::updateTrackedFrame` (retail_menu.h:360) | partial | frame | `AnimObject::UpdateFrame` 0x3495b1 | 0x3495b1 at menu_runtime_map.cpp:95 | real 1 |  |
 <!-- END GENERATED: table K43 -->
 
 <!-- BEGIN GENERATED: native -->
@@ -5429,9 +5429,9 @@ Host methods with status `routed` (the cluster tables list them too).
 
 | Interface::method | Status | Production implementation | Strict stop / detail |
 | --- | --- | --- | --- |
-| `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:425 |
-| `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:436 |
-| `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:444 |
+| `RetailMenuFXHost::resource` | partial | Runtime:mixed | no address at menu_runtime.cpp:431 |
+| `RetailMenuFXHost::gameLoaded` | partial | Runtime:mixed | 0x2e2b19 at menu_runtime.cpp:442 |
+| `RetailMenuFXHost::languageName` | partial | Runtime:mixed | no address at menu_runtime.cpp:450 |
 | `RetailActorAnimationSceneHost::constructAnimator` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:51 |
 | `RetailActorAnimationSceneHost::retainAnimatorTimeline` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:66 |
 | `RetailActorAnimationSceneHost::bindAnimatorToActor` | partial | RetailActorAnimationHost:mixed | no address at retail_actor_animation_host.cpp:78 |

@@ -212,8 +212,18 @@ missing for a genuine production flow:
   Confirm / CarRepair / CopBribe dialog states (Menus::Confirm::GotFocus 0x2e8899, Menus::Dialog::LostFocus
   0x2e92b1, Menus::Confirm::Notify 0x2e7591), Menus::BlockingTutorial (GotFocus 0x2e9229, LostFocus 0x2e94b9,
   Notify 0x2ea3b9), MenuManager::clearFocus 0x2e44ed (+0xc5) and the Widgets::Confirm / ConfirmPayment /
-  BlockingTutorial UpdateLocalization (0x2edec1 / 0x2edfbd / 0x2ef8c5) are ported; Widgets::Dialog::OnEvent 0x2ee061
-  and Widgets::BlockingTutorial::OnEvent 0x2eebc5 are not.
+  BlockingTutorial UpdateLocalization (0x2edec1 / 0x2edfbd / 0x2ef8c5) are ported. OG-392: Widgets::Dialog::OnEvent
+  0x2ee061 (a "widgetConfirm.btn*" release stores the button index of its 18-name table at +0x18 and notifies message
+  1), Widgets::BlockingTutorial::OnEvent 0x2eebc5 (Widgets::Tutorial::OnEvent, then a "btnOk" release notifies 1) and
+  Widgets::Volumes::OnEvent 0x2eff19 (btnVolume drag / release, btnMute, btnLeft / btnRight, the focus-out skip while
+  MenuManager::isClearingFocus) are ported. They are reached the original way: RenderFX::SendEvent 0x3ef139 -> the
+  RenderFX +0xc8 listener MenuFX::OnEvent 0x3f02a9 -> MenuState::OnEvent 0x2e8551 -> the widget's vt+0x14. The
+  Volumes callees are RetailRenderFXHost::bound (character vt+0x120 get_bound), RetailMenuHost::setSfxVolume /
+  setMusicVolume (SoundManager 0x352bbd / 0x352d29; MenuRuntime's SoundManager) and the save tail
+  RetailMenuHost::sampleAndSavePreferences (Preferences::SampleAndSave 0x3438e5: no owner on MenuRuntime, a strict
+  stop) followed by Widgets::Volumes::UpdateLocalization 0x2ef415 (not ported, a strict stop). In production the
+  Volumes widget is never shown (Menus::OptionVolumes::GotFocus 0x2e8cc1 and Widgets::Volumes::Show 0x2f01c5 are
+  still unported), so only tests reach those stops.
 - `updateWidgetVisibility` and the tutorial check read widget slots that the original dereferences
   without a null check. The port throws `RetailMenuError` where the original would crash: fewer
   than 32 widgets, or no tutorial widget at index 23.

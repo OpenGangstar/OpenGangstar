@@ -35,6 +35,8 @@
 //   findCharacters     RenderFX::FindCharacters 0x3ed2ad (gameloft_find_characters)
 //   invokeASCallback   RenderFX::InvokeASCallback(character*, const char*) 0x3eefad
 //   advance            gameswf::root::advance(float, bool) 0x3cea71, the bool RenderFX::Update passes
+//   bound              (OG-392) character vt+0x120 get_bound(rect*) (character::get_bound 0x3a9779; sprite_instance
+//                      0x3d2ce1): the fork's character::get_bound; NULL throws
 //   onEvent / canHandleEvent   RenderFX +0xc8 EventListener vt+0x0 / vt+0x8: the listener given at
 //                      construction (retail: MenuFX::OnEvent 0x3f02a9 / MenuFX::CanHandleEvent 0x3f0275)
 
@@ -83,6 +85,7 @@ class RetailMenuRenderFXHost final : public RetailRenderFXHost {
     std::vector<RetailFxRef> findCharacters(RetailFxRef root, const char *pattern, int32_t depth) override;
     void invokeASCallback(RetailFxRef character, const char *callback) override;
     void advance(float seconds, bool wholeFrames) override;
+    RetailFxRect bound(RetailFxRef character) override;
     void onEvent(RetailFxEvent &event) override;
     bool canHandleEvent(RetailFxEvent &event) override;
 

@@ -72,6 +72,11 @@ struct RetailFxGeometry {
     float frameXMin = 0, frameXMax = 0, frameYMin = 0, frameYMax = 0;
 };
 
+// gameswf::rect (16 bytes): m_x_min, m_x_max, m_y_min, m_y_max (twips).
+struct RetailFxRect {
+    float xMin = 0, xMax = 0, yMin = 0, yMax = 0;
+};
+
 class RetailRenderFXHost {
 public:
     virtual ~RetailRenderFXHost() = default;
@@ -95,6 +100,15 @@ public:
     virtual std::vector<RetailFxRef> findCharacters(RetailFxRef root, const char* pattern, int32_t depth) = 0;
     virtual void invokeASCallback(RetailFxRef character, const char* callback) = 0;
     virtual void advance(float seconds, bool paused) = 0;                 // root::advance
+    // OG-392: character vt+0x120 get_bound(rect*) (character::get_bound 0x3a9779 in the gameswf::character vtable
+    // 0x4ae350; sprite_instance 0x3d2ce1, button_character_instance 0x3a7d11): the character's local bounds in
+    // twips (gameswf::rect m_x_min, m_x_max, m_y_min, m_y_max). Widgets::Volumes::OnEvent 0x2eff19 reads it for a
+    // "btnVolume" drag. A host without GameSWF characters keeps this explicit throw.
+    virtual RetailFxRect bound(RetailFxRef)
+    {
+        throw RetailMenuError("RetailRenderFXHost::bound: gameswf::character vt+0x120 get_bound (character::get_bound "
+                              "0x3a9779) has no owner on this host.");
+    }
     // RenderFX::EventListener (RenderFX +0xc8)
     virtual void onEvent(RetailFxEvent& event) = 0;                       // vt+0x0
     virtual bool canHandleEvent(RetailFxEvent& event) = 0;                // vt+0x8
@@ -197,6 +211,29 @@ public:
         throw RetailMenuError("RetailMenuHost::formatAmount: StringManager::formatAmount 0x34b3c5 (Application +0x44) "
                               "has no owner on this host.");
     }
+    // OG-392: the SoundManager::getInstance 0x2d40cd callees of Widgets::Volumes::OnEvent 0x2eff19 (the "btnVolume"
+    // drag and the "btnMute" release): SoundManager::setSfxVolume 0x352bbd / setMusicVolume 0x352d29. A host without
+    // the SoundManager keeps these explicit throws.
+    virtual void setSfxVolume(float)
+    {
+        throw RetailMenuError("RetailMenuHost::setSfxVolume: SoundManager::setSfxVolume 0x352bbd has no owner on this "
+                              "host.");
+    }
+    virtual void setMusicVolume(float)
+    {
+        throw RetailMenuError("RetailMenuHost::setMusicVolume: SoundManager::setMusicVolume 0x352d29 has no owner on "
+                              "this host.");
+    }
+    // OG-392: the save tail of Widgets::Volumes::OnEvent 0x2eff19 (0x2eff58..0x2eff6a): a stack Preferences
+    // (Preferences::Preferences 0x343811, Persistence::Persistence 0x3432b1), Preferences::GetDefaultFilename 0x343785
+    // ("%s%s" of Application +0x28 vt+0x10 and "Gangstar2.preferences") and Preferences::SampleAndSave(filename)
+    // 0x3438e5 (retail_save.h retailPreferencesSampleAndSave over a RetailPreferencesSource); ~Preferences 0x3437f1
+    // runs after the widget's vt+0x18. A host without the application's Preferences source keeps this explicit throw.
+    virtual void sampleAndSavePreferences()
+    {
+        throw RetailMenuError("RetailMenuHost::sampleAndSavePreferences: Preferences::SampleAndSave 0x3438e5 "
+                              "(Preferences::GetDefaultFilename 0x343785) has no owner on this host.");
+    }
     // OG-285a: MenuManager's entry points over the MenuFX states (menu_runtime_fx.h). A host without
     // the MenuFX layer keeps these explicit throws.
     // MenuManager::getState(name) 0x2e4229 -> MenuState::GetDepth 0x2e7351.
@@ -255,7 +292,8 @@ public:
     int32_t menuTimeMs = 0;                            // +0xc0
     bool allWidgetsHidden = false;                     // +0xc4 (widgetVisibility)
     // OG-388: +0xc5, 1 only inside MenuManager::clearFocus 0x2e44ed (the ctor 0x2e47f6 stores 0); read by
-    // isClearingFocus 0x2e3f05 (its one caller is Widgets::Volumes::OnEvent 0x2eff19, not ported).
+    // isClearingFocus 0x2e3f05 (its one caller, Widgets::Volumes::OnEvent 0x2eff8c, skips the focus-out / release of
+    // a volume button while it is set: OG-392).
     bool clearingFocus = false;
     bool isClearingFocus() const { return clearingFocus; } // 0x2e3f05
     std::array<int32_t, retailMenuTextSlots> textIds{};         // +0xc8

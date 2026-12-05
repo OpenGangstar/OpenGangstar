@@ -1266,6 +1266,62 @@ std::unique_ptr<FailureScriptManager> retailFailureStates(Application &app, Reta
                 !app.menu.isClearingFocus(),
             "OG-388: widget 0x1c (widgetConfirm) shown and enabled, listened to by CopBribe, message 0x305f, price = "
             "the keep-weapons cost, no pressed button; MenuManager::clearFocus left controller 0 unfocused");
+    // OG-392: GSBustedMenu::update 0x2e11a5's two branches through the real event path. A newmenu.swf button release
+    // goes RenderFX::SendEvent 0x3ef139 -> the RenderFX +0xc8 EventListener (MenuFX::OnEvent 0x3f02a9) ->
+    // MenuState::OnEvent 0x2e8551 -> Widgets::Dialog::OnEvent 0x2ee061 (the "widgetConfirm.btn*" path: +0x18 = the
+    // button, Notify(1)) -> Menus::Confirm::Notify 0x2e7591 (+0x6c = (+0x18 == 0xb), MenuManager::pop(true)); the next
+    // StateMachine step runs GSBustedMenu::update (getDepth 0 <= its depth 0): confirmed, sound 0xd6 and
+    // PlayerTest::subCash(cost); refused, sound 0xdb, WeaponManager::lockAllWeapons and the context armor cleared; then
+    // StateMachine::popState (GSBustedMenu::dtor: showTexts, CHudManager::show, ScriptManager::resume).
+    const auto release = [&](const char *path) {
+        RetailFxEvent event;
+        event.character = menuFX.host.find(path);
+        require(event.character != nullptr, std::string("OG-392: newmenu.swf has ") + path);
+        event.name = menuFX.fx.name(event.character);
+        event.type = 6;
+        menuFX.renderFX.sendEvent(event);
+        return event;
+    };
+    auto &player = *session.player();
+    const std::int32_t cash = player.weaponState().cash;
+    const std::int32_t cost = bustedMenu->cost(); // read before popState deletes the state
+    // The keep-weapons cost is 0 here, so the cash alone does not tell the branches apart: the context armor does
+    // (only the refused branch clears it).
+    const auto armor = static_cast<std::size_t>(player.context());
+    const auto armorBefore = player.contextArmor[armor];
+    player.contextArmor[armor] = 25;
+    const auto yes = release("widgetConfirm.btnYes");
+    require(yes.handled && payment->word(0x18) == 0xb && retailMenuConfirmConfirmed(bribe) && menuFX.depth() == 0 &&
+                payment->listener == nullptr && session.bustedMenuState() == bustedMenu,
+            "OG-392: a widgetConfirm.btnYes release confirms CopBribe (+0x18 = 0xb, +0x6c = 1) and pops it; GSBustedMenu "
+            "waits for its update");
+    session.update(16.0);
+    require(!session.bustedMenuState() && session.gameState() && !scriptManager.isPaused() && session.hud().isVisible() &&
+                menuHost.textVisible(texts) && player.weaponState().cash == cash - cost &&
+                player.contextArmor[armor] == 25,
+            "OG-392: GSBustedMenu::update's confirmed branch (subCash(cost), context armor kept) and popState");
+    player.contextArmor[armor] = armorBefore; // the keep-weapons cost of the next push depends on it
+    // Pushed again: refuse with btnNo.
+    const auto refusedPush = rejection([&] { session.missionFlowStates().pushBustedMenu(); });
+    bustedMenu = session.bustedMenuState();
+    require(refusedPush.empty() && bustedMenu && menuFX.depth() == 1 && payment->listener == bribe &&
+                payment->word(0x18) == -1 && bribe->byte(0x6c) == 0 && bustedMenu->cost() == cost,
+            "OG-392: GSBustedMenu pushed again (CopBribe, no pressed button): " + refusedPush);
+    player.contextArmor[static_cast<std::size_t>(player.context())] = 25;
+    const auto no = release("widgetConfirm.btnNo");
+    require(no.handled && payment->word(0x18) == 0xd && !retailMenuConfirmConfirmed(bribe) && menuFX.depth() == 0,
+            "OG-392: a widgetConfirm.btnNo release refuses (+0x18 = 0xd, +0x6c = 0) and pops CopBribe");
+    session.update(16.0);
+    require(!session.bustedMenuState() && !scriptManager.isPaused() && menuHost.textVisible(texts) &&
+                player.contextArmor[static_cast<std::size_t>(player.context())] == 0 &&
+                player.weaponState().cash == cash - cost,
+            "OG-392: GSBustedMenu::update's refused branch (lockAllWeapons, context armor 0, no cash change) and popState");
+    // Pushed a third time for the rows below (GSBustedMenu stays under GSBlockingTutorial until Application::Quit).
+    const auto finalPush = rejection([&] { session.missionFlowStates().pushBustedMenu(); });
+    bustedMenu = session.bustedMenuState();
+    require(finalPush.empty() && bustedMenu && menuFX.depth() == 1 && menuFX.getCurrentState() == bribe &&
+                scriptManager.isPaused() && !menuHost.textVisible(texts),
+            "OG-392: GSBustedMenu pushed a third time: " + finalPush);
     // OG-351: the K38 pushBlockingTutorial row (Script::execute's blocking ShowTutorial) pushes the session
     // tutorial owner's GSBlockingTutorial on the application StateMachine. GSBlockingTutorial::ctor 0x2e0cf5:
     // TouchScreenBase::clear, ScriptManager::pause, CHudManager::lock, MenuManager::popAll(false) (pops CopBribe:
@@ -1294,6 +1350,26 @@ std::unique_ptr<FailureScriptManager> retailFailureStates(Application &app, Reta
     require(tutoBlock->isVisible() && tutoBlock->isEnabled() && tutoBlock->listener == tutorial &&
                 menuFX.host.visible(tutoBlock->character) && menuFX.host.visible(tutorial->character),
             "OG-388: widget 0x18 (widgetTutoBlock) shown, enabled and listened to by BlockingTutorial");
+    // OG-392: GSBlockingTutorial's dismissal through the same path: a "btnOk" release reaches
+    // Widgets::BlockingTutorial::OnEvent 0x2eebc5 (Widgets::Tutorial::OnEvent leaves it unhandled; Notify(1)) ->
+    // Menus::BlockingTutorial::Notify 0x2ea3b9 (MenuManager::pop(true), sound 0xd2); the next StateMachine step runs
+    // GSBlockingTutorial::update 0x2e0c89 (getDepth 0 <= its depth 0): StateMachine::popState (its dtor: showTexts,
+    // CHudManager::unlock, ScriptManager::resume). GSBustedMenu is the top again.
+    auto *blockingState = session.blockingTutorialState();
+    const auto ok = release("widgetTutoBlock.group.btnOk");
+    require(ok.handled && menuFX.depth() == 0 && tutorial->getDepth() == 0 && tutoBlock->listener == nullptr &&
+                session.blockingTutorialState() == blockingState,
+            "OG-392: a widgetTutoBlock btnOk release pops BlockingTutorial; GSBlockingTutorial waits for its update");
+    session.update(16.0);
+    require(!session.blockingTutorialState() && session.bustedMenuState() == bustedMenu && !session.hud().isLocked() &&
+                menuHost.textVisible(texts) && !scriptManager.isPaused(),
+            "OG-392: GSBlockingTutorial::update pops it (unlock, showTexts, resume); GSBustedMenu is the top");
+    // Pushed again for Application::Quit's popState loop below (same ctor as above).
+    const auto blockingAgain = rejection([&] { session.scriptHost().pushBlockingTutorial(); });
+    require(blockingAgain.empty() && session.blockingTutorialState() && menuFX.depth() == 1 &&
+                menuFX.getCurrentState() == tutorial && tutoBlock->listener == tutorial && session.hud().isLocked() &&
+                scriptManager.isPaused() && !menuHost.textVisible(texts),
+            "OG-392: GSBlockingTutorial pushed again: " + blockingAgain);
     // Unbound application ScriptManager (a native condition: the original's getInstance never returns NULL):
     // pushState<GSFailure>'s ctor stops at ScriptManager::pause, naming the callee. The state is pushed, owned by
     // the machine and recorded (entered()); the binding is restored, as the application owns it.
@@ -1304,7 +1380,9 @@ std::unique_ptr<FailureScriptManager> retailFailureStates(Application &app, Reta
     session.bindScriptManager(&rig->instance);
     std::cout << "OG-266 / OG-388: the s_failure block pushes GSFailure (updated, drawn and popped); on the production "
                  "MenuFX GSBustedMenu pushes CopBribe (price "
-              << payment->word(0x1c) << "), GSBlockingTutorial pops it and pushes BlockingTutorial (MenuFX depth "
+              << payment->word(0x1c) << "; OG-392: its btnYes / btnNo releases confirm and refuse through "
+                 "RenderFX::SendEvent and GSBustedMenu::update pops it), GSBlockingTutorial pops it and pushes "
+                 "BlockingTutorial (OG-392: its btnOk release dismisses GSBlockingTutorial, pushed again; MenuFX depth "
               << menuFX.depth() << ")\n";
     return rig;
 }

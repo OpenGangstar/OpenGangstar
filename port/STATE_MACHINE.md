@@ -192,9 +192,17 @@ menu-layer calls are OG-285b's (menu_runtime_fx.h), not duplicated.
 OG-388: the MenuFX states both ctors push now run their own overrides (menu_runtime_fx.cpp): the CopBribe push
 runs Menus::Confirm::GotFocus 0x2e8899 and Widgets::ConfirmPayment::UpdateLocalization 0x2edfbd, the
 GSBlockingTutorial ctor's popAll runs Menus::Dialog::LostFocus 0x2e92b1 / Menus::Confirm::Notify 0x2e7591 and its
-push runs Menus::BlockingTutorial::GotFocus 0x2e9229 and Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5. A
-Widgets::Dialog::OnEvent 0x2ee061 / Widgets::BlockingTutorial::OnEvent 0x2eebc5 (the dialog buttons) is still a
-strict stop, so GSBustedMenu::update's confirmed / refused branch is only reached by a test that sets the state.
+push runs Menus::BlockingTutorial::GotFocus 0x2e9229 and Widgets::BlockingTutorial::UpdateLocalization 0x2ef8c5.
+
+OG-392: the dialog buttons are ported (Widgets::Dialog::OnEvent 0x2ee061, Widgets::BlockingTutorial::OnEvent
+0x2eebc5), so GSBustedMenu::update's confirmed / refused branches and GSBlockingTutorial's dismissal are reached
+through the original event path: a newmenu.swf release goes RenderFX::SendEvent 0x3ef139 -> MenuFX::OnEvent 0x3f02a9
+-> MenuState::OnEvent 0x2e8551 -> the widget's OnEvent -> its listener's Notify (Menus::Confirm::Notify 0x2e7591:
++0x6c = (pressed button == 0xb "btnYes"), MenuManager::pop(true); Menus::BlockingTutorial::Notify 0x2ea3b9:
+MenuManager::pop(true), sound 0xd2), and the next StateMachine step's GSBustedMenu::update / GSBlockingTutorial::update
+sees MenuManager::getDepth back at its depth and pops. tests/world_session.cpp (retailFailureStates) releases
+"widgetConfirm.btnYes" (confirmed: subCash(cost)), "widgetConfirm.btnNo" (refused: lockAllWeapons, context armor 0)
+and "widgetTutoBlock.group.btnOk" over the production MenuRuntime and re-pushes each state for the quit rows.
 
 ## World session use
 

@@ -333,6 +333,12 @@ struct MenuRuntime::Runtime final : RetailFxEventListener, RetailMenuHost, Retai
         }
         sound.setUnknown140(false);
     }
+    // OG-392: SoundManager::setSfxVolume 0x352bbd / setMusicVolume 0x352d29 (Widgets::Volumes::OnEvent 0x2eff19) on
+    // the same SoundManager as playSound. Preferences::SampleAndSave 0x3438e5 (its save tail) keeps the
+    // RetailMenuHost throw: this runtime has no application Preferences source (RetailWorldPreferences' HUD,
+    // ScriptManager and GS3DStuff orientation owners).
+    void setSfxVolume(float volume) override { (soundManager ? *soundManager : preview).setSfxVolume(volume); }
+    void setMusicVolume(float volume) override { (soundManager ? *soundManager : preview).setMusicVolume(volume); }
     void pushState(const char* name) override
     {
         stack("pushState", "MenuFX::PushMenu 0x3ed501 (MenuFX vt+0x24)").pushMenu(name);

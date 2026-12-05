@@ -450,10 +450,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuFXHost::find@60",
+   "id": "RetailMenuFXHost::find@70",
    "interface": "RetailMenuFXHost",
    "method": "find",
-   "header": "menu_runtime_fx.h:60",
+   "header": "menu_runtime_fx.h:70",
    "signature": "RetailFxRef find(const char* path)",
    "role": "seam",
    "open": false,
@@ -472,9 +472,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:364 findText",
-      "menu_runtime.cpp:415 find",
-      "menu_runtime_fx.h:266 RetailMenuFX::retailMenuShowTexts"
+      "menu_runtime.cpp:370 findText",
+      "menu_runtime.cpp:421 find",
+      "menu_runtime_fx.h:281 RetailMenuFX::retailMenuShowTexts"
      ]
     }
    ],
@@ -484,7 +484,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:415",
+     "at": "menu_runtime.cpp:421",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -507,10 +507,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuFXHost::parent@61",
+   "id": "RetailMenuFXHost::parent@71",
    "interface": "RetailMenuFXHost",
    "method": "parent",
-   "header": "menu_runtime_fx.h:61",
+   "header": "menu_runtime_fx.h:71",
    "signature": "RetailFxRef parent(RetailFxRef character)",
    "role": "seam",
    "open": false,
@@ -527,7 +527,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:417",
+     "at": "menu_runtime.cpp:423",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -548,10 +548,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuFXHost::visible@62",
+   "id": "RetailMenuFXHost::visible@72",
    "interface": "RetailMenuFXHost",
    "method": "visible",
-   "header": "menu_runtime_fx.h:62",
+   "header": "menu_runtime_fx.h:72",
    "signature": "bool visible(RetailFxRef character)",
    "role": "seam",
    "open": false,
@@ -568,7 +568,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:418",
+     "at": "menu_runtime.cpp:424",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -589,10 +589,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuFXHost::setVisible@63",
+   "id": "RetailMenuFXHost::setVisible@73",
    "interface": "RetailMenuFXHost",
    "method": "setVisible",
-   "header": "menu_runtime_fx.h:63",
+   "header": "menu_runtime_fx.h:73",
    "signature": "void setVisible(RetailFxRef character, bool visible)",
    "role": "seam",
    "open": false,
@@ -609,7 +609,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:419",
+     "at": "menu_runtime.cpp:425",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -632,10 +632,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuFXHost::isEditText@64",
+   "id": "RetailMenuFXHost::isEditText@74",
    "interface": "RetailMenuFXHost",
    "method": "isEditText",
-   "header": "menu_runtime_fx.h:64",
+   "header": "menu_runtime_fx.h:74",
    "signature": "bool isEditText(RetailFxRef character)",
    "role": "seam",
    "open": false,
@@ -652,7 +652,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:420",
+     "at": "menu_runtime.cpp:426",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -673,10 +673,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuFXHost::resource@66",
+   "id": "RetailMenuFXHost::resource@76",
    "interface": "RetailMenuFXHost",
    "method": "resource",
-   "header": "menu_runtime_fx.h:66",
+   "header": "menu_runtime_fx.h:76",
    "signature": "std::optional<std::vector<uint8_t>> resource(const char* name)",
    "role": "seam",
    "open": false,
@@ -693,7 +693,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:425",
+     "at": "menu_runtime.cpp:431",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -712,15 +712,15 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "The retail resource ",
-   "strict_at": "menu_runtime.cpp:425",
+   "strict_at": "menu_runtime.cpp:431",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailMenuFXHost::gameLoaded@67",
+   "id": "RetailMenuFXHost::gameLoaded@77",
    "interface": "RetailMenuFXHost",
    "method": "gameLoaded",
-   "header": "menu_runtime_fx.h:67",
+   "header": "menu_runtime_fx.h:77",
    "signature": "bool gameLoaded()",
    "role": "seam",
    "open": false,
@@ -739,7 +739,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:434 gameLoaded",
+      "menu_runtime.cpp:440 gameLoaded",
       "menu_runtime.h:72 MenuRuntime::bindGameLoaded",
       "retail_achievements.h:39 RetailAchievements::?",
       "world_host_save.cpp:81 RetailWorldSave::gameLoaded",
@@ -753,7 +753,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:436",
+     "at": "menu_runtime.cpp:442",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -774,15 +774,15 @@
     "0x2e2b19"
    ],
    "strict_message": "RetailMenuFXHost::gameLoaded: GSLoading::isGameLoaded 0x2e2b19 reads ",
-   "strict_at": "menu_runtime.cpp:436",
+   "strict_at": "menu_runtime.cpp:442",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailMenuFXHost::languageName@68",
+   "id": "RetailMenuFXHost::languageName@78",
    "interface": "RetailMenuFXHost",
    "method": "languageName",
-   "header": "menu_runtime_fx.h:68",
+   "header": "menu_runtime_fx.h:78",
    "signature": "const char* languageName()",
    "role": "seam",
    "open": false,
@@ -801,7 +801,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:443 languageName",
+      "menu_runtime.cpp:449 languageName",
       "retail_application.h:73 RetailApplicationOwners::?",
       "retail_text.h:14 retailLanguage"
      ]
@@ -813,7 +813,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:444",
+     "at": "menu_runtime.cpp:450",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -832,15 +832,15 @@
    "strict_address": null,
    "strict_addresses": [],
    "strict_message": "RetailMenuFXHost::languageName: StringManager::LANGUAGES[",
-   "strict_at": "menu_runtime.cpp:444",
+   "strict_at": "menu_runtime.cpp:450",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailFxEventListener::onEvent@57",
+   "id": "RetailFxEventListener::onEvent@59",
    "interface": "RetailFxEventListener",
    "method": "onEvent",
-   "header": "menu_runtime_renderfx.h:57",
+   "header": "menu_runtime_renderfx.h:59",
    "signature": "void onEvent(RetailFxEvent &event)",
    "role": "seam",
    "open": false,
@@ -876,10 +876,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailFxEventListener::canHandleEvent@58",
+   "id": "RetailFxEventListener::canHandleEvent@60",
    "interface": "RetailFxEventListener",
    "method": "canHandleEvent",
-   "header": "menu_runtime_renderfx.h:58",
+   "header": "menu_runtime_renderfx.h:60",
    "signature": "bool canHandleEvent(RetailFxEvent &event)",
    "role": "seam",
    "open": false,
@@ -14379,7 +14379,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -23971,6 +23971,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -23986,7 +23987,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -32203,7 +32204,7 @@
      "native_citations": [
       "retail_menu.cpp:587 RetailMenuManager::popAll",
       "retail_menu.h:10 ?",
-      "retail_menu.h:239 RetailMenuManager::popAll",
+      "retail_menu.h:276 RetailMenuManager::popAll",
       "vulkan.cpp:3628 ?",
       "vulkan.cpp:3645 bindCityScriptTutorialMenu",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
@@ -32270,7 +32271,7 @@
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
       "retail_menu.h:9 ?",
-      "retail_menu.h:245 RetailMenuManager::getDepth",
+      "retail_menu.h:282 RetailMenuManager::getDepth",
       "retail_mission.h:247 RetailMissionHooks::int32_t",
       "vulkan.cpp:3629 ?"
      ]
@@ -32325,10 +32326,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1421 retailMenuHideTexts",
-      "menu_runtime_fx.cpp:1444 retailMenuHideTexts",
-      "menu_runtime_fx.h:265 RetailMenuFX::retailMenuShowTexts",
-      "menu_runtime_fx.h:271 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1532 retailMenuHideTexts",
+      "menu_runtime_fx.cpp:1555 retailMenuHideTexts",
+      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.h:286 RetailMenuFX::retailMenuShowTexts",
       "retail_application.cpp:164 RetailApplicationGSMenus::hideMenuTexts",
       "retail_application.cpp:166 retailMenuHideTexts",
       "world_host_side_mission_ui.cpp:157 RetailWorldSideMissionHost::hideMenuTexts",
@@ -32389,10 +32390,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1420 retailMenuShowTexts",
-      "menu_runtime_fx.cpp:1440 retailMenuShowTexts",
-      "menu_runtime_fx.h:265 RetailMenuFX::retailMenuShowTexts",
-      "menu_runtime_fx.h:271 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1531 retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1551 retailMenuShowTexts",
+      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.h:286 RetailMenuFX::retailMenuShowTexts",
       "retail_application.cpp:164 RetailApplicationGSMenus::hideMenuTexts",
       "retail_application.cpp:169 retailMenuShowTexts",
       "world_host_side_mission_ui.cpp:157 RetailWorldSideMissionHost::hideMenuTexts",
@@ -32456,7 +32457,7 @@
       "retail_application.cpp:172 menuManager",
       "retail_menu.cpp:545 RetailMenuManager::push",
       "retail_menu.h:10 ?",
-      "retail_menu.h:236 RetailMenuManager::push",
+      "retail_menu.h:273 RetailMenuManager::push",
       "vulkan.cpp:3628 ?",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:48 ?",
@@ -32544,8 +32545,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.cpp:272 InGameWeaponShop::Hide",
-      "menu_runtime_fx.cpp:277 InGameCarRental::Hide",
+      "menu_runtime_fx.cpp:274 InGameWeaponShop::Hide",
+      "menu_runtime_fx.cpp:279 InGameCarRental::Hide",
       "retail_application.cpp:259 RetailApplicationGSMenus::popApplicationState",
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
@@ -32990,7 +32991,7 @@
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
       "retail_menu.h:9 ?",
-      "retail_menu.h:245 RetailMenuManager::getDepth",
+      "retail_menu.h:282 RetailMenuManager::getDepth",
       "retail_mission.h:247 RetailMissionHooks::int32_t",
       "vulkan.cpp:3629 ?"
      ]
@@ -33045,10 +33046,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1421 retailMenuHideTexts",
-      "menu_runtime_fx.cpp:1444 retailMenuHideTexts",
-      "menu_runtime_fx.h:265 RetailMenuFX::retailMenuShowTexts",
-      "menu_runtime_fx.h:271 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1532 retailMenuHideTexts",
+      "menu_runtime_fx.cpp:1555 retailMenuHideTexts",
+      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.h:286 RetailMenuFX::retailMenuShowTexts",
       "retail_application.cpp:164 RetailApplicationGSMenus::hideMenuTexts",
       "retail_application.cpp:166 retailMenuHideTexts",
       "world_host_side_mission_ui.cpp:157 RetailWorldSideMissionHost::hideMenuTexts",
@@ -33107,10 +33108,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1420 retailMenuShowTexts",
-      "menu_runtime_fx.cpp:1440 retailMenuShowTexts",
-      "menu_runtime_fx.h:265 RetailMenuFX::retailMenuShowTexts",
-      "menu_runtime_fx.h:271 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1531 retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1551 retailMenuShowTexts",
+      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.h:286 RetailMenuFX::retailMenuShowTexts",
       "retail_application.cpp:164 RetailApplicationGSMenus::hideMenuTexts",
       "retail_application.cpp:169 retailMenuShowTexts",
       "world_host_side_mission_ui.cpp:157 RetailWorldSideMissionHost::hideMenuTexts",
@@ -33170,10 +33171,10 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:311 optionSettingsDepth",
-      "menu_runtime_fx.cpp:1320 getDepth",
-      "menu_runtime_fx.cpp:1399 getState",
-      "menu_runtime_fx.h:235 RetailMenuFX::retailMenuStateDepth",
-      "menu_runtime_fx.h:258 RetailMenuFX::retailMenuGetState",
+      "menu_runtime_fx.cpp:1431 getDepth",
+      "menu_runtime_fx.cpp:1510 getState",
+      "menu_runtime_fx.h:250 RetailMenuFX::retailMenuStateDepth",
+      "menu_runtime_fx.h:273 RetailMenuFX::retailMenuGetState",
       "retail_application.cpp:181 retailMenuGetState",
       "retail_gs_busted_menu.h:103 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed"
@@ -33187,10 +33188,10 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.h:274 RetailMenuFX::retailMenuDialogSetMessage",
+      "menu_runtime_fx.h:289 RetailMenuFX::retailMenuDialogSetMessage",
       "retail_application.cpp:188 retailMenuDialogSetMessage",
       "retail_gs_busted_menu.h:104 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
-      "retail_menu.h:216 RetailMenuHost::menuFXStack",
+      "retail_menu.h:253 RetailMenuHost::menuFXStack",
       "world_host_side_mission_ui.cpp:161 RetailWorldSideMissionHost::setConfirmMessage",
       "world_host_side_mission_ui.h:44 ?",
       "world_session.cpp:1123 hideMenuTexts"
@@ -33204,11 +33205,11 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuConfirmPaymentSetPrice",
+      "menu_runtime_fx.h:295 RetailMenuFX::retailMenuConfirmPaymentSetPrice",
       "retail_application.cpp:190 RetailApplicationGSMenus::setConfirmPaymentPrice",
       "retail_application.cpp:192 retailMenuConfirmPaymentSetPrice",
       "retail_gs_busted_menu.h:104 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
-      "retail_menu.h:217 RetailMenuHost::menuFXStack",
+      "retail_menu.h:254 RetailMenuHost::menuFXStack",
       "world_session.cpp:1123 hideMenuTexts"
      ]
     }
@@ -33267,7 +33268,7 @@
       "retail_application.cpp:172 menuManager",
       "retail_menu.cpp:545 RetailMenuManager::push",
       "retail_menu.h:10 ?",
-      "retail_menu.h:236 RetailMenuManager::push",
+      "retail_menu.h:273 RetailMenuManager::push",
       "vulkan.cpp:3628 ?",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:48 ?",
@@ -33329,10 +33330,10 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:311 optionSettingsDepth",
-      "menu_runtime_fx.cpp:1320 getDepth",
-      "menu_runtime_fx.cpp:1399 getState",
-      "menu_runtime_fx.h:235 RetailMenuFX::retailMenuStateDepth",
-      "menu_runtime_fx.h:258 RetailMenuFX::retailMenuGetState",
+      "menu_runtime_fx.cpp:1431 getDepth",
+      "menu_runtime_fx.cpp:1510 getState",
+      "menu_runtime_fx.h:250 RetailMenuFX::retailMenuStateDepth",
+      "menu_runtime_fx.h:273 RetailMenuFX::retailMenuGetState",
       "retail_application.cpp:181 retailMenuGetState",
       "retail_gs_busted_menu.h:103 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed"
@@ -33346,9 +33347,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.h:283 RetailMenuFX::retailMenuConfirmConfirmed",
+      "menu_runtime_fx.h:298 RetailMenuFX::retailMenuConfirmConfirmed",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed",
-      "retail_menu.h:217 RetailMenuHost::menuFXStack",
+      "retail_menu.h:254 RetailMenuHost::menuFXStack",
       "world_host_side_mission_ui.cpp:171 RetailWorldSideMissionHost::confirmed",
       "world_host_side_mission_ui.h:47 ?",
       "world_session.cpp:1124 hideMenuTexts"
@@ -33520,6 +33521,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -33535,7 +33537,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -33761,8 +33763,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.cpp:272 InGameWeaponShop::Hide",
-      "menu_runtime_fx.cpp:277 InGameCarRental::Hide",
+      "menu_runtime_fx.cpp:274 InGameWeaponShop::Hide",
+      "menu_runtime_fx.cpp:279 InGameCarRental::Hide",
       "retail_application.cpp:259 RetailApplicationGSMenus::popApplicationState",
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
@@ -35523,6 +35525,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -36637,7 +36640,7 @@
       "retail_loading_screen.h:83 RetailApplicationLoadingScreen::loadingResumed",
       "retail_menu.cpp:429 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:234 RetailMenuManager::setText",
+      "retail_menu.h:271 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission.h:13 ?"
      ]
@@ -36717,8 +36720,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.cpp:272 InGameWeaponShop::Hide",
-      "menu_runtime_fx.cpp:277 InGameCarRental::Hide",
+      "menu_runtime_fx.cpp:274 InGameWeaponShop::Hide",
+      "menu_runtime_fx.cpp:279 InGameCarRental::Hide",
       "retail_application.cpp:259 RetailApplicationGSMenus::popApplicationState",
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
@@ -37290,7 +37293,7 @@
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
       "retail_menu.h:9 ?",
-      "retail_menu.h:245 RetailMenuManager::getDepth",
+      "retail_menu.h:282 RetailMenuManager::getDepth",
       "retail_mission.h:247 RetailMissionHooks::int32_t",
       "vulkan.cpp:3629 ?"
      ]
@@ -37343,10 +37346,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1421 retailMenuHideTexts",
-      "menu_runtime_fx.cpp:1444 retailMenuHideTexts",
-      "menu_runtime_fx.h:265 RetailMenuFX::retailMenuShowTexts",
-      "menu_runtime_fx.h:271 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1532 retailMenuHideTexts",
+      "menu_runtime_fx.cpp:1555 retailMenuHideTexts",
+      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.h:286 RetailMenuFX::retailMenuShowTexts",
       "retail_application.cpp:164 RetailApplicationGSMenus::hideMenuTexts",
       "retail_application.cpp:166 retailMenuHideTexts",
       "world_host_side_mission_ui.cpp:157 RetailWorldSideMissionHost::hideMenuTexts",
@@ -37401,10 +37404,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1420 retailMenuShowTexts",
-      "menu_runtime_fx.cpp:1440 retailMenuShowTexts",
-      "menu_runtime_fx.h:265 RetailMenuFX::retailMenuShowTexts",
-      "menu_runtime_fx.h:271 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1531 retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1551 retailMenuShowTexts",
+      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.h:286 RetailMenuFX::retailMenuShowTexts",
       "retail_application.cpp:164 RetailApplicationGSMenus::hideMenuTexts",
       "retail_application.cpp:169 retailMenuShowTexts",
       "world_host_side_mission_ui.cpp:157 RetailWorldSideMissionHost::hideMenuTexts",
@@ -37462,7 +37465,7 @@
       "retail_application.cpp:172 menuManager",
       "retail_menu.cpp:545 RetailMenuManager::push",
       "retail_menu.h:10 ?",
-      "retail_menu.h:236 RetailMenuManager::push",
+      "retail_menu.h:273 RetailMenuManager::push",
       "vulkan.cpp:3628 ?",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:48 ?",
@@ -37517,9 +37520,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.h:262 RetailMenuFX::retailMenuTopSetVisible",
+      "menu_runtime_fx.h:277 RetailMenuFX::retailMenuTopSetVisible",
       "retail_application.cpp:175 retailMenuTopSetVisible",
-      "retail_menu.h:216 RetailMenuHost::menuFXStack"
+      "retail_menu.h:253 RetailMenuHost::menuFXStack"
      ]
     }
    ],
@@ -37570,8 +37573,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1404 getState",
-      "menu_runtime_fx.h:260 RetailMenuFX::retailMenuIsCurrentState",
+      "menu_runtime_fx.cpp:1515 getState",
+      "menu_runtime_fx.h:275 RetailMenuFX::retailMenuIsCurrentState",
       "retail_application.cpp:178 retailMenuIsCurrentState",
       "world_host_hud.cpp:86 RetailWorldHudMenuBinding::isCurrentState",
       "world_host_hud.cpp:255 RetailWorldHud"
@@ -37626,10 +37629,10 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:311 optionSettingsDepth",
-      "menu_runtime_fx.cpp:1320 getDepth",
-      "menu_runtime_fx.cpp:1399 getState",
-      "menu_runtime_fx.h:235 RetailMenuFX::retailMenuStateDepth",
-      "menu_runtime_fx.h:258 RetailMenuFX::retailMenuGetState",
+      "menu_runtime_fx.cpp:1431 getDepth",
+      "menu_runtime_fx.cpp:1510 getState",
+      "menu_runtime_fx.h:250 RetailMenuFX::retailMenuStateDepth",
+      "menu_runtime_fx.h:273 RetailMenuFX::retailMenuGetState",
       "retail_application.cpp:181 retailMenuGetState",
       "retail_gs_busted_menu.h:103 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed"
@@ -37742,10 +37745,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.h:274 RetailMenuFX::retailMenuDialogSetMessage",
+      "menu_runtime_fx.h:289 RetailMenuFX::retailMenuDialogSetMessage",
       "retail_application.cpp:188 retailMenuDialogSetMessage",
       "retail_gs_busted_menu.h:104 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
-      "retail_menu.h:216 RetailMenuHost::menuFXStack",
+      "retail_menu.h:253 RetailMenuHost::menuFXStack",
       "world_host_side_mission_ui.cpp:161 RetailWorldSideMissionHost::setConfirmMessage",
       "world_host_side_mission_ui.h:44 ?",
       "world_session.cpp:1123 hideMenuTexts"
@@ -37799,11 +37802,11 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuConfirmPaymentSetPrice",
+      "menu_runtime_fx.h:295 RetailMenuFX::retailMenuConfirmPaymentSetPrice",
       "retail_application.cpp:190 RetailApplicationGSMenus::setConfirmPaymentPrice",
       "retail_application.cpp:192 retailMenuConfirmPaymentSetPrice",
       "retail_gs_busted_menu.h:104 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
-      "retail_menu.h:217 RetailMenuHost::menuFXStack",
+      "retail_menu.h:254 RetailMenuHost::menuFXStack",
       "world_session.cpp:1123 hideMenuTexts"
      ]
     }
@@ -37855,9 +37858,9 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.h:283 RetailMenuFX::retailMenuConfirmConfirmed",
+      "menu_runtime_fx.h:298 RetailMenuFX::retailMenuConfirmConfirmed",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed",
-      "retail_menu.h:217 RetailMenuHost::menuFXStack",
+      "retail_menu.h:254 RetailMenuHost::menuFXStack",
       "world_host_side_mission_ui.cpp:171 RetailWorldSideMissionHost::confirmed",
       "world_host_side_mission_ui.h:47 ?",
       "world_session.cpp:1124 hideMenuTexts"
@@ -38021,7 +38024,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -38875,8 +38878,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.cpp:272 InGameWeaponShop::Hide",
-      "menu_runtime_fx.cpp:277 InGameCarRental::Hide",
+      "menu_runtime_fx.cpp:274 InGameWeaponShop::Hide",
+      "menu_runtime_fx.cpp:279 InGameCarRental::Hide",
       "retail_application.cpp:259 RetailApplicationGSMenus::popApplicationState",
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
@@ -39434,8 +39437,8 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime.cpp:408 formatAmount",
-      "menu_runtime_fx.cpp:574 RetailMenuWidget::confirmPaymentUpdateLocalization",
+      "menu_runtime.cpp:414 formatAmount",
+      "menu_runtime_fx.cpp:685 RetailMenuWidget::confirmPaymentUpdateLocalization",
       "menu_runtime_fx.h:42 ?",
       "retail_hud.cpp:281 boundInput",
       "retail_text.h:61 RetailTextStyle::retailFormatAmount",
@@ -42263,7 +42266,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -42284,6 +42287,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -42851,7 +42855,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_menu.h:242 RetailMenuManager::setTutorialIds",
+      "retail_menu.h:279 RetailMenuManager::setTutorialIds",
       "vulkan.cpp:3256 showWantedTutorial",
       "world_host_controls_ui.cpp:228 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:45 ?",
@@ -42929,7 +42933,7 @@
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
       "retail_menu.h:9 ?",
-      "retail_menu.h:245 RetailMenuManager::getDepth",
+      "retail_menu.h:282 RetailMenuManager::getDepth",
       "retail_mission.h:247 RetailMissionHooks::int32_t",
       "vulkan.cpp:3629 ?"
      ]
@@ -42999,7 +43003,7 @@
      "native_citations": [
       "retail_menu.cpp:587 RetailMenuManager::popAll",
       "retail_menu.h:10 ?",
-      "retail_menu.h:239 RetailMenuManager::popAll",
+      "retail_menu.h:276 RetailMenuManager::popAll",
       "vulkan.cpp:3628 ?",
       "vulkan.cpp:3645 bindCityScriptTutorialMenu",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
@@ -43064,7 +43068,7 @@
       "retail_application.cpp:172 menuManager",
       "retail_menu.cpp:545 RetailMenuManager::push",
       "retail_menu.h:10 ?",
-      "retail_menu.h:236 RetailMenuManager::push",
+      "retail_menu.h:273 RetailMenuManager::push",
       "vulkan.cpp:3628 ?",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:48 ?",
@@ -43129,7 +43133,7 @@
       "retail_level_object_kinds_shop.cpp:1 ?",
       "retail_menu.cpp:832 retailShopUpdate",
       "retail_menu.h:13 ?",
-      "retail_menu.h:391 RetailShopHost::retailShopUpdate"
+      "retail_menu.h:429 RetailShopHost::retailShopUpdate"
      ]
     },
     {
@@ -43144,7 +43148,7 @@
       "retail_level_object_kinds_shop.cpp:1 ?",
       "retail_menu.cpp:792 retailShopTrigger",
       "retail_menu.h:13 ?",
-      "retail_menu.h:390 RetailShopHost::retailShopTrigger",
+      "retail_menu.h:428 RetailShopHost::retailShopTrigger",
       "world_host_kinds.cpp:56 ShopView",
       "world_host_kinds.h:112 ~RetailWorldKindsMenus",
       "world_host_script_objects.cpp:384 shopOf"
@@ -44609,10 +44613,10 @@
    "session_reachable": true
   },
   {
-   "id": "RetailRenderFXHost::orientation@79",
+   "id": "RetailRenderFXHost::orientation@84",
    "interface": "RetailRenderFXHost",
    "method": "orientation",
-   "header": "retail_menu.h:79",
+   "header": "retail_menu.h:84",
    "signature": "int32_t orientation()",
    "role": "host",
    "open": true,
@@ -44656,10 +44660,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::geometry@80",
+   "id": "RetailRenderFXHost::geometry@85",
    "interface": "RetailRenderFXHost",
    "method": "geometry",
-   "header": "retail_menu.h:80",
+   "header": "retail_menu.h:85",
    "signature": "RetailFxGeometry geometry()",
    "role": "host",
    "open": false,
@@ -44700,10 +44704,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::rootMovie@81",
+   "id": "RetailRenderFXHost::rootMovie@86",
    "interface": "RetailRenderFXHost",
    "method": "rootMovie",
-   "header": "retail_menu.h:81",
+   "header": "retail_menu.h:86",
    "signature": "RetailFxRef rootMovie()",
    "role": "host",
    "open": false,
@@ -44742,10 +44746,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::notifyMouseState@82",
+   "id": "RetailRenderFXHost::notifyMouseState@87",
    "interface": "RetailRenderFXHost",
    "method": "notifyMouseState",
-   "header": "retail_menu.h:82",
+   "header": "retail_menu.h:87",
    "signature": "void notifyMouseState(int32_t x, int32_t y, int32_t buttons)",
    "role": "host",
    "open": false,
@@ -44786,10 +44790,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::topmostEntity@83",
+   "id": "RetailRenderFXHost::topmostEntity@88",
    "interface": "RetailRenderFXHost",
    "method": "topmostEntity",
-   "header": "retail_menu.h:83",
+   "header": "retail_menu.h:88",
    "signature": "RetailFxRef topmostEntity(RetailFxRef target, float x, float y)",
    "role": "host",
    "open": false,
@@ -44830,10 +44834,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::worldMatrix@84",
+   "id": "RetailRenderFXHost::worldMatrix@89",
    "interface": "RetailRenderFXHost",
    "method": "worldMatrix",
-   "header": "retail_menu.h:84",
+   "header": "retail_menu.h:89",
    "signature": "RetailFxMatrix worldMatrix(RetailFxRef character)",
    "role": "host",
    "open": false,
@@ -44874,10 +44878,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::isSprite@85",
+   "id": "RetailRenderFXHost::isSprite@90",
    "interface": "RetailRenderFXHost",
    "method": "isSprite",
-   "header": "retail_menu.h:85",
+   "header": "retail_menu.h:90",
    "signature": "bool isSprite(RetailFxRef character)",
    "role": "host",
    "open": false,
@@ -44916,10 +44920,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::gotoLabeledFrame@86",
+   "id": "RetailRenderFXHost::gotoLabeledFrame@91",
    "interface": "RetailRenderFXHost",
    "method": "gotoLabeledFrame",
-   "header": "retail_menu.h:86",
+   "header": "retail_menu.h:91",
    "signature": "bool gotoLabeledFrame(RetailFxRef character, const char* label)",
    "role": "host",
    "open": false,
@@ -44962,10 +44966,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::gotoFrame@87",
+   "id": "RetailRenderFXHost::gotoFrame@92",
    "interface": "RetailRenderFXHost",
    "method": "gotoFrame",
-   "header": "retail_menu.h:87",
+   "header": "retail_menu.h:92",
    "signature": "void gotoFrame(RetailFxRef character, int32_t frame)",
    "role": "host",
    "open": false,
@@ -45010,10 +45014,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::setPlayState@88",
+   "id": "RetailRenderFXHost::setPlayState@93",
    "interface": "RetailRenderFXHost",
    "method": "setPlayState",
-   "header": "retail_menu.h:88",
+   "header": "retail_menu.h:93",
    "signature": "void setPlayState(RetailFxRef character, int32_t state)",
    "role": "host",
    "open": false,
@@ -45056,10 +45060,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::playState@89",
+   "id": "RetailRenderFXHost::playState@94",
    "interface": "RetailRenderFXHost",
    "method": "playState",
-   "header": "retail_menu.h:89",
+   "header": "retail_menu.h:94",
    "signature": "int32_t playState(RetailFxRef character)",
    "role": "host",
    "open": false,
@@ -45098,10 +45102,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::spriteEnabled@90",
+   "id": "RetailRenderFXHost::spriteEnabled@95",
    "interface": "RetailRenderFXHost",
    "method": "spriteEnabled",
-   "header": "retail_menu.h:90",
+   "header": "retail_menu.h:95",
    "signature": "bool spriteEnabled(RetailFxRef sprite)",
    "role": "host",
    "open": true,
@@ -45143,10 +45147,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::setSpriteEnabled@91",
+   "id": "RetailRenderFXHost::setSpriteEnabled@96",
    "interface": "RetailRenderFXHost",
    "method": "setSpriteEnabled",
-   "header": "retail_menu.h:91",
+   "header": "retail_menu.h:96",
    "signature": "void setSpriteEnabled(RetailFxRef sprite, bool enabled)",
    "role": "host",
    "open": true,
@@ -45190,10 +45194,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::characterMouseFlag@92",
+   "id": "RetailRenderFXHost::characterMouseFlag@97",
    "interface": "RetailRenderFXHost",
    "method": "characterMouseFlag",
-   "header": "retail_menu.h:92",
+   "header": "retail_menu.h:97",
    "signature": "bool characterMouseFlag(RetailFxRef character)",
    "role": "host",
    "open": false,
@@ -45234,10 +45238,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::name@93",
+   "id": "RetailRenderFXHost::name@98",
    "interface": "RetailRenderFXHost",
    "method": "name",
-   "header": "retail_menu.h:93",
+   "header": "retail_menu.h:98",
    "signature": "std::string name(RetailFxRef character)",
    "role": "host",
    "open": false,
@@ -45278,10 +45282,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::setCursorMatrix@94",
+   "id": "RetailRenderFXHost::setCursorMatrix@99",
    "interface": "RetailRenderFXHost",
    "method": "setCursorMatrix",
-   "header": "retail_menu.h:94",
+   "header": "retail_menu.h:99",
    "signature": "void setCursorMatrix(RetailFxRef sprite, const RetailFxMatrix& matrix)",
    "role": "host",
    "open": false,
@@ -45322,10 +45326,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::findCharacters@95",
+   "id": "RetailRenderFXHost::findCharacters@100",
    "interface": "RetailRenderFXHost",
    "method": "findCharacters",
-   "header": "retail_menu.h:95",
+   "header": "retail_menu.h:100",
    "signature": "std::vector<RetailFxRef> findCharacters(RetailFxRef root, const char* pattern, int32_t depth)",
    "role": "host",
    "open": false,
@@ -45366,10 +45370,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::invokeASCallback@96",
+   "id": "RetailRenderFXHost::invokeASCallback@101",
    "interface": "RetailRenderFXHost",
    "method": "invokeASCallback",
-   "header": "retail_menu.h:96",
+   "header": "retail_menu.h:101",
    "signature": "void invokeASCallback(RetailFxRef character, const char* callback)",
    "role": "host",
    "open": false,
@@ -45410,10 +45414,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::advance@97",
+   "id": "RetailRenderFXHost::advance@102",
    "interface": "RetailRenderFXHost",
    "method": "advance",
-   "header": "retail_menu.h:97",
+   "header": "retail_menu.h:102",
    "signature": "void advance(float seconds, bool paused)",
    "role": "host",
    "open": true,
@@ -45457,10 +45461,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::onEvent@99",
+   "id": "RetailRenderFXHost::onEvent@113",
    "interface": "RetailRenderFXHost",
    "method": "onEvent",
-   "header": "retail_menu.h:99",
+   "header": "retail_menu.h:113",
    "signature": "void onEvent(RetailFxEvent& event)",
    "role": "host",
    "open": false,
@@ -45480,7 +45484,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:171 onEvent",
-      "menu_runtime_renderfx.h:49 ?"
+      "menu_runtime_renderfx.h:51 ?"
      ]
     }
    ],
@@ -45490,7 +45494,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime_renderfx.cpp:199",
+     "at": "menu_runtime_renderfx.cpp:207",
      "cls": "RetailMenuRenderFXHost",
      "kind": "real",
      "forwards_to": [
@@ -45517,10 +45521,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailRenderFXHost::canHandleEvent@100",
+   "id": "RetailRenderFXHost::canHandleEvent@114",
    "interface": "RetailRenderFXHost",
    "method": "canHandleEvent",
-   "header": "retail_menu.h:100",
+   "header": "retail_menu.h:114",
    "signature": "bool canHandleEvent(RetailFxEvent& event)",
    "role": "host",
    "open": false,
@@ -45537,7 +45541,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime_renderfx.cpp:201",
+     "at": "menu_runtime_renderfx.cpp:209",
      "cls": "RetailMenuRenderFXHost",
      "kind": "real",
      "forwards_to": [
@@ -45564,10 +45568,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::depth@159",
+   "id": "RetailMenuHost::depth@173",
    "interface": "RetailMenuHost",
    "method": "depth",
-   "header": "retail_menu.h:159",
+   "header": "retail_menu.h:173",
    "signature": "int32_t depth()",
    "role": "host",
    "open": false,
@@ -45612,10 +45616,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::timeStamp@160",
+   "id": "RetailMenuHost::timeStamp@174",
    "interface": "RetailMenuHost",
    "method": "timeStamp",
-   "header": "retail_menu.h:160",
+   "header": "retail_menu.h:174",
    "signature": "double timeStamp()",
    "role": "host",
    "open": true,
@@ -45680,10 +45684,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::touches@161",
+   "id": "RetailMenuHost::touches@175",
    "interface": "RetailMenuHost",
    "method": "touches",
-   "header": "retail_menu.h:161",
+   "header": "retail_menu.h:175",
    "signature": "std::vector<int32_t> touches()",
    "role": "host",
    "open": false,
@@ -45730,10 +45734,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::touch@162",
+   "id": "RetailMenuHost::touch@176",
    "interface": "RetailMenuHost",
    "method": "touch",
-   "header": "retail_menu.h:162",
+   "header": "retail_menu.h:176",
    "signature": "RetailMenuTouch touch(int32_t id)",
    "role": "host",
    "open": true,
@@ -45784,10 +45788,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::touchInZone@163",
+   "id": "RetailMenuHost::touchInZone@177",
    "interface": "RetailMenuHost",
    "method": "touchInZone",
-   "header": "retail_menu.h:163",
+   "header": "retail_menu.h:177",
    "signature": "bool touchInZone(const RetailMenuZone& zone)",
    "role": "host",
    "open": false,
@@ -45834,10 +45838,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::clearTouches@164",
+   "id": "RetailMenuHost::clearTouches@178",
    "interface": "RetailMenuHost",
    "method": "clearTouches",
-   "header": "retail_menu.h:164",
+   "header": "retail_menu.h:178",
    "signature": "void clearTouches()",
    "role": "host",
    "open": false,
@@ -45904,10 +45908,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::updateCursor@165",
+   "id": "RetailMenuHost::updateCursor@179",
    "interface": "RetailMenuHost",
    "method": "updateCursor",
-   "header": "retail_menu.h:165",
+   "header": "retail_menu.h:179",
    "signature": "void updateCursor(const RetailFxCursor& cursor, int32_t index)",
    "role": "host",
    "open": false,
@@ -45930,9 +45934,10 @@
      "native_citations": [
       "gameswf_ext.h:179 setLocalMatrix",
       "menu_runtime.cpp:282 updateCursor",
+      "menu_runtime_fx.h:45 ?",
       "retail_menu.cpp:170 RetailRenderFX::updateCursor",
       "retail_menu.h:5 ?",
-      "retail_menu.h:113 RetailRenderFX::updateCursor"
+      "retail_menu.h:127 RetailRenderFX::updateCursor"
      ]
     }
    ],
@@ -45972,10 +45977,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::updateMenuFX@166",
+   "id": "RetailMenuHost::updateMenuFX@180",
    "interface": "RetailMenuHost",
    "method": "updateMenuFX",
-   "header": "retail_menu.h:166",
+   "header": "retail_menu.h:180",
    "signature": "void updateMenuFX(int32_t milliseconds)",
    "role": "host",
    "open": false,
@@ -46022,10 +46027,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::widgetCount@167",
+   "id": "RetailMenuHost::widgetCount@181",
    "interface": "RetailMenuHost",
    "method": "widgetCount",
-   "header": "retail_menu.h:167",
+   "header": "retail_menu.h:181",
    "signature": "int32_t widgetCount()",
    "role": "host",
    "open": false,
@@ -46072,10 +46077,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::widgetPresent@168",
+   "id": "RetailMenuHost::widgetPresent@182",
    "interface": "RetailMenuHost",
    "method": "widgetPresent",
-   "header": "retail_menu.h:168",
+   "header": "retail_menu.h:182",
    "signature": "bool widgetPresent(int32_t index)",
    "role": "host",
    "open": false,
@@ -46122,10 +46127,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::widgetVisible@169",
+   "id": "RetailMenuHost::widgetVisible@183",
    "interface": "RetailMenuHost",
    "method": "widgetVisible",
-   "header": "retail_menu.h:169",
+   "header": "retail_menu.h:183",
    "signature": "bool widgetVisible(int32_t index)",
    "role": "host",
    "open": false,
@@ -46148,7 +46153,7 @@
      "native_citations": [
       "menu_runtime.cpp:290 widgetVisible",
       "menu_runtime_fx.h:16 ?",
-      "menu_runtime_fx.h:93 Kind::isVisible",
+      "menu_runtime_fx.h:103 Kind::isVisible",
       "vulkan.cpp:7918 widgetCount",
       "vulkan.cpp:7923 execute"
      ]
@@ -46190,10 +46195,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::widgetCharacterVisible@170",
+   "id": "RetailMenuHost::widgetCharacterVisible@184",
    "interface": "RetailMenuHost",
    "method": "widgetCharacterVisible",
-   "header": "retail_menu.h:170",
+   "header": "retail_menu.h:184",
    "signature": "bool widgetCharacterVisible(int32_t index)",
    "role": "host",
    "open": false,
@@ -46240,10 +46245,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::widgetCharacterPlayState@171",
+   "id": "RetailMenuHost::widgetCharacterPlayState@185",
    "interface": "RetailMenuHost",
    "method": "widgetCharacterPlayState",
-   "header": "retail_menu.h:171",
+   "header": "retail_menu.h:185",
    "signature": "int32_t widgetCharacterPlayState(int32_t index)",
    "role": "host",
    "open": false,
@@ -46290,10 +46295,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::hideWidgetCharacter@172",
+   "id": "RetailMenuHost::hideWidgetCharacter@186",
    "interface": "RetailMenuHost",
    "method": "hideWidgetCharacter",
-   "header": "retail_menu.h:172",
+   "header": "retail_menu.h:186",
    "signature": "void hideWidgetCharacter(int32_t index)",
    "role": "host",
    "open": false,
@@ -46340,10 +46345,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::tutorialCursorPressed@173",
+   "id": "RetailMenuHost::tutorialCursorPressed@187",
    "interface": "RetailMenuHost",
    "method": "tutorialCursorPressed",
-   "header": "retail_menu.h:173",
+   "header": "retail_menu.h:187",
    "signature": "bool tutorialCursorPressed(int32_t index)",
    "role": "host",
    "open": false,
@@ -46362,11 +46367,11 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:186 ?",
-      "menu_runtime_fx.cpp:378 setWord",
-      "menu_runtime_fx.cpp:456 playAnim",
-      "menu_runtime_fx.cpp:508 RetailMenuWidget::updateLocalization",
-      "menu_runtime_fx.cpp:515 tutorialUpdateLocalization"
+      "menu_runtime_fx.cpp:189 ?",
+      "menu_runtime_fx.cpp:380 setWord",
+      "menu_runtime_fx.cpp:458 playAnim",
+      "menu_runtime_fx.cpp:511 tutorialOnEvent",
+      "menu_runtime_fx.cpp:626 tutorialUpdateLocalization"
      ]
     }
    ],
@@ -46406,10 +46411,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::optionSettingsDepth@174",
+   "id": "RetailMenuHost::optionSettingsDepth@188",
    "interface": "RetailMenuHost",
    "method": "optionSettingsDepth",
-   "header": "retail_menu.h:174",
+   "header": "retail_menu.h:188",
    "signature": "int32_t optionSettingsDepth()",
    "role": "host",
    "open": false,
@@ -46456,10 +46461,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::refreshOptionSettings@175",
+   "id": "RetailMenuHost::refreshOptionSettings@189",
    "interface": "RetailMenuHost",
    "method": "refreshOptionSettings",
-   "header": "retail_menu.h:175",
+   "header": "retail_menu.h:189",
    "signature": "void refreshOptionSettings()",
    "role": "host",
    "open": false,
@@ -46483,7 +46488,7 @@
       "menu_runtime.cpp:313 refreshOptionSettings",
       "menu_runtime.h:73 MenuRuntime::bindGameLoaded",
       "menu_runtime_fx.h:18 ?",
-      "menu_runtime_fx.h:238 RetailMenuFX::retailMenuRefreshOptionSettings"
+      "menu_runtime_fx.h:253 RetailMenuFX::retailMenuRefreshOptionSettings"
      ]
     }
    ],
@@ -46523,10 +46528,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::playSound@176",
+   "id": "RetailMenuHost::playSound@190",
    "interface": "RetailMenuHost",
    "method": "playSound",
-   "header": "retail_menu.h:176",
+   "header": "retail_menu.h:190",
    "signature": "void playSound(int32_t id)",
    "role": "host",
    "open": true,
@@ -46548,7 +46553,7 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -46599,10 +46604,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::pushState@178",
+   "id": "RetailMenuHost::pushState@192",
    "interface": "RetailMenuHost",
    "method": "pushState",
-   "header": "retail_menu.h:178",
+   "header": "retail_menu.h:192",
    "signature": "void pushState(const char* name)",
    "role": "host",
    "open": false,
@@ -46619,7 +46624,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:336",
+     "at": "menu_runtime.cpp:342",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46651,10 +46656,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::switchState@179",
+   "id": "RetailMenuHost::switchState@193",
    "interface": "RetailMenuHost",
    "method": "switchState",
-   "header": "retail_menu.h:179",
+   "header": "retail_menu.h:193",
    "signature": "void switchState(const char* name)",
    "role": "host",
    "open": false,
@@ -46671,7 +46676,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:340",
+     "at": "menu_runtime.cpp:346",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46701,10 +46706,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::popState@180",
+   "id": "RetailMenuHost::popState@194",
    "interface": "RetailMenuHost",
    "method": "popState",
-   "header": "retail_menu.h:180",
+   "header": "retail_menu.h:194",
    "signature": "void popState()",
    "role": "host",
    "open": false,
@@ -46721,7 +46726,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:344",
+     "at": "menu_runtime.cpp:350",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46753,10 +46758,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::currentStateName@181",
+   "id": "RetailMenuHost::currentStateName@195",
    "interface": "RetailMenuHost",
    "method": "currentStateName",
-   "header": "retail_menu.h:181",
+   "header": "retail_menu.h:195",
    "signature": "std::string currentStateName()",
    "role": "host",
    "open": true,
@@ -46773,7 +46778,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:346",
+     "at": "menu_runtime.cpp:352",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -46801,15 +46806,15 @@
     "0x3ecaa9"
    ],
    "strict_message": "currentStateName",
-   "strict_at": "menu_runtime.cpp:346",
+   "strict_at": "menu_runtime.cpp:352",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::refreshCurrentState@182",
+   "id": "RetailMenuHost::refreshCurrentState@196",
    "interface": "RetailMenuHost",
    "method": "refreshCurrentState",
-   "header": "retail_menu.h:182",
+   "header": "retail_menu.h:196",
    "signature": "void refreshCurrentState()",
    "role": "host",
    "open": true,
@@ -46826,7 +46831,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:355",
+     "at": "menu_runtime.cpp:361",
      "cls": "Runtime",
      "kind": "mixed"
     }
@@ -46857,15 +46862,15 @@
     "0x2e7cfd"
    ],
    "strict_message": "refreshCurrentState",
-   "strict_at": "menu_runtime.cpp:355",
+   "strict_at": "menu_runtime.cpp:361",
    "consolidation_target": null,
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::findText@184",
+   "id": "RetailMenuHost::findText@198",
    "interface": "RetailMenuHost",
    "method": "findText",
-   "header": "retail_menu.h:184",
+   "header": "retail_menu.h:198",
    "signature": "RetailFxRef findText(const char* path)",
    "role": "host",
    "open": false,
@@ -46887,12 +46892,12 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:364 findText",
-      "menu_runtime.cpp:415 find",
-      "menu_runtime_fx.cpp:294 find",
-      "menu_runtime_fx.cpp:540 RetailMenuWidget::setStringText",
-      "menu_runtime_fx.cpp:1388 setMenuFXText",
-      "menu_runtime_fx.h:266 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime.cpp:370 findText",
+      "menu_runtime.cpp:421 find",
+      "menu_runtime_fx.cpp:296 find",
+      "menu_runtime_fx.cpp:651 RetailMenuWidget::setStringText",
+      "menu_runtime_fx.cpp:1499 setMenuFXText",
+      "menu_runtime_fx.h:281 RetailMenuFX::retailMenuShowTexts",
       "world_host_script_ui.h:22 ?",
       "world_host_side_mission_ui.h:40 ?"
      ]
@@ -46904,7 +46909,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:367",
+     "at": "menu_runtime.cpp:373",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46936,10 +46941,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::textVisible@185",
+   "id": "RetailMenuHost::textVisible@199",
    "interface": "RetailMenuHost",
    "method": "textVisible",
-   "header": "retail_menu.h:185",
+   "header": "retail_menu.h:199",
    "signature": "bool textVisible(RetailFxRef field)",
    "role": "host",
    "open": false,
@@ -46956,7 +46961,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:381",
+     "at": "menu_runtime.cpp:387",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -46986,10 +46991,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::setTextVisible@186",
+   "id": "RetailMenuHost::setTextVisible@200",
    "interface": "RetailMenuHost",
    "method": "setTextVisible",
-   "header": "retail_menu.h:186",
+   "header": "retail_menu.h:200",
    "signature": "void setTextVisible(RetailFxRef field, bool visible)",
    "role": "host",
    "open": false,
@@ -47006,7 +47011,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:382",
+     "at": "menu_runtime.cpp:388",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -47040,10 +47045,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::setMenuText@187",
+   "id": "RetailMenuHost::setMenuText@201",
    "interface": "RetailMenuHost",
    "method": "setMenuText",
-   "header": "retail_menu.h:187",
+   "header": "retail_menu.h:201",
    "signature": "void setMenuText(RetailFxRef field, const char* text, bool html)",
    "role": "host",
    "open": false,
@@ -47065,14 +47070,14 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:383 setMenuText",
-      "menu_runtime_fx.cpp:526 RetailMenuWidget::setText",
-      "menu_runtime_fx.cpp:536 it",
-      "menu_runtime_fx.cpp:540 RetailMenuWidget::setStringText",
-      "menu_runtime_fx.cpp:563 RetailMenuWidget::confirmUpdateLocalization",
-      "menu_runtime_fx.cpp:575 RetailMenuWidget::confirmPaymentUpdateLocalization",
-      "menu_runtime_fx.cpp:594 RetailMenuWidget::blockingTutorialUpdateLocalization",
-      "menu_runtime_fx.cpp:681 tutorialPart"
+      "menu_runtime.cpp:389 setMenuText",
+      "menu_runtime_fx.cpp:637 RetailMenuWidget::setText",
+      "menu_runtime_fx.cpp:647 it",
+      "menu_runtime_fx.cpp:651 RetailMenuWidget::setStringText",
+      "menu_runtime_fx.cpp:674 RetailMenuWidget::confirmUpdateLocalization",
+      "menu_runtime_fx.cpp:686 RetailMenuWidget::confirmPaymentUpdateLocalization",
+      "menu_runtime_fx.cpp:705 RetailMenuWidget::blockingTutorialUpdateLocalization",
+      "menu_runtime_fx.cpp:792 tutorialPart"
      ]
     }
    ],
@@ -47082,7 +47087,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:385",
+     "at": "menu_runtime.cpp:391",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -47114,10 +47119,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::textHeight@188",
+   "id": "RetailMenuHost::textHeight@202",
    "interface": "RetailMenuHost",
    "method": "textHeight",
-   "header": "retail_menu.h:188",
+   "header": "retail_menu.h:202",
    "signature": "std::optional<int32_t> textHeight(RetailFxRef field)",
    "role": "host",
    "open": false,
@@ -47134,7 +47139,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:390",
+     "at": "menu_runtime.cpp:396",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -47164,10 +47169,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::textY@189",
+   "id": "RetailMenuHost::textY@203",
    "interface": "RetailMenuHost",
    "method": "textY",
-   "header": "retail_menu.h:189",
+   "header": "retail_menu.h:203",
    "signature": "std::optional<int32_t> textY(RetailFxRef field)",
    "role": "host",
    "open": false,
@@ -47184,7 +47189,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:398",
+     "at": "menu_runtime.cpp:404",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -47214,10 +47219,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::setTextY@190",
+   "id": "RetailMenuHost::setTextY@204",
    "interface": "RetailMenuHost",
    "method": "setTextY",
-   "header": "retail_menu.h:190",
+   "header": "retail_menu.h:204",
    "signature": "void setTextY(RetailFxRef field, double y)",
    "role": "host",
    "open": false,
@@ -47234,7 +47239,7 @@
    "callee_native_status": "unknown",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:405",
+     "at": "menu_runtime.cpp:411",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -47266,10 +47271,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::screenHeight@191",
+   "id": "RetailMenuHost::screenHeight@205",
    "interface": "RetailMenuHost",
    "method": "screenHeight",
-   "header": "retail_menu.h:191",
+   "header": "retail_menu.h:205",
    "signature": "int32_t screenHeight()",
    "role": "host",
    "open": false,
@@ -47307,7 +47312,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:406",
+     "at": "menu_runtime.cpp:412",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -47337,10 +47342,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuHost::string@192",
+   "id": "RetailMenuHost::string@206",
    "interface": "RetailMenuHost",
    "method": "string",
-   "header": "retail_menu.h:192",
+   "header": "retail_menu.h:206",
    "signature": "const char* string(int32_t id)",
    "role": "host",
    "open": false,
@@ -47361,10 +47366,10 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:528 RetailMenuWidget::setText",
-      "menu_runtime_fx.cpp:541 RetailMenuWidget::setStringText",
-      "menu_runtime_fx.cpp:672 RetailMenuWidget::tutorialUpdateLocalization",
-      "menu_runtime_fx.h:121 Kind::confirmUpdateLocalization",
+      "menu_runtime_fx.cpp:639 RetailMenuWidget::setText",
+      "menu_runtime_fx.cpp:652 RetailMenuWidget::setStringText",
+      "menu_runtime_fx.cpp:783 RetailMenuWidget::tutorialUpdateLocalization",
+      "menu_runtime_fx.h:131 Kind::confirmUpdateLocalization",
       "retail_text.h:77 RetailStringManager::getString",
       "world_host_side_mission_session.h:39 ?",
       "world_host_side_mission_ui.cpp:115 RetailWorldSideMissionHost::getString",
@@ -47378,7 +47383,7 @@
    "callee_native_status": "cited",
    "production_implementations": [
     {
-     "at": "menu_runtime.cpp:407",
+     "at": "menu_runtime.cpp:413",
      "cls": "Runtime",
      "kind": "real"
     }
@@ -47408,10 +47413,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::screenDimensions@314",
+   "id": "RetailMenuMapHost::screenDimensions@352",
    "interface": "RetailMenuMapHost",
    "method": "screenDimensions",
-   "header": "retail_menu.h:314",
+   "header": "retail_menu.h:352",
    "signature": "void screenDimensions(int32_t& width, int32_t& height)",
    "role": "host",
    "open": true,
@@ -47450,10 +47455,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::playerPosition@315",
+   "id": "RetailMenuMapHost::playerPosition@353",
    "interface": "RetailMenuMapHost",
    "method": "playerPosition",
-   "header": "retail_menu.h:315",
+   "header": "retail_menu.h:353",
    "signature": "RetailMapVector playerPosition()",
    "role": "host",
    "open": false,
@@ -47489,10 +47494,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::playerDirection@316",
+   "id": "RetailMenuMapHost::playerDirection@354",
    "interface": "RetailMenuMapHost",
    "method": "playerDirection",
-   "header": "retail_menu.h:316",
+   "header": "retail_menu.h:354",
    "signature": "RetailMapVector playerDirection()",
    "role": "host",
    "open": false,
@@ -47528,10 +47533,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::playerInVehicle@317",
+   "id": "RetailMenuMapHost::playerInVehicle@355",
    "interface": "RetailMenuMapHost",
    "method": "playerInVehicle",
-   "header": "retail_menu.h:317",
+   "header": "retail_menu.h:355",
    "signature": "bool playerInVehicle()",
    "role": "host",
    "open": false,
@@ -47567,10 +47572,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::vehiclePosition@318",
+   "id": "RetailMenuMapHost::vehiclePosition@356",
    "interface": "RetailMenuMapHost",
    "method": "vehiclePosition",
-   "header": "retail_menu.h:318",
+   "header": "retail_menu.h:356",
    "signature": "RetailMapVector vehiclePosition()",
    "role": "host",
    "open": false,
@@ -47606,10 +47611,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::vehicleDirection@319",
+   "id": "RetailMenuMapHost::vehicleDirection@357",
    "interface": "RetailMenuMapHost",
    "method": "vehicleDirection",
-   "header": "retail_menu.h:319",
+   "header": "retail_menu.h:357",
    "signature": "RetailMapVector vehicleDirection()",
    "role": "host",
    "open": false,
@@ -47645,10 +47650,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::touches@320",
+   "id": "RetailMenuMapHost::touches@358",
    "interface": "RetailMenuMapHost",
    "method": "touches",
-   "header": "retail_menu.h:320",
+   "header": "retail_menu.h:358",
    "signature": "std::vector<RetailMenuTouch> touches()",
    "role": "host",
    "open": true,
@@ -47689,10 +47694,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::trackedObjects@321",
+   "id": "RetailMenuMapHost::trackedObjects@359",
    "interface": "RetailMenuMapHost",
    "method": "trackedObjects",
-   "header": "retail_menu.h:321",
+   "header": "retail_menu.h:359",
    "signature": "std::vector<std::pair<int32_t, bool>> trackedObjects()",
    "role": "host",
    "open": false,
@@ -47728,10 +47733,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailMenuMapHost::updateTrackedFrame@322",
+   "id": "RetailMenuMapHost::updateTrackedFrame@360",
    "interface": "RetailMenuMapHost",
    "method": "updateTrackedFrame",
-   "header": "retail_menu.h:322",
+   "header": "retail_menu.h:360",
    "signature": "void updateTrackedFrame(int32_t object)",
    "role": "host",
    "open": true,
@@ -47791,10 +47796,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::checkpointUpdate@362",
+   "id": "RetailShopHost::checkpointUpdate@400",
    "interface": "RetailShopHost",
    "method": "checkpointUpdate",
-   "header": "retail_menu.h:362",
+   "header": "retail_menu.h:400",
    "signature": "void checkpointUpdate(int32_t elapsed)",
    "role": "seam",
    "open": false,
@@ -47845,10 +47850,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::metatype@363",
+   "id": "RetailShopHost::metatype@401",
    "interface": "RetailShopHost",
    "method": "metatype",
-   "header": "retail_menu.h:363",
+   "header": "retail_menu.h:401",
    "signature": "int32_t metatype()",
    "role": "seam",
    "open": false,
@@ -47905,10 +47910,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::shopPosition@364",
+   "id": "RetailShopHost::shopPosition@402",
    "interface": "RetailShopHost",
    "method": "shopPosition",
-   "header": "retail_menu.h:364",
+   "header": "retail_menu.h:402",
    "signature": "RetailMapVector shopPosition()",
    "role": "seam",
    "open": false,
@@ -47944,10 +47949,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::playerClosestShopIsThis@365",
+   "id": "RetailShopHost::playerClosestShopIsThis@403",
    "interface": "RetailShopHost",
    "method": "playerClosestShopIsThis",
-   "header": "retail_menu.h:365",
+   "header": "retail_menu.h:403",
    "signature": "bool playerClosestShopIsThis()",
    "role": "seam",
    "open": false,
@@ -47986,10 +47991,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::playerPosition@366",
+   "id": "RetailShopHost::playerPosition@404",
    "interface": "RetailShopHost",
    "method": "playerPosition",
-   "header": "retail_menu.h:366",
+   "header": "retail_menu.h:404",
    "signature": "RetailMapVector playerPosition()",
    "role": "seam",
    "open": false,
@@ -48025,10 +48030,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::setClosestShop@367",
+   "id": "RetailShopHost::setClosestShop@405",
    "interface": "RetailShopHost",
    "method": "setClosestShop",
-   "header": "retail_menu.h:367",
+   "header": "retail_menu.h:405",
    "signature": "void setClosestShop()",
    "role": "seam",
    "open": false,
@@ -48083,10 +48088,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::playerFlags@368",
+   "id": "RetailShopHost::playerFlags@406",
    "interface": "RetailShopHost",
    "method": "playerFlags",
-   "header": "retail_menu.h:368",
+   "header": "retail_menu.h:406",
    "signature": "uint32_t playerFlags()",
    "role": "seam",
    "open": false,
@@ -48125,10 +48130,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::playerDriving@369",
+   "id": "RetailShopHost::playerDriving@407",
    "interface": "RetailShopHost",
    "method": "playerDriving",
-   "header": "retail_menu.h:369",
+   "header": "retail_menu.h:407",
    "signature": "bool playerDriving()",
    "role": "seam",
    "open": false,
@@ -48167,10 +48172,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::playerHasVehicle@370",
+   "id": "RetailShopHost::playerHasVehicle@408",
    "interface": "RetailShopHost",
    "method": "playerHasVehicle",
-   "header": "retail_menu.h:370",
+   "header": "retail_menu.h:408",
    "signature": "bool playerHasVehicle()",
    "role": "seam",
    "open": false,
@@ -48209,10 +48214,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::vehiclePosition@371",
+   "id": "RetailShopHost::vehiclePosition@409",
    "interface": "RetailShopHost",
    "method": "vehiclePosition",
-   "header": "retail_menu.h:371",
+   "header": "retail_menu.h:409",
    "signature": "RetailMapVector vehiclePosition()",
    "role": "seam",
    "open": false,
@@ -48248,10 +48253,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::vehicleHealth@372",
+   "id": "RetailShopHost::vehicleHealth@410",
    "interface": "RetailShopHost",
    "method": "vehicleHealth",
-   "header": "retail_menu.h:372",
+   "header": "retail_menu.h:410",
    "signature": "int32_t vehicleHealth()",
    "role": "seam",
    "open": false,
@@ -48290,10 +48295,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::vehicleMaxHealth@373",
+   "id": "RetailShopHost::vehicleMaxHealth@411",
    "interface": "RetailShopHost",
    "method": "vehicleMaxHealth",
-   "header": "retail_menu.h:373",
+   "header": "retail_menu.h:411",
    "signature": "int32_t vehicleMaxHealth()",
    "role": "seam",
    "open": false,
@@ -48332,10 +48337,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::vehicleRepairPrice@374",
+   "id": "RetailShopHost::vehicleRepairPrice@412",
    "interface": "RetailShopHost",
    "method": "vehicleRepairPrice",
-   "header": "retail_menu.h:374",
+   "header": "retail_menu.h:412",
    "signature": "int32_t vehicleRepairPrice()",
    "role": "seam",
    "open": false,
@@ -48374,10 +48379,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::richAsCroesus@375",
+   "id": "RetailShopHost::richAsCroesus@413",
    "interface": "RetailShopHost",
    "method": "richAsCroesus",
-   "header": "retail_menu.h:375",
+   "header": "retail_menu.h:413",
    "signature": "bool richAsCroesus()",
    "role": "seam",
    "open": false,
@@ -48434,10 +48439,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::playerCash@376",
+   "id": "RetailShopHost::playerCash@414",
    "interface": "RetailShopHost",
    "method": "playerCash",
-   "header": "retail_menu.h:376",
+   "header": "retail_menu.h:414",
    "signature": "int32_t playerCash()",
    "role": "seam",
    "open": false,
@@ -48476,10 +48481,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::setRepairCost@377",
+   "id": "RetailShopHost::setRepairCost@415",
    "interface": "RetailShopHost",
    "method": "setRepairCost",
-   "header": "retail_menu.h:377",
+   "header": "retail_menu.h:415",
    "signature": "void setRepairCost(int32_t cost)",
    "role": "seam",
    "open": false,
@@ -48533,10 +48538,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::pushCarRentalMenu@378",
+   "id": "RetailShopHost::pushCarRentalMenu@416",
    "interface": "RetailShopHost",
    "method": "pushCarRentalMenu",
-   "header": "retail_menu.h:378",
+   "header": "retail_menu.h:416",
    "signature": "void pushCarRentalMenu()",
    "role": "seam",
    "open": false,
@@ -48575,10 +48580,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::pushWeaponShopMenu@379",
+   "id": "RetailShopHost::pushWeaponShopMenu@417",
    "interface": "RetailShopHost",
    "method": "pushWeaponShopMenu",
-   "header": "retail_menu.h:379",
+   "header": "retail_menu.h:417",
    "signature": "void pushWeaponShopMenu()",
    "role": "seam",
    "open": false,
@@ -48617,10 +48622,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::pushCarRepairMenu@380",
+   "id": "RetailShopHost::pushCarRepairMenu@418",
    "interface": "RetailShopHost",
    "method": "pushCarRepairMenu",
-   "header": "retail_menu.h:380",
+   "header": "retail_menu.h:418",
    "signature": "void pushCarRepairMenu()",
    "role": "seam",
    "open": false,
@@ -48659,10 +48664,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::recordShopCarRental@381",
+   "id": "RetailShopHost::recordShopCarRental@419",
    "interface": "RetailShopHost",
    "method": "recordShopCarRental",
-   "header": "retail_menu.h:381",
+   "header": "retail_menu.h:419",
    "signature": "void recordShopCarRental(int32_t id)",
    "role": "seam",
    "open": false,
@@ -48701,10 +48706,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::recordShopWeapon@382",
+   "id": "RetailShopHost::recordShopWeapon@420",
    "interface": "RetailShopHost",
    "method": "recordShopWeapon",
-   "header": "retail_menu.h:382",
+   "header": "retail_menu.h:420",
    "signature": "void recordShopWeapon(int32_t id)",
    "role": "seam",
    "open": false,
@@ -48743,10 +48748,10 @@
    "session_reachable": false
   },
   {
-   "id": "RetailShopHost::scriptMessage@383",
+   "id": "RetailShopHost::scriptMessage@421",
    "interface": "RetailShopHost",
    "method": "scriptMessage",
-   "header": "retail_menu.h:383",
+   "header": "retail_menu.h:421",
    "signature": "void scriptMessage(int32_t id)",
    "role": "seam",
    "open": false,
@@ -49470,8 +49475,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:394 retailD2iz",
-      "menu_runtime.cpp:402 retailD2iz",
+      "menu_runtime.cpp:400 retailD2iz",
+      "menu_runtime.cpp:408 retailD2iz",
       "menu_runtime.h:56 MenuRuntime::setText",
       "retail_hud.h:52 RetailHudCommand::?",
       "retail_loading_screen.h:79 RetailApplicationLoadingScreen::loadingPaused",
@@ -49540,7 +49545,7 @@
      "native_citations": [
       "retail_menu.cpp:358 RetailMenuManager::getTextId",
       "retail_menu.h:8 ?",
-      "retail_menu.h:231 RetailMenuManager::getTextId",
+      "retail_menu.h:268 RetailMenuManager::getTextId",
       "world_host_script_manager.h:31 ?",
       "world_host_script_ui.cpp:65 RetailWorldScriptUi::textId",
       "world_host_script_ui.h:19 ?"
@@ -50651,7 +50656,7 @@
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
       "retail_menu.h:9 ?",
-      "retail_menu.h:245 RetailMenuManager::getDepth",
+      "retail_menu.h:282 RetailMenuManager::getDepth",
       "retail_mission.h:247 RetailMissionHooks::int32_t",
       "vulkan.cpp:3629 ?"
      ]
@@ -51873,7 +51878,7 @@
       "retail_loading_screen.h:83 RetailApplicationLoadingScreen::loadingResumed",
       "retail_menu.cpp:429 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:234 RetailMenuManager::setText",
+      "retail_menu.h:271 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission.h:13 ?"
      ]
@@ -52743,7 +52748,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -55164,7 +55169,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_menu.h:242 RetailMenuManager::setTutorialIds",
+      "retail_menu.h:279 RetailMenuManager::setTutorialIds",
       "vulkan.cpp:3256 showWantedTutorial",
       "world_host_controls_ui.cpp:228 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:45 ?",
@@ -55232,7 +55237,7 @@
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
       "retail_menu.h:9 ?",
-      "retail_menu.h:245 RetailMenuManager::getDepth",
+      "retail_menu.h:282 RetailMenuManager::getDepth",
       "retail_mission.h:247 RetailMissionHooks::int32_t",
       "vulkan.cpp:3629 ?"
      ]
@@ -55292,7 +55297,7 @@
      "native_citations": [
       "retail_menu.cpp:587 RetailMenuManager::popAll",
       "retail_menu.h:10 ?",
-      "retail_menu.h:239 RetailMenuManager::popAll",
+      "retail_menu.h:276 RetailMenuManager::popAll",
       "vulkan.cpp:3628 ?",
       "vulkan.cpp:3645 bindCityScriptTutorialMenu",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
@@ -55356,7 +55361,7 @@
       "retail_application.cpp:172 menuManager",
       "retail_menu.cpp:545 RetailMenuManager::push",
       "retail_menu.h:10 ?",
-      "retail_menu.h:236 RetailMenuManager::push",
+      "retail_menu.h:273 RetailMenuManager::push",
       "vulkan.cpp:3628 ?",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:48 ?",
@@ -56979,7 +56984,7 @@
       "retail_loading_screen.h:80 RetailApplicationLoadingScreen::loadingPaused",
       "retail_menu.cpp:378 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:233 RetailMenuManager::setText",
+      "retail_menu.h:270 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission_flow.h:40 ?"
      ]
@@ -56995,8 +57000,8 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:394 retailD2iz",
-      "menu_runtime.cpp:402 retailD2iz",
+      "menu_runtime.cpp:400 retailD2iz",
+      "menu_runtime.cpp:408 retailD2iz",
       "menu_runtime.h:56 MenuRuntime::setText",
       "retail_hud.h:52 RetailHudCommand::?",
       "retail_loading_screen.h:79 RetailApplicationLoadingScreen::loadingPaused",
@@ -69172,7 +69177,7 @@
       "retail_level_object_kinds_shop.cpp:1 ?",
       "retail_menu.cpp:792 retailShopTrigger",
       "retail_menu.h:13 ?",
-      "retail_menu.h:390 RetailShopHost::retailShopTrigger",
+      "retail_menu.h:428 RetailShopHost::retailShopTrigger",
       "world_host_kinds.cpp:56 ShopView",
       "world_host_kinds.h:112 ~RetailWorldKindsMenus",
       "world_host_script_objects.h:56 ?"
@@ -74111,7 +74116,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:434 gameLoaded",
+      "menu_runtime.cpp:440 gameLoaded",
       "menu_runtime.h:72 MenuRuntime::bindGameLoaded",
       "retail_achievements.h:39 RetailAchievements::?",
       "world_host_save.cpp:81 RetailWorldSave::gameLoaded",
@@ -75075,7 +75080,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:434 gameLoaded",
+      "menu_runtime.cpp:440 gameLoaded",
       "menu_runtime.h:72 MenuRuntime::bindGameLoaded",
       "retail_achievements.h:39 RetailAchievements::?",
       "world_host_save.cpp:81 RetailWorldSave::gameLoaded",
@@ -77219,8 +77224,8 @@
      "native_citations": [
       "menu_runtime.cpp:315 preloadGlyphs",
       "menu_runtime_fx.h:17 ?",
-      "menu_runtime_fx.h:244 RetailMenuFX::retailMenuPreloadGlyphs",
-      "retail_menu.h:209 RetailMenuHost::preloadGlyphs",
+      "menu_runtime_fx.h:259 RetailMenuFX::retailMenuPreloadGlyphs",
+      "retail_menu.h:246 RetailMenuHost::preloadGlyphs",
       "world_host_save.cpp:225 RetailWorldPreferences::preloadGlyphs",
       "world_host_save.h:45 ?"
      ]
@@ -77312,8 +77317,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
+      "menu_runtime.cpp:336 setSfxVolume",
       "retail_audio.cpp:1103 setVolumeBig",
       "retail_audio.h:339 RetailAudio::setBusVolumes",
+      "retail_menu.h:215 RetailMenuHost::setSfxVolume",
       "world_host_save.cpp:236 RetailWorldPreferences::setSfxVolume",
       "world_host_save.h:44 ?"
      ]
@@ -77366,8 +77373,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
+      "menu_runtime.cpp:336 setSfxVolume",
       "retail_audio.cpp:1113 setVolumeBig",
       "retail_audio.h:339 RetailAudio::setBusVolumes",
+      "retail_menu.h:215 RetailMenuHost::setSfxVolume",
       "world_host_save.cpp:236 RetailWorldPreferences::setSfxVolume",
       "world_host_save.h:44 ?"
      ]
@@ -85087,7 +85096,7 @@
       "retail_level_object_kinds_shop.cpp:1 ?",
       "retail_menu.cpp:792 retailShopTrigger",
       "retail_menu.h:13 ?",
-      "retail_menu.h:390 RetailShopHost::retailShopTrigger",
+      "retail_menu.h:428 RetailShopHost::retailShopTrigger",
       "world_host_kinds.cpp:56 ShopView",
       "world_host_kinds.h:112 ~RetailWorldKindsMenus",
       "world_host_script_objects.cpp:384 shopOf"
@@ -86570,7 +86579,7 @@
       "retail_loading_screen.h:83 RetailApplicationLoadingScreen::loadingResumed",
       "retail_menu.cpp:429 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:234 RetailMenuManager::setText",
+      "retail_menu.h:271 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission.cpp:115 RetailWorldMissionHost::setText"
      ]
@@ -86638,7 +86647,7 @@
       "retail_loading_screen.h:80 RetailApplicationLoadingScreen::loadingPaused",
       "retail_menu.cpp:378 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:233 RetailMenuManager::setText",
+      "retail_menu.h:270 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission_flow.h:40 ?"
      ]
@@ -86703,7 +86712,7 @@
      "native_citations": [
       "retail_menu.cpp:358 RetailMenuManager::getTextId",
       "retail_menu.h:8 ?",
-      "retail_menu.h:231 RetailMenuManager::getTextId",
+      "retail_menu.h:268 RetailMenuManager::getTextId",
       "world_host_script_manager.h:31 ?",
       "world_host_script_ui.cpp:65 RetailWorldScriptUi::textId",
       "world_host_script_ui.h:19 ?"
@@ -86831,7 +86840,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:714 ?",
+      "menu_runtime.cpp:720 ?",
       "menu_runtime.h:58 MenuRuntime::setDialogArrow",
       "vulkan.cpp:3926 setDialogArrow",
       "world_host_mission_flow.cpp:137 RetailWorldMissionFlowMenuBinding::hideDialogArrow",
@@ -86948,7 +86957,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "retail_menu.h:242 RetailMenuManager::setTutorialIds",
+      "retail_menu.h:279 RetailMenuManager::setTutorialIds",
       "vulkan.cpp:3256 showWantedTutorial",
       "world_host_controls_ui.cpp:228 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:45 ?",
@@ -87018,7 +87027,7 @@
      "native_citations": [
       "retail_menu.cpp:578 RetailMenuManager::popTo",
       "retail_menu.h:10 ?",
-      "retail_menu.h:238 RetailMenuManager::popTo",
+      "retail_menu.h:275 RetailMenuManager::popTo",
       "vulkan.cpp:3630 ?",
       "vulkan.cpp:3645 bindCityScriptTutorialMenu",
       "world_host_script_ui.cpp:79 menu",
@@ -87085,7 +87094,7 @@
      "native_citations": [
       "retail_menu.cpp:587 RetailMenuManager::popAll",
       "retail_menu.h:10 ?",
-      "retail_menu.h:239 RetailMenuManager::popAll",
+      "retail_menu.h:276 RetailMenuManager::popAll",
       "vulkan.cpp:3628 ?",
       "vulkan.cpp:3645 bindCityScriptTutorialMenu",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
@@ -87154,7 +87163,7 @@
       "retail_application.cpp:172 menuManager",
       "retail_menu.cpp:545 RetailMenuManager::push",
       "retail_menu.h:10 ?",
-      "retail_menu.h:236 RetailMenuManager::push",
+      "retail_menu.h:273 RetailMenuManager::push",
       "vulkan.cpp:3628 ?",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:48 ?",
@@ -87224,7 +87233,7 @@
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
       "retail_menu.h:9 ?",
-      "retail_menu.h:245 RetailMenuManager::getDepth",
+      "retail_menu.h:282 RetailMenuManager::getDepth",
       "retail_mission.h:247 RetailMissionHooks::int32_t",
       "vulkan.cpp:3629 ?"
      ]
@@ -87288,12 +87297,12 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:311 optionSettingsDepth",
-      "menu_runtime_fx.cpp:1321 getDepth",
+      "menu_runtime_fx.cpp:1432 getDepth",
       "menu_runtime_fx.h:13 ?",
       "menu_runtime_fx.h:33 ?",
-      "menu_runtime_fx.h:163 Kind::getDepth",
-      "menu_runtime_fx.h:235 RetailMenuFX::retailMenuStateDepth",
-      "retail_menu.h:202 RetailMenuHost::stateDepth",
+      "menu_runtime_fx.h:178 Kind::getDepth",
+      "menu_runtime_fx.h:250 RetailMenuFX::retailMenuStateDepth",
+      "retail_menu.h:239 RetailMenuHost::stateDepth",
       "vulkan.cpp:3627 ?"
      ]
     },
@@ -87306,10 +87315,10 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:311 optionSettingsDepth",
-      "menu_runtime_fx.cpp:1320 getDepth",
-      "menu_runtime_fx.cpp:1399 getState",
-      "menu_runtime_fx.h:235 RetailMenuFX::retailMenuStateDepth",
-      "menu_runtime_fx.h:258 RetailMenuFX::retailMenuGetState",
+      "menu_runtime_fx.cpp:1431 getDepth",
+      "menu_runtime_fx.cpp:1510 getState",
+      "menu_runtime_fx.h:250 RetailMenuFX::retailMenuStateDepth",
+      "menu_runtime_fx.h:273 RetailMenuFX::retailMenuGetState",
       "retail_application.cpp:181 retailMenuGetState",
       "retail_gs_busted_menu.h:103 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed"
@@ -88880,7 +88889,7 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -94081,10 +94090,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:528 RetailMenuWidget::setText",
-      "menu_runtime_fx.cpp:541 RetailMenuWidget::setStringText",
-      "menu_runtime_fx.cpp:672 RetailMenuWidget::tutorialUpdateLocalization",
-      "menu_runtime_fx.h:121 Kind::confirmUpdateLocalization",
+      "menu_runtime_fx.cpp:639 RetailMenuWidget::setText",
+      "menu_runtime_fx.cpp:652 RetailMenuWidget::setStringText",
+      "menu_runtime_fx.cpp:783 RetailMenuWidget::tutorialUpdateLocalization",
+      "menu_runtime_fx.h:131 Kind::confirmUpdateLocalization",
       "retail_text.h:77 RetailStringManager::getString",
       "world_host_side_mission_session.h:39 ?",
       "world_host_side_mission_ui.cpp:115 RetailWorldSideMissionHost::getString",
@@ -94151,7 +94160,7 @@
       "retail_loading_screen.h:80 RetailApplicationLoadingScreen::loadingPaused",
       "retail_menu.cpp:378 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:233 RetailMenuManager::setText",
+      "retail_menu.h:270 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission_flow.h:40 ?"
      ]
@@ -94210,7 +94219,7 @@
      "native_citations": [
       "retail_menu.cpp:363 RetailMenuManager::getText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:232 RetailMenuManager::getText",
+      "retail_menu.h:269 RetailMenuManager::getText",
       "world_host_side_mission_ui.cpp:138 RetailWorldSideMissionHost::menuText",
       "world_host_side_mission_ui.h:31 ?"
      ]
@@ -94327,7 +94336,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -94586,7 +94595,7 @@
       "retail_application.cpp:162 RetailApplicationGSMenus::menuDepth",
       "retail_application.cpp:163 RetailApplicationGSMenus::menuDepth",
       "retail_menu.h:9 ?",
-      "retail_menu.h:245 RetailMenuManager::getDepth",
+      "retail_menu.h:282 RetailMenuManager::getDepth",
       "retail_mission.h:247 RetailMissionHooks::int32_t",
       "vulkan.cpp:3629 ?"
      ]
@@ -94645,10 +94654,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1421 retailMenuHideTexts",
-      "menu_runtime_fx.cpp:1444 retailMenuHideTexts",
-      "menu_runtime_fx.h:265 RetailMenuFX::retailMenuShowTexts",
-      "menu_runtime_fx.h:271 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1532 retailMenuHideTexts",
+      "menu_runtime_fx.cpp:1555 retailMenuHideTexts",
+      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.h:286 RetailMenuFX::retailMenuShowTexts",
       "retail_application.cpp:164 RetailApplicationGSMenus::hideMenuTexts",
       "retail_application.cpp:166 retailMenuHideTexts",
       "world_host_side_mission_ui.cpp:157 RetailWorldSideMissionHost::hideMenuTexts",
@@ -94709,10 +94718,10 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1420 retailMenuShowTexts",
-      "menu_runtime_fx.cpp:1440 retailMenuShowTexts",
-      "menu_runtime_fx.h:265 RetailMenuFX::retailMenuShowTexts",
-      "menu_runtime_fx.h:271 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1531 retailMenuShowTexts",
+      "menu_runtime_fx.cpp:1551 retailMenuShowTexts",
+      "menu_runtime_fx.h:280 RetailMenuFX::retailMenuShowTexts",
+      "menu_runtime_fx.h:286 RetailMenuFX::retailMenuShowTexts",
       "retail_application.cpp:164 RetailApplicationGSMenus::hideMenuTexts",
       "retail_application.cpp:169 retailMenuShowTexts",
       "world_host_side_mission_ui.cpp:157 RetailWorldSideMissionHost::hideMenuTexts",
@@ -94774,10 +94783,10 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:311 optionSettingsDepth",
-      "menu_runtime_fx.cpp:1320 getDepth",
-      "menu_runtime_fx.cpp:1399 getState",
-      "menu_runtime_fx.h:235 RetailMenuFX::retailMenuStateDepth",
-      "menu_runtime_fx.h:258 RetailMenuFX::retailMenuGetState",
+      "menu_runtime_fx.cpp:1431 getDepth",
+      "menu_runtime_fx.cpp:1510 getState",
+      "menu_runtime_fx.h:250 RetailMenuFX::retailMenuStateDepth",
+      "menu_runtime_fx.h:273 RetailMenuFX::retailMenuGetState",
       "retail_application.cpp:181 retailMenuGetState",
       "retail_gs_busted_menu.h:103 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed"
@@ -94791,10 +94800,10 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.h:274 RetailMenuFX::retailMenuDialogSetMessage",
+      "menu_runtime_fx.h:289 RetailMenuFX::retailMenuDialogSetMessage",
       "retail_application.cpp:188 retailMenuDialogSetMessage",
       "retail_gs_busted_menu.h:104 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
-      "retail_menu.h:216 RetailMenuHost::menuFXStack",
+      "retail_menu.h:253 RetailMenuHost::menuFXStack",
       "world_host_side_mission_ui.cpp:161 RetailWorldSideMissionHost::setConfirmMessage",
       "world_host_side_mission_ui.h:44 ?",
       "world_session.cpp:1123 hideMenuTexts"
@@ -94857,7 +94866,7 @@
       "retail_application.cpp:172 menuManager",
       "retail_menu.cpp:545 RetailMenuManager::push",
       "retail_menu.h:10 ?",
-      "retail_menu.h:236 RetailMenuManager::push",
+      "retail_menu.h:273 RetailMenuManager::push",
       "vulkan.cpp:3628 ?",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:48 ?",
@@ -94919,10 +94928,10 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:311 optionSettingsDepth",
-      "menu_runtime_fx.cpp:1320 getDepth",
-      "menu_runtime_fx.cpp:1399 getState",
-      "menu_runtime_fx.h:235 RetailMenuFX::retailMenuStateDepth",
-      "menu_runtime_fx.h:258 RetailMenuFX::retailMenuGetState",
+      "menu_runtime_fx.cpp:1431 getDepth",
+      "menu_runtime_fx.cpp:1510 getState",
+      "menu_runtime_fx.h:250 RetailMenuFX::retailMenuStateDepth",
+      "menu_runtime_fx.h:273 RetailMenuFX::retailMenuGetState",
       "retail_application.cpp:181 retailMenuGetState",
       "retail_gs_busted_menu.h:103 RetailGSBustedMenu::retailGSBustedMenuSetBribeDialog",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed"
@@ -94936,9 +94945,9 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "menu_runtime_fx.h:283 RetailMenuFX::retailMenuConfirmConfirmed",
+      "menu_runtime_fx.h:298 RetailMenuFX::retailMenuConfirmConfirmed",
       "retail_gs_busted_menu.h:106 RetailGSBustedMenu::retailGSBustedMenuBribeConfirmed",
-      "retail_menu.h:217 RetailMenuHost::menuFXStack",
+      "retail_menu.h:254 RetailMenuHost::menuFXStack",
       "world_host_side_mission_ui.cpp:171 RetailWorldSideMissionHost::confirmed",
       "world_host_side_mission_ui.h:47 ?",
       "world_session.cpp:1124 hideMenuTexts"
@@ -95152,8 +95161,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:272 InGameWeaponShop::Hide",
-      "menu_runtime_fx.cpp:277 InGameCarRental::Hide",
+      "menu_runtime_fx.cpp:274 InGameWeaponShop::Hide",
+      "menu_runtime_fx.cpp:279 InGameCarRental::Hide",
       "retail_application.cpp:259 RetailApplicationGSMenus::popApplicationState",
       "retail_state_machine.h:22 ?",
       "world_host_side_mission_ui.cpp:186 RetailWorldSideMissionHost::popState",
@@ -100293,7 +100302,7 @@
       "retail_loading_screen.h:83 RetailApplicationLoadingScreen::loadingResumed",
       "retail_menu.cpp:429 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:234 RetailMenuManager::setText",
+      "retail_menu.h:271 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission.h:13 ?"
      ]
@@ -100358,7 +100367,7 @@
       "retail_loading_screen.h:80 RetailApplicationLoadingScreen::loadingPaused",
       "retail_menu.cpp:378 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:233 RetailMenuManager::setText",
+      "retail_menu.h:270 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission_flow.h:40 ?"
      ]
@@ -100729,6 +100738,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -100744,7 +100754,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -111360,7 +111370,7 @@
      "candidates": null,
      "source": "above",
      "native_citations": [
-      "retail_menu.h:242 RetailMenuManager::setTutorialIds",
+      "retail_menu.h:279 RetailMenuManager::setTutorialIds",
       "vulkan.cpp:3256 showWantedTutorial",
       "world_host_controls_ui.cpp:228 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:45 ?",
@@ -114592,7 +114602,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -124006,6 +124016,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -128323,8 +128334,8 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime_fx.cpp:1404 getState",
-      "menu_runtime_fx.h:260 RetailMenuFX::retailMenuIsCurrentState",
+      "menu_runtime_fx.cpp:1515 getState",
+      "menu_runtime_fx.h:275 RetailMenuFX::retailMenuIsCurrentState",
       "retail_application.cpp:178 retailMenuIsCurrentState",
       "world_host_hud.cpp:86 RetailWorldHudMenuBinding::isCurrentState",
       "world_host_hud.cpp:255 RetailWorldHud"
@@ -129133,6 +129144,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -129310,7 +129322,7 @@
      "source": "above",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -130791,7 +130803,7 @@
      "native_citations": [
       "retail_menu.cpp:587 RetailMenuManager::popAll",
       "retail_menu.h:10 ?",
-      "retail_menu.h:239 RetailMenuManager::popAll",
+      "retail_menu.h:276 RetailMenuManager::popAll",
       "vulkan.cpp:3628 ?",
       "vulkan.cpp:3645 bindCityScriptTutorialMenu",
       "world_host_controls_ui.cpp:229 RetailWorldControlsUi::setTutorialIds",
@@ -130852,7 +130864,7 @@
       "retail_loading_screen.h:83 RetailApplicationLoadingScreen::loadingResumed",
       "retail_menu.cpp:429 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:234 RetailMenuManager::setText",
+      "retail_menu.h:271 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission.h:13 ?"
      ]
@@ -130910,7 +130922,7 @@
       "retail_loading_screen.h:80 RetailApplicationLoadingScreen::loadingPaused",
       "retail_menu.cpp:378 RetailMenuManager::setText",
       "retail_menu.h:9 ?",
-      "retail_menu.h:233 RetailMenuManager::setText",
+      "retail_menu.h:270 RetailMenuManager::setText",
       "retail_mission_production.h:59 RetailMissionIntro::set",
       "world_host_mission_flow.h:40 ?"
      ]
@@ -130963,7 +130975,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:714 ?",
+      "menu_runtime.cpp:720 ?",
       "menu_runtime.h:58 MenuRuntime::setDialogArrow",
       "vulkan.cpp:3926 setDialogArrow",
       "world_host_mission_flow.cpp:137 RetailWorldMissionFlowMenuBinding::hideDialogArrow",
@@ -139236,6 +139248,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -139547,7 +139560,7 @@
      ],
      "source": "trailing",
      "native_citations": [
-      "retail_menu.h:242 RetailMenuManager::setTutorialIds",
+      "retail_menu.h:279 RetailMenuManager::setTutorialIds",
       "vulkan.cpp:3256 showWantedTutorial",
       "world_host_controls_ui.cpp:228 RetailWorldControlsUi::setTutorialIds",
       "world_host_controls_ui.h:45 ?",
@@ -141081,7 +141094,7 @@
      "source": "trailing",
      "native_citations": [
       "menu_runtime.cpp:319 playSound",
-      "menu_runtime_fx.cpp:839 ?",
+      "menu_runtime_fx.cpp:950 ?",
       "retail_application.cpp:201 RetailApplicationGSMenus::playSound",
       "retail_application.cpp:204 audio",
       "retail_application.h:119 RetailApplicationGSMenus::bindWorldOwners",
@@ -142333,7 +142346,7 @@
      "candidates": null,
      "source": "trailing",
      "native_citations": [
-      "menu_runtime.cpp:434 gameLoaded",
+      "menu_runtime.cpp:440 gameLoaded",
       "menu_runtime.h:72 MenuRuntime::bindGameLoaded",
       "retail_achievements.h:39 RetailAchievements::?",
       "world_host_save.cpp:81 RetailWorldSave::gameLoaded",
@@ -145659,6 +145672,7 @@
      "native_citations": [
       "retail_hud.cpp:767 boundInput",
       "retail_hud.h:105 RetailHudElement::~RetailHudInput",
+      "retail_menu.h:214 RetailMenuHost::setSfxVolume",
       "world_host_controls_drive.h:23 ?",
       "world_host_controls_drive.h:54 RetailWorldControlsDriveOwners::void",
       "world_host_controls_ui.h:42 ?",
@@ -151834,38 +151848,38 @@
     "RetailApplicationWorldRows::immobilizeVehicle@97",
     "RetailApplicationWorldRows::mobilizeVehicle@98",
     "RetailApplicationWorldRows::recordRepair@99",
-    "RetailMenuHost::depth@159",
-    "RetailMenuHost::timeStamp@160",
-    "RetailMenuHost::touches@161",
-    "RetailMenuHost::touch@162",
-    "RetailMenuHost::touchInZone@163",
-    "RetailMenuHost::clearTouches@164",
-    "RetailMenuHost::updateCursor@165",
-    "RetailMenuHost::updateMenuFX@166",
-    "RetailMenuHost::widgetCount@167",
-    "RetailMenuHost::widgetPresent@168",
-    "RetailMenuHost::widgetVisible@169",
-    "RetailMenuHost::widgetCharacterVisible@170",
-    "RetailMenuHost::widgetCharacterPlayState@171",
-    "RetailMenuHost::hideWidgetCharacter@172",
-    "RetailMenuHost::tutorialCursorPressed@173",
-    "RetailMenuHost::optionSettingsDepth@174",
-    "RetailMenuHost::refreshOptionSettings@175",
-    "RetailMenuHost::playSound@176",
-    "RetailMenuHost::pushState@178",
-    "RetailMenuHost::switchState@179",
-    "RetailMenuHost::popState@180",
-    "RetailMenuHost::currentStateName@181",
-    "RetailMenuHost::refreshCurrentState@182",
-    "RetailMenuHost::findText@184",
-    "RetailMenuHost::textVisible@185",
-    "RetailMenuHost::setTextVisible@186",
-    "RetailMenuHost::setMenuText@187",
-    "RetailMenuHost::textHeight@188",
-    "RetailMenuHost::textY@189",
-    "RetailMenuHost::setTextY@190",
-    "RetailMenuHost::screenHeight@191",
-    "RetailMenuHost::string@192",
+    "RetailMenuHost::depth@173",
+    "RetailMenuHost::timeStamp@174",
+    "RetailMenuHost::touches@175",
+    "RetailMenuHost::touch@176",
+    "RetailMenuHost::touchInZone@177",
+    "RetailMenuHost::clearTouches@178",
+    "RetailMenuHost::updateCursor@179",
+    "RetailMenuHost::updateMenuFX@180",
+    "RetailMenuHost::widgetCount@181",
+    "RetailMenuHost::widgetPresent@182",
+    "RetailMenuHost::widgetVisible@183",
+    "RetailMenuHost::widgetCharacterVisible@184",
+    "RetailMenuHost::widgetCharacterPlayState@185",
+    "RetailMenuHost::hideWidgetCharacter@186",
+    "RetailMenuHost::tutorialCursorPressed@187",
+    "RetailMenuHost::optionSettingsDepth@188",
+    "RetailMenuHost::refreshOptionSettings@189",
+    "RetailMenuHost::playSound@190",
+    "RetailMenuHost::pushState@192",
+    "RetailMenuHost::switchState@193",
+    "RetailMenuHost::popState@194",
+    "RetailMenuHost::currentStateName@195",
+    "RetailMenuHost::refreshCurrentState@196",
+    "RetailMenuHost::findText@198",
+    "RetailMenuHost::textVisible@199",
+    "RetailMenuHost::setTextVisible@200",
+    "RetailMenuHost::setMenuText@201",
+    "RetailMenuHost::textHeight@202",
+    "RetailMenuHost::textY@203",
+    "RetailMenuHost::setTextY@204",
+    "RetailMenuHost::screenHeight@205",
+    "RetailMenuHost::string@206",
     "RetailWorldKindsMenus::pushCarRentalMenu@116",
     "RetailWorldKindsMenus::pushWeaponShopMenu@117",
     "RetailWorldKindsMenus::pushCarRepairMenu@118"
@@ -151912,36 +151926,36 @@
    "size": 30,
    "open_methods": 7,
    "methods": [
-    "RetailRenderFXHost::orientation@79",
-    "RetailRenderFXHost::geometry@80",
-    "RetailRenderFXHost::rootMovie@81",
-    "RetailRenderFXHost::notifyMouseState@82",
-    "RetailRenderFXHost::topmostEntity@83",
-    "RetailRenderFXHost::worldMatrix@84",
-    "RetailRenderFXHost::isSprite@85",
-    "RetailRenderFXHost::gotoLabeledFrame@86",
-    "RetailRenderFXHost::gotoFrame@87",
-    "RetailRenderFXHost::setPlayState@88",
-    "RetailRenderFXHost::playState@89",
-    "RetailRenderFXHost::spriteEnabled@90",
-    "RetailRenderFXHost::setSpriteEnabled@91",
-    "RetailRenderFXHost::characterMouseFlag@92",
-    "RetailRenderFXHost::name@93",
-    "RetailRenderFXHost::setCursorMatrix@94",
-    "RetailRenderFXHost::findCharacters@95",
-    "RetailRenderFXHost::invokeASCallback@96",
-    "RetailRenderFXHost::advance@97",
-    "RetailRenderFXHost::onEvent@99",
-    "RetailRenderFXHost::canHandleEvent@100",
-    "RetailMenuMapHost::screenDimensions@314",
-    "RetailMenuMapHost::playerPosition@315",
-    "RetailMenuMapHost::playerDirection@316",
-    "RetailMenuMapHost::playerInVehicle@317",
-    "RetailMenuMapHost::vehiclePosition@318",
-    "RetailMenuMapHost::vehicleDirection@319",
-    "RetailMenuMapHost::touches@320",
-    "RetailMenuMapHost::trackedObjects@321",
-    "RetailMenuMapHost::updateTrackedFrame@322"
+    "RetailRenderFXHost::orientation@84",
+    "RetailRenderFXHost::geometry@85",
+    "RetailRenderFXHost::rootMovie@86",
+    "RetailRenderFXHost::notifyMouseState@87",
+    "RetailRenderFXHost::topmostEntity@88",
+    "RetailRenderFXHost::worldMatrix@89",
+    "RetailRenderFXHost::isSprite@90",
+    "RetailRenderFXHost::gotoLabeledFrame@91",
+    "RetailRenderFXHost::gotoFrame@92",
+    "RetailRenderFXHost::setPlayState@93",
+    "RetailRenderFXHost::playState@94",
+    "RetailRenderFXHost::spriteEnabled@95",
+    "RetailRenderFXHost::setSpriteEnabled@96",
+    "RetailRenderFXHost::characterMouseFlag@97",
+    "RetailRenderFXHost::name@98",
+    "RetailRenderFXHost::setCursorMatrix@99",
+    "RetailRenderFXHost::findCharacters@100",
+    "RetailRenderFXHost::invokeASCallback@101",
+    "RetailRenderFXHost::advance@102",
+    "RetailRenderFXHost::onEvent@113",
+    "RetailRenderFXHost::canHandleEvent@114",
+    "RetailMenuMapHost::screenDimensions@352",
+    "RetailMenuMapHost::playerPosition@353",
+    "RetailMenuMapHost::playerDirection@354",
+    "RetailMenuMapHost::playerInVehicle@355",
+    "RetailMenuMapHost::vehiclePosition@356",
+    "RetailMenuMapHost::vehicleDirection@357",
+    "RetailMenuMapHost::touches@358",
+    "RetailMenuMapHost::trackedObjects@359",
+    "RetailMenuMapHost::updateTrackedFrame@360"
    ],
    "by_status": {
     "routed": 23,

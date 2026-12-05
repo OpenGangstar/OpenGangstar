@@ -196,6 +196,14 @@ void RetailMenuRenderFXHost::advance(float seconds, bool wholeFrames) {
     player->set_force_realtime_framerate(previous);
 }
 
+// OG-392: character vt+0x120 get_bound(rect*) (Widgets::Volumes::OnEvent 0x2effea..0x2efff8: the event character's
+// local bounds, m_x_min / m_x_max / m_y_min / m_y_max).
+RetailFxRect RetailMenuRenderFXHost::bound(RetailFxRef character) {
+    gameswf::rect bounds{};
+    live(character, "bound").get_bound(&bounds);
+    return {bounds.m_x_min, bounds.m_x_max, bounds.m_y_min, bounds.m_y_max};
+}
+
 void RetailMenuRenderFXHost::onEvent(RetailFxEvent &event) { listener.onEvent(event); }
 
 bool RetailMenuRenderFXHost::canHandleEvent(RetailFxEvent &event) { return listener.canHandleEvent(event); }

@@ -10052,13 +10052,13 @@
     },
     {
       "id": "OG-392",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "description": "Port the dialog button presses: Widgets::Dialog::OnEvent 0x2ee061 and Widgets::BlockingTutorial::OnEvent 0x2eebc5 (so GSBustedMenu::update's confirm/refuse branches are reachable without a test writing the widget field), plus Widgets::Volumes::OnEvent 0x2eff19 (only reader of MenuManager +0xc5). After OG-388 (menu_runtime_fx).",
-      "notes": ""
+      "notes": "Landed BATCH78: Widgets::Dialog::OnEvent 0x2ee061, BlockingTutorial::OnEvent 0x2eebc5, Volumes::OnEvent 0x2eff19 over the existing SendEvent chain; GSBustedMenu confirm/refuse and tutorial dismissal reached through real events. Review: armor-based confirmed-branch check, prefix-at-start row."
     },
     {
       "id": "OG-393",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Remaining duplicate decodes after OG-389: readCityParticleClip (vulkan.cpp, 3 effect scenes) decodes its post-processed scene per call; loadCityDoorClips decodes car door libraries once per vehicle record. Route both through CityAnimationLibraries / the resource-manager-once-per-name model (CResFileManager::load 0x2aec78).",
       "notes": ""
     },
@@ -10070,7 +10070,7 @@
     },
     {
       "id": "OG-395",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "description": "Options volume screen: Menus::OptionVolumes::GotFocus 0x2e8cc1, Widgets::Volumes::Show 0x2f01c5 and UpdateLocalization 0x2ef415, plus a production owner for Preferences::SampleAndSave 0x3438e5 on MenuRuntime (RetailWorldPreferences exists but is not instantiated in production). After OG-392 (menu_runtime_fx).",
       "notes": ""
     }
