@@ -8857,8 +8857,9 @@
     },
     {
       "id": "OG-302",
-      "status": "IN_PROGRESS",
-      "description": "Consolidate Character +196 lastHitVehicle words (RetailNpc K20 view vs RetailCharacter word); drop notifyHitNPCofDespawn commit protocol"
+      "status": "IN_REVIEW",
+      "description": "Consolidate Character +196 lastHitVehicle words (RetailNpc K20 view vs RetailCharacter word); drop notifyHitNPCofDespawn commit protocol",
+      "note": "RetailCharacterLastHitVehicle; NPC view owns +196; direct stores in notifyHitNPCofDespawn; world_host_vehicle_physics signature hunk accepted by orchestrator"
     },
     {
       "id": "OG-284a",
@@ -8989,10 +8990,9 @@
     },
     {
       "id": "OG-279b",
-      "description": "Stale transform nodes in CreateStaticBodies: oracle constructScene + AddXRef dirty-flag state (ISceneNode ctor 0x274215 identity, updateAbsolutePosition 0x273141) to decide matrices for FindAMesh nodes visited after the marker / under LOD (962 of 1450 markers); also revisit octree staleBoundsRisk assumption.",
+      "description": "Stale transform nodes in CreateStaticBodies: oracle constructScene + AddXRef dirty-flag state (ISceneNode ctor 0x274215 identity, updateAbsolutePosition 0x273141) to decide matrices for FindAMesh nodes visited after the marker / under LOD (962 of 1450 markers); also revisit octree staleBoundsRisk assumption. Owner: RetailGs3dCollisionBodies.",
       "resources": [
-        "port/retail_visibility.*",
-        "port/world_host_gs3d.* (collision bodies)"
+        "port/retail_visibility.*"
       ],
       "priority": 1,
       "complexity": "high",
