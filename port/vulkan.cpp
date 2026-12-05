@@ -1418,7 +1418,11 @@ void resetVehicleEffect(CityVehicleEffect& effect)
 void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawData& draw)
 {
     if (!city.opening.vehicleActor) return;
-    constexpr std::array<const char*, 3> paths{"p_smoke_00.bdae", "p_fire_00.bdae", "p_explosion_00.bdae"};
+    // OG-393: the original's resource names (.rodata 0x41f6dc / 0x41f6f0, SceneNodeManager::findOrCreatePool;
+    // 0x4271cc, Explosion::loadExplosion), which also key the effect libraries in the load's owner.
+    constexpr std::array<const char*, 3> paths{"./p_smoke_00.bdae", "./p_fire_00.bdae", "./p_explosion_00.bdae"};
+    if (!city.animatorDatabase)
+        throw std::logic_error("Vehicle effect scenes without the load's CColladaDatabase resources.");
     for (size_t i = 0; i < paths.size(); ++i) {
         CityScene scene;
         try {
@@ -1456,7 +1460,7 @@ void prepareVehicleEffects(CityRender& city, FileSystemBase& assets, CityDrawDat
             emitter.maxParticles > (UINT32_MAX - draw.vertices.size()) / 6)
             throw std::runtime_error(std::string("Invalid city particle definition ") + paths[i]);
         auto& effect = city.vehicleEffects[i];
-        effect.clip = readCityParticleClip(scene);
+        effect.clip = readCityParticleClip(*city.animatorDatabase, scene); // OG-393: the load's one decode
         effect.node = static_cast<size_t>(node - scene.nodes.begin());
         effect.texture = std::move(texture);
         effect.firstVertex = static_cast<uint32_t>(draw.vertices.size());

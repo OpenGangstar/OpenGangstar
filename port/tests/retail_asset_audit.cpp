@@ -354,6 +354,7 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
     std::map<std::string, std::vector<CityAnimationClip>> doorLibraries;
     std::map<std::string, CityScene> vehicleModels;
     std::set<std::pair<std::string, std::string>> modelLibraryPairs;
+    CityAnimationLibraries doorLibraryOwner(assets); // OG-393: the door libraries' one decode per name
     const auto auditVehicles = [&](const std::string& source, const std::vector<CityVehicleDefinition>& records) {
         for (const auto& vehicle : records) {
             ++vehicles;
@@ -365,7 +366,7 @@ bool auditDistrictMaterials(FileSystemBase& assets, const std::set<std::string>&
                 auto [library, inserted] = doorLibraries.try_emplace(key);
                 if (inserted) {
                     try {
-                        library->second = loadCityDoorClips(assets, path);
+                        library->second = loadCityDoorClips(doorLibraryOwner, path);
                         doorClips += library->second.size();
                     } catch (const std::exception& error) {
                         ++invalidDoorLibraries;

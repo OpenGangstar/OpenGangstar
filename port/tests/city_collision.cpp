@@ -3394,7 +3394,7 @@ void poseRetailDoor(const std::filesystem::path& root)
                    entry.particleEmitters.end();
         });
         require(node != effect.nodes.end(), "Particle instance did not bind to a scene node.");
-        const auto clip = readCityParticleClip(effect);
+        const auto clip = readCityParticleClip(libraries, effect); // OG-393: the load's owner
         const auto nodeIndex = static_cast<size_t>(node - effect.nodes.begin());
         const auto& birthRate = definition.tracks.at(CityParticleParameter::birthRate);
         const bool fire = definition.name == "p_fire_00-emitter";

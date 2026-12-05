@@ -132,7 +132,7 @@ void checks() {
     require(start[0] == 0.f + (10.f - 0.f) * (20.f / 100.f) && end[0] == 20.f + (30.f - 20.f) * (20.f / 100.f),
             "Sparse clip edges do not interpolate across the boundary");
     const auto decoded = loadCityScene(files, "clips.bdae");
-    const auto legacy = readCityParticleClip(decoded);
+    const auto legacy = cityParticleClip(readCityAnimationLibrary(decoded), decoded);
     require(legacy.name == "AUTO_SceneAnims_Range" && legacy.source && legacy.source->index == 3 &&
                 legacy.source->startMs == -50 && legacy.source->endMs == 150,
             "Legacy script lookup must retain first case-insensitive match and requested result name");

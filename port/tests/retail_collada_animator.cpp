@@ -34,6 +34,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <process.h>
@@ -974,10 +975,16 @@ class CountingFiles final : public FileSystemBase {
     IFileStream *openResource(const char *name) override {
         if (std::filesystem::path(name).filename() == "anim_ingame.bdae")
             ++actorLibraryOpens;
+        ++opens[std::filesystem::path(name).filename().string()]; // OG-393: every file, by file name
         return base.openResource(name);
     }
     IFileStream *openSavefile(const char *name) override { return base.openSavefile(name); }
+    int opened(const std::string &name) const {
+        const auto found = opens.find(std::filesystem::path(name).filename().string());
+        return found == opens.end() ? 0 : found->second;
+    }
     int actorLibraryOpens = 0;
+    std::map<std::string, int> opens;
 
   private:
     FileSystemBase &base;
@@ -1078,6 +1085,140 @@ void sharedActorLibrary(const std::filesystem::path &directory) {
               << pedestrians << " pedestrians, " << cars.size() << " cars and " << globals.catalog().clips().size()
               << " catalogue clips\n";
 }
+
+// OG-393 (synthetic): the door library and effect clip readers stop on a missing resource with the
+// loader's message, and a missing name is never held as a decoded library.
+void sharedVehicleLibraryFailure() {
+    ResourceFileSystem empty(std::filesystem::temp_directory_path() / "og393-no-such-resources");
+    CountingFiles files(empty);
+    RetailColladaAnimatorDatabase database(files);
+    const auto stops = [](const std::function<void()> &load, const std::string &message) {
+        try {
+            load();
+        } catch (const std::runtime_error &error) {
+            return std::string(error.what()) == message;
+        }
+        return false;
+    };
+    require(stops([&] { (void)loadCityDoorClips(database, "./car_door.bdae"); }, "Missing city asset ./car_door.bdae"),
+            "A missing door library stops with the loader's error");
+    CityScene scene;
+    scene.path = "./p_smoke_00.bdae";
+    require(stops([&] { (void)readCityParticleClip(database, scene); }, "Missing city asset ./p_smoke_00.bdae"),
+            "A missing effect library stops with the loader's error");
+    require(!database.library("./car_door.bdae") && !database.library("./p_smoke_00.bdae"),
+            "A missing resource stays NULL (CResFileManager::load)");
+}
+
+// OG-393 (retail): the car door libraries (Car text +132 / +172, Vehicle::Load's constructAnimator(name))
+// and the vehicle effect scenes' libraries (constructScene(name) over the same CResFileManager::load) are
+// decoded once per name by the load's owner, however many vehicle records / effect readers name them.
+void sharedVehicleLibraries(const std::filesystem::path &directory) {
+    ResourceFileSystem disk(directory);
+    CountingFiles files(disk);
+    RetailColladaAnimatorDatabase database(files);
+    const auto city = loadCityAssets(files);
+    // Every door library name the load's vehicle records can give: placed vehicles and Car metatypes.
+    std::set<std::string> doorPaths;
+    std::map<std::uint8_t, std::array<std::string, 2>> spawnDoors;
+    const auto doors = [](const CityVehicleDefinition &vehicle) {
+        return std::array<std::string, 2>{vehicle.textFields.at(132), vehicle.textFields.at(172)};
+    };
+    for (const auto &district : city.districts)
+        for (const auto &vehicle : district.vehicles)
+            for (const auto &path : doors(vehicle))
+                if (!path.empty())
+                    doorPaths.insert(path);
+    for (const auto &[id, definition] : city.spawnMetatypes)
+        if (definition.objectType == 3 && id < city.metatypes.records.size()) {
+            spawnDoors[id] = doors(readCityVehicleDefinition(city.metatypes.records[id]));
+            for (const auto &path : spawnDoors[id])
+                if (!path.empty())
+                    doorPaths.insert(path);
+        }
+    // No door library is opened by anything else of the load (it is not a scene or texture name).
+    for (const auto &path : doorPaths)
+        require(files.opened(path) == 0, "Door library " + path + " is not opened before the vehicles load");
+    const auto opening = loadCityOpening(files, city, RetailLanguage::english, database);
+    const auto spawn = loadCitySpawnActors(files, city, database);
+    std::map<std::uint8_t, const CityActor *> spawnActors;
+    for (const auto &[id, actor] : spawn)
+        spawnActors.emplace(id, &actor);
+    const auto player = std::find_if(opening.actors.begin(), opening.actors.end(),
+                                     [](const CityActor &actor) { return actor.name == "Player"; });
+    require(player != opening.actors.end(), "The opening's Player");
+    const auto cars = loadCitySpawnCars(files, city, spawnActors, player->model, database);
+    size_t doorReaders = 0, loadedDoorLibraries = 0;
+    for (const auto &[id, car] : cars)
+        for (size_t side = 0; side < 2; ++side)
+            doorReaders += !spawnDoors.at(id)[side].empty();
+    for (const auto &path : doorPaths) {
+        const auto count = files.opened(path);
+        require(count == 0 || count == 2, "Door library " + path + " decoded once for the opening and spawn cars (opens: " +
+                                              std::to_string(count) + ")");
+        loadedDoorLibraries += count == 2;
+    }
+    // The spawn cars' door clips are cut from the owner's one library of their record's name.
+    for (const auto &[id, car] : cars)
+        for (size_t side = 0; side < 2; ++side) {
+            const auto &path = spawnDoors.at(id)[side];
+            if (path.empty())
+                continue;
+            const auto library = database.library(path);
+            require(library != nullptr && files.opened(path) == 2, "The load's owner holds door library " + path);
+            for (const auto &clip : car.actor.doorClips[side])
+                sharesLibraryKeys(clip, *library, car.actor.name + " door " + clip.name);
+        }
+    // The opening's placed car's door clips share one of the owner's door libraries.
+    require(opening.vehicleActor.has_value(), "The opening vehicle");
+    const auto &vehicle = opening.actors.at(*opening.vehicleActor);
+    size_t openingDoorClips = 0;
+    for (const auto &side : vehicle.doorClips)
+        for (const auto &clip : side) {
+            const bool shared = std::any_of(doorPaths.begin(), doorPaths.end(), [&](const std::string &path) {
+                if (files.opened(path) != 2)
+                    return false;
+                const auto library = database.library(path);
+                return std::all_of(clip.channels.begin(), clip.channels.end(), [&](const CityAnimationChannel &channel) {
+                    return std::any_of(library->tracks.begin(), library->tracks.end(), [&](const auto &track) {
+                        return !track.keys.empty() && &track.keys[0] == &channel.keys[0];
+                    });
+                });
+            });
+            require(!clip.channels.empty() && shared, "Opening vehicle door clip " + clip.name + " shares an owner library");
+            ++openingDoorClips;
+        }
+    require(openingDoorClips > 0 && doorReaders > loadedDoorLibraries,
+            "The load's door readers outnumber its door libraries");
+    // The renderer's three vehicle effect scenes (prepareVehicleEffects): their clips come from the owner,
+    // and a second reader of the same scene (another pooled instance) decodes nothing again.
+    size_t effectChannels = 0;
+    for (const char *name : {"./p_smoke_00.bdae", "./p_fire_00.bdae", "./p_explosion_00.bdae"}) {
+        require(files.opened(name) == 0, std::string(name) + " is not opened before the effects load");
+        const auto scene = loadCityScene(files, name);
+        const auto first = readCityParticleClip(database, scene);
+        const auto second = readCityParticleClip(database, scene);
+        require(files.opened(name) == 3, std::string(name) + ": one scene read and one library decode (opens: " +
+                                             std::to_string(files.opened(name)) + ")");
+        const auto library = database.library(name);
+        require(library != nullptr && library == database.require(name) && files.opened(name) == 3,
+                std::string(name) + ": the owner holds one library");
+        // A clip of only material color / non-clip tracks has no channels to compare; at least one effect has.
+        require(first.source && second.source && first.source->index == second.source->index &&
+                    first.channels.size() == second.channels.size(),
+                std::string(name) + ": both readers cut the same clip");
+        if (!first.channels.empty()) {
+            sharesLibraryKeys(first, *library, std::string(name) + " effect clip");
+            sharesLibraryKeys(second, *library, std::string(name) + " second effect clip");
+        }
+        effectChannels += first.channels.size();
+        std::cout << name << ": " << first.channels.size() << " clip channels\n";
+    }
+    require(effectChannels > 0, "The effect clips have channels cut from the owner's libraries");
+    std::cout << "OG-393 shared vehicle libraries: " << loadedDoorLibraries << " door libraries decoded once for "
+              << doorReaders << " spawn car door readers and " << openingDoorClips
+              << " opening door clips; 3 effect libraries decoded once\n";
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1097,9 +1238,11 @@ int main(int argc, char **argv) {
         }
         synthetic();
         sharedLibraryFailure(); // OG-389
+        sharedVehicleLibraryFailure(); // OG-393
         if (!assetsDir.empty()) {
             assets(assetsDir, dump);
             sharedActorLibrary(assetsDir); // OG-389
+            sharedVehicleLibraries(assetsDir); // OG-393
         }
         // OG-379: the clip sampling corpora (the dump is og379_clip.py's input; written before the
         // digest checks so a mismatch can be replayed).

@@ -1311,7 +1311,15 @@ struct CitySpawnCar {
 std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const CityAssets& city,
                                                   const std::map<uint8_t, const CityActor*>& spawnActors,
                                                   const CityScene& playerModel, CityAnimationLibraries& libraries);
-CityAnimationClip readCityParticleClip(const CityScene& scene);
+// OG-393: an effect scene's AUTO_SceneAnims_Range clip. The original loads p_smoke_00 / p_fire_00
+// (SceneNodeManager::Pool::extend 0x3225bc -> constructScene(name, factory) 0x297ddc) and p_explosion_00
+// (Explosion::loadExplosion 0x32f669 -> constructScene(name, true, factory) 0x297e45) through
+// CResFileManager::load 0x2aec78, and constructScene(bool) const 0x297d8d builds the scene's animator
+// from that same named resource. So the clip is cut from the load's one library of `scene.path`
+// (CityAnimationLibraries::require), bound to the caller's (post-processed) scene nodes.
+CityAnimationClip readCityParticleClip(CityAnimationLibraries& libraries, const CityScene& scene);
+// The cut itself, from an already decoded `library` of `scene` (no decode here).
+CityAnimationClip cityParticleClip(const CityAnimationLibrary& library, const CityScene& scene);
 // Exact source-order/index catalogue. Names retain source case and duplicates;
 // legacy script-name lookup remains separate and case-insensitive.
 std::vector<CityAnimationClip> loadCityAnimationCatalog(FileSystemBase& assets, const std::string& path);
@@ -1357,7 +1365,12 @@ class CityAnimationLibraries {
   private:
     std::map<std::string, std::shared_ptr<const CityAnimationLibrary>> loaded;
 };
-std::vector<CityAnimationClip> loadCityDoorClips(FileSystemBase& assets, const std::string& path);
+// OG-393: a car's door library (Car text +132 / +172). Vehicle::Load 0x30ff41 passes each to
+// CColladaDatabase::constructAnimator(char const*, factory) 0x298068 (calls at 0x310188 / 0x310196),
+// i.e. CResFileManager::load 0x2aec78: one decoded library per name, shared by every vehicle record
+// that names it. The clips are cut from the load's owner; a missing file stops in `require` with the
+// loader's message (the original dereferences the NULL animator at 0x3101aa).
+std::vector<CityAnimationClip> loadCityDoorClips(CityAnimationLibraries& libraries, const std::string& path);
 void bindCityAnimationTracks(std::vector<CityAnimationClip>& clips, const CityScene& model);
 const CityScene& cityGeometryLibrary(const CityAssets& city, const CityScene& scene,
                                      const CityGeometryRef& instance);

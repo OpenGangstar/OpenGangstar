@@ -10058,9 +10058,9 @@
     },
     {
       "id": "OG-393",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "description": "Remaining duplicate decodes after OG-389: readCityParticleClip (vulkan.cpp, 3 effect scenes) decodes its post-processed scene per call; loadCityDoorClips decodes car door libraries once per vehicle record. Route both through CityAnimationLibraries / the resource-manager-once-per-name model (CResFileManager::load 0x2aec78).",
-      "notes": ""
+      "notes": "Landed BATCH79: car door libraries (Vehicle::Load 0x30ff41 -> constructAnimator 0x298068) and vehicle effect clips (Pool::extend 0x3225bc / Explosion::loadExplosion 0x32f669 -> constructScene) come from the load's CityAnimationLibraries; 58 door decodes become 4. Review settled CResFileManager::get keys as exact (getAbsolutePath copies only; byte-compare map). Effect file still read twice (scene + library), documented."
     },
     {
       "id": "OG-394",

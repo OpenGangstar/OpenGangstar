@@ -92,9 +92,35 @@ database. The opening's checkpoint and highlight clips are cut from the same own
 library of their scene, once per scene name rather than once per checkpoint. The
 per-consumer decodes (three in the opening / spawn loaders, the globals' own, the
 separate catalogue loader and `readClip(const CityScene&)`) are removed.
-`readCityParticleClip` still decodes the caller's post-processed particle scene once
-per call (it has no resource-name owner). Car door libraries (`loadCityDoorClips`)
-are still decoded per vehicle record.
+
+OG-393: the vehicle libraries use the same owner. Vehicle::Load 0x30ff41 passes the
+Car door texts (+132 / +172, stored at Vehicle +0x300 / +0x304) to
+`constructAnimator(char const*, factory)` 0x298068 (calls at 0x310188 / 0x310196),
+which is `CResFileManager::load` 0x2aec78. `loadCityDoorClips(CityAnimationLibraries&,
+path)` cuts the clips from `require(path)`, so each door library is decoded once per
+load for the opening's placed car and every SpawnPoint car that names it. A missing
+file stops with the loader's message; the original dereferences the NULL animator at
+0x3101aa. The effect scenes reach the same manager: `./p_smoke_00.bdae` and
+`./p_fire_00.bdae` (.rodata 0x41f6dc / 0x41f6f0) through `SceneNodeManager::Pool::extend`
+0x3225bc -> `constructScene(name, factory)` 0x297ddc, and `./p_explosion_00.bdae`
+(0x4271cc) through `Explosion::loadExplosion` 0x32f669 -> `constructScene(name, true,
+factory)` 0x297e45. Both call `CResFileManager::load` (0x297df8 / 0x297e64), and
+`constructScene(bool) const` 0x297d8d builds the scene's animator from that resource.
+`readCityParticleClip(CityAnimationLibraries&, scene)` therefore cuts the clip from
+`require(scene.path)`. The renderer loads the effect scenes under the original names
+and passes its load database. `cityParticleClip(library, scene)` is only the cut, with
+no decode. The per-record and per-call decodes are removed.
+
+The owner's keys are the exact request names, as in the original. `CResFileManager::get`
+0x2aea68 builds its key with the file system's vtable +0x20 (0x2aeaac), which is
+`getAbsolutePath` (word 0x4a62d4 of `vtable for CCustomFileSystem` 0x4a62a8 is
+`CCustomFileSystem::getAbsolutePath` 0x2d6884; `irr::io::CFileSystem`'s slot is
+0x1d37d8). Both only copy the input string (`core::string::operator=` 0x1c4e54), with
+no case folding and no "./" handling. The lookup is
+`core::map<stringc, CResFile*>::find` 0x2ad0f4, a byte compare. So `./a.bdae` and
+`a.bdae` are two resources in the original too. The effect scenes are still read once
+for the scene (`loadCityScene`) and once for the owner's library; the original reads
+the file once for both. Merging them needs an owner of the scene bytes as well.
 
 OG-386 time mapping. The original has two: with a timeline the time is
 CTimelineController+4 (0x2af364, no modulo); detached it is the unsigned time %

@@ -275,7 +275,8 @@ void verifyRetail(const std::filesystem::path& path)
         const auto* p = library.bytes.data() + offset;
         return uint32_t(p[0]) | uint32_t(p[1])<<8 | uint32_t(p[2])<<16 | uint32_t(p[3])<<24;
     };
-    const auto clips = loadCityDoorClips(assets,"anim_ingame.bdae");
+    CityAnimationLibraries libraries(assets);
+    const auto clips = loadCityDoorClips(libraries,"anim_ingame.bdae");
     require(clips.size() == 213 && word(library.rootOffset+28) == clips.size(),"Retail animation catalog size changed.");
     size_t samples = 0;
     for (size_t id = 0; id < clips.size(); ++id) {

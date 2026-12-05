@@ -2006,11 +2006,18 @@ std::vector<CityHighlight> loadCityHighlights(FileSystemBase& assets, CityAnimat
     return highlights;
 }
 
-// The caller's own particle scene (post-processed by readParticleEmitters, so not a resource-name
-// library): its library is decoded here, once per call, and the clip is cut from it.
-CityAnimationClip readCityParticleClip(const CityScene& scene)
+// OG-393: the effect scene's library is the load's one decode of its resource name (constructScene's
+// CResFileManager::load 0x2aec78); readParticleEmitters' post-processing touches only the scene's own
+// emitter / material records, never the BRES bytes the library is decoded from. The caller's scene
+// supplies the node binding.
+CityAnimationClip readCityParticleClip(CityAnimationLibraries& libraries, const CityScene& scene)
 {
-    return readClip(readCityAnimationLibrary(scene), &scene, "AUTO_SceneAnims_Range", true);
+    return cityParticleClip(*libraries.require(scene.path), scene);
+}
+
+CityAnimationClip cityParticleClip(const CityAnimationLibrary& library, const CityScene& scene)
+{
+    return readClip(library, &scene, "AUTO_SceneAnims_Range", true);
 }
 
 namespace {
@@ -2224,9 +2231,10 @@ std::vector<CityAnimationClip> loadCityAnimationCatalog(FileSystemBase& assets, 
     return cityAnimationCatalog(loadCityAnimationLibrary(assets, path));
 }
 
-std::vector<CityAnimationClip> loadCityDoorClips(FileSystemBase& assets, const std::string& path)
+std::vector<CityAnimationClip> loadCityDoorClips(CityAnimationLibraries& libraries, const std::string& path)
 {
-    const auto library = loadCityAnimationLibrary(assets, path);
+    // OG-393: Vehicle::Load's constructAnimator(name) 0x298068 reaches the one resource of that name.
+    const auto& library = *libraries.require(path);
     if (library.clips.empty()) throw std::runtime_error("Retail door clip library without clips: " + path);
     std::vector<CityAnimationClip> result;
     result.reserve(library.clips.size());
@@ -3034,7 +3042,7 @@ std::vector<CityMissionDefinition> loadCityMissions(FileSystemBase& assets)
 
 // The vehicle fields Vehicle::Load copies from a Structs::Car record into a placed car (an opening
 // placement's car, OG-332 a SpawnPoint car metatype's).
-void bindCityVehicleRecord(CityActor& placed, const CityVehicleDefinition& vehicle, FileSystemBase& assets)
+void bindCityVehicleRecord(CityActor& placed, const CityVehicleDefinition& vehicle, CityAnimationLibraries& libraries)
 {
     // Vehicle::Load copies the signed word at offset 128 into health.
     placed.vehicleHealth = vehicle.vehicleWords[(128 - 72) / 4];
@@ -3068,7 +3076,7 @@ void bindCityVehicleRecord(CityActor& placed, const CityVehicleDefinition& vehic
     for (size_t side = 0; side < doorLibraryOffsets.size(); ++side) {
         const auto& path = vehicle.textFields.at(doorLibraryOffsets[side]);
         if (path.empty()) continue;
-        placed.doorClips[side] = loadCityDoorClips(assets, path);
+        placed.doorClips[side] = loadCityDoorClips(libraries, path); // OG-393: the load's one decode per name
         bindCityAnimationTracks(placed.doorClips[side], placed.model);
     }
     if (!placed.doorClips[0].empty() || !placed.doorClips[1].empty())
@@ -3112,7 +3120,7 @@ std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const 
         auto& car = cars[id];
         car.actor = *spawnActor;
         car.actor.radioStation = vehicle.radioStation;
-        bindCityVehicleRecord(car.actor, vehicle, assets);
+        bindCityVehicleRecord(car.actor, vehicle, libraries);
         bindCityVehiclePlayerClips(library, vehicle, playerModel, car.seated, car.clips);
     }
     return cars;
@@ -5782,7 +5790,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     }
     const auto bindVehicle = [&](CityActor& placed, const PlacementObject& definition) {
         placed.radioStation = definition.radioStation;
-        if (definition.vehicle) bindCityVehicleRecord(placed, *definition.vehicle, assets);
+        if (definition.vehicle) bindCityVehicleRecord(placed, *definition.vehicle, libraries);
     };
     const CityVehicleDefinition* openingVehicle = nullptr;
     for (const auto& placement : placements) {

@@ -164,7 +164,7 @@ void synthetic()
     const auto clip = clipped.allocate(12);
     clipped.word(clipped.scene.rootOffset + 28, 1); clipped.word(clipped.scene.rootOffset + 32, clip);
     clipped.word(clip, clipped.string("auto_sceneanims_range")); clipped.word(clip + 4, 0); clipped.word(clip + 8, 100);
-    const auto particle = readCityParticleClip(clipped.scene);
+    const auto particle = cityParticleClip(readCityAnimationLibrary(clipped.scene), clipped.scene);
     // OG-379: the clip channel is the whole library track (every key, signed source times) plus the clip
     // start, not a trimmed, rebased copy of the keys inside [0, 100].
     require(particle.name == "AUTO_SceneAnims_Range" && particle.durationMs == 100 &&
@@ -182,7 +182,7 @@ void synthetic()
         return f;
     };
     const auto equal = clipFixture({0, 50, 50, 100});
-    const auto equalClip = readCityParticleClip(equal->scene);
+    const auto equalClip = cityParticleClip(readCityAnimationLibrary(equal->scene), equal->scene);
     require(equalClip.channels.size() == 1 && equalClip.channels[0].keys.size() == 4 &&
             equalClip.channels[0].keys[1].timeMs == 50 && equalClip.channels[0].keys[2].timeMs == 50,
             "Clip channel keeps equal key times");
@@ -190,7 +190,7 @@ void synthetic()
     // outside it, and sample through the original search.
     for (const auto& domain : {std::vector<int32_t>{0, 50, 40, 100}, std::vector<int32_t>{0, 50, 200, -5}}) {
         const auto decreasing = clipFixture(domain);
-        const auto clip = readCityParticleClip(decreasing->scene);
+        const auto clip = cityParticleClip(readCityAnimationLibrary(decreasing->scene), decreasing->scene);
         require(clip.channels.size() == 1 && clip.channels[0].keys.size() == 4 &&
                 clip.channels[0].keys[2].timeMs == domain[2] && clip.channels[0].keys[3].timeMs == domain[3],
                 "Clip channel loads decreasing key times unchanged, as the original");
@@ -199,7 +199,7 @@ void synthetic()
     // between keys, so the original interpolates across both boundaries instead of holding the nearest key
     // inside the clip; values are k * 10 + 1 (key 0 x is -0).
     const auto edge = clipFixture({-100, 0, 50, 100, 200}, 25, 75);
-    const auto edgeClip = readCityParticleClip(edge->scene);
+    const auto edgeClip = cityParticleClip(readCityAnimationLibrary(edge->scene), edge->scene);
     require(edgeClip.durationMs == 50 && edgeClip.channels.size() == 1 && edgeClip.channels[0].clipStartMs == 25,
             "Clip start carried with the whole track");
     auto interpolating = edgeClip.channels[0]; // the fixture's track 0 has sampler selector 0
@@ -210,14 +210,14 @@ void synthetic()
             "Clip edges interpolate across the boundary (start 25 between 0 / 50, end 75 between 50 / 100)");
     // A clip with no key inside it still binds the track (the original applies every bound track).
     const auto empty = clipFixture({-100, 0, 200}, 25, 75);
-    const auto emptyClip = readCityParticleClip(empty->scene);
+    const auto emptyClip = cityParticleClip(readCityAnimationLibrary(empty->scene), empty->scene);
     require(emptyClip.channels.size() == 1 && emptyClip.channels[0].keys.size() == 3,
             "A track with no key inside the clip is kept");
     // An empty track is an explicit stop (the original binds it and reads key[-1]).
     {
         const auto none = clipFixture({});
         std::string message;
-        try { (void)readCityParticleClip(none->scene); } catch (const std::runtime_error& error) { message = error.what(); }
+        try { (void)cityParticleClip(readCityAnimationLibrary(none->scene), none->scene); } catch (const std::runtime_error& error) { message = error.what(); }
         require(message.find("key[-1]") != std::string::npos, "An empty clip track names the original key[-1] read");
     }
     // OG-386: one owner. The library decodes each key array once (CityAnimationLibraryTrack::keys); every
@@ -228,7 +228,7 @@ void synthetic()
     require(edgeCatalog.size() == 1 && &edgeCatalog[0].channels[0].keys[0] == &edgeLibrary.tracks[0].keys[0] &&
                 edgeCatalog[0].channels[0].clipStartMs == 25 && edgeCatalog[0].channels[0].interpolationSelector == 0,
             "Clip channels share the library's key array and carry its sampler selector");
-    const auto again = readCityParticleClip(edge->scene);
+    const auto again = cityParticleClip(readCityAnimationLibrary(edge->scene), edge->scene);
     require(&again.channels[0].keys[0] != &edgeClip.channels[0].keys[0] &&
                 again.channels[0].keys.size() == edgeClip.channels[0].keys.size(),
             "A second decode owns its own array");
