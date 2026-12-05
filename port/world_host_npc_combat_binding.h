@@ -1,0 +1,208 @@
+#pragma once
+
+// OG-207 (HOST_INVENTORY.md cluster K19): the production NPC combat hosts, the world the NPC combat
+// code (retail_npc.cpp, OG-143: NPC::equipWeapon 0x2fe269 / attachWeaponToHand 0x2fd4bd,
+// acquireTarget 0x2fd839, _arrest 0x2fd6c1, die 0x2ff01d, attackTarget 0x2ff5d1) and the canonical
+// RetailNpcCombatBinding call. They hold no game state of their own: every owner is the world's,
+// resolved per call (as the original reads its singletons).
+//
+// RetailWorldNpcCombat (RetailNpcCombatHost, 13 rows; its inherited RetailCharacterCombatHost rows
+// forward to the K18 RetailWorldCharacterCombat through RetailWorldCharacterCombatForward):
+//   attackableTarget      GameObjectManager::getAttackableTarget 0x3160d9 with
+//                         getDistanceFromAttackableTarget 0x315f39 (ported here:
+//                         retailGetAttackableTarget) over the session's GameObjectManager list 0
+//   handRemoveAll         ISceneNode::removeAll 0x273b4d (vt+0x74) on the NPC's l/r_h_weapon-node
+//   handAddChild          ISceneNode::addChild 0x273479 (vt+0x6c): the hand gets the Weapon scene
+//                         (LevelObject +16, or the K14 constructSecondary scene) through
+//                         RetailActorGraph's nested scene edge (OG-244)
+//                         A hand / Weapon identity is a raw ISceneNode of the global hierarchy (the
+//                         NPC's findNodeByUID node), a scene an edge of that hierarchy holds (its
+//                         root is the ISceneNode), or a K14 construction (RetailWorldWeaponHost::
+//                         constructedScene); any other identity throws.
+//   unarmedRange          WeaponManager::getWeaponInList 0x3314d5(0, -1)->getRange 0x330365
+//   objectHealth          vt+0x50 getHealth: Character 0x2f1475 (+220), Vehicle 0x307b69 (+920), every
+//                         other LevelObject LevelObject::getHealth 0x2f74f1 (`return 0`)
+//   objectVehicle         vt+0xbc getVehicle (Character 0x2f1459 / PlayerTest 0x301231) as the K20
+//                         Vehicle LevelObject (RetailSpawnSeatVehicles)
+//   objectMovementFlags   Character +236 (movementState().movementFlags)
+//   vehicleDriver         Vehicle::getDriver (inline +696: RetailVehicle::driverObject)
+//   raiseNpcDeath         EventManager::raise 0x35494d(EvNPCDeath(17, npc)) (0x2ff044..0x2ff050)
+//   dropItem              Item::drop 0x2fc851: the metatype remap (retailItemDropMetatype),
+//                         CreateGameObjectFromMetatype, AddGameObjectOfType, vt+0x40 SetPosition, a
+//                         non-zero amount at Item +104, +4 |= 0x101, GameObjectManager::Add(item, 1),
+//                         Item::unlock and vt+0x18 OnSpawn
+//   playerUnknown417      NPC::_arrest 0x2fd6ca: GetPlayer() byte +417 (RetailPlayerObject::unknown417)
+//   setPlayerUnknown424   0x2fd6d6 / 0x2fd6e8: GetPlayer() byte +424 (RetailPlayerObject::unknown424)
+//   playerClearTarget     PlayerTest::_SetTarget 0x301261(0, true) (RetailPlayerObject::setPlayerTarget)
+// and setNodeVisible (the inherited K18 row) for the hand / Weapon nodes attachWeaponToHand
+// 0x2fd4e4 / 0x2fd4ee shows (ISceneNode::setVisible vt+0x50); every other node stays the K18 row's.
+//
+// RetailWorldNpcCombatBindings (RetailNpcCombatBindingHost, 9 rows):
+//   combatWeapon          the Weapon object behind a RetailWeapon (the K17 RetailWorldNpcHost
+//                         createWeapon / WeaponManager list resolution): RetailWeaponObject::combat
+//   combatVehicleOf       K20 RetailWorldNpcVehicles::vehicleOf (NPC::goToVehicle's Vehicle)
+//   seatVehicle           Character +188 (direct read: Character::getVehicle 0x2f1459 body) as the
+//                         K20 RetailWorldNpcVehicles::combatSeat
+//   hijacked / positionInVehicle / exitVehicle / getInVehicle / closeVehicleDoorFromInside /
+//   throwOutDriver        Character 0x2f64b9 / 0x2f4a79 / 0x2f6001 / 0x2f390d / 0x2f1921 / 0x2f4cf9:
+//                         NO native owner (throw, naming each)
+//
+// Ported here (no native owner before OG-207):
+//   GameObjectManager::getDistanceFromAttackableTarget 0x315f39   retailGetDistanceFromAttackableTarget
+//   GameObjectManager::getAttackableTarget 0x3160d9               retailGetAttackableTarget
+// Their one unowned callee, LevelObject::isVisibleOnScreen 0x31696d (getSceneNode vt+0x5c,
+// CameraManager::getCamera ->getViewFrustum, getTransformedBoundingBox and the frustum box test), is
+// reached only when the Character asking is the Player; the production world throws there.
+
+#include "retail_npc.h"
+#include "world_host_npc_combat.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+
+class RetailFactions;
+class RetailActorScene;
+class RetailActorSceneNode;
+class RetailGameObjectManagerLists;
+class RetailWeaponManager;
+class RetailWeaponState;
+class RetailWorldNpcVehicles;
+
+// ------------------------------------------------------------------ ported callees
+// The objects GameObjectManager::getAttackableTarget / getDistanceFromAttackableTarget read, as
+// LevelObject identities (each read is the original's; offsets are evidence only).
+class RetailAttackableTargetWorld {
+  public:
+    virtual ~RetailAttackableTargetWorld() = default;
+    virtual RetailCombatObject firstObject() = 0;                 // GameObjectManager::GetFirst(0) 0x314ff5
+    virtual RetailCombatObject nextObject(RetailCombatObject) = 0; // LevelObject +12
+    virtual std::int32_t category(RetailCombatObject) = 0;        // LevelObject::s_type[+36]
+    virtual std::uint32_t flags4(RetailCombatObject) = 0;         // LevelObject +4 (isEnabled 0x31683d: bit 0)
+    virtual bool isDead(RetailCombatObject) = 0;                  // vt+0x54
+    virtual std::int32_t health(RetailCombatObject) = 0;          // vt+0x50 getHealth
+    virtual RetailCombatPoint position(RetailCombatObject) = 0;   // vt+0x30 GetPosition
+    virtual std::optional<std::int32_t> faction(RetailCombatObject) = 0; // NPC +424 (unwritten: nullopt)
+    virtual std::uint32_t flags356(RetailCombatObject npc) = 0;   // NPC +356
+    virtual RetailCombatObject target260(RetailCombatObject npc) = 0; // Character +260
+    virtual std::int32_t weaponRange(RetailCombatObject character) = 0; // vt+0xd8 getWeapon ->getRange 0x330365
+    virtual std::int32_t weaponType(RetailCombatObject character) = 0;  // vt+0xd8 getWeapon ->getWeaponType 0x330355
+    virtual RetailCombatObject player() = 0;                      // PlayerTest::GetPlayer 0x300dc9 +4 (NULL stays NULL)
+    virtual const RetailFactions &factions() = 0;                 // Factions::s_factions
+    virtual bool isVisibleOnScreen(RetailCombatObject) = 0;       // LevelObject::isVisibleOnScreen 0x31696d
+};
+
+// GameObjectManager::getDistanceFromAttackableTarget(Character*, int range, LevelObject*, bool) 0x315f39:
+//   target == character, or (s_type != 8 and !(+4 & 4)), or isDead          -> -1
+//   npc = s_type[target] == 5 ? target : NULL
+//   character is the Player (Character::isPlayer 0x2f1999):
+//     flag && npc && !npc->isHostileTo(character) && !Factions::isFactionEnemy(npc +424) -> -1
+//     !target->isVisibleOnScreen()                                          -> -1
+//   otherwise, npc NULL: s_type[target] == 8 && Factions::isFactionFriendly(character +424) -> -1
+//              npc set:  npc->isHostileTo(character): character +424 == 2 -> health test
+//                        else npc +424 == 2: character +424 must be 1; npc +424 == 1: character
+//                        +424 must be 2, then the health test; any other npc faction -> -1
+//              health test: npc->getHealth() (vt+0x50) <= 25 -> -1
+//   d = (int)(float)sqrt((double)((dx * dx + dy * dy) + dz * dz)), d = target - character position;
+//   the Player with d > range -> -1; else d.
+std::int32_t retailGetDistanceFromAttackableTarget(RetailAttackableTargetWorld &, RetailCombatObject character,
+                                                   std::int32_t range, RetailCombatObject target, bool flag);
+// GameObjectManager::getAttackableTarget(Character*) 0x3160d9: the nearest list-0 object of s_type 5
+// (enabled, or +4 bit 7) at a distance >= 0 (range and !(weaponType == 9) per candidate; the first
+// of equal distances wins); then, for a category-5 Character of faction 2, the Player (range, true)
+// when strictly nearer or nothing was found.
+RetailCombatObject retailGetAttackableTarget(RetailAttackableTargetWorld &, RetailCombatObject character);
+// Item::drop 0x2fc860..0x2fc8f4: 0 -> 1, 8 / 41 -> 9, 42 / 155 -> 156, 123 -> 124, 128 -> 129, 130 -> 131;
+// any other metatype stays.
+std::int32_t retailItemDropMetatype(std::int32_t metatype);
+
+// ------------------------------------------------------------------ RetailNpcCombatHost
+struct RetailWorldNpcCombatOwners {
+    // GameObjectManager::s_gom's lists (NULL before load step 2).
+    std::function<RetailGameObjectManagerLists *()> objects;
+    std::function<RetailWeaponManager *()> weaponManager; // Application +0x50 WeaponManager (step 9)
+    // K14 RetailWorldWeaponHost::constructedScene: the Weapon scene a constructSecondary built for an
+    // identity while it lives (NULL otherwise).
+    std::function<std::shared_ptr<RetailActorScene>(void *)> weaponScene;
+};
+
+class RetailWorldNpcCombat final : public RetailWorldCharacterCombatForward<RetailNpcCombatHost> {
+  public:
+    RetailWorldNpcCombat(RetailWorldCharacterCombat &, const RetailWorldNpcCombatOwners &);
+    RetailWorldNpcCombat(const RetailWorldNpcCombat &) = delete;
+    RetailWorldNpcCombat &operator=(const RetailWorldNpcCombat &) = delete;
+
+    RetailCombatObject attackableTarget(RetailCombatObject npc) override;
+    void handRemoveAll(void *hand) override;
+    void handAddChild(void *hand, void *model) override;
+    std::int32_t unarmedRange() override;
+    std::int32_t objectHealth(RetailCombatObject) override;
+    RetailCombatObject objectVehicle(RetailCombatObject) override;
+    std::uint32_t objectMovementFlags(RetailCombatObject) override;
+    RetailCombatObject vehicleDriver(RetailCombatObject vehicle) override;
+    void raiseNpcDeath(RetailCombatObject npc) override;
+    void dropItem(std::int32_t metatype, const RetailCombatPoint &, std::int32_t amount) override;
+    bool playerUnknown417() override;
+    void setPlayerUnknown424(bool) override;
+    void playerClearTarget() override;
+    // The inherited K18 row, for the hand / Weapon scene nodes of attachWeaponToHand.
+    void setNodeVisible(void *node, bool) override;
+
+    // The production GameObjectManager::getAttackableTarget world (isVisibleOnScreen throws).
+    RetailAttackableTargetWorld &attackableWorld() { return targets; }
+
+  private:
+    class Targets final : public RetailAttackableTargetWorld {
+      public:
+        explicit Targets(RetailWorldNpcCombat &h) : host(h) {}
+        RetailCombatObject firstObject() override;
+        RetailCombatObject nextObject(RetailCombatObject) override;
+        std::int32_t category(RetailCombatObject) override;
+        std::uint32_t flags4(RetailCombatObject) override;
+        bool isDead(RetailCombatObject) override;
+        std::int32_t health(RetailCombatObject) override;
+        RetailCombatPoint position(RetailCombatObject) override;
+        std::optional<std::int32_t> faction(RetailCombatObject) override;
+        std::uint32_t flags356(RetailCombatObject) override;
+        RetailCombatObject target260(RetailCombatObject) override;
+        std::int32_t weaponRange(RetailCombatObject) override;
+        std::int32_t weaponType(RetailCombatObject) override;
+        RetailCombatObject player() override;
+        const RetailFactions &factions() override;
+        bool isVisibleOnScreen(RetailCombatObject) override;
+
+      private:
+        RetailWorldNpcCombat &host;
+    };
+    RetailPlayerObject &requirePlayer(const char *caller);
+    RetailActorSceneNode *liveNode(void *identity);
+    RetailWorldNpcCombatOwners o;
+    Targets targets{*this};
+};
+
+// ------------------------------------------------------------------ RetailNpcCombatBindingHost
+struct RetailWorldNpcCombatBindingOwners {
+    // K17 RetailWorldNpcHost: the Weapon object state behind a RetailWeapon its createWeapon
+    // (WeaponManager::createWeapon 0x33172d) or the WeaponManager lists produced.
+    std::function<RetailWeaponState &(RetailWeapon &)> weapon;
+    RetailWorldNpcVehicles &vehicles; // K20: the Vehicle seat views
+};
+
+class RetailWorldNpcCombatBindings final : public RetailNpcCombatBindingHost {
+  public:
+    explicit RetailWorldNpcCombatBindings(const RetailWorldNpcCombatBindingOwners &);
+
+    RetailCombatWeapon &combatWeapon(RetailWeapon &) override;
+    std::shared_ptr<RetailNpcVehicle> combatVehicleOf(RetailCombatObject) override;
+    RetailCombatSeatVehicle &seatVehicle(RetailNpc &) override;
+    void hijacked(RetailNpc &) override;                           // 0x2f64b9 (throws)
+    void positionInVehicle(RetailNpc &, bool left) override;       // 0x2f4a79 (throws)
+    void exitVehicle(RetailNpc &, bool left) override;             // 0x2f6001 (throws)
+    void getInVehicle(RetailNpc &, bool left) override;            // 0x2f390d (throws)
+    void closeVehicleDoorFromInside(RetailNpc &, bool) override;   // 0x2f1921 (throws)
+    void throwOutDriver(RetailNpc &, bool left) override;          // 0x2f4cf9 (throws)
+
+  private:
+    RetailWorldNpcCombatBindingOwners o;
+};

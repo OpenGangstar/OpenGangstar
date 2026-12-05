@@ -36,7 +36,7 @@ enum Op : std::uint32_t {
     SETDEST, CHARRUNTO, MOBILIZE, VFLAG80, VAITARGET, COPY776, ATTACKABLE, GETREALTIME, VSHOOT,
     QUERY = 60, LOADEXPL, LOCKCLEAR, PHYSINFO, REPARENT, CREATEBODY, CREATESHAPE, MASS, BODYDATA, GOMADD, ONGROUND,
     ROCKETLAUNCHED, ROCKETSETPOS, GETHEIGHT,
-    IMPACTVIS = 80, IMPACTPOS, IMPACTROT, IMPACTUPD, IMPACTTL, CAMERA, MATERIAL, DRAW
+    IMPACTVIS = 80, IMPACTPOS, IMPACTROT, IMPACTUPD, IMPACTTL, CAMERA, MATERIAL, DRAW, REGISTER
 };
 
 // Configuration layout (og143_world.py SELF / WORLD / OBJ / WPN).
@@ -510,7 +510,7 @@ struct EffectObject {
     bool player = false;
 };
 
-struct EffectsFake final : RetailExplosionHost, RetailRocketHost, RetailBulletTraceHost {
+struct EffectsFake final : RetailExplosionHost, RetailRocketHost, RetailBulletTraceHost, RetailBulletTraceSceneNode {
     std::vector<Words> trace;
     std::map<std::uint32_t, EffectObject> objs;
     std::vector<std::uint32_t> order;
@@ -527,6 +527,7 @@ struct EffectsFake final : RetailExplosionHost, RetailRocketHost, RetailBulletTr
     std::size_t randPos = 0;
     RetailEffectPoint camera{};
     std::vector<std::uint32_t> drawn;
+    std::int32_t culling = 0; // the manager node's AutomaticCulling (+0x120)
     void log(Words w) { trace.push_back(std::move(w)); }
     EffectObject &obj(RetailEffectObject o) {
         auto it = objs.find(idOf(o));
@@ -611,6 +612,13 @@ struct EffectsFake final : RetailExplosionHost, RetailRocketHost, RetailBulletTr
         log({DRAW, 0, vc, pc, 0, 6, 0, 0});
         for (std::uint32_t k = 0; k < vc; ++k)
             for (float c : v[k].position) drawn.push_back(B(c));
+    }
+    // RetailBulletTraceSceneNode (OnRegisterSceneNode 0x2f035d)
+    std::int32_t automaticCulling() override { return culling; }
+    void setAutomaticCulling(std::int32_t c) override { culling = c; }
+    void registerNodeForRendering(const void *material, const void *data, std::int32_t pass) override {
+        log({REGISTER, material ? 1u : 0u, data ? 1u : 0u, static_cast<std::uint32_t>(pass),
+             static_cast<std::uint32_t>(culling)});
     }
 };
 
@@ -723,9 +731,19 @@ void replayEffect(std::size_t index, const Words &in, const std::vector<Words> &
         for (std::uint32_t n = in[k++]; n; --n) f.rand.push_back(in[k++]);
         const std::uint32_t frames = in[k++];
         f.camera = P3(&in[k]);
+        f.culling = S(in[k + 3]);
         RetailBulletTraceManager m(f);
-        for (auto &c : calls) m.playBulletTrace(c.s, c.t, c.flag, c.i);
-        for (std::uint32_t n = 0; n < frames; ++n) m.onAnimate();
+        // OG-268: OnRegisterSceneNode before any trace, after each PlayBulletTrace and after each
+        // OnAnimate, as og143_effects.py run_bullet calls it.
+        m.onRegisterSceneNode(f);
+        for (auto &c : calls) {
+            m.playBulletTrace(c.s, c.t, c.flag, c.i);
+            m.onRegisterSceneNode(f);
+        }
+        for (std::uint32_t n = 0; n < frames; ++n) {
+            m.onAnimate();
+            m.onRegisterSceneNode(f);
+        }
         m.render();
         got.push_back(static_cast<std::uint32_t>(m.active()));
         for (auto &t : m.traces()) {
@@ -734,6 +752,7 @@ void replayEffect(std::size_t index, const Words &in, const std::vector<Words> &
             got.push_back(t.showImpact ? 1u : 0u);
             got.push_back(B(t.current)); got.push_back(B(t.progress)); got.push_back(B(t.rate));
         }
+        got.push_back(static_cast<std::uint32_t>(f.culling)); // +0x120 after the last registration
         gotExtra = f.drawn;
     }
     if (!traceChecked && f.trace != expected)

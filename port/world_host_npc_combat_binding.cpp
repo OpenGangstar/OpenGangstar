@@ -1,0 +1,504 @@
+#include "world_host_npc_combat_binding.h"
+
+#include "retail_actor_graph.h"
+#include "retail_actor_scene.h"
+#include "retail_ai.h"
+#include "retail_events.h"
+#include "retail_factions.h"
+#include "retail_game_object_list.h"
+#include "retail_level_object.h"
+#include "retail_level_object_kinds.h"
+#include "retail_player_object.h"
+#include "retail_vehicle.h"
+#include "retail_weapon_manager.h"
+#include "world_host_npc_vehicle.h"
+#include "world_host_spawn.h"
+
+#include <cmath>
+#include <stdexcept>
+#include <string>
+
+namespace {
+// IEvent id (retail_ai.h): EvNPCDeath 17 {target +8} (NPC::die 0x2ff044..0x2ff04e).
+constexpr std::int32_t evNpcDeath = 17;
+
+[[noreturn]] void refuse(const std::string &what) { throw RetailCombatError(what); }
+
+RetailLevelObject &requireObject(RetailCombatObject object, const char *caller) {
+    if (!object)
+        refuse(std::string(caller) + ": the LevelObject is NULL (the original dereferences it).");
+    return *object;
+}
+
+RetailCharacter &requireCharacter(RetailCombatObject object, const char *caller) {
+    auto *character = dynamic_cast<RetailCharacter *>(&requireObject(object, caller));
+    if (!character)
+        refuse(std::string(caller) + " on a LevelObject that is not a Character (the original reads Character "
+                                     "fields of it).");
+    return *character;
+}
+
+RetailNpc &requireNpc(RetailCombatObject object, const char *caller) {
+    auto *npc = dynamic_cast<RetailNpc *>(&requireObject(object, caller));
+    if (!npc)
+        refuse(std::string(caller) + " on a LevelObject that is not an NPC (the original reads NPC fields of it).");
+    return *npc;
+}
+
+std::int32_t requireFaction(RetailAttackableTargetWorld &world, RetailCombatObject object, const char *caller) {
+    const auto faction = world.faction(object);
+    if (!faction)
+        refuse(std::string(caller) + ": NPC +424 was never written (NPC::Load writes it; the NPC ctor leaves it "
+                                     "uninitialised).");
+    return *faction;
+}
+
+// NPC::isHostileTo 0x2fe0e9 of `npc` (a category-5 object) toward `other` (OG-181 retailNpcIsHostileTo).
+bool hostile(RetailAttackableTargetWorld &world, RetailCombatObject npc, RetailCombatObject other) {
+    const RetailNpcHostility self{world.flags356(npc), world.target260(npc), world.faction(npc)};
+    RetailNpcHostilityTarget target{other, 0, std::nullopt};
+    if (other) {
+        target.category = world.category(other);
+        if (target.category == 5)
+            target.faction424 = world.faction(other);
+    }
+    return retailNpcIsHostileTo(self, target, world.player(), world.factions());
+}
+
+} // namespace
+
+// ================================================================== ported callees
+std::int32_t retailGetDistanceFromAttackableTarget(RetailAttackableTargetWorld &world, RetailCombatObject character,
+                                                   std::int32_t range, RetailCombatObject target, bool flag) {
+    if (target == character) // 0x315f54
+        return -1;
+    if (!target)
+        refuse("GameObjectManager::getDistanceFromAttackableTarget 0x315f5c reads the objectType of a NULL "
+               "LevelObject (original NULL dereference).");
+    if (world.category(target) != 8 && !(world.flags4(target) & 4u)) // 0x315f64 / 0x315f6a
+        return -1;
+    if (world.isDead(target)) // 0x315f74 vt+0x54
+        return -1;
+    const RetailCombatObject npc = world.category(target) == 5 ? target : nullptr; // 0x315f84
+    const bool player = character == world.player(); // Character::isPlayer 0x2f1999 (0x315f90)
+    bool distance = false;
+    if (player) {
+        // 0x315f98..0x315fb0, 0x3160bc: a non-hostile NPC whose faction is not an enemy is skipped.
+        if (flag && npc && !hostile(world, npc, character) &&
+            !world.factions().isFactionEnemy(requireFaction(world, npc, "GameObjectManager 0x3160c2")))
+            return -1;
+        if (!world.isVisibleOnScreen(target)) // 0x315fb4
+            return -1;
+        distance = true;
+    } else if (!npc) {
+        // 0x316084..0x3160a2: a category-8 target is skipped for a Character of a friendly faction.
+        distance = world.category(target) != 8 ||
+                   !world.factions().isFactionFriendly(requireFaction(world, character, "GameObjectManager 0x316096"));
+    } else {
+        bool healthTest = false;
+        if (hostile(world, npc, character)) { // 0x316056
+            healthTest = requireFaction(world, character, "GameObjectManager 0x3160ac") == 2; // 0x3160a8
+            distance = !healthTest;
+        } else {
+            const std::int32_t mine = requireFaction(world, character, "GameObjectManager 0x316064");
+            const std::int32_t theirs = requireFaction(world, npc, "GameObjectManager 0x316066");
+            if (theirs == 2) // 0x316068 / 0x3160b6
+                distance = mine == 1;
+            else if (theirs == 1) // 0x31606c / 0x316070
+                healthTest = mine == 2;
+        }
+        if (healthTest) // 0x316074: vt+0x50 getHealth > 25
+            distance = world.health(npc) > 25;
+    }
+    if (!distance)
+        return -1;
+    // 0x315fbc..0x316026: GetPosition (vt+0x30) of the target, then of the Character; float differences,
+    // squares and sums, then (int)(float)sqrt((double)sum).
+    const RetailCombatPoint to = world.position(target);
+    const RetailCombatPoint from = world.position(character);
+    const float dx = to[0] - from[0];
+    const float dy = to[1] - from[1];
+    const float dz = to[2] - from[2];
+    const float xx = dx * dx;
+    const float yy = dy * dy;
+    const float xy = xx + yy;
+    const float zz = dz * dz;
+    const float sum = xy + zz;
+    const std::int32_t d = static_cast<std::int32_t>(static_cast<float>(std::sqrt(static_cast<double>(sum))));
+    if (character == world.player() && d > range) // 0x31602e isPlayer, 0x316036
+        return -1;
+    return d;
+}
+
+RetailCombatObject retailGetAttackableTarget(RetailAttackableTargetWorld &world, RetailCombatObject character) {
+    if (!character)
+        refuse("GameObjectManager::getAttackableTarget 0x3160d9 of a NULL Character (the original reads its "
+               "Weapon and objectType).");
+    RetailCombatObject best = nullptr;
+    std::int32_t bestDistance = 0;
+    for (RetailCombatObject object = world.firstObject(); object; object = world.nextObject(object)) { // +12
+        if (world.category(object) != 5) // 0x31611e
+            continue;
+        const std::uint32_t flags = world.flags4(object);
+        if (!(flags & 1u) && !(flags & 0x80u)) // isEnabled 0x31683d, then +4 bit 7 (0x31612e)
+            continue;
+        const std::int32_t range = world.weaponRange(character); // 0x316138 getWeapon, 0x31613c getRange
+        const bool flag = world.weaponType(character) != 9;       // 0x316146 getWeapon, getWeaponType ^ 9
+        const std::int32_t d = retailGetDistanceFromAttackableTarget(world, character, range, object, flag);
+        if (d < 0) // 0x316166 adds #1 / ble
+            continue;
+        if (best && d >= bestDistance) // 0x316172 bge
+            continue;
+        bestDistance = d;
+        best = object;
+    }
+    if (world.category(character) != 5) // 0x31618c
+        return best;
+    if (requireFaction(world, character, "GameObjectManager::getAttackableTarget 0x3161a4") != 2)
+        return best;
+    const std::int32_t range = world.weaponRange(character); // 0x3161b2 / 0x3161b4
+    const std::int32_t d = retailGetDistanceFromAttackableTarget(world, character, range, world.player(), true);
+    if (d < 0) // 0x3161d4
+        return best;
+    if (best && bestDistance <= d) // 0x3161e0 ble
+        return best;
+    return world.player(); // 0x3161e4 GetPlayer() (+4; NULL stays NULL)
+}
+
+// ================================================================== RetailWorldNpcCombat
+RetailWorldNpcCombat::RetailWorldNpcCombat(RetailWorldCharacterCombat &host, const RetailWorldNpcCombatOwners &owners)
+    : RetailWorldCharacterCombatForward(host), o(owners) {
+    if (!o.objects || !o.weaponManager || !o.weaponScene)
+        throw std::invalid_argument("RetailWorldNpcCombat needs every owner accessor (RetailWorldNpcCombatOwners).");
+}
+
+RetailPlayerObject &RetailWorldNpcCombat::requirePlayer(const char *caller) {
+    auto *player = characterCombat.owners().player();
+    if (!player)
+        refuse(std::string(caller) + " reads PlayerTest::GetPlayer() 0x300dc9 before GS3DStuff::load step 9 "
+                                     "created the Player (the original dereferences NULL).");
+    return *player;
+}
+
+RetailCombatObject RetailWorldNpcCombat::attackableTarget(RetailCombatObject npc) {
+    return retailGetAttackableTarget(targets, npc); // GameObjectManager::getAttackableTarget 0x3160d9
+}
+
+// ---------------------------------------------------------------- the hands (attachWeaponToHand 0x2fd4bd)
+namespace {
+// The node `identity` designates below `node`: the raw ISceneNode itself (the NPC's l/r_h_weapon-node,
+// a findNodeByUID result), or the root of a scene an edge holds (a LevelObject +16 identity).
+RetailActorSceneNode *hierarchyNode(RetailActorSceneNode &node, const void *identity) {
+    for (auto *child : node.children()) {
+        if (child == identity)
+            return child;
+        if (child->edgeGrabbed() && RetailActorGraph::edgeReference(*child).actorScene() == identity)
+            return child;
+        if (auto *found = hierarchyNode(*child, identity))
+            return found;
+    }
+    return nullptr;
+}
+} // namespace
+
+RetailActorSceneNode *RetailWorldNpcCombat::liveNode(void *identity) {
+    if (!identity)
+        return nullptr;
+    if (const auto scene = o.weaponScene(identity))
+        return &scene->root(); // a K14 construction (the scene's ISceneNode is its root)
+    return hierarchyNode(characterCombat.owners().graph().root(), identity);
+}
+
+void RetailWorldNpcCombat::handRemoveAll(void *hand) {
+    if (!hand)
+        refuse("ISceneNode::removeAll 0x273b4d (vt+0x74) of a NULL hand (original NULL dereference).");
+    auto &graph = characterCombat.owners().graph();
+    auto *node = liveNode(hand);
+    if (!node)
+        refuse("ISceneNode::removeAll 0x273b4d: the hand is no live scene node of the world's hierarchy.");
+    // Every child's Parent / SceneManager cleared and grab dropped in list order, the manager notified.
+    graph.removeAll(*node);
+}
+
+void RetailWorldNpcCombat::handAddChild(void *hand, void *model) {
+    if (!hand)
+        refuse("ISceneNode::addChild 0x273479 (vt+0x6c) of a NULL hand (original NULL dereference).");
+    auto &graph = characterCombat.owners().graph();
+    auto *to = liveNode(hand);
+    if (!to)
+        refuse("ISceneNode::addChild 0x273479: the hand is no live scene node of the world's hierarchy.");
+    if (!model)
+        return; // 0x273480: a NULL child changes nothing
+    auto *child = liveNode(model);
+    if (!child)
+        refuse("ISceneNode::addChild 0x273479: the Weapon scene is no live scene of the world's owners.");
+    if (child == to)
+        return; // 0x273484: the node itself changes nothing
+    // The grab addChild takes: a K14 construction (constructSecondary), or the edge that holds the
+    // Weapon LevelObject's scene (LevelObject::Load's root addChild, or a previous hand).
+    RetailActorGraphReference reference;
+    if (auto scene = o.weaponScene(model))
+        reference = RetailActorGraph::reference(std::move(scene));
+    else if (child->edgeGrabbed())
+        reference = RetailActorGraph::edgeReference(*child);
+    else
+        refuse("ISceneNode::addChild 0x273479 of the authored scene node '" + child->uid() +
+               "': its scene's vectors own it, so moving it to another parent is unported (SCENE_GRAPH.md).");
+    graph.addChild(*to, reference); // OG-244 nested scene edge under the hand
+}
+
+void RetailWorldNpcCombat::setNodeVisible(void *node, bool value) {
+    // attachWeaponToHand 0x2fd4e4 / 0x2fd4ee: ISceneNode::setVisible (vt+0x50) on the hand and the Weapon
+    // scene. A node the world's hierarchy or the K14 owner does not hold is the K18 row's (the blood
+    // splash scene, grabbed from its pool before it reaches the root).
+    if (auto *live = liveNode(node)) {
+        live->setVisible(value);
+        return;
+    }
+    characterCombat.setNodeVisible(node, value);
+}
+
+// ---------------------------------------------------------------- objects
+std::int32_t RetailWorldNpcCombat::unarmedRange() {
+    auto *weapons = o.weaponManager();
+    if (!weapons)
+        refuse("NPC::attackTarget 0x2ffab6: Application +0x50 WeaponManager is NULL before load step 9 (original "
+               "NULL dereference).");
+    auto *unarmed = weapons->getWeaponInList(0, RetailWeaponAmmo::anyContext); // 0x3314d5(0, -1)
+    if (!unarmed)
+        refuse("NPC::attackTarget 0x2ffaba: WeaponManager::getWeaponInList(0, -1) is NULL (original NULL "
+               "dereference in Weapon::getRange 0x330365).");
+    return unarmed->range(); // Weapon::getRange 0x330365 (+0x40)
+}
+
+std::int32_t RetailWorldNpcCombat::objectHealth(RetailCombatObject object) {
+    auto &target = requireObject(object, "LevelObject vt+0x50 getHealth");
+    if (auto *character = dynamic_cast<RetailCharacter *>(&target))
+        return character->getHealth(); // Character::getHealth 0x2f1475 (+220; NPC and PlayerTest keep it)
+    if (auto *vehicle = dynamic_cast<RetailVehicle *>(&target))
+        return vehicle->tuning().health; // Vehicle::getHealth 0x307b69 (+920)
+    return 0; // every other LevelObject vtable: LevelObject::getHealth 0x2f74f1 `movs r0, #0`
+}
+
+RetailCombatObject RetailWorldNpcCombat::objectVehicle(RetailCombatObject object) {
+    // vt+0xbc: Character::getVehicle 0x2f1459 (+188) / PlayerTest::getVehicle 0x301231.
+    const auto seat = requireCharacter(object, "Character vt+0xbc getVehicle").getVehicle();
+    if (!seat)
+        return nullptr;
+    return &characterCombat.owners().seats.vehicle(*seat); // the K20 Vehicle behind the +188 seat
+}
+
+std::uint32_t RetailWorldNpcCombat::objectMovementFlags(RetailCombatObject object) {
+    return requireCharacter(object, "Character +236").movementState().movementFlags;
+}
+
+RetailCombatObject RetailWorldNpcCombat::vehicleDriver(RetailCombatObject vehicle) {
+    auto *target = dynamic_cast<RetailVehicle *>(&requireObject(vehicle, "Vehicle::getDriver (+696)"));
+    if (!target)
+        refuse("Vehicle::getDriver (+696) of a category-3 LevelObject that is not a Vehicle.");
+    return const_cast<RetailLevelObject *>(target->driverObject());
+}
+
+void RetailWorldNpcCombat::raiseNpcDeath(RetailCombatObject npc) {
+    // NPC::die 0x2ff044..0x2ff050: EvNPCDeath on the stack (vtable +0, id 17 +4, npc +8), raised.
+    characterCombat.owners().events().raise(RetailAiEvent(evNpcDeath, 0, npc));
+}
+
+std::int32_t retailItemDropMetatype(std::int32_t metatype) {
+    // Item::drop 0x2fc860..0x2fc8f4: the dropped metatype's pickup metatype; any other stays.
+    switch (metatype) {
+    case 0:
+        return 1;
+    case 8:
+    case 41:
+        return 9;
+    case 42:
+    case 155:
+        return 156;
+    case 123:
+        return 124;
+    case 128:
+        return 129;
+    case 130:
+        return 131;
+    default:
+        return metatype;
+    }
+}
+
+void RetailWorldNpcCombat::dropItem(std::int32_t metatype, const RetailCombatPoint &position, std::int32_t amount) {
+    // Item::drop(int, vector3d, int) 0x2fc851 (NPC::die 0x2ff10c: the Weapon's metatype with 0; 0x2ff136: 16
+    // with the cash amount).
+    auto *lists = o.objects();
+    if (!lists)
+        refuse("Item::drop 0x2fc896: GameObjectManager::s_gom is NULL before load step 2 (original NULL "
+               "dereference).");
+    const std::int32_t pickup = retailItemDropMetatype(metatype);
+    // 0x2fc896: GameObjectManager::CreateGameObjectFromMetatype 0x315969 (static_cast<Item*>).
+    auto *created = lists->createFromMetatype(pickup);
+    auto *item = dynamic_cast<RetailItem *>(created);
+    if (!item)
+        refuse("Item::drop 0x2fc851 (metatype " + std::to_string(metatype) + "): metatype " + std::to_string(pickup) +
+               " did not create an Item (the original static_cast<Item*> of another kind or NULL).");
+    lists->addGameObjectOfType(item->levelCategory()); // 0x2fc8a2..0x2fc8aa: AddGameObjectOfType(s_type[+36])
+    item->setPosition({position[0], position[1], position[2]}); // 0x2fc8b6: vt+0x40 Item::SetPosition 0x2fc299
+    if (amount != 0)                                             // 0x2fc8b8
+        item->storeAmount(static_cast<std::int16_t>(amount));   // 0x2fc8be: strh +104
+    item->storeFlags4(item->flags() | 0x101u);                   // 0x2fc8c0..0x2fc8c8: +4 |= 0x101
+    lists->add(*item, 1);                                        // 0x2fc8ce: GameObjectManager::Add 0x31502d(item, 1)
+    item->unlock();                                              // 0x2fc8d4: Item::unlock 0x2fc125
+    item->onSpawn();                                             // 0x2fc8de: vt+0x18 LevelObject::OnSpawn 0x317819
+}
+
+// ---------------------------------------------------------------- the Player (NPC::_arrest 0x2fd6c1)
+bool RetailWorldNpcCombat::playerUnknown417() {
+    return requirePlayer("NPC::_arrest 0x2fd6ca (+417)").unknown417; // ldrb [GetPlayer(), #0x1a1]
+}
+
+void RetailWorldNpcCombat::setPlayerUnknown424(bool value) {
+    requirePlayer("NPC::_arrest 0x2fd6d6 (+424)").unknown424 = value; // strb [GetPlayer(), #0x1a8]
+}
+
+void RetailWorldNpcCombat::playerClearTarget() {
+    requirePlayer("PlayerTest::_SetTarget 0x301261").setPlayerTarget(nullptr, true); // 0x2fd6de (0, true)
+}
+
+// ---------------------------------------------------------------- the getAttackableTarget world
+RetailCombatObject RetailWorldNpcCombat::Targets::firstObject() {
+    auto *lists = host.o.objects();
+    if (!lists)
+        refuse("GameObjectManager::GetFirst 0x314ff5: GameObjectManager::s_gom is NULL before load step 2.");
+    auto *entity = lists->first(0);
+    if (!entity)
+        return nullptr;
+    auto *object = dynamic_cast<RetailLevelObject *>(entity);
+    if (!object)
+        refuse("GameObjectManager list 0 holds an entity that is not a LevelObject.");
+    return object;
+}
+
+RetailCombatObject RetailWorldNpcCombat::Targets::nextObject(RetailCombatObject current) {
+    auto *entity = requireObject(current, "LevelObject +12 next").next();
+    if (!entity)
+        return nullptr;
+    auto *object = dynamic_cast<RetailLevelObject *>(entity);
+    if (!object)
+        refuse("GameObjectManager list 0 holds an entity that is not a LevelObject.");
+    return object;
+}
+
+std::int32_t RetailWorldNpcCombat::Targets::category(RetailCombatObject object) {
+    return host.characterCombat.objectCategory(object); // K18: LevelObject::s_type[+36]
+}
+
+std::uint32_t RetailWorldNpcCombat::Targets::flags4(RetailCombatObject object) {
+    return host.characterCombat.objectFlags4(object); // K18: LevelObject +4
+}
+
+bool RetailWorldNpcCombat::Targets::isDead(RetailCombatObject object) {
+    return host.characterCombat.objectIsDead(object); // K18: vt+0x54
+}
+
+std::int32_t RetailWorldNpcCombat::Targets::health(RetailCombatObject object) { return host.objectHealth(object); }
+
+RetailCombatPoint RetailWorldNpcCombat::Targets::position(RetailCombatObject object) {
+    return host.characterCombat.objectPosition(object); // K18: vt+0x30
+}
+
+std::optional<std::int32_t> RetailWorldNpcCombat::Targets::faction(RetailCombatObject object) {
+    return requireNpc(object, "NPC +424").faction424();
+}
+
+std::uint32_t RetailWorldNpcCombat::Targets::flags356(RetailCombatObject object) {
+    return requireNpc(object, "NPC +356").flags356Value();
+}
+
+RetailCombatObject RetailWorldNpcCombat::Targets::target260(RetailCombatObject object) {
+    const auto entity = requireNpc(object, "Character +260").target().entity();
+    if (!entity)
+        return nullptr;
+    auto *target = dynamic_cast<RetailLevelObject *>(entity.get());
+    if (!target)
+        refuse("Character +260 holds a target that is not a LevelObject.");
+    return target;
+}
+
+namespace {
+RetailWeapon &characterWeapon(RetailCombatObject object, const char *caller) {
+    auto *weapon = requireCharacter(object, caller).getWeapon(); // vt+0xd8
+    if (!weapon)
+        refuse(std::string(caller) + ": the Character's Weapon is NULL (original NULL dereference).");
+    return *weapon;
+}
+} // namespace
+
+std::int32_t RetailWorldNpcCombat::Targets::weaponRange(RetailCombatObject object) {
+    return characterWeapon(object, "GameObjectManager::getAttackableTarget getWeapon()->getRange 0x330365").range();
+}
+
+std::int32_t RetailWorldNpcCombat::Targets::weaponType(RetailCombatObject object) {
+    return characterWeapon(object, "GameObjectManager::getAttackableTarget getWeapon()->getWeaponType 0x330355")
+        .weaponType();
+}
+
+RetailCombatObject RetailWorldNpcCombat::Targets::player() { return host.characterCombat.playerObject(); }
+
+const RetailFactions &RetailWorldNpcCombat::Targets::factions() { return host.characterCombat.factions(); }
+
+bool RetailWorldNpcCombat::Targets::isVisibleOnScreen(RetailCombatObject object) {
+    requireObject(object, "LevelObject::isVisibleOnScreen 0x31696d");
+    refuse("LevelObject::isVisibleOnScreen 0x31696d has no native owner: getSceneNode (vt+0x5c), "
+           "CameraManager::getCamera 0x331dd5 ->getViewFrustum (vt+0x150), the node's getTransformedBoundingBox "
+           "(vt+0x34) and the frustum box test are unported.");
+}
+
+// ================================================================== RetailWorldNpcCombatBindings
+RetailWorldNpcCombatBindings::RetailWorldNpcCombatBindings(const RetailWorldNpcCombatBindingOwners &owners)
+    : o(owners) {
+    if (!o.weapon)
+        throw std::invalid_argument("RetailWorldNpcCombatBindings needs the K17 Weapon owner accessor.");
+}
+
+RetailCombatWeapon &RetailWorldNpcCombatBindings::combatWeapon(RetailWeapon &weapon) {
+    auto *object = dynamic_cast<RetailWeaponObject *>(o.weapon(weapon).self().levelObject());
+    if (!object)
+        refuse("The Weapon behind an NPC's RetailWeapon is not a native Weapon object (RetailWeaponObject).");
+    return object->combat();
+}
+
+std::shared_ptr<RetailNpcVehicle> RetailWorldNpcCombatBindings::combatVehicleOf(RetailCombatObject object) {
+    return o.vehicles.vehicleOf(object); // K20 (NULL stays NULL; a non-Vehicle identity rejects)
+}
+
+RetailCombatSeatVehicle &RetailWorldNpcCombatBindings::seatVehicle(RetailNpc &npc) {
+    // Character +188 read directly (the Character::getVehicle 0x2f1459 body; NPC keeps that slot).
+    const auto seat = npc.RetailCharacter::getVehicle();
+    if (!seat)
+        refuse("Character::switchMoveAnimation's seat completion dereferences Character +188, which is NULL.");
+    return o.vehicles.combatSeat(*seat);
+}
+
+void RetailWorldNpcCombatBindings::hijacked(RetailNpc &) {
+    refuse("Character::hijacked 0x2f64b9 has no native owner (an unported Character vehicle transition).");
+}
+
+void RetailWorldNpcCombatBindings::positionInVehicle(RetailNpc &, bool) {
+    refuse("Character::positionInVehicle 0x2f4a79 has no native owner (an unported Character vehicle transition).");
+}
+
+void RetailWorldNpcCombatBindings::exitVehicle(RetailNpc &, bool) {
+    refuse("Character::exitVehicle 0x2f6001 has no native owner (an unported Character vehicle transition).");
+}
+
+void RetailWorldNpcCombatBindings::getInVehicle(RetailNpc &, bool) {
+    refuse("Character::getInVehicle 0x2f390d has no native owner (an unported Character vehicle transition).");
+}
+
+void RetailWorldNpcCombatBindings::closeVehicleDoorFromInside(RetailNpc &, bool) {
+    refuse("Character::closeVehicleDoorFromInside 0x2f1921 has no native owner (an unported Character vehicle "
+           "transition).");
+}
+
+void RetailWorldNpcCombatBindings::throwOutDriver(RetailNpc &, bool) {
+    refuse("Character::throwOutDriver 0x2f4cf9 has no native owner (an unported Character vehicle transition).");
+}

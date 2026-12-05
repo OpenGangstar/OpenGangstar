@@ -199,6 +199,19 @@ class RetailBulletTraceHost {
                                std::uint32_t vertexCount, std::uint32_t primitiveCount) = 0;
 };
 
+// BulletTraceManager's own ISceneNode side, as OnRegisterSceneNode 0x2f035d reaches it.
+class RetailBulletTraceSceneNode {
+  public:
+    virtual ~RetailBulletTraceSceneNode() = default;
+    // ISceneNode::getAutomaticCulling 0x272a39 / setAutomaticCulling 0x272a31: the node's +0x120 word
+    // (E_CULLING_TYPE: EAC_OFF 0, EAC_BOX 1, EAC_FRUSTUM_BOX 2).
+    virtual std::int32_t automaticCulling() = 0;
+    virtual void setAutomaticCulling(std::int32_t) = 0;
+    // sceneManager (+0x118) vt+0xbc registerNodeForRendering(this, material, data, pass); the
+    // returned unsigned int is not read.
+    virtual void registerNodeForRendering(const void *material, const void *data, std::int32_t pass) = 0;
+};
+
 class RetailBulletTraceManager {
   public:
     // BulletTraceManager()0x2f0f89 state: activeTraces 0, indices 0..23,
@@ -209,7 +222,10 @@ class RetailBulletTraceManager {
                          const RetailEffectPoint &impact); // 0x2f083d
     void onAnimate();                                       // 0x2f064d (the time argument is unused)
     void render();                                          // 0x2f09c5
-    bool onRegisterSceneNode() const { return activeTraces > 0; } // 0x2f035d registers when active
+    // 0x2f035d: when activeTraces (+744) > 0 (signed), save the node's AutomaticCulling, set
+    // EAC_OFF, registerNodeForRendering(this, NULL, NULL, pass 6), restore the saved culling.
+    // No ISceneNode::OnRegisterSceneNode base call (no children).
+    void onRegisterSceneNode(RetailBulletTraceSceneNode &node) const;
 
     std::int32_t active() const { return activeTraces; }
     const std::array<RetailBulletTrace, 8> &traces() const { return records; }

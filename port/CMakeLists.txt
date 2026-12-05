@@ -2113,3 +2113,23 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_side_mission_world COMMAND world_host_side_mission_world_test)
 endif()
+# OG-207 (HOST_INVENTORY.md K19): RetailWorldNpcCombat / RetailWorldNpcCombatBindings, the production
+# RetailNpcCombatHost / RetailNpcCombatBindingHost (world_host_npc_combat_binding.h), with the ported
+# GameObjectManager::getAttackableTarget, against original execution
+# (tests/world_host_npc_combat_binding_original.inc, port/build/reviews/OG-207/og207_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_npc_combat_binding.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_npc_combat_binding.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_npc_combat_binding_test tests/world_host_npc_combat_binding.cpp)
+    target_link_libraries(world_host_npc_combat_binding_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_npc_combat_binding_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_npc_combat_binding COMMAND world_host_npc_combat_binding_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_npc_combat_binding_assets COMMAND world_host_npc_combat_binding_test
+                 --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()

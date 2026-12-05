@@ -7135,7 +7135,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "cluster": "K07"
     },
     {
@@ -7168,8 +7168,9 @@
       ],
       "blockers": [],
       "baseline": "f506819",
-      "status": "VERIFIED",
-      "cluster": "K19"
+      "status": "DONE",
+      "cluster": "K19",
+      "landed": "BATCH11"
     },
     {
       "id": "OG-208",
@@ -7319,7 +7320,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "cluster": "K44"
     },
     {
@@ -8169,7 +8170,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-262",
@@ -8187,7 +8188,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-263",
@@ -8203,7 +8204,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-264",
@@ -8291,7 +8292,8 @@
       ],
       "blockers": [],
       "baseline": "5e260dd",
-      "status": "VERIFIED"
+      "status": "DONE",
+      "landed": "BATCH11"
     },
     {
       "id": "OG-269",
@@ -8309,7 +8311,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-270",
@@ -8329,7 +8331,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-271",
@@ -8425,7 +8427,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-276",
@@ -8526,7 +8528,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-283",
@@ -8630,7 +8632,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "AVAILABLE"
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-284",
@@ -8750,6 +8752,39 @@
       "blockers": [],
       "baseline": "pending",
       "status": "IN_PROGRESS"
+    },
+    {
+      "id": "OG-292",
+      "status": "IN_PROGRESS",
+      "depends": [
+        "OG-270"
+      ],
+      "description": "K33 facade strict rows that K37 Race / moveObject call back into: `player` 0x300dc9, `gameObjectByName` 0x315069, `objectCategory` (s_type +0x24), `objectName` (+0x1c), checkpoint radius/min/max wanted/stopsPlayer (+0x54..+0x60), `setPlayerPendingVehicle` (+0x138), `setPlayerCheckpointObject` (+0x170), `setSoundUnknown140` (+0x8c), `playerContext` (+0x1ac): route each to its native owner in the facade; remaining strict rows listed in OG-270 notes"
+    },
+    {
+      "id": "OG-293",
+      "status": "AVAILABLE",
+      "description": "WaitEscape (101) NPC targets in the mission script host: LevelObject::isEnabled 0x31683c, ISceneNode::isVisible, showHighlight(icon 0) + minimap marker when hidden (0x33a0a2); blocks Continue cp20/cp25/cp26/cp29 (OG-261 Q1)"
+    },
+    {
+      "id": "OG-294",
+      "status": "AVAILABLE",
+      "description": "cp36 WaitKilled on pickup truck needs Vehicle +901 explosion-finished (RetailVehicle::postExplosion 0x30a2ad): RetailVehicle-backed production mission cars (OG-261 Q2)"
+    },
+    {
+      "id": "OG-295",
+      "status": "AVAILABLE",
+      "description": "cp28/cp27 chain: CheckpointDrive_bball metatype 23 needs player in vehicle (WaitCheckpoint 0x33a9f2); production way for player to take a world car + drive-in smoke step (OG-261 Q3)"
+    },
+    {
+      "id": "OG-296",
+      "status": "AVAILABLE",
+      "description": "cp25: StayBetween ctor 0x337eb4 shows the spy gauge immediately; bind HUD gauge (bindSpyGauge) in renderer after OG-264 (OG-261 Q4)"
+    },
+    {
+      "id": "OG-297",
+      "status": "AVAILABLE",
+      "description": "Program started at scene end must continue in the same frame (original), not next frame; post-scene Waits end one frame late (OG-261 Q5, low priority)"
     }
   ],
   "orchestrator_resources": [

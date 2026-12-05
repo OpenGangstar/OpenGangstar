@@ -280,10 +280,14 @@ class RetailWorldNpcHost final : public RetailAiBoundNpcHost, public RetailChara
     void showBloodPuddle(RetailCharacter &, const RetailActorHeadingPoint &) override;
     void reloadRocket(RetailWeapon &) override;
 
+    // The Weapon object behind a RetailWeapon this world's createWeapon (WeaponManager::createWeapon
+    // 0x33172d) or WeaponManager lists produced; any other RetailWeapon throws. K19's
+    // RetailWorldNpcCombatBindingOwners::weapon (combatWeapon) resolves through it.
+    RetailWeaponState &weaponState(RetailWeapon &);
+
   private:
     struct Npc; // the per-NPC combat / random-position records this host owns
     Npc &record(RetailNpc &);
-    RetailWeaponState &weaponState(RetailWeapon &);
 
     RetailWorldNpcSession &session;
     RetailWorldNpcParts parts;

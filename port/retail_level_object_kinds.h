@@ -294,6 +294,8 @@ class RetailItem final : public RetailTransformation {
     std::uint32_t unlockDelay() const { return unknown92; } // +92
     std::uint32_t unlockTimer() const { return unknown96; } // +96
     std::int16_t amount() const { return unknown104; }   // +104
+    // Item::drop 0x2fc8bc..0x2fc8be: `strh amount, [item, #0x68]` (only for a non-zero amount).
+    void storeAmount(std::int16_t value) { unknown104 = value; }
     std::int16_t billboardPool() const { return glowPool; } // +106
     std::int32_t id() const { return itemId; }           // +108
     RetailActorScene *billboard() const { return billboardNode; } // +84

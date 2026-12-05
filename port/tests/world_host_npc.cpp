@@ -34,6 +34,8 @@
 #include "win32_touch.h"
 #include "world_host_achievements.h"
 #include "world_host_mission.h"
+#include "world_host_npc_vehicle.h"
+#include "world_host_npc_combat_binding.h"
 #include "world_host_npc_strict_hosts.h"
 #include "world_host_player_parts.h"
 #include "world_host_vehicle_physics.h"
@@ -1148,6 +1150,20 @@ void retail(const std::filesystem::path &directory) {
         require(armed.getWeapon() && host.weaponCategory(*armed.getWeapon()) == weaponCategory &&
                     manager.ownedCount() == ownedBefore + 2 && lists.typeCount(weaponCategory) == weaponCount + 2,
                 "SetWeapon: the host's createWeapon maps the RetailWeapon to its Weapon object, counted twice");
+        // K19 composition: RetailWorldNpcCombatBindings::combatWeapon resolves the NPC's RetailWeapon through
+        // this host's weaponState to the Weapon object's RetailCombatWeapon.
+        {
+            RetailWorldNpcVehicles seats;
+            RetailWorldNpcCombatBindings bindings(
+                {[&](RetailWeapon &w) -> RetailWeaponState & { return host.weaponState(w); }, seats});
+            auto *weaponObject = dynamic_cast<RetailWeaponObject *>(host.weaponState(*armed.getWeapon()).self().levelObject());
+            require(weaponObject && &bindings.combatWeapon(*armed.getWeapon()) == &weaponObject->combat(),
+                    "K19 combatWeapon through K17 weaponState: the NPC Weapon object's combat view");
+            RetailWeapon stranger(CityWeaponMetatype{});
+            require(rejection([&] { bindings.combatWeapon(stranger); }).find("no Weapon object of this world") !=
+                        std::string::npos,
+                    "K19 combatWeapon of a RetailWeapon no Weapon object of this world holds throws");
+        }
         lists.removeAndDestroy(&armed); // NPC D2: RemoveAndDestroy(weapon), NPC::clean, ~Character
         require(manager.ownedCount() == ownedBefore && lists.typeCount(weaponCategory) == weaponCount + 1 &&
                     lists.typeCount(npcCategory) == npcCount - 1,

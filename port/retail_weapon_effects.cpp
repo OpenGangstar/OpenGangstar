@@ -239,6 +239,15 @@ void RetailBulletTraceManager::onAnimate() {
     }
 }
 
+void RetailBulletTraceManager::onRegisterSceneNode(RetailBulletTraceSceneNode &node) const {
+    if (activeTraces <= 0) // 0x2f036a ble
+        return;
+    const std::int32_t culling = node.automaticCulling();
+    node.setAutomaticCulling(0); // EAC_OFF
+    node.registerNodeForRendering(nullptr, nullptr, 6); // vt+0xbc (this, 0, 0, RenderPass6)
+    node.setAutomaticCulling(culling);
+}
+
 void RetailBulletTraceManager::render() {
     const Point camera = host.cameraAbsolutePosition();
     host.setMaterialAndIdentity();
