@@ -398,8 +398,8 @@ class RetailWorldSession;
 // row) and forwards to its part:
 //   characters (K17)      combat: RetailWorldNpcHost::combat (the NPC's RetailNpcCombatBinding);
 //                         getOutOfVehicle: RetailWorldNpcHost (its K20 seat part: Character::getOutOfVehicle
-//                         0x2f4ead has no native owner and throws); show: Character::show 0x2f4659 is the
-//                         NPC's RetailCharacter::show (OG-349)
+//                         0x2f4ead, the OG-350 retail_character_vehicle.h body over the K19 bindings); show:
+//                         Character::show 0x2f4659 is the NPC's RetailCharacter::show (OG-349)
 //   npcVehicles / seats   the session's K20 RetailWorldNpcVehicles
 //   playerHost (K04)      the session's step-9 RetailWorldPlayerHost
 //   vehicleAttributes     the session's K45 RetailWorldVehicleAttributes

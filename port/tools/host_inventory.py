@@ -1202,6 +1202,7 @@ IFACE_CLUSTER = {
     # CSceneManager registration / drawAll callees (OG-343, retail_scene_manager.h; the K02 boundary
     # owns the session's RetailSceneManager and the BulletTraceManager node beside RetailBulletTraceSceneNode)
     'RetailSceneRenderNode': 'K02', 'RetailSceneActiveCamera': 'K02', 'RetailSceneDrawAllHost': 'K02',
+    'RetailCharacterVehicleTransition': 'K19', # Character vehicle transition callees (OG-350, retail_character_vehicle.h)
 }
 
 

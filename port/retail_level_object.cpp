@@ -2,9 +2,12 @@
 
 #include "retail_actor_graph.h"
 #include "retail_actor_material.h"
+#include "retail_actor_scene.h"
+#include "retail_batch_grid.h"
 #include "retail_collada_animator.h"
 #include "retail_scene.h"
 #include "retail_timeline.h"
+#include "retail_visibility.h"
 #include "retail_world_resources.h"
 
 #include <stdexcept>
@@ -366,4 +369,14 @@ void RetailLevelObject::attachHighlight(std::uint8_t pool, RetailActorScene &nod
         throw std::logic_error("LevelObject already has a highlight.");
     highlightPoolId = pool;
     highlight = &node;
+}
+
+// ---------------------------------------------------------------- OG-350: isVisibleOnScreen 0x31696d
+bool retailLevelObjectIsVisibleOnScreen(RetailActorSceneNode *skinMesh,
+                                        const std::function<const RetailVisibilityFrustum &()> &viewFrustum) {
+    if (!skinMesh) // 0x31697a
+        return false;
+    const RetailVisibilityFrustum &frustum = viewFrustum(); // 0x31697e..0x31698e (before the box)
+    const auto &box = skinMesh->transformedBoundingBox();    // 0x316996 vt+0x34
+    return retailBatchFrustumIntersects(frustum, RetailBatchBox{box[0], box[1]}); // 0x3169a2 GOT +0xc10
 }

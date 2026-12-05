@@ -727,6 +727,20 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME retail_character COMMAND retail_character_test)
 endif()
+# OG-350 Character vehicle transitions (Character::enterVehicle 0x2f50c9 .. hijacked 0x2f64b9), against original
+# execution (tests/retail_character_vehicle_original.inc, port/build/reviews/OG-350/og350_oracle.py).
+target_sources(opengangstar_physics PRIVATE retail_character_vehicle.cpp)
+if(MSVC)
+    set_source_files_properties(retail_character_vehicle.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(retail_character_vehicle_test tests/retail_character_vehicle.cpp)
+    target_link_libraries(retail_character_vehicle_test PRIVATE opengangstar_physics)
+    if(MSVC)
+        target_compile_options(retail_character_vehicle_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME retail_character_vehicle COMMAND retail_character_vehicle_test)
+endif()
 
 # OG-118 GS3DStuff visibility, renderable collection and world streaming.
 target_sources(opengangstar_physics PRIVATE retail_visibility.cpp)

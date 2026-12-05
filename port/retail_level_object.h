@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -235,3 +236,13 @@ class RetailLevelObject : public RetailTargetEntity,
     std::int32_t selector = -1, icon = -1;
     std::uint8_t highlightPoolId = RetailLevelObjectTables::noPool;
 };
+
+// OG-350: LevelObject::isVisibleOnScreen 0x31696d. vt+0x5c getSkinMesh (LevelObject 0x0 base: NULL; Character
+// +172; Vehicle its skinned mesh) NULL -> false; else CameraManager::getInstance 0x332539 ->getCamera 0x331dd5
+// ->getViewFrustum (vt+0x150) is read first, then the mesh vt+0x34 getTransformedBoundingBox, and the answer is
+// SViewFrustum::intersects 0x2178cd (the bounding-box overlap, then the six planes: retailBatchFrustumIntersects).
+// `viewFrustum` resolves the camera's current SViewFrustum (called only for a non-NULL mesh).
+class RetailActorSceneNode;
+struct RetailVisibilityFrustum;
+bool retailLevelObjectIsVisibleOnScreen(RetailActorSceneNode *skinMesh,
+                                        const std::function<const RetailVisibilityFrustum &()> &viewFrustum);

@@ -251,6 +251,7 @@ class RetailCharacter : public RetailLevelObject, public RetailCharacterLastHitV
     void setDriverBehavior(std::int32_t value) { driverBehavior = value; }
     void setExitPending(bool value) { exitPending = value; }
     bool &exitPendingWord() { return exitPending; } // +256, the store OG-158's Player car words bind
+    bool &exitMarkWord() { return exitMark; } // +289 (OG-350: getOutOfVehicle stores 1, exitVehicle reads)
     std::optional<std::int32_t> driverBehaviorValue() const { return driverBehavior; } // +240
     // OG-143 combat words (Character(int)0x2f3231: 0, 0, 5, 0, -1, 100, 0.0).
     std::int32_t &punchIndexWord() { return punchIndex; }     // +224
@@ -313,6 +314,7 @@ class RetailCharacter : public RetailLevelObject, public RetailCharacterLastHitV
     std::optional<std::int32_t> driverBehavior;  // +240; not written by the ctor.
     std::optional<std::int32_t> spawnType;       // +268; not written by the ctor.
     bool exitPending = false;                    // +256 (unknown256)
+    bool exitMark = false;                       // +289 (unknown289); Character(int) 0x2f3231 stores 0
 };
 
 // ===========================================================================

@@ -5,6 +5,8 @@
 #include "retail_actor_physics.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
+#include "retail_character_vehicle.h"
+#include "retail_controls.h"
 #include "retail_events.h"
 #include "retail_factions.h"
 #include "retail_game_object_list.h"
@@ -12,8 +14,10 @@
 #include "retail_level_object_kinds.h"
 #include "retail_lock.h"
 #include "retail_player_object.h"
+#include "retail_random48.h"
 #include "retail_vehicle.h"
 #include "retail_weapon_manager.h"
+#include "world_host_npc.h"
 #include "world_host_npc_vehicle.h"
 #include "world_host_spawn.h"
 
@@ -431,10 +435,22 @@ RetailCombatObject RetailWorldNpcCombat::Targets::player() { return host.charact
 const RetailFactions &RetailWorldNpcCombat::Targets::factions() { return host.characterCombat.factions(); }
 
 bool RetailWorldNpcCombat::Targets::isVisibleOnScreen(RetailCombatObject object) {
-    requireObject(object, "LevelObject::isVisibleOnScreen 0x31696d");
-    refuse("LevelObject::isVisibleOnScreen 0x31696d has no native owner: getSceneNode (vt+0x5c), "
-           "CameraManager::getCamera 0x331dd5 ->getViewFrustum (vt+0x150), the node's getTransformedBoundingBox "
-           "(vt+0x34) and the frustum box test are unported.");
+    // OG-350: LevelObject::isVisibleOnScreen 0x31696d is retailLevelObjectIsVisibleOnScreen. getSkinMesh
+    // (vt+0x5c) of an NPC is its Character +172 skin mesh; a LevelObject kind without a scene node answers NULL,
+    // so false. The Player and a Vehicle have no native vt+0x5c owner at this baseline: they throw. A non-NULL
+    // node reads CameraManager::getCamera 0x331dd5 ->getViewFrustum (vt+0x150), the camera node's frustum of its
+    // last OnRegisterSceneNode, which no session part owns: that read throws.
+    auto &target = requireObject(object, "LevelObject::isVisibleOnScreen 0x31696d");
+    RetailActorSceneNode *node = nullptr;
+    if (auto *npc = dynamic_cast<RetailNpc *>(&target))
+        node = npc->skinMeshNode();
+    else if (dynamic_cast<RetailCharacter *>(&target) || dynamic_cast<RetailVehicle *>(&target))
+        refuse("LevelObject::isVisibleOnScreen 0x31696d: getSkinMesh (vt+0x5c) of the Player or a Vehicle has "
+               "no native owner.");
+    return retailLevelObjectIsVisibleOnScreen(node, []() -> const RetailVisibilityFrustum & {
+        refuse("LevelObject::isVisibleOnScreen 0x31696d: CameraManager::getCamera 0x331dd5 ->getViewFrustum "
+               "(vt+0x150) has no session owner (the camera node's frustum of its last OnRegisterSceneNode).");
+    });
 }
 
 // ================================================================== RetailWorldNpcCombatBindings
@@ -463,9 +479,6 @@ RetailCombatSeatVehicle &RetailWorldNpcCombatBindings::seatVehicle(RetailNpc &np
     return o.vehicles.combatSeat(*seat);
 }
 
-void RetailWorldNpcCombatBindings::hijacked(RetailNpc &) {
-    refuse("Character::hijacked 0x2f64b9 has no native owner (an unported Character vehicle transition).");
-}
 
 // Character::positionInVehicle 0x2f4a79 on an NPC (OG-326; checked against the original under unicorn,
 // tests/world_host_npc_combat_binding_seat.inc): the K07 Player body with the 0x2f4b8a tail. Character +188 is the
@@ -505,19 +518,228 @@ void RetailWorldNpcCombatBindings::positionInVehicle(RetailNpc &npc, bool left) 
     body->SetXForm(b2Vec2(position[0] / 100.0f, position[1] / 100.0f), 0.0f);
 }
 
-void RetailWorldNpcCombatBindings::exitVehicle(RetailNpc &, bool) {
-    refuse("Character::exitVehicle 0x2f6001 has no native owner (an unported Character vehicle transition).");
+// ================================================================== OG-350: the Character vehicle transitions
+// The ported retail_character_vehicle.h bodies over this NPC. Every row resolves its genuine owner per call:
+//   the NPC words      movementState().movementFlags (+236), exitPendingWord (+256), exitMarkWord (+289),
+//                      driverBehaviorValue (+240), npcCategory428 (+428), target() (+260)
+//   NPC self calls     removeCollisions 0x2f2b69, resetCollisions 0x2f3091, getSpecificAnimation 0x2f1a31,
+//                      vt+0xa0 setAnimation, vt+0x48 setRotation, vt+0xb8 setVehicle, vt+0xdc setTarget (NPC
+//                      0x3009d1), the scene node (+16) absolute transformation / rotation, the +0xb4 body
+//   Character +188     the K20 seat view (npc.RetailCharacter::getVehicle, the Character::getVehicle 0x2f1459
+//                      body) and its RetailVehicle (RetailWorldNpcVehicles::vehicle): door words / openDoor /
+//                      openDoorFromInside / closeDoor / immobilize / mobilize / immobilized / flags344 / +696 driver
+//                      / Vehicle::setDriver 0x308e49 (retailVehicleSetDriver) / isLowVehicle / the Load scales
+//                      +308 / +312 / LevelObject::showHighlight(-1) / vt+0x70 Stop / the pooled door dummies
+//   K18                CControlManager lock / unlock, lrand48, s_type, AIManager::addAI(NPC*)
+//   K17                AIManager::removeAI, NPC::attackTarget, GetPlayer, EvNPC, the bracketed playEx
+//   K20 part           PhysicAttributes::SetPhysicInfo (RetailNpcSeatPart::copyVehiclePhysicInfo)
+//   K07                Character::positionInVehicle on the Player; on an NPC it is this binding's OG-326 body
+//   show               Character::show 0x2f4659: RetailCharacter::show (OG-349)
+class RetailWorldNpcCombatBindings::Transition final : public RetailCharacterVehicleTransition {
+  public:
+    Transition(RetailWorldNpcCombatBindings &b, RetailNpc &n) : bindings(b), npc(n) {}
+
+    // ---- the NPC
+    Object self() override { return &npc; }
+    std::uint32_t &flags240() override { return npc.movementState().movementFlags; }
+    void setExitPending(bool value) override { npc.setExitPending(value); }
+    bool exitMark() override { return npc.exitMarkWord(); }
+    void setExitMark() override { npc.exitMarkWord() = true; }
+    void removeCollisions() override { npc.removeCollisions(); }
+    void resetCollisions() override { npc.resetCollisions(); }
+    void copyVehiclePhysicInfo() override {
+        constexpr const char *where = "PhysicAttributes::SetPhysicInfo 0x31eb15";
+        auto &seat = requireSeat(where);
+        auto *physics = npc.characterPhysics();
+        if (!physics)
+            refuse(std::string(where) + ": the NPC PhysicAttributes (+24) is NULL (original NULL dereference).");
+        owner(bindings.o.seatPart, "K20 RetailNpcSeatPart (SetPhysicInfo)").copyVehiclePhysicInfo(npc, seat, *physics);
+    }
+    RetailSceneMatrix sceneAbsolute() override {
+        return requireScene("sceneNode (+16) vt+0x38 getAbsoluteTransformation").root().absolute();
+    }
+    void sceneSetRotation(const Quaternion &q) override {
+        requireScene("Character::positionAtDoor 0x2f38aa sceneNode (+16) vt+0xac setRotation").root().setRotation(q);
+    }
+    Quaternion getRotation() override {
+        return requireScene("LevelObject::GetRotation (vt+0x34) sceneNode (+16) getRotation").root().rotation();
+    }
+    void setRotation(const Quaternion &q) override { npc.setRotation(q); } // LevelObject::SetRotation (NULL-safe)
+    void setBodyXForm(float x, float y, float angle) override {
+        auto *physics = npc.characterPhysics();
+        b2Body *body = physics ? physics->actor().body() : nullptr; // Character +0xb4
+        if (!body)
+            refuse("Character::positionAtDoor 0x2f38d4: the NPC body (+0xb4) is NULL at b2Body::SetXForm 0x3f0cd9.");
+        body->SetXForm(b2Vec2(x, y), angle);
+    }
+    void setTargetToVehicle() override {
+        auto &vehicle = requireVehicle("Character::hijacked 0x2f6560 vt+0xdc SetTarget(+188)");
+        npc.setTarget(vehicle.shared_from_this());
+    }
+    void clearVehicle() override { npc.setVehicle(nullptr); }
+    std::int32_t specificAnimation(std::int32_t id) override { return npc.getSpecificAnimation(id); }
+    std::int32_t driverBehavior() override {
+        const auto value = npc.driverBehaviorValue();
+        if (!value)
+            refuse("Character::hijacked 0x2f659a reads Character +240, which was never written (the Character "
+                   "ctor leaves it uninitialised).");
+        return *value;
+    }
+    std::int32_t category(Object object) override {
+        return combat().objectCategory(&requireObject(object, "Character::exitVehicle LevelObject::s_type[+36]"));
+    }
+    std::int32_t category428() override { return npc.npcCategory428(); }
+    Object target260() override {
+        const auto entity = npc.target().entity();
+        if (!entity)
+            return nullptr;
+        auto *target = dynamic_cast<RetailLevelObject *>(entity.get());
+        if (!target)
+            refuse("Character +260 holds a target that is not a LevelObject.");
+        return target;
+    }
+    Object vehicleDriverOf(Object object) override {
+        auto *vehicle = dynamic_cast<RetailVehicle *>(&requireObject(object, "Character::exitVehicle Vehicle +696"));
+        if (!vehicle)
+            refuse("Character::exitVehicle 0x2f6184 reads Vehicle +696 of a category-3 target that is not a Vehicle.");
+        return const_cast<RetailLevelObject *>(vehicle->driverObject());
+    }
+    void removeAi() override { owner(bindings.o.npcHost, "K17 RetailNpcHost (AIManager::removeAI)").removeAI(npc); }
+    void addAi(std::int32_t state) override { combat().addNpcAi(&npc, state); } // AIManager::addAI(NPC*) 0x340455
+    void attackTarget(Object object) override {
+        std::shared_ptr<RetailTargetEntity> target;
+        if (object)
+            target = object->shared_from_this();
+        owner(bindings.o.npcHost, "K17 RetailNpcHost (NPC::attackTarget)").attackTarget(npc, target);
+    }
+    void raiseNpcEvent(std::int32_t state) override { characterHost().raiseNpcEvent(state, npc); }
+
+    // ---- Characters
+    bool setAnimation(Object who, std::int32_t id, float speed, bool loop, bool root, bool dir) override {
+        return requireCharacter(who, "Character vt+0xa0 setAnimation").setAnimation(id, speed, loop, root, dir);
+    }
+    bool isPlayer(Object who) override { return player() == who; } // Character::isPlayer 0x2f1999 (NULL compares)
+    Object player() override { return characterHost().player(); }  // GetPlayer() + 4 (NULL stays NULL)
+    void show(Object who) override {
+        requireCharacter(who, "Character::show 0x2f4659").show(); // OG-349 RetailCharacter::show
+    }
+    void positionInVehicle(Object who, bool left) override {
+        auto &character = requireCharacter(who, "Character::positionInVehicle 0x2f4a79");
+        if (auto *other = dynamic_cast<RetailNpc *>(&character))
+            return bindings.positionInVehicle(*other, left); // the OG-326 NPC body
+        if (!isPlayer(who))
+            refuse("Character::positionInVehicle 0x2f4a79 of a Character that is neither an NPC nor the Player.");
+        if (!bindings.o.playerPositionInVehicle)
+            refuse("Character::positionInVehicle 0x2f4a79 on the Player: the K07 RetailWorldPlayerScript owner "
+                   "(RetailWorldNpcCombatBindingOwners::playerPositionInVehicle) is unbound.");
+        bindings.o.playerPositionInVehicle(left);
+    }
+    void stopDriving(Object who, std::int32_t state, bool left) override {
+        auto *player = dynamic_cast<RetailPlayerObject *>(&requireCharacter(who, "PlayerTest::stopDriving 0x304701"));
+        if (!player)
+            refuse("PlayerTest::stopDriving 0x304701 of a driver that is not the native PlayerTest.");
+        player->stopDriving(state, left);
+    }
+
+    // ---- the world
+    void lockControls() override { combat().owners().controls().lock(); }     // 0x32d1bd
+    void unlockControls() override { combat().owners().controls().unlock(); } // 0x32d445
+    std::int32_t lrand48() override { return combat().owners().random.lrand48(); }
+    void playSound(std::int32_t id) override { characterHost().playSound(id); } // +0x8c bracketed playEx
+
+    // ---- Character +188
+    bool hasVehicle() override { return npc.RetailCharacter::getVehicle() != nullptr; }
+    Object vehicleObject() override { return &requireVehicle("Character +188"); }
+    bool isDoorClosed(bool left) override { return requireVehicle("Vehicle::isDoorClosed 0x307e79").isDoorClosed(left); }
+    bool isDoorOpened(bool left) override { return requireVehicle("Vehicle::isDoorOpened 0x307e59").isDoorOpened(left); }
+    void openDoor(bool left) override { requireVehicle("Vehicle::openDoor 0x313a7d").openDoor(left); }
+    void openDoorFromInside(bool left) override {
+        requireVehicle("Vehicle::openDoorFromInside 0x3139f9").openDoorFromInside(left);
+    }
+    void closeDoor(bool left) override { requireVehicle("Vehicle::closeDoor 0x30a58d").closeDoor(left); }
+    void immobilize() override { requireVehicle("Vehicle::immobilize 0x30a231").immobilize(); }
+    void mobilize() override { requireVehicle("Vehicle::mobilize 0x30a3e5").mobilize(); }
+    bool immobilized() override { return seatView("Vehicle +1006").immobilized(); }
+    std::uint32_t &flags344() override { return seatView("Vehicle +344").flags344(); }
+    Object driver() override { return seatView("Vehicle +696").driver(); }
+    void setDriver(Object who) override {
+        RetailCharacter *character = who ? &requireCharacter(who, "Vehicle::setDriver 0x308e49") : nullptr;
+        retailVehicleSetDriver(requireVehicle("Vehicle::setDriver 0x308e49"), character);
+    }
+    bool isLowVehicle() override { return requireVehicle("Vehicle::isLowVehicle 0x308ef1").isLowVehicle(); }
+    float entryAnimationScale() override { return requireVehicle("Vehicle +308").tuning().entryAnimationScale; }
+    float doorAnimationScale() override { return requireVehicle("Vehicle +312").tuning().doorAnimationScale; }
+    void hideHighlight() override { requireVehicle("LevelObject::showHighlight 0x316d09").showHighlight(-1); }
+    void stop() override { requireVehicle("Vehicle vt+0x70 Stop 0x309ead").stop(); }
+    RetailSceneMatrix doorAbsolute(bool left) override {
+        auto &vehicle = requireVehicle("Character::positionAtDoor 0x2f3850 door dummy vt+0x38");
+        // The same pooled +316 / +320 dummies RetailWorldNpcVehicle::leftDoor / rightDoor (K20) return; the whole
+        // absolute matrix is needed here (RetailCharacterVehicle's door rows give the translation only).
+        const RetailActorSceneNode *door = left ? vehicle.pooledScene().leftDoor : vehicle.pooledScene().rightDoor;
+        if (!door)
+            refuse("Character::positionAtDoor 0x2f3850: the Vehicle door dummy (+316 / +320) is NULL (original "
+                   "NULL call of vt+0x38).");
+        return door->absolute();
+    }
+
+  private:
+    template <class F> static auto &owner(const F &accessor, const char *what) {
+        if (!accessor)
+            refuse(std::string(what) + ": the owner accessor is unbound.");
+        return accessor();
+    }
+    RetailWorldCharacterCombat &combat() { return owner(bindings.o.combat, "K18 RetailWorldCharacterCombat"); }
+    RetailCharacterHost &characterHost() { return owner(bindings.o.characterHost, "K17 RetailCharacterHost"); }
+    RetailCharacterVehicle &requireSeat(const char *where) {
+        const auto seat = npc.RetailCharacter::getVehicle(); // Character +188 (direct read)
+        if (!seat)
+            refuse(std::string(where) + ": Character +188 is NULL (the original dereferences it).");
+        return *seat;
+    }
+    RetailVehicle &requireVehicle(const char *where) { return bindings.o.vehicles.vehicle(requireSeat(where)); }
+    RetailCombatSeatVehicle &seatView(const char *where) { return bindings.o.vehicles.combatSeat(requireSeat(where)); }
+    RetailActorScene &requireScene(const char *where) {
+        auto *scene = npc.sceneNode();
+        if (!scene)
+            refuse(std::string(where) + ": the NPC sceneNode (+16) is NULL (original NULL dereference).");
+        return *scene;
+    }
+
+    RetailWorldNpcCombatBindings &bindings;
+    RetailNpc &npc;
+};
+
+void RetailWorldNpcCombatBindings::hijacked(RetailNpc &npc) {
+    Transition t(*this, npc);
+    retailCharacterHijacked(t); // 0x2f64b9
 }
 
-void RetailWorldNpcCombatBindings::getInVehicle(RetailNpc &, bool) {
-    refuse("Character::getInVehicle 0x2f390d has no native owner (an unported Character vehicle transition).");
+void RetailWorldNpcCombatBindings::exitVehicle(RetailNpc &npc, bool left) {
+    Transition t(*this, npc);
+    retailCharacterExitVehicle(t, left); // 0x2f6001
 }
 
-void RetailWorldNpcCombatBindings::closeVehicleDoorFromInside(RetailNpc &, bool) {
-    refuse("Character::closeVehicleDoorFromInside 0x2f1921 has no native owner (an unported Character vehicle "
-           "transition).");
+void RetailWorldNpcCombatBindings::getInVehicle(RetailNpc &npc, bool left) {
+    Transition t(*this, npc);
+    retailCharacterGetInVehicle(t, left); // 0x2f390d
 }
 
-void RetailWorldNpcCombatBindings::throwOutDriver(RetailNpc &, bool) {
-    refuse("Character::throwOutDriver 0x2f4cf9 has no native owner (an unported Character vehicle transition).");
+void RetailWorldNpcCombatBindings::closeVehicleDoorFromInside(RetailNpc &npc, bool left) {
+    Transition t(*this, npc);
+    retailCharacterCloseVehicleDoorFromInside(t, left); // 0x2f1921
+}
+
+void RetailWorldNpcCombatBindings::throwOutDriver(RetailNpc &npc, bool left) {
+    Transition t(*this, npc);
+    retailCharacterThrowOutDriver(t, left); // 0x2f4cf9
+}
+
+void RetailWorldNpcCombatBindings::enterVehicle(RetailNpc &npc, bool left, bool getIn, bool waitForDoor) {
+    Transition t(*this, npc);
+    retailCharacterEnterVehicle(t, left, getIn, waitForDoor); // 0x2f50c9
+}
+
+void RetailWorldNpcCombatBindings::getOutOfVehicle(RetailNpc &npc, bool left, bool markExit) {
+    Transition t(*this, npc);
+    retailCharacterGetOutOfVehicle(t, left, markExit); // 0x2f4ead
 }

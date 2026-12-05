@@ -296,13 +296,13 @@ RetailVehicleHost &RetailWorldSession::vehicleHost() { return *vehicleHostPart; 
 struct RetailWorldSession::NpcSeatPart final : RetailNpcSeatPart {
     RetailWorldSession &s;
     explicit NpcSeatPart(RetailWorldSession &session) : s(session) {}
-    void enterVehicle(RetailNpc &, bool, bool, bool) override {
-        throw std::logic_error("Character::enterVehicle 0x2f50c9 (NPC) has no native owner (the door / seat walk of "
-                               "Character.cpp is unported).");
+    // OG-350: Character::enterVehicle 0x2f50c9 / getOutOfVehicle 0x2f4ead, the retail_character_vehicle.h bodies
+    // over the NPC through the K19 bindings (RetailWorldNpcCombatBindings::Transition).
+    void enterVehicle(RetailNpc &npc, bool left, bool getIn, bool waitForDoor) override {
+        s.npcCombatBindings().enterVehicle(npc, left, getIn, waitForDoor);
     }
-    void getOutOfVehicle(RetailNpc &, bool, bool) override {
-        throw std::logic_error("Character::getOutOfVehicle 0x2f4ead (NPC) has no native owner (the exit walk of "
-                               "Character.cpp is unported).");
+    void getOutOfVehicle(RetailNpc &npc, bool left, bool markExit) override {
+        s.npcCombatBindings().getOutOfVehicle(npc, left, markExit);
     }
     // Character::initPhysic 0x2f449a..0x2f44aa: PhysicAttributes::SetPhysicInfo 0x31eb15(vehicle +24 -> +8
     // PhysicInfo[0], 0) on the NPC's PhysicAttributes: the K20 Vehicle behind the +188 seat, its K45 controller
@@ -1273,9 +1273,20 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
                                    },
                                    [this]() { return weapons.get(); },
                                    [this](void *identity) { return weaponHostPart->constructedScene(identity); }});
+    // OG-350: the Character vehicle transitions' owners: K18 (built above), the K17 host and the K20 seat part
+    // (built below, resolved per call), the K07 player script (GS3DStuff::load, resolved per call). Character::show
+    // 0x2f4659 is RetailCharacter::show (OG-349).
     npcCombatBindingsPart = std::make_unique<RetailWorldNpcCombatBindings>(RetailWorldNpcCombatBindingOwners{
         [this](RetailWeapon &weapon) -> RetailWeaponState & { return npcHostPart->weaponState(weapon); },
-        npcVehiclesPart});
+        npcVehiclesPart, [this]() -> RetailWorldCharacterCombat & { return *characterCombatPart; },
+        [this]() -> RetailNpcHost & { return *npcHostPart; }, [this]() -> RetailCharacterHost & { return *npcHostPart; },
+        [this]() -> RetailNpcSeatPart & { return *npcSeatPart; },
+        [this](bool left) {
+            if (!playerScriptPart)
+                throw std::logic_error("Character::positionInVehicle 0x2f4a79 on the Player before GS3DStuff::load "
+                                       "built the K07 player script part.");
+            playerScriptPart->positionInVehicle(left);
+        }});
     // K17 (OG-194): the NPC / Character host over this session (RetailWorldSessionNpcView, the application
     // CHudManager MiniMap and lrand48 stream), the application K21 AI owner (AIManager::getInstance resolved
     // per call), the K19 parts above, the K20 seat part, the K29 taggedKilled part, the K12 sound and the K13

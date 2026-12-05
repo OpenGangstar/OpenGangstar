@@ -211,7 +211,7 @@ Native-only tests cover:
 
 ## Not ported (remaining boundaries)
 
-* **Vehicle transitions**: getInVehicle, enterVehicle, getOutOfVehicle, ejectFromVehicle, exitVehicle 0x2f6001, open/closeVehicleDoor(FromInside), positionAtDoor, positionInVehicle, throwOutDriver, hijacked and goToVehicle (show 0x2f4659 is ported by OG-349). They need the OG-108 Vehicle door/driver/physics API, NPC AI (AIManager, attackTarget) and events. Only the flags240 state they share (0x400, 0x10000, 0x20000, 0x40000, 0x100000, +256, +289) is documented here. The Update exit completion and initInVehicle are the only parts ported.
+* **Vehicle transitions**: openVehicleDoorFromInside and goToVehicle are still unported. The others are ported (show 0x2f4659 by OG-349, positionInVehicle on an NPC by OG-326, the rest by OG-350 below).
 * **Combat and animation**: shoot, attack, punch, kick, nextPunch, nextKick, switchAnimation, switchMoveAnimation, switchCombatAnimation, goToCombatIdle, ready, showBloodSplash, isFacingTarget, both turnTowardTargets, isTargetInRange and runToTarget are now ported by OG-143 as free functions over `RetailCharacterCombat` (COMBAT.md). `RetailCharacter` gained the combat words +156, +228, +244 and +252 with the ctor values. Still unported: block, updateAnimation, goFromCombatToIdle, switchWeapon, set/getCameraOffset and debug.
 * **Setup**: initPhysic is a producer boundary. The body itself is RetailActorPhysics::initializeLive, and the vehicle PhysicInfo copy is unported. bindAnimation is the existing host/binding. loadBloodObjects and freeBloodObjects are unported.
 * **Owners**: OG-112's `RetailNpc` and OG-158's `RetailPlayerObject` (PLAYER.md) derive from
@@ -262,3 +262,50 @@ Native:
 Evidence: the OG-145 world-load comparison (WORLD_LOAD.md) executes the real
 NPC::init, Character::init, SetWeapon, getSpecificAnimation, setAnimation and
 the real CTimelineController getters for all 118 retail NPCs.
+
+## OG-350: the Character vehicle transitions
+
+`retail_character_vehicle.{h,cpp}` ports the transitions as free functions over the abstract
+`RetailCharacterVehicleTransition`. Each original callee is one row: the Character words, the self virtuals,
+the Character +188 Vehicle, the AI / event / sound / controls owners, and `show` / `positionInVehicle` on
+any Character. Bodies, in executed order:
+
+* **closeVehicleDoorFromInside 0x2f1921**: +188 NULL returns. If the door on that side is opened: the close-from-inside
+  animation (low 3/4, else 1/2), then closeDoor.
+* **positionAtDoor 0x2f3805**: +188 NULL returns. The door dummy (+316 left / +320 right) vt+0x38 matrix; the scene
+  rotation `quaternion(0,0,pi) * quaternion(matrix)`; `SetXForm((x/100, y/100), 0)` with y divided first.
+* **getInVehicle 0x2f390d**: +188 NULL or flags240 bit 0x10000 returns. Sets 0x10000, removeCollisions, immobilize,
+  positionAtDoor. Left: with a +696 driver set 0x20000, else the enter animation (+308 scale) and setDriver(this).
+  Right: the enter animation, then 0x40000 with a driver, else setDriver(this).
+* **throwOutDriver 0x2f4cf9**: +188 NULL or no driver returns. SetPhysicInfo. A Player driver: Stop, the throw
+  animation, `PlayerTest::stopDriving(14, true)`. Otherwise positionInVehicle(driver), show(driver), then the
+  left throw/thrown pair and setDriver(NULL), or the right seat swap (positionInVehicle(this, right), show(this), openDoorFromInside(left door), the driver's
+  eject animation, setDriver(this)).
+* **ejectFromVehicle 0x2f4e19**, **getOutOfVehicle 0x2f4ead** (stores +289 = 1 when asked, +256 = 1, flags240
+  |= 0x10000 and &= ~0x400, showHighlight(-1)), **openVehicleDoor 0x2f4fed** (lockControls for a Player driver and
+  for the Player itself, animation 22/23), **enterVehicle 0x2f50c9** (+188 read without a test; flags240 0x60000 /
+  0x100000 / 0x40000).
+* **exitVehicle 0x2f6001**: Vehicle +344 &= ~0x800, setDriver(NULL) when the driver, mobilize (and unlock for a
+  Player driver) when immobilized; flags240 &= 0xfffcfbff; animation getSpecificAnimation(165); the scene aligned
+  to up (`rotationFromTo((0,0,1), matrix column 2) * GetRotation`); positionAtDoor; resetCollisions;
+  setVehicle(NULL); +256 = 0. A category-5 NPC then: +428 == 3 removeAI + addAI(8); +289 set: addAI(8) and
+  attackTarget(the +260 target, or its Vehicle's driver); +428 <= 2: EvNPC(16, 1).
+* **hijacked 0x2f64b9**: flags240 &= 0xfffefbff, animation 164, align to up; with +188: SetPhysicInfo,
+  resetCollisions, setTarget(vehicle), setVehicle(NULL). Not the Player: `lrand48() % 2 == 1` plays 90 / 61, else
+  233 / 235 (+240 driverBehavior non-zero / zero), then flags240 |= 0x40000000.
+
+`RetailCharacter` gained `exitMarkWord()` (+289, ctor 0). Production: `RetailWorldNpcCombatBindings::Transition`
+(world_host_npc_combat_binding.cpp) binds the rows on an NPC: its own words, the K20 seat's `RetailVehicle`,
+K18 / K17 / K20 owners, `RetailCharacter::show` (OG-349), the OG-326 NPC positionInVehicle, and the K07 player
+script for positionInVehicle on the Player. The K20 NpcSeatPart `enterVehicle` / `getOutOfVehicle` rows forward
+to it.
+
+`LevelObject::isVisibleOnScreen 0x31696d` is `retailLevelObjectIsVisibleOnScreen` (retail_level_object.h): a
+NULL getSkinMesh (vt+0x5c) is false; otherwise `SViewFrustum::intersects` 0x2178cd (`retailBatchFrustumIntersects`)
+of the camera frustum with the node's transformed bounding box. Strict: the camera frustum (CameraManager::getCamera
+->getViewFrustum vt+0x150) and the Player / Vehicle vt+0x5c have no session owner and throw.
+
+Evidence: `port/build/reviews/OG-350/og350_oracle.py` (OG-217 unicorn harness) runs the real Character.cpp bodies
+and Irrlicht helpers and writes `tests/retail_character_vehicle_original.inc`. 496 cases (enterVehicle 64, the
+other nine 48 each) replay in `retail_character_vehicle_test`: the ordered row trace, the flag words and the
+bit-exact rotation and body values.

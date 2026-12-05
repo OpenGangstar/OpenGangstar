@@ -9691,7 +9691,7 @@
     {
       "id": "OG-350",
       "title": "NPC Character vehicle transitions (enterVehicle 0x2f50c9 .. hijacked 0x2f64b9) + LevelObject::isVisibleOnScreen 0x31696d (K19/K20)",
-      "status": "REVIEWED",
+      "status": "DONE",
       "notes": "From planner (post-BATCH36). Dispatched on 03a9070. Worker done (vs 03a9070+OG-349): 10 Character vehicle transitions + 12 anim selectors in retail_character_vehicle.*; isVisibleOnScreen 0x31696d (scene-node path throws: no frustum owner); K19 5->0, K20 2->0, gate 22->15; oracle 496 cases. Adds retail_character.h exitMark +289."
     },
     {
@@ -9733,8 +9733,8 @@
     {
       "id": "OG-357",
       "title": "Smoke harness: script-28 parked-car placements (vulkan.cpp ~11230/11246/11248 direct player->position writes) via placeSmokePlayer; rerun cp matrix",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-346 review N4 after OG-332 landed. Harness-only. Needs make_checkpoint matrix rerun. Dispatched on da3b9d9. Worker done (vs da3b9d9): 3 script-28 placements via placeSmokePlayer (seated guard throws); cp matrix rc 0 before/after. Note worker ctest 180/180 (custom WCH_SOURCE config) - review must run full 255."
+      "status": "REVIEWED",
+      "notes": "From OG-346 review N4 after OG-332 landed. Harness-only. Needs make_checkpoint matrix rerun. Dispatched on da3b9d9. Worker done (vs da3b9d9): 3 script-28 placements via placeSmokePlayer (seated guard throws); cp matrix rc 0 before/after. Note worker ctest 180/180 (custom WCH_SOURCE config) - review must run full 255. Review ACCEPT (patch reduced to minimal vulkan.cpp diff). Continue matrix all rc 0."
     },
     {
       "id": "OG-358",
@@ -9757,31 +9757,31 @@
     {
       "id": "OG-361",
       "title": "IVideoDriver draw2DRectangle (vt+0xc8) rasteriser: unblocks ScriptManager::drawFade 0x33d2f5, Mission::draw rectangles, GS* menus; plus tinted PaintFrame and Cash::draw2d 0x327be9",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-354. After OG-354 lands (vulkan.cpp paint path)."
     },
     {
       "id": "OG-362",
       "title": "Character::openVehicleDoorFromInside and Character::goToVehicle (after OG-349/OG-350)",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-350."
     },
     {
       "id": "OG-363",
       "title": "LevelObject::isVisibleOnScreen scene-node path: CameraManager::getCamera 0x331dd5 getViewFrustum (vt+0x150) session owner; Player/Vehicle getSceneNode (vt+0x5c)",
-      "status": "IN_PROGRESS",
-      "notes": "From OG-350. Dispatched on 4f9c526 (+OG-350 patch for isVisibleOnScreen routing)."
+      "status": "IMPLEMENTED",
+      "notes": "From OG-350. Dispatched on 4f9c526 (+OG-350 patch for isVisibleOnScreen routing). Worker done: isVisibleOnScreen 0x31696d routed via RetailWorldSession::viewFrustum + retailWorldSkinMesh (vt+0x5c NPC +172 / Player / Vehicle +324). Oracle 240 cases. Base 4f9c526+OG-349+OG-350."
     },
     {
       "id": "OG-364",
       "title": "Consolidate libgcc __aeabi_f2iz model (saturating, NaN->0) copied in ~5 port sources into one shared helper",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-347 review."
     },
     {
       "id": "OG-365",
       "title": "Tests for production RetailWorldScriptManagerDraw (retail_script_manager_draw.cpp:100-284): Revive state gate, Mission routing, -999 fade fallback, setFadeIntensity, clip refusal",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-354 review."
     },
     {

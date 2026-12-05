@@ -47,15 +47,19 @@
 //                         shared retailCharacterSeatRotation / retailCharacterSeatPosition (retail_character.h)
 //                         and the 0x2f4b8a tail b2Body::SetXForm(+0xb4, (x / 100, y / 100), 0)
 //   hijacked / exitVehicle / getInVehicle / closeVehicleDoorFromInside / throwOutDriver
-//                         Character 0x2f64b9 / 0x2f6001 / 0x2f390d / 0x2f1921 / 0x2f4cf9:
-//                         NO native owner (throw, naming each)
+//                         (OG-350) Character 0x2f64b9 / 0x2f6001 / 0x2f390d / 0x2f1921 / 0x2f4cf9: the ported
+//                         retail_character_vehicle.h bodies over this NPC (RetailWorldNpcCombatBindings::Transition:
+//                         its RetailNpc words, its K20 +188 seat's RetailVehicle, the K18 / K17 / K20 / K07 owners)
+//   enterVehicle / getOutOfVehicle (not RetailNpcCombatBindingHost rows: the K20 RetailNpcSeatPart rows the
+//                         session's NpcSeatPart forwards) Character::enterVehicle 0x2f50c9 / getOutOfVehicle 0x2f4ead
+//                         over the same Transition. Character::show 0x2f4659 is RetailCharacter::show (OG-349).
 //
 // Ported here (no native owner before OG-207):
 //   GameObjectManager::getDistanceFromAttackableTarget 0x315f39   retailGetDistanceFromAttackableTarget
 //   GameObjectManager::getAttackableTarget 0x3160d9               retailGetAttackableTarget
-// Their one unowned callee, LevelObject::isVisibleOnScreen 0x31696d (getSceneNode vt+0x5c,
-// CameraManager::getCamera ->getViewFrustum, getTransformedBoundingBox and the frustum box test), is
-// reached only when the Character asking is the Player; the production world throws there.
+// Their callee LevelObject::isVisibleOnScreen 0x31696d (reached only when the Character asking is the Player) is
+// retailLevelObjectIsVisibleOnScreen (OG-350): a NULL getSkinMesh (vt+0x5c) answers false; the Player / Vehicle
+// vt+0x5c and CameraManager::getCamera ->getViewFrustum (vt+0x150) have no session owner and throw.
 
 #include "retail_npc.h"
 #include "world_host_npc_combat.h"
@@ -72,6 +76,7 @@ class RetailGameObjectManagerLists;
 class RetailWeaponManager;
 class RetailWeaponState;
 class RetailWorldNpcVehicles;
+class RetailNpcSeatPart;
 
 // ------------------------------------------------------------------ ported callees
 // The objects GameObjectManager::getAttackableTarget / getDistanceFromAttackableTarget read, as
@@ -196,6 +201,23 @@ struct RetailWorldNpcCombatBindingOwners {
     // (WeaponManager::createWeapon 0x33172d) or the WeaponManager lists produced.
     std::function<RetailWeaponState &(RetailWeapon &)> weapon;
     RetailWorldNpcVehicles &vehicles; // K20: the Vehicle seat views
+    // ---- OG-350: the owners of the Character vehicle transitions (retail_character_vehicle.h) on an NPC. Each
+    // is resolved per call; an unbound accessor is the original callee without a native owner and throws.
+    // K18: CControlManager lock / unlock (owners().controls), lrand48 (owners().random), s_type
+    // (objectCategory) and AIManager::addAI(NPC*) 0x340455 (addNpcAi).
+    std::function<RetailWorldCharacterCombat &()> combat;
+    // K17 RetailWorldNpcHost as RetailNpcHost: AIManager::removeAI 0x3407e5 and NPC::attackTarget(LevelObject*)
+    // 0x2fe339; as RetailCharacterHost: PlayerTest::GetPlayer 0x300dc9 + 4, EventManager::raise(EvNPC) and the
+    // bracketed SoundManager::playEx 0x352b69.
+    std::function<RetailNpcHost &()> npcHost;
+    std::function<RetailCharacterHost &()> characterHost;
+    // K20 RetailNpcSeatPart::copyVehiclePhysicInfo: PhysicAttributes::SetPhysicInfo 0x31eb15(+188 Vehicle +24 ->
+    // +8, 0) on the NPC's PhysicAttributes.
+    std::function<RetailNpcSeatPart &()> seatPart;
+    // K07 RetailWorldPlayerScript::positionInVehicle: Character::positionInVehicle 0x2f4a79 on the Player (the
+    // driver Character::openVehicleDoor 0x2f5040 positions when an NPC opens the Player's car).
+    std::function<void(bool left)> playerPositionInVehicle;
+    // Character::show 0x2f4659 needs no owner: it is RetailCharacter::show (OG-349).
 };
 
 class RetailWorldNpcCombatBindings final : public RetailNpcCombatBindingHost {
@@ -205,13 +227,17 @@ class RetailWorldNpcCombatBindings final : public RetailNpcCombatBindingHost {
     RetailCombatWeapon &combatWeapon(RetailWeapon &) override;
     std::shared_ptr<RetailNpcVehicle> combatVehicleOf(RetailCombatObject) override;
     RetailCombatSeatVehicle &seatVehicle(RetailNpc &) override;
-    void hijacked(RetailNpc &) override;                           // 0x2f64b9 (throws)
+    void hijacked(RetailNpc &) override;                           // 0x2f64b9 (OG-350)
     void positionInVehicle(RetailNpc &, bool left) override;       // 0x2f4a79 (OG-326)
-    void exitVehicle(RetailNpc &, bool left) override;             // 0x2f6001 (throws)
-    void getInVehicle(RetailNpc &, bool left) override;            // 0x2f390d (throws)
-    void closeVehicleDoorFromInside(RetailNpc &, bool) override;   // 0x2f1921 (throws)
-    void throwOutDriver(RetailNpc &, bool left) override;          // 0x2f4cf9 (throws)
+    void exitVehicle(RetailNpc &, bool left) override;             // 0x2f6001 (OG-350)
+    void getInVehicle(RetailNpc &, bool left) override;            // 0x2f390d (OG-350)
+    void closeVehicleDoorFromInside(RetailNpc &, bool) override;   // 0x2f1921 (OG-350)
+    void throwOutDriver(RetailNpc &, bool left) override;          // 0x2f4cf9 (OG-350)
+    // OG-350: the K20 RetailNpcSeatPart rows (world_session.cpp NpcSeatPart forwards here).
+    void enterVehicle(RetailNpc &, bool left, bool getIn, bool waitForDoor); // Character::enterVehicle 0x2f50c9
+    void getOutOfVehicle(RetailNpc &, bool left, bool markExit);             // Character::getOutOfVehicle 0x2f4ead
 
   private:
+    class Transition;
     RetailWorldNpcCombatBindingOwners o;
 };

@@ -589,8 +589,15 @@ void productionAttackable(Rig &rig, RetailWorldNpcCombat &host) {
             "NPC +424 (unwritten: nullopt), +356 and Character +260");
     require(contains(rejection([&] { world.faction(&plain); }), "not an NPC"), "+424 of a non-NPC throws");
     require(world.player() == nullptr && &world.factions() == &rig.factions, "GetPlayer / Factions::s_factions");
-    require(contains(rejection([&] { world.isVisibleOnScreen(&plain); }), "LevelObject::isVisibleOnScreen 0x31696d"),
-            "isVisibleOnScreen has no native owner: throws");
+    // OG-350: a LevelObject with no scene node (getSkinMesh vt+0x5c NULL) is not visible; an NPC without its Character
+    // +172 skin mesh likewise. The camera frustum is read only for a non-NULL node (no session owner: throws).
+    require(!world.isVisibleOnScreen(&plain), "isVisibleOnScreen of a plain LevelObject (NULL scene node) is false");
+    require(!world.isVisibleOnScreen(&npc), "isVisibleOnScreen of an NPC without a skin mesh is false");
+    require(contains(rejection([&] { world.isVisibleOnScreen(&rig.vehicle()); }),
+                     "LevelObject::isVisibleOnScreen 0x31696d: getSkinMesh"),
+            "isVisibleOnScreen of a Vehicle (no native vt+0x5c owner) throws");
+    require(contains(rejection([&] { world.isVisibleOnScreen(nullptr); }), "LevelObject::isVisibleOnScreen 0x31696d"),
+            "isVisibleOnScreen of NULL throws");
     require(contains(rejection([&] { world.weaponRange(&asker); }), "Weapon is NULL"),
             "getWeapon() NULL is the original NULL dereference");
 
@@ -608,7 +615,7 @@ void productionAttackable(Rig &rig, RetailWorldNpcCombat &host) {
     require(contains(rejection([&] { host.attackableTarget(nullptr); }), "0x3160d9"), "a NULL asker throws");
     rig.gom.remove(plain);
     rig.gom.remove(npc);
-    std::cout << "production getAttackableTarget world: list 0, s_type, NPC words, strict isVisibleOnScreen\n";
+    std::cout << "production getAttackableTarget world: list 0, s_type, NPC words, NULL-node isVisibleOnScreen\n";
 }
 
 // ------------------------------------------------------------------ NPC::_arrest
@@ -1068,17 +1075,47 @@ void bindings(Rig &rig) {
     npc.seat(rig.seats.seat(vehicle));
     require(host.seatVehicle(npc).object() == &vehicle, "seatVehicle: the K20 combat seat of Character +188");
 
-    // The unported Character vehicle transitions.
-    const std::pair<const char *, std::function<void()>> strict[] = {
-        {"Character::hijacked 0x2f64b9", [&] { host.hijacked(npc); }},
-        {"Character::exitVehicle 0x2f6001", [&] { host.exitVehicle(npc, false); }},
-        {"Character::getInVehicle 0x2f390d", [&] { host.getInVehicle(npc, true); }},
-        {"Character::closeVehicleDoorFromInside 0x2f1921", [&] { host.closeVehicleDoorFromInside(npc, true); }},
-        {"Character::throwOutDriver 0x2f4cf9", [&] { host.throwOutDriver(npc, false); }},
-    };
-    for (const auto &[what, call] : strict)
-        require(contains(rejection(call), what), std::string("strict ") + what);
-    std::cout << "RetailNpcCombatBindingHost: K17 Weapon, K20 seats, five strict Character transitions\n";
+    // OG-350: the Character vehicle transitions (retail_character_vehicle.h; the original traces are
+    // retail_character_vehicle_test's). Here: the production rows over a Character +188 NULL NPC (the original
+    // early returns), the +188 NULL dereference of enterVehicle, and the getInVehicle +236 bit 0x10000 return.
+    auto &walker = rig.npc();
+    const auto flags = walker.movementState().movementFlags;
+    host.closeVehicleDoorFromInside(walker, true);
+    host.getInVehicle(walker, true);
+    host.throwOutDriver(walker, false);
+    host.getOutOfVehicle(walker, true, true);
+    require(walker.movementState().movementFlags == flags && !walker.exitMarkWord() && !walker.exitPendingWord(),
+            "+188 NULL: closeVehicleDoorFromInside / getInVehicle / throwOutDriver / getOutOfVehicle return");
+    require(contains(rejection([&] { host.enterVehicle(walker, true, true, false); }), "Character +188 is NULL"),
+            "enterVehicle reads Character +188 without a test (original NULL dereference)");
+    npc.movementState().movementFlags |= 0x10000u;
+    const auto seated = npc.movementState().movementFlags;
+    host.getInVehicle(npc, false);
+    require(npc.movementState().movementFlags == seated && host.seatVehicle(npc).object() == &vehicle,
+            "getInVehicle with +236 bit 0x10000 set returns");
+    // A seated NPC through the production Transition rows. This rig binds none of the OG-350 owners and its Vehicle
+    // host is strict, so each body runs its stores up to the first owned callee, which throws naming it.
+    // getOutOfVehicle 0x2f4ead: +289 = 1, showHighlight(-1), flags240 |= 0x10000, then Vehicle::immobilize (the
+    // rig's K10 RetailVehicleHost throws there: +256 and the ~0x400 store come after it).
+    auto &seatView = host.seatVehicle(npc);
+    npc.movementState().movementFlags = 0x401u;
+    require(!npc.exitMarkWord() && !npc.exitPendingWord(), "seated NPC before getOut");
+    const auto getOut = rejection([&] { host.getOutOfVehicle(npc, true, true); });
+    require(contains(getOut, "RetailVehicleHost"), "getOutOfVehicle reaches Vehicle::immobilize: " + getOut);
+    require(npc.exitMarkWord() && !npc.exitPendingWord() && npc.movementState().movementFlags == 0x10401u,
+            "getOutOfVehicle: +289 = 1 and flags240 |= 0x10000 before Vehicle::immobilize, +256 after it");
+    // exitVehicle 0x2f6001: Vehicle +344 &= ~0x800, the (NULL) driver is not this, not immobilized, then flags240
+    // &= ~0x30400, then getSpecificAnimation(165) (no weapon on this NPC: the original NULL dereference throws).
+    const std::uint32_t flags344 = seatView.flags344() |= 0x801u;
+    const auto exit = rejection([&] { host.exitVehicle(npc, true); });
+    require(contains(exit, "getSpecificAnimation"), "exitVehicle reaches Character::getSpecificAnimation: " + exit);
+    require(seatView.flags344() == (flags344 & ~0x800u) && npc.movementState().movementFlags == 0x1u,
+            "exitVehicle: +344 &= ~0x800 and flags240 &= ~0x30400 before getSpecificAnimation");
+    // hijacked 0x2f64b9: flags240 &= ~0x10400 is the first store.
+    npc.movementState().movementFlags = 0x10403u;
+    require(!rejection([&] { host.hijacked(npc); }).empty(), "hijacked on an unloaded NPC throws after its first store");
+    require(npc.movementState().movementFlags == 0x3u, "hijacked: flags240 &= ~0x10400 first");
+    std::cout << "RetailNpcCombatBindingHost: K17 Weapon, K20 seats, production Character transition rows\n";
     npcSeats(rig, host);
 }
 // --assets: attachWeaponToHand's handRemoveAll (ISceneNode::removeAll 0x273b4d) drops every child of the
