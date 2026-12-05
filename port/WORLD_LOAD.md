@@ -2141,7 +2141,7 @@ call, and where `~RetailWorldSession` runs it:
 | --- | --- | --- |
 | 0x2df424 / 0x2df426 | AIManager::getInstance / clean 0x3406a9 | explicit, `o.ai.clean()` (OG-372) |
 | 0x2df432 | GameObjectManager::Clear 0x314fa0 (s_gom) | explicit, the loader manager's `clearLists()` |
-| 0x2df436 / 0x2df43a | SceneNodeManager::getInstance / tearDown 0x3221ad | member destruction: `scenePools` (its destructor 0x322209 runs tearDown) after the loader, the Player and the weapons. Documented gap: each pool Node holds its scene's only construction reference, and native objects destroyed after 0x2df43a reach their pooled scenes from their destructors: the GameObjectManager's owned objects in no list (the original's Clear has emptied every list by then) and the session's WeaponManager weapons (the original's Application +0x50 WeaponManager also outlives tearDown, D2 0x331265 -> clean 0x3311e9, so for the weapons the fault is the native objects' hold on a pooled scene, not the original's order); run explicitly, Debug world_host_npc_assets faults (SIGSEGV) in the member destruction |
+| 0x2df436 / 0x2df43a | SceneNodeManager::getInstance / tearDown 0x3221ad | explicit, `scenePools->tearDown()` (OG-384). Each pool Node owns its scene's construction reference (Node D2 0x3215f1: remove, drop), as in the original. Only spawned, listed objects hold a pooled scene or highlight (LevelObject::disable 0x316e81, Character::OnDespawn 0x2f2a0d, Vehicle::OnDespawn 0x310f3a drop it), so Clear has deleted every holder; the s_spawnPool instances, playerTest and the WeaponManager's weapons (Load-constructed scenes) hold none, and a later SceneNodeManager::drop returns false (0x3219e6 bounds the id). GameObjectManager::Clear frees only the listed objects (GameObjectList::Clear deletes each, then `delete this`); the original has no GameObjectManager-owned object in no list. The native manager's objects in no list (rig states: an interrupted step-5 spawn) die with it, and its destructor aborts on one that still holds a pooled scene |
 | 0x2df43e / 0x2df442 | ScriptManager::getInstance / tearDown 0x33fda9 (frees only) | member destruction: the K29 host's skip button, AnimObjects, ASprites; the session host's raceObject / missionObject / scriptExecution |
 | 0x2df446 / 0x2df44a | MenuManager::getInstance / tearDown 0x2e6149 | not a session step: the application MenuManager (RetailWorldSessionOwners::menu) outlives the session; OG-385: vulkan.cpp's quit sequence releases the MenuRuntime after the session ("Application::Quit owner") |
 | 0x2df44e..0x2df484 | lightsNodes: each `remove()` (vt+0x78), free the array | member destruction: `visibility` (light ids, no scene nodes) |
@@ -2162,6 +2162,24 @@ call, and where `~RetailWorldSession` runs it:
 
 The test `retailNeverLoadedTeardown` (tests/world_session.cpp) pins the unconditional CameraManager::clean: the
 application CameraManager is back in its ctor state after a never-loaded session is destroyed.
+
+OG-384: the order of the camera clean, Lock::clean and the trail manager has no consequence the original makes
+observable, so no test pins it (OG-380 review mutations M1, M2, M6):
+- CameraManager::clean 0x332011 before `delete playerTest`: the camera D2s (FollowCamera 0x3332c1: its +0x24
+  PhysicAttributes; Lock/Vehicle/FPS cameras: Camera D2 only) never read the Player, and PlayerTest D2 0x3015e5 only
+  cleans its physics and removes its context nodes from the root; neither reaches the other.
+- Lock::clean 0x2fd055 is `operator delete(s_lock)` with no destructor, and no D2 run after it in tearDown (spawn pool
+  instances, PlayerTest, Character, LevelObject, Vehicle, NPC) calls Lock::getInstance, so nothing rebuilds s_lock.
+- TrailMgr CleanUp / delete (0x2df4ee..0x2df508): the only later reader is ~Vehicle's FreeTrail loop (0x311636..
+  0x311650), and every Vehicle is deleted before it (Clear, ClearAllSpawnInstances). A Vehicle with a live wheel trail
+  dying later would reach FreeTrail 0x349054 `ldr r0, [r0, #0xc]` on the NULL s_TrailMgr; natively the NULL
+  manager throws and ~RetailVehicle reports it with retailTeardownAbort.
+
+tests/world_host_npc.cpp (OG-384) keeps the loaded world listed: its GameObjectManager::Clear check unlinks the world's
+objects and links them back, and the NPCs it creates as a spawn does are listed before the teardown. The session's
+Clear then deletes the world's Vehicles while playerTest lives (cleanupSounds stops nothing), so the teardown makes no
+stopBig call; with ClearAllSpawnInstances after `delete playerTest` (M3) a pooled NULL-driver Vehicle would stop 123 /
+106.
 
 OG-380: tests/world_host_npc.cpp, world_host_player.cpp, world_host_side_mission_session.cpp and
 retail_script_manager_draw.cpp destroy their sessions and applications. The main retail-run session of

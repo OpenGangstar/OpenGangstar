@@ -213,7 +213,16 @@ RetailVehicle::~RetailVehicle() {
     explosionAnimator.reset(); // explosionAnimator->drop(): loadExplosion's construction reference
     if (!hasSceneNodePool() && host.hasNode(*this, RetailVehicleNode::shadow))
         host.removeShadow(*this);
-    freeTireTrails(); // 0x31153c: TrailMgr::FreeTrail on every present wheel trail
+    // 0x311636..0x311650: GS3DStuff::GetTrailMgr()->FreeTrail(t) on every present wheel trail. OG-384: a Vehicle
+    // that dies after GS3DStuff::tearDown deleted s_TrailMgr (0x2df4ee..0x2df508) with a live trail reaches
+    // FreeTrail 0x349054's `ldr r0, [r0, #0xc]` on NULL; the original never has one (Clear 0x2df432 and
+    // ClearAllSpawnInstances 0x2df4d4 delete every Vehicle before that). Natively the NULL trail manager throws,
+    // which is reported here rather than lost to a bare std::terminate out of this destructor.
+    try {
+        freeTireTrails();
+    } catch (const std::exception &e) {
+        retailTeardownAbort("Vehicle D2 0x311499 GS3DStuff::GetTrailMgr()->FreeTrail 0x349051", e.what());
+    }
 }
 
 // The stopDriving0x309189 / ~Vehicle0x311499 loop: for every present

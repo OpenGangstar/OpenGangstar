@@ -194,6 +194,14 @@ RetailGameObjectManager::~RetailGameObjectManager() {
             found = owned.begin();
         auto last = std::move(found->second);
         owned.erase(found);
+        // OG-384: GS3DStuff::tearDown runs SceneNodeManager::tearDown 0x3221ad (0x2df43a) right after Clear, and
+        // the pool Nodes' D2 0x3215f1 drop the scenes. Only spawned, listed objects hold a pooled scene or highlight
+        // (LevelObject::disable / OnDespawn drop it), so Clear has deleted every holder; a D2 here, after the pools
+        // are gone, would reach a freed scene (dropSceneNode's setVisible, a Character's blood puddle).
+        if (!owners.pools.poolCount() && (last->highlight || (last->scene && !last->constructed)))
+            retailTeardownAbort("GameObjectManager teardown",
+                                "an object in no list still holds a pooled scene after SceneNodeManager::tearDown "
+                                "0x3221ad freed it (GameObjectManager::Clear 0x314fa0 deletes every holder)");
         last.reset(); // Genuine D2 when solely owned; a target lease keeps it alive, as before.
     }
 }

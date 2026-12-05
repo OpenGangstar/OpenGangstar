@@ -5444,7 +5444,7 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailCharacterCombat::combatPositionInVehicle` | partial | RetailNpcCombatBinding:real; Self:real | 0x2f4a79 at world_host_npc_combat_binding.cpp:505 |
 | `RetailControlHandler::deactivate` | partial | RetailDrivingControlHandler:mixed; RetailOnFootControlHandler:mixed; RetailSniperControlHandler:mixed | no address at retail_controls.cpp:557 |
 | `RetailGameObjectListEntity::metatype` | partial | CityReleasedCarObject:throw; RetailLevelObject:mixed | 0x315a41 at retail_level_object.cpp:277 |
-| `RetailGameObjectLifetime::preflightDestroy` | partial | RetailGameObjectManager:mixed | no address at retail_game_object_manager.cpp:307 |
+| `RetailGameObjectLifetime::preflightDestroy` | partial | RetailGameObjectManager:mixed | no address at retail_game_object_manager.cpp:315 |
 | `RetailGameObjectFactory::createWeapon` | partial | IndexCreators:throw; RetailCanonicalGameObjectFactory:mixed | 0x330665 at retail_events.cpp:21 |
 | `RetailGameObjectFactory::createSpawnPoint` | partial | IndexCreators:throw; RetailCanonicalGameObjectFactory:mixed | 0x306b11 at retail_events.cpp:36 |
 | `RetailGSMenusHost::repairCost` | partial | RetailApplicationGSMenus:mixed | 0x2e4895 at retail_application.cpp:184 |
@@ -5459,7 +5459,7 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailLoadingScreen::beginDraw` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2d45 at retail_loading_screen.cpp:36 |
 | `RetailLoadingScreen::paintFrame` | partial | RetailApplicationLoadingScreen:mixed | 0x34a0f1 at retail_loading_screen.cpp:43 |
 | `RetailLoadingScreen::endDraw` | partial | RetailApplicationLoadingScreen:mixed | 0x2e2d45 at retail_loading_screen.cpp:72 |
-| `Host::immobilize` | partial | CityMissionCarExplosion:real; RetailVehicle:mixed | 0x30a231 at retail_vehicle.cpp:1674 |
+| `Host::immobilize` | partial | CityMissionCarExplosion:real; RetailVehicle:mixed | 0x30a231 at retail_vehicle.cpp:1683 |
 | `RetailWeaponObjects::createWeapon` | partial | RetailWeaponGameObjects:mixed | 0x315969 at retail_weapon_manager.cpp:436 |
 | `RetailWeaponObjects::addGameObjectOfType` | partial | RetailWeaponGameObjects:mixed | 0x314eed at retail_weapon_manager.cpp:446 |
 | `RetailNpcDespawnCallees::removeAndDestroyWeapon` | partial | NpcDespawnCallees:real | no address at world_host_npc.cpp:386 |

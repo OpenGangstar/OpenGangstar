@@ -417,9 +417,8 @@ struct RigMedia final : StrictMediaBackend {
     // OG-380: strict before the session's teardown, recorded during it (teardownStopBig, below).
     void stopBig(unsigned id) override;
 };
-// OG-380: the big-sound stops of the session's teardown (as tests/world_host_player.cpp: a Vehicle left owned in no
-// list and not in s_spawnPool dies with the loader's manager after `delete playerTest`, and its D2's cleanupSounds
-// stops sounds 123 / 106; here those are the Vehicles the GameObjectManager::Clear check unlinks).
+// OG-380: the big-sound stops of the session's teardown (as tests/world_host_player.cpp: a NULL-driver Vehicle that
+// dies after `delete playerTest` stops sounds 123 / 106 in its D2's cleanupSounds). OG-384: here none does.
 bool teardownMedia = false;
 std::vector<unsigned> teardownStopBig;
 void RigMedia::stopBig(unsigned id) {
@@ -671,8 +670,7 @@ void retail(const std::filesystem::path &directory) {
     auto &host = *app->npcHost;
     // The despawn check's test LevelObjects over this session's world (no GameObjectManager owns them).
     std::vector<std::shared_ptr<DespawnObject>> despawnObjects;
-    // OG-380 (review): the Vehicles the Clear check below unlinks (owned by the manager, in no list): each stops
-    // 123 / 106 at the teardown.
+    // OG-380 (review): the Vehicles the Clear check below unlinks (and links back, OG-384).
     std::size_t unlinkedVehicles = 0;
 
     std::int32_t updates = 0, lastCompleted = -1;
@@ -726,6 +724,10 @@ void retail(const std::filesystem::path &directory) {
     // animationScene at step 5, rebound to this NPC's clock).
     RetailNpc *found = nullptr;
     std::int32_t npcMetatype = -1;
+    // OG-384: the NPCs this test creates as a spawn does and grabs pool nodes for. A spawn lists the object it
+    // spawns (SpawnGameObject 0x315a15: Add(object, +40)), so no object holding a pooled scene is in no list; the
+    // test links them before the session's teardown, whose Clear deletes them while their pools are alive.
+    std::vector<RetailNpc *> spawnedNpcs;
     for (std::int32_t m = 0; m < 255 && !found; ++m) {
         if (session->tables().category[m] != 5 || session->tables().poolId[m] == RetailLevelObjectTables::noPool)
             continue;
@@ -737,6 +739,7 @@ void retail(const std::filesystem::path &directory) {
     require(found != nullptr, "The retail catalogue has a pooled NPC metatype");
     auto &npc = *found;
     npc.grabSceneNode(0, nullptr);
+    spawnedNpcs.push_back(&npc);
     require(npc.grabbedAnimation() && npc.sceneNode() && npc.skinMeshNode() && npc.shadowNode(),
             "the NPC grabbed a pool node bound by the production animationScene");
     std::cout << "NPC metatype " << npcMetatype << " grabbed a pooled AnimationInfo\n";
@@ -878,6 +881,7 @@ void retail(const std::filesystem::path &directory) {
         // is empty and the original reads its NULL head.
         auto &second = dynamic_cast<RetailNpc &>(manager.createGameObjectFromMetatype(npcMetatype));
         second.grabSceneNode(0, nullptr);
+        spawnedNpcs.push_back(&second);
         globals.bloodOn = true;
         const auto savedPool = globals.bloodPuddlePool;
         globals.bloodPuddlePool = session->tables().poolId[npcMetatype];
@@ -898,6 +902,7 @@ void retail(const std::filesystem::path &directory) {
         {
             auto &third = dynamic_cast<RetailNpc &>(manager.createGameObjectFromMetatype(npcMetatype));
             third.grabSceneNode(0, nullptr);
+            spawnedNpcs.push_back(&third);
             globals.bloodPuddlePool = session->pools().findOrCreatePool("./blood_puddle.bdae", 8, &session->gameFactory());
             // Pre-grabbed (+292 already set: no second grab) with a looping timeline, so setLoop(false) shows.
             auto *puddle = session->pools().grab(globals.bloodPuddlePool, nullptr, 0, nullptr);
@@ -1032,14 +1037,17 @@ void retail(const std::filesystem::path &directory) {
                 "NPC D2 destroys its Weapon (one decrement) with the NPC");
 
         // Session teardown order: GameObjectManager::Clear 0x314fa0 (GS3DStuff::unload 0x2de958) with only
-        // armed NPCs linked (the loaded world's objects are unlinked first, destroyed with the
-        // session's manager at its teardown, OG-380): each
-        // NPC's D2 removes its Weapon while the NPC's list is clearing.
+        // armed NPCs linked: each NPC's D2 removes its Weapon while the NPC's list is clearing. OG-384: the loaded
+        // world's objects are unlinked for this check only and linked back after it. The original's Load 0x315d41
+        // lists every object it returns, so the session's own Clear (GS3DStuff::tearDown 0x2df432) deletes them
+        // before SceneNodeManager::tearDown (0x2df43a) frees the pooled scenes some of them hold.
+        std::vector<std::pair<RetailGameObjectListEntity *, std::int32_t>> unlinked;
         for (std::int32_t s = 0; s < 3; ++s)
             while (auto *e = lists.first(s)) {
                 if (dynamic_cast<RetailVehicle *>(e))
                     ++unlinkedVehicles;
                 lists.remove(*e);
+                unlinked.emplace_back(e, s);
             }
         for (int i = 0; i < 2; ++i)
             dynamic_cast<RetailNpc &>(manager.spawnGameObject(npcMetatype)).setWeapon(0);
@@ -1049,6 +1057,11 @@ void retail(const std::filesystem::path &directory) {
         require(manager.ownedCount() == ownedBefore && lists.typeCount(weaponCategory) == clearCount - 2 &&
                     !lists.first(0) && !lists.first(1) && !lists.first(2),
                 "Clear: every NPC D2 removed its unlinked Weapon inside the clearing list");
+        for (const auto &[e, s] : unlinked)
+            lists.add(*e, s); // back at the tail of its list, in the order Remove took the heads
+        for (auto *spawned : spawnedNpcs)
+            if (!spawned->linked())
+                lists.add(*spawned, spawned->listSelector());
         std::cout << "NPC / Weapon teardown: NPC list " << npcList << ", Weapon designated list " << weaponList
                   << ", RemoveAndDestroy and Clear ok\n";
     }
@@ -1063,17 +1076,15 @@ void retail(const std::filesystem::path &directory) {
     app->session = nullptr;
     delete app;
     delete aiEvents;
-    // Every Vehicle left owned in no list dies with the loader's manager after `delete playerTest`: here exactly the
-    // Vehicles the GameObjectManager::Clear check above unlinked (the step-5 stop leaves no other NULL-driver
-    // Vehicle outside the lists in this rig). Each D2's cleanupSounds (0x3090e8: NULL driver == NULL GetPlayer())
-    // stops 123 then 106: one pair per unlinked Vehicle (OG-380 review: exact count).
-    bool pairs = unlinkedVehicles > 0 && teardownStopBig.size() == 2 * unlinkedVehicles;
-    for (std::size_t i = 0; pairs && i < teardownStopBig.size(); i += 2)
-        pairs = teardownStopBig[i] == 123 && teardownStopBig[i + 1] == 106;
-    require(pairs, "OG-380: the teardown's stopBig calls are one Vehicle cleanupSounds 123 / 106 pair per unlinked "
-                   "Vehicle (" + std::to_string(teardownStopBig.size()) + " stops, " +
-                   std::to_string(unlinkedVehicles) + " unlinked Vehicles)");
-    std::cout << "OG-380: " << teardownStopBig.size() / 2 << " unlinked Vehicles stopped 123 / 106 at teardown\n";
+    // OG-384: the loaded world's Vehicles (linked back after the Clear check above) die in the session's
+    // GameObjectManager::Clear 0x2df432 while playerTest lives: _cleanupSounds 0x3090e8 compares each NULL driver
+    // with a non-NULL GetPlayer() and stops nothing. No NULL-driver Vehicle dies after `delete playerTest`
+    // (0x2df4e6): the s_spawnPool Vehicles go before it (ClearAllSpawnInstances 0x2df4d4; the other order stops
+    // 123 / 106 per pooled Vehicle), so the whole teardown makes no stopBig call.
+    require(unlinkedVehicles > 0 && teardownStopBig.empty(),
+            "OG-384: the loaded world's " + std::to_string(unlinkedVehicles) + " Vehicles die in Clear before the "
+            "Player: the teardown stops no big sound (" + std::to_string(teardownStopBig.size()) + " stops)");
+    std::cout << "OG-384: " << unlinkedVehicles << " world Vehicles destroyed by Clear, no teardown stopBig\n";
     std::cout << "OG-380: the partially loaded session, its application and the AI EventManager destroyed\n";
 }
 } // namespace

@@ -9962,8 +9962,8 @@
         "OG-380"
       ],
       "blockers": [],
-      "status": "REVIEWED",
-      "notes": "From OG-380. OG-380 review: the original's WeaponManager (Application +0x50) is deleted after tearDown with the application owners (D0 0x33123c, clean 0x3311e8); the weapon crash comes from native pooled-scene ownership. Also: tests do not observe camera-clean-before-Player, lockInstance->clean, or deleteTrailManager order (mutations M1/M2/M6 survive); deleteTrailManager before member destruction could make freeTireTrails throw from a destructor for an owned-but-unlisted Vehicle with a live trail."
+      "status": "DONE",
+      "notes": "From OG-380. OG-380 review: the original's WeaponManager (Application +0x50) is deleted after tearDown with the application owners (D0 0x33123c, clean 0x3311e8); the weapon crash comes from native pooled-scene ownership. Also: tests do not observe camera-clean-before-Player, lockInstance->clean, or deleteTrailManager order (mutations M1/M2/M6 survive); deleteTrailManager before member destruction could make freeTireTrails throw from a destructor for an owned-but-unlisted Vehicle with a live trail. Landed BATCH72: SceneNodeManager::tearDown at 0x2df43a in ~RetailWorldSession; strict abort in ~RetailGameObjectManager for an unlisted object holding a pooled scene; world_host_npc rig re-links the world and lists its NPCs."
     },
     {
       "id": "OG-385",
@@ -10029,7 +10029,7 @@
         "OG-385"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-385 worker."
     },
     {

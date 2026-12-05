@@ -1720,16 +1720,16 @@ RetailWorldSession::~RetailWorldSession() {
     // native owner is a session member (or an application owner) is named where the original runs it, with the
     // member that frees it (WORLD_LOAD.md "GS3DStuff::tearDown order").
     // 0x2df436 / 0x2df43a: SceneNodeManager::getInstance 0x321b21 ->tearDown 0x3221ad deletes every pool (its Nodes
-    // remove and drop their scenes) and clears the vector and the name map. Documented gap: natively each pool Node
-    // holds the only construction reference of its scene, and native objects destroyed after this point reach their
-    // pooled scenes from their destructors: the GameObjectManager's owned objects in no list (released with the
-    // loader's manager; the original's Clear has emptied every list by 0x2df432) and the session's WeaponManager
-    // weapons (OG-380 review: the original's WeaponManager, Application +0x50, also outlives tearDown: Quit deletes
-    // it with the application owners, D2 0x331265 -> clean 0x3311e9, vt+0x10 per weapon, so for the weapons the
-    // fault is the native objects' hold on a pooled scene, not the original's order). Run here, the step frees those
-    // scenes first (OG-380: Debug world_host_npc_assets, SIGSEGV in the member destruction after this body).
-    // The pools go with `scenePools` (RetailScenePoolManager's destructor 0x322209 runs tearDown), declared before
-    // and so released after the loader, the Player and the weapons.
+    // remove and drop their scenes) and clears the vector and the name map. OG-384: run here. Each pool Node owns its
+    // scene's construction reference, as in the original (Node D2 0x3215f1: remove(), drop()). An object holds a pooled
+    // scene only while it is spawned and listed (LevelObject::disable 0x316e81, Character::OnDespawn 0x2f2a0d and
+    // Vehicle::OnDespawn 0x310f3a drop it), so Clear above has deleted every holder. What outlives this point holds
+    // none: the s_spawnPool instances (despawned or clean()ed, never grabbed), playerTest and the WeaponManager's
+    // weapons (Load-constructed scenes). A later SceneNodeManager::drop finds no pool and returns false (0x3219e6
+    // bounds the id by the emptied vector). The GameObjectManager's objects in no list are destroyed with the
+    // loader's manager, which aborts on one still holding a pooled scene (RetailGameObjectManager's destructor). The
+    // emptied pool manager goes with `scenePools` (its destructor 0x322209 runs tearDown again on nothing).
+    scenePools->tearDown();
     // 0x2df43e / 0x2df442: ScriptManager::getInstance ->tearDown 0x33fda9 (retail_script_manager_draw.h: frees
     // only). Native owners: the K29 RetailWorldScriptManagerHost (skip VirtualButton, AnimObjects, ASprites) and
     // the session host's raceObject / missionObject / scriptExecution, released with those members.
