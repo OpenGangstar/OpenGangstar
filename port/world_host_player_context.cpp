@@ -58,6 +58,13 @@ std::vector<std::shared_ptr<RetailActorScene>> RetailWorldPlayerContext::scenes(
     return result;
 }
 
+std::shared_ptr<RetailActorPose> RetailWorldPlayerContext::pose(const RetailActorAnimationBinding &binding) const {
+    for (const auto &record : constructions)
+        if (record.binding.get() == &binding && record.operations)
+            return record.operations->pose();
+    return nullptr;
+}
+
 std::int32_t RetailWorldPlayerContext::realTime() { return static_cast<std::int32_t>(o.timer.getRealTime()); }
 
 std::unique_ptr<RetailCharacterPhysics> RetailWorldPlayerContext::createPhysicAttributes(RetailPhysicsOwnerState &owner) {

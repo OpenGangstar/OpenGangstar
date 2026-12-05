@@ -302,7 +302,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | B (frame services) | K23 | Contacts and visibility (Box2D user data, RetailContactHost, RetailVisibilityHost) | 33 | 0 | 0 | 0 | K01 (OG-200: done, 33 of 33; K15 / K18 / K20 parts, collision bodies strict) | port/world_host_contacts.h, port/world_host_contacts.cpp, port/world_host_visibility.h, port/world_host_visibility.cpp (OG-200: production, composed by RetailWorldSession) |
 | B (frame services) | K22 | Spawn points (RetailSpawnPointHost, RetailSpawnPointActor) | 18 | 2 | 0 | 0 | K09, K20, K21 (OG-201: done, dependencies) | port/world_host_spawn.h, port/world_host_spawn.cpp |
 | B (frame services) | K24 | Camera host: vehicle / FPS / touch / listener / shake callees | 16 | 0 | 0 | 1 | K09, K12 (OG-202: done; K11 CHudManager::sniping dependency) | port/world_host_camera.h, port/world_host_camera.cpp (OG-202: production, composed by RetailWorldSession into RetailPlayerCameraHost) |
-| C (actors) | K05 | Player object frame host (PlayerTest update callees, observer, shop, direct controller) | 33 | 0 | 0 | 6 | K04 | port/world_host_player_frame.cpp |
+| C (actors) | K05 | Player object frame host (PlayerTest update callees, observer, shop, direct controller) | 33 | 0 | 0 | 6 | K04 (OG-203: done, 20 RetailPlayerFramePart rows + 13 rows already owned; moveTo stops at Vehicle::isDoorClear 0x30a731) | port/world_host_player_frame.h, port/world_host_player_frame.cpp (OG-203: production, composed by RetailWorldSession into RetailWorldPlayerHost) |
 | C (actors) | K06 | Player host: vehicle enter/exit/doors (RetailPlayerHost, vehicle side) | 18 | 0 | 0 | 4 | K04, K09 | port/world_host_player_vehicle.cpp |
 | C (actors) | K07 | Player host: script / camera / animation / collision side (RetailPlayerHost rest) | 30 | 0 | 0 | 3 | K04 | port/world_host_player_script.cpp |
 | C (actors) | K18 | Character combat host (RetailCharacterCombatHost) | 32 | 0 | 0 | 1 | K17 (OG-206: done) | port/world_host_npc_combat.h, port/world_host_npc_combat.cpp |
@@ -310,7 +310,7 @@ constructs the session; vulkan.cpp is not reserved by any cluster).
 | C (actors) | K20 | NPC / combat vehicle seats (RetailNpcVehicle, RetailCharacterVehicle, RetailCombatSeatVehicle) | 31 | 0 | 0 | 2 | K17, K09 | port/world_host_npc_vehicle.cpp |
 | C (actors) | K21 | AI hosts (AiWorld, AiDetectHost, AiCombatSfxHost, AI binding hosts) | 38 | 0 | 0 | 8 | K17; K04, K10, K12, K20, K45 (OG-209: done, dependencies) | port/world_host_ai.h, port/world_host_ai.cpp |
 | C (actors) | K14 | WeaponManager / Weapon object hosts | 30 | 0 | 0 | 8 | K01, K11 (OG-210: done; K03, K05, K13 dependencies; K12 the session's, OG-199) | port/world_host_weapon.h, port/world_host_weapon.cpp |
-| C (actors) | K15 | Explosion host | 16 | 0 | 0 | 0 | K08, K03 | port/world_host_explosion.cpp |
+| C (actors) | K15 | Explosion host | 16 | 0 | 0 | 0 | K08, K03 (OG-211: done, 16 of 16) | port/world_host_explosion.h, port/world_host_explosion.cpp |
 | C (actors) | K16 | Rocket projectile and Rocket level-object hosts | 30 | 0 | 0 | 6 | K14, K15 | port/world_host_rocket.cpp |
 | C (actors) | K25 | Control host A: on-foot / combat / weapon callees | 25 | 0 | 0 | 5 | K04, K14 | port/world_host_controls.h, port/world_host_controls_foot.cpp |
 | C (actors) | K26 | Control host B: driving / vehicle / radio callees | 14 | 0 | 0 | 0 | K25, K09, K11 | port/world_host_controls_drive.cpp |
@@ -788,6 +788,21 @@ answered (world_host_player_assets), switchContext(0) completes in the original 
 
 Files: `port/world_host_player_frame.cpp`. Depends on: K04.
 
+OG-203: `RetailWorldPlayerFrame` (world_host_player_frame.h) is the production `RetailPlayerFramePart` of the
+K04 facade, built by RetailWorldSession at step 9 (the `playerFrame` session owner is gone). Its 20 rows run
+over native owners: the WantedLevelManager word and the session host's `_processWantedLevel`, CControlManager
+update / exitSniping, CameraManager::getPosition, Character::updateAnimation over the K04 animator
+(`RetailWorldPlayerContext::pose`), the K04 AnimationInfo root, EventManager::raise(EvNPCVehicle 19), the named
+Vehicles of the GameObjectManager lists (isDead, Stop, applyDamage, the setVehicle retype and the rent(false)
+release), PlayerTest::onObjectKilled 0x304c05 and PlayerTest::orientTowards 0x302241 as ports, the K20 seats
+(vehicleObject / vehicleName), Character::ready / switchCombatAnimation over the K05 combat view, and
+SaveGame::SampleAndSave. Strict stop: `moveTo` (PlayerTest::moveTo 0x302361 first reaches the unported
+Vehicle::isDoorClear 0x30a731). The 13 other rows already have production owners and are not duplicated:
+`RetailDirectPlayerHost` is RetailPlayerObject::ControllerHost (retail_player_object.cpp), `RetailPlayerShop` is
+RetailWorldKindsHost::ShopView (K27, world_host_kinds.cpp), and `RetailPlayerObserver::call` is a test
+observation seam production leaves unset. Test: tests/world_host_player_frame.cpp over
+tests/world_host_player_frame_original.inc (the original ARM bodies under unicorn).
+
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RetailDirectPlayerHost::isDead` (retail_actor_controller.h:43) | frame | (no comment) | ? | no callee named | - | recorded 1 |
@@ -835,7 +850,7 @@ vulkan.cpp CityPlayerCarHost implements RetailPlayerHost over city_view playback
 | `RetailPlayerHost::moveToDoor` (retail_player.h:102) | frame | `ISceneNode::getAbsolutePosition` 0x273b3d; `Character::SetPosition` 0x2f2c61 | ISceneNode | cited: retail_character.h:132 RetailCharacter::setPosition | CityPlayerCarHost:empty | notReached 2; real 1 |
 | `RetailPlayerHost::syncBodyToPosition` (retail_player.h:104) | frame | `LevelObject::GetPosition` 0x31684d | LevelObject | cited: retail_actor_floor.h:11 RetailActorFloorState::retailActorCachedPosition; retail_level_object.cpp:136 std::runtime_error | CityPlayerCarHost:empty | notReached 2; real 1 |
 | `RetailPlayerHost::faceAwayFromVehicleRight` (retail_player.h:106) | frame | `LevelObject::GetRight` 0x317855; `Character::facing` | LevelObject | cited: retail_level_object.cpp:147 std::runtime_error; retail_level_object.h:118 RetailLevelObject::getRight | CityPlayerCarHost:empty | notReached 2; real 1 |
-| `RetailPlayerHost::alignRotationToSceneUp` (retail_player.h:109) | frame | `ISceneNode::getAbsoluteTransformation` 0x272875; `LevelObject::GetRotation` 0x316899; `LevelObject::SetRotation` | ISceneNode | cited: retail_character.cpp:38 getRotation | CityPlayerCarHost:empty | notReached 2; real 1 |
+| `RetailPlayerHost::clearDoorVehicle` (retail_player.h:153) | frame | `GS3DStuff::s_vehicle` = 0 (teleportTo 0x304895) | GS3DStuff | world_host_player_context.cpp:310 RetailWorldPlayerHost::clearDoorVehicle -> RetailPlayerVehiclePart (OG-204); replaces the `alignRotationToSceneUp` row: RetailPlayerObject::CarHost answers that itself (retail_player_object.cpp:89) and it never reaches a host (world_host_player_context.cpp:372) | CityPlayerCarHost:- | unlisted 1 |
 | `RetailPlayerHost::rotateSceneToVehicle` (retail_player.h:111) | frame | `LevelObject::GetRotation` 0x316899; `ISceneNode::setRotation` 0x272a05 | LevelObject | callee not cited natively (class port: retail_level_object.h RetailLevelObject) | CityPlayerCarHost:empty | notReached 2; real 1 |
 | `RetailPlayerHost::copyVehiclePhysicInfo` (retail_player.h:112) | frame | `PhysicAttributes::SetPhysicInfo` 0x31eb15 | PhysicAttributes | cited: retail_camera.h:141 RetailFollowCameraPhysics::ownerHeight; retail_height.h:134 RetailHeightController::setPhysicInfo | CityPlayerCarHost:empty | notReached 2; real 1 |
 | `RetailPlayerHost::metatype` (retail_player.h:124) | frame | `LevelObject::GetMetatype` 0x316a51 | LevelObject | cited: retail_level_object.h:142 RetailLevelObject::metatype | CityPlayerCarHost:throw | notReached 2; real 1 |
@@ -1289,26 +1304,27 @@ GameObjectManager::RemoveAndDestroy of it succeeds natively and in the original.
 
 ### K15 Explosion host (16 methods; load 0, teardown 0)
 
-Files: `port/world_host_explosion.cpp`. Depends on: K08, K03.
+Files: `port/world_host_explosion.h`, `port/world_host_explosion.cpp` (OG-211: production `RetailWorldExplosion`, composed by RetailWorldSession as `explosionHost()`; the K15 facade forwards every row). Depends on: K08, K03.
 
 | Interface::method | Phase | Original callee | Owner | Native owner / citation | Prod impl | Test hosts |
 | --- | --- | --- | --- | --- | --- | --- |
-| `RetailExplosionHost::queryOwners` (retail_weapon_effects.h:44) | frame | `PhysicAttributes::s_world` | PhysicAttributes | cited: retail_rocket_object.h:53 RetailRocketObjectWorld::?; retail_world_load.h:56 RetailWorld::? | - | notReached 1; recorded 1 |
-| `RetailExplosionHost::objectPosition` (retail_weapon_effects.h:45) | frame | vt+0x30 GetPosition | (virtual vt+0x30) | no callee named | - | notReached 1; real 1 |
-| `RetailExplosionHost::objectApplyDamage` (retail_weapon_effects.h:46) | frame | vt+0x84 applyDamage | (virtual vt+0x84) | no callee named | - | notReached 1; recorded 1 |
-| `RetailExplosionHost::objectCategory` (retail_weapon_effects.h:48) | frame | `LevelObject::s_type` | LevelObject | cited: retail_camera.h:273 RetailCameraClickCandidate::?; retail_level_object.h:19 ? | - | notReached 1; real 1 |
-| `RetailExplosionHost::objectFlags240` (retail_weapon_effects.h:49) | frame | Character+236 | Character | no callee named (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | - | notReached 1; real 1 |
-| `RetailExplosionHost::objectHealth` (retail_weapon_effects.h:50) | frame | vt+0x50 getHealth | (virtual vt+0x50) | no callee named | - | notReached 1; real 1 |
-| `RetailExplosionHost::objectFlags4` (retail_weapon_effects.h:51) | frame | LevelObject+4 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | - | notReached 1; real 1 |
-| `RetailExplosionHost::objectSceneNode` (retail_weapon_effects.h:52) | frame | LevelObject+16 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | - | notReached 1; real 1 |
-| `RetailExplosionHost::objectShadowNode` (retail_weapon_effects.h:53) | frame | Character+176 | Character | no callee named (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | - | notReached 1; real 1 |
-| `RetailExplosionHost::objectIsPlayer` (retail_weapon_effects.h:54) | frame | `Character::isPlayer` 0x2f1999; `Character::isPlayer0x2f1999` | Character | cited: retail_character.cpp:1088 driver; retail_character.h:172 RetailCharacter::isPlayer | - | notReached 1; real 1 |
-| `RetailExplosionHost::setNodeVisible` (retail_weapon_effects.h:57) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailExplosionHost::loadExplosion` (retail_weapon_effects.h:61) | frame | ---- drawExplosion: loadExplosion0x32f... (constructScene of | ? | no callee named | - | real 1; recorded 1 |
-| `RetailExplosionHost::setNodePosition` (retail_weapon_effects.h:62) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailExplosionHost::updateNodeAbsolutePosition` (retail_weapon_effects.h:63) | frame | (no comment) | ? | no callee named | - | notReached 1; recorded 1 |
-| `RetailExplosionHost::setMaterialFlag` (retail_weapon_effects.h:64) | frame | `GS3DStuff::SetMaterialFlag` 0x2dc0ed | GS3DStuff | cited: retail_player_object.cpp:616 setRetailActorMaterialFlag | - | notReached 1; recorded 1 |
-| `RetailExplosionHost::restartExplosionTimeline` (retail_weapon_effects.h:67) | frame | First animator's getTimelineCtrl(); when present: setLoop(fa | ? | no callee named | - | notReached 1; recorded 1 |
+| `RetailExplosionHost::queryOwners` (retail_weapon_effects.h:44) | frame | `PhysicAttributes::s_world` | PhysicAttributes | cited: retail_rocket_object.h:53 RetailRocketObjectWorld::?; retail_world_load.h:56 RetailWorld::? | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; recorded 1 |
+| `RetailExplosionHost::objectPosition` (retail_weapon_effects.h:45) | frame | vt+0x30 GetPosition | (virtual vt+0x30) | no callee named | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; real 1 |
+| `RetailExplosionHost::objectApplyDamage` (retail_weapon_effects.h:46) | frame | vt+0x84 applyDamage | (virtual vt+0x84) | no callee named | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; recorded 1 |
+| `RetailExplosionHost::objectCategory` (retail_weapon_effects.h:48) | frame | `LevelObject::s_type` | LevelObject | cited: retail_camera.h:273 RetailCameraClickCandidate::?; retail_level_object.h:19 ? | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; real 1 |
+| `RetailExplosionHost::objectFlags240` (retail_weapon_effects.h:49) | frame | Character+236 | Character | no callee named (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; real 1 |
+| `RetailExplosionHost::objectHealth` (retail_weapon_effects.h:50) | frame | vt+0x50 getHealth | (virtual vt+0x50) | no callee named | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; real 1 |
+| `RetailExplosionHost::objectFlags4` (retail_weapon_effects.h:51) | frame | LevelObject+4 (ldr; was `std::uint32_t &`, split by the OG-211 review) | no callee named (class port: retail_level_object.h RetailLevelObject) | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; real 1 |
+| `RetailExplosionHost::storeObjectFlags4` (retail_weapon_effects.h:52) | frame | LevelObject+4 (str) | LevelObject | RetailLevelObject::storeFlags4 (retail_level_object.h) | RetailWorldExplosion:real (OG-211 review; oracle) | added after the inventory snapshot (strict host cluster `unlisted`) |
+| `RetailExplosionHost::objectSceneNode` (retail_weapon_effects.h:52) | frame | LevelObject+16 | LevelObject | no callee named (class port: retail_level_object.h RetailLevelObject) | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; real 1 |
+| `RetailExplosionHost::objectShadowNode` (retail_weapon_effects.h:53) | frame | Character+176 | Character | no callee named (class port: retail_character.h RetailCharacter / RetailCharacterCombat) | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; real 1 |
+| `RetailExplosionHost::objectIsPlayer` (retail_weapon_effects.h:54) | frame | `Character::isPlayer` 0x2f1999; `Character::isPlayer0x2f1999` | Character | cited: retail_character.cpp:1088 driver; retail_character.h:172 RetailCharacter::isPlayer | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; real 1 |
+| `RetailExplosionHost::setNodeVisible` (retail_weapon_effects.h:57) | frame | (no comment) | ? | no callee named | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; recorded 1 |
+| `RetailExplosionHost::loadExplosion` (retail_weapon_effects.h:61) | frame | ---- drawExplosion: loadExplosion0x32f... (constructScene of | ? | no callee named | RetailWorldExplosion:real (OG-211; oracle) | real 1; recorded 1 |
+| `RetailExplosionHost::setNodePosition` (retail_weapon_effects.h:62) | frame | (no comment) | ? | no callee named | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; recorded 1 |
+| `RetailExplosionHost::updateNodeAbsolutePosition` (retail_weapon_effects.h:63) | frame | (no comment) | ? | no callee named | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; recorded 1 |
+| `RetailExplosionHost::setMaterialFlag` (retail_weapon_effects.h:64) | frame | `GS3DStuff::SetMaterialFlag` 0x2dc0ed | GS3DStuff | cited: retail_player_object.cpp:616 setRetailActorMaterialFlag | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; recorded 1 |
+| `RetailExplosionHost::restartExplosionTimeline` (retail_weapon_effects.h:67) | frame | First animator's getTimelineCtrl(); when present: setLoop(fa | ? | no callee named | RetailWorldExplosion:real (OG-211; oracle) | notReached 1; recorded 1 |
 
 ### K16 Rocket projectile and Rocket level-object hosts (30 methods; load 0, teardown 0)
 

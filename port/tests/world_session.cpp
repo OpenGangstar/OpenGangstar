@@ -463,13 +463,31 @@ struct StrictSpawnSeats final : RetailSpawnSeatVehicles {
     }
 };
 
-// OG-239: the K15 facade rows with a production body in the session. OG-210: the K14 hosts are the session's
+// OG-239 / OG-211: the K15 facade forwards every row to the session's production RetailWorldExplosion. OG-210: the K14 hosts are the session's
 // production RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost; their K12
 // SoundManager::playEx is the session's RetailWorldSound (OG-199).
-struct RigExplosionHost final : StrictExplosionHost {
+struct RigExplosionHost final : RetailExplosionHost {
     RetailWorldSession *session = nullptr;
-    RetailEffectObject lockTarget() override { return bound(session, "RetailExplosionHost").lockExplosionTargets().lockTarget(); } // K03
-    void lockClearTarget() override { bound(session, "RetailExplosionHost").lockExplosionTargets().lockClearTarget(); }    // K03
+    RetailWorldExplosion &k15() { return bound(session, "RetailExplosionHost").explosionHost(); }
+    std::vector<RetailEffectObject> queryOwners(float lx, float ly, float ux, float uy) override { return k15().queryOwners(lx, ly, ux, uy); }
+    RetailEffectPoint objectPosition(RetailEffectObject o) override { return k15().objectPosition(o); }
+    void objectApplyDamage(RetailEffectObject o, std::int32_t a, RetailEffectObject s, bool f) override { k15().objectApplyDamage(o, a, s, f); }
+    std::int32_t objectCategory(RetailEffectObject o) override { return k15().objectCategory(o); }
+    std::uint32_t objectFlags240(RetailEffectObject o) override { return k15().objectFlags240(o); }
+    std::int32_t objectHealth(RetailEffectObject o) override { return k15().objectHealth(o); }
+    std::uint32_t objectFlags4(RetailEffectObject o) override { return k15().objectFlags4(o); }
+    void storeObjectFlags4(RetailEffectObject o, std::uint32_t v) override { k15().storeObjectFlags4(o, v); }
+    void *objectSceneNode(RetailEffectObject o) override { return k15().objectSceneNode(o); }
+    void *objectShadowNode(RetailEffectObject o) override { return k15().objectShadowNode(o); }
+    bool objectIsPlayer(RetailEffectObject o) override { return k15().objectIsPlayer(o); }
+    RetailEffectObject lockTarget() override { return k15().lockTarget(); }   // K03 (lockExplosionTargets)
+    void lockClearTarget() override { k15().lockClearTarget(); }              // K03 (lockExplosionTargets)
+    void setNodeVisible(void *n, bool v) override { k15().setNodeVisible(n, v); }
+    void loadExplosion(RetailExplosionGlobals &g) override { k15().loadExplosion(g); }
+    void setNodePosition(void *n, const RetailEffectPoint &p) override { k15().setNodePosition(n, p); }
+    void updateNodeAbsolutePosition(void *n, bool r) override { k15().updateNodeAbsolutePosition(n, r); }
+    void setMaterialFlag(void *n, std::uint32_t f, bool v) override { k15().setMaterialFlag(n, f, v); }
+    bool restartExplosionTimeline(void *n) override { return k15().restartExplosionTimeline(n); }
 };
 // K28's PlayerTest::Respawn 0x3049e5 (K04, unported).
 struct StrictPlayerRespawn final : RetailPlayerRespawn {
@@ -583,7 +601,6 @@ struct Hosts {
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
     RigExplosionHost explosion;
-    StrictRocketObjectHost rocket;
     StrictAiCharacters aiCharacters;           // K17
     StrictAiSeats aiSeats;                     // K20
     StrictAiVehicleAttributes aiAttributes;    // K45
@@ -596,7 +613,6 @@ struct Hosts {
     StrictHudControls hudControls;
     // The K04 Player host is the session's production RetailWorldPlayerHost (OG-190); its other-cluster
     // parts are strict (its K11 HUD part is the session's RetailWorldPlayerHud, OG-239).
-    StrictPlayerFramePart frame;
     StrictPlayerVehiclePart vehiclePart;
     StrictPlayerScriptPart script;
     StrictPlayerCombatSource combat;
@@ -714,7 +730,6 @@ struct Application {
                                         hosts.npc,
                                         hosts.reloadSound,
                                         hosts.explosion,
-                                        hosts.rocket,
                                         hosts.contactParts,
                                         hosts.visibilityParts,
                                         hosts.control,
@@ -726,7 +741,6 @@ struct Application {
                                                                     "PhysicAttributes::SetCurrentJumpShape (no actor "
                                                                     "jump controller)");
                                         },
-                                        hosts.frame,
                                         hosts.vehiclePart,
                                         hosts.script,
                                         hosts.combat,

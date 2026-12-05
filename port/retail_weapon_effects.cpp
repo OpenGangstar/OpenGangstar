@@ -57,14 +57,16 @@ void retailApplyExplosionDamage(RetailExplosionHost &host, RetailEffectObject so
             continue;
         if (!source)
             throw RetailWeaponEffectError("applyExplosionDamage without a source (original NULL dereference).");
-        const float factor = (radius - length3(sub(host.objectPosition(object), host.objectPosition(source)))) / radius;
+        // Original order: the victim's GetPosition (vt+0x30) before the source's.
+        const auto victimAt = host.objectPosition(object);
+        const float factor = (radius - length3(sub(victimAt, host.objectPosition(source)))) / radius;
         float clamped = factor < 0.0f ? 0.0f : factor;
         clamped = clamped < 1.0f ? clamped : 1.0f;
         const auto amount = static_cast<std::int32_t>(static_cast<float>(damage) * clamped);
         host.objectApplyDamage(object, amount, nullptr, true);
         if (host.objectCategory(object) == 5) {
             if ((host.objectFlags240(object) & 0x10000u) && host.objectHealth(object) <= 0) {
-                host.objectFlags4(object) &= ~2u;
+                host.storeObjectFlags4(object, host.objectFlags4(object) & ~2u); // 0x32f8fe ldr / bics / str +4
                 if (void *scene = host.objectSceneNode(object)) {
                     host.setNodeVisible(scene, false);
                     void *shadow = host.objectShadowNode(object);

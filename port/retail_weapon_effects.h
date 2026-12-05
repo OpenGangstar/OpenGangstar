@@ -48,7 +48,8 @@ class RetailExplosionHost {
     virtual std::int32_t objectCategory(RetailEffectObject) = 0;            // LevelObject::s_type[objectType]
     virtual std::uint32_t objectFlags240(RetailEffectObject) = 0;           // Character+236
     virtual std::int32_t objectHealth(RetailEffectObject) = 0;              // vt+0x50 getHealth
-    virtual std::uint32_t &objectFlags4(RetailEffectObject) = 0;            // LevelObject+4
+    virtual std::uint32_t objectFlags4(RetailEffectObject) = 0;             // LevelObject+4 (ldr)
+    virtual void storeObjectFlags4(RetailEffectObject, std::uint32_t) = 0;  // LevelObject+4 (str)
     virtual void *objectSceneNode(RetailEffectObject) = 0;                  // LevelObject+16
     virtual void *objectShadowNode(RetailEffectObject) = 0;                 // Character+176
     virtual bool objectIsPlayer(RetailEffectObject) = 0;                    // Character::isPlayer0x2f1999

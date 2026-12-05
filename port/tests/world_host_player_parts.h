@@ -1,44 +1,11 @@
 #pragma once
 // OG-190 test only: strict implementations of the K04 facade's other-cluster parts
-// (world_host_player.h). Every method records its reach (cluster and name) and throws
+// (world_host_player.h; the K05 part is the session's RetailWorldPlayerFrame, OG-203). Every method records its reach (cluster and name) and throws
 // RetailOtherClusterReached, as tests/world_session_strict_hosts.h does for the host interfaces.
 
 #include "world_host_player.h"
 #include "world_host_targets.h"
 #include "world_session_reach.h"
-
-struct StrictPlayerFramePart : RetailPlayerFramePart {
-    void processWantedLevel() override { retailWorldSessionReach("K05", "RetailPlayerFramePart::processWantedLevel"); }
-    void controlsUpdate() override { retailWorldSessionReach("K05", "RetailPlayerFramePart::controlsUpdate"); }
-    RetailActorHeadingPoint cameraPosition() override { retailWorldSessionReach("K05", "RetailPlayerFramePart::cameraPosition"); }
-    bool updateAnimation(float) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::updateAnimation"); }
-    RetailActorHeadingPoint rootBonePosition() override { retailWorldSessionReach("K05", "RetailPlayerFramePart::rootBonePosition"); }
-    void raiseNpcVehicleEvent(std::int32_t, const std::optional<std::string> &) override {
-        retailWorldSessionReach("K05", "RetailPlayerFramePart::raiseNpcVehicleEvent");
-    }
-    bool vehicleIsDead(const std::string &) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::vehicleIsDead"); }
-    bool moveTo(const std::string &) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::moveTo"); }
-    void onObjectKilled(RetailLevelObject *) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::onObjectKilled"); }
-    bool orientTowards(const RetailActorHeadingPoint &) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::orientTowards"); }
-    void vehicleStop(const std::string &) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::vehicleStop"); }
-    std::shared_ptr<RetailCharacterVehicle> vehicleObject(const std::string &) override {
-        retailWorldSessionReach("K05", "RetailPlayerFramePart::vehicleObject");
-    }
-    std::optional<std::string> vehicleName(const RetailCharacterVehicle *) override {
-        retailWorldSessionReach("K05", "RetailPlayerFramePart::vehicleName");
-    }
-    void ready(float) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::ready"); }
-    void exitSniping(bool) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::exitSniping"); }
-    void vehicleApplyDamage(const std::string &, std::int32_t, RetailLevelObject *, bool) override {
-        retailWorldSessionReach("K05", "RetailPlayerFramePart::vehicleApplyDamage");
-    }
-    void retypeUsedVehicle(const std::string &) override { retailWorldSessionReach("K05", "RetailPlayerFramePart::retypeUsedVehicle"); }
-    void releaseRentedVehicle(const std::string &) override {
-        retailWorldSessionReach("K05", "RetailPlayerFramePart::releaseRentedVehicle");
-    }
-    void sampleAndSave() override { retailWorldSessionReach("K05", "RetailPlayerFramePart::sampleAndSave"); }
-    bool switchCombatAnimation() override { retailWorldSessionReach("K05", "RetailPlayerFramePart::switchCombatAnimation"); }
-};
 
 struct StrictPlayerVehiclePart : RetailPlayerVehiclePart {
     void setDoorVehicle(const std::string &) override { retailWorldSessionReach("K06", "RetailPlayerVehiclePart::setDoorVehicle"); }

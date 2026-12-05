@@ -1,5 +1,6 @@
 #include "retail_actor_scene.h"
 #include "retail_actor_graph.h"
+#include "retail_actor_heading.h"
 #include "retail_actor_pose.h"
 #include "retail_actor_resource.h"
 #include "retail_morph.h"
@@ -184,6 +185,22 @@ void RetailActorSceneNode::setRotation(const RetailSceneQuaternion &value) {
 void RetailActorSceneNode::setScale(const std::array<float, 3> &value) {
   localScale = value;
   flags |= 0x08;
+}
+void RetailActorSceneNode::setRelativeTransformation(const RetailSceneMatrix &m) {
+  // 0x27419a: vt+0xb4 setPosition(m[12], m[13], m[14]).
+  setPosition({m[12], m[13], m[14]});
+  // 0x2741ac: vt+0xac setRotation(quaternion(m)) (quaternion::operator=(matrix4) 0x1c8db1).
+  setRotation(retailActorQuaternionFromMatrix(m));
+  // 0x2741c8: vt+0xa4 setScale(m.getScale()). CMatrix4::getScale 0x2583d5: per basis column the
+  // f32 sum (a*a + b*b) + c*c, widened to double for sqrt, narrowed back.
+  const auto column = [&m](std::size_t i) {
+    const float sum = (m[i] * m[i] + m[i + 1] * m[i + 1]) + m[i + 2] * m[i + 2];
+    return static_cast<float>(std::sqrt(static_cast<double>(sum)));
+  };
+  setScale({column(0), column(4), column(8)});
+  // 0x2741ec: memcpy(+0x68, m, 0x41), then +0x128 flags &= ~0x38 (no relative recomposition).
+  cachedRelative = m;
+  flags &= ~0x38u;
 }
 const RetailSceneMatrix &RetailActorSceneNode::relative() {
   if (flags & 0x3f) {

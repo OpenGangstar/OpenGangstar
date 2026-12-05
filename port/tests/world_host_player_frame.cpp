@@ -1,0 +1,768 @@
+// OG-203 (K05): RetailWorldPlayerFrame, the K05 part of the Player host facade
+// (world_host_player_frame.h). world_host_player_frame_original.inc is the original ARM code run under
+// unicorn (port/build/reviews/OG-203/og203_oracle.py): PlayerTest::orientTowards 0x302241,
+// PlayerTest::onObjectKilled 0x304c05, Vehicle::rent(false) 0x308129, PlayerTest::setLastUsedVehicle
+// 0x301ebd and PlayerTest::setVehicle 0x301f01. The test runs the production part over native owners
+// (the Player, the GameObjectManager lists and their named Vehicles, the EventManager, lrand48, the
+// CControlManager, the CameraManager, the WantedLevelManager word, SaveGame) against those rows, and
+// checks the explicit strict stops.
+#include "world_host_player_frame.h"
+
+#include "filesystem.h"
+#include "retail_actor_graph.h"
+#include "retail_actor_scene.h"
+#include "retail_ai.h"
+#include "retail_audio.h"
+#include "retail_camera.h"
+#include "retail_character.h"
+#include "retail_controls.h"
+#include "retail_events.h"
+#include "retail_height.h"
+#include "retail_npc.h"
+#include "retail_player_object.h"
+#include "retail_random48.h"
+#include "retail_save.h"
+#include "retail_vehicle.h"
+#include "retail_wanted.h"
+#include "retail_weapon_manager.h"
+#include "world_host_spawn.h"
+#include "world_host_targets.h"
+#include "world_session_strict_hosts.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <process.h>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+struct OracleLine {
+    const char *section, *line;
+};
+const OracleLine oracle[] = {
+#include "world_host_player_frame_original.inc"
+};
+
+std::size_t checks = 0;
+void require(bool value, const std::string &message) {
+    if (!value)
+        throw std::runtime_error(message);
+    ++checks;
+}
+template <class F> std::string rejection(F f) {
+    try {
+        f();
+    } catch (const std::exception &e) {
+        return e.what();
+    }
+    return {};
+}
+bool contains(const std::string &text, const char *part) { return text.find(part) != std::string::npos; }
+std::vector<std::string> section(const std::string &name) {
+    std::vector<std::string> out;
+    for (const auto &l : oracle)
+        if (name == l.section)
+            out.emplace_back(l.line);
+    return out;
+}
+std::vector<std::string> sectionsStarting(const char *prefix) {
+    std::vector<std::string> out;
+    for (const auto &l : oracle)
+        if (std::strncmp(l.section, prefix, std::strlen(prefix)) == 0 && (out.empty() || out.back() != l.section))
+            out.emplace_back(l.section);
+    return out;
+}
+std::string join(const std::vector<std::string> &lines) {
+    std::string out;
+    for (const auto &l : lines)
+        out += l + "\n";
+    return out;
+}
+std::uint32_t bits(float f) {
+    std::uint32_t b;
+    std::memcpy(&b, &f, 4);
+    return b;
+}
+float fromBits(std::uint32_t b) {
+    float f;
+    std::memcpy(&f, &b, 4);
+    return f;
+}
+std::string hx(std::uint32_t v) {
+    char buffer[16];
+    std::snprintf(buffer, sizeof buffer, "%08x", v);
+    return buffer;
+}
+template <std::size_t N> std::string hexes(const std::array<float, N> &v) {
+    std::string out;
+    for (std::size_t i = 0; i < N; ++i)
+        out += (i ? "," : "") + hx(bits(v[i]));
+    return out;
+}
+template <std::size_t N> std::array<float, N> parseFloats(const std::string &text) {
+    std::array<float, N> out{};
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < N; ++i) {
+        const auto next = text.find(',', at);
+        out[i] = fromBits(static_cast<std::uint32_t>(std::stoul(text.substr(at, next - at), nullptr, 16)));
+        at = next + 1;
+    }
+    return out;
+}
+// "key=value" of a section name.
+std::string field(const std::string &name, const std::string &key) {
+    const auto at = name.find(" " + key + "=");
+    if (at == std::string::npos)
+        throw std::runtime_error("oracle section without " + key + ": " + name);
+    const auto begin = at + key.size() + 2;
+    return name.substr(begin, name.find(' ', begin) - begin);
+}
+
+// ---- LevelObject world (genuine owners, test-owned lock/highlight), as tests/world_host_vehicle_world.cpp.
+struct NoLock final : RetailLevelObjectLock {
+    void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
+    bool targets(const RetailTargetEntity &) override { return false; }
+};
+struct Targets final : RetailLevelObjectTargetHost, RetailLevelObjectHighlightHost {
+    NoLock lockOwner;
+    RetailCharacterTarget &player() override { throw std::logic_error("No Player target in the K05 fixtures."); }
+    RetailLevelObjectLock &lock() override { return lockOwner; }
+    void removeChild(RetailActorScene &, RetailActorScene &) override {}
+};
+struct Lifetime final : RetailGameObjectLifetime {
+    void preflightDestroy(RetailGameObjectListEntity &) override {}
+    void destroy(RetailGameObjectListEntity &) noexcept override {}
+    RetailGameObjectListEntity *createFromMetatype(std::int32_t) override {
+        throw std::logic_error("no metatype factory in the K05 fixtures");
+    }
+};
+struct Timer final : RetailScenePoolTimer {
+    std::uint32_t getRealTime() override { return 0; }
+};
+struct CharacterHost final : StrictCharacterHost {
+    RetailCharacter *who = nullptr;
+    RetailCharacter *player() override { return who; }
+};
+struct TestPhysics final : RetailCharacterPhysics {
+    using RetailCharacterPhysics::RetailCharacterPhysics;
+    void resetPhysicInfo() override { throw std::logic_error("PhysicInfo::Reset is not part of the K05 fixtures"); }
+};
+struct NoWeapons final : RetailWeaponObjects {
+    RetailWeaponState *createWeapon(std::int32_t) override { throw std::logic_error("no weapons"); }
+    RetailLevelObject *createRocket() override { throw std::logic_error("no rockets"); }
+    void addGameObjectOfType(RetailLevelObject *) override { throw std::logic_error("no weapons"); }
+    void destroyWeapon(RetailWeaponState &) override { throw std::logic_error("no weapons"); }
+};
+// An s_type 5 object (NPC +428 is the only NPC word onObjectKilled reads).
+struct TestNpc final : RetailCharacter {
+    std::int32_t word428 = 0;
+    std::int32_t reads428 = 0;
+    using RetailCharacter::RetailCharacter;
+    void applyDamage(std::int32_t, RetailLevelObject *, bool) override { throw std::logic_error("not reached"); }
+    void walkToLocation(const RetailActorHeadingPoint &) override { throw std::logic_error("not reached"); }
+    void runToLocation(const RetailActorHeadingPoint &) override { throw std::logic_error("not reached"); }
+    RetailWeapon *getWeapon() override { throw std::logic_error("not reached"); }
+    std::int32_t npcCategory428() override { return ++reads428, word428; }
+    void setNpcHitByCar(bool) override { throw std::logic_error("not reached"); }
+    void setPlayerHitByCar() override { throw std::logic_error("not reached"); }
+};
+// The Player with fixed GetRight / GetFront answers (the oracle's vt+0x38 / vt+0x3c endpoints).
+class TestPlayer final : public RetailPlayerObject {
+  public:
+    using RetailPlayerObject::RetailPlayerObject;
+    std::optional<RetailActorHeadingPoint> right, front;
+    RetailActorHeadingPoint getRight() override { return right ? *right : RetailPlayerObject::getRight(); }
+    RetailActorHeadingPoint getFront() override { return front ? *front : RetailPlayerObject::getFront(); }
+};
+// A Character +188 seat whose Vehicle the K20 RetailSpawnSeatVehicles answers.
+struct Seat final : RetailCharacterVehicle {
+    void setDriver(RetailCharacter *) override { throw std::logic_error("not reached"); }
+    bool isLowVehicle() override { throw std::logic_error("not reached"); }
+    std::int32_t seatedAnimation() override { throw std::logic_error("not reached"); }
+    RetailActorHeadingPoint getPosition() override { throw std::logic_error("not reached"); }
+    RetailActorHeadingPoint getRight() override { throw std::logic_error("not reached"); }
+    RetailActorHeadingPoint getFront() override { throw std::logic_error("not reached"); }
+    RetailSceneMatrix absoluteTransformation() override { throw std::logic_error("not reached"); }
+    RetailActorHeadingPoint leftDoorAbsolutePosition() override { throw std::logic_error("not reached"); }
+};
+struct Seats final : RetailSpawnSeatVehicles {
+    RetailVehicle *answer = nullptr;
+    RetailVehicle &vehicle(RetailCharacterVehicle &) override {
+        if (!answer)
+            throw std::logic_error("no seat");
+        return *answer;
+    }
+};
+// K12: the RetailWorldSound playSound contract (SoundManager +140 = 1; playEx(id, NULL, loop, 1.0f, 0,
+// true, 1.0f, NULL); +140 = 0), recorded in the oracle's words.
+struct Sound final : RetailPlayerSoundPart {
+    std::vector<std::string> *log = nullptr;
+    void playSound(std::int32_t sound, bool loop) override {
+        log->push_back("playEx " + std::to_string(sound) + " pos=0 loop=" + std::to_string(loop ? 1 : 0) +
+                       " vol=3f800000 0 1 3f800000 cb=0 +140=1");
+    }
+    void stopSound(std::int32_t) override { throw std::logic_error("not a K05 callee"); }
+};
+struct Receiver final : RetailEventReceiver {
+    std::vector<std::string> *log = nullptr;
+    RetailLevelObject *vehicle = nullptr;
+    void onEvent(const RetailEvent &event, RetailEventManager &) override {
+        const auto *ai = dynamic_cast<const RetailAiEvent *>(&event);
+        require(ai != nullptr, "EvPlayer / EvNPCVehicle are AI events");
+        std::string line = "raise id=" + std::to_string(event.eventId()) + " +8=" + std::to_string(ai->value());
+        if (event.eventId() == 19)
+            line += std::string(" +12=") + (ai->subject() == nullptr ? "null" : ai->subject() == vehicle ? "vehicle" : "other");
+        log->push_back(line);
+    }
+};
+struct Combat final : RetailPlayerCombatSource {
+    std::vector<std::string> *log = nullptr;
+    RetailCharacterCombatContext playerCombat(RetailTargetEntity &player) override {
+        log->push_back(std::string("playerCombat ") + (dynamic_cast<RetailPlayerObject *>(&player) ? "player" : "other"));
+        throw std::logic_error("K05 combat view (recorded)");
+    }
+};
+// K41: SaveGame::SampleAndSave's first read; with no loaded game nothing else is read or written.
+struct SaveSource final : RetailSaveSource {
+    std::int32_t gameLoadedReads = 0;
+    [[noreturn]] static void unread(const char *what) {
+        throw std::logic_error(std::string("SaveGame::SampleAndSave read ") + what + " with no game loaded");
+    }
+    bool gameLoaded() override { return ++gameLoadedReads, false; }
+    std::int32_t scriptCount() override { unread("scriptCount"); }
+    std::optional<std::int32_t> savedScript(std::int32_t) override { unread("savedScript"); }
+    std::int32_t cash() override { unread("cash"); }
+    std::int32_t ammo(std::int32_t, std::int32_t) override { unread("ammo"); }
+    RetailSaveWeaponState weapon(std::int32_t, std::int32_t) override { unread("weapon"); }
+    std::int32_t contextArmor(std::int32_t) override { unread("contextArmor"); }
+    SavePosition position() override { unread("position"); }
+    bool flag(RetailSaveFlag) override { unread("flag"); }
+    std::int32_t statCount() override { unread("statCount"); }
+    std::int32_t stat(std::int32_t) override { unread("stat"); }
+    std::int32_t achievementCount() override { unread("achievementCount"); }
+    bool achievementCompleted(std::int32_t) override { unread("achievementCompleted"); }
+    std::int32_t context() override { unread("context"); }
+    std::int32_t weaponLimit() override { unread("weaponLimit"); }
+    std::uint8_t playerFlag383() override { unread("playerFlag383"); }
+};
+
+// The protected LevelObject stores (the loaders' writes), reached through a derived member pointer.
+struct Store final : RetailLevelObject {
+    static void flags(RetailLevelObject &o, std::uint32_t v) { (o.*(&Store::setFlags))(v); }
+    static void type(RetailLevelObject &o, std::uint8_t v) { (o.*(&Store::storeObjectType))(v); }
+    static void scene(RetailLevelObject &o, std::shared_ptr<RetailActorScene> v) {
+        (o.*(&Store::storeSceneNode))(std::move(v));
+    }
+};
+
+std::shared_ptr<const RetailActorSceneSource> sourceFixture() {
+    auto result = std::make_shared<RetailActorSceneSource>();
+    auto &m = result->model;
+    m.path = "char_pthug.bdae";
+    CityNode node{};
+    node.name = "body-node";
+    node.parent = -1;
+    node.rotation = {0, 0, 0, 1};
+    node.scale = {1, 1, 1};
+    m.nodes.push_back(node);
+    m.visualScenes.push_back({"visual", "visual", 0, 1});
+    return result;
+}
+
+b2AABB worldBounds() {
+    b2AABB value;
+    value.lowerBound.Set(-2000.0f, -2000.0f);
+    value.upperBound.Set(2000.0f, 2000.0f);
+    return value;
+}
+
+std::filesystem::path scratchDirectory() {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("og203_player_frame_" + std::to_string(_getpid()));
+    std::filesystem::remove_all(path);
+    std::filesystem::create_directories(path / "data");
+    std::filesystem::create_directories(path / "saves");
+    return path;
+}
+
+struct Rig;
+struct PlayerHost final : StrictPlayerObjectHost, RetailPlayerTargetHost, RetailPlayerTargetCamera, RetailPlayerTargetLock {
+    Rig *rig = nullptr;
+    std::int32_t realTime() override { return 0; }
+    bool isInCinematic() override { return false; }
+    std::unique_ptr<RetailCharacterPhysics> createPhysicAttributes(RetailPhysicsOwnerState &owner) override;
+    RetailPlayerTargetHost &targetWorld() override { return *this; }
+    void notifyNpcTargeted(RetailTargetEntity &, bool, RetailTargetEntity &) override {
+        throw std::logic_error("notifyNpcTargeted (not reached)");
+    }
+    RetailPlayerTargetCamera &camera() override { return *this; }
+    void combatIdle(RetailTargetEntity &) override { throw std::logic_error("combatIdle (not reached)"); }
+    RetailPlayerTargetLock &lock() override { return *this; }
+    std::int32_t mode() override { return 0; }
+    void enterMode(std::int32_t, RetailTargetEntity &, float, bool) override {}
+    void setTarget(const std::shared_ptr<RetailTargetEntity> &) override {}
+    // PlayerTest::setVehicle's bookkeeping: the K05 part, as RetailWorldPlayerHost forwards it.
+    void retypeUsedVehicle(const std::string &vehicle) override;
+    void releaseRentedVehicle(const std::string &previous) override;
+};
+
+struct Rig {
+    RetailActorGraph graph;
+    Timer timer;
+    RetailScenePoolManager pools{graph, timer};
+    RetailLevelObjectTables tables;
+    CityMetatypeCatalog metatypes;
+    Targets targets;
+    Lifetime lifetime;
+    RetailGameObjectManagerLists gom{lifetime};
+    RetailLevelObjectWorld level{tables, metatypes, gom, pools, graph, targets, targets};
+    PlayerHost playerHost;
+    TestPlayer *playerObject = nullptr;
+    RetailPlayerGlobals playerGlobals;
+    RetailFactions factions;
+    RetailPhysicsOwnerState playerOwner{8, 0, 0, 0};
+    NoWeapons weaponObjects;
+    StrictWeaponHost weaponHost;
+    StrictWeaponManagerHost weaponManagerHost;
+    RetailEventManager events;
+    RetailRandom48 random;
+    RetailWantedLevelManager wanted;
+    RetailCharacterGlobals characterGlobals;
+    CharacterHost characterHost;
+    std::int32_t playerContext = 0;
+    RetailWeaponAmmo ammo{playerContext};
+    StrictWeaponReloadSound reloadSound;
+    RetailCharacterWorld character{level, characterGlobals, characterHost, random, ammo, reloadSound};
+    CityMesh mesh;
+    CityNavigation navigation;
+    std::unique_ptr<RetailHeightTerrain> terrain;
+    b2World *world = new b2World(worldBounds(), b2Vec2(0.0f, 0.0f), true); // outlives the leaked objects
+    StrictVehicleHost vehicleHost;
+    StrictControlHost controlHost;
+    std::unique_ptr<RetailControlManager> controls;
+    RetailCameraManager camera;
+    std::vector<std::string> log;
+    Sound sound;
+    Combat combat;
+    Seats seats;
+    RetailVehicle *seatAsked = nullptr;
+    std::filesystem::path scratch = scratchDirectory();
+    ResourceFileSystem files{scratch / "data", scratch / "saves"};
+    SaveSource saveSource;
+    std::int32_t wantedLevelAtProcess = -1;
+    std::unique_ptr<RetailWorldPlayerFrame> part;
+
+    Rig() {
+        tables.setup();
+        mesh.positions = {{0, 0, 10}, {100, 0, 10}, {0, 100, 10}};
+        mesh.buffers.push_back({"", {0, 1, 2}});
+        navigation.buffers.resize(1);
+        for (std::size_t i = 0; i < 8; ++i)
+            navigation.buffers[0].neighbors[i] = {std::uint16_t(i < 6 ? UINT16_MAX : 0)};
+        navigation.buffers[0].roadFlags = {0};
+        navigation.buffers[0].overlaps.resize(1);
+        navigation.cliffVertexKeys.resize(6);
+        navigation.materialBuffers.fill(0);
+        terrain = std::make_unique<RetailHeightTerrain>(mesh, navigation);
+        controls = std::make_unique<RetailControlManager>(controlHost, events);
+        sound.log = &log;
+        combat.log = &log;
+        part = std::make_unique<RetailWorldPlayerFrame>(RetailWorldPlayerFrameOwners{
+            [this]() -> RetailPlayerObject * { return playerObject; },
+            [this]() { return &gom; },
+            [this]() -> RetailWantedLevelManager & { return wanted; },
+            [this]() { wantedLevelAtProcess = wanted.level; },
+            [this]() -> RetailControlManager & { return *controls; },
+            [this]() -> RetailEventManager & { return events; },
+            camera,
+            [](const RetailActorAnimationBinding &) { return std::shared_ptr<RetailActorPose>(); },
+            combat,
+            sound,
+            random,
+            []() -> RetailMiniMap * { return nullptr; },
+            [this](RetailVehicle &v) {
+                seatAsked = &v;
+                return std::shared_ptr<RetailNpcVehicle>();
+            },
+            seats,
+            files,
+            saveSource});
+    }
+    // GS3DStuff::load step 9's PlayerTest (never destroyed, as the objects below).
+    TestPlayer &player() {
+        if (!playerObject) {
+            playerHost.rig = this;
+            auto *weapons = new RetailWeaponManager(ammo, weaponObjects, weaponHost, weaponManagerHost);
+            auto *world9 = new RetailPlayerWorld{character, playerGlobals, playerHost, *weapons, playerContext,
+                                                 playerOwner, factions};
+            auto &owned = *new std::shared_ptr<TestPlayer>(std::make_shared<TestPlayer>(*world9, *world));
+            playerObject = owned.get();
+            characterHost.who = playerObject;
+        }
+        return *playerObject;
+    }
+    // A Vehicle that went through Vehicle::Load's Car record (+240 = record word 72), pooled so no scene is
+    // constructed; no explosion animator, no engine sound type.
+    struct NoScenes final : RetailLevelObjectFactory {
+        std::shared_ptr<RetailActorScene> constructScene(const std::string &) override {
+            throw std::logic_error("no scenes in the K05 fixtures");
+        }
+        std::shared_ptr<RetailActorScene> constructNode(const std::string &, const std::string &) override {
+            throw std::logic_error("no scenes in the K05 fixtures");
+        }
+    } noScenes;
+    struct NoCarSounds final : CarSoundCallbacks {
+        bool isSoundPlaying(int, int) override { throw std::logic_error("no CarSounds"); }
+        int play(int, bool, float, float) override { throw std::logic_error("no CarSounds"); }
+        void stop(int, int) override { throw std::logic_error("no CarSounds"); }
+        void setPitch(int, int, float) override { throw std::logic_error("no CarSounds"); }
+        void setVolume(int, int, float) override { throw std::logic_error("no CarSounds"); }
+    };
+    struct LoadHost final : StrictVehicleHost {
+        NoCarSounds callbacks;
+        std::shared_ptr<RetailActorSceneAnimator> constructAnimator(const std::string &) override { return nullptr; }
+        CarSoundCallbacks &carSoundCallbacks() override { return callbacks; }
+    } loadHost;
+    RetailVehicle &loadedVehicle(std::int32_t word72) {
+        auto &v = object(std::make_shared<RetailVehicle>(level, *world, loadHost));
+        CityVehicleDefinition d{};
+        d.model = "og203_car.bdae";
+        d.objectFields = {0x200, 0, 0, 0}; // flags4 0x200: the pooled scene path
+        d.scale = {1, 1, 1};
+        d.vehicleWords.fill(0);
+        d.vehicleWords[0] = word72;          // record +72: Vehicle +240
+        d.vehicleWords[(176 - 72) / 4] = 99; // record +176: no Init*Sounds
+        for (std::uint32_t offset : {84u, 108u, 116u, 132u, 172u})
+            d.textFields[offset] = "";
+        v.load(d, 3, noScenes);
+        return v;
+    }
+    template <class T> T &object(std::shared_ptr<T> value) { return **new std::shared_ptr<T>(std::move(value)); }
+    RetailLevelObject &plain() { return object(std::make_shared<RetailLevelObject>(level)); }
+    RetailVehicle &vehicle(const char *name = nullptr) {
+        auto &v = object(std::make_shared<RetailVehicle>(level, *world, vehicleHost));
+        if (name) {
+            v.setName(name);
+            gom.add(v, 0);
+        }
+        return v;
+    }
+    TestNpc &npc() { return object(std::make_shared<TestNpc>(character)); }
+};
+
+std::unique_ptr<RetailCharacterPhysics> PlayerHost::createPhysicAttributes(RetailPhysicsOwnerState &owner) {
+    return std::make_unique<TestPhysics>(*rig->terrain, *rig->world, owner);
+}
+void PlayerHost::retypeUsedVehicle(const std::string &vehicle) { rig->part->retypeUsedVehicle(vehicle); }
+void PlayerHost::releaseRentedVehicle(const std::string &previous) { rig->part->releaseRentedVehicle(previous); }
+
+// ------------------------------------------------------------------ PlayerTest::orientTowards 0x302241
+void orientTowards() {
+    std::size_t cases = 0;
+    for (const auto &name : sectionsStarting("orientTowards ")) {
+        const auto direction = parseFloats<3>(field(name, "d"));
+        const auto right = parseFloats<3>(field(name, "r"));
+        const auto front = parseFloats<3>(field(name, "f"));
+        const auto rotation = parseFloats<4>(field(name, "q"));
+        const auto dt = parseFloats<1>(field(name, "t"))[0];
+        Rig rig;
+        auto &player = rig.player();
+        Store::scene(player, std::make_shared<RetailActorScene>(sourceFixture()));
+        player.sceneNode()->root().setRotation(rotation);
+        player.right = right;
+        player.front = front;
+        player.unknown336 = dt;
+        player.facing = {9.f, 9.f, 9.f};
+        const bool result = rig.part->orientTowards(direction);
+        std::vector<std::string> got{"getRotation", "setRotation " + hexes(player.sceneNode()->root().rotation()),
+                                     "= " + std::to_string(result ? 1 : 0) + " facing " + hexes(player.facing)};
+        const auto want = section(name);
+        require(got == want, name + ": native\n" + join(got) + "original\n" + join(want));
+        ++cases;
+    }
+    require(cases == 9, "orientTowards oracle cases");
+    // NULL scene node (+16): the original dereferences it.
+    Rig rig;
+    auto &player = rig.player();
+    player.right = RetailActorHeadingPoint{1.f, 0.f, 0.f};
+    player.front = RetailActorHeadingPoint{0.f, 1.f, 0.f};
+    require(contains(rejection([&] { rig.part->orientTowards({1.f, 0.f, 0.f}); }), "sceneNode (+16)"),
+            "orientTowards without a scene node is the original NULL dereference");
+    std::cout << "orientTowards: " << cases << " original cases\n";
+}
+
+// ------------------------------------------------------------------ PlayerTest::onObjectKilled 0x304c05
+// A seed whose first lrand48 has the remainder class (mod 6) of the oracle draw.
+std::uint32_t seedFor(std::int64_t draw) {
+    for (std::uint32_t seed = 1;; ++seed) {
+        RetailRandom48 r;
+        r.srand48(seed);
+        if (r.lrand48() % 6 == draw % 6)
+            return seed;
+    }
+}
+void onObjectKilled() {
+    std::size_t cases = 0;
+    for (const auto &name : sectionsStarting("onObjectKilled ")) {
+        const int category = std::stoi(field(name, "category"));
+        const int kind = std::stoi(field(name, "npc428"));
+        const int v240 = std::stoi(field(name, "v240"));
+        const auto flags = static_cast<std::uint32_t>(std::stoul(field(name, "flags"), nullptr, 16));
+        const auto drawText = field(name, "draws");
+        std::vector<std::int64_t> draws;
+        if (drawText != "-")
+            draws.push_back(std::stoll(drawText));
+        // Vehicle +240 is Vehicle::Load's Car record word 72: the Vehicle rows run on a loaded Vehicle.
+        Rig rig;
+        std::vector<std::string> got;
+        rig.log.clear();
+        rig.sound.log = &got;
+        Receiver receiver;
+        receiver.log = &got;
+        rig.events.attach(22, &receiver);
+        RetailLevelObject *target = nullptr;
+        TestNpc *npc = nullptr;
+        if (category == 5) {
+            npc = &rig.npc();
+            npc->word428 = kind;
+            target = npc;
+        } else if (category == 3) {
+            auto &loaded = rig.loadedVehicle(v240);
+            require(loaded.kind240() == v240, name + ": Vehicle::Load +240");
+            target = &loaded;
+        } else {
+            target = &rig.plain();
+        }
+        rig.tables.category[77] = category;
+        Store::type(*target, 77);
+        Store::flags(*target, flags);
+        const std::uint32_t seed = draws.empty() ? 1u : seedFor(draws[0]);
+        rig.random.srand48(seed);
+        RetailRandom48 reference;
+        reference.srand48(seed);
+        const auto before = reference.state();
+        rig.part->onObjectKilled(target);
+        auto want = section(name);
+        std::size_t drawn = 0;
+        std::vector<std::string> expected;
+        for (const auto &line : want) {
+            if (line.rfind("lrand48 ", 0) == 0)
+                ++drawn;
+            else if (line.rfind("= ", 0) != 0)
+                expected.push_back(line);
+        }
+        require(want.back() == "= +140 0 unused draws " + std::to_string(draws.size() - drawn), name + ": oracle tail");
+        for (std::size_t i = 0; i < drawn; ++i)
+            (void)reference.lrand48();
+        require(rig.random.state() == (drawn ? reference.state() : before), name + ": lrand48 draws");
+        require(got == expected, name + ": native\n" + join(got) + "original\n" + join(expected));
+        ++cases;
+    }
+    require(cases == 172, "onObjectKilled oracle cases");
+    // A NULL killed object (Update passes the locked target, never NULL).
+    Rig rig;
+    require(contains(rejection([&] { rig.part->onObjectKilled(nullptr); }), "byte +36"),
+            "onObjectKilled(NULL) is the original NULL dereference");
+    std::cout << "onObjectKilled: " << cases << " original cases\n";
+}
+
+// ------------------------------------------------------------------ setVehicle / setLastUsedVehicle / rent
+void vehicleBookkeeping() {
+    std::size_t cases = 0;
+    // PlayerTest::setVehicle 0x301f01 through RetailPlayerObject::setVehicleName and this part.
+    for (const auto &name : sectionsStarting("setVehicle ")) {
+        const bool same = field(name, "same") == "1";
+        const int spawnType = std::stoi(field(name, "spawnType"));
+        if (spawnType < 0)
+            continue; // GameObjectManager counts[-1]: the native lists reject a negative category
+        Rig rig;
+        auto &player = rig.player();
+        auto &car = rig.vehicle("car");
+        car.setSpawnType(spawnType);
+        rig.gom.addGameObjectOfType(spawnType);
+        if (same)
+            player.lastUsedVehicle = "car";
+        const auto typeBefore = rig.gom.typeCount(spawnType), elevenBefore = rig.gom.typeCount(11);
+        player.setVehicleName(std::string("car"));
+        const auto want = section(name);
+        const bool retyped = std::find(want.begin(), want.end(), "setSpawnType 11") != want.end();
+        if (retyped) {
+            const auto remove = "RemoveGameObjectOfType " + std::to_string(spawnType);
+            require(std::find(want.begin(), want.end(), remove) != want.end(), name + ": oracle remove");
+            require(car.getSpawnType() == 11 && rig.gom.typeCount(11) == elevenBefore + (spawnType == 11 ? 0 : 1) &&
+                        (spawnType == 11 || rig.gom.typeCount(spawnType) == typeBefore - 1),
+                    name + ": the GameObjectManager type bookkeeping");
+        } else {
+            require(car.getSpawnType() == spawnType && rig.gom.typeCount(spawnType) == typeBefore &&
+                        rig.gom.typeCount(11) == elevenBefore,
+                    name + ": no retype of the last used Vehicle");
+        }
+        require(want.back() == "= +316 vehicle=1" && player.lastUsedVehicle == std::optional<std::string>("car") &&
+                    player.hasVehicleName(),
+                name + ": +316 / +188");
+        ++cases;
+    }
+    // PlayerTest::setLastUsedVehicle 0x301ebd (the previous Vehicle's rent bit).
+    for (const auto &name : sectionsStarting("setLastUsedVehicle ")) {
+        const bool previous = field(name, "previous") == "1";
+        const auto flags = static_cast<std::uint32_t>(std::stoul(field(name, "flags"), nullptr, 16));
+        Rig rig;
+        auto &player = rig.player();
+        auto &old = rig.vehicle("old");
+        rig.vehicle("new").setSpawnType(5); // a placed Vehicle (s_type 5 -> the used-vehicle retype)
+        rig.gom.addGameObjectOfType(5);
+        old.aiFlags() = flags;
+        Store::flags(old, 0x20); // shown on the minimap
+        if (previous)
+            player.lastUsedVehicle = "old";
+        player.setVehicleName(std::string("new"));
+        const auto want = section(name);
+        const bool rented = want.size() == 2 && want[0] == "rent 0 self=1";
+        if (rented)
+            require(old.aiFlags() == (flags & ~0x10000u) && (old.flags() & 0x20u) == 0,
+                    name + ": Vehicle::rent(false) on the previous Vehicle");
+        else
+            require(old.aiFlags() == flags && (old.flags() & 0x20u) != 0, name + ": no rent(false)");
+        require(want.back() == "= +316 new=1" && player.lastUsedVehicle == std::optional<std::string>("new"),
+                name + ": +316");
+        ++cases;
+    }
+    // Vehicle::rent(false) 0x308129 (the flags344 store; showHighlight(-1) with no highlight returns;
+    // displayOnMinimap(false) clears flags4 0x20 with no MiniMap).
+    for (const auto &name : sectionsStarting("rent false ")) {
+        const auto flags = static_cast<std::uint32_t>(std::stoul(field(name, "flags"), nullptr, 16));
+        if (!(flags & 0x10000u))
+            continue; // setLastUsedVehicle calls rent(false) only with the bit set
+        Rig rig;
+        auto &v = rig.vehicle("old");
+        v.aiFlags() = flags;
+        Store::flags(v, 0x21);
+        rig.part->releaseRentedVehicle("old");
+        const auto want = section(name);
+        require(want.size() == 3 && want[0] == "showHighlight -1 self=1" &&
+                    want[1] == "displayOnMinimap self=1 visible=0 animate=1",
+                name + ": oracle callees");
+        char expected[64];
+        std::snprintf(expected, sizeof expected, "= flags 0x%x", v.aiFlags());
+        require(want[2] == expected && (v.flags() & 0x20u) == 0 && (v.flags() & 1u) != 0,
+                name + ": native " + expected + ", original " + want[2]);
+        ++cases;
+    }
+    require(cases == 3 + 5 + 3, "vehicle bookkeeping oracle cases");
+    std::cout << "setVehicle / setLastUsedVehicle / rent(false): " << cases << " original cases\n";
+}
+
+// ------------------------------------------------------------------ the other rows over their owners
+void owners() {
+    Rig rig;
+    auto &player = rig.player();
+    // processWantedLevel: WantedLevelManager +8 = 0 before _processWantedLevel.
+    rig.wanted.level = 4;
+    rig.part->processWantedLevel();
+    require(rig.wanted.level == 0 && rig.wantedLevelAtProcess == 0, "WantedLevelManager +8 = 0; _processWantedLevel");
+    // cameraPosition: CameraManager::getPosition of the current camera.
+    const auto at = rig.camera.position();
+    require(rig.part->cameraPosition() == RetailActorHeadingPoint{at[0], at[1], at[2]}, "CameraManager::getPosition");
+    // exitSniping on an on-foot CControlManager: its handler test fails, nothing changes.
+    rig.controls->locked = true;
+    rig.part->exitSniping(false);
+    require(rig.controls->isLocked() && rig.controls->active() == RetailControlHandlerKind::onFoot,
+            "CControlManager::exitSniping(false) on foot");
+    // controlsUpdate reaches CControlManager::update (its first read is the strict control host).
+    const auto update = rejection([&] { rig.part->controlsUpdate(); });
+    require(contains(update, "RetailControlHost::"), "CControlManager::update reaches its control host: " + update);
+    // ready / switchCombatAnimation: the Player's combat view.
+    rig.log.clear();
+    require(contains(rejection([&] { rig.part->ready(1.f); }), "K05 combat view") &&
+                contains(rejection([&] { rig.part->switchCombatAnimation(); }), "K05 combat view") &&
+                rig.log == std::vector<std::string>{"playerCombat player", "playerCombat player"},
+            "Character::ready / switchCombatAnimation run over the Player's combat view");
+    // sampleAndSave: SaveGame::SampleAndSave reads gameLoaded and writes nothing with no game.
+    rig.part->sampleAndSave();
+    require(rig.saveSource.gameLoadedReads == 1 && !std::filesystem::exists(rig.scratch / "saves" / "Gangstar2.sav"),
+            "SaveGame::SampleAndSave(GetDefaultFilename())");
+    // updateAnimation / rootBonePosition without an AnimationInfo.
+    require(rig.part->updateAnimation(16.f), "Character::updateAnimation with a NULL AnimationInfo root returns true");
+    require(contains(rejection([&] { rig.part->rootBonePosition(); }), "AnimationInfo root (+168)"),
+            "setAnim's root getPosition with no AnimationInfo is the original NULL dereference");
+
+    // ---- the named Vehicles
+    auto &car = rig.vehicle("car");
+    Store::flags(car, 4);
+    require(!rig.part->vehicleIsDead("car"), "Vehicle::isDead (health 100)");
+    rig.part->vehicleApplyDamage("car", 150, &player, true);
+    require(rig.part->vehicleIsDead("car"), "Vehicle::applyDamage(amount) then isDead");
+    // Vehicle::Stop on a disabled Vehicle returns at its enabled test (flags4 bit 0 clear).
+    car.aiFlags() = 7;
+    rig.part->vehicleStop("car");
+    require(car.aiFlags() == 7, "Vehicle::Stop on a disabled Vehicle");
+    // EvNPCVehicle(19) {+8 type, +12 the near Vehicle}.
+    std::vector<std::string> events;
+    Receiver receiver;
+    receiver.log = &events;
+    receiver.vehicle = &car;
+    rig.events.attach(19, &receiver);
+    rig.part->raiseNpcVehicleEvent(10, std::string("car"));
+    rig.part->raiseNpcVehicleEvent(10, std::nullopt);
+    require(events == std::vector<std::string>{"raise id=19 +8=10 +12=vehicle", "raise id=19 +8=10 +12=null"},
+            "EventManager::raise(EvNPCVehicle): " + join(events));
+    // vehicleObject: the K20 seat view of the named Vehicle.
+    require(contains(rejection([&] { rig.part->vehicleObject("car"); }), "gave no seat") && rig.seatAsked == &car,
+            "PlayerTest::getVehicle resolves the K20 seat of the named Vehicle");
+    // vehicleName: the K20 Vehicle behind a seat, by its LevelObject name.
+    Seat seat;
+    rig.seats.answer = &car;
+    require(rig.part->vehicleName(&seat) == std::optional<std::string>("car") && !rig.part->vehicleName(nullptr),
+            "Character::setVehicle by identity: the seat's Vehicle name");
+    auto &unnamed = rig.vehicle();
+    rig.seats.answer = &unnamed;
+    require(contains(rejection([&] { rig.part->vehicleName(&seat); }), "without a LevelObject name"),
+            "an unnamed Vehicle cannot enter the name store");
+    // A name with no RetailVehicle behind it, and a non-Vehicle of that name.
+    require(contains(rejection([&] { rig.part->vehicleIsDead("nobody"); }), "names no RetailVehicle"),
+            "an unknown Vehicle name");
+    auto &marker = rig.plain();
+    marker.setName("marker");
+    rig.gom.add(marker, 0);
+    require(contains(rejection([&] { rig.part->vehicleStop("marker"); }), "names no RetailVehicle"),
+            "a name of a LevelObject that is not a Vehicle");
+    // moveTo: the strict stop at Vehicle::isDoorClear.
+    require(contains(rejection([&] { rig.part->moveTo("car"); }), "Vehicle::isDoorClear(bool, b2Body*) 0x30a731"),
+            "PlayerTest::moveTo stops at Vehicle::isDoorClear");
+
+    // ---- before step 9 / step 2
+    Rig early;
+    require(contains(rejection([&] { early.part->orientTowards({1.f, 0.f, 0.f}); }), "step 9"),
+            "no Player before step 9");
+    auto *none = new RetailWorldPlayerFrame(RetailWorldPlayerFrameOwners{
+        []() -> RetailPlayerObject * { return nullptr; }, []() -> RetailGameObjectManagerLists * { return nullptr; },
+        [&]() -> RetailWantedLevelManager & { return early.wanted; }, []() {},
+        [&]() -> RetailControlManager & { return *early.controls; }, [&]() -> RetailEventManager & { return early.events; },
+        early.camera, {}, early.combat, early.sound, early.random, {}, {}, early.seats, early.files, early.saveSource});
+    require(contains(rejection([&] { none->vehicleIsDead("car"); }), "before GameObjectManager::Setup"),
+            "no s_gom before step 2");
+    delete none;
+    std::cout << "owners: wanted, controls, camera, combat, SaveGame, Vehicle rows, strict stops\n";
+}
+} // namespace
+
+int main() {
+    try {
+        orientTowards();
+        onObjectKilled();
+        vehicleBookkeeping();
+        owners();
+    } catch (const std::exception &e) {
+        std::cerr << "FAIL: " << e.what() << '\n';
+        return 1;
+    }
+    std::cout << "world_host_player_frame: " << checks << " checks passed\n";
+    return 0;
+}

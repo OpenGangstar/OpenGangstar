@@ -160,6 +160,10 @@ class RetailLevelObject : public RetailTargetEntity,
     void preflightDestroy() const;
 
     std::uint32_t flags() const { return flags4; }
+    // The faithful LevelObject +4 store (`str rX, [obj, #4]`) of a caller that computed the word itself:
+    // OG-211 Explosion::applyExplosionDamage 0x32f769's `flags4 &= ~2` on a dead victim; OG-220
+    // Script::executeCommand's +4 = +4 | 0x400, Item::place 0x2fc61e and Shop::unlock 0x306166 `ldr; orrs #1; str`.
+    void storeFlags4(std::uint32_t value) { flags4 = value; }
     bool enabled() const { return flags4 & 1; }
     RetailActorScene *sceneNode() const { return scene; }
     RetailActorScene *highlightNode() const { return highlight; }

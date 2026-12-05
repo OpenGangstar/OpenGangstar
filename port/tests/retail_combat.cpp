@@ -549,7 +549,8 @@ struct EffectsFake final : RetailExplosionHost, RetailRocketHost, RetailBulletTr
     std::int32_t objectCategory(RetailEffectObject o) override { return obj(o).category; }
     std::uint32_t objectFlags240(RetailEffectObject o) override { return obj(o).flags240; }
     std::int32_t objectHealth(RetailEffectObject o) override { return obj(o).health; }
-    std::uint32_t &objectFlags4(RetailEffectObject o) override { return obj(o).flags4; }
+    std::uint32_t objectFlags4(RetailEffectObject o) override { return obj(o).flags4; }
+    void storeObjectFlags4(RetailEffectObject o, std::uint32_t value) override { obj(o).flags4 = value; }
     void *objectSceneNode(RetailEffectObject o) override { return nodeId(obj(o).scene); }
     void *objectShadowNode(RetailEffectObject o) override { return nodeId(obj(o).shadow); }
     bool objectIsPlayer(RetailEffectObject o) override { return obj(o).player; }

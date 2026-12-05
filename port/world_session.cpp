@@ -319,10 +319,33 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         s.playerContextPart = std::make_unique<RetailWorldPlayerContext>(RetailWorldPlayerContextOwners{
             s.o.files, s.o.driver.textures, s.deviceTimer, *s.heightTerrain, s.physicsWorld.world(), s.actorGraph, *s.animationGlobals,
             *s.sessionHost, *s.weapons, s.o.hud.map(), s.playerTest, s.contextWord, *s.playerHudPart});
+        // OG-203 (K05): the PlayerTest update callees over the session's owners (the GameObjectManager
+        // lists of step 2, the session host's WantedLevelManager / CControlManager / EventManager, the
+        // K04 animators, the K20 seats, SaveGame's K41 source).
+        s.playerFramePart = std::make_unique<RetailWorldPlayerFrame>(RetailWorldPlayerFrameOwners{
+            [&s = s]() { return s.playerTest.get(); },
+            [&s = s]() -> RetailGameObjectManagerLists * {
+                auto *manager = s.worldLoader->manager();
+                return manager ? &manager->lists() : nullptr;
+            },
+            [&s = s]() -> RetailWantedLevelManager & { return s.sessionHost->wantedInstance(); },
+            [&s = s]() { s.sessionHost->processWantedLevel(); },
+            [&s = s]() -> RetailControlManager & { return s.sessionHost->controlManager(); },
+            [&s = s]() -> RetailEventManager & { return s.sessionHost->events(); },
+            s.o.camera,
+            [&s = s](const RetailActorAnimationBinding &binding) { return s.playerContextPart->pose(binding); },
+            s.o.playerCombat,
+            *s.soundPart,
+            s.o.random,
+            [&s = s]() -> RetailMiniMap * { return &s.o.hud.minimap(); },
+            [&s = s](RetailVehicle &vehicle) { return s.o.ai.owners().dependencies.npcVehicles.npcVehicle(vehicle); },
+            s.o.spawnSeats,
+            s.o.files,
+            s.o.mission.saveSource});
         // OG-239: the K11 / K13 parts are the session's (hud(), achievements()).
         s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(
             *s.playerContextPart, *s.playerTargetHost, *s.worldAchievements,
-            RetailWorldPlayerParts{s.o.playerFrame, *s.doorVehiclePart, s.o.playerScript, *s.playerHudPart, *s.soundPart});
+            RetailWorldPlayerParts{*s.playerFramePart, *s.doorVehiclePart, s.o.playerScript, *s.playerHudPart, *s.soundPart});
         s.playerWorld.reset(new RetailPlayerWorld{*s.playerCharacterWorld, s.playerStatics, *s.playerHostFacade, *s.weapons,
                                                   s.contextWord, s.playerPhysicsOwner, s.factionTable});
         const auto type = retailWorldLoadCreatePlayer(s.playerTest, *s.playerWorld, world);
@@ -696,6 +719,11 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     weaponHostPart = std::make_unique<RetailWorldWeaponHost>(weaponOwners);
     weaponManagerHostPart = std::make_unique<RetailWorldWeaponManagerHost>(weaponOwners);
     playerWeaponHostPart = std::make_unique<RetailWorldPlayerWeaponHost>(weaponOwners);
+    // OG-212 (K16): Rocket.cpp's callees over the K14 weapon host, the physics world, the height terrain
+    // (LoadArrays, step 6) and the Player (step 9), both resolved per call, and the K12 sound.
+    rocketHostPart = std::make_unique<RetailWorldRocketHost>(RetailWorldRocketOwners{
+        *weaponHostPart, physicsWorld.world(), levelTables, *soundPart, [this] { return heightTerrain.get(); },
+        [this] { return playerTest.get(); }});
     // OG-195 (K27): the kind objects' callees over the application's CameraManager, CHudManager MiniMap,
     // MenuManager and tutorial owner, and (per call) the session's ScriptManager / Mission / WantedLevelManager /
     // Player / K13 part; Item::s_billboardFactory over the DefaultFactory animator database.
@@ -708,7 +736,7 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     canonicalCreators = std::make_unique<RetailCanonicalGameObjectFactory>(RetailCanonicalCreatorOwners{
         physicsWorld.world(), o.vehicleHost, *cCarFactory, *cGameFactory,
         RetailNpcCreatorOwners{character, o.characterHost, o.random, weaponAmmo, o.reloadSound, npc, o.npcHost}, kinds,
-        *kindsHostPart, *weaponHostPart, explosion, o.explosionHost, o.rocketHost, &materialTypeTable});
+        *kindsHostPart, *weaponHostPart, explosion, o.explosionHost, *rocketHostPart, &materialTypeTable});
     // Lock::s_lock: the one RetailLockInstance of this world (its Lock is NULL until the first
     // getInstance 0x2fd1cd), shared by every Lock consumer (lock()).
     lockInstance = std::make_unique<RetailLockInstance>(RetailLockWorld{o.files, *animators, actorGraph, deviceTimer, levelTables});
@@ -716,6 +744,18 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     // level objects; the Explosion Lock rows.
     levelTargetHost = std::make_unique<RetailWorldLevelObjectTargets>(o.characterHost, *lockInstance);
     lockExplosionHost = std::make_unique<RetailLockExplosionTargets>(*lockInstance);
+    // OG-211 (K15): the Explosion callees over s_world, s_type, the root, the DefaultFactory animator database,
+    // the K03 Lock rows and (per call) the GameObjectManager lists (after step 2), GetPlayer (after step 9) and
+    // the SpawnPoint pool (after step 2).
+    explosionHostPart = std::make_unique<RetailWorldExplosion>(RetailWorldExplosionOwners{
+        o.files, *animators, actorGraph, physicsWorld, levelTables, *lockExplosionHost,
+        [this]() -> RetailGameObjectManagerLists * {
+            auto *manager = worldLoader ? worldLoader->manager() : nullptr;
+            return manager ? &manager->lists() : nullptr;
+        },
+        [this]() { return playerTest.get(); },
+        // OG-211 review: SpawnPoint::s_spawnPool (bound after step 2).
+        [this]() { return spawnSystem ? &spawnSystem->spawnPool() : nullptr; }});
     // OG-239 (K11): CHudManager. CDrivingHud::show's Player read is GS3DStuff::playerTest and, for its
     // vehicle metatype, the step-9 Player host (built after this HUD, read only with a Player).
     hudPlayer = std::make_unique<RetailWorldHudSessionPlayer>(playerTest, [this]() -> RetailPlayerHost & {

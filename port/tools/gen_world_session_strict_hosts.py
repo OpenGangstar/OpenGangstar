@@ -9,7 +9,8 @@ port = sys.argv[1]
 d = json.load(open(port + '/host_inventory.json'))
 ifs = ['RetailLevelObjectTargetHost', 'RetailLevelObjectHighlightHost', 'RetailVehicleHost', 'RetailCharacterHost',
        'RetailNpcHost', 'RetailWeaponReloadSound', 'RetailLevelObjectKindsHost', 'RetailWeaponHost',
-       'RetailWeaponManagerHost', 'RetailExplosionHost', 'RetailRocketObjectHost', 'RetailSpawnPointHost',
+       # OG-212: RetailRocketObjectHost is composed by the session (rocketHostPart), not borrowed.
+       'RetailWeaponManagerHost', 'RetailExplosionHost', 'RetailSpawnPointHost',
        'RetailPlayerObjectHost', 'RetailControlHost', 'RetailMenuHost', 'RetailMediaBackend',
        # OG-191: the session builds the K02 boundary; its other-cluster callees are borrowed.
        'RetailScriptGameWorld', 'RetailMissionHost', 'RetailWantedHost',

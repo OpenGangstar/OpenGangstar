@@ -270,6 +270,10 @@ class RetailWorldPlayerContext {
     // ---- state views (the renderer-side state this part owns)
     // The scenes this part constructed (CColladaDatabase::constructScene results), in order.
     std::vector<std::shared_ptr<RetailActorScene>> scenes() const;
+    // OG-203 (K05): the animator of the context scene `binding` was bound over (its
+    // RetailActorAnimationHost::pose, the pose evaluator of Character::updateAnimation 0x2f3489);
+    // NULL when no bindContextAnimation of this part produced `binding`.
+    std::shared_ptr<RetailActorPose> pose(const RetailActorAnimationBinding &binding) const;
     // The filtering fields of a texture (by name); the ctor values when SetMaterialFiltering
     // never reached it.
     RetailTextureFilterState textureFilter(const std::string &texture) const;

@@ -1,4 +1,5 @@
 #include "retail_actor_scene.h"
+#include "retail_actor_heading.h"
 #include "filesystem.h"
 
 #include <cmath>
@@ -509,6 +510,38 @@ void matrixControls(bool dump) {
     }
   }
 }
+// ISceneNode::setRelativeTransformation 0x274185: setPosition(m translation), setRotation(quaternion(m)
+// 0x1c8db1), setScale(m.getScale() 0x2583d5), then the relative matrix is m itself (memcpy, not
+// recomposed from the TRS) and flags &= ~0x38; other flag bits are kept.
+void relativeTransformation() {
+  RetailActorScene scene(fixture());
+  auto &root = scene.root();
+  // Rotation of 90 degrees about Z, scale (2, 3, 4), translation (5, 6, 7) (Irrlicht M[16] layout).
+  const RetailSceneMatrix m{0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 4, 0, 5, 6, 7, 1};
+  root.setPosition({1, 1, 1}); // a pending 0x20
+  const auto before = root.transformFlags();
+  root.setRelativeTransformation(m);
+  require(root.position() == std::array<float, 3>{5, 6, 7}, "setRelativeTransformation position");
+  require(root.rotation() == retailActorQuaternionFromMatrix(m), "setRelativeTransformation quaternion(m)");
+  require(root.scale() == std::array<float, 3>{2, 3, 4}, "setRelativeTransformation m.getScale()");
+  require(root.transformFlags() == (before & ~0x38u), "setRelativeTransformation clears only 0x38");
+  require(root.relative() == m, "setRelativeTransformation keeps m as the relative matrix");
+  // The dirty bits are cleared: without another dirty bit (0xbf) or a dirty parent (0x40), the
+  // original updateAbsolutePosition 0x273141 does not recompute the absolute matrix.
+  const auto absolute = root.absolute();
+  root.updateAbsolutePosition(false);
+  if ((root.transformFlags() & 0xbf) == 0)
+    require(root.absolute() == absolute, "setRelativeTransformation leaves no absolute dirty bit");
+  root.setPosition(root.position()); // 0x20 dirty: the absolute is the relative m (no parent)
+  root.updateAbsolutePosition(false);
+  require(root.absolute() == m, "a parentless node's absolute matrix is its relative m");
+  // getScale's per-column f32 sum then double sqrt: a non-square column.
+  const RetailSceneMatrix n{1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  root.setRelativeTransformation(n);
+  require(root.scale()[0] == static_cast<float>(std::sqrt(3.0)) && root.scale()[1] == 1 && root.scale()[2] == 1 &&
+              root.relative() == n,
+          "setRelativeTransformation getScale of a sheared column");
+}
 void retail(const char *directory) {
   ResourceFileSystem assets{std::filesystem::path(directory)};
   for (const char *model : {"./char_pthug.bdae", "./char_pthug_jail.bdae"}) {
@@ -578,6 +611,7 @@ int main(int argc, char **argv) {
     synthetic(argc == 2 && std::string(argv[1]) == "--oracle");
     repeatedResources();
     matrixControls(argc == 2 && std::string(argv[1]) == "--oracle");
+    relativeTransformation();
     if (argc == 3 && std::string(argv[1]) == "--assets")
       retail(argv[2]);
     std::cout << "Owned actor scene tests passed\n";

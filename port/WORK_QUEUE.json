@@ -7096,8 +7096,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K05"
+      "status": "DONE",
+      "cluster": "K05",
+      "integration": "Integrated in BATCH2 on f506819: OG-204's duplicate retailVehicleNearestDoorIsLeft removed (OG-208's K20 definition shared); OG-220 setter unified as storeFlags4 (OG-211); OG-212 rocket test stub updated to OG-211's objectFlags4/storeObjectFlags4; OG-203 frame part + OG-250 door part both in RetailWorldPlayerParts; strict hosts header regenerated. Release+Debug 0 warnings, ctest 193/193 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-204",
@@ -7113,8 +7114,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K06"
+      "status": "DONE",
+      "cluster": "K06",
+      "integration": "Integrated in BATCH2 on f506819: OG-204's duplicate retailVehicleNearestDoorIsLeft removed (OG-208's K20 definition shared); OG-220 setter unified as storeFlags4 (OG-211); OG-212 rocket test stub updated to OG-211's objectFlags4/storeObjectFlags4; OG-203 frame part + OG-250 door part both in RetailWorldPlayerParts; strict hosts header regenerated. Release+Debug 0 warnings, ctest 193/193 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-205",
@@ -7161,8 +7163,8 @@
         "OG-206"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "f506819",
+      "status": "IN_PROGRESS",
       "cluster": "K19"
     },
     {
@@ -7235,8 +7237,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K15"
+      "status": "DONE",
+      "cluster": "K15",
+      "integration": "Integrated in BATCH2 on f506819: OG-204's duplicate retailVehicleNearestDoorIsLeft removed (OG-208's K20 definition shared); OG-220 setter unified as storeFlags4 (OG-211); OG-212 rocket test stub updated to OG-211's objectFlags4/storeObjectFlags4; OG-203 frame part + OG-250 door part both in RetailWorldPlayerParts; strict hosts header regenerated. Release+Debug 0 warnings, ctest 193/193 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-212",
@@ -7252,9 +7255,10 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "cluster": "K16",
-      "review": "Reviewer ACCEPT with edits: setRelativeTransformation 0x274185, real reparentToRootKeepingTransform, releaseConstructedScene uses graph.remove (same API as OG-251), generator drops StrictRocketObjectHost. 178/178 both configs on 935d4c6. Follow-ups: K16 HOST_INVENTORY rows, stale RetailLevelObjectHighlightHost comment."
+      "review": "Reviewer ACCEPT with edits: setRelativeTransformation 0x274185, real reparentToRootKeepingTransform, releaseConstructedScene uses graph.remove (same API as OG-251), generator drops StrictRocketObjectHost. 178/178 both configs on 935d4c6. Follow-ups: K16 HOST_INVENTORY rows, stale RetailLevelObjectHighlightHost comment.",
+      "integration": "Integrated in BATCH2 on f506819: OG-204's duplicate retailVehicleNearestDoorIsLeft removed (OG-208's K20 definition shared); OG-220 setter unified as storeFlags4 (OG-211); OG-212 rocket test stub updated to OG-211's objectFlags4/storeObjectFlags4; OG-203 frame part + OG-250 door part both in RetailWorldPlayerParts; strict hosts header regenerated. Release+Debug 0 warnings, ctest 193/193 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-213",
@@ -7289,8 +7293,8 @@
         "OG-189"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE",
+      "baseline": "f506819",
+      "status": "IN_PROGRESS",
       "cluster": "K26"
     },
     {
@@ -7325,8 +7329,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
-      "cluster": "K29"
+      "status": "VERIFIED",
+      "cluster": "K29",
+      "review": "Reviewer ACCEPT (3 edits: setManagerState unchanged-state early return 0x33f204, enterFailure throw names setState 0x33f1ed + pushState<GSFailure> 0x33e775, setup comment order). 178/178 both configs on 4001fd3; oracle 673 rows byte-identical. Ownership: K29 owns setup objects (+0x1c..+0x38, +0x48) and +0x4e; K31 (OG-218) owns +0x40 Revive slot. Integrated together with OG-218 by OG-259."
     },
     {
       "id": "OG-217",
@@ -7360,7 +7365,8 @@
       "blockers": [],
       "baseline": "pending",
       "status": "VERIFIED",
-      "cluster": "K31"
+      "cluster": "K31",
+      "integration_note_pending": "Integrate via OG-259 reconciliation with OG-216."
     },
     {
       "id": "OG-219",
@@ -7394,9 +7400,10 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "cluster": "K33",
-      "integration_note_pending": "Reviewer added RetailLevelObject::storeFlags(uint32) while OG-211 added storeFlags4 (same semantics); at integration keep only storeFlags4 and rename OG-220 callers."
+      "review": "Reviewer ACCEPT; renamed setter to storeFlags4 (shared with OG-211). 178/178 Release; oracle 136 rows.",
+      "integration": "Integrated in BATCH2 on f506819: OG-204's duplicate retailVehicleNearestDoorIsLeft removed (OG-208's K20 definition shared); OG-220 setter unified as storeFlags4 (OG-211); OG-212 rocket test stub updated to OG-211's objectFlags4/storeObjectFlags4; OG-203 frame part + OG-250 door part both in RetailWorldPlayerParts; strict hosts header regenerated. Release+Debug 0 warnings, ctest 193/193 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-221",
@@ -7412,8 +7419,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
-      "cluster": "K34"
+      "status": "VERIFIED",
+      "cluster": "K34",
+      "review": "Reviewer ACCEPT, no edits; 184/184 both configs on f506819; oracle reproduced. Follow-up: RetailVehicle store const RetailPath* at +300 (removes vehiclePath GOM walk, per-frame in WaitPathEnded); HOST_INVENTORY K34 rows; K33 facade composition."
     },
     {
       "id": "OG-222",
@@ -7430,7 +7438,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "cluster": "K35"
     },
     {
@@ -7535,8 +7543,9 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "VERIFIED",
-      "cluster": "K41"
+      "status": "DONE",
+      "cluster": "K41",
+      "integration": "Integrated in BATCH2 on f506819: OG-204's duplicate retailVehicleNearestDoorIsLeft removed (OG-208's K20 definition shared); OG-220 setter unified as storeFlags4 (OG-211); OG-212 rocket test stub updated to OG-211's objectFlags4/storeObjectFlags4; OG-203 frame part + OG-250 door part both in RetailWorldPlayerParts; strict hosts header regenerated. Release+Debug 0 warnings, ctest 193/193 both configs, opening smoke exit 0, static digest 0x51cf5fe1673f877f."
     },
     {
       "id": "OG-229",
@@ -7759,8 +7768,8 @@
         "OG-219"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "f506819",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-242",
@@ -7939,7 +7948,8 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW"
+      "status": "VERIFIED",
+      "review": "Reviewer ACCEPT (MountRelease guard in test, SCENE_GRAPH/SCENE_POOL notes); 176/176 both configs on 935d4c6; digests unchanged."
     },
     {
       "id": "OG-252",
@@ -7974,8 +7984,8 @@
         "OG-213"
       ],
       "blockers": [],
-      "baseline": "pending",
-      "status": "AVAILABLE"
+      "baseline": "f506819",
+      "status": "IN_PROGRESS"
     },
     {
       "id": "OG-254",
@@ -8047,7 +8057,7 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "IN_REVIEW"
     },
     {
       "id": "OG-258",
@@ -8061,6 +8071,24 @@
       "complexity": "low",
       "dependencies": [
         "OG-220"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-259",
+      "description": "Reconcile and integrate OG-216 (K29 ScriptManager) + OG-218 (K31) on current main: K29 owns setup objects (+0x1c/+0x20/+0x24 sprites, +0x28..+0x38 AnimObjects, +0x48 skip button) — OG-218 replaces RetailWorldScriptManagerSetupUnported with an adapter over K29 (skipButton(), introAnimationObject(), &sprites().intro, characterAnimation()) and fixes its VirtualButton comment (frame 1, type 0x12). K31 owns +0x40 Revive slot (writer respawnFromBustedOrDie 0x33e7ed, deleteRevive frees AnimObjects/Cash) — K29 drops revive/setRevive/currentRevive, updateRevive forwards to K31, K29 Revive test moves to K31. Record RetailWorldMissionManagerHost / RetailMissionManager::update duplicate rows as consolidation target.",
+      "resources": [
+        "port/world_host_script_manager*",
+        "port/world_host_mission_manager*",
+        "port/world_host_revive*"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-216",
+        "OG-218"
       ],
       "blockers": [],
       "baseline": "pending",

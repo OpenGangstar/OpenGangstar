@@ -759,7 +759,8 @@ struct ExplosionHost final : RetailExplosionHost {
     std::int32_t objectCategory(RetailEffectObject) override { unreached("RetailExplosionHost::objectCategory"); }
     std::uint32_t objectFlags240(RetailEffectObject) override { unreached("RetailExplosionHost::objectFlags240"); }
     std::int32_t objectHealth(RetailEffectObject) override { unreached("RetailExplosionHost::objectHealth"); }
-    std::uint32_t &objectFlags4(RetailEffectObject) override { unreached("RetailExplosionHost::objectFlags4"); }
+    std::uint32_t objectFlags4(RetailEffectObject) override { unreached("RetailExplosionHost::objectFlags4"); }
+    void storeObjectFlags4(RetailEffectObject, std::uint32_t) override { unreached("RetailExplosionHost::storeObjectFlags4"); }
     void *objectSceneNode(RetailEffectObject) override { unreached("RetailExplosionHost::objectSceneNode"); }
     void *objectShadowNode(RetailEffectObject) override { unreached("RetailExplosionHost::objectShadowNode"); }
     bool objectIsPlayer(RetailEffectObject) override { unreached("RetailExplosionHost::objectIsPlayer"); }

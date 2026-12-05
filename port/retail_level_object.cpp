@@ -6,16 +6,6 @@
 
 #include <stdexcept>
 
-namespace {
-// Original Irrlicht ISceneNode::remove0x78: parent->removeChild(this). Every
-// native parent of a LevelObject scene root is the global graph root.
-void removeFromParent(RetailActorScene &scene) {
-    auto &root = scene.root();
-    if (auto *manager = root.sceneManager(); manager && root.parent() == &manager->root())
-        manager->removeChild(&root);
-}
-} // namespace
-
 RetailLevelObjectTables::RetailLevelObjectTables() {
     category[0] = -1; // Retail .data image: only entry 0 is initialized.
     poolId[0] = noPool;
@@ -53,8 +43,10 @@ void RetailLevelObject::releaseConstructedScene() noexcept {
     // Non-pooled D2 path. A pool-owned scene here means the type's pool was
     // reset after the grab (tables setup mid-level); its owner is the pool, so
     // only the original remove() is reproduced, never a drop of its reference.
+    // ISceneNode::remove 0x2728fd (vt+0x78): `if (Parent) Parent->removeChild(this)` from ANY parent: the
+    // global root, or a node of another scene (a Rocket under the RPG's rocket_dummy_gun-node, OG-212).
     if (scene)
-        removeFromParent(*scene);
+        owners.graph.remove(scene->root());
     constructed.reset();
 }
 

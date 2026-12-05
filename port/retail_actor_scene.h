@@ -253,6 +253,10 @@ public:
   void setPosition(const std::array<float, 3> &);
   void setRotation(const RetailSceneQuaternion &);
   void setScale(const std::array<float, 3> &);
+  // ISceneNode::setRelativeTransformation 0x274185 (vt+0x44): setPosition(m translation), setRotation(
+  // quaternion(m), 0x1c8db1), setScale(m.getScale(), 0x2583d5), then the +0x68 relative matrix = m
+  // (memcpy 0x41) and flags &= ~0x38: the cached relative is m itself, not recomposed from TRS.
+  void setRelativeTransformation(const RetailSceneMatrix &);
   void updateAbsolutePosition(bool recursive);
   void setOption(std::uint32_t mask, bool);
   bool option(std::uint32_t mask) const { return (options & mask) != 0; }

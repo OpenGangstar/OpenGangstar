@@ -1505,6 +1505,26 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# OG-212 (cluster K16, HOST_INVENTORY.md): the production RetailRocketObjectHost (world_host_rocket.h)
+# over the native PhysicAttributes(1, NULL), the K14 weapon scene host and the session's K12 sound.
+# world_host_rocket_test replays Character::onRocketLaunched 0x2f1d79 original executions
+# (tests/world_host_rocket_oracle.inc, port/build/reviews/OG-212/og212_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_rocket.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_rocket.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_rocket_test tests/world_host_rocket.cpp)
+    target_link_libraries(world_host_rocket_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_rocket_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_rocket COMMAND world_host_rocket_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_rocket_assets COMMAND world_host_rocket_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+
 # OG-217 (cluster K30, HOST_INVENTORY.md): the production RetailMissionHost (RetailWorldMissionHost, the
 # Mission.cpp callees over the application MenuManager / CameraManager / TouchScreen, the session's K11 HUD,
 # ScriptManager, WantedLevelManager, Player and K13 state, and the K12 / K31 / K33 / K41 dependencies;
@@ -1588,6 +1608,22 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_player_assets COMMAND world_host_player_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
+endif()
+# OG-203 (HOST_INVENTORY.md K05): RetailWorldPlayerFrame, the K05 part of the Player host facade
+# (world_host_player_frame.h): the PlayerTest frame / applyDamage / setVehicle / switchContext callees over
+# their native owners, PlayerTest::orientTowards 0x302241 and onObjectKilled 0x304c05, against original
+# execution (tests/world_host_player_frame_original.inc, port/build/reviews/OG-203/og203_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_player_frame.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_player_frame.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_player_frame_test tests/world_host_player_frame.cpp)
+    target_link_libraries(world_host_player_frame_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_player_frame_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_player_frame COMMAND world_host_player_frame_test)
 endif()
 # OG-197 (HOST_INVENTORY.md K09): RetailWorldVehiclePhysics, the K22 spawn callees (Vehicle::clean,
 # Vehicle::setSpeed, PhysicAttributes::Init / GetHeight) and the K09 RetailVehicleHost part
@@ -1692,6 +1728,40 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME world_host_contacts COMMAND world_host_contacts_test)
 endif()
+# OG-211 (HOST_INVENTORY.md K15): RetailWorldExplosion, the production RetailExplosionHost (world_host_explosion.h)
+# over the session's owners, against original execution (tests/world_host_explosion_original.inc,
+# port/build/reviews/OG-211/og211_oracle.py); world_host_explosion_assets constructs the retail
+# ./p_explosion_00.bdae scene through loadExplosion and drives drawExplosion over it.
+target_sources(opengangstar_session PRIVATE world_host_explosion.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_explosion.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_explosion_test tests/world_host_explosion.cpp)
+    target_link_libraries(world_host_explosion_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_explosion_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_explosion COMMAND world_host_explosion_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_explosion_assets COMMAND world_host_explosion_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+# OG-204 (HOST_INVENTORY.md K06): RetailWorldPlayerVehicle, the vehicle side of the Player host
+# (world_host_player_vehicle.h), against original execution (tests/world_host_player_vehicle_oracle.inc,
+# port/build/reviews/OG-204/og204_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_player_vehicle.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_player_vehicle.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_player_vehicle_test tests/world_host_player_vehicle.cpp)
+    target_link_libraries(world_host_player_vehicle_test PRIVATE opengangstar_session opengangstar_physics opengangstar_assets)
+    if(MSVC)
+        target_compile_options(world_host_player_vehicle_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_player_vehicle COMMAND world_host_player_vehicle_test)
+endif()
 # OG-192 (HOST_INVENTORY.md K28): the production RetailScriptGameWorld (world_host_script_game.h), the
 # ScriptManager::resetGame / loadGame callees over the native owners, replayed against the OG-171
 # original-execution digests (tests/retail_script_game_original.inc) through the production world.
@@ -1709,6 +1779,25 @@ if(BUILD_TESTING)
     if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
         add_test(NAME world_host_script_game_assets COMMAND world_host_script_game_test
                  --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
+endif()
+# OG-228 (HOST_INVENTORY.md K41): the production SaveGame source RetailWorldSave and the Preferences source /
+# target RetailWorldPreferences (world_host_save.h) over the native owners, against original execution
+# (tests/world_host_save_original.inc, port/build/reviews/OG-228/og228_oracle.py); world_host_save_assets also
+# replays the shipped Gangstar2.sav (read only) and the retail text packs. Temporary save directories only.
+target_sources(opengangstar_session PRIVATE world_host_save.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_save.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_save_test tests/world_host_save.cpp)
+    target_link_libraries(world_host_save_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_save_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_save COMMAND world_host_save_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_save_assets COMMAND world_host_save_test --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
     endif()
 endif()
 # OG-194 (HOST_INVENTORY.md K17): RetailWorldNpcHost, the production RetailNpcHost / RetailCharacterHost
@@ -1760,4 +1849,24 @@ if(BUILD_TESTING)
         target_compile_options(world_host_npc_combat_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
     endif()
     add_test(NAME world_host_npc_combat COMMAND world_host_npc_combat_test)
+endif()
+# OG-220 (HOST_INVENTORY.md K33): RetailWorldScriptObjects, the K33 part of the RetailScriptHost facade
+# (world_host_script_objects.h): the Script VM level-object / GameObjectManager / Item / Shop / Path / Lock
+# callees over the native owners, against original execution (tests/world_host_script_objects_original.inc,
+# port/build/reviews/OG-220/og220_oracle.py).
+target_sources(opengangstar_session PRIVATE world_host_script_objects.cpp)
+if(MSVC)
+    set_source_files_properties(world_host_script_objects.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict;/bigobj;/we4302;/we4311;/we4312")
+endif()
+if(BUILD_TESTING)
+    add_executable(world_host_script_objects_test tests/world_host_script_objects.cpp)
+    target_link_libraries(world_host_script_objects_test PRIVATE opengangstar_session)
+    if(MSVC)
+        target_compile_options(world_host_script_objects_test PRIVATE /fp:strict /bigobj /we4302 /we4311 /we4312)
+    endif()
+    add_test(NAME world_host_script_objects COMMAND world_host_script_objects_test)
+    if(DEFINED OPENGANGSTAR_RETAIL_ASSETS)
+        add_test(NAME world_host_script_objects_assets COMMAND world_host_script_objects_test
+                 --assets "${OPENGANGSTAR_RETAIL_ASSETS}")
+    endif()
 endif()

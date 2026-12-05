@@ -12,7 +12,6 @@
 #include "retail_npc.h"
 #include "retail_player.h"
 #include "retail_player_object.h"
-#include "retail_rocket_object.h"
 #include "retail_script_vm.h"
 #include "retail_spawn_point.h"
 #include "retail_vehicle.h"
@@ -252,7 +251,8 @@ struct StrictExplosionHost : RetailExplosionHost {
     std::int32_t objectCategory(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectCategory"); }
     std::uint32_t objectFlags240(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectFlags240"); }
     std::int32_t objectHealth(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectHealth"); }
-    std::uint32_t &objectFlags4(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectFlags4"); }
+    std::uint32_t objectFlags4(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectFlags4"); }
+    void storeObjectFlags4(RetailEffectObject, std::uint32_t) override { retailWorldSessionReach("unlisted", "RetailExplosionHost::storeObjectFlags4"); }
     void *objectSceneNode(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectSceneNode"); }
     void *objectShadowNode(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectShadowNode"); }
     bool objectIsPlayer(RetailEffectObject) override { retailWorldSessionReach("K15", "RetailExplosionHost::objectIsPlayer"); }
@@ -264,24 +264,6 @@ struct StrictExplosionHost : RetailExplosionHost {
     void updateNodeAbsolutePosition(void *node, bool) override { retailWorldSessionReach("K15", "RetailExplosionHost::updateNodeAbsolutePosition"); }
     void setMaterialFlag(void *node, std::uint32_t flag, bool value) override { retailWorldSessionReach("K15", "RetailExplosionHost::setMaterialFlag"); }
     bool restartExplosionTimeline(void *node) override { retailWorldSessionReach("K15", "RetailExplosionHost::restartExplosionTimeline"); }
-};
-
-struct StrictRocketObjectHost : RetailRocketObjectHost {
-    RetailCharacter *rocketOwner() override { retailWorldSessionReach("K16", "RetailRocketObjectHost::rocketOwner"); }
-    std::unique_ptr<RetailLevelObjectPhysics> createPhysicAttributes(RetailRocketObject &) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::createPhysicAttributes"); }
-    const void *weaponNodeFromUID(RetailWeapon &, const char *uid) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::weaponNodeFromUID"); }
-    void attachToWeaponNode(RetailRocketObject &, const void *node) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::attachToWeaponNode"); }
-    void setPhysicInfoFromOwner(RetailRocketObject &, RetailCharacter &owner) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::setPhysicInfoFromOwner"); }
-    void reparentToRootKeepingTransform(RetailRocketObject &) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::reparentToRootKeepingTransform"); }
-    void setRotation(RetailRocketObject &, const RetailActorHeadingQuaternion &) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::setRotation"); }
-    void updateAbsolutePosition(RetailRocketObject &, bool) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::updateAbsolutePosition"); }
-    void setVisible(RetailRocketObject &, bool) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::setVisible"); }
-    std::int32_t physicsIndex(RetailRocketObject &) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::physicsIndex"); }
-    void setIsOnGround(RetailRocketObject &, std::int32_t slot, bool) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::setIsOnGround"); }
-    float groundHeight(RetailRocketObject &, const RetailEffectPoint &) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::groundHeight"); }
-    RetailPhysicsBodyData *rocketBodyData(RetailRocketObject &) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::rocketBodyData"); }
-    void ownerRocketLaunched(RetailCharacter &owner) override { retailWorldSessionReach("K16", "RetailRocketObjectHost::ownerRocketLaunched"); }
-    void playSound(RetailRocketObject &, std::int32_t id) override { retailWorldSessionReach("K12", "RetailRocketObjectHost::playSound"); }
 };
 
 struct StrictSpawnPointHost : RetailSpawnPointHost {

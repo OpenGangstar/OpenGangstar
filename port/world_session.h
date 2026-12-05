@@ -28,8 +28,9 @@
 //            the Player's RetailPlayerObjectHost  RetailWorldPlayerHost (K04, OG-190, world_host_player.h)
 //                                          over RetailWorldPlayerContext, the K03 RetailWorldPlayerTargets
 //                                          (Lock::s_lock = the session's RetailLockInstance), the session's
-//                                          K11 RetailWorldPlayerHud and K13 RetailWorldAchievements, and the
-//                                          borrowed K05/K06/K07/K12 parts
+//                                          K11 RetailWorldPlayerHud and K13 RetailWorldAchievements, the K05
+//                                          RetailWorldPlayerFrame (OG-203, world_host_player_frame.h) and the
+//                                          borrowed K06/K07/K12 parts
 //   step 10  Item +88, MiniMap::registerForMapTracking, WeaponManager::addWeapon
 //                                          RetailItem::itemType, RetailMiniMap, RetailWeaponManager
 //   GSLoading MenuManager::setText(8, ...) the application RetailMenuManager
@@ -92,15 +93,22 @@
 // OG-210: K14  RetailWorldWeaponHost / RetailWorldWeaponManagerHost / RetailWorldPlayerWeaponHost (every
 //        RetailWeaponHost / RetailWeaponManagerHost / RetailPlayerWeaponHost row; their K11 / K13 rows
 //        are the session's parts, K12 playSound is the session's RetailWorldSound)
+// OG-212: K16  RetailWorldRocketHost (world_host_rocket.h): every RetailRocketObjectHost row (and, through
+//        RetailRocketObject's Bridge, every RetailRocketHost row) over the K14 weapon host, the physics
+//        world, the height terrain, the Player and the session's K12 RetailWorldSound (playSound); the
+//        canonical creators' Rocket host
 // OG-199: K12  RetailWorldSound (world_host_sound.h) over the application's RetailAudio (owners.audio): the
 //        one SoundManager view of the world, fed to the K14 weapon hosts, the K08 vehicle scene, the K04
 //        Player host, the K30 mission host (and, per call, the application's K21 AI and K17 NPC hosts)
 // OG-202: K24  RetailWorldCamera (world_host_camera.h): the camera callees' world owners (Vehicle,
 //        FPSCamera / PlayerTest, CControlManager, MenuManager, TouchScreenBase, lrand48, the Explosion
 //        shake timer, the K12 listener), bound into the session host's OG-173 RetailPlayerCameraHost
+// OG-211: K15  RetailWorldExplosion (world_host_explosion.h): the production RetailExplosionHost over
+//        the session's s_world, LevelObject::s_type, GameObjectManager lists, SpawnPoint pool, Player, root, DefaultFactory
+//        animator database and the K03 Lock rows; the application's K15 facade forwards every row to it
 // The facades whose other methods are unported (K08, K15, K17, K23, K25, K27) forward the rows
 // of these parts to the accessors below. The facades, the unported dependencies of these parts
-// (K05 / K06 / K07 / K20 / K21 / K31 / K33 / K38 / K41, K04 Respawn) and the application
+// (K06 / K07 / K20 / K21 / K31 / K33 / K38 / K41, K04 Respawn) and the application
 // owners are borrowed through RetailWorldSessionOwners. Nothing here is a default or a stub.
 
 #include "TouchScreenBase.h"
@@ -132,8 +140,11 @@
 #include "world_host_kinds.h"
 #include "world_host_mission.h"
 #include "world_host_player.h"
+#include "world_host_rocket.h"
+#include "world_host_player_frame.h"
 #include "world_host_script_game.h"
 #include "world_host_camera.h"
+#include "world_host_explosion.h"
 #include "world_host_sound.h"
 #include "world_host_spawn.h"
 #include "world_host_targets.h"
@@ -279,7 +290,6 @@ struct RetailWorldSessionOwners {
     RetailNpcHost &npcHost;                     // K17
     RetailWeaponReloadSound &reloadSound;       // Character::checkForWeaponReload's sound
     RetailExplosionHost &explosionHost;         // K15 (its K03 Lock rows: lockExplosionTargets())
-    RetailRocketObjectHost &rocketHost;         // K16
     // K23 (OG-200): the session composes RetailWorldContactHost / RetailWorldVisibilityHost; these are
     // their other-cluster parts: Character +196 / PlayerTest +372 (K05 / K17 / K20) and the scene nodes
     // of Explosion::s_explosion (K15) and Character::m_bloodSplash (K18).
@@ -298,7 +308,6 @@ struct RetailWorldSessionOwners {
     // session's K45 vehicleAttributes() (OG-196). No other production actor owns a RetailJumpController.
     RetailContactFilter::JumpShapeHandler jumpShape;
     // K04 (OG-190): the Player host's other-cluster parts (its K11 part is the session's HUD adapter).
-    RetailPlayerFramePart &playerFrame;         // K05
     RetailPlayerVehiclePart &playerVehicle;     // K06
     RetailPlayerScriptPart &playerScript;       // K07
     RetailPlayerCombatSource &playerCombat;     // K05: the Player's combat view (K03 targets, K14 Character::ready)
@@ -419,6 +428,8 @@ class RetailWorldSession {
     // RetailExplosionHost Lock rows (lockTarget / lockClearTarget) the K15 facade forwards.
     RetailWorldLevelObjectTargets &levelObjectTargets() { return *levelTargetHost; }
     RetailLockExplosionTargets &lockExplosionTargets() { return *lockExplosionHost; }
+    // K15 (OG-211): the production RetailExplosionHost (every row; its Lock rows are lockExplosionTargets()).
+    RetailWorldExplosion &explosionHost() { return *explosionHostPart; }
     // K09: the K22 spawn callees and the K09 rows of the K08 RetailVehicleHost facade.
     RetailWorldVehiclePhysics &vehiclePhysics() { return *vehiclePhysicsPart; }
     // K45 (OG-196): RetailVehicleHost::createPhysicAttributes (the K08 facade forwards it) over the
@@ -461,6 +472,8 @@ class RetailWorldSession {
     RetailWorldWeaponHost &weaponHost() { return *weaponHostPart; }
     RetailWorldWeaponManagerHost &weaponManagerHost() { return *weaponManagerHostPart; }
     RetailWorldPlayerWeaponHost &playerWeaponHost() { return *playerWeaponHostPart; }
+    // K16 (OG-212): Rocket.cpp's callees, the canonical creators' RetailRocketObjectHost.
+    RetailWorldRocketHost &rocketHost() { return *rocketHostPart; }
     // K30 (OG-217): Mission.cpp's callees, the K02 boundary's missionHost().
     RetailWorldMissionHost &missionHost() { return *missionHostObject; }
     // K27 (OG-195): the Item / Checkpoint / Shop / Path callees, the host of every canonical kind object.
@@ -519,6 +532,8 @@ class RetailWorldSession {
     // OG-239: the K03 parts over Lock::s_lock (the loader's level world borrows the targets).
     std::unique_ptr<RetailWorldLevelObjectTargets> levelTargetHost;
     std::unique_ptr<RetailLockExplosionTargets> lockExplosionHost;
+    // OG-211: K15 over the owners above (s_explosion's scene is its own; the root edge is the graph's).
+    std::unique_ptr<RetailWorldExplosion> explosionHostPart;
     // OG-239: K11 CHudManager over the application's RetailHud. Its Player read resolves the step-9
     // Player host at the read (the host borrows the K04 adapter below).
     std::unique_ptr<RetailWorldHudSessionPlayer> hudPlayer;
@@ -545,6 +560,9 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldWeaponHost> weaponHostPart;
     std::unique_ptr<RetailWorldWeaponManagerHost> weaponManagerHostPart;
     std::unique_ptr<RetailWorldPlayerWeaponHost> playerWeaponHostPart;
+    // OG-212 (K16): built after the K14 host it borrows and before the creators; released after the
+    // loader's manager, whose Rockets' PhysicAttributes unregister from it.
+    std::unique_ptr<RetailWorldRocketHost> rocketHostPart;
     // OG-193: K08 (outlives the loader, whose manager's ~Vehicle reaches it; reads the session host,
     // the factories and the Player per call).
     std::unique_ptr<RetailWorldVehicleScene> vehicleScenePart;
@@ -620,6 +638,7 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldTargetCamera> targetCamera;
     std::unique_ptr<RetailWorldPlayerTargets> playerTargetHost;
     std::unique_ptr<RetailWorldPlayerContext> playerContextPart;
+    std::unique_ptr<RetailWorldPlayerFrame> playerFramePart; // K05 (OG-203)
     std::unique_ptr<RetailWorldPlayerHost> playerHostFacade;
     std::unique_ptr<RetailCharacterWorld> playerCharacterWorld;
     std::unique_ptr<RetailPlayerWorld> playerWorld;

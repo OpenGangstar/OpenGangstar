@@ -296,7 +296,6 @@ struct Hosts {
     RigNpcHost npc;
     StrictWeaponReloadSound reloadSound;
     StrictExplosionHost explosion;
-    StrictRocketObjectHost rocket;
     StrictAiCharacters aiCharacters;           // K17
     StrictAiSeats aiSeats;                     // K20
     StrictAiVehicleAttributes aiAttributes;    // K45
@@ -306,7 +305,6 @@ struct Hosts {
     StrictSpawnSeats spawnSeats;
     StrictWorldContactParts contactParts;       // OG-200: the K23 hosts' parts
     StrictWorldVisibilityParts visibilityParts;
-    StrictPlayerFramePart frame;
     StrictPlayerVehiclePart vehiclePart;
     StrictPlayerScriptPart script;
     StrictHudControls hudControls;
@@ -406,7 +404,6 @@ struct Application {
                                         hosts.npc,
                                         hosts.reloadSound,
                                         hosts.explosion,
-                                        hosts.rocket,
                                         hosts.contactParts,
                                         hosts.visibilityParts,
                                         hosts.control,
@@ -416,7 +413,6 @@ struct Application {
                                         [](RetailPhysicsOwnerState &, b2Shape &) {
                                             retailWorldSessionReach("none", "PhysicAttributes::SetCurrentJumpShape");
                                         },
-                                        hosts.frame,
                                         hosts.vehiclePart,
                                         hosts.script,
                                         hosts.combat,

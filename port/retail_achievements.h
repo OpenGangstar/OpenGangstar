@@ -95,6 +95,9 @@ public:
     void complete(size_t id);
     // OG-192: the SaveGame::LoadAndApply reads of the AchievementManager statics.
     size_t statCount() const { return stats.size(); }              // AchievementManager::s_statCount
+    // OG-228: AchievementManager::s_achievementCount 0x4bb3ec, the catalogue count init reads from
+    // the achievement file (readRetailAchievements' count(20)); SaveGame::SampleAndSave 0x344c10.
+    size_t achievementCount() const { return achievementComplete.size(); }
     // 0x34505d: s_completedAchievements is not empty (the original counts the list nodes).
     bool hasNewCompletedAchievements() const { return !notifications.empty(); }
     // 0x345c1d: unlink and free the first node; its Achievement* (NULL for an empty list) as an ID.
