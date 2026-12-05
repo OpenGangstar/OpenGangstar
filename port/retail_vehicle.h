@@ -498,6 +498,11 @@ class RetailVehicle : public RetailLevelObject {
     // Original CCarMorphingMesh repairVisualState: the damage weights are its
     // entry words +12 (front) and +20 (rear), native morph targets 0 and 1.
     void bindDamageMorph(RetailDeformationMesh *morph) { damageMorph = morph; }
+    // OG-197 continuation: repairVisualState (+908) +0x3c entry word +12 (target 0, front) / +20
+    // (target 1, rear), as collision 0x3134c0, repair 0x30ba34 and UpdatePhysic 0x30e948 read it.
+    // A NULL +908 throws (each original read dereferences it).
+    bool hasDamageMorph() const { return damageMorph != nullptr; }
+    float damageWeight(std::size_t target) const;
     RetailVehicleState state() const;
     RetailPhysicsOwnerState &ownerIdentity() { return ownerState; } // Box2DUserInfo owner identity
     std::uint32_t driveFlags() const { return flags344; }
@@ -612,7 +617,6 @@ class RetailVehicle : public RetailLevelObject {
     void immobilize();                          // 0x30a231
     void timelineMiddle(RetailVehicleNode);
     void timelineStart(RetailVehicleNode);
-    float damageWeight(std::size_t target) const;
     void createWheels();
     void updateCarTireTrails(std::uint8_t alpha); // UpdateCarTireTrails0x309601 (first argument unused)
     void freeTireTrails();                        // TrailMgr::FreeTrail loop (stopDriving / ~Vehicle)

@@ -1389,6 +1389,8 @@ void RetailVehicle::timelineStart(RetailVehicleNode node) {
 }
 
 float RetailVehicle::damageWeight(std::size_t target) const {
+    if (!damageMorph)
+        throw std::logic_error("Vehicle repairVisualState (+908) is NULL: the original dereferences it.");
     return damageMorph->morphRuntime()->controller().targets.at(target).weight;
 }
 

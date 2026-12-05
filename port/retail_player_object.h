@@ -224,6 +224,9 @@ class RetailPlayerObject : public RetailCharacter {
     // setVehicle/getVehicle resolve it through RetailPlayerObjectHost::vehicleObject/vehicleName.
     // PlayerTest::setVehicle 0x301f01 by identity: the store, the bookkeeping, setLastUsedVehicle.
     void setVehicleName(const std::optional<std::string> &);
+    // PlayerTest::setLastUsedVehicle 0x301ebd: the previous +316 (when set) gets rent(false) through
+    // RetailPlayerObjectHost::releaseRentedVehicle (its flags344 bit 0x10000 test), then +316 = value.
+    void setLastUsedVehicle(const std::optional<std::string> &);
     bool hasVehicleName() const { return car.vehicle.has_value(); }
 
     // ---- composed state

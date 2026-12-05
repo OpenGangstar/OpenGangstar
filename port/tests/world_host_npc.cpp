@@ -469,6 +469,19 @@ struct RigVehicleHost final : StrictVehicleHost {
     void setNodeRotation(RetailVehicle &v, RetailVehicleNode n, const RetailSceneQuaternion &q) override {
         k09().setNodeRotation(v, n, q);
     }
+    // OG-197 continuation: the light / siren tail, _resetLights, enableSkinning, the ~Vehicle Player rows.
+    void resetLights(RetailVehicle &v) override { k09().resetLights(v); }
+    float rearDamage(RetailVehicle &v) override { return k09().rearDamage(v); }
+    void setLightMounts(RetailVehicle &v, const RetailVehiclePoint &rear, const RetailVehiclePoint &front) override {
+        k09().setLightMounts(v, rear, front);
+    }
+    void selectLights(RetailVehicle &v, std::int32_t direction) override { k09().selectLights(v, direction); }
+    void lightsOff(RetailVehicle &v) override { k09().lightsOff(v); }
+    void siren(RetailVehicle &v, bool on) override { k09().siren(v, on); }
+    void enableSkinning(RetailVehicle &v, bool on) override { k09().enableSkinning(v, on); }
+    const RetailVehicle *playerMoveTarget() override { return k09().playerMoveTarget(); }
+    void playerLeaveDestroyedVehicle() override { k09().playerLeaveDestroyedVehicle(); }
+    void playerStopMovingTo() override { k09().playerStopMovingTo(); }
     RetailTrailManager &trailManager() override { return k09().trailManager(); }
     // ---- K13 (RetailWorldAchievements)
     void recordOnJump(std::int32_t flags) override { k13().recordOnJump(flags); }

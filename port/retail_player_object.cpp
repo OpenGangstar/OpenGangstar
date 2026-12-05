@@ -403,7 +403,9 @@ void RetailPlayerObject::setVehicleName(const std::optional<std::string> &value)
         return;
     if (lastUsedVehicle != value)
         host.retypeUsedVehicle(*value);
-    // setLastUsedVehicle 0x301ebd.
+    setLastUsedVehicle(value);
+}
+void RetailPlayerObject::setLastUsedVehicle(const std::optional<std::string> &value) {
     if (lastUsedVehicle)
         host.releaseRentedVehicle(*lastUsedVehicle);
     lastUsedVehicle = value;

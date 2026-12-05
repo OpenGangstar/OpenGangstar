@@ -591,7 +591,8 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
     vehicleAttributesPart = std::make_unique<RetailWorldVehicleAttributes>(
         RetailWorldVehicleAttributesOwners{[this]() { return heightTerrain.get(); }, physicsWorld.world()});
     vehiclePhysicsPart = std::make_unique<RetailWorldVehiclePhysics>(RetailWorldVehiclePhysicsOwners{
-        o.ai, o.spawnSeats, *vehicleAttributesPart, [this]() -> RetailEventManager & { return sessionHost->events(); },
+        o.ai, o.ai.world(), o.spawnSeats, *vehicleAttributesPart,
+        [this]() -> RetailEventManager & { return sessionHost->events(); },
         [this]() { return sessionHost->trailManager(); }, o.random, [this]() { return playerTest.get(); },
         [this]() -> RetailScenePoolTimer & { return deviceTimer; }});
     // OG-193 (K08): the OG-169 bindings, the CCarFactory constructions, CGameFactory, the root, the

@@ -318,12 +318,19 @@ void RetailHeightController::reset() {
     }
 }
 void RetailHeightController::initializeSelected(size_t slot, Ref ref, const Point& point) {
+    selectTriangle(slot, ref, point, true);
+}
+void RetailHeightController::selectTriangle(size_t slot, Ref ref, const Point& point, bool markChanged) {
     auto& s = states.at(slot);
     terrain.validate(ref);
-    s.triangle = ref;
-    s.hasHeightmap = true;
     s.selectedNode = terrain.globalNode;
-    terrain.loadGeometry(s, true, terrain.mesh, terrain.globalNode->absoluteTranslationCm);
+    s.hasHeightmap = true;
+    s.triangle = ref;
+    // The translated vertices and the normalized (v2 - v1) x (v0 - v1) normal (vector3d::normalize
+    // 0x20a2d1); loadGeometry(normalAndMarker) is that plus changed = true.
+    terrain.loadGeometry(s, markChanged, terrain.mesh, terrain.globalNode->absoluteTranslationCm);
+    if (!markChanged)
+        s.normal = triangleNormal(s.vertices);
     s.cached = point;
     updateEdges(slot);
 }
@@ -404,16 +411,9 @@ void RetailHeightController::setPhysicInfo(const RetailHeightState& info, size_t
 }
 void RetailHeightController::init(uint16_t material, uint16_t triangle, const Point& position) {
     // PhysicAttributes::Init0x3200f9 writes PhysicInfo[0] (this +8) only.
-    auto& s = states.at(0);
-    const Ref ref{material, triangle};
-    terrain.validate(ref); // The original reads s_heightmap's buffers unchecked.
-    s.selectedNode = terrain.globalNode;
-    s.hasHeightmap = true; // Native representation of the nonnull s_heightmap node (+0x04).
-    s.triangle = ref;
-    s.vertices = terrain.vertices(terrain.mesh, ref, terrain.globalNode->absoluteTranslationCm);
-    s.normal = triangleNormal(s.vertices); // vector3d::normalize0x20a2d1 of the same cross product.
-    s.cached = position;
-    updateEdges(0);
+    // The original reads s_heightmap's buffers unchecked (selectTriangle validates); hasHeightmap is
+    // the native representation of the nonnull s_heightmap node (+0x04). changed is not written.
+    selectTriangle(0, Ref{material, triangle}, position, false);
 }
 uint8_t RetailHeightController::wrongWay(size_t slot) const {
     const auto& s = states.at(slot);

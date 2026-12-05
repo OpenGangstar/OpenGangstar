@@ -433,6 +433,10 @@ public:
   // destroyed. Animator slots bound to them (material colour / CFloat emitter tracks) hold it, because the
   // original's raw SMaterial / parameter pointers are invalidated by no unbind.
   std::weak_ptr<const void> recordLifetime() const { return liveness; }
+  // OG-197 continuation: the live deformation composition (RetailActorDeformationPipeline::create's
+  // weak association; empty when none was made or it was released), the process owner a skin
+  // toggle (CColladaSkinnedMesh::setIsSkinningEnabled 0x2b1111) routes through.
+  std::shared_ptr<RetailActorDeformationPipeline> deformation() const { return activeDeformation.lock(); }
   // Binds the CameraManager camera every CustomBillboardSceneNode of this scene reads in
   // OnAnimate; animating a visible billboard without it throws.
   void setBillboardCamera(std::function<RetailActorBillboardCamera()>);

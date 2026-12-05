@@ -23,8 +23,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 class RetailActorSceneNode;
+class RetailAiWorld;
 class RetailEventManager;
 class RetailHeightController;
 class RetailPlayerObject;
@@ -43,6 +45,9 @@ class RetailVehicleAttributeControllers {
 
 struct RetailWorldVehiclePhysicsOwners {
     RetailSpawnAiBindings &ai;                     // K21: AIManager::getInstance 0x2dbae9 and the Vehicle's AI view
+    // K21 (OG-197 continuation): the PlayerTest +368 row (RetailAiWorld::playerUnknown368: the moveToTarget
+    // name through the K04 vehicleObject and the seat view), the K10 +312 / +372 rows' owner.
+    RetailAiWorld &aiWorld;
     RetailSpawnSeatVehicles &seats;                // K20: the Vehicle behind the Player's seat (OG-201)
     RetailVehicleAttributeControllers &attributes; // K45
     // Application::GetInstance() +0x38: the session's EventManager (RetailSessionHost::events).
@@ -102,10 +107,70 @@ class RetailWorldVehiclePhysics final : public RetailSpawnVehicleCallees, public
     void setNodeRotation(RetailVehicle &, RetailVehicleNode, const RetailSceneQuaternion &);
     RetailTrailManager &trailManager();                // GS3DStuff::GetTrailMgr 0x2daced
 
+    // ---- OG-197 continuation: the UpdatePhysic light / siren tail, _resetLights, enableSkinning and the
+    // ~Vehicle 0x311499 Player teardown. The light nodes are the grabbed pool roots of +832..+844
+    // (car_light_00 x2, car_light_01 x2; RetailVehiclePooledScene::lights) and +884 (cop_lights, siren);
+    // a "first timeline" is (*node->getAnimators().begin())->getTimelineCtrl() (vt+0x44) with no size
+    // test (retailFirstAnimatorTimeline). The material calls are GS3DStuff::SetMaterialFlag 0x2dc0ed /
+    // SetMaterialType 0x2dc0a5 (setRetailActorMaterialFlag / setRetailActorMaterialType, OG-234).
+    // Vehicle::_resetLights 0x30805d: for the pairs (+832, +836) and (+840, +844), when both are
+    // non-NULL: SetMaterialFlag(a, 512, false), (b, 512, false), (a, 2, false), (b, 2, false),
+    // SetMaterialType(a, 13), (b, 13), a / b vt+0x50 setVisible(false).
+    void resetLights(RetailVehicle &);
+    // UpdatePhysic 0x30e948: repairVisualState (+908) +0x3c entry word +0x14, the rear damage weight
+    // (RetailVehicle::damageWeight(1)); a NULL +908 throws (the original dereferences it).
+    float rearDamage(RetailVehicle &);
+    // UpdatePhysic 0x30e9b6..0x30ea04: +848 vt+0xb4 setPosition(rear), then +852 setPosition(front).
+    void setLightMounts(RetailVehicle &, const RetailVehiclePoint &rear, const RetailVehiclePoint &front);
+    // UpdatePhysic 0x30f904 (+132 == 3, reverse) / 0x30f99c (+132 == 1, forward): setVisible over
+    // +832..+844 in order (3: false, false, true, true; 1: true, true, false, false), then the shown
+    // pair's first timelines tA, tB; when both are non-NULL: tA.jumpTo(tA +0x10), tB.jumpTo(tB +0x10),
+    // tA.setScale(1), tB.setScale(1). Any other direction throws (UpdatePhysic calls only 3 and 1).
+    void selectLights(RetailVehicle &, std::int32_t direction);
+    // UpdatePhysic 0x30ea3a..0x30eb24 (flags344 bit 1 clear, both mounts present): +832..+844
+    // setVisible(false); t0..t3 their first timelines; when all four are non-NULL: t0.jumpTo(t0 +0x10),
+    // t1.jumpTo(t1 +0x10), t0 / t1 setScale(0), t2.jumpTo(t0 +0x10), t3.jumpTo(t1 +0x10) (the original
+    // reads the first pair's starts), t2 / t3 setScale(0).
+    void lightsOff(RetailVehicle &);
+    // UpdatePhysic's +240 == 3 tail. On (flags344 bit 27, 0x30f266): when +884 vt+0x4c getVisibility
+    // 0x272879 reads 0 (the effective visibility word +300): SetMaterialFlag(512, false),
+    // SetMaterialFlag(2, false), SetMaterialType(13), setVisible(true), and its first timeline t:
+    // setLoop(true), jumpTo(t +0x10), setScale(1). Off (0x30f1ee): setVisible(false), then t:
+    // setLoop(false), jumpTo(t +0x10), setScale(0). A NULL +884 throws.
+    void siren(RetailVehicle &, bool on);
+    // Vehicle::enableSkinning 0x309171: +324 NULL -> nothing; else CSkinnedMeshSceneNode::
+    // setIsSkinningEnabled 0x2b2575: its +0x14c mesh vt+0x38, CColladaSkinnedMesh::setIsSkinningEnabled
+    // 0x2b1111 = RetailDeformationMesh::setSkinningEnabled of that skin's process in the vehicle scene's
+    // live deformation composition (DEFORMATION.md). A NULL mesh, a mesh that is not a skin (another
+    // vt+0x38) or a scene without a live composition throws.
+    void enableSkinning(RetailVehicle &, bool);
+    // ~Vehicle 0x3114e6: GetPlayer() +368 (initMoveTo's word, RetailPlayerScriptState::moveToTarget) as
+    // the Vehicle it names (K21 RetailAiWorld::playerUnknown368).
+    const RetailVehicle *playerMoveTarget();
+    // ~Vehicle 0x311690 on GetPlayer(): stopDriving(7, true) 0x304701, vt+0x10 setVehicle(0), +312 = 0,
+    // setLastUsedVehicle(0) 0x301ebd. No Player throws (~Vehicle tests GetPlayer first).
+    void playerLeaveDestroyedVehicle();
+    // ~Vehicle 0x311674 on GetPlayer(): initMoveTo(0) 0x300dc1 (+368 = 0), stopMoving(false) 0x3019c9,
+    // flags240 &= ~0x1000. No Player throws.
+    void playerStopMovingTo();
+
+    // ---- K09 rows whose dependency is unported: each throws, naming the original and its blocker.
+    void setDoorSoundSuppression(RetailVehicle &, std::int32_t);   // +904
+    bool isDoorOpened(RetailVehicle &, bool left);                 // Vehicle::isDoorOpened 0x307e59
+    bool doorInTransition(RetailVehicle &, bool left);             // +1004 / +1005
+    void closeDoor(RetailVehicle &, bool left);                    // Vehicle::closeDoor 0x30a58d
+    void setBodyTexture(RetailVehicle &, bool damaged);            // +416 getMaterial(0).setTexture(0, ..)
+    void loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &); // Load 0x30ff41
+    void finishLoadScene(RetailVehicle &, RetailActorScene &);     // Load 0x30ff41 tail
+    void removeShadow(RetailVehicle &);                            // ~Vehicle: root->removeChild(+672)
+    std::vector<RetailPhysicsOwnerState **> characterLastHitVehicles(); // notifyHitNPCofDespawn 0x30a311
+    RetailPhysicsOwnerState *&playerLastHitVehicle();              // the Player Character +196
+
     // The scene node a RetailVehicleNode names on this vehicle (grabSceneNode's identities and the
     // LevelObject scene root); NULL throws (every K09 caller dereferences it).
     static RetailActorSceneNode &node(RetailVehicle &, RetailVehicleNode, const char *caller);
 
   private:
+    RetailPlayerObject &requirePlayer(const char *caller);
     RetailWorldVehiclePhysicsOwners o;
 };

@@ -112,7 +112,9 @@ class RetailHeightController {
     ~RetailHeightController();
     RetailHeightController(const RetailHeightController&) = delete;
     RetailHeightController& operator=(const RetailHeightController&) = delete;
-    // Explicit selected-triangle initialization; this is not a full actor Init.
+    // Explicit selected-triangle initialization; this is not a full actor Init. It is init's
+    // selection (selectTriangle) on any slot, plus the selected-triangle marker (changed, +0x3c)
+    // that the node and overlap helpers' loadGeometry(normalAndMarker) writes; init does not.
     void initializeSelected(std::size_t slot, CityNavigation::TriangleRef, const RetailHeightPoint&);
     // Exact node-taking helper: commits the last successful sibling and does not
     // refresh local cliff bodies. Explicit invocation is required; height() does
@@ -184,4 +186,8 @@ class RetailHeightController {
     int poolIndex = -1;
     float core(std::size_t, const RetailHeightPoint&, bool crossing, bool detailed);
     void destroy(std::size_t);
+    // The one triangle selection of init / initializeSelected: node = s_heightmap, the triangle,
+    // its translated vertices and normal, the cached point, then UpdateEdgesCollisions(slot);
+    // markChanged also sets changed (+0x3c) before the edges.
+    void selectTriangle(std::size_t slot, CityNavigation::TriangleRef, const RetailHeightPoint&, bool markChanged);
 };

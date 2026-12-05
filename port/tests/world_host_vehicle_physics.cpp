@@ -16,10 +16,12 @@
 #include "retail_events.h"
 #include "retail_height.h"
 #include "retail_random48.h"
+#include "retail_scene.h"
 #include "retail_scene_pool.h"
 #include "retail_trail.h"
 #include "retail_world.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -41,6 +43,9 @@ std::uint32_t bits(float value) {
     return u;
 }
 #include "world_host_vehicle_physics_original.inc"
+// OG-197 continuation (port/build/reviews/OG-197/cont/og197_cont_oracle.py): the light mount stretch
+// of UpdatePhysic 0x30e964..0x30ea06, its 0x30e948 rear-damage test and Vehicle::enableSkinning 0x309171.
+#include "world_host_vehicle_lights_original.inc"
 
 void require(bool value, const std::string &message) {
     if (!value)
@@ -516,7 +521,7 @@ struct Rig {
     Seats seats;
     RetailPlayerObject *playerObject = nullptr;
     RetailWorldVehiclePhysics k09{RetailWorldVehiclePhysicsOwners{
-        ai, seats, controllers, [this]() -> RetailEventManager & { return events; },
+        ai, aiWorld, seats, controllers, [this]() -> RetailEventManager & { return events; },
         [this]() { return trails.get(); }, random, [this]() { return playerObject; },
         [this]() -> RetailScenePoolTimer & { return timer; }}};
     Host host;
@@ -661,6 +666,30 @@ std::size_t cleanCases() {
     return words;
 }
 
+// UpdatePhysic 0x30e964..0x30ea06: quaternion::set 0x2185c9(-rot(+148), -rot(+152), 0) times
+// (+856 + (0, 0, spring[3].offset)) and (+868 + (0, 0, spring[2].offset)), then +848 / +852 vt+0xb4
+// setPosition, as RetailVehicle::updatePhysic computes them for setLightMounts. And its 0x30e948 test:
+// the rear morph weight (+908 +0x3c +0x14) as a double, < 0.35.
+std::size_t lightMountCases() {
+    std::size_t words = 0;
+    for (const auto &o : originalLightMounts) {
+        const auto rotation = retailSceneEulerQuaternion(-o.rotation[0], -o.rotation[1], 0);
+        const auto rear = retailVehicleRotate(rotation, {o.rear[0], o.rear[1], o.rear[2] + o.springs[1]});
+        const auto front = retailVehicleRotate(rotation, {o.front[0], o.front[1], o.front[2] + o.springs[0]});
+        const std::uint32_t native[12] = {8, 4, 5, bits(rear[0]), bits(rear[1]), bits(rear[2]),
+                                          8, 4, 6, bits(front[0]), bits(front[1]), bits(front[2])};
+        require(o.count == 12 && std::equal(std::begin(native), std::end(native), o.events),
+                "UpdatePhysic light mounts: rear then front, the rotated offsets bit for bit");
+        words += o.count;
+    }
+    for (const auto &o : originalRearDamage) {
+        require((static_cast<double>(number(o.rear)) < 0.35) == o.lightsUpdated,
+                "UpdatePhysic 0x30e948: double(rear damage) < 0.35");
+        ++words;
+    }
+    return words;
+}
+
 // The K09 RetailVehicleHost part over its native owners.
 void hostPart() {
     Rig rig(speedBase, {0, 0, 0}, true);
@@ -691,6 +720,34 @@ void hostPart() {
     rejects([&] { rig.host.setWheelsVisible(v, false); }, "showWheels with NULL +676..+688");
     rejects([&] { rig.host.setNodeRotation(v, RetailVehicleNode::shadow, {0, 0, 0, 1}); },
             "setNodeRotation of a NULL +672");
+    // OG-197 continuation over a vehicle without grabbed light pools: _resetLights tests each pair
+    // (0x308066..0x3080d2) and returns; enableSkinning 0x309171 returns on a NULL +324 (the oracle's
+    // "NULL +324" case calls nothing); the UpdatePhysic light / siren tail dereferences its nodes.
+    rig.k09.resetLights(v);
+    require(!originalSkinning[0].skin && originalSkinning[0].count == 0, "the oracle's NULL +324 case");
+    rig.k09.enableSkinning(v, true);
+    rejects([&] { rig.k09.selectLights(v, 3); }, "selectLights with NULL +832..+844");
+    rejects([&] { rig.k09.selectLights(v, 1); }, "selectLights with NULL +832..+844");
+    rejects([&] { rig.k09.selectLights(v, 2); }, "selectLights for +132 other than 3 / 1");
+    rejects([&] { rig.k09.lightsOff(v); }, "lightsOff with NULL +832..+844");
+    rejects([&] { rig.k09.siren(v, true); }, "siren with a NULL +884");
+    rejects([&] { rig.k09.siren(v, false); }, "siren with a NULL +884");
+    rejects([&] { rig.k09.setLightMounts(v, {0, 0, 0}, {0, 0, 0}); }, "setLightMounts with NULL +848 / +852");
+    if (v.hasDamageMorph())
+        require(rig.k09.rearDamage(v) == v.damageWeight(1), "rearDamage is the +908 morph's rear weight");
+    else
+        rejects([&] { rig.k09.rearDamage(v); }, "rearDamage with a NULL +908");
+    rejects([&] { rig.k09.playerLeaveDestroyedVehicle(); }, "~Vehicle Player rows without a Player");
+    rejects([&] { rig.k09.playerStopMovingTo(); }, "~Vehicle Player rows without a Player");
+    // The rows whose original writers are not ported yet stay explicit.
+    rejects([&] { rig.k09.setDoorSoundSuppression(v, 1); }, "+904 is open");
+    rejects([&] { rig.k09.isDoorOpened(v, true); }, "isDoorOpened is open");
+    rejects([&] { rig.k09.doorInTransition(v, false); }, "+1004 / +1005 are open");
+    rejects([&] { rig.k09.closeDoor(v, true); }, "closeDoor is open");
+    rejects([&] { rig.k09.setBodyTexture(v, true); }, "setBodyTexture is open");
+    rejects([&] { rig.k09.removeShadow(v); }, "the non-pooled shadow is open");
+    rejects([&] { rig.k09.characterLastHitVehicles(); }, "Character +196 is open");
+    rejects([&] { rig.k09.playerLastHitVehicle(); }, "Player Character +196 is open");
     // The LevelObject scene root is the scene node.
     rig.host.setNodeRotation(v, RetailVehicleNode::scene, {0, 0, 0, 1});
     // GS3DStuff::SetVisibility: material nodes only, the whole subtree.
@@ -731,11 +788,14 @@ int main(int argc, char **argv) {
         const auto init = initCases();
         const auto speed = setSpeedCases();
         const auto clean = cleanCases();
+        const auto mounts = lightMountCases();
         hostPart();
         std::cout << "OG-197 K09 matched original execution: PhysicAttributes::Init " << std::size(originalInit)
                   << " cases (" << init << " words), Vehicle::setSpeed " << std::size(originalSetSpeed) << " cases ("
                   << speed << " words), Vehicle::clean " << std::size(originalClean) << " cases (" << clean
-                  << " call words); K09 RetailVehicleHost part checked.\n";
+                  << " call words), UpdatePhysic light mounts / rear damage " << std::size(originalLightMounts) << " + "
+                  << std::size(originalRearDamage) << " cases (" << mounts
+                  << " words); K09 RetailVehicleHost part checked.\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

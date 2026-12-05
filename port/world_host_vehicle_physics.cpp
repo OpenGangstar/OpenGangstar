@@ -1,14 +1,17 @@
 #include "world_host_vehicle_physics.h"
 
+#include "retail_actor_deformation.h"
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
+#include "retail_collada_animator.h"
 #include "retail_character.h"
 #include "retail_events.h"
 #include "retail_height.h"
 #include "retail_player_object.h"
 #include "retail_random48.h"
 #include "retail_scene_pool.h"
+#include "retail_timeline.h"
 #include "retail_trail.h"
 
 #include <stdexcept>
@@ -22,6 +25,30 @@ void retailGs3dSetVisibility(RetailActorSceneNode &node, bool visible) {
     for (auto *child : node.children())
         retailGs3dSetVisibility(*child, visible);
 }
+
+namespace {
+// A grabbed light pool root (+832 + 4 * index, RetailVehiclePooledScene::lights); every caller
+// dereferences it (only _resetLights tests its pairs first).
+RetailActorSceneNode &lightNode(RetailVehicle &vehicle, std::size_t index, const char *caller) {
+    auto *scene = vehicle.pooledScene().lights.at(index);
+    if (!scene)
+        throw std::logic_error(std::string(caller) + ": the light node +" + std::to_string(832 + 4 * index) +
+                               " is NULL (the original dereferences it).");
+    return scene->root();
+}
+
+// (*node->getAnimators().begin())->getTimelineCtrl() (vt+0x44): NULL is no timeline.
+RetailTimeline *firstTimeline(RetailActorSceneNode &node) { return retailFirstAnimatorTimeline(node); }
+
+// GS3DStuff::SetMaterialFlag(512, false), (2, false) and SetMaterialType(13) of one node.
+void lightMaterial(RetailActorSceneNode &node) {
+    setRetailActorMaterialFlag(node, 0x200, false);
+    setRetailActorMaterialFlag(node, 2, false);
+    setRetailActorMaterialType(node, 13);
+}
+
+[[noreturn]] void unported(const std::string &what) { throw std::logic_error("K09 (OG-197 open): " + what); }
+} // namespace
 
 RetailWorldVehiclePhysics::RetailWorldVehiclePhysics(const RetailWorldVehiclePhysicsOwners &owners) : o(owners) {
     if (!o.events || !o.trails || !o.timer || !o.player)
@@ -149,4 +176,201 @@ RetailTrailManager &RetailWorldVehiclePhysics::trailManager() {
     if (!trails)
         throw std::logic_error("GS3DStuff::GetTrailMgr 0x2daced before GS3DStuff::load created s_TrailMgr (NULL).");
     return *trails;
+}
+
+// ---------------------------------------------------------------- OG-197 continuation
+void RetailWorldVehiclePhysics::resetLights(RetailVehicle &vehicle) {
+    const auto &lights = vehicle.pooledScene().lights;
+    for (std::size_t pair : {std::size_t{0}, std::size_t{2}}) {
+        if (!lights[pair] || !lights[pair + 1]) // 0x308066 / 0x308070, 0x3080c8 / 0x3080d2
+            continue;
+        auto &a = lights[pair]->root(), &b = lights[pair + 1]->root();
+        setRetailActorMaterialFlag(a, 0x200, false);
+        setRetailActorMaterialFlag(b, 0x200, false);
+        setRetailActorMaterialFlag(a, 2, false);
+        setRetailActorMaterialFlag(b, 2, false);
+        setRetailActorMaterialType(a, 13);
+        setRetailActorMaterialType(b, 13);
+        a.setVisible(false); // vt+0x50
+        b.setVisible(false);
+    }
+}
+
+float RetailWorldVehiclePhysics::rearDamage(RetailVehicle &vehicle) {
+    if (!vehicle.hasDamageMorph())
+        throw std::logic_error("UpdatePhysic 0x30e948: repairVisualState (+908) is NULL (the original dereferences it).");
+    return vehicle.damageWeight(1); // +908 +0x3c entry +0x14
+}
+
+void RetailWorldVehiclePhysics::setLightMounts(RetailVehicle &vehicle, const RetailVehiclePoint &rear,
+                                               const RetailVehiclePoint &front) {
+    const auto &p = vehicle.pooledScene();
+    if (!p.lightMountRear || !p.lightMountFront)
+        throw std::logic_error("UpdatePhysic 0x30e9b6: a light mount (+848 / +852) is NULL (the original "
+                               "dereferences it).");
+    p.lightMountRear->setPosition(rear);   // 0x30e9be vt+0xb4
+    p.lightMountFront->setPosition(front); // 0x30ea02 vt+0xb4
+}
+
+void RetailWorldVehiclePhysics::selectLights(RetailVehicle &vehicle, std::int32_t direction) {
+    if (direction != 3 && direction != 1)
+        throw std::invalid_argument("UpdatePhysic selects the lights only for +132 == 3 or 1.");
+    const char *caller = direction == 3 ? "UpdatePhysic 0x30f904" : "UpdatePhysic 0x30f99c";
+    const bool reverse = direction == 3;
+    lightNode(vehicle, 0, caller).setVisible(!reverse);
+    lightNode(vehicle, 1, caller).setVisible(!reverse);
+    lightNode(vehicle, 2, caller).setVisible(reverse);
+    lightNode(vehicle, 3, caller).setVisible(reverse);
+    const std::size_t shown = reverse ? 2 : 0;
+    auto *a = firstTimeline(lightNode(vehicle, shown, caller));
+    auto *b = firstTimeline(lightNode(vehicle, shown + 1, caller));
+    if (!a || !b)
+        return;
+    a->jumpTo(a->startTime()); // vt+0xc(+0x10)
+    b->jumpTo(b->startTime());
+    a->setScale(1.0f); // vt+0x48
+    b->setScale(1.0f);
+}
+
+void RetailWorldVehiclePhysics::lightsOff(RetailVehicle &vehicle) {
+    const char *caller = "UpdatePhysic 0x30ea3a";
+    for (std::size_t i = 0; i < 4; ++i)
+        lightNode(vehicle, i, caller).setVisible(false);
+    RetailTimeline *t[4];
+    for (std::size_t i = 0; i < 4; ++i)
+        t[i] = firstTimeline(lightNode(vehicle, i, caller));
+    if (!t[0] || !t[1] || !t[2] || !t[3])
+        return;
+    t[0]->jumpTo(t[0]->startTime());
+    t[1]->jumpTo(t[1]->startTime());
+    t[0]->setScale(0.0f);
+    t[1]->setScale(0.0f);
+    t[2]->jumpTo(t[0]->startTime()); // 0x30eb00: [r7 + 0x10], the first pair's start
+    t[3]->jumpTo(t[1]->startTime()); // 0x30eb08: [r4 + 0x10]
+    t[2]->setScale(0.0f);
+    t[3]->setScale(0.0f);
+}
+
+void RetailWorldVehiclePhysics::siren(RetailVehicle &vehicle, bool on) {
+    auto *scene = vehicle.pooledScene().siren;
+    if (!scene)
+        throw std::logic_error("UpdatePhysic's siren tail: +884 is NULL (the original dereferences it).");
+    auto &node = scene->root();
+    if (on) {
+        if (node.visible()) // vt+0x4c getVisibility: *(+300) != 0
+            return;
+        lightMaterial(node);
+        node.setVisible(true);
+        if (auto *t = firstTimeline(node)) {
+            t->setLoop(true); // vt+0x40
+            t->jumpTo(t->startTime());
+            t->setScale(1.0f);
+        }
+        return;
+    }
+    node.setVisible(false);
+    if (auto *t = firstTimeline(node)) {
+        t->setLoop(false);
+        t->jumpTo(t->startTime());
+        t->setScale(0.0f);
+    }
+}
+
+void RetailWorldVehiclePhysics::enableSkinning(RetailVehicle &vehicle, bool enabled) {
+    auto *skin = vehicle.pooledScene().skin; // +324
+    if (!skin)
+        return; // 0x30917a
+    auto *mesh = skin->mesh(); // +0x14c
+    if (!mesh)
+        throw std::logic_error("CSkinnedMeshSceneNode::setIsSkinningEnabled 0x2b2575: the +0x14c mesh is NULL.");
+    if (!mesh->skin())
+        throw std::logic_error("CSkinnedMeshSceneNode::setIsSkinningEnabled 0x2b2575: the +0x14c mesh is not a "
+                               "CColladaSkinnedMesh (its vt+0x38 is not resolved).");
+    auto *scene = vehicle.sceneNode();
+    const auto composition = scene ? scene->deformation() : nullptr;
+    if (!composition)
+        throw std::logic_error("CColladaSkinnedMesh::setIsSkinningEnabled 0x2b1111: the vehicle scene has no live "
+                               "deformation composition (the skin's process owner).");
+    composition->process(*mesh).setSkinningEnabled(enabled);
+}
+
+RetailPlayerObject &RetailWorldVehiclePhysics::requirePlayer(const char *caller) {
+    auto *player = o.player();
+    if (!player)
+        throw std::logic_error(std::string(caller) + ": PlayerTest::GetPlayer() is NULL.");
+    return *player;
+}
+
+const RetailVehicle *RetailWorldVehiclePhysics::playerMoveTarget() {
+    auto *object = o.aiWorld.playerUnknown368(); // PlayerTest +368
+    if (!object)
+        return nullptr;
+    auto *vehicle = dynamic_cast<const RetailVehicle *>(object);
+    if (!vehicle)
+        throw std::logic_error("PlayerTest +368 names an object that is not a Vehicle.");
+    return vehicle;
+}
+
+void RetailWorldVehiclePhysics::playerLeaveDestroyedVehicle() {
+    auto &player = requirePlayer("~Vehicle 0x311690");
+    player.stopDriving(7, true);                  // 0x311696 PlayerTest::stopDriving 0x304701
+    player.setVehicle(nullptr);                   // vt+0x10 PlayerTest::setVehicle(0)
+    player.scriptState().nearVehicle.reset();     // +312 = 0
+    player.setLastUsedVehicle(std::nullopt);      // 0x301ebd
+}
+
+void RetailWorldVehiclePhysics::playerStopMovingTo() {
+    auto &player = requirePlayer("~Vehicle 0x311674");
+    player.scriptState().moveToTarget.reset();    // initMoveTo(0) 0x300dc1: +368 = 0
+    player.stopMoving(false);                     // 0x3019c9
+    player.movementState().movementFlags &= ~0x1000u; // flags240 &= 0xffffefff
+}
+
+void RetailWorldVehiclePhysics::setDoorSoundSuppression(RetailVehicle &, std::int32_t) {
+    unported("Vehicle +904 (door sound suppression: Vehicle(int) 0x30a955, repair 0x30b9a5, onDoorClosed 0x3138d5, "
+             "UpdateCarSounds, startDriving, playHorn) is not a RetailVehicle field; its door-state writers are "
+             "unported.");
+}
+
+bool RetailWorldVehiclePhysics::isDoorOpened(RetailVehicle &, bool) {
+    unported("Vehicle::isDoorOpened 0x307e59 reads +1002 / +1003, whose writers (Vehicle(int) 0x30a955, openDoor "
+             "0x313a7d, openDoorFromInside 0x3139f9, doorTransitionCallback 0x313955) are unported.");
+}
+
+bool RetailWorldVehiclePhysics::doorInTransition(RetailVehicle &, bool) {
+    unported("Vehicle +1004 / +1005 (door transition bytes of closeDoor 0x30a58d / openDoor 0x313a7d / "
+             "doorTransitionCallback 0x313955) are not RetailVehicle fields.");
+}
+
+void RetailWorldVehiclePhysics::closeDoor(RetailVehicle &, bool) {
+    unported("Vehicle::closeDoor 0x30a58d: +1004 / +1005 = 1 and setDoorAnim 0x30a52d (door animator +760 / +764 "
+             "vt+0x38 / vt+0x30 clip calls, +964, doorTransitionCallback 0x313955) are unported.");
+}
+
+void RetailWorldVehiclePhysics::setBodyTexture(RetailVehicle &, bool) {
+    unported("repairMaterialNode (+416)->getMaterial(0).setTexture(0, +408 / +412) (Vehicle::repair 0x30b9a5, "
+             "Update 0x313b01): RetailActorMaterial has no texture-layer setter.");
+}
+
+void RetailWorldVehiclePhysics::loadScene(RetailVehicle &, RetailActorScene &, const CityVehicleDefinition &) {
+    unported("Vehicle::Load 0x30ff41's non-pooled scene block (a metatype without a scene pool) is unported.");
+}
+
+void RetailWorldVehiclePhysics::finishLoadScene(RetailVehicle &, RetailActorScene &) {
+    unported("Vehicle::Load 0x30ff41's non-pooled scene tail is unported.");
+}
+
+void RetailWorldVehiclePhysics::removeShadow(RetailVehicle &) {
+    unported("~Vehicle 0x311499 root->removeChild(+672): the non-pooled shadow node of Vehicle::Load 0x30ff41 is "
+             "unported.");
+}
+
+std::vector<RetailPhysicsOwnerState **> RetailWorldVehiclePhysics::characterLastHitVehicles() {
+    unported("Vehicle::notifyHitNPCofDespawn 0x30a311: Character +196 lastHitVehicle is the K23 ContactListener "
+             "record (RetailContactHost::character), which has no production owner yet.");
+}
+
+RetailPhysicsOwnerState *&RetailWorldVehiclePhysics::playerLastHitVehicle() {
+    unported("Vehicle::notifyHitNPCofDespawn 0x30a311: the Player Character +196 lastHitVehicle is the K23 "
+             "ContactListener record (RetailContactHost::character), which has no production owner yet.");
 }

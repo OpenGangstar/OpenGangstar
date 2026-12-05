@@ -730,10 +730,8 @@ Answered on native owners: `playerVehicle` (`RetailPlayerObject::getVehicle` and
 `toggleInterior`, `enableBackfaceCulling`, `setWheelsVisible`, `lrand48` (`RetailRandom48`),
 `carSoundMode` / `startCarSounds` (`RetailVehicleSoundFeed`), `realTime` (`RetailDeviceTimer`),
 `vehicleDeactivated` (EvVehicleDeactivated 21 on the session's `RetailEventManager`), `setNodeRotation`
-and `trailManager` (`RetailSessionHost::trailManager`). The other 24 are open; HOST_INVENTORY.md K09
-names each blocker: the UpdatePhysic light / siren tail and `_resetLights` (their GS3DStuff::SetMaterialType
-calls have the native setter since OG-234; the light / siren node walks are K09's), the door state and animations, the explosion animator timeline, the non-pooled
-Load scene block, the Player / Character fields of K04 / K17, `playSound` (K12) and `enableSkinning`.
+and `trailManager` (`RetailSessionHost::trailManager`). The other 24 were open; the OG-197 continuation
+(below) answers 10 of them, 4 are other parts' and 10 still throw.
 
 ## Evidence
 
@@ -745,6 +743,46 @@ GetPosition fixtures that `world_host_vehicle_physics_test --probe` prints: lane
 selection, kind 6, a negative projection, lane ordinals 1..3). `world_host_vehicle_physics_test`
 compares them bit for bit with the native functions through `RetailWorldVehiclePhysics`, and checks the
 host methods above.
+
+## OG-197 continuation
+
+`RetailWorldVehiclePhysics` (the session's `vehiclePhysics()`, composed since OG-239; the session's and
+the test rigs' facades forward to it) answers 10 more `RetailVehicleHost` rows:
+
+| Original | Native |
+| --- | --- |
+| `Vehicle::_resetLights` 0x30805d | `resetLights`: for the pairs (+832, +836) and (+840, +844), when both are non-NULL: GS3DStuff::SetMaterialFlag(a, 512, 0), (b, 512, 0), (a, 2, 0), (b, 2, 0), SetMaterialType(a, 13), (b, 13) (`setRetailActorMaterialFlag` / `setRetailActorMaterialType`, OG-234), a / b vt+0x50 `setVisible(false)` |
+| UpdatePhysic 0x30e948 | `rearDamage`: the +908 damage morph's rear weight (+0x3c entry +0x14 = `RetailVehicle::damageWeight(1)`, now public with `hasDamageMorph`); the caller compares it as a double with 0.35. A NULL +908 throws |
+| UpdatePhysic 0x30e964..0x30ea04 | `setLightMounts`: +848 then +852 vt+0xb4 `setPosition` of the offsets RetailVehicle rotates (quaternion::set 0x2185c9(-rot +148, -rot +152, 0) times +856 / +868 plus spring[3] / spring[2] offset in z) |
+| UpdatePhysic 0x30f904 (+132 == 3) / 0x30f99c (+132 == 1) | `selectLights`: lights 0, 1 `setVisible(direction == 1)`, 2, 3 the other; the shown pair's first animator timelines (`retailFirstAnimatorTimeline`), both computed then both tested: jumpTo(own +0x10 start), then setScale(1) |
+| UpdatePhysic 0x30ea3a..0x30eb24 | `lightsOff`: all four hidden; with all four timelines: t0 / t1 jumpTo their start, setScale(0), then t2 / t3 jumpTo t0's / t1's start (the original's registers), setScale(0) |
+| UpdatePhysic 0x30f266 / 0x30f1ee (+240 == 3, flags344 bit 27) | `siren`: on: vt+0x4c getVisibility 0x272879 (`visible()`, +300); hidden: SetMaterialFlag(512, 0), (2, 0), SetMaterialType(13), setVisible(1), timeline vt+0x40 setLoop(1), jumpTo(start), setScale(1). Off: setVisible(0), then setLoop(0), jumpTo(start), setScale(0) |
+| `Vehicle::enableSkinning` 0x309171 -> `CSkinnedMeshSceneNode::setIsSkinningEnabled` 0x2b2575 -> `CColladaSkinnedMesh::setIsSkinningEnabled` 0x2b1111 | `enableSkinning`: NULL +324 returns; else the +0x14c mesh's process in the vehicle scene's live `RetailActorDeformationPipeline` (`RetailActorScene::deformation()`), `setSkinningEnabled` |
+| ~Vehicle 0x311674 / 0x311690 | `playerMoveTarget` (PlayerTest +368 through the K21 `RetailAiWorld::playerUnknown368`, the one `moveToTarget` record), `playerLeaveDestroyedVehicle` (stopDriving(7, true) 0x304701, setVehicle(0), +312 = 0, `RetailPlayerObject::setLastUsedVehicle(0)` 0x301ebd, which `setVehicleName` now also uses), `playerStopMovingTo` (initMoveTo(0) 0x300dc1, stopMoving(false) 0x3019c9, flags240 &= ~0x1000) |
+
+Already answered by other parts: `timeline`, `startExplosionAnimation`, `removeExplosionAnimation` (K08
+`RetailWorldVehicleScene`, OG-193 / OG-246) and `playSound` (K12 `RetailWorldSound::vehiclePlaySound`,
+OG-199). Still explicit throws naming the original: the door rows (`setDoorSoundSuppression` +904,
+`isDoorOpened` 0x307e59, `doorInTransition` +1004 / +1005, `closeDoor` 0x30a58d with setDoorAnim 0x30a52d
+and doorTransitionCallback 0x313955: the door state's writers openDoor 0x313a7d / openDoorFromInside
+0x3139f9 / Vehicle(int) 0x30a955 are unported), `setBodyTexture` (no native material texture setter),
+`loadScene` / `finishLoadScene` / `removeShadow` (the non-pooled Load 0x30ff41 block) and
+`characterLastHitVehicles` / `playerLastHitVehicle` (Character +196, the K23 contact record; OG-200).
+
+`RetailHeightController::initializeSelected` is no longer a second copy of `init`: both are the private
+`selectTriangle` (validate, s_heightmap node, triangle, translated vertices, normal, cache,
+UpdateEdgesCollisions(slot)); `initializeSelected` also sets changed (+0x3c), `init` does not.
+
+Evidence: `port/build/reviews/OG-197/cont/og197_cont_oracle.py` (unicorn over the retail library, OG-108
+framework) -> `tests/world_host_vehicle_lights_original.inc`: `_resetLights` 5 cases, selectLights 6,
+lightsOff 3, siren 5, enableSkinning 3, the 0x30e948 test 7 and the light mount stretch 4.
+`world_host_vehicle_physics_test` compares the mount positions bit for bit and checks the rows' NULL /
+open behaviour; `retail_world_session_assets` enables two retail Vehicles (both complete enable:
+`_resetLights`, the K08 edges, CreateBody; Vehicle::clean then returns the K45 registry to empty), applies the K09 methods to one and the matching original call stream to the
+other's car_light_00 / car_light_01 / cop_lights pools (selectLights 3 / 1, lightsOff, siren on twice,
+off, `_resetLights`: 268 original event words) and requires identical visibility, material type / flag
+words and timeline time / scale / loop; then enableSkinning on the retail +324 skin and setLightMounts
+on the retail dummy_light nodes.
 
 ## World load
 
@@ -906,8 +944,9 @@ GetHeightFrom reads bit for bit with an independent controller.
 The retail load does not reach CreateBody: GSLoading still stops at step 9 (since OG-246: WeaponManager::init's\r
 CColladaDatabase::constructNode("./gun_rpg.bdae", ...) 0x2971c9), and
 a retail Vehicle's `enable` -> `grabSceneNode` 0x310499 passes its GS3DStuff::SetMaterialType 0x2dc0a5
-calls (OG-234) and stops before CreateBody at the K09 `RetailVehicleHost::resetLights`
-(Vehicle::_resetLights 0x30805d). The rest of GS3DStuff::update (the GameObjectManager pass,
+calls (OG-234), the K09 `_resetLights` 0x30805d (OG-197 continuation), the K08 `addPooledChild`
+edges (OG-248), CreateBody and the K09 enableSkinning / backface culling / interior tail: when driven
+directly (retail_world_session_assets) it completes. The rest of GS3DStuff::update (the GameObjectManager pass,
 the shared `RetailWorldStepState`, the timestamp commit) has no production caller yet. Character
 PhysicAttributes still have no jump controller (the borrowed `jumpShape`).
 

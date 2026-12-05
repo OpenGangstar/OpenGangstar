@@ -18,6 +18,7 @@
 #include "filesystem.h"
 #include "retail_achievements.h"
 #include "retail_actor_deformation.h"
+#include "retail_actor_material.h"
 #include "IFileStream.h"
 #include "retail_save.h"
 #include "retail_sprite.h"
@@ -61,6 +62,9 @@ const AiOracleLine missionOracle[] = {
 const AiOracleLine kindsOracle[] = {
 #include "world_host_kinds_original.inc"
 };
+// OG-197 continuation: the original light / siren / skinning tail
+// (port/build/reviews/OG-197/cont/og197_cont_oracle.py).
+#include "world_host_vehicle_lights_original.inc"
 void require(bool value, const std::string &message) {
     if (!value)
         throw std::runtime_error(message);
@@ -221,6 +225,19 @@ struct RigVehicleHost final : StrictVehicleHost {
     void setNodeRotation(RetailVehicle &v, RetailVehicleNode n, const RetailSceneQuaternion &q) override {
         k09().setNodeRotation(v, n, q);
     }
+    // OG-197 continuation: the light / siren tail, _resetLights, enableSkinning, the ~Vehicle Player rows.
+    void resetLights(RetailVehicle &v) override { k09().resetLights(v); }
+    float rearDamage(RetailVehicle &v) override { return k09().rearDamage(v); }
+    void setLightMounts(RetailVehicle &v, const RetailVehiclePoint &rear, const RetailVehiclePoint &front) override {
+        k09().setLightMounts(v, rear, front);
+    }
+    void selectLights(RetailVehicle &v, std::int32_t direction) override { k09().selectLights(v, direction); }
+    void lightsOff(RetailVehicle &v) override { k09().lightsOff(v); }
+    void siren(RetailVehicle &v, bool on) override { k09().siren(v, on); }
+    void enableSkinning(RetailVehicle &v, bool on) override { k09().enableSkinning(v, on); }
+    const RetailVehicle *playerMoveTarget() override { return k09().playerMoveTarget(); }
+    void playerLeaveDestroyedVehicle() override { k09().playerLeaveDestroyedVehicle(); }
+    void playerStopMovingTo() override { k09().playerStopMovingTo(); }
     RetailTrailManager &trailManager() override { return k09().trailManager(); }
     // ---- K12 (RetailWorldSound, OG-199)
     RetailWorldSound &k12() { return bound(session, "RetailVehicleHost").sound(); }
@@ -724,6 +741,192 @@ struct Application {
     }
 };
 
+// OG-197 continuation (K09): the light, siren and skinning callees of RetailWorldVehiclePhysics over
+// the retail pooled scenes (car_light_00 / car_light_01 / cop_lights.bdae grabbed by grabSceneNode).
+// Vehicle A gets the K09 methods; vehicle B, grabbed from the same pools, gets the original call
+// stream of the matching world_host_vehicle_lights_original.inc case applied with the native
+// primitives (GS3DStuff::SetMaterialFlag / SetMaterialType, ISceneNode::setVisible, the timeline's
+// jumpTo / setScale / setLoop). Both scene sets must then hold the same state, word for word.
+std::uint32_t lightFloatBits(float value) {
+    std::uint32_t u;
+    std::memcpy(&u, &value, sizeof u);
+    return u;
+}
+
+std::array<RetailActorScene *, 5> lightScenes(RetailVehicle &vehicle) {
+    const auto &p = vehicle.pooledScene();
+    return {p.lights[0], p.lights[1], p.lights[2], p.lights[3], p.siren};
+}
+
+std::vector<std::uint32_t> lightState(RetailVehicle &vehicle) {
+    std::vector<std::uint32_t> words;
+    std::function<void(RetailActorSceneNode &)> walk = [&](RetailActorSceneNode &node) {
+        words.push_back(node.locallyVisible());
+        words.push_back(node.visible());
+        for (std::size_t i = 0; i < node.materialCount(); ++i) {
+            const auto &material = *node.materialOwner(i);
+            words.push_back(material.type());
+            words.push_back(material.state().vertexColorControl);
+            words.push_back(material.state().flags);
+            words.push_back(material.state().dirtyFlags);
+        }
+        for (auto *child : node.children())
+            walk(*child);
+    };
+    for (auto *scene : lightScenes(vehicle)) {
+        require(scene != nullptr, "OG-197: the light / siren pools were grabbed");
+        walk(scene->root());
+        if (auto *t = retailFirstAnimatorTimeline(scene->root())) {
+            words.push_back(1);
+            words.push_back(static_cast<std::uint32_t>(t->timeMs()));
+            words.push_back(lightFloatBits(t->getScale()));
+            words.push_back(t->getLoop());
+        } else {
+            words.push_back(0);
+        }
+    }
+    return words;
+}
+
+// The case of `function(argument)` whose relevant timelines (all present or not) and siren visibility
+// are the retail scenes' (every case used here has all four light nodes present).
+const OriginalLightCase &originalLightCase(RetailVehicle &vehicle, const std::string &function,
+                                           std::int32_t argument) {
+    const auto scenes = lightScenes(vehicle);
+    std::vector<std::size_t> relevant;
+    if (function == "selectLights")
+        relevant = argument == 3 ? std::vector<std::size_t>{2, 3} : std::vector<std::size_t>{0, 1};
+    else if (function == "lightsOff")
+        relevant = {0, 1, 2, 3};
+    else if (function == "siren")
+        relevant = {4};
+    bool present = true;
+    for (auto k : relevant)
+        present = present && retailFirstAnimatorTimeline(scenes[k]->root()) != nullptr;
+    const bool sirenVisible = scenes[4]->root().visible();
+    for (const auto &c : originalLights) {
+        if (function != c.function || argument != c.argument ||
+            !(c.lights[0] && c.lights[1] && c.lights[2] && c.lights[3]))
+            continue;
+        bool all = true;
+        for (auto k : relevant)
+            all = all && c.timelines[k] != 0;
+        if (all != present || (function == "siren" && argument == 1 && (c.sirenVisible != 0) != sirenVisible))
+            continue;
+        return c;
+    }
+    throw std::runtime_error("OG-197: no original case for " + function + "(" + std::to_string(argument) + ")");
+}
+
+void applyOriginalLights(RetailVehicle &vehicle, const OriginalLightCase &c) {
+    const auto scenes = lightScenes(vehicle);
+    const auto node = [&](std::uint32_t id) -> RetailActorSceneNode & { return scenes.at(id)->root(); };
+    const auto timeline = [&](std::uint32_t id) -> RetailTimeline & {
+        auto *t = retailFirstAnimatorTimeline(node(id));
+        require(t != nullptr, std::string("OG-197: the original case ") + c.label + " uses a NULL timeline");
+        return *t;
+    };
+    for (std::uint32_t i = 0; i < c.count;) {
+        const std::uint32_t code = c.events[i], n = c.events[i + 1];
+        const std::uint32_t *a = c.events + i + 2;
+        switch (code) {
+        case 1: setRetailActorMaterialFlag(node(a[0]), a[1], a[2] != 0); break;
+        case 2: setRetailActorMaterialType(node(a[0]), a[1]); break;
+        case 3: node(a[0]).setVisible(a[1] != 0); break;
+        case 4: // the oracle's start (+0x10) of timeline id is 100 * (id + 1) + 7
+            require((a[1] - 7) % 100 == 0, "OG-197: an oracle jumpTo argument is a timeline start");
+            timeline(a[0]).jumpTo(timeline((a[1] - 7) / 100 - 1).startTime());
+            break;
+        case 5: {
+            float value;
+            std::memcpy(&value, &a[1], sizeof value);
+            timeline(a[0]).setScale(value);
+            break;
+        }
+        case 6: timeline(a[0]).setLoop(a[1] != 0); break;
+        case 9: break; // getVisibility: a read
+        default: throw std::runtime_error("OG-197: unexpected original light event");
+        }
+        i += 2 + n;
+    }
+}
+
+void retailVehicleLights(RetailWorldSession &session, const std::vector<std::shared_ptr<RetailVehicle>> &vehicles,
+                         const std::string &stop) {
+    auto &a = *vehicles.front();
+    RetailVehicle *b = nullptr;
+    for (std::size_t i = 1; i < vehicles.size() && !b; ++i) {
+        std::string other = "ok";
+        try {
+            vehicles[i]->enable();
+        } catch (const std::exception &e) {
+            other = e.what();
+        }
+        require(other == stop, "OG-197: a second Vehicle's enable ends the same way: " + other);
+        if (vehicles[i]->pooledScene().lights[0])
+            b = vehicles[i].get();
+    }
+    require(b != nullptr && a.pooledScene().lights[0] != nullptr, "OG-197: two Vehicles with grabbed light pools");
+    require(lightState(a) == lightState(*b), "OG-197: two fresh grabs after _resetLights hold the same state");
+    auto &k09 = session.vehiclePhysics();
+    struct Step {
+        const char *function;
+        std::int32_t argument;
+        std::function<void(RetailVehicle &)> call;
+    };
+    const Step steps[] = {
+        {"selectLights", 3, [&](RetailVehicle &v) { k09.selectLights(v, 3); }},
+        {"selectLights", 1, [&](RetailVehicle &v) { k09.selectLights(v, 1); }},
+        {"lightsOff", 0, [&](RetailVehicle &v) { k09.lightsOff(v); }},
+        {"siren", 1, [&](RetailVehicle &v) { k09.siren(v, true); }},
+        {"siren", 1, [&](RetailVehicle &v) { k09.siren(v, true); }},
+        {"selectLights", 3, [&](RetailVehicle &v) { k09.selectLights(v, 3); }},
+        {"siren", 0, [&](RetailVehicle &v) { k09.siren(v, false); }},
+        {"resetLights", 0, [&](RetailVehicle &v) { k09.resetLights(v); }},
+    };
+    std::size_t events = 0;
+    std::cout << "OG-197 K09 light cases over the retail pools:";
+    for (const auto &step : steps) {
+        const auto &c = originalLightCase(*b, step.function, step.argument);
+        step.call(a);
+        applyOriginalLights(*b, c);
+        require(lightState(a) == lightState(*b), std::string("OG-197: ") + step.function + "(" +
+                                                     std::to_string(step.argument) +
+                                                     ") matches the original case " + c.label);
+        events += c.count;
+        std::cout << ' ' << step.function << '(' << step.argument << ")=" << c.label;
+    }
+    std::cout << " (" << events << " original event words)\n";
+    // Vehicle::enableSkinning 0x309171 over the retail skin (+324).
+    if (auto *skin = a.pooledScene().skin) {
+        auto *mesh = skin->mesh();
+        require(mesh != nullptr && mesh->skin() != nullptr, "OG-197: the retail +324 is a skinned mesh node");
+        for (const auto &o : originalSkinning) {
+            if (!o.skin)
+                continue;
+            k09.enableSkinning(a, o.value);
+            require(o.count == 3 && o.events[0] == 7 && (o.events[2] != 0) == o.value &&
+                        mesh->skinningEnabled() == o.value,
+                    std::string("OG-197: enableSkinning ") + o.label + " reaches the skin's setIsSkinningEnabled");
+        }
+        std::cout << "OG-197 K09 enableSkinning over the retail +324 skin: enable / disable\n";
+    } else {
+        std::cout << "OG-197 K09 enableSkinning: the retail Vehicle has no +324 skin (0x30917a returns)\n";
+        k09.enableSkinning(a, true);
+    }
+    // UpdatePhysic's mount positions (0x30e9be / 0x30ea02 vt+0xb4) over the retail dummy_light nodes.
+    const auto &p = a.pooledScene();
+    if (p.lightMountRear && p.lightMountFront) {
+        const RetailVehiclePoint rear{p.lightOffsetRear[0], p.lightOffsetRear[1], p.lightOffsetRear[2] + 2.5f};
+        const RetailVehiclePoint front{p.lightOffsetFront[0], p.lightOffsetFront[1], p.lightOffsetFront[2] - 1.25f};
+        k09.setLightMounts(a, rear, front);
+        require(p.lightMountRear->position() == rear && p.lightMountFront->position() == front,
+                "OG-197: setLightMounts positions +848 then +852");
+        k09.setLightMounts(a, p.lightOffsetRear, p.lightOffsetFront);
+        std::cout << "OG-197 K09 setLightMounts over the retail dummy_light_01 / 02 nodes\n";
+    }
+}
+
 // OG-196 (K45): the session's Vehicle PhysicAttributes over the retail world. Every loaded Vehicle
 // (its retail Structs::Car tuning, metatype and pool) first goes through LevelObject::enable's
 // grabSceneNode (Vehicle 0x310499), which reaches CreateBody only after its GS3DStuff::SetMaterialType
@@ -745,20 +948,34 @@ void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManage
     auto *terrain = session.terrain();
     require(terrain != nullptr, "OG-196: the step-6 terrain context exists");
     // The production body path passes grabSceneNode's SetMaterialType(repairGlass, 25) / (repairLight,
-    // 13) (OG-234) and stops at its K09 _resetLights 0x30805d, before CreateBody. Update this when the
-    // K09 owner lands.
+    // 13) (OG-234), the K09 _resetLights 0x30805d (OG-197 continuation), the siren / repair material,
+    // visibility and timeline calls and the dummy_light / cop_lights findUid, the K08 mount->addChild
+    // (pooled scene) edges (OG-248), Vehicle::CreateBody 0x30fac9 (flags & 1: the K45 PhysicAttributes),
+    // the K09 enableSkinning(false) over the retail skin, enableBackfaceCulling and toggleInterior: the
+    // retail Vehicle enable completes.
     std::string enableStop = "ok";
     try {
         vehicles.front()->enable();
-    } catch (const RetailOtherClusterReached &e) {
+    } catch (const std::exception &e) {
         enableStop = e.what();
     }
-    std::cout << "OG-196 Vehicle enable / grabSceneNode stops at: " << enableStop << '\n';
-    require(enableStop == "K09 RetailVehicleHost::resetLights",
-            "OG-196: Vehicle enable stops at K09 RetailVehicleHost::resetLights (Vehicle::_resetLights 0x30805d): " +
-                enableStop);
-    require(!vehicles.front()->physicAttributesObject() && k45.liveAttributes() == 0,
-            "OG-196: grabSceneNode stops before CreateBody (K09 _resetLights)");
+    std::cout << "OG-196 Vehicle enable / grabSceneNode: " << enableStop << '\n';
+    require(enableStop == "ok", "OG-197: the retail Vehicle enable completes (CreateBody and the K09 tail): " +
+                                    enableStop);
+    require(vehicles.front()->physicAttributesObject() && k45.liveAttributes() == 1,
+            "OG-196: grabSceneNode's CreateBody made the K45 PhysicAttributes");
+    retailVehicleLights(session, vehicles, enableStop);
+    // Vehicle::clean 0x310dcd on the enabled Vehicles (DestroyWheels, DestroyBody, delete
+    // PhysicAttributes +24, EvVehicleDeactivated) returns the K45 registry to empty for the checks below.
+    std::size_t enabled = 0;
+    for (auto &v : vehicles)
+        if (v->physicAttributesObject()) {
+            v->clean();
+            require(!v->physicAttributesObject(), "OG-196: Vehicle::clean deletes the CreateBody PhysicAttributes");
+            ++enabled;
+        }
+    require(enabled >= 2 && k45.liveAttributes() == 0, "OG-196: Vehicle::clean leaves the K45 registry");
+    std::cout << "OG-196 Vehicle enable completed (CreateBody) and Vehicle::clean on " << enabled << " retail Vehicles\n";
     auto &world = session.physics().world();
     const auto &types = session.materialTypes();
     const auto &node = terrain->heightmapNode();

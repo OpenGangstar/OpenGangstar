@@ -6986,10 +6986,11 @@
       ],
       "blockers": [],
       "baseline": "2c3dfab",
-      "status": "VERIFIED",
+      "status": "DONE",
       "cluster": "K09",
       "evidence": "port/build/reviews/OG-197/ (og197_oracle.py, review/). RetailWorldVehiclePhysics: K22 spawn callees (Vehicle::clean 0x310dcd with DestroyWheels 0x309e69, setSpeed 0x30bccd lane tail, PhysicAttributes::Init 0x3200f9, GetHeight) and 13 of 37 K09 host methods, matched against original execution (Init 176 words, setSpeed 312, clean 39). World load stops at K21 AIManager::getInstance 0x2dbae9. 148/148 Release+Debug, smoke exit 0.",
-      "follow_ups": "24 open K09 methods with blockers in HOST_INVENTORY.md (light/siren tail needs OG-234; door state; Load scene block; textures/timelines; enableSkinning; SoundManager::playEx K12; Player/Character fields K04/K17). RetailHeightController::initializeSelected (test-fixture helper) near-duplicates init: rebuild on init(slot) or retire. Not yet composed into RetailWorldSession (composition lines in OG-197 report)."
+      "follow_ups": "24 open K09 methods with blockers in HOST_INVENTORY.md (light/siren tail needs OG-234; door state; Load scene block; textures/timelines; enableSkinning; SoundManager::playEx K12; Player/Character fields K04/K17). RetailHeightController::initializeSelected (test-fixture helper) near-duplicates init: rebuild on init(slot) or retire. Not yet composed into RetailWorldSession (composition lines in OG-197 report).",
+      "integration_note": "Continuation integrated after independent review (ACCEPT; 10 real rows match disassembly, oracle byte-identical; reviewer rebased onto OG-248 so retail Vehicle enable now completes: _resetLights, mount edges, CreateBody 0x30fac9, enableSkinning, culling, toggleInterior; test runs Vehicle::clean 0x310dcd). Release/Debug 177/177, 0 warnings, smoke 0, digest unchanged. Remaining K09 throws: doors (openDoor 0x313a7d etc., OG-252), setBodyTexture, non-pooled Load block, Character +196 last-hit rows. RetailNpc::lastHitVehicle is a second +196 model to reconcile."
     },
     {
       "id": "OG-198",
@@ -7144,7 +7145,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K18"
     },
     {
@@ -7177,7 +7178,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K20"
     },
     {
@@ -7267,7 +7268,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K25"
     },
     {
@@ -7320,7 +7321,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS",
+      "status": "REVIEW",
       "cluster": "K29"
     },
     {
@@ -7441,7 +7442,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K36"
     },
     {
@@ -7458,7 +7459,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K37"
     },
     {
@@ -7476,7 +7477,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K38"
     },
     {
@@ -7494,7 +7495,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K39"
     },
     {
@@ -7543,7 +7544,7 @@
       "dependencies": [],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW",
+      "status": "VERIFIED",
       "cluster": "K42"
     },
     {
@@ -7560,7 +7561,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "cluster": "K43"
     },
     {
@@ -7915,7 +7916,7 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "REVIEW"
+      "status": "VERIFIED"
     },
     {
       "id": "OG-251",
@@ -7947,6 +7948,44 @@
       "dependencies": [
         "OG-208",
         "OG-197"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-253",
+      "description": "Follow-ups from the OG-213 review: (1) RetailMissionScriptHost::playerInitDriving (retail_mission.cpp:523) still throws; route it to the new RetailPlayerObject::initDriving (PlayerTest::initDriving 0x301911). (2) Fidelity: RetailPlayer::initDriving (OG-140) throws on NULL nearVehicle before CameraManager::goBehind, where the original passes NULL straight to goBehind; port the original NULL path. (3) RetailRandomPosition::GetRandomDestination 0x31aa5d is private; expose it for K25 exitVehicleToSidewalk (still blocked on PhysicAttributes::Init 0x3200f9).",
+      "resources": [
+        "port/retail_mission.cpp (playerInitDriving)",
+        "port/retail_player.*",
+        "port/retail_random_position*"
+      ],
+      "priority": 2,
+      "complexity": "low",
+      "dependencies": [
+        "OG-213"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "OG-254",
+      "description": "Session routing for GS3DStuff::update callees (from OG-250 review): add RetailSessionHost::updateWantedLevel(double) in retail_session.h forwarding to RetailWantedLevelManager::update over its private WantedHost (WantedLevelManager::update 0x342fc9); route updateVisibility 0x2dd7e1 to OG-200's session visibilityHost(); compose ScriptManager::update 0x33f511 via the K29 host (OG-216) once landed; wire K41 RetailWorldSave (OG-228) and K31 hosts (OG-218) into RetailWorldSession. Fix stale comment in world_host_vehicle_attributes.h ~116-123 (vehicles clear is 0x2e084e..0x2e085a; GS3DStuff::update now ported).",
+      "resources": [
+        "port/world_session.*",
+        "port/retail_session.*",
+        "port/world_host_vehicle_attributes.h (comment)"
+      ],
+      "priority": 1,
+      "complexity": "medium",
+      "dependencies": [
+        "OG-250",
+        "OG-200",
+        "OG-216",
+        "OG-228",
+        "OG-218"
       ],
       "blockers": [],
       "baseline": "pending",
