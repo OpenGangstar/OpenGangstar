@@ -8573,7 +8573,7 @@
       "blockers": [],
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
-      "status": "VERIFIED",
+      "status": "DONE",
       "notes": " Dispatched on aa720e2 (BATCH26 window). Already delivered by OG-283a/OG-283b (DONE). Worker found only a 1-line consolidation: RetailWorldVehiclePhysics::physicInfo calls RetailCharacter::characterPhysics(). Mark DONE when that lands. 1-line review ACCEPT (characterPhysics() identical cast)."
     },
     {
@@ -9401,7 +9401,7 @@
       "blockers": [],
       "source": "OG-318 hand-back",
       "baseline": "after OG-318 + OG-276 land",
-      "status": "VERIFIED",
+      "status": "DONE",
       "notes": " Merged scope of the duplicate OG-333 (removed): K07 Player vehicle phase 2: justStoleCar 0x301759 (+0x1f8, resetPreviousPos 0x309d2d, getUniqueId 0x307fb5), hijacked 0x2f64b9, exitVehicle 0x2f6001, getInVehicle 0x2f390d, closeVehicleDoorFromInside 0x2f1921, throwOutDriver 0x2f4cf9; bind playerDrives owners in world_session (lazy scriptManagerHostPart); consolidate vulkan.cpp CityPlayerCarHost vehicleFields/justStoleCar, combatPositionInVehicle, K19 NPC positionInVehicle (SetXForm tail 0x2f4b8a), seat rotation duplicates Worker dispatched on 90b7fda. Worker done: justStoleCar 0x301759 ported, positionInVehicle routed, playerDrives bound in production, seat helpers consolidated to retail_character; conflicts with OG-329 beenStolen accessors (drop duplicate at integration). Remaining: K19 NPC transitions, vulkan.cpp duplicates. Review ACCEPT. OG-329 landed first: at integration replace the retail_vehicle.h hunk with review/retail_vehicle_h_after_og329.patch."
     },
     {
@@ -9420,7 +9420,7 @@
       "blockers": [],
       "source": "OG-280b hand-back",
       "baseline": "origin/main + OG-280b-final",
-      "status": "VERIFIED",
+      "status": "DONE",
       "notes": " Worker dispatched on 8e67a76+OG-280b-final. Worker done: setManagerState full switch (jump table 0x42f270), forceDespawn 0x2dc395, K31 enterFailure via K29 owner; +0x13c relocation block strict. Next gap: pooled NPC/vehicle OnSpawn leaves no scene (load-dependent stop). Review on 90b7fda. Review ACCEPT-WITH-FIXES: apply after OG-335 (OG-327-final.patch targets 90b7fda+OG-335 test hunk; standalone fallback exists). Row-16 now requires \"LevelObject position requires its current scene.\" deterministically."
     },
     {
@@ -9500,7 +9500,7 @@
       "blockers": [],
       "source": "OG-316 hand-back",
       "baseline": "origin/main 0b92a63",
-      "status": "VERIFIED",
+      "status": "DONE",
       "depends_on": [
         "OG-320"
       ],
@@ -9542,12 +9542,12 @@
       "blockers": [],
       "source": "OG-307 review",
       "baseline": "origin/main 0b92a63 + OG-307-final",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "depends_on": [
         "OG-323"
       ],
       "description": "After OG-323 lands: route explode tail showHighlight(-1) to OG-306 cityMissionCarMarks (forward-declare, owns(hideHighlight), retailMissionCarShowHighlight(..., -1, true)); update test production sets; record cp36 new strict stop (0x3130ce +344 highlight check, applyExplosionDamage, EventManager::raise, stopSiren, cleanupTargetDetection) as expected. Hunk in port/build/reviews/OG-323/review/review.md.",
-      "notes": "From OG-323 review. Worker dispatched on aa720e2. Worker done: vulkan.cpp CityMissionCarExplosion owns/calls hideHighlight; cp36 stop now names five owners."
+      "notes": "From OG-323 review. Worker dispatched on aa720e2. Worker done: vulkan.cpp CityMissionCarExplosion owns/calls hideHighlight; cp36 stop now names five owners. Review ACCEPT. Nits: owns(hideHighlight) could check name==current; test header comment retail_mission_stage_explode.cpp:18-19. Pre-existing OG-306: hide path clears highlight even when original keeps +20."
     },
     {
       "id": "OG-335",
@@ -9566,7 +9566,7 @@
       "blockers": [],
       "source": "OG-279b review",
       "baseline": "origin/main 0b92a63 + BATCH20 + OG-279b-final",
-      "status": "VERIFIED",
+      "status": "DONE",
       "description": "Intermittent Debug failure of retail_world_session_assets under parallel ctest (BATCH23 integ: Failed after 11.49 s; passed alone in 3.3 s and in a full -j 8 rerun). Find the shared resource or timing dependence (temp/save dir, asset file locking, wall-clock) and make the test deterministic without weakening it.",
       "notes": "Output of the failing run was lost (LastTest.log overwritten). Worker dispatched on 90b7fda. Lead from OG-327: SpawnPoint::spawn 0x3067d5 pooled reuse under wall-clock load -> getPosition throws without scene. Worker done: root cause wall-clock load elapsed into SpawnPoint timers (>=8 s); fix RetailWorldSessionOwners::deviceClock + test SteppedClock 33 ms; terminate handler removeSaves. Follow-up: npc/player/side-mission session tests could pass deviceClock. Review ACCEPT-WITH-FIXES: firstElapsed captured before first post-switch update; minimal hunks. Integrate with OG-327-final (both edit the same test region; reconcile). Open: world_host_npc/player/side_mission sessions still steady_clock; %TEMP% holds ~1075 stale og239_world_session_* dirs (test leak, investigate)."
     },
@@ -9617,9 +9617,9 @@
     },
     {
       "id": "OG-338",
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "description": "Resolve the unbound host inventory rows RetailBulletTraceSceneNode::automaticCulling / setAutomaticCulling / registerNodeForRendering and RetailPlayerObserver::call: port or bind to the original owners (verify addresses), or make them explicit strict stops naming the original function; no silent no-ops.",
-      "notes": "Dispatched on ad42570."
+      "notes": "Dispatched on ad42570. Worker done (vs ad42570): culling rows routed to RetailWorldSessionBoundary::BulletSceneNode; registerNodeForRendering strict stop (CSceneManager::registerNodeForRendering 0x2196fd); RetailPlayerObserver now std::function. unbound 9->5, gate 23->24."
     },
     {
       "id": "OG-339",
@@ -9644,6 +9644,12 @@
       "status": "AVAILABLE",
       "description": "Session tests: pass a stepped deviceClock in world_host_npc / world_host_player / world_host_side_mission_session (OG-335 follow-up), and find the og239_world_session_* %TEMP% save-dir leak (~1075 stale dirs) and make every test remove its save dir on all exit paths. Blocked until OG-335 lands.",
       "notes": "From OG-335 review."
+    },
+    {
+      "id": "OG-343",
+      "status": "AVAILABLE",
+      "description": "Native CSceneManager registration / drawAll owner (registerNodeForRendering 0x2196fd pass lists, drawAll 0x2d87a9) consumed by the Vulkan transparent pass (vulkan.cpp flushTransparent); route BulletTraceManager::OnRegisterSceneNode 0x2f035d / onAnimate / render and takeBulletTraceDraws() in production. Replaces the OG-338 strict stop. Needs OG-284 (vulkan.cpp) landed.",
+      "notes": "From OG-338."
     }
   ],
   "orchestrator_resources": [

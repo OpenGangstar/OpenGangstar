@@ -293,6 +293,9 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     void updateScripts(RetailScriptManagerHost &world, std::int32_t elapsed);
     // ScriptManager::update's own state (pause flag, vehicle-name timer, achievement timer, s_failure).
     const RetailScriptManager &scriptManagerState() const { return scriptManager; }
+    // OG-326: ScriptManager::getInstance 0x33d361 for the world hosts that call into it (K07 ScriptManager::
+    // playerDrives 0x33d141): the same instance updateScripts runs.
+    RetailScriptManager &scriptManagerInstance() { return scriptManager; }
     // OG-192: WantedLevelManager::s_bTutoWantedLevel 0x4baa6c, a class static (stored without
     // getInstance), held by the manager state as RetailWantedLevelManager::tutorialShown.
     bool &wantedTutorialShown() { return wantedState.manager().tutorialShown; }
@@ -336,6 +339,9 @@ class RetailSessionHost final : public RetailWorldLoadHost {
     RetailScriptExecution *scripts() { return scriptExecution.get(); }
     std::int32_t scriptUnknown92() const { return unknown92; } // ScriptManager +0x5c
     std::int32_t cinematicState() const { return cinematic; } // ScriptManager +0x10
+    // OG-327: the +0x10 store of ScriptManager::setState 0x33f1ed (0x33f218), its one writer (the K29
+    // RetailWorldScriptManagerHost::setManagerState).
+    void setCinematicState(std::int32_t state) { cinematic = state; }
     const RetailLevelObjectHighlights &highlights() const { return highlightTables; }
     // GS3DStuff::s_TrailMgr (GS3DStuff::GetTrailMgr: the vehicles' RetailVehicleHost::trailManager).
     RetailTrailManager *trailManager() { return trails.get(); }

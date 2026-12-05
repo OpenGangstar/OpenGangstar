@@ -111,6 +111,127 @@ std::optional<std::int32_t> RetailWorldScriptManagerSessionBinding::playerVehicl
     return seats.vehicle(*seat).tuning().vehicleIndex;
 }
 
+// ---- OG-327: the ScriptManager::setState 0x33f1ed rows
+RetailScriptExecution &RetailWorldScriptManagerSessionBinding::scripts(const char *read)
+{
+    // The Script table (+0 / +8) and +0x14 / +0x4d belong to the session's ScriptManager once loadScript built it.
+    if (auto *s = session().host().scripts())
+        return *s;
+    throw std::logic_error(std::string(read) + " before ScriptManager::loadScript 0x33ef8d built the Script table.");
+}
+
+// ScriptManager::s_playerTest (GOT 0x1ea0, setState's loads at 0x33f25a / 0x33f3e6 / 0x33f40a): stored at
+// GS3DStuff::load step 9, dereferenced without a NULL test.
+RetailPlayerObject &RetailWorldScriptManagerSessionBinding::scriptPlayer(const char *read)
+{
+    if (auto *p = session().host().scriptPlayer())
+        return *p;
+    throw std::logic_error(std::string(read) + " on a NULL ScriptManager::s_playerTest (the original dereferences it).");
+}
+
+void RetailWorldScriptManagerSessionBinding::setCinematicState(std::int32_t state) { session().host().setCinematicState(state); }
+bool RetailWorldScriptManagerSessionBinding::cutsceneSkipped()
+{
+    return scripts("ScriptManager +0x4d (ScriptManager::setState 0x33f3d0)").worldFields().cutsceneSkipped;
+}
+void RetailWorldScriptManagerSessionBinding::clearCutsceneSkipped()
+{
+    scripts("ScriptManager +0x4d (ScriptManager::setState 0x33f49a)").worldFields().cutsceneSkipped = false;
+}
+void RetailWorldScriptManagerSessionBinding::resumeBlockingCommands()
+{
+    scripts("ScriptManager::resumeBlockingCommands 0x33d3d1").vm().resumeBlockingCommands();
+}
+// CameraManager::getInstance()->setTouchScreenInputs 0x331de5 / updateUpVector 0x332081 on the application
+// CameraManager (the session host's and the K25 owner's binding of it).
+void RetailWorldScriptManagerSessionBinding::setCameraTouchScreenInputs(bool value)
+{
+    session().host().setCameraTouchScreenInputs(value);
+}
+void RetailWorldScriptManagerSessionBinding::cameraUpdateUpVector(float angle)
+{
+    session().controlsUi().cameraUpdateUpVector(angle);
+}
+void RetailWorldScriptManagerSessionBinding::lockControls() { session().host().controlManager().lock(); }
+void RetailWorldScriptManagerSessionBinding::unlockControls() { session().host().controlManager().unlock(); }
+// WantedLevelManager::getInstance 0x2dba05 (setState's `blx r4` before each call) over its K32 host.
+void RetailWorldScriptManagerSessionBinding::storeWantedLevel() { session().host().wantedInstance().storeWantedLevel(); }
+void RetailWorldScriptManagerSessionBinding::resetWantedLevel()
+{
+    auto &host = session().host();
+    host.wantedInstance().resetWantedLevel(host.wantedHost());
+}
+void RetailWorldScriptManagerSessionBinding::lockWantedLevel(std::int32_t level)
+{
+    session().host().wantedInstance().lock(level);
+}
+void RetailWorldScriptManagerSessionBinding::unlockWantedLevel() { session().host().wantedInstance().unlock(); }
+void RetailWorldScriptManagerSessionBinding::restoreWantedLevel()
+{
+    auto &host = session().host();
+    host.wantedInstance().restoreWantedLevel(host.wantedHost());
+}
+void RetailWorldScriptManagerSessionBinding::playerClearTarget()
+{
+    scriptPlayer("PlayerTest::_SetTarget 0x301261 (ScriptManager::setState 0x33f264)").setPlayerTarget(nullptr, false);
+}
+void RetailWorldScriptManagerSessionBinding::playerGoToIdle()
+{
+    scriptPlayer("Character::goToIdle 0x2f1cfd (ScriptManager::setState 0x33f26e)").goToIdle();
+}
+// Character::setNextAnimation(int, int, bool, bool, bool) 0x2f1f35: `ldr r3, [r0, #0xec]; lsls r2, r3, #0x14; bmi`
+// (bit 0x800 set: nothing), else `str r1, [r0, #0xf4]`.
+void RetailWorldScriptManagerSessionBinding::playerSetNextAnimation(std::int32_t id)
+{
+    auto &player = scriptPlayer("Character::setNextAnimation 0x2f1f35 (ScriptManager::setState 0x33f426)");
+    if (!(player.movementState().movementFlags & 0x800u))
+        player.nextAnimationWord() = id;
+}
+void RetailWorldScriptManagerSessionBinding::clearPlayerUnknown377()
+{
+    scriptPlayer("PlayerTest +0x179 (ScriptManager::setState 0x33f3f0)").carState().unknown377 = false;
+}
+bool RetailWorldScriptManagerSessionBinding::playerHasLastUsedVehicle()
+{
+    return static_cast<bool>(scriptPlayer("PlayerTest +0x13c (ScriptManager::setState 0x33f2b8)").lastUsedVehicle);
+}
+
+// GS3DStuff::forceDespawn(int) 0x2dc395:
+//   0x2dc3aa  GameObjectManager::GetFirst(s_gom, 0) 0x314ff5; 0x2dc3b0 PlayerTest::GetPlayer 0x300dc9 (once);
+//   0x2dc3ba  +4 & 0x490 (`movs r3, #0x92; lsls r3, #3`), else next (+0xc);
+//   0x2dc3c4  LevelObject::s_type[byte +0x24] == type, else next;
+//   0x2dc3e0  GetPlayer() +0x170 / +0x138 / +0x13c (pointer compares) equal: next;
+//   0x2dc406  GameObjectManager::despawn 0x316579; its result is the next object.
+void RetailWorldScriptManagerSessionBinding::forceDespawn(std::int32_t type)
+{
+    auto &s = session();
+    auto *gom = s.loader().manager();
+    if (!gom)
+        throw std::logic_error("GS3DStuff::forceDespawn(int) 0x2dc395: GS3DStuff::gom is NULL (before "
+                               "GameObjectManager::Setup; the original dereferences it).");
+    RetailPlayerObject *player = s.player().get();
+    for (auto *entity = gom->lists().first(0); entity;) {
+        auto *object = dynamic_cast<RetailLevelObject *>(entity);
+        if (!object)
+            throw std::logic_error("GS3DStuff::forceDespawn(int) 0x2dc395: a GameObjectManager list-0 entry that is "
+                                   "not a LevelObject.");
+        if ((object->flags() & 0x490u) && s.tables().category[object->cachedMetatype()] == type) {
+            if (!player)
+                throw std::logic_error("GS3DStuff::forceDespawn(int) 0x2dc3e4: PlayerTest::GetPlayer 0x300dc9 is NULL "
+                                       "(the original dereferences it).");
+            auto &words = player->objectWords();
+            const auto &script = player->scriptState();
+            if (!words.holds(script.moveToTarget, object) && !words.holds(script.nearVehicle, object) &&
+                !words.holds(player->lastUsedVehicle, object)) {
+                entity = retailGameObjectDespawn(*object, RetailDespawnOwners{s.lock(), s.host().events(), s.tables(),
+                                                                              gom->lists(), s.spawnPoints()});
+                continue;
+            }
+        }
+        entity = entity->next();
+    }
+}
+
 // ---------------------------------------------------------------- RetailWorldScriptManagerHost
 RetailWorldScriptManagerHost::RetailWorldScriptManagerHost(RetailWorldScriptManagerOwners owners,
                                                            RetailScriptManagerSprites sprites)
@@ -181,13 +302,87 @@ bool RetailWorldScriptManagerHost::barsAnimationOver()
 }
 void RetailWorldScriptManagerHost::updateBars(std::int32_t) { bars.update(setupSprites.cinematicsHud); }
 
+// ScriptManager::showSkipButton 0x33d1b9 / hideSkipButton 0x33d195: `if (+0x48)` (setup always builds it),
+// skipButton vt+0x10 show 0x325e0d / vt+0xc hide 0x325dfd (VirtualButton vtable 0x4ac8b0), then
+// MenuManager::setText(eText 3, 0x1028 / -1, NULL) 0x2e564d.
+void RetailWorldScriptManagerHost::showSkipButton()
+{
+    skip->show();
+    (void)o.menu.setText(3, 0x1028, nullptr);
+}
+void RetailWorldScriptManagerHost::hideSkipButton()
+{
+    skip->hide();
+    (void)o.menu.setText(3, -1, nullptr);
+}
+
+// ScriptManager::setState 0x33f1ed. The jump table 0x42f270 (`cmp r2, #6; bls`, then pc-relative words): State0
+// 0x33f3fa, State1 0x33f430, State2 / State5 0x33f214 (the store only), State3 / State6 0x33f3c6, State4
+// 0x33f234; a state above 6 takes the store only. Every path ends in the +0x10 store at 0x33f218.
 void RetailWorldScriptManagerHost::setManagerState(std::int32_t state)
 {
     // 0x33f1fa..0x33f206: ldr r3, [r0, #0x10]; cmp r3, r10; beq return. An unchanged state does nothing.
     if (state == o.session.cinematicState())
         return;
-    unowned("setManagerState", "ScriptManager::setState 0x33f1ed (HUD, skip button, camera, controls, wanted "
-                               "level, spawn and Player statements over ScriptManager +0x10)");
+    switch (state) {
+    case 0:
+        // 0x33f3fa: CHudManager::show (Application +0x4c), CameraManager::setTouchScreenInputs(true),
+        // s_playerTest + 4 vt+0x98 (-1, 1, false, false, false), CControlManager::unlock (Application +0x48).
+        o.hud.show();
+        o.session.setCameraTouchScreenInputs(true);
+        o.session.playerSetNextAnimation(-1);
+        o.session.unlockControls();
+        break;
+    case 4:
+        // 0x33f234: bIsInCutscene = 1; +0x2c AnimObject +0x10 (animation) = -1 (a plain store, not SetAnim).
+        o.inCutscene = true;
+        bars.animation = -1;
+        [[fallthrough]];
+    case 1:
+        // 0x33f246 (State1 enters at 0x33f430 with the same bIsInCutscene address): bIsInCutscene = 1;
+        // CHudManager::hide; showSkipButton; _SetTarget(s_playerTest, 0, false); Character::goToIdle;
+        // CameraManager::setTouchScreenInputs(false) / updateUpVector(0.0f); CControlManager::lock;
+        // WantedLevelManager storeWantedLevel / resetWantedLevel / lock(0); GS3DStuff::forceDespawn(3), (5).
+        o.inCutscene = true;
+        o.hud.hide();
+        showSkipButton();
+        o.session.playerClearTarget();
+        o.session.playerGoToIdle();
+        o.session.setCameraTouchScreenInputs(false);
+        o.session.cameraUpdateUpVector(0.0f);
+        o.session.lockControls();
+        o.session.storeWantedLevel();
+        o.session.resetWantedLevel();
+        o.session.lockWantedLevel(0);
+        o.session.forceDespawn(3);
+        o.session.forceDespawn(5);
+        // 0x33f2b0..0x33f2be: s_playerTest +0x13c (lastUsedVehicle); NULL leaves for the store.
+        if (o.session.playerHasLastUsedVehicle())
+            unowned("setManagerState",
+                    "ScriptManager::setState 0x33f2c0..0x33f48e (the PlayerTest +0x13c last-used Vehicle: LevelObject "
+                    "+0x10 scene node vt+0x48 isVisible, Vehicle +0x2b8 driver and Mission::getState 0x335c99, "
+                    "LevelObject +0x1c name / +4 bit 0x400, then the GS3DStuff::getSceneOctTree 0x2dad45 roots' "
+                    "nearest type-11 SpawnPoint without SpawnPoint::hasCloseNeighbors 0x306d2d, "
+                    "PhysicAttributes::GetHeight 0x31ff49, vt+0x48 SetRotation and vt+0x40 SetPosition)");
+        break;
+    case 3:
+    case 6:
+        // 0x33f3c6: hideSkipButton; +0x4d set: resumeBlockingCommands 0x33d3d1, +0x4d = 0; WantedLevelManager
+        // unlock / restoreWantedLevel; s_playerTest +0x179 = 0; bIsInCutscene = 0.
+        hideSkipButton();
+        if (o.session.cutsceneSkipped()) {
+            o.session.resumeBlockingCommands();
+            o.session.clearCutsceneSkipped();
+        }
+        o.session.unlockWantedLevel();
+        o.session.restoreWantedLevel();
+        o.session.clearPlayerUnknown377();
+        o.inCutscene = false;
+        break;
+    default: // State2, State5 and any state above 6: the store only.
+        break;
+    }
+    o.session.setCinematicState(state); // 0x33f214..0x33f218
 }
 
 std::uint32_t RetailWorldScriptManagerHost::playerFlags() { return o.session.playerFlags240(); }

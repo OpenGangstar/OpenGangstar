@@ -154,7 +154,12 @@ struct Session final : RetailWorldMissionFlowSession {
 
     explicit Session(Log &log) : log(log), host(log) {}
     bool inCinematic() override { return cinematic == 1 || cinematic == 2 || cinematic == 3; }
-    std::int32_t cinematicState() override { return cinematic; }
+    // OG-327: the K29 owner's ScriptManager::setState (tests/world_host_script_manager.cpp tests its body): an
+    // unchanged +0x10 returns at once (0x33f204), as in the original traces (no row); a change is recorded.
+    void setScriptManagerState(std::int32_t state) override {
+        if (state != cinematic)
+            log.push_back(fmt("setState %d", state)), cinematic = state;
+    }
     std::optional<std::int32_t> scriptState(std::int32_t id) override {
         if (id < 0 || id >= scriptCount)
             return std::nullopt;
@@ -666,6 +671,23 @@ void stateHook() {
         app.popState();
         require(!machine.failureState(), "the pushed GSFailure pops");
     }
+    {   // OG-327: from a cinematic state the block's setState(0) runs on the K29 owner first, then popAll.
+        World w;
+        StateMachine app;
+        RetailWorldMissionFlowStateMachine machine(app, failureHost, bustedHost);
+        RetailWorldMissionFlowOwners owners{w.session, w.menu, w.objects, machine, w.sprite, [] {
+                                                return std::array<std::int32_t, 2>{480, 320};
+                                            }};
+        RetailWorldReviveHost reviveHost(owners);
+        RetailWorldMissionManagerHost host(owners, reviveHost);
+        w.session.cinematic = 5;
+        host.enterFailure();
+        require(w.log.size() > 1 && w.log[0] == "setState 0" && w.log[1] == "popAll 0" && w.session.cinematic == 0 &&
+                    machine.failureState(),
+                "enterFailure in a cinematic: ScriptManager::setState(0) 0x33f1ed on the K29 owner, then popAll");
+        app.popState();
+        require(!machine.failureState(), "the pushed GSFailure pops");
+    }
 }
 
 // ---------------------------------------------------------------- the explicit-throw boundaries
@@ -677,15 +699,6 @@ void boundaries() {
     requireThrows([&] { (void)setup.introAnimation(); }, "ScriptManager +0x28 (intro AnimObject)", "introAnimation");
     requireThrows([&] { (void)setup.introSprite(); }, "ScriptManager +0x1c (intro ASprite)", "introSprite");
     requireThrows([&] { (void)setup.characterAnimation(); }, "ScriptManager +0x38", "characterAnimation");
-    {   // ScriptManager::setState(0) from another state: setState is not ported; nothing runs before it.
-        World w;
-        w.session.cinematic = 2;
-        w.session.flags = 0x4000;
-        RetailWorldReviveHost reviveHost(w.owners);
-        RetailWorldMissionManagerHost host(w.owners, reviveHost);
-        requireThrows([&] { host.enterFailure(); }, "ScriptManager::setState(0) 0x33f1ed", "enterFailure in a cinematic");
-        require(w.log.empty(), "enterFailure ran callees before the unported setState");
-    }
     {   // Revive host calls without the ScriptManager +0x40 Revive.
         World w;
         RetailWorldReviveHost host(w.owners);

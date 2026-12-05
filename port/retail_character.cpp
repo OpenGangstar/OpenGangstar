@@ -476,6 +476,30 @@ void RetailCharacter::storeVehicleField(std::shared_ptr<RetailCharacterVehicle> 
     vehicleKnown = bool(value);
 }
 
+// ---------------------------------------------------------------- Character::positionInVehicle 0x2f4a79 arithmetic
+std::array<float, 4> retailCharacterSeatRotation(const std::array<float, 16> &vehicleAbsolute) {
+    // GOT +0x33c8 quaternion::operator=(CMatrix4) of the copy, GOT +0x4130 quaternion::set(0, 0, 0x3fc90fdb),
+    // GOT +0x4964 operator*(set, fromMatrix): Character::initInVehicle's seat rotation.
+    return retailActorQuaternionMultiply(retailSceneYawQuaternion(1.57079637f),
+                                         retailActorQuaternionFromMatrix(vehicleAbsolute));
+}
+
+std::array<float, 3> retailCharacterSeatPosition(bool left, bool lowVehicle, const std::array<float, 3> &door,
+                                                 const std::array<float, 3> &right, const std::array<float, 3> &front) {
+    const float side = lowVehicle ? 111.0f : 118.0f; // 0x42de0000 / 0x42ec0000 ([sp])
+    const float ahead = lowVehicle ? 11.0f : 21.0f;  // 0x41300000 / 0x41a80000 ([sp + 4])
+    // The right door: `adds rN, rN, #0x80000000` on each GetRight component (an exact sign flip).
+    const std::array<float, 3> r = left ? right : std::array<float, 3>{-right[0], -right[1], -right[2]};
+    std::array<float, 3> out{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const float sideTerm = side * r[i];       // __aeabi_fmul
+        const float atDoor = sideTerm + door[i];  // __aeabi_fadd
+        const float aheadTerm = ahead * front[i]; // __aeabi_fmul
+        out[i] = atDoor + aheadTerm;              // __aeabi_fadd
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- vehicle 0x2f48b1
 std::shared_ptr<RetailCharacterVehicle> RetailCharacter::vehicleField() {
     // Direct reads of Character+188; the original dereferences it unchecked.
@@ -494,24 +518,18 @@ void RetailCharacter::initInVehicle(std::shared_ptr<RetailCharacterVehicle> valu
     removeCollisions();
     setPosition(vehicleField()->getPosition()); // Virtual SetPosition.
     const auto transform = vehicleField()->absoluteTransformation(); // CMatrix4 copy (EM4CONST_COPY).
-    const auto seat = retailActorQuaternionMultiply(retailSceneYawQuaternion(1.57079637f),
-                                                    retailActorQuaternionFromMatrix(transform));
+    const auto seat = retailCharacterSeatRotation(transform); // GOT +0x33c8 / +0x4130 / +0x4964 (OG-326)
     if (!sceneNode())
         throw std::runtime_error("Character::initInVehicle requires its scene (original NULL deref).");
     sceneNode()->root().setRotation(seat); // sceneNode vt+0xac directly.
-    float right, front;
-    if (vehicleField()->isLowVehicle()) {
-        right = 111.f;
-        front = 11.f;
-    } else {
-        right = 118.f;
-        front = 21.f;
-    }
+    const bool low = vehicleField()->isLowVehicle(); // 111 / 11 (low), 118 / 21
     const auto door = vehicleField()->leftDoorAbsolutePosition();
     const auto r = vehicleField()->getRight();
     const auto f = vehicleField()->getFront();
-    const float x = (door[0] + r[0] * right) + f[0] * front;
-    const float y = (door[1] + r[1] * right) + f[1] * front;
+    // OG-326: Character::positionInVehicle's left-door seat (initInVehicle computes x and y only).
+    const auto seatPosition = retailCharacterSeatPosition(true, low, door, r, f);
+    const float x = seatPosition[0];
+    const float y = seatPosition[1];
     auto *body = requirePhysics().actor().body();
     if (!body)
         throw std::runtime_error("Character::initInVehicle requires its collision body (original NULL deref).");

@@ -10,9 +10,12 @@
 // OG-318: world_host_player_script_seat.inc is the original Character::positionInVehicle 0x2f4a79 on the Player
 // (port/build/reviews/OG-318/og318_oracle.py, 240 cases); the vehicleFields / playerDrives / positionInVehicle rows
 // run over Vehicles that Vehicle::Load (RetailVehicle::load with the OG-273 unpooled scene block) loaded.
+// OG-326: world_host_player_script_stolen.inc is the original PlayerTest::justStoleCar 0x301759
+// (port/build/reviews/OG-326/og326_oracle.py, 129 cases), run over loaded Vehicles and a RetailAchievementState.
 #include "world_host_player_script.h"
 
 #include "city_assets.h"
+#include "retail_achievements.h"
 #include "retail_actor_graph.h"
 #include "retail_actor_physics.h"
 #include "retail_actor_scene.h"
@@ -35,6 +38,7 @@
 
 #include "Box2D.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdarg>
 #include <cstdint>
@@ -58,6 +62,9 @@ const OracleLine oracle[] = {
 };
 const OracleLine seatOracle[] = {
 #include "world_host_player_script_seat.inc"
+};
+const OracleLine stolenOracle[] = {
+#include "world_host_player_script_stolen.inc"
 };
 
 std::size_t checks = 0;
@@ -383,6 +390,8 @@ struct Rig {
     bool scriptManagerBound = false;
     RetailScriptManager scriptManager;
     ScriptHost scriptHost;
+    // OG-326: the session's AchievementManager state (bound on request).
+    RetailAchievementState *achievements = nullptr;
     std::unique_ptr<RetailWorldPlayerScript> part;
 
     Rig() {
@@ -408,7 +417,8 @@ struct Rig {
             [this]() -> RetailPlayerCameraHost & { return playerCamera; },
             random,
             [this]() { return scriptManagerBound ? &scriptManager : nullptr; },
-            [this]() -> RetailScriptManagerHost * { return scriptManagerBound ? &scriptHost : nullptr; }});
+            [this]() -> RetailScriptManagerHost * { return scriptManagerBound ? &scriptHost : nullptr; },
+            [this]() { return achievements; }});
     }
     // GS3DStuff::load step 9's PlayerTest (never destroyed).
     RetailPlayerObject &player() {
@@ -715,12 +725,6 @@ void characterRows() {
     require(contains(rejection([&] { a.part->setAnimation(a.word("crate"), 30, 1.0f, false, true, false); }),
                      "is not a Character"),
             "a non-Character driver word throws");
-    // The strict stops: each names its original symbol and address.
-    for (const auto &[name, call] : std::vector<std::pair<std::string, std::function<void()>>>{
-             {"PlayerTest::justStoleCar 0x301759", [&] { a.part->justStoleCar(a.word("car_01")); }}}) {
-        const auto message = rejection(call);
-        require(contains(message, name) && contains(message, "OG-205 strict stop"), name + " throws naming itself: " + message);
-    }
     // justStoleCar(NULL) returns at 0x301764.
     require(rejection([&] { a.part->justStoleCar({}); }).empty(), "justStoleCar(NULL) returns");
     require(contains(rejection([&] { a.part->vehicleFields(a.word("crate")); }), "is not a Vehicle"), "vehicleFields of a non-Vehicle");
@@ -883,6 +887,93 @@ void vehicleFieldRows() {
     require(throwsType<RetailPlayerNullDereference>([&] { r.part->vehicleFields({}); }), "vehicleFields(NULL)");
 }
 
+// ------------------------------------------------------------------ PlayerTest::justStoleCar 0x301759 (OG-326)
+RetailAchievements stolenCatalog() {
+    RetailAchievements catalog;
+    catalog.stats.resize(30); // stats 21 (cars stolen) and 29 (the stolen-type mask)
+    return catalog;
+}
+void stolenOracleRows() {
+    std::map<std::string, std::vector<std::string>> cases;
+    std::vector<std::string> order;
+    for (const auto &l : stolenOracle) {
+        if (!cases.count(l.section))
+            order.emplace_back(l.section);
+        cases[l.section].emplace_back(l.line);
+    }
+    require(order.size() == 129, "129 original justStoleCar cases");
+    auto &r = rig();
+    r.placedPlayer({0, 0, 0});
+    RetailAchievementState state(stolenCatalog());
+    r.achievements = &state;
+    std::size_t recorded = 0;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto &name = order[i];
+        const auto &rows = cases[name];
+        int vehicle = 0, stolen = 0, named = 0, index = 0;
+        unsigned flags = 0;
+        require(std::sscanf(rows.at(0).c_str(), "in vehicle=%d stolen=%d named=%d flags=%x index=%d", &vehicle, &stolen,
+                            &named, &flags, &index) == 5,
+                name + ": inputs");
+        const std::vector<std::string> expected(rows.begin() + 1, rows.end());
+        std::vector<std::string> port;
+        const auto before = std::make_pair(state.stat(21), state.stat(29));
+        if (!vehicle) {
+            r.part->justStoleCar({}); // 0x301764 returns
+        } else {
+            const auto label = fmt("stolen_%zu", i);
+            auto &v = r.loadedVehicle(label, {0, 0, 0}, {0, 0, 0}, false, index);
+            if (!named)
+                v.releaseName();
+            v.aiFlags() = flags;
+            if (stolen)
+                v.setHasBeenStolen();
+            // The Vehicle is not enabled (no CreateBody): resetPreviousPos stops at its +632 body read, after the
+            // +0x1f8 store, which marks the call.
+            const auto message = rejection([&] { r.part->justStoleCar(r.word(label)); });
+            if (state.stat(21) != before.first) {
+                // recordCarStolen(id): the same effect as the native owner's own call with the original argument.
+                RetailAchievementState reference(stolenCatalog());
+                reference.setStat(21, before.first);
+                reference.setStat(29, before.second);
+                const auto found = std::find_if(expected.begin(), expected.end(), [](const std::string &row) {
+                    return row.rfind("AchievementManager::recordCarStolen ", 0) == 0;
+                });
+                require(found != expected.end(), name + ": the port recorded a stolen car the original does not");
+                const int id = std::stoi(found->substr(std::strlen("AchievementManager::recordCarStolen ")));
+                reference.recordCarStolen(id);
+                require(state.stat(21) == reference.stat(21) && state.stat(29) == reference.stat(29),
+                        name + ": recordCarStolen effect");
+                require(v.getUniqueId() == id, name + ": Vehicle::getUniqueId 0x307fb5");
+                port.push_back(fmt("AchievementManager::recordCarStolen %d", id));
+                ++recorded;
+            }
+            require(state.stat(29) == before.second || state.stat(21) != before.first, name + ": stat 29 alone changed");
+            if (contains(message, "Vehicle::resetPreviousPos 0x309d2d"))
+                port.emplace_back("Vehicle::resetPreviousPos this");
+            else
+                require(false, name + ": unexpected justStoleCar result: " + message);
+            port.push_back(fmt("= +0x1f8 %d", v.hasBeenStolen() ? 1 : 0));
+        }
+        compare(name, expected, port);
+    }
+    require(recorded == 16, "16 recorded cases (not stolen, unnamed, flags344 bit 0x10000 clear)");
+
+    // The achievements owner unbound: recordCarStolen throws before any store.
+    auto &u = rig();
+    u.placedPlayer({0, 0, 0});
+    auto &v = u.loadedVehicle("plain", {0, 0, 0}, {0, 0, 0}, false, 12340);
+    v.releaseName();
+    const auto message = rejection([&] { u.part->justStoleCar(u.word("plain")); });
+    require(contains(message, "unbound host: AchievementManager::recordCarStolen 0x345a79") && !v.hasBeenStolen(),
+            "justStoleCar without the session's achievements throws before setHasBeenStolen: " + message);
+    // A named Vehicle never reaches the owner (no achievements needed).
+    auto &named = u.loadedVehicle("named", {0, 0, 0}, {0, 0, 0}, false, 12340);
+    require(contains(rejection([&] { u.part->justStoleCar(u.word("named")); }), "Vehicle::resetPreviousPos 0x309d2d") &&
+                named.hasBeenStolen(),
+            "a named Vehicle: setHasBeenStolen, resetPreviousPos");
+}
+
 // ------------------------------------------------------------------ PhysicAttributes::Init 0x3200f9
 void physicsRows() {
     auto &a = rig();
@@ -923,6 +1014,7 @@ int main() {
         seatOracleRows();
         seatRows();
         vehicleFieldRows();
+        stolenOracleRows();
     } catch (const std::exception &e) {
         std::cerr << "world_host_player_script_test: " << e.what() << '\n';
         return 1;

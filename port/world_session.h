@@ -222,13 +222,16 @@ class RetailWorldSideMissions;
 // (WORLD_UPDATE.md "Clock and host integration contract"), so the native value is the
 // milliseconds since this timer was built, truncated to 32 bits (it wraps). Only differences of
 // these values are meaningful; the absolute value differs from the original's by its epoch.
+// OG-335: a non-NULL source replaces the steady_clock (a deterministic test clock); it must outlive the timer.
 class RetailDeviceTimer final : public RetailScenePoolTimer {
   public:
-    RetailDeviceTimer() : epoch(std::chrono::steady_clock::now()) {}
+    explicit RetailDeviceTimer(RetailScenePoolTimer *source = nullptr)
+        : epoch(std::chrono::steady_clock::now()), source(source) {}
     std::uint32_t getRealTime() override;
 
   private:
     std::chrono::steady_clock::time_point epoch;
+    RetailScenePoolTimer *source;
 };
 
 // ---------------------------------------------------------------- video driver options
@@ -380,6 +383,10 @@ struct RetailWorldSessionOwners {
     // OG-249: GSLoading's application callees (TouchScreenBase disable / enable / clear, MenuManager::setText,
     // m_background "./splash.bsprite" and GSLoading::draw's video driver calls).
     RetailLoadingScreen &loadingScreen;
+    // OG-335: the clock behind the session's device timer (RetailDeviceTimer). NULL (the application) is the
+    // steady_clock; a test passes a clock it advances itself, so the elapsed time GS3DStuff::update hands to the
+    // list-1 objects (SpawnPoint timers), scripts and physics does not depend on how long the load took.
+    RetailScenePoolTimer *deviceClock = nullptr;
 };
 
 class RetailWorldSession;
@@ -741,7 +748,7 @@ class RetailWorldSession {
     std::unique_ptr<RetailWorldSessionMissionTargets> missionTargetsPart;
     // ---- scene graph, pools, tables (WORLD_LOAD.md "Ownership" 1)
     RetailActorGraph actorGraph;
-    RetailDeviceTimer deviceTimer;
+    RetailDeviceTimer deviceTimer{o.deviceClock};
     std::unique_ptr<RetailScenePoolManager> scenePools;
     RetailLevelObjectTables levelTables;
     // ---- the anim_ingame catalogue (2): outlives every Character and binding

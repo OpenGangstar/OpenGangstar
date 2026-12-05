@@ -606,6 +606,9 @@ void RetailVehicle::setRotation(const RetailSceneQuaternion &rotation) {
 void RetailVehicle::resetPreviousPos() {
     const auto &m = absolute();
     const float offsetZ = bodyOffset[0] * m[2] + bodyOffset[1] * m[6] + bodyOffset[2] * m[10];
+    if (!collisionBody) // 0x309d7c: `ldr r6, [r5, #0x278]` then [r6 + 4] with no NULL test
+        throw std::logic_error("Vehicle::resetPreviousPos 0x309d2d without a body (+632 NULL before CreateBody; the "
+                               "original dereferences it).");
     const b2Vec2 &p = collisionBody->GetXForm().position;
     const float x = 100.0f * p.x, y = 100.0f * p.y;
     const float height = (wheelPosition[0][2] + wheelPosition[1][2] + wheelPosition[2][2] + wheelPosition[3][2]) * 0.25f;

@@ -362,6 +362,51 @@ void verifyScriptChapterCommands()
             "Tutorial, HUD blink or HideTutorial (MenuManager::popTo) changed.");
 }
 
+// OG-331: ShowTutorial 0x33abb8 pops an already shown Tutorial state (getState("Tutorial")->GetDepth
+// non-zero -> MenuManager::popAll(true)) before pushing the next; HideTutorial 0x33ab78 pops only at a
+// positive MenuManager::getDepth. Without a menuDepth owner ShowTutorial stops at MenuState::GetDepth.
+void verifyScriptTutorialMenuStack()
+{
+    const std::vector<uint8_t> first{0, 0, 0x30, 0x67, 0, 0, 0x30, 0x66};
+    const std::vector<uint8_t> second{0, 0, 0x30, 0x69, 0, 0, 0x30, 0x68};
+    const CityScriptProgram program{{{47, first}, {47, second}, {48, {}}, {48, {}}}};
+    RetailScriptExecution scripts(program);
+    RetailMissionHooks mission;
+    RetailTravelHooks travel;
+    std::vector<std::string> calls;
+    int32_t depth = 0;
+    mission.tutorialsEnabled = [] { return true; };
+    mission.menuDepth = [&] { return depth; };
+    mission.showTutorial = [&](const CityScriptTutorial& tutorial) {
+        calls.push_back("show " + std::to_string(tutorial.title));
+        depth = 1;
+    };
+    mission.hideTutorial = [&] {
+        calls.push_back("hide");
+        depth = 0;
+    };
+    scripts.unlock(0, 0, 0);
+    scripts.execute(0, 16, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, [] {}, false,
+                    &travel, {}, &mission);
+    require(calls == std::vector<std::string>{"show 12390", "hide", "show 12392", "hide"} && depth == 0 &&
+                scripts.state(0) == RetailScriptState::locked,
+            "ShowTutorial over a shown Tutorial (popAll, push) or HideTutorial at depth 0 changed.");
+
+    RetailScriptExecution unbound(program);
+    RetailMissionHooks fight;
+    fight.tutorialsEnabled = [] { return true; };
+    fight.showTutorial = [](const CityScriptTutorial&) {};
+    unbound.unlock(0, 0, 0);
+    bool threw = false;
+    try {
+        unbound.execute(0, 16, 0, [](const CityScriptCommand&, int32_t) { return false; }, [] {}, [] {}, false,
+                        &travel, {}, &fight);
+    } catch (const std::exception& error) {
+        threw = std::string(error.what()).find("MenuState::GetDepth 0x002e7351 (menuDepth)") != std::string::npos;
+    }
+    require(threw, "ShowTutorial without a menuDepth owner did not stop at MenuState::GetDepth.");
+}
+
 void verifyActorMovement()
 {
     using Action = CityScriptActorMovement::Action;
@@ -5025,6 +5070,7 @@ int wmain(int argc, wchar_t** argv)
         verifyTaggedKillTargets();
         verifyScriptExecution();
         verifyScriptChapterCommands();
+        verifyScriptTutorialMenuStack();
         verifyIndexedMaterialLoader();
         verifyMaterialModes();
         verifyActorMovement();

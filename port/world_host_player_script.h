@@ -58,12 +58,14 @@
 //                          +0x140 right) vt+0xb8 getAbsolutePosition, GetRight vt+0x38, GetFront vt+0x3c; then the
 //                          Player vt+0x40 SetPosition(retailCharacterSeatPosition). Each NULL the original
 //                          dereferences throws RetailPlayerNullDereference
-//
-// Explicit throws (the callee has no native owner; see port/build/reviews/OG-205/notes.md, OG-318/notes.md):
-//   justStoleCar           PlayerTest::justStoleCar 0x301759 with a Vehicle: Vehicle::getHasBeenStolen 0x307fad /
-//                          setHasBeenStolen 0x307fa1 (the +0x1f8 byte) are not RetailVehicle state,
-//                          Vehicle::resetPreviousPos 0x309d2d is private to RetailVehicle and Vehicle::getUniqueId
-//                          0x307fb5 (+0x1a8 - 12335) has no accessor (a NULL Vehicle returns at 0x301764, as natively)
+//   justStoleCar           (OG-326) PlayerTest::justStoleCar 0x301759: a NULL Vehicle returns (0x301764); otherwise,
+//                          when Vehicle::getHasBeenStolen 0x307fad (+0x1f8, RetailVehicle::hasBeenStolen) is clear,
+//                          the LevelObject name (+0x1c) is NULL and flags344 bit 0x10000 (`lsls #15; bmi`) is clear:
+//                          AchievementManager::recordCarStolen 0x345a79(Vehicle::getUniqueId 0x307fb5) on the
+//                          session's RetailAchievementState (the achievements owner; unbound: throws before any
+//                          store); then always setHasBeenStolen 0x307fa1 and Vehicle::resetPreviousPos 0x309d2d.
+//                          Checked against the original under unicorn (tests/world_host_player_script_stolen.inc,
+//                          port/build/reviews/OG-326/og326_oracle.py)
 
 #include "world_host_player.h"
 
@@ -73,6 +75,7 @@
 #include <optional>
 #include <string>
 
+class RetailAchievementState;
 class RetailCameraManager;
 class RetailCharacter;
 class RetailControlManager;
@@ -85,16 +88,8 @@ class RetailScriptManager;
 class RetailScriptManagerHost;
 class RetailVehicle;
 
-// Character::positionInVehicle 0x2f4a79's arithmetic (OG-318; checked against the original under unicorn,
-// tests/world_host_player_script_seat.inc). The NPC binding of the same callee (K19
-// RetailWorldNpcCombatBindings::positionInVehicle) is a consolidation target for these.
-// 0x2f4c70..0x2f4cb4 (left == false only): quaternion = the Vehicle absolute transformation (CMatrix4 copy,
-// quaternion::operator=), then quaternion::set(0, 0, 1.5707964f) * it.
-std::array<float, 4> retailCharacterSeatRotation(const std::array<float, 16> &vehicleAbsolute);
-// 0x2f4ab2..0x2f4b7c / 0x2f4bd4..0x2f4c6e: side = isLowVehicle ? 111 : 118, ahead = isLowVehicle ? 11 : 21;
-// the right side negates GetRight (`adds rN, rN, #0x80000000`); position = (side * right + door) + ahead * front.
-std::array<float, 3> retailCharacterSeatPosition(bool left, bool lowVehicle, const std::array<float, 3> &door,
-                                                 const std::array<float, 3> &right, const std::array<float, 3> &front);
+// Character::positionInVehicle 0x2f4a79's arithmetic: retailCharacterSeatRotation / retailCharacterSeatPosition
+// (retail_character.h, OG-326: shared with the K19 NPC body and Character::initInVehicle).
 
 // What the part borrows. Each function resolves the current owner at the call, as the original resolves
 // its singleton; all outlive the part.
@@ -112,6 +107,10 @@ struct RetailWorldPlayerScriptOwners {
     // throws when either is unbound.
     std::function<RetailScriptManager *()> scriptManager = {};
     std::function<RetailScriptManagerHost *()> scriptManagerHost = {};
+    // OG-326: AchievementManager s_achievementManager (GOT +0x6fc; its methods read only the class statics): the
+    // session's RetailAchievementState (built after the loader; NULL: unbound). Optional: justStoleCar's
+    // recordCarStolen throws when it is unbound.
+    std::function<RetailAchievementState *()> achievements = {};
 };
 
 class RetailWorldPlayerScript final : public RetailPlayerScriptPart {

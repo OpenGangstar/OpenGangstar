@@ -98,6 +98,29 @@ struct Session final : RetailWorldScriptManagerSession {
     bool playerByte424() override { return byte424; }
     bool playerFlag383() override { return flag383; }
     std::optional<std::int32_t> playerVehicleIndex() override { return vehicle; }
+    // OG-327: the ScriptManager::setState rows, recorded in call order (setState's own test below).
+    std::vector<std::string> setStateRows;
+    bool skipped = false, lastUsedVehicle = false;
+    void row(const std::string &text) { setStateRows.push_back(text); }
+    void setCinematicState(std::int32_t s) override { state = s, row(fmt("setCinematicState %d", s)); }
+    bool cutsceneSkipped() override { return row("cutsceneSkipped"), skipped; }
+    void clearCutsceneSkipped() override { skipped = false, row("clearCutsceneSkipped"); }
+    void resumeBlockingCommands() override { row("resumeBlockingCommands"); }
+    void setCameraTouchScreenInputs(bool v) override { row(fmt("setCameraTouchScreenInputs %d", v ? 1 : 0)); }
+    void cameraUpdateUpVector(float a) override { row(fmt("cameraUpdateUpVector %g", static_cast<double>(a))); }
+    void lockControls() override { row("lockControls"); }
+    void unlockControls() override { row("unlockControls"); }
+    void storeWantedLevel() override { row("storeWantedLevel"); }
+    void resetWantedLevel() override { row("resetWantedLevel"); }
+    void lockWantedLevel(std::int32_t l) override { row(fmt("lockWantedLevel %d", l)); }
+    void unlockWantedLevel() override { row("unlockWantedLevel"); }
+    void restoreWantedLevel() override { row("restoreWantedLevel"); }
+    void playerClearTarget() override { row("playerClearTarget"); }
+    void playerGoToIdle() override { row("playerGoToIdle"); }
+    void playerSetNextAnimation(std::int32_t id) override { row(fmt("playerSetNextAnimation %d", id)); }
+    void clearPlayerUnknown377() override { row("clearPlayerUnknown377"); }
+    bool playerHasLastUsedVehicle() override { return row("playerHasLastUsedVehicle"), lastUsedVehicle; }
+    void forceDespawn(std::int32_t type) override { row(fmt("forceDespawn %d", type)); }
 };
 // K42: the MenuFX of MenuManager::setText / getDepth. Every text field exists and starts hidden.
 struct MenuHost final : RetailMenuHost {
@@ -162,7 +185,12 @@ struct Touch final : TouchScreenBase {
     }
 };
 struct HudPlayer final : RetailWorldHudPlayer {
-    std::optional<std::int32_t> vehicleMetatype() override { throw std::runtime_error("no HUD transition"); }
+    bool walking = false; // OG-327: setState's CHudManager::show reads the Player's vehicle (none: walking)
+    std::optional<std::int32_t> vehicleMetatype() override {
+        if (!walking)
+            throw std::runtime_error("no HUD transition");
+        return std::nullopt;
+    }
 };
 struct HudControls final : RetailWorldHudControls {
     void analogStickMode(std::int32_t) override { throw std::runtime_error("no HUD transition"); }
@@ -234,8 +262,10 @@ struct ReviveSlot final : RetailScriptManagerMissionFlow {
 // runs, so a method that throws is the last row.
 struct Logged final : RetailScriptManagerHost {
     RetailWorldScriptManagerHost &h;
+    Session &session;
     std::vector<std::string> &log;
-    Logged(RetailWorldScriptManagerHost &host, std::vector<std::string> &calls) : h(host), log(calls) {}
+    Logged(RetailWorldScriptManagerHost &host, Session &s, std::vector<std::string> &calls)
+        : h(host), session(s), log(calls) {}
     std::int32_t vehicleNameAnimation() override { return h.vehicleNameAnimation(); }
     bool vehicleNameAnimationOver() override { return h.vehicleNameAnimationOver(); }
     void updateVehicleNameAnimation(std::int32_t e) override {
@@ -256,7 +286,14 @@ struct Logged final : RetailScriptManagerHost {
     std::int32_t barsAnimation() override { return h.barsAnimation(); }
     bool barsAnimationOver() override { return h.barsAnimationOver(); }
     void updateBars(std::int32_t e) override { log.push_back(fmt("updateBars %d", e)), h.updateBars(e); }
-    void setManagerState(std::int32_t s) override { log.push_back(fmt("setManagerState %d", s)), h.setManagerState(s); }
+    // og216_oracle.py ends ScriptManager::setState 0x33f1ed as an endpoint that stores +0x10 (set_state): the
+    // replay does the same (the session row the production setState ends with); setState's own body is tested
+    // against its disassembly below (OG-327).
+    void setManagerState(std::int32_t s) override {
+        log.push_back(fmt("setManagerState %d", s));
+        if (s != h.cinematicState())
+            session.setCinematicState(s);
+    }
     std::uint32_t playerFlags() override { return h.playerFlags(); }
     bool playerUnknown424() override { return h.playerUnknown424(); }
     std::int32_t missionState() override { return h.missionState(); }
@@ -318,7 +355,7 @@ struct Application {
     RetailScriptVm vm{{}};
     RetailScriptManager manager;
     std::vector<std::string> calls;
-    Logged logged{host, calls};
+    Logged logged{host, session, calls};
 
     Application(ResourceFileSystem &files, RetailSprite &huds, RetailScriptManagerSprites sprites, const Config &c)
         : hudSprite(huds), achievements(readRetailAchievements(files)),
@@ -374,8 +411,6 @@ std::vector<std::string> hostRows(const std::string &section) {
 
 // The callee each throwing method names.
 const char *strictCallee(const std::string &row) {
-    if (startsWith(row, "setManagerState "))
-        return "ScriptManager::setState 0x33f1ed";
     if (row == "enterFailure")
         return "the s_failure block runs in its K31 owner";
     if (row == "showNextAchievement" || row == "hideAchievement")
@@ -564,7 +599,6 @@ void run(const std::filesystem::path &directory) {
         // The strict stops throw before any effect.
         const auto before = app.state();
         for (const auto &[name, f] : std::vector<std::pair<const char *, std::function<void()>>>{
-                 {"setManagerState 2", [&] { app.host.setManagerState(2); }},
                  {"showNextAchievement", [&] { app.host.showNextAchievement(); }},
                  {"hideAchievement", [&] { app.host.hideAchievement(); }},
                  {"showWeaponTutorial", [&] { app.host.showWeaponTutorial(); }}}) {
@@ -635,6 +669,113 @@ void run(const std::filesystem::path &directory) {
         require(objects.skipButton()->frame == 1 && app.host.skipButton().buttonType == 0x12 &&
                     !objects.skipButton()->isVisible(),
                 "the +0x48 VirtualButton: frame 1, type 0x12, hidden by setup");
+    }
+    {
+        // OG-327: ScriptManager::setState 0x33f1ed against its disassembly (llvm-objdump --mcpu=arm1136jf-s on
+        // libsanangeles.so; the decomp body is ScriptManager.cpp _ZN13ScriptManager8setStateENS_5StateE). The
+        // jump table 0x42f270 (`cmp r2, #6; bls 0x33f228`): 0 -> 0x33f3fa, 1 -> 0x33f430, 2 / 5 -> 0x33f214,
+        // 3 / 6 -> 0x33f3c6, 4 -> 0x33f234; above 6 -> 0x33f214. Every arm ends in `str r3, [r2, #0x10]` 0x33f218.
+        // Rows: the session rows in call order; the host's own objects (bIsInCutscene, +0x2c, +0x48, the K11
+        // HUD, MenuManager::setText(3, ...)) are checked after the call.
+        const std::vector<std::string> enter = {
+            "playerClearTarget",            // 0x33f264 PlayerTest::_SetTarget(s_playerTest, 0, false)
+            "playerGoToIdle",               // 0x33f26e Character::goToIdle(s_playerTest + 4)
+            "setCameraTouchScreenInputs 0", // 0x33f278
+            "cameraUpdateUpVector 0",       // 0x33f282 (r1 = literal 0x33f4b8 = 0.0f)
+            "lockControls",                 // 0x33f288 CControlManager::lock(Application +0x48)
+            "storeWantedLevel",             // 0x33f292
+            "resetWantedLevel",             // 0x33f298
+            "lockWantedLevel 0",            // 0x33f2a0 (r1 = 0)
+            "forceDespawn 3",               // 0x33f2a6
+            "forceDespawn 5",               // 0x33f2ac
+            "playerHasLastUsedVehicle"};    // 0x33f2b8 s_playerTest +0x13c
+        const auto rows = [](std::vector<std::string> head, std::initializer_list<const char *> tail) {
+            head.insert(head.end(), tail.begin(), tail.end());
+            return head;
+        };
+        struct Case {
+            const char *name;
+            std::int32_t from, to;
+            bool skipped, lastUsedVehicle;
+            std::vector<std::string> expected;
+            const char *thrown;
+        };
+        const std::vector<Case> cases = {
+            // 0x33f3fa: CHudManager::show, setTouchScreenInputs(1), vt+0x98(-1, 1, 0, 0, 0), CControlManager::unlock.
+            {"State0", 3, 0, false, false,
+             {"setCameraTouchScreenInputs 1", "playerSetNextAnimation -1", "unlockControls", "setCinematicState 0"}, nullptr},
+            {"State1", 0, 1, false, false, rows(enter, {"setCinematicState 1"}), nullptr},
+            {"State4", 0, 4, false, false, rows(enter, {"setCinematicState 4"}), nullptr},
+            // 0x33f2be: a non-NULL +0x13c enters the relocation block, which has no native owner.
+            {"State4 lastUsedVehicle", 0, 4, false, true, enter, "ScriptManager::setState 0x33f2c0"},
+            // 0x33f3c6: hideSkipButton; +0x4d clear: unlock, restore, +0x179 = 0, bIsInCutscene = 0.
+            {"State3", 1, 3, false, false,
+             {"cutsceneSkipped", "unlockWantedLevel", "restoreWantedLevel", "clearPlayerUnknown377", "setCinematicState 3"},
+             nullptr},
+            // 0x33f490: +0x4d set: resumeBlockingCommands, +0x4d = 0, then 0x33f3d6.
+            {"State6 skipped", 4, 6, true, false,
+             {"cutsceneSkipped", "resumeBlockingCommands", "clearCutsceneSkipped", "unlockWantedLevel",
+              "restoreWantedLevel", "clearPlayerUnknown377", "setCinematicState 6"},
+             nullptr},
+            {"State2", 1, 2, false, false, {"setCinematicState 2"}, nullptr},
+            {"State5", 4, 5, false, false, {"setCinematicState 5"}, nullptr},
+            {"State7", 0, 7, false, false, {"setCinematicState 7"}, nullptr},
+            // 0x33f204: an unchanged +0x10 returns before the switch (no store).
+            {"unchanged", 4, 4, false, false, {}, nullptr},
+        };
+        for (const auto &c : cases) {
+            Config config;
+            config.state = c.from;
+            const auto owned = std::make_unique<Application>(files, huds, wide, config);
+            auto &app = *owned;
+            app.hudPlayer.walking = true;
+            app.session.skipped = c.skipped;
+            app.session.lastUsedVehicle = c.lastUsedVehicle;
+            app.inCutscene = c.from != 0;
+            app.host.cinematicBars().setAnim(2);
+            app.menu.textIds[3] = 7;
+            if (c.from == 1 || c.from == 4)
+                app.host.skipButton().show();
+            const auto before = app.state();
+            const auto hudVisible = app.hud.isVisible();
+            const auto message = thrown([&] { app.host.setManagerState(c.to); });
+            std::string diff;
+            for (std::size_t i = 0; i < std::max(c.expected.size(), app.session.setStateRows.size()); ++i) {
+                const auto e = i < c.expected.size() ? c.expected[i] : std::string("<none>");
+                const auto n = i < app.session.setStateRows.size() ? app.session.setStateRows[i] : std::string("<none>");
+                if (e != n)
+                    diff += "\n  [" + std::to_string(i) + "] disassembly: " + e + "\n      native:      " + n;
+            }
+            require(diff.empty(), std::string("setState ") + c.name + " rows:" + diff);
+            if (c.thrown) {
+                require(std::strstr(message.c_str(), c.thrown) && std::strstr(message.c_str(), "has no native owner") &&
+                            app.session.state == c.from,
+                        std::string("setState ") + c.name + " throws at the relocation: " + message);
+            } else {
+                require(message.empty(), std::string("setState ") + c.name + ": " + message);
+                require(app.session.state == c.to, std::string("setState ") + c.name + ": +0x10 store");
+            }
+            const auto &skip = app.host.skipButton();
+            if (c.to == 0) {
+                require(!app.inCutscene && app.hud.isVisible(), "setState State0: CHudManager::show (bIsInCutscene = 0)");
+            } else if ((c.to == 1 || c.to == 4) && c.from != c.to) {
+                require(app.inCutscene && !app.hud.isVisible() && skip.isVisible() && app.menu.textIds[3] == 0x1028 &&
+                            app.host.cinematicBars().animation == (c.to == 4 ? -1 : 2),
+                        std::string("setState ") + c.name + ": bIsInCutscene, +0x2c (State4: animation = -1), "
+                                                             "CHudManager::hide, showSkipButton (setText(3, 0x1028))");
+            } else if (c.to == 3 || c.to == 6) {
+                require(!app.inCutscene && !skip.isVisible() && app.menu.textIds[3] == -1 && !app.session.skipped &&
+                            app.host.cinematicBars().animation == 2 && app.hud.isVisible() == hudVisible,
+                        std::string("setState ") + c.name + ": hideSkipButton (setText(3, -1)), +0x4d = 0, bIsInCutscene = 0");
+            } else {
+                require(app.inCutscene == (c.from != 0) && app.menu.textIds[3] == 7 &&
+                            app.host.cinematicBars().animation == 2 && app.hud.isVisible() == hudVisible &&
+                            (c.from == c.to ? app.state() == before : true),
+                        std::string("setState ") + c.name + ": the store only");
+            }
+        }
+        std::cout << "  ScriptManager::setState 0x33f1ed: " << cases.size()
+                  << " transitions match the disassembly (jump table 0x42f270)\n";
     }
     std::cout << "world_host_script_manager: " << compared << " rows match the original; " << stops
               << " sections stop at a host method with no native owner (" << unreached << " original rows after them)\n";

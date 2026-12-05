@@ -13,8 +13,10 @@
 //
 // and every other K19 row against its native owner (the production getAttackableTarget world over
 // real LevelObjects, K20 seats, the EventManager), and Item::drop 0x2fc851, and the explicit-throw
-// boundaries (LevelObject::isVisibleOnScreen 0x31696d, the six Character vehicle transitions, original
+// boundaries (LevelObject::isVisibleOnScreen 0x31696d, five Character vehicle transitions, original
 // NULL dereferences).
+// OG-326: Character::positionInVehicle 0x2f4a79 on an NPC against ORIGINAL ARM execution
+// (tests/world_host_npc_combat_binding_seat.inc, port/build/reviews/OG-326/og326_oracle.py, 160 cases).
 #include "world_host_npc_combat_binding.h"
 
 #include "Box2D.h"
@@ -59,6 +61,9 @@ struct OracleLine {
 };
 const OracleLine oracle[] = {
 #include "world_host_npc_combat_binding_original.inc"
+};
+const OracleLine seatOracle[] = {
+#include "world_host_npc_combat_binding_seat.inc"
 };
 
 void require(bool value, const std::string &message) {
@@ -130,7 +135,12 @@ struct Timer final : RetailScenePoolTimer {
 };
 struct CharacterHost final : StrictCharacterHost {
     RetailCharacter *who = nullptr;
-    RetailCharacter *player() override { return who; }
+    std::vector<std::string> *log = nullptr; // OG-326: Character::isPlayer 0x2f1998 rows, when recording
+    RetailCharacter *player() override {
+        if (log)
+            log->emplace_back("Character::isPlayer");
+        return who;
+    }
 };
 struct VehicleHost final : StrictVehicleHost {
     const RetailLevelObject *player() override { return nullptr; }
@@ -846,6 +856,188 @@ void rows(Rig &rig, RetailWorldNpcCombat &host) {
     std::cout << "K19 rows: getHealth, getVehicle, +236, getDriver, EvNPCDeath, the Player bytes; Item::drop\n";
 }
 
+// ------------------------------------------------------------------ Character::positionInVehicle on an NPC (OG-326)
+std::vector<float> floats(const std::string &text, std::size_t count) {
+    std::vector<float> out;
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto value = static_cast<std::uint32_t>(std::stoul(text.substr(at, 8), nullptr, 16));
+        float f;
+        std::memcpy(&f, &value, 4);
+        out.push_back(f);
+        at += 9;
+    }
+    return out;
+}
+std::string hexes(const float *values, std::size_t count) {
+    std::string out;
+    char buffer[16];
+    for (std::size_t i = 0; i < count; ++i) {
+        std::uint32_t b;
+        std::memcpy(&b, &values[i], 4);
+        std::snprintf(buffer, sizeof buffer, "%s%08x", i ? " " : "", b);
+        out += buffer;
+    }
+    return out;
+}
+// The NPC's scene (CColladaDatabase::constructScene of a two-node visual scene).
+struct NpcScenes final : RetailLevelObjectFactory {
+    std::shared_ptr<RetailActorScene> constructScene(const std::string &path) override {
+        auto source = std::make_shared<RetailActorSceneSource>();
+        source->model.path = path;
+        CityNode node{};
+        node.name = "body";
+        node.parent = -1;
+        node.translation = {0, 0, 0};
+        node.rotation = {0, 0, 0, 1};
+        node.scale = {1, 1, 1};
+        source->model.nodes.push_back(node);
+        node.name = "child";
+        node.parent = 0;
+        source->model.nodes.push_back(node);
+        source->model.visualScenes.push_back({"visual", "visual", 0, 2});
+        return std::make_shared<RetailActorScene>(std::shared_ptr<const RetailActorSceneSource>(source));
+    }
+    std::shared_ptr<RetailActorScene> constructNode(const std::string &, const std::string &) override {
+        throw std::logic_error("the K19 seat fixtures construct no node");
+    }
+};
+// The K20 seat of an oracle case: the original's captured Vehicle endpoints answer the case's values and log the
+// call; the NPC scene rotation at Vehicle::isLowVehicle marks a setRotation made before it.
+struct OracleSeat final : RetailNpcVehicle {
+    std::vector<std::string> *log = nullptr;
+    RetailActorScene *npcScene = nullptr;
+    RetailActorHeadingQuaternion rotationBefore{};
+    bool low = false;
+    RetailSceneMatrix matrix{};
+    Point right{}, front{}, left{}, rightDoorAt{};
+    const int leftTag = 0, rightTag = 0;
+    [[noreturn]] static void no(const char *what) { throw std::logic_error(std::string("seat row not reached: ") + what); }
+    void setDriver(RetailCharacter *) override { no("setDriver"); }
+    bool isLowVehicle() override {
+        const auto rotation = npcScene->root().rotation();
+        if (rotation != rotationBefore)
+            log->push_back("NPC sceneNode setRotation " + hexes(rotation.data(), 4));
+        log->emplace_back("Vehicle::isLowVehicle");
+        return low;
+    }
+    std::int32_t seatedAnimation() override { no("seatedAnimation"); }
+    Point getPosition() override { no("getPosition"); }
+    Point getRight() override { return log->emplace_back("Vehicle GetRight"), right; }
+    Point getFront() override { return log->emplace_back("Vehicle GetFront"), front; }
+    RetailSceneMatrix absoluteTransformation() override {
+        return log->emplace_back("Vehicle sceneNode getAbsoluteTransformation"), matrix;
+    }
+    Point leftDoorAbsolutePosition() override { no("leftDoorAbsolutePosition"); }
+    bool isEnabled() override { no("isEnabled"); }
+    bool explosionFlag() override { no("explosionFlag"); }
+    bool explosionFinished() override { no("explosionFinished"); }
+    float getSpeed() override { no("getSpeed"); }
+    const void *leftDoor() override { return &leftTag; }
+    const void *rightDoor() override { return &rightTag; }
+    Point doorAbsolutePosition(const void *door) override {
+        if (door == &leftTag)
+            return log->emplace_back("door left getAbsolutePosition"), left;
+        if (door == &rightTag)
+            return log->emplace_back("door right getAbsolutePosition"), rightDoorAt;
+        no("doorAbsolutePosition of another door");
+    }
+    const void *nearestDoorDummy(const Point &) override { no("nearestDoorDummy"); }
+    std::array<Point, 4> collisionRect(float) override { no("collisionRect"); }
+    Point wheelPosition(std::size_t) override { no("wheelPosition"); }
+    void setWheelGroundHeight(std::size_t, float) override { no("setWheelGroundHeight"); }
+    RetailLevelObject &levelObject() override { no("levelObject"); }
+};
+
+void npcSeats(Rig &rig, RetailWorldNpcCombatBindings &host) {
+    std::map<std::string, std::vector<std::string>> cases;
+    std::vector<std::string> order;
+    for (const auto &l : seatOracle) {
+        if (!cases.count(l.section))
+            order.emplace_back(l.section);
+        cases[l.section].emplace_back(l.line);
+    }
+    require(order.size() == 160, "160 original NPC positionInVehicle cases");
+    auto &npc = rig.npc();
+    // Character +188 NULL: the original NULL dereference.
+    require(contains(rejection([&] { host.positionInVehicle(npc, true); }), "Character +188 is NULL"),
+            "positionInVehicle without a vehicle throws");
+    auto seat = std::make_shared<OracleSeat>();
+    npc.seat(seat);
+    // No scene / no body: the original NULL dereferences (the right side reaches setRotation first).
+    std::vector<std::string> scratch;
+    seat->log = &scratch;
+    require(contains(rejection([&] { host.positionInVehicle(npc, false); }), "sceneNode (+0x10) is NULL"),
+            "the right side without an NPC scene throws at setRotation");
+    NpcScenes factory;
+    CityGameObjectBasic data{};
+    data.objectType = 3;
+    data.name = "npc_seat";
+    data.model = "./npc_seat.bdae";
+    data.objectFields = {3, 0, 0, -1};
+    data.poolSize = 1;
+    data.position = {0, 0, 0};
+    data.rotation = {0, 0, 0};
+    data.scale = {1, 1, 1};
+    npc.RetailLevelObject::load(data, factory);
+    seat->npcScene = npc.sceneNode();
+    require(contains(rejection([&] { host.positionInVehicle(npc, true); }), "NPC body (+0xb4) is NULL"),
+            "positionInVehicle without an NPC body throws at SetXForm");
+    RetailPhysicsOwnerState owner{5, 0, 0, 0};
+    npc.adoptCharacterPhysics(std::make_unique<TestPhysics>(*rig.terrain, *rig.world, owner));
+    auto &actor = npc.characterPhysics()->actor();
+    actor.initialize({0, 0, 0}, RetailPhysicsZBounds{0, 100}, &owner);
+    b2Body *body = actor.body();
+    require(body != nullptr, "the NPC body");
+    std::size_t lefts = 0, lows = 0;
+    for (const auto &name : order) {
+        const auto &rows = cases[name];
+        int left = -1, low = -1;
+        require(std::sscanf(rows.at(0).c_str(), "in left=%d low=%d", &left, &low) == 2, name + ": inputs");
+        const auto take = [&](std::size_t row, const std::string &prefix, std::size_t count) {
+            require(rows.at(row).rfind(prefix, 0) == 0, name + ": " + prefix);
+            return floats(rows[row].substr(prefix.size()), count);
+        };
+        const auto vec3 = [](const std::vector<float> &v) { return RetailActorHeadingPoint{v[0], v[1], v[2]}; };
+        const auto m = take(1, "in matrix ", 16);
+        std::copy(m.begin(), m.end(), seat->matrix.begin());
+        seat->right = vec3(take(2, "in right ", 3));
+        seat->front = vec3(take(3, "in front ", 3));
+        seat->left = vec3(take(4, "in leftDoor ", 3));
+        seat->rightDoorAt = vec3(take(5, "in rightDoor ", 3));
+        seat->low = low != 0;
+        // A sentinel rotation before the call: a setRotation the original makes shows as a change.
+        npc.sceneNode()->root().setRotation({0.5f, 0.5f, 0.5f, 0.5f});
+        seat->rotationBefore = npc.sceneNode()->root().rotation();
+        body->SetXForm(b2Vec2(1.0f, 2.0f), 0.25f);
+        std::vector<std::string> port;
+        seat->log = &port;
+        rig.characterHost.log = &port;
+        host.positionInVehicle(npc, left != 0);
+        rig.characterHost.log = nullptr;
+        const auto &position = body->GetXForm().position;
+        const float xy[2] = {position.x, position.y};
+        const float angle = body->GetAngle();
+        port.push_back("b2Body::SetXForm body " + hexes(xy, 2) + " angle " + hexes(&angle, 1));
+        if (left)
+            require(npc.sceneNode()->root().rotation() == seat->rotationBefore, name + ": the left side sets no rotation");
+        const std::vector<std::string> expected(rows.begin() + 6, rows.end());
+        if (expected != port) {
+            std::string text = "K19 mismatch: " + name + "\n  original:\n";
+            for (const auto &l : expected)
+                text += "    " + l + "\n";
+            text += "  port:\n";
+            for (const auto &l : port)
+                text += "    " + l + "\n";
+            throw std::runtime_error(text);
+        }
+        lefts += left != 0;
+        lows += low != 0;
+    }
+    require(lefts == 80 && lows == 80, "both sides and both heights covered");
+    std::cout << "Character::positionInVehicle on an NPC: " << order.size() << " original cases\n";
+}
+
 // ------------------------------------------------------------------ RetailNpcCombatBindingHost
 void bindings(Rig &rig) {
     // The K17 Weapon resolution: an unloaded RetailWeaponObject (combat() reads the scalars Load creates).
@@ -877,7 +1069,6 @@ void bindings(Rig &rig) {
     // The unported Character vehicle transitions.
     const std::pair<const char *, std::function<void()>> strict[] = {
         {"Character::hijacked 0x2f64b9", [&] { host.hijacked(npc); }},
-        {"Character::positionInVehicle 0x2f4a79", [&] { host.positionInVehicle(npc, true); }},
         {"Character::exitVehicle 0x2f6001", [&] { host.exitVehicle(npc, false); }},
         {"Character::getInVehicle 0x2f390d", [&] { host.getInVehicle(npc, true); }},
         {"Character::closeVehicleDoorFromInside 0x2f1921", [&] { host.closeVehicleDoorFromInside(npc, true); }},
@@ -885,7 +1076,8 @@ void bindings(Rig &rig) {
     };
     for (const auto &[what, call] : strict)
         require(contains(rejection(call), what), std::string("strict ") + what);
-    std::cout << "RetailNpcCombatBindingHost: K17 Weapon, K20 seats, six strict Character transitions\n";
+    std::cout << "RetailNpcCombatBindingHost: K17 Weapon, K20 seats, five strict Character transitions\n";
+    npcSeats(rig, host);
 }
 // --assets: attachWeaponToHand's handRemoveAll (ISceneNode::removeAll 0x273b4d) drops every child of the
 // hand node. RetailActorGraph refuses to drop an AUTHORED child (SCENE_GRAPH.md), so this checks that no

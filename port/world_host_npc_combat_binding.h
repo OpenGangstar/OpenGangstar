@@ -43,8 +43,11 @@
 //   combatVehicleOf       K20 RetailWorldNpcVehicles::vehicleOf (NPC::goToVehicle's Vehicle)
 //   seatVehicle           Character +188 (direct read: Character::getVehicle 0x2f1459 body) as the
 //                         K20 RetailWorldNpcVehicles::combatSeat
-//   hijacked / positionInVehicle / exitVehicle / getInVehicle / closeVehicleDoorFromInside /
-//   throwOutDriver        Character 0x2f64b9 / 0x2f4a79 / 0x2f6001 / 0x2f390d / 0x2f1921 / 0x2f4cf9:
+//   positionInVehicle     (OG-326) Character::positionInVehicle 0x2f4a79 on the NPC: the K20 seat of +188, the
+//                         shared retailCharacterSeatRotation / retailCharacterSeatPosition (retail_character.h)
+//                         and the 0x2f4b8a tail b2Body::SetXForm(+0xb4, (x / 100, y / 100), 0)
+//   hijacked / exitVehicle / getInVehicle / closeVehicleDoorFromInside / throwOutDriver
+//                         Character 0x2f64b9 / 0x2f6001 / 0x2f390d / 0x2f1921 / 0x2f4cf9:
 //                         NO native owner (throw, naming each)
 //
 // Ported here (no native owner before OG-207):
@@ -203,7 +206,7 @@ class RetailWorldNpcCombatBindings final : public RetailNpcCombatBindingHost {
     std::shared_ptr<RetailNpcVehicle> combatVehicleOf(RetailCombatObject) override;
     RetailCombatSeatVehicle &seatVehicle(RetailNpc &) override;
     void hijacked(RetailNpc &) override;                           // 0x2f64b9 (throws)
-    void positionInVehicle(RetailNpc &, bool left) override;       // 0x2f4a79 (throws)
+    void positionInVehicle(RetailNpc &, bool left) override;       // 0x2f4a79 (OG-326)
     void exitVehicle(RetailNpc &, bool left) override;             // 0x2f6001 (throws)
     void getInVehicle(RetailNpc &, bool left) override;            // 0x2f390d (throws)
     void closeVehicleDoorFromInside(RetailNpc &, bool) override;   // 0x2f1921 (throws)

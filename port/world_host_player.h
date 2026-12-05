@@ -383,10 +383,17 @@ class RetailWorldPlayerRespawn final : public RetailPlayerRespawn, private Retai
 //   combatRunToLocation  vt+0xd4 PlayerTest::runToLocation 0x3014ed
 //   combatSetNpcHitByCar NPC::setHitByCar on the Player: throws (RetailPlayerObject::setNpcHitByCar)
 //   combatShadowSetVisible   shadowNode (+176) setVisible; NULL throws
-//   combatHijacked / PositionInVehicle / ExitVehicle / GetInVehicle / CloseVehicleDoorFromInside /
-//   ThrowOutDriver       the Character vehicle transitions 0x2f64b9 / 0x2f4a79 / 0x2f6001 / 0x2f390d /
-//                        0x2f1921 / 0x2f4cf9 on the Player: no native owner (the Player's car
-//                        transitions are RetailPlayer's own, OG-140): throw naming them
+//   combatPositionInVehicle  Character::positionInVehicle 0x2f4a79 on the Player (OG-326): the K07 part's
+//                        positionInVehicle (RetailWorldPlayerScript, the one Player body)
+//   combatHijacked / ExitVehicle / GetInVehicle / CloseVehicleDoorFromInside / ThrowOutDriver
+//                        Character::hijacked 0x2f64b9 / exitVehicle 0x2f6001 / getInVehicle 0x2f390d /
+//                        closeVehicleDoorFromInside 0x2f1921 / throwOutDriver 0x2f4cf9 on the Player: throw naming
+//                        them. The original never runs them on the Player (OG-326, every caller is NPC code: the
+//                        only bl sites are Character::switchMoveAnimation 0x2f661d (reached only from
+//                        Character::switchAnimation 0x2f6af1, called only by NPC::switchAnim 0x2fd99a) and
+//                        Character::enterVehicle 0x2f50c9 (called only by NPC::Update 0x30071a / 0x300970); none
+//                        is virtual or address-taken), and the Player's car transitions are RetailPlayer's own
+//                        (OG-140), so no Player owner exists for them
 //   combatVehicle        Character +188 (the Player's name store) as the K20 seat view the K05 frame
 //                        part's vehicleObject resolves; no vehicle is the original NULL dereference
 struct RetailWorldPlayerCombatOwners {
@@ -395,6 +402,7 @@ struct RetailWorldPlayerCombatOwners {
     RetailCharacterCombatGlobals &globals;        // Character::s_bloodsplash / m_bloodSplash / fists sequence
     RetailPlayerFramePart &frame;                 // K05: Character +188 -> the K20 seat view
     RetailCharacterHost &events;                  // K17: EventManager::raise(EvPlayer) (PlayerTest::shoot)
+    RetailPlayerScriptPart &script;               // K07: Character::positionInVehicle 0x2f4a79 (OG-326)
 };
 
 class RetailWorldPlayerCombat final : public RetailPlayerCombatSource {

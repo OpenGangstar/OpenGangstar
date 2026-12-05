@@ -27,6 +27,8 @@ std::string withoutDot(const char *path) {
 
 // ---------------------------------------------------------------- device clock
 std::uint32_t RetailDeviceTimer::getRealTime() {
+    if (source)
+        return source->getRealTime();
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - epoch);
     return static_cast<std::uint32_t>(static_cast<std::uint64_t>(elapsed.count()));
 }
@@ -584,7 +586,15 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
             [&s = s]() -> RetailEventManager & { return s.sessionHost->events(); },
             s.o.camera,
             [&s = s]() -> RetailPlayerCameraHost & { return s.sessionHost->playerCameraHost(); },
-            s.o.random});
+            s.o.random,
+            // OG-326: ScriptManager::playerDrives 0x33d141 over the session's ScriptManager (the instance
+            // updateScripts runs) and the K29 host (built after this part: resolved per call); justStoleCar's
+            // AchievementManager::recordCarStolen 0x345a79 over the K13 state (resolved per call).
+            [&s = s]() -> RetailScriptManager * {
+                return s.sessionHost ? &s.sessionHost->scriptManagerInstance() : nullptr;
+            },
+            [&s = s]() -> RetailScriptManagerHost * { return s.scriptManagerHostPart.get(); },
+            [&s = s]() -> RetailAchievementState * { return s.achievementStatePart.get(); }});
         // OG-239: the K11 / K13 parts are the session's (hud(), achievements()).
         s.playerHostFacade = std::make_unique<RetailWorldPlayerHost>(
             *s.playerContextPart, *s.playerTargetHost, *s.worldAchievements,

@@ -41,7 +41,13 @@
 //                          stores ScriptManager +0x18)
 //   setBarsAnimation / barsAnimation / barsAnimationOver / updateBars
 //                          +0x2c AnimObject: SetAnim(id, 0) 0x349401, +0x10, IsAnimOver, Update (vt+0)
-//   setManagerState        ScriptManager::setState 0x33f1ed: no native owner (throws)
+//   setManagerState        ScriptManager::setState 0x33f1ed (OG-327): the single native owner of the +0x10
+//                          state switch. Its own objects (the +0x2c bars, the +0x48 skip button, bIsInCutscene,
+//                          the K11 HUD show / hide, MenuManager::setText) are this host's; the rest are the
+//                          RetailWorldScriptManagerSession setState rows (the +0x10 store, +0x4d, the Player,
+//                          CameraManager, CControlManager, WantedLevelManager, GS3DStuff::forceDespawn(int)).
+//                          The State1 / State4 PlayerTest +0x13c last-used-vehicle relocation 0x33f2b0..0x33f48e
+//                          has no native owner: a non-NULL +0x13c throws there.
 //   playerFlags / playerUnknown424 / playerFlag383   PlayerTest +0xf0 (Character movementFlags) / +0x1a8 /
 //                          +0x17f bytes of RetailPlayerObject
 //   missionState / missionUpdate   Mission::getState 0x335c99 / Mission::update 0x3365f1 on ScriptManager
@@ -99,6 +105,7 @@ class RetailMenuManager;
 class RetailMission;
 class RetailMissionHost;
 class RetailPlayerObject;
+class RetailScriptExecution;
 class RetailSpawnSeatVehicles;
 class RetailWorldHud;
 class RetailWorldSession;
@@ -135,6 +142,34 @@ class RetailWorldScriptManagerSession {
     virtual bool playerFlag383() = 0;                   // PlayerTest +0x17f
     // PlayerTest vt+0x1c getVehicle 0x301231, then the Vehicle's +0x1a8 word; nullopt without a vehicle.
     virtual std::optional<std::int32_t> playerVehicleIndex() = 0;
+
+    // ---- OG-327: the ScriptManager::setState 0x33f1ed callees outside the K29 host's own objects.
+    // The ScriptManager::s_playerTest rows dereference it (NULL throws, the original NULL dereference).
+    virtual void setCinematicState(std::int32_t state) = 0; // +0x10 store (0x33f218 `str r3, [r2, #0x10]`)
+    virtual bool cutsceneSkipped() = 0;                      // +0x4d (ldrb 0x33f3d0)
+    virtual void clearCutsceneSkipped() = 0;                 // +0x4d = 0 (strb 0x33f49a)
+    virtual void resumeBlockingCommands() = 0;               // ScriptManager::resumeBlockingCommands 0x33d3d1
+    virtual void setCameraTouchScreenInputs(bool value) = 0; // CameraManager::setTouchScreenInputs 0x331de5
+    virtual void cameraUpdateUpVector(float angle) = 0;      // CameraManager::updateUpVector 0x332081
+    virtual void lockControls() = 0;                         // CControlManager::lock 0x32d1bd (Application +0x48)
+    virtual void unlockControls() = 0;                       // CControlManager::unlock 0x32d445
+    virtual void storeWantedLevel() = 0;                     // WantedLevelManager::storeWantedLevel 0x342a5d
+    virtual void resetWantedLevel() = 0;                     // WantedLevelManager::resetWantedLevel 0x342f7d
+    virtual void lockWantedLevel(std::int32_t level) = 0;    // WantedLevelManager::lock 0x342a71
+    virtual void unlockWantedLevel() = 0;                    // WantedLevelManager::unlock 0x342a81
+    virtual void restoreWantedLevel() = 0;                   // WantedLevelManager::restoreWantedLevel 0x342f4d
+    virtual void playerClearTarget() = 0;                    // PlayerTest::_SetTarget(s_playerTest, 0, false) 0x301261
+    virtual void playerGoToIdle() = 0;                       // Character::goToIdle 0x2f1cfd (s_playerTest + 4)
+    // s_playerTest + 4 vt+0x98 = Character::setNextAnimation(int, int, bool, bool, bool) 0x2f1f35 (PlayerTest
+    // vtable 0x4aaf6c +0x98 = 0x2f1f35): +0xf4 = id unless Character +0xec bit 0x800.
+    virtual void playerSetNextAnimation(std::int32_t id) = 0;
+    virtual void clearPlayerUnknown377() = 0;                // s_playerTest +0x179 = 0 (strb 0x33f3f0)
+    // PlayerTest +0x13c (lastUsedVehicle, 0x33f2b2..0x33f2b8) is set: the relocation block's entry read.
+    virtual bool playerHasLastUsedVehicle() = 0;
+    // GS3DStuff::forceDespawn(int type) 0x2dc395: every GameObjectManager list-0 object (GetFirst(0) 0x314ff5,
+    // then the despawn's returned next or +0xc) with +4 & 0x490 and LevelObject::s_type[+0x24] == type, other
+    // than GetPlayer()'s +0x170 / +0x138 / +0x13c objects, is GameObjectManager::despawn 0x316579'd.
+    virtual void forceDespawn(std::int32_t type) = 0;
 };
 
 // RetailWorldScriptManagerSession over the production RetailWorldSession (host(), player(),
@@ -151,8 +186,29 @@ class RetailWorldScriptManagerSessionBinding final : public RetailWorldScriptMan
     bool playerByte424() override;
     bool playerFlag383() override;
     std::optional<std::int32_t> playerVehicleIndex() override;
+    void setCinematicState(std::int32_t state) override;
+    bool cutsceneSkipped() override;
+    void clearCutsceneSkipped() override;
+    void resumeBlockingCommands() override;
+    void setCameraTouchScreenInputs(bool value) override;
+    void cameraUpdateUpVector(float angle) override;
+    void lockControls() override;
+    void unlockControls() override;
+    void storeWantedLevel() override;
+    void resetWantedLevel() override;
+    void lockWantedLevel(std::int32_t level) override;
+    void unlockWantedLevel() override;
+    void restoreWantedLevel() override;
+    void playerClearTarget() override;
+    void playerGoToIdle() override;
+    void playerSetNextAnimation(std::int32_t id) override;
+    void clearPlayerUnknown377() override;
+    bool playerHasLastUsedVehicle() override;
+    void forceDespawn(std::int32_t type) override;
 
   private:
+    RetailScriptExecution &scripts(const char *read);
+    RetailPlayerObject &scriptPlayer(const char *read);
     RetailPlayerObject &player(const char *read);
     std::function<RetailWorldSession &()> session;
     RetailSpawnSeatVehicles &seats; // K20: the Vehicle of the Player's seat
@@ -255,6 +311,8 @@ class RetailWorldScriptManagerHost final : public RetailScriptManagerHost, publi
 
   private:
     RetailMission &mission(const char *read);
+    void showSkipButton(); // ScriptManager::showSkipButton 0x33d1b9
+    void hideSkipButton(); // ScriptManager::hideSkipButton 0x33d195
     RetailWorldScriptManagerOwners o;
     RetailScriptManagerSprites setupSprites;
     // AnimObject::AnimObject 0x349375 (Reset, +0x24 = 0.5f), SetPosition(0, 0, 0): RetailAnimObject{}.

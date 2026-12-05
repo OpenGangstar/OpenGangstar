@@ -41,8 +41,8 @@
 //   pushBustedMenu         StateMachine::pushState<GSBustedMenu> 0x338bc9 (RetailWorldMissionFlowStates)
 // RetailWorldMissionManagerHost (ScriptManager::update 0x33f511 / respawnFromBustedOrDie 0x33e7ed):
 //   playerFlags / playerUnknown424   PlayerTest +0xf0 (flags240) / +424 (the session Player)
-//   enterFailure           ScriptManager::setState(0) 0x33f1ed (a no-op while +0x10 is 0; any other state
-//                          throws: setState has no native owner), MenuManager::popAll(false) 0x2e6461,
+//   enterFailure           ScriptManager::setState(0) 0x33f1ed (OG-327: its single owner, the K29
+//                          RetailWorldScriptManagerHost::setManagerState), MenuManager::popAll(false) 0x2e6461,
 //                          Mission::idle 0x3365a5 (the session's Mission over its K30 host),
 //                          Explosion::s_cameraShakeTimer = 0, MenuManager::setText(2, -1, NULL),
 //                          MenuManager::hideDialogArrow 0x2e41a9, ScriptManager +0x38 AnimObject::SetAnim(-1),
@@ -73,9 +73,6 @@
 //
 // OG-266: StateMachine::pushState<GSFailure> 0x33e775 / <GSBustedMenu> 0x338bc9 push the ported OG-256 states
 // (RetailWorldMissionFlowStateMachine below).
-//
-// Precise blockers (they throw, naming the unported original):
-//   * ScriptManager::setState 0x33f1ed to a different state (enterFailure while +0x10 != 0).
 //
 // vulkan.cpp CityRewardHost / CityReviveHost / CityMissionHost implement the same interfaces over the
 // city playback; they are consolidation targets (MISSIONS.md "OG-218").
@@ -110,7 +107,9 @@ class RetailWorldMissionFlowSession {
   public:
     virtual ~RetailWorldMissionFlowSession() = default;
     virtual bool inCinematic() = 0;                // ScriptManager::isInCinematic 0x33d04d
-    virtual std::int32_t cinematicState() = 0;     // ScriptManager +0x10 (setState's compare)
+    // ScriptManager::getInstance()->setState(state) 0x33f1ed (OG-327: the K29 host's setManagerState, which holds
+    // the +0x10 compare).
+    virtual void setScriptManagerState(std::int32_t state) = 0;
     // findScript(id) 0x33d021 -> Script::getState 0x3390e1 (+0x34); nullopt: findScript returned NULL.
     virtual std::optional<std::int32_t> scriptState(std::int32_t id) = 0;
     virtual void rewindRunningScripts() = 0;       // ScriptManager::rewindRunningScripts 0x33ec05
@@ -137,7 +136,7 @@ class RetailWorldMissionFlowSessionBinding final : public RetailWorldMissionFlow
     explicit RetailWorldMissionFlowSessionBinding(std::function<RetailWorldSession &()> session)
         : session(std::move(session)) {}
     bool inCinematic() override;
-    std::int32_t cinematicState() override;
+    void setScriptManagerState(std::int32_t state) override;
     std::optional<std::int32_t> scriptState(std::int32_t id) override;
     void rewindRunningScripts() override;
     std::int32_t wantedLevel() override;

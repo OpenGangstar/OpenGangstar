@@ -33,7 +33,9 @@ RetailWeaponManager &sessionWeapons(RetailWorldSession &session, const char *cal
 } // namespace
 
 bool RetailWorldMissionFlowSessionBinding::inCinematic() { return session().host().inCinematic(); }
-std::int32_t RetailWorldMissionFlowSessionBinding::cinematicState() { return session().host().cinematicState(); }
+void RetailWorldMissionFlowSessionBinding::setScriptManagerState(std::int32_t state) {
+    session().scriptManagerHost().setManagerState(state);
+}
 
 // ScriptManager::findScript 0x33d021: `id < +8 ? scripts[id] : NULL` (signed compare). The ScriptManager
 // ctor's +8 is 0 until loadScript built the table, so every id is NULL then.
@@ -337,10 +339,9 @@ bool RetailWorldMissionManagerHost::playerUnknown424() { return o.session.player
 
 // ScriptManager::update 0x33f5ea..0x33f632, the s_failure block.
 void RetailWorldMissionManagerHost::enterFailure() {
-    // ScriptManager::setState(State0) 0x33f1ed returns at once when +0x10 is already 0 (0x33f204).
-    if (o.session.cinematicState() != 0)
-        throw std::logic_error("unbound host: ScriptManager::setState(0) 0x33f1ed from state " +
-                               std::to_string(o.session.cinematicState()) + " (ScriptManager::setState is not ported)");
+    // 0x33f5ea: ScriptManager::getInstance()->setState(State0) 0x33f1ed (OG-327: the K29 owner; it returns at once
+    // when +0x10 is already 0, 0x33f204).
+    o.session.setScriptManagerState(0);
     o.menu.popAll(false);
     o.session.mission().idle(o.session.missionHost());
     o.session.cameraShakeTimer() = 0.0f; // Explosion::s_cameraShakeTimer = 0 (the word store of 0)

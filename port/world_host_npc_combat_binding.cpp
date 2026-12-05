@@ -1,6 +1,8 @@
 #include "world_host_npc_combat_binding.h"
 
+#include "Box2D.h"
 #include "retail_actor_graph.h"
+#include "retail_actor_physics.h"
 #include "retail_actor_scene.h"
 #include "retail_ai.h"
 #include "retail_events.h"
@@ -467,8 +469,42 @@ void RetailWorldNpcCombatBindings::hijacked(RetailNpc &) {
     refuse("Character::hijacked 0x2f64b9 has no native owner (an unported Character vehicle transition).");
 }
 
-void RetailWorldNpcCombatBindings::positionInVehicle(RetailNpc &, bool) {
-    refuse("Character::positionInVehicle 0x2f4a79 has no native owner (an unported Character vehicle transition).");
+// Character::positionInVehicle 0x2f4a79 on an NPC (OG-326; checked against the original under unicorn,
+// tests/world_host_npc_combat_binding_seat.inc): the K07 Player body with the 0x2f4b8a tail. Character +188 is the
+// K20 seat; its Vehicle sceneNode (+0x10) vt+0x38 absolute transformation (always read); the right side only: the
+// NPC sceneNode (+0x10) vt+0xac setRotation(retailCharacterSeatRotation) before Vehicle::isLowVehicle 0x308ef1; the
+// door dummy +0x13c (left) / +0x140 (right) vt+0xb8, GetRight vt+0x38, GetFront vt+0x3c;
+// retailCharacterSeatPosition; Character::isPlayer 0x2f1998 is false for an NPC, so b2Body::SetXForm 0x3f0cd9 of the
+// Character +0xb4 body with (x / 100, y / 100) (`__aeabi_fdiv` 0x42c80000) and angle 0 (literal 0x2f4cd4). Each
+// NULL the original dereferences throws.
+void RetailWorldNpcCombatBindings::positionInVehicle(RetailNpc &npc, bool left) {
+    constexpr const char *where = "Character::positionInVehicle 0x2f4a79";
+    const auto seat = npc.RetailCharacter::getVehicle(); // 0x2f4a84: Character +188
+    if (!seat)
+        refuse(std::string(where) + ": Character +188 is NULL (the original dereferences it).");
+    auto *doors = dynamic_cast<RetailNpcVehicle *>(seat.get());
+    if (!doors)
+        refuse(std::string(where) + ": Character +188 is not a K20 Vehicle seat (no door dummies +0x13c / +0x140).");
+    const auto transform = seat->absoluteTransformation(); // 0x2f4a8c..0x2f4aa8 (CMatrix4 copy)
+    if (!left) {                                           // 0x2f4c70..0x2f4cb4
+        auto *scene = npc.sceneNode();
+        if (!scene)
+            refuse(std::string(where) + ": the NPC sceneNode (+0x10) is NULL at vt+0xac setRotation.");
+        scene->root().setRotation(retailCharacterSeatRotation(transform));
+    }
+    const bool low = seat->isLowVehicle(); // 0x2f4ab6
+    const auto door = doors->doorAbsolutePosition(left ? doors->leftDoor() : doors->rightDoor()); // vt+0xb8
+    const auto right = seat->getRight(); // vt+0x38
+    const auto front = seat->getFront(); // vt+0x3c
+    const auto position = retailCharacterSeatPosition(left, low, door, right, front);
+    if (npc.isPlayer()) // 0x2f4b80 (an NPC is never PlayerTest::GetPlayer() + 4)
+        refuse(std::string(where) + ": the K19 NPC binding reached the Player (the K07 part owns its body).");
+    auto *physics = npc.characterPhysics();
+    b2Body *body = physics ? physics->actor().body() : nullptr; // 0x2f4b90: Character +0xb4
+    if (!body)
+        refuse(std::string(where) + ": the NPC body (+0xb4) is NULL at b2Body::SetXForm 0x3f0cd9.");
+    // 0x2f4b8c..0x2f4baa: y / 100 first, then x / 100 (two independent divisions); angle 0.
+    body->SetXForm(b2Vec2(position[0] / 100.0f, position[1] / 100.0f), 0.0f);
 }
 
 void RetailWorldNpcCombatBindings::exitVehicle(RetailNpc &, bool) {

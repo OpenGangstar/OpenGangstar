@@ -19,7 +19,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace {
 using namespace retail_player_fixture;
@@ -358,6 +361,32 @@ struct Frame final : RetailPlayerFramePart {
     bool switchCombatAnimation() override { no("switch"); }
 };
 
+// OG-326: the K07 part of the combat view: only Character::positionInVehicle 0x2f4a79 reaches it (recorded).
+struct Script final : RetailPlayerScriptPart {
+    [[noreturn]] static void no(const char *what) { notReached(what); }
+    std::vector<int> seated;
+    RetailPlayerVehicleFields vehicleFields(RetailPlayerObjectWord) override { no("vehicleFields"); }
+    bool isInCinematic() override { no("isInCinematic"); }
+    bool areBlockingCommandsSkipped() override { no("areBlockingCommandsSkipped"); }
+    void playerDrives(RetailPlayerObjectWord) override { no("playerDrives"); }
+    void lockControls() override { no("lockControls"); }
+    void unlockControls() override { no("unlockControls"); }
+    void enterCar(bool) override { no("enterCar"); }
+    void exitCar(bool) override { no("exitCar"); }
+    void cameraFollowPlayer() override { no("cameraFollowPlayer"); }
+    void cameraGoBehind(RetailPlayerObjectWord) override { no("cameraGoBehind"); }
+    void cameraGoToSide(bool) override { no("cameraGoToSide"); }
+    void setTouchScreenInputs(bool) override { no("setTouchScreenInputs"); }
+    void raisePlayerEvent(std::int32_t) override { no("raisePlayerEvent"); }
+    void setAnimation(RetailPlayerObjectWord, std::int32_t, float, bool, bool, bool) override { no("setAnimation"); }
+    void positionInVehicle(bool left) override { seated.push_back(left ? 1 : 0); }
+    void justStoleCar(RetailPlayerObjectWord) override { no("justStoleCar"); }
+    std::uint32_t lrand48() override { no("lrand48"); }
+    void initPhysicAttributes(std::uint16_t, std::uint16_t, const std::array<float, 3> &) override {
+        no("initPhysicAttributes");
+    }
+};
+
 void combatView() {
     World w;
     w.weapons.init();
@@ -366,7 +395,8 @@ void combatView() {
     CombatHost host;
     RetailCharacterCombatGlobals globals;
     Frame frame;
-    RetailWorldPlayerCombat combat({host, w.globals, globals, frame, w.charHost});
+    Script script;
+    RetailWorldPlayerCombat combat({host, w.globals, globals, frame, w.charHost, script});
     RetailPlayerCombatSource &source = combat;
     auto c = source.playerCombat(*player);
     require(&c.host == &host && &c.character == &w.globals && &c.globals == &globals, "the context's world and statics");
@@ -400,6 +430,19 @@ void combatView() {
     require(thrownBy([&] { self.combatHijacked(); }).find("0x2f64b9") != std::string::npos, "Character::hijacked");
     require(thrownBy([&] { self.combatThrowOutDriver(true); }).find("0x2f4cf9") != std::string::npos,
             "Character::throwOutDriver");
+    // OG-326: the other four Character transitions refuse too (the original reaches them only from NPC code).
+    for (const auto &[address, call] : std::vector<std::pair<std::string, std::function<void()>>>{
+             {"0x2f6001", [&] { self.combatExitVehicle(true); }},
+             {"0x2f390d", [&] { self.combatGetInVehicle(false); }},
+             {"0x2f1921", [&] { self.combatCloseVehicleDoorFromInside(true); }}}) {
+        const auto message = thrownBy(call);
+        require(message.find(address) != std::string::npos && message.find("NPC::switchAnim 0x2fd99a") != std::string::npos,
+                "Character transition " + address + ": " + message);
+    }
+    // OG-326: Character::positionInVehicle 0x2f4a79 on the Player is the K07 part's (both sides, in order).
+    self.combatPositionInVehicle(true);
+    self.combatPositionInVehicle(false);
+    require(script.seated == std::vector<int>{1, 0}, "combatPositionInVehicle is the K07 positionInVehicle");
     require(!thrownBy([&] { self.combatFaction(); }).empty() && !thrownBy([&] { self.combatFlags356(); }).empty() &&
                 !thrownBy([&] { self.combatCategory428(); }).empty() && !thrownBy([&] { self.combatSetNpcHitByCar(true); }).empty(),
             "NPC words on the Player refuse");

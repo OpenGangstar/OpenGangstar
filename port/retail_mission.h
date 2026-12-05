@@ -296,6 +296,8 @@ public:
     // OG-198: the ScriptManager state the world hosts write (ScriptManager::taggedKilled 0x0033cfed).
     RetailScriptVm& vm() { return *machine; }
     const RetailScriptWorldFields& worldFields() const { return fields; }
+    // OG-327: ScriptManager +0x4d cutsceneSkipped for ScriptManager::setState 0x33f1ed (State3 / State6 read and clear).
+    RetailScriptWorldFields& worldFields() { return fields; }
     // Returns the loop's +0x5c count (opcode-4 scripts started); throws for a startScript outside
     // the loaded scripts.
     int32_t reset(int32_t playerContext, bool restoringSave, std::optional<uint32_t> startScript = {},

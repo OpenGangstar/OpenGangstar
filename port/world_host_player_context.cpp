@@ -332,7 +332,8 @@ class RetailWorldPlayerCombat::Self final : public RetailCharacterCombat {
         player.shadowNode()->setVisible(value);
     }
     void combatHijacked() override { transition("Character::hijacked 0x2f64b9"); }
-    void combatPositionInVehicle(bool) override { transition("Character::positionInVehicle 0x2f4a79"); }
+    // OG-326: the K07 Player body of Character::positionInVehicle 0x2f4a79 (RetailWorldPlayerScript).
+    void combatPositionInVehicle(bool left) override { o.script.positionInVehicle(left); }
     void combatExitVehicle(bool) override { transition("Character::exitVehicle 0x2f6001"); }
     void combatGetInVehicle(bool) override { transition("Character::getInVehicle 0x2f390d"); }
     void combatCloseVehicleDoorFromInside(bool) override {
@@ -358,9 +359,14 @@ class RetailWorldPlayerCombat::Self final : public RetailCharacterCombat {
             playerCombatRefuse("turnTowardTarget without a scene node (original NULL dereference).");
         return *player.sceneNode();
     }
+    // OG-326: every caller of these is NPC code in the original (Character::switchMoveAnimation 0x2f661d via
+    // NPC::switchAnim 0x2fd99a, Character::enterVehicle 0x2f50c9 via NPC::Update); none is virtual or
+    // address-taken, so the original never runs them on the Player.
     [[noreturn]] void transition(const char *original) {
         playerCombatRefuse(std::string(original) +
-                           " on the Player has no native owner (the Player's car transitions are RetailPlayer's).");
+                           " on the Player has no native owner: the original reaches it only from NPC code "
+                           "(NPC::switchAnim 0x2fd99a / NPC::Update 0x30071a), and the Player's car transitions are "
+                           "RetailPlayer's.");
     }
     RetailWorldPlayerCombatOwners &o;
     std::shared_ptr<RetailCharacterVehicle> seatView; // keeps the returned seat alive

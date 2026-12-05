@@ -74,7 +74,7 @@ RetailHeightController &RetailWorldVehiclePhysics::physicInfo(RetailLevelObject 
         return o.attributes.heightController(*attributes);
     }
     if (auto *character = dynamic_cast<RetailCharacter *>(&object)) {
-        auto *physics = dynamic_cast<RetailCharacterPhysics *>(character->physics());
+        auto *physics = character->characterPhysics();
         if (!physics)
             throw std::logic_error("Character PhysicAttributes +24 is NULL; the original dereferences it.");
         return physics->actor().heightController();

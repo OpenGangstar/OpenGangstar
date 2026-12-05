@@ -41,6 +41,7 @@
 #include "world_session.h"           // OG-306: RetailColladaSceneFactory (CGameFactory), RetailDeviceTimer
 #include "retail_game_object_list.h" // OG-320
 #include "world_host_gs3d.h"         // OG-320
+#include "retail_menu.h"             // OG-331
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -3583,6 +3584,44 @@ void bindMissionLifecycle(CityRender& city, RetailMissionHooks& hooks)
     // OG-307: Vehicle::explode 0x3130a1 of DestroyCar (106) and of SetUsUpTheBomb's condition (74, which
     // keeps a copy past this site: it captures only the CityRender).
     hooks.explodeVehicle = [&city](std::string_view name) { explodeCityMissionVehicle(city, name); };
+}
+
+// OG-331: the in-game MenuManager stack the Script VM's tutorial commands read and change, one owner for
+// every site that binds ShowTutorial / HideTutorial.
+//   ShowTutorial 47 (0x33abb8): MenuManager::setTutorialIds, then getState("Tutorial") 0x2e4229 ->
+//     MenuState::GetDepth 0x2e7351 (+0x64, set by MenuState::Show, cleared by Hide); non-zero -> popAll(true)
+//     0x2e6461; then push("Tutorial", true) 0x2e64bd.
+//   HideTutorial 48 (0x33ab78): MenuManager::getDepth 0x2e465d (MenuFX +0xbc, +0xe4) > 0 -> popTo("Tutorial",
+//     true, true) 0x2e6419, which pops down to and including the Tutorial state.
+// The stack is the menu runtime's own MenuFX (city.menu, MenuManager::getDepth over RetailMenuManager) plus
+// the Tutorial state, which production cannot push there (Menus::Tutorial::Show 0x2ea435 is unported): a
+// script tutorial is a raster caption, and the shown caption flags (basketball, weapon shop, repair) are the
+// one Tutorial state. Only scripts push in game (other in-game menus pause the ScriptManager), so the stack
+// is that state alone; RetailMissionHooks reads menuDepth as both getDepth and the Tutorial GetDepth. The
+// GSBlockingTutorial caption (hummerTutorialVisible) is a pushed GameState, not a MenuFX state.
+int32_t cityScriptMenuDepth(CityRender& city)
+{
+    if (!city.menu)
+        throw std::logic_error("unbound host: MenuManager::getDepth 0x002e465d: no in-game menu runtime "
+                               "(MenuManager::getInstance 0x002e4895 has no MenuFX)");
+    if (const int32_t fx = city.menu->menuManager().getDepth(); fx != 0)
+        throw std::logic_error("unbound host: MenuManager::getDepth 0x002e465d: the in-game MenuFX stack holds " +
+                               std::to_string(fx) + " state(s) beside the Tutorial caption (MenuManager::popTo "
+                               "0x002e6419 / popAll 0x002e6461 over them are not modelled at the Script VM sites)");
+    return city.basketballTutorialVisible || city.weaponShopTutorialVisible || city.repairTutorialVisible ? 1 : 0;
+}
+
+// The tutorial hooks of a Script VM site over that stack. `shown` is the caption the site's ShowTutorial
+// pushes; RetailMissionHooks' menuPopTo / menuPopAll call hideTutorial only at a positive depth.
+void bindCityScriptTutorialMenu(CityRender& city, RetailMissionHooks& hooks, bool CityRender::*shown)
+{
+    hooks.menuDepth = [&city] { return cityScriptMenuDepth(city); };
+    hooks.showTutorial = [&city, shown](const CityScriptTutorial&) { city.*shown = true; };
+    hooks.hideTutorial = [&city] { // MenuState::Hide of the one Tutorial state
+        city.basketballTutorialVisible = false;
+        city.weaponShopTutorialVisible = false;
+        city.repairTutorialVisible = false;
+    };
 }
 
 // OG-149: the route's MissionClearConditions and the production resets that delete the running
@@ -8746,7 +8785,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     RetailMissionHooks fight;
                     bindMissionLifecycle(*cityRender, fight); // OG-149: the Mission owns the conditions at this site too
                     fight.tutorialsEnabled = [] { return true; };
-                    fight.showTutorial = [&](const CityScriptTutorial&) { cityRender->basketballTutorialVisible = true; };
+                    bindCityScriptTutorialMenu(*cityRender, fight, &CityRender::basketballTutorialVisible); // OG-331
                     fight.setFightSide = [&](std::string_view name, bool friendly) {
                         auto& opponent = getOpponent(name);
                         opponent.side = friendly ? CityFightOpponent::Side::friendly : CityFightOpponent::Side::hostile;
@@ -8923,8 +8962,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     RetailMissionHooks shop;
                     bindMissionLifecycle(*cityRender, shop); // OG-147: ScriptManager's mission wrappers run Mission
                     shop.tutorialsEnabled = [] { return true; };
-                    shop.showTutorial = [&](const CityScriptTutorial&) { cityRender->weaponShopTutorialVisible = true; };
-                    shop.hideTutorial = [&] { cityRender->weaponShopTutorialVisible = false; };
+                    bindCityScriptTutorialMenu(*cityRender, shop, &CityRender::weaponShopTutorialVisible); // OG-331
                     shop.setShopUnlocked = [&](std::string_view name, bool unlocked) {
                         if (name == next.weaponShopEntrance) cityRender->weaponShopUnlocked = unlocked;
                     };
@@ -10520,8 +10558,16 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         if (!render.basketballTutorialVisible || !render.basketballTutorial.descriptor ||
                             playback.locoOpponents.at("LocoGuard_00").taggedForKill)
                             throw std::runtime_error("Script 28 did not show its tutorial before tagging the guards.");
+                        // OG-331: the shown caption is the one Tutorial state on the Script VM's MenuManager stack.
+                        if (cityScriptMenuDepth(render) != 1)
+                            throw std::runtime_error("Script 28 ShowTutorial did not leave one Tutorial menu state.");
+                        // OG-331: 57 Wait(2000) (0x33ad06) ends only once its countdown is negative (`blt`), as the
+                        // first Wait(1000) above: 46 and the three 85 TagForKill run on the tick past 2000 ms.
                         update(1000);
                         update(1000);
+                        if (playback.locoOpponents.at("LocoGuard_00").taggedForKill)
+                            throw std::runtime_error("Script 28 tagged the guards before its 2000 ms wait expired.");
+                        update(1);
                         auto& lastGuard = playback.locoOpponents.at("LocoGuard_02");
                         for (auto& [name, guard] : playback.locoOpponents) {
                             if (!guard.taggedForKill || guard.disabled || guard.health <= 0)
@@ -10531,6 +10577,18 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         update(16);
                         if (!render.taggedFightScript || !lastGuard.taggedForKill)
                             throw std::runtime_error("Script 28 cleared the fight before the last guard fell.");
+                        // OG-331: the player is still seated (22 StopObject(Player) only stops the car and the arrival
+                        // scene has no MoveTo(Player)). They leave the car by input (the exit press) to fight on foot.
+                        if (!car.occupied) throw std::runtime_error("Script 28 arrival took the player out of the car.");
+                        touch->message(window, WM_KEYDOWN, 'E', 0);
+                        update(0);
+                        touch->message(window, WM_KEYUP, 'E', 0);
+                        for (int step = 0; step < 400 && (car.occupied || car.doorAction ||
+                             (render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag)); ++step) update(16);
+                        if (car.occupied || car.doorAction)
+                            throw std::runtime_error("Script 28 player could not leave the car for the guard fight.");
+                        if (!render.taggedFightScript || !lastGuard.taggedForKill)
+                            throw std::runtime_error("Script 28 cleared the fight while the player left the car.");
                         playback.player->position = lastGuard.pose.position;
                         lastGuard.health = 1;
                         playback.punchLocoOpponent(render.opening, render.terrain, 0, true, true);
@@ -10556,6 +10614,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                             !render.missionRewardCash[5].descriptor ||
                             render.missionRewardIndex != 5 || (render.achievements && render.achievements->stat(49) != 6))
                             throw std::runtime_error("Script 28 did not clear the tutorial and award its retail payout once.");
+                        if (cityScriptMenuDepth(render) != 0)
+                            throw std::runtime_error("Script 28 HideTutorial left a Tutorial menu state.");
                     }
                     if (postBasketball && !postDelivery) {
                         auto& render = *cityRender;

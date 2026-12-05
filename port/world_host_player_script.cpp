@@ -1,6 +1,7 @@
 // OG-205 (HOST_INVENTORY.md K07): the K07 part of the Player host facade (world_host_player_script.h).
 #include "world_host_player_script.h"
 
+#include "retail_achievements.h"
 #include "retail_actor_physics.h"
 #include "retail_ai.h"
 #include "retail_camera.h"
@@ -34,30 +35,6 @@ std::string wordLabel(const RetailLevelObject &object, RetailPlayerObjectWord wo
     throw RetailPlayerNullDereference("PlayerTest NULL dereference: " + where);
 }
 } // namespace
-
-// ---- Character::positionInVehicle 0x2f4a79 arithmetic
-std::array<float, 4> retailCharacterSeatRotation(const std::array<float, 16> &vehicleAbsolute) {
-    // GOT +0x33c8 quaternion::operator=(CMatrix4) of the copy, GOT +0x4130 quaternion::set(0, 0, 0x3fc90fdb),
-    // GOT +0x4964 operator*(set, fromMatrix): Character::initInVehicle's seat rotation.
-    return retailActorQuaternionMultiply(retailSceneYawQuaternion(1.57079637f),
-                                         retailActorQuaternionFromMatrix(vehicleAbsolute));
-}
-
-std::array<float, 3> retailCharacterSeatPosition(bool left, bool lowVehicle, const std::array<float, 3> &door,
-                                                 const std::array<float, 3> &right, const std::array<float, 3> &front) {
-    const float side = lowVehicle ? 111.0f : 118.0f; // 0x42de0000 / 0x42ec0000 ([sp])
-    const float ahead = lowVehicle ? 11.0f : 21.0f;  // 0x41300000 / 0x41a80000 ([sp + 4])
-    // The right door: `adds rN, rN, #0x80000000` on each GetRight component (an exact sign flip).
-    const std::array<float, 3> r = left ? right : std::array<float, 3>{-right[0], -right[1], -right[2]};
-    std::array<float, 3> out{};
-    for (std::size_t i = 0; i < 3; ++i) {
-        const float sideTerm = side * r[i];       // __aeabi_fmul
-        const float atDoor = sideTerm + door[i];  // __aeabi_fadd
-        const float aheadTerm = ahead * front[i]; // __aeabi_fmul
-        out[i] = atDoor + aheadTerm;              // __aeabi_fadd
-    }
-    return out;
-}
 
 RetailWorldPlayerScript::RetailWorldPlayerScript(const RetailWorldPlayerScriptOwners &owners) : o(owners) {
     if (!o.player || !o.inCinematic || !o.blockingCommandsSkipped || !o.controls || !o.events || !o.cameraHost)
@@ -213,13 +190,20 @@ void RetailWorldPlayerScript::positionInVehicle(bool left) {
 void RetailWorldPlayerScript::justStoleCar(RetailPlayerObjectWord vehicle) {
     if (!vehicle) // 0x301762: `cmp r1, #0; beq` returns
         return;
-    const auto &v = requireVehicle(vehicle, "PlayerTest::justStoleCar 0x301759");
-    throw std::logic_error("PlayerTest::justStoleCar 0x301759 (" + wordLabel(v, vehicle) +
-                           "): Vehicle::getHasBeenStolen 0x307fad / setHasBeenStolen 0x307fa1 (+0x1f8) are not "
-                           "RetailVehicle state, Vehicle::resetPreviousPos 0x309d2d is private to RetailVehicle and "
-                           "Vehicle::getUniqueId 0x307fb5 (+0x1a8 - 12335, the AchievementManager::recordCarStolen "
-                           "0x345a79 argument for an unnamed Vehicle with flags344 bit 0x10000 clear) has no "
-                           "accessor (retail_vehicle.h). OG-205 strict stop.");
+    auto &v = requireVehicle(vehicle, "PlayerTest::justStoleCar 0x301759");
+    // 0x301768 getHasBeenStolen (+0x1f8); 0x301780 the LevelObject name (+0x1c); 0x301786..0x30178e flags344
+    // (`lsls r2, r3, #15; bmi`: bit 0x10000).
+    if (!v.hasBeenStolen() && !v.name() && !(v.vehicleFlags() & 0x10000u)) {
+        // 0x301790..0x3017a0: s_achievementManager (GOT +0x6fc) ->recordCarStolen(getUniqueId 0x307fb5).
+        auto *achievements = o.achievements ? o.achievements() : nullptr;
+        if (!achievements)
+            throw std::logic_error("unbound host: AchievementManager::recordCarStolen 0x345a79 (PlayerTest::justStoleCar "
+                                   "0x301759, " + wordLabel(v, vehicle) + "): the session's RetailAchievementState is "
+                                   "not bound to the K07 part (RetailWorldPlayerScriptOwners::achievements).");
+        achievements->recordCarStolen(v.getUniqueId());
+    }
+    v.setHasBeenStolen(); // 0x301772: strb 1, +0x1f8
+    v.resetPreviousPos(); // 0x301778
 }
 
 // ---- libc lrand48

@@ -472,8 +472,9 @@ CURATED_PARTIAL = [
      "RetailMissionScriptHost throws for 59 host methods (SCRIPT_VM.md 'Production reach of executeCommand')"),
     (("ScriptManager",), "retail_script_vm.cpp",
      "script table, update script loop, resetGame/loadGame and blocking-command control (RetailScriptVm, "
-     "RetailScriptManager, SCRIPT_VM.md) and the K29 RetailWorldScriptManagerHost; the setState 0x33f1ed "
-     "state switch has no native owner (world_host_script_manager.cpp)"),
+     "RetailScriptManager, SCRIPT_VM.md) and the K29 RetailWorldScriptManagerHost, which owns the setState "
+     "0x33f1ed state switch (OG-327; its State1 / State4 last-used Vehicle relocation throws: "
+     "world_host_script_manager.cpp)"),
     (("EventManager",), "retail_events.cpp", "RetailEventManager (SCRIPT_VM.md 'EventManager (OG-115)')"),
     (("MissionConditionBeQuick", "MissionConditionStayWithin", "MissionConditionStayBetween",
       "MissionConditionPhotographQuickly", "MissionConditionProtectCar", "MissionConditionProtectNPC"),

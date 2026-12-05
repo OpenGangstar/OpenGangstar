@@ -553,3 +553,16 @@ bool retailCharacterTurnTowardTarget(RetailCharacterCombatContext, RetailCombatO
 void retailCharacterTurnTowardTarget(RetailCharacterCombatContext, float step); // 0x2f3d19
 bool retailCharacterIsTargetInRange(RetailCharacterCombatContext, float range, float degrees); // 0x2f3d41
 void retailCharacterRunToTarget(RetailCharacterCombatContext, std::int32_t distance); // 0x2f39e1
+
+// Character::positionInVehicle 0x2f4a79's arithmetic (OG-318; checked against the original under unicorn on the
+// Player, tests/world_host_player_script_seat.inc, and on an NPC, tests/world_host_npc_combat_binding_seat.inc).
+// OG-326: the one definition of the seat rotation / position: the K07 Player body (RetailWorldPlayerScript::
+// positionInVehicle), the K19 NPC body (RetailWorldNpcCombatBindings::positionInVehicle) and Character::
+// initInVehicle 0x2f48b1 (the same GOT +0x33c8 / +0x4130 / +0x4964 rotation, the left door and 111 / 11, 118 / 21).
+// 0x2f4c70..0x2f4cb4 (left == false only): quaternion = the Vehicle absolute transformation (CMatrix4 copy,
+// quaternion::operator=), then quaternion::set(0, 0, 1.5707964f) * it.
+std::array<float, 4> retailCharacterSeatRotation(const std::array<float, 16> &vehicleAbsolute);
+// 0x2f4ab2..0x2f4b7c / 0x2f4bd4..0x2f4c6e: side = isLowVehicle ? 111 : 118, ahead = isLowVehicle ? 11 : 21;
+// the right side negates GetRight (`adds rN, rN, #0x80000000`); position = (side * right + door) + ahead * front.
+std::array<float, 3> retailCharacterSeatPosition(bool left, bool lowVehicle, const std::array<float, 3> &door,
+                                                 const std::array<float, 3> &right, const std::array<float, 3> &front);

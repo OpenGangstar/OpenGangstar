@@ -751,6 +751,15 @@ class RetailVehicle : public RetailLevelObject {
     // (this, true, true) 0x33e975, LevelObject::showHighlight(0) 0x316d09 (whose icon path RetailLevelObject
     // rejects). false: +344 &= ~(1 << 25), displayOnMinimap(this, false, true), showHighlight(-1).
     void tagForKill(bool tagged);
+    // OG-326: Vehicle::getUniqueId 0x307fb5: `ldr [r0, #0x1a8]` (Tuning::vehicleIndex) + 0xffffcfd1 (literal
+    // 0x307fc0), a wrapping add of -12335.
+    std::int32_t getUniqueId() const {
+        return static_cast<std::int32_t>(static_cast<std::uint32_t>(tune.vehicleIndex) + 0xffffcfd1u);
+    }
+    // Vehicle::resetPreviousPos 0x309d2d (public for PlayerTest::justStoleCar 0x301759, OG-326): the sceneNode
+    // vt+0x38 absolute transformation, the body (+632) position * 100 and the mean wheel height. A NULL body
+    // (before CreateBody) throws: the original dereferences +632.
+    void resetPreviousPos();
     // OG-308: Vehicle::disable 0x310fa9 (vt+0x78), verified against the original ARM execution
     // (port/build/reviews/OG-308/og308_oracle.py, tests/world_host_vehicle_disable_original.inc). Not enabled
     // (+4 bit 0): returns. +344 bit 25 (tagged): tagForKill(false). With p = GetPlayer() (host.player(), no
@@ -820,7 +829,6 @@ class RetailVehicle : public RetailLevelObject {
     void pursuitDestination();                  // _processAIFlags' shared aiTarget destination block
     bool isDrivenByPlayer();                    // file-local isDrivenByPlayer (Vehicle.cpp)
     void resetBodyPosition();
-    void resetPreviousPos();
     RetailVehiclePhysicAttributes &attributes();
     const RetailSceneMatrix &absolute();
     bool hasSceneNodePool();

@@ -131,6 +131,14 @@ void synthetic() {
     const auto first = timer.getRealTime();
     const auto second = timer.getRealTime();
     require(second >= first && first < 1000, "The device timer counts from its own epoch");
+    {
+        // OG-335: a source clock (the retail run's stepped clock) replaces the steady_clock.
+        struct Fixed final : RetailScenePoolTimer {
+            std::uint32_t getRealTime() override { return 0xfffffff0u; }
+        } fixed;
+        RetailDeviceTimer stepped(&fixed);
+        require(stepped.getRealTime() == 0xfffffff0u, "OG-335: RetailDeviceTimer reads its source clock");
+    }
 
     // CGameFactory / CCarFactory.
     EmptyFiles files;
@@ -372,23 +380,38 @@ RetailSprite hudSprite(ResourceFileSystem &files) {
 }
 
 // A fresh save directory: SaveGame::GetDefaultFilename (K28 LoadAndApply) reads nothing of the user's.
+// OG-335: also removed by the terminate handler (main), whose std::_Exit skips the static destructor.
+std::filesystem::path savesDirectory;
+void removeSaves() {
+    std::error_code ignored;
+    if (!savesDirectory.empty())
+        std::filesystem::remove_all(savesDirectory, ignored);
+}
 std::filesystem::path freshSaves() {
     auto path = std::filesystem::temp_directory_path() / ("og239_world_session_" + std::to_string(_getpid()));
     std::filesystem::remove_all(path);
     std::filesystem::create_directories(path);
+    savesDirectory = path;
     // Removed when the process exits: the directory is per process and reused by every call.
     static const struct Cleanup {
-        std::filesystem::path path;
-        ~Cleanup() {
-            std::error_code ignored;
-            std::filesystem::remove_all(path, ignored);
-        }
-    } cleanup{path};
+        ~Cleanup() { removeSaves(); }
+    } cleanup;
     return path;
 }
 
 // ------------------------------------------------------------------ retail run
+// OG-335: the session's device clock in the retail run. GS3DStuff::update hands `getRealTime() - lastTime`
+// (lastTime: GS3DStuff::load step 1) to every list-1 object, so with the steady_clock the first update's
+// elapsed time was the wall-clock duration of the load: under a parallel ctest the SpawnPoint timers (int16,
+// SpawnPoint::update) could expire inside it and spawn, and the run stopped elsewhere. This clock advances only
+// by what the test steps (33 ms per StateMachine::update, the timestamp it passes).
+struct SteppedClock final : RetailScenePoolTimer {
+    std::uint32_t now = 0;
+    std::uint32_t getRealTime() override { return now; }
+};
+
 struct Application {
+    SteppedClock clock; // OG-335: before every owner that reads the session's device timer
     ResourceFileSystem files;
     Hosts hosts;
     // OG-249: the application StateMachine (Application +0x40). OG-311: GSLoading's screen is the
@@ -477,7 +500,8 @@ struct Application {
                                                                        [] { return std::array<std::int32_t, 2>{480, 320}; },
                                                                        [](bool) { retailWorldSessionReach("K42", "MenuRuntime::setDialogArrow"); }},
                                         stateMachine,
-                                        loadingScreen};
+                                        loadingScreen,
+                                        &clock};
     }
 };
 
@@ -958,10 +982,19 @@ void retailContactsVisibility(RetailWorldSession &session, RetailGameObjectManag
         if (city.graph[node].type == retailVisibilityLodType && hidden.insert(node).second)
             ++lodRoots;
     std::set<std::uint32_t> detached(stream.registeredNodes.begin(), stream.registeredNodes.end());
+    // OG-327: the world update now passes ScriptManager::update and runs row 16, GS3DStuff::updateVisibility
+    // 0x2dd7e1 (OG-279b: it completes): that pass shows its SceneNodes and, through
+    // GS3DStuff::AddRenderables(any type) 0x2dc20d, their subtrees (the pass's renderables).
+    std::set<std::uint32_t> shown;
+    if (const auto *pass = session.visibilityPass())
+        for (const auto &node : pass->frame().renderables)
+            if (node)
+                shown.insert(*node);
     std::size_t edges = 0;
     for (std::uint32_t i = 0; i < n; ++i) {
-        require(visibility.type(i) == city.graph[i].type && visibility.visible(i) == (hidden.count(i) == 0),
-                "OG-200 K23: getType / IsVisible of the step-4 graph");
+        require(visibility.type(i) == city.graph[i].type &&
+                    visibility.visible(i) == (hidden.count(i) == 0 || shown.count(i) != 0),
+                "OG-200 K23: getType / IsVisible of the step-4 graph (and the row-16 pass's SceneNodes)");
         const auto kids = visibility.children(i);
         for (const auto child : kids)
             require(detached.count(child) == 0, "OG-200 K23: the compile drawAll detached its mesh nodes");
@@ -1093,8 +1126,15 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     auto &k29 = session.scriptManagerHost();
     require(!session.missionManagerHost().revive() && !k29.updateRevive(16) && !session.missionManagerHost().revive(),
             "OG-254: the K29 Revive slot is the K31 mission manager host's (empty)");
-    require(session.reviveHost().skipButtonVisible() == false && k29.skipButton().buttonType == 0x12,
-            "OG-254: the K31 Revive host reads the K29 skip VirtualButton (setup: type 0x12, hidden)");
+    // OG-327: the world update's ScriptManager::setState(State4) ran showSkipButton 0x33d1b9 (vt+0x10 show).
+    require(session.reviveHost().skipButtonVisible() == k29.skipButton().isVisible() && k29.skipButton().isVisible() &&
+                k29.skipButton().buttonType == 0x12,
+            "OG-254: the K31 Revive host reads the K29 skip VirtualButton (type 0x12; shown by setState(State4))");
+    // OG-326: K07 ScriptManager::playerDrives 0x33d141 runs on the session's ScriptManager (the instance
+    // updateScripts runs) and this K29 host: NULL is the reset path (SetAnim(-1), +0x50 = 0, setText(0, -1)).
+    const auto drives = rejection([&] { session.playerHost()->playerDrives({}); });
+    require(drives.empty() && session.host().scriptManagerState().vehicleNameTimer() == 0,
+            "OG-326: K07 playerDrives is bound to the session's ScriptManager and K29 host: " + drives);
     // ScriptManager +0x4e: one byte, the K29 host's, read by K32 (directly and through the boundary's
     // wanted world), K27 and K41; Preferences::LoadAndApply block 3 writes it.
     RetailStringManager strings(app.files);
@@ -1220,19 +1260,29 @@ void retailUpdateRows(RetailWorldSession &session, Application &app) {
     for (std::int32_t c = 0; c < static_cast<std::int32_t>(session.collisionBodies()->size()); ++c)
         liveBodies += session.collisionBodies()->bodies(c).size();
     std::cout << "OG-279b row 16: " << liveBodies << " CreateStaticBodies bodies live after the pass\n";
-    require(visibility.empty(),
-            "OG-279b row 16: updateVisibility completes over the K23 host (CollisionBodyDefs created): " + visibility);
+    // OG-327: setState(State4)'s GS3DStuff::forceDespawn(3) / (5) put NPCs and Vehicles in the SpawnPoint pool
+    // (releaseSpawnObject 0x306569). On the OG-335 stepped device clock (the world update's first GS3DStuff::update
+    // elapsed 33 ms per loading frame) a SpawnPoint timer has expired by this pass: SpawnPoint::Update 0x307781 ->
+    // spawn 0x3067d5 reuses a pooled object (getSpawnObject 0x306735) whose vt+0x18 OnSpawn leaves it without a
+    // scene, and its vt+0x30 GetPosition (physicInit's argument) is the stop. Gap: the pooled NPC / Vehicle
+    // OnSpawn / OnDespawn scene ownership (K17 / K09). Update this expectation when it falls.
+    require(visibility == "LevelObject position requires its current scene.",
+            "OG-327 row 16: updateVisibility stops at the GetPosition of a forceDespawn-pooled object that "
+            "SpawnPoint::spawn reuses: " + visibility);
     // Row 12: ScriptManager::update over K29 / K31 / K30 runs its world statements, then the script loop runs on
-    // the session's K33 facade (OG-280b) up to a cinematic-start command's ScriptManager::setState 0x33f1ed, the
-    // K29 host's strict stop. The facade is bound only for the update (the previous binding, none, is restored).
+    // the session's K33 facade (OG-280b). OG-327: the world update's cinematic-start command already ran the K29
+    // ScriptManager::setState 0x33f1ed (State4); this update's opcode 17 blocks until state 5, so the update
+    // completes; its RetailScriptManager::update State4 row (unconditional) runs setState(5),
+    // the store only (0x33f214). The facade is bound only for the update (the previous binding, none, is restored).
     const auto scripts = stopOf("ScriptManager::update (row 12)", [&] { session.updateScripts(33); });
-    require(scripts.find("ScriptManager::setState 0x33f1ed") != std::string::npos &&
+    require(scripts.empty() && session.host().cinematicState() == 5 &&
                 session.host().scriptManagerState().failure() == 0 && session.host().scripts() &&
                 session.host().scripts()->vm().boundHost() == nullptr,
-            "OG-280b row 12: ScriptManager::update runs the Script VM loop on the K33 facade up to the K29 "
-            "ScriptManager::setState stop: " + scripts);
-    std::cout << "OG-254 rows 12 / 16: ScriptManager::update stops at the K29 ScriptManager::setState 0x33f1ed (OG-280b), "
-                 "updateVisibility completes (OG-279b)\n";
+            "OG-327 row 12: ScriptManager::update runs the Script VM loop on the K33 facade and completes in the "
+            "startup cinematic (ScriptManager +0x10 = 4): state " + std::to_string(session.host().cinematicState()) +
+                ", failure " + std::to_string(session.host().scriptManagerState().failure()) + " " + scripts);
+    std::cout << "OG-254 rows 12 / 16: ScriptManager::update completes in State4 (OG-327), "
+                 "updateVisibility stops at the pooled-spawn GetPosition (OG-327)\n";
 }
 
 // OG-286: the renderer's static city fed from the session (CityStaticBatches over the session's step-4
@@ -1498,16 +1548,27 @@ void retail(const std::filesystem::path &directory) {
     std::string stop;
     // OG-249: switchState<GSLoading> 0x2e7479 on the application StateMachine, then one
     // StateMachine::update per Application::_Update (GSLoading::update, then GS3DStuff::update after the
-    // switch) until the first refusal.
-    std::int32_t switchedAt = -1;
+    // switch) until the first refusal. OG-327: since ScriptManager::setState is owned the first GS3DStuff::update
+    // can complete, so the loop ends after that one update (the expectations below are its state).
+    std::int32_t switchedAt = -1, step1Frame = -1;
+    // OG-335: the first GS3DStuff::update's elapsed time (`getRealTime() - lastTime`), read just before that update
+    // (the one after the switch), and the frames since GS3DStuff::load step 1; -1 while not reached.
+    std::int64_t firstElapsed = -1, firstElapsedFrames = -1;
     try {
         session->enterLoading();
         require(app->stateMachine.isDrawable() && session->loadingStateObject() && !session->gameState(),
                 "OG-249: GSLoading is the application StateMachine's top state");
-        while (updates < 40) {
+        while (updates < 40 && !(switched && updates > switchedAt)) {
             const auto before = session->loading().step();
             log.step = before;
+            if (before == 1)
+                step1Frame = updates; // GS3DStuff::load step 1 stores lastTime = the clock before this frame's step
+            if (switched && firstElapsed < 0) {
+                firstElapsed = app->clock.now - session->loader().lastTime();
+                firstElapsedFrames = updates - step1Frame;
+            }
             const bool now = session->update(33.0);
+            app->clock.now += 33; // OG-335: one 33 ms frame per StateMachine::update
             ++updates;
             if (now) {
                 switched = true;
@@ -1524,6 +1585,11 @@ void retail(const std::filesystem::path &directory) {
     report << "updates=" << updates << " step=" << loading.step() << " percent=" << loading.percent()
            << " completed=" << (lastCompleted < 0 ? std::string("none") : "0.." + std::to_string(lastCompleted));
     std::cout << "world session: " << report.str() << '\n';
+    // OG-335: the first GS3DStuff::update's elapsed time is the stepped clock's, from GS3DStuff::load step 1
+    // (lastTime) to that update: one 33 ms frame per update in between, whatever the load's wall-clock time.
+    std::cout << "first GS3DStuff::update elapsed: " << firstElapsed << " ms\n";
+    require(step1Frame >= 0 && firstElapsedFrames > 0 && firstElapsed == 33 * firstElapsedFrames,
+            "OG-335: the first GS3DStuff::update's elapsed time comes from the stepped device clock");
     if (!log.entries.empty()) {
         const auto &first = log.entries.front();
         std::cout << "first other-cluster method: " << first.cluster << ' ' << first.method << " (step " << first.step
@@ -1573,18 +1639,30 @@ void retail(const std::filesystem::path &directory) {
     // 0x2e08a4) runs over the session's K25 / K26 / K44 RetailWorldControlHost, then the physics leaf, the vehicle
     // and proximity rows; then row 12, ScriptManager::update 0x33f511 (0x2e0a46): since OG-280b its Script::execute
     // runs on the session's K33 facade, and the first script's cinematic-start command (MenuManager::popTo over the
-    // application MenuManager, then ScriptManager::setState) stops at the K29 host's ScriptManager::setState
-    // 0x33f1ed. Update these expectations when it falls.
+    // application MenuManager, then ScriptManager::setState) runs the K29 host's ScriptManager::setState 0x33f1ed
+    // (OG-327: State4, the startup cinematic, with no last-used Vehicle); ScriptManager::update completes, and
+    // row 16's GS3DStuff::updateVisibility 0x2dd7e1 completes (OG-279b), so the first GS3DStuff::update completes
+    // (OG-335: its elapsed time is the stepped device clock's, so no SpawnPoint timer has expired).
+    // Update these expectations when it falls.
     std::cout << "GS3DStuff::update physics leaf: completedSteps " << session->worldStep().completedSteps
               << ", accumulator " << session->worldStep().accumulatorSeconds << '\n';
-    require(lastCompleted == 13 && loading.step() == 17 && switched && switchedAt == updates &&
-                stop.find("RetailScriptManagerHost::setManagerState: ScriptManager::setState 0x33f1ed") == 0,
-            "The world session completes steps 0..13, switches to GS3DStuff at step 17 and stops in the next "
-            "StateMachine::update's GS3DStuff::update 0x2e078d, after PlayerTest::Update and the physics leaf, in "
-            "ScriptManager::update's Script VM on the K33 facade at the K29 ScriptManager::setState 0x33f1ed: " + stop);
+    require(lastCompleted == 13 && loading.step() == 17 && switched &&
+                stop.empty() && updates == switchedAt + 1,
+            "The world session completes steps 0..13, switches to GS3DStuff at step 17 and the next "
+            "StateMachine::update's GS3DStuff::update 0x2e078d completes (PlayerTest::Update, the physics leaf, "
+            "ScriptManager::update with the K29 ScriptManager::setState 0x33f1ed, GS3DStuff::updateVisibility): " +
+                stop);
+    // OG-327: opcode 17 (startup cinematic start 0x33b460) set ScriptManager +0x10 to State4 through the K29
+    // setState: bIsInCutscene, the +0x2c bars at -1, the +0x48 skip button shown, CControlManager locked and the
+    // WantedLevelManager locked at 0.
+    require(session->host().cinematicState() == 4 && app->inCutscene &&
+                session->scriptManagerHost().cinematicBars().animation == -1 &&
+                session->scriptManagerHost().skipButton().isVisible() && session->host().controlManager().isLocked() &&
+                session->host().wanted().manager().locked,
+            "OG-327: ScriptManager::setState(State4) 0x33f234 ran on the session's owners");
     require(!session->doorVehicle() && session->eligibleVehicles().size() == 0 && session->pickables().size() == 1 &&
                 session->worldStep().completedSteps > 0,
-            "OG-250 / OG-272: GS3DStuff::update stopped at ScriptManager::update, after the list-0 pass (one "
+            "OG-250 / OG-272: GS3DStuff::update ran the list-0 pass (one "
             "pickable, no Vehicle) and the physics leaf (s_world stepped)");
     require(session->gameState() && session->gameState()->entered() && !session->loadingStateObject() &&
                 !app->stateMachine.isDrawable(),
@@ -1749,8 +1827,9 @@ void retail(const std::filesystem::path &directory) {
                 !session->vehiclePhysics().playerVehicle() && !session->lockExplosionTargets().lockTarget(),
             "OG-239: K09 GetPlayer()->getVehicle() is NULL through the Player's K07 part; K03 Lock target NULL after "
             "_SetTarget(0)");
-    // OG-205: the K04 facade's K07 ScriptManager words are the session host's (+0x10 / +0x14).
-    require(session->playerHost() && !session->host().inCinematic() && !session->host().areBlockingCommandsSkipped() &&
+    // OG-205: the K04 facade's K07 ScriptManager words are the session host's (+0x10 / +0x14). OG-327: the
+    // world update's ScriptManager::setState(State4) left +0x10 = 4, so isInCinematic 0x33d04d answers true.
+    require(session->playerHost() && session->host().inCinematic() && !session->host().areBlockingCommandsSkipped() &&
                 session->playerHost()->isInCinematic() == session->host().inCinematic() &&
                 session->playerHost()->areBlockingCommandsSkipped() == session->host().areBlockingCommandsSkipped(),
             "OG-205: K07 isInCinematic / areBlockingCommandsSkipped are the session host's ScriptManager words");
@@ -2239,6 +2318,7 @@ int main(int argc, char **argv) {
         } catch (const std::exception &error) {
             std::cerr << "terminate: " << error.what() << '\n';
         }
+        removeSaves();
         std::_Exit(3);
     });
     try {
