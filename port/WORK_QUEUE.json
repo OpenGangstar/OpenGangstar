@@ -7894,7 +7894,24 @@
       ],
       "blockers": [],
       "baseline": "pending",
-      "status": "IN_PROGRESS"
+      "status": "REVIEW"
+    },
+    {
+      "id": "OG-250",
+      "description": "GS3DStuff::update 0x2e078d: the per-frame world update. First statements: Vehicle::initializeDriver 0x30a8bd of GS3DStuff::s_vehicle, SceneNodeManager::update 0x321421 (StateMachine timestamp), CameraManager::getCamera 0x331dd5, SpawnPoint::UpdateSpawnCenters 0x307101, the GameObjectManager list pass with GS3DStuff::checkForDespawn 0x2dd0c1, PlayerTest::Update 0x304ec9; then the fixed-step physics (OG-034), RetailWorldEligibleVehicles append/step (OG-196), timestamp commit. Native owner in RetailGS3DStuff over the session parts; each unported callee an explicit throw. Next world-session stop after OG-249.",
+      "resources": [
+        "port/retail_state_machine.*",
+        "port/world_session.*",
+        "port/world_host_*"
+      ],
+      "priority": 1,
+      "complexity": "high",
+      "dependencies": [
+        "OG-249"
+      ],
+      "blockers": [],
+      "baseline": "pending",
+      "status": "AVAILABLE"
     }
   ],
   "orchestrator_resources": [
