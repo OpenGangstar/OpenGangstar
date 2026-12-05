@@ -1246,6 +1246,19 @@ CityBresTexture loadCityBresTexture(FileSystemBase& assets, std::string_view bre
 std::vector<std::string> cityImageOwners(const std::string& imageName);
 std::vector<CitySkin> loadCityActorSkins(const CityScene& model);
 std::map<uint8_t, CityActor> loadCitySpawnActors(FileSystemBase& assets, const CityAssets& city);
+// OG-332: a SpawnPoint car metatype as the player's car. Vehicle::Load 0x30ff41 over its Structs::Car record
+// (metatypes.gmap, readCityVehicleDefinition): the same vehicle fields an opening placement's car gets
+// (health, gear profile, camera, drive, suspension, door libraries +132 / +172), and the player's
+// car_open_door / car_enter_car / car_close_door_from_inside / car_exit / car_seated_idle clips selected by
+// Vehicle::isLowVehicle 0x308ef1 over the Car text +108 (enterAnim). `actor` is the spawn model's CityActor.
+struct CitySpawnCar {
+    CityActor actor;
+    std::optional<CityAnimationClip> seated;
+    std::optional<std::array<CityVehicleCharacterClips, 2>> clips;
+};
+std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const CityAssets& city,
+                                                  const std::map<uint8_t, const CityActor*>& spawnActors,
+                                                  const CityScene& playerModel);
 CityAnimationClip readCityParticleClip(const CityScene& scene);
 // Exact source-order/index catalogue. Names retain source case and duplicates;
 // legacy script-name lookup remains separate and case-insensitive.

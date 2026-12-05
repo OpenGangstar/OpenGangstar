@@ -42,6 +42,7 @@
 #include "retail_game_object_list.h" // OG-320
 #include "world_host_gs3d.h"         // OG-320
 #include "retail_menu.h"             // OG-331
+#include "retail_random48.h"         // OG-332
 #include "IFileStream.h"
 
 #include <vulkan/vulkan.h>
@@ -737,6 +738,28 @@ struct CityRender {
     std::optional<CitySpawnScheduler> spawnScheduler;
     std::vector<CitySpawnMesh> spawnMeshes;
     std::vector<std::optional<SpawnPose>> spawnPoses;
+    // OG-332: each SpawnPoint car metatype as the player's car (loadCitySpawnCars: its Structs::Car record and
+    // the player's car clips), its CityActor appended to opening.actors after prepareCityView (no opening
+    // surface or skin range refers to it: the spawn slot's mesh draws the car).
+    struct SpawnCar {
+        size_t actor;
+        std::optional<CityAnimationClip> seated;
+        std::optional<std::array<CityVehicleCharacterClips, 2>> clips;
+    };
+    std::map<uint8_t, SpawnCar> spawnCars;
+    // OG-332: the SpawnPoint car that is the CityPlayback car (the player entered it), and the playback car
+    // binding it replaced. While bound, the slot's SpawnPose follows CityPlayback::vehicle.
+    struct SpawnPlaybackCar {
+        size_t slot, actor;
+        std::optional<size_t> previousActor;
+        std::optional<CityAnimationClip> previousSeated;
+        std::optional<std::array<CityVehicleCharacterClips, 2>> previousClips;
+        CityTerrain::VehicleFootprint previousFootprint;
+    };
+    std::optional<SpawnPlaybackCar> spawnPlaybackCar;
+    // OG-332: libc lrand48's stream for PlayerTest (the application-lifetime RetailRandom48 gameRandom48 in
+    // presentImages). Not yet the process's only stream: CityCameraWorld::random and spawnRandom are separate.
+    RetailRandom48* random48 = nullptr;
     RetailWantedState wanted;
     // OG-162: the production RetailWantedHost of `wanted` (CityWantedHost) and CHudManager +164
     // WantedMeter(huds.bsprite, 1) (retail_hud.h), whose STAR_01..05 / EMPTY frames are drawn with
@@ -4229,7 +4252,12 @@ public:
             unbound("PlayerTest::setVehicle 0x301f01 (GameObjectManager spawn type 11)");
         city.scriptPlayerLastUsedVehicle = vehicle; // setLastUsedVehicle 0x301ebd: +316
     }
-    uint32_t lrand48() override { throw RetailScriptError("unbound host: lrand48 (PlayerTest car interaction with a driver)"); }
+    // OG-332: libc lrand48 (PlayerTest.cpp:710 / :886 driver sounds) draws from CityRender::random48.
+    uint32_t lrand48() override
+    {
+        if (!city.random48) throw RetailScriptError("unbound host: lrand48 (no application RetailRandom48 stream)");
+        return static_cast<uint32_t>(city.random48->lrand48());
+    }
     int32_t metatype(RetailPlayerObjectWord object) override
     {
         throw RetailScriptError("unbound host: LevelObject::GetMetatype 0x00316a51 (" +
@@ -4434,30 +4462,150 @@ void feedCityPlayerDoorAnimation(CityRender& city, bool cinematic)
     city.scriptPlayerDoorFeed.frame(city.scriptPlayerCar, *city.scriptPlayerCarHost, observeCityDoorAnimation(city));
 }
 
-// OG-320: the enter press of a player on foot. GS3DStuff::checkVehicleProximity 0x2dc715 stores into PlayerTest +312
-// the nearest GS3DStuff vehicle in range with a clear door, any GameObjectManager car (SpawnPoint traffic, group 3,
-// or parked, group 11, as well as the script cars); CControlManager's enter press then runs PlayerTest::initDriving
-// 0x301911 on +312, and updateCarInteraction 0x30406d pulls a traffic car's driver out (+372 12/13, lrand48 for the
-// eject side) before the door sequence. The one production car is CityPlayback::vehicle, which CityPlayback::drive
-// enters within 350 cm horizontally / 180 cm vertically. A SpawnPoint car is a CityRender::SpawnPose with no
-// CityVehiclePose, Car record, door clips or driver Character, so it cannot become the CityPlayback car: the press
-// that would enter one (no enterable production car in range, a spawn car in range) is a strict stop.
-void requireCityPlaybackCarEntry(const CityRender& city)
+// OG-332: the SpawnPoint car bound as the CityPlayback car (CityRender::spawnPlaybackCar), once per frame before
+// the spawn update. While the binding is current (opening.vehicleActor is the car's actor and CityPlayback::vehicle
+// exists) the slot's SpawnPose follows the playback car: it is one GameObjectManager Vehicle, which the player now
+// drives. A mission car bound since (bindMissionVehicle switched opening.vehicleActor) ends the binding and leaves
+// the car a SpawnPoint car where the player left it. A playback car removed while bound restores the car binding
+// the entry replaced (the slot keeps the car).
+void syncCitySpawnPlaybackCar(CityRender& city)
+{
+    if (!city.spawnPlaybackCar) return;
+    const auto bound = *city.spawnPlaybackCar;
+    auto& opening = city.opening;
+    auto& pose = city.spawnPoses.at(bound.slot);
+    const bool current = opening.vehicleActor == bound.actor;
+    if (current && city.playback.vehicle) {
+        if (!pose)
+            throw std::logic_error("OG-332: the SpawnPoint slot of the player's car was released while it is the CityPlayback car.");
+        const auto& car = *city.playback.vehicle;
+        pose->motion.position = car.position;
+        pose->motion.yaw = car.yaw;
+        pose->motion.groundTriangle = car.groundTriangle;
+        pose->motion.walking = false;
+        return;
+    }
+    if (current) {
+        opening.vehicleActor = bound.previousActor;
+        opening.vehicleSeated = bound.previousSeated;
+        opening.vehicleCharacterClips = bound.previousClips;
+        city.terrain.vehicleFootprint = bound.previousFootprint;
+    }
+    city.spawnPlaybackCar.reset();
+}
+
+// OG-332: whether SpawnPoint slot `slot` is the car the player drives (the current spawnPlaybackCar binding).
+bool citySpawnSlotIsPlaybackCar(const CityRender& city, size_t slot)
+{
+    return city.spawnPlaybackCar && city.spawnPlaybackCar->slot == slot &&
+           city.opening.vehicleActor == city.spawnPlaybackCar->actor && city.playback.vehicle;
+}
+
+// OG-332: the wheel ranges of the CityPlayback car's geometry. A SpawnPoint car is drawn by its spawn mesh
+// (appendCitySpawnMeshes records no wheel ranges), so it has none; the ranges still bound belong to the mission
+// car the entry replaced.
+const std::vector<CityWheelRange>& cityPlaybackWheels(const CityRender& city)
+{
+    static const std::vector<CityWheelRange> none;
+    return city.spawnPlaybackCar && city.opening.vehicleActor == city.spawnPlaybackCar->actor ? none : city.wheels;
+}
+
+// OG-332: SpawnPoint slot `slot` becomes the CityPlayback car, before CityPlayback::drive takes the same enter press.
+// Its CityActor (loadCitySpawnCars: the spawn model with Vehicle::Load's Structs::Car fields) is the playback car
+// actor at the SpawnPose (SpawnPoint::spawn's rotation and SetPosition), with the player's car clips; its health
+// words come from the Car record (CityPlayback::spawnVehicle). LevelObject +4 0x400 (hummerRemovalPending) belongs to
+// the car this one replaces.
+void bindCitySpawnPlaybackCar(CityRender& city, size_t slot)
+{
+    auto& pose = *city.spawnPoses.at(slot);
+    const auto metatype = city.spawnScheduler->spawnPool().metatype(slot);
+    const auto found = city.spawnCars.find(metatype);
+    if (found == city.spawnCars.end())
+        throw RetailScriptError("unbound host: Vehicle::Load 0x0030ff41 (SpawnPoint car metatype " + std::to_string(metatype) +
+                                " has no Structs::Car binding)");
+    auto& playback = city.playback;
+    auto& opening = city.opening;
+    CityRender::SpawnPlaybackCar binding{slot, found->second.actor, opening.vehicleActor, opening.vehicleSeated,
+                                         opening.vehicleCharacterClips, city.terrain.vehicleFootprint};
+    if (city.spawnPlaybackCar && opening.vehicleActor == city.spawnPlaybackCar->actor) {
+        // From one SpawnPoint car to another: the replaced car stays a SpawnPoint car; the binding before the
+        // first entry is the one to restore.
+        const auto& previous = *city.spawnPlaybackCar;
+        binding.previousActor = previous.previousActor;
+        binding.previousSeated = previous.previousSeated;
+        binding.previousClips = previous.previousClips;
+        binding.previousFootprint = previous.previousFootprint;
+    }
+    auto& actor = opening.actors.at(found->second.actor);
+    actor.position = pose.motion.position;
+    actor.rotationDegrees = {pose.rotation[0], pose.rotation[1], pose.motion.yaw};
+    if (!playback.spawnVehicle(actor, city.terrain, pose.motion.position, pose.motion.yaw))
+        throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 (no ground under SpawnPoint car " +
+                                actor.name + ")");
+    opening.vehicleActor = found->second.actor;
+    opening.vehicleSeated = found->second.seated;
+    opening.vehicleCharacterClips = found->second.clips;
+    city.terrain.vehicleFootprint = city.spawnMeshes.at(slot).footprint;
+    city.hummerRemovalPending = city.hummerRemovalReady = false;
+    playback.postLcVehicleActive = true; // CityPlayback::drive's car gate after the LC mission
+    playback.scriptedVehicleExit = false;
+    city.spawnPlaybackCar = binding;
+}
+
+// OG-320 / OG-332: the enter press of a player on foot. GS3DStuff::checkVehicleProximity 0x2dc715 stores into
+// PlayerTest +312 the GS3DStuff vehicle nearest the player (squared 3D distance, 0x2dc7de..0x2dc842) among those in
+// its box (|dx|, |dy|, |dz| < Vehicle +0x3a0) with a clear door (Vehicle::isDoorClear 0x30a730): any GameObjectManager
+// car, a script car or a SpawnPoint traffic (group 3) or parked (group 11) car. CControlManager's enter press then runs
+// PlayerTest::initDriving 0x301911 on +312 and updateCarInteraction 0x30406d its door sequence; a car with a driver
+// (Vehicle +0x2b8) first goes through +372 12/13 (the driver is pulled or thrown out, lrand48 picks the sound).
+// The production range is CityPlayback::drive's entry range (350 cm horizontally, 180 cm vertically; Vehicle +0x3a0
+// and isDoorClear are not modelled). The nearest candidate wins:
+// - the CityPlayback car: CityPlayback::drive enters it;
+// - a parked SpawnPoint car: SpawnPoint::spawn 0x3067d5 skips Vehicle::setSpeed and AIManager::addAI for a type-11
+//   group (cmp #0xb at 0x3069a6), so no AI state sets flags344 0x800 and Vehicle::initializeDriver 0x30a8bd (0x800 and
+//   +0x1c clear -> resetDriver 0x30a1fd) gives it no driver: it becomes the CityPlayback car
+//   (bindCitySpawnPlaybackCar) and drive() enters it with the plain door sequence;
+// - a traffic SpawnPoint car: AIManager::addAI 0x340305 drives it, so it carries a driver NPC (resetDriver ->
+//   GameObjectManager::spawnNPCInVehicle 0x316331); production spawns no driver Character, so the hijack (+372 12/13,
+//   Character::throwOutDriver 0x2f4cf9) is a strict stop.
+void cityPlaybackCarEntry(CityRender& city)
 {
     const auto& playback = city.playback;
     if (!playback.player || (playback.vehicle && playback.vehicle->occupied)) return;
     const auto& p = playback.player->position;
-    const auto inRange = [&](const std::array<float, 3>& car) {
-        return std::hypot(p[0] - car[0], p[1] - car[1]) <= 350 && std::abs(p[2] - car[2]) <= 180;
+    const auto inRange = [&](const std::array<float, 3>& car) -> std::optional<float> {
+        const float dx = car[0] - p[0], dy = car[1] - p[1], dz = car[2] - p[2];
+        if (std::hypot(dx, dy) > 350 || std::abs(dz) > 180) return std::nullopt;
+        return dx * dx + dy * dy + dz * dz;
     };
-    if (playback.vehicle && !playback.vehicle->exploded && inRange(playback.vehicle->position)) return;
-    for (const auto& pose : city.spawnPoses)
-        if (pose && pose->objectType == 3 && inRange(pose->motion.position))
-            throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 / updateCarInteraction 0x0030406d on a "
-                                    "SpawnPoint " + std::string(pose->groupType == 11 ? "parked" : "traffic") +
-                                    " car (group " + std::to_string(pose->groupType) +
-                                    "): no production owner makes a GameObjectManager car the CityPlayback car "
-                                    "(driver eject: lrand48, OG-320)");
+    std::optional<float> nearest;
+    if (playback.vehicle && !playback.vehicle->exploded) nearest = inRange(playback.vehicle->position);
+    std::optional<size_t> spawn;
+    for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
+        const auto& pose = city.spawnPoses[slot];
+        if (!pose || pose->objectType != 3 || citySpawnSlotIsPlaybackCar(city, slot)) continue;
+        const auto distance = inRange(pose->motion.position);
+        if (distance && (!nearest || *distance < *nearest)) {
+            nearest = distance;
+            spawn = slot;
+        }
+    }
+    if (!spawn) return;
+    const auto& pose = *city.spawnPoses[*spawn];
+    if (pose.groupType != 11)
+        throw RetailScriptError("unbound host: PlayerTest::updateCarInteraction 0x0030406d +372 12/13 on a SpawnPoint traffic "
+                                "car (group " + std::to_string(pose.groupType) + "): its driver (Vehicle::resetDriver, "
+                                "GameObjectManager::spawnNPCInVehicle) has no production Character to pull out "
+                                "(Character::throwOutDriver 0x002f4cf9, OG-326 host entry points)");
+    const bool spawnCarBound = city.spawnPlaybackCar && citySpawnSlotIsPlaybackCar(city, city.spawnPlaybackCar->slot);
+    if (playback.vehicle && !spawnCarBound)
+        throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 on a SpawnPoint parked car while the "
+                                "production mission car exists: CityPlayback holds one car, and the mission car has no "
+                                "other production owner");
+    if (!playback.nextMissionVehicleActive)
+        throw RetailScriptError("unbound host: PlayerTest::initDriving 0x00301911 on a SpawnPoint parked car during the "
+                                "opening car tutorial (CityPlayback::drive gates the opening car on its checkpoint)");
+    bindCitySpawnPlaybackCar(city, *spawn);
 }
 
 // OG-179: a MoveTo(Player) to a target that is not a vehicle (CityCinematicPlacement::playerTeleport):
@@ -5324,6 +5472,7 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
                       const CityPlayerPose& player, const CityVehiclePose* vehicle, uint32_t elapsedMs)
 {
     auto& scheduler = *city.spawnScheduler;
+    syncCitySpawnPlaybackCar(city); // OG-332
     const bool driving = vehicle && vehicle->occupied;
     const auto& position = driving ? vehicle->position : player.position;
     const auto speed = driving ? std::optional{std::abs(vehicle->speed)} : std::nullopt;
@@ -5351,6 +5500,20 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
     for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
         auto& pose = city.spawnPoses[slot];
         if (!pose) continue;
+        if (citySpawnSlotIsPlaybackCar(city, slot)) {
+            // OG-332: GS3DStuff::checkForDespawn 0x2dd0c1 keeps a living Vehicle that is PlayerTest +368, +312 or
+            // +316 (0x2dd29c..0x2dd2c2). The bound car is +312 from the enter press and +316 once seated
+            // (setLastUsedVehicle). It is CityPlayback::vehicle: the playback car's obstacle and nearby entry stand
+            // for it, and no AI drives it.
+            const auto word = cityPlayerObjectWord(city, city.opening.actors.at(city.spawnPlaybackCar->actor).name);
+            if (city.scriptPlayer.moveToTarget != word && city.scriptPlayer.nearVehicle != word &&
+                city.scriptPlayerLastUsedVehicle != word)
+                throw RetailScriptError("unbound host: GS3DStuff::checkForDespawn 0x002dd0c1 (the player's SpawnPoint car " +
+                                        city.opening.actors.at(city.spawnPlaybackCar->actor).name +
+                                        " is not PlayerTest +312/+316/+368)");
+            ++context.activeCounts[CitySpawnGroup{pose->groupType, {}}.populationIndex()];
+            continue;
+        }
         const CitySpawnGroup despawnClass{pose->objectType, {}};
         const auto outer = despawnClass.spawnCenters(camera.eye, camera.target, position[2], speed)[1];
         const auto& current = pose->motion.position;
@@ -5992,7 +6155,10 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         if (race->playerWaypoint < route.script33RaceCourse.size())
             raceWaypoint = &route.script33RaceCourse[race->playerWaypoint];
     }
-    const bool updateVehicle = vehicle && !city.vehicleVertices.empty();
+    // OG-332: a SpawnPoint car the player drives is posed by its spawn slot (updateCitySpawns), not over the
+    // vehicle geometry of the mission car it replaced.
+    const bool spawnPlaybackCar = city.spawnPlaybackCar && city.opening.vehicleActor == city.spawnPlaybackCar->actor;
+    const bool updateVehicle = vehicle && !city.vehicleVertices.empty() && !spawnPlaybackCar;
     auto cooperPose = city.locoCooper;
     if (city.cooperActor && city.cooperGeometry && postFightMs) {
         const auto& route = *city.opening.payphone->postFight.nextCheckpoint;
@@ -6933,9 +7099,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
                          frame.registrations.at(k).transparentList);
         }
     }
-    if (!city.spawnPoses.empty() && city.payphoneGameplayMs && !failed && !postFightMs && !payphoneMs) {
+    if (!city.spawnPoses.empty() && city.payphoneGameplayMs && !failed) {
+        const bool ambient = !postFightMs && !payphoneMs;
         for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {
-            if (!city.spawnPoses[slot]) continue;
+            // OG-332: the SpawnPoint car the player drives is the CityPlayback car, drawn in the mission scenes too.
+            if (!city.spawnPoses[slot] || !(ambient || citySpawnSlotIsPlaybackCar(city, slot))) continue;
             const auto& mesh = city.spawnMeshes[slot];
             for (size_t index = mesh.firstSurface; index < mesh.firstSurface + mesh.surfaceCount; ++index) {
                 const auto& surface = city.surfaces[index];
@@ -7614,6 +7782,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         application.emplace(RetailApplicationOwners{*assets, *touch, language,
                                                     {static_cast<std::int32_t>(image.width),
                                                      static_cast<std::int32_t>(image.height)}});
+    // OG-332: an application-lifetime libc lrand48 stream (every CityRender borrows it for PlayerTest). Gaps:
+    // Application::Init 0x2d56ea srand48(device->getTimer()->getRealTime()) has no production owner, so the stream
+    // keeps the libc default state (RetailRandom48's construction); the camera shake (CityCameraWorld::random)
+    // and the spawn walkers (CityRender::spawnRandom) do not draw from it yet, unlike the original's one stream.
+    RetailRandom48 gameRandom48;
     StateMachine previewMachine;
     StateMachine& machine = application ? application->stateMachine() : previewMachine;
     // OG-284b: GSLoading::draw 0x2e2d45 paints through the application's RetailApplicationLoadingScreen
@@ -8957,10 +9130,11 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                 const auto previousRamps = playback.visitedJumpRamps;
                 const auto previousSpeed = playback.highestVehicleSpeedKmh;
                 const auto previousDistance = playback.drivenKilometers;
-                // OG-320: an enter press that would take a SpawnPoint car stops strictly.
+                // OG-332: an enter press nearest a parked SpawnPoint car makes it the CityPlayback car, which drive()
+                // then enters; a traffic car (driver hijack) stops strictly.
                 if (!sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs && !cityRender->hummerTutorialVisible &&
                     interact && !enterShop && !scriptedArrival)
-                    requireCityPlaybackCarEntry(*cityRender);
+                    cityPlaybackCarEntry(*cityRender);
                 const auto doorSounds = !sceneEnded && playback.playerHealth > 0 && !playback.playerPunchMs &&
                     !cityRender->hummerTutorialVisible
                     ? playback.drive(cityRender->opening, cityRender->terrain, input, delta,
@@ -9387,7 +9561,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     if (cityRender->achievements)
                         cityRender->achievements->recordDamage(playback.vehicle->peakCollisionDamage);
                     const auto& actor = cityRender->opening.actors.at(*cityRender->opening.vehicleActor);
-                    updateCityVehicleSuspension(actor, *playback.vehicle, cityRender->wheels, cityRender->terrain, delta);
+                    updateCityVehicleSuspension(actor, *playback.vehicle, cityPlaybackWheels(*cityRender), cityRender->terrain, delta);
                 }
                 // OG-148: the default touch receiver's CameraManager::processTouch/
                 // processTouchRelease. The Windows camera input (right-button drag in 480x320
@@ -10071,6 +10245,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     const auto size = info.imageExtent;
                     auto geometry = prepareCityView(city, opening);
                     auto render = std::make_unique<CityRender>(vk);
+                    render->random48 = &gameRandom48; // OG-332
                     render->animatorDatabase.emplace(*assets); // OG-294: Vehicle::loadExplosion's CColladaDatabase
                     // OG-306: GS3DStuff::load step 11's LevelObject::loadHighlights 0x316a85 ("./Highlights.array"):
                     // findOrCreatePool(name, 6, CGameFactory) per highlight scene, then s_highlightsIcons.
@@ -10251,6 +10426,27 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         render->spawnMeshes = appendCitySpawnMeshes(geometry, city,
                             render->spawnScheduler->spawnPool(), *assets);
                         render->spawnPoses.resize(render->spawnMeshes.size());
+                        // OG-332: each SpawnPoint car metatype as the player's car (CityRender::spawnCars).
+                        std::map<uint8_t, const CityActor*> spawnActors;
+                        for (size_t slot = 0; slot < render->spawnMeshes.size(); ++slot)
+                            spawnActors.emplace(render->spawnScheduler->spawnPool().metatype(slot),
+                                                render->spawnMeshes[slot].actor.get());
+                        auto& actors = render->opening.actors;
+                        const auto player = std::find_if(actors.begin(), actors.end(),
+                                                         [](const CityActor& actor) { return actor.name == "Player"; });
+                        if (player == actors.end()) throw std::runtime_error("Missing the player for the SpawnPoint cars.");
+                        auto cars = loadCitySpawnCars(*assets, city, spawnActors, player->model);
+                        for (auto& [id, car] : cars) {
+                            if (std::any_of(actors.begin(), actors.end(),
+                                            [&](const CityActor& actor) { return actor.name == car.actor.name; }))
+                                throw std::runtime_error("SpawnPoint car metatype " + car.actor.name +
+                                                         " shares its name with an opening actor.");
+                            // payphoneOnly: like the mission cars, the car is shown only through its own binding.
+                            car.actor.payphoneOnly = true;
+                            actors.push_back(std::move(car.actor));
+                            render->spawnCars.emplace(id, CityRender::SpawnCar{actors.size() - 1, std::move(car.seated),
+                                                                               std::move(car.clips)});
+                        }
                     }
                     prepareVehicleEffects(*render, *assets, geometry);
                     prepareCitySky(*render, *assets, geometry);
@@ -10943,15 +11139,72 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         // takes a world car. OG-320: GS3DStuff::checkForDespawn keeps the released Hummer while it
                         // is PlayerTest +316 (the player drove it in script 27), so a chain through script 27 still
                         // has it. A Continue (PlayerTest::Respawn clears +316, the level reload leaves aHummer_00
-                        // disabled) has only SpawnPoint cars, which no production owner can enter.
-                        if (!playback.vehicle)
-                            throw std::runtime_error("Script 28 drive checkpoint needs a world vehicle: no production owner "
-                                                     "for entering a SpawnPoint (traffic or parked) car (PlayerTest car interaction, OG-320).");
-                        auto& car = *playback.vehicle;
-                        playback.player->position = car.position;
+                        // disabled) has only SpawnPoint cars. OG-332: the player then enters a parked SpawnPoint car
+                        // (group 11: no driver), which becomes the CityPlayback car (cityPlaybackCarEntry).
+                        const bool spawnCarEntry = !playback.vehicle;
+                        if (spawnCarEntry) {
+                            // The basketball checkpoint street has only traffic (SpawnPoint type 3) points. Place
+                            // the player facing the nearest parked (type 11) vehicle SpawnPoints and wait for one to spawn:
+                            // SpawnPoint::canSpawn admits a type-11 point 1500..3200 cm past the camera's
+                            // 1500/3000 cm spawn centres, so the player faces it from about 48 m.
+                            const auto& scheduler = *render.spawnScheduler;
+                            std::vector<std::pair<float, size_t>> parkedPoints;
+                            for (size_t index = 0; index < scheduler.pointCount(); ++index) {
+                                const auto& point = scheduler.point(index);
+                                if (point.objectType != 11) continue;  // SpawnPose groupType 11
+                                const float dx = point.position[0] - playback.player->position[0];
+                                const float dy = point.position[1] - playback.player->position[1];
+                                parkedPoints.emplace_back(dx * dx + dy * dy, index);
+                            }
+                            if (parkedPoints.empty())
+                                throw std::runtime_error("Script 28 drive checkpoint: the level has no parked vehicle SpawnPoint (OG-332).");
+                            std::sort(parkedPoints.begin(), parkedPoints.end());
+                            const auto findParked = [&]() -> std::optional<size_t> {
+                                for (size_t slot = 0; slot < render.spawnPoses.size(); ++slot) {
+                                    const auto& pose = render.spawnPoses[slot];
+                                    if (pose && pose->objectType == 3 && pose->groupType == 11) return slot;
+                                }
+                                return std::nullopt;
+                            };
+                            std::optional<size_t> parked;
+                            constexpr float radiansPerDegree = 0.0174532925f;
+                            for (size_t candidate = 0; candidate < std::min<size_t>(parkedPoints.size(), 4) && !parked; ++candidate) {
+                                const auto& point = scheduler.point(parkedPoints[candidate].second);
+                                for (int heading = 0; heading < 8 && !parked; ++heading) {
+                                    const float yaw = heading * 45.f;
+                                    // Player front (sin yaw, -cos yaw).
+                                    std::array<float, 3> stand{
+                                        point.position[0] - std::sin(yaw * radiansPerDegree) * 4800.f,
+                                        point.position[1] + std::cos(yaw * radiansPerDegree) * 4800.f, point.position[2]};
+                                    const auto ground = render.terrain.groundContact(stand, std::nullopt, 300, 300);
+                                    if (!ground) continue;
+                                    stand[2] = ground->height;
+                                    playback.player->position = stand;
+                                    playback.player->yaw = yaw;
+                                    playback.player->groundTriangle = ground->triangle;
+                                    for (int step = 0; step < 300 && !(parked = findParked()); ++step) update(16);
+                                }
+                            }
+                            if (!parked) {
+                                std::map<std::pair<int, int>, int> live;
+                                for (const auto& pose : render.spawnPoses)
+                                    if (pose) ++live[{pose->objectType, pose->groupType}];
+                                std::string seen;
+                                for (const auto& [key, count] : live)
+                                    seen += " " + std::to_string(key.first) + "/" + std::to_string(key.second) + "x" + std::to_string(count);
+                                throw std::runtime_error("Script 28 drive checkpoint: no parked SpawnPoint car spawned to enter (OG-332). Live object/group:" +
+                                    (seen.empty() ? std::string(" none") : seen) + (render.payphoneGameplayMs ? " (gameplay)" : " (no gameplay)"));
+                            }
+                            playback.player->position = render.spawnPoses[*parked]->motion.position;
+                        } else {
+                            playback.player->position = playback.vehicle->position;
+                        }
                         touch->message(window, WM_KEYDOWN, 'E', 0);
                         update(0);
                         touch->message(window, WM_KEYUP, 'E', 0);
+                        if (!playback.vehicle || (spawnCarEntry && !render.spawnPlaybackCar))
+                            throw std::runtime_error("Script 28 enter press did not take the world car (OG-332).");
+                        auto& car = *playback.vehicle;
                         for (int step = 0; step < 400 && !(render.scriptPlayerCar.flags240 & RetailPlayer::inVehicleFlag); ++step) update(16);
                         if (!car.occupied) throw std::runtime_error("Could not enter a car for the basketball checkpoint.");
                         car.position = route.basketballCheckpoint->position;

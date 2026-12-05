@@ -9522,11 +9522,11 @@
       "blockers": [],
       "source": "OG-316 hand-back",
       "baseline": "origin/main 0b92a63",
-      "status": "VERIFIED",
+      "status": "DONE",
       "depends_on": [
         "OG-320"
       ],
-      "notes": "From OG-320 worker findings. Worker dispatched on 90b7fda. Worker done (vs 90b7fda): parked SpawnPoint type-11 cars enterable; traffic hijack still strict (needs OG-326 player context); includes CityPlayerPhysicAttributes init-order crash fix (handed to OG-340). cp27/28 now stop \"Script 28 did not tag each authored guard.\" (smoke Wait timing: counter must go below 0). Review ACCEPT-WITH-FIXES (comments). Land after OG-340 (crash fix prerequisite). At integration keep OG-331 bindCityScriptTutorialMenu, drop OG-332 fight.menuDepth line; include conflict trivial."
+      "notes": "From OG-320 worker findings. Worker dispatched on 90b7fda. Worker done (vs 90b7fda): parked SpawnPoint type-11 cars enterable; traffic hijack still strict (needs OG-326 player context); includes CityPlayerPhysicAttributes init-order crash fix (handed to OG-340). cp27/28 now stop \"Script 28 did not tag each authored guard.\" (smoke Wait timing: counter must go below 0). Review ACCEPT-WITH-FIXES (comments). Land after OG-340 (crash fix prerequisite). At integration keep OG-331 bindCityScriptTutorialMenu, drop OG-332 fight.menuDepth line; include conflict trivial. Landed BATCH37 (kept OG-331 bindCityScriptTutorialMenu; dropped fight.menuDepth)."
     },
     {
       "id": "OG-334",
@@ -9648,9 +9648,9 @@
     },
     {
       "id": "OG-343",
-      "status": "IN_PROGRESS",
+      "status": "IMPLEMENTED",
       "description": "Native CSceneManager registration / drawAll owner (registerNodeForRendering 0x2196fd pass lists, drawAll 0x2d87a9) consumed by the Vulkan transparent pass (vulkan.cpp flushTransparent); route BulletTraceManager::OnRegisterSceneNode 0x2f035d / onAnimate / render and takeBulletTraceDraws() in production. Replaces the OG-338 strict stop. Needs OG-284 (vulkan.cpp) landed.",
-      "notes": "From OG-338. Note: flip tests/world_host_boundary.cpp:385 expectation to 1 (restore runs). Dispatched on bc0f12f."
+      "notes": "From OG-338. Note: flip tests/world_host_boundary.cpp:385 expectation to 1 (restore runs). Dispatched on bc0f12f. Worker done (vs bc0f12f+OG-338): RetailSceneManager (registration 7 passes, isCulled 0x219d2d, drawAll 0x2d87a9), vt+0xbc is CCustomSceneManager::registerNodeForRendering 0x2d7b99 (corrects OG-338), shared heapsort/sort gate, bullet manager pass-6 routing. strict 53->58 gate 23->27. Switch-on _Draw not wired (needs OG-286/290 3D frame). Follow-up: Application +0x68 dual owner (RetailSessionHost::drawAll vs RetailApplication::drawAllFlag)."
     },
     {
       "id": "OG-344",
@@ -9666,9 +9666,69 @@
     },
     {
       "id": "OG-346",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "description": "Checkpoint smoke harness placement: the smokes write player->position directly while the PhysicAttributes height state stays from the last real Init, so OG-324's per-frame updatePlayerFloor floors to the wrong triangle (cp30 destination marker Z -51 -> 751: \"Script 30 did not release its destination marker.\"; cp25/26 Z -864 -> -498: \"Script 26 did not wait for the live Cooper escape distance.\"). Add one placement helper doing what teleportTo does (SetPosition then PhysicAttributes::Init on the ground triangle under the position), use it for every direct smoke placement, and compute the Cooper escape boundary from the floored 3D position. Keep the original floor behaviour. vulkan.cpp smoke code.",
-      "notes": "From OG-340. Dispatched on bc0f12f + OG-340. Worker done: placeSmokePlayer (groundContact + setPosition + initPhysicAttributes as teleportTo 0x304902..0x304944); cp25/26/30 rc 0; base bc0f12f+OG-340; patch port/build/reviews/OG-346/OG-346.patch (vulkan.cpp only). OG-332 parked-car placement should use placeSmokePlayer when it lands."
+      "notes": "From OG-340. Dispatched on bc0f12f + OG-340. Worker done: placeSmokePlayer (groundContact + setPosition + initPhysicAttributes as teleportTo 0x304902..0x304944); cp25/26/30 rc 0; base bc0f12f+OG-340; patch port/build/reviews/OG-346/OG-346.patch (vulkan.cpp only). OG-332 parked-car placement should use placeSmokePlayer when it lands. Review ACCEPT-WITH-NITS, no fixes; final = OG-346.patch. Nits: N1 notes \"+0x1c\" is pointer load; N2 setTeleportedPlayerPosition resets clipTimeMs/walking/groundTriangle (harness-only); N3 groundContact nearest-Z on stacked ground; N4 script-28 direct write (OG-332 block) should use placeSmokePlayer. Land after BATCH37 (OG-332)."
+    },
+    {
+      "id": "OG-347",
+      "title": "Lock::render 0x2fd291 native owner (retail_lock, GS3DStuff draw renderLock)",
+      "status": "IN_PROGRESS",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+    },
+    {
+      "id": "OG-348",
+      "title": "Item pickup callees: Item::isUsable 0x2fc495, add 0x2fca3d, addWeapon 0x2fc941, playPickupSound 0x2fcef9 (K27); routing after OG-339",
+      "status": "IN_PROGRESS",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+    },
+    {
+      "id": "OG-349",
+      "title": "Character::show 0x2f4659 (K17, RetailVehicleDriverCallees::show); gs3d routing after OG-339",
+      "status": "IN_PROGRESS",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+    },
+    {
+      "id": "OG-350",
+      "title": "NPC Character vehicle transitions (enterVehicle 0x2f50c9 .. hijacked 0x2f64b9) + LevelObject::isVisibleOnScreen 0x31696d (K19/K20)",
+      "status": "IN_PROGRESS",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+    },
+    {
+      "id": "OG-351",
+      "title": "Busted menu CopBribe rows (K31) + GSBlockingTutorial 0x2e0cf5/0x2e0c89/0x2e0cd1, pushState 0x3391f1 (K38)",
+      "status": "IN_PROGRESS",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+    },
+    {
+      "id": "OG-352",
+      "title": "MeshCollision 0x318eed/0x318f01/0x319119 + LevelObject::CastRay detailed path",
+      "status": "IN_PROGRESS",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+    },
+    {
+      "id": "OG-353",
+      "title": "RetailApplicationGSMenus application owners: CHudManager hide/show/lock/unlock, sounds pause/resume/playEx, setTouchScreenInputs (K42)",
+      "status": "IN_PROGRESS",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+    },
+    {
+      "id": "OG-354",
+      "title": "ScriptManager::draw 0x33fe71, tearDown 0x33fda9, getAvailableMissionScripts 0x33fc01 (after OG-288 _Draw)",
+      "status": "IN_PROGRESS",
+      "notes": "From planner (post-BATCH36). Dispatched on 03a9070."
+    },
+    {
+      "id": "OG-355",
+      "title": "Controls UI K44: hudSniping route + ScriptManager::skipCutscene 0x33d3f1 / hideSkipButton 0x33d195 (held: retail_mission overlaps OG-354/OG-289)",
+      "status": "AVAILABLE",
+      "notes": "From planner (post-BATCH36)."
+    },
+    {
+      "id": "OG-356",
+      "title": "Session RetailStageExplodeHost + Vehicle explode stage host K08 (5 unbound rows) (held: after OG-339)",
+      "status": "AVAILABLE",
+      "notes": "From planner (post-BATCH36)."
     }
   ],
   "orchestrator_resources": [

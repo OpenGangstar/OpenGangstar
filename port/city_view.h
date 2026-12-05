@@ -82,6 +82,8 @@ public:
                  const Spawn& spawn);
     bool release(size_t slot) { return pool.release(slot); }
     const CitySpawnPool& spawnPool() const { return pool; }
+    size_t pointCount() const { return entries.size(); }
+    const CitySpawnPoint& point(size_t index) const { return entries.at(index).point; }
 
 private:
     struct Entry {

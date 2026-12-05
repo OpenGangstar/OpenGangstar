@@ -9,6 +9,7 @@
 #include "retail_hud.h"
 #include "retail_material.h"
 #include "retail_mission.h"
+#include "retail_player.h"
 #include "retail_wanted_test_host.h"
 #include "retail_script_vm.h"
 #include "retail_achievements.h"
@@ -1929,6 +1930,37 @@ void poseRetailDoor(const std::filesystem::path& root)
         ++animatedSlots;
     }
     require(animatedSlots > 0, "The retail spawn pool has no animated character slots.");
+    {
+        // OG-332: every SpawnPoint car metatype as the player's car: Vehicle::Load's Structs::Car fields over the
+        // spawn model and the player's car clips (Vehicle::isLowVehicle over Car text +108).
+        std::map<uint8_t, const CityActor*> spawnActors;
+        size_t carMetatypes = 0;
+        for (size_t slot = 0; slot < ambientMeshes.size(); ++slot)
+            spawnActors.emplace(retailPool.metatype(slot), ambientMeshes[slot].actor.get());
+        for (const auto& [id, actor] : spawnActors) carMetatypes += city.spawnMetatypes.at(id).objectType == 3;
+        const auto playerModel = loadCityScene(assets, "./char_pthug.bdae");
+        const auto cars = loadCitySpawnCars(assets, city, spawnActors, playerModel);
+        require(carMetatypes > 0 && cars.size() == carMetatypes, "Not every SpawnPoint car metatype has a player car binding.");
+        for (const auto& [id, car] : cars) {
+            const auto record = readCityVehicleDefinition(city.metatypes.records.at(id));
+            const auto& spawn = *spawnActors.at(id);
+            require(car.actor.name == spawn.name && car.actor.scale == spawn.scale && !car.actor.fightIdle,
+                    "A SpawnPoint car binding is not its spawn model.");
+            require(car.actor.vehicleHealth == record.vehicleWords[(128 - 72) / 4] &&
+                    car.actor.vehicleMaxHealth == record.vehicleWords[(156 - 72) / 4],
+                    "A SpawnPoint car binding did not take Vehicle::Load's health words.");
+            const bool low = retailVehicleEnterAnimIsLow(record.textFields.at(108));
+            require(car.seated && car.seated->name == (low ? "car_seated_idle_low" : "car_seated_idle_hi") && car.clips,
+                    "A SpawnPoint car binding has no seated clip for its enterAnim height.");
+            for (size_t side = 0; side < 2; ++side) {
+                const auto& clips = (*car.clips)[side];
+                require(clips.open.durationMs > 0 && clips.enter.durationMs > 0 && clips.close.durationMs > 0 &&
+                        clips.exit.durationMs > 0, "A SpawnPoint car binding has an empty player car clip.");
+                require(record.textFields.at(side == 0 ? 132 : 172).empty() == car.actor.doorClips[side].empty(),
+                        "A SpawnPoint car binding did not load its Car door library.");
+            }
+        }
+    }
     for (const auto metatype : {38, 48, 161}) {
         std::array<std::optional<size_t>, 3> police{};
         for (auto& slot : police) slot = retailPool.acquire(static_cast<uint8_t>(metatype));

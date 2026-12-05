@@ -2996,6 +2996,92 @@ std::vector<CityMissionDefinition> loadCityMissions(FileSystemBase& assets)
     return missions;
 }
 
+// The vehicle fields Vehicle::Load copies from a Structs::Car record into a placed car (an opening
+// placement's car, OG-332 a SpawnPoint car metatype's).
+void bindCityVehicleRecord(CityActor& placed, const CityVehicleDefinition& vehicle, FileSystemBase& assets)
+{
+    // Vehicle::Load copies the signed word at offset 128 into health.
+    placed.vehicleHealth = vehicle.vehicleWords[(128 - 72) / 4];
+    placed.vehicleMaxHealth = vehicle.vehicleWords[(156 - 72) / 4];
+    // Vehicle::Load copies these fields into the offsets used by VehicleCamera::init.
+    const auto vehicleWord = [&](uint32_t offset) {
+        return static_cast<float>(vehicle.vehicleWords[(offset - 72) / 4]);
+    };
+    if (const auto profile = vehicleWord(124); profile >= 0 && profile < 4)
+        placed.gearProfile = static_cast<unsigned>(profile);
+    // Sound type 1 selects Vehicle::InitV6naSounds.
+    if (vehicleWord(176) == 1 && vehicleWord(160) > 0)
+        placed.v6EngineSpeedRange = vehicleWord(160);
+    if (const auto distance = vehicleWord(152); distance > 0)
+        placed.vehicleCamera = CityVehicleCamera{
+            distance, vehicleWord(100), vehicleWord(144), vehicleWord(140),
+            std::clamp(vehicleWord(164), 1.f, distance)};
+    placed.vehicleDamageEnabled = (vehicle.objectFields[0] & 4) != 0;
+    // Vehicle::Load copies the fixed-point field at offset 208 into the impact multiplier.
+    placed.collisionDamageScale = vehicle.vehicleWords[(208 - 72) / 4] * (1.f / 65536);
+    // Vehicle::Load decodes the travel limits, and Vehicle::CreateBody assigns one quarter of the mass to each wheel.
+    const float mass = vehicleWord(148);
+    if (mass > 0 && vehicleWord(104) > 0 && vehicleWord(160) > 0)
+        placed.drive = CityVehicleDrive{mass, vehicleWord(104), vehicleWord(76), vehicleWord(160)};
+    constexpr float fixed16 = 1.f / 65536;
+    if (mass > 0 && vehicleWord(192) >= 0 && vehicleWord(180) >= 0 &&
+        vehicleWord(160) >= 0 && vehicleWord(184) >= 0)
+        placed.suspension = CityVehicleSuspension{mass * 0.25f, vehicleWord(192) * fixed16 * 1000,
+            vehicleWord(180) * fixed16, vehicleWord(160) * 1000 / 3600, vehicleWord(184) * fixed16};
+    constexpr std::array<uint32_t, 2> doorLibraryOffsets{132, 172};
+    for (size_t side = 0; side < doorLibraryOffsets.size(); ++side) {
+        const auto& path = vehicle.textFields.at(doorLibraryOffsets[side]);
+        if (path.empty()) continue;
+        placed.doorClips[side] = loadCityDoorClips(assets, path);
+        bindCityAnimationTracks(placed.doorClips[side], placed.model);
+    }
+    if (!placed.doorClips[0].empty() || !placed.doorClips[1].empty())
+        placed.skins = readActorSkins(placed.model);
+}
+
+// The player's clips for a car (anim_ingame.bdae `library` over the player model).
+void bindCityVehiclePlayerClips(const CityScene& library, const CityVehicleDefinition& vehicle, const CityScene& playerModel,
+                                std::optional<CityAnimationClip>& seated,
+                                std::optional<std::array<CityVehicleCharacterClips, 2>>& characterClips)
+{
+    // Vehicle::isLowVehicle 0x308ef1 over the Car text +108 that Vehicle::Load stores as enterAnim.
+    const bool low = retailVehicleEnterAnimIsLow(vehicle.textFields.at(108));
+    seated = readClip(library, &playerModel, low ? "car_seated_idle_low" : "car_seated_idle_hi");
+    const std::string height = low ? "low_" : "hi_";
+    auto& clips = characterClips.emplace();
+    for (size_t side = 0; side < clips.size(); ++side) {
+        const std::string suffix = side == 0 ? "left" : "right";
+        clips[side] = {
+            readClip(library, &playerModel, "car_open_door_" + suffix),
+            readClip(library, &playerModel, "car_enter_car_" + height + suffix),
+            readClip(library, &playerModel, "car_close_door_from_inside_" + height + suffix),
+            readClip(library, &playerModel, "car_exit_" + height + suffix)
+        };
+    }
+}
+
+std::map<uint8_t, CitySpawnCar> loadCitySpawnCars(FileSystemBase& assets, const CityAssets& city,
+                                                  const std::map<uint8_t, const CityActor*>& spawnActors,
+                                                  const CityScene& playerModel)
+{
+    const auto library = loadBres(assets, "anim_ingame.bdae");
+    std::map<uint8_t, CitySpawnCar> cars;
+    for (const auto& [id, spawnActor] : spawnActors) {
+        const auto definition = city.spawnMetatypes.find(id);
+        if (definition == city.spawnMetatypes.end() || definition->second.objectType != 3) continue;
+        if (!spawnActor || id >= city.metatypes.records.size())
+            throw std::runtime_error("Missing retail spawn car metatype " + std::to_string(id));
+        // GameObjectManager's SpawnPoint pool objects are Vehicle::Load'ed from the metatype's Structs::Car.
+        const auto vehicle = readCityVehicleDefinition(city.metatypes.records[id]);
+        auto& car = cars[id];
+        car.actor = *spawnActor;
+        car.actor.radioStation = vehicle.radioStation;
+        bindCityVehicleRecord(car.actor, vehicle, assets);
+        bindCityVehiclePlayerClips(library, vehicle, playerModel, car.seated, car.clips);
+    }
+    return cars;
+}
+
 CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, RetailLanguage language)
 {
     const CityScriptMap scripts(assets);
@@ -5656,44 +5742,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
     }
     const auto bindVehicle = [&](CityActor& placed, const PlacementObject& definition) {
         placed.radioStation = definition.radioStation;
-        if (!definition.vehicle) return;
-        // Vehicle::Load copies the signed word at offset 128 into health.
-        placed.vehicleHealth = definition.vehicle->vehicleWords[(128 - 72) / 4];
-        placed.vehicleMaxHealth = definition.vehicle->vehicleWords[(156 - 72) / 4];
-        // Vehicle::Load copies these fields into the offsets used by VehicleCamera::init.
-        const auto vehicleWord = [&](uint32_t offset) {
-            return static_cast<float>(definition.vehicle->vehicleWords[(offset - 72) / 4]);
-        };
-        if (const auto profile = vehicleWord(124); profile >= 0 && profile < 4)
-            placed.gearProfile = static_cast<unsigned>(profile);
-        // Sound type 1 selects Vehicle::InitV6naSounds.
-        if (vehicleWord(176) == 1 && vehicleWord(160) > 0)
-            placed.v6EngineSpeedRange = vehicleWord(160);
-        if (const auto distance = vehicleWord(152); distance > 0)
-            placed.vehicleCamera = CityVehicleCamera{
-                distance, vehicleWord(100), vehicleWord(144), vehicleWord(140),
-                std::clamp(vehicleWord(164), 1.f, distance)};
-        placed.vehicleDamageEnabled = (definition.vehicle->objectFields[0] & 4) != 0;
-        // Vehicle::Load copies the fixed-point field at offset 208 into the impact multiplier.
-        placed.collisionDamageScale = definition.vehicle->vehicleWords[(208 - 72) / 4] * (1.f / 65536);
-        // Vehicle::Load decodes the travel limits, and Vehicle::CreateBody assigns one quarter of the mass to each wheel.
-        const float mass = vehicleWord(148);
-        if (mass > 0 && vehicleWord(104) > 0 && vehicleWord(160) > 0)
-            placed.drive = CityVehicleDrive{mass, vehicleWord(104), vehicleWord(76), vehicleWord(160)};
-        constexpr float fixed16 = 1.f / 65536;
-        if (mass > 0 && vehicleWord(192) >= 0 && vehicleWord(180) >= 0 &&
-            vehicleWord(160) >= 0 && vehicleWord(184) >= 0)
-            placed.suspension = CityVehicleSuspension{mass * 0.25f, vehicleWord(192) * fixed16 * 1000,
-                vehicleWord(180) * fixed16, vehicleWord(160) * 1000 / 3600, vehicleWord(184) * fixed16};
-        constexpr std::array<uint32_t, 2> doorLibraryOffsets{132, 172};
-        for (size_t side = 0; side < doorLibraryOffsets.size(); ++side) {
-            const auto& path = definition.vehicle->textFields.at(doorLibraryOffsets[side]);
-            if (path.empty()) continue;
-            placed.doorClips[side] = loadCityDoorClips(assets, path);
-            bindCityAnimationTracks(placed.doorClips[side], placed.model);
-        }
-        if (!placed.doorClips[0].empty() || !placed.doorClips[1].empty())
-            placed.skins = readActorSkins(placed.model);
+        if (definition.vehicle) bindCityVehicleRecord(placed, *definition.vehicle, assets);
     };
     const CityVehicleDefinition* openingVehicle = nullptr;
     for (const auto& placement : placements) {
@@ -5768,20 +5817,7 @@ CityOpening loadCityOpening(FileSystemBase& assets, const CityAssets& city, Reta
                                          [](const CityActor& actor) { return actor.name == "Player"; });
         const auto bindVehiclePlayer = [&](const CityVehicleDefinition& vehicle, const CityScene& playerModel,
                                            auto& seated, auto& characterClips) {
-            // Vehicle::isLowVehicle 0x308ef1 over the Car text +108 that Vehicle::Load stores as enterAnim.
-            const bool low = retailVehicleEnterAnimIsLow(vehicle.textFields.at(108));
-            seated = readClip(library, &playerModel, low ? "car_seated_idle_low" : "car_seated_idle_hi");
-            const std::string height = low ? "low_" : "hi_";
-            auto& clips = characterClips.emplace();
-            for (size_t side = 0; side < clips.size(); ++side) {
-                const std::string suffix = side == 0 ? "left" : "right";
-                clips[side] = {
-                    readClip(library, &playerModel, "car_open_door_" + suffix),
-                    readClip(library, &playerModel, "car_enter_car_" + height + suffix),
-                    readClip(library, &playerModel, "car_close_door_from_inside_" + height + suffix),
-                    readClip(library, &playerModel, "car_exit_" + height + suffix)
-                };
-            }
+            bindCityVehiclePlayerClips(library, vehicle, playerModel, seated, characterClips);
         };
         if (openingVehicle && player != opening.actors.end())
             bindVehiclePlayer(*openingVehicle, player->model, opening.vehicleSeated, opening.vehicleCharacterClips);
