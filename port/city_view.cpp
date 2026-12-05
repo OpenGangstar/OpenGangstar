@@ -3982,7 +3982,7 @@ const CityStaticBatches::Frame& CityStaticBatches::draw(const RetailVisibilityFr
 // ---------------------------------------------------------------------------
 // OG-148: the original CameraManager as the production camera (CAMERA.md, "Production
 // integration"). CityCameraHost answers RetailCameraHost from the production poses.
-CityCameraWorld::CityCameraWorld() : random(std::make_unique<RetailRandom48>()) {}
+CityCameraWorld::CityCameraWorld() = default;
 CityCameraWorld::~CityCameraWorld() = default;
 CityCameraWorld::CityCameraWorld(CityCameraWorld&&) noexcept = default;
 CityCameraWorld& CityCameraWorld::operator=(CityCameraWorld&&) noexcept = default;
@@ -4164,7 +4164,13 @@ public:
         world.listenerLookAt = lookAt;
         world.listenerUp = up;
     }
-    int32_t lrand48() override { return world.random->lrand48(); }
+    int32_t lrand48() override
+    {
+        if (!world.random)
+            throw std::logic_error("CameraManager::update 0x00332771 lrand48 (0x33283c): no application lrand48 stream "
+                                   "is bound to CityCameraWorld::random.");
+        return world.random->lrand48();
+    }
     float cameraShakeTimer() override { return scene.playback.cameraShakeTimer; }
     void setCameraShakeTimer(float value) override { scene.playback.cameraShakeTimer = value; }
 

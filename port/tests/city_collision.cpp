@@ -18,6 +18,7 @@
 #include "retail_save.h"
 #include "retail_sprite.h"
 #include "texture.h"
+#include "world_host_ai.h" // OG-345: GameObjectManager::spawnNPC's metatype rolls
 
 #include <algorithm>
 #include <chrono>
@@ -4060,9 +4061,11 @@ struct CameraFixture {
     CityOpening world;
     CityTerrain terrain = flatTerrain();
     CityPlayback playback;
+    RetailRandom48 random; // OG-345: the application's lrand48 stream the camera borrows
     CityCameraWorld camera;
     CameraFixture()
     {
+        camera.random = &random;
         CityActor player{};
         player.name = "Player";
         player.scale = {1, 1, 1};
@@ -4242,6 +4245,73 @@ void verifyExplosionCameraShake()
                 "Explosion shake did not add the same lrand48 offset to the eye and target.");
     f.update(600);
     require(f.playback.cameraShakeTimer == 0 && near3(f.node().position, eye, 0.001f), "Explosion shake did not expire.");
+}
+
+// OG-345: the original draws every lrand48 call from libc's one process-wide stream, seeded once by
+// Application::Init 0x2d56ea from the device clock. Two subsystems borrowing the application stream (the
+// camera shake, CameraManager::update 0x33283c..0x332848, and GameObjectManager::spawnNPC 0x3162dc / 0x3162ce
+// / 0x316238) must see consecutive values of that one stream in their call order.
+void verifySharedRandom48Stream()
+{
+    CameraFixture f;
+    RetailSimulatedClock clock;
+    clock.advance(0x2271);
+    require(retailApplicationSeedRandom48(f.random, clock) == 0x2271 &&
+                f.random.state() == ((std::uint64_t{0x2271} << 16) | 0x330eu),
+            "Application::Init did not srand48 the device clock's getRealTime.");
+    RetailRandom48 expected;
+    expected.srand48(0x2271);
+    f.playback.player = CityPlayerPose{{0, 0, 0}, 0};
+    cityCameraLoad(f.camera, f.scene(), false);
+    f.update(16);
+    f.update(16);
+    const auto eye = f.node().position, target = f.node().target;
+    require(f.random.state() == expected.state(), "The camera drew lrand48 without a shake.");
+    f.playback.cameraShakeTimer = 1000;
+    cityCameraEnterMode(f.camera, f.scene(), 0, CityCameraWorld::player, 0.5f, 0);
+    f.update(100);
+    f.update(500);
+    f.update(16); // the first shaken frame: draws 1..3 (X, Y, Z)
+    for (int i = 0; i < 3; ++i) expected.lrand48();
+    require(f.random.state() == expected.state(), "The camera shake did not draw three values of the shared stream.");
+    // spawnNPC(-1, -1, -1): variant (draw 4), chance (draw 5), roll (draw 6) on the same stream.
+    RetailRandom48 twin;
+    twin.srand48(0x2271);
+    for (int i = 0; i < 3; ++i) twin.lrand48();
+    const auto metatype = retailGameObjectManagerSpawnNpcMetatype(f.random, -1, -1, -1);
+    require(metatype == retailGameObjectManagerSpawnNpcMetatype(twin, -1, -1, -1),
+            "spawnNPC did not roll draws 4..6 of the shared stream.");
+    for (int i = 0; i < 3; ++i) expected.lrand48();
+    require(f.random.state() == expected.state(), "spawnNPC did not draw three values after the camera shake.");
+    // The next shaken frame continues with draws 7..9.
+    f.update(500);
+    require(f.playback.cameraShakeTimer == 484, "Explosion shake lost its original decay.");
+    const float amount = 100.f * 484.f / 1000.f;
+    for (size_t axis = 0; axis < 3; ++axis) {
+        const float offset = amount * (static_cast<float>(expected.lrand48() % 100) / 100.f);
+        require(std::abs(f.node().position[axis] - (eye[axis] + offset)) < 0.001f &&
+                    std::abs(f.node().target[axis] - (target[axis] + offset)) < 0.001f,
+                "The second shaken frame did not draw the shared stream after spawnNPC.");
+    }
+    require(f.random.state() == expected.state(), "The shared stream was not left after draw 9.");
+    // An unbound camera stream throws instead of drawing a private one.
+    CameraFixture unbound;
+    unbound.camera.random = nullptr;
+    unbound.playback.player = CityPlayerPose{{0, 0, 0}, 0};
+    cityCameraLoad(unbound.camera, unbound.scene(), false);
+    unbound.update(16);
+    unbound.update(16);
+    unbound.playback.cameraShakeTimer = 1000;
+    cityCameraEnterMode(unbound.camera, unbound.scene(), 0, CityCameraWorld::player, 0.5f, 0);
+    bool threw = false;
+    try {
+        unbound.update(100);
+        unbound.update(500);
+        unbound.update(16);
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    require(threw, "A shaken frame without the application's lrand48 stream did not throw.");
 }
 
 void verifyVehicleCamera()
@@ -5162,6 +5232,7 @@ int wmain(int argc, wchar_t** argv)
         verifyDoorSounds();
         verifyPayphonePursuit();
         verifyExplosionCameraShake();
+        verifySharedRandom48Stream();
         verifyProductionCameraManager();
         verifyFollowCameraGoBehind();
         verifyStayBetween();

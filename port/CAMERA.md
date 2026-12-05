@@ -514,8 +514,9 @@ original code:
     original animation controller.
   - The shake timer is set at the production explosion event in
     `updateMission`, not in `drawExplosion`.
-  - The camera's lrand48 stream is its own; there is no process-wide
-    original stream in production yet.
+  - OG-345: the camera borrows the application's one lrand48 stream
+    (`CityCameraWorld::random`, vulkan.cpp `gameRandom48`, seeded once at
+    Application::Init); an unbound camera throws on a shaken frame.
   - city_assets clamps the minimum distance to [1, side]. A missing word 152
     keeps the old 720/390/130/0/720 default.
   - `Vehicle::onCameraEnter`, which starts the radio, is only counted:
@@ -762,7 +763,7 @@ retire. It differs from the production part in these ways:
   minimumSetback clamp).
 - It derives the velocity direction from the car speed, and the basis
   vectors from the yaw.
-- It keeps its own listener, lrand48 and playback shake timer.
+- It keeps its own listener and playback shake timer; lrand48 is the borrowed application stream (OG-345).
 - It counts `vehicleCameraEnters` instead of running the radio.
 - Its FPS rows throw "Unbound camera host".
 

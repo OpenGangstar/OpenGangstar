@@ -8767,7 +8767,8 @@
       "source": "OG-267 survey (port/build/reviews/OG-267/notes.md)",
       "baseline": "pending",
       "status": "AVAILABLE",
-      "note": "OG-286: CityVisibilityHost duplicates K23 host; CityStaticBatches City ctor repeats session step-4 build; prepareCitySky / CityRender sky,sunGlow,sunAnchor / render->fog duplicate K02 (proven equal); OG-279: city_view appendStaticPlane/appendJumpRamp + CityVisibilityHost empty create/destroy -> RetailGs3dCollisionBodies"
+      "note": "OG-286: CityVisibilityHost duplicates K23 host; CityStaticBatches City ctor repeats session step-4 build; prepareCitySky / CityRender sky,sunGlow,sunAnchor / render->fog duplicate K02 (proven equal); OG-279: city_view appendStaticPlane/appendJumpRamp + CityVisibilityHost empty create/destroy -> RetailGs3dCollisionBodies",
+      "notes": " From OG-358 review F2: switch-off CityRender fakes os::Timer::TickCount as ms counter (vulkan.cpp ~6149); switch-on drawAll/batch-grid must read RetailVirtualTimer::tickCount(); retire fake with OG-290."
     },
     {
       "id": "OG-291",
@@ -9660,9 +9661,9 @@
     },
     {
       "id": "OG-345",
-      "status": "IMPLEMENTED",
+      "status": "DONE",
       "description": "One application-owned lrand48 stream seeded as Application::Init 0x2d56da..ea (srand48(device->getTimer()->getRealTime())), shared by the CityPlayback camera (CityCameraWorld::random), spawns (minstd_rand spawnRandom) and PlayerTest; remove the separate streams. Coordinate with OG-284 ApplicationWorld random (srand48(GetTickCount())) and OG-332 RetailRandom48. After OG-284/OG-332 land.",
-      "notes": "From OG-332 / OG-284 reviews. Dispatched on 0a12102. Worker done (vs 0a12102): one gameRandom48 seeded once at Init (srand48 0x2d56da, getRealTime; smoke injects RetailSimulatedClock -> seed 0); ApplicationWorld/CityRender/CityCameraWorld borrow; spawn scheduler + walk now irr::os::Randomizer 0x1e07ed / gameRandom48 (minstd_rand removed). Digest unchanged."
+      "notes": "From OG-332 / OG-284 reviews. Dispatched on 0a12102. Worker done (vs 0a12102): one gameRandom48 seeded once at Init (srand48 0x2d56da, getRealTime; smoke injects RetailSimulatedClock -> seed 0); ApplicationWorld/CityRender/CityCameraWorld borrow; spawn scheduler + walk now irr::os::Randomizer 0x1e07ed / gameRandom48 (minstd_rand removed). Digest unchanged. Review ACCEPT. Irrlicht Randomizer irr::scene sites = 71 (notes.md said 76). cp28:5 now enters PimpCar (was ViperPink) because spawn/walk use original lrand48 streams; expected."
     },
     {
       "id": "OG-346",
@@ -9739,8 +9740,8 @@
     {
       "id": "OG-358",
       "title": "CCustomSceneManager::update 0x2d7179 (Application::_Draw layer at 0x2d5054, args -123456.0f,false) on RetailSceneManager",
-      "status": "IMPLEMENTED",
-      "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288. Dispatched on 0a12102. Worker done (vs 0a12102): CCustomSceneManager::update 0x2d7179 on RetailSceneManager; RetailVirtualTimer (os::Timer 0x1e088c) owned by session, ticked in ApplicationWorld::update; +0x68 single owner RetailApplication::drawAllFlag; walk strict-stops at step-3 city node (ISceneNode::OnAnimate 0x273335 / loadCityPart 0x2df1f5). Oracle 42 rows. Camera is root child (0x218aa8), docs corrected."
+      "status": "REVIEWED",
+      "notes": "From OG-288 review. Depends on OG-343 (RetailSceneManager) and OG-288. Dispatched on 0a12102. Worker done (vs 0a12102): CCustomSceneManager::update 0x2d7179 on RetailSceneManager; RetailVirtualTimer (os::Timer 0x1e088c) owned by session, ticked in ApplicationWorld::update; +0x68 single owner RetailApplication::drawAllFlag; walk strict-stops at step-3 city node (ISceneNode::OnAnimate 0x273335 / loadCityPart 0x2df1f5). Oracle 42 rows. Camera is root child (0x218aa8), docs corrected. Review ACCEPT (f19463b base). Retail-session draw then stops at ScriptManager::draw on that base."
     },
     {
       "id": "OG-359",
@@ -9789,6 +9790,12 @@
       "title": "Single ordered scene root-child list (city node 0x2df2c8, camera 0x218aa8, RetailActorGraph children, boundary children) for ISceneNode::OnAnimate 0x273335 walk and CCustomSceneManager::OnRegisterSceneNode collectAllNodes",
       "status": "AVAILABLE",
       "notes": "From OG-343 / OG-358. Blocks scene update beyond load step 3 and drawAll on the retail session."
+    },
+    {
+      "id": "OG-367",
+      "title": "Move RetailVirtualTimer (os::Timer virtual timer) to application/device scope on the OG-345 device clock; started once at CIrrDeviceStub ctor, not per session",
+      "status": "AVAILABLE",
+      "notes": "From OG-358 review F1. Native starts it per RetailWorldSession (world_session.h ~788) and ApplicationWorld passes nullptr device clock (vulkan.cpp ~7689); a second session restarts virtual time at 0. After OG-345 and OG-358 land."
     }
   ],
   "orchestrator_resources": [

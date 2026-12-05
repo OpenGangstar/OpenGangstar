@@ -373,7 +373,9 @@ host's ScriptManager (`RetailWorldScriptManagerInstanceBinding` over the K29 / K
 session and the application (`bindScriptManager`). MenuRuntime gets `bindManagerOwners(touch, stateMachine)`.
 
 Load start: `ApplicationWorld`, `MenuRuntime::enterGame`, `enterLoading()` (switchState<GSLoading> 0x2e7479).
-Construction also seeds the lrand48 stream as Init 0x2d56ea does (`srand48` of the real-time clock).
+OG-345: the lrand48 stream and irr::os::Randomizer are borrowed: presentImages' `gameRandom48` (seeded once at the
+Application::Init point, 0x2d56ea `srand48(device->getTimer()->getRealTime())`, RANDOM48.md) and
+`retailApplicationRandomizer()`. Building an ApplicationWorld does not reseed.
 Per frame (`updateWorld`): Application::_Update 0x2d4a00 with the int milliseconds (fraction carried), i.e.
 the IUpdatables Init registered (OG-288: CHudManager's components, EventManager::update 0x3549e1, CHudManager::update
 0x324399; later IUpdatables such as SoundManager are not composed), then `RetailWorldSession::update`, then

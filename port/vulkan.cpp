@@ -742,7 +742,6 @@ struct CityRender {
         CityAmbientDrive drive;
         bool pursuing = false;
     };
-    std::minstd_rand spawnRandom;
     std::optional<CitySpawnScheduler> spawnScheduler;
     std::vector<CitySpawnMesh> spawnMeshes;
     std::vector<std::optional<SpawnPose>> spawnPoses;
@@ -765,8 +764,9 @@ struct CityRender {
         CityTerrain::VehicleFootprint previousFootprint;
     };
     std::optional<SpawnPlaybackCar> spawnPlaybackCar;
-    // OG-332: libc lrand48's stream for PlayerTest (the application-lifetime RetailRandom48 gameRandom48 in
-    // presentImages). Not yet the process's only stream: CityCameraWorld::random and spawnRandom are separate.
+    // OG-332 / OG-345: libc lrand48's one stream (the application-lifetime RetailRandom48 gameRandom48 in
+    // presentImages, seeded at Application::Init), drawn by PlayerTest, the camera shake (camera.random) and the
+    // pedestrian walk (PhysicAttributes::GetNextRandomPos 0x31d026). SpawnPoint draws irr::os::Randomizer instead.
     RetailRandom48* random48 = nullptr;
     RetailWantedState wanted;
     // OG-162: the production RetailWantedHost of `wanted` (CityWantedHost) and CHudManager +164
@@ -5562,7 +5562,16 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
         const auto& body = pose->objectType == 5 ? pedestrianBody : city.spawnMeshes[slot].footprint;
         obstacles.push_back({current, pose->motion.yaw, body, slot});
     }
-    const auto random = [&] { return static_cast<uint32_t>(city.spawnRandom()); };
+    // OG-345: SpawnPoint::resetSpawnTime 0x30642a / spawn 0x3067f6 draw irr::os::Randomizer::rand 0x1e07ed (the
+    // application's one Randomizer); the walk's neighbour choice is PhysicAttributes::GetNextRandomPos's lrand48
+    // (0x31d026) on the application's one lrand48 stream.
+    const auto random = [] { return static_cast<uint32_t>(retailApplicationRandomizer().rand()); };
+    const auto walkRandom = [&] {
+        if (!city.random48)
+            throw std::logic_error("PhysicAttributes::GetNextRandomPos 0x0031cf75 lrand48 (0x31d026): no application "
+                                   "lrand48 stream is bound to CityRender::random48.");
+        return static_cast<uint32_t>(city.random48->lrand48());
+    };
     const auto policeContact = [&](size_t slot, const auto& origin) {
         return city.wanted.level() > 0 && isCityPoliceMetatype(scheduler.spawnPool().metatype(slot)) &&
             cityPoliceHasContact(city.terrain, origin, position);
@@ -5581,7 +5590,7 @@ void updateCitySpawns(CityRender& city, const CityCameraPose& camera, const City
         pose.pursuing = contact;
         const auto* target = contact ? &position : nullptr;
         if (pose.objectType == 5)
-            pose.walk.advance(city.terrain, pose.motion, city.opening.walkSpeed, elapsedMs, random, target);
+            pose.walk.advance(city.terrain, pose.motion, city.opening.walkSpeed, elapsedMs, walkRandom, target);
         else if (pose.groupType == 3)
             pose.drive.advance(city.terrain, pose.motion, body.footprint,
                                city.retailFrameRate, elapsedMs, obstacles, slot, target);
@@ -7452,7 +7461,7 @@ Image blendSplash(const SplashFrames& splash, unsigned opacity)
 class ApplicationWorld {
   public:
     ApplicationWorld(RetailApplication& application, ResourceFileSystem& files, Win32TouchInput& touch,
-                     MenuRuntime& menu, bool gameContinue);
+                     MenuRuntime& menu, RetailRandom48& random48, bool gameContinue);
     ~ApplicationWorld();
     ApplicationWorld(const ApplicationWorld&) = delete;
     ApplicationWorld& operator=(const ApplicationWorld&) = delete;
@@ -7619,8 +7628,10 @@ class ApplicationWorld {
     // hudFrame's MiniMap inputs (RetailHud::Frame::minimap points here).
     RetailMinimapFollowed hudMinimapFollowed;
     RetailMinimapScene hudMinimapScene;
-    RetailIrrlichtRandomizer randomizer; // irr::os::Randomizer
-    RetailRandom48 random;               // the lrand48 stream (srand48 at Init 0x2d56ea)
+    // OG-345: borrowed, the process's one irr::os::Randomizer and its one lrand48 stream (seeded once, at
+    // Application::Init 0x2d56ea, by presentImages before this world exists).
+    RetailIrrlichtRandomizer& randomizer = retailApplicationRandomizer();
+    RetailRandom48& random;
     RetailFailureCutsceneStatics failureCutscenes; // GSFailure::s_bCutscene*
     // K21: AIManager::getInstance 0x2dbae9, built before the session (it outlives the session's EventManager); its
     // world rows resolve the session per call (RetailWorldSessionAiParts).
@@ -7648,11 +7659,11 @@ RetailSprite readApplicationHudSprite(ResourceFileSystem& files)
 }
 
 ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileSystem& assets, Win32TouchInput& screen,
-                                   MenuRuntime& runtime, bool gameContinue)
+                                   MenuRuntime& runtime, RetailRandom48& random48, bool gameContinue)
     : app(application), files(assets), touch(screen), menu(runtime),
       applicationMaterialRenderer(retailCreateApplicationMaterialRenderer()), audio(assets),
       hudSprite(readApplicationHudSprite(assets)), hudAtlas(loadRetailSpriteAtlas(assets, "./huds.bsprite", hudSprite, true)),
-      hud(hudSprite),
+      hud(hudSprite), random(random48),
       ai(RetailWorldAiOwners{[this]() -> RetailEventManager& { return require("AIManager EventManager").host().events(); },
                              [this]() { return require("PlayerTest::GetPlayer 0x300dc9").player().get(); },
                              [this]() -> RetailWantedLevelManager& {
@@ -7672,8 +7683,6 @@ ApplicationWorld::ApplicationWorld(RetailApplication& application, ResourceFileS
     // MenuRuntime's renderer (OG-288: one registry; GS3DStuff::load stage 0 adds the session's renderers to it).
     if (!menu.gameSwfMaterialRenderer())
         throw std::logic_error("Application::Init: the GameSWF material renderer (id 27) was not built.");
-    // Application::Init 0x2d56da..0x2d56ea: srand48(device->getTimer()->getRealTime()) (also stored at +0x5c).
-    random.srand48(static_cast<std::uint32_t>(GetTickCount()));
     // Application::Init 0x2d571c Preferences::LoadAndApply: the saved bus volumes (as CityRender applies them).
     if (const std::unique_ptr<IFileStream> file(files.openSavedFile(retailPreferencesFilename)); file) {
         const auto preferences = readRetailAudioPreferences(*file);
@@ -8032,11 +8041,17 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
         application.emplace(RetailApplicationOwners{*assets, *touch, language,
                                                     {static_cast<std::int32_t>(image.width),
                                                      static_cast<std::int32_t>(image.height)}});
-    // OG-332: an application-lifetime libc lrand48 stream (every CityRender borrows it for PlayerTest). Gaps:
-    // Application::Init 0x2d56ea srand48(device->getTimer()->getRealTime()) has no production owner, so the stream
-    // keeps the libc default state (RetailRandom48's construction); the camera shake (CityCameraWorld::random)
-    // and the spawn walkers (CityRender::spawnRandom) do not draw from it yet, unlike the original's one stream.
+    // OG-332 / OG-345: the process's one libc lrand48 stream. Every CityRender (PlayerTest, the camera shake, the
+    // pedestrian walk) and the ApplicationWorld (its RetailWorldSession and AIManager) borrow it. Application::Init
+    // 0x2d56da..0x2d56ea seeds it once: srand48(device->getTimer()->getRealTime()), os::Timer::getRealTime's wall
+    // clock (RetailWallClockTimer). The smokes inject a simulated device clock (RetailSimulatedClock, 0 ms at Init)
+    // so their draws are reproducible.
     RetailRandom48 gameRandom48;
+    RetailWallClockTimer wallClock;
+    RetailSimulatedClock smokeClock;
+    if (application)
+        retailApplicationSeedRandom48(gameRandom48, smokeTest || openingSmokeTest ?
+                                      static_cast<RetailScenePoolTimer&>(smokeClock) : wallClock);
     StateMachine previewMachine;
     StateMachine& machine = application ? application->stateMachine() : previewMachine;
     // OG-284b: GSLoading::draw 0x2e2d45 paints through the application's RetailApplicationLoadingScreen
@@ -10497,7 +10512,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     // StateMachine::switchState<GSLoading> 0x2e7479 on the application StateMachine over a
                     // production RetailWorldSession; the menu runtime stays the application's MenuManager.
                     applicationWorld = std::make_unique<ApplicationWorld>(*application, *assets, *touch, *menu,
-                                                                          continueGame);
+                                                                          gameRandom48, continueGame);
                     touch->clearMenuPointerEvents();
                     menu->enterGame();
                     applicationWorld->enterLoading();
@@ -10522,6 +10537,7 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                     auto geometry = prepareCityView(city, opening);
                     auto render = std::make_unique<CityRender>(vk);
                     render->random48 = &gameRandom48; // OG-332
+                    render->camera.random = &gameRandom48; // OG-345: CameraManager::update's shake
                     render->animatorDatabase.emplace(*assets); // OG-294: Vehicle::loadExplosion's CColladaDatabase
                     // OG-306: GS3DStuff::load step 11's LevelObject::loadHighlights 0x316a85 ("./Highlights.array"):
                     // findOrCreatePool(name, 6, CGameFactory) per highlight scene, then s_highlightsIcons.
@@ -10697,8 +10713,8 @@ void presentImages(HWND window, const StartupLogo* logo, IntroMovie* movie, cons
                         }
                     }
                     if (opening.payphone) {
-                        render->spawnScheduler.emplace(city, opening.navigation,
-                            [&] { return static_cast<uint32_t>(render->spawnRandom()); });
+                        render->spawnScheduler.emplace(city, opening.navigation, // OG-345: SpawnPoint's Randomizer
+                            [] { return static_cast<uint32_t>(retailApplicationRandomizer().rand()); });
                         render->spawnMeshes = appendCitySpawnMeshes(geometry, city,
                             render->spawnScheduler->spawnPool(), *assets);
                         render->spawnPoses.resize(render->spawnMeshes.size());

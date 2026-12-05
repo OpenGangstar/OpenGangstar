@@ -857,9 +857,10 @@ struct CityCameraWorld {
     CityCameraWorld& operator=(CityCameraWorld&&) noexcept;
 
     RetailCameraManager manager;
-    // lrand48 for CameraManager::update's shake. The production has no process-wide original
-    // stream yet, so the camera owns one RetailRandom48 at the libc default state.
-    std::unique_ptr<RetailRandom48> random;
+    // lrand48 for CameraManager::update's shake (0x33283c / 0x332842 / 0x332848). OG-345: borrowed,
+    // the application's one lrand48 stream (vulkan.cpp gameRandom48, seeded at Application::Init);
+    // NULL until bound, and a shaken frame without it throws.
+    RetailRandom48* random = nullptr;
     std::vector<std::string> lockTargets;
     // The player target PlayerTest::_SetTarget last reported (CityCameraTrackTarget).
     RetailCameraObject reportedTarget = retailCameraNull;
