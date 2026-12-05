@@ -9,8 +9,12 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -138,6 +142,97 @@ void synthetic() {
     require(frame.registrations.front().opaqueGroup, "opaque group registers first");
     const auto& frame2 = grid.frame(f, 1);
     require(frame2.registrations.empty(), "same tick does not re-add segments");
+
+    // OG-381: CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 against a scene manager host, then
+    // IBatchSceneNode::render's batches per registration: the same registrations and draws as frame().
+    struct Host : RetailBatchGridSceneHost {
+        const RetailVisibilityFrustum& f;
+        bool visible = true, culling = true, culled = false, failRegister = false;
+        std::uint32_t tick = 7;
+        std::vector<std::string> calls;
+        std::vector<std::pair<RetailBatchMaterial*, std::uint32_t>> registered;
+        explicit Host(const RetailVisibilityFrustum& frustum) : f(frustum) {}
+        bool isVisible() override { calls.push_back("isVisible"); return visible; }
+        bool isCullingEnabled() override { calls.push_back("isCullingEnabled"); return culling; }
+        bool isCulled() override { calls.push_back("isCulled"); return culled; }
+        void disableCulling() override { calls.push_back("disableCulling"); culling = false; }
+        void enableCulling() override { calls.push_back("enableCulling"); culling = true; }
+        const RetailVisibilityFrustum& viewFrustum() override { calls.push_back("viewFrustum"); return f; }
+        std::uint32_t tickCount() override { calls.push_back("tickCount"); return tick; }
+        void registerNodeForRendering(RetailBatchMaterial* m, std::uint32_t data, std::int32_t pass) override {
+            require(pass == 3, "the grid registers pass 3");
+            calls.push_back("register " + std::to_string(data));
+            if (failRegister) throw std::logic_error("registration stop");
+            registered.emplace_back(m, data);
+        }
+    };
+    RetailBatchGrid reference(stream), hosted(stream);
+    const auto& expected = reference.frame(f, 7);
+    Host host(f);
+    hosted.onRegisterSceneNode(host);
+    require(host.calls.size() >= 6 && host.calls[0] == "isVisible" && host.calls[1] == "isCullingEnabled" &&
+                host.calls[2] == "isCulled" && host.calls[3] == "disableCulling" && host.calls[4] == "viewFrustum" &&
+                host.calls.back() == "enableCulling" && host.culling,
+            "OnRegisterSceneNode: isVisible, isCullingEnabled, isCulled, disableCulling, getViewFrustum, ..., "
+            "enableCulling");
+    require(host.registered.size() == expected.registrations.size(), "the hosted registrations are frame()'s");
+    for (std::size_t i = 0; i < host.registered.size(); ++i) {
+        const auto& want = expected.registrations[i];
+        const auto [material, data] = host.registered[i];
+        require(want.opaqueGroup ? (material == nullptr && data == 0)
+                                 : (material == &hosted.bufferMaterial(want.batch) && data == want.batch + 1),
+                "registration " + std::to_string(i) + ": (NULL, NULL) for the opaque group, else (buffer material, "
+                "batch + 1)");
+        const auto draws = hosted.renderBatches(data ? std::optional<std::uint32_t>(data - 1) : std::nullopt);
+        require(draws.size() == want.draws.size(), "render(data) draws frame()'s batches");
+        for (std::size_t k = 0; k < draws.size(); ++k)
+            require(draws[k].batch == want.draws[k].batch && draws[k].indices == want.draws[k].indices &&
+                        draws[k].rebuilt == want.draws[k].rebuilt,
+                    "render(data) draws frame()'s indices");
+    }
+    require(hosted.lastFrame().visibleSegments == expected.visibleSegments &&
+                hosted.lastFrame().passedCells == expected.passedCells,
+            "the hosted visit selects frame()'s segments");
+    // A culled node: ISceneNode::OnRegisterSceneNode (bx lr); culling is never toggled.
+    Host culledHost(f);
+    culledHost.culled = true;
+    culledHost.tick = 8;
+    hosted.onRegisterSceneNode(culledHost);
+    require(culledHost.calls == std::vector<std::string>{"isVisible", "isCullingEnabled", "isCulled"} &&
+                culledHost.registered.empty(),
+            "a culled grid node registers nothing");
+    Host hidden(f);
+    hidden.visible = false;
+    hosted.onRegisterSceneNode(hidden);
+    require(hidden.calls == std::vector<std::string>{"isVisible"}, "an invisible grid node returns at once");
+    Host noCulling(f);
+    noCulling.culling = false;
+    bool threw = false;
+    try {
+        hosted.onRegisterSceneNode(noCulling);
+    } catch (const std::logic_error& e) {
+        threw = std::string(e.what()).find("0x2d95cd") != std::string::npos;
+    }
+    require(threw, "culling disabled is CBatchSceneNode::OnRegisterSceneNode 0x2d95cd (a strict stop)");
+    // OG-381 review: a stop inside the disableCulling / enableCulling window leaves the scene manager's culling on.
+    Host stopping(f);
+    stopping.failRegister = true;
+    stopping.tick = 9;
+    threw = false;
+    try {
+        hosted.onRegisterSceneNode(stopping);
+    } catch (const std::logic_error& e) {
+        threw = std::string(e.what()) == "registration stop";
+    }
+    require(threw && stopping.culling && stopping.calls.back() == "enableCulling",
+            "a stop between disableCulling and enableCulling restores culling");
+    threw = false;
+    try {
+        hosted.renderBatches(static_cast<std::uint32_t>(hosted.batches().size()));
+    } catch (const std::out_of_range&) {
+        threw = true;
+    }
+    require(threw, "render data past the batches is refused");
 }
 
 // --- retail ------------------------------------------------------------------

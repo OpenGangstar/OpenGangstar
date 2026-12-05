@@ -15,6 +15,7 @@
 
 #include "retail_material_renderer.h"
 #include "retail_virtual_timer.h"
+#include "retail_visibility.h"
 #include "retail_weapon_effects.h"
 
 #include <array>
@@ -44,6 +45,28 @@ const Row originalRows[] = {
 // CCustomSceneManager::update 0x2d7179 and irr::os::Timer virtual timer under unicorn.
 const Row updateRows[] = {
 #include "retail_scene_manager_update_original.inc"
+};
+
+// OG-381: og381_is_culled.py (port/build/reviews/OG-381) runs the original CSceneManager::isCulled 0x219d2d with
+// the real getAutomaticCulling, SViewFrustum::intersects / intersects3 and intersectsWithoutBoxTest3, over OG-377's
+// original camera frusta (planes +0xc, box +0x6c) and boxes in and around them.
+struct CulledFrustum {
+    const char *name;
+    std::uint32_t planes[24];
+    std::uint32_t box[6];
+};
+const CulledFrustum culledFrusta[] = {
+#define OG381_FRUSTA
+#include "retail_scene_manager_culled_original.inc"
+#undef OG381_FRUSTA
+};
+struct CulledRow {
+    int frustum, culling, active, type;
+    std::uint32_t box[6];
+    int culled;
+};
+const CulledRow culledRows[] = {
+#include "retail_scene_manager_culled_original.inc"
 };
 
 void require(bool value, const std::string &message) {
@@ -452,15 +475,79 @@ std::string rejection(const std::function<void()> &f) {
     return {};
 }
 
+float flt(std::uint32_t w) {
+    float v;
+    std::memcpy(&v, &w, 4);
+    return v;
+}
+
+// A node whose vt+0x34 returns the row's box and a camera whose vt+0x150 returns the row's frustum.
+struct CulledNode : RetailSceneRenderNode {
+    std::int32_t type = 0;
+    RetailBatchBox box;
+    std::int32_t automaticCulling() override { return type; }
+    RetailBatchVector absoluteTranslation() override { return {0, 0, 0}; }
+    float cameraOffset() override { return 0; }
+    std::int32_t renderingLayer() override { return 0; }
+    void render(void *) override { throw std::logic_error("isCulled never renders"); }
+    std::int32_t renderVertexCount(void *) override { throw std::logic_error("isCulled never counts"); }
+    RetailBatchBox transformedBoundingBox() override { return box; }
+};
+struct CulledCamera : RetailSceneActiveCamera {
+    RetailVisibilityFrustum frustum;
+    void onRegisterSceneNode(RetailSceneManager &) override { throw std::logic_error("isCulled never registers"); }
+    RetailBatchVector absolutePosition() override { throw std::logic_error("isCulled never asks the position"); }
+    const RetailVisibilityFrustum &viewFrustum() override { return frustum; }
+};
+
+std::size_t culledReplay() {
+    std::size_t count = 0;
+    for (const CulledRow &row : culledRows) {
+        const CulledFrustum &f = culledFrusta[row.frustum];
+        CulledCamera camera;
+        for (int p = 0; p < 6; ++p)
+            for (int k = 0; k < 4; ++k)
+                camera.frustum.planes[p][k] = flt(f.planes[4 * p + k]);
+        for (int k = 0; k < 3; ++k) {
+            camera.frustum.boundingBox.minimum[k] = flt(f.box[k]);
+            camera.frustum.boundingBox.maximum[k] = flt(f.box[3 + k]);
+        }
+        CulledNode node;
+        node.type = row.type;
+        for (int k = 0; k < 3; ++k) {
+            node.box.minimum[k] = flt(row.box[k]);
+            node.box.maximum[k] = flt(row.box[3 + k]);
+        }
+        RetailSceneManager manager;
+        if (!row.culling)
+            manager.disableCulling();
+        manager.setActiveCamera(row.active ? &camera : nullptr);
+        const bool culled = manager.isCulled(node);
+        require(culled == (row.culled != 0), std::string("isCulled row ") + std::to_string(count) + " (" + f.name +
+                                                 ", type " + std::to_string(row.type) + "): original " +
+                                                 std::to_string(row.culled) + ", native " + std::to_string(culled));
+        ++count;
+    }
+    return count;
+}
+
 void contracts() {
     Scene sc("contracts");
     Camera cam(sc, "K", {0, 0, 0});
     sc.manager.setActiveCamera(&cam);
+    // OG-381: culling 1, 2 and 8 read vt+0x34 and the camera's vt+0x150; a node or camera without them throws.
     for (std::int32_t type : {1, 2, 8}) {
         auto *n = sc.node("box" + std::to_string(type), type);
         require(rejection([&] { sc.manager.registerNodeForRendering(*n, nullptr, nullptr, 6); })
                         .find("CSceneManager::isCulled 0x219d2d") != std::string::npos,
-                "Culling type " + std::to_string(type) + " is a strict stop");
+                "Culling type " + std::to_string(type) + " without a native bounding box is a strict stop");
+    }
+    {
+        CulledNode boxed;
+        boxed.type = 2;
+        require(rejection([&] { sc.manager.isCulled(boxed); }).find("ICameraSceneNode vt+0x150 getViewFrustum") !=
+                    std::string::npos,
+                "A camera without a native ViewArea is a strict stop");
     }
     auto *n = sc.node("light");
     require(rejection([&] { sc.manager.registerNodeForRendering(*n, nullptr, nullptr, 1); })
@@ -495,6 +582,7 @@ int main() {
         const auto matched = compare();
         std::cout << matched << " original CSceneManager registration / drawAll rows matched\n";
         std::cout << updateReplay() << " original CCustomSceneManager::update / os::Timer rows matched\n";
+        std::cout << culledReplay() << " original CSceneManager::isCulled rows matched\n";
         contracts();
         std::cout << "Scene manager contracts passed.\n";
         return 0;

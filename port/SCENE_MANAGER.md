@@ -42,8 +42,18 @@ list's `is_sorted` byte. The irr::core::array ctor sets it.
 * returns false with no active camera;
 * returns false for every `getAutomaticCulling` other than 1, 2 and 8.
 
-Types 1, 2 and 8 test the node's transformed box against the camera and **throw** (no native node
-or camera bounds here).
+OG-381: types 1, 2 and 8 test the node's transformed box (vt+0x34, `RetailSceneRenderNode::transformedBoundingBox`)
+against the active camera's ViewArea (vt+0x150, `RetailSceneActiveCamera::viewFrustum`):
+* 1 (0x219d7a): culled unless the box overlaps the ViewArea's box (+0x6c min, +0x78 max). The node is read first.
+* 2 (0x219e28): culled unless `SViewFrustum::intersects` 0x2178cd (`retailBatchFrustumIntersects`).
+* 8 (0x219df2): culled unless `SViewFrustum::intersects3` 0x219cc1 (`retailBatchFrustumIntersects3`): the box
+  pre-test, then `intersectsWithoutBoxTest3` 0x2174d1 on planes 2, 3 and 0 only.
+
+A node or camera that does not override those calls **throws**. Evidence: `og381_is_culled.py`
+(port/build/reviews/OG-381) runs the original 0x219d2d with the real getAutomaticCulling, intersects, intersects3 and
+intersectsWithoutBoxTest3 under unicorn, over OG-377's original camera frusta and 42 boxes each; culling off and no
+camera for type 2 too. `tests/retail_scene_manager.cpp` replays its 660 rows
+(`tests/retail_scene_manager_culled_original.inc`).
 
 ## drawAll 0x2d87a9
 
@@ -185,9 +195,8 @@ second session continues the device's virtual time instead of restarting it at 0
 it first: nothing reads the virtual timer between appRun's tick and Application::_Update.
 
 TickCount (0x4b6154, GOT slot 0x4b4610) is also read by the batch nodes (CBatchGridSceneNode / CBatchSceneNode
-OnRegisterSceneNode, addVisibleCell / addVisibleSegments, CBatchMeshBase bounding boxes). No switch-on path reaches
-them yet (Application::_Draw's drawAll stops at the batch root's registration, OG-377); a composed drawAll must pass
-`RetailVirtualTimer::tickCount()` to `RetailBatchGrid::frame`. The switch-off CityRender's millisecond
+OnRegisterSceneNode, addVisibleCell / addVisibleSegments, CBatchMeshBase bounding boxes). OG-381: the switch-on
+drawAll's batch grid registration reads `RetailVirtualTimer::tickCount()` (the boundary owners' `tickCount`). The switch-off CityRender's millisecond
 `batchTick` stand-in stays until OG-290 retires the switch. No native caller uses setTime, setSpeed, stopTimer or startTimer (the CTimer
 virtuals that reach them have no ported caller); they are ported for the timer's state and the oracle.
 
@@ -279,10 +288,32 @@ CustomBillboardSceneNode before load step 5 would construct the CameraManager in
 Load step 4 runs CSceneManager::collectAllNodes() 0x2dfdf4 over the list (`buildCityRoot`: the lights first, then
 OG-373: BuildRootNodes' billboard roots, then setBatchRoot 0x2dfde4, then the collect). The game's manager never collects again (its update 0x2d7179 and
 OnRegisterSceneNode 0x2d7a59 do not call it), so the +0x3ac list is that snapshot. `registerSceneNodes` (drawAll's
-vt+0x188) runs CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over it: the batch root (set at step 4) **throws**
-(CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 is not composed onto the session's manager), then each listed
-entry's own OnRegisterSceneNode in order; an actor node **throws** (RetailActorSceneDraw registers actor nodes into its
-own lists).
+vt+0x188) runs CCustomSceneManager::OnRegisterSceneNode 0x2d7a59 over it: OG-381: the batch grid node (+0x3d8,
+compileBatch's) registers (below), then setVisible(true), then each listed entry's own OnRegisterSceneNode in order,
+then setVisible(true) again. The first listed entry is the step-3 city node: it **throws** (the city parts' collected
+nodes are not live scene nodes natively), so the lights and the later entries are not reached. An actor node
+**throws** (RetailActorSceneDraw registers actor nodes into its own lists).
+
+OG-381, the batch grid node. Load step 4's compileBatch 0x2d94c5 adds a CBatchGridSceneNode to the root (addChild
+0x2d957e, after the billboard roots and after the collectAllNodes snapshot, which does not list it), then
+setVisible(1) and setAutomaticCulling(2). `RetailWorldSessionBoundary::attachBatchGrid` holds it as the
+`batchGrid` root child (ISceneNode::OnAnimate: its +0x24 under the root). Its OnRegisterSceneNode 0x2da2e1 is
+`RetailBatchGrid::onRegisterSceneNode` over the boundary's `BatchGridSceneNode`:
+* isVisible, then isCullingEnabled; disabled culling (CBatchSceneNode::OnRegisterSceneNode 0x2d95cd) **throws**;
+* isCulled(this): EAC 2, the mesh box against the active camera's ViewArea;
+* disableCulling, the camera ViewArea's cells and segments at TickCount, registerNodeForRendering(this, NULL, NULL, 3)
+  for the opaque group and (buffer material, b + 1, 3) per visible transparent batch, enableCulling.
+
+Pass 3 asks the driver's material renderers: the boundary's scene manager is built over the session owners'
+`materialRenderers` registry. The node's render (IBatchSceneNode::render 0x2b7975) records setTransform(WORLD,
++0x24), getOption(0x80), setOption(0x80, false) (the flush), one `RetailVideoDriverBatchDraw` per drawn batch
+(setMaterial + drawMeshBuffer) and setOption(0x80, true) in `RetailVideoDriverState`; `takeBatchDraws()` hands
+them over. No drawAll reaches it yet (the city-node stop is first).
+
+The driver's dynamic CBatchBuffer (+0x4d8) has one owner, `RetailVideoDriverState::dynamicBatch`.
+CCommonGLDriver::flush 0x2c5fa1 runs from setDepthRange 0x2c50d9 and from setOption(0x80, false). It counts each
+call. It returns when nothing is batched, and **throws** when indices are held. No ported draw takes
+drawVertexPrimitiveList's batch branch (0x2c9144), so nothing is held.
 
 Evidence: `og358_scene_update.py` (port/build/reviews/OG-358) runs the original 0x2d7179 and the os::Timer functions
 listed above unmodified under unicorn, over the real statics. gettimeofday and the root's vt+0x14 are captured.
@@ -290,10 +321,11 @@ listed above unmodified under unicorn, over the real statics. gettimeofday and t
 NaN time, the 2^24 + 1 ui2f rounding, saturation, speeds 2.5 and -3, nested stop / start, the counter-1 stop,
 LastVirtualTime and real-clock wraps. `tests/world_session.cpp` drives the production `updateScene` over the
 retail load: OG-373: every update's root walk completes (34 updates to the GS3DStuff switch, then one after the first
-GS3DStuff::update). OG-377: from update 31 each draw also runs drawAll, which stores the camera's ViewArea and stops at
-the batch root; the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
+GS3DStuff::update). OG-377: from update 31 each draw also runs drawAll, which stores the camera's ViewArea, (OG-381)
+registers the batch grid (the first drawAll's selection is `RetailBatchGrid::frame`'s at that TickCount, one solid
+grid entry) and stops at the city node; the first GS3DStuff::update's updateVisibility reads the ViewArea of the camera before CameraManager
 moved it (no billboard root shown), and the row-16 pass after it shows billboard roots the next scene update walks. It also checks the boundary's root children after
-step 7 (city node, the step-4 lights, the 801 billboard roots, the camera, the sky box).
+step 7 (city node, the step-4 lights, the 801 billboard roots, OG-381: the grid node, the camera, the sky box).
 `og366_root_children.py` (port/build/reviews/OG-366) runs the original addChild / removeChild / remove /
 OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode over hand-built nodes;
 `tests/retail_actor_graph.cpp` (`rootChildren`) checks the same order rules on the native list.
@@ -302,17 +334,18 @@ OnAnimate / collectAllNodes(node) / CCustomSceneManager::OnRegisterSceneNode ove
 
 On `--retail-session`, `drawState` composes Application::_Draw's update (OG-358, above), then (OG-377) the scene
 manager's drawAll on the session's `RetailSceneManager` when Application +0x68 is set, then the StateMachine draw
-(OG-284b). drawAll runs setDepthRange, setOption and the camera's registration (above), then stops at the batch
-root: the `--retail-session` smoke's draw stop is at update 31 (the first draw after load step 13's SetDrawAll),
-`CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 (CCustomSceneManager::OnRegisterSceneNode 0x2d7ab6, the +0x3d8
-batch root)`. Blockers:
+(OG-284b). drawAll runs setDepthRange, setOption, the camera's registration and (OG-381) the batch grid's
+registration (above), then stops at the collectAllNodes snapshot's city node: the `--retail-session` smoke's draw
+stop is at update 31 (the first draw after load step 13's SetDrawAll), `CCustomSceneManager::OnRegisterSceneNode
+0x2d7a59 over the city parts' collected nodes (GS3DStuff::loadCityPart 0x2df1f5; CColladaMeshSceneNode::
+OnRegisterSceneNode 0x2a2a09, collada::CParticleSystemSceneNode 0x2a6261, CustomBillboardSceneNode)`. Blockers:
 * The switch-on smoke has no update stop: it reaches 400 updates (the GS3DStuff switch at update 34) and the
-  update's root walk completes on each (OG-373, above). Its draw stop is the batch root above (update 31).
+  update's root walk completes on each (OG-373, above). Its draw stop is the city node above (update 31).
 * CCustomSceneManager::OnRegisterSceneNode walks the step-4 collectAllNodes snapshot of the one list; it stops at the
-  batch root (CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1) and at actor or city entries (above).
-* The batch root: `RetailBatchGrid::frame` ports CBatchGridSceneNode's OnRegisterSceneNode and render as one call
-  for the switch-off CityRender. Composing it here needs the registration split from the render, the isCulled box
-  tests, a material renderer registry bound to the scene manager and a Vulkan consumer of the passes.
+  city node (its first entry) and at actor entries (above). The lights (0x259335), billboard roots, sky box
+  (0x2f8495), sun glow (0x2521f1), trails (0x259c31) and actor nodes come after it.
+* The batch grid's render (IBatchSceneNode::render 0x2b7975) is ported into driver records but not reached (the
+  solid pass follows the registrations).
 * The switch-on path has no 3D Vulkan frame or pipelines (OG-286 / OG-290). `takeBulletTraceDraws()` has
   no consumer there.
 

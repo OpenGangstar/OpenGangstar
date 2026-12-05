@@ -18,8 +18,12 @@
 //       6 transparent (0x219724) isCulled; STransparentNodeEntry +0x1c4 whatever the material
 //   CSceneManager::isCulled(node) 0x219d2d (vt+0x174): false while culling is disabled (+0x37c byte; the
 //     ctor 0x21b16e stores 1; enableCulling 0x2178a5 / disableCulling 0x2178b1), false with no active camera
-//     (vt+0xac), false for getAutomaticCulling 0x272a39 other than 1, 2 and 8. Those three box / frustum
-//     tests read the node's transformed bounding box and the camera's view frustum: they throw here.
+//     (vt+0xac), false for getAutomaticCulling 0x272a39 other than 1, 2 and 8. OG-381: those three read the node's
+//     getTransformedBoundingBox (vt+0x34) and the active camera's getViewFrustum (vt+0x150, its ViewArea):
+//       1 (0x219d7a): culled unless tbox.min <= frustum box max and tbox.max >= frustum box min (fcmple x, y, z
+//         then fcmpge x, y, z; a NaN compares false);
+//       2 (0x219e28): culled unless SViewFrustum::intersects 0x2178cd (GOT +0xc10, retailBatchFrustumIntersects);
+//       8 (0x219df2): culled unless SViewFrustum::intersects3 0x219cc1 (GOT +0x3b24, retailBatchFrustumIntersects3).
 //   CCustomSceneManager::drawAll 0x2d87a9 (vt+0xc4): see drawAll below.
 //
 // irr::core::array's push_back clears is_sorted (+0xd; 0x217d02 for STransparentNodeEntry). drawAll clears a
@@ -60,6 +64,9 @@ class RetailSceneRenderNode {
     virtual void render(void *data) = 0;                 // vt+0x1c render(void*)
     // SDefaultNodeEntry::operator< 0x29f205: getRenderVertexCount(data) when both materials are set and equal.
     virtual std::int32_t renderVertexCount(void *data) = 0;
+    // OG-381: vt+0x34 getTransformedBoundingBox (isCulled's automatic culling 1, 2 and 8). A node that does not
+    // override it has no native bounding box: the call throws.
+    virtual RetailBatchBox transformedBoundingBox();
 };
 
 // The scene manager's active camera (+0x22c, CSceneManager::setActiveCamera / getActiveCamera vt+0xac).
@@ -68,6 +75,9 @@ class RetailSceneActiveCamera {
     virtual ~RetailSceneActiveCamera() = default;
     virtual void onRegisterSceneNode(RetailSceneManager &) = 0; // vt+0x10 (drawAll 0x2d8830)
     virtual RetailBatchVector absolutePosition() = 0;           // vt+0xb8 getAbsolutePosition (drawAll 0x2d883e)
+    // OG-381: vt+0x150 getViewFrustum (CCameraSceneNode 0x256369: its ViewArea, +0x178), read by isCulled 0x219d2d and
+    // CBatchGridSceneNode::OnRegisterSceneNode 0x2da398. A camera that does not override it throws.
+    virtual const RetailVisibilityFrustum &viewFrustum();
 };
 
 // drawAll's calls outside the lists: the video driver (getVideoDriver vt+0x1c; COpenGLESDriver vtable
@@ -153,6 +163,8 @@ class RetailSceneManager {
     // 0x2c077d, OG-168's registry); NULL: a pass-3 registration with a material throws.
     explicit RetailSceneManager(const RetailMaterialRendererRegistry *driverRenderers = nullptr)
         : renderers(driverRenderers) {}
+    // The registry pass 3 asks (getVideoDriver()->getMaterialRenderer); NULL when none is bound.
+    const RetailMaterialRendererRegistry *materialRenderers() const { return renderers; }
 
     // CSceneManager::setActiveCamera / getActiveCamera (+0x22c).
     void setActiveCamera(RetailSceneActiveCamera *camera) { active = camera; }

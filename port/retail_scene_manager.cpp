@@ -2,6 +2,7 @@
 
 #include "retail_material_renderer.h"
 #include "retail_virtual_timer.h"
+#include "retail_visibility.h"
 
 #include <stdexcept>
 #include <string>
@@ -14,12 +15,35 @@ bool RetailSceneManager::isCulled(RetailSceneRenderNode &node) {
     if (!active) // vt+0xac getActiveCamera
         return false;
     const std::int32_t type = node.automaticCulling(); // 0x219d6a bl getAutomaticCulling
-    if (type == 2 || type == 8 || type == 1)
-        throw std::logic_error("CSceneManager::isCulled 0x219d2d: automatic culling " + std::to_string(type) +
-                               " tests the node's transformed bounding box against the active camera (EAC_BOX "
-                               "0x219d7a, EAC_FRUSTUM_BOX 0x219e28, EAC_FRUSTUM_SPHERE 0x219df2); the scene "
-                               "manager's node / camera bounds are not ported.");
-    return false;
+    if (type == 2) { // 0x219e28: camera vt+0x150 getViewFrustum, node vt+0x34, SViewFrustum::intersects (GOT +0xc10)
+        const RetailVisibilityFrustum &frustum = active->viewFrustum();
+        return !retailBatchFrustumIntersects(frustum, node.transformedBoundingBox()); // eors #1
+    }
+    if (type == 8) { // 0x219df2: the same with SViewFrustum::intersects3 0x219cc1 (GOT +0x3b24)
+        const RetailVisibilityFrustum &frustum = active->viewFrustum();
+        return !retailBatchFrustumIntersects3(frustum, node.transformedBoundingBox());
+    }
+    if (type != 1) // 0x219d78
+        return false;
+    // 0x219d7a: node vt+0x34 first, then the camera's vt+0x150; the box overlap against the ViewArea box (+0x6c min,
+    // +0x78 max).
+    const RetailBatchBox box = node.transformedBoundingBox();
+    const RetailVisibilityFrustum &frustum = active->viewFrustum();
+    const auto &fb = frustum.boundingBox;
+    const bool overlaps = box.minimum[0] <= fb.maximum[0] && box.minimum[1] <= fb.maximum[1] &&
+                          box.minimum[2] <= fb.maximum[2] && box.maximum[0] >= fb.minimum[0] &&
+                          box.maximum[1] >= fb.minimum[1] && box.maximum[2] >= fb.minimum[2];
+    return !overlaps;
+}
+
+RetailBatchBox RetailSceneRenderNode::transformedBoundingBox() {
+    throw std::logic_error("ISceneNode vt+0x34 getTransformedBoundingBox (CSceneManager::isCulled 0x219d2d): this node "
+                           "has no native bounding box.");
+}
+
+const RetailVisibilityFrustum &RetailSceneActiveCamera::viewFrustum() {
+    throw std::logic_error("ICameraSceneNode vt+0x150 getViewFrustum (CSceneManager::isCulled 0x219d2d): this camera has "
+                           "no native ViewArea.");
 }
 
 std::uint32_t RetailSceneManager::registerNodeForRendering(RetailSceneRenderNode &node, RetailBatchMaterial *material,

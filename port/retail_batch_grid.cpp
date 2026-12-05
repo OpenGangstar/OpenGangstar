@@ -280,6 +280,25 @@ bool retailBatchFrustumIntersects(const RetailVisibilityFrustum& f, const Retail
     return retailBatchFrustumPlanes(f.planes, box);
 }
 
+bool retailBatchFrustumIntersects3(const RetailVisibilityFrustum& f, const RetailBatchBox& box) {
+    // SViewFrustum::intersects3 0x219cc1: the box pre-test of intersects 0x2178cd (fcmple, then fcmpge).
+    const auto& fb = f.boundingBox;
+    for (int a = 0; a < 3; ++a)
+        if (!(fb.minimum[a] <= box.maximum[a])) return false;
+    for (int a = 0; a < 3; ++a)
+        if (!(fb.maximum[a] >= box.minimum[a])) return false;
+    // intersectsWithoutBoxTest3 0x2174d1 (GOT +0x2e50): the planes at +0x2c, +0x3c and +0xc.
+    for (const std::size_t i : {std::size_t{2}, std::size_t{3}, std::size_t{0}}) {
+        const auto& p = f.planes[i];
+        const float px = p[0] >= 0.f ? box.minimum[0] : box.maximum[0];
+        const float py = p[1] >= 0.f ? box.minimum[1] : box.maximum[1];
+        const float pz = p[2] >= 0.f ? box.minimum[2] : box.maximum[2];
+        const float d = ((px * p[0] + py * p[1]) + pz * p[2]) + p[3];
+        if (d > 0.f) return false;
+    }
+    return true;
+}
+
 std::uint64_t retailBatchVertexDigest(const RetailBatchBuffer& buffer) {
     std::uint64_t h = 0xcbf29ce484222325ull;
     for (size_t i = 0; i < buffer.vertices.size(); ++i) {
@@ -855,7 +874,7 @@ bool RetailBatchGrid::addTested(std::uint32_t b, std::uint32_t s, std::uint32_t 
     return true;
 }
 
-std::vector<RetailBatchDraw> RetailBatchGrid::render(std::optional<std::uint32_t> data) {
+std::vector<RetailBatchDraw> RetailBatchGrid::renderBatches(std::optional<std::uint32_t> data) {
     std::vector<RetailBatchDraw> draws;
     const auto one = [&](std::uint32_t b) {
         auto& rec = records[b];
@@ -879,65 +898,20 @@ std::vector<RetailBatchDraw> RetailBatchGrid::render(std::optional<std::uint32_t
         draws.push_back(std::move(draw));
         rec.previous = rec.count;
     };
-    if (data) one(*data);
-    else for (std::uint32_t b = 0; b < opaque; ++b) one(b);
+    if (data) {
+        if (*data >= batchList.size())
+            throw std::out_of_range("IBatchSceneNode::render 0x2b7975: data " + std::to_string(*data + 1) +
+                                    " names no batch of the grid's mesh.");
+        one(*data);
+    } else {
+        for (std::uint32_t b = 0; b < opaque; ++b) one(b);
+    }
     return draws;
 }
 
-void RetailBatchGrid::registerAll(std::uint32_t tick) {
-    std::uint32_t sum = 0;
-    for (std::uint32_t b = 0; b < opaque; ++b) {
-        auto& rec = records[b];
-        const auto c = rec.count;
-        sum += c;
-        if (c) {
-            rec.tick = tick;
-            rec.dirty = rec.dirty || rec.previous != c;
-        }
-    }
-    std::vector<RetailBatchRegistration> regs;
-    if (sum) {
-        RetailBatchRegistration r;
-        r.opaqueGroup = true;
-        regs.push_back(r);
-    }
-    for (std::uint32_t b = opaque; b < batchList.size(); ++b) {
-        auto& rec = records[b];
-        if (!rec.count) continue;
-        RetailBatchRegistration r;
-        r.batch = b;
-        regs.push_back(r);
-        rec.tick = tick;
-        rec.dirty = rec.dirty || rec.previous != rec.count;
-    }
-    // drawAll renders each registered entry with render(data).
-    for (auto& r : regs) r.draws = render(r.opaqueGroup ? std::nullopt : std::optional<std::uint32_t>(r.batch));
-    current.registrations = std::move(regs);
-}
-
-const RetailBatchFrame& RetailBatchGrid::frame(const RetailVisibilityFrustum& f, std::uint32_t tick,
-                                               bool cullingEnabled, bool nodeVisible) {
-    current = {};
-    current.visibleSegments.resize(batchList.size());
-    if (!nodeVisible) return current;
-    for (auto& rec : records) rec.count = 0;
-    if (!cullingEnabled) {
-        // CBatchSceneNode::OnRegisterSceneNode, culling disabled: universe segments.
-        for (std::uint32_t b = 0; b < batchList.size(); ++b)
-            for (std::uint32_t s = 0; s < std::uint32_t(batchList[b].endSegment - batchList[b].firstSegment); ++s) {
-                auto& seg = segmentList[batchList[b].firstSegment + s];
-                if (seg.lastVisibleTick == tick || !seg.enabled) continue;
-                add(b, s, tick);
-            }
-        registerAll(tick);
-        return current;
-    }
-    if (!retailBatchFrustumIntersects(f, meshBounds)) {
-        current.nodeCulled = true;
-        return current;
-    }
+void RetailBatchGrid::addVisibleCells(const RetailVisibilityFrustum& f, std::uint32_t tick) {
     RetailBatchBox fb{f.boundingBox.minimum, f.boundingBox.maximum};
-    range(fb, current.rangeMin, current.rangeMax);
+    range(fb, current.rangeMin, current.rangeMax); // getRange 0x2d8f11 of the ViewArea box (+0x6c)
     // makeFrustumLocal 0x2d6e65.
     auto local = f.planes;
     const float sx = gridExtent[0] / float(dimX);
@@ -965,7 +939,133 @@ const RetailBatchFrame& RetailBatchGrid::frame(const RetailVisibilityFrustum& f,
             for (const auto& id : cellList[index]) addTested(id[0], id[1], tick, f);
         }
     }
-    registerAll(tick);
+}
+
+void RetailBatchGrid::onRegisterSceneNode(RetailBatchGridSceneHost& host) {
+    current = {};
+    current.visibleSegments.resize(batchList.size());
+    // 0x2da2fa vt+0x48 isVisible; 0x2da304 the cell array (+0x19c, allocated by build 0x2d90c5).
+    if (!host.isVisible() || cellList.empty()) return;
+    for (auto& rec : records) rec.count = 0; // 0x2da31c..0x2da330: the +0x160 records (stride 0x14)
+    if (!host.isCullingEnabled())            // 0x2da33e SceneManager vt+0xd4
+        throw std::logic_error("CBatchSceneNode<SBoundedSegment>::OnRegisterSceneNode 0x2d95cd (CBatchGridSceneNode::"
+                               "OnRegisterSceneNode 0x2da374, scene-manager culling disabled): the universe "
+                               "registration is not composed onto a scene manager.");
+    if (host.isCulled()) { // 0x2da350 SceneManager vt+0x174 isCulled(this)
+        current.nodeCulled = true;
+        return; // 0x2da35a ISceneNode::OnRegisterSceneNode 0x272870: bx lr
+    }
+    host.disableCulling();                                  // 0x2da384 vt+0xd0
+    // OG-381 review: a strict stop between here and 0x2da436 (no active camera, no TickCount owner, a pass-3
+    // material without a renderer registry) re-enables culling before it propagates. The original never stops here;
+    // without the restore every later drawAll of a session that keeps drawing after a recorded stop would report the
+    // 0x2d95cd stop above instead, and every other node's isCulled would read culling off.
+    struct CullingRestore {
+        RetailBatchGridSceneHost& host;
+        bool armed = true;
+        ~CullingRestore() {
+            if (armed) host.enableCulling();
+        }
+    } restore{host};
+    const RetailVisibilityFrustum& f = host.viewFrustum(); // 0x2da392 getActiveCamera, 0x2da398 getViewFrustum
+    // 0x2da3be: the grid mode (+0x150) is 2 for compileBatch's node: addVisibleCells<SFrustumBoxIntersector>, whose
+    // addVisibleSegment reads TickCount.
+    const std::uint32_t tick = host.tickCount();
+    addVisibleCells(f, tick);
+    // 0x2da3c4: the opaque-group byte (+0x15c). The opaque records (+0x158 of them): a visible one stores the tick
+    // (+8) and ORs previous != count into its dirty word (+0xc).
+    std::uint32_t sum = 0;
+    for (std::uint32_t b = 0; b < opaque; ++b) {
+        auto& rec = records[b];
+        sum += rec.count;
+        if (rec.count) {
+            rec.tick = tick;
+            rec.dirty = rec.dirty || rec.previous != rec.count;
+        }
+    }
+    if (sum) { // 0x2da446: registerNodeForRendering(this, NULL, NULL, ESNRP_AUTOMATIC)
+        RetailBatchRegistration r;
+        r.opaqueGroup = true;
+        current.registrations.push_back(r);
+        host.registerNodeForRendering(nullptr, 0, 3);
+    }
+    // 0x2da418 IBatchSceneNode::registerBatches 0x2d6ccd(opaque, count).
+    for (std::uint32_t b = opaque; b < batchList.size(); ++b) {
+        auto& rec = records[b];
+        if (!rec.count) continue;
+        RetailBatchRegistration r;
+        r.batch = b;
+        current.registrations.push_back(r);
+        host.registerNodeForRendering(&batchList[b].buffer.material, b + 1, 3); // 0x2d6d42
+        rec.tick = tick;                                                         // 0x2d6d50
+        rec.dirty = rec.dirty || rec.previous != rec.count;                      // 0x2d6d5e
+    }
+    restore.armed = false;
+    host.enableCulling(); // 0x2da436 vt+0xcc
+}
+
+const RetailBatchFrame& RetailBatchGrid::frame(const RetailVisibilityFrustum& f, std::uint32_t tick,
+                                               bool cullingEnabled, bool nodeVisible) {
+    if (!cullingEnabled) {
+        current = {};
+        current.visibleSegments.resize(batchList.size());
+        if (!nodeVisible) return current;
+        for (auto& rec : records) rec.count = 0;
+        // CBatchSceneNode::OnRegisterSceneNode, culling disabled: universe segments.
+        for (std::uint32_t b = 0; b < batchList.size(); ++b)
+            for (std::uint32_t s = 0; s < std::uint32_t(batchList[b].endSegment - batchList[b].firstSegment); ++s) {
+                auto& seg = segmentList[batchList[b].firstSegment + s];
+                if (seg.lastVisibleTick == tick || !seg.enabled) continue;
+                add(b, s, tick);
+            }
+        std::uint32_t sum = 0;
+        for (std::uint32_t b = 0; b < opaque; ++b) {
+            auto& rec = records[b];
+            sum += rec.count;
+            if (rec.count) {
+                rec.tick = tick;
+                rec.dirty = rec.dirty || rec.previous != rec.count;
+            }
+        }
+        if (sum) {
+            RetailBatchRegistration r;
+            r.opaqueGroup = true;
+            current.registrations.push_back(r);
+        }
+        for (std::uint32_t b = opaque; b < batchList.size(); ++b) {
+            auto& rec = records[b];
+            if (!rec.count) continue;
+            RetailBatchRegistration r;
+            r.batch = b;
+            current.registrations.push_back(r);
+            rec.tick = tick;
+            rec.dirty = rec.dirty || rec.previous != rec.count;
+        }
+    } else {
+        // No scene manager: isCulled is CSceneManager::isCulled's EAC_FRUSTUM_BOX (compileBatch's
+        // setAutomaticCulling(2) 0x2d9592) on getTransformedBoundingBox (IBatchSceneNode 0x2b7231: the mesh box),
+        // the registrations stay in lastFrame() for the caller's lists, and the culling switch is the caller's.
+        struct FrameHost final : RetailBatchGridSceneHost {
+            const RetailVisibilityFrustum& f;
+            std::uint32_t tick;
+            bool visible;
+            const RetailBatchBox& meshBox;
+            FrameHost(const RetailVisibilityFrustum& frustum, std::uint32_t t, bool v, const RetailBatchBox& box)
+                : f(frustum), tick(t), visible(v), meshBox(box) {}
+            bool isVisible() override { return visible; }
+            bool isCullingEnabled() override { return true; }
+            bool isCulled() override { return !retailBatchFrustumIntersects(f, meshBox); }
+            void disableCulling() override {}
+            void enableCulling() override {}
+            const RetailVisibilityFrustum& viewFrustum() override { return f; }
+            std::uint32_t tickCount() override { return tick; }
+            void registerNodeForRendering(RetailBatchMaterial*, std::uint32_t, std::int32_t) override {}
+        } host(f, tick, nodeVisible, meshBounds);
+        onRegisterSceneNode(host);
+    }
+    // drawAll renders each registered entry with render(data).
+    for (auto& r : current.registrations)
+        r.draws = renderBatches(r.opaqueGroup ? std::nullopt : std::optional<std::uint32_t>(r.batch));
     return current;
 }
 

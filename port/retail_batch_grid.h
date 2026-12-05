@@ -165,6 +165,24 @@ struct RetailBatchFrame {
     std::vector<RetailBatchRegistration> registrations;
 };
 
+// OG-381: what CBatchGridSceneNode<SBoundedSegment>::OnRegisterSceneNode 0x2da2e1 calls outside the node: its own
+// ISceneNode words and its SceneManager (+0x118, the game's CCustomSceneManager: vtable 0x4a71d0, address point
+// +0x10).
+class RetailBatchGridSceneHost {
+  public:
+    virtual ~RetailBatchGridSceneHost() = default;
+    virtual bool isVisible() = 0;        // vt+0x48 ISceneNode::isVisible 0x272881 (+0x12c) (0x2da2fa)
+    virtual bool isCullingEnabled() = 0; // SceneManager vt+0xd4 CSceneManager::isCullingEnabled 0x2178bd (0x2da33e)
+    virtual bool isCulled() = 0;         // SceneManager vt+0x174 CSceneManager::isCulled(this) 0x219d2d (0x2da350)
+    virtual void disableCulling() = 0;   // SceneManager vt+0xd0 0x2178b1 (0x2da384)
+    virtual void enableCulling() = 0;    // SceneManager vt+0xcc 0x2178a5 (0x2da436)
+    // SceneManager vt+0xac getActiveCamera, then the camera's vt+0x150 getViewFrustum (0x2da392..0x2da398).
+    virtual const RetailVisibilityFrustum& viewFrustum() = 0;
+    virtual std::uint32_t tickCount() = 0; // irr::os::Timer::TickCount 0x4b6154 (GOT slot 0x4b4610)
+    // SceneManager vt+0xbc registerNodeForRendering(this, material, (void*)data, pass) (0x2da45c, 0x2d6d42).
+    virtual void registerNodeForRendering(RetailBatchMaterial* material, std::uint32_t data, std::int32_t pass) = 0;
+};
+
 class RetailBatchGrid {
   public:
     // compileBatch with a fresh CBatchMesh(true) + CBatchGridSceneNode({16,16}, 2, -1, mesh):
@@ -189,11 +207,39 @@ class RetailBatchGrid {
     void range(const RetailBatchBox&, std::array<std::uint32_t, 2>& lo, std::array<std::uint32_t, 2>& hi) const;
 
     // One CCustomSceneManager::OnRegisterSceneNode batch-grid visit plus the render
-    // calls of its registrations. `tick` is os::Timer::TickCount for the frame; it must
+    // calls of its registrations, for a caller without a scene manager (the switch-off CityRender and the
+    // OG-137 fixtures). `tick` is os::Timer::TickCount for the frame; it must
     // differ between frames for segments to be re-added (original Tick semantics).
     // cullingEnabled = smgr culling byte; nodeVisible = grid node visibility (+0x3e8 byte).
+    // With culling enabled this is onRegisterSceneNode below over a host whose isCulled is EAC_FRUSTUM_BOX on the
+    // mesh box (SViewFrustum::intersects) and whose registrations are collected, then renderBatches per registration.
     const RetailBatchFrame& frame(const RetailVisibilityFrustum&, std::uint32_t tick,
                                   bool cullingEnabled = true, bool nodeVisible = true);
+
+    // OG-381: CBatchGridSceneNode<SBoundedSegment>::OnRegisterSceneNode 0x2da2e1 alone, against a scene manager:
+    //   isVisible (0x2da2fa) and the cell array (+0x19c) set, else return;
+    //   every record count = 0 (getMeshBufferCount, 0x2da31c);
+    //   culling disabled: CBatchSceneNode::OnRegisterSceneNode 0x2d95cd (0x2da374), which throws here (the session's
+    //     drawAll always runs with culling enabled: load step 4 re-enables it, and this function restores it);
+    //   isCulled(this): ISceneNode::OnRegisterSceneNode 0x272870 (`bx lr`), return;
+    //   disableCulling; the active camera's ViewArea; getRange of its box 0x2d8f11; mode 2 (the +0x150 jump table):
+    //     addVisibleCells<SFrustumBoxIntersector> 0x2da021 / addVisibleSegment 0x2da261;
+    //   opaque-group byte (+0x15c, set for compileBatch's node): the opaque records' tick and dirty bit, one
+    //     registerNodeForRendering(this, NULL, NULL, 3) when any opaque segment is visible (0x2da45c);
+    //   registerBatches 0x2d6ccd(opaque, count): per visible transparent batch, registerNodeForRendering(this,
+    //     getMeshBuffer(b)->getMaterial(), b + 1, 3), then its tick and dirty bit;
+    //   enableCulling.
+    // lastFrame() holds what it selected and registered (no draws: those are renderBatches').
+    void onRegisterSceneNode(RetailBatchGridSceneHost& host);
+    // IBatchSceneNode::render 0x2b7975's batch part: data != 0 renderBatch 0x2b7825(data - 1), else every opaque batch
+    // in order. Each batch with visible segments yields one draw (setMaterial(buffer material) + drawMeshBuffer); the
+    // index list is rebuilt from the retained copy (updateIndices 0x2b73b1) only when its record is dirty. A batch
+    // without visible segments stores previous = 0 and draws nothing.
+    std::vector<RetailBatchDraw> renderBatches(std::optional<std::uint32_t> data);
+    const RetailBatchFrame& lastFrame() const { return current; }
+    // The SMaterial getMeshBuffer(b)->getMaterial() returns (registerBatches' material pointer and renderBatch's
+    // setMaterial). SMaterial::operator< / matches update its hash words, as the original's do.
+    RetailBatchMaterial& bufferMaterial(std::uint32_t batch) { return batchList.at(batch).buffer.material; }
 
   private:
     struct Record { std::uint32_t count = 0, previous = 0, tick = 0; bool dirty = true; std::uint32_t offset = 0; };
@@ -211,13 +257,17 @@ class RetailBatchGrid {
     RetailBatchFrame current;
     void add(std::uint32_t batch, std::uint32_t segment, std::uint32_t tick);
     bool addTested(std::uint32_t batch, std::uint32_t segment, std::uint32_t tick, const RetailVisibilityFrustum&);
-    void registerAll(std::uint32_t tick);
-    std::vector<RetailBatchDraw> render(std::optional<std::uint32_t> data);
+    // getRange of the frustum box, makeFrustumLocal and the cell / segment intersectors (culling enabled, mode 2).
+    void addVisibleCells(const RetailVisibilityFrustum& f, std::uint32_t tick);
 };
 
 // SViewFrustum::intersects (bbox pre-test then the 6-plane P test) and the plane test alone.
 bool retailBatchFrustumIntersects(const RetailVisibilityFrustum&, const RetailBatchBox&);
 bool retailBatchFrustumPlanes(const std::array<std::array<float, 4>, 6>& planes, const RetailBatchBox&);
+// OG-381: SViewFrustum::intersects3 0x219cc1 (CSceneManager::isCulled's EAC 8 test): the same box pre-test, then
+// intersectsWithoutBoxTest3 0x2174d1: the P test on planes 2, 3 and 0 only (VF_LEFT, VF_RIGHT, VF_FAR; +0x2c, +0x3c,
+// +0xc), in that order.
+bool retailBatchFrustumIntersects3(const RetailVisibilityFrustum&, const RetailBatchBox&);
 
 // FNV-1a 64 over the raw vertex bytes. Undefined bytes (undefinedMask) hold the values a
 // zero-initialised dynamic buffer/allocation would hold: stale bytes of earlier batches in

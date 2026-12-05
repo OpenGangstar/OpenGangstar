@@ -234,6 +234,15 @@ struct RetailWorldSessionBoundary::ActiveCamera final : RetailSceneActiveCamera 
     RetailBatchVector absolutePosition() override {
         return b.cameraAbsolutePosition("CCustomSceneManager::drawAll 0x2d883e");
     }
+    // OG-381: vt+0x150 getViewFrustum 0x256369: the ViewArea (+0x178) the last OnRegisterSceneNode stored. drawAll
+    // calls that first (0x2d8832), so every isCulled / batch-grid read in a drawAll sees this draw's.
+    const RetailVisibilityFrustum &viewFrustum() override {
+        if (!b.cameraFrustum)
+            throw std::logic_error("CCameraSceneNode::getViewFrustum 0x256369 before the camera's first "
+                                   "OnRegisterSceneNode 0x256fbd: the SViewFrustum ctor 0x25662c's ViewArea (cameraPosition.Y "
+                                   "never written).");
+        return *b.cameraFrustum;
+    }
 };
 
 // OG-377: the CameraManager camera as its ESNRP_CAMERA entry. Pass 0 (0x219750) never calls isCulled or the
@@ -262,6 +271,86 @@ struct RetailWorldSessionBoundary::CameraRenderNode final : RetailSceneRenderNod
     }
 };
 
+// OG-381: compileBatch's CBatchGridSceneNode<SBoundedSegment> (vtable 0x4a7da8, address point +0x1c) on the session's
+// scene manager: as the manager's registered node (vt+0x1c IBatchSceneNode::render 0x2b7975, vt+0x34
+// IBatchSceneNode::getTransformedBoundingBox 0x2b7231, vt+0x38 / vt+0xe8 / vt+0xf0 / vt+0x20 ISceneNode's
+// getAbsoluteTransformation 0x272875, getCameraOffset 0x272ac5, getRenderingLayer 0x272ad5 and getRenderVertexCount
+// 0x2172fd) and as the host of its OnRegisterSceneNode 0x2da2e1 (its SceneManager +0x118 is the session's).
+struct RetailWorldSessionBoundary::BatchGridSceneNode final : RetailSceneRenderNode, RetailBatchGridSceneHost {
+    RetailWorldSessionBoundary &b;
+    explicit BatchGridSceneNode(RetailWorldSessionBoundary &boundary) : b(boundary) {}
+    RetailWorldSessionBoundary::BatchGridNode &node(const char *caller) {
+        if (!b.gridNode)
+            throw std::logic_error(std::string(caller) + " before load step 4's compileBatch 0x2d94c5 (+0x3d8 NULL).");
+        return *b.gridNode;
+    }
+    // ---- RetailSceneRenderNode
+    std::int32_t automaticCulling() override { return node("getAutomaticCulling 0x272a39").automaticCulling; }
+    RetailBatchVector absoluteTranslation() override {
+        const auto &m = node("getAbsoluteTransformation 0x272875").absolute;
+        return {m[12], m[13], m[14]};
+    }
+    float cameraOffset() override { return 0.f; }        // +0x140: the ISceneNode ctor's 0.0 (nothing sets it)
+    std::int32_t renderingLayer() override { return 0; } // +0x144: the ISceneNode ctor's 0
+    // ISceneNode::getRenderVertexCount 0x2172fd: -1 (CBatchGridSceneNode does not override it).
+    std::int32_t renderVertexCount(void *) override { return -1; }
+    // IBatchSceneNode::getTransformedBoundingBox 0x2b7231 -> getBoundingBox 0x2b7241: the mesh's (+0x148 vt+0xc)
+    // bounding box, untransformed.
+    RetailBatchBox transformedBoundingBox() override { return node("getTransformedBoundingBox 0x2b7231").grid->bounds(); }
+    void render(void *data) override {
+        // IBatchSceneNode::render 0x2b7975: SceneManager vt+0x1c getVideoDriver (the application's driver, never NULL
+        // here); setTransform(ETS_WORLD, +0x24) (vt+0x3c, 0x2b7998); getOption(0x80) (vt+0x1d0, 0x2b79a6); when set,
+        // setOption(0x80, false) (vt+0x1d4, 0x2b7a08: the flush); renderBatch 0x2b7825 for data - 1, or for every
+        // opaque batch when data is NULL; when it was set, setOption(0x80, true) (0x2b79d2).
+        auto &grid = node("IBatchSceneNode::render 0x2b7975");
+        b.o.driver.transforms.setTransform(RetailVideoDriverTransforms::world, grid.absolute);
+        if (!b.o.driverOption)
+            throw std::logic_error("CNullDriver::getOption 0x2bf761 (IBatchSceneNode::render 0x2b79a6): no application "
+                                   "option word was lent to the session boundary.");
+        const bool batching = b.o.driverOption(0x80);
+        if (batching)
+            b.driverSetOption(0x80, false, "IBatchSceneNode::render 0x2b7a08");
+        const auto value = reinterpret_cast<std::uintptr_t>(data);
+        const auto draws =
+            grid.grid->renderBatches(value ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(value - 1))
+                                           : std::nullopt);
+        for (const auto &draw : draws) {
+            // renderBatch 0x2b78ac..0x2b78c6: setMaterial(getMeshBuffer(b)->getMaterial()), drawMeshBuffer(buffer).
+            RetailVideoDriverBatchDraw record;
+            record.batch = draw.batch;
+            record.material = grid.grid->bufferMaterial(draw.batch);
+            record.indices = draw.indices;
+            record.rebuilt = draw.rebuilt;
+            b.o.driver.batchDraws.push_back(std::move(record));
+        }
+        if (batching)
+            b.driverSetOption(0x80, true, "IBatchSceneNode::render 0x2b79d2");
+    }
+    // ---- RetailBatchGridSceneHost (CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1)
+    bool isVisible() override { return node("ISceneNode::isVisible 0x272881").visible; }
+    bool isCullingEnabled() override { return b.scene.isCullingEnabled(); }
+    bool isCulled() override { return b.scene.isCulled(*this); }
+    void disableCulling() override { b.scene.disableCulling(); }
+    void enableCulling() override { b.scene.enableCulling(); }
+    const RetailVisibilityFrustum &viewFrustum() override {
+        auto *camera = b.scene.activeCamera();
+        if (!camera)
+            throw std::logic_error("CBatchGridSceneNode::OnRegisterSceneNode 0x2da392: getActiveCamera() is NULL (the "
+                                   "original calls getViewFrustum through it).");
+        return camera->viewFrustum();
+    }
+    std::uint32_t tickCount() override {
+        if (!b.o.tickCount)
+            throw std::logic_error("irr::os::Timer::TickCount 0x4b6154 (CBatchGridSceneNode::OnRegisterSceneNode "
+                                   "0x2da2e1): no device virtual timer was lent to the session boundary.");
+        return b.o.tickCount();
+    }
+    void registerNodeForRendering(RetailBatchMaterial *material, std::uint32_t data, std::int32_t pass) override {
+        b.scene.registerNodeForRendering(*this, material, reinterpret_cast<void *>(static_cast<std::uintptr_t>(data)),
+                                         pass);
+    }
+};
+
 // CCustomSceneManager::drawAll 0x2d87a9's calls outside the render lists, for the session's scene manager
 // (Application::_Draw 0x2d4fe1 calls drawAll when Application +0x68 is set; OG-377).
 struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHost {
@@ -270,7 +359,9 @@ struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHo
     bool hasVideoDriver() override { return true; } // getVideoDriver (vt+0x1c): the application's driver
     void setDepthRange(float zNear, float zFar) override {
         // CCommonGLDriver::setDepthRange 0x2c50d9 (vt+0x1c8; COpenGLESDriver vtable 0x4a5268, address point +0xc):
-        // flush (vt+0x1d8) then glDepthRangef(zNear, zFar) (RetailVideoDriverDepthRange).
+        // flush (vt+0x1d8, OG-381: the dynamic CBatchBuffer's owner) then glDepthRangef(zNear, zFar)
+        // (RetailVideoDriverDepthRange).
+        b.o.driver.dynamicBatch.flush();
         auto &range = b.o.driver.depthRange;
         range.zNear = zNear;
         range.zFar = zFar;
@@ -278,10 +369,7 @@ struct RetailWorldSessionBoundary::SceneDrawAllHost final : RetailSceneDrawAllHo
     }
     void setOption(std::uint32_t option, bool value) override {
         // CCommonGLDriver::setOption 0x2c5a51 (vt+0x1d4) on the application's option word.
-        if (!b.o.setDriverOption)
-            throw std::logic_error("CCommonGLDriver::setOption 0x2c5a51 (CCustomSceneManager::drawAll 0x2d8810): no "
-                                   "application option word (RetailVideoDriverOptions) was lent to the session boundary.");
-        b.o.setDriverOption(option, value);
+        b.driverSetOption(option, value, "CCustomSceneManager::drawAll 0x2d8810");
     }
     [[noreturn]] void drawStencilShadow(bool, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override {
         throw std::logic_error("COpenGLESDriver::drawStencilShadow 0x2d0885 (CCustomSceneManager::drawAll 0x2d89da): no "
@@ -383,6 +471,17 @@ struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
             (void)timeMs;
             b.bulletManagerOnAnimate(); // BulletTraceManager::OnAnimate 0x2f064d (vtable 0x4a9d48; the time is unused)
             return;
+        case RetailSessionRootChild::batchGrid: {
+            // OG-381: CBatchGridSceneNode keeps ISceneNode::OnAnimate 0x273335 (vtable slot vt+0x14): +0x12c (the
+            // compile's setVisible(1), drawAll's setVisible(true)); no option, no animators (compileBatch adds none),
+            // updateAbsolutePosition 0x273141 under the root with the ISceneNode ctor's relative (position (0, 0, 0),
+            // no rotation, unit scale: nothing moves the node), so every recompute stores the same value; no children.
+            auto &grid = *b.gridNode;
+            if (!grid.visible)
+                return;
+            grid.absolute = underRoot(retailRootChildRelative({0.f, 0.f, 0.f}));
+            return;
+        }
         }
         throw std::logic_error("Unknown RetailSessionRootChild.");
     }
@@ -412,6 +511,7 @@ struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
         case RetailSessionRootChild::sunGlowBillboard: // 'bill' (0x251f25)
         case RetailSessionRootChild::trailMesh:        // 'mesh' (0x259b41)
         case RetailSessionRootChild::bulletManager:    // 'unkn' (ISceneNode::getType 0x272a99)
+        case RetailSessionRootChild::batchGrid:        // OG-381: 'bgsn' (CBatchGridSceneNode::getType 0x2d6e2d)
             return {true, false}; // no animators, no children (the ctors and the load add none)
         }
         throw std::logic_error("Unknown RetailSessionRootChild.");
@@ -451,6 +551,9 @@ struct RetailWorldSessionBoundary::RootChild final : RetailSceneRootChild {
                                    "node: its per-material registration has no native RetailSceneRenderNode.");
         case RetailSessionRootChild::bulletManager:
             b.bulletManagerOnRegisterSceneNode(); // BulletTraceManager::OnRegisterSceneNode 0x2f035d
+            return;
+        case RetailSessionRootChild::batchGrid:
+            b.batchGridOnRegisterSceneNode(); // OG-381: CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1
             return;
         }
         throw std::logic_error("Unknown RetailSessionRootChild.");
@@ -500,9 +603,12 @@ void RetailWorldSessionBoundary::RootChild::cameraOnAnimate(std::uint32_t timeMs
 
 // ---------------------------------------------------------------- the boundary
 RetailWorldSessionBoundary::RetailWorldSessionBoundary(const RetailWorldSessionBoundaryOwners &owners)
-    : o(owners), bulletHost(std::make_unique<BulletHost>(*this)), bulletNode(std::make_unique<BulletSceneNode>(*this)),
-      camera(std::make_unique<ActiveCamera>(*this)), drawAllHost(std::make_unique<SceneDrawAllHost>(*this)),
-      cameraRender(std::make_unique<CameraRenderNode>(*this)) {
+    : o(owners), scene(owners.materialRenderers), bulletHost(std::make_unique<BulletHost>(*this)),
+      bulletNode(std::make_unique<BulletSceneNode>(*this)), camera(std::make_unique<ActiveCamera>(*this)),
+      drawAllHost(std::make_unique<SceneDrawAllHost>(*this)), cameraRender(std::make_unique<CameraRenderNode>(*this)),
+      gridRender(std::make_unique<BatchGridSceneNode>(*this)) {
+    // OG-381: the scene manager's video driver (getVideoDriver vt+0x1c) is the application's; the owners lend its
+    // material renderers (getMaterialRenderer vt+0x154) to the manager's pass-3 registrations.
     // CameraManager::CameraManager's addCameraSceneNode (makeActive): the camera is the active camera
     // before the world session exists (Application::Init).
     scene.setActiveCamera(camera.get());
@@ -560,7 +666,7 @@ void RetailWorldSessionBoundary::buildCityRoot(RetailCityScene &scene, const Ret
     // new OctTreeAABB(city, 20): BuildRootNodes 0x2dbbc9's billboard roots, root addChild 0x2dbda8 in its preorder.
     for (std::size_t i = 0; i < scene.billboardRootCount(); ++i)
         addRootChild(RetailSessionRootChild::cityBillboard, i);
-    batchRoot = true;         // setBatchRoot(city) 0x2dfde4 (CCustomSceneManager +0x3d8)
+    batchRoot = true;         // setBatchRoot(city) 0x2dfde4 (CCustomSceneManager +0x3ec, setBatchRoot 0x2d6dd9)
     o.graph.collectAllNodes(); // CSceneManager::collectAllNodes() 0x2dfdf4 (+0x3d4 dirty: rebuilt)
 }
 
@@ -586,14 +692,17 @@ void RetailWorldSessionBoundary::addCameraNode() {
 
 
 void RetailWorldSessionBoundary::registerSceneNodes() {
-    // CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: the batch grid node (+0x3d8) when set (setBatchRoot, load
-    // step 4) and not compiling, then every node of the collectAllNodes list (+0x3ac, read by index against its
-    // count each iteration), vt+0x10. The list is the last collectAllNodes snapshot (load step 4's): the game's
-    // manager never recollects it (its update 0x2d7179 does not).
-    if (batchRoot)
-        throw std::logic_error("CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 (CCustomSceneManager::"
-                               "OnRegisterSceneNode 0x2d7ab6, the +0x3d8 batch root): the session's RetailBatchGrid "
-                               "registration is not composed onto its RetailSceneManager.");
+    // CCustomSceneManager::OnRegisterSceneNode 0x2d7a59: the batch grid node (+0x3d8, compileBatch's) when set and
+    // not compiling (+0x3ea; compileBatch is RetailBatchGrid's ctor, never under a drawAll here): its vt+0x10
+    // (0x2d7ab6), then setVisible(!isCompiling) (vt+0x50, 0x2d7ad6: true); then every node of the collectAllNodes list
+    // (+0x3ac, read by index against its count each iteration), vt+0x10; then, the node still set and not compiling,
+    // setVisible(true) (0x2d7aaa). The list is the last collectAllNodes snapshot (load step 4's, taken before
+    // compileBatch: it does not list the grid node): the game's manager never recollects it (its update 0x2d7179
+    // does not).
+    if (gridNode) {
+        batchGridOnRegisterSceneNode();
+        gridNode->visible = true; // ISceneNode::setVisible 0x27305d: the node has no children to notify
+    }
     const auto &nodes = o.graph.collectedNodes();
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         auto *child = nodes[i]->rootChild();
@@ -604,6 +713,66 @@ void RetailWorldSessionBoundary::registerSceneNodes() {
                                    "nodes into its own lists, not onto the session's RetailSceneManager.");
         child->onRegisterSceneNode();
     }
+    if (gridNode)
+        gridNode->visible = true; // 0x2d7aaa setVisible(true)
+}
+
+void RetailWorldSessionBoundary::attachBatchGrid(RetailBatchGrid &grid) {
+    if (!batchRoot)
+        throw std::logic_error("CCustomSceneManager::compileBatch 0x2d94c5 before load step 4's setBatchRoot.");
+    if (gridNode)
+        throw std::logic_error("CCustomSceneManager::compileBatch 0x2d94c5 ran twice (+0x3d8 set: the session "
+                               "compiles once).");
+    BatchGridNode node;
+    node.grid = &grid;
+    // The ISceneNode ctor's updateAbsolutePosition (no parent): the recomposed relative; the root's addChild leaves it.
+    node.absolute = retailRootChildRelative({0.f, 0.f, 0.f});
+    gridNode = node;
+    try {
+        addRootChild(RetailSessionRootChild::batchGrid, 0); // 0x2d957e root addChild (vt+0x6c)
+    } catch (...) {
+        gridNode.reset();
+        throw;
+    }
+    gridNode->visible = true;         // 0x2d958c setVisible(+0x3e8 byte: the ctor's 1, 0x2d7374)
+    gridNode->automaticCulling = 2;   // 0x2d9592 setAutomaticCulling(EAC_FRUSTUM_BOX)
+}
+
+RetailSceneRenderNode &RetailWorldSessionBoundary::batchGridRenderNode() { return *gridRender; }
+
+std::vector<RetailVideoDriverBatchDraw> RetailWorldSessionBoundary::takeBatchDraws() {
+    std::vector<RetailVideoDriverBatchDraw> out;
+    out.swap(o.driver.batchDraws);
+    return out;
+}
+
+void RetailWorldSessionBoundary::batchGridOnRegisterSceneNode() {
+    if (!gridNode)
+        throw std::logic_error("CBatchGridSceneNode::OnRegisterSceneNode 0x2da2e1 before compileBatch 0x2d94c5.");
+    gridNode->grid->onRegisterSceneNode(*gridRender);
+}
+
+void RetailWorldSessionBoundary::driverSetOption(std::uint32_t option, bool value, const char *caller) {
+    // CCommonGLDriver::setOption 0x2c5a51: CNullDriver::setOption 0x2bf775 on the option word (the owners'), then for
+    // (option & 0x80) && !value the flush (vt+0x1d8, 0x2c5a76) and the compile-list test (+0x544, 0x2c5a7a): NULL
+    // outside compileBatch (endCompile 0x2c53a4 clears it), so 0x80 is not set again.
+    if (!o.setDriverOption)
+        throw std::logic_error(std::string("CCommonGLDriver::setOption 0x2c5a51 (") + caller +
+                               "): no application option word (RetailVideoDriverOptions) was lent to the session "
+                               "boundary.");
+    o.setDriverOption(option, value);
+    if ((option & 0x80u) && !value)
+        o.driver.dynamicBatch.flush();
+}
+
+void RetailVideoDriverDynamicBatch::flush() {
+    // CCommonGLDriver::flush 0x2c5fa1 outside a compile.
+    ++flushes;
+    if (heldIndices == 0) // 0x2c5fba +0x4d8 vt+0x3c: nothing batched
+        return;
+    throw std::logic_error("CCommonGLDriver::flush 0x2c5fa1 over a dynamic CBatchBuffer (+0x4d8) holding " +
+                           std::to_string(heldIndices) +
+                           " indices: its drawMeshBuffer (0x2c606c) has no native consumer.");
 }
 
 RetailActorScene &RetailWorldSessionBoundary::impact(std::size_t i) {

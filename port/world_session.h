@@ -249,6 +249,11 @@ class RetailVideoDriverOptions {
     // (RetailSessionHost::createSkyBox, 0x2e001e for the latter). It is application-lifetime state
     // (the video driver), borrowed by the session.
     void setOption(std::uint32_t option, bool value);
+    // OG-381: CNullDriver::setOption 0x2bf775 alone (the session boundary's CCommonGLDriver::setOption owns the
+    // flush tail: RetailWorldSessionBoundary::driverSetOption) and CNullDriver::getOption 0x2bf761 ((word & option)
+    // != 0).
+    void setNullDriverOption(std::uint32_t option, bool value);
+    bool getOption(std::uint32_t option) const { return (word & option) != 0; }
     std::uint32_t options() const { return word; }
 
   private:

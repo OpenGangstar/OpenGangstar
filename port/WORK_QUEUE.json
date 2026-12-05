@@ -9912,7 +9912,7 @@
         "OG-377"
       ],
       "blockers": [],
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "notes": "From OG-377 worker. Next retail-session draw stop. Coordinate with OG-378 (billboard OnAnimate owner)."
     },
     {
@@ -9945,7 +9945,7 @@
         "OG-378"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-378 review."
     },
     {
@@ -9962,7 +9962,7 @@
         "OG-380"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-380. OG-380 review: the original's WeaponManager (Application +0x50) is deleted after tearDown with the application owners (D0 0x33123c, clean 0x3311e8); the weapon crash comes from native pooled-scene ownership. Also: tests do not observe camera-clean-before-Player, lockInstance->clean, or deleteTrailManager order (mutations M1/M2/M6 survive); deleteTrailManager before member destruction could make freeTireTrails throw from a destructor for an owned-but-unlisted Vehicle with a live trail."
     },
     {
@@ -9978,7 +9978,7 @@
         "OG-380"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-380."
     },
     {
@@ -9995,7 +9995,7 @@
         "OG-379"
       ],
       "blockers": [],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": "From OG-379 review."
     },
     {
@@ -10013,7 +10013,7 @@
         "OG-381"
       ],
       "blockers": [],
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-381 worker."
     }
   ],

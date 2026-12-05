@@ -37,7 +37,7 @@ std::uint32_t RetailDeviceTimer::getRealTime() {
 }
 
 // ---------------------------------------------------------------- video driver options
-void RetailVideoDriverOptions::setOption(std::uint32_t option, bool value) {
+void RetailVideoDriverOptions::setNullDriverOption(std::uint32_t option, bool value) {
     // CNullDriver::setOption 0x2bf775.
     if (value) {
         if (option & 0xfu)
@@ -46,6 +46,10 @@ void RetailVideoDriverOptions::setOption(std::uint32_t option, bool value) {
     } else {
         word &= ~option;
     }
+}
+
+void RetailVideoDriverOptions::setOption(std::uint32_t option, bool value) {
+    setNullDriverOption(option, value);
     // CCommonGLDriver::setOption 0x2c5a51: `if ((option & 0x80) && !value)` vt+0x1d8, then
     // `if (+0x544) options |= 0x80`.
     if ((option & 0x80u) && !value)
@@ -484,6 +488,10 @@ struct RetailWorldSession::Frontier final : RetailWorldLoadHost {
         // children after the compile, so there it stays).
         s.boundaryHost->releaseCompiledCity();
         s.grid = std::make_unique<RetailBatchGrid>(s.batches->draws);
+        // OG-381: compileBatch's CBatchGridSceneNode (+0x3d8): the root's addChild 0x2d957e, setVisible,
+        // setAutomaticCulling(2). Its root addChild precedes the compile's CleanParents in the original; the city
+        // node's removal above does not move it in the root's list.
+        s.boundaryHost->attachBatchGrid(*s.grid);
         s.tree = std::make_unique<RetailVisibilityOctTree>(s.visibility->roots.roots, 20);
         // OG-279: the CollisionBodyDefs step 3's CreateStaticBodies 0x2ddf79 calls built (AddXRef).
         s.collisionBodiesPart = std::make_unique<RetailGs3dCollisionBodies>(
@@ -1561,8 +1569,12 @@ RetailWorldSession::RetailWorldSession(const RetailWorldSessionOwners &owners) :
         *scriptGamePart, *missionHostObject, *wantedWorld,
         // OG-377: CCustomSceneManager::drawAll's application owners: the option word, sWindowWidth and the screen
         // size (the CameraManager camera's aspect).
-        [this](std::uint32_t option, bool value) { o.driverOptions.setOption(option, value); }, o.windowWidth,
-        o.mission.screenDimensions});
+        // OG-381: the option word's CNullDriver part (the boundary's CCommonGLDriver::setOption owns the 0x80 flush),
+        // getOption, the driver's material renderers and the device's TickCount (the batch grid's registration).
+        [this](std::uint32_t option, bool value) { o.driverOptions.setNullDriverOption(option, value); }, o.windowWidth,
+        o.mission.screenDimensions, &o.materialRenderers,
+        [this](std::uint32_t option) { return o.driverOptions.getOption(option); },
+        [this] { return virtualTimer().tickCount(); }});
     sessionHost = std::make_unique<RetailSessionHost>(RetailSessionOwners{
         o.files, *scenePools, *cGameFactory, character, combat, o.audio, o.camera, *controlHostPart, *frontierHost,
         *boundaryHost, o.mainMenu, playerTest, o.materialRenderers, o.applicationMaterialRenderer,

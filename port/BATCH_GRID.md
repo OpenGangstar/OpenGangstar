@@ -114,6 +114,19 @@ The node is visited from `CCustomSceneManager::OnRegisterSceneNode` when not com
    - The index list is the concatenation of the visible segments' retained index ranges, in visit order (`updateIndices`, 0x2b73b1).
    - The list is rebuilt only when the record is dirty: a segment newly visible, or a different count. Otherwise the previous list is drawn again.
 
+OG-381: `RetailBatchGrid::frame` is kept for the switch-off CityRender and the fixtures. The two halves are also
+public on their own:
+- `onRegisterSceneNode(RetailBatchGridSceneHost&)` is 0x2da2e1 against a scene manager: isVisible,
+  isCullingEnabled, isCulled(this), disableCulling, the active camera's getViewFrustum, TickCount, the
+  registrations, then enableCulling. Disabled culling (CBatchSceneNode::OnRegisterSceneNode 0x2d95cd) throws. A
+  strict stop between disableCulling and enableCulling re-enables culling before it propagates (the original never
+  stops there), so a later drawAll reports its own stop.
+- `renderBatches(data)` is IBatchSceneNode::render's batch part (renderBatch 0x2b7825 per batch).
+
+`frame()` with culling enabled runs onRegisterSceneNode over a local host, then renderBatches per registration. The
+session (`--retail-session`) drives the same split through RetailWorldSessionBoundary's grid node
+(SCENE_MANAGER.md). `retailBatchFrustumIntersects3` is SViewFrustum::intersects3 0x219cc1, for isCulled's EAC 8.
+
 ## API contract for OG-138
 
 ### Construction
