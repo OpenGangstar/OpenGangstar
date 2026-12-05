@@ -1,24 +1,12 @@
 #include "retail_gs_failure.h"
 
+#include "retail_libgcc.h" // retailD2iz: __aeabi_d2iz 0x2e2108 / 0x2e2134
 #include "world_host_script_game.h" // RetailFailureCutsceneStatics
 
-#include <cmath>
-#include <limits>
 #include <stdexcept>
 #include <utility>
 
 namespace {
-// __aeabi_d2iz: truncation toward zero, saturating; NaN gives 0.
-std::int32_t d2iz(double value) {
-    if (std::isnan(value))
-        return 0;
-    if (value >= 2147483647.0)
-        return std::numeric_limits<std::int32_t>::max();
-    if (value <= -2147483648.0)
-        return std::numeric_limits<std::int32_t>::min();
-    return static_cast<std::int32_t>(value);
-}
-
 // GSFailure::update 0x2e2128..0x2e2142 / draw2d: the Mission::failureCause text ids.
 constexpr std::int32_t deathCaption = 0x305a;   // failureCause bit 2
 constexpr std::int32_t arrestCaption = 0x305d;  // failureCause bit 1
@@ -79,9 +67,9 @@ void RetailGSFailure::dtor(const StateMachine *) {
 
 void RetailGSFailure::update(StateMachine *sm) {
     // +8 = d2iz(i2d(+8) - timestamp) (__aeabi_i2d, __aeabi_dsub, __aeabi_d2iz).
-    timerMs = d2iz(static_cast<double>(timerMs) - sm->getTimeStamp());
+    timerMs = retailD2iz(static_cast<double>(timerMs) - sm->getTimeStamp());
     if (!host.animationOver())
-        host.updateAnimation(d2iz(sm->getTimeStamp())); // AnimObject vt+0
+        host.updateAnimation(retailD2iz(sm->getTimeStamp())); // AnimObject vt+0
     if (timerMs > 0)
         return;
     host.setCameraTouchScreenInputs(true);

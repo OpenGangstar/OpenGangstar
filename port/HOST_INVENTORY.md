@@ -773,55 +773,55 @@ unported facades and the parts' unported dependencies (WORLD_LOAD.md "Production
 | `RetailMissionPlayer::playerVehiclePosition` (retail_mission.h:571) | partial | frame | `PlayerTest::getVehicle` 0x301231; `?` 0x33824e | 0x301231 at world_host_mission.cpp:81 | mixed 1; throw 1 |  |
 | `RetailMissionPlayer::playerPosition` (retail_mission.h:572) | routed | frame | `?` 0x338288 | RetailWorldMissionSessionBinding | real 2 |  |
 | `RetailScenePoolTimer::getRealTime` (retail_scene_pool.h:23) | routed | load | (no comment) | IndexCreators, RetailDeviceTimer, RetailSimulatedClock, RetailWallClockTimer | real 44; recorded 2 |  |
-| `RetailGSLoadingHost::disableTouchScreen` (retail_state_machine.h:81) | routed | frame | `TouchScreenBase::disable` 0x34c5e9 | LoadingCallees | empty 1; real 1 |  |
-| `RetailGSLoadingHost::enableTouchScreen` (retail_state_machine.h:82) | routed | frame | `TouchScreenBase::enable` 0x34c5dd | LoadingCallees | empty 1; real 1 |  |
-| `RetailGSLoadingHost::clearTouchScreen` (retail_state_machine.h:83) | routed | frame | `TouchScreenBase::clear` 0x34c399 | LoadingCallees | empty 1; real 1 |  |
-| `RetailGSLoadingHost::setText` (retail_state_machine.h:84) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:716 | real 2 |  |
-| `RetailGSLoadingHost::setText` (retail_state_machine.h:85) | partial | frame | `MenuManager::setText` 0x2e51fd | 0x2e51fd at world_session.cpp:716 | real 2 |  |
-| `RetailGSLoadingHost::screen` (retail_state_machine.h:86) | routed | frame | (no comment) | LoadingCallees | real 2 |  |
-| `RetailGSLoadingHost::setGameLoaded` (retail_state_machine.h:88) | routed | frame | `?` 0x2e2cc2 | LoadingCallees | empty 1; real 1 |  |
-| `RetailGSLoadingHost::loadingUpdate` (retail_state_machine.h:92) | routed | frame | `GSLoading::update` 0x2e2c09; `GS3DStuff::load` 0x2dfb15 | LoadingCallees | real 1; throw 1 |  |
-| `RetailGS3DStuffHost::events` (retail_state_machine.h:140) | routed | frame | Application +0x38 EventManager (~GS3DStuff detach) | GameStateHost | real 2 |  |
-| `RetailGS3DStuffHost::playerAmbientSound` (retail_state_machine.h:141) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::getAmbientSound` 0x300e0d | 0x2dbef9 at world_session.cpp:730 | real 1; throw 1 |  |
-| `RetailGS3DStuffHost::playAmbientSound` (retail_state_machine.h:144) | routed | frame | `SoundManager::getInstance` 0x2d40cd; `SoundManager::playEx` 0x352b69 | GameStateHost | real 1; throw 1 |  |
-| `RetailGS3DStuffHost::showHud` (retail_state_machine.h:145) | routed | frame | `CHudManager::show` 0x3235b1 | GameStateHost | real 1; throw 1 |  |
-| `RetailGS3DStuffHost::clearTouchScreen` (retail_state_machine.h:146) | routed | frame | `TouchScreenBase::clear` 0x34c399 | GameStateHost | real 1; throw 1 |  |
-| `RetailGS3DStuffHost::realTime` (retail_state_machine.h:147) | routed | frame | Application +0x24 device->getTimer()->getRealTime() | GameStateHost | real 2 |  |
-| `RetailGS3DStuffHost::setLastTime` (retail_state_machine.h:148) | routed | frame | `GS3DStuff::lastTime` | GameStateHost | real 2 |  |
-| `RetailGS3DStuffHost::renderLock` (retail_state_machine.h:149) | routed | frame | `Lock::getInstance` 0x2fd1cd; `Lock::render` 0x2fd291 | GameStateHost | real 1; throw 1 |  |
-| `RetailGS3DStuffHost::doorVehicleSet` (retail_state_machine.h:153) | routed | frame | `GS3DStuff::s_vehicle` | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::initializeDoorVehicleDriver` (retail_state_machine.h:154) | partial | frame | `Vehicle::initializeDriver` 0x30a8bd | 0x30a8bd at world_session.cpp:748 | real 1 |  |
-| `RetailGS3DStuffHost::clearDoorVehicle` (retail_state_machine.h:155) | routed | frame | `?` 0x2e07c0; `GS3DStuff::s_vehicle` | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateScenePools` (retail_state_machine.h:157) | routed | frame | `SceneNodeManager::getInstance` 0x321b21; `SceneNodeManager::update` 0x321421 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::lastTime` (retail_state_machine.h:158) | routed | frame | `?` 0x2e07ec | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::getCamera` (retail_state_machine.h:161) | routed | frame | `CameraManager::getInstance` 0x332539; `CameraManager::getCamera` 0x331dd5 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateSpawnCenters` (retail_state_machine.h:162) | partial | frame | `SpawnPoint::UpdateSpawnCenters` 0x307101 | 0x307101 at world_session.cpp:755 | real 1 |  |
-| `RetailGS3DStuffHost::firstObject` (retail_state_machine.h:165) | routed | frame | `GameObjectManager::GetFirst` 0x314ff5; `GS3DStuff::gom` | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::checkForDespawn` (retail_state_machine.h:167) | routed | frame | `GS3DStuff::checkForDespawn` 0x2dd0c1 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::sceneNodeVisible` (retail_state_machine.h:169) | routed | frame | `ISceneNode::isVisible` 0x272881 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::objectType` (retail_state_machine.h:170) | routed | frame | `LevelObject::s_type` | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::objectFlags` (retail_state_machine.h:171) | routed | frame | LevelObject +4 (bit 3: a pickable) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::clearVehicles` (retail_state_machine.h:175) | routed | frame | `?` 0x2e085a; `?` 0x2e0868 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::clearPickables` (retail_state_machine.h:176) | routed | frame | (no comment) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::appendVehicle` (retail_state_machine.h:177) | partial | frame | (no comment) | 0x2e0b5c at world_session.cpp:787 | real 1 |  |
-| `RetailGS3DStuffHost::appendPickable` (retail_state_machine.h:178) | routed | frame | (no comment) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updatePlayer` (retail_state_machine.h:179) | partial | frame | `PlayerTest::Update` 0x304ec9; `GS3DStuff::playerTest` | 0x305390 at world_session.cpp:801 | real 1 |  |
-| `RetailGS3DStuffHost::stepWorld` (retail_state_machine.h:183) | routed | frame | `?` 0x2e08a8; `?` 0x2e09b6 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::stopPlayerBody` (retail_state_machine.h:185) | partial | frame | playerTest +0xb8 (Character +180 collisionBody) b2Body +0x44 | 0x2e09c4 at world_session.cpp:806 | real 1 |  |
-| `RetailGS3DStuffHost::playerMovementFlags` (retail_state_machine.h:186) | routed | frame | playerTest +0xf0 (Character +0xec movementFlags) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::playerHasVehicle` (retail_state_machine.h:187) | routed | frame | `PlayerTest::getVehicle` 0x301231 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updatePlayerSceneNode` (retail_state_machine.h:188) | partial | frame | `PlayerTest::UpdateSceneNode` 0x302685 | 0x2f42cd at world_session.cpp:814 | real 1 |  |
-| `RetailGS3DStuffHost::vehicleCount` (retail_state_machine.h:189) | routed | frame | vehicles.size() (re-read after every call) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::stepVehicle` (retail_state_machine.h:190) | routed | frame | `Vehicle::step` 0x30c035 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::playerCarState` (retail_state_machine.h:191) | routed | frame | playerTest +0x174 (+372) | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::checkVehicleProximity` (retail_state_machine.h:192) | routed | frame | `GS3DStuff::checkVehicleProximity` 0x2dc715 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::checkPickableProximity` (retail_state_machine.h:193) | routed | frame | `GS3DStuff::checkPickableProximity` 0x2deba1 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateScripts` (retail_state_machine.h:194) | routed | frame | `ScriptManager::getInstance` 0x33d361; `ScriptManager::update` 0x33f511 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateCamera` (retail_state_machine.h:195) | routed | frame | `CameraManager::update` 0x332771; `CameraManager::getInstance` 0x332539 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateWantedLevel` (retail_state_machine.h:197) | routed | frame | `WantedLevelManager::getInstance` 0x2dba05; `WantedLevelManager::update` 0x342fc9 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::updateTrails` (retail_state_machine.h:198) | partial | frame | `TrailMgr::Update` 0x3490f9; `GS3DStuff::s_TrailMgr` | 0x3490f9 at world_session.cpp:828 | real 1 |  |
-| `RetailGS3DStuffHost::updateVisibility` (retail_state_machine.h:199) | routed | frame | `GS3DStuff::updateVisibility` 0x2dd7e1 | GameStateHost | real 1 |  |
-| `RetailGS3DStuffHost::attachEvent` (retail_state_machine.h:201) | partial | frame | `EventManager::attach` 0x354861 | 0x354861 at world_session.cpp:836 | real 1 |  |
+| `RetailGSLoadingHost::disableTouchScreen` (retail_state_machine.h:82) | routed | frame | `TouchScreenBase::disable` 0x34c5e9 | LoadingCallees | empty 1; real 1 |  |
+| `RetailGSLoadingHost::enableTouchScreen` (retail_state_machine.h:83) | routed | frame | `TouchScreenBase::enable` 0x34c5dd | LoadingCallees | empty 1; real 1 |  |
+| `RetailGSLoadingHost::clearTouchScreen` (retail_state_machine.h:84) | routed | frame | `TouchScreenBase::clear` 0x34c399 | LoadingCallees | empty 1; real 1 |  |
+| `RetailGSLoadingHost::setText` (retail_state_machine.h:85) | partial | frame | `MenuManager::setText` 0x2e564d | 0x2e564d at world_session.cpp:716 | real 2 |  |
+| `RetailGSLoadingHost::setText` (retail_state_machine.h:86) | partial | frame | `MenuManager::setText` 0x2e51fd | 0x2e51fd at world_session.cpp:716 | real 2 |  |
+| `RetailGSLoadingHost::screen` (retail_state_machine.h:87) | routed | frame | (no comment) | LoadingCallees | real 2 |  |
+| `RetailGSLoadingHost::setGameLoaded` (retail_state_machine.h:89) | routed | frame | `?` 0x2e2cc2 | LoadingCallees | empty 1; real 1 |  |
+| `RetailGSLoadingHost::loadingUpdate` (retail_state_machine.h:93) | routed | frame | `GSLoading::update` 0x2e2c09; `GS3DStuff::load` 0x2dfb15 | LoadingCallees | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::events` (retail_state_machine.h:141) | routed | frame | Application +0x38 EventManager (~GS3DStuff detach) | GameStateHost | real 2 |  |
+| `RetailGS3DStuffHost::playerAmbientSound` (retail_state_machine.h:142) | partial | frame | `PlayerTest::GetPlayer` 0x300dc9; `PlayerTest::getAmbientSound` 0x300e0d | 0x2dbef9 at world_session.cpp:730 | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::playAmbientSound` (retail_state_machine.h:145) | routed | frame | `SoundManager::getInstance` 0x2d40cd; `SoundManager::playEx` 0x352b69 | GameStateHost | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::showHud` (retail_state_machine.h:146) | routed | frame | `CHudManager::show` 0x3235b1 | GameStateHost | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::clearTouchScreen` (retail_state_machine.h:147) | routed | frame | `TouchScreenBase::clear` 0x34c399 | GameStateHost | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::realTime` (retail_state_machine.h:148) | routed | frame | Application +0x24 device->getTimer()->getRealTime() | GameStateHost | real 2 |  |
+| `RetailGS3DStuffHost::setLastTime` (retail_state_machine.h:149) | routed | frame | `GS3DStuff::lastTime` | GameStateHost | real 2 |  |
+| `RetailGS3DStuffHost::renderLock` (retail_state_machine.h:150) | routed | frame | `Lock::getInstance` 0x2fd1cd; `Lock::render` 0x2fd291 | GameStateHost | real 1; throw 1 |  |
+| `RetailGS3DStuffHost::doorVehicleSet` (retail_state_machine.h:154) | routed | frame | `GS3DStuff::s_vehicle` | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::initializeDoorVehicleDriver` (retail_state_machine.h:155) | partial | frame | `Vehicle::initializeDriver` 0x30a8bd | 0x30a8bd at world_session.cpp:748 | real 1 |  |
+| `RetailGS3DStuffHost::clearDoorVehicle` (retail_state_machine.h:156) | routed | frame | `?` 0x2e07c0; `GS3DStuff::s_vehicle` | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::updateScenePools` (retail_state_machine.h:158) | routed | frame | `SceneNodeManager::getInstance` 0x321b21; `SceneNodeManager::update` 0x321421 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::lastTime` (retail_state_machine.h:159) | routed | frame | `?` 0x2e07ec | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::getCamera` (retail_state_machine.h:162) | routed | frame | `CameraManager::getInstance` 0x332539; `CameraManager::getCamera` 0x331dd5 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::updateSpawnCenters` (retail_state_machine.h:163) | partial | frame | `SpawnPoint::UpdateSpawnCenters` 0x307101 | 0x307101 at world_session.cpp:755 | real 1 |  |
+| `RetailGS3DStuffHost::firstObject` (retail_state_machine.h:166) | routed | frame | `GameObjectManager::GetFirst` 0x314ff5; `GS3DStuff::gom` | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::checkForDespawn` (retail_state_machine.h:168) | routed | frame | `GS3DStuff::checkForDespawn` 0x2dd0c1 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::sceneNodeVisible` (retail_state_machine.h:170) | routed | frame | `ISceneNode::isVisible` 0x272881 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::objectType` (retail_state_machine.h:171) | routed | frame | `LevelObject::s_type` | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::objectFlags` (retail_state_machine.h:172) | routed | frame | LevelObject +4 (bit 3: a pickable) | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::clearVehicles` (retail_state_machine.h:176) | routed | frame | `?` 0x2e085a; `?` 0x2e0868 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::clearPickables` (retail_state_machine.h:177) | routed | frame | (no comment) | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::appendVehicle` (retail_state_machine.h:178) | partial | frame | (no comment) | 0x2e0b5c at world_session.cpp:787 | real 1 |  |
+| `RetailGS3DStuffHost::appendPickable` (retail_state_machine.h:179) | routed | frame | (no comment) | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::updatePlayer` (retail_state_machine.h:180) | partial | frame | `PlayerTest::Update` 0x304ec9; `GS3DStuff::playerTest` | 0x305390 at world_session.cpp:801 | real 1 |  |
+| `RetailGS3DStuffHost::stepWorld` (retail_state_machine.h:184) | routed | frame | `?` 0x2e08a8; `?` 0x2e09b6 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::stopPlayerBody` (retail_state_machine.h:186) | partial | frame | playerTest +0xb8 (Character +180 collisionBody) b2Body +0x44 | 0x2e09c4 at world_session.cpp:806 | real 1 |  |
+| `RetailGS3DStuffHost::playerMovementFlags` (retail_state_machine.h:187) | routed | frame | playerTest +0xf0 (Character +0xec movementFlags) | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::playerHasVehicle` (retail_state_machine.h:188) | routed | frame | `PlayerTest::getVehicle` 0x301231 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::updatePlayerSceneNode` (retail_state_machine.h:189) | partial | frame | `PlayerTest::UpdateSceneNode` 0x302685 | 0x2f42cd at world_session.cpp:814 | real 1 |  |
+| `RetailGS3DStuffHost::vehicleCount` (retail_state_machine.h:190) | routed | frame | vehicles.size() (re-read after every call) | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::stepVehicle` (retail_state_machine.h:191) | routed | frame | `Vehicle::step` 0x30c035 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::playerCarState` (retail_state_machine.h:192) | routed | frame | playerTest +0x174 (+372) | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::checkVehicleProximity` (retail_state_machine.h:193) | routed | frame | `GS3DStuff::checkVehicleProximity` 0x2dc715 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::checkPickableProximity` (retail_state_machine.h:194) | routed | frame | `GS3DStuff::checkPickableProximity` 0x2deba1 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::updateScripts` (retail_state_machine.h:195) | routed | frame | `ScriptManager::getInstance` 0x33d361; `ScriptManager::update` 0x33f511 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::updateCamera` (retail_state_machine.h:196) | routed | frame | `CameraManager::update` 0x332771; `CameraManager::getInstance` 0x332539 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::updateWantedLevel` (retail_state_machine.h:198) | routed | frame | `WantedLevelManager::getInstance` 0x2dba05; `WantedLevelManager::update` 0x342fc9 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::updateTrails` (retail_state_machine.h:199) | partial | frame | `TrailMgr::Update` 0x3490f9; `GS3DStuff::s_TrailMgr` | 0x3490f9 at world_session.cpp:828 | real 1 |  |
+| `RetailGS3DStuffHost::updateVisibility` (retail_state_machine.h:200) | routed | frame | `GS3DStuff::updateVisibility` 0x2dd7e1 | GameStateHost | real 1 |  |
+| `RetailGS3DStuffHost::attachEvent` (retail_state_machine.h:202) | partial | frame | `EventManager::attach` 0x354861 | 0x354861 at world_session.cpp:836 | real 1 |  |
 | `RetailWorldLoadHost::loadPerformanceProfile` (retail_world_load.h:187) | routed | load | `GS3DStuff::loadPerformanceProfile` 0x2db549; `GS3DStuff::loadPerformanceProfile0x2db549` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::addMaterialRenderer` (retail_world_load.h:189) | routed | load | `Application::GetMaterialRenderer` 0x2d3c49; `Application::GetMaterialRenderer0x2d3c49` | Frontier, RetailSessionHost | real 2 |  |
 | `RetailWorldLoadHost::setDriverOption` (retail_world_load.h:191) | partial | load | `IVideoDriver::setOption` | 0x2bf775 at world_session.cpp:426 | real 2 |  |
@@ -1678,15 +1678,15 @@ application's AI owner and NPC host reach per call. `RetailWorldSessionOwners::w
 | Interface::method | Status | Phase | Original callee | Routed to / strict stop | Test hosts | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RetailAiCombatSfxHost::playSound` (retail_ai.h:398) | routed | frame | SoundManager: unknown140 = true; playEx(id, 0, false, 1.0f,  | RetailWorldAiCombatSfx -> RetailWorldAiSound::playCombatSfx | real 2 | native owner: retail_audio.h RetailAudio; prod impl: RetailWorldSound:real (`aiCombatPlaySound` / `RetailWorldAiSound::playCombatSfx`: +0x8c bracket, playEx 0x352b69); callee: SoundManager: unknown140 = true; playEx(id, 0, false, 1.0f, |
-| `RetailSoundSlotHost::stop` (retail_audio.h:50) | strict | frame | CSound vtable +0x0c | no address at retail_audio.cpp:1047 | recorded 2 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android: `_getReadySound` 0x353095 has no caller) |
-| `RetailSoundSlotHost::setVolume` (retail_audio.h:51) | strict | frame | CSound vtable +0x20 | no address at retail_audio.cpp:1048 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
-| `RetailSoundSlotHost::update` (retail_audio.h:52) | strict | frame | CSound vtable +0x1c | no address at retail_audio.cpp:1049 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
-| `RetailSoundSlotHost::destroy` (retail_audio.h:53) | strict | frame | CSound vtable +0x04 | no address at retail_audio.cpp:1050 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
-| `RetailSoundSlotHost::resume` (retail_audio.h:54) | strict | frame | CSound vtable +0x14 (Resume) | no address at retail_audio.cpp:1051 | recorded 2 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
-| `RetailSoundSlotHost::staticSound` (retail_audio.h:55) | strict | frame | `CStaticSoundsPool::GetStaticSound` 0x353d0d | 0x353d0d at retail_audio.cpp:1052 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no caller installs a slot) |
-| `RetailSoundSlotHost::streamingSound` (retail_audio.h:56) | strict | frame | _getSoundData + GetStreamingSound, 0 on failure | 0x352f4d at retail_audio.cpp:1053 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no caller installs a slot); callee: _getSoundData 0x352f4d + GetStreamingSound, 0 on failure; owner: SoundManager |
-| `RetailSoundSlotHost::releaseStatic` (retail_audio.h:57) | strict | frame | `CStaticSoundsPool::ReleaseStaticSound` 0x353be5 | 0x353be5 at retail_audio.cpp:1057 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
-| `RetailSoundSlotHost::releaseStreaming` (retail_audio.h:58) | strict | frame | ReleaseSoundData + ReleaseStreamingSound | 0x350ab5 at retail_audio.cpp:1058 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android); callee: ReleaseSoundData 0x350ab5 + ReleaseStreamingSound; owner: SoundManager |
+| `RetailSoundSlotHost::stop` (retail_audio.h:50) | strict | frame | CSound vtable +0x0c | no address at retail_audio.cpp:1048 | recorded 2 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android: `_getReadySound` 0x353095 has no caller) |
+| `RetailSoundSlotHost::setVolume` (retail_audio.h:51) | strict | frame | CSound vtable +0x20 | no address at retail_audio.cpp:1049 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
+| `RetailSoundSlotHost::update` (retail_audio.h:52) | strict | frame | CSound vtable +0x1c | no address at retail_audio.cpp:1050 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
+| `RetailSoundSlotHost::destroy` (retail_audio.h:53) | strict | frame | CSound vtable +0x04 | no address at retail_audio.cpp:1051 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
+| `RetailSoundSlotHost::resume` (retail_audio.h:54) | strict | frame | CSound vtable +0x14 (Resume) | no address at retail_audio.cpp:1052 | recorded 2 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
+| `RetailSoundSlotHost::staticSound` (retail_audio.h:55) | strict | frame | `CStaticSoundsPool::GetStaticSound` 0x353d0d | 0x353d0d at retail_audio.cpp:1053 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no caller installs a slot) |
+| `RetailSoundSlotHost::streamingSound` (retail_audio.h:56) | strict | frame | _getSoundData + GetStreamingSound, 0 on failure | 0x352f4d at retail_audio.cpp:1054 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no caller installs a slot); callee: _getSoundData 0x352f4d + GetStreamingSound, 0 on failure; owner: SoundManager |
+| `RetailSoundSlotHost::releaseStatic` (retail_audio.h:57) | strict | frame | `CStaticSoundsPool::ReleaseStaticSound` 0x353be5 | 0x353be5 at retail_audio.cpp:1058 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android) |
+| `RetailSoundSlotHost::releaseStreaming` (retail_audio.h:58) | strict | frame | ReleaseSoundData + ReleaseStreamingSound | 0x350ab5 at retail_audio.cpp:1059 | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:throw (no CSound on Android); callee: ReleaseSoundData 0x350ab5 + ReleaseStreamingSound; owner: SoundManager |
 | `RetailSoundSlotHost::playerVolume` (retail_audio.h:59) | routed | frame | nativeSetVolumeBig | SlotHost | notReached 1; recorded 1 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::SlotHost:real (nativeSetVolumeBig; the beginCutscene 0x3533b9 mute, oracle); owner: SoundManager |
 | `CarSoundCallbacks::isSoundPlaying` (retail_audio.h:167) | routed | frame | (no comment) | Callbacks | notReached 1; real 3; recorded 1; throw 3 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::Callbacks:real (`RetailWorldSound::carSoundCallbacks`; isSoundPlaying(int, int) 0x352c71); callee: `SoundManager::isSoundPlayingCallback` 0x35397d; owner: SoundManager |
 | `CarSoundCallbacks::play` (retail_audio.h:168) | routed | frame | (no comment) | Callbacks | notReached 1; real 3; recorded 1; throw 3 | native owner: retail_audio.h RetailAudio; prod impl: RetailAudio::Callbacks:real (`RetailWorldSound::carSoundCallbacks`); callee: `SoundManager::playSoundCallback` 0x353901; owner: SoundManager |
@@ -5446,7 +5446,7 @@ Host methods with status `routed` (the cluster tables list them too).
 | `RetailAiNpc::target` | partial | RetailAiNpcBinding:mixed | no address at retail_ai.cpp:985 |
 | `RetailAiNpc::weaponType` | partial | RetailAiNpcBinding:mixed | 0x330355 at retail_ai.cpp:1016 |
 | `RetailAnimationPoseEvaluator::evaluate` | partial | RetailActorPose:mixed | no address at retail_actor_pose.cpp:55 |
-| `RetailMediaBackend::pump` | partial | WaveOutMediaBackend:mixed | no address at retail_audio.cpp:949 |
+| `RetailMediaBackend::pump` | partial | WaveOutMediaBackend:mixed | no address at retail_audio.cpp:950 |
 | `RetailCharacterCombat::combatTarget` | partial | RetailNpcCombatBinding:mixed; Self:mixed | no address at retail_npc.cpp:1328 |
 | `RetailCharacterCombat::combatShadowSetVisible` | partial | RetailNpcCombatBinding:mixed; Self:mixed | no address at retail_npc.cpp:1373 |
 | `RetailCharacterCombat::combatPositionInVehicle` | partial | RetailNpcCombatBinding:real; Self:real | 0x2f4a79 at world_host_npc_combat_binding.cpp:505 |
@@ -5482,11 +5482,11 @@ Strict methods whose throwing body and declaration comment cite no original addr
 | Interface::method | Status | Thrown at | Message |
 | --- | --- | --- | --- |
 | `RetailDirectPlayerHost::setAnimatedRootTranslation` | strict | retail_player_object.cpp:185 | The Player's animation step is Character::updateAnimation (host). |
-| `RetailSoundSlotHost::stop` | strict | retail_audio.cpp:1047 | CSound vt+0x0c Stop |
-| `RetailSoundSlotHost::setVolume` | strict | retail_audio.cpp:1048 | CSound vt+0x20 SetVolume |
-| `RetailSoundSlotHost::update` | strict | retail_audio.cpp:1049 | CSound vt+0x1c Update |
-| `RetailSoundSlotHost::destroy` | strict | retail_audio.cpp:1050 | CSound vt+0x04 deleting destructor |
-| `RetailSoundSlotHost::resume` | strict | retail_audio.cpp:1051 | CSound vt+0x14 Resume |
+| `RetailSoundSlotHost::stop` | strict | retail_audio.cpp:1048 | CSound vt+0x0c Stop |
+| `RetailSoundSlotHost::setVolume` | strict | retail_audio.cpp:1049 | CSound vt+0x20 SetVolume |
+| `RetailSoundSlotHost::update` | strict | retail_audio.cpp:1050 | CSound vt+0x1c Update |
+| `RetailSoundSlotHost::destroy` | strict | retail_audio.cpp:1051 | CSound vt+0x04 deleting destructor |
+| `RetailSoundSlotHost::resume` | strict | retail_audio.cpp:1052 | CSound vt+0x14 Resume |
 | `RetailGSMenusHost::bindVideoDriver` | strict | retail_application.cpp:247 | Application +0x24 IrrlichtDevice vt+0x18 getVideoDriver |
 | `RetailScriptManagerHost::hideAchievement` | strict | world_host_script_manager.cpp:425 | hideAchievement |
 <!-- END GENERATED: noaddr -->

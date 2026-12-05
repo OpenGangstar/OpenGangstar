@@ -30,6 +30,23 @@ constexpr std::int32_t retailF2iz(float value) noexcept
     return static_cast<std::int32_t>(value);
 }
 
+// OG-371: __aeabi_d2iz (double -> int32): every original call goes through the PLT import __aeabi_d2iz@plt 0x1c4844
+// (dynsym UND, size 0x5c; 117 call sites). Its body is libgcc ieee754-df.S __fixdfsi (the same NDK 1.6 r1
+// android/libgcc.a(_fixdfsi.o), 0x5c bytes): exponent 0x7ff with a nonzero mantissa (NaN) gives 0, without one
+// (infinities) saturates by sign; exponent below 0x3ff (|v| < 1) gives 0; exponent 0x41e and up (|v| >= 2^31)
+// saturates to 0x7fffffff / 0x80000000 by sign (mvneq / ands at +0x48); otherwise the mantissa shifted right,
+// negated for a set sign bit: truncation toward zero.
+constexpr std::int32_t retailD2iz(double value) noexcept
+{
+    if (value != value)
+        return 0;
+    if (value >= 2147483648.0)
+        return INT32_MAX;
+    if (value <= -2147483648.0)
+        return INT32_MIN;
+    return static_cast<std::int32_t>(value);
+}
+
 constexpr std::uint32_t retailF2uiz(float value) noexcept
 {
     if (!(value >= 1.0f)) // NaN, negative, zero and below one

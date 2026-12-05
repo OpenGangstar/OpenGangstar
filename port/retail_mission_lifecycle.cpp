@@ -1,5 +1,7 @@
 #include "retail_mission_lifecycle.h"
 
+#include "retail_libgcc.h"
+
 #include <utility>
 
 // ---- Mission (Mission.cpp) ----
@@ -392,8 +394,8 @@ void RetailReward::update(RetailRewardHost& host, double elapsed)
 {
     if (host.inCinematic()) return;
     if (countingDown) {
-        // timer -= elapsed: __aeabi_i2d, __aeabi_dsub, __aeabi_d2iz.
-        timer = static_cast<int32_t>(static_cast<double>(timer) - elapsed);
+        // timer -= elapsed: __aeabi_i2d, __aeabi_dsub, __aeabi_d2iz 0x32ae0a (retail_libgcc.h).
+        timer = retailD2iz(static_cast<double>(timer) - elapsed);
         if (timer <= 0) {
             host.hideCash();
             active = false;
@@ -401,7 +403,7 @@ void RetailReward::update(RetailRewardHost& host, double elapsed)
             countingDown = false;
         }
     } else if (currentAnimation == rewardAnimation) {
-        host.updateAnimation(static_cast<int32_t>(elapsed));
+        host.updateAnimation(retailD2iz(elapsed)); // __aeabi_d2iz 0x32ae24
         if (host.animationOver()) {
             host.showCash();
             countingDown = true;

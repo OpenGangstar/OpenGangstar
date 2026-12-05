@@ -6,7 +6,9 @@
 #include "city_particles.h"
 #include "filesystem.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -155,6 +157,120 @@ void emitterTracks(FileSystemBase& assets)
     if (in.at != in.size) throw std::runtime_error("emitter track fixture not consumed");
 }
 
+// OG-371: applyValue 0x28dc6d compares (`blt` 0x28dca6) and converts (`__aeabi_i2f` 0x28dce8 / 0x28dcf6) the key
+// times as int32. A source word of 2^31 (0x80000000) is INT32_MIN, the earliest key.
+void signedKeyTimes()
+{
+    CityParticleEmitter emitter{};
+    emitter.tracks[CityParticleParameter::birthRate] = {{INT32_MIN, 7.f}, {0, 1.f}, {1000, 3.f}};
+    const auto at = [&](int32_t time) {
+        return cityParticleParameter(emitter, CityParticleParameter::birthRate, time, -1.f);
+    };
+    // 2^31 ms (word 0x80000000): the exact first key.
+    expect(bits(at(INT32_MIN)), bits(7.f), "2^31 ms key exact");
+    // Between 2^31 ms (INT32_MIN) and 0: i2f(-1 - INT32_MIN) / i2f(0 - INT32_MIN wraps to INT32_MIN) is -1, clamped 0.
+    expect(bits(at(-1)), bits(7.f), "bracket from the 2^31 ms key");
+    expect(bits(at(500)), bits(2.f), "time 500 after the 2^31 ms key");
+    expect(bits(at(1000)), bits(3.f), "last key exact");
+    expect(bits(at(INT32_MAX)), bits(3.f), "after the last key");
+}
+
+std::vector<unsigned char> readResource(FileSystemBase& files, const char* name)
+{
+    IFileStream* file = files.openResource(name);
+    if (!file) throw std::runtime_error(std::string("missing ") + name);
+    std::vector<unsigned char> bytes(static_cast<size_t>(file->size()));
+    const auto read = file->read(bytes.data(), bytes.size());
+    files.closeFile(file);
+    if (read != bytes.size()) throw std::runtime_error(std::string("short read ") + name);
+    return bytes;
+}
+
+// The retail resources, except one file served from memory.
+class PatchedFiles final : public FileSystemBase {
+public:
+    class Stream final : public IFileStream {
+    public:
+        explicit Stream(const std::vector<unsigned char>& b) : data(b) {}
+        unsigned long long size() const override { return data.size(); }
+        bool canRead() const override { return true; }
+        bool canWrite() const override { return false; }
+        unsigned long long read(unsigned char* out, unsigned long long n) override {
+            const auto count = std::min<unsigned long long>(n, data.size() - at);
+            std::memcpy(out, data.data() + at, static_cast<size_t>(count));
+            at += static_cast<size_t>(count);
+            return count;
+        }
+        unsigned long long write(const unsigned char*, unsigned long long) override { return 0; }
+        void seek(unsigned long long p) override { at = static_cast<size_t>(std::min<unsigned long long>(p, data.size())); }
+        unsigned long long tell() const override { return at; }
+    private:
+        const std::vector<unsigned char>& data;
+        size_t at = 0;
+    };
+    PatchedFiles(FileSystemBase& base, std::string name, std::vector<unsigned char> bytes)
+        : base(base), name(std::move(name)), bytes(std::move(bytes)) {}
+    const char* getRootPath() const override { return base.getRootPath(); }
+    const char* getResourcesPath() const override { return base.getResourcesPath(); }
+    const char* getSaveFilesPath() const override { return base.getSaveFilesPath(); }
+    void closeFile(IFileStream*& file) override { delete file; file = nullptr; }
+    IFileStream* openFile(const char* file) override { return openResource(file); }
+    IFileStream* openResource(const char* file) override {
+        return name == file ? new Stream(bytes) : base.openResource(file);
+    }
+    IFileStream* openSavefile(const char*) override { return nullptr; }
+private:
+    FileSystemBase& base;
+    std::string name;
+    std::vector<unsigned char> bytes;
+};
+
+// OG-371: the BRES emitter track loader keeps each key time word as the int32 applyValue reads. p_smoke_00's
+// birthRate key time 0 rewritten to the word 0x80000000 (2^31 ms) loads as INT32_MIN; the former uint32 reader
+// rejected every word above INT32_MAX.
+void signedKeyWordLoad(FileSystemBase& assets)
+{
+    const char* path = "p_smoke_00.bdae";
+    const auto scene = loadCityScene(assets, path);
+    const auto& keys = scene.particleEmitters.at(0).tracks.at(CityParticleParameter::birthRate);
+    if (keys.size() < 2 || keys[0].timeMs != 0) throw std::runtime_error("p_smoke_00 birthRate keys changed");
+    const auto original = readResource(assets, path);
+    // Every source time array holding the same words; the birthRate one is the patch that changes that track.
+    const uint32_t twoTo31 = 0x80000000u;
+    std::vector<CityScene> loaded;
+    for (size_t at = 0; at + keys.size() * 4 <= original.size(); at += 4) {
+        bool same = true;
+        for (size_t k = 0; k < keys.size() && same; ++k) {
+            int32_t word;
+            std::memcpy(&word, original.data() + at + k * 4, 4);
+            same = word == keys[k].timeMs;
+        }
+        if (!same) continue;
+        auto bytes = original;
+        std::memcpy(bytes.data() + at, &twoTo31, 4);
+        PatchedFiles patched(assets, path, std::move(bytes));
+        CityScene candidate;
+        try {
+            candidate = loadCityScene(patched, path);
+        } catch (const std::runtime_error&) {
+            continue; // another track's array, whose own reader rejects the word
+        }
+        if (candidate.particleEmitters.at(0).tracks.at(CityParticleParameter::birthRate).at(0).timeMs != 0)
+            loaded.push_back(std::move(candidate));
+    }
+    if (loaded.size() != 1) throw std::runtime_error("p_smoke_00 birthRate time array not found once");
+    const auto& emitter = loaded.front().particleEmitters.at(0);
+    const auto& signedKeys = emitter.tracks.at(CityParticleParameter::birthRate);
+    expect(static_cast<uint32_t>(signedKeys.at(0).timeMs), twoTo31, "2^31 ms key word loads as INT32_MIN");
+    const auto at = [&](int32_t time) {
+        return cityParticleParameter(emitter, CityParticleParameter::birthRate, time, -1.f);
+    };
+    expect(bits(at(INT32_MIN)), bits(keys[0].value), "2^31 ms key exact");
+    // i2f(10 - INT32_MIN) / i2f(keys[1] - INT32_MIN): both wrap negative and round to -2^31, amount 1.
+    expect(bits(at(10)), bits(keys[1].value), "bracket from the 2^31 ms key");
+    expect(bits(at(keys[1].timeMs)), bits(keys[1].value), "second key exact");
+}
+
 void trailCases()
 {
     Reader in{original_trail, sizeof(original_trail) / 4};
@@ -214,9 +330,12 @@ void trailCases()
 int main(int argc, char** argv)
 {
     try {
+        signedKeyTimes();
+        const auto keyWords = compared;
+        std::cout << "Particle key times: " << keyWords << " signed (int32) samples.\n";
         trailCases();
         const auto trailWords = compared;
-        std::cout << "Trail/TrailMgr: " << trailWords << " words identical to original execution.\n";
+        std::cout << "Trail/TrailMgr: " << trailWords - keyWords << " words identical to original execution.\n";
         if (argc == 3 && std::string(argv[1]) == "--assets") {
             ResourceFileSystem assets(argv[2]);
             particleScene(assets, "p_smoke_00.bdae", original_p_smoke_00, sizeof(original_p_smoke_00) / 4);
@@ -240,6 +359,8 @@ int main(int argc, char** argv)
             emitterTracks(assets);
             std::cout << "Emitter parameter tracks: 10 retail tracks, " << compared - particleWords - colorWords
                       << " samples identical to original execution.\n";
+            signedKeyWordLoad(assets);
+            std::cout << "Emitter key time word 2^31: loads and samples as INT32_MIN.\n";
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

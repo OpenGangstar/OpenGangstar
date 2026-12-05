@@ -9818,7 +9818,7 @@
     {
       "id": "OG-371",
       "title": "libgcc follow-ups: retail_gs_failure.cpp d2iz duplicate of retailD2iz; CityParticleKey times converted unsigned but original signed (f2iz)",
-      "status": "REVIEWED",
+      "status": "DONE",
       "notes": "From OG-364 review. retail_animation integerCursor throw is documented deliberate (ROOT_MOTION.md) - leave. Worker done: retailD2iz (__aeabi_d2iz PLT 0x1c4844, __fixdfsi) moved to retail_libgcc.h; gs_failure/gs_menus copies removed; menu/Reward/SoundManager raw casts or throws now d2iz. CityParticleKey: original compares signed + i2f (not f2iz); timeMs int32, loader accepts >INT32_MAX words. Review ACCEPT-WITH-FIXES (second MenuManager::update d2iz at 0x2e5014). Final on 153cd0c."
     },
     {
@@ -9836,7 +9836,7 @@
     {
       "id": "OG-374",
       "title": "libgcc sweep: audit the remaining __aeabi_d2iz call sites (117 in original) for port divergence; CityDiffuseColorKey signed key times; particle loader rejects equal adjacent key times (original accepts)",
-      "status": "AVAILABLE",
+      "status": "IN_PROGRESS",
       "notes": "From OG-371. After OG-371 lands. From OG-371 review: retail_hud.cpp raw int32_t(double) casts at ~608/691/795/1057 -> retailD2iz (verify d2iz in original); particle loader strict-increase comment must say original does no validation."
     }
   ],

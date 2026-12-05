@@ -101,16 +101,6 @@ void RetailGS3DStuff::wakeup(const StateMachine *) {
     host.clearTouchScreen();
 }
 
-std::int32_t retailD2iz(double value) {
-    if (value != value)
-        return 0;
-    if (value >= 2147483648.0)
-        return std::numeric_limits<std::int32_t>::max();
-    if (value <= -2147483649.0)
-        return std::numeric_limits<std::int32_t>::min();
-    return static_cast<std::int32_t>(value); // truncation toward zero
-}
-
 void RetailGS3DStuff::update(StateMachine *sm) {
     // 0x2e079e Application::GetInstance (its +0x24 device, +0x38 EventManager, +0x60 / +0x64 physics
     // words are the host's); 0x2e07aa PhysicAttributes::s_world is read once here, used by the leaf.

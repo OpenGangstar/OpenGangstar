@@ -17,11 +17,9 @@ constexpr std::int32_t repairSound = 0xd4;  // 212
 constexpr std::int32_t paidSound = 0xd6;    // 214
 constexpr std::int32_t refusedSound = 0xdb; // 219
 
-std::int32_t d2iz(double value) { return retailD2iz(value); } // __aeabi_d2iz
-
 // (int)((double)timer - StateMachine::getTimeStamp()): __aeabi_i2d, __aeabi_dsub, __aeabi_d2iz.
 std::int32_t elapse(std::int32_t timer, const StateMachine *sm) {
-    return d2iz(static_cast<double>(timer) - sm->getTimeStamp());
+    return retailD2iz(static_cast<double>(timer) - sm->getTimeStamp());
 }
 } // namespace
 

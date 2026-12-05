@@ -1,5 +1,7 @@
 #include "retail_menu.h"
 
+#include "retail_libgcc.h"
+
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -459,7 +461,8 @@ void RetailMenuManager::update() // 0x2e4e7d
 {
     consumedCursorCount = 0;
     if (host.depth() > 0) {
-        menuTimeMs = static_cast<int32_t>(static_cast<double>(menuTimeMs) + host.timeStamp());
+        // __aeabi_i2d 0x2e4eaa, __aeabi_dadd 0x2e4ec0, __aeabi_d2iz 0x2e4ec4 (retail_libgcc.h).
+        menuTimeMs = retailD2iz(static_cast<double>(menuTimeMs) + host.timeStamp());
         for (int32_t i = 0; i < cursorCount; ++i) cursors[static_cast<size_t>(i)].pressed = 0;
         auto ids = host.touches();
         if (cheatsUnlockAllowed && !cheatsUnlocked && !ids.empty()) {
@@ -530,12 +533,13 @@ void RetailMenuManager::update() // 0x2e4e7d
     if (!allWidgetsHidden) {
         allWidgetsHidden = updateWidgetVisibility();
         if (!allWidgetsHidden) {
-            host.updateMenuFX(static_cast<int32_t>(host.timeStamp()));
+            // getTimeStamp 0x2e5010, __aeabi_d2iz 0x2e5014 (retail_libgcc.h), then the +0xbc object's vt+0x10 at 0x2e501e.
+            host.updateMenuFX(retailD2iz(host.timeStamp()));
             return;
         }
     }
     if (visibleTextCount == 0) return;
-    host.updateMenuFX(static_cast<int32_t>(host.timeStamp()));
+    host.updateMenuFX(retailD2iz(host.timeStamp())); // the same 0x2e5006..0x2e501e tail
 }
 
 void RetailMenuManager::push(const char* name, bool silent) // 0x2e64bd

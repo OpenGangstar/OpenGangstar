@@ -55,20 +55,21 @@ float cityParticleParameter(const CityParticleEmitter& emitter, CityParticlePara
     const auto& keys = found->second;
     // applyValue 0x28dc6d: binary search for the last key not after time (else key 0); the key
     // alone at an exact or last key, otherwise CFloat interpolation with the int32-wrapped time
-    // differences and the bracket amount clamped to [0, 1].
+    // differences and the bracket amount clamped to [0, 1]. The key times are int32: the signed
+    // `cmp` / `blt` at 0x28dca4 / 0x28dca6 and `subs`, `__aeabi_i2f` at 0x28dce4 / 0x28dce8 and 0x28dcf4 / 0x28dcf6.
     const auto next = std::upper_bound(keys.begin(), keys.end(), time,
-        [](int32_t ms, const CityParticleKey& key) { return int64_t(ms) < int64_t(key.timeMs); });
+        [](int32_t ms, const CityParticleKey& key) { return ms < key.timeMs; });
     const size_t index = next == keys.begin() ? 0 : size_t(next - keys.begin()) - 1;
     const auto& first = keys[index];
-    if (int64_t(time) == int64_t(first.timeMs) || index + 1 == keys.size()) return first.value;
+    if (time == first.timeMs || index + 1 == keys.size()) return first.value;
     const auto& second = keys[index + 1];
-    const auto difference = [](uint32_t a, uint32_t b) {
-        const uint32_t bits = a - b;
+    const auto difference = [](int32_t a, int32_t b) {
+        const uint32_t bits = uint32_t(a) - uint32_t(b);
         int32_t value;
         std::memcpy(&value, &bits, 4);
         return value;
     };
-    const float amount = std::clamp(float(difference(uint32_t(time), first.timeMs)) /
+    const float amount = std::clamp(float(difference(time, first.timeMs)) /
                                     float(difference(second.timeMs, first.timeMs)), 0.f, 1.f);
     return first.value + (second.value - first.value) * amount;
 }

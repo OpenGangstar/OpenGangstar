@@ -5,6 +5,7 @@
 
 #include "FileSystemBase.h"
 #include "IFileStream.h"
+#include "retail_libgcc.h"
 
 
 #include <algorithm>
@@ -1244,13 +1245,11 @@ void RetailAudio::update()
 
 void RetailAudio::update(double elapsedMs)
 {
-    // SoundManager::update 0x353175 converts elapsed with __aeabi_d2iz. For each
-    // sound index, a finished radio track (radio on, not paused) replaces that
-    // index's slot pass with the next pick, played through playEx at volume 1.
+    // SoundManager::update 0x353175 converts elapsed with __aeabi_d2iz (0x3531f4, retail_libgcc.h:
+    // NaN 0, saturating at +-2^31). For each sound index, a finished radio track (radio on, not paused)
+    // replaces that index's slot pass with the next pick, played through playEx at volume 1.
     if (flags & 2) {
-        if (!std::isfinite(elapsedMs) || std::abs(elapsedMs) >= 2147483648.0)
-            throw std::invalid_argument("Invalid sound update interval.");
-        const int elapsed = static_cast<int>(elapsedMs);
+        const int elapsed = retailD2iz(elapsedMs);
         for (int id = 0; id < static_cast<int>(slots.size()); ++id) {
             if ((flags & 1) && !media->mediaPlaying(radioTrack) && !(flags & 128)) {
                 radioTrack = static_cast<int32_t>(schedule.nextTrack(radioStation, radioController()));

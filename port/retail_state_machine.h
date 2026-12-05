@@ -35,6 +35,7 @@
 #include "retail_events.h"
 #include "retail_gs_menus.h"
 #include "retail_game_object_list.h"
+#include "retail_libgcc.h" // retailD2iz
 #include "retail_sprite.h"
 #include "retail_world_load.h"
 
@@ -200,10 +201,6 @@ class RetailGS3DStuffHost {
     // Application +0x38 EventManager::attach(id, receiver) 0x354861.
     virtual void attachEvent(std::int32_t id, RetailEventReceiver &receiver) = 0;
 };
-
-// __aeabi_d2iz (libgcc fixdfsi): truncation toward zero; a value outside int32 saturates to
-// INT32_MAX / INT32_MIN, NaN converts to 0.
-std::int32_t retailD2iz(double value);
 
 // GS3DStuff (28 bytes: StateBase vtable +0, IEventReceiver vtable +4, +8..+0x13 not written by the
 // constructor, +0x14 unknownFlag20, +0x15 drawable, +0x18 unknown24).

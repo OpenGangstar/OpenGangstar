@@ -1236,6 +1236,8 @@ CityScene loadBres(FileSystemBase& assets, const std::string& path)
     return scene;
 }
 
+int32_t signedBresWord(const BresReader& bres, uint32_t offset);
+
 void readParticleEmitters(const BresReader& bres, CityScene& scene, bool standaloneDiffuse = false)
 {
     const auto root = scene.rootOffset;
@@ -1358,8 +1360,11 @@ void readParticleEmitters(const BresReader& bres, CityScene& scene, bool standal
             auto& keys = track->second;
             keys.reserve(keyCount);
             for (uint32_t k = 0; k < keyCount; ++k) {
-                const auto ms = bres.word(times + k * 4);
-                if (ms > INT32_MAX || (!keys.empty() && ms <= keys.back().timeMs)) bres.fail();
+                // OG-371: CAnimationTrack::applyValue 0x28dc6d reads the key time words as int32 (the
+                // signed `blt` at 0x28dca6, `__aeabi_i2f` of the differences at 0x28dce8 / 0x28dcf6): a
+                // word at or above 2^31 is a negative time, not one past INT32_MAX.
+                const auto ms = signedBresWord(bres, times + k * 4);
+                if (!keys.empty() && ms <= keys.back().timeMs) bres.fail();
                 keys.push_back({ms, bres.scalar(values + k * 4)});
             }
         }

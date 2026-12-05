@@ -173,7 +173,8 @@ enum class CityParticleParameter : uint32_t {
     birthRate = 28, targetSize = 29, sizeVariation = 30, speedVariation = 32, animationLength = 43
 };
 
-struct CityParticleKey { uint32_t timeMs; float value; };
+// timeMs is the signed source word (CAnimationTrack::applyValue 0x28dc6d compares and converts it as int32).
+struct CityParticleKey { int32_t timeMs; float value; };
 struct CityDiffuseColorKey { uint32_t timeMs; std::array<float, 4> rgba; };
 
 struct CityParticleEmitter {
