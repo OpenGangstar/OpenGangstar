@@ -22,6 +22,15 @@
 // Notify / Update of each state, the OnEvent / UpdateLocalization of each widget). Those overrides
 // are not ported: calling one throws RetailMenuError naming the original symbol and address. A slot a
 // class does not override runs the ported base (Menus::Splash overrides nothing, so it runs end to end).
+//
+// OG-342: the script Tutorial state is ported end to end: Menus::Tutorial::Show 0x2ea435 (MenuState::Show,
+// sound 0xd5; BlockingTutorial's vt+0xc too), GotFocus 0x2e9255 / LostFocus 0x2e94e5 (widget 0x17
+// SetListener), Notify 0x2ea33d (a widget 0x17 message 1 is MenuManager::pop(true), sound 0xd2), and the
+// widget 0x17 Widgets::Tutorial::OnEvent 0x2ee979 (press / scroll drag / "btnClose" release -> Notify(1)) and
+// UpdateLocalization 0x2ef6f5 (MenuManager::getTutorialIds texts, textHeight, scroll arrows). ShowTutorial
+// 0x33abb8 / HideTutorial 0x33ab78 reach it through MenuManager push / popAll / popTo, and its depth through
+// MenuManager::getDepth 0x2e465d (MenuFX +0xe4) and retailMenuStateDepth(menu, "Tutorial") (MenuState::GetDepth
+// 0x2e7351, +0x64 = the stack depth at its Show).
 
 #include "retail_menu.h"
 
@@ -73,7 +82,7 @@ public:
     void updateLocalization();
     bool isVisible() const { return visible; }      // 0x2ebe35
     bool isEnabled() const { return enabled; }      // 0x2ebe3d
-    void setListener(RetailMenuState* state);       // MenuWidget::SetListener 0x2ebe49
+    void setListener(RetailMenuState* state);       // MenuWidget::SetListener 0x2ebe49 (OG-342: no Notify to an equal listener)
 
     // Fields beyond the base, by original offset (the class's operator new size bounds them).
     int32_t word(uint32_t offset) const;
@@ -93,6 +102,10 @@ private:
     const Override* overridden(int32_t slot) const;
     void baseShow();
     void baseHide(bool animate);
+    // OG-342: Widgets::Tutorial::OnEvent 0x2ee979 / UpdateLocalization 0x2ef6f5.
+    void tutorialOnEvent(RetailFxEvent& event);
+    void tutorialUpdateLocalization();
+    std::string tutorialPart(const char* site, const char* suffix) const;
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };
@@ -151,6 +164,8 @@ private:
     [[noreturn]] void unported(int32_t slot) const;
     const Override* overridden(int32_t slot) const;
     RetailMenuWidget* widget(int32_t index, const char* site) const;
+    // Menus::Tutorial and Menus::BlockingTutorial share vt+0xc Menus::Tutorial::Show 0x2ea435.
+    static bool isTutorialClass(const char* className);
     RetailMenuFX& menu;
     std::vector<uint8_t> fields;
 };

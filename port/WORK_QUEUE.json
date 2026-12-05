@@ -8748,7 +8748,7 @@
     },
     {
       "id": "OG-290",
-      "description": "Retire object decoding and approximate playback: `CityDistrict::vehicles` / `spawnPoints` decoding, `loadCityOpening` actors, `CitySpawnPool` / `CitySpawnScheduler` / `updateCitySpawns`, `CityPlayback` actor / vehicle / pedestrian / traffic / race / fight, `CityVisibilityHost`, `CityCameraHost` / `CityCameraWorld`, `CityTerrain`; remove the run-time switch",
+      "description": "Retire object decoding and approximate playback: `CityDistrict::vehicles` / `spawnPoints` decoding, `loadCityOpening` actors, `CitySpawnPool` / `CitySpawnScheduler` / `updateCitySpawns`, `CityPlayback` actor / vehicle / pedestrian / traffic / race / fight, `CityVisibilityHost`, `CityCameraHost` / `CityCameraWorld`, `CityTerrain`; remove the run-time switch Also (OG-342 review): replace the CityRender tutorial caption flags with the real Menus::Tutorial state via MenuRuntime::menuManager(); add a menuPopAll hook.",
       "resources": [
         "port/city_view.*",
         "port/city_assets.*",
@@ -9636,15 +9636,15 @@
     },
     {
       "id": "OG-342",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "description": "Port the real Menus::Tutorial menu state (Show 0x2ea434 with sound 0xd5, Notify tap-to-dismiss, depth accounting via MenuState::GetDepth 0x2e7351) over the native menu owners, so ShowTutorial/HideTutorial push/pop a real state instead of the caption-flag depth model (cityScriptMenuDepth from OG-331, fight.menuDepth from OG-332). Retire the model once the real state exists.",
-      "notes": "From OG-331 review; dispatched on f94bd04. Worker done (vs 1785fe2): Menus::Tutorial Show/GotFocus/LostFocus/Notify, Widgets::Tutorial OnEvent/UpdateLocalization ported with 485-row oracle; SetListener same-listener fix. vulkan.cpp call-site switch listed in notes.md (follow-up). Gaps: RetailMenuManager::update not called in game; popAll hook; BlockingTutorial overrides."
+      "notes": "From OG-331 review; dispatched on f94bd04. Worker done (vs 1785fe2): Menus::Tutorial Show/GotFocus/LostFocus/Notify, Widgets::Tutorial OnEvent/UpdateLocalization ported with 485-row oracle; SetListener same-listener fix. vulkan.cpp call-site switch listed in notes.md (follow-up). Gaps: RetailMenuManager::update not called in game; popAll hook; BlockingTutorial overrides. Review ACCEPT (final on bc0f12f). Follow-up in OG-290: CityRender caption flags (vulkan.cpp writes 5089..12844, smoke reads 10972..11158, caption draws 3771-3834) -> menu manager; menuPopAll hook. Retail-session path already has tap-to-dismiss. Note: production ShowTutorial throws without an audio device."
     },
     {
       "id": "OG-341",
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "description": "Session tests: pass a stepped deviceClock in world_host_npc / world_host_player / world_host_side_mission_session (OG-335 follow-up), and find the og239_world_session_* %TEMP% save-dir leak (~1075 stale dirs) and make every test remove its save dir on all exit paths. Blocked until OG-335 lands.",
-      "notes": "From OG-335 review. Dispatched on b758238. Worker done (vs b758238): tests/session_test_support.h (SteppedClock, freshTestDirectory, installTestCleanup incl. abort/SEH/CRT dialogs); 8 tests switched; 0 new dirs over 4 ctest runs. ~3750 stale og* dirs left for user; 611 OpenGangstar-jump-child-* from retail_jump_surface (separate)."
+      "notes": "From OG-335 review. Dispatched on b758238. Worker done (vs b758238): tests/session_test_support.h (SteppedClock, freshTestDirectory, installTestCleanup incl. abort/SEH/CRT dialogs); 8 tests switched; 0 new dirs over 4 ctest runs. ~3750 stale og* dirs left for user; 611 OpenGangstar-jump-child-* from retail_jump_surface (separate). Review ACCEPT-WITH-FIXES: CRT report hook aborts (Debug asserts no longer exit 0), signal named on stderr, header comment scope corrected (div-by-zero / stack overflow / fail-fast still leak)."
     },
     {
       "id": "OG-343",

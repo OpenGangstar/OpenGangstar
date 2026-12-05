@@ -8,6 +8,7 @@
 // symbol at the oracle's address, and (OG-285a) that in game they and the MenuManager widgets are the
 // ported MenuFX layer (menu_runtime_fx.h). With --assets the menu is the retail newmenu.swf.
 #include "menu_runtime.h"
+#include "menu_runtime_fx.h"
 
 #include "StateMachine.h"
 #include "TouchScreenBase.h"
@@ -276,14 +277,39 @@ void menuHost(const std::filesystem::path& root)
                   {"MenuFX::GetCurrentState 0x3ecaa9 is NULL"});
     requireThrows("MenuManager::switchTo of an unregistered state", [&] { manager.switchTo("Pause", true); },
                   {"MenuFX::GetCurrentState 0x3ecaa9 is NULL"});
-    // A state whose overrides are not ported throws naming the original.
-    bool tutorialShow = false;
+    // OG-342: the script Tutorial state over newmenu.swf. ShowTutorial 0x33abb8 is setTutorialIds, then
+    // push("Tutorial", true): MenuFX::PushMenu (Menus::Tutorial::Show: +0x64 = 1, sound 0xd5; GotFocus shows
+    // widgetTutorial and listens to it), then the refresh (Widgets::Tutorial::UpdateLocalization).
+    manager.setTutorialIds(0x306f, 0x306e); // script 28's ShowTutorial payload
+    bool audio = true;
     try {
         manager.push("Tutorial", true);
-    } catch (const RetailMenuError& error) {
-        tutorialShow = std::string(error.what()).find("Menus::Tutorial::Show 0x2ea435") != std::string::npos;
+    } catch (const std::runtime_error& error) {
+        if (std::string(error.what()).rfind("Open game audio output", 0) != 0) throw;
+        std::cout << "No audio output device: Menus::Tutorial::Show's sound 0xd5 stopped the push.\n";
+        audio = false;
     }
-    require(tutorialShow, "MenuFX::PushMenu(\"Tutorial\") reaches Menus::Tutorial::Show");
+    if (audio) {
+        require(host.depth() == 1 && host.currentStateName() == "Tutorial" && host.stateDepth("Tutorial") == 1 &&
+                    manager.getDepth() == 1,
+                "MenuManager::push(\"Tutorial\") is MenuState::GetDepth 1 and MenuManager::getDepth 1");
+        require(host.widgetVisible(23) && host.widgetCharacterVisible(23), "Menus::Tutorial shows widgetTutorial");
+        menu.drawTexts(); // the in-game overlay draws the root movie with widgetTutorial shown
+        // A tap: the "btnClose" release (RenderFX event 6) through MenuFX::OnEvent -> Widgets::Tutorial::OnEvent
+        // -> Menus::Tutorial::Notify(1) -> MenuManager::pop(true), then sound 0xd2.
+        RetailFxEvent close;
+        close.type = 6;
+        close.name = "btnClose";
+        close.character = host.findText("widgetTutorial.group.btnClose");
+        host.menuFXStack().onEvent(close);
+        require(close.handled && host.depth() == 0 && host.stateDepth("Tutorial") == 0 && !host.widgetVisible(23),
+                "the btnClose tap pops the Tutorial state");
+        // HideTutorial 0x33ab78: getDepth > 0 -> popTo("Tutorial", true, true).
+        manager.push("Tutorial", true);
+        require(host.depth() == 1 && host.stateDepth("Tutorial") == 1, "ShowTutorial pushes the Tutorial again");
+        manager.popTo("Tutorial", true, true);
+        require(host.depth() == 0 && host.stateDepth("Tutorial") == 0, "HideTutorial's popTo pops it");
+    }
     std::filesystem::remove_all(saves);
 }
 } // namespace

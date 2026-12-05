@@ -71,6 +71,15 @@ void writeWord(std::vector<uint8_t>& fields, uint32_t offset, int32_t value)
     std::memcpy(fields.data() + offset, &value, sizeof value);
 }
 
+// __aeabi_f2iz: truncation toward zero, saturating out of range, NaN -> 0.
+int32_t aeabiF2iz(float value)
+{
+    if (value != value) return 0;
+    if (value >= 2147483648.0f) return INT32_MAX;
+    if (value <= -2147483648.0f) return INT32_MIN;
+    return static_cast<int32_t>(value);
+}
+
 int32_t floatBits(float value)
 {
     int32_t bits;
@@ -180,8 +189,8 @@ const std::vector<RetailMenuWidget::Kind>& retailMenuWidgetKinds()
         {"Widgets::Confirm", "widgetConfirm", 0x1c,
          {{0x14, "Widgets::Dialog::OnEvent", 0x2ee061}, {0x18, "Widgets::Confirm::UpdateLocalization", 0x2edec1}}},
         {"MenuWidget", "widgetCarRepair", 0x14, {}},
-        {"Widgets::Tutorial", "widgetTutorial", 0x28,
-         {{0x14, "Widgets::Tutorial::OnEvent", 0x2ee979}, {0x18, "Widgets::Tutorial::UpdateLocalization", 0x2ef6f5}}},
+        // OG-342: Widgets::Tutorial::OnEvent 0x2ee979 and UpdateLocalization 0x2ef6f5 are ported.
+        {"Widgets::Tutorial", "widgetTutorial", 0x28, {}},
         {"Widgets::BlockingTutorial", "widgetTutoBlock", 0x28,
          {{0x14, "Widgets::BlockingTutorial::OnEvent", 0x2eebc5},
           {0x18, "Widgets::BlockingTutorial::UpdateLocalization", 0x2ef8c5}}},
@@ -217,7 +226,6 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
     const O optionsNotify{0x34, "Menus::Options::Notify", 0x2eab95};
     const O infosUpdate{0x1c, "Menus::Infos::Update", 0x2eab21};
     const O infosNotify{0x34, "Menus::Infos::Notify", 0x2ea7f5};
-    const O tutorialShow{0xc, "Menus::Tutorial::Show", 0x2ea435};
     static const std::vector<RetailMenuState::Kind> kinds{
         {"Menus::MainMenu", "MainMenu", 0x6c, {0, 0x14},
          {{0x14, "Menus::MainMenu::GotFocus", 0x2e87f5}, {0x18, "Menus::MainMenu::LostFocus", 0x2e9285},
@@ -267,11 +275,11 @@ const std::vector<RetailMenuState::Kind>& retailMenuStateKinds()
          {{0xc, "Menus::Achievement::Show", 0x2ea2e5}, {0x14, "Menus::Achievement::GotFocus", 0x2e91fd},
           {0x18, "Menus::Achievement::LostFocus", 0x2e948d}, {0x1c, "Menus::Achievement::Update", 0x2e7659}}},
         {"Menus::BlockingTutorial", "BlockingTutorial", 0x68, {0x17},
-         {tutorialShow, {0x14, "Menus::BlockingTutorial::GotFocus", 0x2e9229},
+         {{0x14, "Menus::BlockingTutorial::GotFocus", 0x2e9229},
           {0x18, "Menus::BlockingTutorial::LostFocus", 0x2e94b9}, {0x34, "Menus::BlockingTutorial::Notify", 0x2ea3b9}}},
-        {"Menus::Tutorial", "Tutorial", 0x68, {0x17},
-         {tutorialShow, {0x14, "Menus::Tutorial::GotFocus", 0x2e9255}, {0x18, "Menus::Tutorial::LostFocus", 0x2e94e5},
-          {0x34, "Menus::Tutorial::Notify", 0x2ea33d}}},
+        // OG-342: Menus::Tutorial::Show 0x2ea435 (also BlockingTutorial's vt+0xc), GotFocus 0x2e9255,
+        // LostFocus 0x2e94e5 and Notify 0x2ea33d are ported in RetailMenuState.
+        {"Menus::Tutorial", "Tutorial", 0x68, {0x17}, {}},
         {"Menus::InGameWeaponShop", "InGameWeaponShop", 0x74, {0x1b, 1, 0x11, 0x13, 0x11, 0x10, 3, 0x12},
          {{0x10, "Menus::InGameWeaponShop::Hide (StateMachine::popState 0x2d63f9)", 0x2e86dd},
           {0x14, "Menus::InGameWeaponShop::GotFocus", 0x2e8fb5},
@@ -506,20 +514,125 @@ void RetailMenuWidget::disable()
 }
 
 // MenuWidget::OnEvent 0x2ebe41 and UpdateLocalization 0x2ebe45 do nothing.
-void RetailMenuWidget::onEvent(RetailFxEvent&)
+void RetailMenuWidget::onEvent(RetailFxEvent& event)
 {
     if (overridden(0x14)) unported(0x14);
+    if (std::strcmp(kind.className, "Widgets::Tutorial") == 0) tutorialOnEvent(event);
 }
 
 void RetailMenuWidget::updateLocalization()
 {
     if (overridden(0x18)) unported(0x18);
+    if (std::strcmp(kind.className, "Widgets::Tutorial") == 0) tutorialUpdateLocalization();
 }
 
-// MenuWidget::SetListener 0x2ebe49: the previous listener's Notify(this, 0) (vt+0x34), then +0xc.
+// The "%s%s" (0x419e70) of the character +0x88 tu_string name and a part suffix. A NULL +0x4 character
+// is read through in the original.
+std::string RetailMenuWidget::tutorialPart(const char* site, const char* suffix) const
+{
+    if (!character)
+        throw RetailMenuError(std::string(site) + " of " + kind.className + " (" + kind.character +
+                              "): the +0x4 character is NULL (the original reads its +0x88 name).");
+    return menu.fx.name(character) + suffix;
+}
+
+// OG-342: Widgets::Tutorial::OnEvent 0x2ee979 (event +0x0 character, +0x4 name, +0x8 type, +0xc / +0x10
+// position, +0x24 handled; widget +0x14 drag anchor, +0x18 scroll frame, +0x1c anchored frame, +0x20 cursor
+// pressed, +0x24 content textHeight).
+void RetailMenuWidget::tutorialOnEvent(RetailFxEvent& event)
+{
+    switch (event.type) {
+    case 1: // 0x2eeb1e: focus out of a "btn" (0x419f00) character while dragging.
+        if (word(0x14) != -1 && event.name.rfind("btn", 0) == 0) { // strstr(name, "btn") == name
+            setWord(0x14, -1);
+            setByte(0x20, 0);
+            menu.manager.consumeCursor(); // MenuManager::consumeCursor 0x2e3f21
+        }
+        event.handled = true;
+        return;
+    case 4: // 0x2eeb0a: press
+        setByte(0x20, 1);
+        menu.manager.consumeCursor();
+        event.handled = true;
+        return;
+    case 5: // 0x2ee9ee: drag on "btnScroll" (0x41b2d0) of a content taller than 75
+        if (word(0x24) > 0x4b && byte(0x20) != 0 && event.name == "btnScroll") {
+            // gameswf::character::get_world_matrix 0x3a9cdc of the event character, then
+            // gameswf::matrix::transform 0x3debc8 of the event position.
+            if (!event.character)
+                throw RetailMenuError("Widgets::Tutorial::OnEvent 0x2ee979: the drag event character is NULL "
+                                      "(gameswf::character::get_world_matrix 0x3a9cdc reads it).");
+            const float y = retailFxTransform(menu.fx.worldMatrix(event.character), event.x, event.y)[1];
+            if (word(0x14) == -1) { // 0x2eeb7a
+                setWord(0x14, aeabiF2iz(y / 20.0f));
+                setWord(0x1c, word(0x18));
+            }
+            int32_t frame = aeabiF2iz(static_cast<float>(word(0x14)) + y / -20.0f) / 3 + word(0x1c);
+            if (frame < 0) frame = 0;
+            if (frame > 0x18) frame = 0x18;
+            setWord(0x18, frame);
+            // RenderFX::GotoFrame(const char*, int, bool) 0x3ee1a0 and RenderFX::SetVisible 0x3ee2ad.
+            menu.gotoFrame(menu.host.find(tutorialPart("Widgets::Tutorial::OnEvent 0x2ee979", ".group.btnScroll").c_str()),
+                           frame, false);
+            menu.setVisible(tutorialPart("Widgets::Tutorial::OnEvent 0x2ee979", ".group.arrowUp").c_str(), frame > 0);
+            menu.setVisible(tutorialPart("Widgets::Tutorial::OnEvent 0x2ee979", ".group.arrowDown").c_str(),
+                            frame <= 0x17);
+            menu.manager.consumeCursor();
+        }
+        event.handled = true;
+        return;
+    case 6: // 0x2ee9c6: release
+        if (event.name != "btnClose") { // 0x41b03c
+            setWord(0x14, -1);
+            setByte(0x20, 0);
+            menu.manager.consumeCursor();
+            return;
+        }
+        if (listener) listener->notify(this, 1); // the listener's vt+0x34
+        event.handled = true;
+        return;
+    default:
+        return;
+    }
+}
+
+// OG-342: Widgets::Tutorial::UpdateLocalization 0x2ef6f5: the MenuManager tutorial ids (getTutorialIds
+// 0x2e3e95: +0x48 title, +0x4c body) through StringManager::getString 0x34bb5d (Application +0x44) into
+// ".group.txtTitle" and ".group.btnScroll.txtContent", the content's textHeight into +0x24, the scroll
+// clip back to frame 0, the up arrow hidden and the down arrow shown above 75.
+void RetailMenuWidget::tutorialUpdateLocalization()
+{
+    const char* site = "Widgets::Tutorial::UpdateLocalization 0x2ef6f5";
+    auto& strings = menu.manager.renderFx();
+    int32_t title = 0, body = 0;
+    menu.manager.getTutorialIds(title, body);
+    // RenderFX::SetText(const char*, const char*, bool) 0x3eec4c -> Find, then SetText(character*, ...)
+    // 0x3eebd0: set_text_value(text, html) only on a found edit text (is(0x1e)).
+    const auto setText = [&](RetailFxRef field, const char* text) {
+        if (field && menu.host.isEditText(field)) strings.setMenuText(field, text, true);
+    };
+    const std::string titlePath = tutorialPart(site, ".group.txtTitle");
+    const char* titleText = strings.string(title);
+    setText(menu.host.find(titlePath.c_str()), titleText);
+    const RetailFxRef content = menu.host.find(tutorialPart(site, ".group.btnScroll.txtContent").c_str());
+    const char* bodyText = strings.string(body);
+    setText(content, bodyText);
+    if (!content)
+        throw RetailMenuError(std::string(site) + ": RenderFX::Find(\"" + tutorialPart(site, ".group.btnScroll.txtContent") +
+                              "\") is NULL and the original calls its get_member (vt+0x20) for \"textHeight\".");
+    // get_member("textHeight") into an as_value, as_value::to_number 0x3e0ae1, __aeabi_d2iz. A missing member
+    // leaves the as_value undefined; its number converts to 0 either way (0, or NaN -> d2iz 0).
+    setWord(0x24, strings.textHeight(content).value_or(0));
+    menu.gotoFrame(menu.host.find(tutorialPart(site, ".group.btnScroll").c_str()), 0, false);
+    menu.setVisible(tutorialPart(site, ".group.arrowUp").c_str(), false);
+    menu.setVisible(tutorialPart(site, ".group.arrowDown").c_str(), word(0x24) > 0x4b);
+}
+
+// MenuWidget::SetListener 0x2ebe49: a previous listener other than the new one gets Notify(this, 0)
+// (vt+0x34; `cmp r0, r5; beq` skips it when they are equal), then +0xc.
 void RetailMenuWidget::setListener(RetailMenuState* state)
 {
-    if (listener) listener->notify(this, 0);
+    if (listener && listener != state) listener->notify(this, 0);
     listener = state;
 }
 
@@ -650,6 +763,34 @@ void RetailMenuState::show() // MenuState::Show 0x2e9519: +0x64 = MenuManager::g
 {
     if (overridden(0xc)) unported(0xc);
     depth = menu.manager.getDepth();
+    // OG-342: Menus::Tutorial::Show 0x2ea435 (Tutorial's and BlockingTutorial's vt+0xc): MenuState::Show,
+    // then SoundManager +0x8c = 1, playEx(0xd5, NULL, false, 1.0f, 0, true, 1.0f, NULL) 0x352b69, +0x8c = 0
+    // (RetailMenuHost::playSound is that bracketed call).
+    if (isTutorialClass(kind.className)) menu.manager.renderFx().playSound(0xd5);
+}
+
+namespace {
+// Menus::Tutorial::GotFocus 0x2e9255 / LostFocus 0x2e94e5 / Notify 0x2ea33d: MenuManager +0x1a4[0x17] while
+// +0x1a8 > 0x17 (signed), else NULL.
+RetailMenuWidget* tutorialWidget(const RetailMenuFX& menu)
+{
+    return menu.widgetCount() > 0x17 ? menu.widget(0x17) : nullptr;
+}
+
+// MenuWidget::SetListener 0x2ebe49 on that widget; a NULL widget is read through in the original.
+void setTutorialListener(const RetailMenuFX& menu, RetailMenuState* listener, const char* site)
+{
+    auto* widget = tutorialWidget(menu);
+    if (!widget)
+        throw RetailMenuError(std::string(site) + ": MenuManager +0x1a8 has no widget 0x17 and MenuWidget::SetListener "
+                                                  "0x2ebe49 reads +0xc of NULL.");
+    widget->setListener(listener);
+}
+} // namespace
+
+bool RetailMenuState::isTutorialClass(const char* className)
+{
+    return std::strcmp(className, "Menus::Tutorial") == 0 || std::strcmp(className, "Menus::BlockingTutorial") == 0;
 }
 
 // MenuState::Hide 0x2e8655: at depth 1, every present, visible, auto-hiding widget of the 32 hides
@@ -692,11 +833,17 @@ void RetailMenuState::gotFocus()
         auto* w = widget(widgets[k], "MenuState::GotFocus 0x2e86fd");
         if (!w->isVisible()) w->show();
     }
+    // OG-342: Menus::Tutorial::GotFocus 0x2e9255: MenuState::GotFocus, then widget 0x17 SetListener(this).
+    if (std::strcmp(kind.className, "Menus::Tutorial") == 0)
+        setTutorialListener(menu, this, "Menus::Tutorial::GotFocus 0x2e9255");
 }
 
 void RetailMenuState::lostFocus() // MenuState::LostFocus 0x2e9281: nothing
 {
     if (overridden(0x18)) unported(0x18);
+    // OG-342: Menus::Tutorial::LostFocus 0x2e94e5: MenuState::LostFocus, then widget 0x17 SetListener(NULL).
+    if (std::strcmp(kind.className, "Menus::Tutorial") == 0)
+        setTutorialListener(menu, nullptr, "Menus::Tutorial::LostFocus 0x2e94e5");
 }
 
 void RetailMenuState::update() // MenuState::Update 0x2e9511: nothing
@@ -756,9 +903,17 @@ void RetailMenuState::updateLocalization()
     for (const auto index : widgets) widget(index, "MenuState::UpdateLocalization 0x2e7cfd")->updateLocalization();
 }
 
-int32_t RetailMenuState::notify(const RetailMenuWidget*, int32_t) // MenuState::Notify 0x2e734d: 0
+int32_t RetailMenuState::notify(const RetailMenuWidget* source, int32_t message) // MenuState::Notify 0x2e734d: 0
 {
     if (overridden(0x34)) unported(0x34);
+    // OG-342: Menus::Tutorial::Notify 0x2ea33d: MenuState::Notify (0); a message 1 from widget 0x17 (NULL
+    // while +0x1a8 <= 0x17) is MenuManager::pop(true) 0x2e6371, then SoundManager +0x8c = 1,
+    // playEx(0xd2, NULL, false, 1.0f, 0, true, 1.0f, NULL), +0x8c = 0, and returns 1.
+    if (std::strcmp(kind.className, "Menus::Tutorial") == 0 && tutorialWidget(menu) == source && message == 1) {
+        menu.manager.pop(true);
+        menu.manager.renderFx().playSound(0xd2);
+        return 1;
+    }
     return 0;
 }
 

@@ -107,7 +107,13 @@ public:
     RetailFxRef rootMovie() override { return w.ref(0); }
     void notifyMouseState(int32_t, int32_t, int32_t) override { unexpected("notifyMouseState"); }
     RetailFxRef topmostEntity(RetailFxRef, float, float) override { unexpected("topmostEntity"); }
-    RetailFxMatrix worldMatrix(RetailFxRef) override { unexpected("worldMatrix"); }
+    RetailFxMatrix worldMatrix(RetailFxRef) override
+    {
+        if (!matrix) unexpected("worldMatrix");
+        w.log.push_back("matrix");
+        return *matrix;
+    }
+    std::optional<RetailFxMatrix> matrix;
     bool isSprite(RetailFxRef) override { return true; }
     bool gotoLabeledFrame(RetailFxRef c, const char* label) override
     {
@@ -129,7 +135,14 @@ public:
     bool spriteEnabled(RetailFxRef) override { unexpected("spriteEnabled"); }
     void setSpriteEnabled(RetailFxRef, bool) override { unexpected("setSpriteEnabled"); }
     bool characterMouseFlag(RetailFxRef) override { unexpected("characterMouseFlag"); }
-    std::string name(RetailFxRef) override { unexpected("name"); }
+    // The +0x88 name of a character RenderFX::Find interned (OG-342: Widgets::Tutorial's "%s%s" parts).
+    std::string name(RetailFxRef c) override
+    {
+        const int i = w.index(c);
+        for (const auto& [path, at] : w.named)
+            if (at == i) return path;
+        unexpected("name");
+    }
     void setCursorMatrix(RetailFxRef, const RetailFxMatrix&) override { unexpected("setCursorMatrix"); }
     std::vector<RetailFxRef> findCharacters(RetailFxRef, const char*, int32_t) override { return {}; }
     void invokeASCallback(RetailFxRef, const char*) override { unexpected("invokeASCallback"); }
@@ -147,6 +160,7 @@ public:
     // RenderFX::Find: every name resolves (interned from index 16 up) unless listed as missing.
     RetailFxRef find(const char* path) override
     {
+        if (logFinds) w.log.push_back(std::string("find ") + path);
         if (missing.count(path)) return nullptr;
         auto it = w.named.find(path);
         if (it == w.named.end()) {
@@ -166,7 +180,7 @@ public:
     {
         w.log.push_back("visible " + std::to_string(w.index(c)) + " " + (v ? "1" : "0"));
     }
-    bool isEditText(RetailFxRef) override { return false; }
+    bool isEditText(RetailFxRef) override { return editTexts; }
     std::optional<std::vector<uint8_t>> resource(const char* name) override
     {
         w.log.push_back(std::string("resource ") + name);
@@ -179,6 +193,8 @@ public:
 
     std::set<std::string> missing;
     bool loaded = false;
+    bool logFinds = false;  // OG-342: "find <path>" rows like the oracle's RenderFX::Find endpoint
+    bool editTexts = false; // every found character is an edit text (is(0x1e))
 
 private:
     World& w;
@@ -204,21 +220,53 @@ public:
     bool tutorialCursorPressed(int32_t) override { unexpected("tutorialCursorPressed"); }
     int32_t optionSettingsDepth() override { unexpected("optionSettingsDepth"); }
     void refreshOptionSettings() override { unexpected("refreshOptionSettings"); }
-    void playSound(int32_t) override { unexpected("playSound"); }
+    void playSound(int32_t id) override
+    {
+        if (!onSound) unexpected("playSound");
+        onSound(id);
+    }
     void pushState(const char*) override { unexpected("pushState"); }
     void switchState(const char*) override { unexpected("switchState"); }
-    void popState() override { unexpected("popState"); }
-    std::string currentStateName() override { unexpected("currentStateName"); }
+    void popState() override
+    {
+        if (!onPop) unexpected("popState");
+        onPop();
+    }
+    std::string currentStateName() override
+    {
+        if (!stateName) unexpected("currentStateName");
+        return stateName();
+    }
     void refreshCurrentState() override { unexpected("refreshCurrentState"); }
     RetailFxRef findText(const char*) override { unexpected("findText"); }
     bool textVisible(RetailFxRef) override { unexpected("textVisible"); }
     void setTextVisible(RetailFxRef, bool) override { unexpected("setTextVisible"); }
-    void setMenuText(RetailFxRef, const char*, bool) override { unexpected("setMenuText"); }
-    std::optional<int32_t> textHeight(RetailFxRef) override { unexpected("textHeight"); }
+    void setMenuText(RetailFxRef field, const char* text, bool html) override
+    {
+        if (!onText) unexpected("setMenuText");
+        onText(field, text, html);
+    }
+    std::optional<int32_t> textHeight(RetailFxRef field) override
+    {
+        if (!heightOf) unexpected("textHeight");
+        return heightOf(field);
+    }
     std::optional<int32_t> textY(RetailFxRef) override { unexpected("textY"); }
     void setTextY(RetailFxRef, double) override { unexpected("setTextY"); }
     int32_t screenHeight() override { unexpected("screenHeight"); }
-    const char* string(int32_t) override { unexpected("string"); }
+    const char* string(int32_t id) override
+    {
+        if (!stringOf) unexpected("string");
+        return stringOf(id);
+    }
+
+    // OG-342: the endpoints the Tutorial state reaches (empty: an unexpected call).
+    std::function<void(int32_t)> onSound;
+    std::function<void()> onPop;
+    std::function<std::string()> stateName;
+    std::function<void(RetailFxRef, const char*, bool)> onText;
+    std::function<std::optional<int32_t>(RetailFxRef)> heightOf;
+    std::function<const char*(int32_t)> stringOf;
 };
 
 struct Rig {
@@ -298,6 +346,10 @@ uint32_t vtSlot(const std::map<std::string, uint32_t>& rows, const std::string& 
 const std::set<uint32_t> portedStateOverrides{
     0x2e7349, // Menus::Confirm::IsModal (also CarRepair / CopBribe through ConfirmPayment)
     0x2e8639, // Menus::Map::OnEvent
+    0x2ea435, // Menus::Tutorial::Show (OG-342; also BlockingTutorial's vt+0xc)
+    0x2e9255, // Menus::Tutorial::GotFocus (OG-342)
+    0x2e94e5, // Menus::Tutorial::LostFocus (OG-342)
+    0x2ea33d, // Menus::Tutorial::Notify (OG-342)
 };
 const std::set<uint32_t> portedWidgetOverrides{
     0x2eced5, // Widgets::Controls::Show
@@ -305,6 +357,8 @@ const std::set<uint32_t> portedWidgetOverrides{
     0x2ed025, // Widgets::Tutorial::Show
     0x2ed061, // Widgets::BlockingTutorial::Show
     0x2ebe7d, // Widgets::Achievement::AutoHide
+    0x2ee979, // Widgets::Tutorial::OnEvent (OG-342)
+    0x2ef6f5, // Widgets::Tutorial::UpdateLocalization (OG-342)
 };
 
 void staticRows()
@@ -523,8 +577,47 @@ void setupAndCallees()
     require(ok.menu.widget(0x19)->isVisible(), "Splash shows its widget 0x19");
     ok.menu.popMenu();
     require(ok.menu.depth() == 0 && retailMenuStateDepth(ok.menu, "Splash") == 0, "Splash pops to depth 0");
-    // An unported override throws naming the original.
-    rejects([&] { ok.menu.pushMenu("Tutorial"); }, "Menus::Tutorial::Show 0x2ea435");
+    // An unported override throws naming the original (BlockingTutorial runs the shared, ported
+    // Menus::Tutorial::Show 0x2ea435, then its own GotFocus).
+    std::vector<int32_t> sounds;
+    ok.menuHost.onSound = [&](int32_t id) { sounds.push_back(id); };
+    rejects([&] { ok.menu.pushMenu("BlockingTutorial"); }, "Menus::BlockingTutorial::GotFocus 0x2e9229");
+    require(sounds == std::vector<int32_t>{0xd5}, "BlockingTutorial's vt+0xc is Menus::Tutorial::Show (sound 0xd5)");
+    ok.menu.stack.clear();
+    sounds.clear();
+    // OG-342: Menus::Tutorial end to end. MenuFX::PushMenu: MenuState::Show (+0x64 = depth 1, sound 0xd5),
+    // GotFocus (widget 0x17 shown, listener = the state); a "btnClose" release (type 6) reaches
+    // Widgets::Tutorial::OnEvent -> Notify(1) -> MenuManager::pop(true) -> MenuFX::PopMenu (LostFocus
+    // clears the listener, MenuState::Hide at depth 1 hides widget 0x17), then sound 0xd2.
+    ok.menuHost.stateName = [&] { return ok.menu.getCurrentState()->name; };
+    ok.menuHost.onPop = [&] { ok.menu.popMenu(); };
+    ok.menu.pushMenu("Tutorial");
+    auto* tutorialState = ok.menu.getState("Tutorial");
+    auto* tutorialWidget = ok.menu.widget(0x17);
+    require(ok.menu.depth() == 1 && retailMenuStateDepth(ok.menu, "Tutorial") == 1 && ok.manager.getDepth() == 1,
+            "Tutorial pushes to depth 1 (MenuState::GetDepth +0x64 and MenuManager::getDepth)");
+    require(tutorialWidget->isVisible() && tutorialWidget->listener == tutorialState,
+            "Menus::Tutorial::GotFocus shows widget 0x17 and listens to it");
+    require(sounds == std::vector<int32_t>{0xd5}, "Menus::Tutorial::Show plays 0xd5");
+    RetailFxEvent press;
+    press.type = 4;
+    press.name = "btnScroll";
+    press.character = ok.fxHost.find("widgetTutorial.group.btnScroll");
+    ok.menu.onEvent(press);
+    require(press.handled && retailMenuTutorialCursorPressed(*tutorialWidget), "a press is Widgets::Tutorial's cursor");
+    RetailFxEvent close;
+    close.type = 6;
+    close.name = "btnClose";
+    close.character = ok.fxHost.find("widgetTutorial.group.btnClose");
+    ok.menu.onEvent(close);
+    require(close.handled && ok.menu.depth() == 0 && retailMenuStateDepth(ok.menu, "Tutorial") == 0,
+            "the btnClose release pops the Tutorial state (MenuState::Hide: +0x64 = 0)");
+    require(!tutorialWidget->isVisible() && tutorialWidget->listener == nullptr,
+            "the pop hides widget 0x17 and clears its listener");
+    require(sounds == std::vector<int32_t>{0xd5, 0xd2}, "Menus::Tutorial::Notify plays 0xd2 after the pop");
+    ok.menuHost.onSound = nullptr;
+    ok.menuHost.stateName = nullptr;
+    ok.menuHost.onPop = nullptr;
 
     // Menus::OptionGameSettings::Refresh: SetPageCount(7 with the game loaded and cheats unlocked, else 1, 0, true).
     auto* arrows = ok.menu.widget(0x12);
@@ -537,7 +630,10 @@ void setupAndCallees()
 
     // Widgets::Tutorial::IsCursorPressed: byte +0x20.
     auto* tutorial = ok.menu.widget(0x17);
-    require(!retailMenuTutorialCursorPressed(*tutorial), "the tutorial cursor starts released");
+    // The press above set it and the btnClose release keeps it (only a non-close release clears +0x20).
+    require(retailMenuTutorialCursorPressed(*tutorial), "the btnClose release keeps the pressed cursor");
+    tutorial->setByte(0x20, 0);
+    require(!retailMenuTutorialCursorPressed(*tutorial), "byte +0x20 cleared is a released cursor");
     tutorial->setByte(0x20, 1);
     require(retailMenuTutorialCursorPressed(*tutorial), "byte +0x20 is the pressed cursor");
 
@@ -550,6 +646,266 @@ void setupAndCallees()
     ok.manager.asianFont = false;
     rejects([&] { retailMenuPreloadGlyphs(ok.menu, false); }, "fopen(\"init.default.en.glyph\")");
 }
+// ---------------------------------------------------------------- OG-342: the Tutorial state
+
+const char* const tutorialOriginal[] = {
+#include "menu_runtime_fx_tutorial_original.inc"
+};
+
+std::vector<std::string> tutorialOriginalRows(const char* prefix)
+{
+    std::vector<std::string> rows;
+    for (const char* row : tutorialOriginal)
+        if (std::strncmp(row, prefix, std::strlen(prefix)) == 0) rows.emplace_back(row);
+    return rows;
+}
+
+const RetailMenuState::Kind& stateKind(const char* className)
+{
+    for (const auto& kind : retailMenuStateKinds())
+        if (std::strcmp(kind.className, className) == 0) return kind;
+    throw std::runtime_error(std::string("no state kind ") + className);
+}
+
+// A Menus::Tutorial (or a stand-in listener) whose Notify (vt+0x34) records "notify <tag> <widget> <message>"
+// like the oracle's recording listeners, then runs the state's own Notify.
+class TutorialProbe final : public RetailMenuState {
+public:
+    TutorialProbe(RetailMenuFX& menu, World& w, std::string tag, const RetailMenuWidget* const* w23)
+        : RetailMenuState(menu, stateKind("Menus::Tutorial")), w(w), tag(std::move(tag)), w23(w23)
+    {
+    }
+    int32_t notify(const RetailMenuWidget* widget, int32_t message) override
+    {
+        w.log.push_back("notify " + tag + " " + (widget == nullptr ? "null" : widget == *w23 ? "w23" : "other") + " " +
+                        std::to_string(message));
+        return tag == "self" ? RetailMenuState::notify(widget, message) : 0;
+    }
+
+private:
+    World& w;
+    std::string tag;
+    const RetailMenuWidget* const* w23;
+};
+
+// The rig's log as oracle events: RenderFX::GotoFrame(character*) is "frame i f" + "play i 1" (stop),
+// set_visible is "visible i v"; characters are named by the path RenderFX::Find interned.
+std::string tutorialEvents(Rig& rig)
+{
+    auto& w = rig.world;
+    const auto pathOf = [&](const std::string& index) {
+        const int i = std::stoi(index);
+        for (const auto& [path, at] : w.named)
+            if (at == i) return path;
+        return "character" + index;
+    };
+    std::string out;
+    for (size_t k = 0; k < w.log.size(); ++k) {
+        std::istringstream in(w.log[k]);
+        std::string op, a, b;
+        in >> op >> a >> b;
+        if (op == "frame") {
+            require(k + 1 < w.log.size() && w.log[k + 1] == "play " + a + " 1",
+                    "RenderFX::GotoFrame(character*, frame, false) stops the clip");
+            out += " | goto " + pathOf(a) + " " + b + " 0";
+            ++k;
+        } else if (op == "visible") {
+            out += " | visible " + pathOf(a) + " " + b;
+        } else {
+            out += " | " + w.log[k];
+        }
+    }
+    w.log.clear();
+    return out;
+}
+
+void tutorialRows()
+{
+    // Menus::Tutorial::Show 0x2ea435: MenuState::Show (+0x64 = MenuManager::getDepth), then sound 0xd5 inside
+    // the SoundManager +0x8c bracket (RetailMenuHost::playSound; the oracle checks the playEx arguments and
+    // that +0x8c is 1 during and 0 after the call).
+    {
+        std::vector<std::string> port;
+        for (int32_t depth : {0, 1, 3}) {
+            Rig rig;
+            rig.menuHost.depthOf = [depth] { return depth; };
+            rig.menuHost.onSound = [&](int32_t id) { rig.world.log.push_back("sound " + std::to_string(id)); };
+            RetailMenuState state(rig.menu, stateKind("Menus::Tutorial"));
+            state.show();
+            port.push_back("tutorial show depth=" + std::to_string(depth) + " -> 64=" + std::to_string(state.getDepth()) +
+                           " bracket=0" + tutorialEvents(rig));
+        }
+        compareRows(port, tutorialOriginalRows("tutorial show "), "tutorial show");
+    }
+
+    // GotFocus 0x2e9255 / LostFocus 0x2e94e5 over a set-up widget table. The original's MenuState::GotFocus is
+    // an oracle endpoint; the port's runs (showing widget 0x17), so its rows collapse to the marker.
+    {
+        std::vector<std::string> port;
+        for (const char* fn : {"gotfocus", "lostfocus"})
+            for (const char* previous : {"none", "self", "other"}) {
+                Rig rig;
+                rig.world.resources["ScriptChapterStartup.array"] = bigEndian({0});
+                rig.menu.setup();
+                const RetailMenuWidget* w23 = rig.menu.widget(0x17);
+                TutorialProbe self(rig.menu, rig.world, "self", &w23);
+                TutorialProbe other(rig.menu, rig.world, "other", &w23);
+                auto* widget = rig.menu.widget(0x17);
+                widget->listener = std::strcmp(previous, "none") == 0   ? nullptr
+                                   : std::strcmp(previous, "self") == 0 ? static_cast<RetailMenuState*>(&self)
+                                                                        : &other;
+                rig.world.log.clear();
+                std::string events;
+                if (std::strcmp(fn, "gotfocus") == 0) {
+                    self.gotFocus();
+                    std::vector<std::string> notifies;
+                    for (const auto& e : rig.world.log)
+                        if (e.rfind("notify ", 0) == 0) notifies.push_back(e);
+                    // Every base row (the widget shows) precedes the SetListener notify.
+                    require(rig.world.log.empty() || notifies.empty() || rig.world.log.back() == notifies.back(),
+                            "Menus::Tutorial::GotFocus runs MenuState::GotFocus before SetListener");
+                    events = " | MenuState::GotFocus";
+                    for (const auto& e : notifies) events += " | " + e;
+                    rig.world.log.clear();
+                } else {
+                    self.lostFocus();
+                    events = tutorialEvents(rig);
+                }
+                const auto* after = widget->listener;
+                port.push_back(std::string("tutorial ") + fn + " previous=" + previous + " -> listener=" +
+                               (after == nullptr ? "none" : after == &self ? "self" : "other") + events);
+            }
+        auto original = tutorialOriginalRows("tutorial gotfocus ");
+        for (auto& row : tutorialOriginalRows("tutorial lostfocus ")) original.push_back(row);
+        compareRows(port, original, "tutorial focus");
+    }
+
+    // Notify 0x2ea33d: widget 0x17 is NULL while +0x1a8 <= 0x17; a message 1 from it pops (MenuManager::pop(true)
+    // with one state on the stack: one MenuFX::PopMenu) and plays 0xd2.
+    {
+        std::vector<std::string> port;
+        for (int32_t count : {0x20, 0x17})
+            for (const char* source : {"w23", "other", "null"})
+                for (int32_t message : {0, 1, 2}) {
+                    Rig rig;
+                    const auto& kinds = retailMenuWidgetKinds();
+                    rig.menu.widgets.resize(static_cast<size_t>(count));
+                    if (count > 0x17) rig.menu.widgets[0x17] = std::make_unique<RetailMenuWidget>(rig.menu, kinds[0x17]);
+                    RetailMenuWidget other(rig.menu, kinds[0x17]);
+                    // The oracle's widget 0x17 object exists in both cases; past +0x1a8 the state reads NULL.
+                    RetailMenuWidget beyond(rig.menu, kinds[0x17]);
+                    int32_t depth = 1;
+                    rig.menuHost.depthOf = [&] { return depth; };
+                    rig.menuHost.stateName = [] { return std::string("Tutorial"); };
+                    rig.menuHost.onPop = [&] {
+                        rig.world.log.push_back("pop 1"); // MenuManager::pop(true): the oracle's pop endpoint
+                        --depth;
+                    };
+                    rig.menuHost.onSound = [&](int32_t id) { rig.world.log.push_back("sound " + std::to_string(id)); };
+                    RetailMenuState state(rig.menu, stateKind("Menus::Tutorial"));
+                    const RetailMenuWidget* w23 = count > 0x17 ? rig.menu.widget(0x17) : &beyond;
+                    const RetailMenuWidget* widget = std::strcmp(source, "w23") == 0     ? w23
+                                                     : std::strcmp(source, "other") == 0 ? &other
+                                                                                         : nullptr;
+                    rig.world.log.clear();
+                    const int32_t result = state.notify(widget, message);
+                    port.push_back("tutorial notify count=" + std::to_string(count) + " widget=" + source +
+                                   " message=" + std::to_string(message) + " -> " + std::to_string(result) +
+                                   tutorialEvents(rig));
+                }
+        compareRows(port, tutorialOriginalRows("tutorial notify "), "tutorial notify");
+    }
+
+    // Widgets::Tutorial::OnEvent 0x2ee979 over the oracle's grid.
+    {
+        std::vector<std::string> port;
+        const RetailFxMatrix matrix{1.0f, 0.0f, 3.0f, 0.25f, 2.0f, -40.0f};
+        for (int32_t type : {1, 2, 4, 5, 6})
+            for (const char* name : {"btnScroll", "btnClose", "btnOk", "txtContent"})
+                for (int32_t anchor : {-1, 2})
+                    for (int32_t pressed : {0, 1})
+                        for (int32_t height : {75, 200}) {
+                            const std::vector<float> ys = type == 5 ? std::vector<float>{10.0f, 700.0f, -900.0f}
+                                                                    : std::vector<float>{10.0f};
+                            for (const float y : ys)
+                                for (int32_t listener : {0, 1}) {
+                                    Rig rig;
+                                    rig.renderHost.matrix = matrix;
+                                    RetailMenuWidget widget(rig.menu, retailMenuWidgetKinds()[0x17]);
+                                    const RetailMenuWidget* w23 = &widget;
+                                    TutorialProbe probe(rig.menu, rig.world, "L", &w23);
+                                    widget.listener = listener ? &probe : nullptr;
+                                    widget.setWord(0x14, anchor);
+                                    widget.setWord(0x18, 7);
+                                    widget.setWord(0x1c, 5);
+                                    widget.setByte(0x20, static_cast<uint8_t>(pressed));
+                                    widget.setWord(0x24, height);
+                                    RetailFxEvent event;
+                                    event.character = rig.world.ref(5);
+                                    event.name = name;
+                                    event.type = type;
+                                    event.x = 6.0f;
+                                    event.y = y;
+                                    rig.fxHost.logFinds = true;
+                                    rig.world.log.clear();
+                                    const int32_t consumed = rig.manager.consumedCursorCount;
+                                    widget.onEvent(event);
+                                    std::string events = tutorialEvents(rig);
+                                    // MenuManager::consumeCursor 0x2e3f21 (++ +0x19c) is each branch's last call.
+                                    for (int32_t i = consumed; i < rig.manager.consumedCursorCount; ++i)
+                                        events += " | consume";
+                                    char row[256];
+                                    std::snprintf(row, sizeof row,
+                                                  "tutorial event type=%d name=%s 14=%d 20=%d 24=%d y=%g listener=%d -> "
+                                                  "handled=%d 14=%d 18=%d 1c=%d 20=%d",
+                                                  type, name, anchor, pressed, height, static_cast<double>(y), listener,
+                                                  event.handled ? 1 : 0, widget.word(0x14), widget.word(0x18),
+                                                  widget.word(0x1c), widget.byte(0x20));
+                                    port.push_back(row + events);
+                                }
+                        }
+        compareRows(port, tutorialOriginalRows("tutorial event "), "tutorial event");
+    }
+
+    // Widgets::Tutorial::UpdateLocalization 0x2ef6f5.
+    {
+        std::vector<std::string> port;
+        for (const auto& [title, body] : {std::pair{0x306f, 0x306e}, std::pair{0x3072, 0x3073}})
+            for (const double height : {40.0, 75.0, 75.9, 76.0, 300.5}) {
+                Rig rig;
+                RetailMenuWidget widget(rig.menu, retailMenuWidgetKinds()[0x17]);
+                std::map<int32_t, std::string> strings;
+                rig.manager.setTutorialIds(title, body);
+                rig.fxHost.editTexts = true;
+                rig.menuHost.stringOf = [&](int32_t id) {
+                    rig.world.log.push_back("string " + std::to_string(id));
+                    return (strings[id] = "S" + std::to_string(id)).c_str();
+                };
+                rig.menuHost.onText = [&](RetailFxRef field, const char* text, bool html) {
+                    rig.world.log.push_back("settext " + rig.renderHost.name(field) + " " + text + " " + (html ? "1" : "0"));
+                };
+                rig.menuHost.heightOf = [&](RetailFxRef field) -> std::optional<int32_t> {
+                    rig.world.log.push_back("get_member " + rig.renderHost.name(field) + " textHeight");
+                    return static_cast<int32_t>(height); // menu_runtime: (int32_t)as_value::to_number
+                };
+                widget.setWord(0x24, 0x1234);
+                rig.fxHost.logFinds = true;
+                rig.world.log.clear();
+                widget.updateLocalization();
+                char row[128];
+                std::snprintf(row, sizeof row, "tutorial localization title=%d body=%d height=%g -> 24=%d", title, body,
+                              height, widget.word(0x24));
+                port.push_back(row + tutorialEvents(rig));
+            }
+        compareRows(port, tutorialOriginalRows("tutorial localization "), "tutorial localization");
+    }
+
+    // Original NULL reads that the port stops at.
+    Rig rig;
+    rig.menu.widgets.resize(0x17);
+    RetailMenuState state(rig.menu, stateKind("Menus::Tutorial"));
+    rejects([&] { state.lostFocus(); }, "Menus::Tutorial::LostFocus 0x2e94e5: MenuManager +0x1a8 has no widget 0x17");
+}
 } // namespace
 
 int main()
@@ -559,6 +915,7 @@ int main()
         arrowsRows();
         fxRows();
         setupAndCallees();
+        tutorialRows();
     } catch (const std::exception& error) {
         std::cerr << "menu_runtime_fx: " << error.what() << "\n";
         return 1;
