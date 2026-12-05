@@ -661,10 +661,47 @@ void hostPart() {
     rig.k08.setMaterialFiltering(v, Node::scene, false, true);
     require(rig.filtering.calls.size() == 1 && rig.filtering.calls[0].first == &root && rig.filtering.calls[0].second == 2,
             "setMaterialFiltering: the texture-filter owner on the node");
+    // OG-234: GS3DStuff::SetMaterialType 0x2dc0a5 is the native setter (setRetailActorMaterialType): every
+    // material of the subtree takes the type, and every mesh node with materials is re-registered.
+    {
+        std::vector<RetailActorSceneNode *> nodes{&root};
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+            for (auto *child : nodes[i]->children())
+                nodes.push_back(child);
+        std::size_t materials = 0, meshes = 0;
+        struct Saved {
+            RetailActorMaterial *material;
+            std::uint32_t type, dirty;
+        };
+        std::vector<Saved> saved;
+        std::vector<bool> changed;
+        for (auto *n : nodes) {
+            changed.push_back(n->materialPasses().changed);
+            n->materialPasses().changed = false;
+            for (std::size_t i = 0; i < n->materialCount(); ++i)
+                saved.push_back({n->materialOwner(i).get(), n->materialOwner(i)->type(),
+                                 n->materialOwner(i)->state().dirtyFlags});
+        }
+        rig.k08.setMaterialType(v, Node::scene, 25);
+        for (auto *n : nodes) {
+            for (std::size_t i = 0; i < n->materialCount(); ++i, ++materials)
+                require(n->materialOwner(i)->type() == 25, "SetMaterialType stores SMaterial +4 on every material");
+            const bool mesh = n->type() == retailSceneMeshType || n->type() == retailSceneSkinnedMeshType;
+            require(n->materialPasses().changed == (mesh && n->materialCount() != 0),
+                    "SetMaterialType notifies (+0x155) the mesh nodes that have materials");
+            meshes += mesh ? 1 : 0;
+        }
+        require(materials && meshes, "the vehicle scene has mesh materials");
+        // Restore the fixture (the rest of this test reads the scene as constructed).
+        for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+            it->material->setType(it->type);
+            it->material->state().dirtyFlags = it->dirty;
+        }
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+            nodes[i]->materialPasses().changed = changed[i];
+    }
     // Blockers.
-    for (const auto &blocked :
-         {rejection([&] { rig.k08.setMaterialType(v, Node::scene, 25); }),
-          rejection([&] { rig.k08.addPooledChild(v, root, foreign); })})
+    for (const auto &blocked : {rejection([&] { rig.k08.addPooledChild(v, root, foreign); })})
         require(!blocked.empty() && blocked.find("0x") != std::string::npos, "blockers name the original");
     // OG-246: the first-animator timeline rows. This fixture vehicle has no smoke dummy, so no pooled
     // repairGlass / repairLight root: the original dereferences the NULL node (the retail pooled roots'

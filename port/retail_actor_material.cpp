@@ -1,5 +1,8 @@
 #include "retail_actor_material.h"
 #include "retail_actor_scene.h"
+#include "retail_material_renderer.h"
+
+#include <stdexcept>
 
 RetailActorMaterial::RetailActorMaterial(std::shared_ptr<const RetailActorSceneSource> decoded,
                                          uint32_t sourceIndex)
@@ -40,4 +43,80 @@ void setRetailActorMaterialFlag(RetailActorSceneNode &node, uint32_t flag, bool 
         node.materialOwner(i)->state().setFlag(flag, value);
     for (auto *child : node.children())
         setRetailActorMaterialFlag(*child, flag, value);
+}
+
+void RetailActorMaterial::setType(std::uint32_t type) {
+    // 0x2729da: ldr [material, #4]; cmp; beq. 0x2729e0..0x2729e8: str type at +4, dirty word +0x58 |= 1.
+    if (static_cast<std::uint32_t>(prepared.mode) == type)
+        return;
+    prepared.mode = static_cast<CityMaterialMode>(type);
+    prepared.state.dirtyFlags |= 1u;
+}
+
+void setRetailActorNodeMaterialType(RetailActorSceneNode &node, std::uint32_t type) {
+    // 0x2729c8 / 0x2729f4: getMaterialCount (vt+0x98) before every iteration; getMaterial(i) (vt+0x94).
+    for (std::size_t i = 0; i < node.materialCount(); ++i)
+        node.materialOwner(i)->setType(type);
+}
+
+void notifyRetailActorMaterialChanged(RetailActorSceneNode &node) {
+    // Only the mesh classes override vt+0x9c (0x2a26c4: strb 1 at +0x155); the rest inherit the empty
+    // ISceneNode::notifyMaterialChanged 0x217305 (collada::CParticleSystemSceneNode included).
+    if (recognized(node))
+        node.materialPasses().changed = true;
+}
+
+void setRetailActorMaterialType(RetailActorSceneNode &node, std::uint32_t type) {
+    // 0x2dc0b0: getMaterialCount() (vt+0x98); non-zero: 0x2dc0da setMaterialType, 0x2dc0e6 vt+0x9c.
+    if (node.materialCount()) {
+        setRetailActorNodeMaterialType(node, type);
+        notifyRetailActorMaterialChanged(node);
+    }
+    // 0x2dc0b8..0x2dc0d2: getChildren() (+0xf0) list order, recursing.
+    for (auto *child : node.children())
+        setRetailActorMaterialType(*child, type);
+}
+
+void setRetailActorChildrenMaterialType(RetailActorSceneNode &node, std::uint32_t type) {
+    // 0x2f7c7e: setMaterialType 0x2729b9 (its own count loop), then 0x2f7c84..0x2f7ca0 every child.
+    setRetailActorNodeMaterialType(node, type);
+    for (auto *child : node.children())
+        setRetailActorChildrenMaterialType(*child, type);
+}
+
+const RetailActorMaterialPasses &refreshRetailActorMaterialPasses(RetailActorSceneNode &node,
+                                                                  const RetailMaterialRendererRegistry &registry) {
+    if (!recognized(node))
+        throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged on a node that is not a mesh or skin node.");
+    auto &passes = node.materialPasses();
+    // 0x2a2a32: ldrb +0x155; set: 0x2a2b68 vt+0xf4 onMaterialChanged, 0x2a2b72 strb 0 at +0x155.
+    if (!passes.changed)
+        return passes;
+    const auto *mesh = node.mesh();
+    if (!mesh)
+        throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged 0x2a2e12: getMeshBufferCount through a "
+                               "NULL mesh (+0x14c).");
+    // 0x2a2df8..0x2a2e04: +0x158 = +0x15c = 0. 0x2a2e12..0x2a2e42: +0x174 reallocate(getMeshBufferCount()),
+    // used (+0x17c) = the count. Entries the loop below does not reach keep their stored bytes.
+    passes.transparentCount = passes.solidCount = 0;
+    passes.transparent.resize(mesh->geometry().buffers.size());
+    // ReadOnlyMaterials (+0x154) is 0 (ctor 0x2a2c30; no port caller sets it), so 0x2a2ed6: for i < the
+    // node's CMaterial count (+0x168): getMaterialRenderer(CMaterial::get(+0x160[i]) type) (driver
+    // vt+0x154); non-NULL and isTransparent() (vt+0xc): byte 1 and +0x158++; otherwise byte 0 and +0x15c++.
+    const auto count = node.materialCount();
+    if (count > passes.transparent.size())
+        throw std::logic_error("CColladaMeshSceneNode::onMaterialChanged 0x2a2f3a: more node materials than mesh "
+                               "buffers (the original writes past +0x174's used size).");
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto *renderer = registry.getMaterialRenderer(node.materialOwner(i)->type());
+        if (renderer && renderer->record().transparent) {
+            passes.transparent[i] = 1;
+            ++passes.transparentCount;
+        } else {
+            passes.transparent[i] = 0;
+            ++passes.solidCount;
+        }
+    }
+    passes.changed = false;
+    return passes;
 }

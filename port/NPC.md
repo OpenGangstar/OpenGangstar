@@ -332,9 +332,9 @@ Ported here (no previous native owner):
     `RetailActorPhysics::initializeLive` (category 2 for GetPlayer() + 4 == this, else 4).
   * `GameObjectManager::despawn` 0x316579 (`retailGameObjectDespawn`), the body of
     `GS3DStuff::forceDespawn(LevelObject*)` 0x2db721.
-  * `GS3DStuff::SetMaterialType` 0x2dc0a5: `RetailActorMaterial` has no type word, so the stored type
-    is kept by the host (`materialType`), as `RetailLock` keeps its billboard's (LOCK.md); the native
-    draw pass still reads the decoded type (queued with LOCK.md's).
+  * `GS3DStuff::SetMaterialType` 0x2dc0a5: `setRetailActorMaterialType` (OG-234): the type is the
+    material's own SMaterial +4 word and the mesh nodes' +0x155 re-caches their draw pass, so the
+    fade's 25 and `NPC::clean`'s 0 reach the renderer (MATERIAL_RENDERERS.md "Material type setter").
   * `Character::showBloodPuddle` 0x2f2cd9: blood off hides the shadow; blood on grabs and flags the
     puddle, adds it under the Character's root (`sceneNode->addChild(bloodPuddle)` 0x2f2d1c, the
     OG-244 nested scene edge, SCENE_GRAPH.md) and shows it, then `getAnimators().first` throws: the

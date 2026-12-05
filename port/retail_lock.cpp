@@ -37,9 +37,12 @@ RetailLock::RetailLock(const RetailLockWorld &world, RetailGameBillboardFactory 
     }
     billboardState->setLength(1000, clipLength);
 
-    // setChildrenMaterialType(node, 14) 0x2f7c71, then setChildrenMaterialFlag(node, flag, false)
-    // 0x2f7ca9 for 0x80, 0x100, 0x200 and 0x2 (each the node's materials, then every child).
-    setChildrenMaterialType(root, 14);
+    // setChildrenMaterialType(node, 14) 0x2f7c71 (OG-234: each material's SMaterial +4 type through
+    // ISceneNode::setMaterialType 0x2729b9, no notifyMaterialChanged; the mesh child's +0x155 is still
+    // set from its construction, so its first registration caches type 14's transparent pass), then
+    // setChildrenMaterialFlag(node, flag, false) 0x2f7ca9 for 0x80, 0x100, 0x200 and 0x2 (each the
+    // node's materials, then every child).
+    setRetailActorChildrenMaterialType(root, 14);
     for (const std::uint32_t flag : {0x80u, 0x100u, 0x200u, 0x2u})
         setRetailActorMaterialFlag(root, flag, false);
 
@@ -51,31 +54,6 @@ RetailLock::RetailLock(const RetailLockWorld &world, RetailGameBillboardFactory 
     creationTime = world.timer.getRealTime();
     // ~CGameBillboardFactory 0x2fceb1 of the stack factory: the native factory is the
     // RetailLockInstance's (it owns the billboard state).
-}
-
-// CustomBillboardSceneNode::setChildrenMaterialType 0x2f7c71: ISceneNode::setMaterialType 0x2729b9
-// on the node (for each getMaterial(i) of getMaterialCount() (vt+0x94 / +0x98): a different type
-// is stored at SMaterial +4 and the dirty word +0x58 gets bit 0), then every child recursively.
-// RetailActorMaterial has no type word (its CityMaterial::mode is the decoded type and has no
-// writer), so the stored type lives in this Lock's record; the dirty bit is the material's own.
-void RetailLock::setChildrenMaterialType(RetailActorSceneNode &node, std::uint32_t type) {
-    for (std::size_t i = 0; i < node.materialCount(); ++i) {
-        auto &material = *node.materialOwner(i);
-        auto found = types.find(&material);
-        if (found == types.end())
-            found = types.emplace(&material, static_cast<std::uint32_t>(material.current().mode)).first;
-        if (found->second != type) {
-            found->second = type;
-            material.state().dirtyFlags |= 1u;
-        }
-    }
-    for (auto *child : node.children())
-        setChildrenMaterialType(*child, type);
-}
-
-std::uint32_t RetailLock::materialType(const RetailActorMaterial &material) const {
-    const auto found = types.find(&material);
-    return found != types.end() ? found->second : static_cast<std::uint32_t>(material.current().mode);
 }
 
 RetailActorScene &RetailLock::billboardScene() const {

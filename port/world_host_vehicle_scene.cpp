@@ -124,10 +124,11 @@ void RetailWorldVehicleScene::setVisible(RetailVehicle &vehicle, RetailVehicleNo
     node(vehicle, which, "ISceneNode::setVisible").setVisible(visible); // vt+0x50
 }
 
-void RetailWorldVehicleScene::setMaterialType(RetailVehicle &, RetailVehicleNode, std::int32_t type) {
-    throw std::logic_error("GS3DStuff::SetMaterialType 0x2dc0a5(node, " + std::to_string(type) +
-                           "): RetailActorMaterial has no material-type setter and the renderer's +0x155 / +0x174 "
-                           "transparency cache (CColladaMeshSceneNode::onMaterialChanged 0x2a2dd9) is not modelled.");
+// GS3DStuff::SetMaterialType 0x2dc0a5 (OG-234): the node's own materials (setMaterialType 0x2729b9) and
+// its notifyMaterialChanged when it has any, then every child (setRetailActorMaterialType).
+void RetailWorldVehicleScene::setMaterialType(RetailVehicle &vehicle, RetailVehicleNode which, std::int32_t type) {
+    setRetailActorMaterialType(node(vehicle, which, "GS3DStuff::SetMaterialType 0x2dc0a5"),
+                               static_cast<std::uint32_t>(type));
 }
 
 void RetailWorldVehicleScene::setMaterialFlag(RetailVehicle &vehicle, RetailVehicleNode which, std::int32_t flag,

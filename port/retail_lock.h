@@ -16,14 +16,12 @@
 #include "retail_scene_pool.h"
 
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
 
 class FileSystemBase;
 class RetailActorGraph;
-class RetailActorMaterial;
 class RetailActorScene;
 class RetailActorSceneNode;
 class RetailColladaAnimatorDatabase;
@@ -86,14 +84,9 @@ class RetailLock {
     // The ISceneNode the billboard's +0x1f8 parent word designates (NULL when none). Borrowed:
     // it is the root of the target's scene at the setTarget call.
     RetailActorSceneNode *parentNode() const { return parent; }
-    // The SMaterial type (+4) of a billboard material after setChildrenMaterialType(14). The
-    // native RetailActorMaterial has no writable type word, so the stored type is kept here
-    // (LOCK.md "Material type"); a material the call never reached answers its decoded type.
-    std::uint32_t materialType(const RetailActorMaterial &) const;
 
   private:
     void setBillboardParent(RetailActorSceneNode *);
-    void setChildrenMaterialType(RetailActorSceneNode &, std::uint32_t type);
     RetailLevelObjectTables &tables;
     std::uint32_t creationTime = 0;
     RetailLevelObject *targetIdentity = nullptr;
@@ -101,7 +94,6 @@ class RetailLock {
     std::weak_ptr<RetailActorScene> scene;
     RetailCustomBillboard *billboardState = nullptr;
     RetailActorSceneNode *parent = nullptr;
-    std::map<const RetailActorMaterial *, std::uint32_t> types;
 };
 
 // Lock::s_lock (.bss 0x4b800c) and its two static functions, as ONE application-owned object.

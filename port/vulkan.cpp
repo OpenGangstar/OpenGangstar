@@ -5845,13 +5845,16 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         else VK_CALL(vkCmdDraw)(vk.command, draw.surface->indexCount, 1, draw.surface->firstIndex, 0);
     };
     const auto queueSurface = [&](const CitySurface& surface, const CityFragmentConstants& fragment,
-                                  bool cull = false, bool indexed = true, bool actor = false) {
+                                  bool cull = false, bool indexed = true, bool actor = false,
+                                  std::optional<bool> transparentList = std::nullopt) {
         const auto mode = static_cast<size_t>(surface.materialMode);
         const auto pipeline = city.materialPipelines.at(mode).at(cull ? 1 : 0);
         if (!pipeline) throw std::runtime_error("Missing native pipeline for original material mode " + std::to_string(mode));
         SurfaceDraw draw{&surface, fragment, pipeline, indexed};
         draw.actor = actor;
-        if (cityMaterialTransparent(surface.materialMode)) transparentSurfaces.push_back(draw);
+        // OG-234: a RetailActorScene registration names its drawAll list (the mesh node's +0x174
+        // pass cache, retail_actor_scene_draw.h); other producers split by the material type.
+        if (transparentList.value_or(cityMaterialTransparent(surface.materialMode))) transparentSurfaces.push_back(draw);
         else emitSurface(draw);
     };
     // OG-144: CCustomSceneManager::drawAll keeps the transparent list in registration order
@@ -6115,8 +6118,11 @@ bool presentCity(CityRender& city, VkExtent2D size, size_t* lightDraws = nullptr
         std::memcpy(static_cast<char*>(mapped) + vertexBytes, frame.indices.data(), frame.indices.size() * sizeof(uint32_t));
         VK_CALL(vkUnmapMemory)(vk.device, city.actorMemory);
         actorIndexOffset = vertexBytes;
-        for (const auto& surface : frame.surfaces)
-            queueSurface(surface, cityFragment(surface, brightness), false, true, true);
+        for (size_t k = 0; k < frame.surfaces.size(); ++k) {
+            const auto& surface = frame.surfaces[k];
+            queueSurface(surface, cityFragment(surface, brightness), false, true, true,
+                         frame.registrations.at(k).transparentList);
+        }
     }
     if (!city.spawnPoses.empty() && city.payphoneGameplayMs && !failed && !postFightMs && !payphoneMs) {
         for (size_t slot = 0; slot < city.spawnPoses.size(); ++slot) {

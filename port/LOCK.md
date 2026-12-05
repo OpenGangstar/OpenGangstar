@@ -16,7 +16,7 @@ Lock is 12 bytes: +0 a timer value, +4 the target `LevelObject*`, +8 the `Custom
 | `Lock::clean()` 0x2fd055 | `RetailLockInstance::clean` |
 | `CustomBillboardSceneNode::setParent` 0x2f79e5 / `setLength` 0x2f7a55 (OG-139) | `RetailCustomBillboard`, plus the node `setVisible` that setParent makes |
 | `CColladaDatabase::constructScene(name, factory)` 0x297ddc -> `constructScene(true)` 0x297d8d | `RetailGameBillboardFactory::constructScene` (its OG-235 tail `RetailColladaAnimatorDatabase::attachSceneAnimator`) |
-| `ISceneNode::setMaterialType` 0x2729b9 (through `setChildrenMaterialType` 0x2f7c71) | `RetailLock::setChildrenMaterialType` (see "Material type") |
+| `ISceneNode::setMaterialType` 0x2729b9 (through `setChildrenMaterialType` 0x2f7c71) | `setRetailActorChildrenMaterialType` (OG-234; see "Material type") |
 | `ISceneNode::removeChild` 0x2731f5 | `RetailWorldLevelObjectTargets::removeChild` |
 | `NPC::notifyTargeted(bool, Character*)` 0x2fedad | `retailNpcNotifyTargeted` |
 
@@ -99,22 +99,16 @@ GS3DStuff calls `clean` at 0x2dea0c and 0x2df4c6.
 
 ### Material type
 
-`setMaterialType` 0x2729b9 works per material. A different type is stored at SMaterial +4 and sets
-bit 0 of the dirty word +0x58.
+`setChildrenMaterialType` 0x2f7c71 is `setRetailActorChildrenMaterialType` (OG-234,
+MATERIAL_RENDERERS.md "Material type setter"): `ISceneNode::setMaterialType` 0x2729b9 on the node,
+then every child, with no `notifyMaterialChanged`. Per material, a different type is stored at
+SMaterial +4 (`RetailActorMaterial::type`, the word the renderer reads) and sets bit 0 of the dirty
+word +0x58. For `sfx_lock.bdae`, `Material__25` decodes to type 0, so the type does change.
 
-The native `RetailActorMaterial` has no writable type word: `CityMaterial::mode` is the decoded type
-and has no setter (`retail_actor_scene_draw.h` notes the missing +0x155/+0x174 cache). For
-`sfx_lock.bdae`, `Material__25` decodes to type 0, so the type does change.
-
-`RetailLock` handles this as follows:
-
-* It keeps the stored type in its own record (`materialType(material)`).
-* It sets the material's real dirty bit 0.
-* The renderer still reads `CityMaterial::mode`.
-
-**Unresolved:** drawing the lock billboard with type 14 needs a type word on `RetailActorMaterial`,
-which this reservation could not add. `RetailLock::types` is therefore a second copy of SMaterial +4;
-OG-234 adds the setter (CColladaMeshSceneNode +0x155 / +0x174) and deletes it.
+The billboard's mesh child still has +0x155 set from its construction, so its first registration
+caches the transparent pass of type 14 (`TRANSPARENT_ALPHA_CHANNEL`). `retail_lock_assets` draws the
+targeted billboard through `retailActorSceneDrawList`: one type-14 surface in the transparent list.
+`RetailLock` keeps no type record.
 
 **Production duplicates (OG-151 consolidation target).** vulkan.cpp keeps its own lock-on state:
 `CityRender::payphoneLockTarget` / `payphoneLockMarker` / `payphoneTargetLocked` (toggled with the

@@ -18,7 +18,9 @@
 #include "retail_ai.h"
 #include "retail_billboard.h"
 #include "retail_collada_animator.h"
+#include "retail_actor_scene_draw.h"
 #include "retail_events.h"
+#include "retail_material_renderer.h"
 #include "retail_timeline.h"
 #include "retail_weapon_manager.h"
 
@@ -290,13 +292,13 @@ void constructed(const std::string &tag, RetailLock &lock, World &world, const N
         stack.pop_back();
         for (std::size_t i = 0; i < node->materialCount(); ++i, ++materials) {
             const auto &material = *node->materialOwner(i);
-            require(lock.materialType(material) == 14, "material type 14");
+            // OG-234: the material's own SMaterial +4 word, the one the renderer reads.
+            require(material.type() == 14 && material.current().mode == CityMaterialMode::alphaChannel,
+                    "material type 14");
             if (tag == "getInstance#1")
-                std::cout << "material " << material.uid() << " decoded type "
-                          << static_cast<std::uint32_t>(material.current().mode) << " -> 14, dirty 0x" << std::hex
-                          << material.state().dirtyFlags << std::dec << std::endl;
-            require(static_cast<std::uint32_t>(material.current().mode) == 14 || (material.state().dirtyFlags & 1),
-                    "a changed type dirties mask 1");
+                std::cout << "material " << material.uid() << " type " << material.type() << ", dirty 0x"
+                          << std::hex << material.state().dirtyFlags << std::dec << std::endl;
+            require((material.state().dirtyFlags & 1) != 0, "a changed type dirties mask 1 (decoded type 0)");
             require((material.state().flags & (0x80u | 0x100u | 0x200u | 0x2u)) == 0, "material flags cleared");
         }
         for (const auto *child : node->children())
@@ -354,6 +356,40 @@ void assets(const std::filesystem::path &directory) {
     for (std::size_t i = 0; i < steps.size(); ++i) {
         locks.getInstance().setTarget(steps[i].second);
         record(std::to_string(i) + " " + steps[i].first);
+    }
+    // OG-234: with a target the billboard is visible, and it draws as type 14 (TRANSPARENT_ALPHA_CHANNEL)
+    // through the real setter: setChildrenMaterialType stored SMaterial +4 without notifyMaterialChanged,
+    // and the mesh child's +0x155 (set since construction) makes its first registration cache the
+    // transparent pass (onMaterialChanged 0x2a2dd9) from that stored type.
+    {
+        RetailMaterialRendererRegistry registry;
+        retailCreateMaterialRenderers(registry);
+        auto &scene = first.billboardScene();
+        std::vector<RetailActorSceneNode *> meshes;
+        for (std::vector<RetailActorSceneNode *> all{&scene.root()}; !all.empty();) {
+            auto *node = all.back();
+            all.pop_back();
+            if (node->type() == retailSceneMeshType || node->type() == retailSceneSkinnedMeshType)
+                meshes.push_back(node);
+            for (auto *child : node->children())
+                all.push_back(child);
+        }
+        require(!meshes.empty(), "sfx_lock.bdae has a mesh node");
+        for (const auto *mesh : meshes)
+            require(mesh->materialPasses().changed, "the billboard mesh's +0x155 is still set before its registration");
+        const auto list = retailActorSceneDrawList(scene, nullptr, registry, std::nullopt);
+        require(!list.surfaces.empty() && list.surfaces.size() == list.registrations.size(),
+                "the targeted lock billboard registers its mesh buffers");
+        for (std::size_t k = 0; k < list.surfaces.size(); ++k)
+            require(list.surfaces[k].materialMode == CityMaterialMode::alphaChannel && list.registrations[k].transparentList,
+                    "the lock billboard draws as type 14 in the transparent list");
+        for (const auto *mesh : meshes) {
+            const auto &passes = mesh->materialPasses();
+            require(!passes.changed && passes.transparentCount == mesh->materialCount() && !passes.solidCount,
+                    "registration cached the type-14 pass and cleared +0x155");
+        }
+        std::cout << "lock billboard draw: " << list.surfaces.size() << " type-14 surface(s), transparent list"
+                  << std::endl;
     }
     auto *firstScene = &first.billboardScene().root();
     locks.clean();

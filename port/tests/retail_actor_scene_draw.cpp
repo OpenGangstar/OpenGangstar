@@ -2,6 +2,7 @@
 // render contract (synthetic) and against the existing city_view actor draw inputs (--assets).
 #include "retail_actor_scene_draw.h"
 #include "retail_actor_deformation.h"
+#include "retail_actor_material.h"
 #include "retail_actor_resource.h"
 #include "filesystem.h"
 
@@ -370,6 +371,42 @@ void compareModel(ResourceFileSystem& files, const RetailMaterialRendererRegistr
     require(layerDifferences == 0, path + ": transparent-sort layers agree after the shadow owner's write");
 }
 
+// OG-234: a retail vehicle drawn after the GS3DStuff::SetMaterialType 0x2dc0a5 calls Vehicle makes
+// (grabSceneNode / explode: 25; repair: 0). The surfaces take the stored type (the one SMaterial +4
+// word); the drawAll list follows each mesh node's +0x174 cache, which setChildrenMaterialType 0x2f7c71
+// (no notifyMaterialChanged) leaves stale until a notifying call.
+void vehicleMaterialTypes(ResourceFileSystem& files, const RetailMaterialRendererRegistry& registry,
+                          const std::string& path) {
+    auto scene = std::make_shared<RetailActorScene>(RetailActorLoadedResource::load(files, path));
+    auto pipeline = RetailActorDeformationPipeline::create(scene, RetailColladaFactory::carFactory);
+    const auto check = [&](const char* step, std::optional<CityMaterialMode> mode, bool transparent) {
+        const auto list = retailActorSceneDrawList(*scene, pipeline.get(), registry);
+        require(!list.surfaces.empty(), path + " " + step + ": surfaces");
+        size_t transparentCount = 0;
+        for (size_t i = 0; i < list.surfaces.size(); ++i) {
+            const auto& surface = list.surfaces[i];
+            const auto& registration = list.registrations[i];
+            if (mode) {
+                require(surface.materialMode == *mode, path + " " + step + ": surface material type");
+                require(registration.transparentList == transparent, path + " " + step + ": drawAll list");
+            } else {
+                require(registration.transparentList == cityMaterialTransparent(surface.materialMode),
+                        path + " " + step + ": the constructed pass cache equals the decoded type's");
+            }
+            transparentCount += registration.transparentList;
+        }
+        std::cout << "vehicle-material-type {\"path\":" << std::quoted(path) << ",\"step\":\"" << step
+                  << "\",\"surfaces\":" << list.surfaces.size() << ",\"transparentList\":" << transparentCount << "}\n";
+    };
+    check("constructed", std::nullopt, false);
+    setRetailActorMaterialType(scene->root(), 25);
+    check("SetMaterialType(25)", CityMaterialMode::textureVertexAlpha, true);
+    setRetailActorChildrenMaterialType(scene->root(), 0);
+    check("setChildrenMaterialType(0) without notification", CityMaterialMode::solid, true);
+    setRetailActorMaterialType(scene->root(), 0);
+    check("SetMaterialType(0)", CityMaterialMode::solid, false);
+}
+
 void actualAssets(const std::filesystem::path& directory) {
     ResourceFileSystem files(directory);
     const auto registry = builtIns();
@@ -381,6 +418,8 @@ void actualAssets(const std::filesystem::path& directory) {
     for (const auto& vehicle : loadCityVehicleMetatypes(files)) vehicles.insert(vehicle.model);
     for (const auto& model : vehicles) compareModel(files, registry, model, true);
     std::cout << "compared 2 Player models and " << vehicles.size() << " vehicle models\n";
+    require(!vehicles.empty(), "retail vehicle models");
+    vehicleMaterialTypes(files, registry, *vehicles.begin());
 }
 } // namespace
 

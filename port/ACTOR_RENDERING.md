@@ -119,11 +119,14 @@ Vehicle exteriors cull back faces (`citySurfaceCullBackfaces`).
 * **Registration phase.** For each listed mesh node with `visible()` (the hierarchical
   +0x12c), it sets `RetailActorSceneMesh::setBufferByte9(i, 1)` per buffer and makes the real
   step-0 `RetailDeformationMesh::prepare(0, i)` call. A plain mesh returns the literal 16.
-  The pass is the registry renderer's live `isTransparent` for the node material's type. That
-  equals the +0x174 cache, because node material types cannot change after RetailActorScene
-  construction: `RetailActorMaterial` has no type setter, and the `GS3DStuff::SetMaterialType`
-  0x2dc0a5 callers in retail_npc and retail_vehicle reach host methods that RetailActorScene
-  does not implement. Whatever adds a type setter must also model the +0x155/+0x174 cache.
+  The pass is the node's +0x174 cache (`RetailActorMaterialPasses`, OG-234): while +0x155 is
+  set (construction, and every `notifyMaterialChanged` of `GS3DStuff::SetMaterialType` 0x2dc0a5),
+  `refreshRetailActorMaterialPasses` runs `onMaterialChanged` 0x2a2dd9 over the registry (a NULL
+  renderer caches 0) and clears it. Each `Registration` names its drawAll list
+  (`transparentList`), and vulkan.cpp queues the surface into that list; the surface's renderer and
+  pipeline come from the live type. The two differ after `setChildrenMaterialType` 0x2f7c71 (no
+  notification) or when a material shared with another node changes (MATERIAL_RENDERERS.md
+  "Material type setter").
 * **Render phase.** It walks solid entries, then transparent entries:
   * **Ordinary nodes** transform the resource's current streams (`loadedSourceStreams`, else
     the decoded geometry) by `node.absolute()`.

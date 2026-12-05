@@ -703,8 +703,8 @@ struct Application {
 
 // OG-196 (K45): the session's Vehicle PhysicAttributes over the retail world. Every loaded Vehicle
 // (its retail Structs::Car tuning, metatype and pool) first goes through LevelObject::enable's
-// grabSceneNode (Vehicle 0x310499), which reaches CreateBody only after the K08 SetMaterialType
-// blocker; then each gets Vehicle::CreateBody 0x30fac9's `new PhysicAttributes(5, body)` from the
+// grabSceneNode (Vehicle 0x310499), which reaches CreateBody only after its GS3DStuff::SetMaterialType
+// calls (native since OG-234) and the K09 Vehicle::_resetLights 0x30805d; then each gets Vehicle::CreateBody 0x30fac9's `new PhysicAttributes(5, body)` from the
 // session's K45 host over the step-6 retail terrain and s_world. Each is placed by the K22 spawn
 // callee PhysicAttributes::Init 0x3200f9 (over the K45 height owner the session's K09 part uses) on a
 // retail MATERIAL_TYPE_ROAD triangle at its GetTriCenter, and its UpdatePhysic height reads
@@ -721,10 +721,21 @@ void retailVehicleAttributes(RetailWorldSession &session, RetailGameObjectManage
     auto &k45 = session.vehicleAttributes();
     auto *terrain = session.terrain();
     require(terrain != nullptr, "OG-196: the step-6 terrain context exists");
-    // The production body path stops before CreateBody (reported, not required to fall).
-    (void)direct("OG-196 Vehicle enable / grabSceneNode", [&] { vehicles.front()->enable(); });
+    // The production body path passes grabSceneNode's SetMaterialType(repairGlass, 25) / (repairLight,
+    // 13) (OG-234) and stops at its K09 _resetLights 0x30805d, before CreateBody. Update this when the
+    // K09 owner lands.
+    std::string enableStop = "ok";
+    try {
+        vehicles.front()->enable();
+    } catch (const RetailOtherClusterReached &e) {
+        enableStop = e.what();
+    }
+    std::cout << "OG-196 Vehicle enable / grabSceneNode stops at: " << enableStop << '\n';
+    require(enableStop == "K09 RetailVehicleHost::resetLights",
+            "OG-196: Vehicle enable stops at K09 RetailVehicleHost::resetLights (Vehicle::_resetLights 0x30805d): " +
+                enableStop);
     require(!vehicles.front()->physicAttributesObject() && k45.liveAttributes() == 0,
-            "OG-196: grabSceneNode stops before CreateBody (K08 SetMaterialType)");
+            "OG-196: grabSceneNode stops before CreateBody (K09 _resetLights)");
     auto &world = session.physics().world();
     const auto &types = session.materialTypes();
     const auto &node = terrain->heightmapNode();

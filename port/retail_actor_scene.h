@@ -222,6 +222,10 @@ public:
   const std::shared_ptr<RetailActorMaterial> &materialOwner(std::size_t index) const {
     return materials.at(index);
   }
+  // OG-234: CColladaMeshSceneNode's +0x155 / +0x174 material pass cache (mesh and skin nodes;
+  // retail_actor_material.h). The material type setters and registration own its writes.
+  RetailActorMaterialPasses &materialPasses() { return passes; }
+  const RetailActorMaterialPasses &materialPasses() const { return passes; }
   const std::array<float, 3> &position() const { return localPosition; }
   const RetailSceneQuaternion &rotation() const { return localRotation; }
   const std::array<float, 3> &scale() const { return localScale; }
@@ -344,6 +348,7 @@ private:
   RetailActorSceneMesh *runtimeMesh = nullptr;
   RetailActorScene *rootOwner = nullptr;
   std::vector<std::shared_ptr<RetailActorMaterial>> materials;
+  RetailActorMaterialPasses passes;
   RetailActorGraph *manager = nullptr;
   std::weak_ptr<RetailActorGraphState> managerState;
   std::int32_t layer = 0;

@@ -27,7 +27,7 @@
 //     animationScene         NPC::setupSceneNode 0x2fd8bd / Load's scene operations:
 //                            RetailActorAnimationHost over the scene's CGameFactory / CCarFactory
 //                            construction, the session graph and the anim_ingame globals
-//     setMaterialType        GS3DStuff::SetMaterialType 0x2dc0a5 (ported here; see the method)
+//     setMaterialType        GS3DStuff::SetMaterialType 0x2dc0a5 = setRetailActorMaterialType (OG-234)
 //     setAlpha               GS3DStuff::SetAlpha 0x2df34d = setRetailActorAlpha
 //     forceDespawn           GS3DStuff::forceDespawn(LevelObject*) 0x2db721 = GameObjectManager::
 //                            despawn 0x316579 (retailGameObjectDespawn, ported here)
@@ -280,15 +280,10 @@ class RetailWorldNpcHost final : public RetailAiBoundNpcHost, public RetailChara
     void showBloodPuddle(RetailCharacter &, const RetailActorHeadingPoint &) override;
     void reloadRocket(RetailWeapon &) override;
 
-    // The SMaterial type (+4) GS3DStuff::SetMaterialType last stored for `material` (its decoded
-    // type until then); see setMaterialType.
-    std::uint32_t materialType(const RetailActorMaterial &material) const;
-
   private:
     struct Npc; // the per-NPC combat / random-position records this host owns
     Npc &record(RetailNpc &);
     RetailWeaponState &weaponState(RetailWeapon &);
-    void setNodeMaterialType(RetailActorSceneNode &, std::uint32_t type);
 
     RetailWorldNpcSession &session;
     RetailWorldNpcParts parts;
@@ -298,5 +293,4 @@ class RetailWorldNpcHost final : public RetailAiBoundNpcHost, public RetailChara
     // The Weapon objects createWeapon produced (RetailWeapon is the scalar record inside them).
     std::map<const RetailWeapon *, RetailWeaponState *> created;
     std::unique_ptr<RetailRandomPosition> randomSearch; // PhysicAttributes' GetNextRandomPos tables
-    std::map<const RetailActorMaterial *, std::uint32_t> materialTypes;
 };

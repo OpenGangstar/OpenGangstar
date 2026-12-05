@@ -731,8 +731,8 @@ Answered on native owners: `playerVehicle` (`RetailPlayerObject::getVehicle` and
 `carSoundMode` / `startCarSounds` (`RetailVehicleSoundFeed`), `realTime` (`RetailDeviceTimer`),
 `vehicleDeactivated` (EvVehicleDeactivated 21 on the session's `RetailEventManager`), `setNodeRotation`
 and `trailManager` (`RetailSessionHost::trailManager`). The other 24 are open; HOST_INVENTORY.md K09
-names each blocker: the UpdatePhysic light / siren tail and `_resetLights` (GS3DStuff::SetMaterialType
-has no native setter), the door state and animations, the explosion animator timeline, the non-pooled
+names each blocker: the UpdatePhysic light / siren tail and `_resetLights` (their GS3DStuff::SetMaterialType
+calls have the native setter since OG-234; the light / siren node walks are K09's), the door state and animations, the explosion animator timeline, the non-pooled
 Load scene block, the Player / Character fields of K04 / K17, `playSound` (K12) and `enableSkinning`.
 
 ## Evidence
@@ -785,7 +785,7 @@ callbacks, `SoundManager::stop` 0x353375, radioStation +0x34, `stopRadio` 0x3533
 | `displayOnMinimap` | `retailScriptManagerDisplayOnMinimap` over the application MiniMap |
 | `destroyCarSounds` | ~Vehicle 0x311566: `delete carSounds` = CarSounds D2 0x3502a8 (StopAllSounds 0x34f3a5 first); `delete carSoundParameters` (D2 0x34f154 is `bx lr`) |
 | `dropExplosionAnimator` | ~Vehicle 0x3115e6: the +952 construction reference's drop (NULL throws). First it clears the timeline callback when it is this vehicle's VehicleExplosionAnimCallback: the scene may still list the animator (a vehicle destroyed mid-explosion), and the original's callback would then run `postExplosion` on the freed Vehicle. The clear differs from the original only where the original is that use-after-free |
-| `setMaterialType` | blocker: RetailActorMaterial has no type setter; the +0x155 / +0x174 transparency cache is not modelled |
+| `setMaterialType` | OG-234: GS3DStuff::SetMaterialType 0x2dc0a5 = `setRetailActorMaterialType` on the node (its materials' SMaterial +4 and the mesh nodes' +0x155 notification, then every child; MATERIAL_RENDERERS.md "Material type setter") |
 | `timeline` (K09, closed here) / `jumpTimeline` / `setTimelineScale` / `setTimelineLoop` | OG-246: `(*node->getAnimators().begin())->getTimelineCtrl()` with no size test (grabSceneNode 0x3106c4, Update 0x313b3a / 0x313c7e) = `retailFirstAnimatorTimeline` (an empty list throws); `timeline` is its +0x10 / +0x14 (`RetailTimeline::startTime` / `endTime`), NULL is no timeline; then `jumpTo` (vt+0xc), `setScale` (vt+0x48), `setLoop` (vt+0x40); a NULL controller throws (the callers test it first). The pooled `repairGlass` (p_smoke_00) / `repairLight` (p_fire_00) roots carry their `constructScene(true)` 0x297e18 animator since the CGameFactory construction runs the tail (WORLD_LOAD.md "Factory animator tail") |
 | `addPooledChild` | blocker: RetailActorGraph has no cross-scene parent edge |
 
@@ -905,8 +905,9 @@ GetHeightFrom reads bit for bit with an independent controller.
 
 The retail load does not reach CreateBody: GSLoading still stops at step 9 (since OG-246: WeaponManager::init's\r
 CColladaDatabase::constructNode("./gun_rpg.bdae", ...) 0x2971c9), and
-a retail Vehicle's `enable` -> `grabSceneNode` 0x310499 stops before CreateBody at the K08
-GS3DStuff::SetMaterialType 0x2dc0a5 blocker. The rest of GS3DStuff::update (the GameObjectManager pass,
+a retail Vehicle's `enable` -> `grabSceneNode` 0x310499 passes its GS3DStuff::SetMaterialType 0x2dc0a5
+calls (OG-234) and stops before CreateBody at the K09 `RetailVehicleHost::resetLights`
+(Vehicle::_resetLights 0x30805d). The rest of GS3DStuff::update (the GameObjectManager pass,
 the shared `RetailWorldStepState`, the timestamp commit) has no production caller yet. Character
 PhysicAttributes still have no jump controller (the borrowed `jumpShape`).
 

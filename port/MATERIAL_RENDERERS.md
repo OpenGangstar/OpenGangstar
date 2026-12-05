@@ -60,6 +60,50 @@ ids are only appended.
   (OG-177, "GameSWF blend modes" below).
 * The id returned for the custom renderer is discarded. No game code reads it.
 
+## Material type setter
+
+OG-234 (`retail_actor_material.h`). The type a RetailActorScene material draws with is its one
+SMaterial +4 word, `RetailActorMaterial::type()` (the `CityMaterial::mode` the renderer reads; no
+host keeps a second copy). The material is the scene's root-library CMaterial, shared by UID between
+the nodes that bind it, so a type stored through one node is seen by every node that shares it.
+
+| Original | Native | Behaviour (disassembly) |
+| --- | --- | --- |
+| `ISceneNode::setMaterialType` 0x2729b9 | `setRetailActorNodeMaterialType` / `RetailActorMaterial::setType` | For i < `getMaterialCount()` (vt+0x98, re-read each pass): a different type is stored at `getMaterial(i)` +4 and bit 0 of the dirty word +0x58 is set. The node's own materials only. |
+| `CColladaMeshSceneNode::notifyMaterialChanged` 0x2a26c1 | `notifyRetailActorMaterialChanged` | Byte +0x155 = 1. Only the mesh classes (`CColladaMeshSceneNode`, `collada::CSkinnedMeshSceneNode`, `CModularSkinnedMeshSceneNode`, `CustomSkinnedMeshSceneNode`) have it at vt+0x9c; every other class (particle systems included) inherits `ISceneNode::notifyMaterialChanged` 0x217305, `bx lr`. |
+| `GS3DStuff::SetMaterialType` 0x2dc0a5 | `setRetailActorMaterialType` | When `getMaterialCount()` != 0: setMaterialType, then vt+0x9c. Then every child in `getChildren()` order, whatever the count. |
+| `CustomBillboardSceneNode::setChildrenMaterialType` 0x2f7c71 | `setRetailActorChildrenMaterialType` | setMaterialType on the node, then every child. No notification. |
+| `CColladaMeshSceneNode::OnRegisterSceneNode` 0x2a2a09 (+0x155 test) / `onMaterialChanged` 0x2a2dd9 | `refreshRetailActorMaterialPasses` (called by `retailActorSceneDrawList`'s registration) | For a visible node with a mesh, while +0x155 is set: +0x158 = +0x15c = 0; the +0x174 `core::array<char>` takes `getMeshBufferCount()` entries; for i < the node's CMaterial count (`ReadOnlyMaterials` +0x154 is 0) byte i = `getMaterialRenderer(type)` non-NULL and `isTransparent()`, counting +0x158 (transparent) or +0x15c (solid); then +0x155 = 0. Registration uses pass 6 when byte i is set, else 4. |
+
+The ctor 0x2a2c38 and `prepareMaterial` 0x2a2d0e set +0x155, so a node's first registration always
+caches its pass (`RetailActorMaterialPasses::changed` starts true). Consequences the port keeps:
+
+* `Lock::Lock` stores type 14 through `setChildrenMaterialType`, before the billboard ever
+  registers: its first registration caches type 14's transparent pass.
+* A type stored without a notification (setChildrenMaterialType, or a material shared with a node the
+  call did not reach) leaves that node's pass stale until it is notified: the surface draws with the
+  new type's renderer and pipeline in the old drawAll list (`RetailActorDrawList::Registration::
+  transparentList`, which vulkan.cpp's actor queue follows).
+* A type without a registered renderer caches pass 4 (solid); the surface itself then throws (no
+  city Vulkan path).
+
+Callers: `RetailWorldNpcHost::setMaterialType` (NPC fade 25, `NPC::clean` 0),
+`RetailWorldVehicleScene::setMaterialType` (K08: the Vehicle calls with 25, 13 and 0),
+`RetailLock` (14). `getMaterial(i)` is `CMaterial::get` 0x2a2625. Its effect-image sync (+0x18 / +0x28,
+dirty bit 1) does run on a textured material's first get. It writes neither the type (+4) nor dirty
+bit 0, and the prepared layer-0 texture is already the effect's image, so the setter's results do not
+depend on it. Actor materials do not model that dirty bit 1 or dynamic CImage replacement
+(ACTOR_MATERIAL.md), and nothing in the Vulkan path reads an actor material's dirty word.
+`ReadOnlyMaterials` (+0x154) stays 0: no game code calls `setReadOnlyMaterials` 0x2a2699.
+
+Validation: `retail_actor_material_test` compares 24 rows of 38 words (per-buffer registration pass,
++0x155, +0x17c, +0x174 bytes, +0x158 / +0x15c per mesh node, type and dirty word per material) with
+the original code executed under unicorn (`tests/retail_actor_material_type_original.inc`,
+`port/build/reviews/OG-234/og234_oracle.py`) over a three-mesh scene with shared materials, covering
+repeated, unnotified, hidden-node and unregistered-type cases. `retail_actor_scene_draw_assets`
+draws a retail vehicle through SetMaterialType(25), setChildrenMaterialType(0) and
+SetMaterialType(0); `retail_lock_assets` draws the targeted lock billboard as type 14.
+
 ## State each renderer sets (original execution)
 
 `port/build/reviews/OG-168/og168_oracle.py` runs the original code under Unicorn. It covers

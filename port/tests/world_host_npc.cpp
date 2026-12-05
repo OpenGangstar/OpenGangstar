@@ -26,6 +26,7 @@
 #include "retail_events.h"
 #include "retail_game_object_manager.h"
 #include "retail_lock.h"
+#include "retail_material_renderer.h"
 #include "IFileStream.h"
 #include "retail_save.h"
 #include "retail_sprite.h"
@@ -910,14 +911,43 @@ void retail(const std::filesystem::path &directory) {
                 stack.push_back(child);
         }
         require(first != nullptr, "the NPC scene has a material");
-        const auto decoded = static_cast<std::uint32_t>(first->current().mode);
-        require(host.materialType(*first) == decoded, "an untouched material answers its decoded type");
+        // OG-234: the host's SetMaterialType is the real setter: SMaterial +4 is the material's one type
+        // word (the renderer's), and the mesh nodes' +0x155 makes the next registration re-cache the pass.
+        const auto decoded = first->type();
         first->state().dirtyFlags &= ~1u;
+        std::vector<RetailActorSceneNode *> meshes;
+        for (std::vector<RetailActorSceneNode *> all{&scene.root()}; !all.empty();) {
+            auto *node = all.back();
+            all.pop_back();
+            if ((node->type() == retailSceneMeshType || node->type() == retailSceneSkinnedMeshType) &&
+                node->materialCount()) {
+                node->materialPasses().changed = false;
+                meshes.push_back(node);
+            }
+            for (auto *child : node->children())
+                all.push_back(child);
+        }
+        require(!meshes.empty(), "the NPC scene has mesh nodes");
         host.setMaterialType(scene, 25);
-        require(host.materialType(*first) == 25 && (decoded == 25 || (first->state().dirtyFlags & 1u)),
+        require(first->type() == 25 && static_cast<std::uint32_t>(first->current().mode) == 25 &&
+                    (decoded == 25 || (first->state().dirtyFlags & 1u)),
                 "SetMaterialType stores the type and marks a changed material dirty");
+        for (const auto *mesh : meshes)
+            require(mesh->materialPasses().changed, "SetMaterialType notifies every mesh node (+0x155)");
+        RetailMaterialRendererRegistry registry;
+        retailCreateMaterialRenderers(registry);
+        for (auto *mesh : meshes) {
+            const auto &passes = refreshRetailActorMaterialPasses(*mesh, registry);
+            require(!passes.changed && passes.transparentCount == mesh->materialCount() && !passes.solidCount,
+                    "type 25 (TRANSPARENT_TEXTURE_VERTEX_ALPHA) registers in the transparent pass");
+        }
         host.setMaterialType(scene, 0);
-        require(host.materialType(*first) == 0, "SetMaterialType(0) (NPC::clean)");
+        require(first->type() == 0, "SetMaterialType(0) (NPC::clean)");
+        for (auto *mesh : meshes) {
+            const auto &passes = refreshRetailActorMaterialPasses(*mesh, registry);
+            require(passes.solidCount == mesh->materialCount() && !passes.transparentCount,
+                    "type 0 (SOLID) registers in the solid pass again");
+        }
         host.setAlpha(scene, 255, 0);
         std::cout << "SetMaterialType / SetAlpha: ok\n";
     }

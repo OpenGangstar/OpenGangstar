@@ -139,7 +139,7 @@ struct Builder {
         if (reflectionMode(drawn.materialMode) && !normalsPresent)
             throw std::runtime_error("Actor reflection material without a current normal stream is unresolved.");
         list.surfaces.push_back(std::move(drawn));
-        list.registrations.push_back({&node, buffer, worldIdentity, registerFlags, flags, base, firstVertex, endVertex});
+        list.registrations.push_back({&node, buffer, worldIdentity, registerFlags, flags, base, firstVertex, endVertex, transparentList});
     }
 
     // CColladaMeshSceneNode::render: WORLD = node absolute over the resource's current streams.
@@ -231,7 +231,7 @@ struct Builder {
         if (reflectionMode(drawn.materialMode))
             throw std::runtime_error("Actor particle reflection material is not ported.");
         list.surfaces.push_back(std::move(drawn));
-        list.registrations.push_back({&node, 0, true, 0, 0, base, 0, quads.size()});
+        list.registrations.push_back({&node, 0, true, 0, 0, base, 0, quads.size(), transparentList});
     }
 
     struct Pending {
@@ -241,6 +241,7 @@ struct Builder {
     };
     std::vector<Pending> solid, transparent;
     uint32_t registerFlags = 0; // The entry being rendered's step-0 result.
+    bool transparentList = false; // The drawAll list of the entry being rendered.
 
     // CSceneManager::collectAllNodes 0x219535: preorder over every child (no visibility test),
     // appending each node whose getType is not emty, dmmy, daen or smgr. Animated nodes also join
@@ -306,6 +307,10 @@ struct Builder {
             const auto buffers = mesh->geometry().buffers.size();
             if (skin && deformation->process(*mesh).bufferCount() != buffers)
                 throw std::runtime_error("Actor skin process buffer count differs from its geometry.");
+            // 0x2a2a32..0x2a2b74: while +0x155 is set, onMaterialChanged 0x2a2dd9 refills the +0x174
+            // pass cache from the live material types, then +0x155 = 0 (before the driver / isCulled
+            // tests, which pass here).
+            const auto& passes = refreshRetailActorMaterialPasses(node, registry);
             for (size_t buffer = 0; buffer < buffers; ++buffer) {
                 mesh->setBufferByte9(buffer, 1);
                 const auto flags = skin ? deformation->process(*mesh).prepare(0, buffer) : 16u;
@@ -314,15 +319,11 @@ struct Builder {
                 if (flags != 4 && flags != 16) continue;
                 if (buffer >= node.materialCount())
                     throw std::runtime_error("Actor mesh buffer has no node material (ReadOnlyMaterials is not modelled).");
-                const auto type = static_cast<uint32_t>(node.materialOwner(buffer)->current().mode);
-                const auto* renderer = registry.getMaterialRenderer(type);
-                if (!renderer)
-                    throw std::runtime_error("Material type " + std::to_string(type) + " has no registered renderer");
-                // The pass is node+0x174[i], cached by onMaterialChanged 0x2a2dd9 from this same
-                // isTransparent() and refreshed at registration while +0x155 is set. Node material
-                // types are immutable after RetailActorScene construction (no type setter), so
-                // the cache equals the live value (ACTOR_RENDERING.md).
-                (renderer->record().transparent ? transparent : solid).push_back({&node, buffer, flags});
+                // 0x2a2b36..0x2a2b48: registerNodeForRendering in pass 6 when +0x174[i] is set, else 4.
+                // The cache, not the live type: setChildrenMaterialType 0x2f7c71 changes a type
+                // without notifyMaterialChanged, and a material shared with another node changes
+                // under that node's cache (MATERIAL_RENDERERS.md "Material type setter").
+                (passes.transparent.at(buffer) ? transparent : solid).push_back({&node, buffer, flags});
             }
         }
     }
@@ -334,6 +335,7 @@ struct Builder {
         for (const auto* pass : {&solid, &transparent})
             for (const auto& entry : *pass) {
                 registerFlags = entry.flags;
+                transparentList = pass == &transparent;
                 if (entry.node->type() == retailActorParticleType)
                     particle(*entry.node);
                 else if (entry.node->type() == retailSceneSkinnedMeshType)

@@ -15,9 +15,9 @@
 //   sceneOperations    RetailActorAnimationHost over the CCarFactory construction (OG-186) that owns the
 //                      pooled scene, the scene manager root and the anim_ingame globals
 //   gameFactory        the session's CGameFactory (RetailColladaSceneFactory, OG-186)
-//   setColor / setAlpha / setMaterialFlag   setRetailActorColor / setRetailActorAlpha /
-//                      setRetailActorMaterialFlag (GS3DStuff::SetColor 0x2ded05 / SetAlpha 0x2df34d /
-//                      SetMaterialFlag 0x2dc0ed)
+//   setColor / setAlpha / setMaterialFlag / setMaterialType   setRetailActorColor / setRetailActorAlpha /
+//                      setRetailActorMaterialFlag / setRetailActorMaterialType (GS3DStuff::SetColor 0x2ded05 /
+//                      SetAlpha 0x2df34d / SetMaterialFlag 0x2dc0ed / SetMaterialType 0x2dc0a5, OG-234)
 //   resetTransform     ISceneNode::resetTransform 0x272ae1 / collada::CSceneNode::resetTransform 0x2aed95
 //                      (retailVehicleSceneResetTransform below)
 //   stopCarSounds / updateCarSounds / destroyCarSounds   RetailVehicleSoundFeed / RetailCarSounds
@@ -32,8 +32,7 @@
 // Other clusters' callees are constructor dependencies: the K12 SoundManager (carSoundCallbacks,
 // stop, radio) and the texture-filter owner of GS3DStuff::SetMaterialFiltering 0x2dc4a9 (the ITexture
 // filter fields K04's RetailWorldPlayerContext keeps by texture name). Precise blockers (they throw,
-// naming the unported original): setMaterialType (RetailActorMaterial has no type setter, and the
-// renderer's +0x155 / +0x174 transparency cache is not modelled), addPooledChild (RetailActorGraph has no cross-scene
+// naming the unported original): addPooledChild (RetailActorGraph has no cross-scene
 // parent edge).
 
 #include "retail_vehicle.h"
@@ -126,7 +125,7 @@ class RetailWorldVehicleScene {
     CarSoundCallbacks &carSoundCallbacks();
     bool hasNode(RetailVehicle &, RetailVehicleNode);
     void setVisible(RetailVehicle &, RetailVehicleNode, bool);                      // ISceneNode vt+0x50
-    void setMaterialType(RetailVehicle &, RetailVehicleNode, std::int32_t type);    // blocker (0x2dc0a5)
+    void setMaterialType(RetailVehicle &, RetailVehicleNode, std::int32_t type);    // GS3DStuff 0x2dc0a5
     void setMaterialFlag(RetailVehicle &, RetailVehicleNode, std::int32_t flag, bool);
     void setAlpha(RetailVehicle &, RetailVehicleNode, std::uint8_t alpha, std::int32_t color);
     void setColor(RetailVehicle &, RetailVehicleNode, std::uint32_t argb, std::int32_t color);

@@ -1,13 +1,16 @@
 #include "retail_actor_material.h"
 #include "filesystem.h"
 #include "retail_actor_graph.h"
+#include "retail_material_renderer.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 
 namespace {
@@ -174,6 +177,146 @@ void controls() {
             "Live moved material mutation");
     graph.removeChild(shadow);
     require(weakMaterial.expired(), "Final actual shadow removal releases material");
+}
+// ---- OG-234: the material type setter and the mesh node pass cache against the original code
+// (tests/retail_actor_material_type_original.inc, port/build/reviews/OG-234/og234_oracle.py: GS3DStuff::
+// SetMaterialType 0x2dc0a5, ISceneNode::setMaterialType 0x2729b9, setChildrenMaterialType 0x2f7c71,
+// notifyMaterialChanged 0x2a26c1, OnRegisterSceneNode 0x2a2a09 / onMaterialChanged 0x2a2dd9 executed).
+// The scene: root > visual > {car > {carMesh (A, B, C), door > doorMesh (B, D)}, shadow > shadowMesh (D)},
+// materials A..D decoded as types 0, 14, 13, 0; B and D are shared between mesh nodes.
+std::shared_ptr<RetailActorSceneSource> typeFixture() {
+    auto result = std::make_shared<RetailActorSceneSource>();
+    auto &m = result->model;
+    m.path = "./types.bdae";
+    const std::array<CityMaterialMode, 4> modes{CityMaterialMode::solid, CityMaterialMode::alphaChannel,
+                                                CityMaterialMode::additive, CityMaterialMode::solid};
+    for (std::size_t i = 0; i < modes.size(); ++i) {
+        CityMaterial value;
+        value.mode = modes[i];
+        m.materialCatalog.push_back({std::string(1, static_cast<char>('A' + i)), value});
+    }
+    const std::array<std::pair<const char *, std::size_t>, 3> meshes{
+        {{"trim", 3}, {"body", 2}, {"shadow-mesh", 1}}};
+    for (const auto &[name, buffers] : meshes) {
+        CityMesh mesh;
+        mesh.name = name;
+        mesh.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+        for (std::size_t b = 0; b < buffers; ++b)
+            mesh.buffers.push_back({"symbol", {0, 1, 2}});
+        mesh.rawBoundsCm = RetailSkinBoundingBox{{{-1, -1, -1}, {1, 1, 1}}};
+        m.meshes.push_back(mesh);
+    }
+    auto node = [](std::string name, int parent, std::string geometry, std::vector<std::uint32_t> materials) {
+        CityNode n{};
+        n.name = std::move(name);
+        n.parent = parent;
+        n.rotation = {0, 0, 0, 1};
+        n.scale = {1, 1, 1};
+        std::vector<CityGeometryRef::MaterialRef> bindings;
+        for (const auto index : materials)
+            bindings.push_back({"", "", index});
+        n.geometry.push_back({"", geometry, std::move(bindings)});
+        n.instances.push_back({3, 0, "", geometry, false});
+        return n;
+    };
+    m.nodes.push_back(node("car", -1, "trim", {0, 1, 2}));
+    m.nodes.push_back(node("door", 0, "body", {1, 3}));
+    m.nodes.push_back(node("shadow", -1, "shadow-mesh", {3}));
+    m.visualScenes.push_back({"visual", "visual", 0, m.nodes.size()});
+    return result;
+}
+#include "retail_actor_material_type_original.inc"
+void typeOracle() {
+    enum Op : std::uint32_t { reg = 1, clearDirty, setType, setChildren, visible, nodeType };
+    const std::array<std::array<std::uint32_t, 3>, og234RowCount> script{{
+        {reg}, {clearDirty}, {setType, 0, 25}, {reg}, {clearDirty}, {setType, 0, 25}, {reg},
+        {setChildren, 4, 0}, {reg}, {setType, 4, 0}, {reg}, {visible, 7, 0}, {setType, 0, 40}, {reg},
+        {visible, 7, 1}, {reg}, {setType, 2, 14}, {reg}, {nodeType, 3, 13}, {reg}, {setType, 6, 15}, {reg},
+        {setType, 2, 13}, {reg}}};
+    RetailActorScene scene(typeFixture());
+    auto &root = scene.root();
+    // The oracle's preorder: root, visual, car, carMesh, door, doorMesh, shadow, shadowMesh.
+    std::vector<RetailActorSceneNode *> nodes;
+    std::vector<RetailActorSceneNode *> stack{&root};
+    while (!stack.empty()) {
+        auto *n = stack.back();
+        stack.pop_back();
+        nodes.push_back(n);
+        for (auto it = n->children().rbegin(); it != n->children().rend(); ++it)
+            stack.push_back(*it);
+    }
+    require(nodes.size() == 8 && nodes[3]->type() == retailSceneMeshType && nodes[3]->materialCount() == 3 &&
+                nodes[5]->type() == retailSceneMeshType && nodes[7]->type() == retailSceneMeshType &&
+                nodes[4]->uid() == "door" && nodes[3]->materialOwner(1) == nodes[5]->materialOwner(0) &&
+                nodes[5]->materialOwner(1) == nodes[7]->materialOwner(0),
+            "type fixture: the oracle's preorder nodes and shared materials");
+    const std::array<std::size_t, 3> meshes{3, 5, 7};
+    const std::array<RetailActorMaterial *, 4> materials{nodes[3]->materialOwner(0).get(),
+                                                        nodes[3]->materialOwner(1).get(),
+                                                        nodes[3]->materialOwner(2).get(),
+                                                        nodes[5]->materialOwner(1).get()};
+    RetailMaterialRendererRegistry registry;
+    retailCreateMaterialRenderers(registry);
+    for (std::size_t r = 0; r < og234RowCount; ++r) {
+        const auto [op, a, b] = script[r];
+        std::vector<std::uint32_t> row{op, a, b};
+        std::map<std::pair<std::size_t, std::size_t>, std::uint32_t> passes;
+        switch (op) {
+        case reg:
+            // retail_actor_scene_draw.cpp's registerNode per collected mesh node: hierarchical visibility,
+            // then the +0x155 refresh, then pass 6 / 4 per buffer from the +0x174 cache.
+            for (const auto n : meshes)
+                if (nodes[n]->visible()) {
+                    const auto &cache = refreshRetailActorMaterialPasses(*nodes[n], registry);
+                    for (std::size_t i = 0; i < nodes[n]->mesh()->geometry().buffers.size(); ++i)
+                        passes[{n, i}] = cache.transparent.at(i) ? 6 : 4;
+                }
+            break;
+        case clearDirty:
+            for (auto *material : materials)
+                material->state().dirtyFlags = 0;
+            break;
+        case setType:
+            setRetailActorMaterialType(*nodes.at(a), b);
+            break;
+        case setChildren:
+            setRetailActorChildrenMaterialType(*nodes.at(a), b);
+            break;
+        case visible:
+            nodes.at(a)->setVisible(b != 0);
+            break;
+        case nodeType:
+            setRetailActorNodeMaterialType(*nodes.at(a), b);
+            break;
+        }
+        for (const auto n : meshes)
+            for (std::size_t i = 0; i < nodes[n]->mesh()->geometry().buffers.size(); ++i)
+                row.push_back(passes.count({n, i}) ? passes[{n, i}] : 0);
+        for (const auto n : meshes) {
+            const auto &cache = nodes[n]->materialPasses();
+            row.push_back(cache.changed ? 1 : 0);
+            row.push_back(static_cast<std::uint32_t>(cache.transparent.size()));
+            for (std::size_t i = 0; i < 3; ++i)
+                row.push_back(i < cache.transparent.size() ? cache.transparent[i] : 0xffu);
+            row.push_back(cache.transparentCount);
+            row.push_back(cache.solidCount);
+        }
+        for (const auto *material : materials) {
+            row.push_back(material->type());
+            row.push_back(material->state().dirtyFlags);
+        }
+        require(row.size() == og234RowWidth, "type oracle row width");
+        for (std::size_t k = 0; k < og234RowWidth; ++k)
+            if (row[k] != og234Rows[r * og234RowWidth + k])
+                throw std::runtime_error("OG-234 material type oracle row " + std::to_string(r) + " word " +
+                                         std::to_string(k) + ": native " + std::to_string(row[k]) + ", original " +
+                                         std::to_string(og234Rows[r * og234RowWidth + k]));
+    }
+    // The renderer reads the same word: current().mode is the stored type.
+    require(static_cast<std::uint32_t>(materials[0]->current().mode) == materials[0]->type(),
+            "one SMaterial +4 word");
+    std::cout << "OG-234 material type oracle: " << og234RowCount << " rows of " << og234RowWidth
+              << " words match the original.\n";
 }
 void writeMaterial(const char *model, unsigned phase, const char *role,
                    const RetailActorSceneNode &node, bool dump) {
@@ -437,6 +580,7 @@ void catalog(const std::filesystem::path &directory, bool dump) {
 int main(int argc, char **argv) {
     try {
         controls();
+        typeOracle();
         readerFixture();
         if (argc > 1) {
             const bool dump = argc > 2 && std::string(argv[2]) == "--dump";

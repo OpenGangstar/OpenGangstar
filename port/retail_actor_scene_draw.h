@@ -19,8 +19,9 @@
 //     visibility (+0x12c) that is not culled, per mesh buffer i: buffer byte9 = 1, mesh
 //     onPrepareBufferForRendering(0, driver, i); when that returned 4 or 16 the buffer registers
 //     (data i+1) in pass 6 or 4 from the node's per-buffer byte +0x174[i]. onMaterialChanged
-//     0x2a2dd9 fills that byte from the renderer's isTransparent() for the material type, and
-//     registration first refreshes it while the dirty byte +0x155 is set. Result 5 calls mesh
+//     0x2a2dd9 fills that byte from the renderer's isTransparent() for the material type (a
+//     NULL renderer: 0), and registration first refreshes it while the dirty byte +0x155 is set
+//     (refreshRetailActorMaterialPasses, retail_actor_material.h). Result 5 calls mesh
 //     vt+0xc (unported: throws); other results do not register. The collada skin node class
 //     (irr::collada::CSkinnedMeshSceneNode) does not override it. The step-0 preparation is what
 //     evaluates the CarFactory eager morph (CCarMorphingMesh gate).
@@ -47,11 +48,10 @@
 // A scene nested under one of this scene's nodes (ISceneNode::addChild 0x273479) is collected with
 // it, as the original preorder does; a nested skin node needs its own scene's deformation pipeline
 // and throws here (the pipeline argument is this scene's).
-// The pass uses the live isTransparent(): node material types cannot change after
-// RetailActorScene construction (RetailActorMaterial has no type setter; the
-// GS3DStuff::SetMaterialType 0x2dc0a5 callers in retail_npc/retail_vehicle reach host methods
-// with no RetailActorScene implementation), so the +0x174 cache equals it. A future type setter
-// must model the +0x155/+0x174 cache.
+// OG-234: the pass is the node's +0x174 cache (RetailActorMaterialPasses), refreshed by
+// onMaterialChanged 0x2a2dd9 at registration while +0x155 is set (construction, and every
+// notifyMaterialChanged of GS3DStuff::SetMaterialType 0x2dc0a5). The surface's material renderer
+// is the live type (RetailActorMaterial::type, the one SMaterial +4 word).
 // Unported branches throw: a skin whose skinning is disabled with no process buffers (the
 // node-absolute / type-2 transform branch at 0x2b27ca), an ordinary mesh node over a morph
 // resource, a material type whose registered renderer has no city Vulkan path, and a skin node
@@ -87,6 +87,11 @@ struct RetailActorDrawList {
         // are the mesh's current-stream vertices [sourceFirst, sourceEnd).
         uint32_t vertexBase;
         std::size_t sourceFirst, sourceEnd;
+        // OG-234: the drawAll list this registration joined: the mesh node's +0x174[buffer] pass
+        // cache (pass 6) or not (pass 4); always true for a particle node (pass 6). The cache can
+        // differ from the surface's live material type (MATERIAL_RENDERERS.md "Material type
+        // setter"); vulkan.cpp queues the surface into this list.
+        bool transparentList;
         // A particle node's registration: buffer 0, worldIdentity, both flags 0, and the
         // getRenderData vertices [0, 4N) as its source range.
     };

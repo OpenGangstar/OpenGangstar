@@ -320,33 +320,13 @@ std::unique_ptr<RetailActorAnimationSceneHost> RetailWorldNpcHost::animationScen
     return std::make_unique<RetailActorAnimationHost>(std::move(owner), session.graph(), session.animation());
 }
 
-// ---- GS3DStuff::SetMaterialType 0x2dc0a5: for a node with getMaterialCount() (vt+0x98),
-// ISceneNode::setMaterialType 0x2729b9 (each material: a different type is stored at SMaterial +4
-// and the dirty word +0x58 gets bit 0) and notifyMaterialChanged (vt+0x9c); then every child.
-// RetailActorMaterial has no type word (CityMaterial::mode is the decoded type, with no writer), so
-// the stored type is kept by this host, as RetailLock keeps its billboard's (LOCK.md "Material
-// type"); the dirty bit is the material's own. notifyMaterialChanged sets the mesh node's +0x155
-// render cache byte, which the native draw pass does not keep (retail_actor_scene_draw.h).
-void RetailWorldNpcHost::setNodeMaterialType(RetailActorSceneNode &node, std::uint32_t type) {
-    for (std::size_t i = 0; i < node.materialCount(); ++i) {
-        auto &material = *node.materialOwner(i);
-        auto found = materialTypes.find(&material);
-        if (found == materialTypes.end())
-            found = materialTypes.emplace(&material, static_cast<std::uint32_t>(material.current().mode)).first;
-        if (found->second != type) {
-            found->second = type;
-            material.state().dirtyFlags |= 1u;
-        }
-    }
-    for (auto *child : node.children())
-        setNodeMaterialType(*child, type);
-}
+// ---- GS3DStuff::SetMaterialType 0x2dc0a5 (OG-234: setRetailActorMaterialType, the real setter): from
+// the scene root, each node with materials stores the type at every SMaterial +4 (a changed type sets
+// dirty bit 0) and its notifyMaterialChanged (vt+0x9c) sets a mesh node's +0x155, so the next
+// registration re-caches the +0x174 pass (the dead NPC's fade sets 25, NPC::clean 0); then every
+// child.
 void RetailWorldNpcHost::setMaterialType(RetailActorScene &scene, std::int32_t type) {
-    setNodeMaterialType(scene.root(), static_cast<std::uint32_t>(type));
-}
-std::uint32_t RetailWorldNpcHost::materialType(const RetailActorMaterial &material) const {
-    const auto found = materialTypes.find(&material);
-    return found != materialTypes.end() ? found->second : static_cast<std::uint32_t>(material.current().mode);
+    setRetailActorMaterialType(scene.root(), static_cast<std::uint32_t>(type));
 }
 
 // ---- GS3DStuff::SetAlpha 0x2df34d (setRetailActorAlpha: recognised mesh nodes change material 0
